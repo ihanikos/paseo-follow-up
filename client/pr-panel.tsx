@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { Platform, View, useWindowDimensions } from "react-native";
 import { Layer } from "./layer";
 import { PrLinkTheme, type PrRoom } from "./pr-link-seam";
@@ -270,6 +271,21 @@ export function PrPanelHost({ theme }: { theme: Theme }) {
       : mine.sheet ? <PrLinkTheme theme={theme}>{mine.content.draw({ width: 390, sheet: true, onClose: close })}</PrLinkTheme>
       : place && "float" in place ? <Floating theme={theme} open={mine} place={place.float} /> : null}
   </>;
+}
+
+/**
+ * The client whose chat rows each bring the panel: a row Follow-up draws in a chat (a brief, a card, an answer) has no
+ * surface around it, so every timeline renderer is registered with a PrPanelHost beside it, never per card.
+ */
+export function withPrPanel(client: PluginClientContext): PluginClientContext {
+  return new Proxy(client, { get(target, key, receiver) {
+    const value = Reflect.get(target, key, receiver) as unknown;
+    if (key !== "addTimelineRenderer" || typeof value !== "function") return value;
+    return (item: { Component: ComponentType<{ theme: Theme }> }) => {
+      const Row = item.Component;
+      return (value as (i: unknown) => unknown).call(target, { ...item, Component: (props: { theme: Theme }) => <><PrPanelHost theme={props.theme} /><Row {...props} /></> });
+    };
+  } });
 }
 
 /**
