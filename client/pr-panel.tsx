@@ -175,6 +175,10 @@ function escape(e: { key: string; target: unknown; defaultPrevented: boolean; pr
   // A field in the panel (a reviewer search) clears itself first.
   if (node!.contains(e.target) && /^(INPUT|TEXTAREA)$/.test((e.target as El).tagName ?? "")) return;
   e.preventDefault(); e.stopImmediatePropagation();
+  // React Native Web's Modal (the pill's popover, a question's dialog) closes on Esc's keyup: this Esc was the panel's.
+  const w = win()!;
+  const up = (u: typeof e) => { if (u.key !== "Escape") return; w.removeEventListener("keyup", up, true); u.preventDefault(); u.stopImmediatePropagation(); };
+  w.addEventListener("keyup", up, true);
   closePanel();
 }
 
