@@ -6,6 +6,7 @@ import { english, type Tr } from "../shared/i18n";
 // the worker wrote, the same one `daily_message` returns.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useRoutedRpc } from "./fleet";
+import { pressLink } from "./pr-link";
 import { View } from "react-native";
 import { type PluginClientContext, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
@@ -156,7 +157,7 @@ function ActionRow({ theme, compact, a, first, navigation, onRow, evidence }: { 
         <Text style={[t.meta, { flexShrink: 1 }]}>{a.who}</Text>
         {buttons && <View style={{ flexDirection: "row", alignItems: "center", marginLeft: -pad, maxWidth: "100%", flexShrink: 1, minWidth: 0 }}>{buttons}</View>}
       </View>
-      {!!quote && <Pressable accessibilityRole={a.url ? "link" : undefined} disabled={!a.url} onPress={() => a.url && openLinkQuietly(a.url)}
+      {!!quote && <Pressable accessibilityRole={a.url ? "link" : undefined} disabled={!a.url} onPress={e => a.url && openTold(a.url, e)}
         style={{ borderLeftWidth: 2, borderLeftColor: withAlpha(c.foregroundMuted, 0.35), paddingLeft: 8, marginTop: 4 }}>
         <Text style={[t.meta, { color: c.foreground }]}>{`“${quote}”`}</Text>
       </Pressable>}
@@ -165,6 +166,8 @@ function ActionRow({ theme, compact, a, first, navigation, onRow, evidence }: { 
   </View>;
 }
 
+/** A link the message carries: a PR opens beside the message, anything else in the browser. */
+const openTold = (url: string, e?: unknown) => pressLink(url, () => openLinkQuietly(url), e);
 const faceOf = (e: Evidence) => sourceFace(e.source);
 
 /** Where a line goes: its Home row, Dispatch on its issue, or its link. */
