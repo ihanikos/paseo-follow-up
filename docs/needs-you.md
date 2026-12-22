@@ -815,7 +815,7 @@ message I wrote") and that links nothing is refused, with the way out in the sam
 
 ### A text the developer sends or pastes
 
-`an-ask-carries-its-text`: `needs_you`, `ask_question` and a blocked task's `update_obligation` take `text`, a message or
+`an-ask-carries-its-text` (invariant 1213): `needs_you`, `ask_question` and a blocked task's `update_obligation` take `text`, a message or
 note the developer sends or pastes themselves (`shared/ask-text.ts`).
 
 - **Kept whole.** Line breaks and indents stay; only blank lines around it go. Over 3,000 characters it is refused, with
