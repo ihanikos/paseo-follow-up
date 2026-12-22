@@ -403,6 +403,12 @@ const DIRECTORY_MS = 20_000;
 const ANSWERS_HEARD_MAX = 20;
 /** What a turn asks, from its needs_you record. */
 const asIts = (r: NeedsYouRecord | null): Pick<TurnSources, "agent" | "askedAt" | "questionIds"> => ({ agent: r?.call ?? null, ...(r ? { askedAt: new Date(r.at).toISOString(), questionIds: r.questionIds ?? [] } : {}) });
+/** How many agents' parents are looked up at once. */
+const PARENTS_AT_ONCE = 8;
+async function eachAtOnce<T>(items: readonly T[], work: (item: T) => Promise<void>): Promise<void> {
+  const queue = items.values();
+  await Promise.all(Array.from({ length: PARENTS_AT_ONCE }, async () => { for (const item of queue) await work(item); }));
+}
 const stub = (a: InboxAgent): AgentInfo => ({ id: a.id, workspaceId: a.workspaceId, parentAgentId: a.parentAgentId ?? null, title: null, status: "", archivedAt: null, updatedAt: null, lastUserMessageAt: null, requiresAttention: false, attentionReason: null });
 const one = (text: string, max = 140) => { const line = text.replace(/\s+/g, " ").trim(); return line.length > max ? `${line.slice(0, max - 1)}…` : line; };
 const lastLine = (text: string) => one(text.split(/\n+/).map(l => l.trim()).filter(Boolean).at(-1) ?? "");
@@ -424,11 +430,11 @@ export class Inbox {
     const [agents, workspaces] = await Promise.all([this.o.directory.agents(), this.o.directory.workspaces()]);
     const byId = new Map(agents.map(a => [a.id, a]));
     const parents = new Map<string, ReturnType<typeof inboxParent>>();
-    await Promise.all(agents.map(async a => {
+    await eachAtOnce(agents, async a => {
       if (!a.parentAgentId || a.archivedAt) return;
       const parent = byId.get(a.parentAgentId);
       parents.set(a.id, !parent && a.parentServerId ? (await this.lookupParent(a)).kind : inboxParent(a, parent));
-    }));
+    });
     return { agents, workspaces, parents };
   }
   /** One directory read at a time, capped so a silent daemon can't keep it in flight forever. */
@@ -1291,12 +1297,11 @@ export class Inbox {
   async start(): Promise<void> {
     if (!await this.on()) return;
     const agents = await this.o.directory.agents();
-    const roots: { agent: AgentInfo; root: Root }[] = [];
     // §2.5: archived agents are gone and closed ones without a flag stay hidden, so neither is imported.
-    for (const agent of agents.filter(a => !a.archivedAt && a.status !== "closed")) {
-      const root = await this.root(agent);
-      if (!root.subagent && root.rootId === agent.id) roots.push({ agent, root });
-    }
+    const open = agents.filter(a => !a.archivedAt && a.status !== "closed");
+    const found = new Map<string, Root>();
+    await eachAtOnce(open, async agent => { found.set(agent.id, await this.root(agent)); });
+    const roots = open.map(agent => ({ agent, root: found.get(agent.id)! })).filter(({ agent, root }) => !root.subagent && root.rootId === agent.id);
     const now = this.now();
     const at = this.iso();
     const cards = new Map<string, StartupCard>();
@@ -1661,8 +1666,9 @@ export class Inbox {
     for (const a of agents) {
       if (a.archivedAt) continue;
       const kind = parents.get(a.id);
-      if (kind === "subagent") continue;
-      roots.set(a.id, { agent: this.withLiveStatus(a), delegatedFrom: kind === "delegated" ? a.parentAgentId : null });
+      // An alert raised while the parent's lookup was unanswered is the child's own: it keeps its row until handled.
+      if (kind === "subagent" && !state.entries[a.id]?.needs) continue;
+      roots.set(a.id, { agent: this.withLiveStatus(a), delegatedFrom: kind === "independent" || !kind ? null : a.parentAgentId });
     }
     const rootsPer = new Map<string, number>();
     for (const { agent } of roots.values()) if (agent.workspaceId) rootsPer.set(agent.workspaceId, (rootsPer.get(agent.workspaceId) ?? 0) + 1);
