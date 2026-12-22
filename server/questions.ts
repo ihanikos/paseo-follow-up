@@ -419,7 +419,7 @@ export function needsYouLinks(call: { kind: string; ask: string; context?: strin
   if (w && (pointedQuestions(call, w.questions).length || taskCardsFor(call, w.questions, at.turnStartedAt ?? null).length)) return {};
   const shown = at.cards === false ? [] : w?.shownCards ?? [];
   const ask = { question: call.ask, background: call.context, options: call.decisions?.flatMap(d => [{ label: d.question }, ...(d.options ?? [])]) };
-  const found = askLinksFor({ prs: w?.prs ?? [], obligations: w?.obligations ?? [] }, { words: [call.ask, call.context, ...(ask.options ?? []).flatMap(o => [o.label, "consequence" in o ? o.consequence : null])], given: call.links?.map(l => l.pr ? { url: prKeyUrl(l.pr) ?? undefined } : l) });
+  const found = askLinksFor({ prs: w?.prs ?? [], obligations: w?.obligations ?? [] }, { words: [call.ask, call.context, ...(ask.options ?? []).flatMap(o => [o.label, "consequence" in o ? o.consequence : null])], given: call.links?.map(l => l.pr ? { url: prKeyUrl(l.pr) ?? undefined } : l), allPages: pointsAtLinks(pointsOutside(ask)) });
   const links: NeedsYouLink[] = [...linksFor<NeedsYouLink>(ask, call.links, { cards: shown, agentId, canShow: at.cards !== false && at.canShow !== false && !!w, found, text: call.text }), ...found.links];
   return links.length ? { links: links.map(l => ({ ...l, label: l.label ?? shown.find(c => c.id === l.card)?.title ?? (l.card ? "Card" : l.url ?? "Link") })) } : {};
 }

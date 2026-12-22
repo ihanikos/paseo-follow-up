@@ -11,7 +11,7 @@ const rpc = (name, input) => ({ rpc: name, input });
 const msg = text => ({ item: { type: "assistant_message", text } });
 const pull = (repo, n) => `https://github.com/acme/${repo}/pull/${n}`;
 const CASES = [
-  { key: "ask-refs-task", title: "Sandbox reviews", minute: 206, links: 4, ask: "Get Dana to approve acme-sandbox #83, #84, #85 (links below), then put the merge label on #85 only",
+  { key: "ask-refs-task", title: "Sandbox reviews", minute: 206, links: 7, ask: "Get Dana to approve acme-sandbox #83, #84, #85 (links below), then put the merge label on #85 only",
     evidence: `All three are green and wait for a review: ${[83, 84, 85].map(n => pull("acme-sandbox", n)).join(" , ")}` },
   { key: "ask-refs-shared", title: "Menu reviews", minute: 207, links: 2, chips: true, ask: "Approve #83 in both repositories (links below)", evidence: `${pull("acme-menu", 83)} and ${pull("acme-kitchen", 83)}` },
   { key: "ask-refs-action", title: "Sandbox label", minute: 208, links: 1, ask: "Put the merge label on acme-sandbox #85", action: true, evidence: `Waits for ${pull("acme-sandbox", 85)}` },
@@ -24,7 +24,7 @@ export default {
   states: () => CASES.map(s => ({ key: s.key, title: s.title, minute: s.minute, prompt: `Look after the reviews: ${s.title}.`, steps: [rpc("follow.enroll", { goal: s.title }),
     rpc("follow.obligation", { title: s.title === "Sandbox label" ? "Sandbox cleanup" : `Reviews for ${s.title.split(" ")[0].toLowerCase()}`, status: s.action ? "waiting" : "blocked", ...(s.action ? {} : { need: "action", ask: s.ask }), evidence: s.evidence, enable_follow_up: false }),
     msg("The PRs are open and green."),
-    rpc("follow.needs-you", { kind: "action", ask: s.ask })] })),
+    ...(s.action ? [rpc("follow.needs-you", { kind: "action", ask: s.ask })] : [])] })),
   run: ({ shoot }) => shots({ shoot }),
 };
 
@@ -53,8 +53,12 @@ async function shots({ shoot }) {
         } else await openHomeRow(page, s.title);
       }
       const links = page.locator('a[href*="/pull/8"], [role="link"][aria-label^="Open acme-"]').filter({ visible: true });
-      await links.first().waitFor({ timeout: 60_000 }); await page.waitForTimeout(1000);
-      const all = (await Promise.all((await links.all()).map(l => l.boundingBox()))).filter(Boolean);
+      await links.first().waitFor({ timeout: 60_000 });
+      if (view !== PHONE) await page.mouse.move(view.width * 0.45, 6); // off the row, or its hover card opens over the pane
+      // The page settles after its first reads: the boxes count once three readings agree.
+      const read = async () => (await Promise.all((await links.all()).map(l => l.boundingBox()))).filter(Boolean);
+      let all = [];
+      for (let same = 0, i = 0; same < 3; i++) { if (i > 60) throw new Error(`${name} never settles`); await page.waitForTimeout(500); const now = await read(); same = JSON.stringify(now) === JSON.stringify(all) ? same + 1 : 0; all = now; }
       if (all.length < s.links) throw new Error(`${name} draws ${all.length} of ${s.links} links`);
       if (await page.evaluate(() => document.documentElement.scrollWidth) > page.viewportSize().width) throw new Error(`${name} scrolls sideways`);
       const width = page.viewportSize().width;

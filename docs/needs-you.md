@@ -826,7 +826,7 @@ it is, whatever the agent linked. No GitHub read is made for it.
   `afterPrs`, the workspace's PRs, and, only for a number none of those has, what the workspace's other tasks link.
 - **Never a guess.** A number that fits two repositories links nowhere in the text; each one it could be stands under the ask.
 - **Chips.** A link the text doesn't name is a chip with its repository's name (`ChangeChips`, `client/ask-refs.tsx`). A
-  tracked PR that merged or closed is history and gets none. A link the text names has no chip.
+  tracked PR that merged or closed is history and gets none. A link the text names has no chip, unless the text says links are below: then every one stands there, a tracked PR's too.
 - **When.** A blocked task's card reads them on every `syncTaskQuestions`, which the store runs on load, so a task stored
   before this has them too. The task's own `links` stay what its agent gave; new evidence on the same ask keeps the old
   one's links. A question and a `needs_you` ask get them when asked.

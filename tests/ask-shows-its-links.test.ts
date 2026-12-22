@@ -5,7 +5,7 @@ import { askQuestion, needsYouLinks, settleTaskAsks, syncTaskQuestions } from ".
 import { updateObligation } from "../server/obligations";
 import { TelegramDecisions } from "../server/telegram-decisions";
 import { slackText } from "../server/slack-text";
-import { refsNamed, type Change } from "../shared/change-refs";
+import { changeOfUrl, refsNamed, type Change } from "../shared/change-refs";
 import { linkify } from "../shared/links";
 import { pointsOutside } from "../shared/points-at";
 import { askPrs } from "../shared/presentation";
@@ -35,10 +35,18 @@ test("the live shape: links in the task's evidence make every number in its ask 
   const q = w.questions[0]!;
   assert.deepEqual(q.links.map(l => [l.label, l.url]), URLS.map((u, i) => [`acme-sandbox #${83 + i}`, u]));
   assert.deepEqual(linksIn(q.question, w, q.links), LINKED);
-  // Named in the text, so nothing repeats under it; a link the text doesn't name stays as a chip.
-  assert.deepEqual(questionText(q.question, q.links, false, askPrs(w.prs, q.links).changes).below, []);
+  // "(links below)": they stand there too, though each number is a link in the words.
+  assert.deepEqual(questionText(q.question, q.links, false, askPrs(w.prs, q.links).changes).below, q.links);
+  // The workspace's own PRs as well.
+  const ours = workspace({ prs: [83, 84, 85].map(n => tracked("acme-sandbox", n)) });
+  updateObligation(ours, blocked({ evidence: "Green." }));
+  syncTaskQuestions(ours, clock);
+  assert.deepEqual(ours.questions[0]!.links.map(l => changeOfUrl(l.url)?.number), [83, 84, 85], "through the workspace's own PR links, Graphite's here");
+  // Words that don't send the reader below: a named link isn't repeated; one the text doesn't name stays as a chip.
+  const plain = ASK.replace(" (links below)", "");
+  assert.deepEqual(questionText(plain, q.links, false, askPrs(w.prs, q.links).changes).below, []);
   const extra = [...q.links, { url: url("menu", 7), label: "menu #7" }];
-  assert.deepEqual(questionText(q.question, extra, false, askPrs(w.prs, extra).changes).below, [extra[3]]);
+  assert.deepEqual(questionText(plain, extra, false, askPrs(w.prs, extra).changes).below, [extra[3]]);
 });
 
 test("the same ask with no link anywhere is refused, and the reply says what to add", () => {

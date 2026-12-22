@@ -44,7 +44,8 @@ export function askLinksFor(w: Pick<Workspace, "prs" | "obligations">, ask: {
   if (lost) { const again = refsNamed(words, wide); refs = refs.map((r, i) => r.among.length ? r : again[i] ?? r); }
   const named = refs.flatMap(r => r.found ?? []), namedKeys = new Set(named.map(changeKey));
   const show = uniqueChanges([
-    ...named.filter(c => !byKey.has(changeKey(c))),
+    // Said to stand below: a tracked PR too, though its number is a link in the words.
+    ...named.filter(c => ask.allPages || !byKey.has(changeKey(c))),
     // A PR that ended is history in the evidence, unless the words name it.
     ...[...own, ...after].filter(c => !namedKeys.has(changeKey(c)) && !ended(byKey.get(changeKey(c)))),
     // "#83" that fits several: no guess, so each is there to open.

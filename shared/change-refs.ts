@@ -68,8 +68,12 @@ export function refsNamed(text: string, known: readonly Change[]): NamedRef[] {
   return out;
 }
 
+/** "(links below)", "the PRs I listed below": the words send the reader under the text, so every link stands there. */
+const LINKS_UNDER = /\b(?:links?|linked|urls?|PRs?|MRs?|requests?|issues?|tickets?)\b[^.?!()\n]{0,30}\bbelow\b/i;
+
 /** The links `text` doesn't name: one that only says which PR or issue it is goes when the text names, and so links, the same one. */
 export function unnamedLinks<L extends { url?: string | null; label?: string | null }>(text: string, links: readonly L[], known: readonly Change[]): L[] {
+  if (LINKS_UNDER.test(text)) return [...links];
   const named = new Set(known.length ? refsNamed(text, known).flatMap(r => r.found ? [changeKey(r.found)] : []) : []);
   return links.filter(l => { const c = named.size ? plainChangeLink(l) : null; return !c || !named.has(changeKey(c)); });
 }

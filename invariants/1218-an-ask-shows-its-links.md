@@ -5,7 +5,8 @@
    - **Never a guess**: a number that fits two repositories links nowhere in the text; each one it could be is a chip
      with its repository's name (`refsNamed`, `shared/change-refs.ts`).
    - **"Links below" is true or refused**: it passes when every PR the ask names is found, and otherwise the refusal
-     names the missing ones and the `links` to pass. A "below" that compares or places ("below 50 ms") never counts.
+     names the missing ones and the `links` to pass. The links then stand under the ask, also when
+     its words link the same numbers. A "below" that compares or places ("below 50 ms") never counts.
    - **Every ask, every surface**: a task's ask, a question and `needs_you`; the panel, the chat card, Home, Catch up, a
      phone, Telegram and Slack. A task stored before this gets them when it is shown, without its agent writing again.
    2026-12-22, the developer, on an ask that said "(links below)" with none there: "What's 'below'???". Guarded by
