@@ -1,1 +1,1 @@
-- Follow-up's memory no longer creeps up over days: it lets go of PRs, merge requests and workspaces you're done with.
+- Follow-up no longer keeps finished PRs, merge requests and workspaces in memory until it restarts.
