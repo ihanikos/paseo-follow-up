@@ -2,7 +2,7 @@
 // a DM names the member. Against the local fake; every id, name and token is invented.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { CODE_TRIES, CODE_TTL_MS, codeIn, SlackChannel, type SlackMessage } from "../server/slack";
 import { slackApi } from "../server/slack-api";
@@ -13,6 +13,7 @@ import { slackPasteSchema, slackStatusSchema } from "../shared/channel";
 import { dmEvent, FAKE_APP, FAKE_BOT_USER, FAKE_DEVELOPER, FAKE_TEAM, fakeSlack, type FakeSlack } from "./support/fake-slack";
 import { tempDir } from "./support/store-temp-dir";
 import { until } from "./support/until";
+import { inTurn } from "../client/in-turn";
 
 type T = { after(fn: () => unknown): void };
 const OTHER = "U0OTHER0099";
@@ -50,7 +51,7 @@ test("slack setup, start to end: two pastes connect by themselves, the code in a
   assert.equal(first.tokens.pages.appLevelTokens, "https://api.slack.com/apps", "no app id yet: the list of apps");
 
   const app = await r.channel.paste(`  ${r.fake.appToken}\n`, "app");
-  assert.deepEqual(app, { box: "app", moved: false, ok: true, retry: false, problem: null, fix: null });
+  assert.deepEqual(app, { box: "app", moved: false, ok: true, retry: false, problem: null, fix: null, other: null });
   const half = await r.channel.status();
   assert.deepEqual([half.connected, half.tokens.app, half.tokens.bot], [false, "checked", "empty"]);
   assert.equal(half.tokens.pages.oauth, `https://api.slack.com/apps/${FAKE_APP}/oauth`, "the app token names its app: the links go to its own pages");
@@ -168,6 +169,127 @@ test("slack setup: a token of another app waits for its own pair while the worki
   assert.deepEqual((await r.files()).filter(([f]) => f.endsWith("token")), before.filter(([f]) => f.endsWith("token")));
   assert.equal(r.fake.sockets.length, sockets);
   assert.equal(await r.channel.appToken(), r.fake.appToken);
+});
+
+/** A second app in the same workspace: both its tokens work. */
+const OTHER_APP = { app: `xapp-1-A0ELSEW001-2222222222-${"c".repeat(40)}`, bot: `xoxb-1111111111-3333333333-${"k".repeat(24)}` };
+const twoApps = async (t: T) => {
+  const r = await rig(t);
+  r.fake.push("events_api", dmEvent(await r.connect()));
+  await until(async () => (await r.channel.status()).user === FAKE_DEVELOPER, "the member");
+  r.fake.accept(OTHER_APP.app); r.fake.acceptBot(OTHER_APP.bot, "U0ELSEB0T1");
+  const pair = async () => [await r.channel.appToken(), await r.channel.botToken()];
+  const boxes = async () => { const s = await r.channel.status(); return [s.tokens.app, s.tokens.bot]; };
+  return { ...r, pair, boxes, mine: [r.fake.appToken, r.fake.botToken], theirs: [OTHER_APP.app, OTHER_APP.bot] };
+};
+
+test("slack setup: over a working line, one of its own tokens never pairs with a waiting one of another app, and it says so", async t => {
+  const r = await twoApps(t);
+  assert.equal((await r.channel.paste(OTHER_APP.bot, "bot")).other, null, "alone it only waits");
+  const app = slackPasteSchema.parse(await r.channel.paste(r.fake.appToken, "app"));
+  assert.equal(app.ok, true);
+  assert.match(app.other!.problem, /Bot token is from another app/);
+  assert.deepEqual([await r.pair(), await r.boxes()], [r.mine, ["kept", "kept"]]);
+  await r.channel.paste(OTHER_APP.app, "app");
+  const bot = await r.channel.paste(r.fake.botToken, "bot");
+  assert.match(bot.other!.problem, /App-level token is from another app/);
+  assert.deepEqual([await r.pair(), await r.boxes()], [r.mine, ["kept", "kept"]]);
+  assert.equal((await r.channel.status()).user, FAKE_DEVELOPER);
+  // Both of the other app's: that is a change of app, whichever comes first.
+  await r.channel.paste(OTHER_APP.bot, "bot");
+  assert.equal((await r.channel.paste(OTHER_APP.app, "app")).other, null);
+  assert.deepEqual(await r.pair(), r.theirs);
+});
+
+test("slack setup: a kept token that no longer works never locks out a new pair", async t => {
+  // The app's own bot token refused: a reinstall may bring another bot. In either order, and with the app token pasted first by itself.
+  for (const order of [["bot", "app"], ["app", "bot", "app"]] as const) {
+    const r = await twoApps(t);
+    r.fake.fail("auth.test", { error: "token_revoked" });
+    await assert.rejects(r.channel.withApi(api => api.authTest()));
+    for (const box of order) {
+      const said = await r.channel.paste(box === "app" ? r.fake.appToken : OTHER_APP.bot, box);
+      assert.deepEqual([said.ok, said.other], [true, null]);
+      if (order.length === 3 && box === "app" && await r.channel.botToken() === r.fake.botToken) assert.equal((await r.boxes())[1], "refused", "a new app token doesn't mend the bot token");
+    }
+    assert.deepEqual(await r.pair(), [r.fake.appToken, OTHER_APP.bot]);
+  }
+  // The app token refused: its bot still works, and a new app token goes in.
+  const a = await twoApps(t);
+  a.fake.fail("apps.connections.open", { error: "invalid_auth" });
+  a.fake.disconnect();
+  await until(async () => (await a.channel.status()).transport.state === "unauthorized", "the app token refused");
+  await a.channel.paste(OTHER_APP.app, "app");
+  assert.equal((await a.channel.paste(a.fake.botToken, "bot")).other, null);
+  assert.deepEqual(await a.pair(), [OTHER_APP.app, a.fake.botToken]);
+  // The kept pair is of two apps (nothing gets delivered): the right bot token goes in beside the line's own app token.
+  const u = await twoApps(t);
+  u.fake.fail("chat.postMessage", { error: "channel_not_found" });
+  await assert.rejects(u.channel.withApi(api => api.postMessage({ channel: "D0ACMEDM01", text: "hi" }), FAKE_DEVELOPER));
+  await u.channel.paste(OTHER_APP.bot, "bot");
+  assert.equal((await u.channel.paste(u.fake.appToken, "app")).other, null);
+  assert.deepEqual(await u.pair(), [u.fake.appToken, OTHER_APP.bot]);
+});
+
+test("slack setup: Change drops a token that waits for its pair, and only that", async t => {
+  const fresh = await rig(t);
+  fresh.fake.accept(OTHER_APP.app);
+  await fresh.channel.paste(OTHER_APP.app, "app");
+  await fresh.channel.forget("app");
+  assert.deepEqual([(await fresh.channel.status()).tokens.app, slackAppMade((await fresh.channel.status()).tokens)], ["empty", false]);
+  await fresh.channel.paste(fresh.fake.botToken, "bot");
+  assert.equal((await fresh.channel.status()).connected, false, "the dropped one never pairs");
+  await fresh.channel.paste(fresh.fake.appToken, "app");
+  assert.equal(await fresh.channel.appToken(), fresh.fake.appToken);
+
+  const r = await twoApps(t), sockets = r.fake.sockets.length;
+  for (const [box, token] of [["app", OTHER_APP.app], ["bot", OTHER_APP.bot]] as const) {
+    await r.channel.paste(token, box);
+    assert.deepEqual(await r.boxes(), box === "app" ? ["checked", "empty"] : ["empty", "checked"]);
+    await r.channel.forget(box);
+    assert.deepEqual([await r.boxes(), await r.pair()], [["kept", "kept"], r.mine]);
+    await r.channel.forget(box); // nothing waits: nothing changes
+  }
+  assert.deepEqual([r.fake.sockets.length, r.fake.open(), (await r.channel.status()).connected], [sockets, 1, true], "the working line never moved");
+});
+
+test("slack setup: a line saved without an app id knows its own app's new token", async t => {
+  const r = await twoApps(t);
+  await r.channel.stop();
+  const file = join(r.dir, "line.json");
+  await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, "utf8")), app: null }));
+  const again = r.make(); // not started: Slack never says hello to it
+  assert.deepEqual((await again.status()).tokens.app, "kept");
+  const renewed = `xapp-1-${FAKE_APP}-4444444444-${"d".repeat(40)}`;
+  r.fake.accept(renewed);
+  assert.equal((await again.paste(renewed, "app")).ok, true);
+  const s = await again.status();
+  assert.deepEqual([s.tokens.app, s.tokens.bot, s.app, s.user], ["kept", "kept", FAKE_APP, FAKE_DEVELOPER]);
+  assert.deepEqual([await again.appToken(), await again.botToken()], [renewed, r.fake.botToken]);
+});
+
+test("slack setup: a paste into the second box right after the first loses neither check, and they go one after the other", async () => {
+  const ran: string[] = [];
+  let free = () => {}, busy = 0;
+  const turns = inTurn<"app" | "bot">(async box => {
+    assert.equal(++busy, 1, "never two at once");
+    ran.push(box);
+    if (box === "app") await new Promise<void>(resolve => { free = resolve; });
+    busy--;
+  }, 15);
+  turns.later("app", true); turns.later("app", true); turns.later("bot", true);
+  await until(() => ran.length === 1, "the first check");
+  turns.now("bot"); // Enter while its check waits its turn
+  free();
+  await until(() => ran.includes("bot"), "the second box's check");
+  assert.equal(ran[0], "app");
+  const count = ran.length;
+  turns.later("app", true); turns.stop();
+  turns.later("bot", false);
+  turns.now("bot");
+  await until(() => ran.length > count, "one more");
+  assert.equal(ran.at(-1), "bot", "a stopped clock starts nothing");
+  assert.equal(ran.filter(b => b === "app").length, 1);
 });
 
 test("slack setup: a token revoked later says which one, and a new one brings the line back with its member", async t => {

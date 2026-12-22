@@ -18,6 +18,7 @@ import { slackActRpc, slackStatusRpc, slackTokenRpc } from "../shared/contracts"
 import type { SlackPaste, SlackStatus } from "../shared/channel";
 import type { SlackBackoffReason } from "../shared/slack";
 import { slackAppMade } from "../shared/slack-steps";
+import { inTurn } from "./in-turn";
 
 const KEY = ["follow-up", "slack-status"] as const;
 /** While something is about to change by itself (connecting, waiting for the code), and while the line retries. */
@@ -130,7 +131,7 @@ export function SlackSettings({ theme, compact }: { theme: Theme; compact: boole
             <Text style={t.meta}>{tr("slack.voice")}</Text>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
               <Button theme={theme} compact={compact} kind="danger" title={tr("slack.disconnect")} loading={change.isPending} onPress={() => change.mutate({ action: "disconnect" })} testID="slack-disconnect" />
-              <Text style={[t.meta, { flexShrink: 1 }]}>{tr("slack.disconnectHint")}</Text>
+              <Text style={[t.meta, { flex: 1, minWidth: 0 }]}>{tr("slack.disconnectHint")}</Text>
             </View>
           </View>}
         </View>}
@@ -217,24 +218,31 @@ function TokenBoxes({ kit, s, broken }: { kit: Kit; s: SlackStatus; broken: bool
   const cache = useQueryClient();
   const [values, setValues] = useState<Record<Box, string>>({ app: "", bot: "" });
   const [checking, setChecking] = useState<Box | null>(null);
-  const [said, setSaid] = useState<Record<Box, SlackPaste | { failed: string } | null>>({ app: null, bot: null });
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
-  const check = async (box: Box, value: string) => {
-    if (checking || !value.trim()) return;
+  const [said, setSaid] = useState<Record<Box, Partial<SlackPaste> | { failed: string } | null>>({ app: null, bot: null });
+  // The newest text of each box, for a check that waited its turn; empty once the card is gone.
+  const held = useRef<Record<Box, string>>({ app: "", bot: "" });
+  const hold = (box: Box, value: string) => { held.current[box] = value; setValues(now => ({ ...now, [box]: value })); };
+  const check = async (box: Box) => {
+    const value = held.current[box];
+    if (!value.trim()) return;
     setChecking(box); setSaid(now => ({ ...now, [box]: null }));
     try {
       const { paste, status } = await send({ text: value, box });
-      if (!paste.retry) setValues(now => ({ ...now, [box]: "" }));
+      if (!paste) return;
+      if (!paste.retry) hold(box, "");
       // A token for the other box that didn't work is explained where it was pasted.
-      setSaid(now => ({ ...now, [box]: paste, ...(paste.moved && paste.ok ? { [paste.box]: null } : {}) }));
+      setSaid(now => ({ ...now, [box]: paste, ...(paste.moved && paste.ok ? { [paste.box]: null } : {}), ...(paste.other ? { [paste.box === "app" ? "bot" : "app"]: { ok: false, ...paste.other } } : {}) }));
       cache.setQueryData(KEY, status);
     } catch (e) { setSaid(now => ({ ...now, [box]: { failed: errorText(e) } })); } finally { setChecking(null); }
   };
-  const type = (box: Box, value: string) => {
-    setValues(now => ({ ...now, [box]: value }));
-    if (timer.current) clearTimeout(timer.current);
-    if (value.trim().length >= CHECK_FROM) timer.current = setTimeout(() => void check(box, value), CHECK_MS);
+  const checkNow = useRef(check); checkNow.current = check;
+  const [turns] = useState(() => inTurn<Box>(box => checkNow.current(box), CHECK_MS));
+  useEffect(() => () => { turns.stop(); held.current = { app: "", bot: "" }; }, [turns]);
+  const type = (box: Box, value: string) => { hold(box, value); turns.later(box, value.trim().length >= CHECK_FROM); };
+  /** Drops an accepted token that waits for its pair, in the worker too: its box is back, and a kept token stays kept. */
+  const forget = async (box: Box) => {
+    try { const { status } = await send({ text: null, box }); setSaid(now => ({ ...now, [box]: null })); cache.setQueryData(KEY, status); }
+    catch (e) { pushToast("error", tr("slack.saveFailed", { why: errorText(e) })); }
   };
   const box = (id: Box) => {
     const state = s.tokens[id], answer = said[id], other = id === "app" ? "bot" : "app";
@@ -245,14 +253,15 @@ function TokenBoxes({ kit, s, broken }: { kit: Kit; s: SlackStatus; broken: bool
     return <View key={id} style={{ gap: 6 }} testID={`slack-box-${id}`}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <Text style={[t.body, { color: c.foreground }]}>{label}</Text>
-        {state === "checked" && <><Icon name="Check" size={13} color={readable(c.statusSuccess, c)} /><Text style={[t.meta, { color: readable(c.statusSuccess, c) }]}>{tr("slack.setup.good")}</Text></>}
+        {state === "checked" && <><Icon name="Check" size={13} color={readable(c.statusSuccess, c)} /><Text style={[t.meta, { color: readable(c.statusSuccess, c) }]}>{tr("slack.setup.good")}</Text>
+          <Button theme={theme} compact={compact} kind="ghost" title={tr("slack.setup.change")} accessibilityLabel={`${tr("slack.setup.change")}: ${label}`} disabled={checking !== null} onPress={() => void forget(id)} testID={`slack-change-${id}`} /></>}
       </View>
       {state !== "checked" && <>
         <Text style={t.meta}>{tr(`slack.setup.${id}Hint`)} <Link kit={kit} title={tr(s.tokens.pages.appLevelTokens === s.tokens.pages.oauth ? "slack.setup.apps" : `slack.setup.${id}Page`)} url={url} /></Text>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8, maxWidth: compact ? undefined : 520 }}>
-          <Field accessibilityLabel={label} value={values[id]} onChangeText={v => type(id, v)} onSubmitEditing={() => void check(id, values[id])} placeholder={tr(`slack.setup.${id}Shape`)} placeholderTextColor={c.foregroundMuted}
-            secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" spellCheck={false} editable={checking === null} maxLength={4000} style={[fieldStyle(kit), wrong ? { borderColor: c.statusDanger } : null]} />
-          {again && <Button theme={theme} compact={compact} title={tr("slack.setup.retry")} onPress={() => void check(id, values[id])} />}
+          <Field accessibilityLabel={label} value={values[id]} onChangeText={v => type(id, v)} onSubmitEditing={() => turns.now(id)} placeholder={tr(`slack.setup.${id}Shape`)} placeholderTextColor={c.foregroundMuted}
+            secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" spellCheck={false} editable={checking !== id} maxLength={4000} style={[fieldStyle(kit), wrong ? { borderColor: c.statusDanger } : null]} />
+          {again && <Button theme={theme} compact={compact} title={tr("slack.setup.retry")} onPress={() => turns.now(id)} />}
         </View>
       </>}
       <View accessibilityLiveRegion="polite">

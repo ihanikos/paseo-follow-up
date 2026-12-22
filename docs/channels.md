@@ -361,9 +361,13 @@ transfer and Report an issue. Disconnect deletes them.
   `readToken` tells them apart by their prefix, so the wrong box is fine. The answer is data: which box it belongs in,
   whether it works, and otherwise what is wrong and how to fix it (`explainSlackError`), never what was pasted. An
   accepted token waits in the worker's memory until its pair is whole; then both are kept and the line connects by
-  itself. Over a working line, a new token of the same app (or the same bot) is its own pair. Anything refused, and
-  half a pair of another app, leaves the working line as it was. The client sends it with a plain call, since a React
-  Query mutation would keep it, and empties the box with the answer. Only a person can call it (agents have the files).
+  itself. Change beside an accepted token drops it again (`text` null, `SlackChannel.forget`). Over a working line, a new
+  token of the same app (or the same bot) is its own pair. Anything refused, and half a pair of another app, leaves the
+  working line as it was: a waiting token of another app is dropped when one of the line's own arrives, and `other` says
+  so, unless Slack refused the kept one or can't deliver with the kept pair; then the new pair goes in.
+  The client sends it with a plain call, since a React Query mutation would keep it, and empties the box with the
+  answer. The boxes check one after the other, each on its own clock (`client/in-turn.ts`), so a paste into the second
+  never drops the first's. Only a person can call it (agents have the files).
 - **Two secret files** (`slack_act` `connect`), for an agent: `request_secrets` asks for `SLACK_APP_TOKEN` and
   `SLACK_BOT_TOKEN`, and connect takes the paths it wrote. Each is read once, only from a regular file under Paseo's
   secrets folder, in the token's shape.

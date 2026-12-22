@@ -2355,7 +2355,7 @@ export default function contribute(host: PluginServerContext) {
     return line.disconnect();
   });
   // Settings' two boxes: the text goes to the line for this one call and is never logged or answered back.
-  handle(rpc.slackTokenRpc, async ({ text, box }) => { const line = await slackOn(); const paste = await line.paste(text, box); line.start(); return { paste, status: await line.status() }; });
+  handle(rpc.slackTokenRpc, async ({ text, box }) => { const line = await slackOn(); const paste = text === null ? (await line.forget(box), null) : await line.paste(text, box); line.start(); return { paste, status: await line.status() }; });
   // slack_send (docs/channels.md#slack-conversation): in the thread of the developer's newest DM, once per key. A reply
   // in that thread goes back to the agent that sent it; the Assistant's to the Assistant.
   handle(rpc.slackSendRpc, async ({ text, key }, context) => {

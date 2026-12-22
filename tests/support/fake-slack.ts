@@ -39,6 +39,8 @@ export type FakeSlack = {
   posts(): Call[];
   /** Another app-level token that works too (a second app). */
   accept(appToken: string): void;
+  /** Another bot token in the same workspace that works too: `userId` is its bot (a second app's, or this app's after a reinstall). */
+  acceptBot(botToken: string, userId: string): void;
   /** What the bot token may do, as auth.test's x-oauth-scopes header says it. */
   scopes: string[];
   /** Host a file; returns its url_private_download. scope: false answers as an app without files:read (a sign-in page); lie: no content-length. */
@@ -82,7 +84,7 @@ export async function fakeSlack({ port: wanted = 0 }: { port?: number } = {}): P
   const calls: Call[] = [];
   const sockets: Socket[] = [];
   const failures = new Map<string, { how: { error?: string; status?: number; retryAfter?: number }; count: number }>();
-  const appTokens = new Set([appToken]);
+  const appTokens = new Set([appToken]), botTokens = new Map([[botToken, FAKE_BOT_USER]]);
   const slowed = new Map<string, number>();
   let closing = false, revoked = false, hold = false, ts = 1_700_000_000;
   const raw = new Set<Duplex>();
@@ -121,14 +123,14 @@ export async function fakeSlack({ port: wanted = 0 }: { port?: number } = {}): P
       if (f.how.status) return reply(res, f.how.status, { ok: false, error: f.how.error ?? "ratelimited" }, f.how.retryAfter ? { "retry-after": String(f.how.retryAfter) } : {});
       return reply(res, 200, { ok: false, error: f.how.error ?? "internal_error" });
     }
-    if (revoked || (!appTokens.has(token ?? "") && token !== botToken)) return reply(res, 200, { ok: false, error: "invalid_auth" });
+    if (revoked || (!appTokens.has(token ?? "") && !botTokens.has(token ?? ""))) return reply(res, 200, { ok: false, error: "invalid_auth" });
     if (method === "apps.connections.open") {
       if (!appTokens.has(token ?? "")) return reply(res, 200, { ok: false, error: "not_allowed_token_type" });
       const port = (server.address() as AddressInfo).port;
       return reply(res, 200, { ok: true, url: `ws://127.0.0.1:${port}/link/?ticket=${randomUUID()}` });
     }
-    if (token !== botToken) return reply(res, 200, { ok: false, error: "not_allowed_token_type" });
-    if (method === "auth.test") return reply(res, 200, { ok: true, url: "https://acme-example.slack.invalid/", team: FAKE_TEAM.name, team_id: FAKE_TEAM.id, user: "follow-up", user_id: FAKE_BOT_USER, bot_id: "B0ACME0001", is_enterprise_install: false }, { "x-oauth-scopes": scopes.join(",") });
+    if (!botTokens.has(token ?? "")) return reply(res, 200, { ok: false, error: "not_allowed_token_type" });
+    if (method === "auth.test") return reply(res, 200, { ok: true, url: "https://acme-example.slack.invalid/", team: FAKE_TEAM.name, team_id: FAKE_TEAM.id, user: "follow-up", user_id: botTokens.get(token!), bot_id: "B0ACME0001", is_enterprise_install: false }, { "x-oauth-scopes": scopes.join(",") });
     if (method === "chat.postMessage") return reply(res, 200, { ok: true, channel: body.channel, ts: `${++ts}.000100`, message: { text: body.text, ts: `${ts}.000100` } });
     if (method === "chat.update") return reply(res, 200, { ok: true, channel: body.channel, ts: body.ts, text: body.text });
     return reply(res, 200, { ok: false, error: "unknown_method" });
@@ -180,6 +182,7 @@ export async function fakeSlack({ port: wanted = 0 }: { port?: number } = {}): P
     revoke() { revoked = true; for (const s of live()) s.close(1000); },
     fail(method, how, count = 1) { failures.set(method, { how, count }); },
     accept(token) { appTokens.add(token); },
+    acceptBot(token, userId) { botTokens.set(token, userId); },
     slow(method, ms) { slowed.set(method, ms); },
     holdHello(on) { hold = on; },
     posts: () => calls.filter(c => c.method === "chat.postMessage" || c.method === "chat.update"),

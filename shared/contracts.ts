@@ -632,8 +632,8 @@ export const slackStatusRpc = defineRpc({ name: "follow.slack-status", input: la
  * disconnect.
  */
 export const slackActRpc = defineRpc({ name: "follow.slack-act", input: lazySchema(() => z.strictObject({ action: z.enum(["connect", "user", "name", "code", "disconnect"]), app_token_file: z.string().trim().min(1).max(4096).optional(), bot_token_file: z.string().trim().min(1).max(4096).optional(), user: z.string().trim().min(1).max(40).optional(), name: z.string().max(200).optional() })), output: slackStatusSchema });
-/** One token from Settings' masked boxes, straight to the worker (docs/channels.md#slack): checked with Slack, never answered back. */
-export const slackTokenRpc = defineRpc({ name: "follow.slack-token", input: lazySchema(() => z.strictObject({ text: z.string().max(4000), box: z.enum(["app", "bot"]) })), output: lazySchema(() => z.object({ paste: slackPasteSchema, status: slackStatusSchema })) });
+/** One token from Settings' masked boxes, straight to the worker (docs/channels.md#slack): checked with Slack, never answered back. `text` null drops the one waiting for its pair. */
+export const slackTokenRpc = defineRpc({ name: "follow.slack-token", input: lazySchema(() => z.strictObject({ text: z.string().max(4000).nullable(), box: z.enum(["app", "bot"]) })), output: lazySchema(() => z.object({ paste: slackPasteSchema.nullable(), status: slackStatusSchema })) });
 /**
  * An agent's message to the developer on Slack (slack_send, docs/channels.md#slack-conversation): mrkdwn, once per
  * `key`, in the thread of the developer's newest DM. A reply in that thread comes back to the sender.

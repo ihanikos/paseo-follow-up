@@ -274,11 +274,11 @@ export class SlackChannel {
     const transport = this.socket.status();
     const refused = connected && transport.state === "unauthorized";
     const name = connected && !refused ? null : l.name ?? await (this.suggested ??= this.o.suggestName?.() ?? Promise.resolve(null)) ?? "";
-    const appId = l.app ?? readToken(app ?? "").appId;
+    const appId = lineApp(l, app);
     const next = this.pasted;
     // A pasted token of another app than the line's needs its own pair; one of the same app needs only itself.
     const appBox = next.app ? "checked" : !app || (next.bot && !this.sameBot(l, next.bot.auth)) ? "empty" : refused ? "refused" : "kept";
-    const botBox = next.bot ? "checked" : !bot || (next.app && next.app.appId !== appId) ? "empty" : this.botRefused ? "refused" : "kept";
+    const botBox = next.bot ? "checked" : !bot || (next.app && !this.sameApp(l, app, next.app)) ? "empty" : this.botRefused ? "refused" : "kept";
     // A kept token worked once, so one Slack no longer knows was revoked: never "it may be cut short".
     const later = (code: string | null | undefined) => code === "invalid_auth" || code === "not_authed" ? "token_revoked" : code ?? "";
     const why = appBox === "refused" ? explainSlackError(later(transport.reason), "app") : botBox === "refused" ? explainSlackError(later(this.botRefused), "bot") : null;
@@ -297,16 +297,19 @@ export class SlackChannel {
       transport: connected ? { ...transport, reason: slackBackoffReason(transport.reason) } : { ...TRANSPORT_OFF, state: "off" },
     };
   }
+  /** Whether a pasted app token is the line's own app's: the kept token itself, or one that names the same app. */
+  private sameApp(l: Line, kept: string | null, next: { token: string; appId: string | null }): boolean { return next.token === kept || (!!next.appId && next.appId === lineApp(l, kept)); }
   private sameBot(l: Line, auth: SlackAuth): boolean { return l.team?.id === auth.team_id && l.bot?.userId === auth.user_id; }
 
   /**
    * One token from Settings' boxes: told apart by its prefix (the wrong box is fine), checked with Slack, and kept once
-   * its pair is whole. The answer is data in plain words, never the token. A refused token changes nothing.
+   * its pair is whole. The answer is data in plain words, never the token. A refused token changes nothing, and over a
+   * line that works, one of its own tokens never pairs with a waiting one of another app: `other` says so.
    */
   async paste(text: string, box: "app" | "bot"): Promise<SlackPaste> {
     const { kind, token, appId } = readToken(text);
     const to = kind === "app" || kind === "bot" ? kind : box;
-    const no = (code: string, retry = false): SlackPaste => ({ box: to, moved: to !== box, ok: false, retry, ...explainSlackError(code, to) });
+    const no = (code: string, retry = false): SlackPaste => ({ box: to, moved: to !== box, ok: false, retry, ...explainSlackError(code, to), other: null });
     if (!token || (kind !== "app" && kind !== "bot")) return no(kind === "user" ? "user_token" : kind === "config" ? "config_token" : "not_a_token");
     if (!(kind === "app" ? APP_TOKEN_SHAPE : BOT_TOKEN_SHAPE).test(token)) return no("invalid_auth");
     let auth: SlackAuth | null = null;
@@ -319,17 +322,32 @@ export class SlackChannel {
     }
     if (auth && (!TEAM_ID.test(auth.team_id) || !auth.bot_id)) return no("not_allowed_token_type");
     if (auth?.scopes && BOT_SCOPES.some(s => !auth.scopes!.includes(s))) return no("missing_scope");
-    await this.locked(async () => {
+    const other = await this.locked(async (): Promise<SlackPaste["other"]> => {
       this.pasted = auth ? { ...this.pasted, bot: { token, auth } } : { ...this.pasted, app: { token, appId } };
-      const l = await this.read(), next = this.pasted;
-      const app = next.app?.token ?? (next.bot && this.sameBot(l, next.bot.auth) ? await this.appToken() : null);
-      const bot = next.bot?.token ?? (next.app?.appId && next.app.appId === l.app ? await this.botToken() : null);
-      if (!app || !bot) return;
+      const l = await this.read(), next = this.pasted, keptApp = await this.appToken(), keptBot = await this.botToken();
+      const ownApp = !!next.app && this.sameApp(l, keptApp, next.app), ownBot = !!next.bot && this.sameBot(l, next.bot.auth);
+      // One is the line's own and the other isn't, so they don't match. The kept one stays, unless it no longer works
+      // (or the kept pair can't deliver): then the new pair goes in, so nobody is locked out.
+      let foreign: "app" | "bot" | null = null;
+      if (next.app && next.bot && keptApp && keptBot && ownApp !== ownBot && !NOT_ITS_DM.has(this.undelivered ?? "")) {
+        if (ownApp && !this.botRefused) { foreign = "bot"; delete next.bot; }
+        else if (ownBot && this.socket.status().state !== "unauthorized") { foreign = "app"; delete next.app; }
+      }
+      const app = next.app?.token ?? (ownBot ? keptApp : null), bot = next.bot?.token ?? (ownApp ? keptBot : null);
+      if (!app || !bot) return null;
       const who = next.bot?.auth ?? { team: l.team!.name, team_id: l.team!.id, user_id: l.bot!.userId };
-      await this.keep(app, bot, who, next.app ? next.app.appId : l.app);
+      // A new app token says nothing about the kept bot token: what Slack last said of it still stands.
+      const still = next.bot ? null : { refused: this.botRefused, undelivered: this.undelivered };
+      await this.keep(app, bot, who, next.app?.appId ?? lineApp(l, keptApp));
+      if (still) { this.botRefused = still.refused; this.undelivered = still.undelivered; }
       this.socket.wake();
+      return foreign && otherApp(foreign);
     });
-    return { box: to, moved: to !== box, ok: true, retry: false, problem: null, fix: null };
+    return { box: to, moved: to !== box, ok: true, retry: false, problem: null, fix: null, other };
+  }
+  /** Drop a pasted token that waits for its pair (Change in Settings). What the line keeps stays as it is. */
+  async forget(box: "app" | "bot"): Promise<void> {
+    await this.locked(async () => { const { ...rest } = this.pasted; delete rest[box]; this.pasted = rest; });
   }
 
   /**
@@ -518,6 +536,12 @@ export class SlackChannel {
   }
 }
 
+/** The line's app id: what Slack's hello said, or (a line that never heard one) the id inside its app token. */
+const lineApp = (l: Line, appToken: string | null): string | null => l.app ?? readToken(appToken ?? "").appId;
+const otherApp = (box: "app" | "bot") => ({
+  problem: `That ${box === "app" ? "App-level token" : "Bot token"} is from another app, so the saved one stays.`,
+  fix: "To use the other app, paste both of its tokens. If the saved one is wrong, disconnect first.",
+});
 const memberHelp = "That isn't a Slack member id (U or W, then letters and digits). In Slack: your profile, the menu, Copy member ID.";
 /** Never waits on the ffmpeg check (a status reply is fast): unknown reads as null until it settles. */
 const aacVoice = (ready: boolean | null): SlackStatus["aacVoice"] => ready === null ? null : ready ? "ready" : "needs-ffmpeg";

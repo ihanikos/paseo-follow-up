@@ -124,9 +124,9 @@ export const slackStatusSchema = lazySchema(() => z.object({
   answer: z.union([z.literal("soon"), z.object({ problem: z.string(), fix: z.string().nullable() })]).nullable(),
   transport: z.object({ state: z.enum(["off", "connected", "backoff", "unauthorized"]), failures: z.number(), lastError: z.string().nullable(), lastOkAt: z.number().nullable(), retryInMs: z.number().nullable(), reason: z.string().nullable().optional() }),
 }));
-/** What became of a token pasted into one of Settings' boxes: the box it belongs in, and what is wrong in plain words. */
-export type SlackPaste = { box: "app" | "bot"; moved: boolean; ok: boolean; retry: boolean; problem: string | null; fix: string | null };
-export const slackPasteSchema = lazySchema(() => z.object({ box: z.enum(["app", "bot"]), moved: z.boolean(), ok: z.boolean(), retry: z.boolean(), problem: z.string().nullable(), fix: z.string().nullable() }));
+/** What became of a token pasted into one of Settings' boxes: the box it belongs in, and what is wrong in plain words. `other`: why the token waiting in the other box was dropped. */
+export type SlackPaste = { box: "app" | "bot"; moved: boolean; ok: boolean; retry: boolean; problem: string | null; fix: string | null; other: { problem: string; fix: string } | null };
+export const slackPasteSchema = lazySchema(() => z.object({ box: z.enum(["app", "bot"]), moved: z.boolean(), ok: z.boolean(), retry: z.boolean(), problem: z.string().nullable(), fix: z.string().nullable(), other: z.object({ problem: z.string(), fix: z.string() }).nullable() }));
 export type SlackStatus = {
   connected: boolean;
   team: { id: string; name: string } | null;

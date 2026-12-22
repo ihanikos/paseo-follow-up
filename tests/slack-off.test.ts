@@ -100,7 +100,7 @@ test("slack-off-means-zero: Settings reads the line's status only while the swit
   assert.match(src, /await send\(\{ text: value, box \}\)/);
   assert.equal([...src.matchAll(/slackTokenRpc/g)].length, 2, "the import and its one use");
   assert.doesNotMatch(src, /mutationFn:[^\n]*(send|text: value)/);
-  assert.match(src, /if \(!paste\.retry\) setValues\(now => \(\{ \.\.\.now, \[box\]: "" \}\)\);/);
+  assert.match(src, /if \(!paste\.retry\) hold\(box, ""\);/);
   assert.match(src, /secureTextEntry/);
   // Setting up never sends anyone to the Assistant.
   assert.doesNotMatch(src, /openAssistant|request_secrets|app_token_file/);

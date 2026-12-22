@@ -1,1 +1,0 @@
-- Slack sets up in Settings: one button creates your app with your name on it, you paste its two tokens into boxes that check them, and a one-time code connects you.

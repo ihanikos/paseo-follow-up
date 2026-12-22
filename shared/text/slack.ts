@@ -48,6 +48,7 @@ export default texts(() => ({
       apps: ["Your Slack apps", "Link beside a token's hint while the app isn't known yet: Slack's list of the person's apps."],
       checking: ["Checking with Slack", "Under a token box while the worker asks Slack about the pasted token."],
       good: ["Works", "Under a token box once Slack accepted the token."],
+      change: ["Change", "Button beside Works: drops the accepted token, which still waits for the other one, and shows its box again."],
       kept: ["Saved. Paste a new one to replace it.", "Under a token box whose token is already kept."],
       movedToApp: ["That was the App-level token, so it went in its own box.", "Under the Bot token box after the other token was pasted into it."],
       movedToBot: ["That was the Bot token, so it went in its own box.", "Under the App-level token box after the other token was pasted into it."],
