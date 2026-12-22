@@ -8,7 +8,7 @@ import { View } from "react-native";
 import { Pressable, Text } from "./text";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { ListQuestion, ListWorkspace } from "../shared/list";
-import { prLinksByNumber } from "../shared/presentation";
+import { askPrs, prLinksByNumber } from "../shared/presentation";
 import { text, type Theme } from "./kit";
 import { mergedColor } from "./theme";
 import { PrLinksProvider, RichText } from "./rich-text";
@@ -16,18 +16,26 @@ import { QuestionMoreContext } from "./more-context";
 import { CardLinkRow } from "./card-link";
 import { CardHere } from "./card-data";
 import { useContext, useState, type ReactNode } from "react";
-import { questionText } from "../shared/questions";
+import { questionText, repeatsTitle } from "../shared/questions";
+import { plainChangeLink, type Change } from "../shared/change-refs";
+import { linkablePrs } from "../shared/lite-list";
+import { ChangeChips, useAskPrs } from "./ask-refs";
 import { refOf } from "../shared/forge";
 
 export function hostOf(url: string): string {
   try { return new URL(url).host.replace(/^www\./, ""); } catch { return ""; }
 }
 
+/** The links to draw under a question: a body that only says its title again isn't drawn, so what it names keeps its chip. */
+function linksBelow(q: ListQuestion, known: readonly Change[] | undefined) {
+  return questionText(q.question, q.links ?? [], false, repeatsTitle(q.question, q.title) ? [] : known).below;
+}
+
 /**
  * Whether a question has context to draw: its note, the links its text doesn't carry, or its PR.
  */
 export function hasQuestionContext(w: Pick<ListWorkspace, "prs" | "obligations">, q: ListQuestion, _inline = false): boolean {
-  return !!q.background || questionText(q.question, q.links ?? []).below.length > 0 || (!!q.prKey && w.prs.some(p => p.key === q.prKey));
+  return !!q.background || linksBelow(q, askPrs(linkablePrs(w), q.links ?? []).changes).length > 0 || (!!q.prKey && w.prs.some(p => p.key === q.prKey));
 }
 
 /** A note longer than this many characters (or lines) folds to three lines with More (one-question-block). */
@@ -45,10 +53,12 @@ export function QuestionContext({ workspace: w, question: q, theme, dense = fals
   const open = useOpenLink();
   const here = useContext(CardHere);
   const [noteOpen, setNoteOpen] = useState(false);
+  const known = useAskPrs(w, q.links).changes;
   if (!hasQuestionContext(w, q, inline)) return afterNote ? <>{afterNote}</> : null;
   const c = theme.colors; const t = text(c);
   const pr = q.prKey ? w.prs.find(p => p.key === q.prKey) : null;
-  const links = questionText(q.question, q.links ?? []).below;
+  const links = linksBelow(q, known);
+  const chips = links.filter(l => plainChangeLink(l) && l.label), rest = links.filter(l => !chips.includes(l));
   const note = q.background ?? "";
   const fold = folds(note) && !noteOpen && !unfold;
   return <View style={{ gap: 8 }}>
@@ -60,8 +70,9 @@ export function QuestionContext({ workspace: w, question: q, theme, dense = fals
     </View>}
     {afterNote}
     {/* A card the agent showed in the view: one row (its thumbnail, title, what it holds, "below"); dense, one line. */}
-    {w.id && links.filter(link => link.card && link.card !== here).map((link, i) => <CardLinkRow key={`card${i}`} workspace={{ id: w.id!, shownCards: w.shownCards }} cardId={link.card!} theme={theme} compact={compact} dense={dense} />)}
-    {!dense && links.filter(link => !link.card).map((link, i) => <View key={i} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+    {w.id && rest.filter(link => link.card && link.card !== here).map((link, i) => <CardLinkRow key={`card${i}`} workspace={{ id: w.id!, shownCards: w.shownCards }} cardId={link.card!} theme={theme} compact={compact} dense={dense} />)}
+    {!dense && <ChangeChips links={chips} c={c} compact={compact} />}
+    {!dense && rest.filter(link => !link.card).map((link, i) => <View key={i} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       <Icon name={link.url ? "Globe" : "FileText"} size={13} color={c.foregroundMuted} />
       {link.url ? <Pressable accessibilityRole="link" accessibilityLabel={tr("needsYou.questionContext.open", { detail: link.label || link.url })} onPress={() => open(link.url!)} hitSlop={4}
         style={state => ({ flexShrink: 1, flexDirection: "row", alignItems: "baseline", gap: 8, opacity: state.pressed ? 0.7 : 1 })}>

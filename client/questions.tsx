@@ -42,6 +42,7 @@ import { mergedColor, tint, withAlpha, type Colors } from "./theme";
 import { activityKey, overviewKey, workspaceKey } from "./keys";
 import { RichText } from "./rich-text";
 import { QuestionTitle } from "./question-title";
+import { AskRefs, useAskPrs } from "./ask-refs";
 import { questionSpoken } from "../shared/question-title";
 import { notice, openQuestion, runAction } from "./toasts";
 import { DismissX, useDismiss } from "./dismiss";
@@ -176,7 +177,7 @@ function WhyDisabled({ why, onWhy, grow, children }: { why: string | null; onWhy
 const notSentId = (workspaceId: string, questionId: string) => `fu-not-sent-${workspaceId}-${questionId}`;
 
 export function QuestionBody(props: Parameters<typeof QuestionBodyBody>[0]) {
-  return <LinkWorkspaceProvider workspaceId={props.workspace.id}><QuestionBodyBody {...props} /></LinkWorkspaceProvider>;
+  return <LinkWorkspaceProvider workspaceId={props.workspace.id}><AskRefs workspace={props.workspace} links={props.question.links}><QuestionBodyBody {...props} /></AskRefs></LinkWorkspaceProvider>;
 }
 function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Date.now(), dense = false, bodyMaxHeight, openAgent, onAnswered, onDetails, onClose, inline = false, onSendReady, dictate = true, moreContext = true, dismissAt = inline ? "host" : "top", afterAsk, split = false, footSticky = false, footExtra, titled = true }: {
   /** The host draws the question's title above it (every host but the card docked under a shown card): the body then leaves out a question that only says its title again (invariant 1160). */
@@ -385,7 +386,8 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   // hid its mic under the click, so a pick's note could never be dictated with the mouse or Tab.
   const noteWithin = useHoverWithin();
   const [more2, setMore2] = useState(false);
-  const shown = useMemo(() => questionText(q.question, q.links ?? [], titled && repeatsTitle(q.question, q.title)), [q.question, q.links, q.title, titled]);
+  const known = useAskPrs(w, q.links).changes;
+  const shown = useMemo(() => questionText(q.question, q.links ?? [], titled && repeatsTitle(q.question, q.title), known), [q.question, q.links, q.title, titled, known]);
   // A disabled Send says why when hovered (desktop) or pressed (one-question-block): no hint line under the buttons.
   const sendWhy = !open || doneOnly ? null : img.blocked ? img.blocked : !answer ? other ? "Write your answer first, then Send." : "Pick an option first, then Send." : null;
   const delivery = deliveryLine(w, q, now);

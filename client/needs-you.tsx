@@ -30,6 +30,7 @@ import type { Colors } from "./theme";
 import { QuestionBody, QuestionDismissX, StateLine, blockState, meanwhile } from "./questions";
 import { useQuestionTarget } from "./card-data";
 import { QuestionTitle } from "./question-title";
+import { AskRefs } from "./ask-refs";
 import { questionSpoken } from "../shared/question-title";
 import { needsYouBlock } from "../shared/needs-block";
 import { age } from "../shared/inbox";
@@ -403,7 +404,7 @@ function QuestionAsk({ workspace: w, questionId, theme, compact, now, open, onTo
   // width instead of squeezing to 2-3 lines beside chip, age, chevron and x (2026-11-29 polish audit P2-5).
   const narrow = compact || (width > 0 && width < NARROW_ASK_PX);
   const ageText = age(q.askedAt, now);
-  const header = <View ref={target} onLayout={e => setWidth(e.nativeEvent.layout.width)} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+  const header = <AskRefs workspace={w} links={q.links}><View ref={target} onLayout={e => setWidth(e.nativeEvent.layout.width)} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
     <View style={{ paddingTop: 2 }}><Icon name={questionState(q) === "stopped" ? "CirclePause" : q.need === "action" ? "Hand" : "MessageCircleQuestion"} size={compact ? 16 : 14} color={c.statusWarning} /></View>
     {/* An action card carries no number (one-done-button): there is nothing to cite, only something to do. */}
     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
@@ -413,7 +414,7 @@ function QuestionAsk({ workspace: w, questionId, theme, compact, now, open, onTo
     </View>
     {!narrow && <Text style={[t.meta, { paddingTop: 1 }]}>{ageText}</Text>}
     <View style={{ paddingTop: 1 }}><Icon name={open ? "ChevronUp" : "ChevronDown"} size={14} color={c.foregroundMuted} /></View>
-  </View>;
+  </View></AskRefs>;
   // The x sits beside the header, outside its toggle, so dismissing never also opens or closes the section.
   const x = <View style={{ marginTop: compact ? -4 : -3, marginRight: compact ? -8 : -6 }}><QuestionDismissX workspaceId={w.id} questionId={q.id} theme={theme} compact={compact} dismiss={dismiss} /></View>;
   if (!open) return <CardRow theme={theme} compact={compact} style={{ minHeight: compact ? 48 : undefined, justifyContent: "center" }}>

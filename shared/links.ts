@@ -1,3 +1,4 @@
+import { changeLabel, refsNamed, type Change } from "./change-refs";
 import { GITHUB_KEY_IN_TEXT, prUrl, REF_SOURCE } from "./forge";
 /**
  * Links inside text an agent or the developer wrote (a question, a brief, a task's evidence, a Done summary). Pure, so
@@ -11,12 +12,17 @@ export type TextRun = { text: string; url?: string; /** A screen reader's name f
  * is an issue, so it links only by "!123" (forge-refs, invariant 346).
  */
 export type NumberedPr = { url: string; label: string; ref?: string };
+/**
+ * The same map with everything an ask can name (an-ask-shows-its-links): then "acme-sandbox #83" links too, and a number
+ * that two of them share links nowhere.
+ */
+export type KnownPrs = ReadonlyMap<number, NumberedPr> & { changes?: readonly Change[] };
 
 // A URL runs to the next whitespace or bracket/quote that can't be part of it; trailing punctuation is trimmed below.
 const URL = /https?:\/\/[^\s<>"'`]+/gi;
 // #123 or !123 on its own: not part of a word, a path, an owner/repo key or a URL fragment, and not followed by more digits.
 const BARE_PR = new RegExp(`(?<![\\w./-])(${REF_SOURCE})(?![\\w#])`, "g");
-const TRAILING = /[.,;:!?…]+$/;
+const TRAILING = /[.,;:!?\u2026]+$/;
 
 /** Drops sentence punctuation and an unbalanced closing bracket from the end of a matched URL. */
 function trimUrl(raw: string): string {
@@ -28,12 +34,15 @@ function trimUrl(raw: string): string {
 }
 
 /** The text split into plain runs and link runs, in order. Joining every run's `text` gives the input back. */
-export function linkify(input: string, prs?: ReadonlyMap<number, NumberedPr>): TextRun[] {
+export function linkify(input: string, prs?: KnownPrs): TextRun[] {
   const text = input ?? "";
   const hits: { start: number; end: number; url: string; label?: string }[] = [];
   for (const m of text.matchAll(URL)) {
     const url = trimUrl(m[0]);
     if (/^https?:\/\/[^/\s]+/i.test(url)) hits.push({ start: m.index!, end: m.index! + url.length, url });
+  }
+  if (prs?.changes) for (const r of refsNamed(text, prs.changes)) {
+    if (r.found && !hits.some(h => r.start < h.end && r.end > h.start)) hits.push({ start: r.start, end: r.end, url: r.found.url, label: r.found.label ?? `Open ${changeLabel(r.found)}` });
   }
   for (const m of text.matchAll(GITHUB_KEY_IN_TEXT)) {
     const start = m.index!, end = start + m[0].length;
@@ -41,7 +50,7 @@ export function linkify(input: string, prs?: ReadonlyMap<number, NumberedPr>): T
     hits.push({ start, end, url: prUrl(`${m[1]}/${m[2]}`, m[3]!) });
   }
   // A bare "#123" links only when it names a PR this workspace tracks (a-row-that-names-a-pr-opens-it-in-one-click).
-  if (prs?.size) for (const m of text.matchAll(BARE_PR)) {
+  if (prs?.size && !prs.changes) for (const m of text.matchAll(BARE_PR)) {
     const pr = prs.get(Number(m[1]!.slice(1))); const start = m.index!, end = start + m[0].length;
     // The sigil must be the PR's own: "!12" names a GitLab merge request, "#12" a GitHub PR (on GitLab, an issue).
     if (!pr || (m[1]![0] === "!") !== (pr.ref?.startsWith("!") ?? false) || hits.some(h => start < h.end && end > h.start)) continue;
@@ -60,4 +69,4 @@ export function linkify(input: string, prs?: ReadonlyMap<number, NumberedPr>): T
 }
 
 /** Whether the text has anything to link, so a surface can skip the extra elements when it doesn't. */
-export const hasLinks = (text: string | null | undefined, prs?: ReadonlyMap<number, NumberedPr>) => !!text && linkify(text, prs).some(r => r.url);
+export const hasLinks = (text: string | null | undefined, prs?: KnownPrs) => !!text && linkify(text, prs).some(r => r.url);

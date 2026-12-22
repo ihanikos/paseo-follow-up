@@ -19,7 +19,7 @@ const SENT = `(?:${WRITTEN}|repl(?:y|ies)|e-?mails?|posts?|comments?|answers?)`;
 /** "Should the bot post the summary in chat?": a question about what the product shows, before the thing it shows. */
 const NOT_PRODUCT = "(?<!\\b(?:should|could|would|can|do|does|must|shall)\\b[^.?!\\n]*\\b(?:show|post|put|display|print|keep|hide|render|write)s?\\s+(?:[\\w'’-]+\\s+){0,3})";
 const SOON = "(?:\\s+[\\w'’-]+){0,2}?\\s+";
-const END = "(?=\\s*(?:$|[.,;:?!)\\]\"”\\n]|(?:is|are|and|or|but|to|as|look|looks|show|shows|work|works|before|then|if)\\b))";
+const END = "(?=\\s*(?:$|[.,;:?!)\\]\"”\\n]|(?:is|are|and|or|but|to|as|look|looks|show|shows|work|works|before|then|if|today|tonight|tomorrow|now|please|first|by|for|with)\\b))";
 const I_MADE = "(?:that\\s+)?(?:I|we)(?:['’]ve|\\s+have)?\\s+(?:just\\s+)?(?:showed|shown|sent|made|posted|shared|wrote|written|drafted|drew|put|pasted|attached|listed)\\b";
 
 const re = (s: string, flags = "i") => new RegExp(s, flags);
@@ -53,6 +53,21 @@ const ABOVE = [
 ];
 /** A thing written below: a question's own background and options sit below it, so only with neither. */
 const BELOW = re(`\\b(?:the|this|these|those|my)(?:\\s+[\\w'’-]+){0,2}?\\s+${SENT}\\s+(?:right |just )?below\\b${END}`);
+/** Links, PRs or issues said to stand by the ask: "(links below)", "the PRs I listed below", "linked below". */
+const LINKS_BY = [
+  re(`${NOT_PRODUCT}\\b(?:links?|urls?|PRs?|MRs?|(?:pull|merge) requests?|issues?|tickets?)\\s+(?:${I_MADE}\\s+|(?:is|are|linked|listed|shown|given|attached|posted|pasted|mentioned)\\s+){0,2}(?:right |just )?(?:below|above)\\b${END}`),
+  re(`${NOT_PRODUCT}\\b(?:linked|links?)\\s+(?:right |just )?(?:below|above)\\b${END}`),
+];
+/** The same for anything else said to stand below: "Paste this below", "listed below", "(text below)", "see below". */
+const BELOW_TOO = [
+  re(`\\b(?:listed|described|written|quoted|mentioned|given|pasted|copied|drafted|outlined|posted|shown|explained)\\s+(?:right |just )?below\\b${END}`),
+  re(`(?:^|[.!?:;(,]\\s*|\\n|\\b(?:and|then|please)\\s+)(?:copy|paste|send|post|forward|run|use|read|check|review|approve|answer|do|see|sign)\\s+(?:(?:this|these|that|those|it|them|what's|what is)\\s+)?(?:right |just )?below\\b${END}`),
+  re(`(?:^|[(\\[:;,]\\s*|\\s[-–—]\\s*)(?:see\\s+)?${SENT}\\s+(?:is\\s+|are\\s+)?below\\b${END}`),
+  re("\\((?:see )?below\\)"),
+];
+const SAYS_LINKS = /\b(?:links?|linked|urls?|PRs?|MRs?|requests?|issues?|tickets?)\b/i;
+/** Whether the words an ask points with (`pointsOutside`) are links, PRs or issues, which found links answer. */
+export const pointsAtLinks = (said: string | null) => !!said && LINKS_BY.some(r => r.test(said)) && SAYS_LINKS.test(said);
 /** Read only where the workspace shows a card: without one, "this card" can only be the product's. */
 const WITH_CARDS = [
   re("\\b(?:on|in|from|per) (?:this|that|my|the shown) card\\b"),
@@ -66,21 +81,28 @@ const WITH_CARDS = [
 ];
 
 /** The words that point at something outside the ask, or null. */
-export function pointsOutside(ask: AskWords, cardsShown = false): string | null {
+export function pointsOutside(ask: AskWords, cardsShown = false, /** Its links are there to open, so "links below" is true. */ linked = false): string | null {
   const own = [ask.title, ask.question, ask.background, ask.big].filter((t): t is string => !!t?.trim());
   const options = (ask.options ?? []).flatMap(o => [o.label, o.consequence ?? ""]).filter(Boolean);
   const hit = (texts: readonly string[], rules: readonly RegExp[], ok: (text: string, at: number) => boolean = () => true) => {
     for (const text of texts) {
       // A page the words link themselves (URLs in an ask are clickable) is what they point at.
       if (/https?:\/\/\S/i.test(text)) continue;
-      for (const rule of rules) { const m = rule.exec(text); if (m && ok(text, m.index)) return m[0].replace(/^[\s(\[:;.!?–—-]+/, "").replace(/\s+/g, " ").trim(); }
+      for (const rule of rules) { const m = rule.exec(text); if (m && ok(text, m.index)) return m[0].replace(/^[\s(\[:;.!?\u2013\u2014-]+/, "").replace(/\s+/g, " ").trim(); }
     }
     return null;
   };
-  return hit([...own, ...options], ALWAYS)
+  // What the item itself holds after the words ("paste this below:" and the lines) is right there.
+  const nothingAfter = (text: string, at: number) => !/\n\s*\S|\b(?:below|above)\s*:\s*\S/i.test(text.slice(at));
+  // "Should the page show links below?": what the product draws, not what stands by the ask.
+  const product = (text: string) => /\b(?:should|could|would|can|do|does|must|shall)\b[^.?!\n]*\b(?:show|display|hide|render|print)s?\b[^.?!\n]*\bbelow\b/i.test(text);
+  const isLinks = (text: string, at: number) => linked && /^\W*(?:[\w'\u2019-]+\s+){0,4}?links?\b/i.test(text.slice(at));
+  const page = own.some(t => /https?:\/\/\S/i.test(t));
+  return (linked || page ? null : hit(own, LINKS_BY, (text, at) => nothingAfter(text, at) && !(options.length && !/\blink/i.test(text.slice(at)))))
+    ?? hit([...own, ...options], ALWAYS)
     // "The list above" under a list in the same text points at itself.
-    ?? hit(own, ABOVE, (text, at) => !/\n/.test(text.slice(0, at).trim()))
-    ?? (!ask.background?.trim() && !options.length ? hit(own, [BELOW], (text, at) => !/\n\s*\S/.test(text.slice(at))) : null)
+    ?? hit(own, ABOVE, (text, at) => !/\n/.test(text.slice(0, at).trim()) && !isLinks(text, at))
+    ?? (!ask.background?.trim() && !options.length ? hit(own, [BELOW, ...BELOW_TOO], (text, at) => nothingAfter(text, at) && !product(text) && !isLinks(text, at)) : null)
     ?? (cardsShown ? hit([...own, ...options], WITH_CARDS) : null);
 }
 
@@ -97,9 +119,14 @@ export function namedCards(ask: AskWords, cards: readonly ShownCard[]): ShownCar
 }
 
 /** The refusal: what the words point at, and each way out, ready to pass. */
-export function pointsOutsideError(said: string, cards: readonly ShownCard[], agentId: string | null, canShow = true): string {
+export function pointsOutsideError(said: string, cards: readonly ShownCard[], agentId: string | null, canShow = true, /** What the ask names with no link anywhere. */ missing: readonly string[] = []): string {
   const own = [...cards.filter(c => c.by === agentId), ...cards.filter(c => c.by !== agentId)];
   const first = own[0];
+  if (pointsAtLinks(said)) return [
+    `Not asked yet: "${said}" points at links this item doesn't carry, and the developer answers it in Needs you, without your chat.`,
+    `${missing.length ? `Nothing here says where ${missing.join(", ")} ${missing.length === 1 ? "is" : "are"}` : "Neither the task's evidence nor the ask holds one"}. Add ${missing.length === 1 ? "it" : "them"}: links:[${(missing.length ? missing : ["what it is"]).slice(0, 3).map(m => `{label:"${m.replace(/"/g, "'")}", url:"https://…"}`).join(", ")}]${missing.length > 3 ? ", and the rest the same way" : ""}. The URLs in the task's evidence work too.`,
+    "If the words mean something else, send the same call with links:[].",
+  ].join(" ");
   return [
     `Not asked yet: "${said}" points at something this item doesn't carry, and the developer answers it in Needs you, without your chat.`,
     canShow && first ? `Link the card: links:[{label:"${first.title.replace(/"/g, "'")}", card:"${first.id}"}]. Shown now: ${own.map(c => `${c.id} "${c.title}"${c.by === agentId ? "" : " (another agent's)"}`).join(", ")}.` : null,
@@ -117,16 +144,16 @@ export const pointsRefusal = (error: unknown) => !!(error as { pointsOutside?: b
  * The links an ask goes out with. Given (even `[]`): as they are. Words that point nowhere: none. Words that name a
  * shown card: that card, linked for the agent. Else what the ask it replaces linked (`kept`), or a refusal.
  */
-export function linksFor<L extends { card?: string; label?: string }>(ask: AskWords, given: readonly L[] | undefined, at: { cards: readonly ShownCard[]; agentId: string | null; kept?: readonly L[]; canShow?: boolean; /** The ask's own text to send (an-ask-carries-its-text): what "the draft below" means. */ text?: string | null }): (L | { card: string; label?: string })[] {
+export function linksFor<L extends { card?: string; label?: string }>(ask: AskWords, given: readonly L[] | undefined, at: { cards: readonly ShownCard[]; agentId: string | null; kept?: readonly L[]; canShow?: boolean; /** The links Follow-up found itself (an-ask-shows-its-links): the caller adds them, and here they answer "links below". */ found?: { any: boolean; missing: readonly string[] }; /** The ask's own text to send (an-ask-carries-its-text): what "the draft below" means. */ text?: string | null }): (L | { card: string; label?: string })[] {
   if (given) return [...given];
-  const said = pointsOutside(ask, at.cards.length > 0);
+  const said = pointsOutside(ask, at.cards.length > 0, !!at.found?.any && !at.found.missing.length);
   if (!said) return [];
   const kept = (at.kept ?? []).filter(l => !l.card || at.cards.some(c => c.id === l.card));
-  if (at.text) return kept;
+  if (at.text && !pointsAtLinks(said)) return kept;
   const named = namedCards(ask, at.cards).slice(0, 4);
   if (named.length) return named.map(c => ({ card: c.id }));
   if (kept.length) return kept;
-  throw Object.assign(new Error(pointsOutsideError(said, at.cards, at.agentId, at.canShow ?? true)), { pointsOutside: true as const });
+  throw Object.assign(new Error(pointsOutsideError(said, at.cards, at.agentId, at.canShow ?? true, at.found?.missing)), { pointsOutside: true as const });
 }
 
 /** What an agent's own open ask says: the brief on its row, or the needs_you it called this turn (no brief yet). */

@@ -45,7 +45,7 @@ import { triggerWaits } from "./task-trigger";
 import { cadence, movingReason, OBSERVATION_FRESH_MS, POLL_IDLE_MS, RUNNING_POLL_MS, TICK_MS } from "./poll";
 import { staleUpdatePhase, type UpdatePhase } from "./updates";
 import { foldedAsk, needsYouBlock, onceViolation } from "./needs-block";
-import { compactPrStatus, prLink, prPresentation } from "./presentation";
+import { askPrs, compactPrStatus, prLink, prPresentation } from "./presentation";
 import { checksState } from "./pr-status";
 import { agentMerges, whoMerges } from "./pr-workflow";
 import { mergeScope } from "./merge-click";
@@ -60,6 +60,8 @@ import { ARCHIVED, ISSUES, archivingIds, cardRemoval, withPendingIssues, withPen
 import { cardReplyKey, decisionDraftKey, draftsToDrop, emptyDraft, patchDraft, questionDraftKey, readDraft, seedDraft } from "./question-draft";
 import { fieldNotes, workspaceText } from "./agent-text.mjs";
 import { spinAngle, spinStart } from "./spin";
+import { linkify } from "./links";
+import { changeKey, changeOfUrl, plainChangeLink } from "./change-refs";
 import { questionText, repeatsTitle } from "./questions";
 import { estFormHeight, footPin, pinnedHeight, PIN_SHARE, questionLayout, questionColumns, MEASURE_PX, PANE_PX, WIDE_MIN, WIDE_READERS } from "./question-layout";
 import { refOf, prRef, refsIn } from "./forge";
@@ -366,8 +368,13 @@ export const INVARIANTS: Invariant[] = [
     check(w) {
       for (const q of w.questions) {
         const links = q.links ?? [];
-        const { text, below } = questionText(q.question, links);
+        const known = askPrs(w.prs, links).changes ?? [];
+        const { text, below } = questionText(q.question, links, false, known);
+        const named = new Set(linkify(q.question, askPrs(w.prs, links)).flatMap(r => { const c = changeOfUrl(r.url); return c ? [changeKey(c)] : []; }));
         for (const l of links) {
+          // "#83" in the text is this PR's link there (an-ask-shows-its-links).
+          const change = plainChangeLink(l);
+          if (change && named.has(changeKey(change)) && !below.includes(l)) continue;
           const inText = !!l.url && q.question.includes(l.url);
           if (inText && below.includes(l)) return `${q.id}: ${l.url} is in its text and repeated below`;
           if (!inText && !below.includes(l)) return `${q.id}: a link its text doesn't name is gone`;

@@ -1,3 +1,5 @@
+import { useAskPrs } from "./ask-refs";
+import { unnamedLinks } from "../shared/change-refs";
 import { linkablePrs } from "../shared/lite-list";
 import { useText } from "./i18n";
 import { english, type Tr } from "../shared/i18n";
@@ -45,7 +47,7 @@ import { SubmitScope, focusRing, submitHint, text, useNow } from "./kit";
 import { PrLinksProvider, RichText } from "./rich-text";
 import { useMergeButtons } from "./merge-button";
 import { useReviewerButtons } from "./reviewers-button";
-import { prLinksByNumber } from "../shared/presentation";
+import { askPrs } from "../shared/presentation";
 import { clearDraft, getDraft, setDraft, useDraft, useDrafts } from "./question-draft";
 import { keptImages, setImages as setDraftImages } from "./reply-draft";
 import { cardReplyKey, decisionDraftKey, draftsToDrop, questionDraftKey } from "../shared/question-draft";
@@ -223,7 +225,10 @@ export function BriefBody({ b, c, compact, tight, embedded, height, mode, picks,
   const readonly = mode === "readonly";
   // An agent's brief_action answered this card for the developer: say whose answer it is, never "Your answer".
   const answerLabel = b.answeredBy?.startsWith("agent:") ? tr("home.briefBody.sAnswer", { agentName: b.answeredByTitle ?? tr("home.briefBody.anAgent") }) : tr("home.briefBody.yourAnswer");
-  const extra = !!b.context || b.facts.length > 0 || b.links.length > 0;
+  // A PR or an issue the ask's own words name is a link there (an-ask-shows-its-links), so it has no chip.
+  const known = useAskPrs(workspace ?? NO_PRS, b.links).changes;
+  const links = useMemo(() => unnamedLinks(b.ask, b.links, known ?? []), [b.ask, b.links, known]);
+  const extra = !!b.context || b.facts.length > 0 || links.length > 0;
   const showExtra = readonly || !tight || details || extrasFit(b, height);
   const numbered = b.decisions.length > 1;
   // The card has one image set (its answer and note fields share it), so its thumbnails are drawn once: under the
@@ -296,13 +301,13 @@ export function BriefBody({ b, c, compact, tight, embedded, height, mode, picks,
     {/* an-ask-carries-what-it-points-at: a card the ask links draws as a question's card row does. */}
     {showExtra && !!workspace && b.links.filter(l => l.card).map(l => <CardLinkRow key={l.card} workspace={workspace} cardId={l.card!} theme={{ colors: c } as Theme} compact={compact} />)}
 
-    {showExtra && (b.facts.length > 0 || b.links.some(l => !l.card)) && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+    {showExtra && (b.facts.length > 0 || links.some(l => !l.card)) && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
       {b.facts.slice(0, 3).map((f, i) => { const col = factTone(f.tone, c); return <View key={`f${i}`} style={{ flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 8, minHeight: 24, borderRadius: 6, backgroundColor: f.tone === "muted" ? c.surface2 : withAlpha(col, isLight(c) ? 0.1 : 0.14) }}>
         <Icon name={f.icon} size={12} color={col} />
         <Text style={{ color: f.tone === "muted" || isLight(c) ? c.foreground : col, fontSize: 12, lineHeight: 16, fontWeight: "500" }}>{f.label}</Text>
       </View>; })}
       {/* A link to a PR previews it on hover and opens its page (invariants 461, 462). */}
-      {b.links.filter(l => !l.card).map((l, i) => <PrHover key={`l${i}`} url={l.url} browser={() => l.url && openLinkQuietly(l.url, { workspaceId: b.workspaceId })}><Pressable accessibilityRole={l.url ? "link" : "text"} disabled={!l.url} onPress={e => l.url && pressLink(l.url, () => openLinkQuietly(l.url!, { workspaceId: b.workspaceId }), e)} hitSlop={compact ? 10 : 4}
+      {links.filter(l => !l.card).map((l, i) => <PrHover key={`l${i}`} url={l.url} browser={() => l.url && openLinkQuietly(l.url, { workspaceId: b.workspaceId })}><Pressable accessibilityRole={l.url ? "link" : "text"} disabled={!l.url} onPress={e => l.url && pressLink(l.url, () => openLinkQuietly(l.url!, { workspaceId: b.workspaceId }), e)} hitSlop={compact ? 10 : 4}
         style={{ flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 8, minHeight: 24, borderRadius: 6, backgroundColor: c.surface2 }}>
         <Icon name={l.url ? "ExternalLink" : l.pr ? "GitPullRequest" : "File"} size={12} color={c.foregroundMuted} />
         <RichText plain selectable={!l.url} numberOfLines={1} markdown={c} style={{ color: c.foreground, fontSize: 12, lineHeight: 16, fontWeight: "500", maxWidth: 260 }}>{l.label}</RichText>
@@ -437,7 +442,9 @@ type BriefCardProps = PluginTimelineItemProps<Brief> & { deps: BriefDeps; embedd
 /** A brief names its PRs ("#240 is merged"): each "#N" its workspace tracks opens that PR (a-row-that-names-a-pr-opens-it-in-one-click). */
 export function BriefCard(props: BriefCardProps) {
   const workspace = props.item.data.workspaceId ? props.deps.workspace(props.item.data.workspaceId) : undefined;
-  const prs = useMemo(() => workspace ? prLinksByNumber(linkablePrs(workspace)) : undefined, [workspace]);
+  const { links, questionIds } = props.item.data;
+  // an-ask-shows-its-links: what the ask, or a question it is about, links can be named too.
+  const prs = useMemo(() => askPrs(workspace ? linkablePrs(workspace) : [], [...(links ?? []), ...(workspace?.questions ?? []).filter(q => questionIds?.includes(q.id)).flatMap(q => q.links ?? [])]), [workspace, links, questionIds]);
   const also = props.item.data.also;
   // one-needs-you-item-per-ask: the agent's own ask under a blocker (a permission, a pause, a failed turn) is its own
   // card below the blocker's, never a paragraph inside it.
@@ -445,6 +452,8 @@ export function BriefCard(props: BriefCardProps) {
     {!!also && props.item.data.state === "open" && <AgentAskCard ask={also.ask} context={also.context} theme={props.theme} compact={!!props.layout?.compact} bare={!!props.bare} />}
   </PrLinksProvider></LinkWorkspaceProvider>;
 }
+
+const NO_PRS = { prs: [] };
 
 /** The agent's own ask that a blocker card headlines over: a card of its own, its words only. */
 function AgentAskCard({ ask, context, theme, compact, bare }: { ask: string; context: string | null; theme: Theme; compact: boolean; bare: boolean }) {

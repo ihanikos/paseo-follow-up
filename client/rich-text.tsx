@@ -4,7 +4,7 @@ import { Platform, StyleSheet, View, type DimensionValue, type StyleProp, type T
 import { Pressable, Text } from "./text";
 import { TextRole, scaleSize, useTypeScale, type TextRoleName } from "./type-scale";
 import { copyText, Icon } from "@getpaseo/plugin/client/ui";
-import { linkify, type NumberedPr } from "../shared/links";
+import { linkify, type KnownPrs } from "../shared/links";
 import { prLinkOf } from "../shared/pr-link";
 import { prLinkText } from "./pr-link-seam";
 import { highlightRuns, type Range } from "../shared/search";
@@ -27,12 +27,12 @@ export function marked(text: string, at: number, ranges: readonly Range[], c: Co
   return highlightRuns(text, local).map((r, i) => r.hit ? <Text key={i} style={hitStyle(c)}>{r.text}</Text> : r.text);
 }
 
-const PrLinks = createContext<ReadonlyMap<number, NumberedPr> | undefined>(undefined);
+const PrLinks = createContext<KnownPrs | undefined>(undefined);
 /**
  * The tracked PRs a bare "#43" stands for, for every RichText inside (shared/presentation.ts prLinksByNumber). Each
  * surface that shows one workspace wraps itself in this, so its titles, details and briefs link the PRs they name.
  */
-export function PrLinksProvider({ prs, children }: { prs: ReadonlyMap<number, NumberedPr> | undefined; children: ReactNode }) {
+export function PrLinksProvider({ prs, children }: { prs: KnownPrs | undefined; children: ReactNode }) {
   return <PrLinks.Provider value={prs}>{children}</PrLinks.Provider>;
 }
 
@@ -235,7 +235,7 @@ const preWrap: TextStyle = Platform.OS === "web" ? { whiteSpace: "pre-wrap", ove
 /** Roughly how many lines a paragraph takes, to spend `numberOfLines` across blocks (a guess; the last block clamps exactly). */
 const CHARS_PER_LINE = 60; // shared/turn-clamp.ts overflows() counts the same, so Show more and the cut agree
 
-type MdProps = { style?: StyleProp<TextStyle>; linkColor?: string; selectable?: boolean; colors: Colors | undefined; prs: ReadonlyMap<number, NumberedPr> | undefined; open: (url: string) => void; thumbs?: boolean; plain?: boolean };
+type MdProps = { style?: StyleProp<TextStyle>; linkColor?: string; selectable?: boolean; colors: Colors | undefined; prs: KnownPrs | undefined; open: (url: string) => void; thumbs?: boolean; plain?: boolean };
 
 /**
  * A heading's look (invariant 426, `headings-step-above-the-text`): semibold, and h1-h3 a small size step above the

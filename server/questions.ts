@@ -11,7 +11,9 @@ import { blockedOnDeveloper, type Workspace } from "../shared/model";
 import { followUpObligations } from "../shared/follow-up";
 import { resolveTask } from "../shared/task-dup";
 import { clipText } from "../shared/clip-text";
-import { linksFor } from "../shared/points-at";
+import { linksFor, pointsAtLinks, pointsOutside } from "../shared/points-at";
+import { askLinksFor, type AskLink } from "../shared/ask-links";
+import { changeOfUrl, refsNamed } from "../shared/change-refs";
 import { checkedText } from "../shared/ask-text";
 import { reopenForQuestion } from "./obligations";
 import { deferralUntil } from "../shared/question-later";
@@ -106,9 +108,16 @@ export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode
   // anything is recorded, so a refused ask leaves the workspace (and the question it would replace) as it was.
   // A replaced question's text stays on the new one unless this ask gives its own ("" clears it): it never goes missing unsaid.
   const text = given ?? replace?.text;
-  const links = corrected ? withLinks(corrected.links, input.links) : linksFor(input, input.links, { text, cards: w.shownCards ?? [], agentId, kept: replace?.links, canShow: opts.canShow });
-  if (corrected) for (const o of options) if (!o.consequence) { const was = corrected.options.find(x => x.label === o.label)?.consequence; if (was) o.consequence = was; }
   taskId ??= corrected?.taskId ?? null;
+  const words = [input.title, input.question, input.background, input.big, ...options.flatMap(o => [o.label, o.consequence])];
+  const toLinks = pointsAtLinks(pointsOutside(input));
+  const find = (given: readonly AskLink[] | undefined) => askLinksFor(w, { words, task: taskId ? w.obligations.find(o => o.id === taskId) : null, given, allPages: toLinks });
+  // What the replaced question linked and these words name or point at comes along; the rest of it was about the old words.
+  const was = input.links ? [] : (replace?.links ?? []).filter(l => { const c = changeOfUrl(l.url); return toLinks ? !!l.url : !!c && refsNamed(words.filter(Boolean).join("\n"), [c]).some(r => r.found); });
+  const said = corrected ? withLinks(corrected.links, input.links) : linksFor(input, input.links, { cards: w.shownCards ?? [], agentId, kept: replace?.links, canShow: opts.canShow, found: find(input.links ?? was), text });
+  const own = [...said, ...was.filter(l => !said.some(x => "url" in x && x.url === l.url))];
+  const links = [...own, ...find(own).links].slice(0, 10);
+  if (corrected) for (const o of options) if (!o.consequence) { const was = corrected.options.find(x => x.label === o.label)?.consequence; if (was) o.consequence = was; }
   const question: Question = {
     id: nextQuestionId(w.questions), title: questionTitle(input.title), question: input.question.trim(), options, recommend,
     big: input.big?.trim() || corrected?.big || null, background: input.background?.trim() || corrected?.background || null, links,
@@ -291,16 +300,24 @@ export function syncTaskQuestions(w: Workspace, now: number): boolean {
       open = undefined; changed = true;
     }
     // an-ask-carries-what-it-points-at: the card carries its task's links, kept in step like its command.
-    if (open && !cover && open.question === ask && JSON.stringify(open.links ?? []) !== JSON.stringify(o.links ?? [])) { open.links = [...(o.links ?? [])]; changed = true; }
+    // an-ask-shows-its-links: with the ones its evidence and the workspace hold, so a task stored before gets them too.
+    const links = ask && !cover ? taskCardLinks(w, o) : [];
+    if (open && !cover && open.question === ask && JSON.stringify(open.links ?? []) !== JSON.stringify(links)) { open.links = links; changed = true; }
     if (open && !cover && open.question === ask && open.text !== o.text) { if (o.text) open.text = o.text; else delete open.text; changed = true; }
     if (ask && !cover && !open && !linked.some(q => q.taskRevision === o.revision && q.question === ask)) {
       w.questions.push({ id: nextQuestionId(w.questions), title: questionTitle(clipText(o.title, QUESTION_TITLE_MAX)), question: ask, options: need === "action" ? [{ ...TASK_DONE }] : [], recommend: null, big: null,
-        background: null, links: [...(o.links ?? [])], prKey: null, taskId: o.id, taskRevision: o.revision, askedBy: w.mainAgentId, askedAt: askedTime(o.blockedAt, now) ?? at, mode: "work-around", answer: null, closed: null, via: "task",
+        background: null, links, prKey: null, taskId: o.id, taskRevision: o.revision, askedBy: w.mainAgentId, askedAt: askedTime(o.blockedAt, now) ?? at, mode: "work-around", answer: null, closed: null, via: "task",
         ...(need === "action" ? { need } : {}), ...(command ? { command } : {}), ...(o.text ? { text: o.text } : {}) });
       changed = true;
     }
   }
   return changed;
+}
+
+/** What a blocked task's card links: the agent's own links, then what Follow-up found (an-ask-shows-its-links). */
+function taskCardLinks(w: Workspace, o: Workspace["obligations"][number]): AskLink[] {
+  const given = o.links ?? [];
+  return [...given, ...askLinksFor(w, { words: [o.ask], task: o, given, allPages: pointsAtLinks(pointsOutside({ question: o.ask })) }).links];
 }
 
 /**
@@ -396,13 +413,15 @@ export function questionLinksOf(links: readonly NeedsYouLink[] | undefined, trac
  * a decision's question is held to it in askQuestion). An ask that folds into an open question or a task's card is that
  * card, which carries its own links, so its words are never refused (invariants 302, one-ask-one-item).
  */
-export function needsYouLinks(call: { kind: string; ask: string; context?: string; text?: string; decisions?: NeedsYouDecision[]; questions?: string[]; links?: NeedsYouLink[] }, w: Pick<Workspace, "questions" | "shownCards"> | null, agentId: string,
+export function needsYouLinks(call: { kind: string; ask: string; context?: string; text?: string; decisions?: NeedsYouDecision[]; questions?: string[]; links?: NeedsYouLink[] }, w: (Pick<Workspace, "questions" | "shownCards"> & Partial<Pick<Workspace, "prs" | "obligations">>) | null, agentId: string,
   at: { /** False for the Assistant: its cards live in its chat. */ cards?: boolean; canShow?: boolean; turnStartedAt?: number | null } = {}): { links?: (NeedsYouLink & { label: string })[] } {
-  if (call.links || call.kind === "done" || call.questions?.length || (w && call.decisions?.length)) return {};
+  if (call.kind === "done" || call.questions?.length || (w && call.decisions?.length)) return {};
   if (w && (pointedQuestions(call, w.questions).length || taskCardsFor(call, w.questions, at.turnStartedAt ?? null).length)) return {};
   const shown = at.cards === false ? [] : w?.shownCards ?? [];
-  const links = linksFor<NeedsYouLink>({ question: call.ask, background: call.context, options: call.decisions?.flatMap(d => [{ label: d.question }, ...(d.options ?? [])]) }, undefined, { cards: shown, agentId, canShow: at.cards !== false && at.canShow !== false && !!w, text: call.text });
-  return links.length ? { links: links.map(l => ({ ...l, label: l.label ?? shown.find(c => c.id === l.card)?.title ?? "Card" })) } : {};
+  const ask = { question: call.ask, background: call.context, options: call.decisions?.flatMap(d => [{ label: d.question }, ...(d.options ?? [])]) };
+  const found = askLinksFor({ prs: w?.prs ?? [], obligations: w?.obligations ?? [] }, { words: [call.ask, call.context, ...(ask.options ?? []).flatMap(o => [o.label, "consequence" in o ? o.consequence : null])], given: call.links?.map(l => l.pr ? { url: prKeyUrl(l.pr) ?? undefined } : l) });
+  const links: NeedsYouLink[] = [...linksFor<NeedsYouLink>(ask, call.links, { cards: shown, agentId, canShow: at.cards !== false && at.canShow !== false && !!w, found, text: call.text }), ...found.links];
+  return links.length ? { links: links.map(l => ({ ...l, label: l.label ?? shown.find(c => c.id === l.card)?.title ?? (l.card ? "Card" : l.url ?? "Link") })) } : {};
 }
 
 export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: string; ask?: string; context?: string; text?: string; decisions?: NeedsYouDecision[]; questions?: string[]; links?: NeedsYouLink[] }, mode: QuestionMode, now: number,

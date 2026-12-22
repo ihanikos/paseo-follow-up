@@ -2109,6 +2109,7 @@ export default function contribute(host: PluginServerContext) {
   /** "While I'm on Telegram" (the questions setting): the developer wrote there in the last half hour. */
   const TELEGRAM_PRESENT_MS = 30 * 60_000;
   /** an-ask-carries-what-it-points-at: the cards a decision may link; what a line can't send of them it names. */
+  const decisionPrs = async (workspaceId: string) => (await store.snapshot()).workspaces.find(w => w.id === workspaceId)?.prs ?? [];
   const decisionCards = async (workspaceId: string) => (await cards.list(workspaceId)).cards.map(c => ({ id: c.id, title: c.title, pictures: cardMedia(c).some(m => !m.mime.startsWith("video/")) }));
   let decisionsMade: Promise<import("./server/telegram-decisions").TelegramDecisions> | null = null;
   const telegramDecisions = (): Promise<import("./server/telegram-decisions").TelegramDecisions> => decisionsMade ??= import("./server/telegram-decisions").then(({ TelegramDecisions }) => new TelegramDecisions({
@@ -2122,7 +2123,7 @@ export default function contribute(host: PluginServerContext) {
     // Exactly as the card's send: the developer's answer, through the message queue to the agent that asked.
     answer: async (workspaceId, questionId, choice, words) => { await engine.answer(workspaceId, questionId, choice, words, "send", DEVELOPER); },
     name: workspaceName,
-    cards: decisionCards,
+    cards: decisionCards, prs: decisionPrs,
     // Invariant 1077: the pictures on the cards the question points at (in its workspace), one album at most.
     pictures: async (workspaceId, q) => {
       const ids = (q.links ?? []).flatMap(l => l.card ? [l.card] : []);
@@ -2288,7 +2289,7 @@ export default function contribute(host: PluginServerContext) {
   const slackDecisionsFile = join(directory, "slack", "decisions.json");
   let slackDecisionsMade: Promise<import("./server/telegram-decisions").ChannelDecisions<string>> | null = null;
   const slackDecisions = (): Promise<import("./server/telegram-decisions").ChannelDecisions<string>> => slackDecisionsMade ??= Promise.all([import("./server/telegram-decisions"), import("./server/slack-text")]).then(([{ ChannelDecisions }, { slackText }]) => new ChannelDecisions<string>({
-    directory: join(directory, "slack"), log: telegramLog, channel: "slack", text: slackText, cards: decisionCards,
+    directory: join(directory, "slack"), log: telegramLog, channel: "slack", text: slackText, cards: decisionCards, prs: decisionPrs,
     bot: async () => slackKept ? slackKept.appKey() : null,
     // Posted in the request's thread: a reply there carries the thread's root.
     threadOf: (route, ts) => route.replyTo ?? ts,

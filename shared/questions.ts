@@ -1,4 +1,5 @@
 import { TEXT_MAX } from "./ask-text";
+import { unnamedLinks, type Change } from "./change-refs";
 import { clipText } from "./clip-text";
 import { DEFAULT_SECRET_LIFETIME, SECRET_LIFETIMES } from "./secret-requests";
 import { DEFAULT_STILL_NEEDED, STILL_NEEDED_CHOICES } from "./still-needed-setting";
@@ -810,12 +811,12 @@ export const repeatsTitle = (question: string, title: string): boolean => {
  * question and in the 'attachment'". A link written as Markdown keeps its own words; a bare URL with a labelled link
  * becomes `[label](url)`; links the text doesn't carry stay below it.
  */
-export function questionText<L extends { url?: string | null; label?: string | null }>(question: string, links: readonly L[], repeats = false): { text: string; below: L[] } {
+export function questionText<L extends { url?: string | null; label?: string | null }>(question: string, links: readonly L[], repeats = false, /** What the text can name (an-ask-shows-its-links, `askPrs`): a PR or an issue it names is a link there, so its own chip goes. */ known: readonly Change[] = []): { text: string; below: L[] } {
   // a-question-never-repeats-its-title (invariant 1160): a question that only says its title again (`repeatsTitle`)
   // has no body under the title that heads it.
   let text = repeats ? "" : question;
   const below: L[] = [];
-  for (const link of links) {
+  for (const link of unnamedLinks(text, links, known)) {
     const url = link.url?.trim();
     if (!url || !text.includes(url)) { below.push(link); continue; }
     const label = link.label?.replace(/[[\]]/g, "").trim();

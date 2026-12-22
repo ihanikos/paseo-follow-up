@@ -810,8 +810,31 @@ message I wrote") and that links nothing is refused, with the way out in the sam
   (one rule for both, `cardHeld`). The developer can remove any card.
 - **Telegram** sends a linked card's pictures; a card without pictures is named ("In Paseo: ..."). **Slack** sends no
   pictures, so there every linked card is named.
+- **"Below" counts too** when it names a thing: "(links below)", "the PRs I listed below", "paste this below". Comparing
+  or placing ("below 50 ms", "below the fold") doesn't, and neither does a text that goes on under the words.
 - **False alarms.** Some words count only where the workspace shows a card ("on this card"). The rule runs over every
   ask in our tests and scenes (`tests/ask-carries-what-it-points-at.test.ts`), which prints its hit rate.
+
+### An ask shows the links Follow-up has
+
+`an-ask-shows-its-links` (invariant 1218): a PR or an issue an ask names is a link when Follow-up already holds which one
+it is, whatever the agent linked. No GitHub read is made for it.
+
+- **What a name can be** (`refsNamed`, `shared/change-refs.ts`): "#83", "acme-sandbox #83", "acme/acme-sandbox#83". A
+  list says its repository once ("acme-sandbox #83, #84"), and a number the text already placed keeps its meaning.
+- **Where the links come from** (`askLinksFor`, `shared/ask-links.ts`): the URLs in the task's evidence and note, its
+  `afterPrs`, the workspace's PRs, and, only for a number none of those has, what the workspace's other tasks link.
+- **Never a guess.** A number that fits two repositories links nowhere in the text; each one it could be stands under the ask.
+- **Chips.** A link the text doesn't name is a chip with its repository's name (`ChangeChips`, `client/ask-refs.tsx`). A
+  tracked PR that merged or closed is history and gets none. A link the text names has no chip.
+- **When.** A blocked task's card reads them on every `syncTaskQuestions`, which the store runs on load, so a task stored
+  before this has them too. The task's own `links` stay what its agent gave; new evidence on the same ask keeps the old
+  one's links. A question and a `needs_you` ask get them when asked.
+- **"Links below" is then true**, so it isn't refused. With one of the named PRs nowhere, it is, and the reply names the
+  missing ones and the `links` to pass.
+- **Every surface**: `AskRefs` gives each question and brief its links, so the panel, the chat card, Home, Catch up and a
+  phone draw the same ones; Telegram and Slack write them as links, the rest under the question.
+- Guarded by `tests/ask-shows-its-links.test.ts`.
 
 ### A text the developer sends or pastes
 

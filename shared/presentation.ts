@@ -30,9 +30,17 @@ export function prLinksByNumber(prs: readonly LinkPr[]): ReadonlyMap<number, PrL
   return out;
 }
 
+/** A workspace's PRs as what an ask can name. */
+export const trackedChanges = (prs: readonly LinkPr[]): Change[] => prs.map(p => { const l = prLink(p); return { repo: repoOfKey(l.key), number: l.number, url: l.url, label: l.label }; });
+/** What an ask can name (an-ask-shows-its-links): the workspace's PRs and the PRs and issues the ask itself links. */
+export const askPrs = (prs: readonly LinkPr[], links: readonly { url?: string | null }[]): KnownPrs =>
+  Object.assign(new Map(prLinksByNumber(prs)), { changes: uniqueChanges([...trackedChanges(prs), ...links.flatMap(l => changeOfUrl(l.url) ?? [])]) });
+
 export { prPresentation, compactPrStatus } from "./pr-status";
 import { prPresentation } from "./pr-status";
-import { prUrl, refOf, changeNoun } from "./forge";
+import { prUrl, refOf, changeNoun, repoOfKey } from "./forge";
+import { changeOfUrl, uniqueChanges, type Change } from "./change-refs";
+import type { KnownPrs } from "./links";
 import { viaGraphite } from "./pr-actions";
 export function settledForDisplay(pr: Pr): boolean {
   // A closed PR never deploys, so only a merged one waits for its deploy check.

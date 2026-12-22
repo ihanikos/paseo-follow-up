@@ -257,6 +257,9 @@ A decision asked while the developer is on Telegram is answered there (`a-decisi
   "(Recommended)" as on the card, through `TelegramInbound.reply` (the filter, once per key
   `decision:<workspace>:<question>`, quoting the developer's message when it answers a request); every button label
   passes the filter too. A button carries a short handle (`qa:<token>:<letter>`), never ids.
+- **Its PRs are links** (`an-ask-shows-its-links`): a PR or an issue the question names is a link in its text, from the
+  workspace's PRs and the question's links; a link the text doesn't name stands under it with its repository's name.
+  Slack writes the same in its own markup.
 - **The card's pictures with it** (invariant 1077). A question that points at a card (`links: [{ card }]`) with
   images sends them first, as one photo or one album (at most 10, by hash, as `telegram_send`'s card pictures are, each
   captioned with its label and caption; a before/after pair is two), then the question as its own message: an album

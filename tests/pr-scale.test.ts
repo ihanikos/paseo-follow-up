@@ -216,6 +216,7 @@ const FIXED_CAPS: Record<string, string> = {
   "shared/contracts.ts:prs:20": "one exclude_stack call's PR keys (the PRs registered by mistake it takes out at once): a call's own input, nothing stored grows with it; a whole stack goes without prs",
   "shared/model.ts:turns:10": "the developer turns one task records (update_obligation fromTurn keeps the last 10): one task's own list, it doesn't grow with a workspace",
   "shared/contracts.ts:touches:50": "the same task's touches as update_obligation takes them, under the same bound",
+  "shared/model.ts:links:10": "what one blocked task's ask links (update_obligation links, the same 10 a question takes): one ask's own list, it doesn't grow with a workspace",
   "shared/model.ts:queueEvents:10": "one PR's latest merge queue and label events (queueEventsOf keeps the last 10)",
   "shared/pr-inbox.ts:queueEvents:10": "one PR's latest merge queue and label events (queueEventsOf keeps the last 10)",
   "shared/cards.ts:keys:CARD_LIMITS.prs": "PRs one Assistant card lists (a show_card prs block, docs/assistant-cards.md): the agent picks a few to show, the rest stay on the Pull requests page; never grows with a workspace",

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { linksFor } from "../shared/points-at";
 import { mkdir, readFile } from "node:fs/promises";
 import { askQuestion, needsYouLinks, needsYouQuestions, syncTaskQuestions } from "../server/questions";
 import { updateObligation } from "../server/obligations";
@@ -162,4 +163,9 @@ test("Copy text on a folded text copies all of it", async () => {
   await act(async () => { await (button.props.onPress as () => unknown)(); });
   assert.deepEqual(copied, [long]);
   await act(async () => { r!.unmount(); });
+});
+
+test("a text answers \"the note below\", never \"the PRs linked below\"", () => {
+  assert.deepEqual(linksFor({ question: "Send Dana the note below" }, undefined, { cards: [], agentId: null, text: "The kitchen is ready." }), []);
+  assert.throws(() => linksFor({ question: "Send Dana the PRs linked below" }, undefined, { cards: [], agentId: null, text: "The kitchen is ready." }), /links:\[/);
 });

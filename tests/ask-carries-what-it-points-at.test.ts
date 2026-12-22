@@ -117,7 +117,7 @@ test("Follow-up's own writes of an ask are never refused", () => {
  */
 test("the asks in our own tests and scenes: no false alarm", t => {
   const root = new URL("..", import.meta.url).pathname;
-  const files = ["tests", "scripts/shots", "scripts"].flatMap(d => readdirSync(join(root, d)).filter(f => /\.(ts|mjs)$/.test(f)).map(f => join(root, d, f))).filter(f => !/ask-carries-(what-it-points-at|its-text)\.test\.ts$/.test(f));
+  const files = ["tests", "scripts/shots", "scripts"].flatMap(d => readdirSync(join(root, d)).filter(f => /\.(ts|mjs)$/.test(f)).map(f => join(root, d, f))).filter(f => !/ask-(?:carries-(?:what-it-points-at|its-text)\.test\.ts|shows-its-links\.test\.ts|refs\.mjs)$/.test(f));
   const asks = new Set<string>();
   for (const f of files) for (const m of readFileSync(f, "utf8").matchAll(/\b(?:question|ask|background|consequence|context|label): ?(?:"([^"\n]{12,})"|`([^`\n]{12,})`)/g)) asks.add(m[1] ?? m[2]);
   const hits = [...asks].filter(a => pointsOutside({ question: a }, true));

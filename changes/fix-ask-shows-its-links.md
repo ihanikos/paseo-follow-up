@@ -1,0 +1,1 @@
+- When an item in Needs you names a pull request or an issue by its number, the number is now a link, also when the agent didn't link it. Links the text doesn't name show under it.
