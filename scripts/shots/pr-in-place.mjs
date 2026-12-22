@@ -52,7 +52,7 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
   const { PHONE, openChat, openHome } = kit;
   const results = [];
   const { workspaceId: wid, agentId } = seeded.workspaces.find(w => w.key === "ip-window");
-  const questionOpen = async () => (await call("follow.get", { workspaceId: wid })).workspace.questions.some(q => q.state === "open");
+  const questionOpen = async () => (await call("follow.get", { workspaceId: wid })).workspace.questions.some(q => q.title === "Retry for 24 or 72 hours?" && !q.answer && !q.closed);
   const about = page => visible(page.getByRole("link", { name: /#2210/ }).filter({ hasText: "#2210" }));
   const reach = async (page, vp) => {
     await page.setViewportSize(vp); await openHome(page);
@@ -193,16 +193,16 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
     results.push({ shot: "chat-card", ok: true });
   }, { noWide: true });
 
-  // A second question, which the pill draws whole (the first is its headline).
-  await call("follow.ask-question", { agentId, title: "Name the limit on the usage page?", question: `Should the retry limit show beside the plan limit? ${URL_OF(2215)} adds that page.`, options: [{ letter: "A", label: "Show it" }, { letter: "B", label: "Leave it out" }], recommend: "A" });
+  // With a second question open the pill draws the first whole, its links included.
+  await call("follow.ask-question", { agentId, title: "Name the limit on the usage page?", question: `Should the retry limit show beside the plan limit? It sits on the same page.`, options: [{ letter: "A", label: "Show it" }, { letter: "B", label: "Leave it out" }], recommend: "A" });
   // The composer's pill: its popover stays while the PR is read, clicks in the panel included.
   await shoot("pr-in-place-pill", WIDE, "light", async page => {
     page.keepFocus = true;
     await page.setViewportSize(WIDE); await openHome(page); await openChat(page, TITLE, PROMPT);
     await page.getByRole("button", { name: /^Follow-up · / }).last().click();
     const pop = page.getByTestId("follow-up-pill-popover").filter({ visible: true }).last(); await pop.waitFor({ timeout: 30_000 });
-    const row = visible(pop.locator(`a[href="${URL_OF(2215)}"]`)); await row.click();
-    const panel = await beside(page, "pill", row); await panel.getByText("example/app #2215").first().click(); await page.waitForTimeout(800);
+    const row = visible(pop.locator(`a[href="${URL_OF(2201)}"]`)); await row.click();
+    const panel = await beside(page, "pill", row); await panel.getByText("example/app #2201").first().click(); await page.waitForTimeout(800);
     check(await pop.isVisible() && await panel.isVisible(), "a click in the panel closed the pill's popover");
     await shoot.now("pr-in-place-pill-open", page, "light");
     await page.keyboard.press("Escape"); await panel.waitFor({ state: "hidden" });
