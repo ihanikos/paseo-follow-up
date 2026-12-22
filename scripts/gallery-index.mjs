@@ -14,7 +14,7 @@ export const SURFACES = {
   sidebar: "Follow-up's list as Paseo's sidebar view (Paseo 0.16+), with a workspace's chat beside it.",
   panel: "The workspace panel beside the chat: status, Needs you, pull requests and activity (desktop); the larger view (phone).",
   pill: "The composer pill opened above the chat: the open question and the workspace's other asks.",
-  "pr-sheet": "The PR sheet for a PR whose checks failed: checks, reviewers and merge controls.",
+  "pr-sheet": "The PR sheet for a PR whose checks failed, beside the workspace view it was opened from: checks, reviewers and merge controls.",
   "catch-up": "Catch up: everything that needs you, one card at a time, on the question card.",
   overseer: "The Assistant, asked from Home's search box, answering about every workspace.",
   new: "New: start work from a Linear issue, a link or your own words.",
