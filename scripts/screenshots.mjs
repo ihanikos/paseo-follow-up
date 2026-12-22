@@ -9000,10 +9000,12 @@ async function menuBoundsShots({ shoot }) {
       const menu = page.getByRole("menu", { name: "Actions for Billing retries" });
       await bounded(page, menu, "Home row");
       await menu.getByRole("menuitem", { name: "Later", exact: true }).click();
-      await bounded(page, menu, "expanded Later");
+      // Later opens beside the menu (submenus-open-beside-their-item); a resize closes it.
+      await bounded(page, page.getByRole("menu", { name: "Later", exact: true }), "Later's submenu");
+      await bounded(page, menu, "menu beside Later");
       await page.setViewportSize({ width: 900, height: 300 });
       await page.waitForTimeout(200);
-      await bounded(page, menu, "resized expanded menu");
+      await bounded(page, menu, "resized menu");
       const archive = menu.getByRole("menuitem", { name: "Archive workspace…" });
       await archive.scrollIntoViewIfNeeded();
       await archive.click();
@@ -9017,19 +9019,22 @@ async function menuBoundsShots({ shoot }) {
       await row.click({ button: "right", position: { x: 40, y: 12 } });
       await bounded(page, menu, "resized menu capture");
     });
-    // Home's sort is the Display menu's Sort by page (client/home-chrome.tsx DisplayMenu): open it, then its Sort by.
+    // Home's sort is the Display menu's Sort by submenu (client/home-chrome.tsx DisplayMenu): open it, then its Sort by.
     const homeSort = async (page, name) => {
       await page.getByRole("button", { name: /^Display: / }).filter({ visible: true }).first().click();
       const display = page.getByRole("menu", { name: "Display", exact: true });
       await bounded(page, display, `${name} (Display)`);
       await display.getByRole("menuitem", { name: /^Sort by/ }).click();
-      await display.getByRole("menuitem", { name: "Back from Sort by" }).waitFor();
-      await bounded(page, display, name);
+      await bounded(page, page.getByRole("menu", { name: "Sort by", exact: true }), name);
+      await bounded(page, display, `${name}'s menu`);
       return display;
     };
     await shoot("menus-sort-light", { width: 1280, height: 720 }, "light", async page => {
       await openHome(page);
       const sort = await homeSort(page, "Home sort");
+      // The first Escape closes the submenu, the second the menu.
+      await page.keyboard.press("Escape");
+      await sort.waitFor();
       await page.keyboard.press("Escape");
       await sort.waitFor({ state: "hidden" });
       const spec = WORKSPACES.find(w => w.key === "billing");

@@ -1,0 +1,1 @@
+- Later in a right-click menu, and each choice in the Display menu, now opens beside the menu when you point at it, like other menus. Right, Left and the arrow keys work there too. On a phone nothing changes.

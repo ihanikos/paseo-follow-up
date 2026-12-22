@@ -2,6 +2,7 @@ import { useText } from "./i18n";
 import { english, type Tr } from "../shared/i18n";
 import { ownWindowWords } from "../shared/usage-stats";
 import { FloatingSurface } from "./floating-surface";
+import { useSubmenu } from "./submenu";
 import { useKept } from "./kept";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
 import { useHoverWithin } from "./hover-within";
@@ -351,12 +352,12 @@ export type RankState = { enabled: boolean; running: boolean; healthLine: string
 
 
 type Rerank = () => Promise<{ ok: boolean; skipped: string | null; error: string | null; top?: { title: string }[] }>;
-type DisplayPage = "root" | "grouping" | "sort" | "title" | "show" | "project" | "host" | "labels" | "active";
+type DisplayPage = "grouping" | "sort" | "title" | "show" | "project" | "host" | "labels" | "active";
 
 /**
  * Home's and the sidebar view's Display menu: Paseo's sidebar options button and menu shape (one row per decision with
- * its current value, its options a page down), over the one setting both lists share (`home_sort` + `home_view`,
- * shared/home-arrange.ts). Its rows sit in three plain sections (`DISPLAY_SECTIONS`, invariant 414): which workspaces
+ * its current value, its options in a submenu beside it, a page down on touch), over the one setting both lists share
+ * (`home_sort` + `home_view`, shared/home-arrange.ts). Its rows sit in three plain sections (`DISPLAY_SECTIONS`, invariant 414): which workspaces
  * the list holds (Project, Host with two hosts or more, Labels once there are any, Active, Background), how they are
  * arranged (Group by, Sort by), and what each row says (Title, Details). Sort keeps Follow-up's orders with Re-rank now
  * and the ranking's age. A filter on shows as a dot.
@@ -368,11 +369,13 @@ export function DisplayMenu({ theme, mode, onSort, view, onView, projects, label
   /** Host labels the list holds (`ArrangedHome.hosts`): empty with one host, so there is no Host row. */ hosts?: readonly string[]; rankedAt: string | null; touch: boolean; rank?: RankState; onRerank?: Rerank }) {
   const tr = useText();
   const c = theme.colors;
-  const [page, setPage] = useState<DisplayPage | null>(null);
+  const [open, setOpen] = useState(false);
+  const width = touch ? 280 : 232;
+  const sub = useSubmenu({ on: open && !touch, width });
   const now = useMinute();
   const toast = useToast();
   const running = !!rank?.running;
-  const close = () => setPage(null);
+  const close = () => { setOpen(false); sub.close(); };
   const rerank = async () => {
     if (!onRerank || running) return;
     close();
@@ -388,9 +391,9 @@ export function DisplayMenu({ theme, mode, onSort, view, onView, projects, label
   const filtered = homeViewFiltered(view) || active !== "any";
   const sort = isMenuSort(mode) ? mode : DEFAULT_SORT;
   const displayLabel = tr("home.iconLabel.display", { grouping: GROUPING_LABEL[view.grouping], sort: SORT_LABEL[sort] }) + (filtered ? tr("home.iconLabel.displayFiltered") : "") + (running ? tr("home.iconLabel.displayRanking") : "");
-  const item = (key: string, label: string, onPress: () => void, opts: { glyph?: string | ReactNode | null; hint?: string | null; value?: string | null; next?: boolean; selected?: boolean; disabled?: boolean; muted?: boolean } = {}) =>
-    <Pressable key={key} accessibilityRole="menuitem" accessibilityState={{ selected: opts.selected, disabled: opts.disabled }} disabled={opts.disabled} onPress={onPress}
-      style={state => ({ ...menuItemRow(touch), minHeight: touch ? 48 : 34, paddingHorizontal: touch ? 12 : 10, backgroundColor: (state as { hovered?: boolean }).hovered ? c.surface2 : "transparent" })}>
+  const item = (key: string, label: string, onPress: () => void, opts: { glyph?: string | ReactNode | null; hint?: string | null; value?: string | null; next?: DisplayPage; selected?: boolean; disabled?: boolean; muted?: boolean } = {}) =>
+    <Pressable key={key} accessibilityRole="menuitem" accessibilityState={{ selected: opts.selected, disabled: opts.disabled }} disabled={opts.disabled} onPress={onPress} {...opts.next && sub.item(opts.next)}
+      style={state => ({ ...menuItemRow(touch), minHeight: touch ? 48 : 34, paddingHorizontal: touch ? 12 : 10, ...(Platform.OS === "web" ? { outlineStyle: "none" } as object : {}), ...focusRing(sub.keys && (state as { focused?: boolean }).focused, c, true), backgroundColor: opts.next && sub.beside === opts.next || (state as { hovered?: boolean }).hovered ? c.surface2 : "transparent" })}>
       <MenuItemContent theme={theme} touch={touch} glyph={opts.glyph ?? null} label={label} hint={opts.hint} muted={opts.muted} quietGlyph={!!opts.next || key === "background"}
         trailing={opts.value !== undefined || opts.next ? <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0, maxWidth: "55%" }}>
           {!!opts.value && <Text numberOfLines={1} style={{ flexShrink: 1, color: c.foregroundMuted, fontSize: touch ? 14 : 12 }}>{opts.value}</Text>}
@@ -398,7 +401,7 @@ export function DisplayMenu({ theme, mode, onSort, view, onView, projects, label
         </View> : undefined} />
     </Pressable>;
   const sep = (key: string) => <View key={key} style={{ height: 1, backgroundColor: c.border, marginVertical: 4 }} />;
-  const back = (title: string) => <Pressable key="back" accessibilityRole="menuitem" accessibilityLabel={tr("home.displayMenu.backFrom", { title: title })} onPress={() => setPage("root")}
+  const back = (title: string) => !sub.beside && <Pressable key="back" accessibilityRole="menuitem" accessibilityLabel={tr("home.displayMenu.backFrom", { title: title })} onPress={() => sub.close()}
     style={state => ({ ...menuItemRow(touch), minHeight: touch ? 44 : 30, paddingHorizontal: touch ? 12 : 10, backgroundColor: (state as { hovered?: boolean }).hovered ? c.surface2 : "transparent" })}>
     <MenuItemContent theme={theme} touch={touch} glyph="ChevronLeft" quietGlyph label={title} muted />
   </Pressable>;
@@ -415,51 +418,53 @@ export function DisplayMenu({ theme, mode, onSort, view, onView, projects, label
       {choices.map(v => choose(`${field}:${v}`, view[field], v, v, () => onView({ [field]: toggleIn(view[field], v) } as Partial<HomeView>)))}
     </ScrollView></>;
   const head = (key: string, title: string, first = false) => <Text key={key} accessibilityRole="header" style={{ color: c.foregroundMuted, fontSize: 11, fontWeight: "500", paddingHorizontal: touch ? 12 : 10, paddingTop: first ? 4 : 10, paddingBottom: 2 }}>{title}</Text>;
-  let body: ReactNode;
-  switch (page) {
-    case "grouping": body = <>{back(tr("home.displayMenu.groupBy"))}{GROUPINGS.map(g => choose(g, view.grouping, g, GROUPING_LABEL[g], () => { onView({ grouping: g }); close(); }))}</>; break;
-    case "sort": body = <>{back(tr("home.displayMenu.sortBy"))}{MENU_SORTS.map(m => choose(m, sort, m, SORT_LABEL[m], () => { onSort(m); close(); }, SORT_HINT[m]))}
+  const title: Record<DisplayPage, string> = { grouping: tr("home.displayMenu.groupBy"), sort: tr("home.displayMenu.sortBy"), title: tr("home.displayMenu.title"), show: tr("home.displayMenu.details"),
+    project: tr("home.displayMenu.project"), host: tr("home.displayMenu.host"), labels: tr("home.displayMenu.labels"), active: tr("home.displayMenu.active") };
+  const pageOf = (page: DisplayPage | null): ReactNode => { switch (page) {
+    case "grouping": return <>{back(title.grouping)}{GROUPINGS.map(g => choose(g, view.grouping, g, GROUPING_LABEL[g], () => { onView({ grouping: g }); close(); }))}</>;
+    case "sort": return <>{back(title.sort)}{MENU_SORTS.map(m => choose(m, sort, m, SORT_LABEL[m], () => { onSort(m); close(); }, SORT_HINT[m]))}
       {(rank?.enabled && onRerank || note) && sep("s1")}
       {rank?.enabled && onRerank && item("rerank", running ? tr("home.displayMenu.ranking") : tr("home.displayMenu.reRankNow"), () => void rerank(), { glyph: running ? <Spinner color={c.foregroundMuted} size={menuGlyph(touch).size - 2} label={tr("home.displayMenu.ranking2")} /> : "RefreshCw", disabled: running, muted: running })}
-      {note && <Text style={{ color: c.foregroundMuted, fontSize: 11, paddingHorizontal: touch ? 12 : 10, paddingTop: 4, paddingBottom: 6 }}>{note}</Text>}</>; break;
-    case "title": body = <>{back(tr("home.displayMenu.title"))}{TITLE_SOURCES.map(t => choose(t, view.title, t, TITLE_LABEL[t], () => { onView({ title: t }); close(); }))}</>; break;
+      {note && <Text style={{ color: c.foregroundMuted, fontSize: 11, paddingHorizontal: touch ? 12 : 10, paddingTop: 4, paddingBottom: 6 }}>{note}</Text>}</>;
+    case "title": return <>{back(title.title)}{TITLE_SOURCES.map(t => choose(t, view.title, t, TITLE_LABEL[t], () => { onView({ title: t }); close(); }))}</>;
     // Show's items toggle in place: the menu stays open so several can change at once.
-    case "show": body = <>{back(tr("home.displayMenu.details"))}{SHOW_ITEMS.map(k => item(k, SHOW_LABEL[k], () => onView({ show: { ...view.show, [k]: !view.show[k] } }), { glyph: view.show[k] ? "Check" : null, selected: view.show[k] }))}</>; break;
+    case "show": return <>{back(title.show)}{SHOW_ITEMS.map(k => item(k, SHOW_LABEL[k], () => onView({ show: { ...view.show, [k]: !view.show[k] } }), { glyph: view.show[k] ? "Check" : null, selected: view.show[k] }))}</>;
     // Project, Host and Labels (shared/filters.ts): All first, then each choice; picks toggle in place and combine, so
     // the menu stays open for a second pick.
-    case "project": body = filterPage(tr("home.displayMenu.project"), tr("home.displayMenu.allProjects"), "projects", [...new Set([...projects, ...view.projects])]); break;
-    case "host": body = filterPage(tr("home.displayMenu.host"), tr("home.displayMenu.allHosts"), "hosts", hostChoices); break;
-    case "labels": body = filterPage(tr("home.displayMenu.labels"), tr("home.displayMenu.allLabels"), "labels", [...new Set([...labels, ...view.labels])]); break;
+    case "project": return filterPage(title.project, tr("home.displayMenu.allProjects"), "projects", [...new Set([...projects, ...view.projects])]);
+    case "host": return filterPage(title.host, tr("home.displayMenu.allHosts"), "hosts", hostChoices);
+    case "labels": return filterPage(title.labels, tr("home.displayMenu.allLabels"), "labels", [...new Set([...labels, ...view.labels])]);
     // Active (invariant 294): this surface's own, like Sort. Any time first: the default, what the line's Show all sets.
-    case "active": body = <>{back(tr("home.displayMenu.active"))}{ACTIVE_WINDOWS.map(w => choose(`a:${w}`, active, w, ACTIVE_LABEL[w], () => { onActive?.(w); close(); }))}
-      <Text style={{ color: c.foregroundMuted, fontSize: 11, paddingHorizontal: touch ? 12 : 10, paddingTop: 6, paddingBottom: 6 }}>{tr("home.displayMenu.workspacesThatNeedYouAreWorkingOrSending")}</Text></>; break;
+    case "active": return <>{back(title.active)}{ACTIVE_WINDOWS.map(w => choose(`a:${w}`, active, w, ACTIVE_LABEL[w], () => { onActive?.(w); close(); }))}
+      <Text style={{ color: c.foregroundMuted, fontSize: 11, paddingHorizontal: touch ? 12 : 10, paddingTop: 6, paddingBottom: 6 }}>{tr("home.displayMenu.workspacesThatNeedYouAreWorkingOrSending")}</Text></>;
     // Three sections (DISPLAY_SECTIONS, invariant 414): which workspaces, how they're arranged, what each row says.
-    default: body = <>
+    default: return <>
       {head("s1", DISPLAY_SECTIONS[0], true)}
-      {item("project", tr("home.displayMenu.project"), () => setPage("project"), { glyph: "Folder", value: view.projects.length ? view.projects.join(", ") : tr("home.displayMenu.all"), next: true })}
-      {showHosts && item("host", tr("home.displayMenu.host"), () => setPage("host"), { glyph: "Server", value: view.hosts.length ? view.hosts.join(", ") : tr("home.displayMenu.all"), next: true })}
-      {showLabels && item("labels", tr("home.displayMenu.labels"), () => setPage("labels"), { glyph: "Tag", value: view.labels.length ? view.labels.join(", ") : tr("home.displayMenu.all"), next: true })}
-      {onActive && item("active", tr("home.displayMenu.active"), () => setPage("active"), { glyph: "Clock", value: ACTIVE_LABEL[active], next: true })}
+      {item("project", title.project, () => sub.show("project"), { glyph: "Folder", value: view.projects.length ? view.projects.join(", ") : tr("home.displayMenu.all"), next: "project" })}
+      {showHosts && item("host", title.host, () => sub.show("host"), { glyph: "Server", value: view.hosts.length ? view.hosts.join(", ") : tr("home.displayMenu.all"), next: "host" })}
+      {showLabels && item("labels", title.labels, () => sub.show("labels"), { glyph: "Tag", value: view.labels.length ? view.labels.join(", ") : tr("home.displayMenu.all"), next: "labels" })}
+      {onActive && item("active", title.active, () => sub.show("active"), { glyph: "Clock", value: ACTIVE_LABEL[active], next: "active" })}
       {/* A setting, not a command: its value says what the list does with them, like the rows above. */}
       {item("background", tr("home.displayMenu.background"), () => onView({ show_background: !view.show_background }), { glyph: view.show_background ? "Eye" : "EyeOff", value: view.show_background ? tr("home.displayMenu.shown") : tr("home.displayMenu.hidden"), selected: view.show_background })}
       {head("s2", DISPLAY_SECTIONS[1])}
-      {item("grouping", tr("home.displayMenu.groupBy"), () => setPage("grouping"), { glyph: "LayoutList", value: GROUPING_LABEL[view.grouping], next: true })}
-      {item("sort", tr("home.displayMenu.sortBy"), () => setPage("sort"), { glyph: "ArrowUpDown", value: SORT_LABEL[sort], next: true })}
+      {item("grouping", title.grouping, () => sub.show("grouping"), { glyph: "LayoutList", value: GROUPING_LABEL[view.grouping], next: "grouping" })}
+      {item("sort", title.sort, () => sub.show("sort"), { glyph: "ArrowUpDown", value: SORT_LABEL[sort], next: "sort" })}
       {head("s3", DISPLAY_SECTIONS[2])}
-      {item("title", tr("home.displayMenu.title"), () => setPage("title"), { glyph: "Type", value: TITLE_LABEL[view.title], next: true })}
-      {item("show", tr("home.displayMenu.details"), () => setPage("show"), { glyph: "Eye", value: detailsValue(shown), next: true })}
+      {item("title", title.title, () => sub.show("title"), { glyph: "Type", value: TITLE_LABEL[view.title], next: "title" })}
+      {item("show", title.show, () => sub.show("show"), { glyph: "Eye", value: detailsValue(shown), next: "show" })}
     </>;
-  }
+  } };
+  const looks = { padding: 4, borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, shadowColor: "#000", shadowOpacity: 0.25, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 8 };
   return <View style={{ position: "relative", zIndex: 20 }}>
     <Pressable {...hoverTitle(displayLabel)} accessibilityRole="button" accessibilityLabel={displayLabel}
-      aria-expanded={!!page} accessibilityState={{ expanded: !!page }} onPress={() => setPage(p => p ? null : "root")}
-      style={state => ({ alignItems: "center", justifyContent: "center", height: touch ? 44 : 32, width: touch ? 44 : 32, borderRadius: touch ? 8 : 6, backgroundColor: page || (state as { hovered?: boolean }).hovered ? c.surface2 : "transparent" })}>
-      {running ? <Spinner color={c.foreground} size={12} label={tr("home.displayMenu.ranking2")} /> : <Icon name="Settings2" size={touch ? 18 : 14} color={page ? c.foreground : c.foregroundMuted} />}
+      aria-expanded={open} accessibilityState={{ expanded: open }} onPress={() => open ? close() : setOpen(true)}
+      style={state => ({ alignItems: "center", justifyContent: "center", height: touch ? 44 : 32, width: touch ? 44 : 32, borderRadius: touch ? 8 : 6, backgroundColor: open || (state as { hovered?: boolean }).hovered ? c.surface2 : "transparent" })}>
+      {running ? <Spinner color={c.foreground} size={12} label={tr("home.displayMenu.ranking2")} /> : <Icon name="Settings2" size={touch ? 18 : 14} color={open ? c.foreground : c.foregroundMuted} />}
       {/* A filter narrows the list: a neutral dot, as Paseo marks its own filtered sidebar. */}
       {filtered && <View style={{ position: "absolute", top: touch ? 9 : 5, right: touch ? 9 : 5, width: 6, height: 6, borderRadius: 3, backgroundColor: c.foreground }} />}
     </Pressable>
-    {page && <FloatingSurface role="menu" label={tr("home.displayMenu.display")} width={touch ? 280 : 232} onClose={close} style={{ padding: 4, borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1,
-      shadowColor: "#000", shadowOpacity: 0.25, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 8 }}>{body}</FloatingSurface>}
+    {open && <FloatingSurface role="menu" label={tr("home.displayMenu.display")} width={width} onClose={close} contentRef={sub.root} style={looks}
+      flyout={sub.beside && sub.flyout(title[sub.beside as DisplayPage], looks, pageOf(sub.beside as DisplayPage))}>{pageOf(sub.inline as DisplayPage | null)}</FloatingSurface>}
   </View>;
 }
 

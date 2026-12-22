@@ -15,7 +15,7 @@ export const menuGlyph = (touch: boolean) => ({ slot: touch ? 18 : 14, size: tou
 /** The item row's own layout; the menu adds its padding, height and state colours. */
 export const menuItemRow = (touch: boolean) => ({ flexDirection: "row" as const, alignItems: "center" as const, gap: menuGlyph(touch).gap });
 
-export function MenuItemContent({ theme, touch, glyph, label, hint, hintLines = 1, muted = false, quietGlyph = false, trailing }: {
+export function MenuItemContent({ theme, touch, glyph, label, hint, hintLines = 1, muted = false, quietGlyph = false, slot = true, trailing }: {
   theme: Theme; touch: boolean;
   /** An icon name, a node (a spinner), or nothing: the slot keeps its width either way so labels line up. */
   glyph?: string | ReactNode | null;
@@ -23,13 +23,14 @@ export function MenuItemContent({ theme, touch, glyph, label, hint, hintLines = 
   /** A narrow menu (a phone) lets a sentence-long hint wrap instead of cutting it. */ hintLines?: number;
   /** The whole item reads as unavailable (a running job). */ muted?: boolean;
   /** Only the glyph is muted (the row menu's action icons). */ quietGlyph?: boolean;
+  /** False: a menu where no item has a glyph (a submenu with nothing checked) keeps no empty column. */ slot?: boolean;
   trailing?: ReactNode;
 }) {
   const c = theme.colors; const t = text(c, touch); const g = menuGlyph(touch);
   return <>
-    <View testID="menu-glyph" style={{ width: g.slot, alignSelf: "center", alignItems: "center", justifyContent: "center" }}>
+    {slot && <View testID="menu-glyph" style={{ width: g.slot, alignSelf: "center", alignItems: "center", justifyContent: "center" }}>
       {typeof glyph === "string" ? <Icon name={glyph as never} size={g.size} color={muted || quietGlyph ? c.foregroundMuted : c.foreground} /> : glyph}
-    </View>
+    </View>}
     <View style={{ flex: 1, minWidth: 0 }}>
       <Text numberOfLines={1} style={muted ? { ...t.body, color: c.foregroundMuted } : t.body}>{label}</Text>
       {!!hint && <Text numberOfLines={hintLines} style={touch ? t.meta : t.small}>{hint}</Text>}
