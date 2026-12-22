@@ -1594,14 +1594,14 @@ function paneButtons(ctx: RowCtx, row: Row): PaneButton[] {
   return b;
 }
 
-function ActionsRow({ ctx, row, state, dock = false }: { ctx: RowCtx; row: Row; state: { text: string; tone: Tone }; dock?: boolean }) {
+function ActionsRow({ ctx, row, state, dock = false }: { ctx: RowCtx; row: Row; state: ReturnType<typeof mergeState>; dock?: boolean }) {
   const { theme, compact } = ctx; const c = theme.colors;
   const p = row.pr;
   const buttons = paneButtons(ctx, row);
   const now = ctx.outcomes[row.key];
   const busy = now?.phase === "running";
   // A press held on the kept list says so where the status is; it sent nothing yet.
-  const line = now?.held ? outcomeWord(now) : state;
+  const line: typeof state = now?.held ? outcomeWord(now) : state;
   const spins = (b: PaneButton) => busy && b.action === now.action;
   // Open workspace when a tracked workspace owns the PR, else Send to an agent: Dispatch's form with the PR and the
   // page's words, which starts nothing until the developer picks an action there (invariant 371).
@@ -1613,7 +1613,7 @@ function ActionsRow({ ctx, row, state, dock = false }: { ctx: RowCtx; row: Row; 
   const rerun = p.checks.state === "failed" || p.checks.cancelledNames?.length ? <PaneRerun theme={theme} compact={dock || compact} row={row} outcome={ctx.outcomes[row.key]} act={(a, keys) => ctx.act(a, keys)} /> : null;
   const stateWord = <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-      <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: toneInk(c, line.tone) }} />
+      {line.checking ? <Spinner size={10} color={toneInk(c, line.tone)} label={line.text} /> : <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: toneInk(c, line.tone) }} />}
       <Text style={{ color: toneInk(c, line.tone), fontSize: compact ? 13 : 12, fontWeight: "600" }}>{line.text}</Text>
     </View>
     {rerun}

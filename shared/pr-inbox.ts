@@ -1058,8 +1058,8 @@ export const PREVIEW = PAGE.preview;
 
 // ---------- the pane ----------
 
-/** The merge state's word in the pane head: what blocks it, in plain words. `refreshing`: a read is out right now. */
-export function mergeState(r: Row, now = Date.now(), refreshing = false): { text: string; tone: Tone } {
+/** The merge state's word in the pane head: what blocks it, in plain words. `refreshing`: a read is out right now, so an unknown one is `checking` (a spinner). */
+export function mergeState(r: Row, now = Date.now(), refreshing = false): { text: string; tone: Tone; checking?: true } {
   const p = r.pr;
   if (p.state === "MERGED") return { text: "Merged", tone: "merged" };
   // Its place in the merge queue, or why the queue let it go (invariant 829): the pane head and the hover preview.
@@ -1085,7 +1085,7 @@ export function mergeState(r: Row, now = Date.now(), refreshing = false): { text
   if (p.checks.state === "running") return { text: "Checks running", tone: "muted" };
   if (p.mergeable === "clean" && (p.decision === "approved" || p.decision === "none")) return { text: "Ready to merge", tone: "approved" };
   if (p.decision === "required") return { text: reviewWords(p, r.me), tone: "muted" };
-  if (p.mergeUnknown && refreshing) return { text: english("prs.mergeChecking"), tone: "muted" };
+  if (p.mergeUnknown && refreshing) return { text: english("prs.mergeChecking"), tone: "muted", checking: true };
   return { text: merge.words, tone: merge.tone };
 }
 
