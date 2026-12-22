@@ -568,6 +568,11 @@ export class Github {
    * A fresh request (Refresh, opening the panel) and a foreground read (agent tools, actions) read in full.
    */
   async observe(prs: Pr[], o: ObserveOptions = {}): Promise<Map<string, Observation>> {
+    this.reading++;
+    try { return await this.observeAll(prs, o); }
+    finally { this.reading--; }
+  }
+  private async observeAll(prs: Pr[], o: ObserveOptions): Promise<Map<string, Observation>> {
     // GitLab merge requests go to their own reader (invariant 335), loaded on first use; GitHub's off state, budget,
     // Graphite and deploy checks never apply to them, and a host with none never loads that reader.
     const lab = prs.filter(p => forgeOf(p.repo) === "gitlab");
@@ -579,8 +584,29 @@ export class Github {
   }
   /** The Forgejo reader (server/forgejo.ts, invariant 1004); null when the worker has none (tests, no daemon). */
   forgejo: Pick<Forgejo, "known" | "available" | "observe" | "forget" | "keep"> | null = null;
-  /** The engine's regular pass says which PRs are still tracked (a-map-by-id-forgets-what-is-gone). */
-  keepTracked(tracked: () => ReadonlySet<string>): void { this.forgejo?.keep(tracked); }
+  /**
+   * The engine's regular pass says which PRs are still tracked (a-map-by-id-forgets-what-is-gone): what this reader, the
+   * GitLab one and the Forgejo one remember of any other PR goes. Never while a read is running, which counts on what it
+   * found when it started: the next pass does it.
+   */
+  keepTracked(tracked: () => ReadonlySet<string>): void {
+    if (this.reading) return;
+    let asked: ReadonlySet<string> | null = null;
+    const keys = () => asked ??= tracked();
+    this.forgejo?.keep(keys);
+    this.lab?.keep?.(keys);
+    if (!this.last.size) return;
+    for (const key of this.last.keys()) if (!keys().has(key)) {
+      this.last.delete(key); this.prints.delete(key); this.changedAt.delete(key); this.seenAt.delete(key); this.closedAt.delete(key);
+      this.readAt.delete(key); this.fingerprints.delete(key); this.fullAt.delete(key); this.owed.delete(key);
+    }
+  }
+  /** Reads running now (`observe`). */
+  private reading = 0;
+  /** The GitLab reader once a merge request was observed. */
+  private lab: Partial<Pick<Gitlab, "keep">> | null = null;
+  /** How many PRs are remembered, for tests. */
+  held(): number { return this.last.size; }
   /** Whether an `owner/name` repository is read through paseo-forgejo, not GitHub (invariant 1004): GitHub off says nothing for it. */
   onForgejo(repo: string): boolean { return !!this.forgejo?.known(repo); }
   /**
@@ -654,10 +680,10 @@ export class Github {
     } catch { return "unknown"; }
   }
   /** The GitLab reader, imported the first time a GitLab PR is observed. Tests replace it. */
-  gitlab: () => Promise<Pick<Gitlab, "observe"> & Partial<Pick<Gitlab, "readNow">>> = () => this.gitlabLoad ??= import("./gitlab").then(m => new m.Gitlab(undefined, this.now, this.budgets, undefined, undefined, this.unread));
+  gitlab: () => Promise<Pick<Gitlab, "observe"> & Partial<Pick<Gitlab, "readNow" | "keep">>> = () => this.gitlabLoad ??= import("./gitlab").then(m => new m.Gitlab(undefined, this.now, this.budgets, undefined, undefined, this.unread));
   private gitlabLoad: Promise<Gitlab> | null = null;
   private async observeGitlab(prs: Pr[], o: ObserveOptions): Promise<Map<string, Observation>> {
-    try { return await (await this.gitlab()).observe(prs, o); }
+    try { const lab = this.lab = await this.gitlab(); return await lab.observe(prs, o); }
     catch {
       const why = "GitLab status unavailable; Follow-up couldn't load its GitLab reader";
       return new Map(prs.map(p => { const last = this.last.get(p.key)?.snapshot ?? (p.snapshot?.complete ? p.snapshot : null); return [p.key, { snapshot: last ? { ...last } : null, error: why }]; }));

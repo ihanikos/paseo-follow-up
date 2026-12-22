@@ -300,3 +300,27 @@ test("Forgejo: a wait on a closed PR reads it once more", async () => {
   state = "open"; const watched = new Map([[target.key, time.now()]]); time.advance(1_000);
   assert.equal(await read(watched), 1); assert.equal(target.snapshot!.state, "OPEN");
 });
+
+test("a-map-by-id-forgets-what-is-gone: a merge request no longer tracked leaves the GitLab reader, a tracked one costs no extra read", async () => {
+  const time = clock(); let calls = 0;
+  const lab = new Gitlab(async (_host, path) => {
+    calls++;
+    if (path.includes("/discussions") || path.includes("/jobs")) return [];
+    if (path.endsWith("/approvals")) return { approved_by: [] };
+    if (path === "user") return { username: "alice" };
+    if (path.endsWith("acme%2Fapp")) return { default_branch: "main" };
+    return { iid: 1, title: "MR", web_url: "https://gitlab.example.com/acme/app/-/merge_requests/1", state: "merged", sha: "h1", source_branch: "b", target_branch: "main", author: { username: "alice" }, detailed_merge_status: "mergeable", reviewers: [] };
+  }, () => time.now());
+  const github = new Github(undefined, undefined, undefined, fakeGithub({}).api, () => time.now());
+  github.gitlab = async () => lab;
+  const mrs = Array.from({ length: 12 }, (_, i) => pr({ key: `gitlab.example.com/acme/app!${i + 1}`, repo: "gitlab.example.com/acme/app", number: i + 1, snapshot: null }));
+  const seen = await github.observe(mrs);
+  for (const p of mrs) p.snapshot = seen.get(p.key)!.snapshot;
+  assert.deepEqual([lab.held(), github.held()], [12, 12]);
+  const read = calls;
+  github.keepTracked(() => new Set([mrs[0]!.key]));
+  assert.deepEqual([lab.held(), github.held()], [1, 1]);
+  time.advance(TICK_MS);
+  assert.equal((await github.observe([mrs[0]!], { background: true })).get(mrs[0]!.key)!.snapshot!.state, "MERGED");
+  assert.equal(calls, read);
+});

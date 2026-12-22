@@ -162,7 +162,7 @@ export class Engine {
   /** Where pruned never-sent batches go (see pruneUnsent); the worker appends them to an archive file. */
   archive: (workspaceId: string, batches: Batch[]) => Promise<void> = async () => {};
   /** Set by the worker: logs a workspace whose status surfaces contradict each other (server/status-check.ts). */
-  statusCheck: (w: Workspace, now: number, inputs?: string) => Promise<void> = async () => {};
+  statusCheck: ((w: Workspace, now: number, inputs?: string) => Promise<void>) & { keep?(ids: ReadonlySet<string>): void } = async () => {};
   /** Background refreshes skipped while paused, for tests and the resource check. */
   skipped = 0;
   constructor(readonly store: Store, private github: Pick<Github, "observe"> & Partial<Pick<Github, "waitUntil" | "off" | "onForgejo" | "keepTracked">>, private gateway: Gateway, private now = Date.now, private settleMs = 60_000, private nudgeMs = NUDGE_MS) {}
@@ -302,8 +302,11 @@ export class Engine {
     // Dormant workspaces stay listed but cost nothing: no PR or agent observation until they're active again.
     let current = await this.store.snapshot();
     if (this.gateway.reopenable && current.workspaces.some(w => w.enable_tracking && w.archived) && await this.reopenArchived(current)) current = await this.store.snapshot();
-    if (!o.affected) { const all = current.workspaces; this.github.keepTracked?.(() => new Set(all.flatMap(w => w.enable_tracking && !w.archived ? w.prs.map(p => p.key) : []))); }
+    // a-map-by-id-forgets-what-is-gone: a PR an agent waits on is kept too, tracked or not.
+    if (!o.affected) { const all = current.workspaces; this.github.keepTracked?.(() => new Set([...all.flatMap(w => w.enable_tracking && !w.archived ? w.prs.map(p => p.key) : []), ...(this.checkWatches?.watched().keys() ?? [])])); }
     const active = current.workspaces.filter(w => w.enable_tracking && !w.archived && !w.dormant);
+    // A workspace's last pass goes with it. One that comes back has a new state object, so its first pass is a full one anyway.
+    if (!o.affected) { const ids = new Set(active.map(w => w.id)); for (const id of this.observedPass.keys()) if (!ids.has(id)) this.observedPass.delete(id); this.statusCheck.keep?.(ids); }
     // pr-events-go-to-the-pr-owner: which open PRs a coordinator owns, from this pass's starting state (no read).
     const routes = prRoutes(current.workspaces);
     // The developer's Refresh of a dormant workspace still reads its PRs (only its PRs: no agent observation, repairs or
