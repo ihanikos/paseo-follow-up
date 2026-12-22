@@ -30,7 +30,7 @@ export type PanelContent = { label: string; draw: PanelDraw; own?: boolean; clos
 type Rect = Span & { top: number; width: number };
 type El = {
   parentElement?: El | null; isConnected?: boolean; scrollTop?: number; scrollLeft?: number; scrollHeight?: number; clientHeight?: number; scrollWidth?: number; clientWidth?: number; tagName?: string;
-  getBoundingClientRect(): Rect; getClientRects(): { length: number }; contains(n: unknown): boolean; closest(s: string): El | null; focus(o?: { preventScroll?: boolean }): void; querySelectorAll(s: string): ArrayLike<El>;
+  getBoundingClientRect(): Rect; getClientRects(): { length: number }; contains(n: unknown): boolean; compareDocumentPosition(n: unknown): number; textContent?: string | null; getAttribute(k: string): string | null; closest(s: string): El | null; focus(o?: { preventScroll?: boolean }): void; querySelectorAll(s: string): ArrayLike<El>;
 };
 type Win = {
   history?: { state: Record<string, unknown> | null; pushState(s: unknown, t: string, u: string): void; back(): void }; location?: { href: string };
@@ -38,7 +38,7 @@ type Win = {
   addEventListener(t: string, f: (e: never) => void, capture?: boolean): void; removeEventListener(t: string, f: (e: never) => void, capture?: boolean): void;
 };
 type Host = { frame: () => El | null; room: boolean };
-type Open = { id: number; content: PanelContent; host: Host; opener: El | null; sheet: boolean; scrolls: { node: El; top: number; left: number }[] };
+type Open = { id: number; content: PanelContent; host: Host; opener: El | null; /** What the opener says, to find it again. */ says: string; sheet: boolean; scrolls: { node: El; top: number; left: number }[] };
 
 const web = Platform.OS === "web";
 const win = () => (web ? globalThis as unknown as Win : undefined);
@@ -65,10 +65,12 @@ export const setPreviewing = (n: unknown) => { previewing = n as El | null; };
 let returning = false;
 export const focusReturning = () => returning;
 const press = (e: { type: string; target: unknown }) => { pressed = e.type === "keydown" ? win()?.document?.activeElement ?? null : e.target as El | null; };
+const OPENER = 'a, button, [role="button"], [role="link"], [tabindex]';
+const saysOf = (n: El | null) => (n ? `${n.getAttribute("href")}|${n.getAttribute("aria-label")}|${n.textContent}` : "");
 function openerNow(): El | null {
   if (!web || !pressed?.closest) return null;
   const from = previewing && pressed.closest("[data-follow-pr-preview]") ? previewing : pressed;
-  return from.closest('a, button, [role="button"], [role="link"], [tabindex]') ?? from;
+  return from.closest(OPENER) ?? from;
 }
 
 // ---------- open and close ----------
@@ -93,8 +95,8 @@ export function openPanel(content: PanelContent): boolean {
   if (!host) return false;
   const was = open;
   const sheet = sheetWindow((globalThis as { innerWidth?: number }).innerWidth ?? 0);
-  if (was && was.host === host) set({ ...was, content, sheet, opener: inside ? was.opener : opener });
-  else set({ id: ++ids, content, host, opener, sheet, scrolls: scrollsIn(host.frame()) });
+  if (was && was.host === host) set({ ...was, content, sheet, ...(inside ? {} : { opener, says: saysOf(opener) }) });
+  else set({ id: ++ids, content, host, opener, says: saysOf(opener), sheet, scrolls: scrollsIn(host.frame()) });
   if (was && was.content !== content) was.content.closed?.();
   enterHistory();
   return true;
@@ -128,9 +130,11 @@ function restore(was: Open) {
   const scroll = () => { for (const s of was.scrolls) { if (s.node.scrollTop !== s.top) s.node.scrollTop = s.top; if (s.node.scrollLeft !== s.left) s.node.scrollLeft = s.left; } };
   scroll();
   (globalThis as { requestAnimationFrame?(f: () => void): void }).requestAnimationFrame?.(scroll);
-  if (open || !was.opener?.isConnected) return;
+  // A live update may have drawn the opener anew since: the one that says the same takes the focus.
+  const back = was.opener?.isConnected ? was.opener : was.opener && Array.from(was.host.frame()?.querySelectorAll(OPENER) ?? []).find(n => shown(n) && saysOf(n) === was.says);
+  if (open || !back) return;
   returning = true;
-  try { was.opener.focus({ preventScroll: true }); } finally { returning = false; }
+  try { back.focus({ preventScroll: true }); } finally { returning = false; }
 }
 
 // ---------- the browser's Back ----------
@@ -165,17 +169,22 @@ function popped(e: { stopImmediatePropagation(): void }) {
 
 // ---------- Esc ----------
 
-/** Another layer over the panel (a menu, a picture, Paseo's own dialog) takes Esc first; one the opener sits in doesn't. */
+/**
+ * Another layer over the panel (a menu, a picture, Paseo's own dialog) takes Esc first. One that was up before the panel
+ * (the popover or dialog it was opened from) is under it: layers join the end of the page as they open.
+ */
 function covered(d: NonNullable<Win["document"]>): boolean {
-  return Array.from(d.querySelectorAll('[aria-modal="true"], [data-follow-up-layer]')).some(n => shown(n) && !n.contains(open?.opener) && !n.contains(node) && !node?.contains(n));
+  return Array.from(d.querySelectorAll('[aria-modal="true"], [data-follow-up-layer]')).some(n => shown(n) && !n.contains(open?.opener) && !n.contains(node) && !node?.contains(n) && !!(node!.compareDocumentPosition(n) & 4));
 }
+// A popover of Paseo's own (the composer pill's) is the exception: the app's key handler is on the window before any
+// plugin loads and closes its top popover on Esc, so there Esc ends both. Close and Back return to the popover.
 function escape(e: { key: string; target: unknown; defaultPrevented: boolean; preventDefault(): void; stopImmediatePropagation(): void }) {
   const d = win()?.document;
   if (e.key !== "Escape" || !d || !shown(node) || previewing || covered(d)) return;
   // A field in the panel (a reviewer search) clears itself first.
   if (node!.contains(e.target) && /^(INPUT|TEXTAREA)$/.test((e.target as El).tagName ?? "")) return;
   e.preventDefault(); e.stopImmediatePropagation();
-  // React Native Web's Modal (the pill's popover, a question's dialog) closes on Esc's keyup: this Esc was the panel's.
+  // React Native Web's Modal (a question's dialog) closes on Esc's keyup: this Esc was the panel's.
   const w = win()!;
   const up = (u: typeof e) => { if (u.key !== "Escape") return; w.removeEventListener("keyup", up, true); u.preventDefault(); u.stopImmediatePropagation(); };
   w.addEventListener("keyup", up, true);

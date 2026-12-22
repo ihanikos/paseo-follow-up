@@ -206,8 +206,15 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
     const panel = await beside(page, "pill", row); await panel.getByText("example/app #2201").first().click(); await page.waitForTimeout(800);
     check(await pop.isVisible() && await panel.isVisible(), "a click in the panel closed the pill's popover");
     await shoot.now("pr-in-place-pill-open", page, "light");
-    await page.keyboard.press("Escape"); await panel.waitFor({ state: "hidden" });
-    check(await pop.isVisible(), "Esc closed the popover with the panel");
+    // Close and Back return to the popover. Esc is Paseo's here: its app takes the key first and closes its own popover.
+    const returned = async how => {
+      await panel.waitFor({ state: "hidden" }); await page.waitForTimeout(400);
+      check(await pop.isVisible(), `${how} closed the popover with the panel`);
+      check(/2201/.test(await focused(page)), `${how}: focus did not return to the pill's link: ${await focused(page)}`);
+    };
+    await panel.getByRole("button", { name: "Close pull request #2201" }).click(); await returned("Close");
+    await row.click(); await panel.waitFor(); await page.waitForTimeout(400);
+    await page.goBack(); await returned("Back");
     results.push({ shot: "pill", ok: true });
   }, { noWide: true });
 

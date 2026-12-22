@@ -846,8 +846,9 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
 
   The view under it never unmounts. Close, Esc and the browser's Back (one history entry, a copy of the current one)
   all put back its scroll positions and give focus back to what was pressed. Esc in a field of the panel stays the
-  field's. On the Pull requests page a link in a PR's description opens in the page's own pane, whose Close returns to
-  the PR it was read from. A surface with no host at all falls back to the page.
+  field's. From the composer pill, Esc also closes the pill's popover: Paseo's app takes that key before a plugin
+  can. On the Pull requests page a link in a PR's description opens in the page's own pane, whose Close returns to the
+  PR it was read from. A surface with no host at all falls back to the page.
 - **Reviews on the description** (invariants 384, 385; `shared/pr-review.ts`, `server/pr-review.ts`,
   `client/pr-review.tsx`): on a GitHub PR, select text in the description (the pane and the workspace PR sheet, one
   `PrDetailBody`) and a **Comment** button shows at the end of the selection; `C` does the same. The composer opens under
