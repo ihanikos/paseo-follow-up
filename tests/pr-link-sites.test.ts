@@ -21,8 +21,33 @@ test("each site that draws a PR link uses the wrapper", () => {
     ["client/brief.tsx", /<PrHover key=\{`l\$\{i\}`\} url=\{l\.url\}/], // a brief's links
     ["client/brief.tsx", /m\.kind === "open_pr" && m\.url\) pressLink\(/], // Open PR
     ["client/view-r.tsx", /usePrLink\(res\?\.url, rowRef/], // a workspace's resource lines
+    ["client/linked.tsx", /usePrLinkSeam\(url, rowRef/], // a linked item that is a PR
+    ["client/pr-stats.tsx", /<PrLinkButton [^\n]*link=\{\{ url/], // PR statistics' rows
+    ["client/card-blocks.tsx", /usePrLinkSeam\(url, node/], // a card's refs
+    // Callbacks of their own, which opened the page or the browser before (`a-pr-opens-beside-its-context`).
+    ["client/card-blocks.tsx", /pressLink\(f\.url!/], // a card's file list
+    ["client/card-prs.tsx", /openRow = [^\n]*pressLink\(url/], // a PR card's rows
+    ["client/daily-message.tsx", /openTold = [^\n]*pressLink\(url/], // the daily message
+    ["client/source-strip.tsx", /e\.url && pressLink\(/], // an item's evidence
+    ["client/morning-brief-settings.tsx", /pressLink\(it\.url!/], // Settings → Sources' examples
+    ["client/spec.tsx", /accessibilityLabel="Open the spec" onPress=\{\(\) => pressLink\(url/], // the spec, and its artifacts
+    ["client/spec.tsx", /pressLink\(a\.url/],
+    ["client/view-r.tsx", /openRes = [^\n]*pressLink\(i\.url/], // the new view's rows
+    ["index.client.tsx", /if \(url\) pressLink\(url/], // the Command Center's "open the spec"
   ];
   for (const [file, re] of sites) assert.match(src(file), re, `${file} draws a PR link outside the wrapper`);
+});
+
+test("every surface outside a KeyboardRoom brings the panel: chat rows, the pill and the sidebar", () => {
+  assert.match(src("index.client.tsx"), /const client = withPrPanel\(/);
+  for (const f of ["client/pill.tsx", "client/sidebar-view.tsx"]) assert.match(src(f), /<PrPanelHost theme=/, f);
+  for (const line of src("index.client.tsx").split("\n").filter(l => l.includes("=> <KeyboardRoom"))) assert.match(line, /<KeyboardRoom [^>]*theme=\{props\.theme\}/, line.slice(0, 80));
+});
+
+test("a PR link in the Pull requests page's own pane opens in that pane, and Close returns to the PR it was read from", () => {
+  const s = src("client/prs.tsx");
+  assert.match(s, /setPrPane\(key => \{ if \(key === open\) return; linked\.current\.push\(\{ to: key, from: open \}\)/);
+  assert.match(src("client/pr-link.tsx"), /if \(takenByPane\(target\.key\)\) return true;\n/);
 });
 
 test("the wrapper hovers through DOM events, reads through the page's read, and routes a press by linkPressGoes", () => {

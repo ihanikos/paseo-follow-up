@@ -13,6 +13,7 @@ const { KeyboardRoom } = await import("../client/keyboard");
 const { QuestionContext } = await import("../client/question-context");
 const link = await import("../client/pr-link");
 const { PrsCard } = await import("../client/card-prs");
+const { withPrPanel } = await import("../client/pr-panel");
 const { PrSheet } = await import("../client/pr-sheet");
 const { displayValues, publishDisplay } = await import("../client/display-store");
 const { TextInput } = await import("./support/native/react-native.mjs" as string);
@@ -162,6 +163,17 @@ test("with the Pull requests feature off a PR link is a browser link, and any ot
 test("with no Follow-up surface on screen, a PR opens on its full page", () => {
   const pages: string[] = []; link.bindOpenPrPage(t => { pages.push(t.key); });
   try { assert.ok(link.openPrBeside({ key: "example/app#142", repo: "example/app", number: 142, url: URL_OF(142) })); assert.deepEqual(pages, ["example/app#142"]); } finally { link.bindOpenPrPage(null); }
+});
+
+test("a link in any row Follow-up draws in a chat opens beside the chat", async () => {
+  let row: unknown = null;
+  withPrPanel({ addTimelineRenderer: (i: { Component: unknown }) => { row = i.Component; } } as never).addTimelineRenderer({ Component: () => createElement(Notification, null) } as never);
+  const pages: unknown[] = []; mounts = 0;
+  link.bindOpenPrPage(target => { pages.push(target); });
+  let r!: Rendered;
+  await act(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(row as never, { theme }))); });
+  try { await draft(r); await pressLink(r, /#142/); opensBeside(r, pages, "#142"); await closesBack(r); }
+  finally { await act(async () => { r.unmount(); }); link.bindOpenPrPage(null); }
 });
 
 test("docked, the pane the press came from keeps its width and stands beside the panel", () => {
