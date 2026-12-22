@@ -166,7 +166,7 @@ const faceOf = (e: Evidence) => sourceFace(e.source);
 
 /** Where a line goes: its Home row, Dispatch on its issue, or its link. */
 const opener = (open: MessageOpen | null, onRow: (key: string) => void, dispatchOn: boolean): (() => void) | undefined =>
-  !open ? undefined : open.kind === "row" ? () => onRow(open.key) : open.kind === "issue" ? (dispatchOn ? () => openNew({ source: open.key }) : open.url ? () => openLinkQuietly(open.url!) : undefined) : () => openLinkQuietly(open.url);
+  !open ? undefined : open.kind === "row" ? () => onRow(open.key) : open.kind === "issue" ? (dispatchOn ? () => openNew({ source: open.start ?? open.key }) : open.url ? () => openLinkQuietly(open.url!) : undefined) : () => openLinkQuietly(open.url);
 
 /** The "Updated 09:02 · Linear, Slack" words for the date line; no reads: where it came from instead. */
 export function readWords(m: Pick<DailyMessage, "readAt" | "sources">, timeZone: string, tr: Tr = english): string {

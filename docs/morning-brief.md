@@ -16,7 +16,24 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
 
 ## The sweep
 
-- **What it reads:** for each state type that counts as the queue (Triage, Backlog, Todo, In Progress by default),
+- **Every Linear server** (`every-linear-server-feeds-the-queue`, invariant 1228): the sweep reads every server that
+  matches the Linear recipe and isn't turned off in Settings → Sources, side by side and in name order, so the order the
+  host lists them in never matters. Their issues are one queue, which AI priority, Compass and the brief read as before.
+  - **One issue, once:** an issue is its organization (from its link) and key (`issueId`). Two connections to one
+    organization count it once; two organizations' ENG-42 are two issues. Where only a key fits and two issues share it
+    (a row's Remove, a line's id), the name is `<organization>/<key>` (`refsOf`).
+  - **Its own server:** each issue keeps the server that listed it (`source`). Its pages' cursors, the lookup when it
+    leaves and the developer's user id are that server's. With several servers, Start… sends Dispatch the issue's link,
+    which is read on the server that listed it (`serverOf`); a typed key still goes to the first server.
+  - **One server fails:** the others refresh, and its issues stay as they were last read whole, never as "left". The
+    sweep says it is partial and names the server; Settings → Sources shows each server's own read. A server the host
+    stops listing is treated the same while it is still set up there (`SourceDirectory.configured`), for at most
+    `QUEUE.logDays`. Turned off or removed, its issues go without a line each. A server's first whole read is where its
+    changes start, so its issues aren't all "new".
+  - **Finding them:** a discovery older than `MISS_REDISCOVER_MS` is asked again before a sweep (not on the agent
+    reader, whose morning check does it), so a server that connected later is read.
+  - A workspace holds an issue by its key alone, so a workspace on one organization's ENG-42 counts for the other's too.
+- **What it reads:** on each server, for each state type that counts as the queue (Triage, Backlog, Todo, In Progress by default),
   `linear:list_issues {assignee: "me", state, orderBy: "createdAt", limit: 25, fields: QUEUE_FIELDS}`, following the
   cursor until Linear says there is no next page. Pages stay at 25 because mcpproxy cuts replies near 20 k characters.
   A queue of 150 costs about 7 reads. **By creation time, never update time:** an issue updated while the sweep walks
@@ -24,7 +41,7 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
   doesn't move. (Dispatch's list keeps `updatedAt`: it reads one page, not a walk.)
 - **A cut-off page** (`parseIssuePage(...).whole` false: the JSON didn't parse and only whole issues were salvaged) is
   read again with 10, then 5 issues. Still cut off, the sweep is partial: its end can't be trusted.
-- **Bounded:** at most `QUEUE.pagesMax` (40) pages across every state. Past that the sweep is partial ("1000+ issues").
+- **Bounded:** at most `QUEUE.pagesMax` (40) pages across every state on one server. Past that the sweep is partial ("1000+ issues").
 - **Issues that left:** an issue in the last complete sweep that is missing now gets one `get_issue` (the most urgent
   `QUEUE.lookupsMax`, 20, a sweep) to say why: done, canceled, reassigned (to whom), moved to a state that isn't the
   queue, or gone. The rest read "left your queue".
@@ -32,12 +49,13 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
   means the walk missed it (a page that moved under it). It goes back into this sweep with the lookup's facts, and
   nothing is logged for it beyond what really changed. "Assigned to the developer" is exact, not a name match: the
   lookup asks for `assigneeId`, compared with the developer's Linear user id from `linear:get_user {query: "me"}`
-  (read-only; one call, only in a sweep that has issues to look up, then cached in `linear-queue.json` as `viewer`).
+  (read-only; one call a server, only in a sweep that has issues to look up, then cached in `linear-queue.json` under
+  `sources`).
   With no viewer id (the read failed) the issue reads as left, as before.
 - **Who opened it and when:** QUEUE_FIELDS asks for `createdAt`, `createdBy` and `createdById`; the snapshot keeps them
   as `createdAt`, `creator` and `creatorId` (null in a snapshot from before). They are display only: the diff compares
   priority, due and state as before, so the first sweep that reads them logs nothing. The queue screen says "opened by
-  you" when `creatorId` is the cached `viewer` (a sweep reads `get_user` once when it has creators and no viewer yet),
+  you" when `creatorId` is the cached viewer id on the issue's own server (a sweep reads `get_user` once when it has creators and no viewer yet),
   the creator's name otherwise, and only the age with no creator known. Ages are relative under two weeks ("today",
   "yesterday", "5 days ago"), else a date ("Oct 14", with the year when it isn't this year); the exact date and time are
   the desktop tooltip and part of the row's accessibility label. `linear_queue` returns the same fields per issue, plus
@@ -423,7 +441,8 @@ error.
 
 **Discovery:** the host's tool list (every read-only tool: its server, name, description and input schema) and its
 server list (each server's own state). The tool list is read the first time any reader
-needs a tool, and again only when Settings → Morning brief opens, on Check sources again and once on a workday morning
+needs a tool, and again only when Settings → Morning brief opens, on Check sources again, before a sweep when it is over 10 minutes
+old (another Linear server may have connected since) and once on a workday morning
 after the sweep time (`BriefSources.tick`, from the worker's loop: `the-brief-has-one-timer`). The RPCs answer at once
 from what is known; a check or a Retry runs after the reply and the card polls every 1.5 s until it's done.
 
@@ -522,7 +541,7 @@ the model does with them, a call still has to pass validation and a link still h
 
 | | Reads | Model calls |
 | --- | --- | --- |
-| A morning sweep of 150 issues | about 7, plus up to 20 for issues that left (and one `get_user`, once ever) | 0 |
+| A morning sweep of 150 issues (per Linear server) | about 7, plus up to 20 for issues that left (and one `get_user`, once ever) | 0 |
 | The ranker | none of its own (it reads the snapshot) | unchanged |
 | This week's plan | none of its own: it arrives with Compass's read | 0; a new link's title is the ranker's daily plan read |
 | Chat, calendar, mail (in the ranker's run) | 2 chat, 1 calendar, 1 mail (off by default) | 0 |

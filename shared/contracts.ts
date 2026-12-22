@@ -235,7 +235,7 @@ export const setFollowSettingsRpc = defineRpc({ name: "follow.set-follow-setting
  * home feed, and on 0.15 the priorities poll: never a read of its own.
  */
 export const queueNeedsSchema = lazySchema(() => z.object({
-  needs: z.array(z.object({ key: z.string(), title: z.string(), url: z.string().nullable(), due: z.string().nullable(), raisedTo: z.number().nullable(), at: z.string(),
+  needs: z.array(z.object({ key: z.string(), title: z.string(), url: z.string().nullable(), ref: z.string().optional(), start: z.string().optional(), due: z.string().nullable(), raisedTo: z.number().nullable(), at: z.string(),
     reasons: z.array(z.object({ from: z.enum(["queue", "compass"]), line: z.string(), source: z.string(), note: z.string().nullable() })).min(1) })),
   timeZone: z.string(),
   revision: z.string(),
@@ -314,8 +314,9 @@ export const dismissQuestionRpc = defineRpc({ name: "follow.dismiss-question", i
  * agentId. Sends nothing to any agent. `name` is what the toast calls it ("Q3", or the row's title).
  */
 export const dismissRpc = defineRpc({ name: "follow.dismiss", input: lazySchema(() => z.strictObject({ workspaceId: idSchema.optional(), key: z.string().min(1).max(400).optional(), agentId: idSchema.optional(),
-  /** A "Nobody's on it" row (it has no workspace), by its issue key: the queue's raise and Compass's asks on it alike. */
-  issue: z.string().regex(/^[A-Za-z][A-Za-z0-9]*-\d+$/).max(30).optional(),
+  /** A "Nobody's on it" row (it has no workspace), by its issue key: the queue's raise and Compass's asks on it alike. Two
+   * organizations' issues with one key are told apart as `<organization>/<key>` (shared/linear-queue.ts issueId). */
+  issue: z.string().regex(/^(?:[^/\s]{1,100}\/)?[A-Za-z][A-Za-z0-9]{0,20}-\d{1,9}$/).optional(),
   /** One Compass suggestion, by its note id (New's Remove, or a row Compass alone put in Needs you). */
   compass: z.string().min(1).max(80).optional(),
   /** A Home-level row another plugin sent (no workspace Follow-up tracks), as `<source>/<key>` (shared/alerts.ts). */

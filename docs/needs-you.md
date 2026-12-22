@@ -1029,7 +1029,7 @@ Follow-up holds:
 | `check` (a PR action Follow-up couldn't confirm) | Hides the ask; the action record stays | Its result changing | `dismissedItems` |
 | `answer` (failed or unconfirmed) | Hides the ask; the answer and its delivery stay as they are | Its delivery state changing (sent, failed again) | `dismissedItems` |
 | `message` (an undelivered forward or report) | Hides the ask; the queue item keeps retrying, Retry and Cancel stay in the queue | Its state changing (queued to failed) | `dismissedItems` |
-| Nobody's on it: a raised Linear issue (decision Q8) or an urgent Compass ask, no workspace | Hides the row (`follow.dismiss` with `issue`; `linear-queue.json` `dismissed` and `compass.json` `removed`) | A later raise, or a later Compass note on the issue | Nothing: no agent owns it ([morning-brief.md](morning-brief.md#in-the-brief)) |
+| Nobody's on it: a raised Linear issue (decision Q8) or an urgent Compass ask, no workspace | Hides the row (`follow.dismiss` with `issue`: its key, or `<organization>/<key>` where two organizations' issues share it; `linear-queue.json` `dismissed` and `compass.json` `removed`) | A later raise, or a later Compass note on the issue | Nothing: no agent owns it ([morning-brief.md](morning-brief.md#in-the-brief)) |
 
 ## Opening the PR a row names
 

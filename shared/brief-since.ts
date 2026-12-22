@@ -1,4 +1,4 @@
-import { WEEKDAYS, priorityName, zoned, type QueueChange, type RaisedNeed } from "./linear-queue";
+import { WEEKDAYS, priorityName, refsOf, zoned, type QueueChange, type RaisedNeed } from "./linear-queue";
 import type { CompassSince, CompassSinceLine } from "./nobody";
 
 /**
@@ -27,6 +27,8 @@ export type SinceLine = {
   sub: string | null;
   /** The issue New starts from, when the line carries New's actions (Q9: urgent or raised, no workspace). */
   source: string | null;
+  /** What Dispatch takes for it, when the key alone could mean another server's issue: its link. */
+  start?: string;
   workspace: Workspace;
   url: string | null;
 };
@@ -60,7 +62,7 @@ export function dueWords(due: string, now: number, timeZone: string): string {
 const urgentOrHigh = (p: number) => p === 1 || p === 2;
 const lowish = (p: number) => p === 4 || p === 0;
 
-function changeLine(c: SinceChange, now: number, timeZone: string): SinceLine {
+function changeLine(c: SinceChange, id: string, now: number, timeZone: string): SinceLine {
   const k = c.kinds;
   const due = c.due ? `due ${dueWords(c.due, now, timeZone)}` : null;
   const has = c.workspace ? `${c.workspace.title} has it` : "no workspace yet";
@@ -74,8 +76,8 @@ function changeLine(c: SinceChange, now: number, timeZone: string): SinceLine {
   if (k.includes("due") && icon !== "Calendar" && c.due && c.dueBefore) meta = `due moved to ${dueWords(c.due, now, timeZone)}`;
   const actionable = !c.workspace && urgentOrHigh(c.priority) && (k.includes("raised") || k.includes("new"));
   return {
-    id: c.key, icon, warn: urgentOrHigh(c.priority) && (k.includes("raised") || k.includes("new")), head, meta,
-    sub: `${c.title} · ${has}`, source: actionable ? c.key : null, workspace: c.workspace, url: c.url,
+    id, icon, warn: urgentOrHigh(c.priority) && (k.includes("raised") || k.includes("new")), head, meta,
+    sub: `${c.title} · ${has}`, source: actionable ? c.key : null, ...(actionable && c.start ? { start: c.start } : {}), workspace: c.workspace, url: c.url,
   };
 }
 
@@ -122,15 +124,16 @@ export function sinceBlock(view: { since: string | null; changes: readonly Since
   }).map(compassLine);
   const first = heard.filter(l => l.id.startsWith("c:heard:") || l.id.startsWith("c:needs:") || l.id.startsWith("c:suggest:"));
   const last = heard.filter(l => !first.includes(l));
-  const withSaid = (l: SinceLine): SinceLine => { const k = l.id.toUpperCase(); const r = said.get(k); return r ? { ...l, sub: l.sub ? `${l.sub} · ${r}` : r } : l; };
+  const withSaid = (l: SinceLine): SinceLine => { const k = l.id.slice(l.id.indexOf("/") + 1).toUpperCase(); const r = said.get(k); return r ? { ...l, sub: l.sub ? `${l.sub} · ${r}` : r } : l; };
   const link = `${view.counts.all} issue${view.counts.all === 1 ? "" : "s"} by priority`;
   const staying = view.changes.filter(c => !c.kinds.includes("left"));
   const left = view.changes.filter(c => c.kinds.includes("left"));
   const folded = staying.filter(c => c.kinds.length === 1 && c.kinds[0] === "new" && lowish(c.priority));
   const shown = staying.filter(c => !folded.includes(c));
   const lines: SinceLine[] = [];
+  const ref = refsOf(view.changes);
   const room = SINCE_LINES - (left.length ? 1 : 0);
-  for (const c of shown.slice(0, room)) { const l = changeLine(c, now, timeZone); lines.push(raised.has(c.key) ? { ...l, source: null } : l); }
+  for (const c of shown.slice(0, room)) { const l = changeLine(c, ref(c), now, timeZone); lines.push(raised.has(c.key) ? { ...l, source: null } : l); }
   let drawn = lines.length;
   if (folded.length) {
     const fold = `+${folded.length} new, ${folded.every(c => c.priority === 0) ? "No priority" : "Low"}`;

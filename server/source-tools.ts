@@ -149,11 +149,36 @@ export class SourceDirectory {
     catch (e) { if (!this.agent || !missingCommand(e)) throw e; return this.agent.upstreams(fresh); }
   }
 
+  /** `allowed`, narrowed to what the host may read: the agent reader reads only servers the developer turned on, whoever asks (nothing-runs-unset). */
+  private async readable(d: Discovery, allowed?: (server: string) => boolean): Promise<((server: string) => boolean) | undefined> {
+    if (d.host !== "agent" || !this.agent) return allowed;
+    const on = await this.agent.wantedNow();
+    return s => on.has(s) && (!allowed || allowed(s));
+  }
+
+  /**
+   * Every server a recipe matches, by name, so the host's listing order never matters (every-linear-server-feeds-the-queue).
+   * A discovery older than MISS_REDISCOVER_MS is asked again first: one server found says nothing about another that was
+   * down then. Not on the agent reader, unless it found none: its morning check lists again beside the sweep, and waiting
+   * on it would split the morning's one turn (a-morning-is-one-read).
+   */
+  async servers(id: RecipeId): Promise<string[]> {
+    const has = (x: Discovery) => x.matched.filter(m => m.recipe === id).map(m => m.server);
+    let d = await this.discover();
+    if (cacheAge(this.now(), d.at) >= MISS_REDISCOVER_MS && (d.host !== "agent" || !has(d).length)) d = await this.discover(true).catch(() => d);
+    const allowed = await this.readable(d);
+    return has(d).filter(s => !allowed || allowed(s)).sort();
+  }
+  /** Which of these servers the host still has set up, connected or not. A host that can't tell (the endpoint lists only what answers): all of them. */
+  async configured(names: readonly string[]): Promise<string[]> {
+    const up = this.host() === "http" ? null : await this.upstreams().catch(() => null);
+    return up ? names.filter(n => up.some(u => u.name === n && u.enabled)) : [...names];
+  }
+
   /** `server:tool` for a recipe's role, or null when no server has it. `allowed` narrows the servers (the brief's switches). */
   async tool(id: RecipeId, role: string, allowed?: (server: string) => boolean): Promise<string | null> {
     let d = await this.discover();
-    // The agent reader reads only servers the developer turned on, whoever asks (nothing-runs-unset).
-    if (d.host === "agent" && this.agent) { const on = await this.agent.wantedNow(); const outer = allowed; allowed = s => on.has(s) && (!outer || outer(s)); }
+    allowed = await this.readable(d, allowed);
     // No server has it at all (not merely switched off): the first discovery may have run while its upstream was
     // down, so ask again, at most once per MISS_REDISCOVER_MS.
     if (!toolFor(d.matched, id, role) && cacheAge(this.now(), d.at) >= MISS_REDISCOVER_MS) d = await this.discover(true).catch(() => d);
@@ -169,7 +194,7 @@ export class SourceDirectory {
   /** The developer's own chat id, from the chat server's tool descriptions. */
   async selfId(allowed?: (server: string) => boolean): Promise<string | null> {
     const d = await this.discover();
-    if (d.host === "agent" && this.agent) { const on = await this.agent.wantedNow(); const outer = allowed; allowed = s => on.has(s) && (!outer || outer(s)); }
+    allowed = await this.readable(d, allowed);
     const servers = new Set(d.matched.filter(m => m.recipe === "chat" && (!allowed || allowed(m.server))).map(m => m.server));
     return selfIdFrom(d.tools.filter(t => servers.has(t.server)));
   }

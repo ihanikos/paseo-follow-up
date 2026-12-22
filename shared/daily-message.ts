@@ -18,7 +18,7 @@ import { lazySchema } from "./lazy-schema";
 import { english, type Tr } from "./i18n";
 
 /** Where a line goes when tapped: a Home row, an issue (Dispatch, Start…), or a link. */
-export type MessageOpen = { kind: "row"; key: string } | { kind: "issue"; key: string; url: string | null } | { kind: "url"; url: string };
+export type MessageOpen = { kind: "row"; key: string } | { kind: "issue"; key: string; url: string | null; /** What starts it, if not the key. */ start?: string } | { kind: "url"; url: string };
 export type MessageLine = { id: string; icon: string; warn: boolean; title: string; meta: string | null; open: MessageOpen | null; evidence?: Evidence[] };
 export type MainTask = { id: string; title: string; why: string; open: MessageOpen; evidence?: Evidence[] };
 /**
@@ -119,7 +119,7 @@ const prEvidence = (p: { repo: string; number: number; url: string | null }, at:
 /** Evidence is something to open: an item with no link carries none, never a dead chip. */
 const linked = (e: Evidence[]): Evidence[] => e.filter(x => !!x.url);
 
-const issueLine = (l: SinceLine): MessageLine => ({ id: `linear:${l.id}`, icon: l.icon, warn: l.warn, title: [l.head, l.sub].filter(Boolean).join(" · "), meta: l.meta, open: l.source ? { kind: "issue", key: l.source, url: l.url } : l.workspace ? { kind: "row", key: `ws:${l.workspace.workspaceId}` } : l.url ? { kind: "url", url: l.url } : null,
+const issueLine = (l: SinceLine): MessageLine => ({ id: `linear:${l.id}`, icon: l.icon, warn: l.warn, title: [l.head, l.sub].filter(Boolean).join(" · "), meta: l.meta, open: l.source ? { kind: "issue", key: l.source, url: l.url, ...(l.start ? { start: l.start } : {}) } : l.workspace ? { kind: "row", key: `ws:${l.workspace.workspaceId}` } : l.url ? { kind: "url", url: l.url } : null,
   evidence: linked([{ source: LINEAR, label: l.source ?? l.id, url: l.url, at: null }]) });
 
 /** Since yesterday: Linear's changes, merges, workspaces that finished (reviews asked are main tasks). */
@@ -142,7 +142,7 @@ export function sinceLines(input: Pick<MessageInput, "linear" | "merged" | "revi
  */
 export function mainTasks(needs: readonly Workstream[], others: readonly Workstream[], nobody: readonly NobodyNeed[], reviews: readonly ReviewAsk[]): MainTask[] {
   const out: MainTask[] = [];
-  for (const n of nobody) out.push({ id: `issue:${n.key}`, title: `${n.key} ${n.title}`, why: n.raisedTo === 1 ? "Urgent · nobody's on it" : n.raisedTo === 2 ? "High · nobody's on it" : "Nobody's on it", open: { kind: "issue", key: n.key, url: n.url }, evidence: linked([{ source: LINEAR, label: n.key, url: n.url, at: n.at ?? null }]) });
+  for (const n of nobody) out.push({ id: `issue:${n.ref ?? n.key}`, title: `${n.key} ${n.title}`, why: n.raisedTo === 1 ? "Urgent · nobody's on it" : n.raisedTo === 2 ? "High · nobody's on it" : "Nobody's on it", open: { kind: "issue", key: n.key, url: n.url, ...(n.start ? { start: n.start } : {}) }, evidence: linked([{ source: LINEAR, label: n.key, url: n.url, at: n.at ?? null }]) });
   for (const r of reviews) out.push({ id: `review:${prKeyOf(r.repo, r.number)}`, title: `Review ${refOf(r.repo, r.number)} ${r.title}`, why: [r.author ? `${r.author} asked you` : "Asked of you", r.repo].join(" · "), open: { kind: "url", url: r.url ?? prUrl(r.repo, r.number) }, evidence: [prEvidence(r)] });
   const seen = new Set(needs.map(w => w.workspaceId ?? w.key));
   for (const w of others) {
@@ -217,7 +217,7 @@ export function quoteSaysMore(title: string, quote: string | null): boolean {
 
 /** Issues nobody's on, as action items (no model: the rule that picked each says why). */
 export function issueActions(nobody: readonly NobodyNeed[]): ActionItem[] {
-  return nobody.map(n => ({ id: `issue:${n.key}`, kind: "issue" as const, title: `${n.key} ${n.title}`, who: issueWhy(n), quote: null, url: n.url, source: n.key, workspace: null,
+  return nobody.map(n => ({ id: `issue:${n.ref ?? n.key}`, kind: "issue" as const, title: `${n.key} ${n.title}`, who: issueWhy(n), quote: null, url: n.url, source: n.start ?? n.key, workspace: null,
     evidence: linked([{ source: LINEAR, label: n.key, url: n.url, at: n.at ?? null }]) }));
 }
 

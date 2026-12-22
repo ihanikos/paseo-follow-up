@@ -3,8 +3,8 @@ import { JsonFileStore } from "./json-file-store";
 import { readError, linearMissing } from "./linear-issues";
 import type { LinearIssue } from "../shared/linear-issues";
 import {
-  BRIEF_SETTINGS_DEFAULT, QUEUE, briefSince, byUrgency, changeLine, changesSince, current, diffSweeps, emptyQueueFile, leftCause, leftKeys, markSeen, missedRead, morningDue,
-  openedByYou, priorityName, pruneLog, queueFileSchema, queueIssues, raisedNeeds, toQueueIssue, workdaySince, zoned,
+  BRIEF_SETTINGS_DEFAULT, QUEUE, briefSince, byUrgency, changeLine, changesSince, current, diffSweeps, emptyQueueFile, issueId, issueOrg, leftCause, leftKeys, markSeen, missedRead, morningDue,
+  openedByYou, priorityName, pruneLog, queueFileSchema, queueIssues, raisedNeeds, refsOf, snapshotIssues, toQueueIssue, workdaySince, zoned,
   type BriefSettings, type RaisedNeed, type Clock, type LogEntry, type QueueChange, type QueueFile, type QueueIssue, type Sweep, type SweepTrigger,
 } from "../shared/linear-queue";
 
@@ -14,18 +14,24 @@ export class LinearQueueStore extends JsonFileStore<QueueFile> {
   }
 }
 
-/** The slice of the Linear reader (server/linear-issues.ts) a sweep uses. */
+/** The slice of the Linear reader (server/linear-issues.ts) a sweep uses. Each read names the server it goes to. */
 export type QueueReader = {
-  queuePage(state: string, cursor: string | null, limit?: number): Promise<{ issues: LinearIssue[]; next: string | null; readable: boolean; whole: boolean }>;
-  leftIssue(key: string): Promise<LinearIssue | null>;
-  /** The developer's Linear user id; read once, cached in the store. */
-  viewerId(): Promise<string | null>;
+  /** Every Linear server the host has, by name. Absent: one, unnamed. */
+  servers?(): Promise<string[]>;
+  /** Which of these are still set up on the host, connected or not. */
+  configured?(servers: readonly string[]): Promise<string[]>;
+  queuePage(state: string, cursor: string | null, limit?: number, server?: string | null): Promise<{ issues: LinearIssue[]; next: string | null; readable: boolean; whole: boolean }>;
+  leftIssue(key: string, server?: string | null): Promise<LinearIssue | null>;
+  /** The developer's Linear user id on that server; read once, cached in the store. */
+  viewerId(server?: string | null): Promise<string | null>;
 };
 
 export type LinearQueueDeps = {
   store: LinearQueueStore;
   linear: QueueReader;
   settings?: () => Promise<BriefSettings>;
+  /** Settings -> Sources' switches: a Linear server turned off isn't read. */
+  allowed?: () => Promise<((server: string) => boolean) | undefined>;
   clock: () => Promise<Clock>;
   /** Workspaces by Linear key (unarchived, with the key linked): "has a workspace" in the queue view. */
   workspaces?: () => Promise<Map<string, { workspaceId: string; title: string }>>;
@@ -41,7 +47,13 @@ const RETRY_LIMITS = [10, 5] as const;
 /** How long `sweep_queue` and Sweep now wait for a sweep before answering "still sweeping". */
 export const SWEEP_WAIT_MS = 45_000;
 
+/** One server's part of a sweep: what its pages held, and whether they were all read (`why` not). */
+type Walk = { server: string | null; issues: QueueIssue[]; whole: boolean; failed: boolean; why: string | null; pages: number; reads: number };
+const whyFailed = (e: unknown) => linearMissing(e) ? "Linear isn't connected." : readError(e);
+
 export type SweepResult = { ok: boolean; complete: boolean; total: number; pages: number; reads: number; changes: number; error: string | null; durationMs: number; trigger: SweepTrigger };
+/** `sources`: each server's own outcome, by name. */
+export type LastSweep = { at: string; ok: boolean; error: string | null; sources?: Record<string, { ok: boolean; error: string | null }> };
 export type QueueFilter = "all" | "no-workspace" | "changed";
 export type QueueView = {
   status: {
@@ -54,17 +66,23 @@ export type QueueView = {
   since: string | null;
   changes: (QueueChange & { line: string; workspace: { workspaceId: string; title: string } | null })[];
   /** Each issue with its workspace, its change since, and `openedByYou`: its creator is the developer (null: can't tell). */
-  groups: { priority: number; name: string; count: number; issues: (QueueIssue & { workspace: { workspaceId: string; title: string } | null; change: string | null; openedByYou: boolean | null })[] }[];
+  groups: { priority: number; name: string; count: number; issues: (QueueIssue & { workspace: { workspaceId: string; title: string } | null; change: string | null; openedByYou: boolean | null; /** What Dispatch takes, when the key alone could mean another server's issue. */ start?: string })[] }[];
   counts: { all: number; noWorkspace: number; changed: number };
   more: number;
   /** Decision Q8: raises to Urgent or High on issues with no workspace, not dismissed. Home shows them in Needs you. */
   raised: RaisedNeed[];
 };
 
+/** With issues from several servers, one is started by its link: Dispatch reads a bare key from the first server. */
+function starter(snap: Sweep | null): (i: { url: string | null }) => { start?: string } {
+  const several = new Set(Object.values(snap?.issues ?? {}).map(x => x.source)).size > 1;
+  return i => several && i.url ? { start: i.url } : {};
+}
+
 /**
  * The Morning brief's Linear queue (docs/morning-brief.md). One sweep at a time reads every page of the developer's
- * issues in the queue's states (the-queue-is-whole: or says it is partial, and a partial sweep never replaces a whole
- * one), diffs it against the last complete sweep, and logs the changes for 14 days. It runs at the workday's sweep time
+ * issues in the queue's states, on every Linear server the host has (every-linear-server-feeds-the-queue; the-queue-is-whole:
+ * or says it is partial, and a partial sweep never replaces a whole one), diffs it against the last complete sweep, and logs the changes for 14 days. It runs at the workday's sweep time
  * (from the worker's existing 15 s loop: the-brief-has-one-timer), when the brief is opened on a snapshot older than
  * 6 h, and on Sweep now; never otherwise.
  */
@@ -104,88 +122,146 @@ export class LinearQueue {
     try { return await Promise.race([run, late]); } finally { if (timer) clearTimeout(timer); }
   }
 
-  private async once(trigger: SweepTrigger): Promise<SweepResult> {
-    const started = this.now();
-    const settings = await this.settings();
-    let reads = 0, pages = 0;
-    const issues: Record<string, QueueIssue> = {};
-    let complete = true, error: string | null = null, partial: string | null = null;
+  /**
+   * Every page of every queue state on one server, PAGE_SIZE at a time; a cut-off page is re-read smaller. The states are
+   * read side by side, so every state's first page is asked at once and the agent reader makes the usual queue one turn
+   * (a-morning-is-one-read); each state then follows its own cursor. Never throws: a failure is the walk's `why`.
+   */
+  private async walk(server: string | null, states: readonly string[]): Promise<Walk> {
+    const w: Walk = { server, issues: [], whole: true, failed: false, why: null, pages: 0, reads: 0 };
+    const found: QueueIssue[][] = states.map(() => []);
+    let stop = false;
+    const cut = (why: string) => { stop = true; w.whole = false; w.why ??= why; };
     try {
-      // Every page of every queue state, PAGE_SIZE at a time; a cut-off page is re-read smaller. The states are read
-      // side by side, so every state's first page is asked at once and the agent reader makes the usual queue one
-      // turn (a-morning-is-one-read); each state then follows its own cursor. Issues merge in the states' order.
-      const found: Record<string, QueueIssue>[] = settings.states.map(() => ({}));
-      let stop = false;
-      await Promise.all(settings.states.map(async (state, n) => {
+      await Promise.all(states.map(async (state, n) => {
         let cursor: string | null = null;
         for (;;) {
           if (stop) return;
-          if (pages >= QUEUE.pagesMax) { stop = true; complete = false; partial = `partial: ${QUEUE.pagesMax * 25}+ issues`; return; }
-          pages++;
-          let page = await this.d.linear.queuePage(state, cursor); reads++;
+          if (w.pages >= QUEUE.pagesMax) { cut(`partial: ${QUEUE.pagesMax * 25}+ issues`); return; }
+          w.pages++;
+          let page = await this.d.linear.queuePage(state, cursor, undefined, server); w.reads++;
           for (const limit of RETRY_LIMITS) {
             if (page.whole) break;
-            page = await this.d.linear.queuePage(state, cursor, limit); reads++;
+            page = await this.d.linear.queuePage(state, cursor, limit, server); w.reads++;
           }
-          if (!page.readable && !page.issues.length) { stop = true; throw new Error("Linear's reply couldn't be read."); }
-          for (const i of page.issues) if (i.stateType !== "completed" && i.stateType !== "canceled") found[n][i.key] = toQueueIssue(i);
-          if (!page.whole) { stop = true; complete = false; partial ??= "partial: a page came back cut off"; return; }
+          if (!page.readable && !page.issues.length) throw new Error("Linear's reply couldn't be read.");
+          for (const i of page.issues) if (i.stateType !== "completed" && i.stateType !== "canceled") found[n].push(toQueueIssue(i, server));
+          if (!page.whole) { cut("partial: a page came back cut off"); return; }
           if (!page.next) return;
           cursor = page.next;
         }
       }));
-      for (const f of found) Object.assign(issues, f);
-    } catch (e) {
-      error = linearMissing(e) ? "Linear isn't connected." : readError(e);
-    }
+      // An issue that changed state mid-walk is in two states' pages: the later state's row stands.
+      w.issues = [...new Map(found.flat().map(i => [issueId(i), i])).values()];
+    } catch (e) { stop = true; return { ...w, issues: [], whole: false, failed: true, why: whyFailed(e) }; }
+    return w;
+  }
+
+  private async once(trigger: SweepTrigger): Promise<SweepResult> {
+    const started = this.now();
     const at = new Date(started).toISOString();
+    const [settings, file] = await Promise.all([this.settings(), this.read()]);
+    let walks: Walk[] = [], down: string[] = [], off: string[] = [], forget: string[] = [], error: string | null = null;
+    try {
+      const named = await this.d.linear.servers?.();
+      const allowed = await this.d.allowed?.() ?? (() => true);
+      const servers: (string | null)[] = named ? named.filter(allowed) : [null];
+      if (!servers.length) throw new Error(named!.length ? "Linear is turned off in Sources." : "Linear tools not found.");
+      // A server read before that the host doesn't list now is down (its issues stay), unless it was turned off, removed
+      // from the host, or not heard from for as long as the log is kept.
+      const absent = Object.keys(file.sources).filter(s => !servers.includes(s));
+      off = absent.filter(s => !allowed(s));
+      const recent = absent.filter(s => !off.includes(s) && started - Date.parse(file.sources[s].at ?? "1970") <= QUEUE.logDays * 86_400_000);
+      down = recent.length ? await this.d.linear.configured?.(recent) ?? recent : [];
+      forget = absent.filter(s => !down.includes(s));
+      walks = await Promise.all(servers.map(s => this.walk(s, settings.states)));
+    } catch (e) { error = whyFailed(e); }
+    const complete = !error && !down.length && walks.every(w => w.whole);
+    const pages = walks.reduce((n, w) => n + w.pages, 0);
+    let reads = walks.reduce((n, w) => n + w.reads, 0);
+    // What went wrong, each server named when there are several.
+    const outcomes = [...walks.map(w => ({ server: w.server, why: w.why, ok: !w.failed })), ...down.map(server => ({ server: server as string | null, why: "Linear isn't connected." as string | null, ok: false }))];
+    const partial = outcomes.filter(o => o.why).map(o => outcomes.length > 1 && o.server ? `${o.server}: ${o.why}` : o.why).join(" · ") || null;
+    const sources = Object.fromEntries(outcomes.flatMap(o => o.server ? [[o.server, { ok: o.ok, error: o.why }]] : []));
+    if (!error && outcomes.every(o => !o.ok)) error = partial;
     if (error) {
       // A failed sweep keeps the last complete snapshot; the status says which one is showing.
-      await this.d.store.mutate(f => { f.last = { at, trigger, ok: false, complete: false, pages, reads, durationMs: this.now() - started, error, total: 0 }; });
+      await this.d.store.mutate(f => { f.last = { at, trigger, ok: false, complete: false, pages, reads, durationMs: this.now() - started, error, total: 0, sources }; });
       this.d.log?.(`[follow-up] linear queue: sweep failed: ${error}`);
       return { ok: false, complete: false, total: 0, pages, reads, changes: 0, error, durationMs: this.now() - started, trigger };
     }
-    const next: Sweep = { at, complete, pages, issues };
-    const file = await this.read();
     const prev = file.sweeps.find(s => s.complete) ?? null;
-    // Issues that left: one lookup each (the most urgent LOOKUPS_MAX), to say done, canceled or reassigned.
-    // A lookup that finds the issue still the developer's, in a queue state, is a missed read: it goes back into this
-    // sweep from the lookup and logs nothing (the-queue-is-whole).
+    const whole = walks.filter(w => w.whole);
+    const orgs = (list: readonly QueueIssue[]) => new Set(list.flatMap(i => issueOrg(i.url) ?? []));
+    // The whole walk that answers for an issue of the last snapshot: its own server's. An issue from before servers were
+    // kept (or from one since renamed or removed) is answered for by the server that lists its organization now.
+    const gone = (i: QueueIssue) => !i.source || forget.includes(i.source) || !(i.source in file.sources);
+    const answers = (i: QueueIssue): Walk | null => {
+      if (i.source && off.includes(i.source)) return null;
+      if (!gone(i)) return whole.find(w => w.server === i.source) ?? null;
+      const org = issueOrg(i.url);
+      return whole.find(w => !!org && orgs(w.issues).has(org)) ?? (!i.source && walks.length === 1 && !down.length ? whole[0] ?? null : null);
+    };
+    // the-queue-is-whole, server by server: one read to its end replaces its part of the snapshot; one that failed or was
+    // cut off keeps its last whole part, so its issues never read as left. One never read whole shows what it gave.
+    const base = whole.length > 0;
+    const known = (server: string | null) => !!server && !!file.sources[server]?.at;
+    const held = (i: QueueIssue) => gone(i) ? !i.source && !complete && !answers(i) : !whole.some(w => w.server === i.source) && (known(i.source!) || !walks.some(w => w.server === i.source && w.issues.length));
+    const fresh = walks.flatMap(w => w.whole || !known(w.server) ? w.issues : []);
+    const list = [...fresh, ...base ? Object.values(prev?.issues ?? {}).filter(held) : []];
+    const next: Sweep = { at, complete: base, pages, issues: snapshotIssues(list) };
+    // Issues that left: one lookup each (the most urgent LOOKUPS_MAX), to say done, canceled or reassigned, on the server
+    // that listed them. A lookup that finds the issue still the developer's, in a queue state, is a missed read: it goes
+    // back into this sweep from the lookup and logs nothing (the-queue-is-whole).
     const left: Record<string, LogEntry["left"]> = {};
-    const keys = prev && complete ? leftKeys(prev, next) : [];
-    // The developer's Linear id, read once and cached: lookups compare it with an issue's assignee, and the queue
-    // screen with each issue's creator ("opened by you").
-    let viewer = file.viewer;
-    if (!viewer && (keys.length || Object.values(issues).some(i => i.creatorId))) {
-      try { viewer = await this.d.linear.viewerId(); reads++; } catch { viewer = null; }
-      if (viewer) { const id = viewer; await this.d.store.mutate(f => { f.viewer = id; }); }
+    const names = prev && base ? leftKeys(prev, next, i => !!answers(i)) : [];
+    // The developer's Linear id on each server, read once and cached: lookups compare it with an issue's assignee, and the
+    // queue screen with each issue's creator ("opened by you").
+    const viewers = new Map<string | null, string | null>(walks.map(w => [w.server, w.server ? file.sources[w.server]?.viewer ?? null : file.viewer]));
+    await Promise.all(whole.concat(walks.filter(w => !w.whole && w.issues.length)).map(async w => {
+      if (viewers.get(w.server) || !(names.some(n => answers(prev!.issues[n]) === w) || w.issues.some(i => i.creatorId))) return;
+      try { viewers.set(w.server, await this.d.linear.viewerId(w.server)); reads++; } catch { /* asked again next sweep */ }
+    }));
+    const back: QueueIssue[] = [];
+    for (const name of names) {
+      const was = prev!.issues[name], { server } = answers(was)!;
+      try {
+        const found = await this.d.linear.leftIssue(was.key, server);
+        if (found && missedRead(found, viewers.get(server) ?? null, settings.states)) back.push(toQueueIssue(found, server));
+        else left[name] = leftCause(found, settings.states);
+      } catch { left[name] = { cause: "unknown", state: null, to: null }; }
+      reads++;
     }
-    if (prev && complete) {
-      for (const key of keys) {
-        try {
-          const found = await this.d.linear.leftIssue(key);
-          if (found && missedRead(found, viewer, settings.states)) issues[key] = toQueueIssue(found);
-          else left[key] = leftCause(found, settings.states);
-        } catch { left[key] = { cause: "unknown", state: null, to: null }; }
-        reads++;
-      }
-    }
-    const entries = prev && complete ? diffSweeps(prev, next, left) : [];
+    if (back.length) next.issues = snapshotIssues([...list, ...back]);
+    // A server's first whole read is where its changes start: its issues aren't news, unless an earlier snapshot already
+    // had its organization's (a file from before servers were kept, or a renamed server). One the developer turned off or
+    // removed takes its issues along without a line each.
+    const before = Object.values(prev?.issues ?? {});
+    const was = orgs(before.filter(i => gone(i) && !off.includes(i.source ?? "")));
+    const tracked = new Set(walks.filter(w => !w.server || known(w.server) || (!Object.keys(file.sources).length && walks.length === 1) || [...orgs(w.issues)].some(o => was.has(o))).map(w => w.server));
+    const dropped = new Set(before.filter(i => i.source && gone(i) && !answers(i)).map(issueId));
+    const entries = prev && base ? diffSweeps(prev, next, left).filter(e => e.before ? !!e.after || !dropped.has(issueId(e)) : tracked.has(e.source ?? null)) : [];
+    const total = Object.keys(next.issues).length;
     await this.d.store.mutate(f => {
-      if (complete) f.sweeps = [next, ...f.sweeps.filter(s => s.complete)].slice(0, 2);
+      if (base) f.sweeps = [next, ...f.sweeps.filter(s => s.complete)].slice(0, 2);
       // the-queue-is-whole: a partial sweep replaces only a partial one (or nothing), never a complete one.
       else if (!f.sweeps.some(s => s.complete)) f.sweeps = [next];
+      for (const s of forget) delete f.sources[s];
+      for (const w of walks) {
+        const viewer = viewers.get(w.server) ?? null;
+        if (w.server) f.sources[w.server] = { at: w.whole ? at : f.sources[w.server]?.at ?? null, viewer }; else f.viewer = viewer;
+      }
       if (entries.length || f.log.some(e => started - Date.parse(e.at) > QUEUE.logDays * 86_400_000)) f.log = [...pruneLog(f.log, started), ...entries];
       f.dismissed = f.dismissed.filter(d => started - Date.parse(d.at) <= QUEUE.logDays * 86_400_000);
-      f.last = { at, trigger, ok: true, complete, pages, reads, durationMs: this.now() - started, error: partial, total: Object.keys(issues).length };
+      f.last = { at, trigger, ok: true, complete, pages, reads, durationMs: this.now() - started, error: partial, total, sources };
     });
-    return { ok: true, complete, total: Object.keys(issues).length, pages, reads, changes: entries.length, error: partial, durationMs: this.now() - started, trigger };
+    return { ok: true, complete, total, pages, reads, changes: entries.length, error: partial, durationMs: this.now() - started, trigger };
   }
 
   /** The last sweep's outcome, for Settings -> Morning brief's Linear source (a partial sweep is ok, with its line). */
-  async lastSweep(): Promise<{ at: string; ok: boolean; error: string | null } | null> {
+  async lastSweep(): Promise<LastSweep | null> {
     const l = (await this.read()).last;
-    return l ? { at: l.at, ok: l.ok, error: l.ok ? null : l.error } : null;
+    return l ? { at: l.at, ok: l.ok, error: l.ok ? null : l.error, sources: Object.fromEntries(Object.entries(l.sources ?? {}).map(([s, { ok, error }]) => [s, { ok, error: ok ? null : error }])) } : null;
   }
 
   /**
@@ -206,22 +282,22 @@ export class LinearQueue {
     const [file, settings, clock, workspaces] = await Promise.all([this.read(), this.settings(), this.d.clock(), this.d.workspaces?.().catch(() => new Map()) ?? Promise.resolve(new Map())]);
     const now = this.now();
     const since = o.since !== undefined ? o.since : briefSince(file, now, clock, settings.since);
-    const snap = current(file);
-    const changes = changesSince(file.log, since).map(c => ({ ...c, line: changeLine(c), workspace: workspaces.get(c.key) ?? null }));
-    const changed = new Map(changes.map(c => [c.key, c.line]));
-    const all = queueIssues(snap).map(i => ({ ...i, workspace: workspaces.get(i.key) ?? null, change: changed.get(i.key) ?? null, openedByYou: openedByYou(i, file.viewer) }));
+    const snap = current(file), startOf = starter(snap);
+    const changes = changesSince(file.log, since).map(c => ({ ...c, ...startOf(c), line: changeLine(c), workspace: workspaces.get(c.key) ?? null }));
+    const changed = new Map(changes.map(c => [issueId(c), c.line]));
+    const all = queueIssues(snap).map(i => ({ ...i, ...startOf(i), workspace: workspaces.get(i.key) ?? null, change: changed.get(issueId(i)) ?? null, openedByYou: openedByYou(i, i.source ? file.sources[i.source]?.viewer ?? null : file.viewer) }));
     const filtered = o.filter === "no-workspace" ? all.filter(i => !i.workspace) : o.filter === "changed" ? all.filter(i => i.change) : all;
     const limit = o.limit ?? filtered.length;
     const shown = filtered.slice(0, limit);
     const groups = [1, 2, 3, 4, 0].map(priority => ({ priority, name: priorityName(priority), count: filtered.filter(i => i.priority === priority).length, issues: shown.filter(i => i.priority === priority) })).filter(g => g.count);
     const lastAttempt = file.last;
     return {
-      status: { sweptAt: snap?.at ?? null, complete: snap?.complete ?? null, running: this.isRunning(), total: all.length, last: lastAttempt,
+      status: { sweptAt: snap?.at ?? null, complete: snap ? snap.complete && !(lastAttempt?.at === snap.at && !lastAttempt.complete) : null, running: this.isRunning(), total: all.length, last: lastAttempt,
         stale: !!snap && !!lastAttempt && lastAttempt.at !== snap.at, timeZone: clock.timeZone, sweepAt: settings.sweepAt },
       since, changes, groups,
       counts: { all: all.length, noWorkspace: all.filter(i => !i.workspace).length, changed: all.filter(i => i.change).length },
       more: Math.max(0, filtered.length - shown.length),
-      raised: raisedNeeds(file, key => workspaces.has(key)),
+      raised: raisedNeeds(file, key => workspaces.has(key)).map(n => ({ ...n, ...startOf(n) })),
     };
   }
 
@@ -232,31 +308,41 @@ export class LinearQueue {
    */
   async needs(): Promise<{ raised: RaisedNeed[]; timeZone: string; revision: string; since: string | null; issues: ReadonlyMap<string, { title: string; url: string | null }> }> {
     const [file, clock, workspaces, settings] = await Promise.all([this.read(), this.d.clock(), this.d.workspaces?.().catch(() => new Map()) ?? Promise.resolve(new Map()), this.settings()]);
-    const snap = current(file);
+    const snap = current(file), startOf = starter(snap);
     // The snapshot's titles, so a Compass suggestion names its issue without a read of its own.
-    const issues = new Map(Object.values(snap?.issues ?? {}).map(i => [i.key.toUpperCase(), { title: i.title, url: i.url ?? null }]));
-    return { raised: raisedNeeds(file, key => workspaces.has(key)), timeZone: clock.timeZone, revision: `${file.last?.at ?? ""}|${snap?.at ?? ""}|${file.dismissed.length}`,
+    // A key two organizations share names neither.
+    const all = Object.values(snap?.issues ?? {}), ref = refsOf(all);
+    const issues = new Map(all.filter(i => ref(i) === i.key).map(i => [i.key.toUpperCase(), { title: i.title, url: i.url ?? null }]));
+    return { raised: raisedNeeds(file, key => workspaces.has(key)).map(n => ({ ...n, ...startOf(n) })), timeZone: clock.timeZone, revision: `${file.last?.at ?? ""}|${snap?.at ?? ""}|${file.dismissed.length}`,
       since: briefSince(file, this.now(), clock, settings.since), issues };
   }
 
   /**
    * Decision Q8: dismiss a raised issue's Needs-you item (its small x, or `dismiss_item {issue}`), or bring it back.
-   * Only this record changes; nothing is sent. The item returns if the issue is raised again.
+   * Only this record changes; nothing is sent. The item returns if the issue is raised again. `key`: the issue's
+   * key (every raised issue with it), or its `issueId` where two organizations share the key.
    */
   async dismissRaise(key: string, undo: boolean): Promise<{ name: string }> {
     const workspaces = await (this.d.workspaces?.().catch(() => new Map()) ?? Promise.resolve(new Map()));
     return this.d.store.mutate(f => {
       if (undo) {
-        if (!f.dismissed.some(d => d.key === key)) throw new Error(`${key} isn't dismissed.`);
-        f.dismissed = f.dismissed.filter(d => d.key !== key);
+        const it = (d: { key: string; id?: string }) => d.key === key || d.id === key;
+        if (!f.dismissed.some(it)) throw new Error(`${key} isn't dismissed.`);
+        f.dismissed = f.dismissed.filter(d => !it(d));
         return { name: key };
       }
-      const need = raisedNeeds(f, k => workspaces.has(k)).find(n => n.key === key);
+      const needs = raisedNeeds(f, k => workspaces.has(k)).filter(n => n.key === key || issueId(n) === key);
       // Moot, not failed: it left Needs you by itself (a workspace, lowered again, out of the queue) before the click.
-      if (!need) throw new Error(`${key} is already gone from Needs you.`);
-      f.dismissed = [...f.dismissed.filter(d => d.key !== key), { key, at: need.at }];
+      if (!needs.length) throw new Error(`${key} is already gone from Needs you.`);
+      const ids = new Set(needs.map(issueId));
+      f.dismissed = [...f.dismissed.filter(d => d.id ? !ids.has(d.id) : !needs.some(n => n.key === d.key)), ...needs.map(n => ({ key: n.key, at: n.at, id: issueId(n) }))];
       return { name: key };
     }).finally(() => this.d.onChange?.());
+  }
+
+  /** The server that lists the issue at this link, so opening it from the queue reads that one; null: not in the queue. */
+  async serverOf(key: string, url: string): Promise<string | null> {
+    return Object.values(current(await this.read())?.issues ?? {}).find(i => issueId(i) === issueId({ key, url }))?.source ?? null;
   }
 
   /**
@@ -272,9 +358,9 @@ export class LinearQueue {
     const snap = current(file);
     if (!snap) throw new Error(file.last?.error ?? "Linear couldn't be read.");
     const changes = changesSince(file.log, workdaySince(file, this.now(), await this.d.clock())).filter(c => !c.kinds.includes("left"));
-    const changed = new Map(changes.map(c => [c.key, changeLine(c)]));
+    const changed = new Map(changes.map(c => [issueId(c), changeLine(c)]));
     const top = queueIssues(snap).slice(0, QUEUE.rankerTop);
-    const extra = queueIssues(snap).filter(i => changed.has(i.key) && !top.includes(i));
-    return [...top, ...extra].sort(byUrgency).map(i => ({ ...i, change: changed.get(i.key) ?? null }));
+    const extra = queueIssues(snap).filter(i => changed.has(issueId(i)) && !top.includes(i));
+    return [...top, ...extra].sort(byUrgency).map(i => ({ ...i, change: changed.get(issueId(i)) ?? null }));
   }
 }

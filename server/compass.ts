@@ -9,7 +9,7 @@ import { NoSourceError, type SourceDirectory } from "./source-tools";
 import type { AiJobs } from "./ai-jobs";
 import type { MorningBriefStore } from "./morning-brief";
 import { artifactLinks, parseChatRefs } from "../shared/morning-brief";
-import { isWorkday, priorityName, zoned, type Clock, type QueueIssue } from "../shared/linear-queue";
+import { isWorkday, priorityName, refsOf, zoned, type Clock, type QueueIssue } from "../shared/linear-queue";
 import { chatSearchArgs, parseEvents, rangeArgs } from "../shared/brief-sources";
 import { compassSince, digestLines, suggestions, type CompassSince, type Suggestion } from "../shared/nobody";
 import {
@@ -469,8 +469,9 @@ export class Compass {
     if (ref.tracker === "linear") {
       if (!this.d.queue) throw new NoSourceError("linear", "list_issues");
       const issues = (await this.d.queue()).filter(i => (ref.scope === "project" ? i.project : i.milestone)?.toLowerCase() === ref.value.toLowerCase());
+      const refOfIssue = refsOf(issues);
       items = issues.map(i => ({
-        ref: i.key, key: i.key, title: i.title, kind: "issue" as const, link: i.url, at: i.updatedAt ?? new Date(now).toISOString(),
+        ref: refOfIssue(i), key: i.key, title: i.title, kind: "issue" as const, link: i.url, at: i.updatedAt ?? new Date(now).toISOString(),
         quote: [`${i.key} ${i.title}`, i.due ? `due ${i.due.slice(0, 10)}` : null, priorityName(i.priority), i.state].filter(Boolean).join(" · "),
         until: ruleUntil(i.due, now), strength: plan ? "low" as const : priorityStrength(i.priority) ?? "normal",
       }));

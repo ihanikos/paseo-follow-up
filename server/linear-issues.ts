@@ -37,30 +37,36 @@ export class LinearIssues {
   calls = 0;
   constructor(private tools: SourceDirectory = sourceDirectory(), private now: () => number = Date.now) {}
 
-  private async call(tool: string, args: unknown, reason: string, timeoutMs = CALL_TIMEOUT_MS): Promise<string> {
+  private async call(tool: string, args: unknown, reason: string, timeoutMs = CALL_TIMEOUT_MS, server?: string | null): Promise<string> {
     this.calls++;
-    // Whichever server has Linear's tools (found by their shape, never by a server name), through tool-read.
-    return this.tools.call("linear", tool, args as Record<string, unknown>, { reason, timeoutMs, fit: false, trigger: "background" });
+    // Whichever server has Linear's tools (found by their shape, never by a server name), through tool-read; or the one
+    // server the caller read before (the sweep's walk, its cursors and lookups).
+    return this.tools.call("linear", tool, args as Record<string, unknown>, { reason, timeoutMs, fit: false, trigger: "background", ...(server ? { allowed: (s: string) => s === server } : {}) });
   }
+
+  /** Every Linear server the host has, by name: each is one signed-in account, and the sweep reads them all. */
+  servers(): Promise<string[]> { return this.tools.servers("linear"); }
+  /** Which of these servers are still set up on the host, connected or not. */
+  configured(names: readonly string[]): Promise<string[]> { return this.tools.configured(names); }
 
   /**
    * One page of the Morning brief's sweep: the developer's issues in one state type, with the brief's fields. `whole`
    * false: the reply was cut off (mcpproxy truncates near 20 k characters; the agent reader doesn't), so the walk can't trust its end.
    */
-  async queuePage(state: string, cursor: string | null, limit = PAGE_SIZE): Promise<ReturnType<typeof parseIssuePage>> {
+  async queuePage(state: string, cursor: string | null, limit = PAGE_SIZE, server?: string | null): Promise<ReturnType<typeof parseIssuePage>> {
     // By creation time, never update time: an issue updated mid-walk (raised, the very event the brief is for) would
     // jump to a page already read and be missed. Creation order doesn't move.
-    const text = await this.call("list_issues", { assignee: "me", state, orderBy: "createdAt", limit, fields: QUEUE_FIELDS, ...(cursor ? { cursor } : {}) }, "the Morning brief's sweep of your Linear queue", SWEEP_CALL_TIMEOUT_MS);
+    const text = await this.call("list_issues", { assignee: "me", state, orderBy: "createdAt", limit, fields: QUEUE_FIELDS, ...(cursor ? { cursor } : {}) }, "the Morning brief's sweep of your Linear queue", SWEEP_CALL_TIMEOUT_MS, server);
     return parseIssuePage(text, true);
   }
   /** Why an issue left the queue: its state and assignee now. Null when Linear says it doesn't exist. */
-  async leftIssue(key: string): Promise<LinearIssue | null> {
-    return parseIssue(await this.call("get_issue", { id: key, fields: LEFT_FIELDS }, "why an issue left your Linear queue", SWEEP_CALL_TIMEOUT_MS));
+  async leftIssue(key: string, server?: string | null): Promise<LinearIssue | null> {
+    return parseIssue(await this.call("get_issue", { id: key, fields: LEFT_FIELDS }, "why an issue left your Linear queue", SWEEP_CALL_TIMEOUT_MS, server));
   }
 
   /** The developer's Linear user id (`get_user {query: "me"}`, read-only); the sweep caches it in linear-queue.json. */
-  async viewerId(): Promise<string | null> {
-    return parseViewerId(await this.call("get_user", { query: "me" }, "who you are in Linear, to tell your issues from others'", SWEEP_CALL_TIMEOUT_MS));
+  async viewerId(server?: string | null): Promise<string | null> {
+    return parseViewerId(await this.call("get_user", { query: "me" }, "who you are in Linear, to tell your issues from others'", SWEEP_CALL_TIMEOUT_MS, server));
   }
 
   /** The developer's open issues, newest update first. `fresh` skips the cache (Retry). */
@@ -104,9 +110,9 @@ export class LinearIssues {
       return { status: linearMissing(error) ? "missing" : "error", issues: [], at, error: readError(error), more: false };
     }
   }
-  /** One issue with its description; null when Linear says there's no such issue. Throws when it couldn't be read. */
-  async get(key: string): Promise<LinearIssue | null> {
-    return parseIssue(await this.call("get_issue", { id: key, fields: ISSUE_FIELDS }, `the issue pasted into ${NEW_NAME}`));
+  /** One issue with its description; null when Linear says there's no such issue. Throws when it couldn't be read. `server`: the one that listed it. */
+  async get(key: string, server?: string | null): Promise<LinearIssue | null> {
+    return parseIssue(await this.call("get_issue", { id: key, fields: ISSUE_FIELDS }, `the issue pasted into ${NEW_NAME}`, CALL_TIMEOUT_MS, server));
   }
 }
 

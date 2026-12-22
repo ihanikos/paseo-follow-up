@@ -3,6 +3,7 @@ import { isGithubOff, type GithubOff } from "../shared/github-setup";
 import type { AskItem } from "../shared/ask";
 import type { AskPlan, AskResult } from "./ask";
 import { clockFor, isWorkday, zoned } from "../shared/linear-queue";
+import type { LastSweep } from "./linear-queue";
 import type { MorningBriefStore } from "./morning-brief";
 import { inTurn } from "./in-turn";
 import { endpointUpstreams, LIST_RANK, type SourceDirectory } from "./source-tools";
@@ -18,12 +19,12 @@ export type BriefSourcesDeps = {
   tools: SourceDirectory;
   /** The ranker's last run: what each source read, and each failed one's line. */
   ranker: () => Promise<{ lastRunAt: string | null; health: Record<string, string>; errors: Record<string, string> }>;
-  /** The queue's last sweep (the Linear source's read). */
-  sweep: () => Promise<SourceRead | null>;
+  /** The queue's last sweep (each Linear source's read). */
+  sweep: () => Promise<LastSweep | null>;
   /** Every github.com account `gh` is logged in to. */
   githubAccounts: () => Promise<string[]>;
-  /** Retry: one read of a source now. Throws its error. */
-  probe: (id: RecipeId | "github") => Promise<void>;
+  /** Retry: one read of a source now (`server`: the row's own). Throws its error. */
+  probe: (id: RecipeId | "github", server: string | null) => Promise<void>;
   deviceZone: () => string | null;
   /** One Ask of a server (server/ask.ts askSource, bound to the worker's directory, jobs and the Summary's role). */
   ask?: (server: string, opts: { since: number; plan: AskPlan | null; timeZone: string; trigger: "developer" | "background" }) => Promise<AskResult>;
@@ -106,7 +107,7 @@ export class BriefSources {
     const matched = discovery?.matched ?? [];
     const reads: Record<string, SourceRead | undefined> = {};
     const newer = (id: string, r: SourceRead | null | undefined) => { if (r && (!reads[id] || reads[id]!.at < r.at)) reads[id] = r; };
-    // Each recipe's reads land on the server that served it: the first one that's on.
+    // Each recipe's reads land on the server that served it: the first one that's on (Linear's sweep reads every one).
     const defaultsOff = this.d.tools.host() === "agent";
     const serving = (id: RecipeId) => matched.find(m => m.recipe === id && (file.sources.on[sourceId(m.server)] ?? (!defaultsOff && recipe(id).defaultOn)))?.server ?? null;
     if (rank?.lastRunAt) {
@@ -117,8 +118,13 @@ export class BriefSources {
       const gh = rank.health.github;
       if (gh === "ok" || gh === "failed") newer(GITHUB_SOURCE, { at: rank.lastRunAt, ok: gh === "ok", error: gh === "failed" ? rank.errors.github ?? "The last read failed." : null });
     }
+    // The sweep reads every Linear server (every-linear-server-feeds-the-queue): each row shows its own read. One from
+    // before it kept them apart, or that failed before reading any, is the serving one's.
     const linear = serving("linear");
-    if (linear) newer(sourceId(linear), sweep);
+    if (sweep) for (const { server } of matched.filter(m => m.recipe === "linear")) {
+      const own = sweep.sources?.[server] ?? (server === linear && !Object.keys(sweep.sources ?? {}).length ? sweep : null);
+      if (own) { const { ok, error } = own; newer(sourceId(server), { at: sweep.at, ok, error }); }
+    }
     for (const [id, r] of Object.entries(file.sources.reads)) newer(id, r);
     // The MCP endpoint's servers are the ones its discovery named, so its list is never older than what it matched.
     const upstreams = discovery?.host === "http" ? endpointUpstreams(discovery.tools) : this.upstreamList ?? [];
@@ -246,7 +252,7 @@ export class BriefSources {
     if (!id) return;
     const at = new Date(this.now()).toISOString();
     let read: SourceRead;
-    try { await this.d.probe(id); read = { at, ok: true, error: null }; }
+    try { await this.d.probe(id, row.server); read = { at, ok: true, error: null }; }
     catch (e) { read = { at, ok: false, error: oneLine(e) }; }
     await this.d.store.mutate(f => { f.sources.reads[row.id] = read; });
   }

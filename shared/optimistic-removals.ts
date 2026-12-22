@@ -142,18 +142,21 @@ export const ISSUES = "~issues";
  * so the rows, Needs you's count and the brief line agree): a removed row is gone, an Undo puts it back where it stood.
  * The same object when nothing applies.
  */
-export function withPendingIssues<Q extends { needs: readonly { key: string }[] }>(queue: Q, pending: Pending): Q {
+type IssueRow = { key: string; ref?: string };
+/** What a row's Remove names: its key, or its `ref` where two organizations' issues share the key. */
+const issueRef = (n: IssueRow) => n.ref ?? n.key;
+export function withPendingIssues<Q extends { needs: readonly IssueRow[] }>(queue: Q, pending: Pending): Q {
   const all = entriesFor(ISSUES, pending);
   if (!all.length) return queue;
   let needs = queue.needs as Q["needs"][number][];
-  for (const [key, p] of all) if (p.restore?.need) needs = putBack(needs, p.restore.need as Q["needs"][number], p.restore.index, x => x.key === key);
+  for (const [key, p] of all) if (p.restore?.need) needs = putBack(needs, p.restore.need as Q["needs"][number], p.restore.index, x => issueRef(x) === key);
   const gone = new Set(all.filter(([, p]) => !p.restore).map(([key]) => key));
-  if (gone.size && needs.some(n => gone.has(n.key))) needs = needs.filter(n => !gone.has(n.key));
+  if (gone.size && needs.some(n => gone.has(issueRef(n)))) needs = needs.filter(n => !gone.has(issueRef(n)));
   return needs === queue.needs ? queue : { ...queue, needs };
 }
 /** The worker's queue settled these: a removed row is gone from it, a confirmed Undo's row is back. */
-export function settledIssues(queue: { needs: readonly { key: string }[] }, pending: Pending): string[] {
-  return entriesFor(ISSUES, pending).filter(([key, p]) => p.restore ? !!p.confirmed && queue.needs.some(n => n.key === key) : !queue.needs.some(n => n.key === key)).map(([key]) => `${ISSUES}/${key}`);
+export function settledIssues(queue: { needs: readonly IssueRow[] }, pending: Pending): string[] {
+  return entriesFor(ISSUES, pending).filter(([key, p]) => p.restore ? !!p.confirmed && queue.needs.some(n => issueRef(n) === key) : !queue.needs.some(n => issueRef(n) === key)).map(([key]) => `${ISSUES}/${key}`);
 }
 
 // ---------- Other plugins' Home-level rows (shared/alerts.ts) ----------

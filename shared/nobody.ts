@@ -1,7 +1,7 @@
 import { clipText } from "./clip-text";
 import { HAND_LABEL, HAND_SOURCE, effectiveStrength, noteWho, type CompassNote, type CompassSettings, type CompassSource } from "./compass";
 import { dueWords } from "./brief-since";
-import { isWorkday, priorityName, zoned, type Clock, type RaisedNeed } from "./linear-queue";
+import { isWorkday, priorityName, zoned, refsOf, type Clock, type RaisedNeed } from "./linear-queue";
 
 /**
  * "Nobody's on it" (invariant nobody-s-on-it-is-needs-you, amended 86): a raised Linear issue and an urgent Compass ask
@@ -105,6 +105,10 @@ export type NobodyReason = { from: "queue" | "compass"; line: string; source: st
 /** One "Nobody's on it" row: an issue with no workspace that matters now, and every reason it does. */
 export type NobodyNeed = {
   key: string; title: string; url: string | null;
+  /** Which issue, when two organizations' share the key (`issueId`): Remove takes this one. */
+  ref?: string;
+  /** What Dispatch takes to start it, when the key alone could mean another server's issue: its link. */
+  start?: string;
   /** The issue's due date (the queue's), or the Compass note's date: "due Thu". */
   due: string | null;
   /** A raise to Urgent or High: "raised to Urgent" (with the queue's reason line "Raised Low → Urgent"). */
@@ -119,14 +123,16 @@ export const QUEUE_SOURCE = "Linear queue";
 /** The queue's raises and Compass's urgent asks as one list, one row per issue: raised first (newest first), then Compass's by date. */
 export function nobodyNeeds(raised: readonly RaisedNeed[], urgent: readonly Suggestion[]): NobodyNeed[] {
   const out = new Map<string, NobodyNeed>();
+  const ref = refsOf(raised);
   for (const r of [...raised].sort((a, b) => b.at.localeCompare(a.at))) {
-    out.set(r.key.toUpperCase(), { key: r.key, title: r.title, url: r.url, due: r.due, raisedTo: r.priority, at: r.at,
+    out.set(ref(r).toUpperCase(), { key: r.key, title: r.title, url: r.url, ...(ref(r) !== r.key ? { ref: ref(r) } : {}), ...(r.start ? { start: r.start } : {}), due: r.due, raisedTo: r.priority, at: r.at,
       reasons: [{ from: "queue", line: `Raised ${priorityName(r.priorityBefore ?? 0)} → ${priorityName(r.priority)}`, source: QUEUE_SOURCE, note: null }] });
   }
   for (const s of urgent.filter(s => s.urgent)) {
     const reason: NobodyReason = { from: "compass", line: s.reason, source: s.source, note: s.note };
-    const was = out.get(s.key);
-    if (was) { was.reasons.push(reason); was.due ??= s.until; continue; }
+    // An ask names a key alone: it rides every raised issue with that key.
+    const was = [...out.values()].filter(n => n.key.toUpperCase() === s.key);
+    if (was.length) { for (const n of was) { n.reasons.push(reason); n.due ??= s.until; } continue; }
     out.set(s.key, { key: s.key, title: s.title, url: s.url, due: s.until, raisedTo: null, at: s.at, reasons: [reason] });
   }
   return [...out.values()];

@@ -16,6 +16,7 @@ import {
   type ActionAgent, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type WhereProject,
 } from "../shared/dispatch";
 import type { LinearIssue } from "../shared/linear-issues";
+import { issueId } from "../shared/linear-queue";
 import { resolveAgentPick, type Catalog } from "../shared/agent-settings";
 import { holderOf } from "../shared/issue-workspace";
 export type { DispatchPlan, ExistingWorkspace, SourceRoute } from "../shared/dispatch";
@@ -63,7 +64,7 @@ export type DispatchDeps = {
    */
   featureGate?: (id: "dispatch:run") => Promise<boolean>;
   store: DispatchStore;
-  linear: { list(o?: { limit?: number; fresh?: boolean }): Promise<LinearList>; get(key: string): Promise<LinearIssue | null>; search(query: string): Promise<LinearList> };
+  linear: { list(o?: { limit?: number; fresh?: boolean }): Promise<LinearList>; /** `url`: the link it was started from; the server whose queue lists that issue reads it. */ get(key: string, url?: string | null): Promise<LinearIssue | null>; search(query: string): Promise<LinearList> };
   /** A GitHub issue or PR, read in process (server/github-api.ts); null when it can't be read. */
   github?: (kind: "issue" | "pr", repo: string, number: number) => Promise<GithubItem | null>;
   projects(): Promise<DispatchProject[]>;
@@ -180,18 +181,20 @@ export class DispatchService {
   async readSource(raw: string, o: { body?: boolean } = {}): Promise<DispatchSource> {
     const source = parseSource(raw);
     if (source.kind === "linear" && source.key) {
+      // A link names its organization; another one's issue with the same key isn't it. A typed key takes the first.
+      const same = (i: LinearIssue) => i.key === source.key && (!source.url || !i.url || issueId(i) === issueId({ key: i.key, url: source.url }));
       // No action renders the description (`{body}`): the open list's row has the key, title and url the agent needs,
       // and the agent reads the issue itself. No extra get_issue.
       if (o.body === false) {
-        const listed = (await this.d.linear.list({ limit: LIST_SHOWN }).catch(() => null))?.issues.find(i => i.key === source.key);
+        const listed = (await this.d.linear.list({ limit: LIST_SHOWN }).catch(() => null))?.issues.find(same);
         if (listed) return linearSource(listed);
       }
       // The list carries no description: a pasted key is read once (one get_issue), with it.
-      const issue = await this.d.linear.get(source.key).catch(() => undefined);
+      const issue = await this.d.linear.get(source.key, source.url).catch(() => undefined);
       if (issue) return linearSource(issue);
       if (issue === null) return { ...source, read: false, state: "Not found in Linear" };
       // Linear couldn't be read: the open list's row (already cached by the dialog) still gives the title.
-      const listed = (await this.d.linear.list({ limit: LIST_SHOWN }).catch(() => null))?.issues.find(i => i.key === source.key);
+      const listed = (await this.d.linear.list({ limit: LIST_SHOWN }).catch(() => null))?.issues.find(same);
       return listed ? { ...linearSource(listed), read: false } : source;
     }
     if ((source.kind === "issue" || source.kind === "pr") && source.repo && source.number && this.d.github) {
