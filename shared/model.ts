@@ -195,6 +195,8 @@ export const obligationSchema = lazySchema(() => z.object({
   links: z.array(questionLinkSchema).max(10).optional(),
   /** While blocked on the developer: what they send or paste, whole, on its card with Copy (an-ask-carries-its-text). */
   text: z.string().max(TEXT_MAX).optional(),
+  /** What earlier evidence linked under the same ask, while the ask names it or says links are below; the card reads it after `links` (an-ask-shows-its-links). */
+  pastLinks: z.array(questionLinkSchema).max(10).optional(),
   /** Background the task carries for whoever works it: Make a task from Your questions puts the question and its answer here. */
   note: z.string().max(2000).optional(),
   /**

@@ -25,6 +25,21 @@ const urlsIn = (text: string | null | undefined): string[] => linkify(text ?? ""
 const changesIn = (texts: readonly (string | null | undefined)[]) => uniqueChanges(texts.flatMap(t => urlsIn(t).flatMap(u => changeOfUrl(u) ?? [])));
 const ended = (p: Workspace["prs"][number] | undefined) => p?.snapshot?.state === "MERGED" || p?.snapshot?.state === "CLOSED";
 
+/**
+ * The links an earlier version of an ask had that its words still call for: a PR or an issue they name (or could name),
+ * and, when they say links stand below (`allPages`), every page but a PR that has ended since.
+ */
+export function linksStillAsked<L extends { url?: string }>(w: Pick<Workspace, "prs">, words: string, links: readonly L[], allPages: boolean): L[] {
+  if (!links.length) return [];
+  const known = uniqueChanges([...trackedChanges(w.prs), ...links.flatMap(l => changeOfUrl(l.url) ?? [])]);
+  const named = new Set(refsNamed(words, known).flatMap(r => r.found ? [r.found] : r.among).map(changeKey));
+  return links.filter(l => {
+    const c = changeOfUrl(l.url);
+    if (c && named.has(changeKey(c))) return true;
+    return allPages && !!l.url && !(c && ended(w.prs.find(p => p.key.toLowerCase() === changeKey(c))));
+  });
+}
+
 export function askLinksFor(w: Pick<Workspace, "prs" | "obligations">, ask: {
   /** The ask's own words. */ words: readonly (string | null | undefined)[];
   /** The task it is about: its evidence, note and PRs. */ task?: { evidence?: string; note?: string; afterPrs?: readonly string[] } | null;
@@ -38,10 +53,10 @@ export function askLinksFor(w: Pick<Workspace, "prs" | "obligations">, ask: {
   const after = tracked.filter(c => ask.task?.afterPrs?.some(k => k.toLowerCase() === changeKey(c)));
   const known = uniqueChanges([...tracked, ...given.flatMap(l => changeOfUrl(l.url) ?? []), ...changesIn([words]), ...own]);
   let refs = refsNamed(words, known);
-  const lost = refs.some(r => !r.among.length);
+  const lost = refs.some(r => !r.among.length || r.unsure);
   // Nothing nearer has that number: what the workspace's other tasks link.
   const wide = lost ? uniqueChanges([...known, ...changesIn(w.obligations.flatMap(o => [o.evidence, o.note]))]) : known;
-  if (lost) { const again = refsNamed(words, wide); refs = refs.map((r, i) => r.among.length ? r : again[i] ?? r); }
+  if (lost) { const again = refsNamed(words, wide); refs = refs.map((r, i) => r.among.length && !(r.unsure && again[i]?.found) ? r : again[i] ?? r); }
   const named = refs.flatMap(r => r.found ?? []), namedKeys = new Set(named.map(changeKey));
   const show = uniqueChanges([
     // Said to stand below: a tracked PR too, though its number is a link in the words.

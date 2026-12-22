@@ -112,8 +112,28 @@ test("how a reference reads: a list says its repository once, a stranger's numbe
   assert.deepEqual(read("acme/menu#12, menu#12, re-check #12, merge #12"), Array(4).fill("acme/menu#12"));
   assert.deepEqual(read("#84"), [2]);
   assert.deepEqual(read("Approve menu #84, then merge #84"), ["acme/menu#84", "acme/menu#84"], "placed once, the same number later is the same PR");
-  assert.deepEqual(read("other-repo #12"), [0]);
+  assert.deepEqual(read("other-repo #12"), [1], "no link: the one it could be is a chip");
+  assert.deepEqual(read("other-repo #83 and #12"), [1, 1], "a list after such a word is as unsure");
+  assert.deepEqual(read("other-repo #99, acme/other#12"), [0, 0]);
   assert.deepEqual(read("&#83; page.html#83 #83abc !83"), [0]);
+});
+
+test("a hyphenated word before a number may be a repository: no link in the words, a chip under them, nothing missing", () => {
+  for (const word of ["docs-only", "one-line", "read-only", "well-tested", "long-running"]) {
+    const w = workspace({ prs: [tracked("menu", 83)] });
+    const q = askQuestion(w, MAIN, { title: "Merge", question: `Merge the ${word} #83?` }, "work-around", clock).question;
+    assert.deepEqual(linksIn(q.question, w, q.links), [], word);
+    assert.deepEqual(questionText(q.question, q.links, false, askPrs(w.prs, q.links).changes).below.map(l => l.label), ["menu #83"], word);
+    updateObligation(w, blocked({ ask: `Approve the ${word} #83 (links below)`, evidence: "Green." }));
+    syncTaskQuestions(w, clock);
+    assert.deepEqual(w.questions.at(-1)!.links.map(l => l.label), ["menu #83"], word);
+    assert.throws(() => updateObligation(w, blocked({ title: "Other", ask: `Approve the ${word} #84 (links below)`, evidence: "Green." })), /#84 is/);
+  }
+  // It is a repository after all: another task links it, so that one is the link.
+  const w = workspace({ prs: [tracked("menu", 83)] });
+  updateObligation(w, { title: "Sandbox reviews", status: "waiting", evidence: EVIDENCE, caller: MAIN });
+  const q = askQuestion(w, MAIN, { title: "Merge", question: "Merge acme-sandbox #83?" }, "work-around", clock).question;
+  assert.deepEqual(linksIn(q.question, w, q.links), [["acme-sandbox #83", URLS[0]]]);
 });
 
 test("a task stored before the rule gets its links when the store reads it, with no write by its agent", () => {
@@ -137,6 +157,25 @@ test("new evidence on the same ask doesn't take its links away; a new ask lets t
   updateObligation(w, { id: o.id, status: "blocked", ask: "Tell Dana the reviews can wait", caller: MAIN });
   syncTaskQuestions(w, clock);
   assert.deepEqual(w.questions[0]!.links, []);
+});
+
+test("evidence that changes under one ask doesn't pile up links, and a PR that ended goes unless the ask names it", () => {
+  const cards = (ask: string, evidence: string[], prs: Parameters<typeof askPrs>[0] = []) => {
+    const w = workspace({ prs: [tracked("menu", 1)] });
+    const o = updateObligation(w, blocked({ ask, evidence: evidence[0] }));
+    for (const e of evidence.slice(1)) updateObligation(w, { id: o.id, status: "blocked", evidence: e, caller: MAIN });
+    assert.equal(o.links, undefined, "only the agent's own links are stored as its own");
+    w.prs = prs as typeof w.prs;
+    syncTaskQuestions(w, clock);
+    return w.questions[0]!.links.map(l => l.label);
+  };
+  const eight = [1, 2, 3, 4, 5, 6, 7, 8].map(n => `Prep in ${url("menu", n)}`);
+  assert.deepEqual(cards("Approve the budget", eight), ["menu #8"]);
+  assert.deepEqual(cards("Approve menu #3 and the budget", eight), ["menu #8", "menu #3"]);
+  const gone = [`Prep in ${url("menu", 1)} and ${url("menu", 2)}`, "Dana is back Monday"], merged = [tracked("menu", 1, "MERGED")];
+  assert.deepEqual(cards("Approve the budget", gone, merged), []);
+  assert.deepEqual(cards("Approve both (links below)", gone, merged), ["menu #2"]);
+  assert.deepEqual(cards("Approve menu #1 (links below)", gone, merged).sort(), ["menu #1", "menu #2"]);
 });
 
 test("questions and needs_you find a PR another task here links; a tracked PR needs no stored link; an ended one is history", () => {

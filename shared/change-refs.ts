@@ -32,8 +32,11 @@ export function uniqueChanges(changes: readonly Change[]): Change[] {
   return changes.filter(c => !seen.has(changeKey(c)) && !!seen.add(changeKey(c)));
 }
 
-/** `found`: the change it names. Null with `among`: it could be any of those; null with none: nothing known has that number. */
-export type NamedRef = { number: string; sigil: string; start: number; end: number; text: string; found: Change | null; among: Change[] };
+/**
+ * `found`: the change it names. Null with `among`: it could be any of those; null with none: nothing known has that number.
+ * `unsure`: the word before it may be a repository nothing here knows ("other-repo #83") or just a word ("docs-only #83").
+ */
+export type NamedRef = { number: string; sigil: string; start: number; end: number; text: string; found: Change | null; among: Change[]; unsure?: true };
 
 /** What stands between two refs of one list, whose repository is said once: "acme-sandbox #83, #84 and #85". */
 const LISTED = /^\s*(?:[,&+/]|(?:,\s*)?(?:and|or))\s*(?:(?:PRs?|MRs?|issues?)\s+)?$/i;
@@ -45,7 +48,7 @@ export function refsNamed(text: string, known: readonly Change[]): NamedRef[] {
   const out: NamedRef[] = [];
   if (!/[#!]\d/.test(text)) return out;
   const named = (name: string) => { const n = name.toLowerCase(); return (c: Change) => { const r = c.repo.toLowerCase(); return r === n || r.endsWith(`/${n}`); }; };
-  let last: { end: number; repo: string | null } | null = null;
+  let last: { end: number; repo: string | null; unsure: boolean } | null = null;
   for (const m of text.matchAll(NAMED_REF_IN_TEXT)) {
     const [whole, name, gap, sigil, number] = m;
     const end = m.index + whole.length, at = end - sigil!.length - number!.length;
@@ -54,16 +57,17 @@ export function refsNamed(text: string, known: readonly Change[]): NamedRef[] {
     // "page.html#83" is a place in a file.
     if (says && gap === undefined && !says.includes("/") && says.includes(".") && !known.some(named(says))) continue;
     const isRepo: boolean = !!says && (gap === undefined || says.includes("/") || known.some(named(says)));
-    // A repository-like name nothing here knows: its number is somebody else's, never this workspace's.
+    // "other-repo #83" and "docs-only #83" read the same, so it links nowhere and each PR with that number is one it could be.
     const stranger: boolean = !!says && !isRepo && /[-_]/.test(says) && !HYPHENED.test(says);
     const repo: string | null = isRepo || stranger ? says : listed;
-    const among = known.filter(c => c.number === Number(number) && (sigil === "!") === (forgeOf(c.repo) === "gitlab") && (!repo || named(repo)(c)));
+    const unsure: boolean = stranger || (!isRepo && !!listed && last!.unsure);
+    const among = known.filter(c => c.number === Number(number) && (sigil === "!") === (forgeOf(c.repo) === "gitlab") && (!repo || unsure || named(repo)(c)));
     const start = isRepo ? m.index : at;
     // "...acme-sandbox #85..., then label #85 only": the number the text already placed.
     const before = repo ? undefined : out.find(r => r.number === number && r.sigil === sigil);
-    if (before) { out.push({ ...before, start, end }); last = { end, repo: null }; continue; }
-    out.push({ number: number!, sigil: sigil!, start, end, text: repo && !isRepo ? `${repo} ${sigil}${number}` : text.slice(start, end), found: among.length === 1 ? among[0]! : null, among });
-    last = { end, repo };
+    if (before) { out.push({ ...before, start, end }); last = { end, repo: null, unsure: false }; continue; }
+    out.push({ number: number!, sigil: sigil!, start, end, text: repo && !isRepo ? `${repo} ${sigil}${number}` : text.slice(start, end), found: among.length === 1 && !unsure ? among[0]! : null, among, ...(unsure ? { unsure: true as const } : {}) });
+    last = { end, repo, unsure };
   }
   return out;
 }

@@ -8,7 +8,7 @@ import { storedTrigger, type TaskTrigger, type TaskTriggerInput } from "../share
 import { currentQuestion } from "../shared/questions";
 import { RECHECK_DAYS } from "../shared/task-due";
 import { linksFor, pointsAtLinks, pointsOutside } from "../shared/points-at";
-import { askLinksFor } from "../shared/ask-links";
+import { ASK_LINKS_MAX, askLinksFor, linksStillAsked } from "../shared/ask-links";
 import { checkedText } from "../shared/ask-text";
 import { resolveTask, sameTask, similarLines, similarOpen, tasksListed } from "../shared/task-dup";
 import { dropEvidence } from "../shared/still-needed";
@@ -134,11 +134,17 @@ function applyUpdate(w: Workspace, input: Update): Obligation {
   if (givenText && (!ask || pointed)) throw new Error("text goes with a blocked task's own ask (status=blocked, ask); a question asked with ask_question has its own.");
   const text = !ask || pointed ? undefined : givenText !== undefined ? givenText || undefined : sameAsk ? existing?.text : undefined;
   // an-ask-shows-its-links: what the evidence and the workspace's PRs link answers "links below". The card reads them itself
-  // (syncTaskQuestions); only when new evidence drops the old one's while the ask stands are they kept here.
-  const found = (o: { evidence?: string; note?: string }, given?: Obligation["links"]) => askLinksFor(w, { words: [ask], task: { ...o, afterPrs }, given, allPages: pointsAtLinks(pointsOutside({ question: ask })) });
+  // (syncTaskQuestions).
+  const allPages = pointsAtLinks(pointsOutside({ question: ask }));
+  const found = (o: { evidence?: string; note?: string }, given?: Obligation["links"]) => askLinksFor(w, { words: [ask], task: { ...o, afterPrs }, given, allPages });
   const links = !ask || pointed ? [] : input.links
-    ?? (sameAsk ? [...(existing!.links ?? []), ...(evidence !== existing!.evidence ? found({ evidence: existing!.evidence }, existing!.links).links.filter(l => !evidence.includes(l.url)) : [])].slice(0, 10)
+    ?? (sameAsk ? existing!.links ?? []
       : !input.caller ? existing?.links ?? [] : linksFor({ question: ask }, undefined, { cards: w.shownCards ?? [], agentId: input.caller, kept: existing?.links, canShow: input.canShow, found: found({ evidence, note: input.note ?? existing?.note }), text }));
+  // New evidence on the same ask: what the old one linked stays only while the ask names it or says links are below. Apart
+  // from the agent's own links, so the card reads it again each time (a PR that ended since goes).
+  const earlier = sameAsk && !pointed && !input.links ? existing!.pastLinks ?? [] : [];
+  const replaced = sameAsk && !pointed && !input.links && evidence !== existing!.evidence ? found({ evidence: existing!.evidence }, existing!.links).links : [];
+  const pastLinks = linksStillAsked(w, ask ?? "", [...replaced, ...earlier.filter(l => !replaced.some(r => r.url === l.url))], allPages).slice(0, ASK_LINKS_MAX);
   const needWithCommand = command ? "action" as const : need;
   if (finishedTask({ status }) && !(existing?.status === status ? evidence.trim() : input.evidence?.trim())) throw new Error("Completed or waived work requires result evidence.");
   if (afterPrs.some(key => !w.prs.some(p => p.key === key))) throw new Error("Register dependency PRs before referencing them.");
@@ -183,6 +189,7 @@ function applyUpdate(w: Workspace, input: Update): Obligation {
     if (command) existing.command = command; else delete existing.command;
     if (links.length) existing.links = links; else delete existing.links;
     if (text) existing.text = text; else delete existing.text;
+    if (pastLinks.length) existing.pastLinks = pastLinks; else delete existing.pastLinks;
     if (recheckAt) existing.recheckAt = recheckAt; else delete existing.recheckAt;
     if (finishedAt) existing.finishedAt = finishedAt; else delete existing.finishedAt;
     if (blockedAt) existing.blockedAt = blockedAt; else delete existing.blockedAt;
