@@ -18,7 +18,7 @@ import { decodeLastKnown, encodeLastKnown } from "./last-known";
 import { answerMessage, chatPick, duplicateOpenQuestions, findTaskCover, isOpen, isOther, pointedQuestions, TASK_DONE, taskCardsFor, taskNeed, turnQuestions, parseAnswerMessage, parseAnswersMessage } from "./questions";
 import { BRIEF_KINDS, BRIEF_STATES, askExpired, briefAnswer, briefAnswers, briefAsks, briefStep, pickBrief, quietDone, reviewersBriefPr, shouldReopen, shownBrief, stillAsked, selectsFirst, pickedCount, sendBar, type Brief } from "./brief";
 import { workspaceHeadline, sayNew, repeatsRow, flagHeadline, HEADLINE_WORD, FYI_KEYS, isAsk } from "./headline";
-import { endedPrs, finishOutlived, flagFate, inboxRowSchema, newEntry, prEndEvent, REASONS, reduce, subagentsOf, type InboxRow } from "./inbox";
+import { endedPrs, finishOutlived, flagFate, inboxParent, inboxRowSchema, newEntry, prEndEvent, REASONS, reduce, subagentsOf, type InboxRow } from "./inbox";
 import { blockedOnDeveloper, completionCheck, liveWorkingTask, summary, type Pr } from "./model";
 import { isDismissedNeed, liveLine, liveNeedItems, needsYou, needsYouShown, reviewersAskStands, type NeedItem } from "./attention";
 import { alertLive, alertNeedKey } from "./alerts";
@@ -92,6 +92,24 @@ const keptList = lazySchema(() => z.array(listEntrySchema));
 export const CHANGE_SAMPLE = 3;
 
 export const INVARIANTS: Invariant[] = [
+  {
+    id: "delegated-finishes-stay-quiet-across-hosts",
+    why: "A child whose parent ran on another host raised a second finish because its inbox could not find the parent locally. A delegated root reports routine work to its parent and still flags its own asks.",
+    check() {
+      const child = { id: "child", workspaceId: "work", parentAgentId: "parent", parentServerId: "host-a" };
+      const parent = { id: "parent", workspaceId: "other" };
+      if (inboxParent(child, undefined, "host-b") !== "independent") return "a failed lookup hid a finish";
+      if (inboxParent(child, { ...parent, workspaceId: child.workspaceId }, "host-b") !== "subagent") return "a stale host label overruled a local parent";
+      for (const local of [parent, null]) {
+        const delegated = inboxParent(child, local, "host-b") === "delegated";
+        const event = { type: "turn_end", outcome: "completed", detail: "", delegated } as const;
+        const at = "2026-12-22T00:00:00Z";
+        if (reduce(newEntry(child.id), event, at).needs) return "a routine delegated finish flagged";
+        if (!reduce(newEntry(child.id), { ...event, hasAsk: true }, at).needs) return "a delegated ask disappeared";
+      }
+      return null;
+    },
+  },
   {
     id: "no-task-waits-on-an-excluded-pr",
     why: "2026-12-21, exclude_stack: a waived task that waited only on two PRs refused their exclusion, and a retry wrote the exclusion then crashed building its reply. An excluded PR never comes back, so a task still naming one waits forever: every task, open or finished, leaves an excluded PR's ref behind with it.",
