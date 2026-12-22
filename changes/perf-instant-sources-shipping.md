@@ -1,0 +1,1 @@
+- Settings → Sources and Shipping PRs: switches and choices change the moment you click them and stay usable while they save. Two quick changes in a row now both stick.

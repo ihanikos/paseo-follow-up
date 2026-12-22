@@ -12,7 +12,9 @@ export const SettingsAction = box, SettingsCard = box, SettingsRow = box, Settin
 // What was copied, in order (tests read it).
 export const copied = [];
 export const copyText = async text => { copied.push(text); };
-export const useToast = () => ({ show() {}, success() {}, error() {}, info() {} });
+/** What the host's error toasts said, in order. */
+export const errorToasts = [];
+export const useToast = () => ({ show() {}, success() {}, error: message => { errorToasts.push(message); }, info() {} });
 export { Text };
 export const WorkspaceRowBadge = props => createElement(View, { testID: "row-badge", accessibilityLabel: props.accessibilityLabel }, createElement(Text, null, props.label ?? ""));
 // Paseo 0.20+'s chat components: absent by default (an older app); a test sets them with setHostChat.

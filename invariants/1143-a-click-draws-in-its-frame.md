@@ -24,12 +24,25 @@
    copy. A click never refetches every query: `invalidateQueries` always names what changed. 2026-12-21, the audit:
    Mark important ~805 ms and the Auto-send switch ~895 ms at a 300 ms round trip; Stop following left the row for
    seconds. Guarded by `tests/workspace-patches.test.ts` and `INVARIANTS` (`a-click-draws-in-its-frame`).
+   Amended 2026-12-22 (the audit's guard): `tests/click-guard.test.ts` reads every write a click can start in `client/`
+   (`useMutation`, `runAction`, `runUndoable`) and fails one that is neither optimistic nor shows its own pending state,
+   unless the test lists it with what draws it. Two lists there hold what still waits (writes that draw nothing, setting
+   controls that are off until the reply) and only shrink. Settings → Sources (the Compass sources' switches, During the
+   day, Issues nobody's on, the built-in inputs, this week's plan, When) and Shipping PRs (the rule, a repository's
+   workflow and merge queue, a workflow's fields, setup's step) show a pick on the click through `useOptimisticSetting`;
+   what they show is what the server's own rule writes (`client/settings-shown.ts`, `tests/settings-shown.test.ts`), and
+   a pick only the server can work out (a new or edited source, a pasted link, a new workflow) shows its button busy.
+   A control that stays usable while it saves can send a second change before the first lands, so the server applies
+   each change to the file inside its write, never to a copy read before it, and in the order the changes arrived when
+   it has to read something first (`server/in-turn.ts`): off then on ends on.
    F6 of the same audit: Home → Pull requests drew its rows only after the page's read (203 ms at 0 ms RTT, 452 ms at
    300 ms). The page's last read is kept through the last-known seam (`client/prs-kept.ts`: only what the rows and
    header draw, per host with several) and drawn in the first frame while the read runs, with its age on the "Updated
-   … ago" line. A kept copy never acts (invariant 489): every row, batch and section action is refused with a
-   hint until the server's read lands; a PR opened from it opens at once, and its read mark is sent when that read
-   lands. The pane's own writes (a review, a thread, Add to repairs) are not the list's: the server checks each against
+   … ago" line. A kept copy never acts (invariant 489): a press on it is held, drawn as pending on the
+   click, and runs once when the server's read lands, only if its PR is as it was pressed (`offerOf`: head, base, the
+   same offer); one that changed, or a read that fails, does nothing and says so (`tests/prs-held-press.test.ts`). A
+   section edit is drawn at once and saved then; a PR opened from it opens at once, and its read mark is sent when that
+   read lands. The pane's own writes (a review, a thread, Add to repairs) are not the list's: the server checks each against
    the PR as it is now, so they run at once. The kept list stays up until a read that finished: a worker still on its
    first read never replaces it. Only a list that was read is kept: never a starting worker's, nor an empty one beside
    an error or a limit. Guarded by `tests/prs-last-known.test.ts`.

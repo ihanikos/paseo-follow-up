@@ -101,10 +101,11 @@ test("a-click-draws-in-its-frame: Following's change applies to the copy, and Ch
 });
 
 test("a-click-draws-in-its-frame: the settings switches it covers are never disabled while a write is out", async () => {
-  for (const [file, uses] of [["client/settings.tsx", 3], ["client/updates.tsx", 2], ["client/agents.tsx", 1], ["client/onboarding.tsx", 2]] as const) {
+  for (const [file, uses] of [["client/settings.tsx", 3], ["client/updates.tsx", 2], ["client/agents.tsx", 1], ["client/onboarding.tsx", 2],
+    ["client/compass-settings.tsx", 1], ["client/morning-brief-settings.tsx", 3], ["client/shipping.tsx", 2]] as const) {
     const src = await readFile(new URL(`../${file}`, import.meta.url), "utf8");
     assert.equal([...src.matchAll(/useOptimisticSetting\(/g)].length >= uses, true, `${file} writes its settings through useOptimisticSetting`);
-    for (const name of ["change", "save", "updateMode"]) assert.doesNotMatch(src, new RegExp(`(?:Settings(?:Switch|Select)|SwitchRow|ChoiceRow|<Switch)[^\\n]*disabled=\\{(?:!updatable \\|\\| )?${name}\\.isPending\\}`), `${file}: a setting control waits on ${name}.isPending`);
+    for (const name of ["change", "save", "updateMode", "windows"]) assert.doesNotMatch(src, new RegExp(`(?:Settings(?:Switch|Select)|SwitchRow|ChoiceRow|<Switch)[^\\n]*disabled=\\{(?:!updatable \\|\\| )?${name}\\.isPending\\}`), `${file}: a setting control waits on ${name}.isPending`);
   }
 });
 

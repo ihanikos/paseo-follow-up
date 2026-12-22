@@ -204,3 +204,31 @@ test("the plan card: from Compass, pasted, none this week (amber, keeps last wee
   assert.equal(summary({ ...base, found: null, url: null }), "Sweeps 07:00 on workdays · waiting for the plan");
   assert.equal(summary({ ...base, sources: [], found: null, url: null }), "Sweeps 07:00 on workdays · no source posts the plan");
 });
+
+test("a-click-draws-in-its-frame: two plan choices made at once both land (nothing disables the second while the first is out)", async t => {
+  const { brief } = await setup(t);
+  await brief.planView();
+  await Promise.all([brief.setPlan({ mode: "off" }), brief.setPlan({ replaceWhenNewer: true })]);
+  const plan = await brief.planView();
+  assert.deepEqual([plan.mode, plan.replaceWhenNewer], ["off", true]);
+});
+
+for (const [name, first, second, want] of [
+  ["plan", (b: MorningBrief) => b.setPlan({ mode: "off" }), (b: MorningBrief) => b.setPlan({ mode: "compass" }), "compass"],
+  ["queue", (b: MorningBrief) => b.setQueue({ since: "read" }), (b: MorningBrief) => b.setQueue({ since: "workday" }), "workday"],
+] as const) test(`a-click-draws-in-its-frame: two quick ${name} changes end on the second, though the first's file check finishes last`, async t => {
+  const { brief, store } = await setup(t); const { brief: other } = await setup(t);
+  await brief.planView();
+  let release!: () => void; const held = new Promise<void>(r => { release = r; }); let reads = 0;
+  let enter!: () => void; const entered = new Promise<void>(r => { enter = r; });
+  const read = store.read.bind(store);
+  store.read = async () => { const nth = ++reads; const v = await read(); if (nth === 2) { enter(); await held; } return v; };
+  const a = first(brief); await entered;
+  const before = reads; const b = second(brief);
+  // Long enough for the second to overtake the first if it could: whole changes made elsewhere meanwhile.
+  for (let i = 0; i < 5; i++) { await first(other); await second(other); }
+  assert.equal(reads, before, "the second reads nothing until the first is written");
+  release(); await Promise.all([a, b]);
+  const file = await store.read();
+  assert.equal(name === "plan" ? file.plan.mode : file.queue.since, want);
+});

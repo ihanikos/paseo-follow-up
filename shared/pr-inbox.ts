@@ -290,7 +290,8 @@ export type ThreadPlan = z.infer<typeof threadPlanSchema>;
 
 /** What an action on a row is doing or did (drawn on the row; rows keep their place: keepInPlace). */
 /** `unconfirmed`: a failed phase whose write may have gone through (the forge never answered): no Retry, a Check instead. */
-export type Outcome = { action: Action; phase: "running" | "done" | "failed"; reason?: string; unconfirmed?: boolean; queued?: boolean };
+export type Outcome = { action: Action; phase: "running" | "done" | "failed"; reason?: string; unconfirmed?: boolean; queued?: boolean;
+  /** Pressed on the kept list (client/prs.tsx): it waits for the server's read, and nothing was sent yet. */ held?: boolean };
 
 /** The row's and the pane's button once review comments are written (invariant 385): "Submit review · 2". */
 export const submitLabel = (n: number) => `Submit review · ${n}`;
@@ -857,7 +858,7 @@ const DONE: Record<Action, { text: string; tone: Tone }> = {
 };
 /** The row's word while an action runs or after it ran: it replaces the section's word in place. */
 export function outcomeWord(o: Outcome): { text: string; tone: Tone; running: boolean } {
-  if (o.phase === "running") return { text: RUNNING[o.action], tone: "muted", running: true };
+  if (o.phase === "running") return { text: o.held ? english("prs.steady.heldWord") : RUNNING[o.action], tone: "muted", running: true };
   if (o.phase === "failed") return { text: o.reason ?? "Failed", tone: "danger", running: false };
   // A merge that went into the repository's merge queue says so, never "Merged" (invariant 829).
   if (o.action === "merge" && o.queued) return { text: "Added to merge queue", tone: "muted", running: false };
@@ -985,6 +986,16 @@ export function batchPlan(action: BatchKind, keys: readonly string[], inbox: Pic
   }
   if (action === "add_reviewers") return { action, runs: take.map(r => ({ key: r.key, head: r.pr.headSha, reviewers: picked?.length ? [...picked] : r.preset!.reviewers.map(x => x.login) })), refused, first };
   return { action, runs: take.map(r => ({ key: r.key, head: r.pr.headSha })), refused, first };
+}
+
+/**
+ * What pressing `action` on this PR would do now, as one comparable string: the PRs it runs on in order (a merge brings
+ * the ones under it), each at its head and base, whom it asks, or why it is refused. A press held on the kept list runs
+ * only when this is the same in the server's read (a-click-draws-in-its-frame).
+ */
+export function offerOf(action: BatchKind, key: string, inbox: Pick<Inbox, "rows" | "stacks">, picked?: readonly string[]): string {
+  const { runs, refused } = batchPlan(action, [key], inbox, picked);
+  return JSON.stringify([runs.map(r => [r, inbox.rows.get(r.key)?.pr.baseRef]), refused]);
 }
 
 /** The No reviewers yet card's own button (invariant 395): every row on it that has someone to ask, in the card's order. */

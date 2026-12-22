@@ -17,6 +17,8 @@ import {
 } from "../shared/compass";
 import { type PlanView } from "../shared/morning-brief";
 import { NEW_NAME, NEW_OF } from "../shared/new-name";
+import { useOptimisticSetting } from "./optimistic-setting";
+import { compassShown } from "./settings-shown";
 import { Field } from "./field";
 import { DictatedField } from "./dictation";
 import { hoverTitle } from "./hover-title";
@@ -60,12 +62,8 @@ export function useCompassView<T = View_>() {
   return useQuery({ queryKey: compassKey, queryFn: async () => await read({}) as T, refetchInterval: q => (q.state.data as View_ | undefined)?.running ? 2_000 : 30_000 });
 }
 function useCompassChange() {
-  const write = useRoutedRpc(setCompassRpc); const cache = useQueryClient(); const toast = useToast();
-  return useMutation({
-    mutationFn: async (input: CompassChange) => await write(input) as View_,
-    onSuccess: value => cache.setQueryData(compassKey, value),
-    onError: error => toast.error(errorText(error)),
-  });
+  const write = useRoutedRpc(setCompassRpc);
+  return useOptimisticSetting({ queryKey: compassKey, write: async (input: CompassChange) => await write(input) as View_, apply: (v: View_, input: CompassChange) => compassShown(v, input) });
 }
 
 /**
@@ -88,6 +86,8 @@ export function CompassSection({ theme, compact, after }: { theme: Theme; compac
     onError: error => toast.error(errorText(error)),
   });
   const [editing, setEditing] = useState<string | "new" | null>(null);
+  // Its own promise, not mutate's callback: a switch pressed while the save is out would drop that callback.
+  const close = (input: CompassChange) => void change.mutateAsync(input).then(() => setEditing(null), () => undefined);
   const data = query.data;
   const full = !!data && data.settings.sources.length >= COMPASS.sources;
   return <SettingsSection title="What sets your priorities" info={tr("settings.hints.compassSources")}>
@@ -101,11 +101,11 @@ export function CompassSection({ theme, compact, after }: { theme: Theme; compac
       </View>}
       {data.settings.sources.map((s, i) => editing === s.id
         ? <SourceEditor key={s.id} view={data} source={s} first={i === 0} busy={change.isPending} theme={theme} compact={compact} onCancel={() => setEditing(null)}
-            onSave={input => change.mutate(input, { onSuccess: () => setEditing(null) })} onRemove={() => change.mutate({ remove: s.id }, { onSuccess: () => setEditing(null) })} />
-        : <SourceRow key={s.id} view={data} source={s} first={i === 0} busy={change.isPending} theme={theme} compact={compact} onEdit={() => setEditing(s.id)}
+            onSave={input => close(input)} onRemove={() => close({ remove: s.id })} />
+        : <SourceRow key={s.id} view={data} source={s} first={i === 0} theme={theme} compact={compact} onEdit={() => setEditing(s.id)}
             onToggle={on => change.mutate({ source: { id: s.id, enabled: on } })} />)}
       {editing === "new" && <SourceEditor view={data} first={data.settings.sources.length === 0} busy={change.isPending} theme={theme} compact={compact} onCancel={() => setEditing(null)}
-        onSave={input => change.mutate(input, { onSuccess: () => setEditing(null) })} />}
+        onSave={input => close(input)} />}
       {/* Right under the sources it adds to, before the built-in inputs: on a phone it never sits a screen below them. */}
       {editing !== "new" && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, paddingHorizontal: compact ? 14 : 12, paddingVertical: compact ? 10 : 10, borderTopWidth: data.settings.sources.length || editing ? 1 : 0, borderTopColor: c.border }}>
         {full
@@ -148,9 +148,9 @@ export function CompassWhen({ theme, compact, part }: { theme: Theme; compact: b
   const s = data.settings;
   // One row each, so the settings card draws its divider between them.
   if (part === "cadence") return <SettingsSelect label="During the day" hint={s.cadence === "off" ? tr("settings.hints.cadenceOff") : tr("settings.hints.cadenceOn")}
-    value={s.cadence} disabled={change.isPending} options={CADENCES.map(v => ({ value: v, label: CADENCE_LABEL[v] }))} onValueChange={cadence => change.mutate({ cadence: cadence as CompassSettings["cadence"] })} />;
+    value={s.cadence} options={CADENCES.map(v => ({ value: v, label: CADENCE_LABEL[v] }))} onValueChange={cadence => change.mutate({ cadence: cadence as CompassSettings["cadence"] })} />;
   return <SettingsSelect label="Issues nobody's on" hint={s.routing.suggestions === "off" ? tr("settings.hints.routingOff") : s.routing.suggestions === "new-only" ? `Listed first in ${NEW_OF} My issues, with why.` : `A strong ask due within ${s.routing.urgentWithinWorkdays} workdays goes to Needs you, from a source with Needs you on. The rest are first in ${NEW_NAME}.`}
-    value={s.routing.suggestions} disabled={change.isPending} options={(Object.keys(ROUTING_LABEL) as CompassSettings["routing"]["suggestions"][]).map(v => ({ value: v, label: ROUTING_LABEL[v] }))}
+    value={s.routing.suggestions} options={(Object.keys(ROUTING_LABEL) as CompassSettings["routing"]["suggestions"][]).map(v => ({ value: v, label: ROUTING_LABEL[v] }))}
     onValueChange={suggestions => change.mutate({ routing: { suggestions: suggestions as CompassSettings["routing"]["suggestions"] } })} />;
 }
 
@@ -177,7 +177,7 @@ function Line({ icon, tone, text: line, theme, compact }: { icon: string; tone: 
  * where it reads and its notes, a warning when a place failed, then a chevron that opens the rest (the plan it brought,
  * its reading notes, its live notes, Edit) and its switch.
  */
-function SourceRow({ view, source, first, busy, onEdit, onToggle, theme, compact }: { view: View_; source: CompassSource; first: boolean; busy: boolean; onEdit: () => void; onToggle: (on: boolean) => void; theme: Theme; compact: boolean }) {
+function SourceRow({ view, source, first, onEdit, onToggle, theme, compact }: { view: View_; source: CompassSource; first: boolean; onEdit: () => void; onToggle: (on: boolean) => void; theme: Theme; compact: boolean }) {
   const c = theme.colors; const t = text(c, compact);
   const notes = view.notes.filter(n => n.source === source.id); const live = notes.length;
   const [open, setOpen] = useState(false);
@@ -197,11 +197,11 @@ function SourceRow({ view, source, first, busy, onEdit, onToggle, theme, compact
         {source.enabled && source.roles.includes("plan") && <PlanLine source={source} plan={view.plan} theme={theme} compact={compact} />}
         {source.instructions ? <RichText plain style={[t.meta, { fontStyle: "italic" }]}>{`“${source.instructions}”`}</RichText> : source.places.every(p => p.kind === "tracker" || p.kind === "calendar") ? <Text style={t.meta}>Read by rule, with no model.</Text> : <Text style={t.meta}>No reading notes: read with its roles' notes and yours.</Text>}
         {source.enabled && live > 0 && <NoteList notes={notes} view={view} theme={theme} compact={compact} />}
-        <View style={{ flexDirection: "row" }}><Button title="Edit source" icon="Pencil" theme={theme} compact={compact} disabled={busy} onPress={onEdit} accessibilityLabel={`Edit ${source.label}`} /></View>
+        <View style={{ flexDirection: "row" }}><Button title="Edit source" icon="Pencil" theme={theme} compact={compact} onPress={onEdit} accessibilityLabel={`Edit ${source.label}`} /></View>
       </View>}
     </View>
     <IconButton theme={theme} compact={compact} icon={open ? "ChevronUp" : "ChevronDown"} label={`${open ? "Hide" : "Show"} ${source.label}'s notes and settings`} onPress={() => setOpen(o => !o)} />
-    <Switch theme={theme} compact={compact} label={compact ? "" : source.enabled ? "On" : "Off"} accessibilityLabel={`Read ${source.label}`} value={source.enabled} disabled={busy} onChange={onToggle} />
+    <Switch theme={theme} compact={compact} label={compact ? "" : source.enabled ? "On" : "Off"} accessibilityLabel={`Read ${source.label}`} value={source.enabled} onChange={onToggle} />
   </View>;
 }
 

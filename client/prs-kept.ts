@@ -11,9 +11,9 @@ import { recallLastKnown, registerLastKnown } from "./last-known";
  *
  * Only what the first frame draws (invariant 885): the rows, the developer's logins, read marks, sections, whom Add
  * reviewers names and when it was read (the "Updated … ago" line says how old it is). Never the actions' state: a kept
- * copy never acts (invariant 489). While it is on screen every row, batch and section action is refused
- * (`isKeptPrs`) with a hint in the list's own slot; the server's read replaces it, and then the press runs. A PR opened
- * from it opens at once, and its read mark goes out when that read lands.
+ * copy never acts (invariant 489). While it is on screen (`isKeptPrs`) a press is held, drawn as pending, and runs once
+ * when the server's read lands, if its PR is as it was pressed (`offerOf`); a section edit is drawn and saved then. A PR
+ * opened from it opens at once, and its read mark goes out when that read lands.
  */
 const NAME = "prs";
 const keptSchema = lazySchema(() => z.object({ hosts: z.string().nullable(), view: prInboxViewSchema }));

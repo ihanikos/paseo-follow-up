@@ -3343,10 +3343,9 @@ export default function contribute(host: PluginServerContext) {
   handle(rpc.briefPlanRpc, async ({ link }) => { await requireReady(); return link ? { ...await morningBrief!.planView(), preview: await morningBrief!.preview(link) } : morningBrief!.planView(); });
   handle(rpc.setBriefPlanRpc, async input => {
     await requireReady();
-    const before = await morningBrief!.planUrl();
-    const view = await morningBrief!.setPlan(input);
+    const { plan: view, newUrl } = await morningBrief!.changePlan(input);
     // A new link: read it now in the background, so Settings shows its title and the next ranking has it.
-    if (view.url && view.url !== before) void ranker!.readPlan(view.url).then(() => feeds.home(), () => undefined);
+    if (newUrl) void ranker!.readPlan(newUrl).then(() => feeds.home(), () => undefined);
     return view;
   });
   // An alias of compass_find for one minor release (the plan's pickers moved into Compass's source editor).
@@ -3628,9 +3627,8 @@ export default function contribute(host: PluginServerContext) {
     if (queue) await morningBrief!.setQueue(queue);
     if (inputs) await setInputs(inputs);
     if (plan) {
-      const before = await morningBrief!.planUrl();
-      const view = await morningBrief!.setPlan(plan);
-      if (view.url && view.url !== before) void ranker!.readPlan(view.url).then(() => feeds.home(), () => undefined);
+      const { newUrl } = await morningBrief!.changePlan(plan);
+      if (newUrl) void ranker!.readPlan(newUrl).then(() => feeds.home(), () => undefined);
     }
     return compassAll();
   });

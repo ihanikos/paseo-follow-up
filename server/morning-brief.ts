@@ -1,3 +1,4 @@
+import { inTurn } from "./in-turn";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { JsonFileStore } from "./json-file-store";
@@ -73,6 +74,7 @@ export type MorningBriefDeps = {
  */
 export class MorningBrief {
   private importing: Promise<void> | null = null;
+  private turn = inTurn();
   constructor(private d: MorningBriefDeps) {}
   private now() { return this.d.now?.() ?? Date.now(); }
 
@@ -133,21 +135,25 @@ export class MorningBrief {
   }
 
   async setQueue(change: QueueChange): Promise<BriefSettingsView> {
-    await this.read();
-    await this.d.store.mutate(f => { f.queue = applyQueueChange(f.queue, change); });
+    await this.turn(async () => { await this.read(); await this.d.store.mutate(f => { f.queue = applyQueueChange(f.queue, change); }); });
     this.d.onChange?.();
     return this.view();
   }
 
   /** Change the plan settings. `find` reads the sources that post the plan now. A pasted link that isn't a claude.ai artifact is refused. */
-  async setPlan(change: PlanChange): Promise<PlanView> {
-    const before = await this.read();
-    const next = applyPlanChange(before.plan, change, this.now());
-    if (!next.ok) throw new Error(next.error);
-    await this.d.store.mutate(f => { f.plan = next.plan; });
+  async setPlan(change: PlanChange): Promise<PlanView> { return (await this.changePlan(change)).plan; }
+  /** `setPlan`, and the plan's link when this change gave it a new one (its title is worth reading now). */
+  async changePlan(change: PlanChange): Promise<{ plan: PlanView; newUrl: string | null }> {
+    // Applied to the file inside the write, each change in its turn: two choices at once both land, the last one last (a-click-draws-in-its-frame).
+    const before = await this.turn(async () => {
+      const url = await this.planUrl();
+      await this.d.store.mutate(f => { const next = applyPlanChange(f.plan, change, this.now()); if (!next.ok) throw new Error(next.error); f.plan = next.plan; });
+      return url;
+    });
     if (change.find) await this.d.readPlans?.().catch(() => undefined);
     this.d.onChange?.();
-    return this.planView();
+    const plan = await this.planView();
+    return { plan, newUrl: plan.url !== before ? plan.url : null };
   }
 
   /**

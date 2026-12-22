@@ -17,6 +17,12 @@ const flipped = idx => async (page, cap) => {
 };
 const clickSwitch = idx => async page => { const s = page.getByRole("switch").filter({ visible: true }).nth(idx); await page.evaluate(w => { window.__was = w; }, await s.getAttribute("aria-checked")); const name = (await s.getAttribute("aria-label")) ?? (await s.evaluate(e => e.closest("[class]")?.parentElement?.innerText?.slice(0, 60) ?? "")); await s.click(); return name; };
 
+const chip = (page, name) => v(page.getByRole("checkbox", { name, exact: true }));
+const textShown = name => (page, cap) => v(page.getByText(name, { exact: true })).waitFor({ timeout: cap });
+const textGone = name => (page, cap) => page.getByText(name, { exact: true }).first().waitFor({ state: "hidden", timeout: cap });
+const otherRepos = page => v(page.getByRole("button", { name: /Other repositories/ }).or(page.getByRole("combobox", { name: /Other repositories/ })));
+const pick = (page, name) => v(page.getByRole("option", { name }).or(page.getByRole("menuitem", { name })).or(page.getByRole("menuitemradio", { name })));
+
 import { join } from "node:path";
 import { fastGh as ghFast, ghEntered, ghLeft, slowGh } from "./gh-delay.mjs";
 const ghFile = home => join(home, "gh-fixture.json");
@@ -108,6 +114,26 @@ export default [
     steps: [
       ["Agents: first switch", clickSwitch(0), flipped(0)],
       ["Agents: first switch back", clickSwitch(0), flipped(0)],
+    ],
+  },
+  {
+    surface: "settings-sources",
+    open: async (page, { openSettingsAt }) => { await openSettingsAt(page, "brief"); await chip(page, "Sun").waitFor({ timeout: 30000 }); },
+    steps: [
+      ["Sources: a workday chip", async page => chip(page, "Sun").click(), textShown("Set here.")],
+      ["Sources: a workday chip back", async page => chip(page, "Sun").click(), textShown("The zone's usual week.")],
+      ["Sources: this week's plan Off", async page => v(page.getByRole("radio", { name: "Off", exact: true })).click(), textShown("No plan")],
+      ["Sources: this week's plan back", async page => v(page.getByRole("radio", { name: "From a source" })).click(), textGone("No plan")],
+    ],
+  },
+  {
+    surface: "settings-shipping",
+    open: async (page, { openSettingsAt }) => { await openSettingsAt(page, "prs"); await otherRepos(page).waitFor({ timeout: 30000 }); },
+    steps: [
+      ["Shipping: open the rule for other repositories", async page => otherRepos(page).click(), p => pick(p, "Agent merges").waitFor({ timeout: 5000 })],
+      ["Shipping: other repositories to Agent merges", async page => pick(page, "Agent merges").click(), async (p, cap) => { await p.waitForFunction(() => [...document.querySelectorAll("*")].some(e => !e.children.length && e.checkVisibility() && /^Agent merges$/.test(e.textContent ?? "") && e.closest('[role="button"],[role="combobox"]')?.getAttribute("aria-label")?.includes("Other repositories")), null, { timeout: cap }); }],
+      ["(open it again)", async page => { await page.waitForTimeout(1500); await otherRepos(page).click(); await pick(page, "Team review").waitFor(); }],
+      ["(back to Team review)", async page => pick(page, "Team review").click()],
     ],
   },
   {
