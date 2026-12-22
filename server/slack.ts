@@ -1,12 +1,15 @@
+import { execFile } from "node:child_process";
+import { createHash, randomInt, timingSafeEqual } from "node:crypto";
 import { lstat, readFile, realpath, rm } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { writeFileAtomic } from "./atomic-write";
 import { appKey, SlackSocket, type Envelope, type SocketLike } from "./slack-socket";
-import { redactAll, SlackError, slackApi, SLACK_API, type SlackApi } from "./slack-api";
+import { redactAll, SlackError, slackApi, worthRetry, SLACK_API, type SlackApi, type SlackAuth } from "./slack-api";
 import { UnreadableVoice } from "./slack-voice";
-import { TRANSPORT_OFF, type SlackStatus } from "../shared/channel";
-import { APP_ID, APP_TOKEN_SHAPE, BOT_TOKEN_SHAPE, MEMBER_ID, SLACK_APP_TOKEN, SLACK_BOT_TOKEN, TEAM_ID, slackBackoffReason, slackDmLink, slackManifest, slackSenderIs } from "../shared/slack";
-import { slackConnectAsk } from "../shared/agent-text.mjs";
+import { TRANSPORT_OFF, type SlackPaste, type SlackStatus } from "../shared/channel";
+import { APP_ID, APP_TOKEN_SHAPE, BOT_SCOPES, BOT_TOKEN_SHAPE, MEMBER_ID, SLACK_APP_TOKEN, SLACK_BOT_TOKEN, TEAM_ID, slackBackoffReason, slackCreateLink, slackDmLink, slackDmUrl, slackManifest, slackSenderIs } from "../shared/slack";
+import { cacheAge } from "../shared/cache-age";
+import { appPages, cleanName, explainSlackError, readToken } from "../shared/slack-setup/index.mjs";
 
 /**
  * The Slack channel (docs/channels.md#slack): the two tokens Follow-up keeps, the one member it answers, and which
@@ -17,6 +20,10 @@ import { slackConnectAsk } from "../shared/agent-text.mjs";
  *   with Slack (`auth.test`), opens one Socket Mode URL with the app token, and keeps 0600 copies at `slack/app-token`
  *   and `slack/bot-token`. Only this module and the socket read them: never returned, logged, synced, exported or put
  *   in a report. Disconnect deletes them.
+ *   Settings' two boxes (`paste`) hand over one token at a time: each is checked with Slack and held in memory only until
+ *   the pair is whole, then kept the same way. Until then a working line runs on, untouched.
+ * - **Is it you.** With no member set, Settings shows a one-time code (10 minutes, five wrong tries per sender, one use); whoever
+ *   sends it in a DM from the bot's workspace becomes the member. A wrong code gets no answer: only Settings says so.
  * - **One user (invariant `slack-answers-one-user`).** The line answers exactly one member (`user`) of the workspace
  *   the bot token belongs to, in a DM with the app. Anything else (another member, another workspace, a channel, a
  *   bot, the app's own echo, or anything before a member is set) gets no reply and no processing: only a count.
@@ -44,9 +51,14 @@ type Line = {
   app: string | null;
   /** The one member the line answers. */
   user: string | null;
+  /** The owner's name in the app's names ("Follow-up · alice"); "" for none, null until set (then it is suggested). */
+  name: string | null;
+  /** The open one-time code: its hash only, the wrong tries of each sender (so nobody can use up another's), and who sent the last. Then the one that last set the member: sending that again is consumed. */
+  code: { hash: string; expiresAt: number; tries: Record<string, number>; last: string | null } | null;
+  used: { hash: string; at: number } | null;
   dropped: { count: number; lastAt: number | null };
 };
-const EMPTY: Line = { version: 1, team: null, bot: null, app: null, user: null, dropped: { count: 0, lastAt: null } };
+const EMPTY: Line = { version: 1, team: null, bot: null, app: null, user: null, name: null, code: null, used: null, dropped: { count: 0, lastAt: null } };
 
 /** A DM from the developer, as the rest of Follow-up sees it. */
 export type SlackMessage = { channel: "slack"; key: string; dm: string; ts: string; threadTs: string | null; user: string; text: string; at: number; files: boolean; clip?: SlackClip | null };
@@ -75,12 +87,43 @@ export type SlackChannelOptions = {
   open?: (url: string) => SocketLike;
   onMessage?: (message: SlackMessage) => Promise<void>;
   onPress?: (press: SlackPress) => Promise<void>;
+  /** The code just named the member, or they sent it again: greet them in that DM. */
+  onPaired?: (m: { dm: string; ts: string; user: string }) => Promise<void>;
   /** Whether ffmpeg runs on this host (AAC clips), or null while unknown: it returns at once and starts the one check. */
   ffmpeg?: () => boolean | null;
+  /** A first name to suggest for the app's names, known without asking anyone (gitFirstName), or null. */
+  suggestName?: () => Promise<string | null>;
   log?: (line: string) => void;
   now?: () => number;
   socket?: { backoff?: { min: number; max: number }; helloMs?: number };
 };
+
+/** The first word of the host's global git user.name, or null: read only while the setup steps show, never throws. */
+export const gitFirstName = (): Promise<string | null> => new Promise(resolve =>
+  execFile("git", ["config", "--global", "user.name"], { timeout: 2_000, windowsHide: true }, (error, stdout) => resolve(error ? null : cleanName(stdout).split(" ")[0] || null)));
+
+export const CODE_TTL_MS = 10 * 60_000, CODE_TRIES = 5;
+/** How long the code that set the member still counts as theirs, so sending it again never goes to the Assistant. */
+const USED_KEPT_MS = 60 * 60_000;
+/** No 0/O, 1/I/L: read off a screen, typed on a phone. */
+const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ", CODE_LENGTH = 6;
+/** How long a first answer after pairing may take before Settings stops asking for it. */
+const ANSWER_SOON_MS = 30_000;
+/**
+ * Slack's codes for "this bot can't post in that DM". The DM is the app token's app's, so the usual reason is a bot token
+ * of another app. Slack's docs name no field that would prove it (a sent message's reply carries only a bot_id, 2026-12-22),
+ * so the card says to check, not that it is so.
+ */
+const NOT_ITS_DM = new Set(["channel_not_found", "not_in_channel", "no_permission", "user_not_found"]);
+/** The trouble is Slack's, not the token's: the box keeps what was pasted, for Try again. */
+const SLACK_ITSELF = new Set(["network", "ratelimited", "rate_limited", "internal_error", "fatal_error", "service_unavailable", "request_timeout"]);
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+const sameHash = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+/** A message that is a code and nothing else, however it is spaced or cased. */
+export function codeIn(text: unknown): string | null {
+  const t = String(text ?? "").replace(/[\s`-]/g, "").toUpperCase();
+  return t.length === CODE_LENGTH && [...t].every(c => CODE_ALPHABET.includes(c)) ? t : null;
+}
 
 /** The app has no files:read scope (made before voice): the developer is told how to add it. */
 export class MissingFilesScope extends Error {
@@ -91,6 +134,16 @@ export class SlackChannel {
   readonly socket: SlackSocket;
   private line: Line | null = null;
   private queue: Promise<unknown> = Promise.resolve();
+  private suggested: Promise<string | null> | null = null;
+  /** Tokens pasted and accepted by Slack, waiting for their pair. Memory only. */
+  private pasted: { app?: { token: string; appId: string | null }; bot?: { token: string; auth: SlackAuth } } = {};
+  /** Slack's code when it last refused the kept bot token for a call, until it is replaced. */
+  private botRefused: string | null = null;
+  /** Slack's code when it refused the newest answer (null: it went, or none was sent), and until when a first one is awaited. */
+  private undelivered: string | null = null;
+  private answerBy = 0;
+  /** The live one-time code. The file keeps only its hash, so a restart needs a new one. */
+  private shown: string | null = null;
   private readonly now: () => number;
   constructor(private readonly o: SlackChannelOptions) {
     this.now = o.now ?? Date.now;
@@ -112,6 +165,21 @@ export class SlackChannel {
   async appToken(): Promise<string | null> { return this.kept(APP_TOKEN_FILE, APP_TOKEN_SHAPE); }
   async botToken(): Promise<string | null> { return this.kept(BOT_TOKEN_FILE, BOT_TOKEN_SHAPE); }
 
+  /** The bot token's API as the rest of Follow-up gets it: what became of each new message is kept for the status. */
+  private sender(bot: string): SlackApi {
+    const api = this.api(bot);
+    return { ...api, postMessage: async (args, signal) => {
+      try {
+        const posted = await api.postMessage(args, signal);
+        this.undelivered = null; this.answerBy = 0;
+        return posted;
+      } catch (error) {
+        if (error instanceof SlackError && !worthRetry(error) && !error.unauthorized && bot === await this.botToken()) { this.undelivered = error.code; this.answerBy = 0; }
+        throw error;
+      }
+    } };
+  }
+
   /**
    * Run `fn` with the bot token's API; null when not connected. Errors come back with every token cut out. With
    * `member` (who a send is for), `fn` is started under the lock setUser takes, only while that is still the line's
@@ -122,14 +190,15 @@ export class SlackChannel {
     if (!bot) return null;
     const app = await this.appToken();
     try {
-      if (member === undefined) return await fn(this.api(bot));
+      if (member === undefined) return await fn(this.sender(bot));
       // The request is dispatched (not awaited) under the lock: setUser waits for the dispatch, never for Slack.
       const sent = await this.locked(async () => {
         if ((await this.read()).user !== member) throw new MemberChanged();
-        return { request: fn(this.api(bot)) };
+        return { request: fn(this.sender(bot)) };
       });
       return await sent.request;
     } catch (error) {
+      if (error instanceof SlackError && error.unauthorized && bot === await this.botToken()) this.botRefused = error.code;
       if (error instanceof Error) { error.message = redactAll(error.message, [bot, app]); if (error.stack) error.stack = redactAll(error.stack, [bot, app]); throw error; }
       throw new Error(redactAll(String(error), [bot, app]));
     }
@@ -200,16 +269,120 @@ export class SlackChannel {
 
   async status(): Promise<SlackStatus> {
     const l = await this.read();
-    const connected = !!await this.appToken() && !!await this.botToken() && !!l.team;
+    const app = await this.appToken(), bot = await this.botToken();
+    const connected = !!app && !!bot && !!l.team;
     const transport = this.socket.status();
+    const refused = connected && transport.state === "unauthorized";
+    const name = connected && !refused ? null : l.name ?? await (this.suggested ??= this.o.suggestName?.() ?? Promise.resolve(null)) ?? "";
+    const appId = l.app ?? readToken(app ?? "").appId;
+    const next = this.pasted;
+    // A pasted token of another app than the line's needs its own pair; one of the same app needs only itself.
+    const appBox = next.app ? "checked" : !app || (next.bot && !this.sameBot(l, next.bot.auth)) ? "empty" : refused ? "refused" : "kept";
+    const botBox = next.bot ? "checked" : !bot || (next.app && next.app.appId !== appId) ? "empty" : this.botRefused ? "refused" : "kept";
+    // A kept token worked once, so one Slack no longer knows was revoked: never "it may be cut short".
+    const later = (code: string | null | undefined) => code === "invalid_auth" || code === "not_authed" ? "token_revoked" : code ?? "";
+    const why = appBox === "refused" ? explainSlackError(later(transport.reason), "app") : botBox === "refused" ? explainSlackError(later(this.botRefused), "bot") : null;
+    const open = connected && l.code ? l.code : null;
+    const state = !open ? null : open.expiresAt <= this.now() || !this.shown ? "expired" : "open";
     return {
       connected, team: connected ? l.team : null, app: connected ? l.app : null, user: l.user,
-      dmLink: connected ? slackDmLink(l.team?.id, l.app) : null, dropped: l.dropped.count,
+      dmLink: connected ? slackDmLink(l.team?.id, l.app) : null, dmUrl: connected ? slackDmUrl(l.team?.id, appId) : null, dropped: l.dropped.count,
       aacVoice: aacVoice(connected ? this.o.ffmpeg?.() ?? null : null),
-      setup: !connected || transport.state === "unauthorized" ? { manifest: slackManifest(), ask: slackConnectAsk } : null,
+      setup: name === null ? null : { name, manifest: slackManifest(name), link: slackCreateLink(name) },
+      tokens: { app: appBox, bot: botBox, why, pages: appPages(next.app ? next.app.appId : appId) },
+      code: open && state ? { state, code: state === "open" ? this.shown : null, expiresAt: open.expiresAt, left: open.last ? Math.max(0, CODE_TRIES - (open.tries[open.last] ?? 0)) : null } : null,
+      answer: !connected ? null : this.undelivered ? { problem: `Slack didn't deliver the last answer (${this.undelivered}).`, fix: NOT_ITS_DM.has(this.undelivered) ? "Check that both tokens come from the same app." : null }
+        : this.answerBy > this.now() ? "soon" : null,
       // The reason as the plain-words key Settings says (slackBackoffReason), or null: Slack's own words stay in lastError.
       transport: connected ? { ...transport, reason: slackBackoffReason(transport.reason) } : { ...TRANSPORT_OFF, state: "off" },
     };
+  }
+  private sameBot(l: Line, auth: SlackAuth): boolean { return l.team?.id === auth.team_id && l.bot?.userId === auth.user_id; }
+
+  /**
+   * One token from Settings' boxes: told apart by its prefix (the wrong box is fine), checked with Slack, and kept once
+   * its pair is whole. The answer is data in plain words, never the token. A refused token changes nothing.
+   */
+  async paste(text: string, box: "app" | "bot"): Promise<SlackPaste> {
+    const { kind, token, appId } = readToken(text);
+    const to = kind === "app" || kind === "bot" ? kind : box;
+    const no = (code: string, retry = false): SlackPaste => ({ box: to, moved: to !== box, ok: false, retry, ...explainSlackError(code, to) });
+    if (!token || (kind !== "app" && kind !== "bot")) return no(kind === "user" ? "user_token" : kind === "config" ? "config_token" : "not_a_token");
+    if (!(kind === "app" ? APP_TOKEN_SHAPE : BOT_TOKEN_SHAPE).test(token)) return no("invalid_auth");
+    let auth: SlackAuth | null = null;
+    try {
+      if (kind === "app") await this.api(token).connectionsOpen(); else auth = await this.api(token).authTest();
+    } catch (error) {
+      const e = error instanceof SlackError ? error : new SlackError(0, "network");
+      const code = e.status === 0 ? "network" : e.status >= 500 ? "internal_error" : e.code;
+      return no(code, SLACK_ITSELF.has(code));
+    }
+    if (auth && (!TEAM_ID.test(auth.team_id) || !auth.bot_id)) return no("not_allowed_token_type");
+    if (auth?.scopes && BOT_SCOPES.some(s => !auth.scopes!.includes(s))) return no("missing_scope");
+    await this.locked(async () => {
+      this.pasted = auth ? { ...this.pasted, bot: { token, auth } } : { ...this.pasted, app: { token, appId } };
+      const l = await this.read(), next = this.pasted;
+      const app = next.app?.token ?? (next.bot && this.sameBot(l, next.bot.auth) ? await this.appToken() : null);
+      const bot = next.bot?.token ?? (next.app?.appId && next.app.appId === l.app ? await this.botToken() : null);
+      if (!app || !bot) return;
+      const who = next.bot?.auth ?? { team: l.team!.name, team_id: l.team!.id, user_id: l.bot!.userId };
+      await this.keep(app, bot, who, next.app ? next.app.appId : l.app);
+      this.socket.wake();
+    });
+    return { box: to, moved: to !== box, ok: true, retry: false, problem: null, fix: null };
+  }
+
+  /**
+   * Keep a checked pair (under the lock): 0600 copies, then the line. Another workspace than before forgets the member;
+   * with no member, the one-time code opens.
+   */
+  private async keep(app: string, bot: string, auth: SlackAuth, appId: string | null, user?: string): Promise<void> {
+    const l = await this.read();
+    const same = l.team?.id === auth.team_id;
+    await writeFileAtomic(join(this.o.directory, APP_TOKEN_FILE), app + "\n", { mode: 0o600, mkdir: true });
+    await writeFileAtomic(join(this.o.directory, BOT_TOKEN_FILE), bot + "\n", { mode: 0o600, mkdir: true });
+    if (!same || l.bot?.key !== appKey(app)) await rm(join(this.o.directory, JOURNAL_FILE), { force: true });
+    const member = user ?? (same ? l.user : null);
+    const code = member ? null : this.newCode();
+    await this.save({ ...EMPTY, name: l.name, dropped: l.dropped, team: { id: auth.team_id, name: String(auth.team ?? "").slice(0, 80) || auth.team_id },
+      bot: { userId: auth.user_id, key: appKey(app) }, app: appId, user: member, code: code?.kept ?? null });
+    this.shown = code?.code ?? null;
+    this.pasted = {}; this.botRefused = null; this.undelivered = null; this.answerBy = 0;
+  }
+
+  private newCode() {
+    const code = Array.from({ length: CODE_LENGTH }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join("");
+    return { code, kept: { hash: sha(code), expiresAt: this.now() + CODE_TTL_MS, tries: {}, last: null } };
+  }
+  /** A fresh one-time code (the one before stops working). A member already set stays until someone sends it. */
+  async startCode(): Promise<SlackStatus> {
+    await this.locked(async () => {
+      if (!await this.botToken() || !await this.appToken()) throw new Error("Connect Slack first: the code is sent to your app in Slack.");
+      const { code, kept } = this.newCode();
+      await this.save({ ...await this.read(), code: kept });
+      this.shown = code; // only once the hash it matches is on disk
+    });
+    return this.status();
+  }
+
+  /**
+   * A code someone sent in a DM. "member": it was right, and they are the member now (or already were). Its effect is
+   * saved before anything is said; a wrong one only counts.
+   */
+  private async tryCode(code: string, user: string): Promise<"member" | "wrong" | "none"> {
+    return this.locked(async () => {
+      const l = await this.read(), hash = sha(code), mine = l.user === user;
+      const live = l.code && l.code.expiresAt > this.now() ? l.code : null;
+      const tried = live && Object.hasOwn(live.tries, user) ? live.tries[user]! : 0;
+      if (live && tried < CODE_TRIES && sameHash(hash, live.hash)) {
+        await this.save({ ...l, user, code: null, used: { hash, at: this.now() } });
+        this.shown = null; this.answerBy = this.now() + ANSWER_SOON_MS;
+        return "member";
+      }
+      if (mine) return l.used && cacheAge(this.now(), l.used.at) < USED_KEPT_MS && sameHash(hash, l.used.hash) ? "member" : "none";
+      if (live && tried < CODE_TRIES) await this.save({ ...l, code: { ...live, tries: { ...live.tries, [user]: tried + 1 }, last: user } });
+      return "wrong";
+    });
   }
 
   /**
@@ -227,13 +400,8 @@ export class SlackChannel {
     try { await this.api(app).connectionsOpen(); } catch (error) { throw new Error(`Slack didn't accept the app-level token: ${redactAll(errorText(error), [app, bot])}. Make one under Basic Information, App-Level Tokens, with the connections:write scope.`); }
     await this.locked(async () => {
       const l = await this.read();
-      const same = l.team?.id === auth.team_id;
-      await writeFileAtomic(join(this.o.directory, APP_TOKEN_FILE), app + "\n", { mode: 0o600, mkdir: true });
-      await writeFileAtomic(join(this.o.directory, BOT_TOKEN_FILE), bot + "\n", { mode: 0o600, mkdir: true });
-      if (!same || l.bot?.key !== appKey(app)) await rm(join(this.o.directory, JOURNAL_FILE), { force: true });
-      const appId = same && l.bot?.key === appKey(app) ? l.app : null;
-      await this.save({ ...EMPTY, dropped: l.dropped, team: { id: auth.team_id, name: String(auth.team ?? "").slice(0, 80) || auth.team_id },
-        bot: { userId: auth.user_id, key: appKey(app) }, app: appId, user: input.user ?? (same ? l.user : null) });
+      const kept = l.team?.id === auth.team_id && l.bot?.key === appKey(app) ? l.app : null;
+      await this.keep(app, bot, auth, readToken(app).appId ?? kept, input.user);
     });
     this.socket.wake();
     return this.status();
@@ -242,7 +410,13 @@ export class SlackChannel {
   /** Set the one member the line answers (their member id: Profile, the menu, Copy member ID). */
   async setUser(user: string): Promise<SlackStatus> {
     if (!MEMBER_ID.test(user)) throw new Error(memberHelp);
-    await this.locked(async () => { const l = await this.read(); await this.save({ ...l, user }); });
+    await this.locked(async () => { const l = await this.read(); await this.save({ ...l, user, code: null }); this.shown = null; });
+    return this.status();
+  }
+
+  /** Set the owner's name for the app's names; "" for none. An app that already exists keeps its name in Slack. */
+  async setName(name: string): Promise<SlackStatus> {
+    await this.locked(async () => { const l = await this.read(); await this.save({ ...l, name: cleanName(name) }); });
     return this.status();
   }
 
@@ -253,7 +427,8 @@ export class SlackChannel {
       await rm(join(this.o.directory, BOT_TOKEN_FILE), { force: true });
       await rm(join(this.o.directory, JOURNAL_FILE), { force: true });
       const l = await this.read();
-      await this.save({ ...EMPTY, user: l.user, team: l.team, dropped: l.dropped });
+      await this.save({ ...EMPTY, name: l.name, user: l.user, team: l.team, dropped: l.dropped });
+      this.pasted = {}; this.botRefused = null; this.shown = null; this.undelivered = null; this.answerBy = 0;
     });
     this.socket.wake();
     return this.status();
@@ -284,6 +459,14 @@ export class SlackChannel {
       if (e.user && e.user === l.bot?.userId) return;
       const edit = typeof e.subtype === "string" && e.subtype !== "file_share" && e.subtype !== "thread_broadcast";
       const sender = { user: e.user, team: e.team ?? p.team_id, im: e.channel_type === "im", bot: !!e.bot_id || e.subtype === "bot_message" };
+      // The one-time code: a DM from a real member of the bot's own workspace (never an app's message, never someone from another workspace in a shared channel).
+      const code = edit || !sender.im || sender.bot || e.app_id || e.bot_profile ? null : codeIn(e.text);
+      const home = line.team && [p.team_id, e.team, e.user_team, e.source_team].every(t => t === undefined || t === null || t === line.team) && !!(e.team ?? p.team_id);
+      if (code && home && typeof e.user === "string" && MEMBER_ID.test(e.user) && e.user !== "USLACKBOT") {
+        const said = await this.tryCode(code, e.user);
+        if (said === "member") return this.o.onPaired?.({ dm: String(e.channel), ts: String(e.ts), user: e.user });
+        if (said === "wrong") return this.drop();
+      }
       if (edit || slackSenderIs(sender, line) !== "developer") return this.drop();
       await this.o.onMessage?.({ channel: "slack", key: String(p.event_id ?? e.ts), dm: String(e.channel), ts: String(e.ts), threadTs: e.thread_ts ? String(e.thread_ts) : null,
         user: String(e.user), text: String(e.text ?? ""), at: Math.round(Number(e.ts) * 1000) || this.now(), files: Array.isArray(e.files) && e.files.length > 0, clip: clipOf(e.files) });

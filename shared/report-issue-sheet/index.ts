@@ -1,4 +1,4 @@
-// Vendored from paseo-plugin-kit v0.5.1-beta.2 (report-issue-sheet/index.ts). Do not edit; change the kit and run `paseo-kit vendor report-issue-sheet <dir>`.
+// Vendored from paseo-plugin-kit v0.5.1-beta.4 (report-issue-sheet/index.ts). Do not edit; change the kit and run `paseo-kit vendor report-issue-sheet <dir>`.
 /**
  * The Report an issue sheet's words, for the plugin's client and server alike: what the report is about, the line saying
  * where it goes, and the title its workspace gets. Its own module, apart from `report-issue`, so a plugin vendors it

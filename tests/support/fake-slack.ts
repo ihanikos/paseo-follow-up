@@ -32,9 +32,15 @@ export type FakeSlack = {
   revoke(): void;
   /** The next `count` calls of `method` fail this way. */
   fail(method: string, how: { error?: string; status?: number; retryAfter?: number }, count?: number): void;
+  /** Every answer to `method` waits this long (a check in progress); 0 ends it. */
+  slow(method: string, ms: number): void;
   /** Withhold the hello on new sockets (a socket that never comes up). */
   holdHello(on: boolean): void;
   posts(): Call[];
+  /** Another app-level token that works too (a second app). */
+  accept(appToken: string): void;
+  /** What the bot token may do, as auth.test's x-oauth-scopes header says it. */
+  scopes: string[];
   /** Host a file; returns its url_private_download. scope: false answers as an app without files:read (a sign-in page); lie: no content-length. */
   file(name: string, bytes: Uint8Array, o?: { type?: string; scope?: boolean; lie?: boolean }): string;
   close(): Promise<void>;
@@ -76,8 +82,11 @@ export async function fakeSlack({ port: wanted = 0 }: { port?: number } = {}): P
   const calls: Call[] = [];
   const sockets: Socket[] = [];
   const failures = new Map<string, { how: { error?: string; status?: number; retryAfter?: number }; count: number }>();
-  let revoked = false, hold = false, ts = 1_700_000_000;
+  const appTokens = new Set([appToken]);
+  const slowed = new Map<string, number>();
+  let closing = false, revoked = false, hold = false, ts = 1_700_000_000;
   const raw = new Set<Duplex>();
+  const scopes = ["chat:write", "im:history", "files:read"];
   const files = new Map<string, { bytes: Buffer; type: string; scope: boolean; lie: boolean }>();
 
   const reply = (res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) => {
@@ -104,26 +113,30 @@ export async function fakeSlack({ port: wanted = 0 }: { port?: number } = {}): P
     let body: Record<string, unknown> = {};
     try { body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {}; } catch { body = {}; }
     calls.push({ method, token, body });
+    const wait = slowed.get(method);
+    if (wait) await new Promise(resolve => setTimeout(resolve, wait));
     const f = failures.get(method);
     if (f && f.count > 0) {
       f.count--;
       if (f.how.status) return reply(res, f.how.status, { ok: false, error: f.how.error ?? "ratelimited" }, f.how.retryAfter ? { "retry-after": String(f.how.retryAfter) } : {});
       return reply(res, 200, { ok: false, error: f.how.error ?? "internal_error" });
     }
-    if (revoked || (token !== appToken && token !== botToken)) return reply(res, 200, { ok: false, error: "invalid_auth" });
+    if (revoked || (!appTokens.has(token ?? "") && token !== botToken)) return reply(res, 200, { ok: false, error: "invalid_auth" });
     if (method === "apps.connections.open") {
-      if (token !== appToken) return reply(res, 200, { ok: false, error: "not_allowed_token_type" });
+      if (!appTokens.has(token ?? "")) return reply(res, 200, { ok: false, error: "not_allowed_token_type" });
       const port = (server.address() as AddressInfo).port;
       return reply(res, 200, { ok: true, url: `ws://127.0.0.1:${port}/link/?ticket=${randomUUID()}` });
     }
     if (token !== botToken) return reply(res, 200, { ok: false, error: "not_allowed_token_type" });
-    if (method === "auth.test") return reply(res, 200, { ok: true, url: "https://acme-example.slack.invalid/", team: FAKE_TEAM.name, team_id: FAKE_TEAM.id, user: "follow-up", user_id: FAKE_BOT_USER, bot_id: "B0ACME0001", is_enterprise_install: false });
+    if (method === "auth.test") return reply(res, 200, { ok: true, url: "https://acme-example.slack.invalid/", team: FAKE_TEAM.name, team_id: FAKE_TEAM.id, user: "follow-up", user_id: FAKE_BOT_USER, bot_id: "B0ACME0001", is_enterprise_install: false }, { "x-oauth-scopes": scopes.join(",") });
     if (method === "chat.postMessage") return reply(res, 200, { ok: true, channel: body.channel, ts: `${++ts}.000100`, message: { text: body.text, ts: `${ts}.000100` } });
     if (method === "chat.update") return reply(res, 200, { ok: true, channel: body.channel, ts: body.ts, text: body.text });
     return reply(res, 200, { ok: false, error: "unknown_method" });
   });
 
   server.on("upgrade", (req: IncomingMessage, socket: Duplex) => {
+    // A socket that arrives while the fake closes would keep the server open for good.
+    if (closing) { socket.destroy(); return; }
     raw.add(socket);
     socket.on("close", () => raw.delete(socket));
     const key = String(req.headers["sec-websocket-key"] ?? "");
@@ -153,7 +166,7 @@ export async function fakeSlack({ port: wanted = 0 }: { port?: number } = {}): P
   const port = (server.address() as AddressInfo).port;
   const live = () => sockets.filter(s => !s.closed);
   return {
-    base: `http://127.0.0.1:${port}/api`, appToken, botToken, calls, sockets,
+    base: `http://127.0.0.1:${port}/api`, appToken, botToken, calls, sockets, scopes,
     open: () => live().length,
     acks: () => sockets.flatMap(s => s.acks),
     push(type, payload, over = {}) {
@@ -166,10 +179,13 @@ export async function fakeSlack({ port: wanted = 0 }: { port?: number } = {}): P
     disconnect(reason = "refresh_requested") { live().at(-1)?.send({ type: "disconnect", reason, debug_info: { host: "fake-slack" } }); },
     revoke() { revoked = true; for (const s of live()) s.close(1000); },
     fail(method, how, count = 1) { failures.set(method, { how, count }); },
+    accept(token) { appTokens.add(token); },
+    slow(method, ms) { slowed.set(method, ms); },
     holdHello(on) { hold = on; },
     posts: () => calls.filter(c => c.method === "chat.postMessage" || c.method === "chat.update"),
     file: (name, bytes, o = {}) => { files.set(name, { bytes: Buffer.from(bytes), type: o.type ?? "audio/webm", scope: o.scope ?? true, lie: !!o.lie }); return `http://127.0.0.1:${port}/api/files/${name}`; },
     async close() {
+      closing = true;
       for (const s of live()) s.close(1001);
       for (const r of raw) r.destroy();
       await new Promise<void>(resolve => server.close(() => resolve()));

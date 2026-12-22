@@ -1,4 +1,4 @@
-// Vendored from paseo-plugin-kit v0.5.1-beta.2 (secret-core/index.ts). Do not edit; change the kit and run `paseo-kit vendor secret-core <dir>`.
+// Vendored from paseo-plugin-kit v0.5.1-beta.4 (secret-core/index.ts). Do not edit; change the kit and run `paseo-kit vendor secret-core <dir>`.
 // Secret core: a self-contained module for passing secrets to agents through files.
 // Imports only `node:` modules and its own files, so it can move to paseo-plugin-kit unchanged.
 export { createSecretStore, GUARD_LEASE_MS, inside, type GuardLease, type SecretOwner, type SecretRef, type SecretStore, type WriteInput } from "./store.ts";

@@ -2192,10 +2192,11 @@ export default function contribute(host: PluginServerContext) {
   // tokens are kept; its state lives in slack/ and only the line reads it.
   let slackKept: import("./server/slack").SlackChannel | null = null;
   let slackMade: Promise<import("./server/slack").SlackChannel> | null = null;
-  const slackChannel = (): Promise<import("./server/slack").SlackChannel> => slackMade ??= import("./server/slack").then(({ SlackChannel }) => slackKept = new SlackChannel({
+  const slackChannel = (): Promise<import("./server/slack").SlackChannel> => slackMade ??= import("./server/slack").then(({ SlackChannel, gitFirstName }) => slackKept = new SlackChannel({
     directory: join(directory, "slack"), secretsDirectory: join(paseoHome, "secrets"), log: telegramLog,
     onMessage: async m => (await slackInbound()).message(m), onPress: async p => (await slackInbound()).press(p),
-    ffmpeg: () => slackFfmpegReady(),
+    ffmpeg: () => slackFfmpegReady(), suggestName: gitFirstName,
+    onPaired: async m => (await slackInbound()).greet(m),
   }));
   // Voice clips (docs/channels.md#slack-voice): ffmpeg for AAC, checked on first need and kept; a decoder pool of the line's own.
   let slackFfmpegMade: Promise<import("./server/slack-voice").Ffmpeg> | null = null;
@@ -2340,7 +2341,7 @@ export default function contribute(host: PluginServerContext) {
     return (await slackChannel());
   };
   handle(rpc.slackStatusRpc, async () => (await slackOn()).status());
-  handle(rpc.slackActRpc, async ({ action, app_token_file, bot_token_file, user }) => {
+  handle(rpc.slackActRpc, async ({ action, app_token_file, bot_token_file, user, name }) => {
     const line = await slackOn();
     if (action === "connect") {
       if (!app_token_file || !bot_token_file) throw new Error("Connect needs app_token_file and bot_token_file: the files request_secrets wrote for SLACK_APP_TOKEN and SLACK_BOT_TOKEN.");
@@ -2349,8 +2350,12 @@ export default function contribute(host: PluginServerContext) {
       return status;
     }
     if (action === "user") { if (!user) throw new Error("User needs user: the member id the line answers (in Slack: your profile, the menu, Copy member ID)."); return line.setUser(user); }
+    if (action === "name") { if (name === undefined) throw new Error("Name needs name: the developer's name for the app, or \"\" for none."); return line.setName(name); }
+    if (action === "code") return line.startCode();
     return line.disconnect();
   });
+  // Settings' two boxes: the text goes to the line for this one call and is never logged or answered back.
+  handle(rpc.slackTokenRpc, async ({ text, box }) => { const line = await slackOn(); const paste = await line.paste(text, box); line.start(); return { paste, status: await line.status() }; });
   // slack_send (docs/channels.md#slack-conversation): in the thread of the developer's newest DM, once per key. A reply
   // in that thread goes back to the agent that sent it; the Assistant's to the Assistant.
   handle(rpc.slackSendRpc, async ({ text, key }, context) => {

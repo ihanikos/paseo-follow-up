@@ -101,9 +101,12 @@ export const telegramStatusSchema = lazySchema(() => z.object({
  * The Slack channel as Settings and agents see it (docs/channels.md#slack): never a token. `team` and `app` are the
  * workspace and app ids Slack reported, `user` the one member the line answers, `dmLink` the "open this DM" link
  * (filled in once both ids are known), `dropped` how many messages from anyone else were counted and ignored. `setup`,
- * while the line isn't connected (or Slack refused its tokens): the app manifest to create the app from and what
- * Settings' Connect with the Assistant asks it; served here so neither ships in the client.
+ * while the line isn't connected (or Slack refused its tokens): the owner's name (kept, or suggested from git), the app
+ * manifest and Slack's create link with that name in both;
+ * served here so none of it ships in the client.
  */
+export const SLACK_BOX = ["empty", "checked", "kept", "refused"] as const;
+export type SlackBox = typeof SLACK_BOX[number];
 export const slackStatusSchema = lazySchema(() => z.object({
   connected: z.boolean(),
   team: z.object({ id: z.string(), name: z.string() }).nullable(),
@@ -113,9 +116,17 @@ export const slackStatusSchema = lazySchema(() => z.object({
   dropped: z.number(),
   /** AAC clips (Slack's phone apps) need ffmpeg on the host: "ready", "needs-ffmpeg", or null before it was checked. */
   aacVoice: z.enum(["ready", "needs-ffmpeg"]).nullable().optional(),
-  setup: z.object({ manifest: z.string(), ask: z.string() }).nullable(),
+  dmUrl: z.string().nullable(),
+  setup: z.object({ name: z.string(), manifest: z.string(), link: z.string() }).nullable(),
+  tokens: z.object({ app: z.enum(SLACK_BOX), bot: z.enum(SLACK_BOX), why: z.object({ problem: z.string(), fix: z.string() }).nullable(),
+    pages: z.object({ appLevelTokens: z.string(), oauth: z.string(), install: z.string(), appHome: z.string() }) }),
+  code: z.object({ state: z.enum(["open", "expired"]), code: z.string().nullable(), expiresAt: z.number(), left: z.number().nullable() }).nullable(),
+  answer: z.union([z.literal("soon"), z.object({ problem: z.string(), fix: z.string().nullable() })]).nullable(),
   transport: z.object({ state: z.enum(["off", "connected", "backoff", "unauthorized"]), failures: z.number(), lastError: z.string().nullable(), lastOkAt: z.number().nullable(), retryInMs: z.number().nullable(), reason: z.string().nullable().optional() }),
 }));
+/** What became of a token pasted into one of Settings' boxes: the box it belongs in, and what is wrong in plain words. */
+export type SlackPaste = { box: "app" | "bot"; moved: boolean; ok: boolean; retry: boolean; problem: string | null; fix: string | null };
+export const slackPasteSchema = lazySchema(() => z.object({ box: z.enum(["app", "bot"]), moved: z.boolean(), ok: z.boolean(), retry: z.boolean(), problem: z.string().nullable(), fix: z.string().nullable() }));
 export type SlackStatus = {
   connected: boolean;
   team: { id: string; name: string } | null;
@@ -124,7 +135,15 @@ export type SlackStatus = {
   dmLink: string | null;
   dropped: number;
   aacVoice?: "ready" | "needs-ffmpeg" | null;
-  setup: { manifest: string; ask: string } | null;
+  /** The DM as a web link (opens in the browser or the Slack app). */
+  dmUrl: string | null;
+  setup: { name: string; manifest: string; link: string } | null;
+  /** The two boxes: whether each token is there, and why Slack refused one, in plain words; never a token. */
+  tokens: { app: SlackBox; bot: SlackBox; why: { problem: string; fix: string } | null; pages: { appLevelTokens: string; oauth: string; install: string; appHome: string } };
+  /** The one-time code that says who the member is: sent to the app in a DM. `left`: wrong tries left. */
+  code: { state: "open" | "expired"; code: string | null; expiresAt: number; left: number | null } | null;
+  /** The newest answer into the DM: "soon" while the first one after pairing is on its way, what is wrong (in plain words) when Slack refused to deliver it, null when there is nothing to say. */
+  answer: "soon" | { problem: string; fix: string | null } | null;
   /**
    * `reason`: why the last attempt failed, as the key of its plain sentence (`slackBackoffReason` in shared/slack.ts
    * maps Slack's code), or null for a code Follow-up doesn't know: then `lastError` holds Slack's own words.

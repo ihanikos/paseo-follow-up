@@ -35,7 +35,7 @@ import { CONTEXT_ANSWER_MAX, CONTEXT_TARGETS, NOTE_STATES, contextRequestSchema,
 import { HISTORY_FILTERS, QUESTION_ACTIONS } from "./your-questions";
 import { ONBOARDING_ACTIONS, stepSchema, checksSchema, onboardingViewSchema } from "./onboarding";
 import { sendToPaseoViewSchema } from "./send-to-paseo";
-import { REDACTION_RULES_MAX, redactionRuleSchema, slackStatusSchema, telegramStatusSchema } from "./channel";
+import { REDACTION_RULES_MAX, redactionRuleSchema, slackPasteSchema, slackStatusSchema, telegramStatusSchema } from "./channel";
 import { WORKS_WELL_IDS, worksWellViewSchema } from "./works-well";
 import { z } from "zod";
 import { HISTORY_KINDS, pageInput } from "./paged";
@@ -627,9 +627,13 @@ export const telegramSendRpc = defineRpc({ name: "follow.telegram-send", input: 
 export const slackStatusRpc = defineRpc({ name: "follow.slack-status", input: lazySchema(() => z.object({})), output: slackStatusSchema });
 /**
  * connect (`app_token_file`, `bot_token_file`: the files request_secrets wrote for SLACK_APP_TOKEN and SLACK_BOT_TOKEN;
- * optional `user`), user (`user`: the one member id the line answers), disconnect.
+ * optional `user`), user (`user`: the one member id the line answers), name (`name`: the owner's name in the app's
+ * names, "" for none; answers with the create link), code (a fresh one-time code to send the app in a DM: whoever does is the member),
+ * disconnect.
  */
-export const slackActRpc = defineRpc({ name: "follow.slack-act", input: lazySchema(() => z.strictObject({ action: z.enum(["connect", "user", "disconnect"]), app_token_file: z.string().trim().min(1).max(4096).optional(), bot_token_file: z.string().trim().min(1).max(4096).optional(), user: z.string().trim().min(1).max(40).optional() })), output: slackStatusSchema });
+export const slackActRpc = defineRpc({ name: "follow.slack-act", input: lazySchema(() => z.strictObject({ action: z.enum(["connect", "user", "name", "code", "disconnect"]), app_token_file: z.string().trim().min(1).max(4096).optional(), bot_token_file: z.string().trim().min(1).max(4096).optional(), user: z.string().trim().min(1).max(40).optional(), name: z.string().max(200).optional() })), output: slackStatusSchema });
+/** One token from Settings' masked boxes, straight to the worker (docs/channels.md#slack): checked with Slack, never answered back. */
+export const slackTokenRpc = defineRpc({ name: "follow.slack-token", input: lazySchema(() => z.strictObject({ text: z.string().max(4000), box: z.enum(["app", "bot"]) })), output: lazySchema(() => z.object({ paste: slackPasteSchema, status: slackStatusSchema })) });
 /**
  * An agent's message to the developer on Slack (slack_send, docs/channels.md#slack-conversation): mrkdwn, once per
  * `key`, in the thread of the developer's newest DM. A reply in that thread comes back to the sender.

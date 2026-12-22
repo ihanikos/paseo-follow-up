@@ -1,4 +1,4 @@
-// Vendored from paseo-plugin-kit v0.5.1-beta.2 (report-issue/index.ts). Do not edit; change the kit and run `paseo-kit vendor report-issue <dir>`.
+// Vendored from paseo-plugin-kit v0.5.1-beta.4 (report-issue/index.ts). Do not edit; change the kit and run `paseo-kit vendor report-issue <dir>`.
 import { createHash, randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { homedir, hostname } from "node:os";

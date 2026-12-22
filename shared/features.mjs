@@ -89,8 +89,8 @@ export const FEATURES = [
     // Off by default (niche-features rule; Tom 12-20, Q341: the Assistant on Slack, next to Telegram). Off: no Settings
     // section, no slack_* tools, and nothing of the line loads or is read, not even its files (invariant 1110).
     id: "slack", label: "Slack line", category: "agents", store: "display", field: "enable_slack", default: false,
-    does: "Talk to your Assistant in a Slack DM: your own Slack app over Socket Mode, answering one member of one workspace.",
-    off: "Off: no Slack section, no Slack tools for agents, and nothing connects to Slack or reads the line's files. The kept tokens and settings stay.",
+    does: "Talk to your Assistant in a Slack DM. It's your own Slack app, and it answers only you.",
+    off: "Talk to your Assistant in a Slack DM. Turn it on to set it up in three short steps. Off, nothing connects to Slack; tokens you added stay.",
     tools: ["slack_status", "slack_act", "slack_send"],
     gates: [
       { id: "slack:run", kind: "background", where: "index.server.ts", guards: ["(await slackChannel())"], what: "the Socket Mode connection, the line's files and every Slack call" },

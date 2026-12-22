@@ -4,6 +4,8 @@
  * it holds no code that talks to Slack and no schema built at import (invariant 894).
  */
 
+import { SLACK_LIMITS, createAppUrl, ownedName } from "./slack-setup/index.mjs";
+
 /** A Slack workspace (team) id: T or E, then capitals and digits. */
 export const TEAM_ID = /^[TE][A-Z0-9]{6,20}$/;
 /** A Slack member id (Profile, then the menu, then Copy member ID): U or W, then capitals and digits. */
@@ -32,16 +34,25 @@ export const BOT_EVENTS = ["message.im"] as const;
 export const APP_TOKEN_SCOPE = "connections:write";
 
 /**
- * The manifest the developer pastes into Slack's "Create an app" -> "From a manifest". Generic: nothing in it names a
- * person, a workspace or a host. Socket Mode on (no public URL), interactivity on (decision buttons come back over the
+ * The app's names. Each teammate makes their own app (Slack may hand a Socket Mode message to any of one app's open
+ * connections), so both names carry the owner's: two Follow-ups in one workspace are told apart.
+ */
+export function slackAppNames(owner?: string | null): { app: string; bot: string } {
+  return { app: ownedName("Follow-up", owner, SLACK_LIMITS.appName), bot: ownedName("Follow-up", owner, SLACK_LIMITS.botDisplayName) };
+}
+
+/**
+ * The manifest Slack creates the app from. Nothing in it names a workspace or a host, and a person only by the name
+ * they gave. Socket Mode on (no public URL), interactivity on (decision buttons come back over the
  * same socket), the Messages tab on so the developer can DM the app.
  */
-export function slackManifest(name = "Follow-up"): string {
-  const manifest = {
-    display_information: { name, description: "Your Paseo Assistant, one DM away." },
+function manifestOf(owner?: string | null) {
+  const { app, bot } = slackAppNames(owner);
+  return {
+    display_information: { name: app, description: "Your Paseo Assistant, one DM away." },
     features: {
       app_home: { home_tab_enabled: false, messages_tab_enabled: true, messages_tab_read_only_enabled: false },
-      bot_user: { display_name: name, always_online: true },
+      bot_user: { display_name: bot, always_online: true },
     },
     oauth_config: { scopes: { bot: [...BOT_SCOPES] } },
     settings: {
@@ -52,7 +63,16 @@ export function slackManifest(name = "Follow-up"): string {
       token_rotation_enabled: false,
     },
   };
-  return JSON.stringify(manifest, null, 2);
+}
+/** The manifest as text, for "Create New App" -> "From a manifest". */
+export const slackManifest = (owner?: string | null): string => JSON.stringify(manifestOf(owner), null, 2);
+
+/** Slack's create page with the manifest filled in: Settings and agents both get it from the status. */
+export const slackCreateLink = (owner?: string | null): string => createAppUrl(manifestOf(owner));
+
+/** The same DM as a web link, which opens in the browser or the Slack app, on a computer and a phone. */
+export function slackDmUrl(team: string | null | undefined, app: string | null | undefined): string | null {
+  return slackDmLink(team, app) ? `https://slack.com/app_redirect?app=${app}&team=${team}` : null;
 }
 
 /**
