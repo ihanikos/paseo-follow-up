@@ -163,7 +163,7 @@ A PR link anywhere in Follow-up, such as the About link on a question, opens tha
 its description, review conversation, checks and files. Close it, press Esc or go Back, and you're where you were, with
 your typed reply still there. Open full page takes it to Pull requests, and Cmd/Ctrl-click opens the browser.
 
-<img alt="The PR sheet beside the workspace view, for a PR whose required test check failed" src="screenshots/follow-up-pr-sheet.png">
+<img alt="The PR sheet for a PR whose required test check failed" src="screenshots/follow-up-pr-sheet.png">
 
 ### Summary and linked items
 
