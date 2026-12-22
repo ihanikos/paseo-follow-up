@@ -5,8 +5,12 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { wakeLabel, compareNeeds, displayReason, newEntry, nextAfter, reduce, replay, rowTitle, sectionRows, StaleSignOff, stateOf, type Entry, type InboxEvent, type InboxRow } from "../shared/inbox";
 import { classify, fileSources, latestPrompt, type Sources } from "../server/inbox-classifier";
-import { followUpEvents, Inbox, REVISION, type AgentInfo, type Directory, type GuardPause } from "../server/inbox";
+import { followUpEvents, Inbox, REVISION, type AgentInfo, type BriefHost, type Directory, type GuardPause } from "../server/inbox";
 import { pr, snapshot, workspace } from "./fixtures";
+import { daemonDirectory } from "../server/inbox-directory";
+import { DaemonDirectory } from "../server/directory";
+import type { Agent, Daemon, withDaemon } from "../server/daemon";
+import { buildHome, homeCounts } from "../shared/home";
 
 const T0 = "2026-11-08T10:00:00.000Z";
 const at = (min: number) => new Date(Date.parse(T0) + min * 60_000).toISOString();
@@ -184,10 +188,10 @@ function fake(agents: AgentInfo[], tails: Record<string, unknown[]> = {}, pauses
   return { directory, none, cleared, pauses };
 }
 const agent = (patch: Partial<AgentInfo> & { id: string }): AgentInfo => ({ workspaceId: "w1", parentAgentId: null, title: "Main", status: "idle", archivedAt: null, updatedAt: T0, lastUserMessageAt: null, requiresAttention: false, attentionReason: null, ...patch });
-async function service(agents: AgentInfo[], options: { tails?: Record<string, unknown[]>; sources?: Partial<Sources>; pauses?: GuardPause[]; now?: () => number; enable_inbox?: boolean; dir?: string } = {}) {
+async function service(agents: AgentInfo[], options: { directory?: Partial<Directory>; briefs?: BriefHost; tails?: Record<string, unknown[]>; sources?: Partial<Sources>; pauses?: GuardPause[]; now?: () => number; enable_inbox?: boolean; dir?: string } = {}) {
   const dir = options.dir ?? fileTempDir("inbox-");
   const f = fake(agents, options.tails, options.pauses ?? null);
-  const inbox = testStore(Inbox, dir, { enabled: async () => ({ enable_inbox: options.enable_inbox ?? true, enable_inbox_pr_closed: true }), directory: f.directory, sources: { ...f.none, ...options.sources }, guard: async () => options.pauses ?? null, graceMs: 5, now: options.now ?? (() => Date.parse(at(1))) });
+  const inbox = testStore(Inbox, dir, { enabled: async () => ({ enable_inbox: options.enable_inbox ?? true, enable_inbox_pr_closed: true }), directory: { ...f.directory, ...options.directory }, briefs: options.briefs, sources: { ...f.none, ...options.sources }, guard: async () => options.pauses ?? null, graceMs: 5, now: options.now ?? (() => Date.parse(at(1))) });
   return { inbox, cleared: f.cleared, done: () => rm(dir, { recursive: true, force: true }) };
 }
 const mark = async (inbox: Inbox) => inbox.store.mutate(s => { s.importedAt = T0; s.lastSeen = at(1); s.primedAt = T0; s.notifiedAt = T0; });
@@ -230,6 +234,275 @@ test("D3: a delegated agent's finish doesn't flag until the developer writes to 
   await inbox.turnEnded(del, { kind: "completed" }, "t2");
   assert.deepEqual(needs((await inbox.store.snapshot()).entries.del), ["finished"], "once the developer writes, it's theirs");
   await done();
+});
+// The same local daemon API on each host. A missing id can be absent, unlisted but local, or a failed read.
+const raw = (id: string, ws: string, labels: Record<string, string> = {}): Agent => ({
+  id, workspaceId: ws, status: "idle", activeTurn: null, labels, pendingPermissions: [], lastUserMessageAt: null,
+  createdAt: T0, updatedAt: T0, provider: "claude", cwd: "/fixture", title: id,
+});
+async function makeInbox(host: string | null, rows: { agent: Agent }[], lookup: (id: string) => Agent | null = () => null) {
+  const reads: string[] = [];
+  const client = {
+    fetchAgents: async () => ({ entries: rows, pageInfo: { hasMore: false } }),
+    fetchWorkspaces: async () => ({ entries: rows.map(({ agent }) => ({ id: agent.workspaceId, name: agent.workspaceId })), pageInfo: { hasMore: false } }),
+    listProjects: async () => ({ projects: [] }),
+    fetchAgent: async (id: string) => { reads.push(id); return { agent: lookup(id) }; },
+  } as unknown as Daemon;
+  const connect: typeof withDaemon = async work => work(client);
+  const directory = daemonDirectory(new DaemonDirectory(connect), connect);
+  const projected = await directory.agents();
+  const result = await service(projected, { directory: { agents: directory.agents, agent: directory.agent, workspaces: directory.workspaces, serverId: async () => host } });
+  await mark(result.inbox);
+  return { ...result, projected, reads };
+}
+const childEvent = { id: "child", workspaceId: "workspace-b", parentAgentId: "parent" };
+const remoteLabels = { "paseo.parent-agent-id": "parent", "paseo.parent-server-id": "host-a" };
+const childNeeds = (rows: InboxRow[]) => {
+  const w = workspace({ id: childEvent.workspaceId, mainAgentId: childEvent.id, prs: [] });
+  return homeCounts(buildHome({ rows, tracked: [w], paseo: [{ id: w.id, name: w.title, project: "acme", activityAt: null }], now: Date.parse(at(1)) })).needs;
+};
+test("D3 sibling workspaces: an unmessaged child finish stays quiet with local or remote parent", async t => {
+  for (const parent of ["local", "remote"] as const) await t.test(parent, async () => {
+    const parentId = "orch";
+    const childId = `child-${parent}`;
+    const parentServerId = "foreign-host";
+    const rows = [
+      ...(parent === "local" ? [{ agent: raw(parentId, "parent-workspace") }] : []),
+      { agent: raw(childId, "child-workspace", { "paseo.parent-agent-id": parentId,
+        ...(parent === "remote" ? { "paseo.parent-server-id": parentServerId } : {}) }) },
+    ];
+    const { inbox, done, projected } = await makeInbox("child-host", rows);
+    try {
+      const child = projected.find(a => a.id === childId)!;
+      await inbox.turnEnded(child, { kind: "completed" }, "routine");
+      const saved = (await inbox.store.snapshot()).entries[childId] ?? newEntry(childId);
+      await inbox.permissionRequested(child, { id: "permission", title: "Run migration?" });
+      assert.ok(needs((await inbox.store.snapshot()).entries[childId]).includes("permission"));
+      assert.deepEqual(needs(saved), [], "routine finish must stay quiet");
+    } finally { await done(); }
+  });
+});
+test("D3 separate hosts: each inbox projects only its own workspace agents", async t => {
+  const finishAndNeedsRows = async (host: string, inbox: Inbox) => {
+    const listing = await inbox.list();
+    return sectionRows(listing.rows, "needs", Date.parse(at(1))).map(row => `${host}:${row.agentId}`);
+  };
+  await t.test("same host, separate workspaces", async () => {
+    const { inbox, done, projected } = await makeInbox("host-a", [
+      { agent: raw("parent", "workspace-a") },
+      { agent: raw("child", "workspace-b", { "paseo.parent-agent-id": "parent" }) },
+    ]);
+    try {
+      await inbox.turnEnded(projected.find(a => a.id === "child")!, { kind: "completed" }, "routine");
+      assert.deepEqual(await finishAndNeedsRows("host-a", inbox), []);
+      assert.equal(childNeeds((await inbox.list()).rows), 0);
+    } finally { await done(); }
+  });
+  await t.test("parent host A and child host B", async () => {
+    const a = await makeInbox("host-a", [{ agent: raw("parent", "workspace-a") }]);
+    const b = await makeInbox("host-b", [{ agent: raw("child", "workspace-b", remoteLabels) }]);
+    try {
+      // The lifecycle hook has a parent id but no labels.
+      await b.inbox.turnEnded(childEvent, { kind: "completed" }, "routine");
+      const savedA = await finishAndNeedsRows("host-a", a.inbox);
+      const savedB = await finishAndNeedsRows("host-b", b.inbox);
+      const combined = [...savedA, ...savedB];
+      assert.equal(childNeeds((await b.inbox.list()).rows), 0);
+      await b.inbox.permissionRequested(childEvent, { id: "permission", title: "Run migration?" });
+      assert.ok((await finishAndNeedsRows("host-b", b.inbox)).includes("host-b:child"), "permission is visible on B");
+      const { rows } = await b.inbox.list();
+      assert.equal(rows[0].delegatedFrom, "parent");
+      assert.equal(childNeeds(rows), 1);
+      await b.inbox.refreshDirectory();
+      assert.deepEqual(b.reads, ["parent"], "only one local metadata lookup across refreshes");
+      assert.deepEqual(a.reads, []);
+      assert.deepEqual(await finishAndNeedsRows("host-a", a.inbox), [], "B attention does not leak to A");
+      assert.deepEqual(savedA, [], "remote parent has no child record");
+      assert.deepEqual(savedB, [], "routine child finish stays quiet");
+      assert.deepEqual(combined, [], "combined Needs You rows preserve host identity");
+    } finally { await a.done(); await b.done(); }
+  });
+});
+test("D3: an unknown parent stays independent without confirmed foreign identity", async t => {
+  for (const [name, host, labels, parentId, fails] of [
+    ["lookup failed", "host-b", remoteLabels, "parent", true],
+    ["unknown local host", null, remoteLabels, "parent", false],
+    ["same host", "host-a", remoteLabels, "parent", false],
+    ["no host label", "host-b", { "paseo.parent-agent-id": "parent" }, "parent", false],
+    ["stale parent id", "host-b", remoteLabels, "new-parent", false],
+    ["self parent", "host-b", { ...remoteLabels, "paseo.parent-agent-id": "child" }, "child", false],
+  ] as const) await t.test(name, async () => {
+    const child = { ...raw("child", "workspace-b", labels), parentAgentId: parentId };
+    const { inbox, done } = await makeInbox(host, [{ agent: child }], () => { if (fails) throw new Error("Unavailable"); return null; });
+    try {
+      await inbox.turnEnded({ ...childEvent, parentAgentId: parentId }, { kind: "completed" }, "routine");
+      const { rows } = await inbox.list();
+      assert.equal(rows[0].delegatedFrom, null);
+      assert.deepEqual(needs((await inbox.store.snapshot()).entries.child), ["finished"]);
+    } finally { await done(); }
+  });
+});
+test("D3: an unlisted local parent beats a stale foreign label on turns and in the list", async () => {
+  const child = raw("child", "workspace-b", remoteLabels);
+  const parent = raw("parent", "workspace-b");
+  const { inbox, done } = await makeInbox("host-b", [{ agent: child }], () => parent);
+  try {
+    await inbox.turnEnded(childEvent, { kind: "failed", error: { message: "Compile failed" } }, "failed");
+    const { entries } = await inbox.store.snapshot();
+    assert.equal(entries.child, undefined);
+    assert.deepEqual(needs(entries.parent), ["error"]);
+    assert.deepEqual((await inbox.list()).rows.map(r => r.agentId), ["parent"]);
+  } finally { await done(); }
+});
+// Paseo answers a parent lookup only when the test says so. The held timer stands in for the worker's own sockets.
+async function slowParents(children: Agent[], answer: (id: string) => Promise<Agent | null>, parentMs = 40) {
+  const reads: string[] = []; const running = { now: 0, most: 0 };
+  const client = {
+    fetchAgents: async () => ({ entries: children.map(agent => ({ agent })), pageInfo: { hasMore: false } }),
+    fetchWorkspaces: async () => ({ entries: [], pageInfo: { hasMore: false } }), listProjects: async () => ({ projects: [] }),
+    fetchAgent: async (id: string) => {
+      reads.push(id); running.most = Math.max(running.most, ++running.now);
+      try { const agent = await answer(id); return agent && { agent }; } finally { running.now--; }
+    },
+  } as unknown as Daemon;
+  const connect: typeof withDaemon = async work => work(client);
+  const directory = daemonDirectory(new DaemonDirectory(connect), connect, undefined, parentMs);
+  const result = await service(await directory.agents(), { directory: { ...directory, serverId: async () => "host-b", tail: async () => [], turnItems: async () => [], turnStart: async () => [] } });
+  await mark(result.inbox);
+  const held = setInterval(() => {}, 1_000);
+  return { ...result, reads, running, done: async () => { clearInterval(held); await result.done(); } };
+}
+const launched = (id: string, parentId: string): Agent => raw(id, `ws-${id}`, { "paseo.parent-agent-id": parentId, "paseo.parent-server-id": "host-a" });
+const never = () => new Promise<null>(() => {});
+test("D3: a helper parent is looked up once across refreshes and turns", async () => {
+  const helper = { ...raw("parent", "helpers"), background: true };
+  const { inbox, reads, done } = await slowParents([launched("child", "parent"), launched("other", "gone")], async id => id === "parent" ? helper : null);
+  try {
+    for (let i = 0; i < 3; i++) await inbox.refreshDirectory();
+    await inbox.turnEnded({ id: "child", workspaceId: "ws-child", parentAgentId: "parent" }, { kind: "completed" }, "routine");
+    assert.deepEqual(reads.toSorted(), ["gone", "parent"]);
+    assert.equal((await inbox.store.snapshot()).entries.child?.needs ?? null, null, "its finish is the helper's to report");
+  } finally { await done(); }
+});
+test("D3: an alert arrives while its parent's lookup hangs, and Paseo is asked once", async () => {
+  const { inbox, reads, done } = await slowParents([launched("child", "parent")], never);
+  try {
+    const child = { id: "child", workspaceId: "ws-child", parentAgentId: "parent" };
+    await inbox.turnEnded(child, { kind: "failed", error: { message: "Compile failed" } }, "failed");
+    await inbox.permissionRequested(child, { id: "p", title: "Push?" });
+    await inbox.refreshDirectory();
+    const { rows } = await inbox.list();
+    assert.deepEqual(rows.map(r => r.agentId), ["child"]);
+    assert.deepEqual(needs((await inbox.store.snapshot()).entries.child), ["error", "permission"]);
+    assert.deepEqual(reads, ["parent"]);
+  } finally { await done(); }
+});
+test("D3: many hung parents are asked a few at a time, and every child keeps its row", async () => {
+  const children = Array.from({ length: 20 }, (_, i) => launched(`child-${i}`, `parent-${i}`));
+  const { inbox, reads, running, done } = await slowParents([...children, launched("quiet", "answers")], id => id === "answers" ? Promise.resolve(null) : never());
+  try {
+    await inbox.store.mutate(s => { for (const { id } of children) s.entries[id] = reduce(newEntry(id), { type: "crash", detail: "Failed" }, at(1)); s.entries.quiet = reduce(newEntry("quiet"), { type: "crash", detail: "Failed" }, at(1)); });
+    await inbox.refreshDirectory();
+    const { rows } = await inbox.list();
+    assert.equal(rows.length, 21);
+    assert.equal(rows.find(r => r.agentId === "quiet")!.delegatedFrom, "answers", "a hung parent never holds back one that answers");
+    const asked = reads.length;
+    await inbox.start();
+    await inbox.refreshDirectory();
+    assert.equal(asked, 21);
+    assert.equal(reads.length, asked, "a hung lookup is shared, not asked again");
+  } finally { await done(); }
+  const slow = await slowParents(children, () => new Promise(r => setTimeout(r, 2, null)), 5_000);
+  try {
+    await slow.inbox.refreshDirectory();
+    assert.equal(slow.reads.length, 20);
+    assert.ok(slow.running.most > 1 && slow.running.most <= 8, `${slow.running.most} at once`);
+  } finally { await slow.done(); }
+});
+test("D3: an alert raised before its parent answered stays when the parent turns out to be local", async () => {
+  const child = { ...launched("child", "parent"), workspaceId: "shared" };
+  let answer!: (parent: Agent) => void;
+  const parent = new Promise<Agent>(resolve => { answer = resolve; });
+  const { inbox, done } = await slowParents([child], () => parent);
+  try {
+    await inbox.turnEnded({ id: "child", workspaceId: "shared", parentAgentId: "parent" }, { kind: "failed", error: { message: "Compile failed" } }, "failed");
+    answer(raw("parent", "shared"));
+    await parent;
+    await inbox.refreshDirectory();
+    const { rows } = await inbox.list();
+    assert.deepEqual(rows.map(r => [r.agentId, r.delegatedFrom, r.needs?.reasons[0].reason]), [["child", "parent", "error"]]);
+  } finally { await done(); }
+});
+test("D3: a delegated main agent's ask and failure each count, even before a direct message", async t => {
+  for (const host of ["local", "remote"]) await t.test(host, async () => {
+    const child = agent({ ...childEvent, parentServerId: "host-a" });
+    const agents = host === "local" ? [agent({ id: "parent" }), child] : [child];
+    const { inbox, done } = await service(agents, {
+      directory: { serverId: async () => "host-b", workspaces: async () => [{ id: "workspace-b", name: "Child" }] },
+      briefs: { sink: async () => {}, pr: async () => null, call: async () => ({
+        at: Date.parse(at(1)), turnId: "ask", call: { kind: "action", ask: "Confirm the staging deployment" },
+      }) },
+    });
+    try {
+      await inbox.turnEnded(childEvent, { kind: "completed" }, "ask");
+      const { rows } = await inbox.list();
+      assert.equal(rows[0].brief?.kind, "action");
+      assert.equal(rows[0].delegatedFrom, "parent");
+      assert.equal(childNeeds(rows), 1);
+      await inbox.act({ action: "sign_off", agentIds: ["child"] });
+      await inbox.turnEnded(childEvent, { kind: "failed", error: { message: "Compile failed" } }, "failed");
+      assert.deepEqual(needs((await inbox.store.snapshot()).entries.child), ["error"]);
+      assert.equal(childNeeds((await inbox.list()).rows), 1);
+    } finally { await done(); }
+  });
+});
+test("D3: a direct message enables finishes on a remote launch, and the list still knows the parent", async () => {
+  const child = agent({ ...childEvent, parentServerId: "host-a" });
+  const { inbox, done } = await service([child], {
+    tails: { child: [{ type: "user_message", text: "Please also add tests" }] },
+    directory: { serverId: async () => "host-b", workspaces: async () => [{ id: "workspace-b", name: "Child" }] },
+  });
+  try {
+    await inbox.turnStarted(childEvent, "direct");
+    await inbox.turnEnded(childEvent, { kind: "completed" }, "direct");
+    assert.deepEqual(needs((await inbox.store.snapshot()).entries.child), ["finished"]);
+    const { rows } = await inbox.list();
+    assert.equal(rows[0].delegatedFrom, "parent");
+    assert.equal(childNeeds(rows), 0, "the finish asks nothing");
+  } finally { await done(); }
+});
+test("D3: permission reconciliation stops at the delegated workspace on either host", async t => {
+  for (const host of ["local", "remote"]) await t.test(host, async () => {
+    const child = agent({ ...childEvent, parentServerId: "host-a", pendingPermissionIds: ["p"] });
+    const agents = host === "local" ? [agent({ id: "parent", pendingPermissionIds: [] }), child] : [child];
+    let now = Date.parse(at(1));
+    const { inbox, done } = await service(agents, { now: () => now, directory: { serverId: async () => "host-b" } });
+    try {
+      await inbox.permissionRequested(childEvent, { id: "p", title: "Push?" });
+      now += 31_000;
+      await inbox.reconcilePermissions();
+      assert.deepEqual(needs((await inbox.store.snapshot()).entries.child), ["permission"]);
+      child.pendingPermissionIds = [];
+      await inbox.reconcilePermissions();
+      assert.deepEqual(needs((await inbox.store.snapshot()).entries.child), []);
+    } finally { await done(); }
+  });
+});
+test("D3: initial import and offline reconciliation skip delegated finishes", async t => {
+  for (const start of ["first", "offline"]) await t.test(start, async () => {
+    const unread = { requiresAttention: true, attentionReason: "finished", attentionTimestamp: at(2) };
+    const child = agent({ ...childEvent, parentServerId: "host-a", ...unread });
+    const { inbox, done } = await service([child, { ...child, id: "error", attentionReason: "error" }, agent({ id: "alone", ...unread })],
+      { directory: { serverId: async () => "host-b" }, now: () => Date.parse(at(3)) });
+    try {
+      if (start === "offline") await mark(inbox);
+      await inbox.start();
+      const { entries } = await inbox.store.snapshot();
+      assert.equal(entries.child, undefined);
+      assert.deepEqual(needs(entries.alone), ["finished"]);
+      if (start === "first") assert.deepEqual(needs(entries.error), ["error"]);
+    } finally { await done(); }
+  });
 });
 test("D4 first run imports Paseo's unread and recent unanswered agents; older ones go to Unsorted", async () => {
   const now = Date.parse("2026-11-08T12:00:00.000Z");

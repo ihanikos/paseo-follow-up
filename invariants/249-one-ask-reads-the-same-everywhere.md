@@ -30,10 +30,13 @@
      the pane has its own reply box. Home's pane passed it since its Overview days and dropped them.
    - **"From" once.** A message from another agent reads its sender label as given (`messageHead`, `shared/turn.ts`).
    - **A helper's quiet finish is no row.** A flag that is only "finished" with no ask (`quietFinish`, `shared/inbox.ts`)
-     from a child started in another workspace (`delegatedFrom`: its parent reports for it) or a contributor (a root
+     from a child started in another workspace, including one on another host (`delegatedFrom`, guarded by
+     `tests/inbox.test.ts` and `delegated-finishes-stay-quiet-across-hosts`), or a contributor (a root
      agent beside the main agent: the workspace's row reports for it) is no Needs-you row on Home, the sidebar view or
      `inbox_list`, and counts nowhere, even when the workspace has no other row; the Agents section shows it idle. An
-     ask, an error, a pause or a permission keeps its own row. An agent the developer started alone keeps its row.
+     ask, an error, a pause or a permission keeps its own row, also when the lookup of its parent hangs or fails and
+     on either host: a delegated child's own ask flags it before the developer ever wrote to it. An agent the developer
+     started alone keeps its row.
    - **The agent's ask leads.** The agent's own asking brief (a Review included) is the row's headline over Send, as it
      leads the workspace's list in the new view and the panel; only Follow-up's PR news yields to its repair.
    - **Catch up counts what Needs you counts.** Its deck is one card per Needs-you row of the arranged model (Display's

@@ -16,7 +16,7 @@ import { deepFreeze } from "./store";
 import { copyOnAccess, detach, peek, type Changes } from "./cow";
 import { z } from "zod";
 import { countStates } from "../shared/agent-tree";
-import { AGENT_TREE_MAX, besideAlert, type AgentTreeNode, type SubagentCounts } from "../shared/inbox";
+import { AGENT_TREE_MAX, besideAlert, inboxParent, type InboxAgent, type AgentTreeNode, type SubagentCounts } from "../shared/inbox";
 import { finishedAgent } from "../shared/finished";
 import { BRIEF_ORIGINS_MAX, briefOriginSchema, emptyInbox, entrySchema, expired, inboxStateSchema, newEntry, reduce, StaleSignOff, type Entry, type InboxEvent, type InboxRow, type InboxState, type Reason, liveFlag, withoutRunState, FACT_REASONS, endedPrs, prEndEvent, reviewersBriefPr, markNotified, notifiedBefore, prNotice, pruneNotified } from "../shared/inbox";
 import type { State as FollowState, Workspace as FollowWorkspace } from "../shared/model";
@@ -239,8 +239,8 @@ export function finishIsQuiet(kind: string | null, status: string | null): boole
   return (status === "running" || status === "initializing") && (kind === null);
 }
 
-export type AgentInfo = {
-  id: string; workspaceId: string | null; parentAgentId: string | null; title: string | null; status: string;
+export type AgentInfo = InboxAgent & {
+  parentAgentId: string | null; title: string | null; status: string;
   archivedAt: string | null; updatedAt: string | null; lastUserMessageAt: string | null;
   requiresAttention: boolean; attentionReason: string | null;
   /** When Paseo marked the agent as needing attention (a turn finished unread). Optional for older hosts and stubs. */
@@ -255,7 +255,9 @@ export type AgentInfo = {
 export interface Directory {
   agents(): Promise<AgentInfo[]>;
   workspaces(): Promise<{ id: string; name: string }[]>;
-  agent(id: string): Promise<AgentInfo | null>;
+  /** Local daemon only. Null means absent. An unanswered lookup must reject. */
+  agent(id: string, purpose?: "parent"): Promise<AgentInfo | null>;
+  serverId?(): Promise<string | null>;
   /**
    * The agent's status as the shared directory holds it now, patched by lifecycle events; null when it holds no row.
    * A map read, no request (invariant 276, status-never-waits-on-a-cache-ttl).
@@ -375,7 +377,13 @@ const DAY = 24 * 3_600_000;
 const LIST_FRESH_MS = 3_000;
 /** The longest one directory call (list agents, clear the unread dot) may stay in flight. */
 const DIRECTORY_MS = 20_000;
-const stub = (a: { id: string; workspaceId: string | null; parentAgentId?: string | null }): AgentInfo => ({ id: a.id, workspaceId: a.workspaceId, parentAgentId: a.parentAgentId ?? null, title: null, status: "", archivedAt: null, updatedAt: null, lastUserMessageAt: null, requiresAttention: false, attentionReason: null });
+/** How many agents' parents are looked up at once. */
+const PARENTS_AT_ONCE = 8;
+async function eachAtOnce<T>(items: readonly T[], work: (item: T) => Promise<void>): Promise<void> {
+  const queue = items.values();
+  await Promise.all(Array.from({ length: PARENTS_AT_ONCE }, async () => { for (const item of queue) await work(item); }));
+}
+const stub = (a: InboxAgent): AgentInfo => ({ id: a.id, workspaceId: a.workspaceId, parentAgentId: a.parentAgentId ?? null, title: null, status: "", archivedAt: null, updatedAt: null, lastUserMessageAt: null, requiresAttention: false, attentionReason: null });
 const one = (text: string, max = 140) => { const line = text.replace(/\s+/g, " ").trim(); return line.length > max ? `${line.slice(0, max - 1)}…` : line; };
 const lastLine = (text: string) => one(text.split(/\n+/).map(l => l.trim()).filter(Boolean).at(-1) ?? "");
 
@@ -386,14 +394,27 @@ export class Inbox {
   private grace = new Map<string, { timer: ReturnType<typeof setTimeout>; done: () => void }>();
   private resolved = new Set<string>();
   private waiting = new Map<string, string>();
-  private cache: { at: number; agents: AgentInfo[]; workspaces: { id: string; name: string }[] } | null = null;
+  private cache: { at: number; agents: AgentInfo[]; parents: Map<string, ReturnType<typeof inboxParent>>; workspaces: { id: string; name: string }[] } | null = null;
   private directoryRefresh: Promise<void> | null = null;
   /** How long the first list (no snapshot yet) waits for Paseo's directory before answering "still loading". */
   firstListMs = 300;
+  /** The list alone can omit a local parent. Confirm a possible foreign launch during refresh, never
+   * on the path that draws the rows. A local row always takes precedence over the host label. */
+  private async directorySnapshot() {
+    const [agents, workspaces] = await Promise.all([this.o.directory.agents(), this.o.directory.workspaces()]);
+    const byId = new Map(agents.map(a => [a.id, a]));
+    const parents = new Map<string, ReturnType<typeof inboxParent>>();
+    await eachAtOnce(agents, async a => {
+      if (!a.parentAgentId || a.archivedAt) return;
+      const parent = byId.get(a.parentAgentId);
+      parents.set(a.id, !parent && a.parentServerId ? (await this.lookupParent(a)).kind : inboxParent(a, parent));
+    });
+    return { agents, workspaces, parents };
+  }
   /** One directory read at a time, capped so a silent daemon can't keep it in flight forever. */
   refreshDirectory(): Promise<void> {
-    return this.directoryRefresh ??= withDeadline(Promise.all([this.o.directory.agents(), this.o.directory.workspaces()]), DIRECTORY_MS, "Paseo didn't list its agents in time")
-      .then(([agents, workspaces]) => { this.cache = { at: this.now(), agents, workspaces }; })
+    return this.directoryRefresh ??= withDeadline(this.directorySnapshot(), DIRECTORY_MS, "Paseo didn't list its agents in time")
+      .then(snapshot => { this.cache = { at: this.now(), ...snapshot }; })
       .finally(() => { this.directoryRefresh = null; });
   }
   private hookState: string;
@@ -525,15 +546,20 @@ export class Inbox {
     };
   }
 
-  /** Same-workspace children roll up to their parent; a launch into another workspace is a delegated root. */
-  async root(agent: { id: string; workspaceId: string | null; parentAgentId?: string | null }): Promise<Root> {
-    let current: { id: string; workspaceId: string | null; parentAgentId?: string | null } = agent;
+  private async lookupParent(agent: InboxAgent) {
+    const parent = agent.parentAgentId && agent.parentAgentId !== agent.id
+      ? await this.o.directory.agent(agent.parentAgentId, "parent").catch(() => undefined) : undefined;
+    const local = parent === null && agent.parentServerId ? await this.o.directory.serverId?.().catch(() => null) : null;
+    return { parent, kind: inboxParent(agent, parent, local) };
+  }
+
+  /** Same-workspace children roll up to their parent. Other workspaces and other hosts delegate. */
+  async root(agent: InboxAgent): Promise<Root> {
+    let current = agent;
     let subagent: AgentInfo | null = null;
     for (let depth = 0; depth < 8 && current.parentAgentId; depth++) {
-      const parent = await this.o.directory.agent(current.parentAgentId).catch(() => null);
-      // Unknown parents can't be rolled up to, so the agent stands on its own.
-      if (!parent) return { rootId: current.id, subagent, delegated: false };
-      if (parent.workspaceId && parent.workspaceId !== current.workspaceId) return { rootId: current.id, subagent, delegated: true };
+      const { parent, kind } = await this.lookupParent(current);
+      if (!parent || kind !== "subagent") return { rootId: current.id, subagent, delegated: kind === "delegated" };
       if (!subagent) subagent = await this.o.directory.agent(agent.id).catch(() => null) ?? stub(agent);
       current = parent;
     }
@@ -551,13 +577,25 @@ export class Inbox {
    * patched the directory to running.
    */
   private withLiveStatus(a: AgentInfo): AgentInfo { return withLiveStatus(a, this.o.directory.status?.(a.id)); }
-  private background(id: string) { return this.backgroundAgents.check(id, agentId => this.o.directory.agent(agentId)); }
+  /** Turn hooks carry no host labels. Reuse the snapshot already read for the background check,
+   * provided it still describes this launch. */
+  private async turnAgent(agent: InboxAgent): Promise<InboxAgent | null> {
+    let current = agent;
+    const background = await this.backgroundAgents.check(agent.id, async id => {
+      const snapshot = await this.o.directory.agent(id);
+      if (snapshot?.id === id && snapshot.workspaceId === agent.workspaceId &&
+          (!agent.parentAgentId || snapshot.parentAgentId === agent.parentAgentId)) current = snapshot;
+      return snapshot;
+    });
+    return background ? null : current;
+  }
 
-  async turnStarted(agent: { id: string; workspaceId: string | null; parentAgentId?: string | null }, turnId?: string | null): Promise<void> {
+  async turnStarted(agent: InboxAgent, turnId?: string | null): Promise<void> {
     if (!await this.on()) { this.live.add(agent.id); return; }
-    if (await this.background(agent.id)) return;
+    const current = await this.turnAgent(agent);
+    if (!current) return;
     this.live.add(agent.id);
-    const root = await this.root(agent);
+    const root = await this.root(current);
     if (root.subagent) return;
     const at = this.now();
     this.turns.set(agent.id, { turnId: turnId ?? null, at });
@@ -605,13 +643,14 @@ export class Inbox {
     }
   }
 
-  async turnEnded(agent: { id: string; workspaceId: string | null; parentAgentId?: string | null }, outcome: { kind: "completed" } | { kind: "failed"; error: { message: string } } | { kind: "canceled"; reason: string }, turnId: string | null): Promise<void> {
+  async turnEnded(agent: InboxAgent, outcome: { kind: "completed" } | { kind: "failed"; error: { message: string } } | { kind: "canceled"; reason: string }, turnId: string | null): Promise<void> {
     // The turn's end, before any await: a next turn can start while this one's brief is built (sources).
     const endedAt = this.now();
     this.live.delete(agent.id);
     if (!await this.on()) return;
-    if (await this.background(agent.id)) return;
-    const root = await this.root(agent);
+    const current = await this.turnAgent(agent);
+    if (!current) return;
+    const root = await this.root(current);
     // A turn whose start this worker missed (a reload) still reopens the row, once Paseo shows the agent unarchived:
     // a turn the archive itself ended leaves it archived.
     if (!root.subagent) await this.apply(await this.reopening(root.rootId, false));
@@ -647,7 +686,7 @@ export class Inbox {
       // The ask replaces the reply's last line as the reason's detail (§4); the fallback keeps the old detail.
       const standing = !stated.agent && !changingTurn(items);
       const brief = await this.creator(root.rootId, turnId, "", "finished", stated, !quiet || stated.agent?.kind === "done", quiet, standing);
-      await this.apply([{ agentId: root.rootId, event: { type: "turn_end", outcome: "completed", detail: reply?.text ? lastLine(reply.text) : "", delegated: root.delegated, quiet, ...(stated.agent?.kind === "done" ? { done: true, ...(asked ? { asked: true } : {}) } : {}) }, brief }]);
+      await this.apply([{ agentId: root.rootId, event: { type: "turn_end", outcome: "completed", detail: reply?.text ? lastLine(reply.text) : "", delegated: root.delegated, hasAsk: !!stated.agent && !quiet, quiet, ...(stated.agent?.kind === "done" ? { done: true, ...(asked ? { asked: true } : {}) } : {}) }, brief }]);
     } else if (outcome.kind === "failed" && quotaStop(outcome.error.message, (agent as { provider?: string }).provider)) {
       // Invariant 494 (a-quota-stop-waits): the provider's usage limit stopped the turn. Session Guard's waiting path: no
       // flag and no error brief, so Needs you and Catch up skip it; the row waits under Waiting on others.
@@ -667,7 +706,7 @@ export class Inbox {
   }
 
   /** #4 with a grace period, so a plugin that answers automatically never flashes a row. */
-  permissionRequested(agent: { id: string; workspaceId: string | null; parentAgentId?: string | null }, request: { id: string; title?: string; name?: string; description?: string }): Promise<void> {
+  permissionRequested(agent: InboxAgent, request: { id: string; title?: string; name?: string; description?: string }): Promise<void> {
     const key = `${agent.id}:${request.id}`;
     this.resolved.delete(key);
     return new Promise(resolve => {
@@ -689,7 +728,7 @@ export class Inbox {
     });
   }
 
-  async permissionResolved(agent: { id: string; workspaceId: string | null; parentAgentId?: string | null }, requestId: string): Promise<void> {
+  async permissionResolved(agent: InboxAgent, requestId: string): Promise<void> {
     const key = `${agent.id}:${requestId}`;
     this.resolved.add(key);
     const pending = this.grace.get(key);
@@ -714,7 +753,14 @@ export class Inbox {
     if (!open.length) return;
     const agents = await this.o.directory.agents();
     const byId = new Map(agents.map(a => [a.id, a]));
-    const rootOf = (a: AgentInfo) => { let at = a; for (let i = 0; i < 8 && at.parentAgentId && byId.has(at.parentAgentId); i++) at = byId.get(at.parentAgentId)!; return at.id; };
+    const rootOf = (a: AgentInfo) => {
+      for (let i = 0; i < 8 && a.parentAgentId; i++) {
+        const parent = byId.get(a.parentAgentId);
+        if (!parent || inboxParent(a, parent) !== "subagent") break;
+        a = parent;
+      }
+      return a.id;
+    };
     const events: { agentId: string; event: InboxEvent }[] = [];
     for (const { rootId, requestId } of open) {
       if (!byId.has(rootId)) continue;
@@ -737,7 +783,7 @@ export class Inbox {
   stop(): void { this.stopped = true; for (const { timer, done } of this.grace.values()) { clearTimeout(timer); done(); } this.grace.clear(); }
   private stopped = false;
 
-  async closed(agent: { id: string; workspaceId: string | null; parentAgentId?: string | null }): Promise<void> {
+  async closed(agent: InboxAgent): Promise<void> {
     const wasLive = this.live.delete(agent.id);
     if (!wasLive || !await this.on()) return;
     const root = await this.root(agent);
@@ -1105,12 +1151,11 @@ export class Inbox {
   async start(): Promise<void> {
     if (!await this.on()) return;
     const agents = await this.o.directory.agents();
-    const roots: { agent: AgentInfo; root: Root }[] = [];
     // §2.5: archived agents are gone and closed ones without a flag stay hidden, so neither is imported.
-    for (const agent of agents.filter(a => !a.archivedAt && a.status !== "closed")) {
-      const root = await this.root(agent);
-      if (!root.subagent && root.rootId === agent.id) roots.push({ agent, root });
-    }
+    const open = agents.filter(a => !a.archivedAt && a.status !== "closed");
+    const found = new Map<string, Root>();
+    await eachAtOnce(open, async agent => { found.set(agent.id, await this.root(agent)); });
+    const roots = open.map(agent => ({ agent, root: found.get(agent.id)! })).filter(({ agent, root }) => !root.subagent && root.rootId === agent.id);
     const now = this.now();
     const at = this.iso();
     const offline: string[] = [];
@@ -1126,7 +1171,7 @@ export class Inbox {
           const e = state.entries[agent.id] ?? newEntry(agent.id);
           if (reason === "permission") state.entries[agent.id] = reduce(e, { type: "permission", requestId: "import", detail: "Waiting for your answer" }, since);
           else if (reason === "error") state.entries[agent.id] = reduce(e, { type: "crash", detail: "Errored before Follow-up started" }, since);
-          else if (agent.requiresAttention) state.entries[agent.id] = reduce(e, { type: "reconcile", detail: IMPORT_UNREAD }, since);
+          else if (agent.requiresAttention && !(root.delegated && reason === "finished")) state.entries[agent.id] = reduce(e, { type: "reconcile", detail: IMPORT_UNREAD }, since);
           else if (idle && !root.delegated && recent(last, now) && unanswered(agent, last)) state.entries[agent.id] = reduce(e, { type: "reconcile", detail: IMPORT_UNANSWERED }, since);
           else if (idle && !root.delegated) unsorted.push(agent.id);
         }
@@ -1385,15 +1430,15 @@ export class Inbox {
     if (!enabled) return { enabled, rows: [], unsorted: null, firstRun: false, batchUndo: null, signOffs: state.signOffs, briefStats, overseer: null, subagents: this.subagentCounts() };
     if (!this.cache) await Promise.race([this.directoryRefresh?.catch(() => undefined), new Promise(r => setTimeout(r, this.firstListMs))]);
     if (!this.cache) throw new Error("Paseo's agent list is still loading");
-    const { agents, workspaces } = this.cache;
-    const byId = new Map(agents.map(a => [a.id, a]));
+    const { agents, workspaces, parents } = this.cache;
     const names = new Map(workspaces.map(w => [w.id, w.name]));
     const roots = new Map<string, { agent: AgentInfo; delegatedFrom: string | null }>();
     for (const a of agents) {
       if (a.archivedAt) continue;
-      const parent = a.parentAgentId ? byId.get(a.parentAgentId) : undefined;
-      if (parent && parent.workspaceId === a.workspaceId) continue;
-      roots.set(a.id, { agent: this.withLiveStatus(a), delegatedFrom: parent ? parent.id : null });
+      const kind = parents.get(a.id);
+      // An alert raised while the parent's lookup was unanswered is the child's own: it keeps its row until handled.
+      if (kind === "subagent" && !state.entries[a.id]?.needs) continue;
+      roots.set(a.id, { agent: this.withLiveStatus(a), delegatedFrom: kind === "independent" || !kind ? null : a.parentAgentId });
     }
     const rootsPer = new Map<string, number>();
     for (const { agent } of roots.values()) if (agent.workspaceId) rootsPer.set(agent.workspaceId, (rootsPer.get(agent.workspaceId) ?? 0) + 1);

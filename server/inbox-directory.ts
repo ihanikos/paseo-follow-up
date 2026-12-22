@@ -4,10 +4,15 @@ import { DaemonDirectory } from "./directory";
 import type { AgentInfo, Directory } from "./inbox";
 import { isLoaded, liveStatus, waitingCount } from "./agent-load";
 import { TurnTimeline } from "./turn-timeline";
+import { withDeadline } from "./delivery";
+import { localServerId } from "./workspace-agent";
 
 type Snapshot = Agent & { updatedAt?: string; parentAgentId?: string | null; requiresAttention?: boolean; attentionReason?: string | null; attentionTimestamp?: string | null };
 const info = (a: Snapshot): AgentInfo => ({
   id: a.id, workspaceId: a.workspaceId ?? null, parentAgentId: a.parentAgentId ?? a.labels?.["paseo.parent-agent-id"] ?? null,
+  // A re-import can leave labels for a different parent. Never attach its host to the current parent.
+  parentServerId: a.parentAgentId && a.labels?.["paseo.parent-agent-id"] && a.parentAgentId !== a.labels["paseo.parent-agent-id"]
+    ? null : a.labels?.["paseo.parent-server-id"] ?? null,
   title: a.title ?? null, status: liveStatus(a), archivedAt: a.archivedAt ?? null, updatedAt: a.updatedAt ?? null,
   lastUserMessageAt: a.lastUserMessageAt ?? null, requiresAttention: !!a.requiresAttention, attentionReason: a.attentionReason ?? null,
   attentionTimestamp: a.attentionTimestamp ?? null, createdAt: a.createdAt ?? null, ...(a.background === true ? { background: true } : {}),
@@ -22,22 +27,41 @@ const info = (a: Snapshot): AgentInfo => ({
 export { TURN_PAGE, TURN_READ_CAP } from "./turn-timeline";
 /** How long the engine's and the inbox's handlers of one turn end share the read (they run on the same event). */
 const TURN_READ_SHARE_MS = 10_000;
+/** How long an alert or the list waits for a parent the agent list lacks. Unanswered, the child stands on its own. */
+export const PARENT_LOOKUP_MS = 2_000;
 
-export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(), connect: typeof withDaemon = withDaemon, timeline = new TurnTimeline()): Directory {
+export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(), connect: typeof withDaemon = withDaemon, timeline = new TurnTimeline(), parentMs = PARENT_LOOKUP_MS): Directory {
   const turnReads = new Map<string, Promise<unknown[]>>();
+  // A parent missing from the list might be archived or a helper here. Share the local metadata lookup until the
+  // next full read, so refreshing the inbox doesn't fetch every remote parent on every poll. Keyed on the rows, never
+  // on `rows.agents`: looking up a helper replaces that array, so its own answer would be forgotten.
+  const parents = new WeakMap<object, Map<string, Promise<AgentInfo | null>>>();
   const all = async () => {
     const rows = await shared.read();
     return { agents: rows.agents.map(row => info(row.agent as Snapshot)), workspaces: rows.workspaces.filter(w => !w.archivingAt).map(w => ({ id: w.id, name: w.name })) };
   };
   return {
+    serverId: localServerId,
     agents: async () => (await all()).agents,
     workspaces: async () => (await all()).workspaces,
     status(id) { const known = shared.cached(id); return known ? liveStatus(known as Snapshot) : null; },
-    async agent(id) {
-      await shared.read().catch(() => null);
+    async agent(id, purpose) {
+      const rows = await shared.read().catch(() => null);
       const known = shared.cached(id);
       if (known) return info(known as Snapshot);
-      return connect(async client => { const agent = await shared.live(client, id); return agent ? info(agent as Snapshot) : null; });
+      const fetch = () => connect(async client => { const agent = await shared.live(client, id); return agent ? info(agent as Snapshot) : null; });
+      if (purpose !== "parent" || !rows) return fetch();
+      let reads = parents.get(rows);
+      if (!reads) parents.set(rows, reads = new Map());
+      const asked = reads.get(id);
+      if (asked) return asked;
+      // Counted from the request, not from each caller: a hung parent holds its children up once, together. The late
+      // answer replaces the timeout, and a failed request is asked again.
+      const read = fetch();
+      const answer = withDeadline(read, parentMs, "Paseo didn't answer about a parent agent in time");
+      reads.set(id, answer);
+      read.then(() => reads.set(id, read), () => reads.delete(id));
+      return answer;
     },
     turnItems(id, turnId) {
       const key = `${id}:${turnId ?? ""}`;

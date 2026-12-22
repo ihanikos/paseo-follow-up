@@ -1,0 +1,2 @@
+- Needs you stays quiet when an agent started from another host finishes routine work for its parent.
+- An agent working for another workspace's agent now shows its own question or request in Needs you, even if you never wrote to it.

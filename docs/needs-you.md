@@ -112,6 +112,20 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
 - **Storage and loop.** `server/inbox.ts` stores `inbox.json` (`InboxStore`). `Inbox` turns lifecycle events into
   reducer events (`turnStarted`, `turnEnded`, `permissionRequested`…). `tick()` runs every 15 s from `inboxLoop`
   in `index.server.ts`.
+- **Delegated agents.** A child launched into another workspace, on this host or from another one, reports routine
+  finishes to its parent. Its own ask (`needs_you` or an open question of that turn), permission or failure still
+  shows in Needs you on the child's host, before the developer ever wrote to it. Turn events get the parent host from
+  the local agent snapshot; `inboxParent` in `shared/inbox.ts` is the one rule for turns, startup and the list.
+  A local parent decides by workspace, even with a stale host label. The launch counts as remote only when the local
+  daemon confirms the parent is absent and the two known host IDs differ.
+  - **Looking the parent up** (`agent(id, "parent")`, `server/inbox-directory.ts`): a parent the agent list lacks (a
+    helper, an archived one, one on another host) is asked for once per full directory read, eight at a time. An alert
+    waits `PARENT_LOOKUP_MS` (2 s) at most, counted from the request, so children of one hung parent wait together.
+    With no answer the child stands on its own: a finish may show for a while, an alert never waits or disappears. An
+    alert it raised that way keeps its row (`delegatedFrom` its parent) when the parent turns out to share its workspace.
+  - **What it can't know:** the inbox never contacts the parent's host. A parent archived or deleted there, or a host
+    that is off, looks the same as a working one: the child's routine finishes stay quiet although nobody reads them.
+    Asks, permissions and failures still show, and a message from the developer to the child turns its finishes on.
 - **Who wrote a message** (`shared/message-sender.ts`): the one classifier for user-role text. Paseo delivers more
   than the developer's words as user messages, so nothing may treat "user role" as "the developer" without it.
   `messageSender(text)` returns:
