@@ -1,0 +1,114 @@
+// `a-merge-status-says-what-is-known` (#5): on the Pull requests page a merge state GitHub hasn't worked out yet, a
+// branch behind its base and a real blocker each say what they are, in the pane's head, the hover preview (both read
+// mergeState and paneFacts), the row and its status icon. What may merge never moves with the words.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { checkedApi } from "./support/checked-graphql";
+import { fileTempDir, trackPersistence } from "./support/store-temp-dir";
+import { parsePrNode, PrInbox, type PrInboxDeps } from "../server/pr-inbox";
+import { parseMrRow } from "../server/gitlab";
+import { buildInbox, linkedRow, mergeState, paneFacts, refuseWhy, statusGlyphs, type InboxPr } from "../shared/pr-inbox";
+import { statusTip } from "../shared/pr-status-tip";
+
+// Invented data only.
+const DIR = fileTempDir("pr-merge-status-");
+const NOW = Date.parse("2026-03-10T12:00:00Z"), ME = ["kai-dev"];
+const run = (name: string, status: string, conclusion: string | null) => ({ __typename: "CheckRun", name, status, conclusion });
+const PASSED = [run("unit", "COMPLETED", "SUCCESS")];
+/** The developer's own PR: write permission, passing checks, no review needed, no conflict, no queue, no stack. */
+const node = (o: Record<string, unknown> = {}, checks = PASSED) => ({
+  number: 2140, title: "Retry failed webhook deliveries", url: "https://github.com/example/app/pull/2140", state: "OPEN", isDraft: false,
+  updatedAt: "2026-03-10T09:00:00Z", additions: 84, deletions: 12, changedFiles: 7, baseRefName: "main", headRefName: "feat/retry", headRefOid: "abc1234",
+  author: { login: "kai-dev", name: "Kai Doe" }, repository: { nameWithOwner: "example/app", viewerPermission: "WRITE" },
+  reviewDecision: null, mergeStateStatus: "CLEAN", mergeable: "MERGEABLE", isInMergeQueue: false, autoMergeRequest: null,
+  commits: { nodes: [{ commit: { committedDate: "2026-03-10T08:00:00Z", statusCheckRollup: { contexts: { nodes: checks } } } }] },
+  reviewRequests: { nodes: [] }, latestReviews: { nodes: [] }, reviewThreads: { totalCount: 0, nodes: [] }, labels: { nodes: [] }, ...o,
+});
+const read = (o: Record<string, unknown> = {}, checks = PASSED) => parsePrNode(node(o, checks), ME, new Set())!;
+/** What each surface says: the head, the pane's merge fact, the row's word and the merge icon's hover. */
+function said(p: InboxPr) {
+  const row = buildInbox({ prs: [p], logins: ME, now: NOW }).rows.get(`${p.repo}#${p.number}`)!;
+  const merge = statusGlyphs(p, ME).find(g => g.what === "merge")!;
+  assert.deepEqual(mergeState(linkedRow(p, ME, NOW), NOW), mergeState(row, NOW), "the hover preview's row says the head's words");
+  return { row, head: mergeState(row, NOW), glyph: merge.words, facts: paneFacts(row).map(g => g.words), word: row.word.text, tip: statusTip(merge, p, ME) };
+}
+
+test("a merge state GitHub hasn't worked out reads Merge status unknown on every surface", () => {
+  for (const mergeStateStatus of ["UNKNOWN", null, undefined, "SOMETHING_NEW"]) {
+    const s = said(read({ mergeStateStatus, mergeable: "UNKNOWN" }));
+    assert.deepEqual(s.head, { text: "Merge status unknown", tone: "muted" }, String(mergeStateStatus));
+    assert.equal(s.glyph, "Merge status unknown"); assert.equal(s.word, "Merge status unknown"); assert.equal(s.tip, "Merge status unknown");
+    assert.ok(!s.facts.includes("Merge status unknown"), "the facts leave out what the head says");
+    assert.equal(s.row.section, "waiting"); assert.equal(refuseWhy("merge", s.row), "not ready", "unknown is never ready to merge");
+  }
+});
+
+test("Checking… shows only while a read is out, and only for an unknown merge state", () => {
+  const { row } = said(read({ mergeStateStatus: "UNKNOWN" }));
+  assert.equal(mergeState(row, NOW, true).text, "Checking…");
+  assert.equal(mergeState(row, NOW, false).text, "Merge status unknown");
+  assert.equal(mergeState(said(read()).row, NOW, true).text, "Ready to merge");
+  assert.equal(mergeState(said(read({ mergeStateStatus: "BEHIND" })).row, NOW, true).text, "Behind main");
+});
+
+test("a branch behind its base names the base", () => {
+  const s = said(read({ mergeStateStatus: "BEHIND", baseRefName: "release/2" }));
+  assert.deepEqual(s.head, { text: "Behind release/2", tone: "warning" });
+  assert.equal(s.glyph, "Behind release/2"); assert.equal(s.word, "Behind release/2");
+  assert.equal(refuseWhy("merge", s.row), "not ready");
+  assert.equal(said(read({ mergeStateStatus: "BEHIND", baseRefName: "" })).head.text, "Behind the base branch", "no base read");
+  assert.equal(said(read({ mergeStateStatus: "BEHIND" }, [run("unit", "IN_PROGRESS", null)])).head.text, "Behind main", "running checks don't hide it");
+});
+
+test("a confirmed blocker says its known reason, and that GitHub gives none when it gives none", () => {
+  const blocked = (o: Record<string, unknown> = {}, checks = PASSED) => said(read({ mergeStateStatus: "BLOCKED", ...o }, checks));
+  assert.equal(blocked({ reviewDecision: "REVIEW_REQUIRED" }).head.text, "Review required");
+  assert.equal(blocked({ reviewDecision: "CHANGES_REQUESTED" }).head.text, "Changes requested");
+  const failed = blocked({}, [...PASSED, run("lint", "COMPLETED", "FAILURE")]);
+  assert.equal(failed.head.text, "1 check failed"); assert.equal(failed.glyph, "Blocked: 1 check failed"); assert.equal(failed.tip, "Can't merge yet: 1 check failed");
+  const running = blocked({}, [run("unit", "IN_PROGRESS", null)]);
+  assert.equal(running.head.text, "Checks running"); assert.equal(running.glyph, "Blocked: Checks running");
+  const bare = blocked();
+  assert.deepEqual(bare.head, { text: "Blocked, GitHub gives no reason", tone: "muted" });
+  assert.equal(bare.glyph, bare.head.text); assert.equal(bare.word, bare.head.text); assert.equal(bare.tip, "Can't merge yet: GitHub gives no reason");
+  assert.doesNotMatch(JSON.stringify([bare.head, bare.facts, bare.word, bare.tip]), /required|rule/i, "no rule is made up");
+});
+
+test("a known reason stays while the merge state is unknown", () => {
+  const unknown = { mergeStateStatus: "UNKNOWN", mergeable: "UNKNOWN" };
+  assert.equal(said(read({ ...unknown, reviewDecision: "REVIEW_REQUIRED" })).head.text, "Review required");
+  assert.equal(said(read(unknown, [run("lint", "COMPLETED", "FAILURE")])).head.text, "1 check failed");
+  assert.equal(said(read({ ...unknown, mergeable: "CONFLICTING" })).head.text, "Conflicts with the base branch");
+});
+
+test("a GitLab merge request still being checked reads unknown; its own reasons stay", () => {
+  const mr = (o: Record<string, unknown>) => parseMrRow({ iid: 7, title: "Export", web_url: "https://gitlab.example.com/acme/web/-/merge_requests/7", state: "opened",
+    author: { username: "kai-dev" }, target_branch: "main", source_branch: "export", updated_at: "2026-03-10T09:00:00Z", reviewers: [], ...o },
+  "gitlab.example.com", "kai-dev", new Set(), new Map([["gitlab.example.com/acme/web", true]]))!;
+  assert.equal(said(mr({ detailed_merge_status: "checking" })).head.text, "Merge status unknown");
+  assert.equal(said(mr({ detailed_merge_status: "need_rebase" })).head.text, "Behind main");
+  assert.equal(said(mr({ detailed_merge_status: "ci_must_pass" })).head.text, "Pipeline must pass");
+});
+
+test("the next read of the same head turns unknown into Ready to merge, with one request per read", async () => {
+  let status = "UNKNOWN", requests = 0, now = NOW;
+  const deps: PrInboxDeps = {
+    dir: DIR, now: () => now, on: () => true, workspaceOf: async () => null,
+    repoApi: { graphql: async () => { throw new Error("no read of one PR"); } },
+    api: checkedApi({ accounts: async () => ["kai-dev"], graphqlAs: async () => {
+      requests++;
+      return { data: { viewer: { login: "kai-dev" }, rateLimit: { remaining: 4990, limit: 5000, cost: 2, resetAt: "2026-03-10T13:00:00Z" },
+        open: { nodes: [node({ mergeStateStatus: status })] }, requested: { nodes: [] }, reviewed: { nodes: [] }, merged: { nodes: [] } } };
+    } }),
+    act: async () => { throw new Error("no action"); },
+  } as PrInboxDeps;
+  const inbox = trackPersistence(DIR, new PrInbox(deps));
+  const head = async () => { const v = await inbox.read({ fresh: true, wait: true }); const p = v.prs[0]!; return { sha: p.headSha, ...said(p) }; };
+  const before = await head(); const first = requests;
+  assert.equal(before.head.text, "Merge status unknown"); assert.equal(before.row.primary?.action, "auto_merge");
+  status = "CLEAN"; now += 10 * 60_000;
+  const after = await head();
+  assert.equal(after.sha, before.sha); assert.equal(requests, first * 2, "no request beyond the read itself");
+  assert.deepEqual(after.head, { text: "Ready to merge", tone: "approved" }); assert.equal(after.glyph, "Can merge");
+  assert.equal(after.row.section, "ready"); assert.equal(refuseWhy("merge", after.row), null);
+});

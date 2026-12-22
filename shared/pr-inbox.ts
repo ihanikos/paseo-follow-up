@@ -67,6 +67,11 @@ export const inboxPrSchema = lazySchema(() => z.object({
   mergeable: z.enum(["clean", "conflicts", "behind", "blocked"]),
   /** GitHub's words for what blocks it, when it is blocked ("Needs 1 more approval"). */
   blockedBy: z.string().optional(),
+  /**
+   * The forge hasn't said whether it can merge (GitHub's UNKNOWN, or no state read). `mergeable` stays "blocked", so
+   * nothing offers a merge and an app that doesn't know this field still reads the row; only the words differ.
+   */
+  mergeUnknown: z.boolean().optional(),
   /** The developer can merge it (whoMerges is the developer). */
   canMerge: z.boolean(),
   /**
@@ -514,7 +519,7 @@ export function wordOf(p: InboxPr, section: SectionId, parent: InboxPr | null, n
   if (!p.canMerge && p.decision === "approved") return { text: "Waits on maintainers", tone: "muted" };
   if (p.decision === "changes" && p.answered) return { text: waitingOnWords(reviewerOf(p, "changes") ?? ""), tone: "muted" };
   const waiting = p.reviewers.filter(r => r.state === "waiting").map(firstName);
-  return { text: waiting.length ? `Waiting on ${waiting.slice(0, 2).join(", ")}` : p.blockedBy ?? "Waiting on review", tone: "muted" };
+  return { text: waiting.length ? `Waiting on ${waiting.slice(0, 2).join(", ")}` : p.blockedBy ?? (p.decision !== "required" && p.canMerge && p.mergeable !== "clean" ? mergeGlyph(p).words : "Waiting on review"), tone: "muted" };
 }
 
 /**
@@ -784,6 +789,14 @@ export function checksGlyph(p: InboxPr): Glyph {
   // GitLab's list says nothing of pipelines: unknown, never "No checks" (a blank slot; the pane leaves it out).
   return forgeOf(p.repo) === "gitlab" ? { what, kind: "none", tone: "muted", words: "", unknown: true } : { what, kind: "none", tone: "muted", words: "No checks" };
 }
+/** Why a blocked PR can't merge, as far as it is known: the forge's reason, else its own checks. Null: nothing says. */
+export function blockReason(p: InboxPr): string | null {
+  if (p.blockedBy) return p.blockedBy;
+  const c = p.checks;
+  if (c.state === "failed") return `${c.failed} check${c.failed === 1 ? "" : "s"} failed`;
+  if (c.state === "running") return "Checks running";
+  return c.cancelledNames?.length ? `${c.cancelledNames.length} check${c.cancelledNames.length === 1 ? "" : "s"} cancelled` : null;
+}
 export function mergeGlyph(p: InboxPr): Glyph {
   const what = "merge" as const;
   if (p.state === "MERGED") return { what, kind: "merged", tone: "merged", words: "Merged" };
@@ -795,8 +808,12 @@ export function mergeGlyph(p: InboxPr): Glyph {
   switch (p.mergeable) {
     case "clean": return { what, kind: "clean", tone: "approved", words: "Can merge" };
     case "conflicts": return { what, kind: "conflicts", tone: "danger", words: "Conflicts with the base branch" };
-    case "behind": return { what, kind: "behind", tone: "warning", words: "Behind the base branch" };
-    default: return { what, kind: "blocked", tone: "muted", words: p.blockedBy ? `Blocked: ${p.blockedBy}` : "Blocked" };
+    case "behind": return { what, kind: "behind", tone: "warning", words: p.baseRef ? english("prs.mergeBehind", { base: p.baseRef }) : "Behind the base branch" };
+    default: {
+      if (p.mergeUnknown) return { what, kind: "unknown", tone: "muted", words: english("prs.mergeUnknown") };
+      const why = blockReason(p);
+      return { what, kind: "blocked", tone: "muted", words: why ? `Blocked: ${why}` : forgeOf(p.repo) === "github" ? english("prs.mergeNoReason") : "Blocked" };
+    }
   }
 }
 /** The row's three status glyphs, in column order: checks, review, mergeable. `me`: the developer's logins ("you"). */
@@ -1041,8 +1058,8 @@ export const PREVIEW = PAGE.preview;
 
 // ---------- the pane ----------
 
-/** The merge state's word in the pane head: what blocks it, in plain words. */
-export function mergeState(r: Row, now = Date.now()): { text: string; tone: Tone } {
+/** The merge state's word in the pane head: what blocks it, in plain words. `refreshing`: a read is out right now. */
+export function mergeState(r: Row, now = Date.now(), refreshing = false): { text: string; tone: Tone } {
   const p = r.pr;
   if (p.state === "MERGED") return { text: "Merged", tone: "merged" };
   // Its place in the merge queue, or why the queue let it go (invariant 829): the pane head and the hover preview.
@@ -1061,11 +1078,15 @@ export function mergeState(r: Row, now = Date.now()): { text: string; tone: Tone
   if (p.decision === "changes") return p.answered ? { text: waitingOnWords(reviewerOf(p, "changes") ?? ""), tone: "muted" } : { text: reviewWords(p, r.me), tone: "warning" };
   if (!p.canMerge) return { text: "Waits on its maintainers", tone: "muted" };
   if (reviewBlocks(p)) return { text: reviewWords(p, r.me), tone: "muted" };
+  // Behind its base, said as the merge icon says it; a review it still needs comes first (below).
+  const merge = mergeGlyph(p);
+  if (p.mergeable === "behind" && p.decision !== "required") return { text: merge.words, tone: merge.tone };
   if (p.blockedBy) return { text: p.blockedBy, tone: "muted" };
   if (p.checks.state === "running") return { text: "Checks running", tone: "muted" };
   if (p.mergeable === "clean" && (p.decision === "approved" || p.decision === "none")) return { text: "Ready to merge", tone: "approved" };
   if (p.decision === "required") return { text: reviewWords(p, r.me), tone: "muted" };
-  return { text: "Blocked", tone: "muted" };
+  if (p.mergeUnknown && refreshing) return { text: english("prs.mergeChecking"), tone: "muted" };
+  return { text: merge.words, tone: merge.tone };
 }
 
 /** A stack rail row's pill, in plain words. */

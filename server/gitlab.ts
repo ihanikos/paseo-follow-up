@@ -769,7 +769,7 @@ export function parseMrRow(mr: Node, host: string, me: string, approved: Readonl
     yourReview: !mine && approved.has(key) ? { state: "approved", at: updatedAt } : null,
     decision: status === "not_approved" ? "required" : status === "requested_changes" ? "changes" : "none",
     checks: { state: status === "ci_still_running" ? "running" : "none", passed: 0, failed: 0, running: 0, failedNames: [] },
-    mergeable, ...(blockedBy ? { blockedBy } : {}),
+    mergeable, ...(blockedBy ? { blockedBy } : {}), ...(mergeable === "blocked" && !blockedBy && mergeState(mr) === "UNKNOWN" ? { mergeUnknown: true } : {}),
     canMerge: canMerge.get(repo) === true,
     autoMerge: !!(mr.merge_when_pipeline_succeeds || mr.auto_merge_enabled), inQueue: false,
     labels: (mr.labels ?? []).map((l: unknown) => typeof l === "string" ? l : String((l as Node)?.name ?? "")).filter(Boolean),

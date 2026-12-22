@@ -6,7 +6,8 @@
  * make it so when hovering on this it says what they are".
  */
 import { english, type Tr } from "./i18n";
-import type { Glyph, InboxPr } from "./pr-inbox";
+import { forgeOf } from "./forge";
+import { blockReason, type Glyph, type InboxPr } from "./pr-inbox";
 
 const isMe = (login: string, me: readonly string[]) => me.some(l => l.replace(/^@/, "").toLowerCase() === login.replace(/^@/, "").toLowerCase());
 /** Who is in a review state: the developer first as "you", then first names, two and "+N". */
@@ -42,5 +43,7 @@ export function statusTip(g: Glyph, p: InboxPr, me: readonly string[] = [], t: T
   if (p.autoMerge) return t("prs.tipMergeAuto");
   if (p.mergeable === "clean") return t("prs.tipMergeClean", { base });
   if (p.mergeable === "behind") return t("prs.tipMergeBehind", { base });
-  return p.blockedBy ? t("prs.tipMergeBlocked", { why: p.blockedBy }) : t("prs.tipMergeBlockedPlain");
+  if (p.mergeUnknown) return t("prs.mergeUnknown");
+  const why = blockReason(p);
+  return why ? t("prs.tipMergeBlocked", { why }) : t(forgeOf(p.repo) === "github" ? "prs.tipMergeNoReason" : "prs.tipMergeBlockedPlain");
 }

@@ -253,7 +253,9 @@ export function parsePrNode(n: Node, logins: readonly string[], requested: Reado
     }),
   }) : null;
   const decision = n.reviewDecision === "APPROVED" ? "approved" : n.reviewDecision === "CHANGES_REQUESTED" ? "changes" : n.reviewDecision === "REVIEW_REQUIRED" ? "required" : "none";
-  const blockedBy = merge === "BLOCKED" ? decision === "required" ? "Needs review" : decision === "changes" ? "Changes requested" : "Required checks or rules" : undefined;
+  const blockedBy = merge === "BLOCKED" ? decision === "required" ? "Needs review" : decision === "changes" ? "Changes requested" : undefined : undefined;
+  // A new state GitHub adds is as unknown as none; DRAFT is the draft's own word.
+  const mergeUnknown = !["BLOCKED", "BEHIND", "CLEAN", "HAS_HOOKS", "UNSTABLE", "DIRTY", "DRAFT"].includes(merge) && n.mergeable !== "CONFLICTING";
   const pushedAt = ms(commit?.committedDate) || ms(n.updatedAt);
   return {
     repo: n.repository.nameWithOwner, number: n.number, title: String(n.title ?? ""), url: String(n.url ?? ""),
@@ -270,7 +272,7 @@ export function parsePrNode(n: Node, logins: readonly string[], requested: Reado
     decision, ...(answered ? { answered } : {}),
     checks: { state: failed ? "failed" : running ? "running" : passed ? "passed" : "none", passed, failed, running, failedNames, ...(cancelledRuns.length ? { cancelledRuns: cancelledRuns.slice(0, 50) } : {}) },
     mergeable: n.mergeable === "CONFLICTING" || merge === "DIRTY" ? "conflicts" : merge === "BEHIND" ? "behind" : merge === "CLEAN" || merge === "HAS_HOOKS" || merge === "UNSTABLE" ? "clean" : "blocked",
-    ...(blockedBy ? { blockedBy } : {}),
+    ...(blockedBy ? { blockedBy } : {}), ...(mergeUnknown ? { mergeUnknown } : {}),
     canMerge: ["WRITE", "MAINTAIN", "ADMIN"].includes(n.repository.viewerPermission),
     // GitHub lets Triage and up request reviews ("Request pull request reviews" in its repository roles), Read not.
     canRequest: ["TRIAGE", "WRITE", "MAINTAIN", "ADMIN"].includes(n.repository.viewerPermission),
