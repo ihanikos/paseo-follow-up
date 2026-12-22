@@ -1,9 +1,10 @@
 import { checksState } from "../shared/pr-status";
 import { prGlyph } from "../shared/pr-glyph";
 import { openLinkQuietly } from "./open-link";
-import { View, useWindowDimensions } from "react-native";
+import { View } from "react-native";
 import { Text } from "./text";
-import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
+import { useText } from "./i18n";
+import { Icon, Modal, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import type { Pr, Workspace } from "../shared/model";
 import { useRoutedRpc as useRpc } from "./fleet";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -13,11 +14,12 @@ import { viaGraphite } from "../shared/pr-actions";
 import { changeNoun, forgeOf, refOf } from "../shared/forge";
 import { ago, stackOrder } from "../shared/attention";
 import { prTone } from "../shared/pr-tone";
-import { Button, Chip, errorText, text, useNow, type Theme } from "./kit";
+import { Button, Chip, IconButton, errorText, text, useNow, type Theme } from "./kit";
 import { PrControls } from "./pr-controls";
 import { AddCheckToRepairs, RerunChecksButton } from "./check-actions";
-import { DialogFrame, WideDialog } from "./dialog-frame";
-import { prSheetFacts, prSheetWidth } from "../shared/dialog-fit";
+import { DialogFrame } from "./dialog-frame";
+import { usePanelSlot, closePanel } from "./pr-panel";
+import { STABLE_GUTTER } from "./scroll-gutter";
 import { toneColor } from "./theme";
 import { useFeatureOn } from "./features";
 import { openPrPage } from "./pr-link";
@@ -115,7 +117,7 @@ function PrLinks({ workspace: w, pr, theme, compact, onLeave }: { workspace: Wor
   const prsOn = useFeatureOn("prs");
   const page = prLink(pr).url;
   return <>
-    {prsOn && <View style={compact ? { flex: 1 } : undefined}><Button theme={theme} compact={compact} grow={compact} icon="PanelRightOpen" title="Open in Pull requests" accessibilityLabel={`Open ${pr.repo} ${refOf(pr.repo, pr.number)} in Pull requests`} onPress={() => { if (openPrPage(page)) onLeave?.(); else open(page); }} /></View>}
+    {prsOn && <View style={compact ? { flex: 1 } : undefined}><Button theme={theme} compact={compact} grow={compact} icon="PanelRightOpen" title="Open in Pull requests" accessibilityLabel={`Open ${pr.repo} ${refOf(pr.repo, pr.number)} in Pull requests`} onPress={() => closePanel(undefined, () => { if (openPrPage(page)) onLeave?.(); else open(page); })} /></View>}
     {viaGraphite(pr) && <View style={compact ? { flex: 1 } : undefined}><Button theme={theme} compact={compact} grow={compact} icon="ExternalLink" title="Open in Graphite" accessibilityLabel={`Open ${pr.repo} pull request ${pr.number} in Graphite`} onPress={() => open(graphitePrUrl(pr))} /></View>}
     {s?.url && s.prWorkflow === "github" && <View style={compact ? { flex: 1 } : undefined}><Button theme={theme} compact={compact} grow={compact} icon="ExternalLink" title="Open on GitHub" accessibilityLabel={`Open ${pr.repo} pull request ${pr.number} on GitHub`} onPress={() => open(s.url)} /></View>}
     {forgeOf(pr.repo) === "gitlab" && <View style={compact ? { flex: 1 } : undefined}><Button theme={theme} compact={compact} grow={compact} icon="ExternalLink" title="Open on GitLab" accessibilityLabel={`Open ${pr.repo} merge request ${pr.number} on GitLab`} onPress={() => open(prLink(pr).url)} /></View>}
@@ -124,25 +126,31 @@ function PrLinks({ workspace: w, pr, theme, compact, onLeave }: { workspace: Wor
 }
 
 /**
- * Everything about one PR, with its merge and reviewer controls. A sheet on phones, a dialog on desktop. Its body is the
- * Pull requests page's PR detail (invariant 377, `one-pr-detail`): the workspace's facts and controls in the facts slot,
- * then the description, conversation and files, read only while the sheet is open and the Pull requests feature is on.
+ * Everything about one PR of a workspace, with its merge and reviewer controls: the panel beside the view on desktop
+ * (`a-pr-opens-beside-its-context`, client/pr-panel.tsx), a sheet on phones. Its body is the Pull requests page's PR
+ * detail (invariant 377, `one-pr-detail`): the workspace's facts and controls in the facts slot, then the description,
+ * conversation and files, read only while it is open and the Pull requests feature is on.
  */
 export function PrSheet({ workspace: w, prKey, intent, theme, compact, browserReady, onClose }: { workspace: Workspace; prKey: string | null; intent: "merge" | "reviewers" | null; theme: Theme; compact: boolean; browserReady: boolean; onClose: () => void }) {
-  const c = theme.colors;
+  const c = theme.colors; const tr = useText();
   const pr = w.prs.find(p => p.key === prKey) ?? null;
   const tone = pr ? prTone(pr) : "unknown";
   const title = pr ? `${changeNoun([pr.repo]).One} ${refOf(pr.repo, pr.number)}` : "Pull request";
   const icon = <Icon name={prGlyph(pr?.snapshot)} size={18} color={toneColor(c, tone)} />;
-  // A large screen draws the sheet wider than the host's dialog, so its facts stand beside the reading (prSheetWidth).
-  const win = useWindowDimensions();
-  const wide = compact ? null : prSheetWidth(win.width);
-  if (wide) return <WideDialog theme={theme} title={title} icon={icon} open={!!pr} onClose={onClose} width={wide} contentContainerStyle={{ padding: 20, gap: 14 }}
-    footer={pr && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 12, borderTopWidth: 1, borderTopColor: c.border, marginHorizontal: 20, paddingBottom: 20 }}>
+  const beside = usePanelSlot(pr?.key ?? null, title, ({ onClose: close }) => pr && <View style={{ flex: 1, minHeight: 0 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 16, paddingRight: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: c.border }}>
+      {icon}
+      <Text role="heading" numberOfLines={1} style={{ flex: 1, minWidth: 0, color: c.foreground, fontSize: 14, fontWeight: "600" }}>{title}</Text>
+      <IconButton theme={theme} icon="X" label={tr("prs.beside.close", { noun: changeNoun([pr.repo]).one, ref: refOf(pr.repo, pr.number) })} onPress={close} />
+    </View>
+    <ScrollView testID="follow-up-pr-panel-body" style={[STABLE_GUTTER, { flex: 1, minHeight: 0 }]} contentContainerStyle={{ padding: 16, gap: 14 }}>
+      <SheetBody key={pr.key} workspace={w} pr={pr} intent={intent} theme={theme} compact={false} browserReady={browserReady} />
+    </ScrollView>
+    <View testID="dialog-footer" style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: 16, paddingVertical: 12, borderTopWidth: 1, borderTopColor: c.border }}>
       <PrLinks workspace={w} pr={pr} theme={theme} compact={false} onLeave={onClose} />
-    </View>}>
-    {pr && <SheetBody key={pr.key} workspace={w} pr={pr} intent={intent} theme={theme} compact={false} browserReady={browserReady} factsWidth={prSheetFacts(wide)} />}
-  </WideDialog>;
+    </View>
+  </View>, onClose);
+  if (beside) return null;
   return <Modal title={title} icon={icon} open={!!pr} onOpenChange={next => { if (!next) onClose(); }}>
     {/* The links stay under the body in a short window (invariant 43, DialogFrame). */}
     <DialogFrame compact={compact} contentContainerStyle={{ padding: compact ? 16 : 20, gap: compact ? 16 : 14 }} footer={pr && <>
@@ -157,7 +165,7 @@ export function PrSheet({ workspace: w, prKey, intent, theme, compact, browserRe
 }
 
 /** The open sheet's body: mounted only while the sheet shows a PR, so its read happens only then (invariant 328). */
-function SheetBody({ workspace: w, pr, intent, theme, compact, browserReady, factsWidth }: { workspace: Workspace; pr: Pr; intent: "merge" | "reviewers" | null; theme: Theme; compact: boolean; browserReady: boolean; factsWidth?: number }) {
+function SheetBody({ workspace: w, pr, intent, theme, compact, browserReady }: { workspace: Workspace; pr: Pr; intent: "merge" | "reviewers" | null; theme: Theme; compact: boolean; browserReady: boolean }) {
   const now = useNow();
   const subject = subjectOfWorkspacePr(pr);
   const reads = sheetReads(pr, useFeatureOn("prs"));
@@ -168,7 +176,7 @@ function SheetBody({ workspace: w, pr, intent, theme, compact, browserReady, fac
     <PrTitle workspace={w} pr={pr} theme={theme} compact={compact} />
     {/* One place per fact (invariant 377): the sheet's own status already says the checks and reviewers, so from the
         detail's facts it adds only what the detail read alone knows (Linked, Assignees). */}
-    <PrDetailBody ctx={ctx} s={subject ?? fallback} description={description} edit={sheetEdit(pr, description.detail)} factsWidth={factsWidth}
+    <PrDetailBody ctx={ctx} s={subject ?? fallback} description={description} edit={sheetEdit(pr, description.detail)}
       facts={() => <View style={{ gap: compact ? 16 : 14 }}>
         <WorkspacePrFacts workspace={w} pr={pr} intent={intent} theme={theme} compact={compact} browserReady={browserReady} detail={description.detail} />
         <DetailFacts ctx={ctx} detail={description.detail} />

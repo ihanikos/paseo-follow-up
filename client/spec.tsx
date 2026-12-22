@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useKept } from "./kept";
+import { pressLinkSeam as pressLink } from "./pr-link-seam";
 import { useOpenLink } from "./open-link";
 import { View } from "react-native";
 import { Pressable, Text } from "./text";
@@ -31,7 +32,7 @@ export function SpecChip({ workspace: w, theme, compact }: { workspace: Pick<Wor
   const url = w.spec?.url;
   if (!url) return null;
   const label = specLabel(w.spec!);
-  return <Pressable accessibilityRole="link" accessibilityLabel={`Open the spec: ${label}`} onPress={() => openUrl(url)} hitSlop={compact ? 0 : 6}
+  return <Pressable accessibilityRole="link" accessibilityLabel={`Open the spec: ${label}`} onPress={e => pressLink(url, () => openUrl(url), e)} hitSlop={compact ? 0 : 6}
     style={state => ({ flexDirection: "row", alignItems: "center", gap: 5, minHeight: compact ? 36 : 24, paddingHorizontal: compact ? 10 : 8, borderRadius: 999, borderWidth: 1, borderColor: c.border,
       backgroundColor: state.pressed ? c.surface2 : (state as { hovered?: boolean }).hovered ? c.surface1 : "transparent" })}>
     <Icon name="FileText" size={compact ? 14 : 12} color={c.foregroundMuted} />
@@ -56,7 +57,7 @@ export function SpecRow({ workspace: w, theme, compact, onEdit }: { workspace: W
           : "No link yet. The main agent registers its spec artifact, or add one."}</Text>
       </View>
       <View style={{ flexDirection: "row", gap: 8 }}>
-        {url && <Button theme={theme} compact={compact} icon="ArrowUpRight" title="Open" accessibilityLabel="Open the spec" onPress={() => openUrl(url)} />}
+        {url && <Button theme={theme} compact={compact} icon="ArrowUpRight" title="Open" accessibilityLabel="Open the spec" onPress={() => pressLink(url, () => openUrl(url))} />}
         <Button theme={theme} compact={compact} kind={url ? "ghost" : "secondary"} icon={url ? "Pencil" : "Link"} title={url ? "Edit" : "Add link"} accessibilityLabel={url ? "Edit the spec link" : "Add a spec link"} onPress={onEdit} />
       </View>
     </View>
@@ -119,7 +120,7 @@ export function SpecSheet({ workspace: w, open, theme, compact, onClose }: { wor
             <Text numberOfLines={1} style={t.body}>{a.title ?? "Claude artifact"}</Text>
             <Text numberOfLines={1} style={t.small}>{a.publishes > 1 ? `Published ${a.publishes} times` : "Published once"}{a.lastAt ? ` · ${ago(a.lastAt)}` : ""}</Text>
           </View>
-          <Button theme={theme} compact={compact} kind="ghost" icon="ArrowUpRight" title="Open" accessibilityLabel={`Open ${a.title ?? "artifact"}`} onPress={() => openUrl(a.url)} />
+          <Button theme={theme} compact={compact} kind="ghost" icon="ArrowUpRight" title="Open" accessibilityLabel={`Open ${a.title ?? "artifact"}`} onPress={() => pressLink(a.url, () => openUrl(a.url))} />
           <Button theme={theme} compact={compact} title="Use" accessibilityLabel={`Use ${a.title ?? "this artifact"} as the spec`} onPress={() => act({ action: "set", url: a.url, title: a.title })} />
         </View>)}
       </View>}

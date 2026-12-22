@@ -2,6 +2,7 @@ import { useText, textNow } from "./i18n";
 // A question's own context, the same on every surface that shows it (one-answer-flow-for-every-question): the agent's
 import { prGlyph } from "../shared/pr-glyph";
 import { useOpenLink } from "./open-link";
+import { PrHover, pressLink } from "./pr-link";
 // note, the links its text doesn't carry, the PR it is about, and More context. QuestionBody draws it, and so does the brief card for
 // each decision that is a tracked question, so a question in the chat timeline never drops what the panel shows.
 import { View } from "react-native";
@@ -74,12 +75,12 @@ export function QuestionContext({ workspace: w, question: q, theme, dense = fals
     {!dense && <ChangeChips links={chips} c={c} compact={compact} />}
     {!dense && rest.filter(link => !link.card).map((link, i) => <View key={i} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       <Icon name={link.url ? "Globe" : "FileText"} size={13} color={c.foregroundMuted} />
-      {link.url ? <Pressable accessibilityRole="link" accessibilityLabel={tr("needsYou.questionContext.open", { detail: link.label || link.url })} onPress={() => open(link.url!)} hitSlop={4}
+      {link.url ? <PrHover url={link.url} browser={() => open(link.url!)} style={{ flexShrink: 1, minWidth: 0 }}><Pressable accessibilityRole="link" accessibilityLabel={tr("needsYou.questionContext.open", { detail: link.label || link.url })} onPress={e => pressLink(link.url!, () => open(link.url!), e)} hitSlop={4}
         style={state => ({ flexShrink: 1, flexDirection: "row", alignItems: "baseline", gap: 8, opacity: state.pressed ? 0.7 : 1 })}>
         {/* The host is a sibling, not nested: on web an underline carries into nested text whatever its own style says. */}
         <RichText plain numberOfLines={1} markdown={c} style={[t.meta, { flexShrink: 1, color: c.foreground, textDecorationLine: "underline" }]}>{link.label || link.url}</RichText>
         {!!link.label && <Text numberOfLines={1} style={[t.meta, { color: c.foregroundMuted }]}>{hostOf(link.url)}</Text>}
-      </Pressable> : <Text selectable numberOfLines={1} style={[t.meta, { flexShrink: 1, color: c.foreground }]}><RichText plain markdown={c} style={[t.meta, { color: c.foreground }]}>{link.label ? `${link.label}  ` : ""}</RichText><Text style={{ color: c.foregroundMuted, fontFamily: "monospace", fontSize: 11 }}>{link.path}</Text></Text>}
+      </Pressable></PrHover> : <Text selectable numberOfLines={1} style={[t.meta, { flexShrink: 1, color: c.foreground }]}><RichText plain markdown={c} style={[t.meta, { color: c.foreground }]}>{link.label ? `${link.label}  ` : ""}</RichText><Text style={{ color: c.foregroundMuted, fontFamily: "monospace", fontSize: 11 }}>{link.path}</Text></Text>}
     </View>)}
     {!dense && pr && <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       <Icon name={prGlyph(pr.snapshot)} size={13} color={pr.snapshot?.state === "MERGED" ? mergedColor(c) : c.foregroundMuted} />

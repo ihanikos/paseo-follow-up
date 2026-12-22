@@ -138,8 +138,8 @@ export default texts(() => ({
         "Badge beside a skill in the slash-command popup, distinguishing it from a command."],
     },
     kit: {
-      opensItInPullRequestsHoverTo: ["Opens it in Pull requests; hover to preview",
-        "Screen-reader hint on a PR link icon; pressing opens its page in Pull requests, hovering previews it."],
+      opensItBesideThisView: ["Opens it beside this view; hover to preview",
+        "Screen-reader hint on a PR link icon; pressing opens the PR's details in a panel beside the current view, hovering previews it."],
       opensInYourBrowser: ["Opens in your browser",
         "Screen-reader hint on a PR link icon when in-app PR navigation is unavailable; pressing opens the browser."],
       unknown: ["Unknown",

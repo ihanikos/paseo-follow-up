@@ -69,5 +69,6 @@ test("the Pull requests pane gives the description its scroller", async () => {
   const { readFile } = await import("node:fs/promises");
   const prs = await readFile(new URL("../client/prs.tsx", import.meta.url), "utf8");
   assert.match(prs, /<RevealContext\.Provider value=\{reveal\}><PrDetailBody/, "the pane's PR detail is wrapped in its reveal");
-  assert.match(prs, /scrollToView\(root, target, scrollY\.current/, "the section jumps share the same measure");
+  const detail = await readFile(new URL("../client/pr-detail.tsx", import.meta.url), "utf8");
+  assert.match(detail, /scrollToView\(root, target, scrollY\.current/, "the section jumps share the same measure");
 });

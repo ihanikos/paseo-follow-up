@@ -15,7 +15,7 @@ import { actionsHost, installAnywhereActions, SEARCH_KEYWORDS } from "./client/a
 import { requestSearch } from "./client/search-focus";
 import { contributeNewRow } from "./client/new-entry";
 import { contributeCatchUpRow } from "./client/sidebar-rows";
-import { bindOpenPrPage } from "./client/pr-link";
+import { bindOpenPrPage, pressLink } from "./client/pr-link";
 import { linkParams } from "./shared/pr-link";
 import { contributePrsRow, prsEntryShown, prsNoun, PRS_SCREEN, subscribePrsNoun, subscribePrsOffered } from "./client/prs-entry";
 import { PrsPage } from "./client/prs";
@@ -338,7 +338,7 @@ export default function contribute(host: PluginClientContext) {
     client.addCommandCenterItem({ id: "open-follow-up-spec", title: textNow()("app.index.followUpOpenTheSpec"), icon: "FileText", keywords: ["spec", "artifact", "plan", "doc", "design"], context: "workspace", onSelect({ workspace, openPanel }) {
       const url = store.get(workspace.id)?.spec?.url;
       // Without a link yet, open the panel, where the spec link can be added.
-      if (url) openLinkQuietly(url, { workspaceId: workspace.id }); else openPanel(VIEW, { location: "workspace" });
+      if (url) pressLink(url, () => openLinkQuietly(url, { workspaceId: workspace.id })); else openPanel(VIEW, { location: "workspace" });
     } }),
     client.addCommandCenterItem({ id: "follow-up-rename", title: textNow()("app.index.followUpRenameTitleWithAI"), icon: "Sparkles", keywords: ["rename", "name", "title", "AI", "suggest"], context: "workspace", onSelect({ workspace, openPanel }) {
       // The dialog lives in Follow-up's surfaces: open the panel, which mounts a host, then ask.

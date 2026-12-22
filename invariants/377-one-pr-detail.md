@@ -3,7 +3,7 @@
    hook (`useDescription`): the Pull requests page's pane and the workspace view's PR sheet (`PrSheet`,
    `client/pr-sheet.tsx`) both draw it, each with its own facts in its facts slot (the pane's `Facts`: status, checks,
    reviewers, linked, assignees, labels; the sheet's workspace facts, Add to repairs and merge and reviewer controls,
-   still in `DialogFrame`, invariant 43). One place per fact: the sheet's own status already says the checks and
+   in the panel beside the view on desktop and in `DialogFrame` on a phone, invariant 43). One place per fact: the sheet's own status already says the checks and
    reviewers, so from the detail it adds only `DetailFacts` (Linked, Assignees), never a second Checks or Reviewers
    block; Description's Edit is `editLink` on both, on the sheet only when the read says the developer opened it
    (`sheetEdit`, `PrDetail.mine`: GitHub's `viewerDidAuthor`, GitLab's author among their logins). No surface draws a

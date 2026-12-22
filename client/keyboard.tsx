@@ -7,7 +7,7 @@
 import { createContext, forwardRef, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Keyboard, Platform, View, type KeyboardEvent, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollView as NativeScrollView, type ScrollViewProps, type StyleProp, type ViewStyle } from "react-native";
 import { ScrollView as HostScrollView } from "@getpaseo/plugin/client/ui";
-import { PrLinkTheme } from "./pr-link-seam";
+import { PrLinkTheme, usePrRoomSeam } from "./pr-link-seam";
 import { STABLE_GUTTER } from "./scroll-gutter";
 import type { Theme } from "./theme";
 import { KEYBOARD_MIN, keyboardOverlap, revealFocused, revealPlan, roomOverlap, type DockNode } from "./dock";
@@ -129,10 +129,14 @@ export function KeyboardRoom({ compact, style, theme, children }: { compact: boo
     const timers = [60, 360].map(ms => setTimeout(reveal, ms));
     return () => timers.forEach(clearTimeout);
   }, [kb.up, kb.top, overlap, focusTick]);
-  const onLayout = useCallback((_e: LayoutChangeEvent) => { if (kb.up) measure(); }, [kb.up, measure]);
+  // The PR open beside this surface (`a-pr-opens-beside-its-context`): the content keeps its place in the tree under it.
+  const beside = usePrRoomSeam(frame, theme);
+  const besideLayout = beside.onLayout;
+  const onLayout = useCallback((e: LayoutChangeEvent) => { if (kb.up) measure(); besideLayout?.(e.nativeEvent.layout.width); }, [kb.up, measure, besideLayout]);
   return <RoomContext.Provider value={room}>
-    <View ref={frame} onLayout={onLayout} style={[{ flexGrow: 1, flexShrink: 1 }, style, overlap ? { paddingBottom: overlap } : null]}>
-      <View style={[{ flexGrow: 1, flexShrink: 1 }, lift ? { transform: [{ translateY: -lift }] } : null]}><PrLinkTheme theme={theme}>{children}</PrLinkTheme></View>
+    <View ref={frame} onLayout={onLayout} style={[{ flexGrow: 1, flexShrink: 1 }, style, overlap ? { paddingBottom: overlap } : null, beside.frame]}>
+      <View style={[{ flexGrow: 1, flexShrink: 1 }, lift ? { transform: [{ translateY: -lift }] } : null, beside.content]}><PrLinkTheme theme={theme}>{children}</PrLinkTheme></View>
+      {beside.panel}
     </View>
   </RoomContext.Provider>;
 }

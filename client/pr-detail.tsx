@@ -69,10 +69,9 @@ const focused = (s: unknown) => (s as { focused?: boolean }).focused;
 /** Prose keeps a reading width; the Files section (its tree and patches) takes the pane's whole width (invariant 434). */
 export const READING_MAX = 760;
 
-export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, initialWidth = 0, factsWidth = FACTS_W }: { ctx: DetailCtx; s: PrSubject; description: Description; facts: (wide: boolean) => ReactNode; rail?: ReactNode; anchors?: DetailAnchors;
+export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, initialWidth = 0 }: { ctx: DetailCtx; s: PrSubject; description: Description; facts: (wide: boolean) => ReactNode; rail?: ReactNode; anchors?: DetailAnchors;
   /** Description's Edit (`editLink`): the developer's own open PR on its forge. */ edit?: { label: string; url: string } | null;
-  /** The box's width before it lays out (the pane's split), so a wide pane doesn't draw folded first. */ initialWidth?: number;
-  /** The facts column's width beside the reading: the pane's 280, the wide sheet's own (`prSheetFacts`). */ factsWidth?: number }) {
+  /** The box's width before it lays out (the pane's split), so a wide pane doesn't draw folded first. */ initialWidth?: number; }) {
   const { theme, compact } = ctx; const c = theme.colors; const t = text(c, compact); const tr = useText();
   // The description's loading lines are its reading lines at the Content ratio, so nothing jumps when it lands.
   const readingLine = scaleSize(t.reading.lineHeight, useRoleScale("content"));
@@ -110,7 +109,7 @@ export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, 
   return <View testID="follow-up-pr-detail" style={{ gap: 16 }} onLayout={(e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width)}>
     {beside && rail}
     <View style={beside ? { flexDirection: "row-reverse", gap: 24, alignItems: "flex-start" } : { gap: 16 }}>
-      <View key="facts" style={beside ? { width: factsWidth } : undefined}>{facts(beside || wide)}</View>
+      <View key="facts" style={beside ? { width: FACTS_W } : undefined}>{facts(beside || wide)}</View>
       {!beside && rail ? <View key="rail">{rail}</View> : null}
       {reading ? <View key="reading" style={beside ? { flex: 1, minWidth: 0 } : undefined}>{reading}</View> : null}
     </View>
@@ -257,6 +256,54 @@ export const ANCHOR_GAP = 8;
 /** Scrolls `root` so `target` sits `gap` px under its top: both measured in the window, from how far it has scrolled. */
 export const scrollToView = (root: Measured & { scrollTo(o: { y: number; animated?: boolean }): void }, target: Measured, from: number, gap: number) =>
   root.measureInWindow((_x, top) => target.measureInWindow((_tx, y) => root.scrollTo({ y: Math.max(0, from + y - top - gap), animated: true })));
+
+type Scroller = Measured & { scrollTo(o: { y: number; animated?: boolean }): void };
+type ScrollEvent = { nativeEvent: { contentOffset: { y: number }; contentSize?: { height: number }; layoutMeasurement?: { height: number } } };
+/**
+ * The section tabs' two ways (invariant 447), for whatever scrolls a detail (the pane, the panel beside a view): a
+ * press jumps to its section, and scrolling picks the one in view. `key`: the PR; another one starts at Description.
+ */
+export function useSections(key: string) {
+  // The anchor line's jumps: each section's place in the window against the scroller's, plus how far it has scrolled.
+  const scroll = useRef<Scroller>(null);
+  const scrollY = useRef(0);
+  const anchors: DetailAnchors = { description: useRef<View>(null), conversation: useRef<View>(null), files: useRef<View>(null) };
+  // The held line's drawn height (taller on a phone, where its links are 44 px, or when it wraps), so a jump lands
+  // with the section's heading below it, never under it.
+  const anchorH = useRef(ANCHOR_H);
+  // The section in view is the picked tab (invariant 447): the last whose heading has reached the held line.
+  const [active, setActive] = useState<Anchor>("description");
+  // A pressed tab holds while its jump scrolls (a short last section can't reach the line, so the spy would pick the next).
+  const held = useRef(0);
+  useEffect(() => { setActive("description"); held.current = 0; }, [key]);
+  const spy = (atEnd: boolean) => {
+    const root = scroll.current; if (!root || Date.now() < held.current) return;
+    const order: Anchor[] = ["description", "conversation", "files"];
+    if (atEnd) { const last = [...order].reverse().find(a => anchors[a].current); if (last) setActive(last); return; }
+    root.measureInWindow((_x, top) => {
+      let seen = 0; let pick: Anchor = "description";
+      for (const a of order) {
+        const el = anchors[a].current;
+        if (!el) { seen++; continue; }
+        el.measureInWindow((_ax, y) => { if (y - top <= anchorH.current + ANCHOR_GAP + 4) pick = a; if (++seen === order.length) setActive(pick); });
+      }
+      if (seen === order.length) setActive(pick);
+    });
+  };
+  const jump = (to: Anchor) => {
+    const target = anchors[to].current, root = scroll.current;
+    if (!target || !root) return;
+    setActive(to); held.current = Date.now() + 900;
+    scrollToView(root, target, scrollY.current, anchorH.current + ANCHOR_GAP);
+  };
+  // A landed comment on a phone (no DOM): its block scrolls under the held line, a little lower than a section jump.
+  const reveal = (v: View) => { if (scroll.current) scrollToView(scroll.current, v as never, scrollY.current, anchorH.current + ANCHOR_GAP + 16); };
+  const onScroll = (e: ScrollEvent) => {
+    const n = e.nativeEvent; scrollY.current = n.contentOffset.y;
+    spy(!!n.contentSize && !!n.layoutMeasurement && n.contentOffset.y + n.layoutMeasurement.height >= n.contentSize.height - 4);
+  };
+  return { scroll, anchors, active, jump, reveal, onScroll, onHeight: (h: number) => { anchorH.current = h; } };
+}
 
 /**
  * The pane's section tabs, held at its top while it scrolls (invariant 447): Description, Conversation and Files as one

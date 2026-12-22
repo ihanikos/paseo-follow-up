@@ -805,24 +805,24 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   the read says the developer opened the PR (GitHub's `viewerDidAuthor`, GitLab's author among their logins). The read
   carries the head the caller knows (`follow.pr-detail` `head`), so the sheet never shows an older head's files, and a
   tracked merge request the list never read gets its description from GitLab once. In a box 680 px and over the facts stand in a column beside
-  the reading, else above it. Paseo's plugin dialog stops at 520 px, so from a 1200 px window the sheet draws its own
-  dialog (`WideDialog`, `client/dialog-frame.tsx`: the host's dim, card, title bar and X, its body scrolling above the
-  pinned links), 70 % of the window up to 1040 px (`prSheetWidth`), and its facts stand beside the reading in a column a third of the sheet, 320 to 360 px (`prSheetFacts`; the pane keeps 280), a linked item's state always whole beside its cut title; smaller
-  windows and phones keep the host's. The sheet reads `follow.pr-detail` only while it is open and the Pull requests feature is
+  the reading, else above it. On desktop the
+  sheet is the panel beside the view (below), its body scrolling above the pinned links; a phone or a narrow window
+  keeps the host's dialog. The sheet reads `follow.pr-detail` only while it is open and the Pull requests feature is
   on (invariant 328; off, it shows its status as before), keyed by the PR's head and newest thread
   (`subjectOfWorkspacePr`, `shared/pr-subject.ts`), the same read, cache and budget as the pane's. A GitLab merge
   request shows its description only, as in the pane.
-- **PR links: a preview on hover, the page on a press** (invariants 461, 462; `shared/pr-link.ts`, `client/pr-link.tsx`, `client/pr-link-seam.tsx`).
+- **PR links: a preview on hover, the PR beside you on a press** (invariants 461, 462; `shared/pr-link.ts`, `client/pr-link.tsx`, `client/pr-link-seam.tsx`).
   Every PR link in Follow-up goes through one wrapper: RichText's links (a PR URL, `owner/repo#N`, a tracked "#N"),
   Needs you's icon link and Open #N, a row's PR chip, a brief's links and Open PR, a workspace's PR resource lines and
   PR statistics' rows, an agent card's links and ref chips, and a linked item that is a PR. The workspace's PR sheet has
-  Open in Pull requests (feature on), which opens the same PR's page there; Back returns to the workspace. Resting on one (or focusing it) opens a popover
+  Open in Pull requests (feature on), which closes the sheet and opens the same PR's page; Back returns to the workspace. Resting on one (or focusing it) opens a popover
   against the link (`previewPlace`, invariant 1015): under it with its top on the link's bottom and its left edge on the
   link's, or above it when the room below is short, moved left only to stay in the window, so the pointer moves straight
   into it; it may cover the card's text. The popover shows the PR as this page shows it: repository and
   number with Open full page and the forge's icon, title and line, state, then `PrDetailBody` with the page's facts,
   read-only. It reads only once open, through the pane's read (`useDescription`), so it shares the pane's cache: a PR
-  previewed and then opened draws its detail at once. A plain press (feature on) opens the PR here; a PR the list holds
+  previewed and then opened draws its detail at once. A plain press (feature on) opens the PR in the panel beside the view ([below](#a-pr-beside-its-context)). Open full page, there or in the
+  preview, opens it here; a PR the list holds
   opens in the list's pane, any other in the same pane reading itself (`LinkedPane`, invariant 807), drawn at once from its key with Open on GitHub (or
   Graphite, when the pressed link was Graphite's, invariant 23's rule) in its head, then the pane itself once the read
   is in. The description's one request also carries the PR's title, state and list row (`ROW_FIELDS`, `rowNode`,
@@ -832,6 +832,22 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   no long-press, and the click after it is swallowed). The popover takes the link's font (it portals outside the app's
   root) and hands focus back after a hover open without scrolling. `client/pr-link-seam.tsx` is how kit, RichText and
   KeyboardRoom reach it without an import cycle (invariant 357). Feature off: links open the browser as before and nothing previews.
+- <a id="a-pr-beside-its-context"></a>**A PR beside its context** (`a-pr-opens-beside-its-context`; `client/pr-panel.tsx`, placement pure in
+  `shared/pr-panel.ts`). Anything in Follow-up that opens one PR's details calls `pressLink` (`client/pr-link.tsx`, or
+  `pressLinkSeam` where an import would cycle) or draws a `PrSheet`; both draw in the one panel, so a second PR takes
+  the first one's place. No code navigates to the page for one PR except Open full page, Open in Pull requests and
+  the reviewer picker's button. The panel has three shapes:
+  - **Docked**: a `KeyboardRoom` with room (Home, a workspace's tab) keeps the column the PR was opened from at its own
+    width, slides left when it must, and draws the panel at its right (`dockPlace`).
+  - **Floating**: a surface with no room of its own (the side panel, a chat card, the pill's popover, the sidebar)
+    mounts `PrPanelHost`, which draws the panel in a `Layer` beside what was pressed (`floatPlace`), with no dim: the
+    view under it stays live.
+  - **Sheet**: under 760 px, and on a phone, the host's modal over the view.
+
+  The view under it never unmounts. Close, Esc and the browser's Back (one history entry, a copy of the current one)
+  all put back its scroll positions and give focus back to what was pressed. Esc in a field of the panel stays the
+  field's. On the Pull requests page a link in a PR's description opens in the page's own pane, whose Close returns to
+  the PR it was read from. A surface with no host at all falls back to the page.
 - **Reviews on the description** (invariants 384, 385; `shared/pr-review.ts`, `server/pr-review.ts`,
   `client/pr-review.tsx`): on a GitHub PR, select text in the description (the pane and the workspace PR sheet, one
   `PrDetailBody`) and a **Comment** button shows at the end of the selection; `C` does the same. The composer opens under

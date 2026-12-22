@@ -1,0 +1,356 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Platform, View, useWindowDimensions } from "react-native";
+import { Layer } from "./layer";
+import { PrLinkTheme, type PrRoom } from "./pr-link-seam";
+import type { Theme } from "./kit";
+import { isLight, raised } from "./theme";
+import { dockPlace, floatPlace, COLUMN_MIN, PANEL_MIN, SHEET_BELOW, type Dock, type Float, type Span } from "../shared/pr-panel";
+
+/**
+ * One PR, open beside what the developer was reading (invariant `a-pr-opens-beside-its-context`): the store that holds
+ * the one open panel, and the surfaces that draw it. A press on a PR link (client/pr-link.tsx) and a workspace's PR
+ * sheet (client/pr-sheet.tsx) both open here.
+ *
+ * - A surface wide enough docks it on its right (`usePrRoom`, every KeyboardRoom with a theme). The view behind stays
+ *   mounted at the same place in the tree, so its filter, rows, folds and drafts are its own state all along; the pane
+ *   the press came from slides beside the panel at the width it had (`dockPlace`).
+ * - From a surface too narrow for that (the side panel, the sidebar, the pill, a chat card, a dialog) it floats beside
+ *   it in a Layer that lets the pointer through (`floatPlace`).
+ * - A phone, or a window under SHEET_BELOW, gets a sheet.
+ *
+ * One at a time: another PR replaces the content where it stands. Close, Esc and the browser's Back all end it, put the
+ * scrolls back and return focus to what opened it. With no surface on screen nothing opens, and the caller goes to the
+ * full page.
+ */
+export type PanelDraw = (p: { width: number; sheet: boolean; onClose: () => void }) => ReactNode;
+/** `label`: its accessible name. `own`: the caller draws its own sheet; the store only keeps it the one open. */
+export type PanelContent = { label: string; draw: PanelDraw; own?: boolean; closed?: () => void };
+
+type Rect = Span & { top: number; width: number };
+type El = {
+  parentElement?: El | null; isConnected?: boolean; scrollTop?: number; scrollLeft?: number; scrollHeight?: number; clientHeight?: number; scrollWidth?: number; clientWidth?: number; tagName?: string;
+  getBoundingClientRect(): Rect; getClientRects(): { length: number }; contains(n: unknown): boolean; closest(s: string): El | null; focus(o?: { preventScroll?: boolean }): void; querySelectorAll(s: string): ArrayLike<El>;
+};
+type Win = {
+  history?: { state: Record<string, unknown> | null; pushState(s: unknown, t: string, u: string): void; back(): void }; location?: { href: string };
+  document?: { activeElement: El | null; querySelectorAll(s: string): ArrayLike<El> };
+  addEventListener(t: string, f: (e: never) => void, capture?: boolean): void; removeEventListener(t: string, f: (e: never) => void, capture?: boolean): void;
+};
+type Host = { frame: () => El | null; room: boolean };
+type Open = { id: number; content: PanelContent; host: Host; opener: El | null; sheet: boolean; scrolls: { node: El; top: number; left: number }[] };
+
+const web = Platform.OS === "web";
+const win = () => (web ? globalThis as unknown as Win : undefined);
+/** The nearest one with a box of its own: Paseo wraps a plugin's chat rows in `display: contents`, which has none. */
+const boxed = (n: El | null): El | null => { while (n && (globalThis as { getComputedStyle?(n: unknown): { display: string } }).getComputedStyle?.(n).display === "contents") n = n.parentElement ?? null; return n; };
+const shown = (n: El | null | undefined) => !!n && n.getClientRects().length > 0;
+
+let open: Open | null = null;
+let ids = 0;
+const hosts: Host[] = [];
+const listeners = new Set<() => void>();
+const subscribe = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
+const set = (next: Open | null) => { open = next; listeners.forEach(f => f()); };
+let node: El | null = null;
+
+// ---------- what opened it ----------
+
+/** The last thing pressed, by pointer or key: a callback that carries no event (a card's row) still has its opener. */
+let pressed: El | null = null;
+/** The link whose hover preview is up (client/pr-link.tsx): a press inside the preview comes from that link. */
+let previewing: El | null = null;
+export const setPreviewing = (n: unknown) => { previewing = n as El | null; };
+/** True while focus goes back to the opener, so a link's focus doesn't open its preview over the view it returned to. */
+let returning = false;
+export const focusReturning = () => returning;
+const press = (e: { type: string; target: unknown }) => { pressed = e.type === "keydown" ? win()?.document?.activeElement ?? null : e.target as El | null; };
+function openerNow(): El | null {
+  if (!web || !pressed?.closest) return null;
+  const from = previewing && pressed.closest("[data-follow-pr-preview]") ? previewing : pressed;
+  return from.closest('a, button, [role="button"], [role="link"], [tabindex]') ?? from;
+}
+
+// ---------- open and close ----------
+
+/** The Pull requests page's own pane (client/prs.tsx): a link in it opens there, never in a second panel beside it. */
+let pane: ((key: string) => void) | null = null;
+export const setPrPane = (f: typeof pane) => { pane = f; };
+export function takenByPane(key: string): boolean {
+  if (!pane || !openerNow()?.closest('[data-testid="follow-up-pr-pane"]')) return false;
+  pane(key); return true;
+}
+
+/** A window with no room beside the view (or no DOM: a phone's app) shows a PR as a sheet. */
+const sheetWindow = (width: number) => !web || width < SHEET_BELOW;
+
+/** Opens `content` as the one PR panel. False with no surface to draw it: the caller goes to the full page. */
+export function openPanel(content: PanelContent): boolean {
+  const opener = openerNow();
+  const live = hosts.filter(h => !web || shown(h.frame()));
+  const inside = !!opener && !!node?.contains(opener);
+  const host = inside && open ? open.host : (opener && live.find(h => h.frame()?.contains(opener))) || live.at(-1);
+  if (!host) return false;
+  const was = open;
+  const sheet = sheetWindow((globalThis as { innerWidth?: number }).innerWidth ?? 0);
+  if (was && was.host === host) set({ ...was, content, sheet, opener: inside ? was.opener : opener });
+  else set({ id: ++ids, content, host, opener, sheet, scrolls: scrollsIn(host.frame()) });
+  if (was && was.content !== content) was.content.closed?.();
+  enterHistory();
+  return true;
+}
+
+/** Draws the same content again (a sheet's owner rendered): never opens one that closed. */
+function updatePanel(from: PanelContent, to: PanelContent): boolean {
+  if (open?.content !== from) return false;
+  set({ ...open, content: to }); return true;
+}
+
+/** Closes it (only `content`'s, when given); `after` runs once the browser's history is back where it was. */
+export function closePanel(content?: PanelContent, after?: () => void) {
+  if (!open || (content && open.content !== content)) { after?.(); return; }
+  const was = open;
+  set(null);
+  was.content.closed?.();
+  leaveHistory(after);
+}
+
+const close = () => closePanel();
+
+/** Every scroll under the surface that isn't at its start: a view that gave up width puts them back when it returns. */
+function scrollsIn(root: El | null): Open["scrolls"] {
+  if (!web || !root) return [];
+  return [...Array.from(root.querySelectorAll("*"))].filter(n => n.scrollTop || n.scrollLeft).map(n => ({ node: n, top: n.scrollTop ?? 0, left: n.scrollLeft ?? 0 }));
+}
+/** The view as it was: its scrolls, and focus on what opened the panel. */
+function restore(was: Open) {
+  if (!web) return;
+  const scroll = () => { for (const s of was.scrolls) { if (s.node.scrollTop !== s.top) s.node.scrollTop = s.top; if (s.node.scrollLeft !== s.left) s.node.scrollLeft = s.left; } };
+  scroll();
+  (globalThis as { requestAnimationFrame?(f: () => void): void }).requestAnimationFrame?.(scroll);
+  if (open || !was.opener?.isConnected) return;
+  returning = true;
+  try { was.opener.focus({ preventScroll: true }); } finally { returning = false; }
+}
+
+// ---------- the browser's Back ----------
+
+// The panel is one history entry over the same address, a copy of the router's own state with this mark. Back pops it
+// and ends the panel; the router never sees that pop, so the screen behind doesn't move. Closing pops it too.
+const MARK = "followUpPrPanel";
+let leaving: { after?: () => void } | null = null;
+let listening = false;
+let href = "";
+const marked = () => !!win()?.history?.state?.[MARK];
+function enterHistory() {
+  const w = win();
+  if (!w?.history || !w.location) return;
+  if (!listening) { listening = true; w.addEventListener("popstate", popped, true); }
+  href = w.location.href;
+  if (!marked()) w.history.pushState({ ...w.history.state, [MARK]: true }, "", href);
+}
+function leaveHistory(after?: () => void) {
+  if (!marked()) { after?.(); return; }
+  leaving = { after };
+  win()!.history!.back();
+}
+function popped(e: { stopImmediatePropagation(): void }) {
+  // Another PR opened while the last one's entry was going: it gets its own.
+  if (leaving) { const { after } = leaving; leaving = null; e.stopImmediatePropagation(); if (open) enterHistory(); after?.(); return; }
+  // Only the pop of the panel's own entry: one that left the screen is the router's.
+  if (!open || marked() || win()?.location?.href !== href || !shown(open.host.frame())) return;
+  e.stopImmediatePropagation();
+  const was = open; set(null); was.content.closed?.();
+}
+
+// ---------- Esc ----------
+
+/** Another layer over the panel (a menu, a picture, Paseo's own dialog) takes Esc first; one the opener sits in doesn't. */
+function covered(d: NonNullable<Win["document"]>): boolean {
+  return Array.from(d.querySelectorAll('[aria-modal="true"], [data-follow-up-layer]')).some(n => shown(n) && !n.contains(open?.opener) && !n.contains(node) && !node?.contains(n));
+}
+function escape(e: { key: string; target: unknown; defaultPrevented: boolean; preventDefault(): void; stopImmediatePropagation(): void }) {
+  const d = win()?.document;
+  if (e.key !== "Escape" || !d || !shown(node) || previewing || covered(d)) return;
+  // A field in the panel (a reviewer search) clears itself first.
+  if (node!.contains(e.target) && /^(INPUT|TEXTAREA)$/.test((e.target as El).tagName ?? "")) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  closePanel();
+}
+
+// ---------- the surfaces ----------
+
+/** The opener's box and its ancestors' up to `root`, inner first. */
+function boxesOf(opener: El | null, root: El | null): Rect[] {
+  const out: Rect[] = [];
+  for (let n = opener; n && n !== root; n = n.parentElement ?? null) { const b = n.getBoundingClientRect(); if (b.width) out.push(b); }
+  return out;
+}
+type Placed = { at: string } & ({ dock: Dock } | { float: Float });
+function arrange(o: Open, view: number): { dock: Dock } | { float: Float } {
+  const frame = o.host.frame();
+  if (o.host.room && frame && (!o.opener || !o.opener.isConnected || frame.contains(o.opener))) {
+    const f = frame.getBoundingClientRect();
+    const column = o.opener ? boxesOf(o.opener, frame).filter(b => b.width >= COLUMN_MIN && b.width + PANEL_MIN <= f.width).at(-1) : undefined;
+    const dock = dockPlace(f.width, column ? { left: column.left - f.left, right: column.right - f.left } : null);
+    if (dock) return { dock };
+  }
+  return { float: floatPlace(boxesOf(o.opener, null), view) };
+}
+
+function useHost(frame: { current: unknown }, room: boolean, on: boolean) {
+  const host = useMemo<Host>(() => ({ frame: () => frame.current as El | null, room }), [frame, room]);
+  useLayoutEffect(() => {
+    if (!on) return;
+    hosts.push(host);
+    const w = win();
+    if (hosts.length === 1 && w) { w.addEventListener("pointerdown", press, true); w.addEventListener("keydown", press, true); }
+    return () => {
+      hosts.splice(hosts.indexOf(host), 1);
+      if (!hosts.length && w) { w.removeEventListener("pointerdown", press, true); w.removeEventListener("keydown", press, true); pressed = null; }
+      // Its surface left the screen, so what it was beside did too.
+      if (open?.host === host) closePanel();
+    };
+  }, [host, on]);
+  const mine = useSyncExternalStore(subscribe, () => (open?.host === host ? open : null), () => null);
+  const view = useWindowDimensions();
+  const [width, setWidth] = useState(0);
+  const at = mine ? `${mine.id}:${view.width}:${width}` : "";
+  const [placed, setPlaced] = useState<Placed | null>(null);
+  // Measured from the view as it is without the panel, before the browser paints.
+  useLayoutEffect(() => { if (mine && !mine.sheet && !mine.content.own) setPlaced({ at, ...arrange(mine, view.width) }); }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
+  const last = useRef<Open | null>(null);
+  useLayoutEffect(() => {
+    if (mine) { last.current = mine; return; }
+    const was = last.current; last.current = null;
+    if (was) restore(was);
+  }, [mine]);
+  useEffect(() => {
+    const w = win();
+    if (!mine || mine.sheet || !w) return;
+    w.addEventListener("keydown", escape, true);
+    return () => w.removeEventListener("keydown", escape, true);
+  }, [!mine || mine.sheet]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A surface Paseo hides without unmounting takes its floating panel with it.
+  useEffect(() => {
+    const IO = (globalThis as { IntersectionObserver?: new (f: () => void) => { observe(n: unknown): void; disconnect(): void } }).IntersectionObserver;
+    const f = host.frame();
+    if (!mine || !web || !IO || !f) return;
+    const o = new IO(() => { if (open?.host === host && !host.room && !shown(host.frame())) closePanel(); });
+    o.observe(f);
+    return () => o.disconnect();
+  }, [!mine, host]); // eslint-disable-line react-hooks/exhaustive-deps
+  const place = placed && placed.at === at && mine && !mine.sheet && !mine.content.own ? placed : null;
+  const onLayout = useCallback((w: number) => { if (open?.host === host) setWidth(w); }, [host]);
+  return { mine, place, onLayout };
+}
+
+/** Every surface's root (KeyboardRoom) that brings a theme: it draws the panel, and gives it room when it is docked. */
+export function usePrRoom(frame: { current: unknown }, theme: Theme | undefined): PrRoom {
+  const { mine, place, onLayout } = useHost(frame, true, !!theme);
+  if (!theme) return { onLayout };
+  if (!mine || mine.content.own) return { onLayout };
+  if (mine.sheet) return { onLayout, panel: <PrLinkTheme theme={theme}>{mine.content.draw({ width: 390, sheet: true, onClose: close })}</PrLinkTheme> };
+  if (!place) return { onLayout };
+  if ("float" in place) return { onLayout, panel: <Floating theme={theme} open={mine} place={place.float} /> };
+  const d = place.dock;
+  return {
+    onLayout, frame: { overflow: "clip" } as object, content: { width: d.content, marginLeft: -d.shift },
+    panel: <PanelBox theme={theme} open={mine} style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: d.width, zIndex: 40, backgroundColor: theme.colors.surface0, borderLeftWidth: 1, borderLeftColor: theme.colors.border }} width={d.width} />,
+  };
+}
+
+/** The panel for a surface with no KeyboardRoom of its own (a chat card, the pill, the sidebar): always beside it. */
+export function PrPanelHost({ theme }: { theme: Theme }) {
+  const at = useRef<unknown>(null);
+  const setFrame = useCallback((n: View | null) => { at.current = boxed((n as unknown as El | null)?.parentElement ?? null); }, []);
+  const { mine, place } = useHost(at, false, true);
+  return <>
+    <View ref={setFrame} style={{ display: "none" }} />
+    {!mine || mine.content.own ? null
+      : mine.sheet ? <PrLinkTheme theme={theme}>{mine.content.draw({ width: 390, sheet: true, onClose: close })}</PrLinkTheme>
+      : place && "float" in place ? <Floating theme={theme} open={mine} place={place.float} /> : null}
+  </>;
+}
+
+/**
+ * A workspace's PR sheet (client/pr-sheet.tsx) in the one panel: its own body, drawn beside the view, redrawn as its
+ * owner renders. False where its owner draws its own sheet or dialog instead (a phone, a small window, no surface);
+ * even then it is the one PR open, so another PR replaces it and Back closes it. `key` null: closed.
+ */
+export function usePanelSlot(key: string | null, label: string, draw: PanelDraw, onClose: () => void): boolean {
+  const own = sheetWindow(useWindowDimensions().width);
+  const [stranded, setStranded] = useState(false);
+  const mine = useRef<PanelContent | null>(null);
+  const closed = useRef(onClose); closed.current = onClose;
+  const content = (): PanelContent => ({ label, draw, own, closed: () => { if (mine.current) { mine.current = null; closed.current(); } } });
+  useEffect(() => {
+    if (!key) return;
+    const c = content();
+    if (!openPanel(c)) { setStranded(true); return; }
+    mine.current = c; setStranded(false);
+    return () => { const was = mine.current; mine.current = null; if (was) closePanel(was); };
+  }, [key, own]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!mine.current || own) return; const next = content(); if (updatePanel(mine.current, next)) mine.current = next; });
+  return !own && !stranded;
+}
+
+function Floating({ theme, open: o, place }: { theme: Theme; open: Open; place: Float }) {
+  const c = theme.colors;
+  return <Layer animationType="none">
+    <PanelBox theme={theme} open={o} width={place.width} floating style={{ position: "absolute", top: 8, bottom: 8, left: place.left, width: place.width, overflow: "hidden", borderRadius: 10, backgroundColor: isLight(c) ? c.surface0 : c.surface1, ...raised(c),
+      boxShadow: [(raised(c) as { boxShadow?: string }).boxShadow, `0px 12px 32px rgba(0, 0, 0, ${isLight(c) ? 0.14 : 0.45})`].filter(Boolean).join(", ") } as object} />
+  </Layer>;
+}
+
+function PanelBox({ theme, open: o, width, floating = false, style }: { theme: Theme; open: Open; width: number; floating?: boolean; style: object }) {
+  const own = useRef<unknown>(null);
+  const setBox = useCallback((n: unknown) => {
+    own.current = n; node = n as El | null;
+    if (n && floating) { passThrough(n); withFont(fontOf(o.host.frame()))(n); }
+  }, [floating]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Keyboard and screen readers start in the panel; a press in it never reaches the list's own keys behind it.
+  useEffect(() => { (own.current as El | null)?.focus?.({ preventScroll: true }); }, [o.id]);
+  const keys = (e: { key: string; metaKey?: boolean; ctrlKey?: boolean; stopPropagation(): void }) => { if (e.key !== "Escape" && !e.metaKey && !e.ctrlKey) e.stopPropagation(); };
+  return <View ref={setBox as never} testID="follow-up-pr-panel" role={"dialog" as never} aria-label={o.content.label}
+    {...({ tabIndex: -1, onKeyDown: keys, dataSet: { followPrPanel: "1" } } as object)} style={[{ outlineStyle: "none" } as object, style]}>
+    <PrLinkTheme theme={theme}>{o.content.draw({ width, sheet: false, onClose: close })}</PrLinkTheme>
+  </View>;
+}
+
+// ---------- drawing outside the app's root (the panel's Layer, a link's preview) ----------
+
+/** The pointer passes through the Layer's page-wide shield to the page; only the element itself takes it. */
+export function passThrough(target: unknown) {
+  type N = { parentNode?: N | null; nodeName?: string; style?: Record<string, string> };
+  let n = (target as N | null)?.parentNode ?? null;
+  while (n && n.nodeName !== "BODY") { if (n.style) n.style.pointerEvents = "none"; n = n.parentNode ?? null; }
+  const self = target as N | null; if (self?.style) self.style.pointerEvents = "auto";
+}
+
+/** The surface's own font: a Layer portals outside the app's root, where text would fall back to the browser's serif. */
+export const fontOf = (n: unknown): string => web && n ? (globalThis as { getComputedStyle?(n: unknown): { fontFamily?: string } }).getComputedStyle?.(n)?.fontFamily ?? "" : "";
+/**
+ * A ref that puts the app's inherited text styles on the element (web): `font`, and a start alignment, since the portal
+ * otherwise inherits the modal's centred text (a fact's value drew in the middle of its row).
+ */
+export const withFont = (font: string) => (n: unknown) => {
+  const style = (n as { style?: { fontFamily?: string; textAlign?: string } } | null)?.style;
+  if (!style) return;
+  if (font) style.fontFamily = font;
+  style.textAlign = "start";
+  resetButtons();
+};
+/**
+ * react-native-web draws a Pressable with a button role as a <button>, whose browser default centres its text; the app
+ * resets that inside its root, which the portal is outside of (a fact's label and value drew centred in their row).
+ * One rule, added once, scoped to the preview, the sheet's body and the panel.
+ */
+let buttonsReset = false;
+function resetButtons() {
+  const d = (globalThis as { document?: { createElement?(t: string): { textContent: string; setAttribute(k: string, v: string): void }; head?: { appendChild(n: unknown): void } } }).document;
+  if (buttonsReset || !d?.createElement || !d.head) return;
+  buttonsReset = true;
+  const el = d.createElement("style"); el.setAttribute("data-follow-pr-preview-reset", "");
+  el.textContent = "[data-follow-pr-preview] button, [data-follow-pr-sheet] button, [data-follow-pr-panel] button { text-align: inherit; font: inherit; color: inherit; }";
+  d.head.appendChild(el);
+}

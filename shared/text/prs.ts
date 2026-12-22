@@ -8,6 +8,9 @@ export default texts(() => ({
       stats: ["Stats", "Tab on the Pull requests page's header: PR statistics."],
       issues: ["Issues", "Tab on the Pull requests page's header: issue triage (only while Issue triage is on)."],
     },
+    beside: {
+      close: ["Close {{noun}} {{ref}}", "Screen-reader label and tooltip of the X on a pull request's panel, which opens beside the view a PR link was pressed in. Closes the panel; the pull request itself stays open. {{noun}} is \"pull request\" or \"merge request\", {{ref}} its number, e.g. #142."],
+    },
     draftMark: ["Draft",
       "Muted label beside the draft pull request icon, wherever a draft PR shows: its row on the Pull requests page, its page's header, the hover preview of a PR link, and the PR chip on a workspace row. GitHub's own word for a PR not ready for review."],
     tipChecksPassed: ["Checks: {{passed}} passed",

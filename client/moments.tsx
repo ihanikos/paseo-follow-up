@@ -15,6 +15,7 @@ import { View } from "react-native";
 import { useLive, type LiveStore } from "./live";
 import { timelineSupported } from "./created";
 import { PrsCard } from "./card-prs";
+import { PrPanelHost } from "./pr-panel";
 import type { PrsBlock } from "../shared/cards";
 import { MOMENT_KIND, MOMENT_VERSION, momentCardSchema, momentLabel, momentView, type MomentCard, type MomentLive } from "../shared/moments";
 
@@ -59,7 +60,7 @@ function MomentCardView({ item, theme, layout, deps }: PluginTimelineItemProps<M
   // ended, so the card reads nothing (momentView).
   if ((card.kind === "card" && !cardsOn) || (card.kind === "chat-question" && !chatOn)) return null;
   // A card of Follow-up objects draws in place, live (docs/assistant-cards.md), instead of a link to the workspace view.
-  if (card.kind === "card" && card.prs?.length) return <PrsCard title={card.title} blocks={card.prs as PrsBlock[]} theme={theme} compact={layout.compact} deps={{ openPrs: deps.openPrs }} {...(card.workspaceId ? {} : { card: card.id })} />;
+  if (card.kind === "card" && card.prs?.length) return <><PrPanelHost theme={theme} /><PrsCard title={card.title} blocks={card.prs as PrsBlock[]} theme={theme} compact={layout.compact} deps={{ openPrs: deps.openPrs }} {...(card.workspaceId ? {} : { card: card.id })} /></>;
   const request = card.kind === "chat-question" ? requests.find(r => r.id === card.requestId) ?? null : null;
   const live: MomentLive = card.kind === "chat-question" ? { request, newView } : { workspace: workspace as MomentLive["workspace"], newView };
   const view = momentView(card, live);
@@ -75,12 +76,12 @@ function MomentCardView({ item, theme, layout, deps }: PluginTimelineItemProps<M
   };
   const open = view.opens === "answer" ? toggle : target && workspaceOf ? () => deps.open(workspaceOf, target, layout.compact) : null;
   const answerStyle = { color: c.foreground, fontSize: layout.compact ? 14 : 13, lineHeight: layout.compact ? 21 : 19 };
-  return <TimelineCard theme={theme} compact={layout.compact} glyph={<Icon name={GLYPH[card.kind]} size={15} color={view.tone === "warning" ? c.statusWarning : c.foregroundMuted} />}
+  return <><PrPanelHost theme={theme} /><TimelineCard theme={theme} compact={layout.compact} glyph={<Icon name={GLYPH[card.kind]} size={15} color={view.tone === "warning" ? c.statusWarning : c.foregroundMuted} />}
     title={view.title} titleRich strong={!!open} edge={view.tone === "warning" ? withAlpha(c.statusWarning, 0.55) : null} word={view.word} wordColor={tone} meta={view.meta} onPress={open} label={momentLabel(view)} hint={view.opens ? hints(tr)[view.opens] : undefined}
     expanded={view.opens === "answer" ? expanded : undefined}
     after={view.opens === "answer" && expanded && request?.answer ? <View style={{ borderLeftWidth: 2, borderLeftColor: withAlpha(c.foregroundMuted, 0.4), paddingLeft: 10 }}><AnswerText theme={theme} style={answerStyle}>{request.answer}</AnswerText></View> : null}>
     {!!view.answer && !expanded && <RichText plain numberOfLines={2} style={{ color: c.foreground, fontSize: 12, lineHeight: 17, marginTop: 4 }}>{view.answer}</RichText>}
-  </TimelineCard>;
+  </TimelineCard></>;
 }
 
 /** The renderer; the transform is client/chat.tsx's one tool_call transformer (`followChatItem`). */

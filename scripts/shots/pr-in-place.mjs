@@ -1,0 +1,208 @@
+// --only pr-in-place: a specific PR opens beside what the developer was reading, and closing it changes nothing there
+// (invariant `a-pr-opens-beside-its-context`).
+import * as fs from "node:fs/promises";
+import { join } from "node:path";
+import { homeRow, openHomeRow } from "../ui-home.mjs";
+
+/** The screenshot script's helpers and run state (scripts/screenshots.mjs `kit`), set before the scene runs. */
+let kit;
+
+const PR = 2210, URL_OF = n => `https://github.com/example/app/pull/${n}`;
+const NOTE = ["The delivery worker retries a failed webhook with backoff, and the settings page has to say for how long.",
+  "Support asked for three days, because a customer's endpoint can stay down over a weekend.",
+  "The queue keeps a delivery for a week, so either choice fits.",
+  "Dana's review asks the same question in its second thread, and the pull request changes the queue's dead-letter rule too."].join("\n\n");
+const TITLE = "Delivery retry window", PROMPT = "Decide how long failed webhook deliveries retry.";
+const CARD = { id: "retry-prs", title: "The retry pull requests", blocks: [{ type: "prs", id: "retry", keys: ["example/app#2215", "example/app#2207"], action: "add_reviewers" }] };
+
+export default {
+  names: ["pr-in-place"],
+  review: true,
+  traits: ["prs-api"],
+  init: k => { kit = k; },
+  states: () => [
+    { key: "ip-window", title: TITLE, minute: 188, prompt: PROMPT, flag: false,
+      steps: [kit.rpc("follow.enroll", { goal: "Retry failed deliveries with backoff" }), kit.rpc("follow.register-pr", { repo: "example/app", number: PR, stack: "Webhook retries" }),
+        kit.rpc("follow.ask-question", { title: "Retry for 24 or 72 hours?", question: `Failed deliveries retry with backoff. Stop after 24 hours, or keep going for 72? ${URL_OF(2201)} moves other writes to the same queue.`, background: NOTE, pr: `example/app#${PR}`, recommend: "B",
+          options: [{ letter: "A", label: "Stop after 24 hours", consequence: "The queue stays short" }, { letter: "B", label: "Keep going for 72 hours", consequence: "Covers a weekend outage" }] }),
+        { item: { type: "tool_call", callId: "ip-card", name: "mcp__paseo__follow_show_card", status: "completed", error: null, detail: { type: "unknown", input: CARD, output: { output: { workspaceId: null, id: CARD.id, shown: true, blocks: 1, bytes: 300, notes: [] } } } } },
+        kit.msg("Opened example/app#2210; one question on the retry window.")] },
+  ],
+  pulls: () => ({ [PR]: { repo: "example/app", title: "Retry failed webhook deliveries with backoff", state: "OPEN", author: "dana-l", reviewers: ["ravi-k"],
+    checks: ["test", "lint"].map(name => ({ __typename: "CheckRun", name, status: "COMPLETED", conclusion: "SUCCESS" })) } }),
+  run: ctx => prInPlaceShots(ctx),
+};
+
+const visible = l => l.filter({ visible: true }).first();
+const panelOf = page => visible(page.getByTestId("follow-up-pr-panel"));
+const check = (ok, what) => { if (!ok) throw new Error(what); };
+
+/** What must be the same after the panel closes: where every list is scrolled, the picked row and filter, the note, the draft. */
+const place = page => page.evaluate(() => {
+  const shown = n => n.getClientRects().length > 0;
+  return {
+    path: location.pathname,
+    scrolls: [...document.querySelectorAll("*")].filter(n => n.scrollTop > 0 && shown(n) && !n.closest('[data-testid="follow-up-pr-panel"]')).map(n => [n.getAttribute("data-testid") ?? n.tagName, Math.round(n.scrollTop)]),
+    picked: [...document.querySelectorAll('[aria-selected="true"], [aria-pressed="true"], [aria-current]')].filter(n => shown(n) && !n.closest('[data-testid="follow-up-pr-panel"]')).map(n => n.getAttribute("aria-label") ?? n.innerText),
+    drafts: [...document.querySelectorAll("textarea, input")].filter(n => shown(n) && n.value).map(n => n.value),
+  };
+});
+
+async function prInPlaceShots({ shoot, call, seeded, billing, out }) {
+  const { PHONE, openChat, openHome } = kit;
+  const results = [];
+  const wid = seeded.workspaces.find(w => w.key === "ip-window").workspaceId;
+  const questionOpen = async () => (await call("follow.get", { workspaceId: wid })).questions.some(q => q.state === "open");
+  const about = page => visible(page.getByRole("link", { name: /#2210/ }).filter({ hasText: "#2210" }));
+  const reach = async (page, vp) => {
+    await page.setViewportSize(vp); await openHome(page);
+    if (vp.width >= 768) {
+      // A filtered, scrolled list with the row picked, its note unfolded and a reply half written.
+      await visible(page.getByRole("toolbar", { name: "Status", exact: true }).getByRole("button", { name: /need/i })).click();
+      await homeRow(page, TITLE);
+    }
+    await openHomeRow(page, TITLE);
+    await about(page).waitFor({ timeout: 60_000 });
+    const more = visible(page.getByRole("button", { name: /^Show all of Q\d+'s note/ }));
+    if (await more.count()) await more.click();
+    await page.getByText("dead-letter rule too").filter({ visible: true }).first().waitFor();
+    await visible(page.getByText("Something else", { exact: true })).click();
+    await visible(page.locator('textarea[aria-label*="nswer"]')).fill("72 hours, but only if");
+  };
+  const SHORT = { width: 1440, height: 620 };
+
+  await shoot("pr-in-place-about", SHORT, "light", async page => {
+    page.keepFocus = true;
+    await reach(page, SHORT);
+    // The list scrolls under the row it opened.
+    await page.evaluate(() => { for (const n of document.querySelectorAll("*")) if (n.scrollHeight > n.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(n).overflowY) && n.getClientRects().length) n.scrollTop = 30; });
+    await about(page).scrollIntoViewIfNeeded(); await page.waitForTimeout(400);
+    const before = await place(page);
+    check(before.scrolls.length > 0 && before.drafts.length > 0, `the fixture is not scrolled with a draft: ${JSON.stringify(before)}`);
+    await about(page).click(); await page.waitForTimeout(1500);
+    const at = await page.evaluate(() => location.pathname);
+    check(at === before.path, `About #${PR} left Follow-up Home for ${at}`);
+    const panel = panelOf(page);
+    await panel.waitFor({ timeout: 10_000 });
+    await panel.getByText(`example/app #${PR}`).first().waitFor();
+    const [pb, ask] = [await panel.boundingBox(), await visible(page.getByText("Keep going for 72 hours")).boundingBox()];
+    check(ask && ask.x + ask.width <= pb.x + 1, `the panel covers the question: ${JSON.stringify({ pb, ask })}`);
+    await panel.getByRole("tab", { name: /^Files/ }).click();
+    await page.waitForTimeout(600);
+    await shoot.now("pr-in-place-open", page, "light");
+    await page.keyboard.press("Escape");
+    await panel.waitFor({ state: "hidden" }); await page.waitForTimeout(500);
+    const after = await place(page);
+    check(JSON.stringify(after) === JSON.stringify(before), `closing changed the view:\n${JSON.stringify(before)}\n${JSON.stringify(after)}`);
+    check(await page.evaluate(() => /#2210/.test(document.activeElement?.textContent ?? "")), "focus did not return to the About link");
+    check(await questionOpen(), "opening the PR answered or dismissed the question");
+    results.push({ shot: "about", ok: true, before, after });
+  }, { noWide: true });
+
+  const box = async l => { const b = await l.boundingBox(); if (!b) throw new Error("not on screen"); return b; };
+  const beside = async (page, what, within) => {
+    const panel = panelOf(page); await panel.waitFor({ timeout: 15_000 }); await page.waitForTimeout(500);
+    check(await page.getByTestId("follow-up-pr-panel").filter({ visible: true }).count() === 1, `${what}: one panel`);
+    const p = await box(panel), v = await box(within), vp = page.viewportSize();
+    check(p.x + p.width <= v.x + 1 || v.x + v.width <= p.x + 1, `${what}: the panel covers what it was opened from: ${JSON.stringify({ p, v })}`);
+    check(p.x >= 0 && p.x + p.width <= vp.width + 1, `${what}: the panel leaves the window: ${JSON.stringify(p)}`);
+    return panel;
+  };
+  const focused = page => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent ?? "");
+  const other = page => visible(page.locator(`a[href="${URL_OF(2201)}"]`));
+  const WIDE = { width: 1440, height: 900 };
+
+  // Another PR takes the panel's place; Close and the browser's Back both return; the full page is its own action.
+  await shoot("pr-in-place-replace", WIDE, "dark", async page => {
+    page.keepFocus = true;
+    await reach(page, WIDE);
+    await about(page).scrollIntoViewIfNeeded(); await page.waitForTimeout(400);
+    const before = await place(page);
+    await about(page).click(); await panelOf(page).getByText(`example/app #${PR}`).first().waitFor();
+    await other(page).click(); await panelOf(page).getByText("example/app #2201").first().waitFor();
+    await beside(page, "replaced", other(page));
+    await panelOf(page).getByRole("tab", { name: /^Conversation/ }).click(); await page.waitForTimeout(600);
+    await shoot.now("pr-in-place-conversation", page, "dark");
+    check(!await panelOf(page).getByText(`example/app #${PR}`).count(), "the first PR is still in the panel");
+    await panelOf(page).getByRole("button", { name: "Close pull request #2201" }).click();
+    await panelOf(page).waitFor({ state: "hidden" }); await page.waitForTimeout(500);
+    check(JSON.stringify(await place(page)) === JSON.stringify(before), `Close changed the view:\n${JSON.stringify(before)}\n${JSON.stringify(await place(page))}`);
+    await about(page).focus(); await page.keyboard.press("Enter"); await panelOf(page).waitFor();
+    await page.goBack(); await panelOf(page).waitFor({ state: "hidden" }); await page.waitForTimeout(500);
+    check(JSON.stringify(await place(page)) === JSON.stringify(before), `Back changed the view:\n${JSON.stringify(before)}\n${JSON.stringify(await place(page))}`);
+    check(/#2210/.test(await focused(page)), "Back did not return focus to the About link");
+    await about(page).click(); await panelOf(page).getByRole("button", { name: "Open full page" }).click();
+    await page.waitForFunction(from => location.pathname !== from, before.path, { timeout: 20_000 });
+    await visible(page.getByTestId("follow-up-pr-pane")).waitFor({ timeout: 60_000 });
+    await page.goBack(); await about(page).waitFor({ timeout: 30_000 });
+    check((await place(page)).path === before.path && !await panelOf(page).isVisible(), "Back from the full page did not return to Home");
+    await about(page).click(); await panelOf(page).waitFor(); await page.waitForTimeout(1200);
+    results.push({ shot: "replace", ok: true });
+  }, { noWide: true });
+
+  await shoot("pr-in-place-2000", { width: 2000, height: 1100 }, "light", async page => {
+    page.keepFocus = true;
+    await reach(page, { width: 2000, height: 1100 });
+    await about(page).click(); await beside(page, "2000 px", about(page)); await page.waitForTimeout(1200);
+    results.push({ shot: "2000", ok: true });
+  }, { noWide: true });
+
+  await shoot("pr-in-place-phone", PHONE, "dark", async page => {
+    await reach(page, PHONE);
+    const before = await place(page);
+    await about(page).click(); await panelOf(page).getByText(`example/app #${PR}`).first().waitFor({ timeout: 15_000 });
+    check(await page.evaluate(() => location.pathname) === before.path, "a phone's tap left Home");
+    await page.goBack(); await panelOf(page).waitFor({ state: "hidden" }); await page.waitForTimeout(600);
+    const after = await place(page);
+    check(after.path === before.path && JSON.stringify(after.drafts) === JSON.stringify(before.drafts), `Back changed the phone's view: ${JSON.stringify({ before, after })}`);
+    await about(page).click(); await panelOf(page).waitFor(); await page.waitForTimeout(1500);
+    results.push({ shot: "phone", ok: true });
+  }, { noWide: true });
+
+  // The side panel beside a chat: too narrow to dock in, so the panel floats beside it.
+  await shoot("pr-in-place-side-panel", WIDE, "light", async page => {
+    page.keepFocus = true;
+    await page.setViewportSize(WIDE); await openHome(page); await openChat(page, TITLE, PROMPT);
+    await page.keyboard.press("Control+k"); await page.keyboard.type("Follow-up: open in the side panel");
+    await page.getByText("Follow-up: open in the side panel").first().waitFor(); await page.keyboard.press("Enter");
+    const side = visible(page.locator('[data-testid="follow-up-view-panel"], [data-testid="follow-up-view-panel-in-tab"]')); await side.waitFor({ timeout: 60_000 });
+    const link = visible(side.getByRole("link", { name: /2210/ }).or(side.getByRole("button", { name: /2210/ }))); await link.waitFor({ timeout: 30_000 });
+    const path = (await place(page)).path;
+    await link.click(); await beside(page, "side panel", side); await page.waitForTimeout(1000);
+    await shoot.now("pr-in-place-side-panel-open", page, "light");
+    await page.keyboard.press("Escape"); await panelOf(page).waitFor({ state: "hidden" });
+    check((await place(page)).path === path && await side.isVisible(), "closing left the side panel");
+    results.push({ shot: "side-panel", ok: true });
+  }, { noWide: true });
+
+  // A card in the chat, whose rows had their own way to the Pull requests page.
+  await shoot("pr-in-place-chat-card", WIDE, "light", async page => {
+    page.keepFocus = true;
+    await page.setViewportSize(WIDE); await openHome(page); await openChat(page, TITLE, PROMPT);
+    const card = visible(page.getByTestId("follow-up-prs-card")); await card.waitFor({ timeout: 60_000 });
+    const path = (await place(page)).path;
+    const row = visible(card.getByRole("link", { name: /2215/ })); await row.click();
+    const panel = await beside(page, "chat card", row); await panel.getByText("example/app #2215").first().waitFor(); await page.waitForTimeout(1000);
+    await shoot.now("pr-in-place-chat-card-open", page, "light");
+    await page.keyboard.press("Escape"); await panel.waitFor({ state: "hidden" });
+    check((await place(page)).path === path && await card.isVisible() && /2215/.test(await focused(page)), "closing did not return to the card's row");
+    results.push({ shot: "chat-card", ok: true });
+  }, { noWide: true });
+
+  // The composer's pill: its popover stays while the PR is read, clicks in the panel included.
+  await shoot("pr-in-place-pill", WIDE, "light", async page => {
+    page.keepFocus = true;
+    await page.setViewportSize(WIDE); await openHome(page); await openChat(page, "Billing retries", billing.prompt);
+    await page.getByRole("button", { name: /^Follow-up · / }).last().click();
+    const pop = page.getByTestId("follow-up-pill-popover").filter({ visible: true }).last(); await pop.waitFor({ timeout: 30_000 });
+    const row = visible(pop.getByRole("button", { name: /#14[23]/ }).or(pop.getByRole("link", { name: /#14[23]/ }))); await row.click();
+    const panel = await beside(page, "pill", row); await panel.getByText(/#14[23]/).first().click(); await page.waitForTimeout(800);
+    check(await pop.isVisible() && await panel.isVisible(), "a click in the panel closed the pill's popover");
+    await shoot.now("pr-in-place-pill-open", page, "light");
+    await page.keyboard.press("Escape"); await panel.waitFor({ state: "hidden" });
+    check(await pop.isVisible(), "Esc closed the popover with the panel");
+    results.push({ shot: "pill", ok: true });
+  }, { noWide: true });
+
+  await fs.writeFile(join(out, "pr-in-place.json"), JSON.stringify(results, null, 2));
+}

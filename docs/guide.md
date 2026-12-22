@@ -159,6 +159,10 @@ The bar above the message box (the pill) shows what needs you in the chat you're
 Tap a PR (on desktop, its segment in the stack bar too) for its checks, reviewers and Merge. When Merge isn't available yet, the
 sheet says what it's waiting for. Follow-up never merges on its own, and Merge checks the stack again first.
 
+A PR link anywhere in Follow-up, such as the About link on a question, opens that PR beside what you were reading:
+its description, review conversation, checks and files. Close it, press Esc or go Back, and you're where you were, with
+your typed reply still there. Open full page takes it to Pull requests, and Cmd/Ctrl-click opens the browser.
+
 <img alt="The PR sheet for a PR whose required test check failed" src="screenshots/follow-up-pr-sheet.png">
 
 ### Summary and linked items
