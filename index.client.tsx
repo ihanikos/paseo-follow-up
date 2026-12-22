@@ -16,6 +16,7 @@ import { requestSearch } from "./client/search-focus";
 import { contributeNewRow } from "./client/new-entry";
 import { contributeCatchUpRow } from "./client/sidebar-rows";
 import { bindOpenPrPage, pressLink } from "./client/pr-link";
+import { withPrPanel } from "./client/pr-panel";
 import { linkParams } from "./shared/pr-link";
 import { contributePrsRow, prsEntryShown, prsNoun, PRS_SCREEN, subscribePrsNoun, subscribePrsOffered } from "./client/prs-entry";
 import { PrsPage } from "./client/prs";
@@ -127,7 +128,7 @@ export default function contribute(host: PluginClientContext) {
   // The phone app's own recorder, when Paseo gives plugins one (proposed in getpaseo/paseo#13375): boxes get a mic there.
   detectHostRecorder(scaled);
   const visibility = withButtonVisibility(scaled);
-  const client = visibility.client;
+  const client = withPrPanel(visibility.client);
   const openPanel = (workspaceId: string) => client.openPanel(VIEW, { workspaceId, location: "workspace" });
   // Beside a chat the view docks in the side panel instead (invariant 135, rowOpenSteps).
   const dockSide = (workspaceId: string) => client.openPanel(PANEL, { workspaceId, location: "explorer" });

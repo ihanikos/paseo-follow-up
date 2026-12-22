@@ -840,7 +840,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   - **Docked**: a `KeyboardRoom` with room (Home, a workspace's tab) keeps the column the PR was opened from at its own
     width, slides left when it must, and draws the panel at its right (`dockPlace`).
   - **Floating**: a surface with no room of its own (the side panel, a chat card, the pill's popover, the sidebar)
-    mounts `PrPanelHost`, which draws the panel in a `Layer` beside what was pressed (`floatPlace`), with no dim: the
+    mounts `PrPanelHost` (every chat row gets one from `withPrPanel`), which draws the panel in a `Layer` beside what was pressed (`floatPlace`), with no dim: the
     view under it stays live.
   - **Sheet**: under 760 px, and on a phone, the host's modal over the view.
 

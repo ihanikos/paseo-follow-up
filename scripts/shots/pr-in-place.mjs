@@ -186,6 +186,10 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
     await shoot.now("pr-in-place-chat-card-open", page, "light");
     await page.keyboard.press("Escape"); await panel.waitFor({ state: "hidden" });
     check((await place(page)).path === path && await card.isVisible() && /2215/.test(await focused(page)), "closing did not return to the card's row");
+    // The question's own card in the chat: its About link stays in the chat too.
+    await about(page).click(); const asked = await beside(page, "chat question", about(page)); await asked.getByText(`example/app #${PR}`).first().waitFor();
+    check((await place(page)).path === path, "the chat's About link left the chat");
+    await page.keyboard.press("Escape"); await asked.waitFor({ state: "hidden" });
     results.push({ shot: "chat-card", ok: true });
   }, { noWide: true });
 
