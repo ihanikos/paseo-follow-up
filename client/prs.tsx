@@ -32,6 +32,7 @@ import { changeNoun, copyLinks, forgeOf, parsePrKey, refOf, prRef, prUrl, repoOf
 import { prBatchRpc, prInboxRpc, prSeenRpc, setPrSectionsRpc } from "../shared/contracts";
 import { Field } from "./field";
 import { QueryField } from "./home-chrome";
+import { usePageFind } from "./page-find";
 import { RowMenu, useRowMenuTrigger, type DomNode, type MenuAnchor, type RowMenuOpen } from "./row-menu";
 import { copyPrLink, copyStack, runPrAction, runSectionAction } from "./row-actions";
 import { applySectionOp, checkSection, filtersChanged, SECTION_WORDS, sectionMenu, sectionTally, type SectionOp } from "../shared/pr-sections";
@@ -152,6 +153,8 @@ type PrsPageProps = { theme: Theme; compact: boolean; params: PrsParams; deps: P
 /** The Pull requests pane's narrowest width, and the list's beside it (px). */
 const PR_PANE_MIN_PX = 360;
 const PR_LIST_MIN_PX = 380;
+/** The list | PR split; its side is where ⌘F stays the browser's find (findOwner). */
+const SPLIT_ID = "follow-up-prs-split";
 
 export function PrsPage(props: PrsPageProps) {
   const fleet = usePrsFleet(props.deps.copies ?? NO_COPIES, props.deps.lead ?? null);
@@ -225,7 +228,8 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet }: PrsPageProp
   // "/" searches the page (invariant 379): every section keeps its matches, in place, and its count follows.
   const [search, setSearch] = useState(""); const [searching, setSearching] = useState(false);
   const searchRef = useRef<import("react-native").TextInput | null>(null);
-  const openSearch = () => { setSearching(true); searchRef.current?.focus(); };
+  // Open already: the caret goes back to it with its words selected, so typing starts a new search.
+  const openSearch = () => { setSearching(true); const field = searchRef.current as unknown as { focus(): void; select?(): void } | null; field?.focus(); field?.select?.(); };
   // The worker's read carries whom Add reviewers asks (invariant 395), so the row names who the click asks.
   const read = useMemo(() => buildInbox(v ? { ...inboxInputOf(v, now), repo } : { prs: [], logins: [], now, repo }), [v, now, repo]);
   // Group by stack (docs/prs.md#group-by-stack), kept per developer like the page's other view choices (invariant 500).
@@ -491,6 +495,10 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet }: PrsPageProp
       }
     },
   });
+  // ⌘F / Ctrl+F opens the search too, wherever the list is drawn (a narrow window's as well).
+  usePageFind(on && view === "list" && !!v && pageOffered(v) && inbox.rows.size > 0 && !(compact && params.item), {
+    root: () => rootRef.current, field: () => searchRef.current, pane: `${SPLIT_ID}-side`, onFind: openSearch,
+  });
   const sheet = keysOpen && listOn ? <KeysSheet theme={theme} label={`${inbox.noun.Many} keys`} keyWidth={84} onClose={() => setKeysOpen(false)} sections={prsKeysSheet({
     rows: drawn().length || [...inbox.rows.values()].length, sections: new Set(drawn().map(r => r.section)).size, pane: !!open, selected: selected.length,
     merge: keyMerge, approve: keyApprove, cursor, quote: quoting, graphite: !!copyTarget()?.github,
@@ -568,7 +576,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet }: PrsPageProp
   const bar = selected.length > 0 ? <BatchBar ctx={ctx} onClear={() => { clearSelection(); if (compact) setSelecting(false); }} /> : null;
   const focusLine = focus ? <FocusLine theme={theme} compact={compact} name={inbox.sections.find(s => s.id === focus)?.name ?? ""} onClear={() => setFocus(null)} /> : null;
 
-  if (compact) return <View style={{ flex: 1, backgroundColor: c.surface0 }}>
+  if (compact) return <View ref={rootRef} style={{ flex: 1, backgroundColor: c.surface0 }}>
     <ScrollView {...moves.props} style={[STABLE_GUTTER, { flex: 1 }]} contentContainerStyle={{ paddingBottom: bar ? 168 : 48 }}>
       {header}
       {searchLine}
@@ -601,7 +609,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet }: PrsPageProp
   return <View ref={rootRef} style={{ flex: 1, backgroundColor: c.surface0 }} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}>
     {side
       ? <DisplaySplit theme={theme} main={list(true)} side={side} field="prs_pane_fraction" state={split}
-        defaultFraction={prPaneFraction} minSide={PR_PANE_MIN_PX} minMain={PR_LIST_MIN_PX} label={`Resize the ${inbox.noun.one} pane`} testID="follow-up-prs-split" />
+        defaultFraction={prPaneFraction} minSide={PR_PANE_MIN_PX} minMain={PR_LIST_MIN_PX} label={`Resize the ${inbox.noun.one} pane`} testID={SPLIT_ID} />
       : <View style={{ flex: 1, flexDirection: "row" }}>
         {!empty && <SectionsColumn ctx={ctx} focus={focus} onFocus={setFocus} />}
         {list(false)}
@@ -720,7 +728,7 @@ function PageHeader({ ctx, group, view, meta, warn, repo, onRepo, deps, statsRep
   return <View style={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 10, gap: 8 }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
       <Text accessibilityRole="header" numberOfLines={1} style={[t.headline, { flex: 1, minWidth: 0 }]}>{view === "stats" ? `${noun} · Stats` : view === "issues" ? tr("issues.title") : noun}</Text>
-      {view === "list" && inbox.rows.size > 0 && <IconButton theme={theme} icon="Search" label="Search (/)" onPress={onSearch} />}
+      {view === "list" && inbox.rows.size > 0 && <IconButton theme={theme} icon="Search" label={`Search (${keyLabel("⌘F", isMac())} or /)`} onPress={onSearch} />}
       {view === "list" && onKeys && <IconButton theme={theme} icon="Keyboard" label="Keys (S)" onPress={onKeys} />}
       {view === "list" && <IconButton theme={theme} icon="RefreshCw" label={`Read ${inbox.noun.site} now`} spinning={refreshing} disabled={refreshing} onPress={onRefresh} />}
       <IconButton theme={theme} icon="Settings" label={`${noun} settings`} onPress={() => deps.openSettings?.()} />
