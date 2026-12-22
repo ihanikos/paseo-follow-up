@@ -6,6 +6,7 @@ import { useKept } from "./kept";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useGrowHeight } from "./grow";
 import { Platform, View, useWindowDimensions, type ViewStyle } from "react-native";
+import { CopyButton } from "./copy-text";
 import { Pressable, Text } from "./text";
 import { type PluginHostProps } from "@getpaseo/plugin/client";
 import { useRoutedRpc as useRpc } from "./fleet";
@@ -280,7 +281,10 @@ function Preview({ plan, overrides, setOverrides, c, compact, busy, catalog, loa
         <ScrollView style={{ maxHeight: compact ? 320 : 280 }} nestedScrollEnabled>
           <Text selectable style={{ color: c.foreground, fontSize: 12, lineHeight: 18, fontFamily: MONO }}>{plan.instructions}</Text>
         </ScrollView>
-        <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>Follow-up then adds its usual workspace instructions.</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text style={{ flex: 1, color: c.foregroundMuted, fontSize: 12 }}>Follow-up then adds its usual workspace instructions.</Text>
+          <CopyButton text={plan.instructions} colors={c} compact={compact} />
+        </View>
       </View>}
       {open === "note" || overrides.note ? <ImageField model={img} theme={{ colors: c }} compact={compact} row={compact}><DictatedField theme={{ colors: c } as Theme} compact={compact} multiline autoFocus={open === "note"} value={overrides.note ?? ""} onChangeText={note => set({ note })} placeholder="A note for the agent" placeholderTextColor={c.foregroundMuted} accessibilityLabel="Note for the agent"
         style={{ minHeight: 64, borderWidth: 1, borderColor: c.border, borderRadius: 8, padding: 10, color: c.foreground, backgroundColor: c.surface0, fontSize: 13, textAlignVertical: "top" }} /></ImageField>

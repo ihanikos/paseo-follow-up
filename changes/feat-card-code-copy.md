@@ -1,0 +1,1 @@
+- Code blocks on cards now have a **Copy** button that takes the whole block. Selecting by hand no longer picks up the line numbers.

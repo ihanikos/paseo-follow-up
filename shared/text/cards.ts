@@ -47,6 +47,13 @@ export default texts(() => ({
       opensIt: ["opens it",
         "Screen-reader end of a card row's name (\"Both layouts, 1 image, opens it\") when pressing it opens the card."],
     },
+    code: {
+      copy: ["Copy", "Button on a code block an agent put on a card, and under other monospace text. Copies all of it."],
+      copied: ["Copied", "Any copy button for a moment after it copied; keep it short."],
+      failed: ["Couldn't copy", "Toast when the clipboard refused."],
+      copyPath: ["Copy path {{path}}", "Accessible name of a code block's file path, which copies the path and not the code. {{path}}: src/menu.ts:10-12."],
+      pathCopied: ["Path copied", "Toast after copying a code block's file path."],
+    },
     iconLabel: {
       closeImage: ["Close image",
         "Hover, long-press and screen-reader name of the X on the full-window image viewer."],

@@ -14,6 +14,7 @@ import { errorText } from "../shared/errors";
 import { CONNECTORS_URL, EXPLAIN_FOOT, signInButtons, stateInline, VALUE_LINES, VALUE_MORE_FROM, type SetupCard } from "../shared/source-setup";
 import { Button, IconButton, Switch, text, type Theme } from "./kit";
 import { Field } from "./field";
+import { CopyButton } from "./copy-text";
 import { Pressable, Text } from "./text";
 import { openLinkQuietly } from "./open-link";
 import { withAlpha, type Colors } from "./theme";
@@ -127,6 +128,7 @@ function Line({ c, compact, name, via, state, tone, detail, more }: { c: Colors;
       {!!more && <Toggle c={c} open={details} label="Details" openLabel="Hide details" onPress={() => setDetails(v => !v)} />}
       {!!more && details && <View style={{ padding: 8, borderRadius: 6, backgroundColor: c.surface2 }}>
         <Text selectable style={[t.small, { fontFamily: mono }, breaksAll]}>{more}</Text>
+        <View style={{ flexDirection: "row", justifyContent: "flex-end" }}><CopyButton text={more} colors={c} compact={compact} /></View>
       </View>}
     </View>
   </View>;
@@ -183,6 +185,7 @@ function ConnectCard({ card, c, compact }: { card: Extract<SetupCard, { kind: "c
   return <Frame c={c} compact={compact} icon="FilePen" title={`Connect ${card.name}`}>
     <View style={{ backgroundColor: c.surface0, borderRadius: 6, borderWidth: 1, borderColor: c.border, padding: 10 }}>
       <Text selectable style={{ fontFamily: mono, fontSize: 12, lineHeight: 18, color: c.foreground }}>{card.command}</Text>
+      <View style={{ flexDirection: "row", justifyContent: "flex-end" }}><CopyButton text={card.command} colors={c} compact={compact} /></View>
     </View>
     <Text style={t.meta}>{`Changes your Claude Code settings: ${card.scope}. Nothing is read until you turn it on.`}</Text>
     {added ? <Line c={c} compact={compact} name="Added" state={clock(added)} tone="ok" />
