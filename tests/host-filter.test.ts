@@ -108,13 +108,17 @@ test("the Display menu: three plain sections, the filters first, plain values", 
   assert.equal(detailsValue(["pr", "labels", "time"]), "PR, Labels, Time");
   assert.equal(detailsValue([]), "None");
   const src = await readFile(new URL("../client/home-chrome.tsx", import.meta.url), "utf8");
-  const root = src.slice(src.indexOf("default: body = <>"), src.indexOf("</>;", src.indexOf("default: body = <>")));
+  // A row and its submenu share one title (`title.host`): read each back to its text key.
+  const titles = new Map([...src.slice(src.indexOf("const title: Record<DisplayPage, string>")).split("};")[0]!.matchAll(/(\w+): tr\(("home\.displayMenu\.\w+")\)/g)].map(m => [m[1]!, m[2]!]));
+  const start = src.indexOf("default: return <>");
+  assert.ok(start >= 0 && titles.size === 8, "the root page and its eight titles are found");
+  const root = src.slice(start, src.indexOf("</>;", start)).replace(/\btitle\.(\w+)/g, (_, k: string) => `tr(${titles.get(k)})`);
   const order = ["DISPLAY_SECTIONS[0]", "\"home.displayMenu.project\"", "\"home.displayMenu.host\"", "\"home.displayMenu.labels\"", "\"home.displayMenu.active\"", "\"home.displayMenu.background\"", "DISPLAY_SECTIONS[1]", "\"home.displayMenu.groupBy\"", "\"home.displayMenu.sortBy\"", "DISPLAY_SECTIONS[2]", "\"home.displayMenu.title\"", "\"home.displayMenu.details\""];
   const at = order.map(k => root.indexOf(k));
   assert.ok(at.every(n => n >= 0), `every row is on the root page: ${order.filter((_, n) => at[n]! < 0)}`);
   assert.deepEqual([...at].sort((a, b) => a - b), at, "rows in their sections' order");
   assert.ok(!/"Show background"|"Grouping"|"Focus"/.test(root), "the old labels are gone");
-  assert.match(src, /filterPage\(tr\("home\.displayMenu\.host"\), tr\("home\.displayMenu\.allHosts"\), "hosts", hostChoices\)/, "the Host page lists hosts");
+  assert.match(src, /filterPage\(title\.host, tr\("home\.displayMenu\.allHosts"\), "hosts", hostChoices\)/, "the Host page lists hosts");
   assert.match(src, /hosts\.length > 1 \|\| view\.hosts\.length > 0/, "the Host row shows with two or more hosts, or while one is picked");
   for (const f of ["../client/home.tsx", "../client/sidebar-view.tsx"]) {
     assert.match(await readFile(new URL(f, import.meta.url), "utf8"), /hosts=\{arranged\.hosts\}/, `${f} hands the menu its hosts`);
