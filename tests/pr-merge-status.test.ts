@@ -43,9 +43,9 @@ test("a merge state GitHub hasn't worked out reads Merge status unknown on every
   }
 });
 
-test("Checking… shows only while a read is out, and only for an unknown merge state", () => {
+test("Checking merge status shows only while a read is out, and only for an unknown merge state", () => {
   const { row } = said(read({ mergeStateStatus: "UNKNOWN" }));
-  assert.equal(mergeState(row, NOW, true).text, "Checking…");
+  assert.deepEqual(mergeState(row, NOW, true), { text: "Checking merge status", tone: "muted", checking: true }, "the head draws a spinner beside it");
   assert.equal(mergeState(row, NOW, false).text, "Merge status unknown");
   assert.equal(mergeState(said(read()).row, NOW, true).text, "Ready to merge");
   assert.equal(mergeState(said(read({ mergeStateStatus: "BEHIND" })).row, NOW, true).text, "Behind main");
@@ -94,7 +94,7 @@ test("the next read of the same head turns unknown into Ready to merge, with one
   let status = "UNKNOWN", requests = 0, now = NOW;
   const deps: PrInboxDeps = {
     dir: DIR, now: () => now, on: () => true, workspaceOf: async () => null,
-    repoApi: { graphql: async () => { throw new Error("no read of one PR"); } },
+    repoApi: checkedApi({ graphql: async () => { throw new Error("no read of one PR"); } }),
     api: checkedApi({ accounts: async () => ["kai-dev"], graphqlAs: async () => {
       requests++;
       return { data: { viewer: { login: "kai-dev" }, rateLimit: { remaining: 4990, limit: 5000, cost: 2, resetAt: "2026-03-10T13:00:00Z" },
