@@ -6,6 +6,7 @@ import type { AgentInfo, Directory } from "./inbox";
 import { isLoaded, liveStatus, waitingCount } from "./agent-load";
 import { lookBack, readTurn, TurnTimeline } from "./turn-timeline";
 import { chatTail } from "./chat-tail";
+import { withDeadline } from "./delivery";
 import { localServerId } from "./workspace-agent";
 
 type Snapshot = Agent & { updatedAt?: string; parentAgentId?: string | null; requiresAttention?: boolean; attentionReason?: string | null; attentionTimestamp?: string | null };
@@ -28,12 +29,14 @@ const info = (a: Snapshot): AgentInfo => ({
 export { TURN_PAGE, TURN_READ_CAP } from "./turn-timeline";
 /** How long the engine's and the inbox's handlers of one turn end share the read (they run on the same event). */
 const TURN_READ_SHARE_MS = 10_000;
+/** How long an alert or the list waits for a parent the agent list lacks. Unanswered, the child stands on its own. */
+export const PARENT_LOOKUP_MS = 2_000;
 
-export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(), connect: typeof withDaemon = withDaemon, timeline = new TurnTimeline(), now = Date.now): Directory & { tailToStart(id: string, limit: number): Promise<{ items: unknown[]; start: boolean }> } {
+export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(), connect: typeof withDaemon = withDaemon, timeline = new TurnTimeline(), now = Date.now, parentMs = PARENT_LOOKUP_MS): Directory & { tailToStart(id: string, limit: number): Promise<{ items: unknown[]; start: boolean }> } {
   const turnReads = new Map<string, Promise<unknown[]>>();
-  // A parent missing from the list might be archived here, or run on another host. Its one local lookup is kept as
-  // long as the list itself can be old, so refreshing the inbox doesn't ask about every remote parent again. A parent
-  // that turns up here is in the list, which is read first. Every list drops the ones past their time.
+  // A parent missing from the list might be archived or a helper here, or run on another host. Its one local lookup is
+  // kept as long as the list itself can be old, so refreshing the inbox doesn't ask about every remote parent again. A
+  // parent that turns up here is in the list, which is read first. Every list drops the ones past their time.
   const parents = new Map<string, { at: number; read: Promise<AgentInfo | null> }>();
   const forgetParents = () => { for (const [id, p] of parents) if (cacheAge(now(), p.at) >= BACKSTOP_REFRESH_MS) parents.delete(id); };
   const all = async () => {
@@ -55,10 +58,13 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
       forgetParents();
       const kept = parents.get(id);
       if (kept) return kept.read;
-      const entry = { at: now(), read: fetch() };
+      // Counted from the request, not from each caller: a hung parent holds its children up once, together. The late
+      // answer replaces the timeout, and a failed request is asked again: it says nothing about where the parent is.
+      const read = fetch();
+      const entry = { at: now(), read: withDeadline(read, parentMs, "Paseo didn't answer about a parent agent in time") };
       parents.set(id, entry);
-      // A failed lookup says nothing about where the parent is: the next reader asks again.
-      try { return await entry.read; } catch (error) { if (parents.get(id) === entry) parents.delete(id); throw error; }
+      read.then(() => { entry.read = read; }, () => { if (parents.get(id) === entry) parents.delete(id); });
+      return entry.read;
     },
     turnItems(id, turnId) {
       const key = `${id}:${turnId ?? ""}`;
