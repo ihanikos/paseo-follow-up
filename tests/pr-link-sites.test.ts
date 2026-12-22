@@ -45,7 +45,7 @@ test("the page opens a PR the list doesn't hold, with the forge button from the 
 });
 
 test("client/pr-link.tsx binds itself into the seam on import, and index.client.tsx imports it before anything renders", () => {
-  assert.match(src("client/pr-link.tsx"), /\nbindPrLinkSeam\(usePrLink, PrLinkText\);\n/);
+  assert.match(src("client/pr-link.tsx"), /\nbindPrLinkSeam\(usePrLink, PrLinkText, usePrRoom, pressLink\);\n/);
   assert.match(src("index.client.tsx"), /from "\.\/client\/pr-link"/);
 });
 

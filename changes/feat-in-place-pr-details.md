@@ -1,0 +1,2 @@
+- A pull request link opens the PR beside what you were reading, with its description, review conversation, checks and files. Close it, press Esc or go Back, and your list, your place and your unsent reply are as you left them.
+- Open full page still takes a PR to Pull requests, and Cmd/Ctrl-click still opens the browser.

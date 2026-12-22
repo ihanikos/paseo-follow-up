@@ -62,10 +62,11 @@ import { useViewChoice } from "./view-choice";
 import { PrSites } from "./pr-sites";
 import { GroupToggle, RailMark, railLine, StackCaption, StackPlace } from "./prs-stacks";
 import { GROUP_STACK, connectStacks, railLinks, stackCounts, stackElsewhere } from "../shared/pr-stacks";
-import { ANCHOR_GAP, ANCHOR_H, AnchorLine, Disc, Facts, PrHeadline, Threads, openInCode, GLYPH_ICON, MONO, PrDetailBody, PaneRerun, scrollToView, SmallButton, toneInk, warnInk, useDescription, type FactsCtx, type Anchor, type DetailAnchors, type Measured } from "./pr-detail";
+import { AnchorLine, Disc, Facts, PrHeadline, Threads, GLYPH_ICON, MONO, PrDetailBody, PaneRerun, SmallButton, toneInk, warnInk, useDescription, useSections, type FactsCtx } from "./pr-detail";
 import { subjectOfInbox, type PrSubject } from "../shared/pr-subject";
 import { fallbackShown, FALLBACK_MS, keyCopyLinks, PR_FROM_LINK, prLinkOf, type PrLinkTarget } from "../shared/pr-link";
 import { canGoBack, goBack, issues } from "./pr-link";
+import { setPrPane } from "./pr-panel";
 import type { Description } from "./pr-detail";
 import { useFilesView } from "./pr-detail";
 import { ReviewButton, Unsent, UNSENT_ROOM, useReview, RevealContext, reviewKey, useQuoting } from "./pr-review";
@@ -236,6 +237,9 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
   const full = !!open && filesAll && wide === "page" && !gaveBack;
   const saveWide = useRef(setWide); saveWide.current = setWide;
   const filesOver = useMemo(() => ({ full, setFull: (on: boolean) => { setGaveBack(false); saveWide.current(on ? "page" : null); } }), [full]);
+  // A PR link in the pane's own words opens its PR in this pane; closing that one returns to the PR it was read from.
+  const linked = useRef<{ to: string; from: string }[]>([]);
+  const closePane = () => { const at = linked.current.at(-1); if (at && at.to === open) { linked.current.pop(); setOpen(at.from); } else { linked.current = []; setOpen(null); } };
   // The pane's share beside the list, saved per developer when a drag ends (every-divider-is-saved).
   const split = useSplitFraction("prs_pane_fraction");
   // A PR link's press while the page is kept mounted (invariant 462): its PR opens, past any focus or search.
@@ -455,6 +459,11 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
     setSelected(next); setCursor(key); range.current = { anchor: key, base: next };
   };
   const clearSelection = () => { setSelected([]); range.current = null; };
+  useEffect(() => {
+    if (!listOn || compact || !open) return;
+    setPrPane(key => { if (key === open) return; linked.current.push({ to: key, from: open }); markSeen(key); setOpen(key); });
+    return () => setPrPane(null);
+  });
   const openRow = (key: string) => { setCursor(key); markSeen(key); if (compact && deps.openPr && !params.item) deps.openPr(key); else setOpen(key); };
   // The rows as the list draws them (folds and pages are the sections' own), read at the key press or click.
   const drawn = (): { key: string; section: string }[] => {
@@ -603,7 +612,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
         }
         case "esc":
           if (full) { setGaveBack(true); return true; }
-          if (open) { setOpen(null); if (from) focusRow(root, from, () => undefined); return true; }
+          if (open) { closePane(); if (from) focusRow(root, from, () => undefined); return true; }
           if (selected.length) { clearSelection(); return true; }
           return false;
       }
@@ -722,9 +731,9 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
       add={narrowCounts && !focus && !typed} search={searchLine} noMatch={noMatch} hold={{ props: { ...steady.props, ...moveProps }, waiting: steady.waiting, apply: steady.apply, hint: hint?.text }} />;
   const fromLink = (key: string) => params.from === PR_FROM_LINK && params.item === key;
   const side = paneRow
-    ? <PrPane ctx={ctx} row={paneRow} room={filesOver} width={paneW} copyPulse={copyPulse} onSwitch={k => { markSeen(k); setOpen(k); }} onClose={() => setOpen(null)}
+    ? <PrPane ctx={ctx} row={paneRow} room={filesOver} width={paneW} copyPulse={copyPulse} onSwitch={k => { markSeen(k); setOpen(k); }} onClose={closePane}
       back={fromLink(paneRow.key) && canGoBack()} />
-    : openTarget ? <LinkedPane ctx={ctx} target={openTarget} room={filesOver} copyPulse={copyPulse} logins={v?.logins ?? []} width={paneW} phone={false} onSwitch={k => { markSeen(k); setOpen(k); }} onClose={() => setOpen(null)} />
+    : openTarget ? <LinkedPane ctx={ctx} target={openTarget} room={filesOver} copyPulse={copyPulse} logins={v?.logins ?? []} width={paneW} phone={false} onSwitch={k => { markSeen(k); setOpen(k); }} onClose={closePane} />
     : null;
   return <View ref={rootRef} style={{ flex: 1, backgroundColor: c.surface0 }} onLayout={onSize}>
     {side
@@ -1613,59 +1622,7 @@ function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, back,
   const subject = subjectOfInbox(p, row.me);
   const own = useDescription(subject, !read);
   const description = read ?? own;
-  // The anchor line's jumps: each section's place in the window against the scroller's, plus how far it has scrolled.
-  const scroll = useRef<Measured & { scrollTo(o: { y: number; animated?: boolean }): void }>(null);
-  const scrollY = useRef(0);
-  const anchors: DetailAnchors = { description: useRef<View>(null), conversation: useRef<View>(null), files: useRef<View>(null) };
-  // The held line's drawn height (taller on a phone, where its links are 44 px, or when it wraps), so a jump lands
-  // with the section's heading below it, never under it.
-  const anchorH = useRef(ANCHOR_H);
-  const [heldH, setHeldH] = useState(ANCHOR_H);
-  const heard = useRef(new Set<() => void>());
-  const [onScroll] = useState(() => (hear: () => void) => { heard.current.add(hear); return () => { heard.current.delete(hear); }; });
-  // The section in view is the picked tab (invariant 447): the last whose heading has reached the held line.
-  const [active, setActive] = useState<Anchor>("description");
-  // A pressed tab holds while its jump scrolls (a short last section can't reach the line, so the spy would pick the next).
-  const held = useRef(0); const settle = useRef<ReturnType<typeof setTimeout>>(undefined); const ended = useRef(true); // at the end (or nothing to scroll)
-  useEffect(() => () => clearTimeout(settle.current), []);
-  useEffect(() => { setActive("description"); held.current = 0; ended.current = true; clearTimeout(settle.current); }, [row.key]);
-  const spy = (atEnd: boolean) => {
-    const root = scroll.current; if (!root || Date.now() < held.current) return;
-    const order: Anchor[] = ["description", "conversation", "files"];
-    if (atEnd) { const last = [...order].reverse().find(a => anchors[a].current); if (last) setActive(last); return; }
-    root.measureInWindow((_x, top) => {
-      let seen = 0; let pick: Anchor = "description"; let from = NaN, level = false;
-      // On a wide pane the conversation stands beside the description: both are in view, so the one pressed stays picked.
-      const show = () => setActive(was => level && pick === "description" && was === "conversation" ? was : pick);
-      for (const a of order) {
-        const el = anchors[a].current;
-        if (!el) { seen++; continue; }
-        el.measureInWindow((_ax, y) => {
-          if (a === "description") from = y; else if (a === "conversation") level = y === from;
-          if (y - top <= anchorH.current + ANCHOR_GAP + 4 && !(a === "conversation" && level)) pick = a;
-          if (++seen === order.length && Date.now() >= held.current) show();
-        });
-      }
-      if (seen === order.length) show();
-    });
-  };
-  const jump = (to: Anchor) => {
-    const target = anchors[to].current, root = scroll.current;
-    if (!target || !root) return;
-    setActive(to); held.current = Date.now() + 900;
-    // Once the jump has settled, what is on screen decides again: a jump that was stopped or outrun never leaves its tab
-    // picked. At the pane's end the pressed tab stays: a short last section can't reach the line.
-    clearTimeout(settle.current); settle.current = setTimeout(() => { if (!ended.current) spy(false); }, 950);
-    scrollToView(root, target, scrollY.current, anchorH.current + ANCHOR_GAP);
-  };
-  // The count's press, here or in a session's head: the first thread that isn't resolved, in the code where it stands there, else in Conversation.
-  const asked = useAsked(row.key), read_ = description.detail;
-  useEffect(() => {
-    if (asked?.id !== FIRST_OPEN || !read_) return; askDone();
-    const code = openInCode(read_, !!session); if (code) askLine(row.key, code); else jump("conversation");
-  }, [asked, read_]); // eslint-disable-line react-hooks/exhaustive-deps
-  // A landed comment on a phone (no DOM): its block scrolls under the held line, a little lower than a section jump.
-  const reveal = (v: View) => { if (scroll.current) scrollToView(scroll.current, v as never, scrollY.current, anchorH.current + ANCHOR_GAP + 16); };
+  const { scroll, anchors, active, jump, reveal, onScroll, onHeight, tabs, room: held } = useSections(row.key, description.detail, !!session);
   // Esc closes the pane through the page's keys (invariant 370), so it closes the pane first, then the selection.
   const head = <View style={{ gap: 8, paddingHorizontal: compact ? 16 : 20, paddingTop: compact ? 12 : 16, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: c.border }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -1685,15 +1642,12 @@ function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, back,
     {!phone && <ActionsRow ctx={ctx} row={row} state={state} />}
   </View>;
   const rail = stack && stack.prs.length > 1 && !(session && stack.prs.every(p => session.has(prKey(p)))) ? <StackRail ctx={ctx} row={row} prs={stack.prs} compact={compact} onSwitch={onSwitch} /> : null;
-  const anchorLine = description.detail && (description.detail.threads.length > 0 || description.detail.files.length > 0)
-    ? <AnchorLine ctx={ctx} detail={description.detail} inCode={!!session} active={active} onJump={jump} onHeight={h => { anchorH.current = h; setHeldH(h); }} /> : null;
+  const anchorLine = description.detail && tabs
+    ? <AnchorLine ctx={ctx} detail={description.detail} inCode={!!session} active={active} onJump={jump} onHeight={onHeight} /> : null;
   const { waits } = useReview({ key: row.key, repo: p.repo, headSha: p.headSha }, !session);
-  const filesRoom = useMemo(() => ({ all: !!session, held: anchorLine ? heldH : 0, full: room?.full, setFull: room?.setFull, onScroll, scroller: scroll }), [!anchorLine, heldH, room?.full, room?.setFull, !session]);
+  const filesRoom = useMemo(() => ({ ...held, all: !!session, full: room?.full, setFull: room?.setFull }), [held, room?.full, room?.setFull, !session]);
   const body = <ScrollView ref={scroll as never} style={[STABLE_GUTTER, { flex: 1 }]} contentContainerStyle={{ paddingBottom: phone ? 24 : waits.length ? UNSENT_ROOM : 48 }} stickyHeaderIndices={anchorLine ? [1] : undefined}
-    scrollEventThrottle={32} onScroll={(e: { nativeEvent: { contentOffset: { y: number }; contentSize?: { height: number }; layoutMeasurement?: { height: number } } }) => {
-      const n = e.nativeEvent; scrollY.current = n.contentOffset.y; for (const hear of heard.current) hear();
-      spy(ended.current = !!n.contentSize && !!n.layoutMeasurement && n.contentOffset.y + n.layoutMeasurement.height >= n.contentSize.height - 4);
-    }}>
+    scrollEventThrottle={32} onScroll={onScroll}>
     {session ? <View /> : head}
     {anchorLine}
     <View style={{ paddingHorizontal: compact ? 16 : 20, paddingTop: 14 }}>

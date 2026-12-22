@@ -25,7 +25,7 @@ import { descriptionThread } from "../shared/pr-review";
 import { changeNoun, forgeOf, parsePrKey, refOf } from "../shared/forge";
 import { AddCheckToRepairs } from "./check-actions";
 import { prDetailRpc, prImageRpc, prPatchRpc, prThreadRpc } from "../shared/contracts";
-import { FIRST_OPEN, useAsked, useThreadKeys } from "./thread-keys";
+import { askDone, askLine, FIRST_OPEN, useAsked, useThreadKeys } from "./thread-keys";
 import { Field } from "./field";
 import { readKept, useKept } from "./kept";
 import { useAvatar } from "./face";
@@ -42,7 +42,7 @@ import { DEFAULT_FILES_VIEW, FILTER_FROM, fileTree, filesView, filesViewPatch, f
 import { displayRpc, writeDisplay, type DisplayClient } from "../shared/display";
 import { displayValues, publishDisplay, subscribeDisplay } from "./display-store";
 import { QueryField } from "./home-chrome";
-import { FilesAll, FilesRoomContext, SPLIT_FROM, TREE_FROM, TREE_W } from "./pr-files-all";
+import { FilesAll, FilesRoomContext, SPLIT_FROM, TREE_FROM, TREE_W, type FilesRoom } from "./pr-files-all";
 import { useViewChoice } from "./view-choice";
 import { threadLines } from "../shared/line-threads";
 import { isMine } from "../shared/line-notes";
@@ -319,6 +319,76 @@ export const scrollToView = (root: Measured & { scrollTo(o: { y: number; animate
     const now = (root.getScrollableNode?.() as { scrollTop?: number } | null | undefined)?.scrollTop ?? from;
     root.scrollTo({ y: Math.max(0, now + y - top - gap), animated: Math.abs(y - top - gap) < GLIDE_PX });
   }));
+
+type Scroller = Measured & { scrollTo(o: { y: number; animated?: boolean }): void };
+type ScrollEvent = { nativeEvent: { contentOffset: { y: number }; contentSize?: { height: number }; layoutMeasurement?: { height: number } } };
+/**
+ * The section tabs' two ways (invariant 447), for whatever scrolls a detail (the pane, the panel beside a view): a
+ * press jumps to its section, and scrolling picks the one in view. `key`: the PR; another one starts at Description.
+ * `detail`: its read. `inCode`: a review session, whose threads are read in the code. `room`: what Files needs of the scroll.
+ */
+export function useSections(key: string, detail: PrDetail | null | undefined, inCode = false) {
+  // The anchor line's jumps: each section's place in the window against the scroller's, plus how far it has scrolled.
+  const scroll = useRef<Scroller>(null);
+  const scrollY = useRef(0);
+  const anchors: DetailAnchors = { description: useRef<View>(null), conversation: useRef<View>(null), files: useRef<View>(null) };
+  // The held line's drawn height (taller on a phone, where its links are 44 px, or when it wraps), so a jump lands
+  // with the section's heading below it, never under it.
+  const anchorH = useRef(ANCHOR_H);
+  const [heldH, setHeldH] = useState(ANCHOR_H);
+  const heard = useRef(new Set<() => void>());
+  const [hear] = useState(() => (f: () => void) => { heard.current.add(f); return () => { heard.current.delete(f); }; });
+  // The section in view is the picked tab (invariant 447): the last whose heading has reached the held line.
+  const [active, setActive] = useState<Anchor>("description");
+  // A pressed tab holds while its jump scrolls (a short last section can't reach the line, so the spy would pick the next).
+  const held = useRef(0); const settle = useRef<ReturnType<typeof setTimeout>>(undefined); const ended = useRef(true); // at the end (or nothing to scroll)
+  useEffect(() => () => clearTimeout(settle.current), []);
+  useEffect(() => { setActive("description"); held.current = 0; ended.current = true; clearTimeout(settle.current); }, [key]);
+  const spy = (atEnd: boolean) => {
+    const root = scroll.current; if (!root || Date.now() < held.current) return;
+    const order: Anchor[] = ["description", "conversation", "files"];
+    if (atEnd) { const last = [...order].reverse().find(a => anchors[a].current); if (last) setActive(last); return; }
+    root.measureInWindow((_x, top) => {
+      let seen = 0; let pick: Anchor = "description"; let from = NaN, level = false;
+      // On a wide pane the conversation stands beside the description: both are in view, so the one pressed stays picked.
+      const show = () => setActive(was => level && pick === "description" && was === "conversation" ? was : pick);
+      for (const a of order) {
+        const el = anchors[a].current;
+        if (!el) { seen++; continue; }
+        el.measureInWindow((_ax, y) => {
+          if (a === "description") from = y; else if (a === "conversation") level = y === from;
+          if (y - top <= anchorH.current + ANCHOR_GAP + 4 && !(a === "conversation" && level)) pick = a;
+          if (++seen === order.length && Date.now() >= held.current) show();
+        });
+      }
+      if (seen === order.length) show();
+    });
+  };
+  const jump = (to: Anchor) => {
+    const target = anchors[to].current, root = scroll.current;
+    if (!target || !root) return;
+    setActive(to); held.current = Date.now() + 900;
+    // Once the jump has settled, what is on screen decides again: a jump that was stopped or outrun never leaves its tab
+    // picked. At the pane's end the pressed tab stays: a short last section can't reach the line.
+    clearTimeout(settle.current); settle.current = setTimeout(() => { if (!ended.current) spy(false); }, 950);
+    scrollToView(root, target, scrollY.current, anchorH.current + ANCHOR_GAP);
+  };
+  // The count's press, here or in a session's head: the first thread that isn't resolved, in the code where it stands there, else in Conversation.
+  const asked = useAsked(key);
+  useEffect(() => {
+    if (asked?.id !== FIRST_OPEN || !detail) return; askDone();
+    const code = openInCode(detail, inCode); if (code) askLine(key, code); else jump("conversation");
+  }, [asked, detail]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A landed comment on a phone (no DOM): its block scrolls under the held line, a little lower than a section jump.
+  const reveal = (v: View) => { if (scroll.current) scrollToView(scroll.current, v as never, scrollY.current, anchorH.current + ANCHOR_GAP + 16); };
+  const onScroll = (e: ScrollEvent) => {
+    const n = e.nativeEvent; scrollY.current = n.contentOffset.y; for (const f of heard.current) f();
+    spy(ended.current = !!n.contentSize && !!n.layoutMeasurement && n.contentOffset.y + n.layoutMeasurement.height >= n.contentSize.height - 4);
+  };
+  const tabs = !!detail && (detail.threads.length > 0 || detail.files.length > 0);
+  const room = useMemo<FilesRoom>(() => ({ held: tabs ? heldH : 0, onScroll: hear, scroller: scroll }), [tabs, heldH, hear]);
+  return { scroll, anchors, active, jump, reveal, onScroll, onHeight: (h: number) => { anchorH.current = h; setHeldH(h); }, tabs, room };
+}
 
 /**
  * The pane's section tabs, held at its top while it scrolls (invariant 447): Description, Conversation and Files as one
