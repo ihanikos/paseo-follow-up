@@ -27,6 +27,16 @@ export default texts(() => ({
       typedBehind: ["Typed in the terminal tab \u201c{{name}}\u201d, but it isn't in front. Open that tab and press Enter to run it.",
         "Line under Open in terminal on an action card in Needs you, when the command was typed into a terminal tab (not run) but Paseo left another tab in front. {{name}}: the terminal tab's name, the command's first words."],
     },
+    text: {
+      label: ["Text to send",
+        "Accessible name of the block that holds a text the developer sends or pastes, on a card in Needs you."],
+      copy: ["Copy text",
+        "Button under a text the developer sends or pastes, on a card in Needs you. Copies the whole text."],
+      copied: ["Copied",
+        "The Copy text button for a moment after it copied."],
+      failed: ["Couldn't copy the text",
+        "Toast when copying the text on a card in Needs you failed."],
+    },
     needsYou: {
       followUpResumed: ["Follow-up resumed",
         "Label or status in the workspace Needs you list."],

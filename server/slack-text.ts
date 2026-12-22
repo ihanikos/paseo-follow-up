@@ -25,6 +25,7 @@ export const slackText = {
   decision: (name: string, q: { title: string; question: string; options: readonly { letter: string; label: string }[]; recommend?: string | null; /** Linked cards it can't send: named, to open in Paseo. */ cards?: readonly string[] }) =>
     [`*${esc(name)}* needs a decision: *${esc(q.title)}*`, "", esc(q.question), ...(q.cards?.length ? ["", ...q.cards.map(c => `In Paseo: *${esc(c)}*`)] : []), ...(q.options.length ? ["", ...q.options.map(o => esc(optionLine(o, q.recommend)))] : []), "",
       q.options.length ? "Press an option, or reply in this thread with its letter or your own answer." : "Reply in this thread with your answer."].join("\n"),
+  decisionCopy: (text: string) => esc(text),
   decisionButton: (o: { letter: string; label: string }, recommend?: string | null) => optionLine(o, recommend).slice(0, 75),
   /** The decision's message once it's settled: the question stays, the way to answer becomes who answered what. */
   decided: (decision: string, how: { by: "here" | "paseo"; letter: string | null; label: string | null; words?: string | null } | "closed") => {

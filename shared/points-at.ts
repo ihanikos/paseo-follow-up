@@ -103,8 +103,9 @@ export function pointsOutsideError(said: string, cards: readonly ShownCard[], ag
   return [
     `Not asked yet: "${said}" points at something this item doesn't carry, and the developer answers it in Needs you, without your chat.`,
     canShow && first ? `Link the card: links:[{label:"${first.title.replace(/"/g, "'")}", card:"${first.id}"}]. Shown now: ${own.map(c => `${c.id} "${c.title}"${c.by === agentId ? "" : " (another agent's)"}`).join(", ")}.` : null,
-    canShow ? `${first ? "Something else, or a" : "A"} long text or picture: show_card it, then link that card; a file or page: links:[{label, path}] or [{label, url}]; short words: write them into the ask.`
+    canShow ? `${first ? "Something else, or a" : "A"} picture or anything long: show_card it, then link that card; a file or page: links:[{label, path}] or [{label, url}]; short words: write them into the ask.`
       : "Write it into the ask, or link the page: links:[{label, url}].",
+    "A text they send or paste goes in text, whole: its card has Copy.",
     "If the words mean something else, send the same call with links:[].",
   ].filter(Boolean).join(" ");
 }
@@ -116,8 +117,9 @@ export const pointsRefusal = (error: unknown) => !!(error as { pointsOutside?: b
  * The links an ask goes out with. Given (even `[]`): as they are. Words that point nowhere: none. Words that name a
  * shown card: that card, linked for the agent. Else what the ask it replaces linked (`kept`), or a refusal.
  */
-export function linksFor<L extends { card?: string; label?: string }>(ask: AskWords, given: readonly L[] | undefined, at: { cards: readonly ShownCard[]; agentId: string | null; kept?: readonly L[]; canShow?: boolean }): (L | { card: string; label?: string })[] {
+export function linksFor<L extends { card?: string; label?: string }>(ask: AskWords, given: readonly L[] | undefined, at: { cards: readonly ShownCard[]; agentId: string | null; kept?: readonly L[]; canShow?: boolean; /** The ask's own text to send (an-ask-carries-its-text): what "the draft below" means. */ text?: string | null }): (L | { card: string; label?: string })[] {
   if (given) return [...given];
+  if (at.text) return [];
   const said = pointsOutside(ask, at.cards.length > 0);
   if (!said) return [];
   const named = namedCards(ask, at.cards).slice(0, 4);

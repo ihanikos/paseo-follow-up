@@ -1,3 +1,4 @@
+import { TEXT_MAX } from "./ask-text";
 import { clipText } from "./clip-text";
 import { DEFAULT_SECRET_LIFETIME, SECRET_LIFETIMES } from "./secret-requests";
 import { DEFAULT_STILL_NEEDED, STILL_NEEDED_CHOICES } from "./still-needed-setting";
@@ -140,6 +141,8 @@ export const questionSchema = lazySchema(() => z.object({
   need: z.enum(["decision", "action"]).optional(),
   /** A Done card's command, from its task (`ask-to-run-shows-the-command`): drawn with Copy and Open in terminal. */
   command: z.string().max(2000).optional(),
+  /** What the developer sends or pastes, whole (an-ask-carries-its-text): drawn with Copy. */
+  text: z.string().max(TEXT_MAX).optional(),
   /**
    * Another plugin's ask (shared/outside-run.ts outsideQuestions), built at read and never stored: who owns it, its own
    * id, whether it was answered in that plugin's UI, and whether a sent answer came back as still open there.

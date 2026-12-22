@@ -12,6 +12,7 @@ import { followUpObligations } from "../shared/follow-up";
 import { resolveTask } from "../shared/task-dup";
 import { clipText } from "../shared/clip-text";
 import { linksFor } from "../shared/points-at";
+import { checkedText } from "../shared/ask-text";
 import { reopenForQuestion } from "./obligations";
 import { deferralUntil } from "../shared/question-later";
 import { DISMISS_REASON, OTHER, QUESTION_ASK_TITLE_MAX, QUESTION_TITLE_MAX, questionTitle, TASK_DONE, currentQuestion, findTaskCover, pointedQuestions, taskCardsFor, turnQuestions, taskNeed, OTHER_LABEL, QUESTION_MODE_RULES, choiceError, findDismissedMatch, findOpenMatch, isDismissed, isOpen, isOther, nextQuestionId, validChoice, type Question, type QuestionMode } from "../shared/questions";
@@ -22,6 +23,7 @@ const normalChoice = (choice: string) => [OTHER, OTHER_LABEL.toLowerCase()].incl
 export type AskInput = {
   title: string; question: string; options?: { letter: string; label: string; consequence?: string }[]; recommend?: string;
   big?: string; background?: string; links?: { url?: string; path?: string; card?: string; label?: string }[]; pr?: string; task?: string;
+  /** What the developer sends or pastes, whole (an-ask-carries-its-text). */ text?: string;
 };
 
 function resolvePr(w: Workspace, ref: string): string {
@@ -97,12 +99,13 @@ export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode
   }
   // an-ask-carries-what-it-points-at: words that point at something outside the question need it linked. Read before
   // anything is recorded, so a refused ask leaves the workspace (and the question it would replace) as it was.
-  const links = linksFor(input, input.links, { cards: w.shownCards ?? [], agentId, kept: replace?.links, canShow: opts.canShow });
+  const text = checkedText(input.text);
+  const links = linksFor(input, input.links, { text, cards: w.shownCards ?? [], agentId, kept: replace?.links, canShow: opts.canShow });
   const question: Question = {
     id: nextQuestionId(w.questions), title: questionTitle(input.title), question: input.question.trim(), options, recommend,
     big: input.big?.trim() || null, background: input.background?.trim() || null, links,
     prKey: input.pr ? resolvePr(w, input.pr) : null, taskId, taskRevision: null,
-    askedBy: agentId, askedAt: new Date(now).toISOString(), mode, answer: null, closed: null, via: opts.via ?? "ask",
+    askedBy: agentId, askedAt: new Date(now).toISOString(), mode, answer: null, closed: null, via: opts.via ?? "ask", ...(text ? { text } : {}),
   };
   w.questions.push(question);
   // 985.4: a question about a task Follow-up closed reopens it; the open question then moves it.
@@ -269,10 +272,11 @@ export function syncTaskQuestions(w: Workspace, now: number): boolean {
     }
     // an-ask-carries-what-it-points-at: the card carries its task's links, kept in step like its command.
     if (open && !cover && open.question === ask && JSON.stringify(open.links ?? []) !== JSON.stringify(o.links ?? [])) { open.links = [...(o.links ?? [])]; changed = true; }
+    if (open && !cover && open.question === ask && open.text !== o.text) { if (o.text) open.text = o.text; else delete open.text; changed = true; }
     if (ask && !cover && !open && !linked.some(q => q.taskRevision === o.revision && q.question === ask)) {
       w.questions.push({ id: nextQuestionId(w.questions), title: questionTitle(clipText(o.title, QUESTION_TITLE_MAX)), question: ask, options: need === "action" ? [{ ...TASK_DONE }] : [], recommend: null, big: null,
         background: null, links: [...(o.links ?? [])], prKey: null, taskId: o.id, taskRevision: o.revision, askedBy: w.mainAgentId, askedAt: askedTime(o.blockedAt, now) ?? at, mode: "work-around", answer: null, closed: null, via: "task",
-        ...(need === "action" ? { need } : {}), ...(command ? { command } : {}) });
+        ...(need === "action" ? { need } : {}), ...(command ? { command } : {}), ...(o.text ? { text: o.text } : {}) });
       changed = true;
     }
   }
@@ -372,16 +376,16 @@ export function questionLinksOf(links: readonly NeedsYouLink[] | undefined, trac
  * a decision's question is held to it in askQuestion). An ask that folds into an open question or a task's card is that
  * card, which carries its own links, so its words are never refused (invariants 302, one-ask-one-item).
  */
-export function needsYouLinks(call: { kind: string; ask: string; context?: string; decisions?: NeedsYouDecision[]; questions?: string[]; links?: NeedsYouLink[] }, w: Pick<Workspace, "questions" | "shownCards"> | null, agentId: string,
+export function needsYouLinks(call: { kind: string; ask: string; context?: string; text?: string; decisions?: NeedsYouDecision[]; questions?: string[]; links?: NeedsYouLink[] }, w: Pick<Workspace, "questions" | "shownCards"> | null, agentId: string,
   at: { /** False for the Assistant: its cards live in its chat. */ cards?: boolean; canShow?: boolean; turnStartedAt?: number | null } = {}): { links?: (NeedsYouLink & { label: string })[] } {
   if (call.links || call.kind === "done" || call.questions?.length || (w && call.decisions?.length)) return {};
   if (w && (pointedQuestions(call, w.questions).length || taskCardsFor(call, w.questions, at.turnStartedAt ?? null).length)) return {};
   const shown = at.cards === false ? [] : w?.shownCards ?? [];
-  const links = linksFor<NeedsYouLink>({ question: call.ask, background: call.context, options: call.decisions?.flatMap(d => [{ label: d.question }, ...(d.options ?? [])]) }, undefined, { cards: shown, agentId, canShow: at.cards !== false && at.canShow !== false && !!w });
+  const links = linksFor<NeedsYouLink>({ question: call.ask, background: call.context, options: call.decisions?.flatMap(d => [{ label: d.question }, ...(d.options ?? [])]) }, undefined, { cards: shown, agentId, canShow: at.cards !== false && at.canShow !== false && !!w, text: call.text });
   return links.length ? { links: links.map(l => ({ ...l, label: l.label ?? shown.find(c => c.id === l.card)?.title ?? "Card" })) } : {};
 }
 
-export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: string; ask?: string; context?: string; decisions?: NeedsYouDecision[]; questions?: string[]; links?: NeedsYouLink[] }, mode: QuestionMode, now: number,
+export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: string; ask?: string; context?: string; text?: string; decisions?: NeedsYouDecision[]; questions?: string[]; links?: NeedsYouLink[] }, mode: QuestionMode, now: number,
   previous: { createdIds?: string[]; questionIds?: string[] } | null, turnStartedAt: number | null = null, opts: { actionCard?: boolean; /** False with agent cards off. */ canShow?: boolean } = {}): { questionIds: string[]; createdIds: string[]; decisions: NeedsYouDecision[]; dismissed: string[]; /** Open questions the ask only pointed at (invariant 302): the brief is them. */ pointed: string[] } {
   const questionIds: string[] = [], createdIds: string[] = [], decisions: NeedsYouDecision[] = [], dismissed: string[] = [], pointed: string[] = [];
   for (const id of call.questions ?? []) {
@@ -401,7 +405,7 @@ export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: 
     const r = askQuestion(w, agentId, { title: clipText(d.question.replace(/\s+/g, " ").trim(), QUESTION_ASK_TITLE_MAX), question: d.question, options, ...(d.options?.length ? { recommend: String.fromCharCode(65 + d.recommend!) } : {}), ...(call.context?.trim() ? { background: call.context.trim() } : {}),
       // Its links too (ask-links-reach-the-card): the brief that holds them is drawn as this question's card.
       // `links: []` goes along as it is: the agent's word that there is nothing to link (an-ask-carries-what-it-points-at).
-      ...(call.links ? { links: linked.links } : {}), ...(linked.pr ? { pr: linked.pr } : {}) }, mode, now, { via: "needs_you", canShow: !opts.actionCard && opts.canShow !== false });
+      ...(call.links ? { links: linked.links } : {}), ...(linked.pr ? { pr: linked.pr } : {}), ...(call.text ? { text: call.text } : {}) }, mode, now, { via: "needs_you", canShow: !opts.actionCard && opts.canShow !== false });
     // A decision the developer dismissed doesn't come back on the card.
     if (r.outcome === "dismissed") { dismissed.push(r.question.id); continue; }
     if (questionIds.includes(r.question.id)) continue;
@@ -410,6 +414,7 @@ export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: 
       const have = r.question.links ?? (r.question.links = []);
       if (have.length < 10 && !have.some(h => (h.url ?? h.path ?? h.card) === (l.url ?? l.path ?? l.card))) have.push(l);
     }
+    if (r.outcome === "duplicate" && call.text && !r.question.text) r.question.text = call.text;
     questionIds.push(r.question.id);
     decisions.push(r.outcome === "duplicate" ? decisionOf(r.question) : d);
     if (r.outcome !== "duplicate") createdIds.push(r.question.id);
@@ -425,7 +430,7 @@ export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: 
     else if (same) { questionIds.push(same.id); decisions.push(decisionOf(same)); }
     else {
       const q: Question = { id: nextQuestionId(w.questions), title, question, options: [{ ...TASK_DONE }], recommend: null, big: null, background: null, links: linked.links, prKey: null,
-        taskId: null, taskRevision: null, askedBy: agentId, askedAt: new Date(now).toISOString(), mode, answer: null, closed: null, via: "needs_you", need: "action" };
+        taskId: null, taskRevision: null, askedBy: agentId, askedAt: new Date(now).toISOString(), mode, answer: null, closed: null, via: "needs_you", need: "action", ...(call.text ? { text: call.text } : {}) };
       w.questions.push(q);
       questionIds.push(q.id); decisions.push(decisionOf(q)); createdIds.push(q.id);
     }

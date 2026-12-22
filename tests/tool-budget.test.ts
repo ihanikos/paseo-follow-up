@@ -33,7 +33,8 @@ const listed = (role: keyof typeof ROLES, overseer = false) => { const l = toolL
 // Budgets in tokens, with room for a sentence or two. Raising one is a decision: say why in the PR.
 // 2026-12-17, invariant 1001: overseer 2500 → 2550 for the `command` field on needs_you and update_obligation (~35
 // tokens): an action's command is a field so every surface can offer Copy and Open in terminal.
-const BUDGET = { main: 6200, contributor: 2450, recovery: 2800, untracked: 1500, overseer: 2550, nativeRoot: 6600 };
+// 2026-12-22 (an-ask-carries-its-text): overseer 2550 → 2580 for the `text` field on the same two tools (11 over).
+const BUDGET = { main: 6200, contributor: 2450, recovery: 2800, untracked: 1500, overseer: 2580, nativeRoot: 6600 };
 
 test("each role's tool list stays inside its token budget", () => {
   const measured = {
@@ -63,7 +64,10 @@ test("each role's tool list stays inside its token budget", () => {
 // 2026-12-19 (merging main into the stack): main's `command` and this stack's `answered`/`fromTurn` were each budgeted
 // to 17,000 from different bases; together 17,113 B, update_obligation 2,926. Raised to cover both (next 100 / 50),
 // not to restore headroom.
-const TOOL_BYTES = { total: 17_200, perTool: 2_950, description: 850 };
+// 2026-12-22 (an-ask-carries-its-text): total 17,200 → 17,400 and perTool 2,950 → 3,000 for `text` on needs_you,
+// ask_question and update_obligation (190 B over the three): a text the developer sends or pastes had no field, so
+// agents left it in the chat. The words that explain it sit in the refusal, not here.
+const TOOL_BYTES = { total: 17_400, perTool: 3_000, description: 850 };
 const sent = (t: { name: string; description: string; inputSchema: unknown }) => JSON.stringify({ name: `mcp__paseo__follow_${t.name}`, description: t.description, input_schema: t.inputSchema }).length;
 
 test("agent-text-has-one-home: a main agent's tool definitions stay inside their byte budget", () => {

@@ -66,6 +66,7 @@ test("a needs_you folded into cards it didn't make says its links aren't shown",
   assert.match(foldedLinksNote([{ id: "Q4", via: "ask" }]), /ask_question links and supersedes="Q4"/);
   const task = foldedLinksNote([{ id: "Q5", via: "task", taskId: "task-1" }]);
   assert.match(task, /update_obligation id="task-1" status=blocked links=/); assert.doesNotMatch(task, /supersedes/);
+  assert.match(foldedLinksNote([{ id: "Q5", via: "task", taskId: "task-1" }], { text: true }), /your text isn't on it\. Put it on Q5 with update_obligation id="task-1" status=blocked text="…"\./);
 });
 
 test("a linked picture inside the workspace shows as a picture card; outside, the reply says why; a text file stays a path", async t => {

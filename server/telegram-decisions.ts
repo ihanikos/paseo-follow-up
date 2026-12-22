@@ -21,6 +21,8 @@ import type { OutPicture } from "./telegram-pictures";
 export type DecisionQuestion = {
   id: string; title: string; question: string; options: readonly { letter: string; label: string }[]; recommend?: string | null;
   answer?: { choice: string; words?: string } | null; closed?: unknown;
+  /** What the developer sends or pastes (an-ask-carries-its-text): its own message, just before the question. */
+  text?: string;
   /** What it points at; a card's pictures go with it (`pictures`). */
   links?: readonly { card?: string }[];
 };
@@ -34,6 +36,8 @@ export type DecisionRoute<C extends number | string = number> = { chatId: C; bot
 /** What the line says about a decision: Telegram's HTML by default (server/telegram-text.ts), Slack's mrkdwn (server/slack-text.ts). */
 export type DecisionText = {
   decision: (name: string, q: { title: string; question: string; options: readonly { letter: string; label: string }[]; recommend?: string | null; cards?: readonly string[] }) => string;
+  /** The text to send, alone in its message so it can be copied or forwarded as it is. */
+  decisionCopy: (text: string) => string;
   decisionButton: (o: { letter: string; label: string }, recommend?: string | null) => string;
   decided: (decision: string, how: { by: "here" | "paseo"; letter: string | null; label: string | null; words?: string | null } | "closed") => string;
   decisionSent: (letter: string, label: string) => string;
@@ -57,6 +61,7 @@ type Open<C> = {
 };
 type State<C> = { version: 1; open: Open<C>[] };
 
+const TEXT_IN_PASEO = "The text to send";
 export const DECISIONS_FILE = "decisions.json";
 const KEPT = 200;
 const KEEP_MS = 7 * 24 * 3_600_000;
@@ -112,11 +117,16 @@ export class TelegramDecisions<C extends number | string = number> {
       if (s.open.some(x => x.workspaceId === workspaceId && x.questionId === q.id) || q.answer || q.closed) return false;
       const options = q.options.map(o => ({ letter: o.letter, label: o.label }));
       const token = this.o.token?.() ?? Math.random().toString(36).slice(2, 10);
-      const cards = q.links?.some(l => l.card) ? (await this.o.cards(workspaceId).catch(() => [])).filter(c => q.links!.some(l => l.card === c.id) && !(c.pictures && this.o.pictures)).map(c => c.title) : [];
+      const cards: string[] = q.links?.some(l => l.card) ? (await this.o.cards(workspaceId).catch(() => [])).filter(c => q.links!.some(l => l.card === c.id) && !(c.pictures && this.o.pictures)).map(c => c.title) : [];
+      const key = `decision:${workspaceId}:${q.id}`;
+      // Its own message, so a long press copies or forwards exactly it. When it can't go, the question says where it is.
+      if (q.text) await this.o.send(route, this.text.decisionCopy(q.text), `${key}:text`, agentId, [], []).then(id => { if (id === null) cards.push(TEXT_IN_PASEO); }, error => {
+        this.o.log?.(`${this.line}: a decision's text couldn't go; the question names it: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
+        cards.push(TEXT_IN_PASEO);
+      });
       const text = this.text.decision(await this.o.name(workspaceId), { title: q.title, question: q.question, options, recommend: q.recommend ?? null, cards });
       const buttons = options.map(o => [{ text: this.text.decisionButton(o, q.recommend), data: `qa:${token}:${o.letter}` }]);
       const pictures = this.o.pictures ? await this.o.pictures(workspaceId, q).catch(error => { this.o.log?.(`${this.line}: a decision's pictures couldn't be read: ${String((error as Error)?.message ?? error).slice(0, 200)}`); return []; }) : [];
-      const key = `decision:${workspaceId}:${q.id}`;
       // The album failing (a network error, or anything else that throws) never keeps the question off the line: it
       // goes alone under the same key (a refused album already falls back to its words inside the send).
       const send = (with_: readonly OutPicture[]) => this.o.send(route, text, key, agentId, buttons, with_);

@@ -813,6 +813,22 @@ message I wrote") and that links nothing is refused, with the way out in the sam
 - **False alarms.** Some words count only where the workspace shows a card ("on this card"). The rule runs over every
   ask in our tests and scenes (`tests/ask-carries-what-it-points-at.test.ts`), which prints its hit rate.
 
+### A text the developer sends or pastes
+
+`an-ask-carries-its-text`: `needs_you`, `ask_question` and a blocked task's `update_obligation` take `text`, a message or
+note the developer sends or pastes themselves (`shared/ask-text.ts`).
+
+- **Kept whole.** Line breaks and indents stay; only blank lines around it go. Over 3,000 characters it is refused, with
+  the way out: put it on a card and link the card. It is never cut.
+- **One block.** `CopyText` (`client/copy-text.tsx`), drawn by `BriefBody` and `QuestionBody` where an ask's command goes,
+  while the ask is open. A long text folds after 12 lines behind Show more; Copy text always takes all of it.
+- **It satisfies the rule above**: "send Dana the note below" with a `text` points at nothing missing.
+- **It follows its task.** A status write keeps it, a new `text` replaces it, `""` clears it, and it leaves with the ask.
+- **On Telegram and Slack** it goes as its own message right before the question, so copying it takes nothing else
+  ([channels](channels.md)). If it can't go, the question says it is in Paseo.
+- Follow-up sends none of these: it has no address for them. A send it holds for approval has its own Send (invariant 317).
+- Guarded by `tests/ask-carries-its-text.test.ts`.
+
 ## One Needs you block per surface
 
 `an-open-question-renders-once-per-surface`: the panel and Home's detail pane each draw one "Needs you · N" block

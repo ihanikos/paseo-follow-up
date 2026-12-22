@@ -63,10 +63,12 @@ export const QUESTIONS_CONTEXT_ERROR = "questions show each question's own card,
 export const QUESTIONS_LINKS_ERROR = "questions show each question's own card with that question's own links, so links on this call would show nowhere. "
   + "Put the link on the question: ask_question with links and supersedes=\"Q…\" (or link a card: links:[{card:id}]), then questions=[\"Q…\"]. A pr link may stay.";
 
-/** What needs_you says when it folded the call into cards it found itself and the links the agent gave aren't shown: a task's card takes them through its task. */
-export function foldedLinksNote(cards: readonly { id: string; taskId?: string | null; via?: string | null }[]): string {
-  const how = cards.map(q => q.via === "task" && q.taskId ? `on ${q.id} with update_obligation id="${q.taskId}" status=blocked links=[…]` : `on ${q.id} with ask_question links and supersedes="${q.id}"`);
-  return `Shown as the question's own card, which shows only that question's links: your links aren't on it. Put them ${how.join(", or ")}.`;
+/** What needs_you says when it folded the call into cards it found itself and the links or the text the agent gave aren't shown: a task's card takes them through its task. */
+export function foldedLinksNote(cards: readonly { id: string; taskId?: string | null; via?: string | null }[], given: { links?: boolean; text?: boolean } = { links: true }): string {
+  const names = [given.links && "links", given.text && "text"].filter(Boolean).join(" and "), args = [given.links && "links=[…]", given.text && "text=\"…\""].filter(Boolean).join(" ");
+  const them = names === "text" ? "it" : "them";
+  const how = cards.map(q => q.via === "task" && q.taskId ? `on ${q.id} with update_obligation id="${q.taskId}" status=blocked ${args}` : `on ${q.id} with ask_question ${names} and supersedes="${q.id}"`);
+  return `Shown as the question's own card, which shows only that question's ${names}: your ${names} ${names === "text" ? "isn't" : "aren't"} on it. Put ${them} ${how.join(", or ")}.`;
 }
 
 /** What needs_you says when it folded the call into question cards it found itself (a pointer, a task card) and its context isn't shown. */

@@ -1,0 +1,1 @@
+- When you need to send or paste a text yourself, it now sits whole on the item in Needs you, with a **Copy text** button. On Telegram and Slack it comes as its own message.

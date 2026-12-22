@@ -264,6 +264,9 @@ A decision asked while the developer is on Telegram is answered there (`a-decisi
   that Telegram refuses is named in a note before the question, never dropped silently; a before image goes even when
   its after is missing. When the album can't go at all (a network failure), the question still goes, alone, under the
   same key.
+- **Its text first** (`an-ask-carries-its-text`). A question with a `text` to send or paste gets that text as its own
+  message just before it (key `decision:<workspace>:<question>:text`), on Slack too. If that fails, the question still
+  goes and says the text is in Paseo.
 - **Answered like the card.** A press, a reply with an option's letter, or a reply in the developer's own words (the
   card's Something else, `other` with those words) calls `Engine.answer` as the developer: recorded and sent through
   the message queue exactly as Paseo's card sends it. Only a paired person's press counts. The message keeps the

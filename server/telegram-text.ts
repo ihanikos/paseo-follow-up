@@ -48,6 +48,7 @@ export const botText = {
     [`<b>${esc(name)}</b> needs a decision: <b>${esc(q.title)}</b>`, "", esc(q.question), ...(q.cards?.length ? ["", ...q.cards.map(c => `In Paseo: <b>${esc(c)}</b>`)] : []), ...(q.options.length ? ["", ...q.options.map(o => esc(optionLine(o, q.recommend)))] : []), "",
       q.options.length ? "Tap an option, or reply with its letter or your own answer." : "Reply to this message with your answer."].join("\n"),
   /** A button: the option line as the message shows it. */
+  decisionCopy: (text: string) => esc(text),
   decisionButton: (o: { letter: string; label: string }, recommend?: string | null) => optionLine(o, recommend).slice(0, 60),
   /** The decision's message once it's settled: the question stays, the way to answer becomes who answered what. */
   decided: (decision: string, how: { by: "here" | "telegram" | "paseo"; letter: string | null; label: string | null; words?: string | null } | "closed") => {

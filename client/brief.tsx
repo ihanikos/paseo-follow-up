@@ -33,6 +33,7 @@ import { PRIMARY_FORM } from "./dock";
 import { OptionList, OptionRow as SharedOptionRow } from "./option-list";
 import { optionWords } from "./option-label";
 import { CardLinkRow } from "./card-link";
+import { CopyText } from "./copy-text";
 import { QuestionContextBlock } from "./question-context";
 import { CardAlert } from "./card-alert";
 import { QuestionBody } from "./questions";
@@ -288,6 +289,9 @@ export function BriefBody({ b, c, compact, tight, embedded, height, mode, picks,
 
     {/* ask-to-run-shows-the-command: an Action's command after its reason, verbatim with Copy and Open in terminal, while it asks. */}
     {!readonly && !!b.command && <CommandRow command={b.command} workspaceId={b.workspaceId ?? workspace?.id ?? null} theme={{ colors: c } as Theme} compact={compact} />}
+
+    {/* an-ask-carries-its-text: what they send or paste, whole, with Copy. */}
+    {!readonly && !!b.text && <CopyText text={b.text} theme={{ colors: c } as Theme} compact={compact} />}
 
     {/* an-ask-carries-what-it-points-at: a card the ask links draws as a question's card row does. */}
     {showExtra && !!workspace && b.links.filter(l => l.card).map(l => <CardLinkRow key={l.card} workspace={workspace} cardId={l.card!} theme={{ colors: c } as Theme} compact={compact} />)}
