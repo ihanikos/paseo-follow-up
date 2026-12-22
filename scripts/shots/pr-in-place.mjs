@@ -200,8 +200,9 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
     page.keepFocus = true;
     await page.setViewportSize(WIDE); await openHome(page); await openChat(page, TITLE, PROMPT);
     await page.getByRole("button", { name: /^Follow-up · / }).last().click();
-    const pop = page.getByTestId("follow-up-pill-popover").filter({ visible: true }).last(); await pop.waitFor({ timeout: 30_000 });
-    const row = visible(pop.locator(`a[href="${URL_OF(2201)}"]`)); await row.click();
+    // Paseo 0.15's popover drops the canvas's testID: its own button says it is up, and its link is the page's last (a portal).
+    const pop = visible(page.getByRole("button", { name: /^Read & next/ })); await pop.waitFor({ timeout: 30_000 });
+    const row = page.locator(`a[href="${URL_OF(2201)}"]`).filter({ visible: true }).last(); await row.click();
     const panel = await beside(page, "pill", row); await panel.getByText("example/app #2201").first().click(); await page.waitForTimeout(800);
     check(await pop.isVisible() && await panel.isVisible(), "a click in the panel closed the pill's popover");
     await shoot.now("pr-in-place-pill-open", page, "light");
