@@ -2292,8 +2292,8 @@ export default function contribute(host: PluginServerContext) {
     bot: async () => slackKept ? slackKept.appKey() : null,
     // Posted in the request's thread: a reply there carries the thread's root.
     threadOf: (route, ts) => route.replyTo ?? ts,
-    send: async (route, text, key, agentId, buttons) => {
-      const r = await (await slackInbound()).reply(text, key, { kind: "agent", agentId, label: await agentLabel(agentId) }, route.replyTo ?? null, buttons.flat());
+    send: async (route, text, key, agentId, buttons, _pictures, plain) => {
+      const r = await (await slackInbound()).reply(text, key, { kind: "agent", agentId, label: await agentLabel(agentId) }, route.replyTo ?? null, buttons.flat(), plain);
       return r.sent ? r.ts : null;
     },
     edit: async (dm, ts, text) => (await slackInbound()).edit(dm, ts, text),

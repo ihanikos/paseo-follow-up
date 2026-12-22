@@ -213,6 +213,8 @@ export function validateNeedsYou(input: NeedsYouCall, resolvePr: (ref: string) =
   // an-ask-carries-its-text: on a question's own card, never on a call that only points at one.
   const text = checkedText(input.text);
   if (text && input.kind === "done") throw new Error("text is for an ask: something the developer sends or pastes. A done turn asks nothing.");
+  // One text, one card: on two it would show, and go to Telegram or Slack, twice.
+  if (text && decisions.length > 1) throw new Error("text goes with one decision, and this call has " + decisions.length + ". Ask the one it belongs to with ask_question and text, then point at it here: questions=[\"Q…\"], with the others in decisions.");
   if (text && questions.length && !decisions.length) throw new Error("questions show each question's own card, so this call's text would show nowhere. Put it on the question: ask_question with text and supersedes=\"Q…\", or update_obligation with text for a task's card.");
   if ((input.context?.length ?? 0) > 400) throw new Error("Keep context to 400 characters: only what's needed to decide or act. A text they send or paste goes in text.");
   const links = input.links ?? [];

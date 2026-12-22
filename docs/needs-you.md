@@ -824,6 +824,10 @@ note the developer sends or pastes themselves (`shared/ask-text.ts`).
   while the ask is open. A long text folds after 12 lines behind Show more; Copy text always takes all of it.
 - **It satisfies the rule above**: "send Dana the note below" with a `text` points at nothing missing.
 - **It follows its task.** A status write keeps it, a new `text` replaces it, `""` clears it, and it leaves with the ask.
+- **Another text is a changed question.** The same question asked again with a different `text` replaces the open one
+  (`ask_question` and `needs_you` alike), so the card, Telegram and Slack all get the new one; what the repeat leaves out
+  (background, links, PR, task) stays. No `text` given leaves the card, or a replacement's text, as it was.
+- **One decision.** `needs_you` with two decisions refuses it and points to `ask_question`: it belongs on one card.
 - **On Telegram and Slack** it goes as its own message right before the question, so copying it takes nothing else
   ([channels](channels.md)). If it can't go, the question says it is in Paseo.
 - Follow-up sends none of these: it has no address for them. A send it holds for approval has its own Send (invariant 317).

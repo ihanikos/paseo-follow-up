@@ -28,6 +28,8 @@ export default {
 
 async function openPanel(page, title, view) {
   await page.setViewportSize(view); await page.getByText(title, { exact: true }).first().click({ timeout: 30_000 }); await page.waitForTimeout(1500);
+  // Off the sidebar's row, or its hover card covers the panel.
+  await page.mouse.move(view.width * 0.45, view.height * 0.5);
   await page.keyboard.press("Control+k"); await page.keyboard.type("Follow-up: open in the side panel");
   await page.getByText("Follow-up: open in the side panel").first().waitFor(); await page.keyboard.press("Enter");
   await page.locator('[data-testid="follow-up-view-panel"], [data-testid="follow-up-panel"]').filter({ visible: true }).first().waitFor({ timeout: 60_000 }).catch(() => {}); await page.waitForTimeout(2000);

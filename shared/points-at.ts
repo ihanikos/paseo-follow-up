@@ -119,12 +119,12 @@ export const pointsRefusal = (error: unknown) => !!(error as { pointsOutside?: b
  */
 export function linksFor<L extends { card?: string; label?: string }>(ask: AskWords, given: readonly L[] | undefined, at: { cards: readonly ShownCard[]; agentId: string | null; kept?: readonly L[]; canShow?: boolean; /** The ask's own text to send (an-ask-carries-its-text): what "the draft below" means. */ text?: string | null }): (L | { card: string; label?: string })[] {
   if (given) return [...given];
-  if (at.text) return [];
   const said = pointsOutside(ask, at.cards.length > 0);
   if (!said) return [];
+  const kept = (at.kept ?? []).filter(l => !l.card || at.cards.some(c => c.id === l.card));
+  if (at.text) return kept;
   const named = namedCards(ask, at.cards).slice(0, 4);
   if (named.length) return named.map(c => ({ card: c.id }));
-  const kept = (at.kept ?? []).filter(l => !l.card || at.cards.some(c => c.id === l.card));
   if (kept.length) return kept;
   throw Object.assign(new Error(pointsOutsideError(said, at.cards, at.agentId, at.canShow ?? true)), { pointsOutside: true as const });
 }

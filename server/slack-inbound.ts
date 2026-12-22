@@ -107,14 +107,15 @@ export function splitText(text: string, max = SECTION_MAX): string[] {
 
 /**
  * A message's blocks: its whole text as sections of at most 3000 characters (never cut off), then its buttons in rows
- * of 25 (each label at most 75 characters), so every option stays pressable. Within Slack's 50 blocks.
+ * of 25 (each label at most 75 characters), so every option stays pressable. Within Slack's 50 blocks. `plain`: the
+ * text as plain text, so copying it gives every character back (an-ask-carries-its-text).
  */
-export function messageBlocks(text: string, buttons: readonly SlackButton[] = []): SlackBlock[] {
+export function messageBlocks(text: string, buttons: readonly SlackButton[] = [], plain = false): SlackBlock[] {
   const rows: SlackBlock[] = [];
   for (let i = 0; i < buttons.length; i += ROW_MAX) {
     rows.push({ type: "actions", elements: buttons.slice(i, i + ROW_MAX).map((b, j) => ({ type: "button", action_id: `follow-up-${i + j}`, text: { type: "plain_text", text: b.text.slice(0, 75) }, value: b.data.slice(0, 2000) })) });
   }
-  const sections = splitText(text).slice(0, BLOCKS_MAX - rows.length).map((t): SlackBlock => ({ type: "section", text: { type: "mrkdwn", text: t } }));
+  const sections = splitText(text).slice(0, BLOCKS_MAX - rows.length).map((t): SlackBlock => ({ type: "section", text: plain ? { type: "plain_text", text: t, emoji: false } : { type: "mrkdwn", text: t } }));
   return [...sections, ...rows];
 }
 
@@ -257,8 +258,9 @@ export class SlackInbound {
    * An agent's message to the developer (slack_send) or the line's own (an answer, a decision): mrkdwn, through the
    * filter hook, at most once per `key`. `root` is the thread it goes in: the developer's newest message's when not
    * given, or top level with `root: null` explicitly and no message yet. A reply in its thread goes to `target`.
+   * `plain`: the text as it is, never read as mrkdwn (the notification's line is escaped, for Slack reads that one so).
    */
-  async reply(text: string, key: string, target: ChannelTarget, root?: string | null, buttons: readonly SlackButton[] = []): Promise<SlackReplyResult> {
+  async reply(text: string, key: string, target: ChannelTarget, root?: string | null, buttons: readonly SlackButton[] = [], plain = false): Promise<SlackReplyResult> {
     return this.locked(async () => {
       const s = await this.current();
       const done = s.sent.find(x => x.key === key);
@@ -269,7 +271,7 @@ export class SlackInbound {
       const labels = await Promise.all(buttons.map(async b => ({ ...b, text: this.o.filter ? await this.o.filter(b.text) : b.text })));
       const thread = root === undefined ? s.last?.root ?? null : root;
       if (!await this.stillMember(s.member ?? null)) throw new Error("The line's member changed: nothing goes out until the new member writes to the Slack app.");
-      const posted = await this.o.withApi(api => api.postMessage({ channel: s.dm!, text: kept, ...(thread ? { thread_ts: thread } : {}), blocks: messageBlocks(kept, labels.filter((b): b is SlackButton => b.text !== null)) }), this.sendFor(s.member ?? null));
+      const posted = await this.o.withApi(api => api.postMessage({ channel: s.dm!, text: plain ? slackText.escaped(kept) : kept, ...(thread ? { thread_ts: thread } : {}), blocks: messageBlocks(kept, labels.filter((b): b is SlackButton => b.text !== null), plain) }), this.sendFor(s.member ?? null));
       if (!posted) throw new Error("Slack isn't connected.");
       s.sent = [...s.sent, { key, ts: posted.ts }].slice(-SENT_KEPT);
       const at = thread ?? posted.ts;

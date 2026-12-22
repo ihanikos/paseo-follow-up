@@ -74,7 +74,9 @@ export type DecisionsOptions<C extends number | string = number> = {
   /** The connected bot, or null. A message sent by another bot is never edited or answered through this one. */
   bot: () => Promise<string | null>;
   /** Through the line's one outgoing path (filter, once per key); a reply to it threads to `agentId`. Null: not sent. */
-  send: (route: DecisionRoute<C>, text: string, key: string, agentId: string, buttons: { text: string; data: string }[][], pictures: readonly OutPicture[]) => Promise<C | null>;
+  send: (route: DecisionRoute<C>, text: string, key: string, agentId: string, buttons: { text: string; data: string }[][], pictures: readonly OutPicture[],
+    /** The words are the developer's text to copy: a line with markup of its own (Slack) sends them as plain text. */
+    plain?: boolean) => Promise<C | null>;
   /** The pictures on the card(s) the question points at, read when it is sent (none: text only). */
   pictures?: (workspaceId: string, q: DecisionQuestion) => Promise<readonly OutPicture[]>;
   /**
@@ -120,7 +122,7 @@ export class TelegramDecisions<C extends number | string = number> {
       const cards: string[] = q.links?.some(l => l.card) ? (await this.o.cards(workspaceId).catch(() => [])).filter(c => q.links!.some(l => l.card === c.id) && !(c.pictures && this.o.pictures)).map(c => c.title) : [];
       const key = `decision:${workspaceId}:${q.id}`;
       // Its own message, so a long press copies or forwards exactly it. When it can't go, the question says where it is.
-      if (q.text) await this.o.send(route, this.text.decisionCopy(q.text), `${key}:text`, agentId, [], []).then(id => { if (id === null) cards.push(TEXT_IN_PASEO); }, error => {
+      if (q.text) await this.o.send(route, this.text.decisionCopy(q.text), `${key}:text`, agentId, [], [], true).then(id => { if (id === null) cards.push(TEXT_IN_PASEO); }, error => {
         this.o.log?.(`${this.line}: a decision's text couldn't go; the question names it: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
         cards.push(TEXT_IN_PASEO);
       });
