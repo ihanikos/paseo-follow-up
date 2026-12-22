@@ -28,10 +28,11 @@ async function prsFindShots({ shoot }) {
   const open = async (page, vp) => {
     await page.setViewportSize(vp); await openHome(page); await page.goto(url());
     await visible(page.getByText("Retry failed webhook deliveries with backoff")).waitFor({ timeout: 60_000 });
-    // Whether the page took each Ctrl+F: a press it leaves is the browser's.
-    await page.evaluate(() => { window.__finds = []; window.addEventListener("keydown", e => { if (e.ctrlKey && e.key === "f") { const ev = e; queueMicrotask(() => window.__finds.push(ev.defaultPrevented)); } }, true); });
+    // Whether the page took each Ctrl+F: a press it leaves is the browser's. Read once every
+    // listener ran: a microtask runs between two listeners, before the page's own.
+    await page.evaluate(() => { window.__finds = []; window.addEventListener("keydown", e => { if (e.ctrlKey && e.key === "f") { const ev = e; setTimeout(() => window.__finds.push(ev.defaultPrevented), 0); } }, true); });
   };
-  const taken = page => page.evaluate(() => window.__finds.at(-1) ?? null);
+  const taken = page => page.evaluate(() => new Promise(r => setTimeout(() => r(window.__finds.at(-1) ?? null), 50)));
   const caret = page => page.evaluate(() => { const el = document.activeElement; return el?.tagName === "INPUT" ? { value: el.value, selected: el.value.slice(el.selectionStart, el.selectionEnd) } : null; });
   const note = (shot, checks) => results.push({ shot, ...checks, ok: Object.values(checks).every(Boolean) });
 
