@@ -54,11 +54,23 @@ test("every surface outside a KeyboardRoom brings the panel: chat rows, the pill
 
 test("a PR link in the Pull requests page's own pane opens in that pane, and Close returns to the PR it was read from", () => {
   const s = src("client/prs.tsx");
-  assert.match(s, /setPrPane\(key => \{ if \(key === open\) return; markSeen\(key\); follow\(key\); \}\)/);
+  assert.match(s, /setPrPane\(key => \{ if \(samePrKey\(key, open\)\) return; markSeen\(key\); follow\(key\); \}\)/);
+  // The pane is known whatever the setting says as it draws: openPrBeside reads the setting at the press.
+  assert.doesNotMatch(s, /prsBesideNow/);
   // Each root that pane has is one takenByPane knows (client/pr-panel.tsx).
   const known = /openerNow\(\)\?\.closest\('([^']+)'/.exec(src("client/pr-panel.tsx"))![1]!;
   for (const [, id] of s.matchAll(/<View testID="(follow-up-pr-(?:pane|linked))"/g)) assert.ok(known.includes(`"${id}"`), id);
   assert.match(src("client/pr-link.tsx"), /if \(takenByPane\(target\.key\)\) return true;\n/);
+});
+
+test("Esc on Statistics goes back to the list only with no PR open over it", () => {
+  assert.match(src("client/prs.tsx"), /if \(e\.key === "Escape" && !prOpen\(\)\) deps\.onView\?\.\("list"\)/);
+});
+
+test("every owner of a PR sheet hands it each press, so the open PR pressed again is heard", () => {
+  let owners = 0;
+  for (const f of readdirSync(new URL("../client/", import.meta.url)).filter(f => f.endsWith(".tsx"))) for (const [line] of src(`client/${f}`).matchAll(/<PrSheet .*/g)) { owners++; assert.match(line, / press=\{sheet\}/, f); }
+  assert.ok(owners >= 5, `${owners}`);
 });
 
 test("the wrapper hovers through DOM events, reads through the page's read, and routes a press by linkPressGoes", () => {

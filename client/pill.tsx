@@ -255,7 +255,7 @@ export function PillPopover(props: PluginButtonContentProps & { deps: Deps; Canv
         never their titles joined into one "Also: A · B" line. */}
     {asking && items.some(i => i.kind !== "question" && !echoed.has(i.key)) && <NeedsYouList workspace={w} theme={props.theme} compact={touch} flush
       rows={items.filter(i => i.kind !== "question" && !echoed.has(i.key))} actions={{ after: () => deps.live.refresh(), openPr: (key, intent) => setSheet({ key, intent }), openQuestion: setQuestion }} />}
-    {full && <PrSheet workspace={full} prKey={sheet?.key ?? null} intent={sheet?.intent ?? null} theme={props.theme} compact={touch} browserReady={browser.data?.ready ?? false} onClose={() => { setSheet(null); deps.live.refresh(); }} />}
+    {full && <PrSheet workspace={full} prKey={sheet?.key ?? null} intent={sheet?.intent ?? null} press={sheet} theme={props.theme} compact={touch} browserReady={browser.data?.ready ?? false} onClose={() => { setSheet(null); deps.live.refresh(); }} />}
     {full && <QuestionSheet workspace={full} questionId={question} theme={props.theme} compact={touch} onClose={() => { setQuestion(null); deps.live.refresh(); }} />}
   </View>;
 

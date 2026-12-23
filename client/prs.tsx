@@ -36,7 +36,7 @@ import { useHoverWithin } from "./hover-within";
 import { useMoveGuard, useSteadySections } from "./steady-rows";
 import { heldCounts, unconfirmedReason, type Placed } from "../shared/steady-rows";
 import { PAGE } from "../shared/paged";
-import { changeNoun, copyLinks, forgeOf, parsePrKey, prSites, refOf, prRef, prUrl, repoOfKey } from "../shared/forge";
+import { changeNoun, copyLinks, forgeOf, parsePrKey, prSites, refOf, prRef, prUrl, repoOfKey, samePrKey } from "../shared/forge";
 import { prBatchRpc, prInboxRpc, prSeenRpc, setPrSectionsRpc } from "../shared/contracts";
 import { Field } from "./field";
 import { QueryField } from "./home-chrome";
@@ -66,8 +66,7 @@ import { AnchorLine, Disc, Facts, PrHeadline, Threads, GLYPH_ICON, MONO, PrDetai
 import { subjectOfInbox, type PrSubject } from "../shared/pr-subject";
 import { fallbackShown, FALLBACK_MS, keyCopyLinks, PR_FROM_LINK, prLinkOf, type PrLinkTarget } from "../shared/pr-link";
 import { canGoBack, goBack, issues } from "./pr-link";
-import { setPrPane, usePaneTrail } from "./pr-panel";
-import { prsBesideNow } from "./display-store";
+import { prOpen, setPrPane, usePaneTrail } from "./pr-panel";
 import type { Description } from "./pr-detail";
 import { useFilesView } from "./pr-detail";
 import { ReviewButton, Unsent, UNSENT_ROOM, useReview, RevealContext, reviewKey, useQuoting } from "./pr-review";
@@ -219,7 +218,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
   // Esc on the Stats view goes back to the list where it was (web).
   useEffect(() => {
     if (view !== "stats" || Platform.OS !== "web") return;
-    const onKey = (e: { key: string }) => { if (e.key === "Escape") deps.onView?.("list"); };
+    const onKey = (e: { key: string }) => { if (e.key === "Escape" && !prOpen()) deps.onView?.("list"); };
     const d = (globalThis as { document?: { addEventListener(t: string, f: (e: { key: string }) => void): void; removeEventListener(t: string, f: (e: { key: string }) => void): void } }).document;
     d?.addEventListener("keydown", onKey); return () => d?.removeEventListener("keydown", onKey);
   }, [view, deps]);
@@ -459,8 +458,8 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
   };
   const clearSelection = () => { setSelected([]); range.current = null; };
   useEffect(() => {
-    if (!listOn || compact || !open || !prsBesideNow()) return;
-    setPrPane(key => { if (key === open) return; markSeen(key); follow(key); });
+    if (!listOn || compact || !open) return;
+    setPrPane(key => { if (samePrKey(key, open)) return; markSeen(key); follow(key); });
     return () => setPrPane(null);
   });
   const openRow = (key: string) => { setCursor(key); markSeen(key); if (compact && deps.openPr && !params.item) deps.openPr(key); else show(key); };
