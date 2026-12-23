@@ -858,8 +858,9 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   and focus stay: docked and floating inside the view are one element, both ways. A panel in a `Layer` is elsewhere in the
   document, where a move would start it over, so it floats until it closes, also when its surface gets room to dock
   (`arrange`). A PR followed from the open one takes its place where it stands; one pressed anywhere else is placed anew,
-  beside what it was pressed in, and one followed in a sheet whose window has room by then opens beside the view. Each
-  takes the focus, and closing returns it to what the first was opened from. A key pressed in the panel never reaches
+  beside what it was pressed in, in the same box. The open one pressed again keeps its place, tab, scroll and draft, and
+  closing then returns to that press. One followed in a sheet whose window has room by then opens beside the view. Each
+  takes the focus, and closing gives it back to the last thing pressed outside the panel. A key pressed in the panel never reaches
   the view's own keys behind it; `C` on selected description text works there as in the pane. Esc in a field of the panel
   stays the field's, Esc while an input method composes is that method's, and Esc while a box records cancels the recording. From the composer pill, Esc also closes the pill's popover: Paseo's app takes that
   key before a plugin can.

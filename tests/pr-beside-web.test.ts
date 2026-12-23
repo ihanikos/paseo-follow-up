@@ -22,6 +22,8 @@ class Page {
   innerWidth = 1440;
   /** How often a panel took the focus. */
   focused = 0;
+  /** How many panel boxes were drawn: one that stays is one. */
+  boxes = 0;
   /** The page's observers, each told only of a change in what it watches, as a real one is: on screen or not, or the size. */
   watched = new Set<{ of: () => unknown; last: unknown; tell: () => void }>(); IntersectionObserver: unknown; ResizeObserver: unknown;
   /** What the page draws, by the selector that finds it. */
@@ -70,7 +72,7 @@ const control = (column?: { left: number; right: number }, marks: string[] = [],
 
 /** Runs `body` on a fresh page; each `copy()` is one host's Follow-up, its own module, with a view on screen. */
 let copies = 0;
-async function onPage(body: (page: Page, copy: (scrollers?: unknown[], at?: At, as?: Surface) => Promise<{ panel: typeof import("../client/pr-panel"); shown(): number; view: Rendered; also(scrollers: unknown[]): Promise<void>; resize(width: number): Promise<void>; hide(on: boolean): Promise<void>; scrollOff(): Promise<void>; dialog(content: PanelContent | null): Promise<void> }>) => Promise<void>) {
+async function onPage(body: (page: Page, copy: (scrollers?: unknown[], at?: At, as?: Surface) => Promise<{ panel: typeof import("../client/pr-panel"); shown(): number; view: Rendered; also(scrollers: unknown[]): Promise<void>; resize(width: number): Promise<void>; hide(on: boolean): Promise<void>; scrollOff(): Promise<void>; dialog(content: PanelContent | null): Promise<void>; dropOwner(): Promise<void> }>) => Promise<void>) {
   const page = new Page(); const g = globalThis as Record<string | symbol, unknown>;
   const put = ["addEventListener", "removeEventListener", "innerWidth", "document", "history", "location", "IntersectionObserver", "ResizeObserver"] as const;
   const was = put.map(k => Object.getOwnPropertyDescriptor(g, k));
@@ -82,7 +84,8 @@ async function onPage(body: (page: Page, copy: (scrollers?: unknown[], at?: At, 
       const panel = await import(`../client/pr-panel?copy=${++copies}` as string) as typeof import("../client/pr-panel");
       let laid: (width: number) => void = () => undefined, setDialog!: (c: PanelContent | null) => void;
       // As a surface has them: its children don't render again with the panel.
-      const kids = createElement(() => createElement(Owner, null), null);
+      let dropOwner!: () => void;
+      const kids = createElement(() => { const [on, set] = useState(true); dropOwner = () => set(false); return on ? createElement(Owner, null) : null; }, null);
       function Surface({ root }: { root: ReturnType<typeof rootOf> }) { const frame = useRef(root); const room = panel.usePrRoom(frame, theme); laid = room.onLayout!; return createElement("View", { testID: "surface", content: room.content }, room.panel as never, kids); }
       /** A chat row, the pill's popover or the sidebar: no KeyboardRoom of its own, the panel's host beside its content. */
       function Beside() { return createElement("View", { testID: "surface" }, createElement(panel.PrPanelHost, { theme })); }
@@ -92,10 +95,10 @@ async function onPage(body: (page: Page, copy: (scrollers?: unknown[], at?: At, 
         const slot = panel.usePanelSlot(c ? c.label : null, "", c?.draw ?? (() => null), () => set(null));
         return c && !slot ? c.draw({ width: 390, sheet: true, onClose: () => set(null) }) as never : null;
       }
-      const mount = async (within: unknown[]) => { let view!: Rendered; await act(async () => { const root = rootOf(within, within === scrollers ? at : undefined); view = create(as === "beside" ? createElement(Beside, null) : createElement(Surface, { root }), { createNodeMock: (el: { props: { testID?: string; style?: { display?: string } } }) => el.props.style?.display === "none" ? { parentElement: root } : el.props.testID === "follow-up-pr-panel" ? { getClientRects: () => at.hidden ? [] : [1], contains: (n: { inPanel?: boolean } | null) => !!n?.inPanel, compareDocumentPosition: () => 0, focus() { page.focused++; } } : null }); }); views.push(view); return view; };
+      const mount = async (within: unknown[]) => { let view!: Rendered; await act(async () => { const root = rootOf(within, within === scrollers ? at : undefined); view = create(as === "beside" ? createElement(Beside, null) : createElement(Surface, { root }), { createNodeMock: (el: { props: { testID?: string; style?: { display?: string } } }) => el.props.style?.display === "none" ? { parentElement: root } : el.props.testID === "follow-up-pr-panel" ? page.boxes++ >= 0 && { getClientRects: () => at.hidden ? [] : [1], contains: (n: { inPanel?: boolean } | null) => !!n?.inPanel, compareDocumentPosition: () => 0, focus() { page.focused++; } } : null }); }); views.push(view); return view; };
       const view = await mount(scrollers);
       // `also`: another view of the same copy, on screen beside the first. `resize`: the first view gets another width.
-      return { panel, view, also: async within => { const first = laid; await mount(within); laid = first; }, resize: width => act(async () => { at.width = width; laid(width); page.layout(); }), dialog: c => act(async () => { setDialog(c); }),
+      return { panel, view, also: async within => { const first = laid; await mount(within); laid = first; }, resize: width => act(async () => { at.width = width; laid(width); page.layout(); }), dialog: c => act(async () => { setDialog(c); }), dropOwner: () => act(async () => { dropOwner(); }),
         hide: on => act(async () => { at.hidden = on; laid(on ? 0 : at.width); page.layout(); }), scrollOff: () => act(async () => { at.scrolledOff = true; page.layout(); }), shown: () => view.root.findAll(n => n.type === "View" && n.props.testID === "follow-up-pr-panel").length };
     });
   } finally {
@@ -265,6 +268,33 @@ test("a workspace's PR that changes while its panel is open keeps the view's own
   });
 });
 
+test("a workspace's PR whose owner leaves the view goes with it, and the view stays as it was", async () => {
+  await onPage(async (page, copy) => {
+    const g = globalThis as { __nativeWindowWidth?: number }; g.__nativeWindowWidth = 1440;
+    try {
+      const { dialog, dropOwner, shown } = await copy();
+      await dialog(content("Pull request #142")); assert.deepEqual([shown(), page.at], [1, 1]);
+      await dropOwner(); await tick(450);
+      assert.deepEqual([shown(), page.at, page.routed], [0, 0, []]);
+    } finally { delete g.__nativeWindowWidth; }
+  });
+});
+
+test("a workspace's PR drawn another way as its window narrows still returns the focus to what opened it", async () => {
+  await onPage(async (page, copy) => {
+    const g = globalThis as { __nativeWindowWidth?: number; innerWidth?: number }; g.__nativeWindowWidth = 1440;
+    try {
+      const { dialog, shown } = await copy();
+      const link = control({ left: 0, right: 560 }), other = control({ left: 0, right: 560 });
+      page.fire("pointerdown", { target: link }); await dialog(content("Pull request #142")); assert.equal(shown(), 1);
+      page.fire("pointerdown", { target: other }); // something else in the view, which opens no PR
+      g.__nativeWindowWidth = g.innerWidth = 700; await dialog(content("Pull request #142"));
+      assert.equal(shown(), 0, "its owner's dialog now"); await dialog(null); await tick();
+      assert.deepEqual([link.focused, other.focused], [1, 0]);
+    } finally { delete g.__nativeWindowWidth; }
+  });
+});
+
 test("a PR's own dialog, closed, takes its history entry with it at once", async () => {
   await onPage(async (page, copy) => {
     (globalThis as { innerWidth?: number }).innerWidth = 700;
@@ -360,17 +390,20 @@ test("a view that goes away with no other screen opening takes the panel's histo
  */
 type Place = "docked" | "floating" | "layer" | "sheet" | "hidden" | "closed";
 const FOLLOW = "a PR in it is followed", WIDE_FOLLOW = "the window widens, then a PR in it is followed";
+/** Pressed in the view behind it, which a sheet and a dialog keep from a press. */
+const AGAIN = "the same PR is pressed again", OTHER = "another PR is pressed in the view";
 const IN_VIEW = { [FOLLOW]: "floating", [WIDE_FOLLOW]: "docked", hidden: "hidden", "scrolled off, then hidden": "hidden", "hidden, then Back": "hidden" } as const;
 /** Whatever width its view gets, a panel over the page stays as it is, and it ends once the view is hidden. */
 const OVER = (p: Place, wide: Place = p) => ({ [FOLLOW]: p, [WIDE_FOLLOW]: wide, wider: p, narrower: p, "under 416 px": p, "scrolled off": p, hidden: "closed", "scrolled off, then hidden": "closed", "hidden, then shown": "closed", "hidden, then Back": "closed" } as const);
+const LAYER = { ...OVER("layer"), [AGAIN]: "layer", [OTHER]: "layer" } as const;
 const OPENED: Record<string, { at: At; as?: Surface; window?: number; place: Place; then: Record<string, Place> }> = {
   "docked": { at: { left: 0, width: 1160 }, place: "docked",
-    then: { ...IN_VIEW, [FOLLOW]: "docked", wider: "docked", narrower: "floating", "under 416 px": "floating", "scrolled off": "docked", "hidden, then shown": "docked" } },
+    then: { ...IN_VIEW, [FOLLOW]: "docked", wider: "docked", narrower: "floating", "under 416 px": "floating", "scrolled off": "docked", "hidden, then shown": "docked", [AGAIN]: "docked", [OTHER]: "docked" } },
   "floating in the view": { at: { left: 0, width: 700 }, place: "floating",
-    then: { ...IN_VIEW, wider: "docked", narrower: "floating", "under 416 px": "floating", "scrolled off": "floating", "hidden, then shown": "floating" } },
-  "in a layer beside the view": { at: { left: 500, width: 400 }, place: "layer", then: OVER("layer") },
-  "in a layer over the page": { at: { left: 0, width: 300 }, place: "layer", then: OVER("layer") },
-  "from a chat row, the pill or the sidebar": { at: { left: 0, width: 700 }, as: "beside", place: "layer", then: OVER("layer") },
+    then: { ...IN_VIEW, wider: "docked", narrower: "floating", "under 416 px": "floating", "scrolled off": "floating", "hidden, then shown": "floating", [AGAIN]: "floating", [OTHER]: "floating" } },
+  "in a layer beside the view": { at: { left: 500, width: 400 }, place: "layer", then: LAYER },
+  "in a layer over the page": { at: { left: 0, width: 300 }, place: "layer", then: LAYER },
+  "from a chat row, the pill or the sidebar": { at: { left: 0, width: 700 }, as: "beside", place: "layer", then: LAYER },
   "as a sheet": { at: { left: 0, width: 700 }, window: 700, place: "sheet", then: OVER("sheet", "docked") },
   "as a sheet, from a chat row": { at: { left: 0, width: 700 }, as: "beside", window: 700, place: "sheet", then: OVER("sheet", "layer") },
   "as its owner's dialog": { at: { left: 0, width: 700 }, as: "dialog", window: 700, place: "sheet", then: OVER("sheet", "docked") },
@@ -381,7 +414,7 @@ for (const [how, { at, as, window: innerWidth, place, then }] of Object.entries(
     for (const [next, want] of [...Object.entries(then), ...ENDS.map(e => [e, "closed"] as const)]) {
       (globalThis as { innerWidth?: number }).innerWidth = innerWidth ?? 1440;
       const cell = `${how}, ${next}`, was = { ...at }; let mounts = 0, onClose!: () => void;
-      page.focused = 0;
+      page.focused = page.boxes = 0;
       function Body(_: { sheet: boolean }) { useEffect(() => { mounts++; }, []); return null; }
       const { panel, view, also, resize, hide, scrollOff, dialog } = await copy([], was, as);
       const where = (): Place => {
@@ -392,13 +425,14 @@ for (const [how, { at, as, window: innerWidth, place, then }] of Object.entries(
         if (was.hidden) return "hidden";
         return view.root.findAll(n => n.props.testID === "surface")[0]!.props.content ? "docked" : "floating";
       };
-      const pr: PanelContent = { label: "Pull request #142", draw: p => { onClose = p.onClose; return createElement(Body, { sheet: p.sheet }); } };
+      const pr: PanelContent = { key: "example/app#142", label: "Pull request #142", draw: p => { onClose = p.onClose; return createElement(Body, { sheet: p.sheet }); } };
       if (as === "dialog") await dialog(pr); else await act(async () => { panel.openPanel(pr); });
       assert.equal(where(), place, `${how}: opened`);
       const back = async () => { page.history.back(); await tick(); };
-      const follow = () => act(async () => { page.fire("pointerdown", { target: control(undefined, [], true) }); panel.openPanel({ ...pr, label: "Pull request #215" }); });
+      const follow = () => act(async () => { page.fire("pointerdown", { target: control(undefined, [], true) }); panel.openPanel({ ...pr, key: "example/app#215", label: "Pull request #215" }); });
+      const pressed = control({ left: 0, right: Math.min(560, at.width) }), press = (key: string) => act(async () => { page.fire("pointerdown", { target: pressed }); panel.openPanel({ ...pr, key, draw: p => { onClose = p.onClose; return createElement(Body, { sheet: p.sheet }); } }); });
       const does: Record<string, () => Promise<unknown>> = {
-        [FOLLOW]: follow, [WIDE_FOLLOW]: async () => { (globalThis as { innerWidth?: number }).innerWidth = 1440; await resize(1160); await follow(); },
+        [AGAIN]: () => press("example/app#142"), [OTHER]: () => press("example/app#215"), [FOLLOW]: follow, [WIDE_FOLLOW]: async () => { (globalThis as { innerWidth?: number }).innerWidth = 1440; await resize(1160); await follow(); },
         wider: () => resize(Math.max(1160, at.width + 240)), narrower: () => resize(at.width - (at.width > 700 ? 460 : 40)), "under 416 px": () => resize(280),
         "scrolled off": scrollOff, "scrolled off, then hidden": async () => { await scrollOff(); await hide(true); }, hidden: () => hide(true), "hidden, then shown": async () => { await hide(true); await hide(false); }, "hidden, then Back": async () => { await hide(true); await back(); },
         "the view unmounts": () => act(async () => { view.unmount(); }),
@@ -411,7 +445,10 @@ for (const [how, { at, as, window: innerWidth, place, then }] of Object.entries(
       await does[next]!();
       const now = next === "the view unmounts" ? "closed" : where();
       assert.equal(now, want, cell);
-      if (next === FOLLOW || next === WIDE_FOLLOW) { if (place !== "sheet") assert.equal(page.focused, 2, `${cell}: it has the focus`); page.focused = 0; }
+      if (next === AGAIN || next === OTHER) {
+        assert.deepEqual([page.boxes, page.focused], [1, 2], `${cell}: the same box, with the focus`); if (next === AGAIN) assert.equal(mounts, 1, `${cell}: it keeps all it holds`);
+        await act(async () => { panel.closePanel(); }); assert.equal(pressed.focused, 1, `${cell}: Close returns to that press`);
+      } else if (next === FOLLOW || next === WIDE_FOLLOW) { if (place !== "sheet") assert.equal(page.focused, 2, `${cell}: it has the focus`); page.focused = 0; }
       else if (want !== "closed") assert.equal(mounts, 1, `${cell}: the same panel, with all it holds`);
       assert.ok(!was.hidden || now === "hidden" || now === "closed", `${cell}: nothing is left over the page that is shown instead`);
       await act(async () => { panel.closePanel(); }); await tick();

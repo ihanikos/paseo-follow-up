@@ -27,8 +27,8 @@ import { besidePlace, dockPlace, floatPlace, COLUMN_MIN, PANEL_MIN, SHEET_BELOW,
  * full page.
  */
 export type PanelDraw = (p: { width: number; sheet: boolean; onClose: () => void }) => ReactNode;
-/** `label`: its accessible name. `own`: the caller draws its own sheet; the store only keeps it the one open. */
-export type PanelContent = { label: string; draw: PanelDraw; own?: boolean; closed?: () => void };
+/** `key`: the PR, so pressing it again finds it open. `label`: its accessible name. `own`: the caller draws its own sheet; the store only keeps it the one open. */
+export type PanelContent = { key?: string; label: string; draw: PanelDraw; own?: boolean; closed?: () => void };
 
 type Rect = Span & { top: number; width: number };
 type El = {
@@ -41,8 +41,8 @@ type Win = {
   addEventListener(t: string, f: (e: never) => void, capture?: boolean): void; removeEventListener(t: string, f: (e: never) => void, capture?: boolean): void;
 };
 type Host = { frame: () => El | null; room: boolean };
-/** `id`: this placement; `turn`: this PR in it, which takes the focus. */
-type Open = { id: number; turn: number; content: PanelContent; host: Host; opener: El | null; /** What the opener says, to find it again. */ says: string; sheet: boolean; scrolls: Scroll[] };
+/** `id`: the box it is drawn in; `spot`: where that was placed; `turn`: the press that showed this PR, which takes the focus. */
+type Open = { id: number; spot: number; turn: number; content: PanelContent; host: Host; opener: El | null; /** What the opener says, to find it again. */ says: string; sheet: boolean; scrolls: Scroll[] };
 /** A scroller's place before the panel, and (`at`) where the panel's own layout left it. */
 type Scroll = { node: El; top: number; left: number; at?: { top: number; left: number } };
 
@@ -125,7 +125,8 @@ const sheetWindow = (width: number) => !web || width < SHEET_BELOW;
 /**
  * Opens `content` as the one PR panel. False with no surface to draw it: the caller goes to the full page. A PR followed
  * from the open one stays where that stands and returns to what opened it; one pressed anywhere else is placed anew,
- * beside what it was pressed in. `again`: the same PR, its window got wide or narrow enough to draw it another way.
+ * beside what it was pressed in, in the same box. The open one pressed again stays as it is, tab, scroll and draft, takes
+ * the focus and returns to that press. `again`: the same PR, its window got wide or narrow enough to draw it another way.
  */
 export function openPanel(content: PanelContent, again = false): boolean {
   const was = open, opener = openerNow();
@@ -136,8 +137,9 @@ export function openPanel(content: PanelContent, again = false): boolean {
   if (!host) return false;
   const sheet = sheetWindow((globalThis as { innerWidth?: number }).innerWidth ?? 0);
   const from = { content, sheet, turn: ++turns, ...(inside ? { opener: was.opener, says: was.says } : { opener, says: saysOf(opener) }) };
-  if (inside && was.sheet === sheet && !was.content.own === !content.own) set({ ...was, ...from });
-  else set({ ...from, id: ++ids, host, scrolls: was?.host === host ? was.scrolls.filter(s => !moved(s)).map(s => ({ ...s, at: undefined })) : scrollsIn(host.frame()) });
+  const box = !!was && was.host === host && was.sheet === sheet && !was.content.own === !content.own;
+  if (box && (inside || (!!content.key && was.content.key === content.key))) set({ ...was, ...from });
+  else set({ ...from, id: box ? was.id : ++ids, spot: ++ids, host, scrolls: was?.host === host ? was.scrolls.filter(s => !moved(s)).map(s => ({ ...s, at: undefined })) : scrollsIn(host.frame()) });
   if (was && was.content !== content) was.content.closed?.();
   enterHistory();
   return true;
@@ -280,7 +282,7 @@ function boxesOf(opener: El | null, root: El | null): Rect[] {
   for (let n = opener; n && n !== root; n = n.parentElement ?? null) { const b = n.getBoundingClientRect(); if (b.width) out.push(b); }
   return out;
 }
-type Placed = { id: number; at: string; layer: boolean } & ({ dock: Dock } | { float: Float });
+type Placed = { id: number; spot: number; at: string; layer: boolean } & ({ dock: Dock } | { float: Float });
 /**
  * Where the panel goes. `layer`: drawn in a Layer over the page, beside a surface that has no room of its own; else in
  * its surface, docked or, too narrow for that, floating in it. The two are different places in the document, and a move
@@ -323,11 +325,11 @@ function useHost(frame: { current: unknown }, room: boolean, on: boolean) {
   // The surface's width is followed while no PR is open too: one that comes back to an old width is still a change.
   const width = useRef(0);
   const [laid, relay] = useReducer((n: number) => n + 1, 0);
-  const at = mine ? `${mine.id}:${view.width}:${laid}` : "";
+  const at = mine ? `${mine.spot}:${view.width}:${laid}` : "";
   const [placed, setPlaced] = useState<Placed | null>(null);
   // Measured from the view as it is without the panel, before the browser paints. The panel itself stays mounted where
   // it was meanwhile (`measuring`: the view under it lies as if it weren't docked), so a resize keeps its tab, scroll and focus.
-  useLayoutEffect(() => { if (mine && !mine.sheet && !mine.content.own) setPlaced(p => ({ ...arrange(mine, view.width, p?.id === mine.id ? p : null), id: mine.id, at })); }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => { if (mine && !mine.sheet && !mine.content.own) setPlaced(p => ({ ...arrange(mine, view.width, p?.spot === mine.spot ? p : null), id: mine.id, spot: mine.spot, at })); }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
   const place = placed && mine && placed.id === mine.id && !mine.sheet && !mine.content.own ? placed : null;
   const measuring = !!place && place.at !== at;
   useEffect(() => (mine && place ? settle(mine) : undefined), [place?.at]); // eslint-disable-line react-hooks/exhaustive-deps
