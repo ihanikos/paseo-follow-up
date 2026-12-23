@@ -662,7 +662,7 @@ test("inbound: a decision sent here is answered by a button or a typed letter, a
   const answers: string[] = [];
   let token = 0;
   decisions = new TelegramDecisions({
-    directory: join(root, "telegram"), bot: () => channel.botId(), token: () => `t${++token}`,
+    directory: join(root, "telegram"), cards: async () => [], bot: () => channel.botId(), token: () => `t${++token}`,
     send: async (route, body, key, agentId, buttons) => { const r = await inbound.reply(route.chatId, body, key, { kind: "agent", agentId, label: "acme uploads" }, route.replyTo ?? null, buttons); return r.sent ? r.messageId : null; },
     edit: (chatId, messageId, body) => inbound.edit(chatId, messageId, body),
     answer: async (ws, q, letter, words) => { answers.push(`${ws}/${q}/${letter}${words ? `/${words}` : ""}`); },
@@ -724,7 +724,7 @@ test("pictures (1077, #1076): a decision with pictures goes as the album, then t
   } });
   const answers: string[] = [];
   decisions = new TelegramDecisions({
-    directory: join(root, "telegram"), bot: () => channel.botId(), token: () => "p1",
+    directory: join(root, "telegram"), cards: async () => [], bot: () => channel.botId(), token: () => "p1",
     send: async (route, body, key, agentId, buttons, pictures) => { const r = await inbound.reply(route.chatId, body, key, { kind: "agent", agentId, label: "acme icons" }, route.replyTo ?? null, buttons, pictures); return r.sent ? r.messageId : null; },
     edit: (chatId, messageId, body) => inbound.edit(chatId, messageId, body),
     answer: async (ws, q, letter) => { answers.push(`${ws}/${q}/${letter}`); },

@@ -39,8 +39,8 @@ const TURNS = [
   ] },
 ];
 
-/** The morning: built by the worker's own function over invented inputs that match the seeded workspaces. */
-async function seedMorning({ call, home, now }) {
+/** The morning: built by the worker's own function over invented inputs that match the seeded workspaces. `finish-flow` shows it too. */
+export async function seedMorning({ kit, call, home, now }) {
   const { buildDailyMessage } = await tsImport("../../shared/daily-message.ts", import.meta.url);
   const hours = n => new Date(now - n * 3_600_000).toISOString();
   const message = buildDailyMessage({
@@ -84,7 +84,7 @@ async function assistantFrameShots({ shoot, call, home }) {
     await new Promise(res => setTimeout(res, 2000));
   }
   if (await daemonNow() < view) await setDaemonClock(view);
-  const morning = await seedMorning({ call, home, now: view - 60_000 });
+  const morning = await seedMorning({ kit, call, home, now: view - 60_000 });
   const visible = l => l.filter({ visible: true }).first();
   const init = `try { localStorage.setItem("@paseo:plugin-execution-approval-bypass", "true"); } catch {}`;
   for (const theme of ["light", "dark"]) await shoot(`frame-overseer-${theme}`, FRAME, theme, async page => {

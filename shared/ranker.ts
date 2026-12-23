@@ -213,7 +213,7 @@ export function paseoReason(w: RankWorkstream): string {
 }
 
 /** "Slack: ", "Plan: "...: the source chip already says it. */
-const SOURCE_PREFIX = /^(slack|plan|planning|linear|github|paseo)\s*[:·-]\s*/i;
+const SOURCE_PREFIX = /^(slack|plan|planning|linear|github|paseo)\s*[:\u00b7-]\s*/i;
 export type NotStarted = { key: string; title: string; url: string | null; reason: string };
 
 /**
@@ -263,7 +263,7 @@ export function inRankWindow(now: number, clock: Clock): boolean {
   return clock.workdays.includes(z.weekday) && z.hour >= 8 && z.hour < 20;
 }
 
-/** "Linear ok · Slack failed · Plan off": what the last run could read, for the sort header. */
+/** "Linear ok - Slack failed - Plan off": what the last run could read, for the sort header. */
 export function healthLine(health: Partial<Record<RankSource, SourceHealth>>): string {
   return RANK_SOURCES.filter(s => health[s] && health[s] !== "ok").map(s => `${RANK_SOURCE_LABEL[s]} ${health[s] === "off" ? "off" : "unavailable"}`).join(" · ");
 }

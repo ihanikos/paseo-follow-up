@@ -9,6 +9,8 @@
      a title that names only its action keep both. When the plugin clears its item, the same card stays.
    - **A blocked task asked again while its card is open rewords that card** (`syncTaskQuestions`): same id, same age,
      keyed by the task id alone, never by its words. After an answer a new ask is a new step with its own card.
+     A task renamed alone renames its open card the same way, and never asks an answered or dismissed ask again
+     (`a-task-s-card-keeps-its-title`, 2026-12-22: a card still named a beta its task had moved past).
    - **The agent has one obvious path.** `update_obligation` with a blocked ask names the card it made
      (`taskCardLine`, shared/agent-text.mjs); `needs_you` points at it with `questions=["Qn"]` (kind `action` for a
      Done card, `decision` for a question); the agent's own next step ("I'll send the sign-in next") is never a second

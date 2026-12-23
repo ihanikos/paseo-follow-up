@@ -18,7 +18,7 @@ async function setup(t: { after(fn: () => unknown): void }, over: { bot?: string
   const answers: [string, string, string, string | undefined][] = [];
   let tokens = 0;
   const make = () => new TelegramDecisions({
-    directory, bot: async () => over.bot === undefined ? BOT : over.bot,
+    directory, cards: async () => [], bot: async () => over.bot === undefined ? BOT : over.bot,
     send: async (route, text, key, agentId, buttons, pictures) => { sent.push({ route, text, key, agentId, buttons, pictures }); return 31000 + sent.length; },
     ...(over.pictures ? { pictures: over.pictures } : {}),
     edit: async (chatId, messageId, text) => { edits.push({ chatId, messageId, text }); },
@@ -109,7 +109,7 @@ test("decisions: a refused answer (already answered in Paseo) records nothing tw
   assert.equal(refused.edits.length, 0, "the store's change updates it, with what Paseo recorded");
   const other = await setup(t);
   await other.d.forward(ROUTE, "agent-uploads", "ws-uploads", Q);
-  const later = new TelegramDecisions({ directory: other.directory, bot: async () => "9999", send: async () => 1, edit: async () => undefined, answer: async (ws, q, l, words) => { other.answers.push([ws, q, l, words]); }, name: async () => "x" });
+  const later = new TelegramDecisions({ directory: other.directory, cards: async () => [], bot: async () => "9999", send: async () => 1, edit: async () => undefined, answer: async (ws, q, l, words) => { other.answers.push([ws, q, l, words]); }, name: async () => "x" });
   assert.equal(await later.press(CHAT, "qa:tok1:A"), null);
   assert.deepEqual(other.answers, []);
 });
@@ -141,7 +141,7 @@ test("decisions (1077, #1076): when the album can't go (a retryable failure), th
   const directory = await tempDir(t, "decisions-album-");
   const tries: { key: string; pictures: number }[] = [];
   const d = new TelegramDecisions({
-    directory, bot: async () => BOT, token: () => "toka",
+    directory, cards: async () => [], bot: async () => BOT, token: () => "toka",
     send: async (_route, _text, key, _agentId, _buttons, pictures) => { tries.push({ key, pictures: pictures.length }); if (pictures.length) throw new Error("Telegram: 502 Bad Gateway"); return 41000; },
     edit: async () => undefined, answer: async () => undefined, name: async () => "acme uploads",
     pictures: async () => album,
@@ -157,7 +157,7 @@ test("decisions on a threaded line (Slack): a letter in the request's thread ans
   let n = 0;
   const ROOT = "1700000100.000100";
   const d = new TelegramDecisions<string>({
-    directory, bot: async () => "appkey1", send: async () => `1700000200.00010${++n}`, edit: async () => undefined,
+    directory, cards: async () => [], bot: async () => "appkey1", send: async () => `1700000200.00010${++n}`, edit: async () => undefined,
     answer: async (_ws, q, l) => { answers.push(`${q}:${l}`); }, name: async () => "acme uploads", token: () => `tok${n + 1}`,
     threadOf: (route, ts) => route.replyTo ?? ts,
   });

@@ -145,7 +145,7 @@ test("one-done-button: the panel and the chat card draw one Done, and a brief's 
   assert.match(panel, /const doneOnly = open && isDoneOnly\(q\) && !other;/);
   assert.match(panel, /!!q\.options\.length && !doneOnly && <OptionList c=\{c\} radio/, "no option to pick on an action card");
   assert.match(panel, /open && !doneOnly && <WhyDisabled[^\n]*<Button shortcut[^\n]*title="Send to agent"/, "no Send beside Done");
-  assert.match(panel, /doneOnly && <Button shortcut=\{rowWidth >= DONE_HINT_MIN_WIDTH \+ \(carriedRow \? carriedWidth \+ 8 : 0\)\}[^\n]*title="Done"/, "Done keeps its Ctrl ⏎ hint only where the row fits it beside Add note and Reply instead, and beside a carried plugin button (one-request-one-item)");
+  assert.match(panel, /doneOnly && <Button shortcut=\{rowWidth >= DONE_HINT_MIN_WIDTH \+ \(carriedRow \? carriedWidth \+ 8 : 0\)\}[^\n]*title="Done"/, "Done keeps its Ctrl ⏎ hint only where the row fits it beside Reply, and beside a carried plugin button (one-request-one-item)");
   assert.match(panel, /carriedRow && <View onLayout=\{e => setCarriedWidth\(e\.nativeEvent\.layout\.width\)\}><CardAlert [^\n]*part="buttons" \/><\/View>/, "the carried button's width is measured on the row it shares with Done");
   assert.match(chat, /!done && d\.options\.map\(o => <OptionRow/, "the chat card draws no 'A Done' row beside its Done button");
   assert.match(chat, /doneMove \? \(\) => press\(doneMove\) : null/, "Ctrl+Enter sends Done on the chat card too");

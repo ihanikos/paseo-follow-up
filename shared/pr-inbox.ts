@@ -167,17 +167,20 @@ export const prInboxViewSchema = lazySchema(() => z.object({
   /** Outcomes of actions run from the page in the last 10 minutes, by PR key. */
   outcomes: z.record(z.string(), z.object({ action: z.string(), state: z.enum(["running", "submitted", "failed", "uncertain"]), result: z.string(), at: z.number(),
     /** The page's batch this outcome belongs to (a-page-batch-replies-once-queued), and whom an add asked. */
-    batch: z.string().optional(), reviewers: z.array(z.string()).optional(), queued: z.boolean().optional() })),
+    batch: z.string().optional(), reviewers: z.array(z.string()).optional(), queued: z.boolean().optional(),
+    /** A merge Graphite took but hasn't made yet: said as "Merge requested", never "Merged". */ requested: z.boolean().optional() })),
   /** A search is running: the page reads again shortly instead of waiting for it (the reply never waits on GitHub). */
   reading: z.boolean().optional(),
   /** The worker's boot (PrInbox.boot): a page batch queued under another boot settles as unconfirmed (invariant 871). */
   boot: z.string().optional(),
+  /** The reply's place in each worker's order, by boot: a page never draws an older reply over a newer (`olderView`). */
+  turn: z.record(z.string(), z.number()).optional(),
   /**
    * Whether this host has somewhere the page lists from (GitHub signed in; LISTED_FORGES). False: the page isn't
    * offered (no sidebar row, no CmdK item) and its route draws a plain empty state. Absent reads as listable (invariant 7).
    */
   listable: z.boolean().optional(),
-  /** Unsent review comments per PR key (invariant 385): the row's Submit review · N and Approve's refusal. */
+  /** Unsent review comments per PR key (invariant 385): the row's Submit review - N and Approve's refusal. */
   reviews: z.record(z.string(), z.number()).optional(),
   /**
    * Whom Add reviewers asks (invariant 395): the saved lists as the worker holds them and Follow-up's record of the last
@@ -290,14 +293,14 @@ export type ThreadPlan = z.infer<typeof threadPlanSchema>;
 
 /** What an action on a row is doing or did (drawn on the row; rows keep their place: keepInPlace). */
 /** `unconfirmed`: a failed phase whose write may have gone through (the forge never answered): no Retry, a Check instead. */
-export type Outcome = { action: Action; phase: "running" | "done" | "failed"; reason?: string; unconfirmed?: boolean; queued?: boolean;
+export type Outcome = { action: Action; phase: "running" | "done" | "failed"; reason?: string; unconfirmed?: boolean; queued?: boolean; requested?: boolean;
   /** Pressed on the kept list (client/prs.tsx): it waits for the server's read, and nothing was sent yet. */ held?: boolean };
 
-/** The row's and the pane's button once review comments are written (invariant 385): "Submit review · 2". */
+/** The row's and the pane's button once review comments are written (invariant 385): "Submit review - 2". */
 export const submitLabel = (n: number) => `Submit review · ${n}`;
 /**
  * The same button docked under a phone's pane, beside Send to agent (about 150 px at 390 wide): short enough that the
- * count always shows ("Submit review · 1" was cut to "Submit review..."); its accessibility label stays `submitLabel`.
+ * count always shows ("Submit review - 1" was cut to "Submit review..."); its accessibility label stays `submitLabel`.
  */
 export const submitShort = (n: number) => `Submit · ${n}`;
 /** A batch's refusal for a PR with unsent review comments (invariant 385). */
@@ -441,7 +444,7 @@ export type Row = {
   unread: boolean;
   /** The developer's logins, so the review words say "you" for them (`reviewWords`). */
   me?: readonly string[];
-  /** Review comments written on it and not sent yet (invariant 385): its Approve is "Submit review · N". */
+  /** Review comments written on it and not sent yet (invariant 385): its Approve is "Submit review - N". */
   reviewing?: number;
 };
 
@@ -582,7 +585,7 @@ export type InboxInput = {
   lastAsked?: LastAsked;
 };
 export type Inbox = { sections: Section[]; rows: Map<string, Row>; stacks: Map<string, Stack>; repos: string[]; oneRepo: boolean; all: Row[]; noun: PageNoun;
-  /** While searching: a row the search found by a field the row doesn't show says it ("Workspace · Billing retries"). */
+  /** While searching: a row the search found by a field the row doesn't show says it ("Workspace - Billing retries"). */
   matchedBy?: Map<string, string> };
 
 /** Every section with its rows. A stack sits whole in the section of its lowest open PR, base first. */
@@ -612,7 +615,7 @@ export function buildInbox({ prs, logins, now, seen = {}, repo = null, sections:
     const reviewing = p.state === "OPEN" ? reviews[key] ?? 0 : 0;
     // Ready for review is the author's: someone else's draft in Drafts has no primary.
     const first = section === "drafts" && !mineOf(p, logins) ? null : primaryOf(section, p, n, !!preset, n > 1 ? open[0] : p);
-    // Written comments go with the review (invariant 385): the row's Approve reads Submit review · N.
+    // Written comments go with the review (invariant 385): the row's Approve reads Submit review - N.
     const primary = first?.action === "approve" && reviewing ? { action: "approve" as const, label: submitLabel(reviewing) } : first;
     rows.set(key, {
       key, pr: p, section, mine: mineOf(p, logins), stack, parent, me: logins, preset, ...(reviewing ? { reviewing } : {}),
@@ -676,13 +679,13 @@ export function sortRows(rows: Row[], sort: SortKey, stacks: Map<string, Stack>,
   return ordered.flatMap(g => g.rows);
 }
 
-/** The one-line index while a PR is open ("Needs your review 4 · Ready to merge 3"): built-in sections with rows. */
+/** The one-line index while a PR is open ("Needs your review 4 - Ready to merge 3"): built-in sections with rows. */
 export const countLine = (sections: readonly Section[]) =>
   sections.filter(s => s.count && !s.hidden && s.id !== "all" && !s.custom).map(s => ({ id: s.id, text: `${s.nav} ${s.count}`, name: s.name }));
 
 // ---------- the columns ----------
 
-// Stack and threads are sparse, so they ride on the row's meta line ("Approved · 1/3 · 2/3 · Kai Doe · #2220"), as
+// Stack and threads are sparse, so they ride on the row's meta line ("Approved - 1/3 - 2/3 - Kai Doe - #12"), as
 // the phone's row has them, and the title keeps the width.
 export const COLUMNS = ["unread", "author", "title", "reviewers", "status", "changes", "updated", "action"] as const;
 /** The widest a wide row's title grows (px): past it, the columns stay beside the title instead of a long eye jump. */
@@ -824,7 +827,7 @@ export function reviewerStateWord(r: InboxPr["reviewers"][number], p: InboxPr): 
   return r.state === "approved" ? "Approved" : r.state === "changes" ? "Changes requested" : r.state === "commented" ? "Commented" : "Requested";
 }
 export const threadsTone = (p: InboxPr): Tone => p.threads.total > p.threads.resolved && p.threads.fromOthers ? "warning" : "muted";
-/** "2 open · 1 resolved": threads said the way the pane's Conversation says them (row label, pr_inbox). */
+/** "2 open - 1 resolved": threads said the way the pane's Conversation says them (row label, pr_inbox). */
 export const threadsWords = (p: InboxPr) => { const open = p.threads.total - p.threads.resolved; return [open ? `${open} open` : "", p.threads.resolved ? `${p.threads.resolved} resolved` : ""].filter(Boolean).join(" · "); };
 /** The row's thread count: the open ones ("2 open"), as the pane's jump line counts them; "3 resolved" once none is open. */
 export const threadsShort = (p: InboxPr) => { const open = p.threads.total - p.threads.resolved; return open ? `${open} open` : `${p.threads.resolved} resolved`; };
@@ -856,12 +859,20 @@ const DONE: Record<Action, { text: string; tone: Tone }> = {
   remove_reviewers: { text: "Review request taken back", tone: "muted" }, unretarget: { text: "Base restored", tone: "muted" },
   unapprove: { text: "Approval taken back", tone: "muted" },
 };
+/**
+ * Whether a read is older than what the page already holds (invariant `merged-stays-merged`): the same worker answered
+ * it before. A slow reply landing after a click's would put the row back as it was and offer the action again.
+ */
+export function olderView(next: Pick<PrInboxView, "turn">, had: Pick<PrInboxView, "turn"> | undefined): boolean {
+  return Object.entries(next.turn ?? {}).some(([boot, n]) => n < (had?.turn?.[boot] ?? 0));
+}
 /** The row's word while an action runs or after it ran: it replaces the section's word in place. */
 export function outcomeWord(o: Outcome): { text: string; tone: Tone; running: boolean } {
   if (o.phase === "running") return { text: o.held ? english("prs.steady.heldWord") : RUNNING[o.action], tone: "muted", running: true };
   if (o.phase === "failed") return { text: o.reason ?? "Failed", tone: "danger", running: false };
   // A merge that went into the repository's merge queue says so, never "Merged" (invariant 829).
   if (o.action === "merge" && o.queued) return { text: "Added to merge queue", tone: "muted", running: false };
+  if (o.action === "merge" && o.requested) return { text: "Merge requested", tone: "muted", running: false };
   return { ...DONE[o.action], running: false };
 }
 /** What the row's own action is called on its button (the section's primary words). */
@@ -1220,7 +1231,7 @@ export function bodyMarkdown(body: string): string {
 
 // ---------- the pane's conversation (review threads) ----------
 
-/** Where a thread sits: "src/app.ts:42", or "src/app.ts · outdated" when its lines are gone. */
+/** Where a thread sits: "src/app.ts:42", or "src/app.ts - outdated" when its lines are gone. */
 export function threadWhere(t: Pick<ReviewThread, "path" | "line" | "outdated">): string {
   if (t.line !== null && !t.outdated) return `${t.path}:${t.line}`;
   return t.outdated ? `${t.path} · outdated` : t.path;
@@ -1237,7 +1248,7 @@ export function threadRefusal(t: ReviewThread, action: ThreadAction): string | n
   if (action === "resolve") return t.resolved || t.canResolve ? null : "Only someone with write access can resolve this thread.";
   return !t.resolved || t.canUnresolve ? null : "Only someone with write access can unresolve this thread.";
 }
-/** "2 open · 5 resolved", the Conversation block's count. */
+/** "2 open - 5 resolved", the Conversation block's count. */
 export function conversationCount(threads: readonly ReviewThread[], total: number, reviews = 0): string {
   const open = threads.filter(t => !t.resolved).length;
   const resolved = threads.length - open;
@@ -1337,7 +1348,7 @@ const CHECK_ORDER: Record<PrCheck["state"], number> = { failed: 0, running: 1, p
 export const checksInOrder = (checks: readonly PrCheck[]) => checks.map((c, i) => [c, i] as const).sort((a, b) => CHECK_ORDER[a[0].state] - CHECK_ORDER[b[0].state] || a[1] - b[1]).map(([c]) => c);
 /** Where View all opens when the pane hasn't every check: GitHub's Checks tab, GitLab's pipelines. */
 export const checksUrl = (p: Pick<InboxPr, "repo" | "url">) => `${p.url}/${forgeOf(p.repo) === "gitlab" ? "pipelines" : "checks"}`;
-/** The Checks line: "5 passed · 1 failed: lint · 2 running", or "No checks". */
+/** The Checks line: "5 passed - 1 failed: lint - 2 running", or "No checks". */
 export function checksWords(ck: InboxPr["checks"]): string {
   if (ck.state === "none") return "No checks";
   return [ck.passed && `${ck.passed} passed`, ck.failed && `${ck.failed} failed${ck.failedNames.length ? `: ${ck.failedNames.join(", ")}` : ""}`, ck.running && `${ck.running} running`].filter(Boolean).join(" · ");
@@ -1371,7 +1382,7 @@ export const compactRef = (p: Pick<InboxPr, "repo" | "number">, oneRepo: boolean
 export const canAddReviewers = (r: Pick<Row, "mine" | "pr">) => r.mine && r.pr.state === "OPEN" && !r.pr.draft && canAsk(r.pr) && forgeActs(r.pr.repo, "add_reviewers");
 export type FoldedFact = { id: "checks" | "reviewers" | "linked" | "assignees"; label: string; text: string };
 /**
- * The facts column folded into lines under the head (narrow pane and phone): Checks · Reviewers · Linked · Assignees,
+ * The facts column folded into lines under the head (narrow pane and phone): Checks - Reviewers - Linked - Assignees,
  * each one line that opens its block in place. A line that would say nothing (no checks, nothing linked, nobody
  * assigned) is left out; Reviewers always shows, since Add lives there.
  */

@@ -5,7 +5,7 @@ import { PagedRows } from "./paged-list";
 import { Pressable, Text } from "./text";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { Pr, Workspace } from "../shared/model";
-import { compactPrStatus, githubWaitLine, orderedStacks, settledForDisplay } from "../shared/presentation";
+import { compactPrStatus, foldedPr, githubWaitLine, notDeployedWords, orderedStacks } from "../shared/presentation";
 import { githubOffLine } from "../shared/github-setup";
 import { doneFoldWords, mergeQueued, prCountText, quietFold, stackOrder, type StackItem } from "../shared/attention";
 import { prTone } from "../shared/pr-tone";
@@ -95,13 +95,14 @@ function StackRows({ name, prs, theme, open, toggle, onOpen, compact, workspaceR
   const c = theme.colors; const t = text(c);
   // Graphite's orientation: the top of the stack first, its base (merged first) at the bottom.
   const ordered = stackOrder(prs).reverse();
-  const done = ordered.filter(settledForDisplay);
-  const active = ordered.filter(p => !settledForDisplay(p));
+  const done = ordered.filter(foldedPr);
+  const active = ordered.filter(p => !foldedPr(p));
   const foldKey = `merged:${name}`;
   const showDone = settled || open(foldKey);
   const rows = hits ? ordered.filter(p => hits.has(p)) : settled ? ordered : [...active, ...(showDone ? done : [])];
   const fold = !hits && !settled && done.length > 0;
   const foldWords = doneFoldWords(done.filter(p => p.snapshot?.state !== "CLOSED").length, done.filter(p => p.snapshot?.state === "CLOSED").length);
+  const notDeployed = notDeployedWords(done);
   // A long stack folds its quiet runs (a-long-stack-shows-its-problems); a search shows its hits as they are.
   const items: StackItem<Pr>[] = hits || settled ? rows.map(pr => ({ kind: "pr", pr })) : [...quietFold(active, open), ...(showDone ? done : []).map(pr => ({ kind: "pr" as const, pr }))];
   if (!rows.length) return null;
@@ -133,7 +134,7 @@ function StackRows({ name, prs, theme, open, toggle, onOpen, compact, workspaceR
         </View>
       </Pressable>;
     }} />
-    {fold && <Pressable accessibilityRole="button" aria-expanded={showDone} accessibilityState={{ expanded: showDone }} accessibilityLabel={`${showDone ? "Hide" : "Show"} ${foldWords.spoken} in ${name}`} onPress={() => toggle(foldKey)}
+    {fold && <Pressable accessibilityRole="button" aria-expanded={showDone} accessibilityState={{ expanded: showDone }} accessibilityLabel={`${showDone ? "Hide" : "Show"} ${foldWords.spoken}${notDeployed} in ${name}`} onPress={() => toggle(foldKey)}
       style={state => ({ flexDirection: "row", gap: 10, paddingHorizontal: 12, minHeight: compact ? 44 : 30, backgroundColor: state.pressed ? c.surface2 : (state as { hovered?: boolean }).hovered ? c.surface1 : "transparent" })}>
       <View style={{ width: NODE, alignItems: "center" }}>
         <View style={{ width: 2, height: 7, backgroundColor: c.border }} />
@@ -141,7 +142,7 @@ function StackRows({ name, prs, theme, open, toggle, onOpen, compact, workspaceR
           <Icon name={showDone ? "ChevronUp" : "GitMerge"} size={10} color={showDone ? c.foregroundMuted : mergedColor(c)} />
         </View>
       </View>
-      <Text style={[t.meta, { paddingTop: 7, fontVariant: ["tabular-nums"] }]}>{showDone ? foldWords.hide : foldWords.show}</Text>
+      <Text style={[t.meta, { paddingTop: 7, fontVariant: ["tabular-nums"] }]}>{showDone ? foldWords.hide : foldWords.show + notDeployed}</Text>
     </Pressable>}
     <View style={{ height: 6 }} />
   </View>;
@@ -159,9 +160,9 @@ function prsFolded(stacks: number, prs: number, open: number): string | null {
 
 export function StacksCard({ workspace: w, theme, compact, open, toggle, onOpen, wide = false }: { workspace: Workspace; theme: Theme; compact: boolean; open: (key: string) => boolean; toggle: (key: string) => void; onOpen: (key: string) => void; wide?: boolean }) {
   const c = theme.colors; const t = text(c);
-  const stacks = orderedStacks(w.prs);
-  const active = stacks.filter(s => !s.prs.every(settledForDisplay));
-  const settled = stacks.filter(s => s.prs.every(settledForDisplay));
+  const stacks = orderedStacks(w.prs, foldedPr);
+  const active = stacks.filter(s => !s.prs.every(foldedPr));
+  const settled = stacks.filter(s => s.prs.every(foldedPr));
   const openCount = w.prs.filter(p => p.snapshot?.state === "OPEN").length;
   const inFlight = w.prActions.filter(a => a.state === "sending");
   // One slot for why the statuses below may be missing or behind: GitHub off (works-without-github), else the budget.
@@ -203,7 +204,7 @@ export function StacksCard({ workspace: w, theme, compact, open, toggle, onOpen,
     {hits && stackRows(settled, true)}
     {!hits && settled.length > 0 && <>
       <FoldRow theme={theme} compact={compact} open={settledOpen} onPress={() => toggle("settled")} icon="Archive" iconColor={c.foregroundMuted}
-        label={`${settled.length} settled stack${settled.length === 1 ? "" : "s"} · ${settledPrs} PR${settledPrs === 1 ? "" : "s"}`} />
+        label={`${settled.length} settled stack${settled.length === 1 ? "" : "s"} · ${settledPrs} PR${settledPrs === 1 ? "" : "s"}${notDeployedWords(settled.flatMap(s => s.prs))}`} />
       {settledOpen && stackRows(settled, true)}
     </>}
   </Card>;

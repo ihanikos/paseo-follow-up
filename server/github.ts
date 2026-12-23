@@ -1,5 +1,5 @@
 import { isBotActor } from "../shared/bot";
-import { checkVerdict, latestChecks } from "../shared/latest-checks";
+import { CHECK_COUNTS, checkVerdict, latestChecks } from "../shared/latest-checks";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { Graphite } from "./graphite";
@@ -7,7 +7,7 @@ import type { PrWorkflow } from "../shared/pr-workflow";
 import type { Pr, Snapshot } from "../shared/model";
 import type { Deployments } from "./deployments";
 import { notSetUpEvidence } from "../shared/task-trigger";
-import { budgetTier, cadence, dueForRead, FULL_READ_POINTS_PER_PR, FULL_READ_SHARE, FULL_READ_WINDOW_MS, lowestCounter, noteCounter, OWED_MAX_MS, probeVerdict, SAFETY_READ_MS, type Budget, type Fingerprint } from "../shared/poll";
+import { budgetTier, cadence, dueForRead, FULL_READ_POINTS_PER_PR, FULL_READ_SHARE, FULL_READ_WINDOW_MS, lowestCounter, noteCounter, OWED_MAX_MS, probeVerdict, SAFETY_READ_MS, UNREAD_FIRST_MS, UNREAD_MAX_MS, unreadPace, type Budget, type Fingerprint } from "../shared/poll";
 import { cliApi, githubApi, type GithubApi } from "./github-api";
 import { ReadBackoff } from "./read-backoff";
 import { githubUsage, withGithub } from "./github-usage";
@@ -21,6 +21,7 @@ import { RERUN_CONCLUSIONS } from "../shared/rerun-checks";
 import { queueEventsOf, requeue, resolveQueue, type MergeQueueSetting } from "../shared/merge-queue";
 import type { Gitlab } from "./gitlab";
 import { MERGED_BASE_FIELDS, mergedBase } from "../shared/pr-actions";
+import { mergeUnread, supersedes } from "./deployment-anchor";
 const exec = promisify(execFile);
 type Node = Record<string, any>;
 export type Observation = { snapshot: Snapshot | null; error: string | null };
@@ -123,7 +124,7 @@ export function parsePr(pr: Node, trunk: string, observedAt: string, required: s
   }
   if (foreign) { checksPending = true; checksRunning = true; }
   return {
-    title: pr.title, url: pr.url, state: pr.state, head: pr.headRefOid, mergeCommit: pr.mergeCommit?.oid ?? null, mergedAt: pr.mergedAt ?? null, closedAt: pr.closedAt ?? null, headBranch: pr.headRefName ?? "", base: pr.baseRefName, graphiteMergeStatus: null,
+    title: pr.title, url: pr.url, state: pr.state, head: pr.headRefOid, mergeCommit: pr.mergeCommit?.oid ?? null, mergedAt: pr.mergedAt ?? null, closedAt: pr.closedAt ?? (pr.state === "OPEN" ? null : undefined), headBranch: pr.headRefName ?? "", base: pr.baseRefName, graphiteMergeStatus: null,
     trunk, draft: pr.isDraft, conflict: pr.mergeable === "CONFLICTING" || pr.mergeStateStatus === "DIRTY",
     reviewDecision: pr.reviewDecision ?? "",
     changesRequested: changesRequested(pr.latestReviews?.nodes ?? []),
@@ -141,33 +142,40 @@ export function parsePr(pr: Node, trunk: string, observedAt: string, required: s
     // Coordination's lanes and hot files: an open PR's changed paths (none kept once it merges or closes).
     ...(pr.state === "OPEN" && Array.isArray(pr.files?.nodes) ? { files: pr.files.nodes.map((f: Node) => String(f?.path ?? "")).filter((f: string) => f && f.length <= 500).slice(0, 100) } : {}),
     failedChecks, otherFailedChecks, ...(cancelledChecks.length ? { cancelledChecks } : {}), ...(missing.length && !checksRunning && !foreign ? { missingChecks: missing } : {}), checksPending, checksRunning, ...(checksHead ? { checksHead } : {}), checksSeen,
-    complete: !threads.pageInfo.hasNextPage && !contexts?.pageInfo.hasNextPage && (pr.state !== "OPEN" || pr.mergeable !== "UNKNOWN"), observedAt,
+    // Merged or closed is final whatever is missing (`an-unread-pr-never-spins`): nothing on it feeds a repair.
+    complete: pr.state !== "OPEN" || !threads.pageInfo.hasNextPage && !contexts?.pageInfo.hasNextPage && pr.mergeable !== "UNKNOWN", observedAt,
     ...(typeof pr.mergeStateStatus === "string" ? { mergeStateStatus: pr.mergeStateStatus } : {}),
     ...(typeof pr.isInMergeQueue === "boolean" ? { inMergeQueue: pr.isInMergeQueue } : {}),
     ...queueFactsOf(pr),
   };
 }
 
-/** Check counts by state: the whole connection's, whatever page of nodes comes back. */
-const COUNTS = "checkRunCountsByState{state count} statusContextCountsByState{state count}";
+/** Nodes per page of a connection; an open PR's checks and threads are read to their last page (`Github.readRest`). */
+const PAGE = 100;
+/** Pages one read follows at most, far past any real PR: a server that never ends its list can't hold the read. */
+const MAX_PAGES = 50;
 /**
  * A probe's fields (shared/poll.ts, change-first reads): everything the full read decides on that GitHub can report
  * without per-check or per-comment nodes. ~3 requests per PR, so ~1 point per 33 PRs; the full read is ~107 per PR.
  */
 const PROBE = `updatedAt state headRefOid baseRefName isDraft mergeable mergeStateStatus reviewDecision isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt}
-reviewThreads(first:100){pageInfo{hasNextPage} nodes{id isResolved}}
-commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:1){${COUNTS}}}}}}`;
+reviewThreads(first:${PAGE}){totalCount pageInfo{hasNextPage} nodes{id isResolved}}
+commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:1){${CHECK_COUNTS}}}}}}`;
 /** PRs per probe query (one account, any number of its repositories): ~300 requests, about 3 points. */
 const PROBE_CHUNK = 100;
 const RUNNING_STATES = new Set(["QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED", "EXPECTED"]);
 const FAILED_STATES = new Set(["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"]);
 /**
  * The fingerprint of a PR as a probe or a full read returned it, or null when it can't be compared (threads past one
- * page, no updatedAt or no check counts: an older GitHub), which leaves that PR on full reads.
+ * page with no total, no updatedAt or no check counts: an older GitHub), which leaves that PR on full reads. Threads past
+ * one page compare by their first page and total, whether the read stopped there (a probe) or went on (a full read).
  */
 export function fingerprint(pr: Node): Fingerprint | null {
   const threads = pr.reviewThreads;
-  if (typeof pr.updatedAt !== "string" || !threads || !Array.isArray(threads.nodes) || threads.pageInfo?.hasNextPage !== false) return null;
+  if (typeof pr.updatedAt !== "string" || !threads || !Array.isArray(threads.nodes)) return null;
+  const total = Number(threads.totalCount) || 0;
+  const partial = total > PAGE;
+  if (!partial && threads.pageInfo?.hasNextPage !== false) return null;
   const contexts = pr.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts;
   if (contexts && (!Array.isArray(contexts.checkRunCountsByState) || !Array.isArray(contexts.statusContextCountsByState))) return null;
   const counts: [string, number][] = [
@@ -175,13 +183,13 @@ export function fingerprint(pr: Node): Fingerprint | null {
     ...(contexts?.statusContextCountsByState ?? []).map((c: Node): [string, number] => [`status:${c.state}`, Number(c.count) || 0]),
   ].filter(([, n]) => n > 0).sort(([a], [b]) => a.localeCompare(b));
   const sum = (states: Set<string>) => counts.reduce((total, [key, n]) => total + (states.has(key.slice(key.indexOf(":") + 1)) ? n : 0), 0);
-  const unresolved = threads.nodes.filter((t: Node) => !t.isResolved).map((t: Node) => String(t.id)).sort();
+  const unresolved = threads.nodes.slice(0, PAGE).filter((t: Node) => !t.isResolved).map((t: Node) => String(t.id)).sort();
   // The rollup's commit (checks-belong-to-the-current-head): a lagged commit list catching up to the head is a change
   // even when its counts read the same.
   const checksHead = pr.commits?.nodes?.[0]?.commit?.oid ?? null;
   return {
-    core: JSON.stringify([pr.updatedAt, pr.state, pr.headRefOid, ...(checksHead ? [checksHead] : []), pr.baseRefName, !!pr.isDraft, pr.mergeable ?? null, pr.mergeStateStatus ?? null, pr.reviewDecision ?? null, pr.isInMergeQueue ?? null, ...(pr.mergeQueueEntry ? [pr.mergeQueueEntry.position ?? null] : []), !!pr.autoMergeRequest, unresolved]),
-    checks: JSON.stringify(counts), running: sum(RUNNING_STATES), failed: sum(FAILED_STATES),
+    core: JSON.stringify([pr.updatedAt, pr.state, pr.headRefOid, ...(checksHead ? [checksHead] : []), pr.baseRefName, !!pr.isDraft, pr.mergeable ?? null, pr.mergeStateStatus ?? null, pr.reviewDecision ?? null, pr.isInMergeQueue ?? null, ...(pr.mergeQueueEntry ? [pr.mergeQueueEntry.position ?? null] : []), !!pr.autoMergeRequest, unresolved, ...(partial ? [total] : [])]),
+    checks: JSON.stringify(counts), running: sum(RUNNING_STATES), failed: sum(FAILED_STATES), ...(partial ? { partial } : {}),
   };
 }
 
@@ -203,16 +211,17 @@ export function queueFactsOf(pr: Node): Pick<Snapshot, "queueEntry" | "labels" |
 }
 /** Ruleset rules for a ref (GraphQL `Ref.rules`), the same set REST `rules/branches/<branch>` returns. */
 const RULES = "rules(first:100){pageInfo{hasNextPage} nodes{type repositoryRuleset{enforcement} parameters{...on RequiredStatusChecksParameters{requiredStatusChecks{context}}}}}";
+/** One review thread and one check as every page of a full read asks for them. */
+const THREAD_NODE = "id isResolved first:comments(first:1){nodes{author{login} viewerDidAuthor}} comments(last:1){nodes{updatedAt viewerDidAuthor}}";
+const CHECK_NODE = "...on CheckRun{name status conclusion databaseId startedAt checkSuite{workflowRun{databaseId workflow{databaseId}}}} ...on StatusContext{context state}";
 const fields = `number title url state updatedAt viewerDidAuthor headRefOid headRefName baseRefName isDraft mergeable mergeStateStatus reviewDecision mergedAt closedAt mergeCommit{oid} isInMergeQueue autoMergeRequest{enabledAt}
 author{login}
 ${QUEUE_FIELDS}
 reviewRequests(first:100){pageInfo{hasNextPage} nodes{requestedReviewer{__typename ...on User{login} ...on Team{slug}}}}
 latestReviews(first:100){pageInfo{hasNextPage} nodes{state submittedAt commit{oid} author{__typename login}}}
 baseRef{branchProtectionRule{requiredStatusCheckContexts} ${RULES} associatedPullRequests(first:100,states:[OPEN]){nodes{number headRefName state headRepository{nameWithOwner}}} ${MERGED_BASE_FIELDS}}
-reviewThreads(first:100){pageInfo{hasNextPage} nodes{id isResolved first:comments(first:1){nodes{author{login} viewerDidAuthor}} comments(last:1){nodes{updatedAt viewerDidAuthor}}}}
-commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){${COUNTS} pageInfo{hasNextPage} nodes{
-...on CheckRun{name status conclusion databaseId startedAt checkSuite{workflowRun{databaseId workflow{databaseId}}}} ...on StatusContext{context state}
-}}}}}}`;
+reviewThreads(first:${PAGE}){totalCount pageInfo{hasNextPage endCursor} nodes{${THREAD_NODE}}}
+commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:${PAGE}){${CHECK_COUNTS} pageInfo{hasNextPage endCursor} nodes{${CHECK_NODE}}}}}}}`;
 
 /**
  * An open PR's changed paths (coordination's lanes and hot files, `Snapshot.files`). Asked only of a PR that needs them
@@ -239,9 +248,10 @@ export function keptFiles(stored: Pr["snapshot"], data: Node): string[] | undefi
  * on 2026-11-19: closed PRs were re-read every minute forever. A merged PR can't change, not even on a Refresh (its
  * deploy status comes from `deployments`, not from this read); a closed one can be reopened, so its workspace's
  * Refresh checks its state in the probe (`closedCheck`) and reads it in full only when it's open again
- * (`a-full-read-never-bursts`, 2026-12-16: a Refresh read every merged PR of a 1000-PR workspace in full).
+ * (`a-full-read-never-bursts`, 2026-12-16: a Refresh read every merged PR of a 1000-PR workspace in full). A merge
+ * Follow-up recorded at the click is read once more, for its merge commit (`mergeUnread`).
  */
-const finalMerged = (p: Pr): boolean => (p.snapshot?.state === "MERGED" || p.snapshot?.state === "CLOSED") && !!p.snapshot.complete;
+const finalMerged = (p: Pr): boolean => (p.snapshot?.state === "MERGED" || p.snapshot?.state === "CLOSED") && !!p.snapshot.complete && !mergeUnread(p.snapshot);
 const finalClosed = (p: Pr): boolean => finalMerged(p) && p.snapshot!.state === "CLOSED";
 
 /** `limited`: the forge refused it for its rate limit (certain); retrying soon only meets the same pause. */
@@ -293,6 +303,8 @@ export class Github {
   /** A failing rules read rests (invariant 438), never retried on every tick. */
   private ruleBackoff = new ReadBackoff(() => this.now());
   private readAt = new Map<string, number>();
+  /** PRs whose last read failed or came back incomplete, GitLab's too: each rests longer every time (`unreadPace`). */
+  private unread = new ReadBackoff(() => this.now(), { firstMs: UNREAD_FIRST_MS, maxMs: UNREAD_MAX_MS });
   private budgets = new Map<string, Budget>();
   /** Each owner's GraphQL counters by reset (invariant 955); `budgets` holds their lowest for the GitLab reader's map. */
   private counters = new Map<string, Budget[]>();
@@ -313,6 +325,8 @@ export class Github {
   private changedAt = new Map<string, number>();
   /** When each PR was first observed in this process: how long its checks have been running, at least. */
   private seenAt = new Map<string, number>();
+  /** Closed PRs: when the newest check that still found one closed was asked. */
+  private closedAt = new Map<string, number>();
   private api: GithubApi;
   /** Each repository's PR workflow; Graphite is asked only about PRs in Graphite repositories. Absent: all Graphite, as before. */
   workflow: ((repo: string) => Promise<PrWorkflow>) | null = null;
@@ -369,7 +383,7 @@ export class Github {
    * The GitLab module for a write on a GitLab merge request (`glab api .../merge`, `glab mr update`), loaded on demand like its reader
    * (invariant 335): every write funnels through here, so pr-actions never imports GitLab code. Tests replace it.
    */
-  gitlabWriter: () => Promise<Pick<Gitlab, "merge" | "autoMerge" | "retarget" | "requestReviewers" | "removeReviewers" | "approve" | "unapprove" | "retryPipeline" | "readNow" | "bytesNow" | "writeOn">> = () => this.gitlabLoad ??= import("./gitlab").then(m => new m.Gitlab(undefined, this.now, this.budgets));
+  gitlabWriter: () => Promise<Pick<Gitlab, "merge" | "autoMerge" | "retarget" | "requestReviewers" | "removeReviewers" | "approve" | "unapprove" | "retryPipeline" | "readNow" | "bytesNow" | "writeOn">> = () => this.gitlabLoad ??= import("./gitlab").then(m => new m.Gitlab(undefined, this.now, this.budgets, undefined, undefined, this.unread));
   /**
    * Merge one PR in a plain-GitHub repository, or a GitLab merge request. `method` null: GitHub's squash default; on
    * GitLab, no strategy flag, so the project's own squash setting applies.
@@ -440,7 +454,7 @@ export class Github {
     return this.write(["api", "--method", "DELETE", `repos/${pr.repo}/pulls/${pr.number}/requested_reviewers`, ...users.flatMap(login => ["-f", `reviewers[]=${login}`]), ...teams.flatMap(slug => ["-f", `team_reviewers[]=${slug}`])], pr.repo, "GitHub did not confirm removing the review request. Check state before trying again.");
   }
   /**
-   * Rerun failed checks on one commit (invariant 476): one read of the commit's latest check runs, then GitHub Actions'
+   * Rerun failed checks on one commit (invariant 476): the commit's latest check runs, a page of 100 a read, then GitHub Actions'
    * rerun-failed-jobs once per failed workflow run and a check-suite rerequest once per other app's failed suite. A
    * commit status (the old statuses API) has no rerun on GitHub, so its names come back for the caller to say so. Every
    * request is counted under PR actions at the caller's priority (invariant 439): a click stays a click. On GitLab it is
@@ -452,9 +466,15 @@ export class Github {
     if (forgeOf(pr.repo) === "gitlab") return (await this.gitlabWriter()).retryPipeline(pr, head, failedNames);
     if (!/^[0-9a-f]{7,64}$/i.test(head)) throw new Error("This PR's latest commit isn't read yet. Refresh first.");
     type Run = { id?: number; started_at?: string | null; name?: string; status?: string; conclusion?: string | null; details_url?: string | null; app?: { slug?: string } | null; check_suite?: { id?: number } | null };
-    const read = await withGithub({ path: "pr-actions" }, () => this.api.rest(pr.repo, `repos/${pr.repo}/commits/${head}/check-runs?filter=latest&per_page=100`)) as { check_runs?: Run[] };
+    // Every page: a failed check past the first hundred reruns too.
+    const all: Run[] = [];
+    for (let page = 1; page <= MAX_PAGES; page++) {
+      const read = await withGithub({ path: "pr-actions" }, () => this.api.rest(pr.repo, `repos/${pr.repo}/commits/${head}/check-runs?filter=latest&per_page=${PAGE}${page > 1 ? `&page=${page}` : ""}`)) as { check_runs?: Run[] };
+      all.push(...read.check_runs ?? []);
+      if ((read.check_runs?.length ?? 0) < PAGE) break;
+    }
     // filter=latest is per check suite; a superseded workflow run's failure never reruns (invariant 497).
-    const failed = latestChecks(read.check_runs ?? []).filter(r => r.status === "completed" && RERUN_CONCLUSIONS.has(r.conclusion ?? ""));
+    const failed = latestChecks(all).filter(r => r.status === "completed" && RERUN_CONCLUSIONS.has(r.conclusion ?? ""));
     const runs = new Map<string, string[]>(); const suites = new Map<number, string[]>();
     for (const r of failed) {
       const name = r.name ?? "check";
@@ -469,7 +489,8 @@ export class Github {
     };
     for (const [id, names] of runs) await post(`repos/${pr.repo}/actions/runs/${id}/rerun-failed-jobs`, names, reran);
     for (const [id, names] of suites) await post(`repos/${pr.repo}/check-suites/${id}/rerequest`, names, external);
-    const runNames = new Set(failed.map(r => r.name ?? "check"));
+    // Only a name no check run has is a commit status: one that runs again or has passed since the row was read is not.
+    const runNames = new Set(all.map(r => r.name ?? "check"));
     const statuses = failedNames.filter(n => !runNames.has(n));
     if (!reran.length && !external.length && refused.length) throw new GithubWriteError(`GitHub refused the rerun: ${refused.join("; ")}`, false);
     return { reran, external, statuses, refused };
@@ -558,7 +579,9 @@ export class Github {
     return this.withSettledQueues(result);
   }
   /** The Forgejo reader (server/forgejo.ts, invariant 1004); null when the worker has none (tests, no daemon). */
-  forgejo: Pick<Forgejo, "known" | "available" | "observe" | "forget"> | null = null;
+  forgejo: Pick<Forgejo, "known" | "available" | "observe" | "forget" | "keep"> | null = null;
+  /** The engine's regular pass says which PRs are still tracked (a-map-by-id-forgets-what-is-gone). */
+  keepTracked(tracked: () => ReadonlySet<string>): void { this.forgejo?.keep(tracked); }
   /** Whether an `owner/name` repository is read through paseo-forgejo, not GitHub (invariant 1004): GitHub off says nothing for it. */
   onForgejo(repo: string): boolean { return !!this.forgejo?.known(repo); }
   /**
@@ -632,7 +655,7 @@ export class Github {
     } catch { return "unknown"; }
   }
   /** The GitLab reader, imported the first time a GitLab PR is observed. Tests replace it. */
-  gitlab: () => Promise<Pick<Gitlab, "observe"> & Partial<Pick<Gitlab, "readNow">>> = () => this.gitlabLoad ??= import("./gitlab").then(m => new m.Gitlab(undefined, this.now, this.budgets));
+  gitlab: () => Promise<Pick<Gitlab, "observe"> & Partial<Pick<Gitlab, "readNow">>> = () => this.gitlabLoad ??= import("./gitlab").then(m => new m.Gitlab(undefined, this.now, this.budgets, undefined, undefined, this.unread));
   private gitlabLoad: Promise<Gitlab> | null = null;
   private async observeGitlab(prs: Pr[], o: ObserveOptions): Promise<Map<string, Observation>> {
     try { return await (await this.gitlab()).observe(prs, o); }
@@ -670,11 +693,16 @@ export class Github {
         // Merged or closed is final: one whose status is known isn't read again, not even on a cold start or a Refresh.
         // Only a closed one asked for fresh is checked (cheaply, in the probe) for a reopen.
         // A stored error doesn't undo that (2.0.1-beta.0 left some behind): the skip below reports no error, clearing it.
-        if (finalMerged(p) && !(finalClosed(p) && o.fresh?.has(p.key))) return false;
+        // An agent's wait on one that was closed before it began is the other check: it may have been reopened since.
+        const recheck = this.recheckClosed(p, o);
+        if (finalMerged(p) && !(finalClosed(p) && o.fresh?.has(p.key)) && !recheck) return false;
         if (tier === "critical") return false;
         // Under the reserve, background reads stop; the developer's Refresh and foreground reads (agent tools) still go.
         if (tier === "reserve" && o.background && !asked(p)) return false;
-        if (!o.background || !this.last.has(p.key) || asked(p) || o.hot?.has(p.key)) return true;
+        if (!o.background || !this.last.has(p.key) || asked(p) || recheck) return true;
+        const unread = unreadPace(this.unread.failing(p.key), o.watched?.get(p.key), this.now());
+        if (unread) return unread === "read"; // before `hot`: a busy workspace reads every tick
+        if (o.hot?.has(p.key)) return true;
         const last = this.last.get(p.key)!;
         return dueForRead({ snapshot: last.snapshot, error: p.error || last.error, changedAt: this.changedAt.get(p.key) ?? null, readAt: this.readAt.get(p.key) ?? 0, now: this.now(), tier, repoUrgent, since: this.changedAt.get(p.key) ?? this.seenAt.get(p.key) ?? null, watchedSince: o.watched?.get(p.key) ?? null });
       });
@@ -703,18 +731,23 @@ export class Github {
           for (const p of chunk) {
             const data = payload.data?.[`r${byRepo.indexOf(p.repo)}`]?.[`p${p.number}`];
             // A closed PR on its workspace's Refresh: still closed (or not found) keeps its final status; reopened reads.
-            if (finalClosed(p)) { if (data?.state && data.state !== "CLOSED") reread(p, data.headRefOid); else result.set(p.key, { snapshot: { ...p.snapshot! }, error: null }); continue; }
+            if (finalClosed(p)) {
+              if (data?.state && data.state !== "CLOSED") { reread(p, data.headRefOid); continue; }
+              if (data?.state) { this.closedAt.set(p.key, Date.parse(askedAt)); this.unread.succeeded(p.key); }
+              else if (o.watched?.has(p.key)) this.unread.failed(p.key, "not found");
+              result.set(p.key, { snapshot: { ...p.snapshot! }, error: null }); continue;
+            }
             const seen = data ? fingerprint(data) : null;
             const before = this.fingerprints.get(p.key)!;
             if (!seen || probeVerdict(before, seen, this.now() - (this.fullAt.get(p.key) ?? 0)) === "read") { reread(p, data?.headRefOid); continue; }
             // Nothing the full read decides on moved: the last observation is current as of now.
-            this.stats.unchanged++; this.readAt.set(p.key, this.now());
+            this.unread.succeeded(p.key); this.stats.unchanged++; this.readAt.set(p.key, this.now());
             result.set(p.key, { snapshot: { ...this.last.get(p.key)!.snapshot!, observedAt: askedAt }, error: null });
           }
         } catch (error) {
           if (rateLimited(error)) { if (!heldBack(error)) this.outOfBudget(owner, error); for (const p of chunk) result.set(p.key, this.standIn(p, owner)); continue; }
           // Any other probe failure: the full read decides (and reports) for these PRs; a closed one stays final.
-          for (const p of chunk) if (finalClosed(p)) result.set(p.key, { snapshot: { ...p.snapshot! }, error: null }); else reread(p);
+          for (const p of chunk) if (finalClosed(p)) { if (o.watched?.has(p.key)) this.unread.failed(p.key, error); result.set(p.key, { snapshot: { ...p.snapshot! }, error: null }); } else reread(p);
         }
       }
     }
@@ -760,6 +793,7 @@ export class Github {
           const repository = payload.data?.repository;
           if (!repository) throw new Error("Repository unavailable");
           if (broken.has("defaultBranchRef")) throw new Error("Default branch unavailable");
+          const cut = await this.readRest(repo, group.flatMap((p, i) => { const data = repository[`p${i}`]; return data?.state === "OPEN" && !broken.has(`p${i}`) ? [{ p, data }] : []; }));
           const trunk: string = repository.defaultBranchRef.name;
           const stacked = (data: Node) => data.baseRefName !== trunk &&
             data.baseRef?.associatedPullRequests?.nodes.some((parent: Node) => parent.state === "OPEN" && parent.number !== data.number && parent.headRefName === data.baseRefName && parent.headRepository?.nameWithOwner?.toLowerCase() === repo.toLowerCase());
@@ -775,6 +809,7 @@ export class Github {
             const alias = `p${i}`; const data = repository[alias];
             if (!data) return [p, { snapshot: null, error: "PR unavailable; check access and its number" }] as const;
             if (broken.has(alias)) return [p, { snapshot: null, error: "GitHub status unavailable; check gh authentication and repository access" }] as const;
+            if (cut.has(p.key)) return [p, this.standIn(p, owner, "GitHub didn't return all of this PR's checks and review threads; Follow-up reads it again")] as const;
             const open = data.state === "OPEN";
             const base = open ? await rulesFor(data.baseRefName, rulesBroken.has(alias) ? null : ruleChecks(data.baseRef)) : [];
             // A stacked PR is eventually checked against trunk. An unprotected parent
@@ -801,7 +836,10 @@ export class Github {
             snapshot.queue = resolveQueue({ setting: this.queueSetting?.(repo) ?? null, githubQueue: !!repository.mergeQueue?.id, labels: repository.queueLabels?.nodes ?? null, graphite: snapshot.prWorkflow === "graphite" });
             return [p, { snapshot, error: null }] as const;
           }));
-          for (const [p, value] of observed) result.set(p.key, value);
+          for (const [p, value] of observed) {
+            result.set(p.key, value);
+            if (cut.has(p.key) || value.error || !value.snapshot?.complete) this.unread.failed(p.key, value.error); else this.unread.succeeded(p.key);
+          }
         } catch (error) {
           // Out of GraphQL budget: don't fail. Keep the last observations and wait for the reset.
           if (rateLimited(error)) {
@@ -811,7 +849,7 @@ export class Github {
           }
           // Any other failure (a timeout, a 5xx, a refused token) keeps what is known too: a PR with a status keeps it
           // until a read succeeds (a-github-limit-never-blanks-a-known-pr); only a never-read PR says it has none.
-          for (const p of group) result.set(p.key, this.standIn(p, owner, "GitHub status unavailable; check gh authentication and repository access"));
+          for (const p of group) { this.unread.failed(p.key, error); result.set(p.key, this.standIn(p, owner, "GitHub status unavailable; check gh authentication and repository access")); }
         }
       }
     }
@@ -839,6 +877,51 @@ export class Github {
     }
     for (const [key, value] of result) this.remember(key, value);
     return result;
+  }
+  /**
+   * The rest of these open PRs' checks and review threads, past the first page, appended to `data` in place
+   * (`an-unread-pr-never-spins`): one query a round for every PR with more, so 15 PRs with 150 checks each cost one more
+   * request. Returns the keys it couldn't finish: an error, a list that doesn't end, or a head that moved between two
+   * pages (half of each commit's checks says nothing about either). A rate limit throws, like the first page's.
+   */
+  private async readRest(repo: string, rows: { p: Pr; data: Node }[]): Promise<Set<string>> {
+    const [owner, name] = repo.split("/");
+    const cut = new Set<string>();
+    const commitOf = (data: Node): Node | undefined => data.commits?.nodes?.[0]?.commit;
+    const more = (c: Node | null | undefined): Node | null => c?.pageInfo?.hasNextPage ? c : null;
+    const lists = (data: Node) => ({ checks: more(commitOf(data)?.statusCheckRollup?.contexts), threads: more(data.reviewThreads) });
+    const after = (c: Node) => `first:${PAGE},after:${JSON.stringify(c.pageInfo.endCursor)}`;
+    for (let page = 2; ; page++) {
+      const left = rows.filter(({ p, data }) => {
+        const { checks, threads } = lists(data);
+        if (cut.has(p.key) || !checks && !threads) return false;
+        if (page <= MAX_PAGES && [checks, threads].every(c => !c || typeof c.pageInfo.endCursor === "string")) return true;
+        cut.add(p.key);
+        return false;
+      });
+      if (!left.length) return cut;
+      const query = `query($owner:String!,$name:String!){rateLimit{cost remaining resetAt limit} repository(owner:$owner,name:$name){${left.map(({ p, data }, i) => {
+        const { checks, threads } = lists(data);
+        return `m${i}:pullRequest(number:${p.number}){${threads ? `reviewThreads(${after(threads)}){pageInfo{hasNextPage endCursor} nodes{${THREAD_NODE}}} ` : ""}commits(last:1){nodes{commit{oid ${checks ? `statusCheckRollup{contexts(${after(checks)}){pageInfo{hasNextPage endCursor} nodes{${CHECK_NODE}}}}` : ""}}}}}`;
+      }).join(" ")}}}`;
+      this.stats.graphql++;
+      let payload: Node;
+      try { payload = await withGithub({ path: "pr-read" }, () => this.api.graphql(repo, query, { owner, name })); }
+      catch (error) { if (rateLimited(error)) throw error; for (const { p } of left) cut.add(p.key); return cut; }
+      const errors = (payload?.errors ?? []) as Node[];
+      if (errors.some(e => e.type === "RATE_LIMITED" || e.type === "RATE_LIMIT")) throw Object.assign(new Error("rate limited"), { rateLimited: true });
+      this.noteBudget(owner, payload?.data?.rateLimit);
+      this.noteFullCost(owner, 0, Number(payload?.data?.rateLimit?.cost));
+      const broken = new Set(errors.map(e => Array.isArray(e.path) && typeof e.path[1] === "string" ? e.path[1] : "*"));
+      left.forEach(({ p, data }, i) => {
+        const got = payload?.data?.repository?.[`m${i}`];
+        const { checks, threads } = lists(data);
+        const next = { checks: commitOf(got ?? {})?.statusCheckRollup?.contexts, threads: got?.reviewThreads };
+        const bad = (want: Node | null, page: Node | undefined) => !!want && (!Array.isArray(page?.nodes) || typeof page?.pageInfo?.hasNextPage !== "boolean");
+        if (!got || broken.has("*") || broken.has(`m${i}`) || commitOf(got)?.oid !== commitOf(data)?.oid || bad(checks, next.checks) || bad(threads, next.threads)) { cut.add(p.key); return; }
+        for (const [list, page] of [[checks, next.checks], [threads, next.threads]] as const) if (list) { list.nodes.push(...page!.nodes); list.pageInfo = page!.pageInfo; }
+      });
+    }
   }
   /**
    * What is known without a read: the last observation, else the stored snapshot (after a restart nothing is in
@@ -885,6 +968,22 @@ export class Github {
    */
   /** When this PR's content last changed, else when this worker first read it; null before any read (wait for checks' settle rule). */
   quietSince(key: string): number | null { return this.changedAt.get(key) ?? this.seenAt.get(key) ?? null; }
+  /** Since when every read of this PR failed or came back incomplete; null when the last one worked (wait for checks' `unread`). */
+  unreadSince(key: string): number | null { return this.unread.failing(key)?.since ?? null; }
+  /** When the PR's newest read that worked was asked, a closed one's check included; null before any (wait for checks). */
+  askedAt(key: string): number | null {
+    const snapshot = this.last.get(key)?.snapshot;
+    return Math.max(snapshot ? Date.parse(snapshot.observedAt) : 0, this.closedAt.get(key) ?? 0) || null;
+  }
+  /**
+   * An agent waits on a closed PR nothing has checked since its wait began: it may have been reopened (a closed PR is
+   * otherwise checked only on a Refresh). One check, retried like any read that fails.
+   */
+  private recheckClosed(p: Pr, o: ObserveOptions): boolean {
+    const since = o.watched?.get(p.key);
+    return since !== undefined && finalClosed(p) && Math.max(Date.parse(p.snapshot!.observedAt), this.closedAt.get(p.key) ?? 0) < since
+      && unreadPace(this.unread.failing(p.key), since, this.now()) !== "rest";
+  }
   waitUntil(repo: string): number | null {
     const budget = this.budgetOf(repo.split("/")[0]);
     const tier = budgetTier(budget, this.now());
@@ -892,12 +991,17 @@ export class Github {
   }
   /** Keeps each PR's last observation for backoff, and when its content last changed (observedAt aside). */
   private remember(key: string, value: Observation): void {
+    // An older read landing late never becomes the last one, which later ticks repeat (merged-stays-merged).
+    const had = this.last.get(key);
+    if (had?.snapshot && value.snapshot && !supersedes(value.snapshot, had.snapshot, this.now())) return;
     const { observedAt: _, deployment: __, ...content } = value.snapshot ?? ({} as Partial<Snapshot>);
     const print = JSON.stringify([value.error, value.snapshot ? content : null]);
     // A first read is not a change: otherwise every PR stays hot for RECENT_CHANGE_MS after each worker start.
     const previous = this.prints.get(key);
     if (previous !== print) { if (previous !== undefined) this.changedAt.set(key, this.now()); this.prints.set(key, print); }
     this.last.set(key, value);
+    if (value.snapshot?.state !== "CLOSED") this.closedAt.delete(key);
+    else this.closedAt.set(key, Math.max(this.closedAt.get(key) ?? 0, Date.parse(value.snapshot.observedAt)));
     if (!this.seenAt.has(key)) this.seenAt.set(key, this.now());
   }
 }

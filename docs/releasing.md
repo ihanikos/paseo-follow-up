@@ -92,6 +92,9 @@ stop.
      images that still show the current UI? Fold a new capability into the section it belongs to, in the README's
      own words. It stays a general front page, never release notes: no version numbers, no "new", no changelog
      lists, and it cuts what is stale. The README ships in the npm package, so fix it in a PR before the tag.
+   - **Check the newest agent CLIs** for a stable or an rc, and before a pin in `scripts/agent-pins.json` moves:
+     `npm run check:newest-agents` installs the newest Claude Code, Codex, Pi and OpenCode into a temp folder and fails
+     with the tool's name when one of them offers an AI job a tool (about 30 s, no credentials).
    - `check:notes` also fails when a stable version or an rc has no section for the version it carries. Never edit a released
      section, except to fix wording.
 3. **For a beta, render every kept scene once** on the VM, before its notes images are picked. Run each scene on its own, so no

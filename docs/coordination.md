@@ -201,7 +201,7 @@ result, a scheduled task). It also counts **hand-offs waiting**: open tasks whos
 
 - **Agents** see this in `workspace_status` as a load object with the last hour's count by source and the hand-offs
   waiting. When agent messages pass a threshold (data, default 12 an hour), the next `sync_workspace` reply gets one
-  line, at most once an hour: "14 of your 20 turns this hour started from agent reports: give each area a
+  line, at most once an hour: "14 of the 20 messages you got this hour came from other agents: give each area a
   coordinator so its reports stop there."
 - **The developer** sees one more phrase on the main agent's line in the workspace view, only above the threshold:
   "20 messages in the last hour · 14 from agents". It uses plain words, with no new term and no new chip.

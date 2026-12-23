@@ -81,7 +81,7 @@ export const queueIssueSchema = lazySchema(() => z.object({
   url: z.string().max(2000).nullable(),
   updatedAt: z.string().max(40).nullable(),
   /**
-   * Who opened the issue and when (the queue screen's "opened by Dana · 12 days ago"). Display only: never a fact the
+   * Who opened the issue and when (the queue screen's "opened by Dana - 12 days ago"). Display only: never a fact the
    * diff compares, so a snapshot from before these fields (all null) never reads as changed.
    */
   createdAt: z.string().max(40).nullable().default(null),
@@ -158,7 +158,7 @@ export const queueFileSchema = lazySchema(() => z.object({
 export type QueueFile = z.infer<typeof queueFileSchema>;
 export const emptyQueueFile = (): QueueFile => ({ version: 1, sweeps: [], log: [], last: null, seen: null, morningDay: null, viewer: null, dismissed: [] });
 
-/** Bounds. PAGES_MAX × PAGE_SIZE issues is the most a sweep reads before it says "partial". */
+/** Bounds. PAGES_MAX x PAGE_SIZE issues is the most a sweep reads before it says "partial". */
 export const QUEUE = {
   /** Pages one sweep may read across every state (a runaway cursor, or a queue past 1000 issues). */
   pagesMax: 40,

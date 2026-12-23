@@ -43,6 +43,7 @@ import { NeedsYouList } from "./needs-you";
 import { DismissReveal } from "./dismiss";
 import { agentTreeRpc, sendRpc } from "../shared/contracts";
 import { freshLabel, pointedCards, stableOrder, startsFolded } from "../shared/card-view";
+import { foldedPr, notDeployedWords } from "../shared/presentation";
 import { ago, needsYou, stackOrder, waitingOnOthers, type NeedItem } from "../shared/attention";
 import { waitingLine } from "../shared/needs-group";
 import { compactPrStatus, checksState } from "../shared/pr-status";
@@ -1046,7 +1047,7 @@ function StackLadder({ w, prs, now, theme, compact, onPick, fix }: { w: Workspac
 function AllStack({ w, stack, words, now, theme, compact, onPick, fix }: { w: Workspace; stack: string; words: string; now: number; theme: Theme; compact: boolean; onPick: (o: Open) => void; fix: QueuedFix | null }) {
   const c = theme.colors; const t = text(c, compact);
   const prs = stackOrder(w.prs.filter(p => p.stack === stack));
-  const settled = prs.filter(p => p.snapshot?.state === "MERGED" || p.snapshot?.state === "CLOSED");
+  const settled = prs.filter(foldedPr);
   const [showMerged, setShowMerged] = useState(false);
   const shown = showMerged ? prs : prs.filter(p => !settled.includes(p));
   return <View style={{ gap: 4 }}>
@@ -1056,7 +1057,7 @@ function AllStack({ w, stack, words, now, theme, compact, onPick, fix }: { w: Wo
     <StackLadder w={w} prs={shown} now={now} theme={theme} compact={compact} onPick={onPick} fix={fix} />
     {settled.length > 0 && <Pressable accessibilityRole="button" accessibilityState={{ expanded: showMerged }} onPress={() => setShowMerged(v => !v)} style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: compact ? 10 : 4, paddingLeft: 28 }}>
       <Icon name={showMerged ? "ChevronDown" : "ChevronRight"} size={12} color={c.foregroundMuted} />
-      <Text style={t.meta}>{showMerged ? "Hide merged" : `${settled.length} merged`}</Text>
+      <Text style={t.meta}>{showMerged ? "Hide merged" : `${settled.length} merged${notDeployedWords(settled)}`}</Text>
     </Pressable>}
   </View>;
 }

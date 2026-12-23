@@ -265,6 +265,8 @@ export class Store {
     this.tail = next.catch(() => undefined);
     return next.catch(() => undefined);
   }
+  /** The state in memory now, frozen, without waiting for a commit on its way; null before the first load. For a caller that can't await. */
+  peek(): State | null { return this.state; }
   /** The current state, shared and frozen. */
   async snapshot(): Promise<State> { await this.tail; return this.load(); }
   /** Writes pending changes now; call before reading state.json directly or on shutdown. */

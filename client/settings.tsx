@@ -1,4 +1,4 @@
-import { STILL_NEEDED_CHOICES, stillNeededOf, stillNeededValues, type StillNeededAfter } from "../shared/still-needed-setting";
+import { STILL_NEEDED_CHOICES, hideStillNeeded, stillNeededOf, stillNeededValues, type StillNeededAfter } from "../shared/still-needed-setting";
 import { english, type Tr } from "../shared/i18n";
 import { SettingsSkeleton } from "./settings-skeleton";
 import { useText } from "./i18n";
@@ -60,7 +60,7 @@ import { SettingsHostBar } from "./settings-host";
 const settingsKey = ["follow-up", "project-settings"];
 
 /** What agents do between asking a question and getting the answer. Applies to questions asked from now on. */
-function QuestionSettings({ theme }: Pick<PluginSurfaceProps, "theme">) {
+export function QuestionSettings({ theme }: Pick<PluginSurfaceProps, "theme">) {
   const tr = useText();
   const c = theme.colors;
   const settings = useSettings(questionPreferences);
@@ -89,7 +89,7 @@ function QuestionSettings({ theme }: Pick<PluginSurfaceProps, "theme">) {
         onValueChange={still_needed_after => { void settings.save({ ...settings.values, still_needed_after, still_needed_hidden_until: null }, settings.revision).then(saved => { if (saved) toast.show(still_needed_after === "never" ? tr("settings.questions.stillNeededOff") : tr("settings.questions.stillNeededSaved", { after: tr(STILL_NEEDED_KEYS[still_needed_after]) }), { variant: "success" }); }, () => undefined); }} />
       {/* Hidden from the row's own x (the-still-needed-row-can-be-hidden): until when, and the way back. */}
       {date && <SettingsAction label={tr("settings.questions.stillNeededHidden", { date })} actionLabel={tr("settings.questions.stillNeededShow")} disabled={settings.saving}
-        onPress={() => void settings.save({ ...settings.values, still_needed_hidden_until: null }, settings.revision).then(saved => { if (saved) toast.show(tr("settings.questions.stillNeededShown"), { variant: "success" }); }, () => undefined)} />}
+        onPress={() => void settings.save({ ...settings.values, ...hideStillNeeded(stillNeededValues(settings.values, Date.now()), "show", Date.now()) }, settings.revision).then(saved => { if (saved) toast.show(tr("settings.questions.stillNeededShown"), { variant: "success" }); }, () => undefined)} />}
     </SettingsCard>}
     {settings.status === "ready" && settings.saveError && <Text accessibilityRole="alert" style={{ color: c.statusDanger }}>{settings.saveError}</Text>}
     <AgentDisplaySwitches theme={theme} />

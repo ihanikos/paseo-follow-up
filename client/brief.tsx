@@ -1,3 +1,5 @@
+import { useAskPrs } from "./ask-refs";
+import { unnamedLinks } from "../shared/change-refs";
 import { linkablePrs } from "../shared/lite-list";
 import { useText } from "./i18n";
 import { english, type Tr } from "../shared/i18n";
@@ -19,7 +21,7 @@ import { useRoutedRpc as useRpc } from "./fleet";
 import { deliveryStatus } from "../shared/queue";
 import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { wholeBrief, decisionLine, BRIEF_KIND, briefCardAsk, BRIEF_VERSION, askedDecisions, stillAsked, cardPicks, decisionQuestion, notedCount, pickedCount, briefSchema, collapsedLine, outcomeLabel, extrasFit, hasOriginal, nothingNeededLine, quietDone, isTight, pastRows, pastTone, selectsFirst, sendBar, shownBrief, pastAsk, liveBrief, newAnswerId, answeredOutcome, type Brief, type BriefDecision, type BriefMove } from "../shared/brief";
-import { needsYou } from "../shared/attention";
+import { needsYou, ungroupedNeeds } from "../shared/attention";
 import { foldedAsk } from "../shared/needs-block";
 import { age, briefOutlived } from "../shared/inbox";
 import { noReviewReposVersion, onNoReviewRepos } from "../shared/pr-workflow";
@@ -32,10 +34,13 @@ import { errorText, mootNote } from "../shared/errors";
 import { PRIMARY_FORM } from "./dock";
 import { OptionList, OptionRow as SharedOptionRow } from "./option-list";
 import { optionWords } from "./option-label";
+import { CardLinkRow } from "./card-link";
 import { QuestionContextBlock } from "./question-context";
 import { CardAlert } from "./card-alert";
 import { QuestionBody } from "./questions";
-import { NeedsYouBlock } from "./needs-you";
+import { NeedsYouBlock, SettledLine } from "./needs-you";
+import { cardHolds, ownNeed } from "../shared/card-items";
+import { shortPrLinks } from "../shared/links";
 import { OTHER, OTHER_LABEL, OWN_ANSWER_HINT, briefAnswerStatus, isDoneOnly, isOpen, isOther, repeatsTitle, TASK_DONE, type Question } from "../shared/questions";
 import type { ListQuestion, ListWorkspace } from "../shared/list";
 import { useAnswerRead, useDetailGate, useWorkspace } from "./workspace-data";
@@ -43,7 +48,7 @@ import { SubmitScope, focusRing, submitHint, text, useNow } from "./kit";
 import { PrLinksProvider, RichText } from "./rich-text";
 import { useMergeButtons } from "./merge-button";
 import { useReviewerButtons } from "./reviewers-button";
-import { prLinksByNumber } from "../shared/presentation";
+import { askPrs } from "../shared/presentation";
 import { clearDraft, getDraft, setDraft, useDraft, useDrafts } from "./question-draft";
 import { keptImages, setImages as setDraftImages } from "./reply-draft";
 import { cardReplyKey, decisionDraftKey, draftsToDrop, questionDraftKey } from "../shared/question-draft";
@@ -192,7 +197,7 @@ function WithImages({ img, c, compact, row, children }: { img?: ImageAttachments
  * The card's body: decisions, error text, details, context, facts and links, and the agent's extra ask. Shared by the
  * open card and by a past card's read-only "Show full question", so a past question reads exactly as it was asked.
  */
-export function BriefBody({ b, c, compact, tight, embedded, height, mode, picks, onPick, busy, onSend, words = {}, onWords, onSendOther, notes = {}, notesOpen = {}, onNote, onNoteOpen, doneIds = [], img, workspace, openAgent }: {
+export function BriefBody({ b, c, compact, tight, embedded, height, mode, picks, onPick, busy, onSend, words = {}, onWords, onSendOther, notes = {}, notesOpen = {}, onNote, onNoteOpen, doneIds = [], onCloseReply, img, workspace, openAgent }: {
   /**
    * The brief's workspace (list form): a decision that is a tracked question draws that question's context under it,
    * as QuestionBody does (one-answer-flow-for-every-question). Absent: the card has only its own snapshot.
@@ -202,6 +207,8 @@ export function BriefBody({ b, c, compact, tight, embedded, height, mode, picks,
   img?: ImageAttachments;
   /** one-done-button: decisions answered by the card's Done button (an action card), drawn without option rows. */
   doneIds?: readonly string[];
+  /** Cancel on such a card's open Reply: the reply goes and Done is back. */
+  onCloseReply?: (decisionId: string) => void;
   b: Brief; c: Colors; compact: boolean; tight: boolean; embedded: boolean; height: number;
   mode: "send" | "select" | "readonly"; picks: Record<string, string>; onPick: (decisionId: string, letter: string) => void; busy: string | null; onSend?: (key: string) => void;
   words?: Record<string, string>; onWords?: (decisionId: string, text: string) => void; onSendOther?: (decisionId: string) => void;
@@ -221,7 +228,10 @@ export function BriefBody({ b, c, compact, tight, embedded, height, mode, picks,
   const readonly = mode === "readonly";
   // An agent's brief_action answered this card for the developer: say whose answer it is, never "Your answer".
   const answerLabel = b.answeredBy?.startsWith("agent:") ? tr("home.briefBody.sAnswer", { agentName: b.answeredByTitle ?? tr("home.briefBody.anAgent") }) : tr("home.briefBody.yourAnswer");
-  const extra = !!b.context || b.facts.length > 0 || b.links.length > 0;
+  // A PR or an issue the ask's own words name is a link there (an-ask-shows-its-links), so it has no chip.
+  const known = useAskPrs(workspace ?? NO_PRS, b.links).changes;
+  const links = useMemo(() => unnamedLinks(b.ask, b.links, known ?? []), [b.ask, b.links, known]);
+  const extra = !!b.context || b.facts.length > 0 || links.length > 0;
   const showExtra = readonly || !tight || details || extrasFit(b, height);
   const numbered = b.decisions.length > 1;
   // The card has one image set (its answer and note fields share it), so its thumbnails are drawn once: under the
@@ -249,17 +259,18 @@ export function BriefBody({ b, c, compact, tight, embedded, height, mode, picks,
             style={{ minHeight: compact ? 66 : 58, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: words[d.id]?.trim() ? c.border : withAlpha(c.accent, 0.7), color: c.foreground, backgroundColor: c.surface0, fontSize: 14, lineHeight: 20, textAlignVertical: "top" }} /></WithImages>
           {mode === "send" && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
             <Btn shortcut label={tr("home.briefBody.sendAnswer")} loading={busy === `${d.id}:${OTHER}`} icon="Send" primary disabled={!words[d.id]?.trim() || !!busy || !!img?.blocked} onPress={() => onSendOther?.(d.id)} c={c} compact={compact} />
+            {done && onCloseReply && <NoteLink icon="X" label={tr("home.briefCardBody.cancel")} a11y={tr("home.briefCardBody.closeTheReplyWithoutSending")} disabled={!!busy} onPress={() => onCloseReply(d.id)} c={c} compact={compact} />}
             {!words[d.id]?.trim() && <Text style={{ flexShrink: 1, color: c.foregroundMuted, fontSize: 12, lineHeight: 16 }}>{OWN_ANSWER_HINT}</Text>}
           </View>}
         </View>}
         {/* A note on a lettered pick ("A, but…"): quiet until asked for, never in the way of the one-tap answer. */}
-        {!readonly && !isOther(picks[d.id]) && (notesOpen[d.id] ? <View {...PRIMARY_FORM} style={{ gap: 6, marginTop: 2 }}>
+        {!readonly && !done && !isOther(picks[d.id]) && (notesOpen[d.id] ? <View {...PRIMARY_FORM} style={{ gap: 6, marginTop: 2 }}>
           <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 16, fontWeight: "600" }}>{tr("home.briefBody.note")}</Text>
           <WithImages img={img} c={c} compact={compact} row={rowAt === d.id}><DictatedField theme={{ colors: c } as Theme} compact={compact} accessibilityLabel={tr("home.briefBody.noteForTheAgentOptional", { decision: numbered ? tr("home.briefBody.onDecision", { number: i + 1 }) : "" })} placeholder={mode === "select" ? tr("home.briefBody.sentWithYourPickForThisDecision") : tr("home.briefBody.sentWithTheOptionYouTap")}
             placeholderTextColor={c.foregroundMuted} autoFocus={focusNote === d.id} multiline maxLength={2000} value={notes[d.id] ?? ""} editable={!busy} onChangeText={t => onNote?.(d.id, t)}
             style={{ minHeight: compact ? 66 : 58, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: c.border, color: c.foreground, backgroundColor: c.surface0, fontSize: 14, lineHeight: 20, textAlignVertical: "top" }} /></WithImages>
           <NoteLink icon="X" label={tr("home.briefBody.removeNote")} a11y={tr("home.briefBody.removeTheNote", { decision: numbered ? tr("home.briefBody.onDecision", { number: i + 1 }) : "" })} disabled={!!busy} onPress={() => { onNote?.(d.id, ""); onNoteOpen?.(d.id, false); setFocusNote(null); }} c={c} compact={compact} />
-        </View> : done ? null : <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 14 }}>
+        </View> : <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 14 }}>
           <NoteLink icon="MessageSquarePlus" label={tr("home.briefBody.addNote")} a11y={numbered ? tr("home.briefBody.addNoteToDecision", { number: i + 1 }) : tr("home.briefBody.addNote")} disabled={!!busy} onPress={() => { setFocusNote(d.id); onNoteOpen?.(d.id, true); }} c={c} compact={compact} />
         </View>)}
       </View>}
@@ -288,13 +299,16 @@ export function BriefBody({ b, c, compact, tight, embedded, height, mode, picks,
     {/* ask-to-run-shows-the-command: an Action's command after its reason, verbatim with Copy and Open in terminal, while it asks. */}
     {!readonly && !!b.command && <CommandRow command={b.command} workspaceId={b.workspaceId ?? workspace?.id ?? null} theme={{ colors: c } as Theme} compact={compact} />}
 
-    {showExtra && (b.facts.length > 0 || b.links.length > 0) && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+    {/* an-ask-carries-what-it-points-at: a card the ask links draws as a question's card row does. */}
+    {showExtra && !!workspace && b.links.filter(l => l.card).map(l => <CardLinkRow key={l.card} workspace={workspace} cardId={l.card!} theme={{ colors: c } as Theme} compact={compact} />)}
+
+    {showExtra && (b.facts.length > 0 || links.some(l => !l.card)) && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
       {b.facts.slice(0, 3).map((f, i) => { const col = factTone(f.tone, c); return <View key={`f${i}`} style={{ flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 8, minHeight: 24, borderRadius: 6, backgroundColor: f.tone === "muted" ? c.surface2 : withAlpha(col, isLight(c) ? 0.1 : 0.14) }}>
         <Icon name={f.icon} size={12} color={col} />
         <Text style={{ color: f.tone === "muted" || isLight(c) ? c.foreground : col, fontSize: 12, lineHeight: 16, fontWeight: "500" }}>{f.label}</Text>
       </View>; })}
       {/* A link to a PR previews it on hover and opens its page (invariants 461, 462). */}
-      {b.links.map((l, i) => <PrHover key={`l${i}`} url={l.url} browser={() => l.url && openLinkQuietly(l.url, { workspaceId: b.workspaceId })}><Pressable accessibilityRole={l.url ? "link" : "text"} disabled={!l.url} onPress={e => l.url && pressLink(l.url, () => openLinkQuietly(l.url!, { workspaceId: b.workspaceId }), e)} hitSlop={compact ? 10 : 4}
+      {links.filter(l => !l.card).map((l, i) => <PrHover key={`l${i}`} url={l.url} browser={() => l.url && openLinkQuietly(l.url, { workspaceId: b.workspaceId })}><Pressable accessibilityRole={l.url ? "link" : "text"} disabled={!l.url} onPress={e => l.url && pressLink(l.url, () => openLinkQuietly(l.url!, { workspaceId: b.workspaceId }), e)} hitSlop={compact ? 10 : 4}
         style={{ flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 8, minHeight: 24, borderRadius: 6, backgroundColor: c.surface2 }}>
         <Icon name={l.url ? "ExternalLink" : l.pr ? "GitPullRequest" : "File"} size={12} color={c.foregroundMuted} />
         <RichText plain selectable={!l.url} numberOfLines={1} markdown={c} style={{ color: c.foreground, fontSize: 12, lineHeight: 16, fontWeight: "500", maxWidth: 260 }}>{l.label}</RichText>
@@ -350,7 +364,7 @@ function Reveal({ label, openLabel, open, onPress, c, compact }: { label: string
  * A card that's no longer open keeps its question (1.4.0). Answered: the ask, each decision with what was picked, and
  * "Show full question" opens the original read-only. Superseded or signed off: the one muted line, plus "Show original".
  */
-function Past({ b, c, now, compact, height, pending = false, onResend, resending = false, questions = [], workspace }: { workspace?: ListWorkspace; b: Brief; c: Colors; now: number; compact: boolean; height: number; pending?: boolean; onResend?: () => void; resending?: boolean; questions?: readonly ListQuestion[] }) {
+function Past({ b, c, now, compact, height, bare = false, pending = false, onResend, resending = false, questions = [], workspace }: { workspace?: ListWorkspace; b: Brief; c: Colors; now: number; compact: boolean; height: number; /** A line of a card that is still open (client/needs-you.tsx SettledLine). */ bare?: boolean; pending?: boolean; onResend?: () => void; resending?: boolean; questions?: readonly ListQuestion[] }) {
   const tr = useText();
   const [expanded, setExpanded] = useState(false);
   const answered = b.state === "answered";
@@ -382,15 +396,21 @@ function Past({ b, c, now, compact, height, pending = false, onResend, resending
   const body = expanded && <View style={{ gap: 10, paddingTop: 4 }}>
     <BriefBody b={b} c={c} compact={compact} tight={false} embedded height={height} mode="readonly" picks={{}} onPick={() => undefined} busy={null} workspace={workspace} />
   </View>;
+  if (bare) return <SettledLine line={collapsedLine(b)} done={answered} icon={b.state === "signed" ? undefined : icon} color={b.state === "signed" ? undefined : color} right={right} theme={{ colors: c } as Theme} compact={compact} open={expanded}
+    end={hasOriginal(b) ? <Pressable {...hoverTitle(tr("home.past.showOriginal"))} accessibilityRole="button" aria-expanded={expanded} accessibilityLabel={tr("home.past.showOriginal")} onPress={() => setExpanded(v => !v)} hitSlop={compact ? 12 : 6}
+      style={({ focused }: { pressed: boolean; focused?: boolean }) => ({ ...ring(focused, c), padding: 2 })}><Icon name={expanded ? "ChevronUp" : "ChevronDown"} size={14} color={c.foregroundMuted} /></Pressable> : null}>
+    {undelivered(23)}
+    {expanded && <View style={{ paddingLeft: 23 }}>{body}</View>}
+  </SettledLine>;
   if (!picked) return <View accessibilityLiveRegion="polite" accessibilityLabel={spoken} style={{ marginVertical: 10, gap: 6, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: c.border }}>
     <View style={{ flexDirection: "row", gap: 10, alignItems: answered ? "flex-start" : "center", minHeight: 24 }}>
       <View style={{ paddingTop: answered ? 2 : 0 }}><Icon name={icon} size={15} color={color} /></View>
       {answered && b.outcome !== "Done"
         ? <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-            <RichText linkColor={c.foreground} numberOfLines={expanded ? undefined : 1} style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 16 }}>{ask}</RichText>
+            <RichText linkColor={c.foreground} numberOfLines={expanded ? undefined : 1} style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 16 }}>{shortPrLinks(ask)}</RichText>
             <Text style={{ color: c.foreground, fontSize: 14, lineHeight: 20, fontWeight: "600" }}>{outcomeLabel(b.outcome)}</Text>
           </View>
-        : <Text numberOfLines={expanded ? undefined : 1} style={{ flex: 1, minWidth: 0, color: c.foregroundMuted, fontSize: 13, lineHeight: 18 }}>{collapsedLine(b)}</Text>}
+        : <RichText linkColor={c.foreground} numberOfLines={expanded ? undefined : 1} style={{ flex: 1, minWidth: 0, color: c.foregroundMuted, fontSize: 13, lineHeight: 18 }}>{shortPrLinks(collapsedLine(b))}</RichText>}
       <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 16, fontVariant: ["tabular-nums"] }}>{right}</Text>
     </View>
     {undelivered(25)}
@@ -402,7 +422,7 @@ function Past({ b, c, now, compact, height, pending = false, onResend, resending
   return <View accessibilityRole="summary" accessibilityLabel={spoken ?? tr("home.past.answered2", { ask: ask })} style={{ marginVertical: 10, gap: 8, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: c.border }}>
     <View style={{ flexDirection: "row", gap: 8, alignItems: "flex-start" }}>
       <View style={{ paddingTop: 2 }}><Icon name={icon} size={15} color={color} /></View>
-      <RichText style={{ flex: 1, minWidth: 0, color: c.foreground, fontSize: 14, lineHeight: 20, fontWeight: "600" }}>{ask}</RichText>
+      <RichText style={{ flex: 1, minWidth: 0, color: c.foreground, fontSize: 14, lineHeight: 20, fontWeight: "600" }}>{shortPrLinks(ask)}</RichText>
       <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 20, fontVariant: ["tabular-nums"] }}>{right}</Text>
     </View>
     {!expanded && <View style={{ gap: 6, paddingLeft: 23 }}>
@@ -425,18 +445,24 @@ function Past({ b, c, now, compact, height, pending = false, onResend, resending
  */
 /** `snoozed`: the row is in Later, so the card wears the row's muted tone and says "Later" instead of "Needs you". */
 /** `bare`: a section of the Needs you block (client/needs-you.tsx), whose frame says "Needs you": no border, margin or second label. */
-type BriefCardProps = PluginTimelineItemProps<Brief> & { deps: BriefDeps; embedded?: boolean; snoozed?: boolean; bare?: boolean; /** After its x is pressed (Catch up moves on). */ onDismissed?: () => void };
+type BriefCardProps = PluginTimelineItemProps<Brief> & { deps: BriefDeps; embedded?: boolean; snoozed?: boolean; bare?: boolean; /** After its x is pressed (Catch up moves on). */ onDismissed?: () => void;
+  /** The chat's card: whether the agent's own ask under a blocker (`also`) still stands; default while the row is open. */ alsoStands?: boolean;
+  /** The chat's card: this ask is being answered here (Done's Undo window, a send on its way), or no longer. */ onSettling?: (on: boolean) => void };
 /** A brief names its PRs ("#240 is merged"): each "#N" its workspace tracks opens that PR (a-row-that-names-a-pr-opens-it-in-one-click). */
 export function BriefCard(props: BriefCardProps) {
   const workspace = props.item.data.workspaceId ? props.deps.workspace(props.item.data.workspaceId) : undefined;
-  const prs = useMemo(() => workspace ? prLinksByNumber(linkablePrs(workspace)) : undefined, [workspace]);
+  const { links, questionIds } = props.item.data;
+  // an-ask-shows-its-links: what the ask, or a question it is about, links can be named too.
+  const prs = useMemo(() => askPrs(workspace ? linkablePrs(workspace) : [], [...(links ?? []), ...(workspace?.questions ?? []).filter(q => questionIds?.includes(q.id)).flatMap(q => q.links ?? [])]), [workspace, links, questionIds]);
   const also = props.item.data.also;
   // one-needs-you-item-per-ask: the agent's own ask under a blocker (a permission, a pause, a failed turn) is its own
   // card below the blocker's, never a paragraph inside it.
   return <LinkWorkspaceProvider workspaceId={props.item.data.workspaceId}><PrLinksProvider prs={prs}><BriefCardBody {...props} />
-    {!!also && props.item.data.state === "open" && <AgentAskCard ask={also.ask} context={also.context} theme={props.theme} compact={!!props.layout?.compact} bare={!!props.bare} />}
+    {!!also && (props.alsoStands ?? props.item.data.state === "open") && <AgentAskCard ask={also.ask} context={also.context} theme={props.theme} compact={!!props.layout?.compact} bare={!!props.bare} />}
   </PrLinksProvider></LinkWorkspaceProvider>;
 }
+
+const NO_PRS = { prs: [] };
 
 /** The agent's own ask that a blocker card headlines over: a card of its own, its words only. */
 function AgentAskCard({ ask, context, theme, compact, bare }: { ask: string; context: string | null; theme: Theme; compact: boolean; bare: boolean }) {
@@ -449,7 +475,7 @@ function AgentAskCard({ ask, context, theme, compact, bare }: { ask: string; con
   </View>;
 }
 
-function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, snoozed = false, bare = false, onDismissed }: BriefCardProps) {
+function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, snoozed = false, bare = false, onDismissed, onSettling }: BriefCardProps) {
   const tr = useText();
   const c = theme.colors; const row = useMemo(() => wholeBrief(item.data), [item.data]); const compact = layout.compact;
   // The row is a snapshot; the live brief decides (shownBrief). Only a row that still looks open asks, one query per
@@ -528,6 +554,8 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
   const [answeringFor, setAnsweringFor] = useState<Brief | null>(null);
   const answering = answeringFor?.id === row.id ? answeringFor : null;
   const setAnswering = setAnsweringFor;
+  const settling = !!marked || !!answering;
+  useEffect(() => { onSettling?.(settling); }, [settling]); // eslint-disable-line react-hooks/exhaustive-deps
   // A newer brief handed to this mounted card: its live check re-reads at once, rather than calling the newer brief
   // superseded until the next poll.
   const shownId = useRef(row.id);
@@ -592,10 +620,10 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
     <RichText linkColor={c.foreground} numberOfLines={1} style={{ flex: 1, minWidth: 0, color: c.foregroundMuted, fontSize: 13, lineHeight: 18 }}>{nothingNeededLine(b.ask)}</RichText>
     <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 16, fontVariant: ["tabular-nums"] }}>{age(b.at, now)}</Text>
   </View>;
-  if (shown.brief.state !== "open") return <Past b={shown.brief} c={c} now={now} compact={compact} height={height} onResend={b.answerId ? resend : undefined} resending={sending === "resend"} questions={workspace?.questions} workspace={workspace} />;
+  if (shown.brief.state !== "open") return <Past bare={bare} b={shown.brief} c={c} now={now} compact={compact} height={height} onResend={b.answerId ? resend : undefined} resending={sending === "resend"} questions={workspace?.questions} workspace={workspace} />;
   // Muted until the send lands: the server's answered brief then replaces this, green.
-  if (marked) return <Past b={{ ...b, state: "answered", outcome: DONE_OUTCOME, outcomeAt: marked }} pending={!sent} c={c} now={now} compact={compact} height={height} />;
-  if (answering) return <Past b={answering} c={c} now={now} compact={compact} height={height} questions={workspace?.questions} />;
+  if (marked) return <Past bare={bare} b={{ ...b, state: "answered", outcome: DONE_OUTCOME, outcomeAt: marked }} pending={!sent} c={c} now={now} compact={compact} height={height} />;
+  if (answering) return <Past bare={bare} b={answering} c={c} now={now} compact={compact} height={height} questions={workspace?.questions} />;
 
   const attention = c.statusWarning;
   const flaggedAct = b.flagged && ACTS.includes(b.kind);
@@ -629,14 +657,13 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
     const doneId = newAnswerId();
     // answering-is-optimistic: the action card it answers reads as answered everywhere from the click; Undo (nothing
     // sent) or a failure brings it back.
-    const words = doneQ && notesOpen[doneQ.id] && notes[doneQ.id]?.trim() ? notes[doneQ.id].trim() : undefined;
     const card = doneQ && workspace ? { wid: workspace.id, qid: doneQ.id, asked: doneQ.question } : null;
-    if (card) { setPendingAnswer(card.wid, card.qid, { choice: TASK_DONE.letter, words }); markSentHere(card.wid, card.qid); }
+    if (card) { setPendingAnswer(card.wid, card.qid, { choice: TASK_DONE.letter }); markSentHere(card.wid, card.qid); }
     // an-ask-action-shows-at-the-click: a Done with no card behind it leaves Needs you on the click too (the inbox row
     // reads answered on every surface), not when the Undo window ends and the next read lands; Undo or a failure brings it back.
     const release = card ? null : deps.holdAnswered?.(agentId) ?? null;
     const undone = () => { setMarked(null); if (card) clearPendingAnswer(card.wid, card.qid); release?.(); };
-    const id = runUndoable(tr("home.briefCardBody.tellingTheAgentItSDone"), { label: tr("home.briefCardBody.done"), toast, run: async (): Promise<unknown> => card ? answerQuestion({ workspaceId: card.wid, questionId: card.qid, choice: TASK_DONE.letter, ...(words ? { words } : {}), ...withImages(), action: "send", asked: card.asked })
+    const id = runUndoable(tr("home.briefCardBody.tellingTheAgentItSDone"), { label: tr("home.briefCardBody.done"), toast, run: async (): Promise<unknown> => card ? answerQuestion({ workspaceId: card.wid, questionId: card.qid, choice: TASK_DONE.letter, action: "send", asked: card.asked })
       : act({ agentId, briefId: b.id, move: "done", answerId: doneId }), success: tr("home.briefCardBody.markedDoneTheAgentHasIt"),
       failure: tr("home.briefCardBody.doneNotSent"), open: () => deps.openAgent(agentId), onSuccess: () => { setSent(true); if (card) confirmPendingAnswer(card.wid, card.qid); }, onError: e => { undone(); setError(errorText(e)); }, reconcile: e => { undone(); reconcile(e); } }, undone, `done:${b.id}`, () => deps.endDone?.(agentId));
     // The pill's Undo is this toast's Undo: it closes the toast (so nothing is sent) and reopens the card.
@@ -667,7 +694,9 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
   // A merge runs Follow-up's own merge flow, so it needs the tracked workspace; without one it isn't offered.
   const tracked = b.moves.filter(m => (m.kind !== "merge" && m.kind !== "add_reviewers") || !!b.workspaceId);
   // A decision brief that folded into an action card still gets the card's one Done, first.
-  const moves: BriefMove[] = doneQ && !tracked.some(m => m.kind === "done") ? [{ kind: "done", label: tr("home.briefCardBody.done"), prKey: null, url: null, agentId: null }, ...tracked] : tracked;
+  const offered: BriefMove[] = doneQ && !tracked.some(m => m.kind === "done") ? [{ kind: "done", label: tr("home.briefCardBody.done"), prKey: null, url: null, agentId: null }, ...tracked] : tracked;
+  // Done settles the card without the words in an open Reply, so it is off the card until that Reply is sent or cancelled.
+  const moves = reply !== null || doneQ && isOther(picks[doneQ.id]) ? offered.filter(m => m.kind !== "done") : offered;
 
   if (b.slim) {
     // Permission: Paseo's own prompt below is the control (F9). Fallback: the paragraph is right above.
@@ -744,11 +773,11 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
   const sendAll = () => void run("answers", async answerId => { const sentAt = Date.now(); await answer(cardPicks(sendable, words, openNotes), answerId); clearCard(b, where, sentAt); });
   // The keyboard's Send: every pick on a multi-decision card, or a single card's Something else once it has words.
   const otherId = !multi ? askedDecisions(open).find(d => isOther(picks[d.id]))?.id : undefined;
-  // one-done-button: on an action card the keyboard sends Done (with its note), as the panel's card does.
+  // one-done-button: on an action card the keyboard sends Done, as the panel's card does.
   const doneMove = doneQ && !multi && !isOther(picks[doneQ.id]) && moves[0]?.kind === "done" ? moves[0] : null;
   const keySend = multi ? (sendBar(open, sendable).ready ? () => sendAll() : null) : otherId && words[otherId]?.trim() ? () => sendOther(otherId) : doneMove ? () => press(doneMove) : null;
   // Invariant 280: every card that asks something and has no stored question behind it takes a Reply (a card about a
-  // question answers it with Something else, or Reply instead on an action card). Sending it settles the card.
+  // question answers it with Something else, or Reply on an action card). Sending it settles the card.
   const replies = !b.questionIds.length && !asked && !doneQ && b.source !== "permission" && !["done", "error", "paused", "permission"].includes(b.kind);
   const sendReply = () => {
     const words = reply?.trim();
@@ -793,16 +822,15 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
         : <BriefBody b={open} c={c} compact={compact} tight={tight} embedded={embedded} height={height} mode={multi ? "select" : "send"} picks={picks}
         onPick={(decisionId, letter) => { if (!busy) pick(decisionId, letter); }} busy={busy} onSend={sendOne}
         words={words} onWords={(decisionId, t) => setCardDraft(decisionId, { words: t })} onSendOther={sendOther}
-        notes={notes} notesOpen={notesOpen} onNote={(decisionId, t) => setCardDraft(decisionId, { words: t })} onNoteOpen={(decisionId, open) => setCardDraft(decisionId, open ? { noteOpen: true } : { noteOpen: false, words: "" })} doneIds={doneQ ? [doneQ.id] : []} img={img} workspace={workspace} openAgent={deps.openAgent} />}
+        notes={notes} notesOpen={notesOpen} onNote={(decisionId, t) => setCardDraft(decisionId, { words: t })} onNoteOpen={(decisionId, open) => setCardDraft(decisionId, open ? { noteOpen: true } : { noteOpen: false, words: "" })} doneIds={doneQ ? [doneQ.id] : []} onCloseReply={decisionId => { clearDraft(keyOf(decisionId)); img.clear(); }} img={img} workspace={workspace} openAgent={deps.openAgent} />}
 
       {multi && <SendBar b={open} picks={sendable} noted={notedCount(sendable, openNotes)} busy={busy} error={error} onSend={sendAll} c={c} compact={compact} />}
 
       {(moves.length > 0 || !!rerun) && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, columnGap: 14 }}>
         {moves.map((m, i) => <Btn key={m.kind} shortcut={m === doneMove} label={moveLabel(m)} icon={moveIcon(m)} primary={i === 0 && !multi} disabled={moveOff(m)} onPress={() => press(m)} c={c} compact={compact} hint={moveHints(tr)[m.kind]} />)}
         {rerun && <Btn label={rerun.label} icon={rerun.icon} disabled={rerun.busy || rerun.done} onPress={rerun.run} c={c} compact={compact} hint={rerun.a11y} />}
-        {/* one-done-button: the quiet choices sit beside Done, never above the context, away from it. */}
-        {doneQ && !notesOpen[doneQ.id] && !isOther(picks[doneQ.id]) && <NoteLink icon="MessageSquarePlus" label={tr("home.briefCardBody.addNote")} a11y={tr("home.briefCardBody.addANoteSentWithDone")} disabled={!!busy} onPress={() => setCardDraft(doneQ.id, { noteOpen: true })} c={c} compact={compact} />}
-        {doneQ && !isOther(picks[doneQ.id]) && <NoteLink icon="Reply" label={tr("home.briefCardBody.replyInstead")} a11y={tr("home.briefCardBody.writeAReplyInsteadOfDone")} disabled={!!busy} onPress={() => setCardDraft(doneQ.id, { choice: OTHER, noteOpen: false })} c={c} compact={compact} />}
+        {/* one-done-button: Reply sits beside Done, never above the context, away from it. */}
+        {doneQ && !isOther(picks[doneQ.id]) && <NoteLink icon="Reply" label={tr("home.briefCardBody.reply")} a11y={tr("home.briefCardBody.replyToThisCard")} disabled={!!busy} onPress={() => setCardDraft(doneQ.id, { choice: OTHER, noteOpen: false })} c={c} compact={compact} />}
         {replies && reply === null && <NoteLink icon="Reply" label={tr("home.briefCardBody.reply")} a11y={tr("home.briefCardBody.replyToThisCard")} disabled={!!busy} onPress={() => setReply("")} c={c} compact={compact} />}
       </View>}
       {replies && reply === null && moves.length === 0 && <NoteLink icon="Reply" label={tr("home.briefCardBody.reply")} a11y={tr("home.briefCardBody.replyToThisCard")} disabled={!!busy} onPress={() => setReply("")} c={c} compact={compact} />}
@@ -813,7 +841,7 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
           style={{ minHeight: compact ? 66 : 58, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, borderWidth: 1, borderColor: reply.trim() ? c.border : withAlpha(c.accent, 0.7), color: c.foreground, backgroundColor: c.surface0, fontSize: 14, lineHeight: 20, textAlignVertical: "top" }} /></WithImages>
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 14 }}>
           <Btn shortcut label={tr("home.briefCardBody.sendReply")} loading={busy === "reply"} icon="Send" primary disabled={!reply.trim() || !!busy || !!img?.blocked} onPress={sendReply} c={c} compact={compact} />
-          <NoteLink icon="X" label={tr("home.briefCardBody.cancel")} a11y={tr("home.briefCardBody.closeTheReplyWithoutSending")} disabled={!!busy} onPress={() => setReply(null)} c={c} compact={compact} />
+          <NoteLink icon="X" label={tr("home.briefCardBody.cancel")} a11y={tr("home.briefCardBody.closeTheReplyWithoutSending")} disabled={!!busy} onPress={() => { setReply(null); img.clear(); }} c={c} compact={compact} />
         </View>
       </View>}
 
@@ -828,24 +856,41 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
 
 // Persisted outcome marker; compared with server records independently of display language.
 const DONE_OUTCOME = "Done";
+const DISMISSED = "Dismissed";
 
 const BARE = { marginVertical: 0, borderWidth: 0, borderRadius: 0, backgroundColor: "transparent" } as const;
 const moveHints = (tr: Tr = english): Partial<Record<BriefMove["kind"], string>> => ({ done: tr("home.moveHints.tellsTheAgentYouDidThisUndoFor") });
 const MOVE_ICON: Record<BriefMove["kind"], string> = { merge: "GitMerge", open_pr: "ExternalLink", sign_off_next: "ArrowRight", retry: "RotateCcw", copy_error: "Copy", open_subagent: "SquareArrowOutUpRight", add_reviewers: "UserPlus", done: "Check" };
 
 /**
- * an-open-secret-shows-its-field-wherever-its-agent-asks: the agent's open ask in its chat is the panel's Needs you
- * block (NeedsYouBlock: the same asks, rows, fields and buttons), its card drawn bare inside, so the chat never draws a
- * narrower copy. A past card in the history keeps its own small card.
+ * an-open-secret-shows-its-field-wherever-its-agent-asks: the agent's ask in its chat is the panel's Needs you block
+ * (NeedsYouBlock: the same asks, rows, fields and buttons), its card drawn bare inside, so the chat never draws a
+ * narrower copy. a-card-stays-until-its-last-item-is-settled: the block stays while anything on the card is open, not
+ * only while the agent's own ask is, and each settled item is one line in its place. Only the agent's current ask draws
+ * it; a card in the history keeps its own small card.
  */
 function ChatAsk(props: BriefCardProps) {
-  const { item: { data: b }, agentId, deps, theme, layout } = props;
+  const { item: { data: row }, agentId, deps, theme, layout } = props;
   const readBrief = useRpc(inboxBriefRpc);
-  const live = useQuery({ queryKey: liveBriefKey(agentId), queryFn: () => readBrief({ agentId }), enabled: b.state === "open" && !!agentId, refetchInterval: LIVE_BRIEF_POLL_MS, staleTime: 5_000 });
-  const w = b.workspaceId ? deps.workspace(b.workspaceId) : undefined;
+  // An item settled on another surface redraws the card, as a question does (an-answered-question-leaves-the-card).
+  useSyncExternalStore(deps.live?.subscribe ?? noLive, deps.live?.version ?? noVersion, deps.live?.version ?? noVersion);
+  const [settling, setSettling] = useState(false);
+  const w = row.workspaceId ? deps.workspace(row.workspaceId) : undefined;
+  const now = Date.now();
+  const rowOpen = row.state === "open";
+  const dismissedAlso = !!row.also && row.outcome === DISMISSED;
+  // A closed card reads whether it is still the agent's current one only while something it held is open (no poll).
+  const stays = !rowOpen && !!w && (dismissedAlso || !!row.beside?.length && ungroupedNeeds(w, now).some(i => ownNeed(w, agentId)(i) && cardHolds(row.beside!, i.key)));
+  const live = useQuery({ queryKey: liveBriefKey(agentId), queryFn: () => readBrief({ agentId }), enabled: (rowOpen || stays) && !!agentId, refetchInterval: rowOpen ? LIVE_BRIEF_POLL_MS : false, staleTime: 5_000 });
+  const own = live.data?.brief?.id === row.id ? live.data.brief : null;
   // Only a real ask (briefAsks' rule, as the panel and Home): a done brief or "No ask stated" keeps its quiet card, never "Needs you · 1".
-  if (!w || b.state !== "open" || b.kind === "done" || b.source === "none" || liveBrief(live.data?.brief)?.id !== b.id) return <BriefCard {...props} />;
-  return <NeedsYouBlock workspace={w} theme={theme} compact={layout.compact} now={Date.now()} brief={b} briefCard={<BriefCard {...props} bare />} agentId={agentId}
+  if (!w || !own || (!rowOpen && !stays) || row.kind === "done" || row.source === "none" || (own.state === "open" && !liveBrief(own))) return <BriefCard {...props} />;
+  // The row is rewritten when its ask closes, which can land before the live read does: a closed row is closed.
+  const stored = rowOpen || own.state !== "open" ? own : row;
+  const b = shownBrief(stored, { brief: stored }, w.questions, w.settledQuestions ?? []).brief;
+  const card = { ...props, alsoStands: b.state === "open" || b.outcome === DISMISSED };
+  return <NeedsYouBlock workspace={w} theme={theme} compact={layout.compact} now={now} brief={b} briefCard={<BriefCard {...card} bare onSettling={setSettling} />} agentId={agentId}
+    card={{ brief: b, keys: stored.state === "open" ? null : stored.beside ?? [], settling, past: <BriefCard {...card} /> }}
     actions={{ openAgent: deps.openAgent }} style={{ marginHorizontal: 0, marginVertical: 10 }} />;
 }
 

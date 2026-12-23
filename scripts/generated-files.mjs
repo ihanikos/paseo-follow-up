@@ -5,7 +5,7 @@
 // tests/generated-files.test.ts checks this list against the build scripts, .gitignore and the tracked tree.
 
 /**
- * Built by scripts/build.mjs from their sources (server/*.mjs, the list schemas, the settings screens, invariants/):
+ * Built by scripts/build.mjs from their sources (server/*.mjs, the worker's runtime dependencies, the list schemas, the settings screens, invariants/):
  * on npm install's prepare, npm run typecheck and npm pack's prepack; every test run (tests/hermetic-env.mjs) rebuilds
  * the modules among them when one is missing or stale.
  */
@@ -15,6 +15,7 @@ export const BUILT_FILES = [
   "server/overseer-prompt-source.ts",
   "server/wait-runner-source.ts",
   "server/update-watchdog-source.ts",
+  "server/vendored/opus-decoder.cjs",
   "shared/list-fingerprint.ts",
   "shared/settings-index.mjs",
   "shared/settings-hints.mjs",

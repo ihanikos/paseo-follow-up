@@ -8,7 +8,7 @@ export const TextInput = RNTextInput;
 const box = props => createElement(View, null, props.children);
 // The host's Modal: a title over its body (Modal.Content).
 export const Modal = Object.assign(({ title, open, children }) => open ? createElement(RNModal, { visible: true }, createElement(Text, null, title), children) : null, { Content: box });
-export const SettingsAction = box, SettingsCard = box, SettingsRow = box, SettingsSection = box, SettingsSelect = box, SettingsSwitch = box, SidebarRow = box;
+export const SettingsAction = box, SettingsCard = box, SettingsRow = box, SettingsSection = box, SettingsSelect = box, SettingsSwitch = box, SidebarRow = box, ComposerPill = box;
 // What was copied, in order (tests read it).
 export const copied = [];
 export const copyText = async text => { copied.push(text); };

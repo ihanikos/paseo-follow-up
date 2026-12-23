@@ -11,7 +11,7 @@ import { followUpObligations, deployState, recoveryBatch } from "./follow-up";
 import { communicationSchema, replyRecorded } from "./communication";
 import { taskTriggerSchema } from "./task-trigger";
 import { queueEntrySchema, queueEventSchema, repoQueueSchema } from "./merge-queue";
-import { blockedOnDeveloper, deferredNow, isOpen as questionOpen, questionSchema, waitsOnDeveloper, type Question } from "./questions";
+import { blockedOnDeveloper, deferredNow, isOpen as questionOpen, questionLinkSchema, questionSchema, waitsOnDeveloper, type Question } from "./questions";
 /** The most conditions an Auto-send baseline keeps (invariant 203); past it, the rest count as new. */
 export const AUTO_BASELINE_MAX = 2000;
 /**
@@ -190,6 +190,10 @@ export const obligationSchema = lazySchema(() => z.object({
   need: z.enum(["decision", "action"]).optional(),
   /** With need=action: the one line the developer runs (`ask-to-run-shows-the-command`); its card shows Copy and Open in terminal. */
   command: z.string().max(2000).optional(),
+  /** While blocked on the developer: what the ask is about (a shown card, a page, a file), drawn on its card (an-ask-carries-what-it-points-at). */
+  links: z.array(questionLinkSchema).max(10).optional(),
+  /** What earlier evidence linked under the same ask, while the ask names it or says links are below; the card reads it after `links` (an-ask-shows-its-links). */
+  pastLinks: z.array(questionLinkSchema).max(10).optional(),
   /** Background the task carries for whoever works it: Make a task from Your questions puts the question and its answer here. */
   note: z.string().max(2000).optional(),
   /**

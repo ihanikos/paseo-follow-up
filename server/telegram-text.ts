@@ -1,3 +1,4 @@
+import type { TextRun } from "../shared/links";
 /**
  * What the Telegram bot says to whoever writes to it. Only the worker ever sends these, so they live here, beside
  * the bot, and never in `shared/text/` (every area there ships in the client bundle; the worker sent its earlier
@@ -7,6 +8,8 @@ const TRIES = 5, CODE_MINUTES = 10;
 /** Telegram HTML: the developer's and an agent's words go as text, never as markup. */
 const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const ASK = "In Paseo, ask the Assistant";
+/** A named link; a bare address links itself. */
+const link = (url: string, text: string) => url === text ? esc(url) : `<a href="${esc(url).replace(/"/g, "&quot;")}">${esc(text)}</a>`;
 /** An option as the decision shows it; the agent's pick says Recommended, as the card does. */
 const optionLine = (o: { letter: string; label: string }, recommend?: string | null) => `${o.letter}. ${o.label}${recommend === o.letter ? " (Recommended)" : ""}`;
 
@@ -44,8 +47,8 @@ export const botText = {
    * the card's word (app.optionList.recommended), and how to answer from here: a button, a letter, or own words
    * (the card's Something else).
    */
-  decision: (name: string, q: { title: string; question: string; options: readonly { letter: string; label: string }[]; recommend?: string | null }) =>
-    [`<b>${esc(name)}</b> needs a decision: <b>${esc(q.title)}</b>`, "", esc(q.question), ...(q.options.length ? ["", ...q.options.map(o => esc(optionLine(o, q.recommend)))] : []), "",
+  decision: (name: string, q: { title: string; question: string; options: readonly { letter: string; label: string }[]; recommend?: string | null; /** Linked cards it can't send: named, to open in Paseo. */ cards?: readonly string[]; /** The question with its links (an-ask-shows-its-links), and the pages it links without naming them. */ asked?: readonly TextRun[]; links?: readonly { url: string; label: string }[] }) =>
+    [`<b>${esc(name)}</b> needs a decision: <b>${esc(q.title)}</b>`, "", q.asked ? q.asked.map(r => r.url && r.url !== r.text ? link(r.url, r.text) : esc(r.text)).join("") : esc(q.question), ...(q.links?.length ? ["", ...q.links.map(l => link(l.url, l.label))] : []), ...(q.cards?.length ? ["", ...q.cards.map(c => `In Paseo: <b>${esc(c)}</b>`)] : []), ...(q.options.length ? ["", ...q.options.map(o => esc(optionLine(o, q.recommend)))] : []), "",
       q.options.length ? "Tap an option, or reply with its letter or your own answer." : "Reply to this message with your answer."].join("\n"),
   /** A button: the option line as the message shows it. */
   decisionButton: (o: { letter: string; label: string }, recommend?: string | null) => optionLine(o, recommend).slice(0, 60),

@@ -197,10 +197,10 @@ export class BriefSources {
     const last = file.sources.asked[row.id];
     const since = last && !last.preview ? Date.parse(last.at) : this.now() - 86_400_000;
     const timeZone = clockFor(file.queue, this.d.deviceZone()).timeZone;
-    const r = await this.d.ask(row.server, { since, plan: file.sources.plans[row.server] ?? null, timeZone, trigger });
+    const r = await this.d.ask(row.server, { since, plan: file.sources.stepPlans[row.server] ?? null, timeZone, trigger });
     await this.d.store.mutate(f => {
       f.sources.asked[row.id] = { at: r.at, preview, items: r.items, calls: r.calls, error: r.error ? r.error.slice(0, 300) : null };
-      if (r.plan) f.sources.plans[row.server!] = r.plan;
+      if (r.plan) f.sources.stepPlans[row.server!] = r.plan;
     });
   }
 

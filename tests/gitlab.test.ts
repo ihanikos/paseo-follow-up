@@ -68,6 +68,15 @@ test("a settled merge request is read alone; only a change reads approvals, disc
   assert.match(await readFile(log, "utf8"), /^api -i --hostname gitlab\.acme\.dev projects\/platform%2Fweb%2Fapp\/merge_requests\/18$/m);
 });
 
+test("merged-stays-merged: an MR marked merged at the click is read once more for its merge commit, then final", async () => {
+  const lab = new Gitlab(fake(), () => clock);
+  const clicked = mr(19, { snapshot: snapshot({ state: "MERGED", prWorkflow: "gitlab", complete: true, closedAt: null }) });
+  const read = (await lab.observe([clicked], { background: true })).get(clicked.key)!.snapshot!;
+  assert.equal(read.mergeCommit, "c0ffee12"); assert.notEqual(read.closedAt, null);
+  const skipped = lab.stats.skipped; await lab.observe([{ ...clicked, snapshot: read }], { background: true });
+  assert.equal(lab.stats.skipped, skipped + 1, "final");
+});
+
 test("a final merged MR isn't read again; a failure never blanks a known one; a missing MR says so", async () => {
   const lab = new Gitlab(fake(), () => clock);
   const final = mr(19, { snapshot: snapshot({ state: "MERGED", prWorkflow: "gitlab", complete: true }) });

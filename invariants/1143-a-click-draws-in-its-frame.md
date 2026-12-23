@@ -35,6 +35,9 @@
    A control that stays usable while it saves can send a second change before the first lands, so the server applies
    each change to the file inside its write, never to a copy read before it, and in the order the changes arrived when
    it has to read something first (`server/in-turn.ts`): off then on ends on.
+   What such a control saves is what it showed, whatever else is still saving: workdays equal to the zone's usual week
+   are saved as "follow the zone" only once the zone is known (`settingUnsettled`), else as the days themselves
+   (`tests/workdays-while-zone-saves.test.ts`).
    F6 of the same audit: Home → Pull requests drew its rows only after the page's read (203 ms at 0 ms RTT, 452 ms at
    300 ms). The page's last read is kept through the last-known seam (`client/prs-kept.ts`: only what the rows and
    header draw, per host with several) and drawn in the first frame while the read runs, with its age on the "Updated

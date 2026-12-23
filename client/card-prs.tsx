@@ -7,7 +7,7 @@ import { Pressable, Text } from "./text";
 import { errorText, text, useNow, type Theme } from "./kit";
 import { mergedColor, withAlpha } from "./theme";
 import { SmallButton } from "./pr-detail";
-import { PRS_KEY } from "./prs-entry";
+import { PRS_KEY, newestPrs } from "./prs-entry";
 import { useText } from "./i18n";
 import { ToastHost } from "./toasts";
 import { Spinner } from "./motion";
@@ -46,7 +46,7 @@ export function PrsCard({ title: prsTitle, blocks, theme, compact, deps, card }:
   const batch = useRpc(prBatchRpc);
   const cache = useQueryClient();
   const now = useNow(30_000);
-  const q = useQuery({ queryKey: PRS_KEY, queryFn: () => read({}), refetchInterval: q => q.state.data?.reading || Object.values(q.state.data?.outcomes ?? {}).some(o => o.state === "running") ? READING_MS : POLL_MS, refetchIntervalInBackground: false, staleTime: 30_000, placeholderData: prev => prev });
+  const q = useQuery({ queryKey: PRS_KEY, queryFn: () => read({}), structuralSharing: newestPrs, refetchInterval: q => q.state.data?.reading || Object.values(q.state.data?.outcomes ?? {}).some(o => o.state === "running") ? READING_MS : POLL_MS, refetchIntervalInBackground: false, staleTime: 30_000, placeholderData: prev => prev });
   const v = q.data;
   const inbox = useMemo(() => v ? buildInbox({ ...inboxInputOf(v, now), repo: null }) : null, [v, now]);
   const [pending, setPending] = useState<Record<string, Outcome>>({});

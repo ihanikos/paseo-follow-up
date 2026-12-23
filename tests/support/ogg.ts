@@ -1,7 +1,7 @@
 /**
  * Builds OGG/Opus voice notes for tests (docs/channels.md#tests), with no encoder: the pages are real Ogg (CRC and all),
  * and each packet is one 20 ms Opus frame. The default packet is a TOC byte with no frame data, which a decoder plays
- * as silence; `tone` packets aren't needed, since the fake engine only counts parts.
+ * as silence; a list of packets (tests/support/opus-tone.ts) plays in turn, for a test that compares the audio itself.
  */
 const TABLE = new Uint32Array(256);
 for (let i = 0; i < 256; i++) { let r = i << 24; for (let j = 0; j < 8; j++) r = r & 0x80000000 ? (r << 1) ^ 0x04c11db7 : r << 1; TABLE[i] = r >>> 0; }
@@ -19,14 +19,15 @@ function page(packets: Uint8Array[], seq: number, granule: number, flags: number
 }
 
 /** A voice note `seconds` long (50 frames a second), as Telegram sends it. */
-export function oggOpus(seconds: number, packet: Uint8Array = Uint8Array.of(0xf8)): Buffer {
+export function oggOpus(seconds: number, packet: Uint8Array | Uint8Array[] = Uint8Array.of(0xf8), channels = 1): Buffer {
+  const list = Array.isArray(packet) ? packet : [packet];
   const frames = Math.round(seconds * 50);
-  const opusHead = Buffer.alloc(19); opusHead.write("OpusHead", 0); opusHead[8] = 1; opusHead[9] = 1; opusHead.writeUInt16LE(312, 10); opusHead.writeUInt32LE(48_000, 12);
+  const opusHead = Buffer.alloc(19); opusHead.write("OpusHead", 0); opusHead[8] = 1; opusHead[9] = channels; opusHead.writeUInt16LE(312, 10); opusHead.writeUInt32LE(48_000, 12);
   const opusTags = Buffer.alloc(16); opusTags.write("OpusTags", 0);
   const pages = [page([opusHead], 0, 0, 2), page([opusTags], 1, 0, 0)];
   for (let done = 0, seq = 2; done < frames; seq++) {
-    const n = Math.min(50, frames - done); done += n;
-    pages.push(page(Array(n).fill(packet), seq, done * 960, done === frames ? 4 : 0));
+    const n = Math.min(50, frames - done), first = done; done += n;
+    pages.push(page(Array.from({ length: n }, (_, i) => list[(first + i) % list.length]!), seq, done * 960, done === frames ? 4 : 0));
   }
   return Buffer.concat(pages);
 }

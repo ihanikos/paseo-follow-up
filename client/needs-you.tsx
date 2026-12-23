@@ -30,12 +30,15 @@ import type { Colors } from "./theme";
 import { QuestionBody, QuestionDismissX, StateLine, blockState, meanwhile } from "./questions";
 import { useQuestionTarget } from "./card-data";
 import { QuestionTitle } from "./question-title";
+import { AskRefs } from "./ask-refs";
 import { questionSpoken } from "../shared/question-title";
-import { needsYouBlock } from "../shared/needs-block";
+import { needsYouBlock, type AskCard } from "../shared/needs-block";
+import { cardHolds, cardRows, ownNeed, placeSettled, questionRank, settledQuestions, settledRows, type SettledItem } from "../shared/card-items";
+import { shortPrLinks } from "../shared/links";
 import { age } from "../shared/inbox";
 import { isDoneOnly, questionState } from "../shared/questions";
 import type { Brief } from "../shared/brief";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { usePendingAnswer } from "./pending-answers";
 import { useReviewerSettings } from "./reviewers";
 import { NoReviewLink } from "./review-mode";
@@ -79,7 +82,7 @@ export type NeedActions = {
 };
 
 /** The developer's queue: one row per decision, each with its single action inline. `rows`: the block's rows (no questions); default every item. */
-export function NeedsYouList({ workspace: w, theme, compact, actions, now = Date.now(), flush = false, rows, untitled }: { workspace: Workspace; theme: Theme; compact: boolean; actions: NeedActions; now?: number; flush?: boolean; rows?: readonly NeedItem[]; /** say-it-once: rows whose title the headline above already says; they keep their controls. */ untitled?: ReadonlySet<string> }) {
+export function NeedsYouList({ workspace: w, theme, compact, actions, now = Date.now(), flush = false, rows, untitled, settled }: { workspace: Workspace; theme: Theme; compact: boolean; actions: NeedActions; now?: number; flush?: boolean; rows?: readonly NeedItem[]; /** say-it-once: rows whose title the headline above already says; they keep their controls. */ untitled?: ReadonlySet<string>; /** Rows of a chat's card that are settled: each is its one line, in its place. */ settled?: ReadonlyMap<NeedItem, SettledItem> }) {
   const tr = useText();
   const c = theme.colors; const t = text(c, compact);
   useReviewerSettings();
@@ -195,6 +198,8 @@ export function NeedsYouList({ workspace: w, theme, compact, actions, now = Date
     : null;
   return <LinkWorkspaceProvider workspaceId={w.id}><PrLinksProvider prs={prLinksByNumber(linkablePrs(w))}><View>
     <PagedRows items={items} theme={theme} compact={compact} noun="items" row={(item, index) => {
+      const over = settled?.get(item);
+      if (over) return <SettledLine key={over.id} {...over} right={age(over.at, now)} theme={theme} compact={compact} />;
       const g = glyph(item, c);
       // A row about one PR opens it in one click, beside its action and never instead of it.
       // A person part's own action is Open #N, so it doesn't draw the link a second time.
@@ -282,13 +287,38 @@ function QuestionState({ workspace: w, questionId, theme }: { workspace: Workspa
 }
 
 /**
+ * a-card-stays-until-its-last-item-is-settled: a settled item of a chat's card, one short line where it stood. A PR it
+ * names by URL is its short link ("#123"). `end` and `children`: the agent's own ask adds its way back to the original.
+ */
+export function SettledLine({ line, done, right, theme, compact, icon, color, end, open, children }: { line: string; done?: boolean; right?: string; theme: Theme; compact: boolean; icon?: string; color?: string; end?: ReactNode; open?: boolean; children?: ReactNode }) {
+  const c = theme.colors; const { meta } = text(c, compact);
+  return <CardRow theme={theme} compact={compact} style={{ gap: 6, paddingVertical: 8 }}>
+    <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", gap: 9 }}>
+      <View style={{ paddingTop: 2 }}><Icon name={icon ?? (done ? "CircleCheck" : "CircleMinus")} size={14} color={color ?? (done ? c.statusSuccess : c.foregroundMuted)} /></View>
+      <RichText linkColor={c.foreground} numberOfLines={open ? undefined : 1} style={[meta, { flex: 1, minWidth: 0 }]}>{shortPrLinks(line)}</RichText>
+      {!!right && <Text style={meta}>{right}</Text>}
+      {end}
+    </View>
+    {children}
+  </CardRow>;
+}
+
+/** A chat's card: the agent's ask with every item beside it (shared/card-items.ts). */
+export type ChatCard = {
+  brief: Brief;
+  /** The keys it holds once the ask closed; null while the ask is open (every item). */ keys: readonly string[] | null;
+  /** The ask is being answered here (Done's Undo window, a send on its way): its line shows and it isn't counted. */ settling: boolean;
+  /** The one line the whole card becomes once nothing on it is open. */ past: ReactNode;
+};
+
+/**
  * The surface's one Needs you block (the panel, the larger view, Home's detail pane): a "Needs you · N" frame whose
  * first sections are the asks, then a row per other decision. Every open question renders exactly once
  * (shared/needs-block.ts, invariant an-open-question-renders-once-per-surface): the agent's open brief that points at
  * a question becomes that question's section, which shows only the question; a brief that points at none keeps its own
  * card (`briefCard`, drawn bare inside the frame). Questions answer in place through follow.answer-question.
  */
-export function NeedsYouBlock({ workspace: w, theme, compact, actions, now, brief = null, briefCard = null, style, fold = false, permissions = null, agentId = null }: {
+export function NeedsYouBlock({ workspace: w, theme, compact, actions, now, brief = null, briefCard = null, style, fold = false, permissions = null, agentId = null, card = null }: {
   workspace: Workspace; theme: Theme; compact: boolean; actions: NeedActions; now: number;
   /** The agent's open brief this surface shows, or null. */ brief?: Pick<Brief, "questionIds" | "context" | "kind" | "moves" | "source" | "factsPr" | "ask"> | null;
   /** That brief's own card, drawn when it points at no open question. */ briefCard?: ReactNode; style?: StyleProp<ViewStyle>;
@@ -297,42 +327,64 @@ export function NeedsYouBlock({ workspace: w, theme, compact, actions, now, brie
   permissions?: { count: number; node: ReactNode } | null;
   /** A contributor's chat: only that agent's own items (the main agent's chat shows the panel's whole block). */
   agentId?: string | null;
+  /** A chat's card: settled items keep a line in place, and it collapses only once all of them are settled. */
+  card?: ChatCard | null;
 }) {
   const tr = useText();
   useReviewerSettings(); // re-renders on a No review change, so the block's rows and count drop the asks at once
   // Held before grouping: a clicked reviewers row keeps its place (in its group too), and the brief it folds stays folded.
-  const mine = (i: NeedItem) => !agentId || agentId === w.mainAgentId || ("agentId" in i && i.agentId === agentId);
-  const live = ungroupedNeeds(w, now).filter(mine);
+  const mine = ownNeed(w, agentId);
+  const live = ungroupedNeeds(w, now).filter(i => mine(i) && (!card || cardHolds(card.keys, i.key)));
   const flat = useHeldNeeds(w.id, live);
   const all = groupNeeds(flat);
   // The open row's copy may be the lite list form: its link forms say which questions ended (askEnded).
   // The brief is the main agent's on the panel and Home, the chat's own agent's in a chat.
-  const block = needsYouBlock(all, brief && briefCard ? { ...brief, agentId: agentId ?? w.mainAgentId } : null, { ...w, questions: allQuestions(w) });
+  const asking = brief && briefCard ? { ...brief, agentId: agentId ?? w.mainAgentId } : null;
+  const copy = { ...w, questions: allQuestions(w) };
+  const closed = !!card && card.brief.state !== "open";
+  const block = needsYouBlock(all, closed ? null : asking, copy);
   // The count is the rows still open or still in flight; a row whose every member is held with its request done is
   // drawn as a receipt, not counted. Mid-run the number matches the rows on screen; once every held row is done the card says so.
   const liveKeys = new Set(live.map(i => i.key));
   const spent = (i: NeedItem) => memberItems([i]).every(m => !liveKeys.has(m.key) && !(m.kind === "reviewers" && reviewerClick(w.id, m.prKey)?.running));
   const held = flat.filter(i => !liveKeys.has(i.key));
   const asks = permissions?.count ?? 0;
-  const count = block.count - block.rows.filter(spent).length + asks;
+  const count = block.count - block.rows.filter(spent).length + asks - (card?.settling && block.cards.some(x => x.kind === "brief") ? 1 : 0);
   const asked = !count && held.length > 0 && held.every(i => i.kind === "reviewers");
   // An accordion: one question open at a time (the block's first by default); its header closes it again.
   const [openId, setOpenId] = useState<string | null | undefined>(undefined);
   const waiting = waitingOnOthers(w, now).filter(mine);
+  // a-card-stays-until-its-last-item-is-settled: the settled items, each back in its place among the open ones.
+  const drawn = useRef<NeedItem[]>([]);
+  let gone: Map<NeedItem, SettledItem> | undefined;
+  let cards: Drawn[] = block.cards; let rows = block.rows;
+  if (card) {
+    const { questionIds } = card.brief, scope = { at: card.brief.at, questionIds, keys: card.keys };
+    const list = drawn.current = cardRows(drawn.current, w, scope, flat, mine, now);
+    gone = settledRows(w, scope, list.filter(i => !flat.some(f => f.key === i.key)));
+    rows = placeSettled(rows, [...gone.keys()], i => Math.min(...memberItems([i]).map(m => list.findIndex(x => x.key === m.key))));
+    // The ask's own line, unless its questions stand for it or it rode on a row (a secret's).
+    const own = closed && ![...w.questions, ...w.settledQuestions ?? []].some(q => questionIds.includes(q.id)) && !needsYouBlock(rows, asking, null).foldedInto;
+    cards = placeSettled(own ? [{ kind: "brief" }, ...cards] : cards, settledQuestions(w, agentId, scope).map(item => ({ kind: "settled", item })), x => x.kind === "brief" ? -Infinity : questionRank(card.brief, x.kind === "settled" ? x.item.id : x.questionId));
+  }
+  if (closed && !count) return <>{card!.past}</>;
   if (!block.count && !asks) return waiting.length ? <WaitingOnOthers workspace={w} items={waiting} theme={theme} compact={compact} actions={actions} now={now} style={style} /> : null; // held rows keep the block drawn after its last ask is done
   // In Later the block stays (its moves still work) but reads Later, without the attention border.
   const later = workspaceSnoozed(w, all, now) && w.snooze ? laterLabel(w.snooze.until, now) : null;
   return <Card theme={theme} compact={compact} icon={later ? "AlarmClock" : asked ? "Check" : "CircleAlert"} title={later ? tr("needsYou.needsYou.later", { later: later }) : asked ? tr("needsYou.needsYou.reviewersRequested") : tr(w.id === ASSISTANT_KEY ? "needsYou.needsYou.asksYou" : "needsYou.needsYou.needsYou")} tone={later || !count ? "plain" : "attention"} count={count || undefined} style={style}
     fold={fold ? { id: "needs", summary: asks ? tr("needsYou.needsYou.wantsYourOK") : firstAsk(block, w), label: tr("needsYou.needsYou.open2", { detail: count || block.count }) } : undefined}>
     {!!asks && permissions!.node}
-    <PagedRows items={block.cards} theme={theme} compact={compact} noun="questions" row={card => card.kind === "brief"
-      ? <View key="brief" style={{ borderTopWidth: 1, borderTopColor: theme.colors.border }}>{briefCard}</View>
+    <PagedRows items={cards} theme={theme} compact={compact} noun="questions" row={card => card.kind === "settled" ? <SettledLine key={card.item.id} {...card.item} right={age(card.item.at, now)} theme={theme} compact={compact} />
+      : card.kind === "brief" ? <View key="brief" style={{ borderTopWidth: 1, borderTopColor: theme.colors.border }}>{briefCard}</View>
       : <QuestionAsk key={card.questionId} workspace={w} questionId={card.questionId} theme={theme} compact={compact} now={now} openAgent={actions.openAgent}
         open={openId === undefined ? card.expanded : openId === card.questionId} onToggle={() => setOpenId(id => (id === undefined ? (card.expanded ? card.questionId : null) : id) === card.questionId ? null : card.questionId)} />} />
-    <NeedsYouList workspace={w} theme={theme} compact={compact} actions={actions} now={now} rows={block.rows} />
+    <NeedsYouList workspace={w} theme={theme} compact={compact} actions={actions} now={now} rows={rows} settled={gone} />
     {!!waiting.length && <WaitingOnOthers workspace={w} items={waiting} theme={theme} compact={compact} actions={actions} now={now} inside />}
   </Card>;
 }
+
+/** What a card's first list draws: its asks, and a settled question's line. */
+type Drawn = AskCard | { kind: "settled"; item: SettledItem };
 
 /** A quiet "Show …" / "Hide …" link that opens its children in place (a group's members, the waiting line's rows). */
 function Fold({ theme, compact, show, hide, children, lead }: { theme: Theme; compact: boolean; show: string; hide: string; children: ReactNode; lead?: ReactNode }) {
@@ -403,7 +455,7 @@ function QuestionAsk({ workspace: w, questionId, theme, compact, now, open, onTo
   // width instead of squeezing to 2-3 lines beside chip, age, chevron and x (2026-11-29 polish audit P2-5).
   const narrow = compact || (width > 0 && width < NARROW_ASK_PX);
   const ageText = age(q.askedAt, now);
-  const header = <View ref={target} onLayout={e => setWidth(e.nativeEvent.layout.width)} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+  const header = <AskRefs workspace={w} links={q.links}><View ref={target} onLayout={e => setWidth(e.nativeEvent.layout.width)} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
     <View style={{ paddingTop: 2 }}><Icon name={questionState(q) === "stopped" ? "CirclePause" : q.need === "action" ? "Hand" : "MessageCircleQuestion"} size={compact ? 16 : 14} color={c.statusWarning} /></View>
     {/* An action card carries no number (one-done-button): there is nothing to cite, only something to do. */}
     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
@@ -413,7 +465,7 @@ function QuestionAsk({ workspace: w, questionId, theme, compact, now, open, onTo
     </View>
     {!narrow && <Text style={[t.meta, { paddingTop: 1 }]}>{ageText}</Text>}
     <View style={{ paddingTop: 1 }}><Icon name={open ? "ChevronUp" : "ChevronDown"} size={14} color={c.foregroundMuted} /></View>
-  </View>;
+  </View></AskRefs>;
   // The x sits beside the header, outside its toggle, so dismissing never also opens or closes the section.
   const x = <View style={{ marginTop: compact ? -4 : -3, marginRight: compact ? -8 : -6 }}><QuestionDismissX workspaceId={w.id} questionId={q.id} theme={theme} compact={compact} dismiss={dismiss} /></View>;
   if (!open) return <CardRow theme={theme} compact={compact} style={{ minHeight: compact ? 48 : undefined, justifyContent: "center" }}>

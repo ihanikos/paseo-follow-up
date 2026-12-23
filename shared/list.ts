@@ -48,7 +48,7 @@ export const listBatchSchema = lazySchema(() => batchSchema.omit(BATCH_DETAIL).e
 // An open question keeps its background and links: Needs you shows it inline (client/questions.tsx QuestionBody).
 export const listQuestionSchema = lazySchema(() => questionSchema.omit(QUESTION_DETAIL).extend({ background: questionSchema.shape.background.unwrap().optional(), links: questionSchema.shape.links.unwrap().optional() }));
 export const listWorkspaceSchema = lazySchema(() => workspaceSchema.omit(WORKSPACE_DETAIL).extend({
-  // A task's evidence goes out only while it's blocked: the list line reads "Blocked · waits for Q1" from it (shared/task-status.ts blockedLine).
+  // A task's evidence goes out only while it's blocked: the list line reads "Blocked - waits for Q1" from it (shared/task-status.ts blockedLine).
   prs: z.array(listPrSchema), obligations: z.array(obligationSchema.omit(OBLIGATION_DETAIL).extend({ evidence: obligationSchema.shape.evidence.optional(), createdBy: obligationSchema.shape.createdBy.optional() })), batches: z.array(listBatchSchema),
   questions: z.array(listQuestionSchema).default([]),
   // a-list-carries-live-work: what the list left out, as counts, and the settled PRs, tasks and questions in link form

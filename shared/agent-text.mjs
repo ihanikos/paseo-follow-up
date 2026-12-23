@@ -211,7 +211,7 @@ export const NOTHING_NAMED_NOTE = "Saved as waiting, but nothing named wakes it:
 export const secondAskLine = title => `This adds a second ask to "${title}": give it its own task unless it is the same work.`;
 export const nothingMovingAsk = "For each: pick it up yourself or with the agent that had it, hand it on, record what it waits for (update_obligation with waitsFor, a trigger or a recheck date), or mark it done with evidence if it is finished.";
 /** The main agent's load advice (docs/coordination.md section 3): in sync_workspace's reply, at most once an hour, Coordination tips on. */
-export const loadLine = (agents, total) => `${agents} of your ${total} turns this hour started from agent reports: give each area a coordinator so its reports stop there. The developer's own instructions win.`;
+export const loadLine = (agents, total) => `${agents} of the ${total} messages you got this hour came from other agents: give each area a coordinator so its reports stop there. The developer's own instructions win.`;
 /**
  * PR routing (docs/coordination.md, pr-events-go-to-the-pr-owner): the main agent's one roll-up line at a turn end for
  * its coordinators' open PRs; their checks and repairs go to the coordinators. Facts, so Coordination tips doesn't hide it.

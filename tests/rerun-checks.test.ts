@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { Store } from "../server/store";
 import { Github, GithubWriteError } from "../server/github";
 import { PrActions } from "../server/pr-actions";
+import { pageRerunTarget } from "../server/pr-inbox";
 import { BrowserBridge } from "../server/browser-bridge";
 import { githubContext, withGithub } from "../server/github-usage";
 import { RERUN_HOLD_MS, rerunBlock, rerunResultText } from "../shared/rerun-checks";
@@ -157,4 +158,40 @@ test("The Pull requests page offers Rerun failed checks by the same rule: row me
   assert.ok(!prRowMenu({ row: row(23), workspace: false, dispatch: false }).some(i => i.action === "pr_rerun_checks"));
   const bar = batchOf(["acme/app#21", "acme/app#22", "acme/app#23"], inbox).find(b => b.action === "rerun_checks")!;
   assert.deepEqual(bar.keys, ["acme/app#21"]); assert.equal(bar.label, "Rerun checks 1");
+});
+
+test("a rerun GitHub was asked nothing for is never said to be running, on the page, a tracked PR or an agent's call", async t => {
+  const store = testStore(Store, await tempDir(t, "follow-rerun-"));
+  // The tracked PR's one failure is a commit status Follow-up can name; the page's row has one past the checks it reads.
+  await store.mutate(s => s.workspaces.push(workspace({ id: "ws-status", prs: [pr({ key: "acme/app#12", repo: "acme/app", number: 12, snapshot: snapshot({ head: HEAD, failedChecks: ["deploy/preview"] }) })] })));
+  const unnamed = inboxPr({ checks: { state: "failed", passed: 60, failed: 1, running: 0, failedNames: [] } });
+  const over = (runs: unknown[]) => { const f = fakeGithub(runs); return { ...f, a: new PrActions(store, f.gh as never, { invalidate() {}, merge: async () => undefined } as never, new BrowserBridge(), () => 1_000_000) }; };
+  const none = over([actions(1, "lint", "success")]);
+  const page = await none.a.rerunChecks(pageRerunTarget("acme/app#21", HEAD, unnamed));
+  assert.deepEqual(page, { state: "failed", result: "Nothing on #21 could be rerun: no failed check runs on its latest commit." });
+  // The panel, Needs you's card and rerun_checks all build their target here and run it through the same call.
+  const tracked = await none.a.rerunChecks(await none.a.rerunTarget("ws-status", "acme/app#12"));
+  assert.deepEqual(tracked, { state: "failed", result: "deploy/preview reports as a commit status: rerun it where it runs." });
+  assert.equal(none.writes.length, 0, "GitHub was asked to rerun nothing");
+  await none.a.rerunChecks(pageRerunTarget("acme/app#21", HEAD, unnamed));
+  assert.equal(none.reads.length, 3, "nothing ran, so a second click asks again instead of repeating the first answer");
+  // A failed check run past the page has no name on the row either, and still reruns.
+  const some = over([actions(1, "lint")]);
+  assert.deepEqual(await some.a.rerunChecks(pageRerunTarget("acme/app#21", HEAD, unnamed)), { state: "submitted", result: "Rerunning lint on #21." });
+  assert.equal(some.writes.length, 1);
+});
+
+test("a check that runs again or has passed since the row was read is never called a commit status", async t => {
+  const store = testStore(Store, await tempDir(t, "follow-rerun-"));
+  await store.mutate(s => s.workspaces.push(workspace({ id: "ws-stale", prs: [pr({ key: "acme/app#12", repo: "acme/app", number: 12, snapshot: snapshot({ head: HEAD, failedChecks: ["lint"] }) })] })));
+  const running = { ...actions(1, "lint"), status: "in_progress", conclusion: null };
+  for (const now of [running, actions(1, "lint", "success")]) {
+    const { gh, writes } = fakeGithub([now]);
+    const a = new PrActions(store, gh as never, { invalidate() {}, merge: async () => undefined } as never, new BrowserBridge(), () => 1_000_000);
+    assert.deepEqual(await a.rerunChecks(await a.rerunTarget("ws-stale", "acme/app#12")), { state: "failed", result: "Nothing on #12 could be rerun: no failed check runs on its latest commit." });
+    assert.equal(writes.length, 0);
+  }
+  // Beside a real failure and a real commit status, only the status is named as one.
+  const { gh } = fakeGithub([running, actions(2, "test")]);
+  assert.deepEqual(await gh.rerunFailed({ repo: "acme/app", number: 12 }, HEAD, ["lint", "test", "deploy/preview"]), { reran: ["test"], external: [], statuses: ["deploy/preview"], refused: [] });
 });

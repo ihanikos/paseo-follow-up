@@ -45,7 +45,8 @@ import { triggerWaits } from "./task-trigger";
 import { cadence, movingReason, OBSERVATION_FRESH_MS, POLL_IDLE_MS, RUNNING_POLL_MS, TICK_MS } from "./poll";
 import { staleUpdatePhase, type UpdatePhase } from "./updates";
 import { foldedAsk, needsYouBlock, onceViolation } from "./needs-block";
-import { compactPrStatus, prLink, prPresentation } from "./presentation";
+import { cardHolds, cardItemKeys, settledQuestions } from "./card-items";
+import { askPrs, compactPrStatus, prLink, prPresentation } from "./presentation";
 import { checksState } from "./pr-status";
 import { agentMerges, whoMerges } from "./pr-workflow";
 import { mergeScope } from "./merge-click";
@@ -60,6 +61,8 @@ import { ARCHIVED, ISSUES, archivingIds, cardRemoval, withPendingIssues, withPen
 import { cardReplyKey, decisionDraftKey, draftsToDrop, emptyDraft, patchDraft, questionDraftKey, readDraft, seedDraft } from "./question-draft";
 import { fieldNotes, workspaceText } from "./agent-text.mjs";
 import { spinAngle, spinStart } from "./spin";
+import { linkify } from "./links";
+import { changeKey, changeOfUrl, plainChangeLink } from "./change-refs";
 import { questionText, repeatsTitle } from "./questions";
 import { estFormHeight, footPin, pinnedHeight, PIN_SHARE, questionLayout, questionColumns, MEASURE_PX, PANE_PX, WIDE_MIN, WIDE_READERS } from "./question-layout";
 import { refOf, prRef, refsIn } from "./forge";
@@ -366,8 +369,13 @@ export const INVARIANTS: Invariant[] = [
     check(w) {
       for (const q of w.questions) {
         const links = q.links ?? [];
-        const { text, below } = questionText(q.question, links);
+        const known = askPrs(w.prs, links).changes ?? [];
+        const { text, below } = questionText(q.question, links, false, known);
+        const named = new Set(linkify(q.question, askPrs(w.prs, links)).flatMap(r => { const c = changeOfUrl(r.url); return c ? [changeKey(c)] : []; }));
         for (const l of links) {
+          // "#83" in the text is this PR's link there (an-ask-shows-its-links).
+          const change = plainChangeLink(l);
+          if (change && named.has(changeKey(change)) && !below.includes(l)) continue;
           const inText = !!l.url && q.question.includes(l.url);
           if (inText && below.includes(l)) return `${q.id}: ${l.url} is in its text and repeated below`;
           if (!inText && !below.includes(l)) return `${q.id}: a link its text doesn't name is gone`;
@@ -762,7 +770,7 @@ export const INVARIANTS: Invariant[] = [
       for (const o of followUpObligations(w)) {
         if (!movable(o)) continue;
         for (const m of taskBacking(o, w, agents, now).movers) {
-          if (m.kind !== "pr" || !/ · with /.test(m.text)) continue;
+          if (m.kind !== "pr" || !/ \u00b7 with /.test(m.text)) continue;
           const p = w.prs.find(p => o.afterPrs.includes(p.key) && p.registeredAgentId === m.agentId);
           if (!p || agents[m.agentId!]?.state !== "working") return `task ${o.id} says "${m.text}" without a running agent that registered it`;
         }
@@ -1172,6 +1180,20 @@ export const INVARIANTS: Invariant[] = [
     },
   },
   {
+    id: "a-card-stays-until-its-last-item-is-settled",
+    why: "2026-12-22, the developer dismissed the first of two items on a chat's Needs you card and the whole card collapsed to \"Removed · <its text>\": the second, still open, was gone. The chat drew the block only while the agent's own ask was open. A card holds its items until each is settled: what its ask recorded as it closed (Brief.beside) covers everything open then, nothing that comes later joins it, and a settled item is a line, never an open item too.",
+    check(w, now) {
+      const card = { at: new Date(0).toISOString(), questionIds: [] };
+      const open = liveNeedItems(w, now);
+      const keys = cardItemKeys(w, w.mainAgentId, card, now);
+      const lost = needsYou(w, now).flatMap(i => i.kind === "group" ? i.members : [i]).slice(0, 25).find(i => !cardHolds(keys, i.key));
+      if (lost) return `${lost.key} is open but not on the card its agent's ask left`;
+      if (cardHolds(keys, "question:Q0")) return "a card holds an item it never had";
+      const lines = settledQuestions(w, w.mainAgentId, { ...card, keys }).map(q => `question:${q.id}`).find(k => open.some(i => i.key === k));
+      return lines ? `${lines} is drawn as settled while it is open` : null;
+    },
+  },
+  {
     id: "an-answered-question-leaves-the-card",
     why: "2026-12-21, the developer: a Needs-you card with two questions (\"0 of 2 picked\"); after sending an answer to question 1 only, question 1 stayed in the card and the header still read \"0 of 2 picked\". Each pick is answered as its own stored question, so the brief stays open while one is open, and the open card drew every decision and counted only its drafts. What an open card asks is stillAsked(): a decision with a recorded answer leaves it at once, by any path.",
     check(_w, now) {
@@ -1507,7 +1529,7 @@ export const INVARIANTS: Invariant[] = [
         const label = taskSchedule(o, w, now).label;
         if (label === "Manual") return `task ${o.id} reads Manual`;
         const d = taskDue(o, w, now);
-        if (d?.due && !o.trigger && !/^(Due · |Due since |Stale · )/.test(label)) return `task ${o.id} is due (${d.fact}) but reads "${label}"`;
+        if (d?.due && !o.trigger && !/^(Due \u00b7 |Due since |Stale \u00b7 )/.test(label)) return `task ${o.id} is due (${d.fact}) but reads "${label}"`;
       }
       return null;
     },
@@ -1530,7 +1552,7 @@ export const INVARIANTS: Invariant[] = [
     why: "2026-11-22 critique of the Tasks card: tasks are the agent's to-do list, yet the card mirrored Needs you (\"Q1 · waiting on your answer\"), sorted a due task last, and the header named a waiting task while the due one went unmentioned. A row points at Needs you without a question id, stale and due rows come first, and the live line names the task the agent owes.",
     check(w, now) {
       const rows = taskViewRows(w, w.taskAgents ?? {}, now);
-      for (const r of rows) if (/^Q\d+ · /.test(r.meta) || r.meta === "Manual") return `task ${r.o.id} reads "${r.meta}"`;
+      for (const r of rows) if (/^Q\d+ \u00b7 /.test(r.meta) || r.meta === "Manual") return `task ${r.o.id} reads "${r.meta}"`;
       const firstOther = rows.findIndex(r => r.kind !== "stale" && r.kind !== "due");
       if (firstOther >= 0 && rows.slice(firstOther).some(r => r.kind === "stale" || r.kind === "due")) return "a stale or due task sorts below one that isn't";
       const owed = rows.find(r => r.kind === "stale" || r.kind === "due");
@@ -1768,7 +1790,7 @@ export function followUpTextViolations(texts: readonly (string | null | undefine
  * Inbox rows (agents, not workspaces): a running agent never headlines a failure or pause from before its current
  * turn started, since a newer turn supersedes them (RUN_STATE_REASONS in shared/inbox.ts). A flag from the turn that
  * just failed is real news even while Paseo still reads "running". `running-is-not-stale`, 2026-11-10: Home said
- * "Error · The turn failed" on an agent that had been running for 15 minutes.
+ * "Error - The turn failed" on an agent that had been running for 15 minutes.
  */
 export function rowViolations(row: Pick<InboxRow, "agentId" | "status" | "needs" | "snooze" | "brief" | "turnStartedAt" | "backgroundWork">, now: number): { id: string; detail: string }[] {
   const out: { id: string; detail: string }[] = [];
@@ -1874,7 +1896,7 @@ export function closedFlagViolations(model: Pick<HomeModel, "byKey">, rows: read
 /**
  * `a-running-agent-is-not-finished` (AGENTS.md 21): an inbox row whose agent is on a newer turn never carries the last
  * turn's finish when that finish asked nothing (`finishOutlived`, shared/inbox.ts). 2026-11-23 (batch-churn renders):
- * Follow-up's repair started the main agent's next turn, and Home listed the workspace in Needs you as "Finished · No
+ * Follow-up's repair started the main agent's next turn, and Home listed the workspace in Needs you as "Finished - No
  * ask stated" with Sign off while the agent was working.
  */
 export function runningFinishViolations(rows: readonly InboxRow[]): { id: string; detail: string }[] {
@@ -1885,7 +1907,7 @@ export function runningFinishViolations(rows: readonly InboxRow[]): { id: string
 /**
  * Workspaces against their main agent's current turn: Follow-up's automatic hold (a failed turn, or the developer's
  * Stop) is that turn's run state, so it never outlives a newer turn (holdSuperseded in shared/status.ts). A hold the
- * developer set may. `automatic-hold-is-not-stale`, 2026-11-10: a running agent's pane said "Follow-up is paused · The
+ * developer set may. `automatic-hold-is-not-stale`, 2026-11-10: a running agent's pane said "Follow-up is paused - The
  * main agent's turn failed" under a Working row; 2026-11-11 wks_5dfd3a653ad3c305: "You stopped the main agent" stayed
  * for an hour of newer turns after a replaced /compact.
  */

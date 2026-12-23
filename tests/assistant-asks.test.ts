@@ -63,7 +63,7 @@ test("1153: answered on Telegram or Slack, it settles the panel, the row and the
   const edits: string[] = [];
   const route: DecisionRoute = { chatId: 5150, bot: "4242" };
   const line = new TelegramDecisions({
-    directory: dir, bot: async () => "4242", send: async () => 31001, edit: async (_c, _m, text) => { edits.push(text); },
+    directory: dir, cards: async () => [], bot: async () => "4242", send: async () => 31001, edit: async (_c, _m, text) => { edits.push(text); },
     answer: (ws, id, letter, words) => engine.answer(ws, id, letter, words, "send").then(() => undefined),
     name: async ws => ws === ASSISTANT_KEY ? "Assistant" : "The agent", token: () => "tok1",
   });

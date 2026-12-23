@@ -7,7 +7,7 @@ import { listForm, type ListWorkspace } from "../shared/list";
 import { readFileSync } from "node:fs";
 import { alertCard, joinedAsks } from "../shared/one-ask";
 import { validateNeedsYou } from "../shared/brief";
-import { isOpen } from "../shared/questions";
+import { DISMISS_REASON, isOpen } from "../shared/questions";
 import { alertFailed, alertNeedKey, type Alert } from "../shared/alerts";
 import type { Workspace } from "../shared/model";
 import { violations } from "../shared/status-invariants";
@@ -244,4 +244,35 @@ test("one-request-one-item: the kind-action refusal ends with one valid call to 
   const call = JSON.parse(m![1]);
   assert.deepEqual(validateNeedsYou(call, r => r).questions, [id], "the example is a call needs_you accepts");
   assert.equal(call.kind, "decision");
+});
+
+test("a task renamed while its ask stands renames its open card in place, a stored one too", () => {
+  const w = empty();
+  const o = block(w, SIGN_IN);
+  const { id, askedAt } = cards(w)[0]!;
+  updateObligation(w, { id: o.id, status: "blocked", title: "connect Skyhost after beta.4", caller: MAIN });
+  assert.equal(syncTaskQuestions(w, clock + 60_000), true);
+  assert.deepEqual(cards(w).map(q => [q.id, q.askedAt, q.title, q.question, isOpen(q)]), [[id, askedAt, "Connect Skyhost after beta.4", SIGN_IN, true]]);
+  assert.equal(syncTaskQuestions(w, clock + 60_000), false, "settled: nothing to write again");
+  // Stored with the old title by an earlier version: the next read of the workspace puts it right.
+  Object.assign(cards(w)[0]!, { title: TASK, taskRevision: 0 });
+  assert.equal(syncTaskQuestions(w, clock + 60_000), true);
+  assert.deepEqual(cards(w).map(q => [q.id, q.title]), [[id, "Connect Skyhost after beta.4"]]);
+  holds(w);
+  cards(w)[0]!.answer = { choice: null, text: "Done", at: iso(clock), by: "developer" } as never;
+  syncTaskQuestions(w, clock + 60_000);
+  assert.equal(cards(w).length, 1, "answered after the rename: not asked again");
+});
+
+test("a task renamed after its ask was answered or dismissed doesn't ask it again; a new ask does", () => {
+  for (const settled of [{ answer: { choice: null, text: "Done", at: iso(clock), by: "developer" } }, { closed: { at: iso(clock), by: null, reason: DISMISS_REASON } }]) {
+    const w = empty();
+    const o = block(w, SIGN_IN);
+    Object.assign(cards(w)[0]!, settled);
+    updateObligation(w, { id: o.id, status: "blocked", title: "Connect Skyhost after beta.4", caller: MAIN });
+    syncTaskQuestions(w, clock);
+    assert.deepEqual(cards(w).map(q => [q.title, isOpen(q)]), [[TASK, false]], "the settled card keeps the title it was settled under");
+    block(w, "Pick the plan in Skyhost, then tell me", o.id);
+    assert.deepEqual(cards(w).map(q => [q.title, isOpen(q)]), [[TASK, false], ["Connect Skyhost after beta.4", true]]);
+  }
 });

@@ -111,8 +111,8 @@ export function createHomeExtras(client: PluginClientContext) {
   let alerts: readonly Alert[] = [];
   const setAlerts = (next: readonly Alert[] | undefined) => {
     if (!next || JSON.stringify(next) === JSON.stringify(alerts)) return false;
-    alerts = next;
-    const settled = settledAlerts(alerts, pendingRemovals()); if (settled.length) settleRemovals(settled);
+    const before = alerts; alerts = next;
+    const settled = settledAlerts(alerts, pendingRemovals(), before); if (settled.length) settleRemovals(settled);
     return true;
   };
   let shownAlerts = { from: alerts, pending: pendingRemovals(), out: alerts };

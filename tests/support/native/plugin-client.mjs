@@ -16,7 +16,10 @@ export const useRpc = contract => {
   if (!callers.has(contract)) callers.set(contract, async input => { rpcCalls.push({ name: contract?.name, input }); return rpc.reply(contract?.name, input); });
   return callers.get(contract);
 };
-export const useSettings = () => ({ data: undefined });
+/** What useSettings returns: inert by default; `settingsHost.set(state)` hands a saved document. */
+let settingsState = { data: undefined };
+export const useSettings = () => settingsState;
+export const settingsHost = { set(state) { settingsState = state; } };
 // Paseo's signature: (tab, schema, defaultState) -> [state, set].
 /** `tabState.override` replaces every tab's default state (a test that opens every fold, tests/phone-tab.test.ts). */
 export const tabState = { override: null };
