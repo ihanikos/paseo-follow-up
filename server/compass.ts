@@ -9,7 +9,7 @@ import { NoSourceError, type SourceDirectory } from "./source-tools";
 import type { AiJobs } from "./ai-jobs";
 import type { MorningBriefStore } from "./morning-brief";
 import { artifactLinks, parseChatRefs } from "../shared/morning-brief";
-import { isWorkday, issueId, issueOrg, priorityName, zoned, type Clock, type QueueIssue } from "../shared/linear-queue";
+import { isWorkday, issueId, issueOrg, keyOfRef, priorityName, sameRef, zoned, type Clock, type QueueIssue } from "../shared/linear-queue";
 import { chatSearchArgs, parseEvents, rangeArgs } from "../shared/brief-sources";
 import { compassSince, digestLines, suggestions, type CompassSince, type Suggestion } from "../shared/nobody";
 import {
@@ -674,7 +674,7 @@ export class Compass {
   async why(input: { workspace?: string; issue?: string; note?: string }): Promise<{ notes: unknown[]; needsYou: { suggested: boolean; urgent: boolean; why: string } }> {
     const [settings, file] = await Promise.all([this.settings(), this.d.store.read()]);
     const label = new Map([...settings.sources.map(s => [s.id, s.label] as const), [HAND_SOURCE, HAND_LABEL] as const]);
-    const key = input.issue?.toUpperCase();
+    const key = input.issue && keyOfRef(input.issue).toUpperCase();
     const notes = (file.notes as CompassNote[]).filter(n => n.state === "live" && (input.note ? n.id === input.note
       : input.workspace ? n.match.workspace === input.workspace : key ? n.keys.some(k => k.toUpperCase() === key) || n.match.issue?.toUpperCase() === key : true));
     const all = await this.suggestions();
@@ -745,7 +745,7 @@ export class Compass {
       return back.size;
     }
     // Whose row it is says its link: a row with none goes by its server's name, which is no organization.
-    const row = rows.find(r => (r.ref ?? r.key) === ref), org = row ? issueOrg(row.url) : prefix;
+    const row = rows.find(r => sameRef(r.ref ?? r.key, ref)), org = row ? issueOrg(row.url) : prefix;
     const others = rows.filter(r => r !== row && r.key.toUpperCase() === k).map(r => issueOrg(r.url));
     const known = prefix !== null ? (await this.d.issues?.().catch(() => null))?.get(k)?.url ?? null : null;
     const on = (n: CompassNote) => { const its = issueOrg(noteIssueUrl(n) ?? known); return its && (org || !row) ? its === org : !others.some(o => !o || !its || o === its); };

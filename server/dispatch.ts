@@ -16,7 +16,7 @@ import {
   type ActionAgent, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type WhereProject,
 } from "../shared/dispatch";
 import type { LinearIssue } from "../shared/linear-issues";
-import { mayBeSame } from "../shared/linear-queue";
+import { issueOrg, mayBeSame } from "../shared/linear-queue";
 import { resolveAgentPick, type Catalog } from "../shared/agent-settings";
 import { holderOf } from "../shared/issue-workspace";
 export type { DispatchPlan, ExistingWorkspace, SourceRoute } from "../shared/dispatch";
@@ -184,10 +184,12 @@ export class DispatchService {
     if (source.kind === "linear" && source.key) {
       // A link names its organization; another one's issue with the same key isn't it. A typed key takes the first.
       const same = (i: LinearIssue) => mayBeSame(i, { key: source.key!, url: source.url });
+      // A listed one with no link isn't known to be the link's: the link stays as it was given.
+      const inList = (i: LinearIssue) => same(i) && (!source.url || !!issueOrg(i.url));
       // No action renders the description (`{body}`): the open list's row has the key, title and url the agent needs,
       // and the agent reads the issue itself. No extra get_issue.
       if (o.body === false) {
-        const listed = (await this.d.linear.list({ limit: LIST_SHOWN }).catch(() => null))?.issues.find(same);
+        const listed = (await this.d.linear.list({ limit: LIST_SHOWN }).catch(() => null))?.issues.find(inList);
         if (listed) return linearSource(listed);
       }
       // The list carries no description: a pasted key is read once (one get_issue), with it.
@@ -197,7 +199,7 @@ export class DispatchService {
       // Another organization's server says nothing about a link: only one that lists the link's own can.
       if (issue === null && (!source.url || await (this.d.linear.reads?.(source.key, source.url).catch(() => false) ?? true))) return { ...source, read: false, state: "Not found in Linear" };
       // Linear couldn't be read: the open list's row (already cached by the dialog) still gives the title.
-      const listed = (await this.d.linear.list({ limit: LIST_SHOWN }).catch(() => null))?.issues.find(same);
+      const listed = (await this.d.linear.list({ limit: LIST_SHOWN }).catch(() => null))?.issues.find(inList);
       return listed ? { ...linearSource(listed), read: false } : source;
     }
     if ((source.kind === "issue" || source.kind === "pr") && source.repo && source.number && this.d.github) {
@@ -238,7 +240,9 @@ export class DispatchService {
     const title = input.title?.trim() || titleFor(source);
     const repo = source.repo ?? project?.repo ?? project?.name ?? "";
     // `{why}` (an-action-is-data): a Compass suggestion's quote, who and date; empty for anything else.
-    const why = source.key ? (await this.d.compass?.().catch(() => []) ?? []).find(x => mayBeSame(x, { key: source.key!, url: source.url }))?.why ?? "" : "";
+    // The issue's own ask, else the only one that can be about it.
+    const asks = source.key ? (await this.d.compass?.().catch(() => []) ?? []).filter(x => mayBeSame(x, { key: source.key!, url: source.url })) : [];
+    const why = (asks.find(x => source.url && issueOrg(x.url) === issueOrg(source.url)) ?? (asks.length === 1 ? asks[0] : null))?.why ?? "";
     const instructions = action ? renderAction(action, {
       title: source.title !== source.key ? source.title : "", url: source.url, key: source.key ?? "", body: source.body, words: source.kind === "text" ? source.body : "", kind: KIND_WORD[source.kind],
       team: source.team, repo, base: base?.name ?? "", branch: branch ?? (pr ? `the PR's branch` : ""), why,

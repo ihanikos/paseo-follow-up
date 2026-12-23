@@ -9,7 +9,7 @@ import { clipText } from "./clip-text";
 import { z } from "zod";
 import { changeNoun, prKeyOf, prUrl, refOf } from "./forge";
 import { dayLine, type BriefMeetingInput, type DayLine } from "./daily-brief";
-import { startOf, zoned } from "./linear-queue";
+import { keyOfRef, startOf, zoned } from "./linear-queue";
 import type { SinceLine } from "./brief-since";
 import type { Workstream } from "./home";
 import type { NobodyNeed } from "./nobody";
@@ -120,7 +120,7 @@ const prEvidence = (p: { repo: string; number: number; url: string | null }, at:
 const linked = (e: Evidence[]): Evidence[] => e.filter(x => !!x.url);
 
 const issueLine = (l: SinceLine): MessageLine => ({ id: `linear:${l.id}`, icon: l.icon, warn: l.warn, title: [l.head, l.sub].filter(Boolean).join(" · "), meta: l.meta, open: l.source ? { kind: "issue", key: l.source, url: l.url } : l.workspace ? { kind: "row", key: `ws:${l.workspace.workspaceId}` } : l.url ? { kind: "url", url: l.url } : null,
-  evidence: linked([{ source: LINEAR, label: l.source ?? l.id, url: l.url, at: null }]) });
+  evidence: linked([{ source: LINEAR, label: l.source ?? keyOfRef(l.id), url: l.url, at: null }]) });
 
 /** Since yesterday: Linear's changes, merges, workspaces that finished (reviews asked are main tasks). */
 export function sinceLines(input: Pick<MessageInput, "linear" | "merged" | "reviews" | "cleared">): MessageLine[] {

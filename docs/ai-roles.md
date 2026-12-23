@@ -328,7 +328,7 @@ it answers itself, bigger work goes to a new workspace.
 - **Not started** (`notStartedFrom`): issues that are Urgent, or were raised to High or Urgent since the last workday,
   with no workstream naming their key. A workspace whose link names an organization has that organization's issue only,
   here, in the retry for reasons and in what counts as a change for it (`hasIssue`, invariant 1228); the prompt adds the
-  link to its key while the queue has two organizations' issues of that key. Read from the queue, never asked of the
+  link to its key while the queue and the workspaces' own links name two organizations' issues of that key. Read from the queue, never asked of the
   model.
 - **Output:** `priorities.json` (`server/priorities.ts`, `shared/priorities.ts`) and `ranker.json`.
 - **One row shows the reason.** A priority is stored per workspace, and its score orders every row of that

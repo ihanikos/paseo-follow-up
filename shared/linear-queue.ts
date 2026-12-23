@@ -109,6 +109,8 @@ export { issueOrg, mayBeSame };
 export const issueId = (i: Identified): string => `${issueOrg(i.url) ?? i.source ?? ""}/${i.key.toUpperCase()}`;
 /** The key in an `issueId` (a server's name can hold spaces and slashes), or the key itself. */
 export const keyOfRef = (ref: string): string => ref.slice(ref.lastIndexOf("/") + 1);
+/** Whether two names (`issueId`s, or bare keys) are one: what someone typed or sent back is the same name in any case. */
+export const sameRef = (a: string | null | undefined, b: string): boolean => a?.toUpperCase() === b.toUpperCase();
 /** The link to the issue with this key in a text, if it has one: which organization's it is. */
 export const issueUrlIn = (text: string, key: string): string | null =>
   text.match(/https?:\/\/[^/\s]+\/[^/\s]+\/issue\/[A-Za-z0-9]+-\d+/g)?.find(u => u.toUpperCase().endsWith(`/${key.toUpperCase()}`)) ?? null;

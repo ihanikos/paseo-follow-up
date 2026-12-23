@@ -21,12 +21,13 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
   host lists them in never matters. Their issues are one queue, which AI priority, Compass and the brief read as before.
   - **One issue, once:** an issue is its organization (from its link) and key (`issueId`). Two connections to one
     organization count it once; two organizations' ENG-42 are two issues. A "Nobody's on it" row is always named
-    that way (`ref`), also when no other row shares its key, so its Remove and its Undo touch only its own issue.
+    that way (`ref`), also when no other row shares its key, so its Remove and its Undo touch only its own issue. A name counts in any case (`sameRef`).
   - **Its own server:** each issue keeps the server that listed it (`source`). Its pages' cursors, the lookup when it
     leaves and the developer's user id are that server's. Start…, a suggestion in Dispatch and Try again send
     Dispatch the issue's link whenever it has one (`startOf`, `againSource`), which is read on the server that listed it,
     else on one that lists its organization (`serverOf`); a typed key still goes to the first server. An answer from
-    another organization than the link's or the issue's is not used (`mayBeSame`).
+    another organization than the link's or the issue's is not used (`mayBeSame`), and a pasted link stays the one
+    started, never a listed issue with no link.
   - **Compass's asks:** a note that links its issue (its source or its quote) is about that organization's, so it shows
     on that row and only that row's Remove clears it (on a row with no link, only while its own organization has no row). One that names only a key shows on each row with that key, and
     goes with the last of them. Beside asks that link their issue it is an ask on each of those issues, never an entry
@@ -38,7 +39,8 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
     stops listing is treated the same while it is still set up there (`SourceDirectory.configured`), for at most
     `QUEUE.logDays` (one never read whole: from its first try, `since`). Turned off or removed, its issues go without a line each, and so do their changes and raises (one on an
     issue another server lists stays, also when that one can't be read just now: the snapshot keeps who else lists it, `also`), in the first sweep that knows it is gone, also when the others fail or are cut off; with every server off, the queue is empty
-    and AI priority reads Linear as off (`SourceOffError`), not failed. A server's first whole read is where its changes start, so its issues aren't
+    and AI priority reads Linear as off (`SourceOffError`), not failed. One turned off in Sources is out of every reader's
+    queue at once, before that sweep (`LinearQueue.shown`), and turned on again before it, it is back as it was. A server's first whole read is where its changes start, so its issues aren't
     all "new", and until then an issue its cut-off pages stop showing isn't "left".
   - **Renamed:** the developer's user id on a server says which account it is. A server that is gone and one that is
     listed on the same account are one connection, so its issues and their history go on under the new name (the MCP

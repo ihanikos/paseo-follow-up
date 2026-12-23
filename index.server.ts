@@ -3389,7 +3389,7 @@ export default function contribute(host: PluginServerContext) {
   linearQueue = new LinearQueue({
     store: new LinearQueueStore(directory),
     linear: linearIssues,
-    allowed: async () => (await briefSources?.gate("linear"))?.allowed,
+    allowed: async () => (await briefSources?.gate("linear", { cachedOnly: true }))?.allowed,
     settings: () => morningBrief!.settings(),
     clock: briefClock,
     // "Has a workspace" in the queue: the one predicate New and dispatch read (a-taken-issue-is-not-a-suggestion).
@@ -3661,6 +3661,7 @@ export default function contribute(host: PluginServerContext) {
   const setInputs = async (input: SourcesChange) => {
     if ((input.retry || input.check || input.preview) && !await gate("compass:read")) throw new Error(featureOffMessage("compass"));
     const view = await briefSources!.set(input);
+    if (input.on) feeds.home(); // a Linear server's issues leave or come back at once
     // A source turned on: the invite never shows again, and Sources (enable_compass) comes on if nobody ever set it.
     if (input.on && anySourceOn(input.on)) { await sourceSetup?.noteOn(); if (await sourceSetup?.heldOff()) await features.set("compass", true); }
     return view;

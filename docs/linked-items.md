@@ -52,7 +52,8 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
   at its first sighting after 24 h (`LINK_RETRY_MS`), when its server may list it, so one link costs at most one answered
   read a day. A link the developer or an agent gives is always read. A key a full list has no
   room for isn't read. A read error is retried after 1 h, 6 h and 24 h, then dropped (a later sighting starts again).
-  There is never a "couldn't be read" row.
+  There is never a "couldn't be read" row. A link given on purpose takes the place of one that waits with its key, and is
+  tried at once; so is a waiting key once a link says whose it is.
 - **Budget:** at most 6 checks per drain and 120 a day. There are no checks while the resource governor says the VM is
   short of room. The first server is asked for a key once per drain, also when a key alone and a link it answers for
   both wait on it. An empty queue (the steady state) costs one small file read and no MCP call.
@@ -73,7 +74,7 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
   organization's issue, and removing by a link never takes another organization's item (`unlink_item` says when one
   stays). The Linked sheet's Remove and Unpin send the row's own link when it has one (`itemRef`), so a derived row
   keeps out only its own issue; an issue that moved to another team goes by the key it was linked by. A key alone, with nothing of it linked, is kept out for every organization. Only the developer adding it
-  back clears it, and Undo restores the removed item as it was, unless another organization's issue has its place now
+  back clears it, and Undo (`undo`, named by the key or link it was removed by; a key alone: the last removal) restores the removed item as it was, unless another organization's issue has its place now
   (then the removal stands).
 - **Cap:** 50 items per workspace. The oldest extracted item makes room. Registered and manual items are never
   evicted silently: adding past the cap with nothing extracted to evict is refused.

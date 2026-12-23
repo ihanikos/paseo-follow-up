@@ -940,7 +940,7 @@ function Reader(props: ReaderProps) {
           <Button theme={theme} compact={compact} kind="ghost" icon="Pencil" title="Edit resources" onPress={parts.editLinks} />
         </View></>
       : <>{head("Search", c.foreground, "Found", "Links seen in the work. Pin the ones that matter.")}
-        {res.found.map(x => <View key={x.key} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        {res.found.map(x => <View key={itemRef(x)} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           <View style={{ flex: 1, minWidth: 0 }}><LinkLine theme={theme} compact={compact} glyph={x.spec ? "FileText" : `kind:${x.kind}`} title={resName(x, w.mainAgentId)} url={x.url ?? x.key} onPress={() => x.url && openLinkQuietly(x.url, { workspaceId: w.id })} /></View>
           <IconButton icon="Pin" label={`Pin ${resName(x, w.mainAgentId)}`} onPress={() => pin.pin(x)} theme={theme} compact={compact} />
         </View>)}</>;

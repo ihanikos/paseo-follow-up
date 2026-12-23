@@ -160,7 +160,7 @@ export class SourceDirectory {
   }
 
   /**
-   * Every server a recipe matches, by name, so the host's listing order never matters (every-linear-server-feeds-the-queue).
+   * Every server a recipe matches, by name, also one turned off (the caller asks the gate; no read of one goes out), so the host's listing order never matters (every-linear-server-feeds-the-queue).
    * A discovery older than MISS_REDISCOVER_MS is asked again first: one server found says nothing about another that was
    * down then. Not on the agent reader, unless it found none: its morning check lists again beside the sweep, and waiting
    * on it would split the morning's one turn (a-morning-is-one-read).
@@ -169,8 +169,7 @@ export class SourceDirectory {
     const has = (x: Discovery) => x.matched.filter(m => m.recipe === id).map(m => m.server);
     let d = await this.discover();
     if (cacheAge(this.now(), d.at) >= MISS_REDISCOVER_MS && (d.host !== "agent" || !has(d).length)) d = await this.discover(true).catch(() => d);
-    const allowed = await this.readable(d);
-    return has(d).filter(s => !allowed || allowed(s)).sort();
+    return has(d).sort();
   }
   /** Which of these servers the host still has set up, connected or not. A host that can't tell (the endpoint lists only what answers): all of them. */
   async configured(names: readonly string[]): Promise<string[]> {

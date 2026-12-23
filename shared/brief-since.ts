@@ -122,7 +122,7 @@ export function sinceBlock(view: { since: string | null; changes: readonly Since
   }).map(compassLine);
   const first = heard.filter(l => l.id.startsWith("c:heard:") || l.id.startsWith("c:needs:") || l.id.startsWith("c:suggest:"));
   const last = heard.filter(l => !first.includes(l));
-  const withSaid = (l: SinceLine): SinceLine => { const key = keyOfRef(l.id); const r = said.find(s => mayBeSame(s, { key, url: l.url }))?.words; return r ? { ...l, sub: l.sub ? `${l.sub} · ${r}` : r } : l; };
+  const withSaid = (l: SinceLine): SinceLine => { const key = keyOfRef(l.id); const r = [...new Set(said.filter(s => mayBeSame(s, { key, url: l.url })).map(s => s.words))].filter(Boolean).join(" · "); return r ? { ...l, sub: l.sub ? `${l.sub} · ${r}` : r } : l; };
   const link = `${view.counts.all} issue${view.counts.all === 1 ? "" : "s"} by priority`;
   const staying = view.changes.filter(c => !c.kinds.includes("left"));
   const left = view.changes.filter(c => c.kinds.includes("left"));

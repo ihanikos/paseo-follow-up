@@ -78,10 +78,10 @@ export function rankWorkstream(w: WorkstreamRow): RankWorkstream {
 const linkOf = (w: RankWorkstream, key: string) => w.links?.find(l => l.key.toUpperCase() === key.toUpperCase())?.url ?? null;
 /** Whether a workstream has this issue: it names the key, and its own link, if it has one, isn't another Linear organization's (every-linear-server-feeds-the-queue). */
 const hasIssue = (w: RankWorkstream, issue: { key: string; url: string | null }) => w.keys.some(key => mayBeSame({ key, url: linkOf(w, key) }, issue));
-/** A workstream's keys as the model reads them: with its link where the queue has two organizations' issues of that key. */
-function keyNames(inputs: Pick<RankInputs, "linear">): (w: RankWorkstream) => string[] {
+/** A workstream's keys as the model reads them: with its link where the queue and the workstreams' own links name two organizations' issues of that key. */
+function keyNames(inputs: Pick<RankInputs, "linear" | "workstreams">): (w: RankWorkstream) => string[] {
   const orgs = new Map<string, Set<string>>();
-  for (const i of inputs.linear) { const org = issueOrg(i.url), key = i.key.toUpperCase(); if (org) orgs.set(key, (orgs.get(key) ?? new Set()).add(org)); }
+  for (const i of [...inputs.linear, ...inputs.workstreams.flatMap(w => w.links ?? [])]) { const org = issueOrg(i.url), key = i.key.toUpperCase(); if (org) orgs.set(key, (orgs.get(key) ?? new Set()).add(org)); }
   return w => w.keys.map(key => { const url = (orgs.get(key.toUpperCase())?.size ?? 0) > 1 ? linkOf(w, key) : null; return url ? `${key} (${url})` : key; });
 }
 

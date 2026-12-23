@@ -145,7 +145,7 @@ export class LinkedService {
             const ws = f.workspaces[workspaceId] ??= emptyWorkspaceLinks();
             if (opts.origin === "manual") ws.excluded = ws.excluded.filter(e => !keepsOut(e, c));
             if (c.url) delete f.rejected[outcomeId(c.key, c.url)];
-            return noteCandidate(f, workspaceId, c.key, now, true, c.url) ? null : ws.excluded.some(e => keepsOut(e, c)) ? excludedReason(c.key) : `Linear couldn't be read just now, and ${c.key} couldn't be queued. Try again later.`;
+            return noteCandidate(f, workspaceId, c.key, now, true, c.url, true) ? null : ws.excluded.some(e => keepsOut(e, c)) ? excludedReason(c.key) : `Linear couldn't be read just now, and ${c.key} couldn't be queued. Try again later.`;
           });
           if (queued) return { ok: false, reason: queued };
           return { ok: true, pending: true, key: c.key, message: `Linear couldn't be read just now. ${c.key} is queued and shows once Linear confirms it. It is tried for about a day and a half: if it doesn't show by then, link it again.` };
@@ -177,11 +177,12 @@ export class LinkedService {
     });
   }
 
-  /** Undo a removal: the exclusion goes and the item comes back as it was. False when it can't (`unexcludeItem`). */
-  undo(workspaceId: string, key: string): Promise<boolean> {
+  /** Undo a removal, named as `unlink` takes it: the exclusion goes and the item comes back as it was. False when it can't (`unexcludeItem`). */
+  undo(workspaceId: string, raw: string): Promise<boolean> {
+    const c = classifyLink(raw, true);
     return this.deps.store.mutate(f => {
       const ws = f.workspaces[workspaceId];
-      return !!ws && unexcludeItem(ws, key);
+      return !!ws && unexcludeItem(ws, c?.key ?? raw.trim(), null, c?.kind === "linear" ? c.url : null);
     });
   }
 

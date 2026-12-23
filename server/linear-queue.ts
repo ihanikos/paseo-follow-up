@@ -6,7 +6,7 @@ import type { LinearIssue } from "../shared/linear-issues";
 import { cacheAge } from "../shared/cache-age";
 import { holderOf } from "../shared/issue-workspace";
 import {
-  BRIEF_SETTINGS_DEFAULT, QUEUE, briefSince, byUrgency, changeLine, changesSince, current, diffSweeps, emptyQueueFile, issueId, issueOrg, keyOfRef, leftCause, leftKeys, markSeen, mayBeSame, missedRead, morningDue,
+  BRIEF_SETTINGS_DEFAULT, QUEUE, briefSince, byUrgency, changeLine, changesSince, current, diffSweeps, emptyQueueFile, issueId, issueOrg, keyOfRef, sameRef, leftCause, leftKeys, markSeen, mayBeSame, missedRead, morningDue,
   openedByYou, priorityName, pruneLog, queueFileSchema, queueIssues, raisedNeeds, refsOf, snapshotIssues, toQueueIssue, workdaySince, zoned,
   type BriefSettings, type RaisedNeed, type Clock, type LogEntry, type QueueChange, type QueueFile, type QueueIssue, type Sweep, type SweepTrigger,
 } from "../shared/linear-queue";
@@ -102,6 +102,22 @@ export class LinearQueue {
   private settings() { return this.d.settings?.() ?? Promise.resolve(BRIEF_SETTINGS_DEFAULT); }
   isRunning() { return !!this.running; }
   read(): Promise<QueueFile> { return this.d.store.read(); }
+  /**
+   * The file as everyone but a sweep reads it: a server turned off since the last sweep is out of it at once, its issues
+   * and changes with it, and on again before the next one it is back as it was. Every server off: no snapshot.
+   */
+  private async shown(): Promise<QueueFile> {
+    const [file, allowed] = await Promise.all([this.read(), this.d.allowed?.()]);
+    const known = Object.keys(file.sources);
+    if (!allowed || known.every(allowed)) return file;
+    if (!known.some(allowed)) return { ...file, sweeps: [], log: [] };
+    const sweeps = file.sweeps.map(s => ({ ...s, issues: Object.fromEntries(Object.entries(s.issues).flatMap(([name, i]) => {
+      const source = i.source && [i.source, ...i.also ?? []].find(allowed);
+      return !i.source ? [[name, i]] : source ? [[name, { ...i, source }]] : [];
+    })) }));
+    const here = new Set(Object.values(current({ ...file, sweeps })?.issues ?? {}).map(issueId));
+    return { ...file, sweeps, log: file.log.filter(e => !e.source || allowed(e.source) || here.has(issueId(e))) };
+  }
 
   /** The worker's loop: the morning sweep once a workday after the sweep time, the governor permitting. Cheap when not due. */
   async tick(): Promise<SweepResult | null> {
@@ -253,7 +269,8 @@ export class LinearQueue {
         if (none) { f.sweeps = []; f.log = []; f.sources = Object.fromEntries(gone.filter(s => !allowed(s)).map(s => [s, { at: null, viewer: f.sources[s]?.viewer ?? null, since: at }])); }
         else {
           leave(f);
-          if (Object.keys(f.sources).length) for (const w of walks) if (w.server) { f.sources[w.server] ??= { at: null, viewer: null, since: at }; delete f.sources[w.server].away; }
+          // Not in a file from before servers were kept: its first whole read tells that by there being none.
+          if (Object.keys(file.sources).length) for (const w of walks) if (w.server) { f.sources[w.server] ??= { at: null, viewer: null, since: at }; delete f.sources[w.server].away; }
         }
         f.last = { at, trigger, ok: false, complete: false, pages, reads, durationMs: this.now() - started, error, total: 0, sources };
       });
@@ -371,7 +388,7 @@ export class LinearQueue {
 
   /** The queue as the brief, the queue screen and `linear_queue` read it. `since` defaults to the brief's. */
   async view(o: { filter?: QueueFilter; since?: string | null; limit?: number }): Promise<QueueView> {
-    const [file, settings, clock, workspaces] = await Promise.all([this.read(), this.settings(), this.d.clock(), this.d.workspaces?.().catch(() => new Map()) ?? Promise.resolve(new Map())]);
+    const [file, settings, clock, workspaces] = await Promise.all([this.shown(), this.settings(), this.d.clock(), this.d.workspaces?.().catch(() => new Map()) ?? Promise.resolve(new Map())]);
     const now = this.now();
     const since = o.since !== undefined ? o.since : briefSince(file, now, clock, settings.since);
     const snap = current(file);
@@ -399,13 +416,13 @@ export class LinearQueue {
    * morning sweep's raise reaches an open Home without a read of its own.
    */
   async needs(): Promise<{ raised: RaisedNeed[]; timeZone: string; revision: string; since: string | null; issues: ReadonlyMap<string, { title: string; url: string | null }> }> {
-    const [file, clock, workspaces, settings] = await Promise.all([this.read(), this.d.clock(), this.d.workspaces?.().catch(() => new Map()) ?? Promise.resolve(new Map()), this.settings()]);
+    const [file, clock, workspaces, settings] = await Promise.all([this.shown(), this.d.clock(), this.d.workspaces?.().catch(() => new Map()) ?? Promise.resolve(new Map()), this.settings()]);
     const snap = current(file);
     // The snapshot's titles, so a Compass suggestion names its issue without a read of its own.
     // A key two organizations share names neither.
     const all = Object.values(snap?.issues ?? {}), ref = refsOf(all);
     const issues = new Map(all.filter(i => ref(i) === i.key).map(i => [i.key.toUpperCase(), { title: i.title, url: i.url ?? null }]));
-    return { raised: raisedNeeds(file, (key, url) => !!holderOf(workspaces, key, url)), timeZone: clock.timeZone, revision: `${file.last?.at ?? ""}|${snap?.at ?? ""}|${file.dismissed.length}`,
+    return { raised: raisedNeeds(file, (key, url) => !!holderOf(workspaces, key, url)), timeZone: clock.timeZone, revision: `${file.last?.at ?? ""}|${snap?.at ?? ""}|${all.length}|${file.dismissed.length}`,
       since: briefSince(file, this.now(), clock, settings.since), issues };
   }
 
@@ -416,16 +433,16 @@ export class LinearQueue {
    */
   async dismissRaise(key: string, undo: boolean): Promise<{ name: string }> {
     const workspaces = await (this.d.workspaces?.().catch(() => new Map()) ?? Promise.resolve(new Map()));
-    const name = keyOfRef(key);
+    const name = keyOfRef(key).toUpperCase();
     return this.d.store.mutate(f => {
       if (undo) {
         // One from before servers were kept (no id) names no organization: only the key alone brings it back.
-        const it = (d: { key: string; id?: string }) => d.id === key || d.key === key;
+        const it = (d: { key: string; id?: string }) => sameRef(d.id, key) || sameRef(d.key, key);
         if (!f.dismissed.some(it)) throw new Error(`${name} isn't dismissed.`);
         f.dismissed = f.dismissed.filter(d => !it(d));
         return { name };
       }
-      const needs = raisedNeeds(f, (k, url) => !!holderOf(workspaces, k, url)).filter(n => n.key === key || issueId(n) === key);
+      const needs = raisedNeeds(f, (k, url) => !!holderOf(workspaces, k, url)).filter(n => sameRef(n.key, key) || sameRef(issueId(n), key));
       // Moot, not failed: it left Needs you by itself (a workspace, lowered again, out of the queue) before the click.
       if (!needs.length) throw new Error(`${name} is already gone from Needs you.`);
       const ids = new Set(needs.map(issueId));
@@ -436,20 +453,22 @@ export class LinearQueue {
 
   /** The server to read the issue at this link from: the one that lists it, else one that lists its organization; null: none known. */
   async serverOf(key: string, url: string): Promise<string | null> {
-    const all = Object.values(current(await this.read())?.issues ?? {}), org = issueOrg(url);
+    const all = Object.values(current(await this.shown())?.issues ?? {}), org = issueOrg(url);
     return (all.find(i => issueId(i) === issueId({ key, url })) ?? all.find(i => org && issueOrg(i.url) === org))?.source ?? null;
   }
 
   /**
    * The ranker's Linear input: the queue's top issues by priority plus every issue changed since the last workday's
-   * sweep (stable all day, so opening the brief doesn't re-rank), each with its change. No snapshot yet: one sweep first.
+   * sweep (stable all day, so opening the brief doesn't re-rank), each with its change. No snapshot yet, or every server in it turned off: one sweep first (which reads nothing when Linear is off).
    */
   /** Every issue in the newest sweep, most urgent first (Compass's Linear tracker places): no sweep of its own. */
-  async snapshotIssues(): Promise<QueueIssue[]> { return queueIssues(current(await this.read())); }
+  async snapshotIssues(): Promise<QueueIssue[]> { return queueIssues(current(await this.shown())); }
 
   async forRanker(): Promise<(QueueIssue & { change: string | null })[]> {
-    let file = await this.read();
-    if (!current(file)) { if ((await this.sweep("ranker")).off) throw new SourceOffError("Linear"); file = await this.read(); }
+    let file = await this.shown();
+    // A snapshot from before servers were kept can't say whose it is: the host's Linear servers tell whether any is on.
+    const [named, allowed] = current(file) && !Object.keys(file.sources).length ? await Promise.all([this.d.linear.servers?.().catch(() => []), this.d.allowed?.()]) : [];
+    if (!current(file) || named?.length && allowed && !named.some(allowed)) { if ((await this.sweep("ranker")).off) throw new SourceOffError("Linear"); file = await this.shown(); }
     const snap = current(file);
     if (!snap) throw new Error(file.last?.error ?? "Linear couldn't be read.");
     const changes = changesSince(file.log, workdaySince(file, this.now(), await this.d.clock())).filter(c => !c.kinds.includes("left"));

@@ -13,7 +13,8 @@
    server's own last whole read is old, at most once in `QUEUE.retryMs` while it can't be read whole (with no snapshot yet, every open tries). A server turned
    off or removed takes its issues along without a line each, and their changes and raises, whatever the other
    servers' reads came to, so turned on
-   again it brings back no old raise (every one off: an empty queue, never the old snapshot, and AI priority says off),
+   again it brings back no old raise (every one off: an empty queue, never the old snapshot, and AI priority says off;
+   a server turned off is out of every reader's queue at once, not at the next sweep),
    a server's first whole read is never news, and an issue leaves only when its own server was read to the end. A
    server under a new name on the same account (the developer's user id there) carries its issues on, also when its first read there fails;
    one that was already there and never read whole keeps no removed server's issues. Retry shows its
@@ -33,7 +34,9 @@
    an old dismissal that names only the key never goes with one organization's. A link an agent only mentions
    never says whose a branch's key is. A link removes and keeps out only its own organization's issue, a Compass ask
    supersedes only an ask on the same organization's issue, and a PR's branch key opens an issue only when one
-   organization can be meant. Whose issue it is comes from a link alone, never from a server's name in a `ref`: what
+   organization can be meant. "Can be the same" (`mayBeSame`) is said of two mentions, never carried from one to a third:
+   a mention with no link fits every organization, so a list is one organization's only when its links say so. A name or
+   a link counts in any case. Whose issue it is comes from a link alone, never from a server's name in a `ref`: what
    another organization's server, title, raise or removal says is not about it, and one that takes another's place takes
    nothing of it. 2026-12, issue #1228: with two organizations behind one MCPProxy, the order it listed
    them in decided whose urgent issues reached the brief. Guarded by `tests/linear-sources.test.ts`.

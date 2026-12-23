@@ -1,7 +1,7 @@
 import type { CompassPick } from "./dispatch";
 import { UNDO_WINDOW_MS, parseSource, undoable, type DispatchPlan, type DispatchRecord, type DispatchSources, type SourceKind, type SourceRoute } from "./dispatch";
 import type { LinearIssue } from "./linear-issues";
-import { mayBeSame, startOf } from "./linear-queue";
+import { issueId, startOf } from "./linear-queue";
 import { NEW_WORK } from "./new-name";
 
 /**
@@ -64,7 +64,7 @@ export function routeText(route: SourceRoute | undefined): { text: string; tone:
 }
 
 function issueRow(issue: LinearIssue, routes: Record<string, SourceRoute>, now: number, tag: string | null = null): NewRow {
-  return { kind: "issue", id: issue.key, key: issue.key, title: issue.title, icon: stateIcon(issue.stateType), state: issue.state ?? "", age: shortAge(issue.updatedAt, now), route: routeText(routes[issue.key]), tag, taken: !!routes[issue.key]?.existing };
+  return { kind: "issue", id: issue.key, key: issue.key, title: issue.title, icon: stateIcon(issue.stateType), state: issue.state ?? "", age: shortAge(issue.updatedAt, now), route: routeText(routes[issue.key]), tag, taken: !!routes[issue.key]?.existing, source: startOf(issue) };
 }
 
 /**
@@ -128,8 +128,9 @@ export function newRows(sources: Pick<DispatchSources, "linear" | "routes" | "co
   }
   const parsed = parseSource(q);
   if (parsed.kind !== "text") {
+    // A listed issue with no link isn't known to be the link's.
     // A pasted link is never a suggestion: its row comes first and selected, taken or not (Open is then ↵).
-    const listed = parsed.kind === "linear" ? issues.find(i => mayBeSame(i, { key: parsed.key!, url: parsed.url })) : undefined;
+    const listed = parsed.kind === "linear" ? issues.find(i => parsed.url ? issueId(i) === issueId({ key: parsed.key!, url: parsed.url }) : i.key.toUpperCase() === parsed.key!.toUpperCase()) : undefined;
     const { free, taken } = split(issues.filter(i => i !== listed));
     if (listed) return { rows: [issueRow(listed, routes, now, "From your link"), ...withFold(free, taken, foldOpen)], selected: listed.key, empty: null };
     const pasted: NewRow = { kind: "pasted", id: "pasted", key: parsed.key ?? q, title: parsed.kind === "link" ? q : parsed.key ?? q, icon: kindIcon(parsed.kind), sourceKind: parsed.kind, raw: q };
