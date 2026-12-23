@@ -230,26 +230,36 @@ export const quietRelease = (version: string): boolean => (parseVersion(version)
  * Whether this device shows "What's new" now (invariant `whats-new-after-every-stable-update`): What's new opens after a stable update that brings new release notes, unless the switch is off; betas never do
  * (only stables carry notes). New means a CHANGELOG section newer than the version this device last saw; with none, no
  * sheet ("no-notes"). An rc carries its version's section and counts as its release. Quiet, recording the
- * installed version: a first install (no baseline at all; onboarding covers it), a downgrade, a beta, and the switch
- * off (so turning it back on never brings old notes). Onboarding wins over the
- * sheet and leaves the stored version alone, so the sheet can come after onboarding ends.
+ * installed version: a first install (no baseline at all; onboarding covers it) and the switch off (so turning it back
+ * on never brings old notes). Quiet, leaving the mark alone (closed-notes-stay-closed): a version below it, which is a
+ * downgrade or the device's other host, and a beta, whose number is above stables this device may still have notes
+ * of. Onboarding wins over the sheet and leaves the mark alone too, so the sheet can come after onboarding ends.
  */
 export function whatsNew({ installed, deviceSeen, previous, onboarding, enabled = true, notes }: WhatsNewInput): WhatsNew {
   if (onboarding) return { show: false, reason: "onboarding", record: null };
   const lastSeen = deviceSeen ?? previous;
-  if (!lastSeen) return { show: false, reason: "first-run", record: installed };
+  const record = quietRelease(installed) ? null : installed;
+  if (!lastSeen) return { show: false, reason: "first-run", record };
   const c = compareVersions(installed, lastSeen);
-  if (c === 0) return { show: false, reason: "seen", record: deviceSeen ? null : installed };
-  if (c < 0) return { show: false, reason: "older", record: installed };
-  if (!enabled) return { show: false, reason: "off", record: installed };
-  if (quietRelease(installed)) return { show: false, reason: "prerelease", record: installed };
+  if (c === 0) return { show: false, reason: "seen", record: deviceSeen ? null : record };
+  if (c < 0) return { show: false, reason: "older", record: null };
+  if (!enabled) return { show: false, reason: "off", record };
+  if (quietRelease(installed)) return { show: false, reason: "prerelease", record };
   const since = notesSince(notes, lastSeen, installed);
-  return since.length ? { show: true, notes: since } : { show: false, reason: "no-notes", record: installed };
+  return since.length ? { show: true, notes: since } : { show: false, reason: "no-notes", record };
 }
 
 /** The last Follow-up version before release notes shipped; existing installs that predate the record start here. */
 export const LEGACY_BASELINE = "1.4.0-beta.22";
+/** The mark up to 2.10.1: each host set it to the version it runs, up or down. Read only (client/notes-seen.ts). */
 export const LAST_SEEN_KEY = "follow-up.whats-new.seen";
+/** The newest version whose notes this device is done with. It only goes up (closed-notes-stay-closed). */
+export const NOTES_SEEN_KEY = "follow-up.whats-new.seen-up-to";
+/** The newest of a device's marks. `older` ones (LAST_SEEN_KEY) can hold a beta, which says nothing about a stable's notes. */
+export function highestSeen({ marks, older = [] }: { marks: readonly (string | null)[]; older?: readonly (string | null)[] }): string | null {
+  const known = [...marks, ...older.filter(v => v && !quietRelease(v))].filter((v): v is string => !!v && !!parseVersion(v));
+  return known.reduce<string | null>((a, b) => a && compareVersions(a, b) >= 0 ? a : b, null);
+}
 /**
  * The device's "seen" version for What's new: the device document on 0.16 once it loads (the phone included), else
  * localStorage on web and desktop, else the host's record. undefined while the device document is still loading: no

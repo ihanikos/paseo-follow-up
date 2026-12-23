@@ -454,11 +454,18 @@ First, pick where it lives:
 - **What's new opens after every stable update.** The rule: What's new opens after a stable update that brings new release notes, unless the switch is off; betas never do (only
   stables carry notes). New notes means a CHANGELOG.md section newer than the version that device last saw; with none,
   no sheet. `whatsNew()` in `shared/changelog.ts` is the one place it lives. The sheet opens once per device (an rc,
-  a minor's as much as a major's, carries its version's section and counts as its release; betas stay quiet). A first install, onboarding and a downgrade are recorded quietly too. Settings → General's **Show What's new after updates**
+  a minor's as much as a major's, carries its version's section and counts as its release; betas stay quiet). A first install, onboarding and a downgrade are quiet too. Settings → General's **Show What's new after updates**
   switch (`enable_whats_new` in `updates.json`, default on; agents: `updates_status`, `set_updates`) turns it off:
   each update is then recorded as seen without the sheet, so turning it back on never brings old notes, and Home's
   footer and Release notes still open it by hand. The invariant is `whats-new-after-every-stable-update`, with a grid
   test in `tests/update-announcements.test.ts`. Home's "Updated to X · What's new" needs notes of X's own.
+- **Closed notes stay closed on a device, whichever host shows them** (`closed-notes-stay-closed`,
+  `client/notes-seen.ts`). The device keeps one mark for every host the app shows: the newest version whose notes it is
+  done with (`NOTES_SEEN_KEY`). It only goes up, so a host on an older version, or a downgrade, never brings notes
+  back; betas leave it alone, so a beta on one host doesn't hide a stable's notes on another. Follow-up up to 2.10.1
+  set `LAST_SEEN_KEY` to whatever its host ran, up or down, and a host still on one of those keeps doing it, so that
+  key is only read. The mark and the open window are also the page's, since each host's copy of Follow-up is its own
+  module: two copies open one window, and closing it holds in both at once.
 - **Home announces every newer stable in Tell me mode.** `announcesUpdate(from, to)` decides the
   "Follow-up X is available" line for major, minor and patch releases, including a beta to its stable release.
   Prereleases stay in Settings → General. First installs, unchanged versions and downgrades get no available-update

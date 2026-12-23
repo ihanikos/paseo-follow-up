@@ -7,7 +7,7 @@ import {
   writeCategory, writeHomeGroupOpen, localViewStorage, setViewStatus, type KeyValue,
 } from "../shared/settings-nav";
 import { documentBackend, seedValues, viewDefinition, VIEW_SCHEMA } from "../client/view-store";
-import { deviceSeenFrom, LAST_SEEN_KEY } from "../shared/changelog";
+import { deviceSeenFrom, LAST_SEEN_KEY, NOTES_SEEN_KEY } from "../shared/changelog";
 
 /**
  * view-state-is-per-device-settings-are-per-host (2026-11-13, Paseo 0.16 plan #11). View state (the settings category,
@@ -38,7 +38,7 @@ test("view-state-is-per-device-settings-are-per-host: home_sort stays in the hos
 });
 
 test("view-state-is-per-device-settings-are-per-host: which keys are view state", () => {
-  for (const key of [CATEGORY_KEY, collapseKey("reviewers"), homeFoldKey("quiet"), homeFoldKey("waiting"), LAST_SEEN_KEY]) assert.ok(isViewKey(key), key);
+  for (const key of [CATEGORY_KEY, collapseKey("reviewers"), homeFoldKey("quiet"), homeFoldKey("waiting"), LAST_SEEN_KEY, NOTES_SEEN_KEY]) assert.ok(isViewKey(key), key);
   for (const key of [homeFoldKey("needs"), "follow-up.home.sort", "follow-up.pending-answers", "other.key"]) assert.ok(!isViewKey(key), key);
 });
 
