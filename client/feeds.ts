@@ -15,7 +15,7 @@ import type { z } from "zod";
  * costs what a refusing one does (the store's own poll, retries backing off to 30 s), not a read every second.
  * A websocket reconnect is the host's: it replays open subscriptions itself.
  */
-export type Feed = { readonly live: boolean; stop(): void };
+export type Feed = { readonly live: boolean; stop(): void; /** Subscribes again at once, so the worker sends its first value: the store missed an event. */ resubscribe(): void };
 
 export const FEED_RETRY_FAST = 15;
 export const FEED_STEADY_MS = 30_000;
@@ -68,6 +68,12 @@ export function openFeed<I extends z.ZodType, E extends z.ZodType>(
   start();
   return {
     get live() { return live; },
+    resubscribe() {
+      if (stopped || !handle) return;
+      const old = handle; handle = null;
+      unsteady(); start(); // a new generation: nothing the old subscription sends counts any more
+      try { old(); } catch { /* already gone */ }
+    },
     stop() { stopped = true; unsteady(); if (retry) clearTimeout(retry); try { handle?.(); } catch { /* already gone */ } handle = null; },
   };
 }

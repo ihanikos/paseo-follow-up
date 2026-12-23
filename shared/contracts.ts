@@ -886,7 +886,7 @@ export const workspacesFeed = subscription("follow.workspaces-feed", lazySchema(
   lazySchema(() => z.object({ revision: z.number(), since: z.number().optional(), full: z.boolean(), workspaces: z.array(listEntrySchema), patches: z.array(entryPatchSchema).optional(), removed: z.array(z.string()), reads: readStampsSchema.optional(), error: z.string().nullable(), fingerprint: z.string().optional() })));
 export const inboxFeed = subscription("follow.inbox-feed", lazySchema(() => z.object({})), inboxListRpc.output);
 /** Home's extras: priorities, the ranker, the Overseer and the usage meters (without the worker's live resources). */
-export const homeFeed = subscription("follow.home-feed", lazySchema(() => z.object({})), lazySchema(() => z.object({
+export const homeValueSchema = lazySchema(() => z.object({
   priorities: prioritiesRpc.output.shape.items, rank: rankStatusSchema, overseer: overseerStatusSchema,
   usage: usageSchema.nullable(),
   /** False when Smart Session's data directory can't be watched: the client reads usage once a minute instead. */
@@ -911,7 +911,19 @@ export const homeFeed = subscription("follow.home-feed", lazySchema(() => z.obje
   helperOnly: z.array(z.string().max(200)).max(SCALE.helperWorkspaces).optional(),
   /** The installed version, so a reconnected or reloaded app refetches what it read for the old one (invariant 198). */
   version: z.string().max(64).optional(),
-})));
+  /** On a value for a client that asked for parts (`patch`): 0, the count its parts go on from. */
+  seq: z.number().optional(),
+}));
+/** What moved since the last event (shared/home-parts.ts, home-feed-sends-what-moved): fields, and rows of a long list by id. */
+const homePartSchema = lazySchema(() => z.object({
+  part: z.literal(true), seq: z.number(), fields: homeValueSchema.partial(), gone: z.array(z.string()),
+  rows: z.object({
+    context: z.object({ set: z.array(contextRequestSchema), gone: z.array(z.string()) }).optional(),
+    notes: z.object({ set: z.array(sentNoteSchema), gone: z.array(z.string()) }).optional(),
+  }),
+}));
+/** `patch`: the client applies parts. An older worker ignores it and sends whole values; an older client never asks. */
+export const homeFeed = subscription("follow.home-feed", lazySchema(() => z.object({ patch: z.boolean().optional() })), lazySchema(() => z.union([homePartSchema, homeValueSchema])));
 export const displayFeed = subscription("follow.display-feed", lazySchema(() => z.object({})), lazySchema(() => z.object({ status: z.string(), revision: z.string().optional(), values: z.unknown().optional() })));
 /**
  * The PR stats page's feed for one repository: its sync status, pushed when a run ends or a setting changes. While it
