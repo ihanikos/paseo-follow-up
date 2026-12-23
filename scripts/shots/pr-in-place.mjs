@@ -180,14 +180,7 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
     await panelOf(page).getByRole("textbox", { name: "Your comment" }).waitFor({ state: "hidden" });
     check(await panelOf(page).isVisible(), "Esc in the panel's field closed the panel");
     const heard = await page.evaluate(() => window.__heard); check(!heard.length, `the page behind the panel heard Esc's ${heard.join(" and ")}`);
-    // Another screen opened over it, then Back: the panel's history entry is there only with its panel.
-    const from = (await place(page)).path;
-    await visible(page.getByText("Pull requests", { exact: true })).click();
-    await page.waitForFunction(p => location.pathname !== p, from, { timeout: 20_000 }); await page.waitForTimeout(900);
-    await page.goBack(); await about(page).waitFor({ timeout: 30_000 }); await page.waitForTimeout(900);
-    const back = { path: (await place(page)).path, entry: await page.evaluate(() => !!history.state?.followUpPrPanel), panel: await panelOf(page).isVisible() };
-    check(back.path === from && back.entry === back.panel, `Back to the screen left with its panel open: ${JSON.stringify(back)}`);
-    results.push({ shot: "keys", ok: true, back });
+    results.push({ shot: "keys", ok: true });
   }, { noWide: true });
 
   // Reading on beside the PR: a scroll made with the wheel while it is open is the developer's, and every way out keeps it.
@@ -280,7 +273,11 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
     check(!await panelOf(page).isVisible(), "the panel came along to the next screen");
     await page.goBack(); await about(page).waitFor({ timeout: 30_000 });
     check((await place(page)).path === from, "Back after leaving did not return to Home");
-    results.push({ shot: "leave", ok: true });
+    // The panel's history entry is there only with its panel: no Back to press twice.
+    await page.waitForTimeout(900);
+    const back = { path: (await place(page)).path, entry: await page.evaluate(() => !!history.state?.followUpPrPanel), panel: await panelOf(page).isVisible() };
+    check(back.path === from && back.entry === back.panel, `Back to the screen left with its panel open: ${JSON.stringify(back)}`);
+    results.push({ shot: "leave", ok: true, back });
   }, { noWide: true });
 
   await shoot("pr-in-place-2000", { width: 2000, height: 1100 }, "light", async page => {
