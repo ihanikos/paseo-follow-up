@@ -1,8 +1,9 @@
 95. **A taken issue is not a suggestion** (`a-taken-issue-is-not-a-suggestion`). One predicate decides whether an issue
    already has a workspace, `issueWorkspaces` (`shared/issue-workspace.ts`): a live (unarchived) workspace that links it,
    or one tracking a PR whose branch or title names its key as a whole token, the PR's workspace first, then the most
-   recently active. The worker builds it once per read from state it already holds (`issueHolders`, `takenIssues`), so
-   invariant 94 still holds. Every surface that offers to start work from an issue reads it: New's list and its
+   recently active. Of two Linear organizations' issues with one key, a workspace whose link names the organization has
+   only that one's (invariant 1228). The worker builds it once per read from state it already holds (`issueHolders`,
+   `takenIssues`), so invariant 94 still holds. Every surface that offers to start work from an issue reads it: New's list and its
    preselection (a taken issue folds into "N issues already have a workspace" and ↵ opens its workspace), dispatch's
    `existing` (paste, preview, the `dispatch` dry run), `dispatch_sources`' `taken`, Needs you's raised issues
    (`raisedNeeds`), Compass's suggestions (`suggestions`: Nobody's on it, New's My issues, the brief) and the brief's
