@@ -5,7 +5,7 @@ import { serverIdFrom } from "./send-to-paseo";
 
 // The worker serves one daemon. Avoid reading its identity on every discovery tick.
 let fileServerId: string | null = null;
-async function localServerId(): Promise<string | null> {
+export async function localServerId(): Promise<string | null> {
   const configured = process.env.PASEO_SERVER_ID?.trim();
   if (configured) return configured;
   return fileServerId ??= await serverIdFrom(process.env.PASEO_HOME ?? join(homedir(), ".paseo"))();
