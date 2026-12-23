@@ -327,13 +327,14 @@ function useHost(frame: { current: unknown }, room: boolean, on: boolean) {
     return () => w.removeEventListener("keydown", escape, true);
   }, [!mine || mine.sheet]); // eslint-disable-line react-hooks/exhaustive-deps
   // A surface Paseo hides without unmounting hides the panel inside it. One drawn over the page (a Layer, a sheet, its
-  // owner's own dialog) would stay over whatever is shown next, so it closes.
+  // owner's own dialog) would stay over whatever is shown next, so it closes. Told by its size, which a hidden box loses:
+  // an IntersectionObserver says nothing of a chat row that was scrolled off before its tab was hidden.
   const inView = !!place && !place.layer;
   useEffect(() => {
-    const IO = (globalThis as { IntersectionObserver?: new (f: () => void) => { observe(n: unknown): void; disconnect(): void } }).IntersectionObserver;
+    const RO = (globalThis as { ResizeObserver?: new (f: () => void) => { observe(n: unknown): void; disconnect(): void } }).ResizeObserver;
     const f = host.frame();
-    if (!mine || !web || !IO || !f) return;
-    const o = new IO(() => { if (open?.host === host && !inView && !shown(host.frame())) dropPanel(); });
+    if (!mine || !web || !RO || !f) return;
+    const o = new RO(() => { if (open?.host === host && !inView && !shown(host.frame())) dropPanel(); });
     o.observe(f);
     return () => o.disconnect();
   }, [!mine, host, inView]); // eslint-disable-line react-hooks/exhaustive-deps

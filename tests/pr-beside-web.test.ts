@@ -7,7 +7,7 @@ import { act, create, createElement, theme, type Rendered } from "./support/rend
 
 const { Platform } = await import("./support/native/react-native.mjs" as string);
 Platform.OS = "web";
-const { useEffect, useRef } = await import("react");
+const { useEffect, useRef, useState } = await import("react");
 const { displayValues, publishDisplay } = await import("../client/display-store");
 const { dockPlace } = await import("../shared/pr-panel");
 publishDisplay({ ...displayValues(), enable_pr_beside: true } as never);
@@ -20,8 +20,8 @@ class Page {
   /** What the router heard: a pop the panel kept to itself never reaches it. */
   routed: string[] = [];
   innerWidth = 1440;
-  /** Told when a view's box comes or goes, as Paseo hides a tab it keeps mounted. */
-  seen = new Set<() => void>(); IntersectionObserver: unknown;
+  /** The page's observers, each told only of a change in what it watches, as a real one is: on screen or not, or the size. */
+  watched = new Set<{ of: () => unknown; last: unknown; tell: () => void }>(); IntersectionObserver: unknown; ResizeObserver: unknown;
   document = { activeElement: null, querySelectorAll: () => [] };
   history: { readonly state: Entry["state"]; pushState(s: Entry["state"], t: string, u: string): void; back(): void };
   location: { readonly href: string };
@@ -29,40 +29,59 @@ class Page {
     const self = this;
     this.history = { get state() { return self.entries[self.at]!.state; }, pushState(state, _t, href) { self.entries = [...self.entries.slice(0, self.at + 1), { state, href }]; self.at++; },
       /* a browser goes back a moment later, from wherever the page is by then */ back() { setTimeout(() => { if (!self.at) return; self.at--; self.fire("popstate"); }, 5); } };
-    this.IntersectionObserver = class { constructor(readonly f: () => void) {} observe() { self.seen.add(this.f); } disconnect() { self.seen.delete(this.f); } };
+    const observer = (of: (at: At) => unknown) => class {
+      mine: { of: () => unknown; last: unknown; tell: () => void }[] = [];
+      constructor(readonly tell: () => void) {}
+      observe(n: { at: At }) { const w = { of: () => of(n.at), last: of(n.at), tell: this.tell }; this.mine.push(w); self.watched.add(w); }
+      disconnect() { for (const w of this.mine) self.watched.delete(w); }
+    };
+    this.IntersectionObserver = observer(at => !at.hidden && !at.scrolledOff);
+    this.ResizeObserver = observer(at => at.hidden ? 0 : at.width);
     this.location = { get href() { return self.entries[self.at]!.href; } };
   }
   addEventListener(t: string, f: Listener) { (this.listeners.get(t) ?? this.listeners.set(t, new Set()).get(t)!).add(f); }
   removeEventListener(t: string, f: Listener) { this.listeners.get(t)?.delete(f); }
   fire(type: string, more: object = {}) { let stopped = false; for (const f of [...this.listeners.get(type) ?? []]) { f({ ...more, type, stopImmediatePropagation() { stopped = true; } }); if (stopped) return; } if (type === "popstate") this.routed.push(this.location.href); }
+  /** The page laid out again: every observer whose view changed hears it. */
+  layout() { for (const w of [...this.watched]) { const now = w.of(); if (now !== w.last) { w.last = now; w.tell(); } } }
   navigate(href: string) { this.history.pushState({ id: href }, "", href); }
 }
 const tick = (ms = 20) => act(async () => { await new Promise(r => setTimeout(r, ms)); });
 
-type At = { left: number; width: number; hidden?: boolean };
+type Surface = "view" | "beside" | "dialog";
+type PanelContent = Parameters<typeof import("../client/pr-panel").openPanel>[0];
+type At = { left: number; width: number; hidden?: boolean; scrolledOff?: boolean };
 /** A scroller in the view, and the view's root holding it. */
 const scroller = (top: number) => ({ scrollTop: top, scrollLeft: 0 });
 const rootOf = (scrollers: unknown[], at: At = { left: 0, width: 1160 }) => ({ at, isConnected: true, getClientRects: () => at.hidden ? [] : [1], getBoundingClientRect: () => at.hidden ? { left: 0, right: 0, top: 0, width: 0 } : { left: at.left, right: at.left + at.width, top: 0, width: at.width }, contains: () => false, querySelectorAll: () => scrollers, compareDocumentPosition: () => 0, focus() {}, addEventListener() {}, removeEventListener() {} });
 
 /** Runs `body` on a fresh page; each `copy()` is one host's Follow-up, its own module, with a view on screen. */
 let copies = 0;
-async function onPage(body: (page: Page, copy: (scrollers?: unknown[], at?: At) => Promise<{ panel: typeof import("../client/pr-panel"); shown(): number; view: Rendered; also(scrollers: unknown[]): Promise<void>; resize(width: number): Promise<void>; hide(on: boolean): Promise<void> }>) => Promise<void>) {
+async function onPage(body: (page: Page, copy: (scrollers?: unknown[], at?: At, as?: Surface) => Promise<{ panel: typeof import("../client/pr-panel"); shown(): number; view: Rendered; also(scrollers: unknown[]): Promise<void>; resize(width: number): Promise<void>; hide(on: boolean): Promise<void>; scrollOff(): Promise<void>; dialog(content: PanelContent): Promise<void> }>) => Promise<void>) {
   const page = new Page(); const g = globalThis as Record<string | symbol, unknown>;
-  const put = ["addEventListener", "removeEventListener", "innerWidth", "document", "history", "location", "IntersectionObserver"] as const;
+  const put = ["addEventListener", "removeEventListener", "innerWidth", "document", "history", "location", "IntersectionObserver", "ResizeObserver"] as const;
   const was = put.map(k => Object.getOwnPropertyDescriptor(g, k));
   for (const k of put) { const v = page[k] as unknown; Object.defineProperty(g, k, { configurable: true, writable: true, value: typeof v === "function" ? (v as () => void).bind(page) : v }); }
   delete g[Symbol.for("paseo-follow-up.pr-panel")];
   const views: Rendered[] = [];
   try {
-    await body(page, async (scrollers = [], at: At = { left: 0, width: 1160 }) => {
+    await body(page, async (scrollers = [], at: At = { left: 0, width: 1160 }, as: Surface = "view") => {
       const panel = await import(`../client/pr-panel?copy=${++copies}` as string) as typeof import("../client/pr-panel");
-      let laid!: (width: number) => void;
-      function Surface({ root }: { root: ReturnType<typeof rootOf> }) { const frame = useRef(root); const room = panel.usePrRoom(frame, theme); laid = room.onLayout!; return createElement("View", { testID: "surface", content: room.content }, room.panel as never); }
-      const mount = async (within: unknown[]) => { let view!: Rendered; await act(async () => { view = create(createElement(Surface, { root: rootOf(within, within === scrollers ? at : undefined) }), { createNodeMock: (el: { props: { testID?: string } }) => el.props.testID === "follow-up-pr-panel" ? { getClientRects: () => at.hidden ? [] : [1], contains: () => false, focus() {} } : null }); }); views.push(view); return view; };
+      let laid: (width: number) => void = () => undefined, setDialog!: (c: PanelContent | null) => void;
+      function Surface({ root }: { root: ReturnType<typeof rootOf> }) { const frame = useRef(root); const room = panel.usePrRoom(frame, theme); laid = room.onLayout!; return createElement("View", { testID: "surface", content: room.content }, room.panel as never, createElement(Owner, null)); }
+      /** A chat row, the pill's popover or the sidebar: no KeyboardRoom of its own, the panel's host beside its content. */
+      function Beside() { return createElement("View", { testID: "surface" }, createElement(panel.PrPanelHost, { theme })); }
+      /** A workspace's PR in its owner's own dialog (a small window). */
+      function Owner() {
+        const [c, set] = useState<PanelContent | null>(null); setDialog = set;
+        const slot = panel.usePanelSlot(c ? "example/app#142" : null, "", c?.draw ?? (() => null), () => set(null));
+        return c && !slot ? c.draw({ width: 390, sheet: true, onClose: () => set(null) }) as never : null;
+      }
+      const mount = async (within: unknown[]) => { let view!: Rendered; await act(async () => { const root = rootOf(within, within === scrollers ? at : undefined); view = create(as === "beside" ? createElement(Beside, null) : createElement(Surface, { root }), { createNodeMock: (el: { props: { testID?: string; style?: { display?: string } } }) => el.props.style?.display === "none" ? { parentElement: root } : el.props.testID === "follow-up-pr-panel" ? { getClientRects: () => at.hidden ? [] : [1], contains: () => false, focus() {} } : null }); }); views.push(view); return view; };
       const view = await mount(scrollers);
       // `also`: another view of the same copy, on screen beside the first. `resize`: the first view gets another width.
-      return { panel, view, also: async within => { const first = laid; await mount(within); laid = first; }, resize: width => act(async () => { at.width = width; laid(width); }),
-        hide: on => act(async () => { at.hidden = on; laid(on ? 0 : at.width); for (const f of [...page.seen]) f(); }), shown: () => view.root.findAll(n => n.type === "View" && n.props.testID === "follow-up-pr-panel").length };
+      return { panel, view, also: async within => { const first = laid; await mount(within); laid = first; }, resize: width => act(async () => { at.width = width; laid(width); page.layout(); }), dialog: c => act(async () => { setDialog(c); }),
+        hide: on => act(async () => { at.hidden = on; laid(on ? 0 : at.width); page.layout(); }), scrollOff: () => act(async () => { at.scrolledOff = true; page.layout(); }), shown: () => view.root.findAll(n => n.type === "View" && n.props.testID === "follow-up-pr-panel").length };
     });
   } finally {
     await act(async () => { for (const v of views) v.unmount(); }); await tick(450);
@@ -228,26 +247,29 @@ test("a view that goes away with no other screen opening takes the panel's histo
  * A panel that is there still is the one that was opened: nothing in it starts over.
  */
 type Place = "docked" | "floating" | "layer" | "sheet" | "hidden" | "closed";
-const OPENED: Record<string, { at: At; window?: number; place: Place; then: Record<string, Place> }> = {
+const IN_VIEW = { hidden: "hidden", "scrolled off, then hidden": "hidden", "hidden, then Back": "hidden" } as const;
+/** Whatever width its view gets, a panel over the page stays as it is, and it ends once the view is hidden. */
+const OVER = (p: Place) => ({ wider: p, narrower: p, "under 416 px": p, "scrolled off": p, hidden: "closed", "scrolled off, then hidden": "closed", "hidden, then shown": "closed", "hidden, then Back": "closed" } as const);
+const OPENED: Record<string, { at: At; as?: Surface; window?: number; place: Place; then: Record<string, Place> }> = {
   "docked": { at: { left: 0, width: 1160 }, place: "docked",
-    then: { wider: "docked", narrower: "floating", "under 416 px": "floating", hidden: "hidden", "hidden, then shown": "docked", "hidden, then Back": "hidden" } },
+    then: { ...IN_VIEW, wider: "docked", narrower: "floating", "under 416 px": "floating", "scrolled off": "docked", "hidden, then shown": "docked" } },
   "floating in the view": { at: { left: 0, width: 700 }, place: "floating",
-    then: { wider: "docked", narrower: "floating", "under 416 px": "floating", hidden: "hidden", "hidden, then shown": "floating", "hidden, then Back": "hidden" } },
-  "in a layer beside the view": { at: { left: 500, width: 400 }, place: "layer",
-    then: { wider: "layer", narrower: "layer", "under 416 px": "layer", hidden: "closed", "hidden, then shown": "closed", "hidden, then Back": "closed" } },
-  "in a layer over the page": { at: { left: 0, width: 300 }, place: "layer",
-    then: { wider: "layer", narrower: "layer", "under 416 px": "layer", hidden: "closed", "hidden, then shown": "closed", "hidden, then Back": "closed" } },
-  "as a sheet": { at: { left: 0, width: 700 }, window: 700, place: "sheet",
-    then: { wider: "sheet", narrower: "sheet", "under 416 px": "sheet", hidden: "closed", "hidden, then shown": "closed", "hidden, then Back": "closed" } },
+    then: { ...IN_VIEW, wider: "docked", narrower: "floating", "under 416 px": "floating", "scrolled off": "floating", "hidden, then shown": "floating" } },
+  "in a layer beside the view": { at: { left: 500, width: 400 }, place: "layer", then: OVER("layer") },
+  "in a layer over the page": { at: { left: 0, width: 300 }, place: "layer", then: OVER("layer") },
+  "from a chat row, the pill or the sidebar": { at: { left: 0, width: 700 }, as: "beside", place: "layer", then: OVER("layer") },
+  "as a sheet": { at: { left: 0, width: 700 }, window: 700, place: "sheet", then: OVER("sheet") },
+  "as a sheet, from a chat row": { at: { left: 0, width: 700 }, as: "beside", window: 700, place: "sheet", then: OVER("sheet") },
+  "as its owner's dialog": { at: { left: 0, width: 700 }, as: "dialog", window: 700, place: "sheet", then: OVER("sheet") },
 };
 const ENDS = ["the view unmounts", "another view opens a PR", "Close", "Esc", "Back"];
-for (const [how, { at, window: innerWidth, place, then }] of Object.entries(OPENED)) test(`a panel opened ${how}: what each thing that happens next does to it`, async () => {
+for (const [how, { at, as, window: innerWidth, place, then }] of Object.entries(OPENED)) test(`a panel opened ${how}: what each thing that happens next does to it`, async () => {
   await onPage(async (page, copy) => {
     if (innerWidth) (globalThis as { innerWidth?: number }).innerWidth = innerWidth;
     for (const [next, want] of [...Object.entries(then), ...ENDS.map(e => [e, "closed"] as const)]) {
       const cell = `${how}, ${next}`, was = { ...at }; let mounts = 0, onClose!: () => void;
       function Body(_: { sheet: boolean }) { useEffect(() => { mounts++; }, []); return null; }
-      const { panel, view, also, resize, hide } = await copy([], was);
+      const { panel, view, also, resize, hide, scrollOff, dialog } = await copy([], was, as);
       const where = (): Place => {
         const body = view.root.findAll(n => (n.type as unknown) === Body)[0];
         if (!body) return "closed";
@@ -256,16 +278,17 @@ for (const [how, { at, window: innerWidth, place, then }] of Object.entries(OPEN
         if (was.hidden) return "hidden";
         return view.root.findAll(n => n.props.testID === "surface")[0]!.props.content ? "docked" : "floating";
       };
-      await act(async () => { panel.openPanel({ label: "Pull request #142", draw: p => { onClose = p.onClose; return createElement(Body, { sheet: p.sheet }); } }); });
+      const pr: PanelContent = { label: "Pull request #142", draw: p => { onClose = p.onClose; return createElement(Body, { sheet: p.sheet }); } };
+      if (as === "dialog") await dialog(pr); else await act(async () => { panel.openPanel(pr); });
       assert.equal(where(), place, `${how}: opened`);
       const back = async () => { page.history.back(); await tick(); };
       const does: Record<string, () => Promise<unknown>> = {
         wider: () => resize(Math.max(1160, at.width + 240)), narrower: () => resize(at.width - (at.width > 700 ? 460 : 40)), "under 416 px": () => resize(280),
-        hidden: () => hide(true), "hidden, then shown": async () => { await hide(true); await hide(false); }, "hidden, then Back": async () => { await hide(true); await back(); },
+        "scrolled off": scrollOff, "scrolled off, then hidden": async () => { await scrollOff(); await hide(true); }, hidden: () => hide(true), "hidden, then shown": async () => { await hide(true); await hide(false); }, "hidden, then Back": async () => { await hide(true); await back(); },
         "the view unmounts": () => act(async () => { view.unmount(); }),
         "another view opens a PR": async () => { await also([]); await open(panel, "Pull request #215"); },
         Close: () => act(async () => { onClose(); }),
-        // A sheet is the host's own modal, whose Esc is its Close.
+        // A sheet and a dialog are the host's own modal, whose Esc is its Close.
         Esc: () => act(async () => { if (place === "sheet") onClose(); else page.fire("keydown", { key: "Escape", target: null, preventDefault() {} }); }),
         Back: back,
       };
