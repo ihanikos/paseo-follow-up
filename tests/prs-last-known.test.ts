@@ -56,11 +56,11 @@ test("a-click-draws-in-its-frame: the page's read is kept small, without the act
   withStorage(t);
   const kept = await import("../client/prs-kept");
   const base = await baseView(t, Array.from({ length: 60 }, (_, i) => node(7000 + i)));
-  const view: PrInboxView = { ...base, boot: "w9", reading: true, error: "rate limited", waitUntil: Date.now() + 60_000,
+  const view: PrInboxView = { ...base, boot: "w9", reading: true, readingKeys: [KEY], error: "rate limited", waitUntil: Date.now() + 60_000,
     outcomes: { [KEY]: { action: "merge", state: "running", result: "", at: NOW, batch: "b7" } } };
   const small = kept.keptPrsView(view);
   assert.deepEqual(small.outcomes, {}, "no outcome: a kept copy never runs or settles a batch");
-  assert.equal(small.boot, undefined); assert.equal(small.reading, undefined);
+  assert.equal(small.boot, undefined); assert.equal(small.reading, undefined); assert.equal(small.readingKeys, undefined);
   assert.equal(small.error, null, "a past read's error never stands in for the copy's age");
   assert.equal(small.waitUntil, null);
   assert.deepEqual(small.prs, view.prs, "every row as drawn");
