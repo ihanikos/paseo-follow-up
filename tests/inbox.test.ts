@@ -882,6 +882,48 @@ test("D3: an answer clears the permission from the entry it was recorded on", as
     } finally { await done(); }
   });
 });
+test("D3: a delegated child's ask gives way to its later turns exactly as a plain agent's does", async t => {
+  const edit = [{ type: "tool_call", name: "Edit", status: "completed", detail: { type: "edit", filePath: "a.ts" } }], talk = [{ type: "assistant_message", text: "Noted" }];
+  const flows: Record<string, [("done" | null), unknown[], string | null][]> = {
+    "a changing turn, then done": [[null, edit, null], ["done", talk, null]],
+    "one changing turn that ends in done (F7)": [["done", edit, "Confirm the staging deployment"]],
+    "turns that change nothing": [[null, talk, "Confirm the staging deployment"], ["done", talk, "Confirm the staging deployment"]],
+  };
+  for (const kind of ["plain", "local", "remote"]) for (const [name, turns] of Object.entries(flows)) await t.test(`${kind}: ${name}`, async () => {
+    let now = Date.parse(at(1)), call: { kind: string; ask: string } | null = { kind: "action", ask: "Confirm the staging deployment" }, items: unknown[] = edit, turnId = "t0";
+    const child = agent({ ...childEvent, ...kind === "plain" ? { parentAgentId: null } : { parentServerId: "host-a" } });
+    const briefs: BriefHost = { sink: async () => {}, pr: async () => null, call: async () => call && { at: now, turnId, call } as never };
+    const { inbox, done } = await service([child, ...kind === "local" ? [agent({ id: "parent" })] : []], { briefs, now: () => now,
+      directory: { serverId: async () => "host-b", workspaces: async () => [{ id: childEvent.workspaceId, name: "B" }], turnItems: async () => items } });
+    const asks = async () => { await inbox.refreshDirectory(); const { rows } = await inbox.list(); return [childNeeds(rows), rows.find(r => r.brief?.state === "open" && r.brief.source === "agent" && r.brief.kind !== "done")?.brief?.ask ?? null]; };
+    try {
+      await mark(inbox);
+      await inbox.turnEnded(child, { kind: "completed" }, turnId);
+      assert.deepEqual(await asks(), [1, "Confirm the staging deployment"]);
+      for (const [i, [stated, work, left]] of turns.entries()) {
+        now += 60_000; turnId = `t${i + 1}`; call = stated && { kind: stated, ask: "Nothing needed" }; items = work;
+        await inbox.turnStarted(child, turnId);
+        await inbox.turnEnded(child, { kind: "completed" }, turnId);
+        assert.deepEqual(await asks(), [left ? 1 : 0, left], `after ${turnId}`);
+      }
+      if (!turns.at(-1)![2]) assert.deepEqual(needs((await inbox.store.snapshot()).entries.child), [], "nothing is left on the entry");
+    } finally { await done(); }
+  });
+});
+test("D3: an ask from before a delegated child's last brief stays settled when the worker starts", async () => {
+  const child = agent({ ...childEvent, requiresAttention: true, attentionReason: "finished", attentionTimestamp: at(5) });
+  const briefs: BriefHost = { sink: async () => {}, pr: async () => null, call: async () => ({ at: Date.parse(at(1)), turnId: "t1", call: { kind: "action", ask: "Confirm the staging deployment" } }) };
+  let now = Date.parse(at(2));
+  const { inbox, done } = await service([agent({ id: "parent" }), child], { briefs, now: () => now });
+  try {
+    await mark(inbox);
+    await inbox.turnEnded(child, { kind: "completed" }, "t1");
+    await inbox.act({ action: "sign_off", agentIds: ["child"] });
+    now = Date.parse(at(6));
+    await inbox.start();
+    assert.deepEqual(needs((await inbox.store.snapshot()).entries.child), []);
+  } finally { await done(); }
+});
 test("D3: an answer after a worker restart clears the permission from its parent or from the agent itself", async t => {
   for (const [on, parentAgentId] of [["main", "main"], ["sub", null]] as const) await t.test(on, async () => {
     const dir = fileTempDir("inbox-");
