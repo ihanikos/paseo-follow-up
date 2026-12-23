@@ -42,17 +42,20 @@ export function dockPlace(w: number, column: Span | null): Dock | null {
 }
 
 export type Float = { left: number; width: number };
+/** The panel beside `b`, right of it when it fits there; null with no room on either side. */
+export function besidePlace(b: Span, view: number): Float | null {
+  const right = view - b.right - 2 * GAP, left = b.left - 2 * GAP;
+  if (right >= PANEL_MIN) return { left: b.right + GAP, width: Math.min(right, PANEL_MAX) };
+  const width = Math.min(left, PANEL_MAX);
+  return left >= PANEL_MIN ? { left: b.left - GAP - width, width } : null;
+}
 /**
  * The panel floating beside a surface too narrow to dock in (the side panel, the sidebar, the pill, a chat card, a
  * dialog). `boxes` are the opener's ancestors, inner first: it stands beside the widest one that leaves room, right of
  * it when it fits there. With no room beside any, the window's right edge.
  */
 export function floatPlace(boxes: readonly Span[], view: number): Float {
-  for (const b of [...boxes].reverse()) {
-    const right = view - b.right - 2 * GAP, left = b.left - 2 * GAP;
-    if (right >= PANEL_MIN) return { left: b.right + GAP, width: Math.min(right, PANEL_MAX) };
-    if (left >= PANEL_MIN) { const width = Math.min(left, PANEL_MAX); return { left: b.left - GAP - width, width }; }
-  }
+  for (const b of [...boxes].reverse()) { const at = besidePlace(b, view); if (at) return at; }
   const width = Math.min(PANEL_MIN + 80, view - 2 * GAP);
   return { left: view - GAP - width, width };
 }

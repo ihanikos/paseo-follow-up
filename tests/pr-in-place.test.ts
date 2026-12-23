@@ -146,6 +146,36 @@ test("a Cmd-click on a daily message's line opens the browser, and a plain press
   }, view);
 });
 
+test("a Cmd-click on Needs you's Open, a brief's Open PR and a row's PR chip opens the browser, and a plain press opens the PR beside it", async () => {
+  const { opened } = await import("./support/native/plugin-client.mjs" as string) as { opened: string[] };
+  const { NeedsYouList } = await import("../client/needs-you");
+  const { BriefCard } = await import("../client/brief");
+  const { ChipLine, useRowChipActions } = await import("../client/row-chips");
+  const { briefSchema } = await import("../shared/brief");
+  const deps = { signOff() {}, openNext() {}, openAgent() {}, openPanel() {}, workspace: () => w };
+  const person = { kind: "person", key: "person:t1", taskKey: "t1", prKey: "example/app#142", review: false, part: true, title: "Part of the review feedback", detail: "", pr: { url: URL_OF(142), ref: "#142", label: "Open pull request #142" } };
+  const brief = briefSchema.parse({ id: "brief:a1", source: "agent", kind: "review", ask: "Look at the retry limit", at: new Date().toISOString(), workspaceId: w.id, questionIds: [], decisions: [], moves: [{ kind: "open_pr", label: "Open PR", prKey: "example/app#142", url: URL_OF(142), agentId: null }] });
+  const row = { key: "row", workspaceId: w.id, chips: { target: { kind: "brief", agentId: "main-agent", briefId: "b" }, chips: [{ kind: "openpr", label: "Open #142", url: URL_OF(142) }] } };
+  function Chips() { const onChip = useRowChipActions(null, () => undefined); return createElement(ChipLine, { s: row, theme, layout: "wide", onChip } as never); }
+  const sites: [string, unknown, RegExp][] = [
+    ["Needs you", createElement(NeedsYouList, { workspace: w, theme, compact: false, actions: {}, rows: [person] } as never), /Open #142/],
+    ["the brief", createElement(BriefCard, { item: { data: brief }, theme, layout: { compact: false }, agentId: "main-agent", deps } as never), /^Open PR/],
+    ["the chip", createElement(Chips, null), /^Open pull request #142/],
+  ];
+  for (const [name, view, label] of sites) await surface(async r => {
+    await draft(r);
+    // A chip draws once its line is measured.
+    await act(async () => { for (const n of r.root.findAll(x => typeof x.type === "string" && typeof x.props.onLayout === "function")) n.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 800, height: 24 } } }); });
+    // The control itself, as the app presses it: every layer between it and the link has to hand the press on.
+    const at = () => { const n = r.root.findAll(x => typeof x.type === "string" && typeof x.props.onPress === "function" && label.test(String(x.props.accessibilityLabel ?? "")))[0]; assert.ok(n, `${name} draws its control`); return n; };
+    const before = opened.length;
+    await act(async () => { at().props.onPress({ nativeEvent: { button: 0, metaKey: true } }); });
+    assert.equal(opened.length, before + 1, name); assert.match(opened.at(-1)!, /\/142$/, name); assert.equal(panels(r).length, 0, `${name}: the browser's`);
+    await act(async () => { at().props.onPress({ nativeEvent: { button: 0 } }); });
+    assert.equal(panels(r).length, 1, name); await closesBack(r);
+  }, view);
+});
+
 test("a PR's details and comments go to the host whose workspace tracks it, else the Assistant's host", async () => {
   const calls: string[] = [];
   const copy = (host: string, tracks: string[]) => ({ workspaceIds: () => [], subscribe: () => () => undefined, knownHost: () => host, open: () => undefined, tracksPr: (k: string) => tracks.includes(k),

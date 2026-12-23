@@ -63,8 +63,11 @@ test("the wrapper hovers through DOM events, reads through the page's read, and 
 
 test("every press that can open beside the view carries its event, so Cmd-click stays the browser's; hover previews don't wait for that choice", () => {
   for (const f of readdirSync(new URL("../client/", import.meta.url)).filter(f => f.endsWith(".tsx") && !/^pr-link/.test(f))) {
-    for (const line of src(`client/${f}`).split("\n")) for (const [, rest] of line.matchAll(/\bpressBeside\((.*)/g)) assert.match(rest!, /, (e|at)(\)|,)/, `client/${f}: ${line.trim().slice(0, 160)}`);
+    for (const line of src(`client/${f}`).split("\n")) for (const [, rest] of line.matchAll(/\bpress(?:Beside|Link)\((.*)/g)) assert.match(rest!, /, (e|at)(\)|,)/, `client/${f}: ${line.trim().slice(0, 160)}`);
   }
+  // The callbacks between a chip or a move and its press hand it on (each control passes its own press through).
+  assert.match(src("client/row-chips.tsx"), /onPress=\{e => \{[^\n]*onChip\(s, chip, e\); \}\}/);
+  assert.doesNotMatch(src("client/brief.tsx"), /onPress=\{\(\) => press\(m\)\}/);
   assert.match(src("client/question-context.tsx"), /<PrHover url=\{link\.url\}/);
 });
 

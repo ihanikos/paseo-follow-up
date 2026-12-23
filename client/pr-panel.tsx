@@ -6,7 +6,7 @@ import { PrLinkTheme, type PrRoom } from "./pr-link-seam";
 import type { Theme } from "./kit";
 import { isLight, raised } from "./theme";
 import { usePrsBeside } from "./display-store";
-import { dockPlace, floatPlace, COLUMN_MIN, PANEL_MIN, SHEET_BELOW, type Dock, type Float, type Span } from "../shared/pr-panel";
+import { besidePlace, dockPlace, floatPlace, COLUMN_MIN, PANEL_MIN, SHEET_BELOW, type Dock, type Float, type Span } from "../shared/pr-panel";
 
 /**
  * One PR, open beside what the developer was reading (invariant `a-pr-opens-beside-its-context`), once they chose it
@@ -265,16 +265,26 @@ function boxesOf(opener: El | null, root: El | null): Rect[] {
   for (let n = opener; n && n !== root; n = n.parentElement ?? null) { const b = n.getBoundingClientRect(); if (b.width) out.push(b); }
   return out;
 }
-type Placed = { id: number; at: string } & ({ dock: Dock } | { float: Float });
-function arrange(o: Open, view: number): { dock: Dock } | { float: Float } {
-  const frame = o.host.frame();
-  if (o.host.room && frame && (!o.opener || !o.opener.isConnected || frame.contains(o.opener))) {
-    const f = frame.getBoundingClientRect();
-    const column = o.opener ? boxesOf(o.opener, frame).filter(b => b.width >= COLUMN_MIN && b.width + PANEL_MIN <= f.width).at(-1) : undefined;
-    const dock = dockPlace(f.width, column ? { left: column.left - f.left, right: column.right - f.left } : null);
-    if (dock) return { dock };
+type Placed = { id: number; at: string; layer: boolean } & ({ dock: Dock } | { float: Float });
+/**
+ * Where the panel goes. `layer`: drawn in a Layer over the page, beside a surface that has no room of its own; else in
+ * its surface, docked or, too narrow for that, floating in it. The two are different places in the document, and a move
+ * between them would start the panel over, so the one it opened in (`was`) is its place until it closes.
+ */
+function arrange(o: Open, view: number, was: Placed | null): Pick<Placed, "layer"> & ({ dock: Dock } | { float: Float }) {
+  const frame = o.host.room ? o.host.frame() : null, f = frame?.getBoundingClientRect();
+  // Hidden with its tab: it keeps the place it comes back to.
+  if (was && !was.layer && !f?.width) return was;
+  const inside = !!frame?.contains(o.opener);
+  if (frame && f && (was ? !was.layer : inside || !o.opener?.isConnected)) {
+    const boxes = inside ? boxesOf(o.opener, frame) : [];
+    const column = boxes.filter(b => b.width >= COLUMN_MIN && b.width + PANEL_MIN <= f.width).at(-1);
+    const own = (b: Rect) => ({ left: b.left - f.left, right: b.right - f.left });
+    const dock = dockPlace(f.width, column ? own(column) : null);
+    if (dock) return { layer: false, dock };
+    if (was || !besidePlace(f, view)) return { layer: false, float: floatPlace(boxes.map(own), f.width) };
   }
-  return { float: floatPlace(boxesOf(o.opener, null), view) };
+  return { layer: true, float: floatPlace(boxesOf(o.opener, null), view) };
 }
 
 function useHost(frame: { current: unknown }, room: boolean, on: boolean) {
@@ -298,7 +308,7 @@ function useHost(frame: { current: unknown }, room: boolean, on: boolean) {
   const [placed, setPlaced] = useState<Placed | null>(null);
   // Measured from the view as it is without the panel, before the browser paints. The panel itself stays mounted where
   // it was meanwhile (`measuring`: the view under it lies as if it weren't docked), so a resize keeps its tab, scroll and focus.
-  useLayoutEffect(() => { if (mine && !mine.sheet && !mine.content.own) setPlaced({ id: mine.id, at, ...arrange(mine, view.width) }); }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => { if (mine && !mine.sheet && !mine.content.own) setPlaced(p => ({ ...arrange(mine, view.width, p?.id === mine.id ? p : null), id: mine.id, at })); }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
   const place = placed && mine && placed.id === mine.id && !mine.sheet && !mine.content.own ? placed : null;
   const measuring = !!place && place.at !== at;
   useEffect(() => (mine && place ? settle(mine) : undefined), [place?.at]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -334,11 +344,13 @@ export function usePrRoom(frame: { current: unknown }, theme: Theme | undefined)
   if (!mine || mine.content.own) return { onLayout };
   if (mine.sheet) return { onLayout, panel: <PrLinkTheme theme={theme}>{mine.content.draw({ width: 390, sheet: true, onClose: close })}</PrLinkTheme> };
   if (!place) return { onLayout };
-  if ("float" in place) return { onLayout, panel: <Floating theme={theme} open={mine} place={place.float} /> };
-  const d = place.dock;
+  if (place.layer && "float" in place) return { onLayout, panel: <Floating theme={theme} open={mine} place={place.float} /> };
+  // Docked or floating in the surface, it is the same element, so a resize across the two keeps all it holds.
+  const d = "dock" in place ? place.dock : null, width = "dock" in place ? place.dock.width : place.float.width;
   return {
-    onLayout, frame: { overflow: "clip" } as object, content: measuring ? undefined : { width: d.content, marginLeft: -d.shift },
-    panel: <PanelBox theme={theme} open={mine} style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: d.width, zIndex: 40, backgroundColor: theme.colors.surface0, borderLeftWidth: 1, borderLeftColor: theme.colors.border }} width={d.width} />,
+    onLayout, frame: { overflow: "clip" } as object, content: measuring || !d ? undefined : { width: d.content, marginLeft: -d.shift },
+    panel: <PanelBox theme={theme} open={mine} width={width} style={[{ zIndex: 40 }, "float" in place ? floating(theme, place.float)
+      : { position: "absolute", top: 0, bottom: 0, right: 0, width, backgroundColor: theme.colors.surface0, borderLeftWidth: 1, borderLeftColor: theme.colors.border }]} />,
   };
 }
 
@@ -394,19 +406,17 @@ export function usePanelSlot(key: string | null, label: string, draw: PanelDraw,
 }
 
 function Floating({ theme, open: o, place }: { theme: Theme; open: Open; place: Float }) {
-  const c = theme.colors;
-  return <Layer animationType="none">
-    <PanelBox theme={theme} open={o} width={place.width} floating style={{ position: "absolute", top: 8, bottom: 8, left: place.left, width: place.width, overflow: "hidden", borderRadius: 10, backgroundColor: isLight(c) ? c.surface0 : c.surface1, ...raised(c),
-      boxShadow: [(raised(c) as { boxShadow?: string }).boxShadow, `0px 12px 32px rgba(0, 0, 0, ${isLight(c) ? 0.14 : 0.45})`].filter(Boolean).join(", ") } as object} />
-  </Layer>;
+  return <Layer animationType="none"><PanelBox theme={theme} open={o} width={place.width} layered style={floating(theme, place)} /></Layer>;
 }
+const floating = ({ colors: c }: Theme, at: Float) => ({ position: "absolute", top: 8, bottom: 8, left: at.left, width: at.width, overflow: "hidden", borderRadius: 10, backgroundColor: isLight(c) ? c.surface0 : c.surface1, ...raised(c),
+  boxShadow: [(raised(c) as { boxShadow?: string }).boxShadow, `0px 12px 32px rgba(0, 0, 0, ${isLight(c) ? 0.14 : 0.45})`].filter(Boolean).join(", ") }) as object;
 
-function PanelBox({ theme, open: o, width, floating = false, style }: { theme: Theme; open: Open; width: number; floating?: boolean; style: object }) {
+function PanelBox({ theme, open: o, width, layered = false, style }: { theme: Theme; open: Open; width: number; layered?: boolean; style: object }) {
   const own = useRef<unknown>(null);
   const setBox = useCallback((n: unknown) => {
     own.current = n; node = n as El | null;
-    if (n && floating) { passThrough(n); withFont(fontOf(o.host.frame()))(n); }
-  }, [floating]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (n && layered) { passThrough(n); withFont(fontOf(o.host.frame()))(n); }
+  }, [layered]); // eslint-disable-line react-hooks/exhaustive-deps
   // Keyboard and screen readers start in the panel; a press in it never reaches the list's own keys behind it.
   useEffect(() => { (own.current as El | null)?.focus?.({ preventScroll: true }); }, [o.id]);
   const keys = (e: { key: string; metaKey?: boolean; ctrlKey?: boolean; stopPropagation(): void }) => { if (e.key !== "Escape" && !e.metaKey && !e.ctrlKey) e.stopPropagation(); };
