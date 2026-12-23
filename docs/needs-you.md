@@ -190,6 +190,9 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   over the needs it covers (`needKey`). `workspaceSnoozed()` in `shared/attention.ts` keeps the row in Later until the time passes or a new need
   appears; Bring back now clears it. Every count (the header dot, the pill, Home) goes through `activeNeeds()`, so none
   counts a workspace in Later; the panel's card stays, reading "Later until …". The Undo bar undoes it like an agent's Later. Invariant `snooze-can-wake`.
+- **One path for every Later** (invariant 1231, `later-goes-where-the-need-is`). The row menu, Catch up and ⌘K's Later
+  all call `putOff` (`client/row-actions.ts`), which puts off what `laterTarget` (`shared/attention.ts`) names: the
+  agent's flag, else the workspace's own needs. With neither, Later is off.
 - **A workspace Later under an agent flag.** If the main agent raises a flag while the workspace's own items are in
   Later, the agent's row shows and the workspace Later stays: it covers the workspace's items, which the flag doesn't
   change, and the developer chose its time. The agent's pane lists it under the agent's own Later, one row each

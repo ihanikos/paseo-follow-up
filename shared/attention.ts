@@ -266,6 +266,16 @@ export function workspaceSnoozed(w: Pick<Workspace, "snooze">, items: readonly N
   return items.every(i => known.has(needKey(i)));
 }
 
+/**
+ * later-goes-where-the-need-is: what a Later on this row puts off. The agent's inbox flag, when it has one; else the
+ * workspace's own needs, on the workspace's own row; null when there is nothing to put off, so no Later is offered. The
+ * inbox ignores a Later on an agent it holds no flag for, so a surface never sends one without asking this first.
+ */
+export function laterTarget(s: { key: string }, row: { needs: unknown } | null | undefined, w: Pick<Workspace, "id"> | null | undefined, needs: readonly NeedItem[]): "agent" | "workspace" | null {
+  if (row?.needs) return "agent";
+  return w && s.key === `ws:${w.id}` && needs.length ? "workspace" : null;
+}
+
 /** The needs that count right now: none while the workspace is in Later. Every count (dot, pill, Home) uses this. */
 export function activeNeeds(w: Workspace, now = Date.now()): NeedItem[] {
   const items = needsYou(w, now);

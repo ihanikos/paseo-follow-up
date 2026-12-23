@@ -383,7 +383,7 @@ export default function contribute(host: PluginClientContext) {
       archive: archiveAgent(client) } }),
     // Paseo 0.17.1+: Done on sidebar workspace rows, in place of the worker's Done label (client/row-badges.tsx).
     contributeRowBadges(scaled, store),
-    contributeInboxCommands(client, inbox, openNext),
+    contributeInboxCommands(client, inbox, store, openNext),
     contributeBrief(client, briefDeps),
     // Today's message's card in the Overseer's chat: a tap opens the Overseer panel (which marks it read).
     contributeDayCard(client, { openOverseer, sources }),

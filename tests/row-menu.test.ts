@@ -141,10 +141,12 @@ test("parity: every row action names an agent tool, or why it needs none", () =>
 
 test("every row action runs through runAction", async () => {
   const source = await readFile(join("client", "row-actions.ts"), "utf8");
+  // putOff (later-goes-where-the-need-is) is the one path of every Later: each of its writes is a runAction.
+  assert.equal(source.slice(source.indexOf("export async function putOff"), source.indexOf("export function useRowMenu")).match(/return runAction\(/g)?.length, 2);
   const body = source.slice(source.indexOf("switch (item.action)"));
   const cases = [...body.matchAll(/case "(\w+)":([\s\S]*?)(?=\n\s*(?:case "|\/\/ |}\n))/g)];
   assert.deepEqual(cases.map(m => m[1]).sort(), Object.keys(ROW_ACTIONS).sort(), "one case per action");
-  for (const [, id, code] of cases) assert.match(code, /runAction\(/, `${id} doesn't go through runAction`);
+  for (const [, id, code] of cases) assert.match(code, /runAction\(|putOff\(/, `${id} doesn't go through runAction`);
 });
 
 test("the browser's menu is replaced on rows only", async () => {

@@ -116,7 +116,7 @@ test("one rule for every count: the header dot, the pill and Home skip a workspa
 
 test("workspace Later is undone from the Undo bar, like agent Later", async () => {
   const source = await readFile("client/row-actions.ts", "utf8");
-  const body = source.slice(source.indexOf('case "later_ws"'), source.indexOf('case "bring_back_ws"'));
+  const body = source.slice(source.indexOf("export async function putOff"), source.indexOf("export function useRowMenu"));
   assert.match(body, /noteLater/, "records the Later for the Undo bar");
   assert.match(body, /success: null/, "no toast on top of the bar");
 });

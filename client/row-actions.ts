@@ -1,12 +1,13 @@
 import { english, type Tr } from "../shared/i18n";
 import { displayValues } from "./display-store";
 import { useEffect, useMemo, useRef } from "react";
+import type { RpcInput } from "@getpaseo/plugin";
 import { usePaseo } from "@getpaseo/plugin/client";
 import { ownerPaseoFor, useRoutedRpc as useRpc } from "./fleet";
 import { copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { controlRpc, sendRpc, setFollowSettingsRpc, workspaceAboutRpc } from "../shared/contracts";
-import { needKey, needsYou, workspaceSnoozed } from "../shared/attention";
+import { laterTarget, needKey, needsYou, workspaceSnoozed } from "../shared/attention";
 import { snoozeUntil, wakeLabel } from "../shared/inbox";
 import { rowMenu, type LaterChoice, type RowMenuItem } from "../shared/row-menu";
 import type { Workstream } from "../shared/home";
@@ -37,6 +38,32 @@ export type RowMenuHost = {
   /** Opens Follow-up's settings: the menu lists Follow-up settings (the workspace view's More, in place of a second gear). */
   openSettings?: () => void;
 };
+
+type LaterDeps = { sources: Pick<HomeSources, "inbox" | "live">; control: (input: RpcInput<typeof controlRpc>) => Promise<unknown> };
+/** What a Later on this row puts off right now (`laterTarget`), from the stores the surface draws. */
+export function laterOn({ inbox, live }: LaterDeps["sources"], s: Pick<Workstream, "key" | "agentId" | "workspaceId">): "agent" | "workspace" | null {
+  const w = s.workspaceId ? live.get(s.workspaceId) ?? null : null;
+  return laterTarget(s, s.agentId ? inbox.rows().find(r => r.agentId === s.agentId) : null, w, w ? needsYou(w) : []);
+}
+/**
+ * Later on a row (later-goes-where-the-need-is): the one path every surface's Later takes, the row menu's, Catch up's
+ * and the command's. The agent's flag or the workspace's own needs, drawn at once, with the same Undo bar; a refusal
+ * is a toast. False when it didn't land.
+ */
+export async function putOff({ sources: { inbox, live }, control }: LaterDeps, s: Pick<Workstream, "key" | "agentId" | "workspaceId" | "title">, until: string): Promise<boolean> {
+  const target = laterOn({ inbox, live }, s);
+  if (target === "agent") return runAction({ label: textNow()("moves.later"), run: () => inbox.snooze([s.agentId!], until), success: null }, `later:${s.key}`);
+  if (target !== "workspace") return false;
+  // Workspace Later: Undo puts back whatever workspace snooze this replaced.
+  const workspaceId = s.workspaceId!;
+  const w = live.get(workspaceId)!;
+  const prev = w.snooze ?? null;
+  const after = () => { live.refresh(); inbox.refresh(); };
+  return runAction({ label: textNow()("moves.later"), optimistic: () => patchNow(workspaceId, "snooze", { snooze: { until, at: new Date().toISOString(), keys: needsYou(w).map(needKey) } }, { snooze: { until } }), run: async () => {
+    await control({ workspaceId, snooze: { until } }); after();
+    inbox.noteLater(s.title, until, async () => { await control({ workspaceId, snooze: prev && Date.parse(prev.until) > Date.now() || prev?.until === "next-event" ? { until: prev.until } : null }); after(); }, s.key);
+  }, success: null }, `later_ws:${workspaceId}`);
+}
 
 /**
  * The row menu for a Home list: `build` lists what applies to a row, `pick` runs one move. Every move goes through
@@ -71,7 +98,7 @@ export function useRowMenu(host: RowMenuHost) {
       const w = s.workspaceId ? live.get(s.workspaceId) ?? null : null;
       const needs = w ? needsYou(w) : [];
       // A workspace-only Needs-you row: Home's own row for the workspace, with needs and no agent flag behind it.
-      const wsOnly = !!w && s.key === `ws:${w.id}` && needs.length > 0 && !row?.needs;
+      const wsOnly = laterTarget(s, row, w, needs) === "workspace";
       const wsSnooze = wsOnly && w!.snooze && workspaceSnoozed(w!, needs, Date.now()) ? w!.snooze : null;
       const workspaceLater = wsOnly ? { snoozedUntil: wsSnooze ? wakeLabel({ until: wsSnooze.until, at: wsSnooze.at }, Date.now()) || null : null } : null;
       const listed = s.workspaceId ? paseo.get(s.workspaceId) : undefined;
@@ -91,18 +118,9 @@ export function useRowMenu(host: RowMenuHost) {
       const patch = (key: string, set: Record<string, unknown>, settle?: unknown, on?: string) => () => patchNow(workspaceId, key, set, settle, on);
       switch (item.action) {
         // Later and Sign off: the Undo bar already says it and offers Undo; no toast on top.
-        case "later": return runAction({ label: textNow()("moves.later"), run: () => inbox.snooze([s.agentId!], snoozeUntil(arg as LaterChoice, new Date())), success: null }, `later:${s.key}`);
+        case "later": return putOff({ sources: { inbox, live }, control }, s, snoozeUntil(arg as LaterChoice, new Date()));
+        case "later_ws": return putOff({ sources: { inbox, live }, control }, s, snoozeUntil(arg as LaterChoice, new Date()));
         case "bring_back": return runAction({ label: tr("needsYou.rowActions.bringBackNow"), run: () => inbox.unsnooze([s.agentId!]), success: tr("needsYou.rowActions.backInNeedsYou") }, `bring_back:${s.key}`);
-        // Workspace Later: the same Undo bar as an agent's Later; Undo puts back whatever workspace snooze this replaced.
-        case "later_ws": {
-          const prev = w0(workspaceId)?.snooze ?? null;
-          const until = snoozeUntil(arg as LaterChoice, new Date());
-          const w = w0(workspaceId);
-          return runAction({ label: textNow()("moves.later"), optimistic: patch("snooze", { snooze: { until, at: new Date().toISOString(), keys: w ? needsYou(w).map(needKey) : [] } }, { snooze: { until } }), run: async () => {
-            await control({ workspaceId, snooze: { until } }); after();
-            inbox.noteLater(s.title, until, async () => { await control({ workspaceId, snooze: prev && Date.parse(prev.until) > Date.now() || prev?.until === "next-event" ? { until: prev.until } : null }); after(); }, s.key);
-          }, success: null }, `later_ws:${workspaceId}`);
-        }
         case "bring_back_ws": return runAction({ label: tr("needsYou.rowActions.bringBackNow"), optimistic: patch("snooze", { snooze: null }), run: async () => { await control({ workspaceId, snooze: null }); after(); }, success: tr("needsYou.rowActions.backInNeedsYou") }, `bring_back_ws:${workspaceId}`);
         case "sign_off": return runAction({ label: textNow()("moves.signOff"), run: () => inbox.signOff([s.agentId!]), success: null }, `sign_off:${s.key}`);
         case "answer": return runAction({ label: tr("needsYou.rowActions.answer"), run: async () => openQuestion(s, arg), success: null });

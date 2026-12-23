@@ -96,7 +96,7 @@ const FINE: Record<string, string[]> = {
   "copies on this device: no request": [
     ...under("row-actions.ts useRowMenu", "copy_name copy_id copy_branch"), "row-actions.ts runResourceAction resource_copy", "row-actions.ts copyPrLink", "row-actions.ts copyStack prs.stack.copy", ...under("row-actions.ts runPrAction", "pr_copy_link pr_copy_github_link"),
   ],
-  "the inbox store patches the row before its request (client/inbox-store.ts)": under("row-actions.ts useRowMenu", "later bring_back sign_off"),
+  "the inbox store patches the row before its request (client/inbox-store.ts)": ["row-actions.ts putOff moves.later", ...under("row-actions.ts useRowMenu", "bring_back sign_off")],
   "the caller hides or brings back the row first (client/pending-removals.ts)": ["dismiss.tsx useDismiss needsYou.dismiss.undoRemove", "dismiss.tsx useDismiss needsYou.dismiss.remove", "row-actions.ts runCardAction card_remove"],
   "p.act draws the PR's pending outcome before its request (client/prs.tsx)": under("row-actions.ts runPrAction", "pr_auto_merge pr_draft pr_rerun_checks pr_dequeue pr_retarget pr_fast_track"),
   "the view's own state changes first (the page's editSections, extras.setView)": ["row-actions.ts useRowMenu only", ...under("row-actions.ts runSectionAction", "section_sort section_fold section_hide section_move section_delete")],
