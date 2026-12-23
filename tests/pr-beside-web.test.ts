@@ -516,21 +516,23 @@ test("a view that goes away with no other screen opening takes the panel's histo
  * A long chat as Paseo draws it: only the rows near what is read are there, so one that is scrolled away, or that newer
  * ones pushed up, is dropped. `row`: a card of Follow-up's in it; `stays`: the composer's item, which outlives them.
  */
-async function longChat(page: Page, panel: typeof import("../client/pr-panel"), stays: boolean) {
-  const at = { left: 300, width: 800, hidden: false, /** The chat goes as another host is found for its panel. */ leaves: false };
+async function longChat(page: Page, panel: typeof import("../client/pr-panel"), stays: boolean, around: (el: unknown) => unknown = el => el) {
+  const at = { left: 900, width: 500, hidden: false, /** The chat goes as another host is found for its panel. */ leaves: false };
   const node = (parentElement: unknown, more: object = {}) => ({ ...rootOf([], at), parentElement, ...more });
   const inside = (n: { parentElement?: unknown } | null | undefined, of: unknown): boolean => !!n && (n === of || inside(n.parentElement as never, of));
-  const tab: object = node(null, { contains: (n: never) => { if (at.leaves) at.hidden = true; return inside(n, tab); } }), chat: object = node(tab, { scrolls: true, contains: (n: never) => inside(n, chat), querySelectorAll: () => page.found });
+  const seen = { left: 0, width: 250 }, app: object = { ...rootOf([], { left: 0, width: 4000 }), parentElement: null, contains: (n: never) => inside(n, app) };
+  const tab: object = node(app, { contains: (n: never) => { if (at.leaves) at.hidden = true; return inside(n, tab); } }), chat: object = node(tab, { scrolls: true, contains: (n: never) => inside(n, chat), querySelectorAll: () => page.found });
   (globalThis as { getComputedStyle?: unknown }).getComputedStyle = (n: { scrolls?: boolean }) => ({ display: "block", overflowY: n.scrolls ? "auto" : "visible" });
   const host = async (frame: object, kind: "chat" | "stays", more: unknown = null) => {
     let r!: Rendered;
-    await act(async () => { r = create(createElement("View", null, createElement(panel.PrPanelHost, { theme, kind }), more as never), { createNodeMock: (el: { props: { testID?: string; style?: { display?: string } } }) => el.props.style?.display === "none" ? { parentElement: frame }
+    const el = () => around(createElement("View", null, createElement(panel.PrPanelHost, { theme, kind }), more as never)) as never;
+    await act(async () => { r = create(el(), { createNodeMock: (el: { props: { testID?: string; style?: { display?: string } } }) => el.props.style?.display === "none" ? { parentElement: frame }
       : el.props.testID === "follow-up-pr-panel" ? { getClientRects: () => [1], contains: (n: unknown) => n === "in the panel", compareDocumentPosition: () => 0, focus() { page.focused++; }, addEventListener() {}, removeEventListener() {} } : null }); });
     let on = true;
-    return { bodies: () => on ? r.root.findAll(n => n.props.testID === "pr-body").length : 0, unmount: () => act(async () => { on = false; r.unmount(); }) };
+    return { root: () => r.root, redraw: () => act(async () => { r.update(el()); }), bodies: () => on ? r.root.findAll(n => n.props.testID === "pr-body").length : 0, unmount: () => act(async () => { on = false; r.unmount(); }) };
   };
   const composer = stays ? await host(node(tab), "stays") : null;
-  return { at, composer, compose: () => host(node(tab), "stays"), row: async (more?: unknown) => { const frame: object = node(chat, { contains: (n: never) => inside(n, frame) }); return { ...await host(frame, "chat", more), link: Object.assign(control(), { parentElement: frame as never }) }; } };
+  return { at, composer, compose: () => host(node(tab), "stays"), /** A row of Follow-up's in the sidebar, on screen whatever tab is. */ sidebar: () => host({ ...rootOf([], seen), parentElement: app }, "stays"), row: async (more?: unknown) => { const frame: object = node(chat, { contains: (n: never) => inside(n, frame) }); return { ...await host(frame, "chat", more), link: Object.assign(control(), { parentElement: frame as never }) }; } };
 }
 
 test("a PR opened from a chat stays while its chat is there, whichever rows Paseo drops, and goes with the chat", async () => {
@@ -585,16 +587,67 @@ test("a PR handed on as its chat goes doesn't stay over the next screen", async 
   });
 });
 
-test("a brief's PR opened from a chat stays when Paseo drops the brief's row", async () => {
+test("a PR a brief opened is the chat's: read anew while Paseo drops the brief's row, and closed, it stays closed when the row is back", async () => {
+  const [{ BriefCard }, { briefSchema }, plain, { QueryClientProvider }, { testQueryClient }, { rpc }, { pr, snapshot, workspace }] = await Promise.all([import("../client/brief"), import("../shared/brief"), import("../client/pr-panel"), import("@tanstack/react-query"), import("./support/query-client"), import("./support/native/plugin-client.mjs" as string), import("./fixtures")]);
+  const at = (title: string, updatedAt: string) => workspace({ updatedAt, prs: [142, 215].map(n => pr({ key: `example/app#${n}`, repo: "example/app", number: n, snapshot: snapshot({ title: `${title} ${n}`, url: `https://github.com/example/app/pull/${n}` }) })) });
+  let w = at("Retry declined cards", "2026-01-01T00:00:00.000Z"); const listeners = new Set<() => void>();
+  const was = rpc.reply; rpc.reply = (name: string) => name === "follow.get" ? Promise.resolve({ workspace: w, error: null }) : new Promise(() => undefined);
+  const deps = { signOff() {}, openNext() {}, openAgent() {}, openPanel() {}, workspace: () => w, live: { subscribe: (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; }, version: () => listeners.size } };
+  const brief = (n: number) => briefSchema.parse({ id: `brief:${n}`, source: "agent", kind: "reviewers", ask: "Who reviews it?", at: new Date().toISOString(), workspaceId: w.id, questionIds: [], decisions: [], moves: [{ kind: "add_reviewers", label: "Pick reviewers", prKey: `example/app#${n}`, url: null, agentId: null }] });
+  await onPage(async page => {
+    const client = testQueryClient(), g = globalThis as { innerWidth?: number };
+    for (const width of [1440, 700]) {
+      g.innerWidth = width;
+      const { composer, row } = await longChat(page, plain, true, el => createElement(QueryClientProvider, { client }, el as never));
+      const card = (n = 142) => row(createElement(BriefCard, { item: { data: brief(n) }, theme, layout: { compact: false }, agentId: "main-agent", deps } as never));
+      const press = async (c: Awaited<ReturnType<typeof card>>) => { page.fire("pointerdown", { target: c.link }); await act(async () => { c.root().findAll(n => n.type === "Pressable" && /^Pick reviewers|^Add reviewers/.test(String(n.props.accessibilityLabel ?? "")))[0]!.props.onPress({ nativeEvent: { button: 0 } }); }); await tick(); };
+      const says = (words: string) => composer!.root().findAll(n => n.type === "Text" && [n.props.children].flat().join("") === words).length;
+      const first = await card(); await press(first);
+      assert.equal(says("Retry declined cards 142"), 1, `${width}: open, drawn by what stays`);
+      await first.unmount(); await tick();
+      w = at("Retry cards for 72 hours", new Date(Date.now() + width).toISOString()); await act(async () => { for (const f of listeners) f(); }); await tick();
+      assert.equal(says("Retry cards for 72 hours 142"), 1, `${width}: its row is gone, and it says what its workspace says now`);
+      page.focused = 0; const back = await card(); await tick();
+      assert.deepEqual([page.focused, says("Retry cards for 72 hours 142")], [0, 1], `${width}: the row is back, and the PR stays as it is`);
+      await act(async () => { plain.closePanel(); }); await tick(); await back.unmount(); const again = await card(); await tick();
+      assert.deepEqual([plain.prOpen(), page.at], [false, 0], `${width}: closed is closed`);
+      await press(again); await again.unmount(); const other = await card(215); await press(other); await other.unmount(); const third = await card(); await tick();
+      assert.deepEqual([says("Retry cards for 72 hours 215"), says("Retry cards for 72 hours 142")], [1, 0], `${width}: another PR keeps its place`);
+      await act(async () => { plain.closePanel(); }); await tick(); await third.unmount(); await composer!.unmount();
+      w = at("Retry declined cards", "2026-01-01T00:00:00.000Z"); client.clear();
+    }
+    rpc.reply = was;
+    delete (globalThis as { getComputedStyle?: unknown }).getComputedStyle;
+  });
+});
+
+test("Follow-up's sidebar row draws a chat's PR beside that chat, and it goes when the chat is hidden", async () => {
+  await onPage(async (page, copy) => {
+    const { floatPlace } = await import("../shared/pr-panel");
+    const { panel } = await copy([], { left: 0, width: 10, hidden: true });
+    const { at, sidebar, row } = await longChat(page, panel, false), stays = await sidebar();
+    page.fire("pointerdown", { target: {} }); assert.equal(panel.openPanel(content("Pull request #142")), false, "no surface of its own: the caller goes to the full page");
+    const card = await row(); page.fire("pointerdown", { target: card.link }); await open(panel);
+    const left = () => ([stays.root().findAll(n => n.type === "View" && n.props.testID === "follow-up-pr-panel")[0]!.props.style].flat(3) as { left?: number }[]).find(s => s?.left !== undefined)!.left;
+    card.link.isConnected = false; await card.unmount();
+    // The window gets another width: it is placed again, with the pressed link gone.
+    const g = globalThis as { __nativeWindowWidth?: number }; g.__nativeWindowWidth = 1500; await stays.redraw();
+    const chat = { left: 900, right: 1400 }; assert.notEqual(floatPlace([chat], 1500).left, floatPlace([], 1500).left);
+    assert.equal(left(), floatPlace([chat], 1500).left, "beside the chat"); delete g.__nativeWindowWidth;
+    await act(async () => { at.hidden = true; page.layout(); }); assert.equal(panel.prOpen(), false);
+    await stays.unmount(); delete (globalThis as { getComputedStyle?: unknown }).getComputedStyle;
+  });
+});
+
+test("a PR handed on while the developer is in it keeps the focus", async () => {
   await onPage(async (page, copy) => {
     const { panel } = await copy([], { left: 0, width: 10, hidden: true });
-    const { composer, row } = await longChat(page, panel, true); let press!: (k: string) => void;
-    function Brief() { const [k, set] = useState<string | null>(null); press = set; panel.usePanelSlot(k, k, "Pull request #142", () => createElement("View", { testID: "pr-body" }), () => set(null)); return null; }
-    const card = await row(createElement(Brief, null));
-    page.fire("pointerdown", { target: card.link }); await act(async () => { press("example/app#142"); }); assert.equal(composer!.bodies(), 1);
-    await card.unmount(); await tick(450); assert.deepEqual([composer!.bodies(), page.at], [1, 1]);
-    await act(async () => { panel.closePanel(); }); await tick(); assert.deepEqual([composer!.bodies(), page.at], [0, 0]);
-    await composer!.unmount(); delete (globalThis as { getComputedStyle?: unknown }).getComputedStyle;
+    const { row } = await longChat(page, panel, false), card = await row(), later = await row();
+    page.fire("pointerdown", { target: card.link }); await open(panel); page.focused = 0;
+    (page.document as { activeElement: unknown }).activeElement = "in the panel"; await card.unmount();
+    assert.deepEqual([page.focused, panel.prOpen()], [1, true]);
+    page.document.activeElement = null; await act(async () => { panel.closePanel(); }); await later.unmount();
+    delete (globalThis as { getComputedStyle?: unknown }).getComputedStyle;
   });
 });
 
