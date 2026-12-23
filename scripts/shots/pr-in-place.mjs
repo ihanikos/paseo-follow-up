@@ -3,7 +3,7 @@
 // same press goes to the Pull requests page.
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
-import { homeRow, openHomeRow } from "../ui-home.mjs";
+import { homeRow, openHomeRow, prRowName } from "../ui-home.mjs";
 
 /** The screenshot script's helpers and run state (scripts/screenshots.mjs `kit`), set before the scene runs. */
 let kit;
@@ -235,7 +235,7 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
     }
     // Across Paseo's 768 px breakpoint the view is built anew: the workspace's PR it had open is open in the new one, both ways.
     await page.keyboard.press("Escape"); await panelOf(page).waitFor({ state: "hidden" });
-    const row = visible(page.getByRole("button", { name: new RegExp(`^Pull request #${PR}:.*Open details$`) }));
+    const row = visible(page.getByRole("button", { name: prRowName(PR) }));
     if (!await row.isVisible()) await visible(page.getByText("Pull requests", { exact: true })).click();
     await row.click(); await visible(page.getByTestId("follow-up-pr-panel-body")).waitFor({ timeout: 15_000 });
     for (const width of [700, 1440]) {
