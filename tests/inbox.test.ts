@@ -935,6 +935,26 @@ test("D3: a delegated child that moved on leaves no finish and closes its card",
     } finally { await done(); }
   });
 });
+test("D3: a delegated child that moved on closes only its own standing ask, and clears a Later nothing is left for", async t => {
+  const edit = [{ type: "tool_call", name: "Edit", status: "completed", detail: { type: "edit", filePath: "a.ts" } }];
+  const cards = { "its ask": ["agent", "action", true, "superseded"], "Follow-up's PR card": ["followup", "review", true, "open"],
+    "a done card": ["agent", "done", true, "open"], "an ask with no finish": ["agent", "action", false, "open"] } as const;
+  for (const [name, [source, kind, finished, state]] of Object.entries(cards)) await t.test(name, async () => {
+    const child = agent({ ...childEvent });
+    let now = Date.parse(at(1));
+    const { inbox, done } = await service([agent({ id: "parent" }), child], { now: () => now, briefs: { sink: async () => {}, pr: async () => null, call: async () => null }, directory: { turnItems: async () => edit } });
+    try {
+      await mark(inbox);
+      await inbox.apply([{ agentId: "child", event: finished ? { type: "reconcile", detail: "Finished" } : PR_FLAGS.ci!,
+        brief: (_prev, next) => ({ type: "create", id: "b", turnId: null, content: { ...pickBrief({ error: { message: "Look at this" } }), source, kind }, flagged: true, seq: next.seq, questionIds: [], workspaceId: childEvent.workspaceId }) },
+        { agentId: "child", event: { type: "snooze", until: at(50) } }]);
+      now += 60_000;
+      await inbox.turnEnded(child, { kind: "completed" }, "t2");
+      const e = (await inbox.store.snapshot()).entries.child;
+      assert.deepEqual([e.brief!.id, e.brief!.state, needs(e), !!e.snooze], ["b", state, finished ? [] : ["ci"], !finished]);
+    } finally { await done(); }
+  });
+});
 test("D3: a delegated child's offline ask settles with its stored question", async () => {
   const child = agent({ ...childEvent, requiresAttention: true, attentionReason: "finished", attentionTimestamp: at(2) });
   const briefs: BriefHost = { sink: async () => {}, pr: async () => null, workspaceId: async () => childEvent.workspaceId, call: async () => ({ at: Date.parse(at(1)), turnId: "t1", call: { kind: "action", ask: "Confirm the staging deployment" }, questionIds: ["Q1"] }) };
@@ -979,6 +999,25 @@ test("R2: a prompt whose answer never arrived stops counting once Paseo no longe
       main.pendingPermissionIds = [];
       await inbox.reconcilePermissions();
       assert.deepEqual(inbox.pendingPermissions(), []);
+    } finally { await done(); }
+  });
+});
+test("R2: a prompt whose flag went stays while Paseo shows it or can't say, and goes with its agent", async t => {
+  const lists: Record<string, [AgentInfo[], string[]]> = {
+    "still shown": [[agent({ id: "main", pendingPermissionIds: ["other", "p"] })], ["main"]],
+    "unknown": [[agent({ id: "main", pendingPermissionIds: null })], ["main"]],
+    "agent gone": [[agent({ id: "other" })], []],
+  };
+  for (const [name, [listed, left]] of Object.entries(lists)) await t.test(name, async () => {
+    let agents = [agent({ id: "main", pendingPermissionIds: ["p"] })];
+    const { inbox, done } = await service(agents, { directory: { agents: async () => agents } });
+    try {
+      await mark(inbox);
+      await inbox.permissionRequested(agents[0]!, { id: "p", title: "Push?" });
+      await inbox.act({ action: "sign_off", agentIds: ["main"] });
+      agents = listed;
+      await inbox.reconcilePermissions();
+      assert.deepEqual(inbox.pendingPermissions(), left);
     } finally { await done(); }
   });
 });
