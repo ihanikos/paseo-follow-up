@@ -20,6 +20,8 @@ class Page {
   /** What the router heard: a pop the panel kept to itself never reaches it. */
   routed: string[] = [];
   innerWidth = 1440;
+  /** Told when a view's box comes or goes, as Paseo hides a tab it keeps mounted. */
+  seen = new Set<() => void>(); IntersectionObserver: unknown;
   document = { activeElement: null, querySelectorAll: () => [] };
   history: { readonly state: Entry["state"]; pushState(s: Entry["state"], t: string, u: string): void; back(): void };
   location: { readonly href: string };
@@ -27,37 +29,40 @@ class Page {
     const self = this;
     this.history = { get state() { return self.entries[self.at]!.state; }, pushState(state, _t, href) { self.entries = [...self.entries.slice(0, self.at + 1), { state, href }]; self.at++; },
       /* a browser goes back a moment later, from wherever the page is by then */ back() { setTimeout(() => { if (!self.at) return; self.at--; self.fire("popstate"); }, 5); } };
+    this.IntersectionObserver = class { constructor(readonly f: () => void) {} observe() { self.seen.add(this.f); } disconnect() { self.seen.delete(this.f); } };
     this.location = { get href() { return self.entries[self.at]!.href; } };
   }
   addEventListener(t: string, f: Listener) { (this.listeners.get(t) ?? this.listeners.set(t, new Set()).get(t)!).add(f); }
   removeEventListener(t: string, f: Listener) { this.listeners.get(t)?.delete(f); }
-  fire(type: string) { let stopped = false; for (const f of [...this.listeners.get(type) ?? []]) { f({ type, stopImmediatePropagation() { stopped = true; } }); if (stopped) return; } if (type === "popstate") this.routed.push(this.location.href); }
+  fire(type: string, more: object = {}) { let stopped = false; for (const f of [...this.listeners.get(type) ?? []]) { f({ ...more, type, stopImmediatePropagation() { stopped = true; } }); if (stopped) return; } if (type === "popstate") this.routed.push(this.location.href); }
   navigate(href: string) { this.history.pushState({ id: href }, "", href); }
 }
 const tick = (ms = 20) => act(async () => { await new Promise(r => setTimeout(r, ms)); });
 
+type At = { left: number; width: number; hidden?: boolean };
 /** A scroller in the view, and the view's root holding it. */
 const scroller = (top: number) => ({ scrollTop: top, scrollLeft: 0 });
-const rootOf = (scrollers: unknown[], at = { left: 0, width: 1160 }) => ({ at, isConnected: true, getClientRects: () => [1], getBoundingClientRect: () => ({ left: at.left, right: at.left + at.width, top: 0, width: at.width }), contains: () => false, querySelectorAll: () => scrollers, compareDocumentPosition: () => 0, focus() {}, addEventListener() {}, removeEventListener() {} });
+const rootOf = (scrollers: unknown[], at: At = { left: 0, width: 1160 }) => ({ at, isConnected: true, getClientRects: () => at.hidden ? [] : [1], getBoundingClientRect: () => at.hidden ? { left: 0, right: 0, top: 0, width: 0 } : { left: at.left, right: at.left + at.width, top: 0, width: at.width }, contains: () => false, querySelectorAll: () => scrollers, compareDocumentPosition: () => 0, focus() {}, addEventListener() {}, removeEventListener() {} });
 
 /** Runs `body` on a fresh page; each `copy()` is one host's Follow-up, its own module, with a view on screen. */
 let copies = 0;
-async function onPage(body: (page: Page, copy: (scrollers?: unknown[], at?: { left: number; width: number }) => Promise<{ panel: typeof import("../client/pr-panel"); shown(): number; view: Rendered; also(scrollers: unknown[]): Promise<void>; resize(width: number): Promise<void> }>) => Promise<void>) {
+async function onPage(body: (page: Page, copy: (scrollers?: unknown[], at?: At) => Promise<{ panel: typeof import("../client/pr-panel"); shown(): number; view: Rendered; also(scrollers: unknown[]): Promise<void>; resize(width: number): Promise<void>; hide(on: boolean): Promise<void> }>) => Promise<void>) {
   const page = new Page(); const g = globalThis as Record<string | symbol, unknown>;
-  const put = ["addEventListener", "removeEventListener", "innerWidth", "document", "history", "location"] as const;
+  const put = ["addEventListener", "removeEventListener", "innerWidth", "document", "history", "location", "IntersectionObserver"] as const;
   const was = put.map(k => Object.getOwnPropertyDescriptor(g, k));
   for (const k of put) { const v = page[k] as unknown; Object.defineProperty(g, k, { configurable: true, writable: true, value: typeof v === "function" ? (v as () => void).bind(page) : v }); }
   delete g[Symbol.for("paseo-follow-up.pr-panel")];
   const views: Rendered[] = [];
   try {
-    await body(page, async (scrollers = [], at = { left: 0, width: 1160 }) => {
+    await body(page, async (scrollers = [], at: At = { left: 0, width: 1160 }) => {
       const panel = await import(`../client/pr-panel?copy=${++copies}` as string) as typeof import("../client/pr-panel");
       let laid!: (width: number) => void;
       function Surface({ root }: { root: ReturnType<typeof rootOf> }) { const frame = useRef(root); const room = panel.usePrRoom(frame, theme); laid = room.onLayout!; return createElement("View", { testID: "surface", content: room.content }, room.panel as never); }
-      const mount = async (within: unknown[]) => { let view!: Rendered; await act(async () => { view = create(createElement(Surface, { root: rootOf(within, within === scrollers ? at : undefined) })); }); views.push(view); return view; };
+      const mount = async (within: unknown[]) => { let view!: Rendered; await act(async () => { view = create(createElement(Surface, { root: rootOf(within, within === scrollers ? at : undefined) }), { createNodeMock: (el: { props: { testID?: string } }) => el.props.testID === "follow-up-pr-panel" ? { getClientRects: () => at.hidden ? [] : [1], contains: () => false, focus() {} } : null }); }); views.push(view); return view; };
       const view = await mount(scrollers);
       // `also`: another view of the same copy, on screen beside the first. `resize`: the first view gets another width.
-      return { panel, view, also: async within => { const first = laid; await mount(within); laid = first; }, resize: width => act(async () => { at.width = width; laid(width); }), shown: () => view.root.findAll(n => n.type === "View" && n.props.testID === "follow-up-pr-panel").length };
+      return { panel, view, also: async within => { const first = laid; await mount(within); laid = first; }, resize: width => act(async () => { at.width = width; laid(width); }),
+        hide: on => act(async () => { at.hidden = on; laid(on ? 0 : at.width); for (const f of [...page.seen]) f(); }), shown: () => view.root.findAll(n => n.type === "View" && n.props.testID === "follow-up-pr-panel").length };
     });
   } finally {
     await act(async () => { for (const v of views) v.unmount(); }); await tick(450);
@@ -214,5 +219,63 @@ test("a view that goes away with no other screen opening takes the panel's histo
     await open(panel); assert.equal(page.at, 1);
     await act(async () => { view.unmount(); }); await tick(450);
     assert.equal(page.at, 0); assert.deepEqual(page.routed, []);
+  });
+});
+
+/**
+ * Every way a panel is drawn, and everything that can happen to it next. `docked` and `floating` are inside the view and
+ * go where it goes; `layer` and `sheet` are drawn over the page, so they never outlast the view they were opened from.
+ * A panel that is there still is the one that was opened: nothing in it starts over.
+ */
+type Place = "docked" | "floating" | "layer" | "sheet" | "hidden" | "closed";
+const OPENED: Record<string, { at: At; window?: number; place: Place; then: Record<string, Place> }> = {
+  "docked": { at: { left: 0, width: 1160 }, place: "docked",
+    then: { wider: "docked", narrower: "floating", "under 416 px": "floating", hidden: "hidden", "hidden, then shown": "docked", "hidden, then Back": "hidden" } },
+  "floating in the view": { at: { left: 0, width: 700 }, place: "floating",
+    then: { wider: "docked", narrower: "floating", "under 416 px": "floating", hidden: "hidden", "hidden, then shown": "floating", "hidden, then Back": "hidden" } },
+  "in a layer beside the view": { at: { left: 500, width: 400 }, place: "layer",
+    then: { wider: "layer", narrower: "layer", "under 416 px": "layer", hidden: "closed", "hidden, then shown": "closed", "hidden, then Back": "closed" } },
+  "in a layer over the page": { at: { left: 0, width: 300 }, place: "layer",
+    then: { wider: "layer", narrower: "layer", "under 416 px": "layer", hidden: "closed", "hidden, then shown": "closed", "hidden, then Back": "closed" } },
+  "as a sheet": { at: { left: 0, width: 700 }, window: 700, place: "sheet",
+    then: { wider: "sheet", narrower: "sheet", "under 416 px": "sheet", hidden: "closed", "hidden, then shown": "closed", "hidden, then Back": "closed" } },
+};
+const ENDS = ["the view unmounts", "another view opens a PR", "Close", "Esc", "Back"];
+for (const [how, { at, window: innerWidth, place, then }] of Object.entries(OPENED)) test(`a panel opened ${how}: what each thing that happens next does to it`, async () => {
+  await onPage(async (page, copy) => {
+    if (innerWidth) (globalThis as { innerWidth?: number }).innerWidth = innerWidth;
+    for (const [next, want] of [...Object.entries(then), ...ENDS.map(e => [e, "closed"] as const)]) {
+      const cell = `${how}, ${next}`, was = { ...at }; let mounts = 0, onClose!: () => void;
+      function Body(_: { sheet: boolean }) { useEffect(() => { mounts++; }, []); return null; }
+      const { panel, view, also, resize, hide } = await copy([], was);
+      const where = (): Place => {
+        const body = view.root.findAll(n => (n.type as unknown) === Body)[0];
+        if (!body) return "closed";
+        if (body.props.sheet) return "sheet";
+        if (view.root.findAll(n => n.type === "Modal").length) return "layer";
+        if (was.hidden) return "hidden";
+        return view.root.findAll(n => n.props.testID === "surface")[0]!.props.content ? "docked" : "floating";
+      };
+      await act(async () => { panel.openPanel({ label: "Pull request #142", draw: p => { onClose = p.onClose; return createElement(Body, { sheet: p.sheet }); } }); });
+      assert.equal(where(), place, `${how}: opened`);
+      const back = async () => { page.history.back(); await tick(); };
+      const does: Record<string, () => Promise<unknown>> = {
+        wider: () => resize(Math.max(1160, at.width + 240)), narrower: () => resize(at.width - (at.width > 700 ? 460 : 40)), "under 416 px": () => resize(280),
+        hidden: () => hide(true), "hidden, then shown": async () => { await hide(true); await hide(false); }, "hidden, then Back": async () => { await hide(true); await back(); },
+        "the view unmounts": () => act(async () => { view.unmount(); }),
+        "another view opens a PR": async () => { await also([]); await open(panel, "Pull request #215"); },
+        Close: () => act(async () => { onClose(); }),
+        // A sheet is the host's own modal, whose Esc is its Close.
+        Esc: () => act(async () => { if (place === "sheet") onClose(); else page.fire("keydown", { key: "Escape", target: null, preventDefault() {} }); }),
+        Back: back,
+      };
+      await does[next]!();
+      const now = next === "the view unmounts" ? "closed" : where();
+      assert.equal(now, want, cell);
+      if (want !== "closed") assert.equal(mounts, 1, `${cell}: the same panel, with all it holds`);
+      assert.ok(!was.hidden || now === "hidden" || now === "closed", `${cell}: nothing is left over the page that is shown instead`);
+      await act(async () => { panel.closePanel(); }); await tick();
+      await act(async () => { if (next !== "the view unmounts") view.unmount(); });
+    }
   });
 });
