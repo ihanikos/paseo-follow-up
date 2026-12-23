@@ -1,5 +1,5 @@
 import { finished as finishState, FINISHED_WORD } from "./finish";
-import { finishLine } from "./status";
+import { finishLine, perSnapshot, steadyNow } from "./status";
 import { prLinkOf } from "./pr-link";
 import { isOpenDraft } from "./pr-glyph";
 import { CHECKS_NOT_STARTED, PR_CHECKING_WORD, checksState } from "./pr-status";
@@ -260,8 +260,10 @@ export const prLabelText = (label: string): string => label.replace(/\+(\d)/, " 
  * 126-PR workspace with four PRs failing checks read "#1001+125 ✓", the first PR's state.
  */
 const chipDraft = (pr: Pr): boolean => isOpenDraft(pr.snapshot);
-export function prChip(w: Workspace | undefined): PrChip | null {
-  if (!w?.prs.length) return null;
+const prChipOnce = perSnapshot(w => computePrChip(w));
+// The chip reads no clock: one fixed reading, so it is answered once per workspace copy.
+export const prChip = (w: Workspace | undefined): PrChip | null => w?.prs.length ? prChipOnce(w, 0) : null;
+function computePrChip(w: Workspace): PrChip {
   const ordered = stackOrder(w.prs);
   const open = ordered.filter(p => !settled(p));
   // The list leaves most settled PRs out (shared/lite-list.ts): they still count in "+n" (prTotal).
@@ -601,7 +603,9 @@ const runningOf = (running: ReadonlyMap<string, number>, s: Pick<Workstream, "wo
 
 /** The Home group of a tracked workspace without an agent row: the order buildHome uses below. */
 export function trackedGroup(w: Workspace, now: number, items: NeedItem[] = needsYou(w, now)): HomeGroupId {
-  if (items.length) return workspaceSnoozed(w, items, now) ? "later" : "needs";
+  return items.length ? workspaceSnoozed(w, items, now) ? "later" : "needs" : groupWithoutNeeds(w, now);
+}
+const groupWithoutNeeds = perSnapshot((w, now): HomeGroupId => {
   if (sendingOf(w, now)) return "sending";
   if (w.runtimeBusy) return "running";
   const state = summary(w, now);
@@ -609,7 +613,9 @@ export function trackedGroup(w: Workspace, now: number, items: NeedItem[] = need
   // In-flight work the agent tracks (a working or waiting task, an open PR) reads Waiting, never Quiet.
   if (w.prs.some(p => p.snapshot?.state === "OPEN") || state.status === "waiting" || followUpObligations(w).some(o => o.status === "working" || o.status === "waiting")) return "waiting";
   return "quiet";
-}
+});
+/** When the workspace's next open task is due. */
+const nextDue = perSnapshot((w, now): string | null => followUpObligations(w).filter(o => !finishedTask(o)).map(o => taskSchedule(o, w, now).dueAt).filter((x): x is string => !!x).sort()[0] ?? null);
 
 /**
  * A flagged agent's headline with everything its workspace adds when it is the main agent: the workspace's items, its
@@ -645,13 +651,16 @@ export function buildHome(input: { rows: InboxRow[]; tracked: Workspace[]; paseo
   /** Your questions (the home feed's `context`): an unread answer is a Needs-you row, a question asking is the row's line. */
   questions?: readonly ContextRequest[];
   /** The UI text lookup (shared/i18n.ts); English when absent. Converted so far: the provider-quota row (invariant 494). */
-  t?: Tr }): HomeModel {
+  t?: Tr;
+  /** The minute clock's tick this model is built in: a workspace that didn't change is read as it was before in it (steadyNow). Absent: every build reads the clock afresh. */
+  minute?: number }): HomeModel {
   const tr = input.t ?? english;
   const held = !!input.hold || !!input.autoSendsHeld;
   // Workspaces Follow-up keeps off the list (the Overseer's own): no row, no count.
   const hidden = new Set(input.hidden ?? []);
   const rows = input.rows.filter(r => !r.workspaceId || !hidden.has(r.workspaceId));
-  const { now } = input;
+  const { now, minute } = input;
+  const at = (w: Workspace) => minute === undefined ? now : steadyNow(w, minute, now);
   const sort = input.sort ?? DEFAULT_SORT;
   const fresh = freshPriorities(input.priorities ?? [], now);
   const tracked = new Map(input.tracked.filter(w => !w.archived && !hidden.has(w.id)).map(w => [w.id, w]));
@@ -666,7 +675,7 @@ export function buildHome(input: { rows: InboxRow[]; tracked: Workspace[]; paseo
   // one-eligibility-for-needs-you (invariant 300): what each workspace asks now, after its own Later and its agents',
   // less the questions another root agent's own row carries (its brief links them), so each shows once.
   const needsMemo = new Map<string, ReturnType<typeof workspaceNeeds>>();
-  const needsOf = (w: Workspace) => { let e = needsMemo.get(w.id); if (!e) needsMemo.set(w.id, e = workspaceNeeds(w, rows, now)); return e; };
+  const needsOf = (w: Workspace) => { let e = needsMemo.get(w.id); if (!e) needsMemo.set(w.id, e = workspaceNeeds(w, rows, at(w))); return e; };
   const eligible = (w: Workspace): NeedItem[] => needsOf(w).items;
   // answering-is-optimistic: a brief whose questions are all answered resolves here as the worker resolves it, so the
   // row moves with the question the moment it is answered (shared/optimistic-answers.ts).
@@ -734,6 +743,7 @@ export function buildHome(input: { rows: InboxRow[]; tracked: Workspace[]; paseo
   for (const w of tracked.values()) {
     if (covered.has(w.id) || !w.enable_tracking) continue;
     covered.add(w.id);
+    const now = at(w);
     const base = { key: `ws:${w.id}`, agentId: w.mainAgentId, workspaceId: w.id, title: paseo.get(w.id)?.name || w.title, agent: null, project: project(w.id) };
     const { all } = needsOf(w);
     const items = eligible(w);
@@ -837,7 +847,7 @@ export function buildHome(input: { rows: InboxRow[]; tracked: Workspace[]; paseo
     const activityAt = [s.at, lastActivity.get(s.key) ?? null, s.workspaceId ? lastActivity.get(s.workspaceId) ?? null : null].filter((x): x is string => !!x).sort().at(-1) ?? null;
     const activeAt = [lastActive.get(s.key) ?? null, s.workspaceId ? lastActive.get(s.workspaceId) ?? null : null].filter((x): x is string => !!x).sort().at(-1) ?? null;
     const urgent = !!w?.questions.some(q => questionOpen(q) && !!q.big);
-    const due = w ? followUpObligations(w).filter(o => !finishedTask(o)).map(o => taskSchedule(o, w, now).dueAt).filter((x): x is string => !!x).sort()[0] ?? null : null;
+    const due = w ? nextDue(w, at(w)) : null;
     // An update that happened after its workspace was ranked (a merge, a close, a finish, an answer) outlives the
     // reason: it was written about what the row said before. The score still orders the row; the line waits for the
     // next ranking, which the row's change starts (a-reason-never-predates-its-update).

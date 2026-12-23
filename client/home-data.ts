@@ -15,6 +15,7 @@ import { countedAlerts } from "../shared/source-setup";
 import { workspaceBusy } from "../shared/agent-load";
 import { useText } from "./i18n";
 import { lazySchema } from "../shared/lazy-schema";
+import { sameJson } from "../shared/list";
 import { projectLabel } from "../shared/project-label";
 import { confirmRemoval, dropRemoval, hideNow, pendingRemovals, removalStoreKey, settleRemovals, subscribePendingRemovals } from "./pending-removals";
 import { ARCHIVED, archivingIds, ownedArchives, settledArchives, withoutArchiving } from "../shared/optimistic-removals";
@@ -101,10 +102,14 @@ export function createPaseoWorkspaces(client: PluginClientContext, hooks: { onAd
     return out;
   };
   const put = (w: Descriptor) => {
-    bare.delete(w.id);
+    const detailed = bare.delete(w.id);
     if (w.archivingAt) { archiving.add(w.id); hideArchived(w.id); remove(w.id); return; }
     if (archiving.delete(w.id)) dropRemoval(w.id, ARCHIVED);
-    const row = lite(w); map.set(w.id, row); settlePatches(settledPatches(row, pendingPatches(), PASEO)); hooks.onAdd?.(w.id); emit();
+    const row = lite(w), held = map.get(w.id);
+    // Paseo sends a workspace again for things no list draws (several times a turn): the row held stays, and nothing is
+    // told, so Home isn't built again for it (home-keeps-an-unchanged-workspace).
+    if (held && !detailed && sameJson(held, row)) { settlePatches(settledPatches(row, pendingPatches(), PASEO)); return; }
+    map.set(w.id, row); settlePatches(settledPatches(row, pendingPatches(), PASEO)); hooks.onAdd?.(w.id); emit();
   };
   const remove = (id: string) => { bare.delete(id); if (map.delete(id)) emit(); hooks.onRemove?.(id); };
   // a-client-restart-never-blanks-follow-up (invariant 213): the last client's rows draw the first frame and register
@@ -331,7 +336,7 @@ export function useHomeModel(sources: HomeSources): HomeModel {
   const deps = [inbox, live, paseo, extras, a, b, c, now, sort, priorities, overseer, hold, raised, compass, questions, agentActivity, t, archived];
   return useMemo(() => sharedHome(deps, () => {
     const { rows, tracked, paseo: workspaces } = withoutArchiving({ rows: inbox.rows(), tracked: live.all(), paseo: paseo.all() }, archived);
-    return buildHome({ rows, tracked, paseo: workspaces, now: Date.now(), sort, priorities, hidden: overseer ? [overseer] : [], hold, compass, raised, questions, agentActivity, t });
+    return buildHome({ rows, tracked, paseo: workspaces, now: Date.now(), minute: now, sort, priorities, hidden: overseer ? [overseer] : [], hold, compass, raised, questions, agentActivity, t });
   }), deps);
 }
 

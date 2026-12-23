@@ -1,3 +1,4 @@
+import { rulesChanged } from "./rules-version";
 import { realPrError } from "./pr-error";
 import { isBotActor } from "./bot";
 import { z } from "zod";
@@ -100,7 +101,7 @@ export function alreadyAsked(login: string, assigned: { requested: string[]; tea
  */
 let current: ReviewerConfig = emptyReviewerConfig();
 const listeners = new Set<() => void>();
-export function setReviewerConfig(config: ReviewerConfig): void { current = config; for (const l of listeners) l(); }
+export function setReviewerConfig(config: ReviewerConfig): void { current = config; rulesChanged(); for (const l of listeners) l(); }
 export function reviewerConfig(): ReviewerConfig { return current; }
 export function onReviewerConfig(listener: () => void): () => void { listeners.add(listener); return () => { listeners.delete(listener); }; }
 export function configuredReviewers(repo: string): ReviewerEntry[] { return resolveReviewers(current, repo).reviewers; }
@@ -114,13 +115,14 @@ export type AskedRecord = { logins: string[]; at: number; key?: string };
 /** At most this many people from a recent request: the click asks a review, not a crowd. */
 export const RECENT_MAX = 3;
 let asked: Record<string, AskedRecord> = {};
-export function setLastAsked(record: Record<string, AskedRecord>): void { asked = { ...record }; for (const l of listeners) l(); }
+export function setLastAsked(record: Record<string, AskedRecord>): void { asked = { ...record }; rulesChanged(); for (const l of listeners) l(); }
 export function lastAsked(): Record<string, AskedRecord> { return asked; }
 /** Records a request on a repository, unless a newer one is already there. True when it changed the record. */
 export function noteAsked(repo: string, logins: readonly string[], at: number, key?: string): boolean {
   const k = repoKey(repo); const was = asked[k];
   if (!logins.length || (was && was.at >= at)) return false;
   asked = { ...asked, [k]: { logins: logins.slice(0, MAX_REVIEWERS), at, ...(key ? { key } : {}) } };
+  rulesChanged();
   return true;
 }
 /** Merges a record in, newest per repository wins. True when anything changed. */

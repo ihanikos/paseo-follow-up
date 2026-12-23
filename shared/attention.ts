@@ -679,7 +679,8 @@ export function headerLine(w: Workspace, now = Date.now()): { icon: LiveIcon; te
   return { icon: live.icon, text: `${sendItems(view.batch.tasks)} queued for ${to}`, since: null };
 }
 
-export function liveLine(w: Workspace, now = Date.now()): { icon: LiveIcon; text: string; since: string | null } {
+export const liveLine = perSnapshot(computeLiveLine);
+function computeLiveLine(w: Workspace, now: number): { icon: LiveIcon; text: string; since: string | null } {
   const state = summary(w, now);
   if (state.status === "done") {
     const unconfirmed = w.completion?.unconfirmed ?? [];

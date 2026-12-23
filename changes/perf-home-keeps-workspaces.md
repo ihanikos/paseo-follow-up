@@ -1,0 +1,1 @@
+- With lots of workspaces, the app no longer slows down each time an agent does something: only what changed is worked out again.
