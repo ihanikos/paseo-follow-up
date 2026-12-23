@@ -64,6 +64,8 @@ export class NoSourceError extends Error {
 export class ToolsUnknownError extends Error {
   constructor(id: RecipeId) { super(unrecognizedLine(id)); this.name = "ToolsUnknownError"; }
 }
+/** A source the developer turned off in Settings -> Connections: the ranker reads it as "off", not failed. */
+export class SourceOffError extends Error { constructor(label: string) { super(`${label} is off in the brief.`); this.name = "SourceOffError"; } }
 
 /** The host that served a discovery. */
 export type HostKind = "http" | "mcpproxy" | "agent";
