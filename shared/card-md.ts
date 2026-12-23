@@ -1,20 +1,23 @@
 /**
  * The Markdown a card's text block holds (shared/cards.ts `text`), parsed to data the view draws natively: paragraphs,
- * bullet and numbered lists, bold, italics, inline code and links. Raw HTML is never parsed: it stays text. A link keeps
+ * bullet and numbered lists, fenced code, bold, italics, inline code and links. Raw HTML is never parsed: it stays text. A link keeps
  * its address so the view can show it; only http(s) links are links (javascript:, data: and the rest stay text).
  */
-import { parseInline } from "./markdown";
+import { FENCE, fenceEnd, parseInline } from "./markdown";
 import { linkify } from "./links";
 
 export type Run = { text: string; bold?: boolean; italic?: boolean; code?: boolean; url?: string; file?: string };
-export type MdBlock = { kind: "p"; runs: Run[] } | { kind: "li"; marker: string; runs: Run[] } | { kind: "h"; runs: Run[] };
+export type MdBlock = { kind: "p"; runs: Run[] } | { kind: "li"; marker: string; runs: Run[] } | { kind: "h"; runs: Run[] } | { kind: "code"; text: string; lang?: string };
 
 export function parseMd(md: string): MdBlock[] {
   const out: MdBlock[] = [];
   let para: string[] = [];
   const flush = () => { if (para.length) { out.push({ kind: "p", runs: inline(para.join(" ")) }); para = []; } };
-  for (const raw of md.replace(/\r\n?/g, "\n").split("\n")) {
-    const line = raw.trimEnd();
+  const lines = md.replace(/\r\n?/g, "\n").split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!.trimEnd();
+    const fence = FENCE.exec(line);
+    if (fence) { flush(); const end = fenceEnd(lines, i, fence); out.push({ kind: "code", text: lines.slice(i + 1, end).join("\n"), ...(fence[2] ? { lang: fence[2] } : {}) }); i = end; continue; }
     if (!line.trim()) { flush(); continue; }
     const bullet = /^\s*[-*+]\s+(.*)$/.exec(line);
     const numbered = /^\s*(\d{1,3})[.)]\s+(.*)$/.exec(line);

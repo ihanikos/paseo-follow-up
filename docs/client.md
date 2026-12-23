@@ -80,7 +80,7 @@ still controls focus. `tests/move-testids.test.ts` pins the strings, every rende
   text (`plain`, a search hit's `marks`, `numberOfLines` of 3 or fewer) stays one `<Text>`: marks styled, blocks run
   inline. Longer text, and any given `markdown={colors}` (the theme's code and quote tints; without it a neutral
   grey), lays out its blocks, and `numberOfLines` bounds the whole block. A laid-out fenced code block has a Copy
-  button that copies the whole block, a clamped one too (`CopyCode`, invariant 362). Card text reads its marks with the same
+  button that copies the whole block, a clamped one too (`CopyButton` in `client/copy-text.tsx`, invariants 362 and 1250; any new selectable monospace text needs one). Card text reads its marks with the same
   `parseInline` (`tests/markdown.test.ts`). The `style` a caller passes is text props for the words and layout for
   the outer element once (`splitStyle`, invariant 192): pass `flex: 1` or a `paddingLeft` freely, it never reaches a
   list marker or a block inside.

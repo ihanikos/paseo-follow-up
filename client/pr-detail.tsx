@@ -496,7 +496,7 @@ function Patch({ ctx, s, file: f }: { ctx: DetailCtx; s: PrSubject; file: PrFile
         <View style={{ flexDirection: "row", backgroundColor: tint(l, 0.12) }}>
           {patchGutter(l, layout).map((cell, j) => <Text key={j} accessibilityElementsHidden importantForAccessibility="no" style={{ width: widths[j], textAlign: "right", paddingRight: 6, fontFamily: MONO, fontSize: 11.5, lineHeight: 18, color: c.foregroundMuted, opacity: cell.dim ? 0.5 : 0.85 }}>{cell.text}</Text>)}
         </View>
-        <Text style={{ width: 16, textAlign: "center", fontFamily: MONO, fontSize: 12, lineHeight: 18, fontWeight: "600", color: l.kind === "add" ? c.statusSuccess : l.kind === "del" ? c.statusDanger : c.foregroundMuted }}>{l.kind === "add" ? "+" : l.kind === "del" ? "−" : ""}</Text>
+        <Text style={{ ...(Platform.OS === "web" ? { userSelect: "none" } as object : {}), width: 16, textAlign: "center", fontFamily: MONO, fontSize: 12, lineHeight: 18, fontWeight: "600", color: l.kind === "add" ? c.statusSuccess : l.kind === "del" ? c.statusDanger : c.foregroundMuted }}>{l.kind === "add" ? "+" : l.kind === "del" ? "−" : ""}</Text>
         <CodeText text={l.text} code={l.kind !== "hunk" && l.kind !== "note"} cap={compact ? HANG_CAP_PHONE : HANG_CAP} color={l.kind === "hunk" || l.kind === "note" ? c.foregroundMuted : c.foreground} paint={paint} />
       </View>;
     })}

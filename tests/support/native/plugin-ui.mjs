@@ -11,7 +11,10 @@ export const Modal = Object.assign(({ title, open, children }) => open ? createE
 export const SettingsAction = box, SettingsCard = box, SettingsRow = box, SettingsSection = box, SettingsSelect = box, SettingsSwitch = box, SidebarRow = box, ComposerPill = box;
 // What was copied, in order (tests read it).
 export const copied = [];
-export const copyText = async text => { copied.push(text); };
+let refuses = false;
+/** The clipboard refuses until turned off again. */
+export const failCopies = on => { refuses = on; };
+export const copyText = async text => { if (refuses) throw new Error("clipboard refused"); copied.push(text); };
 /** What the host's error toasts said, in order. */
 export const errorToasts = [];
 export const useToast = () => ({ show() {}, success() {}, error: message => { errorToasts.push(message); }, info() {} });

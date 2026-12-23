@@ -105,8 +105,9 @@ test("card-view: order is newest first on open, then stable; a question points a
   assert.equal(freshLabel("stale", "agent idle · 0 s", "2026-03-04T09:59:58Z", now), "agent idle · just now");
 });
 
+const words = (md: ReturnType<typeof parseMd>) => md.filter(b => b.kind !== "code");
 test("card-md: Markdown without HTML; only http(s) links are links", () => {
-  const md = parseMd("All **six** slides, `code` and [the page](https://example.com/p).\n\n- one\n- two\n\n<script>alert(1)</script> [x](javascript:alert(1))");
+  const md = words(parseMd("All **six** slides, `code` and [the page](https://example.com/p).\n\n- one\n- two\n\n<script>alert(1)</script> [x](javascript:alert(1))"));
   assert.equal(md[0].kind, "p");
   assert.ok(md[0].runs.some(r => r.bold && r.text === "six") && md[0].runs.some(r => r.code && r.text === "code") && md[0].runs.some(r => r.url === "https://example.com/p"));
   assert.deepEqual(md.filter(b => b.kind === "li").map(b => b.runs[0].text), ["one", "two"]);

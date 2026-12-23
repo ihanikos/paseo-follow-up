@@ -32,8 +32,6 @@ export default texts(() => ({
         "Accessible name of the block that holds a text the developer sends or pastes, on a card in Needs you."],
       copy: ["Copy text",
         "Button under a text the developer sends or pastes, on a card in Needs you. Copies the whole text."],
-      copied: ["Copied",
-        "The Copy text button for a moment after it copied."],
       failed: ["Couldn't copy the text",
         "Toast when copying the text on a card in Needs you failed."],
     },

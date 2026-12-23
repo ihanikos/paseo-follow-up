@@ -8,7 +8,8 @@ import { hintTitleText } from "../shared/hover-title";
 /**
  * Follow-up's Text and Pressable. Every surface imports these, never react-native's (tests/selectable-text.test.ts).
  * Text is selectable on web and desktop, so a person can copy what Follow-up shows; inside a control-role Pressable
- * (button, link, tab, radio…) it is the control's label and isn't. An explicit `selectable` wins. Its written
+ * (button, link, tab, radio…) it is the control's label and isn't, nor is decoration a screen reader skips (a line
+ * number, a dot), so a selection across code never takes its numbers. An explicit `selectable` wins. Its written
  * `fontSize` and `lineHeight` follow Paseo's Interface size (client/type-scale.tsx, invariant 479).
  */
 const InControl = createContext(false);
@@ -37,7 +38,7 @@ export const Text = forwardRef<ElementRef<typeof RNText>, TextProps & { hintTitl
   const ratio = useTypeScale();
   // Only a Text that acts (a link, Copy path) shows its hint; a plain Text's hint stays with the screen reader.
   const [props, ref] = given.onPress ? withHint(given, given_ref) : [(({ hintTitle: _, ...r }) => r)(given), given_ref];
-  return <RNText ref={ref as never} {...props} style={scaleTextStyle(props.style, ratio)} selectable={selectableFor(props.selectable, inControl, Platform.OS)} />;
+  return <RNText ref={ref as never} {...props} style={scaleTextStyle(props.style, ratio)} selectable={selectableFor(props.selectable, inControl || props.importantForAccessibility === "no", Platform.OS)} />;
 });
 
 export const Pressable = forwardRef<ElementRef<typeof RNPressable>, PressableProps & { hintTitle?: false }>(function Pressable(given, given_ref) {

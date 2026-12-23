@@ -29,7 +29,7 @@ export type MdBlock =
   | { kind: "quote"; blocks: MdBlock[] }
   | { kind: "rule" };
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([\w+#.-]*)\s*$/;
+export const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([\w+#.-]*)\s*$/;
 const HEADING = /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+\s*)?$/;
 const RULE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
@@ -72,6 +72,14 @@ function detailsBody(text: string): { inner: string; after: string } {
   return { inner: text, after: "" };
 }
 
+/** The line that closes the fence opened on line `at` (or the end of the text). */
+export function fenceEnd(lines: readonly string[], at: number, fence: RegExpExecArray): number {
+  const close = new RegExp(`^ {0,3}${fence[1]![0]}{${fence[1]!.length},}\\s*$`);
+  let i = at + 1;
+  while (i < lines.length && !close.test(lines[i]!)) i++;
+  return i;
+}
+
 /** Markdown text to blocks. Line-based: a blank line ends a paragraph or list, a fence runs to its closing fence (or the end). */
 export function parseMarkdown(source: string): MdBlock[] {
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
@@ -87,10 +95,9 @@ export function parseMarkdown(source: string): MdBlock[] {
     const fence = FENCE.exec(line);
     if (fence) {
       flush();
-      const body: string[] = [];
-      const close = new RegExp(`^ {0,3}${fence[1]![0] === "`" ? "`" : "~"}{${fence[1]!.length},}\\s*$`);
-      for (i++; i < lines.length && !close.test(lines[i]!); i++) body.push(lines[i]!);
-      blocks.push({ kind: "code", text: body.join("\n"), lang: fence[2] ?? "" });
+      const end = fenceEnd(lines, i, fence);
+      blocks.push({ kind: "code", text: lines.slice(i + 1, end).join("\n"), lang: fence[2] ?? "" });
+      i = end;
       continue;
     }
     if (!line.trim()) { flush(); continue; }
