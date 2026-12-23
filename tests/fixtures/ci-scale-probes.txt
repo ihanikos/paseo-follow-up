@@ -1,0 +1,64 @@
+# Real scale probes (.github/workflows/scale-probe.yml) against v2.10.0-beta.0, each job's markers and scale-diag lines cut to the fields the verdict reads.
+# RUN 51199086927: the first of two probes of the same worker code: read lower
+# JOB pair (1)
+PROBE-TREE base
+scale-diag {"judgedPeakMb":235,"idleMedianMb":232,"idleInPhase":true,"idleWaitS":0,"forcedFloorMb":212.3,"youngCapMb":8}
+PROBE-TREE head
+scale-diag {"judgedPeakMb":233,"idleMedianMb":218,"idleInPhase":true,"idleWaitS":0,"forcedFloorMb":194.3,"youngCapMb":8}
+# JOB pair (2)
+PROBE-TREE head
+scale-diag {"judgedPeakMb":233,"idleMedianMb":231,"idleInPhase":true,"idleWaitS":317,"forcedFloorMb":204.7,"youngCapMb":8}
+PROBE-TREE base
+scale-diag {"judgedPeakMb":235,"idleMedianMb":240,"idleInPhase":true,"idleWaitS":194,"forcedFloorMb":212.7,"youngCapMb":8}
+# JOB pair (3)
+PROBE-TREE base
+scale-diag {"judgedPeakMb":236,"idleMedianMb":238,"idleInPhase":true,"idleWaitS":0,"forcedFloorMb":215.3,"youngCapMb":8}
+PROBE-TREE head
+scale-diag {"judgedPeakMb":231,"idleMedianMb":228,"idleInPhase":false,"idleWaitS":660,"forcedFloorMb":203.9,"youngCapMb":8}
+# JOB pair (4)
+PROBE-TREE head
+scale-diag {"judgedPeakMb":231,"idleMedianMb":237,"idleInPhase":true,"idleWaitS":195,"forcedFloorMb":207.6,"youngCapMb":8}
+PROBE-TREE base
+scale-diag {"judgedPeakMb":237,"idleMedianMb":241,"idleInPhase":true,"idleWaitS":624,"forcedFloorMb":218,"youngCapMb":8}
+# RUN 51218052546: the second: the idle median of mixed early and late readings confirmed a step (+6) and stopped v2.10.1
+# JOB pair (1)
+PROBE-TREE base
+scale-diag {"judgedPeakMb":235,"idleMedianMb":228,"idleInPhase":true,"idleWaitS":0,"forcedFloorMb":206.4,"youngCapMb":8}
+PROBE-TREE head
+scale-diag {"judgedPeakMb":231,"idleMedianMb":238,"idleInPhase":true,"idleWaitS":308,"forcedFloorMb":210.6,"youngCapMb":8}
+# JOB pair (2)
+PROBE-TREE head
+scale-diag {"judgedPeakMb":233,"idleMedianMb":236,"idleInPhase":true,"idleWaitS":628,"forcedFloorMb":212,"youngCapMb":8}
+PROBE-TREE base
+scale-diag {"judgedPeakMb":234,"idleMedianMb":227,"idleInPhase":true,"idleWaitS":0,"forcedFloorMb":206,"youngCapMb":8}
+# JOB pair (3)
+PROBE-TREE base
+scale-diag {"judgedPeakMb":238,"idleMedianMb":233,"idleInPhase":true,"idleWaitS":0,"forcedFloorMb":212.7,"youngCapMb":8}
+PROBE-TREE head
+scale-diag {"judgedPeakMb":234,"idleMedianMb":236,"idleInPhase":true,"idleWaitS":315,"forcedFloorMb":212.1,"youngCapMb":8}
+# JOB pair (4)
+PROBE-TREE head
+scale-diag {"judgedPeakMb":231,"idleMedianMb":224,"idleInPhase":true,"idleWaitS":0,"forcedFloorMb":200,"youngCapMb":8}
+PROBE-TREE base
+scale-diag {"judgedPeakMb":234,"idleMedianMb":242,"idleInPhase":true,"idleWaitS":193,"forcedFloorMb":212.3,"youngCapMb":8}
+# RUN 51174117732: a real step up, before #1244
+# JOB pair (1)
+PROBE-TREE base
+scale-diag {"judgedPeakMb":236,"idleMedianMb":229,"idleInPhase":true,"idleWaitS":0,"forcedFloorMb":207.5,"youngCapMb":8}
+PROBE-TREE head
+scale-diag {"judgedPeakMb":243,"idleMedianMb":238,"idleInPhase":true,"idleWaitS":0,"forcedFloorMb":214.4,"youngCapMb":8}
+# JOB pair (2)
+PROBE-TREE head
+scale-diag {"judgedPeakMb":244,"idleMedianMb":238,"idleInPhase":true,"idleWaitS":0,"forcedFloorMb":217.3,"youngCapMb":8}
+PROBE-TREE base
+scale-diag {"judgedPeakMb":237,"idleMedianMb":229,"idleInPhase":true,"idleWaitS":0,"forcedFloorMb":206.9,"youngCapMb":8}
+# JOB pair (3)
+PROBE-TREE base
+scale-diag {"judgedPeakMb":238,"idleMedianMb":230,"idleInPhase":true,"idleWaitS":0,"forcedFloorMb":210.2,"youngCapMb":8}
+PROBE-TREE head
+scale-diag {"judgedPeakMb":243,"idleMedianMb":248,"idleInPhase":true,"idleWaitS":313,"forcedFloorMb":221,"youngCapMb":8}
+# JOB pair (4)
+PROBE-TREE head
+scale-diag {"judgedPeakMb":246,"idleMedianMb":249,"idleInPhase":true,"idleWaitS":615,"forcedFloorMb":225.1,"youngCapMb":8}
+PROBE-TREE base
+scale-diag {"judgedPeakMb":238,"idleMedianMb":225,"idleInPhase":true,"idleWaitS":0,"forcedFloorMb":205.8,"youngCapMb":8}

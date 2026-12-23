@@ -22,14 +22,14 @@ queued (then it goes first), partly running, or finished with a verdict, matchin
 full sha, or a tag that resolves to one). A cancelled or failed probe (any conclusion but success) is never reused, so
 a new one starts. When main's scale-drift-probe job for the head is still going or just finished, the release waits
 for its run to show before dispatching. The automatic paths tag their runs with who started them (the workflow's `by`
-input, `[ensure]` or `[release]` in the title). When both dispatch at once anyway, each keeps the oldest live
-automatic run for the head and cancels the other automatic one if no leg started, so both read one run. A probe
+input, `[ensure]`, `[release]`, or `[round2]` and up for more pairs of a head, in the title). When both dispatch one
+round at once anyway, each keeps the oldest live automatic run of that round for the head and cancels the other automatic one if no leg started, so both read one run. A probe
 started by hand (`--start`, no tag) is always a new run: it is never cancelled by this, and never cancels another; a
 run that can't be told apart is left, and two run. On a timeout the release exits 3 naming the probe and
-"rerun the release when it's done"; a rerun reads its verdict without cancelling anything.
+"Rerun the release when it's done" (a beta goes on instead, a-probe-says-when-it-cant-tell); a rerun reads its verdict without cancelling anything.
 
-Nothing else changes: the probe slots stay two (invariant 963, ten jobs at most), and no probe workflow gets
-`actions: write`.
+Nothing else changes: the probe slots stay two (invariant 963, ten jobs at most), and neither probe workflow gets
+`actions: write`; the judge's `next-round` job has it, only to start a round.
 
 2026-12-21: a release's probe sat 40 min behind two others, never finished inside the release's 45-min wait, and the
 beta shipped on `SKIP_DRIFT_OK`. The orchestrator: "A release's probe goes first and gets both existing slots", stay at

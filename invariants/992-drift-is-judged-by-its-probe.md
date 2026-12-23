@@ -1,7 +1,7 @@
 992. **Main's drift is judged by its probe, and a release reads the same verdict** (`drift-is-judged-by-its-probe`).
    CI's pool reads one tree ±5 MB apart by runner, so a step main's `scale-drift` sees (`scale-readings --drift
    --suspect`) never turns main red on its own: `scale-drift` warns and stays green, and its `scale-drift-probe` job
-   (the one job with `actions: write`) reuses this commit's paired probe, or one still running for an earlier commit of
+   (with the judge's `next-round`, the only jobs with `actions: write`) reuses this commit's paired probe, or one still running for an earlier commit of
    main (main's next push checks again), or starts one (`scale-probe.mjs --ensure`). A release (`--release-check`)
    takes only a probe of its exact head, and starts one if needed: no later push re-checks it. It fails only when it can't get a probe. A finished probe of an
    earlier commit is never reused: a step since it would pass unprobed. When a probe finishes,
@@ -11,7 +11,9 @@
    - cleared (cross-runner level): green;
    - confirmed step up: red, and the drift alert issue (label `scale-drift`) opens or updates;
    - confirmed step down: green, and the alert asks to re-derive the budget (a loose budget hides the next step up);
-   - too few pairs, or a cancelled probe: red and unconfirmed, never cleared, no alert.
+   - can't tell (a-probe-says-when-it-cant-tell): green with a warning in those words, never cleared; its `next-round` job
+     starts more pairs, and the last round still undecided puts its numbers on the alert;
+   - a cancelled probe: red and unconfirmed, no alert.
    A cleared probe closes an open alert only for a later commit of main than the one the alert names. Probes of
    another base or of a commit not on main are not judged. The judge never re-runs `scale-drift`. 2026-12-17: main's
    `scale-drift` went red on runner level alone (run 49946530245: judged peak 240 against 248, limit ±4); probe 49954926740 cleared it (peak +1.5,

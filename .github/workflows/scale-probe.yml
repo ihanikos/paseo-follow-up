@@ -4,7 +4,8 @@ name: Scale probe
 # test:scale on both trees on ONE runner, base then head on odd jobs and head then base on even ones, so a pair shares
 # its machine and cross-runner level (CI's pool reads ±5 MB apart on the same tree) drops out of the difference.
 # scripts/scale-probe.mjs starts it (--start, or --release-check when scale-drift is red on main) and judges it
-# (--verdict): the median head - base pair against the drift limits. Never part of a PR's checks, and its runs are
+# (--verdict): the mean head - base pair of the memory a forced collection leaves and of the peak, against the drift
+# limits, with the known noise of a pair (probeVerdict). While it can't tell, the judge starts another round of pairs. Never part of a PR's checks, and its runs are
 # not ci.yml's, so scale-readings never counts them as gate readings. #850 and #875 ran the same shape by hand.
 # The title is how scale-probe.mjs finds a probe for one (base, head) again (titleOf).
 # a-release-probe-goes-first: an automatic start (main's drift check, a release) adds who started it, `[ensure]` or `[release]`,
@@ -20,7 +21,7 @@ on:
         description: "The tree under test (a sha, usually main's head)"
         required: true
       by:
-        description: "Who starts it: ensure (main's drift check) or release (scale-probe.mjs sets it); empty when started by hand"
+        description: "Who starts it: ensure (main's drift check), release, or round2 and up, more pairs of one commit (scale-probe.mjs sets it); empty when started by hand"
         required: false
         default: ""
 
@@ -40,7 +41,7 @@ jobs:
     timeout-minutes: 80
     strategy:
       fail-fast: false
-      # Four pairs: enough for a median of the differences (#875: four pairs read +3 +3 +1 -2).
+      # One round, PROBE_PAIRS pairs. A probe that can't tell yet gets up to PROBE_ROUNDS of them (scripts/scale-budget.mjs).
       max-parallel: 2
       matrix:
         n: [1, 2, 3, 4]
@@ -95,6 +96,9 @@ jobs:
           # a-paired-round-measures-both-trees-with-one-scale-check (invariant 1087): the head's test:scale measures
           # both trees, the base's plugin packed from base/ (--plugin-from), so a head that changes scale-check is
           # compared with its base measured the same way.
+          # pool-only-the-same-server: the head's server fingerprint, taken before the runs. Pairs of two probes count
+          # together only when this line is equal in both logs; a job that can't print it counts for its own commit only.
+          (cd head && node scripts/server-fingerprint.mjs --print) || true
           for t in $order; do
             echo "PROBE-TREE $t"
             if [ "$t" = base ]; then from="--plugin-from $GITHUB_WORKSPACE/base"; else from=""; fi

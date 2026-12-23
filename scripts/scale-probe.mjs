@@ -8,14 +8,21 @@
 //     running for an earlier commit of main), or start one; exit 0 with a "suspect, probe <url>" warning. Exit 1 only
 //     when no probe could be had.
 //   node scripts/scale-probe.mjs --judge --run <id>
-//     what scale-drift-judge.yml runs when a probe finishes: driftJudgement on it. Green when it allows (cleared, or a
-//     step down); red when it doesn't (confirmed, or unconfirmed). Opens or updates the drift alert issue on a confirmed
-//     step either way, and closes it when a later commit of main clears. Probes of another base or off main: exit 0.
-//   node scripts/scale-probe.mjs --release-check
+//     what scale-drift-judge.yml runs when a probe finishes: driftJudgement on every pair that counts for its head (this
+//     commit's, and other probes' of the same server, pool-only-the-same-server). Red on a confirmed step or a probe that
+//     gave no verdict; green otherwise, with a warning that says "can't tell" when it can't. Opens or updates the drift
+//     alert issue on a confirmed step either way and on PROBE_MAX_PAIRS undecided pairs, and closes it when a later commit of main
+//     clears. While it can't tell and pairs are left, it writes `head` and `round` to GITHUB_OUTPUT for the next job.
+//     Probes of another base or off main: exit 0.
+//   node scripts/scale-probe.mjs --next-round --head <sha> --round <n>
+//     what that next job runs: start the head's round n (PROBE_PAIRS more pairs), unless one runs already.
+//   node scripts/scale-probe.mjs --release-check [--version <x.y.z>]
 //     what a release runs. main's newest finished scale-drift green with no step: exit 0. A step (its scale-drift-probe
 //     ran) or a red one: reuse a probe of main's head itself (never an earlier commit's) or start one, wait up to --wait-min (default PROBE_WAIT_MIN,
-//     45), and decide with the judge's verdict. Cleared or lower: exit 0. Confirmed, inconclusive, or no probe in
-//     time: exit 3, with the reason.
+//     45), and decide with the judge's verdict on every pair that counts. Cleared or lower: exit 0. Confirmed, or no
+//     verdict: exit 3. Can't tell: the next round starts, and a beta (--version x.y.z-beta.N) goes on (exit 0) while an
+//     rc or a stable (or no --version) exits 3 to be rerun, until PROBE_MAX_PAIRS pairs still can't tell: then it goes on
+//     too. Its line always says that no probe cleared it.
 //   node scripts/scale-probe.mjs --start [--base <ref>] [--head <sha>]    start one (head defaults to main's head)
 //   node scripts/scale-probe.mjs --verdict --run <id>                     judge a finished one (exit 0 cleared, 1 confirmed, 2 otherwise)
 //
@@ -23,7 +30,8 @@
 // job token); the judge's needs issues: write; the probe itself runs on a read-only token.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { PROBE_PAIRS, PROBE_WAIT_MIN, SCALE_PROBE_BASE, driftJudgement, probePair, probeVerdict, releaseDriftDecision } from "./scale-budget.mjs";
+import { appendFileSync } from "node:fs";
+import { PROBE_MAX_PAIRS, PROBE_PAIRS, PROBE_ROUND_MIN, PROBE_ROUNDS, PROBE_WAIT_MIN, SCALE_PROBE_BASE, driftJudgement, pooledPairs, probeNumbers, probePair, probeVerdict, releaseDriftDecision, releaseKind } from "./scale-budget.mjs";
 
 const exec = promisify(execFile);
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback; };
@@ -51,9 +59,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const titleOf = (base, head, by = null) => `scale probe ${base} vs ${head}${by ? ` [${by}]` : ""}`;
 const TITLE = /^scale probe (\S+) vs (\S+)(?: \[(\w+)\])?$/;
 const headOf = run => TITLE.exec(run.display_title ?? "")?.slice(1, 3) ?? [null, null];
-/** Who started a probe: "ensure" (main's push), "release", or null (by hand, or a run from before the tag existed). */
+/** Who started a probe: "ensure" (main's push), "release", "round2" and up (more pairs), or null (by hand, or a run from before the tag existed). */
 const byOf = run => TITLE.exec(run.display_title ?? "")?.[3] ?? null;
-const AUTOMATIC = ["ensure", "release"];
+/** Which round of its commit an automatic run is: 1 for ensure and release, N for roundN; null for a run started by hand. */
+const roundOf = by => (by === "ensure" || by === "release" ? 1 : Number(/^round(\d+)$/.exec(by ?? "")?.[1]) || null);
 /** The drift alert: one open issue with this label, updated in place (drift-is-judged-by-its-probe). */
 const ALERT_LABEL = "scale-drift";
 
@@ -131,12 +140,13 @@ async function findRun(base, head) {
  * its own. Their runs carry who started them in the title (`[ensure]`, `[release]`, the workflow's `by` input). After a
  * dispatch both keep the oldest live automatic run of the pair and cancel the other automatic ones dispatched since
  * `before` whose legs haven't started, so both end on one run. A run started by hand (no tag) is never cancelled and
- * never kept over: someone asked for it on purpose (a second probe of a pair for more pairs is a manual --start).
+ * never kept over: someone asked for it on purpose. Each round is its own: the judge and a release that both start
+ * round 2 end on one run, and round 2 never gives way to round 1.
  */
-async function keepOldest(base, head, before) {
+async function keepOldest(base, head, before, round) {
   const runs = (await api(`repos/${repo}/actions/workflows/${WORKFLOW}/runs?event=workflow_dispatch&per_page=30`)).workflow_runs ?? [];
   const live = [];
-  for (const r of runs) if (AUTOMATIC.includes(byOf(r)) && mayDecide(r) && await samePair(r, base, head)) live.push(r);
+  for (const r of runs) if (roundOf(byOf(r)) === round && mayDecide(r) && await samePair(r, base, head)) live.push(r);
   live.sort((x, y) => x.id - y.id);
   const [keep, ...rest] = live;
   for (const run of rest.filter(r => r.id > before)) {
@@ -160,7 +170,7 @@ async function ensureRunFor(base, head) {
   return null;
 }
 
-/** Dispatch a probe. `by`: "ensure" or "release" (deduplicated against the other, keepOldest), or null by hand (always a new run). */
+/** Dispatch a probe. `by`: "ensure", "release" or "roundN" (deduplicated within its round, keepOldest), or null by hand (always a new run). */
 async function start(base, head, by = null) {
   // Runs listed before the dispatch were already there: one dispatched since is ours or a racing twin.
   const before = Math.max(0, ...((await api(`repos/${repo}/actions/workflows/${WORKFLOW}/runs?event=workflow_dispatch&per_page=30`)).workflow_runs ?? []).map(r => r.id));
@@ -168,7 +178,7 @@ async function start(base, head, by = null) {
   // workflow_dispatch returns no run id: find it by its title.
   for (let i = 0; i < 10; i++) {
     const runs = (await api(`repos/${repo}/actions/workflows/${WORKFLOW}/runs?event=workflow_dispatch&per_page=30`)).workflow_runs ?? [];
-    if (by) { if (runs.some(r => r.id > before && byOf(r) === by)) { const kept = await keepOldest(base, head, before); if (kept) return kept; } }
+    if (by) { if (runs.some(r => r.id > before && byOf(r) === by)) { const kept = await keepOldest(base, head, before, roundOf(by)); if (kept) return kept; } }
     else {
       let mine = null;
       for (const r of runs) if (r.id > before && !byOf(r) && await samePair(r, base, head)) mine = r; // newest first: the oldest new one
@@ -211,10 +221,10 @@ async function legsAllStarted(run) {
 }
 /** A newer probe (or the release's own, about to start) covers `run` (a finished one only if it succeeded: a timed-out,
  * cancelled, stale or failed probe decided nothing): same base, and run's head is its head or earlier. */
-async function coveredBy(run, probes, release) {
+async function coveredBy(run, probes, release = null) {
   const [base, head] = headOf(run);
   if (!base) return null;
-  const newer = [...probes.filter(p => p.id !== run.id && (unfinished(p) || p.conclusion === "success") && Date.parse(p.created_at) > Date.parse(run.created_at)).map(p => ({ id: p.id, pair: headOf(p) })), { id: release.id ?? "the release's probe", pair: [release.base, release.head] }];
+  const newer = [...probes.filter(p => p.id !== run.id && (unfinished(p) || p.conclusion === "success") && Date.parse(p.created_at) > Date.parse(run.created_at)).map(p => ({ id: p.id, pair: headOf(p) })), ...(release ? [{ id: release.id ?? "the release's probe", pair: [release.base, release.head] }] : [])];
   for (const n of newer) if (n.pair[0] === base && n.pair[1] && await isAncestor(head, n.pair[1]).catch(() => false)) return n.id;
   return null;
 }
@@ -292,15 +302,57 @@ async function drain() {
   }
 }
 
-/** Every pair job's log, as its pair (null for a job that read no pair). */
-async function pairsOf(runId) {
-  const jobs = (await api(`repos/${repo}/actions/runs/${runId}/jobs?per_page=100`)).jobs ?? [];
+/** Every finished pair job of a run, as { id, at, pair } (pair null for a job that read none). `until`: stop after the first it holds for. */
+async function legsOf(runId, until = () => false) {
+  const jobs = ((await api(`repos/${repo}/actions/runs/${runId}/jobs?per_page=100`)).jobs ?? []).filter(j => /^pair\b/.test(j.name) && j.status === "completed");
   const out = [];
-  for (const job of jobs.filter(j => /^pair\b/.test(j.name))) {
+  for (const job of jobs) {
     const log = await gh("api", "--allow-escape-sequences", `repos/${repo}/actions/jobs/${job.id}/logs`).catch(() => "");
-    out.push(probePair(log));
+    out.push({ id: job.id, at: Date.parse(job.started_at ?? 0) || 0, pair: probePair(log) });
+    if (until(out.at(-1))) break;
   }
   return out;
+}
+/** The newest probe runs GitHub lists: what a pool and a commit's rounds are read from (about four days of them). */
+const probeRuns = async () => (await api(`repos/${repo}/actions/workflows/${WORKFLOW}/runs?event=workflow_dispatch&per_page=100`)).workflow_runs ?? [];
+/**
+ * Everything that counts for `head`: its verdict over its own pairs and every other probe's of the same base commit and
+ * the same server fingerprint (pooledPairs), its unfinished run if one is going, and its next round (null when none is
+ * left). A run's conclusion never matters for its finished pairs: a cancelled or failed run's complete ones count like any
+ * other, so nothing is chosen by what it read. Another run is read whole only once its first pair shows the fingerprint: its pairs all measured one tree.
+ */
+async function evidence(base, head) {
+  const mine = [], theirs = [];
+  for (const r of await probeRuns()) { const [b, h] = headOf(r); if (!b || !await sameRef(b, base)) continue; (await sameRef(h, head) ? mine : theirs).push(r); }
+  const own = (await Promise.all(mine.map(r => legsOf(r.id)))).flat();
+  const server = own.find(o => o.pair?.server)?.pair.server ?? null;
+  const others = [];
+  if (server) for (let i = 0; i < theirs.length; i += 6) others.push(...(await Promise.all(theirs.slice(i, i + 6).map(async r => {
+    const probe = await legsOf(r.id, o => !!o.pair);
+    return probe.at(-1)?.pair?.server === server ? legsOf(r.id) : [];
+  }))).flat());
+  const pairs = pooledPairs(own, others); const verdict = probeVerdict(pairs);
+  // Rounds this commit has had, whatever became of them (but a cancelled one never ran), so failing rounds end too.
+  const used = mine.filter(r => r.conclusion !== "cancelled").length;
+  return { verdict, ownPairs: own.filter(o => o.pair).length, running: mine.find(unfinished) ?? null, decided: mine.some(r => !unfinished(r) && mayDecide(r)), nextRound: verdict.state === "inconclusive" && verdict.pairs < PROBE_MAX_PAIRS && used < PROBE_ROUNDS ? used + 1 : null };
+}
+/** How long the pairs to come take, said in every line that names them. */
+const ABOUT = `a round takes about ${PROBE_ROUND_MIN} min once it runs, and a probe takes at most ${PROBE_MAX_PAIRS} pairs in all`;
+const NO_ROUND = `None of the ${PROBE_ROUNDS} rounds is left, so no more pairs were started`;
+
+/**
+ * Paths of the code a release ships, the list the release script itself judges a moved main by. A commit that touches
+ * none of them (docs, tests, CI, a release's own version bump and changelog) starts no probe of new code, so the rounds
+ * go on. Only for stopping early: whether pairs count together is decided by the server fingerprint alone.
+ */
+const SHIPPED = /^(assets|client|server|shared|skills)\/|^index\.(client|server)\.tsx?$|^scripts\/build\.mjs$/;
+/** main moved from `head` to code that ships something else: more pairs of `head` would judge what no release takes. */
+async function movedOn(head) {
+  const main = (await api(`repos/${repo}/commits/main`)).sha;
+  if (main === head) return false;
+  const { files } = await api(`repos/${repo}/compare/${head}...${main}`);
+  // GitHub lists at most 300 files: a longer list may hide one that ships.
+  return !files || files.length >= 300 || files.some(f => SHIPPED.test(f.filename) || SHIPPED.test(f.previous_filename ?? ""));
 }
 
 async function waitFor(run) {
@@ -313,9 +365,7 @@ async function waitFor(run) {
   return { run, timedOut: false };
 }
 
-function report(v) {
-  console.log(`paired probe: ${v.state}; peak step ${v.peakStepMb ?? "-"} MB (limit ${v.peakLimitMb}), idle step ${v.idleStepMb ?? "-"} MB (limit ${v.idleLimitMb}), ${v.pairs} of ${PROBE_PAIRS} pairs`);
-}
+const report = v => console.log(`paired probe: ${v.state === "inconclusive" ? "can't tell" : v.state}; ${probeNumbers(v)}`);
 
 if (has("start")) {
   const base = arg("base", SCALE_PROBE_BASE);
@@ -323,45 +373,74 @@ if (has("start")) {
   const run = await start(base, head);
   console.log(run ? `started ${run.html_url} (${titleOf(base, head)})` : `started ${titleOf(base, head)}; its run hasn't shown yet`);
 } else if (has("verdict")) {
-  const v = probeVerdict(await pairsOf(arg("run")));
+  const v = probeVerdict((await legsOf(arg("run"))).map(o => o.pair));
   report(v);
   process.exitCode = v.state === "cleared" ? 0 : v.state === "confirmed" ? 1 : 2;
 } else if (has("release-check")) {
   const drift = await mainDrift();
-  let decision = releaseDriftDecision({ drift: drift.conclusion, step: drift.step });
+  const kind = releaseKind(arg("version", null));
+  let decision = releaseDriftDecision({ drift: drift.conclusion, step: drift.step, kind });
   if (decision.probe) {
     console.log(`${decision.line} (${drift.sha?.slice(0, 8)})`);
     const head = (await api(`repos/${repo}/commits/main`)).sha;
-    let probe;
-    try {
-      // Only a probe of this very head: one of an earlier commit would pass a step that landed after it. (--ensure may
-      // reuse one still running, since main's next push checks again; a release gets no next push.)
-      let run = await findRun(SCALE_PROBE_BASE, head) ?? await ensureRunFor(SCALE_PROBE_BASE, head);
-      if (run) console.log(`reusing the probe ${run.html_url}`);
-      // a-release-probe-goes-first: clear the queue ahead of it first, then start it, then start the cleared runs behind it.
-      // A release's probe with every leg running has nothing left ahead of it.
+    // a-release-probe-goes-first: clear the queue ahead of the release's run first, then start it, then start the cleared
+    // runs behind it. A run with every leg going has nothing left ahead of it.
+    const queueFirst = async (run, by) => {
       const waiting = WAIT_MIN >= GO_FIRST_MIN_WAIT && (!run || (run.status !== "completed" && !(await legsAllStarted(run))));
       try {
         if (waiting) await goFirst({ ...(run ?? {}), base: SCALE_PROBE_BASE, head });
-        if (!run && !stopping) { run = await start(SCALE_PROBE_BASE, head, "release"); if (run) console.log(`started the probe ${run.html_url}; waiting up to ${WAIT_MIN} min`); }
+        if (!run && !stopping) run = await start(SCALE_PROBE_BASE, head, by);
       } finally {
         // Whatever happened above (a cancel half-way, a failed start), every cancelled run that still decides something starts again.
         await requeue();
       }
-      if (!run) probe = { state: "unavailable", why: "the probe's run never showed after starting it" };
-      else {
-        const { run: done, timedOut } = await waitFor(run);
-        // The wait's clock starts here, after the queue moved and the cancelled runs started again.
-        if (timedOut) probe = { state: "unavailable", why: `the probe didn't finish within ${WAIT_MIN} min: ${done.html_url} is still running; rerun the release when it's done (the rerun reuses it)` };
-        else { probe = probeVerdict(await pairsOf(done.id)); report(probe); }
+      return run;
+    };
+    let probe;
+    try {
+      // Only a probe of this very head starts the answer: one of an earlier commit would pass a step that landed after it.
+      // Pairs of other commits count only beside it, and only when their logs prove the same server. (--ensure may reuse
+      // one still running, since main's next push checks again; a release gets no next push.)
+      let run = await findRun(SCALE_PROBE_BASE, head) ?? await ensureRunFor(SCALE_PROBE_BASE, head);
+      if (run) console.log(`reusing the probe ${run.html_url}`);
+      // What is read already may decide without waiting for a round still going.
+      let e = run ? await evidence(SCALE_PROBE_BASE, head) : null;
+      if (!e?.decided || (e.verdict.state === "inconclusive" && e.running)) {
+        const found = !!run;
+        run = await queueFirst(e?.running ?? run, "release");
+        if (run && !found) console.log(`started the probe ${run.html_url}; waiting up to ${WAIT_MIN} min`);
+        if (run) {
+          const { run: done, timedOut } = await waitFor(run);
+          // The wait's clock starts here, after the queue moved and the cancelled runs started again.
+          e = await evidence(SCALE_PROBE_BASE, head);
+          if (timedOut) probe = { ...e.verdict, next: `The probe didn't finish within ${WAIT_MIN} min: ${done.html_url} is still running; ${ABOUT}` };
+        } else probe = { state: "unavailable", why: "the probe's run never showed after starting it" };
       }
+      if (!probe) {
+        probe = e.verdict;
+        if (probe.state === "inconclusive" && probe.pairs < PROBE_MAX_PAIRS) {
+          const more = e.nextRound && await queueFirst(null, `round${e.nextRound}`);
+          probe = more ? { ...probe, next: `Started ${PROBE_PAIRS} more pairs: ${more.html_url}; ${ABOUT}` } : { ...probe, next: e.nextRound ? "The next round never showed after starting it" : NO_ROUND };
+        }
+      }
+      if (probe.state !== "unavailable") report(probe);
     } catch (e) {
       probe = { state: "unavailable", why: `the probe couldn't start or be read (${String(e?.message ?? e).split("\n")[0]})` };
     }
-    decision = releaseDriftDecision({ drift: drift.conclusion, step: drift.step, probe });
+    decision = releaseDriftDecision({ drift: drift.conclusion, step: drift.step, probe, kind });
   }
   console.log(decision.line);
   process.exitCode = decision.allow ? 0 : 3;
+} else if (has("next-round")) {
+  const head = arg("head", null), round = Number(arg("round", 0));
+  if (!FULL_SHA.test(head ?? "") || !(round >= 2 && round <= PROBE_ROUNDS)) { console.error(`--next-round needs --head <full sha> and --round 2 to ${PROBE_ROUNDS}`); process.exitCode = 2; }
+  else {
+    const going = [];
+    for (const r of await probeRuns()) if (unfinished(r) && await samePair(r, SCALE_PROBE_BASE, head)) going.push(r);
+    const run = going[0] ?? await start(SCALE_PROBE_BASE, head, `round${round}`);
+    if (run) console.log(`${going.length ? "already running" : `started round ${round} of ${PROBE_ROUNDS}`}: ${run.html_url}, about ${PROBE_ROUND_MIN} min once it runs`);
+    else { console.log(`::error::round ${round} for ${head} never showed after starting it`); process.exitCode = 1; }
+  }
 } else if (has("ensure")) {
   const head = arg("head", null);
   let run = null, why = "";
@@ -380,14 +459,30 @@ if (has("start")) {
   const onMain = base === SCALE_PROBE_BASE && head && await isAncestor(head, (await api(`repos/${repo}/commits/main`)).sha).catch(() => false);
   if (!onMain) console.log(`${run.display_title}: not a drift probe (main against ${SCALE_PROBE_BASE}), nothing to judge`);
   else {
-    const probe = run.conclusion === "cancelled" ? { state: "unavailable", why: `the probe was cancelled (${run.html_url})` } : probeVerdict(await pairsOf(run.id));
-    if (probe.state !== "unavailable") report(probe);
+    let probe, round = null;
+    if (run.conclusion === "cancelled") probe = { state: "unavailable", why: `the probe was cancelled (${run.html_url})` };
+    else {
+      const e = await evidence(SCALE_PROBE_BASE, head);
+      probe = e.verdict;
+      if (probe.state === "inconclusive" && probe.pairs < PROBE_MAX_PAIRS) {
+        const cover = e.running ? null : await coveredBy(run, await probeRuns());
+        if (e.running) probe = { ...probe, next: `More pairs are being read: ${e.running.html_url}; ${ABOUT}` };
+        else if (!e.nextRound) probe = { ...probe, next: NO_ROUND };
+        else if (cover) probe = { ...probe, next: `Run ${cover} reads a later commit of main, so no more pairs of this one are started` };
+        else if (await movedOn(head)) probe = { ...probe, next: "Main has moved to other shipped code, so no more pairs of this commit are started" };
+        else { round = e.nextRound; probe = { ...probe, next: `Round ${round} of ${PROBE_ROUNDS} starts now, ${PROBE_PAIRS} more pairs; ${ABOUT}` }; }
+      }
+      report(probe);
+    }
+    if (round && process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `head=${head}\nround=${round}\n`);
     const j = driftJudgement(probe);
     const [open] = await api(`repos/${repo}/issues?labels=${ALERT_LABEL}&state=open&per_page=1`);
     if (j.alert) {
-      const title = j.alert === "up" ? `Scale drift: main stepped up from ${SCALE_PROBE_BASE}` : `Scale drift: main stepped down from ${SCALE_PROBE_BASE}; re-derive the budget`;
+      const title = { up: `Scale drift: main stepped up from ${SCALE_PROBE_BASE}`, down: `Scale drift: main stepped down from ${SCALE_PROBE_BASE}; re-derive the budget`, undecided: `Scale drift: ${PROBE_MAX_PAIRS} pairs can't tell if main stepped up from ${SCALE_PROBE_BASE}` }[j.alert];
       const body = `${j.line}\n\nProbe: ${run.html_url} (main at ${head}).\n\n<!-- scale-drift-head: ${head} -->`;
-      if (open) await gh("api", "-X", "PATCH", `repos/${repo}/issues/${open.number}`, "-f", `title=${title}`, "-f", `body=${body}`);
+      // An undecided probe never rewrites an alert that says more (a step confirmed earlier): it adds its numbers to it.
+      if (open && j.alert === "undecided") await gh("api", "-X", "POST", `repos/${repo}/issues/${open.number}/comments`, "-f", `body=${title}.\n\n${body.split("\n\n<!--")[0]}`);
+      else if (open) await gh("api", "-X", "PATCH", `repos/${repo}/issues/${open.number}`, "-f", `title=${title}`, "-f", `body=${body}`);
       else await gh("api", "-X", "POST", `repos/${repo}/issues`, "-f", `title=${title}`, "-f", `body=${body}`, "-f", `labels[]=${ALERT_LABEL}`);
       console.log(`${open ? "updated" : "opened"} the drift alert: ${title}`);
     } else if (open && j.state === "cleared") {
@@ -399,10 +494,13 @@ if (has("start")) {
         console.log(`closed the drift alert #${open.number}`);
       }
     }
-    console.log(`${j.allow ? "" : "::error::"}scale-drift on ${head.slice(0, 8)}: ${j.line}`);
-    process.exitCode = j.allow ? 0 : 1;
+    // Red is for a step or a probe that gave no verdict. "Can't tell" is no failure of main, so it is green with a warning
+    // that says so in those words; only j.state "cleared" ever says cleared.
+    const red = j.state === "confirmed" || j.state === "unconfirmed";
+    console.log(`${red ? "::error::" : j.state === "undecided" ? "::warning title=scale-drift can't tell::" : ""}scale-drift on ${head.slice(0, 8)}: ${j.line}`);
+    process.exitCode = red ? 1 : 0;
   }
 } else {
-  console.error("usage: scale-probe.mjs --ensure --head <sha> | --judge --run <id> | --release-check | --start [--base <ref>] [--head <sha>] | --verdict --run <id>");
+  console.error("usage: scale-probe.mjs --ensure --head <sha> | --judge --run <id> | --next-round --head <sha> --round <n> | --release-check [--version <x.y.z>] | --start [--base <ref>] [--head <sha>] | --verdict --run <id>");
   process.exitCode = 2;
 }
