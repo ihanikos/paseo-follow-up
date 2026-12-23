@@ -65,7 +65,7 @@ import { startEvent, type ReviewEvent } from "../shared/pr-review";
 /** Kept here too for tests that import it from the page (tests/pr-copy-line.test.ts). */
 export { CodeText } from "./pr-detail";
 import {
-  ago, age, batchOf, forgeActs, buildInbox, inboxInputOf, drawnSections, searchInbox, sectionAsks, countLine, mergeState, narrowWord, isUndoAction, outcomeButton, outcomeWord, pageColumns, pageOffered, prKey, readFailedEmpty, PREVIEW, railItems, railPill, refusedLine,
+  ago, age, githubHeld, batchOf, forgeActs, buildInbox, inboxInputOf, drawnSections, searchInbox, sectionAsks, countLine, mergeState, narrowWord, isUndoAction, outcomeButton, outcomeWord, pageColumns, pageOffered, prKey, readFailedEmpty, PREVIEW, railItems, railPill, refusedLine,
   editLink,
   rowLabel, CUSTOM_MAX, SORTS, statusGlyphs, threadsTone, threadsWords, type Action, type BatchKind, type Column, type Glyph, type Inbox, type InboxPr,
   type Outcome, type PageNoun, type PrInboxView, type PrSections, type Row, type Section, type SectionPref, type Tone,
@@ -145,7 +145,9 @@ function useInboxRead(on: boolean, fleet: PrsFleet | null = null) {
   useEffect(() => { if (q.data && !q.isPlaceholderData) notePrsRead(hosts, q.data); }, [q.data, q.isPlaceholderData, hosts]);
   // A worker still on its first read answers with nothing yet: the kept list stays up until a read that finished.
   const data = kept && q.data && q.data.at === null && q.data.reading ? kept : q.data;
-  return { data, error: q.error, kept: isKeptPrs(data) };
+  const isKept = isKeptPrs(data);
+  // The kept copy never says a read is out (keptPrsView): while it is drawn, the page's own read is, or the worker's first one.
+  return { data, error: q.error, kept: isKept, keptReading: isKept && (q.isFetching || !!q.data?.reading) };
 }
 
 type PrsPageProps = { theme: Theme; compact: boolean; params: PrsParams; deps: PrsDeps;
@@ -439,6 +441,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet }: PrsPageProp
     openMenu: (key, anchor, returnTo, keyboard) => setMenu({ key, anchor: compact ? null : anchor, returnTo, keyboard }),
     picking, setPicking,
     refresh: () => { refresh(); void cache.invalidateQueries({ queryKey: ["follow-up", "pr-detail"] }); }, refreshing: refreshing || !!v?.reading,
+    rowReading: key => !(v && githubHeld(v, key, now)) && (refreshing || query.keptReading || !!v?.reading && (!v.readingKeys || v.readingKeys.includes(key))),
     pickReviewers: (key, reviewers, remember) => {
       setPicking(null);
       const repo = parsePrKey(key)?.repo;
@@ -698,6 +701,7 @@ type RowCtx = {
   retry: (row: Row, action: Action) => void;
   /** The pane's Refresh: the page's own fresh read (pr_inbox fresh), and the open PR's pane read again. */
   refresh: () => void; refreshing: boolean;
+  /** A read that brings this PR's row is out now, never another host's (the pane's "Checking merge status"). */ rowReading: (key: string) => boolean;
   /** Opens a section card's gear (invariant 375); the card whose gear is open keeps it drawn. */
   openGear: (id: string, anchor: MenuAnchor, returnTo: DomNode | null) => void; gearId: string | null;
   /** Add section's form, or null at the cap or where custom sections can't search (a GitLab-only page). */ addSection: (() => void) | null;
@@ -1070,7 +1074,7 @@ function GlyphIcon({ theme, g, p, me, touch = false, size = 14 }: { theme: Theme
   const node = useMemo(() => hoverTitle(tip).ref as never as Ref<View>, [tip]);
   // A slot the forge didn't fill holds its place in the column and draws nothing, like any unknown on the page.
   if (g.unknown) return <View style={{ width: 20 }} />;
-  const icon = <Icon name={GLYPH_ICON[g.kind] ?? "Minus"} size={size} color={g.kind === "none" ? withAlpha(c.foregroundMuted, 0.5) : toneInk(c, g.tone)} />;
+  const icon = <Icon name={GLYPH_ICON[g.kind]} size={size} color={g.kind === "none" ? withAlpha(c.foregroundMuted, 0.5) : toneInk(c, g.tone)} />;
   if (touch) return <Pressable accessibilityRole="button" accessibilityLabel={tip} hitSlop={8} onPress={() => pushToast("info", tip)} style={{ width: 20, alignItems: "center" }}>{icon}</Pressable>;
   return <View ref={node} accessible accessibilityLabel={tip} style={{ width: 20, alignItems: "center" }}>{icon}</View>;
 }
@@ -1484,7 +1488,8 @@ function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, forge
   const compact = phone;
   const t = text(c, compact);
   const p = row.pr;
-  const state = mergeState(row);
+  // A linked PR (`read`) isn't in the list's read, so that one never checks it.
+  const state = mergeState(row, now, !read && ctx.rowReading(row.key));
   const stack = inbox.stacks.get(row.key);
   const subject = subjectOfInbox(p, row.me);
   const own = useDescription(subject, !read);
@@ -1594,14 +1599,14 @@ function paneButtons(ctx: RowCtx, row: Row): PaneButton[] {
   return b;
 }
 
-function ActionsRow({ ctx, row, state, dock = false }: { ctx: RowCtx; row: Row; state: { text: string; tone: Tone }; dock?: boolean }) {
+function ActionsRow({ ctx, row, state, dock = false }: { ctx: RowCtx; row: Row; state: ReturnType<typeof mergeState>; dock?: boolean }) {
   const { theme, compact } = ctx; const c = theme.colors;
   const p = row.pr;
   const buttons = paneButtons(ctx, row);
   const now = ctx.outcomes[row.key];
   const busy = now?.phase === "running";
   // A press held on the kept list says so where the status is; it sent nothing yet.
-  const line = now?.held ? outcomeWord(now) : state;
+  const line: typeof state = now?.held ? outcomeWord(now) : state;
   const spins = (b: PaneButton) => busy && b.action === now.action;
   // Open workspace when a tracked workspace owns the PR, else Send to an agent: Dispatch's form with the PR and the
   // page's words, which starts nothing until the developer picks an action there (invariant 371).
@@ -1613,7 +1618,7 @@ function ActionsRow({ ctx, row, state, dock = false }: { ctx: RowCtx; row: Row; 
   const rerun = p.checks.state === "failed" || p.checks.cancelledNames?.length ? <PaneRerun theme={theme} compact={dock || compact} row={row} outcome={ctx.outcomes[row.key]} act={(a, keys) => ctx.act(a, keys)} /> : null;
   const stateWord = <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-      <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: toneInk(c, line.tone) }} />
+      {line.checking ? <Spinner size={10} color={toneInk(c, line.tone)} label={line.text} /> : <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: toneInk(c, line.tone) }} />}
       <Text style={{ color: toneInk(c, line.tone), fontSize: compact ? 13 : 12, fontWeight: "600" }}>{line.text}</Text>
     </View>
     {rerun}

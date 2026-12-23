@@ -1,0 +1,1 @@
+- A pull request GitHub hasn't finished checking now says "Merge status unknown" instead of "Blocked", one behind its base says "Behind main", and a blocked one says why only when GitHub does.

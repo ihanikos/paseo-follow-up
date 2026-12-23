@@ -6,7 +6,8 @@
  * make it so when hovering on this it says what they are".
  */
 import { english, type Tr } from "./i18n";
-import type { Glyph, InboxPr } from "./pr-inbox";
+import { refOf } from "./forge";
+import { blockReason, mergeUnknown, type Glyph, type InboxPr } from "./pr-inbox";
 
 const isMe = (login: string, me: readonly string[]) => me.some(l => l.replace(/^@/, "").toLowerCase() === login.replace(/^@/, "").toLowerCase());
 /** Who is in a review state: the developer first as "you", then first names, two and "+N". */
@@ -37,10 +38,14 @@ export function statusTip(g: Glyph, p: InboxPr, me: readonly string[] = [], t: T
     return t("prs.tipReviewNotNeeded");
   }
   if (p.inQueue) return t("prs.tipMergeQueued");
+  // As the icon (mergeGlyph): a merge would land in a merged PR's branch, whatever GitHub calls it (invariant 1014).
+  if (p.baseMerged && (!p.draft || p.mergeable === "conflicts")) return t("prs.baseMerged.status", { pr: refOf(p.repo, p.baseMerged.number) });
   if (p.mergeable === "conflicts") return t("prs.tipMergeConflicts", { base });
   if (p.draft) return t("prs.tipMergeDraft");
   if (p.autoMerge) return t("prs.tipMergeAuto");
   if (p.mergeable === "clean") return t("prs.tipMergeClean", { base });
   if (p.mergeable === "behind") return t("prs.tipMergeBehind", { base });
-  return p.blockedBy ? t("prs.tipMergeBlocked", { why: p.blockedBy }) : t("prs.tipMergeBlockedPlain");
+  if (mergeUnknown(p)) return t("prs.mergeUnknown");
+  const why = blockReason(p);
+  return why ? t("prs.tipMergeBlocked", { why }) : t("prs.tipMergeNoReason");
 }

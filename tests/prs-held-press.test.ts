@@ -22,10 +22,10 @@ const press = async (r: Rendered, label: string) => { const [b] = labelled(r, la
 const spins = (r: Rendered, label: string) => labelled(r, label).some(n => n.props.accessibilityState?.busy);
 
 /** The page on its kept list, its read out. `fresh` is what the read then answers. */
-async function keptPage(t: T, fresh: (base: PrInboxView) => PrInboxView | Error, o: { merge?: boolean; phone?: boolean; numbers?: number[] } = {}) {
+async function keptPage(t: T, fresh: (base: PrInboxView) => PrInboxView | Error, o: { merge?: boolean; phone?: boolean; numbers?: number[]; row?: Partial<InboxPr> } = {}) {
   await withReviewers(t);
   const store = withStorage(t);
-  const base = o.merge ? ready(await baseView(t)) : await baseView(t, o.numbers?.map(node));
+  const base = edit(o.merge ? ready(await baseView(t)) : await baseView(t, o.numbers?.map(node)), o.row ?? {});
   store.setItem(LAST_KNOWN_PREFIX + "prs", keptRecord({ ...base, at: Date.now() - 60_000 }));
   const answer = fresh({ ...base, at: Date.now() });
   const page = await slowPage(t, answer, o.phone ? { compact: true, params: { item: KEY } } : {});
@@ -109,6 +109,40 @@ test("a page left with nothing held says nothing", async t => {
   errorToasts.length = 0;
   await act(async () => { r.update(null); });
   assert.deepEqual(errorToasts, []);
+});
+
+test("the pane's status line: a spinner while an unknown merge status is read, the held press's words without one, a dot once known", async t => {
+  const unknown = { decision: "none", mergeable: "blocked", blockedBy: undefined } as const;
+  const spinner = (r: Rendered) => r.root.findAll(n => ["Checking merge status", "Updating first…"].includes(n.props.label) && n.props.size === 10).length;
+  const { r, land } = await keptPage(t, v => edit({ ...v, reading: false }, { mergeable: "behind" }), { phone: true, row: unknown });
+  assert.match(pageText(r), /Checking merge status/); assert.equal(spinner(r), 1);
+  const [auto] = r.root.findAll(n => n.props.label === "Merge when ready" && typeof n.props.onChange === "function");
+  await act(async () => { auto!.props.onChange(true); });
+  assert.match(pageText(r), /Updating first…/); assert.doesNotMatch(pageText(r), /Checking merge status/);
+  assert.equal(spinner(r), 0, "the held press keeps its own line");
+  await land();
+  assert.match(pageText(r), /Behind main/); assert.equal(spinner(r), 0);
+});
+
+for (const phone of [false, true]) test(`an unknown merge status has an icon of its own (${phone ? "the pane's facts" : "a row"})`, async t => {
+  // A failed check is the head's word, so the pane's facts say the merge status.
+  const { r } = await keptPage(t, v => v, { phone, row: { decision: "none", mergeable: "blocked", blockedBy: undefined, checks: { state: "failed", passed: 0, failed: 1, running: 0, failedNames: ["unit"] } } });
+  assert.ok(r.root.findAll(n => typeof n.type !== "string" && n.props.name === "CircleHelp").length > 0);
+});
+
+test("the pane says Checking merge status over the kept list while a worker just started is on its first read", async t => {
+  const { r, land } = await keptPage(t, v => ({ ...v, at: null, reading: true, prs: [] }), { phone: true, row: { decision: "none", mergeable: "blocked", blockedBy: undefined } });
+  await land();
+  assert.match(pageText(r), /Trim the sync queue 7312/, "the kept list stays up");
+  assert.match(pageText(r), /Checking merge status/);
+});
+
+for (const waiting of [false, true]) test(`while a read is out the pane ${waiting ? "never says Checking merge status for a GitHub PR its limit holds" : "says Checking merge status"}`, async t => {
+  // GitHub's limit is low and a GitLab host still reads: the worker answers `reading` and keeps GitHub's rows as they were.
+  const { r, land } = await keptPage(t, v => ({ ...v, reading: true, waitUntil: waiting ? Date.now() + 600_000 : null }), { phone: true, row: { decision: "none", mergeable: "blocked", blockedBy: undefined } });
+  await land();
+  assert.match(pageText(r), waiting ? /Merge status unknown/ : /Checking merge status/);
+  assert.doesNotMatch(pageText(r), waiting ? /Checking merge status/ : /Merge status unknown/);
 });
 
 test("another action on a PR whose first press is still held is refused, never guessed", async t => {

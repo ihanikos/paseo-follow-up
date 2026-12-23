@@ -13,7 +13,7 @@ import { RERUN_DONE, RERUN_RUNNING, RERUN_SHORT, rerunBlock } from "./rerun-chec
 import { z } from "zod";
 import { realPrError } from "./pr-error";
 import { PAGE } from "./paged";
-import { changeNoun, copyLinks, forgeOf, prKeyOf, type ChangeNoun, type Forge, refOf, prRef } from "./forge";
+import { changeNoun, copyLinks, forgeOf, isGithubRepo, prKeyOf, repoOfKey, type ChangeNoun, type Forge, refOf, prRef } from "./forge";
 import { baseMergedStatus } from "./pr-actions";
 import { waitingOnWords } from "./pr-ownership";
 import { hasReviewers, reviewerConfig, reviewerConfigSchema, type ReviewerConfig } from "./reviewers";
@@ -65,7 +65,7 @@ export const inboxPrSchema = lazySchema(() => z.object({
     /** Checks whose newest run in this read was cancelled, required or not: `cancelledNames` keeps only these. */
     cancelledRuns: z.array(z.string()).optional() }),
   mergeable: z.enum(["clean", "conflicts", "behind", "blocked"]),
-  /** GitHub's words for what blocks it, when it is blocked ("Needs 1 more approval"). */
+  /** What blocks it, on every row the forge blocks ("Needs 1 more approval"; `UNEXPLAINED` when GitHub doesn't say). A "blocked" row without it: `mergeUnknown`. */
   blockedBy: z.string().optional(),
   /** The developer can merge it (whoMerges is the developer). */
   canMerge: z.boolean(),
@@ -171,6 +171,10 @@ export const prInboxViewSchema = lazySchema(() => z.object({
     /** A merge Graphite took but hasn't made yet: said as "Merge requested", never "Merged". */ requested: z.boolean().optional() })),
   /** A search is running: the page reads again shortly instead of waiting for it (the reply never waits on GitHub). */
   reading: z.boolean().optional(),
+  /** Merged over several hosts, while one reads: the PRs whose row comes from a host that is reading (mergeInboxViews). */
+  readingKeys: z.array(z.string()).optional(),
+  /** Merged over several hosts: each GitHub PR whose row's host waits for GitHub's limit, and until when (`githubHeld`). */
+  waits: z.record(z.string(), z.number()).optional(),
   /** The worker's boot (PrInbox.boot): a page batch queued under another boot settles as unconfirmed (invariant 871). */
   boot: z.string().optional(),
   /** The reply's place in each worker's order, by boot: a page never draws an older reply over a newer (`olderView`). */
@@ -509,12 +513,16 @@ export function wordOf(p: InboxPr, section: SectionId, parent: InboxPr | null, n
   if (p.checks.state === "failed") return { text: `Checks failed${p.checks.failedNames[0] ? `: ${p.checks.failedNames[0]}` : ""}`, tone: "danger" };
   if (p.checks.state !== "running" && p.checks.cancelledNames?.length) return { text: `Check cancelled: ${p.checks.cancelledNames[0]}`, tone: "warning" };
   if (parent) return { text: `Waits on ${refOf(parent.repo, parent.number)}`, tone: "muted" };
+  const merge = mergeGlyph(p);
+  if (behindOnly(p)) return { text: merge.words, tone: merge.tone };
   if (p.decision === "approved" && p.checks.state === "running") return { text: "Approved · checks running", tone: "approved" };
   if (p.checks.state === "running") return { text: "Checks running", tone: "muted" };
   if (!p.canMerge && p.decision === "approved") return { text: "Waits on maintainers", tone: "muted" };
   if (p.decision === "changes" && p.answered) return { text: waitingOnWords(reviewerOf(p, "changes") ?? ""), tone: "muted" };
   const waiting = p.reviewers.filter(r => r.state === "waiting").map(firstName);
-  return { text: waiting.length ? `Waiting on ${waiting.slice(0, 2).join(", ")}` : p.blockedBy ?? "Waiting on review", tone: "muted" };
+  const why = waiting.length ? `Waiting on ${waiting.slice(0, 2).join(", ")}` : blockReason(p);
+  if (why || p.decision === "required" || p.mergeable === "clean") return { text: why ?? "Waiting on review", tone: "muted" };
+  return { text: merge.words, tone: merge.tone };
 }
 
 /**
@@ -730,9 +738,11 @@ export function pageColumns(sections: readonly Section[]): Column[] {
 
 // ---------- the status glyphs ----------
 
+/** Every glyph's kind: `GLYPH_ICON` (client/pr-detail.tsx) has an icon for each. */
+export type GlyphKind = "approved" | "changes" | "required" | "none" | "merged" | "passed" | "failed" | "cancelled" | "running" | "clean" | "conflicts" | "behind" | "blocked" | "unknown";
 /** One status glyph: `words` is its hover tip, its part of the row's accessibility label, and the pane's fact. */
 /** `unknown`: a slot the forge's read didn't fill (a GitLab MR's pipeline or review): drawn blank, said nowhere. */
-export type Glyph = { kind: string; tone: Tone; words: string; what: "checks" | "review" | "merge"; unknown?: true };
+export type Glyph = { kind: GlyphKind; tone: Tone; words: string; what: "checks" | "review" | "merge"; unknown?: true };
 /** Reviewers' first names, two and then "+N": "Dana", "Dana and Rin", "Dana, Rin +1". */
 function whoNames(names: readonly string[]): string {
   const first = names.map(n => n.replace(/^@/, "").split(" ")[0]!);
@@ -761,8 +771,33 @@ export function reviewWords(p: InboxPr, me: readonly string[] = []): string {
     default: return "No review needed";
   }
 }
+/**
+ * What a row's `blockedBy` says when GitHub answers BLOCKED and gives no reason (only the worker writes it, on every
+ * version). A mark, never shown on a GitHub row: the words are `mergeNoReason`, no rule being known.
+ */
+const UNEXPLAINED = "Required checks or rules";
+/**
+ * What the row says blocks it. A GitLab row from an older host has no `blockedBy` for a running pipeline, but its
+ * checks are running only then; its other gaps (status checks, a blocking merge request) read exactly as "still checking".
+ */
+const blockedByOf = (p: InboxPr) => p.blockedBy ?? (p.mergeable === "blocked" && p.checks.state === "running" && forgeOf(p.repo) === "gitlab" ? "Pipeline running" : undefined);
+/**
+ * The forge hasn't said whether it can merge (GitHub's UNKNOWN, none, or a state Follow-up doesn't know). Read from the
+ * row as every version sends it: a real blocker carries `blockedBy` (on an older GitLab host, unless `blockedByOf` says). `mergeable` stays "blocked", so nothing offers a merge.
+ */
+export const mergeUnknown = (p: InboxPr) => p.mergeable === "blocked" && !blockedByOf(p);
+/**
+ * Behind its base with no review in the way: only an update of the branch moves it on, so the row and the head both say
+ * so, before running checks (an update runs them again), a reviewer nobody requires and who may merge.
+ */
+const behindOnly = (p: InboxPr) => p.mergeable === "behind" && (p.decision === "approved" || p.decision === "none");
+/** GitHub's limit holds this PR's row until the reset: a read that is out asks GitLab only and brings nothing new for it. */
+export function githubHeld(v: Pick<PrInboxView, "waitUntil" | "waits">, key: string, now: number): boolean {
+  const until = v.waits ? v.waits[key] : isGithubRepo(repoOfKey(key)) ? v.waitUntil : null;
+  return !!until && until > now;
+}
 /** The merge is blocked by the review alone (GitHub's BLOCKED with a review decision that explains it). */
-export const reviewBlocks = (p: InboxPr) => p.mergeable === "blocked" && (p.decision === "changes" || p.decision === "required") && p.blockedBy !== "Required checks or rules";
+export const reviewBlocks = (p: InboxPr) => p.mergeable === "blocked" && (p.decision === "changes" || p.decision === "required") && p.blockedBy !== UNEXPLAINED;
 export function reviewGlyph(p: InboxPr, me: readonly string[] = []): Glyph {
   const what = "review" as const;
   if (p.state === "MERGED") return { what, kind: "merged", tone: "merged", words: "Merged" };
@@ -784,6 +819,17 @@ export function checksGlyph(p: InboxPr): Glyph {
   // GitLab's list says nothing of pipelines: unknown, never "No checks" (a blank slot; the pane leaves it out).
   return forgeOf(p.repo) === "gitlab" ? { what, kind: "none", tone: "muted", words: "", unknown: true } : { what, kind: "none", tone: "muted", words: "No checks" };
 }
+/**
+ * Why a blocked PR can't merge, as far as it is known: the forge's reason, else a required check that was cancelled
+ * (`cancelledNames` holds only required ones). A failed or running check may be optional, so it is never named as the
+ * reason. Null: nothing says.
+ */
+export function blockReason(p: InboxPr): string | null {
+  const said = blockedByOf(p);
+  if (said && !(said === UNEXPLAINED && forgeOf(p.repo) === "github")) return said;
+  const c = p.checks;
+  return p.mergeable === "blocked" && c.state !== "running" && c.cancelledNames?.length ? `${c.cancelledNames.length} check${c.cancelledNames.length === 1 ? "" : "s"} cancelled` : null;
+}
 export function mergeGlyph(p: InboxPr): Glyph {
   const what = "merge" as const;
   if (p.state === "MERGED") return { what, kind: "merged", tone: "merged", words: "Merged" };
@@ -795,8 +841,12 @@ export function mergeGlyph(p: InboxPr): Glyph {
   switch (p.mergeable) {
     case "clean": return { what, kind: "clean", tone: "approved", words: "Can merge" };
     case "conflicts": return { what, kind: "conflicts", tone: "danger", words: "Conflicts with the base branch" };
-    case "behind": return { what, kind: "behind", tone: "warning", words: "Behind the base branch" };
-    default: return { what, kind: "blocked", tone: "muted", words: p.blockedBy ? `Blocked: ${p.blockedBy}` : "Blocked" };
+    case "behind": return { what, kind: "behind", tone: "warning", words: p.baseRef ? english("prs.mergeBehind", { base: p.baseRef }) : "Behind the base branch" };
+    default: {
+      if (mergeUnknown(p)) return { what, kind: "unknown", tone: "muted", words: english("prs.mergeUnknown") };
+      const why = blockReason(p);
+      return { what, kind: "blocked", tone: "muted", words: why ? `Blocked: ${why}` : english("prs.mergeNoReason") };
+    }
   }
 }
 /** The row's three status glyphs, in column order: checks, review, mergeable. `me`: the developer's logins ("you"). */
@@ -1041,8 +1091,8 @@ export const PREVIEW = PAGE.preview;
 
 // ---------- the pane ----------
 
-/** The merge state's word in the pane head: what blocks it, in plain words. */
-export function mergeState(r: Row, now = Date.now()): { text: string; tone: Tone } {
+/** The merge state's word in the pane head: what blocks it, in plain words. `refreshing`: a read that brings this row is out right now, so an unknown one is `checking` (a spinner). */
+export function mergeState(r: Row, now = Date.now(), refreshing = false): { text: string; tone: Tone; checking?: true } {
   const p = r.pr;
   if (p.state === "MERGED") return { text: "Merged", tone: "merged" };
   // Its place in the merge queue, or why the queue let it go (invariant 829): the pane head and the hover preview.
@@ -1059,13 +1109,17 @@ export function mergeState(r: Row, now = Date.now()): { text: string; tone: Tone
   if (p.checks.state === "failed") return { text: `${p.checks.failed} check${p.checks.failed === 1 ? "" : "s"} failed`, tone: "danger" };
   if (p.checks.state !== "running" && p.checks.cancelledNames?.length) return { text: `${p.checks.cancelledNames.length} check${p.checks.cancelledNames.length === 1 ? "" : "s"} cancelled`, tone: "warning" };
   if (p.decision === "changes") return p.answered ? { text: waitingOnWords(reviewerOf(p, "changes") ?? ""), tone: "muted" } : { text: reviewWords(p, r.me), tone: "warning" };
+  const merge = mergeGlyph(p);
+  if (behindOnly(p)) return { text: merge.words, tone: merge.tone };
   if (!p.canMerge) return { text: "Waits on its maintainers", tone: "muted" };
   if (reviewBlocks(p)) return { text: reviewWords(p, r.me), tone: "muted" };
-  if (p.blockedBy) return { text: p.blockedBy, tone: "muted" };
+  const why = blockReason(p);
+  if (why) return { text: why, tone: "muted" };
   if (p.checks.state === "running") return { text: "Checks running", tone: "muted" };
   if (p.mergeable === "clean" && (p.decision === "approved" || p.decision === "none")) return { text: "Ready to merge", tone: "approved" };
   if (p.decision === "required") return { text: reviewWords(p, r.me), tone: "muted" };
-  return { text: "Blocked", tone: "muted" };
+  if (mergeUnknown(p) && refreshing) return { text: english("prs.mergeChecking"), tone: "muted", checking: true };
+  return { text: merge.words, tone: merge.tone };
 }
 
 /** A stack rail row's pill, in plain words. */
