@@ -8,7 +8,7 @@ import { z } from "zod";
 import type { ListPr as Pr, ListWorkspace as Workspace } from "./list";
 import { agentMergesKey } from "./pr-workflow";
 import { reviewersAsk } from "./reviewers";
-import { ANSWER_PREFIX, CONTINUE_LINES, NOT_AN_OPTION, OTHER_LABEL, answerLabel, answerTitle, isOther, repeatsTitle, type Question } from "./questions";
+import { ANSWER_PREFIX, CONTINUE_LINES, NOT_AN_OPTION, OTHER_LABEL, answerLabel, answerTitle, isArchivedAsk, isOther, repeatsTitle, type Question } from "./questions";
 import { numberOfKey, prRef, refsIn } from "./forge";
 import { lazySchema } from "./lazy-schema";
 import { checkedCommand, commandFromContext } from "./terminal-command";
@@ -414,6 +414,7 @@ export const RESOLVED = {
   movedOn: "No longer needed · the agent moved on",
   withdrawn: "The agent withdrew this question",
   dismissed: "You dismissed this question",
+  archived: "The workspace was archived",
   factEnded: "No longer needed · the PR moved on",
   reviewersRequested: "Reviewers requested",
 } as const;
@@ -504,7 +505,7 @@ export type BriefEvent =
   /** A PR's new state: lands only on the open brief whose facts are about that PR. */
   | { type: "facts"; prKey: string; facts: BriefFact[] }
   /** Every question the brief points at is settled, by any path (briefQuestionsEvent): an answer, or null if withdrawn. */
-  | { type: "questions"; answers: Record<string, { choice: string; words: string | null } | null>; /** Every unanswered one was dismissed by the developer. */ dismissed?: boolean }
+  | { type: "questions"; answers: Record<string, { choice: string; words: string | null } | null>; /** Every unanswered one was dismissed by the developer. */ dismissed?: boolean; /** Every one closed with its workspace. */ archived?: boolean }
   /** The PR facts a Follow-up card reported no longer hold (shared/inbox.ts FACT_REASONS): its card of these kinds closes. */
   | { type: "fact_ended"; kinds: BriefKind[]; /** PRs a review request went out for: an Add reviewers card on one ends "Reviewers requested". */ requested?: string[] }
   /** Every PR the agent's open Review or Action links has ended (askExpired): that ask closes. */
@@ -593,7 +594,7 @@ export function briefStep(prev: Brief | null, event: BriefEvent, now: string): {
       if (prev?.state !== "open" || !prev.questionIds.length || !prev.questionIds.some(id => id in event.answers)) return keep;
       const decisions = prev.decisions.map(d => { const a = event.answers[d.id]; return a && !d.chosen ? { ...d, chosen: a.choice, words: a.words?.trim() || null } : d; });
       const answered = prev.questionIds.some(id => event.answers[id]);
-      const b = answered ? { ...collapse(prev, "answered", answeredOutcome(decisions)), decisions } : collapse(prev, "superseded", event.dismissed ? RESOLVED.dismissed : RESOLVED.withdrawn);
+      const b = answered ? { ...collapse(prev, "answered", answeredOutcome(decisions)), decisions } : collapse(prev, "superseded", event.dismissed ? RESOLVED.dismissed : event.archived ? RESOLVED.archived : RESOLVED.withdrawn);
       return { brief: b, appends: [b] };
     }
     case "fact_ended":
@@ -767,16 +768,17 @@ export function shownBrief(row: Brief, live: { brief: Brief | null } | undefined
 export function briefQuestionsEvent(b: Brief, questions: readonly Question[]): Extract<BriefEvent, { type: "questions" }> | null {
   if (b.state !== "open" || !b.questionIds.length) return null;
   const answers: Record<string, { choice: string; words: string | null } | null> = {};
-  let dismissed = true;
+  let dismissed = true, archived = true;
   for (const id of b.questionIds) {
     const q = questions.find(q => q.id === id);
     if (!q) continue;
     if (q.answer) answers[id] = { choice: q.answer.choice, words: q.answer.words ?? null };
-    else if (q.closed) { answers[id] = null; dismissed &&= !!q.closed.dismissed; }
+    else if (q.closed) { answers[id] = null; dismissed &&= !!q.closed.dismissed; archived &&= isArchivedAsk(q); }
     else return null;
   }
   if (!Object.keys(answers).length) return null;
-  return { type: "questions", answers, ...(dismissed && Object.values(answers).some(a => a === null) ? { dismissed: true } : {}) };
+  const closed = Object.values(answers).some(a => a === null);
+  return { type: "questions", answers, ...(dismissed && closed ? { dismissed: true } : archived && closed ? { archived: true } : {}) };
 }
 
 /** The card's Reply (invariant 280): the developer's words, tied to the card they answer. */

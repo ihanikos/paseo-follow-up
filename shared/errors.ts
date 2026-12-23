@@ -56,7 +56,7 @@ export const STALE_BRIEF = {
   answered: "This brief was already answered or read.",
 } as const;
 // Q35 answered or withdrawn elsewhere (server/questions.ts developerAnswer, recordAnswer).
-const MOOT = [/^This brief was (replaced by a newer one|already answered or (?:signed off|read))\./, /^Q\d+ (is already (answered|withdrawn|dismissed)|was (withdrawn|dismissed))\b/,
+const MOOT = [/^This brief was (replaced by a newer one|already answered or (?:signed off|read))\./, /^(?:Progress )?Q\d+ (is already (answered|withdrawn|dismissed)|was (withdrawn|dismissed|closed because its workspace was archived))\b/,
   // Dismiss (server/dismiss.ts, Inbox.dismiss): the item left Needs you by itself, or another surface dismissed it first.
   /^\S+ is already (gone from Needs you|dismissed)\./, /^This agent's ask is already gone from Needs you\./,
   // A shown card's Remove (follow.card-act): its agent or another surface removed it first.
@@ -72,9 +72,10 @@ export function isMoot(error: unknown): boolean {
 }
 
 /** Which moot refusal it is, so a surface says it in its own words instead of echoing the server's. */
-export function mootKind(error: unknown): "answered" | "withdrawn" | "replaced" | "dismissed" | null {
+export function mootKind(error: unknown): "answered" | "withdrawn" | "replaced" | "dismissed" | "archived" | null {
   const t = errorText(error);
   if (/^Q\d+ (is already dismissed|was dismissed)\b/.test(t)) return "dismissed";
+  if (/ was closed because its workspace was archived\b/.test(t)) return "archived";
   if (/^This brief was replaced by a newer one\./.test(t)) return "replaced";
   if (/^Q\d+ (is already withdrawn|was withdrawn)\b/.test(t)) return "withdrawn";
   return isMoot(error) ? "answered" : null;
@@ -85,6 +86,7 @@ export function mootNote(error: unknown, typed = false): string {
   const kept = typed ? "Your answer wasn't sent." : "Your pick wasn't sent.";
   switch (mootKind(error)) {
     case "withdrawn": return `The agent withdrew this question. ${kept}`;
+    case "archived": return `This workspace was archived. ${kept} Unarchive it in Paseo to answer.`;
     case "dismissed": return `This question was removed. ${kept}`;
     case "replaced": return `A newer card replaced this one. ${kept}`;
     default: return `Already answered elsewhere. ${kept}`;

@@ -16,7 +16,7 @@ import { ASK_LINKS_MAX, askLinksFor, linksStillAsked, type AskLink } from "../sh
 import { checkedText } from "../shared/ask-text";
 import { reopenForQuestion } from "./obligations";
 import { deferralUntil } from "../shared/question-later";
-import { DISMISS_REASON, OTHER, QUESTION_ASK_TITLE_MAX, QUESTION_TITLE_MAX, questionTitle, TASK_DONE, currentQuestion, findTaskCover, pointedQuestions, taskCardsFor, turnQuestions, taskNeed, OTHER_LABEL, QUESTION_MODE_RULES, choiceError, findDismissedMatch, findOpenMatch, isDismissed, isOpen, isOther, nextQuestionId, validChoice, type Question, type QuestionMode } from "../shared/questions";
+import { ARCHIVED_REASON, DISMISS_REASON, isArchivedAsk, OTHER, QUESTION_ASK_TITLE_MAX, QUESTION_TITLE_MAX, questionTitle, TASK_DONE, currentQuestion, findTaskCover, pointedQuestions, taskCardsFor, turnQuestions, taskNeed, OTHER_LABEL, QUESTION_MODE_RULES, choiceError, findDismissedMatch, findOpenMatch, isDismissed, isOpen, isOther, nextQuestionId, validChoice, type Question, type QuestionMode } from "../shared/questions";
 
 /** "other" and its label both mean Something else, so an agent recording "Something else" lands on the same answer. */
 const normalChoice = (choice: string) => [OTHER, OTHER_LABEL.toLowerCase()].includes(choice.trim().toLowerCase()) ? OTHER : choice.trim();
@@ -204,6 +204,9 @@ export function undoDismiss(w: Workspace, id: string): Question {
   return q;
 }
 
+/** An answer to a question of an archived workspace (shared/errors.ts reads it as moot: there is nothing to retry). */
+export const archivedAnswerError = (id: string) => `${id} was closed because its workspace was archived, so nothing was sent. Unarchive the workspace in Paseo to answer it.`;
+
 /** Delivery states a Resend (Retry, Try now) applies to. */
 export const RESENDABLE: readonly string[] = ["queued", "retrying", "failed", "unconfirmed"];
 /**
@@ -221,6 +224,7 @@ export function developerAnswer(w: Workspace, id: string, choice: string, words:
   const q = w.questions.find(q => q.id === id);
   if (!q) throw new Error(`No question ${id} in this workspace.`);
   if (isDismissed(q)) throw new Error(`${id} was dismissed, so nothing was sent.`);
+  if (isArchivedAsk(q)) throw new Error(archivedAnswerError(id));
   if (q.closed) throw new Error(`${id} was withdrawn: ${q.closed.reason}`);
   const at = new Date(now).toISOString();
   if (action === "resend") {
@@ -337,6 +341,22 @@ function taskCardLinks(w: Workspace, o: Workspace["obligations"][number]): AskLi
  * trigger edit, a restored stack, or an older version's saved state in a workspace no tick observes (a dormant one).
  */
 export const settleTaskAsks = (w: Workspace): boolean => syncTaskQuestions(w, Date.now());
+
+/**
+ * an-archived-workspace-asks-nothing: an archived workspace's open questions close, and the same ones open again when it
+ * is live again. Nothing is sent and no agent is woken. Part of the store's rule, so it holds whichever path archived or
+ * reopened the workspace, and for questions an earlier version left open.
+ */
+export function settleArchivedAsks(w: Workspace, now: number): boolean {
+  let changed = false;
+  for (const q of w.questions) {
+    if (w.archived && isOpen(q)) { q.closed = { at: new Date(now).toISOString(), reason: ARCHIVED_REASON, by: null }; changed = true; }
+    else if (!w.archived && isArchivedAsk(q)) { q.closed = null; changed = true; }
+  }
+  return changed;
+}
+/** The store's rule for a workspace's asks (`Store.normalize`): an archived one asks nothing, so its tasks get no card. */
+export const settleAsks = (w: Workspace): boolean => { const changed = settleArchivedAsks(w, Date.now()); return w.archived ? changed : settleTaskAsks(w) || changed; };
 
 /** A new task card is asked when its task blocked (`blockedAt`), never later than now; null without a usable time. */
 const askedTime = (blockedAt: string | undefined, now: number): string | null => {

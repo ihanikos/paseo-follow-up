@@ -189,12 +189,19 @@ export function taskQuestion<Q extends { id: string; taskId?: string | null; tas
 export const isDismissed = (q: Pick<Question, "answer" | "closed">) => !q.answer && !!q.closed?.dismissed;
 export const DISMISS_REASON = "Dismissed by the developer: it no longer matters.";
 /**
+ * an-archived-workspace-asks-nothing: how a question closes when its workspace is archived (`settleArchivedAsks`). The
+ * reason is the mark: the same question opens again when the workspace does.
+ */
+export const ARCHIVED_REASON = "The workspace was archived.";
+export const isArchivedAsk = (q: Pick<Question, "closed">): boolean => q.closed?.reason === ARCHIVED_REASON;
+/**
  * A closed question's line on every surface: "Removed by you" (or "for you by an agent"), else why it was withdrawn.
  * Display only: the record stays `closed.dismissed`, and agents still read it as dismissed.
  */
 export function closedLine(q: Pick<Question, "answer" | "closed">): string {
   if (!q.closed) return "";
   if (isDismissed(q)) return q.closed.by?.startsWith("agent:") ? "Removed for you by an agent" : "Removed by you";
+  if (isArchivedAsk(q)) return "Workspace archived";
   return `Withdrawn: ${q.closed.reason}`;
 }
 

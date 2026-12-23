@@ -11,7 +11,7 @@ import { allNeeds, ungroupedNeeds, type NeedItem } from "./attention";
 import { answeredOutcome, type Brief, type BriefDecision } from "./brief";
 import type { ListWorkspace as Workspace } from "./list";
 import { groupNeeds, memberItems } from "./needs-group";
-import { isDoneOnly } from "./questions";
+import { isArchivedAsk, isDoneOnly } from "./questions";
 import { prState } from "./finished";
 import { keepInPlace } from "./keep-in-place";
 
@@ -39,7 +39,7 @@ export function settledQuestions(w: Workspace, agentId: string | null, card: Car
   return [...w.questions, ...w.settledQuestions ?? []].flatMap(q => {
     const { answer, closed } = q, at = answer?.at ?? closed?.at;
     if (!answer && !closed || !card.questionIds.includes(q.id) && !settledHere(card, `question:${q.id}`, at)) return [];
-    const outcome = answer ? "need" in q && isDoneOnly(q) ? "Done" : answeredOutcome([{ id: q.id, options: q.options, chosen: answer.choice, words: answer.words ?? null } as BriefDecision]) : closed!.dismissed ? "Removed" : "Withdrawn";
+    const outcome = answer ? "need" in q && isDoneOnly(q) ? "Done" : answeredOutcome([{ id: q.id, options: q.options, chosen: answer.choice, words: answer.words ?? null } as BriefDecision]) : closed!.dismissed ? "Removed" : isArchivedAsk({ closed: closed as never }) ? "Workspace archived" : "Withdrawn";
     return [{ id: q.id, line: `${outcome} · ${q.title}`, at, done: !!answer }];
   });
 }
