@@ -36,8 +36,9 @@ export const PARENT_LOOKUP_MS = 2_000;
 export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(), connect: typeof withDaemon = withDaemon, timeline = new TurnTimeline(), now = Date.now, parentMs = PARENT_LOOKUP_MS): Directory & { tailToStart(id: string, limit: number): Promise<{ items: unknown[]; start: boolean }> } {
   const turnReads = new Map<string, Promise<unknown[]>>();
   // A parent missing from the list might be archived or a helper here, or run on another host. Its one local lookup is
-  // kept as long as the list itself can be old, so refreshing the inbox doesn't ask about every remote parent again. A
-  // parent that turns up here is in the list, which is read first. Every list drops the ones past their time.
+  // kept as long as the list itself can be old, so refreshing the inbox doesn't ask about every remote parent again. An
+  // agent the rows can carry (live, no helper) is kept there alone, which is read first and where an archive reaches it.
+  // Every list drops the ones past their time.
   const parents = new Map<string, { at: number; read: Promise<AgentInfo | null> }>();
   const forgetParents = () => { for (const [id, p] of parents) if (cacheAge(now(), p.at) >= BACKSTOP_REFRESH_MS) parents.delete(id); };
   const all = async () => {
@@ -60,7 +61,8 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
     const read = fetch();
     const entry = { at: now(), read: inTime(read) };
     parents.set(id, entry);
-    read.then(() => { entry.read = read; }, () => { if (parents.get(id) === entry) parents.delete(id); });
+    const forget = () => { if (parents.get(id) === entry) parents.delete(id); };
+    read.then(a => { if (a && !a.background && !a.archivedAt) forget(); else entry.read = read; }, forget);
     return entry.read;
   };
   return {
