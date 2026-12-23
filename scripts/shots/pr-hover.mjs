@@ -18,7 +18,7 @@ export default {
 /**
  * pr-hover (invariants 461, 462): a PR link's preview on hover (a Needs-you card's Open pull request, Home's row chip,
  * a question's PR urls), its long description scrolled, text selected in it, flipped above a link near the bottom, the
- * phone's long-press sheet; then a press opening the PR beside it (listed and unlisted), timed from the click to the first
+ * phone's long-press sheet; then a press opening the PR's page (listed and unlisted), timed from the click to the first
  * paint and to the loaded description, cold and warm. Sizes: panel, phone, 1440, 1920, 2560; light and dark. Writes
  * pr-hover.json (each shot's preview box, overflow, and the timings).
  */
@@ -144,30 +144,31 @@ async function prHoverShots({ shoot, call, out }) {
     await page.waitForTimeout(600);
     results.push({ shot: "ph-waiting-opened-1440-light", ok });
   });
-  // Click timings (invariant 462): a press on a question's PR url opens it beside the question; first paint is the
-  // panel, loaded is its description. Cold: a fresh page and a PR whose detail nobody read yet; warm: the same press
-  // again after Esc. Open full page then opens the PR's page, whose Back returns.
+  // Click timings (invariant 462): a press on a question's PR url opens its page; first paint is the page's head
+  // (Back), loaded is the description. Cold: a fresh page and a PR whose detail nobody read yet; warm: the same press
+  // again after Back.
   const timings = [];
-  const panel = page => visible(page.getByTestId("follow-up-pr-panel"));
   const time = async (page, n, kind) => {
     const t0 = Date.now();
     await qLink(page, n).click();
-    const first = await panel(page).waitFor({ timeout: 20_000 }).then(() => Date.now() - t0, () => null);
-    const loaded = await visible(panel(page).getByText(/^(Moves the CSV importer|Webhook deliveries that fail)/)).waitFor({ timeout: 30_000 }).then(() => Date.now() - t0, () => null);
-    timings.push({ pr: n, kind, firstPaintMs: first, loadedMs: loaded });
+    const first = await visible(page.getByRole("button", { name: /^Back/ })).waitFor({ timeout: 20_000 }).then(() => Date.now() - t0, () => null);
+    const fallbackSeen = { v: false };
+    const loaded = await visible(page.getByText(/^(Moves the CSV importer|Webhook deliveries that fail)/)).waitFor({ timeout: 30_000 }).then(() => Date.now() - t0, () => null);
+    timings.push({ pr: n, kind, firstPaintMs: first, loadedMs: loaded, fallbackSeen: fallbackSeen.v });
   };
-  const close = async page => { await page.keyboard.press("Escape"); await panel(page).waitFor({ state: "hidden" }); };
   const qLink = (page, n) => visible(page.locator(`a[href="https://github.com/example/app/pull/${n}"]`));
   await shot("ph-click-page-1440-light", { width: 1440, height: 900 }, "light", async page => {
     await page.setViewportSize({ width: 1440, height: 900 }); await openHome(page); await openHomeRow(page, imp.title); await qLink(page, 2299).waitFor({ timeout: 60_000 });
-    await time(page, 2299, "cold, unlisted"); await close(page);
-    await time(page, 2299, "warm, unlisted"); await close(page);
-    await time(page, 2210, "cold, listed"); await close(page);
-    await time(page, 2210, "warm, listed"); await close(page);
-    await qLink(page, 2299).click(); await visible(panel(page).getByRole("button", { name: "Open full page" })).click();
+    await time(page, 2299, "cold, unlisted");
+    await page.waitForTimeout(600);
     await visible(page.getByRole("button", { name: /^Back/ })).click(); await qLink(page, 2299).waitFor({ timeout: 20_000 });
     results.push({ shot: "ph-back", ok: await page.getByText(imp.title).filter({ visible: true }).count() > 0 });
-    await qLink(page, 2210).click(); await visible(panel(page).getByRole("button", { name: "Open full page" })).click(); await visible(page.getByText(/^Webhook deliveries that fail/)).waitFor({ timeout: 30_000 });
+    await time(page, 2299, "warm, unlisted");
+    await page.waitForTimeout(600);
+    await visible(page.getByRole("button", { name: /^Back/ })).click(); await qLink(page, 2210).waitFor({ timeout: 20_000 });
+    await time(page, 2210, "cold, listed");
+    await visible(page.getByRole("button", { name: /^Back/ })).click(); await qLink(page, 2210).waitFor({ timeout: 20_000 });
+    await time(page, 2210, "warm, listed");
     await page.waitForTimeout(800);
   });
   await shot("ph-click-page-phone-dark", PHONE, "dark", async page => {

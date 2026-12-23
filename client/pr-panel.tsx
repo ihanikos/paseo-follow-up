@@ -5,10 +5,12 @@ import { Layer } from "./layer";
 import { PrLinkTheme, type PrRoom } from "./pr-link-seam";
 import type { Theme } from "./kit";
 import { isLight, raised } from "./theme";
+import { usePrsBeside } from "./display-store";
 import { dockPlace, floatPlace, COLUMN_MIN, PANEL_MIN, SHEET_BELOW, type Dock, type Float, type Span } from "../shared/pr-panel";
 
 /**
- * One PR, open beside what the developer was reading (invariant `a-pr-opens-beside-its-context`): the store that holds
+ * One PR, open beside what the developer was reading (invariant `a-pr-opens-beside-its-context`), once they chose it
+ * (Display `enable_pr_beside`, off by default: no surface registers here then, and nothing below runs): the store that holds
  * the one open panel, and the surfaces that draw it. A press on a PR link (client/pr-link.tsx) and a workspace's PR
  * sheet (client/pr-sheet.tsx) both open here.
  *
@@ -19,8 +21,9 @@ import { dockPlace, floatPlace, COLUMN_MIN, PANEL_MIN, SHEET_BELOW, type Dock, t
  *   it in a Layer that lets the pointer through (`floatPlace`).
  * - A phone, or a window under SHEET_BELOW, gets a sheet.
  *
- * One at a time: another PR replaces the content where it stands. Close, Esc and the browser's Back all end it, put the
- * scrolls back and return focus to what opened it. With no surface on screen nothing opens, and the caller goes to the
+ * One at a time on the page, whichever host's copy of Follow-up opened it: another PR replaces the content where it
+ * stands. Close, Esc and the browser's Back all end it, put back the scrolls the panel's own layout moved (never one
+ * the developer moved while it was open) and return focus to what opened it. With no surface on screen nothing opens, and the caller goes to the
  * full page.
  */
 export type PanelDraw = (p: { width: number; sheet: boolean; onClose: () => void }) => ReactNode;
@@ -38,7 +41,9 @@ type Win = {
   addEventListener(t: string, f: (e: never) => void, capture?: boolean): void; removeEventListener(t: string, f: (e: never) => void, capture?: boolean): void;
 };
 type Host = { frame: () => El | null; room: boolean };
-type Open = { id: number; content: PanelContent; host: Host; opener: El | null; /** What the opener says, to find it again. */ says: string; sheet: boolean; scrolls: { node: El; top: number; left: number }[] };
+type Open = { id: number; content: PanelContent; host: Host; opener: El | null; /** What the opener says, to find it again. */ says: string; sheet: boolean; scrolls: Scroll[] };
+/** A scroller's place before the panel, and (`at`) where the panel's own layout left it. */
+type Scroll = { node: El; top: number; left: number; at?: { top: number; left: number } };
 
 const web = Platform.OS === "web";
 const win = () => (web ? globalThis as unknown as Win : undefined);
@@ -51,7 +56,21 @@ let ids = 0;
 const hosts: Host[] = [];
 const listeners = new Set<() => void>();
 const subscribe = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
-const set = (next: Open | null) => { open = next; listeners.forEach(f => f()); };
+/**
+ * What every host's copy of Follow-up shares (each is its own module on one page, as in invariant 452): the one open
+ * panel, and the way back through the one history the copies have. Without it two copies' panels showed at once, and
+ * one took the other's Back.
+ */
+type Shown = { href: string; shown(): boolean; end(): void };
+type Page = { open: Shown | null; leaving: { after?: () => void } | null; listening: boolean };
+const PAGE = Symbol.for("paseo-follow-up.pr-panel");
+const page = (): Page => { const g = globalThis as Record<symbol, Page | undefined>; return (g[PAGE] ??= { open: null, leaving: null, listening: false }); };
+const own: Shown = { href: "", shown: () => shown(open?.host.frame()), end: () => { const was = open; if (was) was.scrolls = was.scrolls.filter(s => !moved(s)); set(null); was?.content.closed?.(); } };
+const set = (next: Open | null) => {
+  const p = page();
+  if (next && p.open !== own) { p.open?.end(); p.open = own; } else if (!next && p.open === own) p.open = null;
+  open = next; listeners.forEach(f => f());
+};
 let node: El | null = null;
 
 // ---------- what opened it ----------
@@ -111,20 +130,48 @@ function updatePanel(from: PanelContent, to: PanelContent): boolean {
 /** Closes it (only `content`'s, when given); `after` runs once the browser's history is back where it was. */
 export function closePanel(content?: PanelContent, after?: () => void) {
   if (!open || (content && open.content !== content)) { after?.(); return; }
-  const was = open;
-  set(null);
-  was.content.closed?.();
+  own.end();
   leaveHistory(after);
+}
+
+/**
+ * Its surface left the screen, most often because the router is opening another one: a Back now would undo the entry
+ * the router is about to push. The panel's entry goes only if the page is still on it once that had its time.
+ */
+const LEAVE_MS = 400;
+function dropPanel(content?: PanelContent) {
+  if (!open || (content && open.content !== content)) return;
+  own.end();
+  if (marked()) setTimeout(() => { if (marked() && !page().open && win()?.location?.href === own.href) leaveHistory(); }, LEAVE_MS);
 }
 
 const close = () => closePanel();
 
+const placeOf = (n: El) => ({ top: n.scrollTop ?? 0, left: n.scrollLeft ?? 0 });
+const moved = (s: Scroll) => { const p = placeOf(s.node); return !!s.at && (Math.abs(p.top - s.at.top) > 1 || Math.abs(p.left - s.at.left) > 1); };
 /** Every scroll under the surface that isn't at its start: a view that gave up width puts them back when it returns. */
 function scrollsIn(root: El | null): Open["scrolls"] {
   if (!web || !root) return [];
-  return [...Array.from(root.querySelectorAll("*"))].filter(n => n.scrollTop || n.scrollLeft).map(n => ({ node: n, top: n.scrollTop ?? 0, left: n.scrollLeft ?? 0 }));
+  return [...Array.from(root.querySelectorAll("*"))].filter(n => n.scrollTop || n.scrollLeft).map(n => ({ node: n, ...placeOf(n) }));
 }
-/** The view as it was: its scrolls, and focus on what opened the panel. */
+/**
+ * Where the panel's own layout left each scroller, read once it settled or at the developer's first input: one found
+ * anywhere else later was moved on purpose, and keeps its place.
+ */
+const SETTLE_MS = 300;
+const INPUTS = ["wheel", "touchmove", "pointerdown", "keydown"];
+function settle(o: Open): () => void {
+  const w = win();
+  if (!w) return () => undefined;
+  o.scrolls = o.scrolls.filter(s => !moved(s));
+  for (const s of o.scrolls) s.at = undefined;
+  const stop = () => { clearTimeout(timer); for (const t of INPUTS) w.removeEventListener(t, take, true); };
+  const take = () => { stop(); for (const s of o.scrolls) s.at = placeOf(s.node); };
+  const timer = setTimeout(take, SETTLE_MS);
+  for (const t of INPUTS) w.addEventListener(t, take, true);
+  return stop;
+}
+/** The view as it was: the scrolls the panel moved, and focus on what opened it. */
 function restore(was: Open) {
   if (!web) return;
   const scroll = () => { for (const s of was.scrolls) { if (s.node.scrollTop !== s.top) s.node.scrollTop = s.top; if (s.node.scrollLeft !== s.left) s.node.scrollLeft = s.left; } };
@@ -132,7 +179,7 @@ function restore(was: Open) {
   (globalThis as { requestAnimationFrame?(f: () => void): void }).requestAnimationFrame?.(scroll);
   // A live update may have drawn the opener anew since: the one that says the same takes the focus.
   const back = was.opener?.isConnected ? was.opener : was.opener && Array.from(was.host.frame()?.querySelectorAll(OPENER) ?? []).find(n => shown(n) && saysOf(n) === was.says);
-  if (open || !back) return;
+  if (page().open || !back) return;
   returning = true;
   try { back.focus({ preventScroll: true }); } finally { returning = false; }
 }
@@ -140,31 +187,35 @@ function restore(was: Open) {
 // ---------- the browser's Back ----------
 
 // The panel is one history entry over the same address, a copy of the router's own state with this mark. Back pops it
-// and ends the panel; the router never sees that pop, so the screen behind doesn't move. Closing pops it too.
+// and ends the panel; the router never sees that pop, so the screen behind doesn't move. Closing pops it too. One
+// listener for the page, whichever copy put it there. An entry left behind by a view that went away is taken again by
+// the next panel opened on it.
 const MARK = "followUpPrPanel";
-let leaving: { after?: () => void } | null = null;
-let listening = false;
-let href = "";
 const marked = () => !!win()?.history?.state?.[MARK];
 function enterHistory() {
   const w = win();
   if (!w?.history || !w.location) return;
-  if (!listening) { listening = true; w.addEventListener("popstate", popped, true); }
-  href = w.location.href;
-  if (!marked()) w.history.pushState({ ...w.history.state, [MARK]: true }, "", href);
+  const p = page();
+  if (!p.listening) { p.listening = true; w.addEventListener("popstate", popped, true); }
+  if (p.open) p.open.href = w.location.href;
+  if (!marked()) w.history.pushState({ ...w.history.state, [MARK]: true }, "", w.location.href);
 }
 function leaveHistory(after?: () => void) {
+  const p = page();
+  // Closed again while the last close is still on its way back: that one Back does for both.
+  if (p.leaving) { const first = p.leaving.after; p.leaving.after = () => { first?.(); after?.(); }; return; }
   if (!marked()) { after?.(); return; }
-  leaving = { after };
+  p.leaving = { after };
   win()!.history!.back();
 }
 function popped(e: { stopImmediatePropagation(): void }) {
   // Another PR opened while the last one's entry was going: it gets its own.
-  if (leaving) { const { after } = leaving; leaving = null; e.stopImmediatePropagation(); if (open) enterHistory(); after?.(); return; }
+  const p = page();
+  if (p.leaving) { const { after } = p.leaving; p.leaving = null; e.stopImmediatePropagation(); if (p.open) enterHistory(); after?.(); return; }
   // Only the pop of the panel's own entry: one that left the screen is the router's.
-  if (!open || marked() || win()?.location?.href !== href || !shown(open.host.frame())) return;
+  if (!p.open || marked() || win()?.location?.href !== p.open.href || !p.open.shown()) return;
   e.stopImmediatePropagation();
-  const was = open; set(null); was.content.closed?.();
+  p.open.end();
 }
 
 // ---------- Esc ----------
@@ -222,7 +273,7 @@ function useHost(frame: { current: unknown }, room: boolean, on: boolean) {
       hosts.splice(hosts.indexOf(host), 1);
       if (!hosts.length && w) { w.removeEventListener("pointerdown", press, true); w.removeEventListener("keydown", press, true); pressed = null; }
       // Its surface left the screen, so what it was beside did too.
-      if (open?.host === host) closePanel();
+      if (open?.host === host) dropPanel();
     };
   }, [host, on]);
   const mine = useSyncExternalStore(subscribe, () => (open?.host === host ? open : null), () => null);
@@ -232,6 +283,8 @@ function useHost(frame: { current: unknown }, room: boolean, on: boolean) {
   const [placed, setPlaced] = useState<Placed | null>(null);
   // Measured from the view as it is without the panel, before the browser paints.
   useLayoutEffect(() => { if (mine && !mine.sheet && !mine.content.own) setPlaced({ at, ...arrange(mine, view.width) }); }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
+  const place = placed && placed.at === at && mine && !mine.sheet && !mine.content.own ? placed : null;
+  useEffect(() => (mine && place ? settle(mine) : undefined), [place?.at]); // eslint-disable-line react-hooks/exhaustive-deps
   const last = useRef<Open | null>(null);
   useLayoutEffect(() => {
     if (mine) { last.current = mine; return; }
@@ -249,18 +302,17 @@ function useHost(frame: { current: unknown }, room: boolean, on: boolean) {
     const IO = (globalThis as { IntersectionObserver?: new (f: () => void) => { observe(n: unknown): void; disconnect(): void } }).IntersectionObserver;
     const f = host.frame();
     if (!mine || !web || !IO || !f) return;
-    const o = new IO(() => { if (open?.host === host && !host.room && !shown(host.frame())) closePanel(); });
+    const o = new IO(() => { if (open?.host === host && !host.room && !shown(host.frame())) dropPanel(); });
     o.observe(f);
     return () => o.disconnect();
   }, [!mine, host]); // eslint-disable-line react-hooks/exhaustive-deps
-  const place = placed && placed.at === at && mine && !mine.sheet && !mine.content.own ? placed : null;
   const onLayout = useCallback((w: number) => { if (open?.host === host) setWidth(w); }, [host]);
   return { mine, place, onLayout };
 }
 
 /** Every surface's root (KeyboardRoom) that brings a theme: it draws the panel, and gives it room when it is docked. */
 export function usePrRoom(frame: { current: unknown }, theme: Theme | undefined): PrRoom {
-  const { mine, place, onLayout } = useHost(frame, true, !!theme);
+  const { mine, place, onLayout } = useHost(frame, true, usePrsBeside() && !!theme);
   if (!theme) return { onLayout };
   if (!mine || mine.content.own) return { onLayout };
   if (mine.sheet) return { onLayout, panel: <PrLinkTheme theme={theme}>{mine.content.draw({ width: 390, sheet: true, onClose: close })}</PrLinkTheme> };
@@ -274,7 +326,8 @@ export function usePrRoom(frame: { current: unknown }, theme: Theme | undefined)
 }
 
 /** The panel for a surface with no KeyboardRoom of its own (a chat card, the pill, the sidebar): always beside it. */
-export function PrPanelHost({ theme }: { theme: Theme }) {
+export function PrPanelHost({ theme }: { theme: Theme }) { return usePrsBeside() ? <BesideHost theme={theme} /> : null; }
+function BesideHost({ theme }: { theme: Theme }) {
   const at = useRef<unknown>(null);
   const setFrame = useCallback((n: View | null) => { at.current = boxed((n as unknown as El | null)?.parentElement ?? null); }, []);
   const { mine, place } = useHost(at, false, true);
@@ -317,10 +370,10 @@ export function usePanelSlot(key: string | null, label: string, draw: PanelDraw,
     const c = content();
     if (!openPanel(c)) { setStranded(true); return; }
     mine.current = c; setStranded(false);
-    return () => { const was = mine.current; mine.current = null; if (was) closePanel(was); };
+    return () => { const was = mine.current; mine.current = null; if (was) dropPanel(was); };
   }, [key, own]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!mine.current || own) return; const next = content(); if (updatePanel(mine.current, next)) mine.current = next; });
-  return !own && !stranded;
+  return !!key && !own && !stranded;
 }
 
 function Floating({ theme, open: o, place }: { theme: Theme; open: Open; place: Float }) {
