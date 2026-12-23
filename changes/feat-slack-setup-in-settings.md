@@ -1,0 +1,1 @@
+- You can now set up Slack without leaving Settings: one button creates your app with your name on it, two boxes check its tokens as you paste them, and a one-time code connects you.

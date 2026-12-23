@@ -360,26 +360,67 @@ member stay while off.
 
 ### The tokens
 
-Connect takes two secret files, never a value: the Assistant asks the developer for `SLACK_APP_TOKEN` and
-`SLACK_BOT_TOKEN` with `request_secrets` (two masked Needs-you rows), then calls `slack_act` `connect` with the paths
-it got back. The worker reads each file once (only a regular file under Paseo's secrets folder, in the token's
-shape), checks the bot token with `auth.test` (which names the workspace and the bot user, with no scope) and the
-app token with `apps.connections.open`, and keeps its own 0600 copies, `slack/app-token` and `slack/bot-token`. No
-RPC, tool, status, log line or error carries them; they stay out of settings sync, workspace transfer and Report an
-issue. Disconnect deletes them.
+The worker takes them two ways and checks them the same: the bot token with `auth.test` (which names the workspace and
+the bot user), the app token with `apps.connections.open`. It keeps its own 0600 copies, `slack/app-token` and
+`slack/bot-token`. No reply, tool, status, log line or error carries one; they stay out of settings sync, workspace
+transfer and Report an issue. Disconnect deletes them.
+
+- **Settings' two masked boxes** (`follow.slack-token`, `SlackChannel.paste`): one token at a time, sent as it is pasted.
+  `readToken` tells them apart by their prefix, so the wrong box is fine. The answer is data: which box it belongs in,
+  whether it works, and otherwise what is wrong and how to fix it (`explainSlackError`), never what was pasted. An
+  accepted token waits in the worker's memory until its pair is whole; then both are kept and the line connects by
+  itself. Change beside an accepted token drops it again (`text` null, `SlackChannel.forget`). Over a working line, a new
+  token of the same app (or the same bot) is its own pair. Anything refused, and half a pair of another app, leaves the
+  working line as it was: a waiting token of another app is dropped when one of the line's own arrives, and `other` says
+  so, unless Slack refused the kept one or can't deliver with the kept pair; then the new pair goes in.
+  The client sends it with a plain call, since a React Query mutation would keep it, and empties the box with the
+  answer. The boxes check one after the other, each on its own clock (`client/in-turn.ts`), so a paste into the second
+  never drops the first's. Only a person can call it (agents have the files).
+- **Two secret files** (`slack_act` `connect`), for an agent: `request_secrets` asks for `SLACK_APP_TOKEN` and
+  `SLACK_BOT_TOKEN`, and connect takes the paths it wrote. Each is read once, only from a regular file under Paseo's
+  secrets folder, in the token's shape.
+
+**Tokens of two apps.** Slack accepts an app token of one app and a bot token of another, and the line connects; then
+the bot can't post in the app's DM. Slack's docs name no field that proves it (a sent message's reply carries a `bot_id`,
+no app; `auth.test` neither), so when Slack refuses to deliver an answer the status carries it as `answer`, and the card
+shows Slack's code, "Check that both tokens come from the same app" and both boxes, until an answer goes or a new pair
+is kept.
+
+A token Slack refuses later (revoked, the app removed) shows on the status as `tokens` `refused`, with the fix, and its
+box comes back.
 
 ### One user
 
 The line answers exactly one member of one workspace (invariant 1110.2, `slack-answers-one-user`, `slackSenderIs` in
-`shared/slack.ts`): the member id set in Settings or with `slack_act` `user` (in Slack: their profile, the menu, Copy
-member ID), in the workspace `auth.test` named, in a DM with the app. Anything else (another member, another
+`shared/slack.ts`): the member the one-time code named, or the member id set in Settings or with `slack_act` `user` (in
+Slack: their profile, the menu, Copy member ID), in the workspace `auth.test` named, in a DM with the app. Anything else (another member, another
 workspace, a channel or group DM, a bot, an edit) gets no reply and no processing; only `dropped` counts it. Before a
 member is set, nobody is answered. The app's own messages echo back as events and are skipped without counting.
 
+**The one-time code** (invariant 1110.3, `slack-code-names-one-member`): once connected with no member, the line opens a
+code (six letters and digits, without the ones that look alike), shown only on the status. Whoever sends it to the app in
+a DM becomes the member, and the app greets them there (`SlackInbound.greet`), so the first message gets an answer. It
+lasts 10 minutes and one use, and counts only from a real member of the bot's workspace. Each sender has five wrong
+tries of their own: past them the code stops working for that sender alone, so nobody can block the owner by guessing.
+A wrong code is never answered; the card shows how many tries its sender has left, and offers a new code. Only its hash is on disk, so after a restart it takes a new one
+(`slack_act` `code`). **Answer someone else** opens one too; the member stays until it is used.
+
 ### The app
 
-Settings shows a generic manifest (`slackManifest`, served in the status's `setup` while the line isn't connected, so
-agents read it from `slack_status` too and it never ships in the client): Socket Mode and interactivity on, the App Home's Messages tab on
+Each teammate makes their own app: Slack may hand a Socket Mode message to any of an app's open connections, so two
+people on one app would lose messages to each other. The app's name therefore carries its owner's, "Follow-up · alice",
+so several Follow-ups in one workspace can be told apart.
+
+The first setup step asks for that name. It is prefilled with the first word of the host's global git `user.name`
+(`gitFirstName`, read only while the setup steps show), saved as it is typed (`slack_act` `name` for agents) and kept in
+`slack/line.json`; empty means plain "Follow-up". `slackAppNames` cuts the names to Slack's limits (35 characters for the
+app, 80 for the bot), never through an emoji or an accented letter. **Create your Slack app** opens `slackCreateLink`:
+Slack's own create page with the manifest filled in (`api.slack.com/apps?new_app=1&manifest_json=…`). An app that
+already exists is renamed in Slack (App Home → display name). The link, the token reading and the words for Slack's
+errors are the plugin kit's `slack-setup` module (`shared/slack-setup/`), the same as in Send to Paseo.
+
+The manifest (`slackManifest`) can be pasted instead. It and the link are served in the status's `setup` while the line
+isn't connected, so agents read both from `slack_status` and neither ships in the client: Socket Mode and interactivity on, the App Home's Messages tab on
 and writable, the bot subscribed to `message.im`, and three bot scopes, `chat:write`, `im:history` and `files:read` (only to fetch the developer's voice clips). No
 channel, user or search scope: the app reads nothing but the DMs sent to it and their clips. The app id comes from Socket Mode's hello
 and the workspace id from `auth.test`, so the "open this DM" link, `slack://app?team=<team>&id=<app>&tab=messages`
@@ -391,14 +432,20 @@ the scope added under OAuth & Permissions and a reinstall (until then a clip get
 
 ### Settings
 
-Settings → Agents → Slack (`client/slack-settings.tsx`, text in `shared/text/slack.ts`): the switch, then, while on, the
-line's status (connected to the workspace, reconnecting with the reason, or tokens refused; who it answers; how many
-messages from others were ignored), the setup steps with the manifest and a Copy button, **Connect with the
-Assistant** (it sends the Assistant `slackConnectAsk` from `shared/agent-text.mjs`, which comes with the status's
-`setup`: request both tokens with
-`request_secrets`, then `slack_act connect` with the paths, so a token is never typed into Settings or a chat), the
-member id field (`slack_act user`), and once connected the DM link with Copy and Disconnect. The status is read on open
-and on focus, and every 5 s only while the line reconnects or for 10 minutes after Connect was asked.
+Settings → Agents → Slack (`client/slack-settings.tsx`, text in `shared/text/slack.ts`) sets the line up on one card,
+without a chat or a Save button:
+
+1. **Make the app:** the name and the **Create your Slack app** button; the manifest is under **Copy the manifest instead**.
+   Someone who already has the app skips it: the first token that works ticks this step (`slackAppMade`, `shared/slack-steps.ts`).
+2. **Paste its two tokens:** the two boxes, each with where to find its token and a link to that page (the app's own
+   page once the app token named the app). Each is checked as it is pasted, and both good connects.
+3. **Say hello:** the one-time code, and a button that copies it and opens the DM in Slack
+   (`slack.com/app_redirect`, `slackDmUrl`). The member id by hand is folded under it.
+
+Then it is one line, who it is connected to and **Open the DM**, with the rest under **Details**: the member id, Answer
+someone else, the DM link for a phone's home screen, replacing a token, Disconnect. A refused token opens its box
+again. The status is read on open and on focus, every 1.5 s while it connects or waits for the code, and every 5 s
+while the line reconnects.
 
 ### Slack conversation
 

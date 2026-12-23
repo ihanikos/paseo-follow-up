@@ -1,4 +1,4 @@
-// Vendored from paseo-plugin-kit v0.5.1-beta.2 (secret-core/claude-hooks.ts). Do not edit; change the kit and run `paseo-kit vendor secret-core <dir>`.
+// Vendored from paseo-plugin-kit v0.5.1-beta.4 (secret-core/claude-hooks.ts). Do not edit; change the kit and run `paseo-kit vendor secret-core <dir>`.
 // The guard's wiring into Claude Code: a PreToolUse hook entry in every Claude config folder that
 // Paseo's Claude agents use, and a tiny hook script that asks this plugin (over a unix socket in
 // the store root) whether a tool call reads a secret. Paseo has no tool-call hook of its own.

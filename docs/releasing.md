@@ -61,7 +61,8 @@ stop.
    - **Pick the version right before releasing, and keep the notes short** (AGENTS.md, "Versioning" and "Release
      notes"). Run `npm run release:version` to get the version; a minor or major goes to Tom as an rc with its
      notes (see Permission). After an rc it prints the rc's own version (`2.6.0` once `v2.6.0-rc.N` is tagged and
-     `v2.6.0` isn't), never one counted past the section the rc wrote. Features ship in a minor, never a patch, and a minor or patch gets one intro line and
+     `v2.6.0` isn't), never one counted past the section the rc wrote. The same goes for any curated section with no tag
+     yet, unless it's a patch and a feature note is pending: that makes a minor. Features ship in a minor, never a patch, and a minor or patch gets one intro line and
      at most 6 bullets; a minor may add up to 3 screenshots (image lines, not counted toward its characters). A minor
      that carries a lot may instead go by area: one `###` heading per area (at most 9), 1 to 5 bullets each, under 4500
      characters, up to 6 screenshots under the areas they show (AGENTS.md, "Release notes").

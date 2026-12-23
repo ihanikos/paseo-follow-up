@@ -101,6 +101,22 @@ test("slack socket: a refused token is unauthorized and nothing runs until the t
   await until(() => s.status().state === "connected", "connected after the token changed");
 });
 
+test("slack socket: a wake that lands while the token is being read is never lost", async t => {
+  const fake = await fakeSlack(); t.after(() => fake.close());
+  const dir = await tempDir(t, "slack-sock-");
+  let token = `xapp-1-A0WRONG001-0000000000-${"0".repeat(40)}`, reads = 0, release: (() => void) | null = null;
+  const { s } = socket(fake, dir, { token: async () => {
+    const read = token; // what was on disk when the read began
+    if (++reads === 2) await new Promise<void>(resolve => { release = resolve; });
+    return read;
+  } });
+  s.start(); t.after(() => { release?.(); return s.stop(); });
+  // The second read is the loop's own, right after the refusal: hold it, and change the token meanwhile.
+  await until(() => release !== null, "the read held");
+  token = fake.appToken; s.wake(); release!();
+  await until(() => s.status().state === "connected", "connected with the new token");
+});
+
 test("slack socket: a failed open backs off with the error in plain words; no token means off and no request", async t => {
   const fake = await fakeSlack(); t.after(() => fake.close());
   const dir = await tempDir(t, "slack-sock-");
