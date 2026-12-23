@@ -1170,25 +1170,39 @@ test("every-linear-server-feeds-the-queue: a link that waits for Linear says how
 
 // ---------- the two state machines, whole ----------
 
-const STATES = ["on", "off", "removed", "failing", "cut off"] as const;
-for (const a of STATES) test(`every-linear-server-feeds-the-queue: what stays follows from which servers are on, whatever the other's read came to (${a}, and each state of the other)`, async t => {
-  for (const b of STATES) {
-    const servers: Record<string, Server> = { "linear-a": { issues: [{ key: "ENG-1", org: "acme-a", priority: 4 }] }, "linear-b": { issues: [{ key: "OPS-1", org: "acme-b", priority: 4 }] } };
+// "swapped": removed, and another organization's new server is there instead, which can't be read yet.
+// "never whole": failing since before the other changed.
+const STATES = ["on", "off", "removed", "failing", "cut off", "swapped", "never whole"] as const;
+for (const a of STATES.slice(0, 6)) test(`every-linear-server-feeds-the-queue: what stays follows from which servers are on, whatever the other's read came to (${a}, and each state of the other)`, async t => {
+  for (const b of STATES.filter(b => b !== "swapped")) {
+    const servers: Record<string, Server> = { "linear-a": { issues: [{ key: "ENG-1", org: "acme-a", priority: 4 }] }, "linear-b": { issues: [{ key: "OPS-1", org: "acme-b", priority: 4 }] }, "linear-new": { issues: [{ key: "NEW-1", org: "acme-c" }, { key: "NEW-2", org: "acme-c" }] } };
     const { linear, store, time } = await setup(t, proxy(servers));
-    let state: Record<string, typeof STATES[number]> = { "linear-a": "on", "linear-b": "on" };
+    const never = b === "never whole", swapped = a === "swapped";
+    const start = { "linear-a": "on", "linear-b": never ? "failing" : "on", "linear-new": "removed" } as const;
+    let state: Record<string, typeof STATES[number]> = start;
     const there = (s: string) => state[s] !== "removed";
-    const reader = Object.assign(Object.create(linear), { servers: async () => (await linear.servers()).filter(there), configured: async (list: string[]) => list.filter(there) }) as LinearIssues;
+    const reader = Object.assign(Object.create(linear), { servers: async () => (await linear.servers()).filter(there), configured: async (list: string[]) => list.filter(there),
+      viewerId: async (s: string) => { if (s === "linear-new") throw new Error("no account"); return linear.viewerId(s); } }) as LinearIssues;
     const queue = new LinearQueue({ store, linear: reader, clock, now: () => time.now, allowed: async () => s => state[s] !== "off" });
     const sweep = async (next: typeof state) => { state = next; for (const s of Object.keys(servers)) Object.assign(servers[s]!, { fail: state[s] === "failing", cut: state[s] === "cut off" }); time.now += H; await queue.sweep("manual"); };
     const holds = async () => { const v = await queue.view({ since: null }); return [v.groups.flatMap(g => g.issues.map(i => i.key)), v.changes.map(c => c.key), (await queue.needs()).raised.map(r => r.key)].map(x => x.sort()); };
     await sweep(state);
-    for (const s of Object.values(servers)) s.issues[0]!.priority = 1;
+    servers["linear-a"]!.issues[0]!.priority = 1; servers["linear-b"]!.issues[0]!.priority = 1;
     await sweep(state);
-    assert.deepEqual(await holds(), [["ENG-1", "OPS-1"], ["ENG-1", "OPS-1"], ["ENG-1", "OPS-1"]]);
-    const stays = [a, b].flatMap((x, n) => x === "off" || x === "removed" ? [] : [["ENG-1", "OPS-1"][n]!]);
-    await sweep({ "linear-a": a, "linear-b": b });
-    assert.deepEqual(await holds(), [stays, stays, stays], `${a} / ${b}`);
-    await sweep({ "linear-a": "on", "linear-b": "on" });
+    const all = never ? ["ENG-1"] : ["ENG-1", "OPS-1"];
+    assert.deepEqual(await holds(), [all, all, all]);
+    // Swapped for a server that says nothing yet, a removed one may be renamed: it stays until the new one's issues say it isn't.
+    const stays = all.filter((_, n) => [a, b][n] !== "off" && (swapped || [a, b][n] !== "removed"));
+    const next = { "linear-a": swapped ? "removed" : a, "linear-b": never ? "failing" : b, "linear-new": swapped ? "failing" : "removed" } as const;
+    for (const again of ["", ", and the next sweep"]) { await sweep(next); assert.deepEqual(await holds(), [stays, stays, stays], `${a} / ${b}${again}`); }
+    if (swapped) {
+      const rest = b === "removed" ? [] : stays.filter(k => k !== "ENG-1");
+      await sweep({ ...next, "linear-new": "cut off" });
+      const [issues, ...more] = await holds();
+      assert.deepEqual([issues!.filter(k => !k.startsWith("NEW")), ...more], [rest, rest, rest], `${a} / ${b}, the new one cut off`);
+      continue;
+    }
+    await sweep({ ...start, "linear-b": "on" });
     assert.deepEqual(await holds(), [["ENG-1", "OPS-1"], stays, stays], `${a} / ${b}, then both on again`);
   }
 });
@@ -1213,21 +1227,28 @@ for (const viewer of [true, false]) for (const other of [false, true]) test(`eve
   assert.deepEqual(Object.keys((await store.read()).sources).sort(), names.slice().sort());
 });
 
-test("every-linear-server-feeds-the-queue: an issue two connections list stays when one goes off while the other is cut off", async t => {
-  const issue = { key: "ENG-1", org: "acme-a", priority: 4 };
-  const servers: Record<string, Server> = { "linear-a": { issues: [issue] }, "linear-b": { issues: [issue, { key: "ENG-2", org: "acme-a" }] } };
-  const { linear, store, time } = await setup(t, proxy(servers));
-  let off = "";
-  // The last issue of a cut-off page is lost, the ones before it are read; and nothing says whose account it is.
-  const reader = Object.assign(Object.create(linear), { viewerId: async () => { throw new Error("no account"); } }) as LinearIssues;
-  const queue = new LinearQueue({ store, linear: reader, clock, now: () => time.now, allowed: async () => s => s !== off });
-  const holds = async () => [(await queue.view({ since: null })).changes.map(c => [c.key, ...c.kinds]), (await queue.needs()).raised.map(r => r.key)];
-  await queue.sweep("morning");
-  issue.priority = 1; time.now += H; await queue.sweep("manual");
-  off = "linear-a"; servers["linear-b"]!.cut = true; time.now += H; await queue.sweep("manual");
-  assert.deepEqual(await holds(), [[["ENG-1", "raised"]], ["ENG-1"]]);
-  servers["linear-b"]!.cut = false; time.now += H; await queue.sweep("manual");
-  assert.deepEqual(await holds(), [[["ENG-1", "raised"]], ["ENG-1"]], "and doesn't come back as new");
+test("every-linear-server-feeds-the-queue: an issue two connections list stays when one goes off while the other can't be read whole", async t => {
+  for (const how of ["cut", "fail"] as const) for (const early of [false, true]) {
+    const issue = { key: "ENG-1", org: "acme-a", priority: 4 };
+    const servers: Record<string, Server> = { "linear-a": { issues: [issue] }, "linear-b": { issues: [issue, { key: "ENG-2", org: "acme-a" }] } };
+    const { linear, store, time } = await setup(t, proxy(servers));
+    let off = "";
+    // The last issue of a cut-off page is lost, the ones before it are read; and nothing says whose account it is.
+    const reader = Object.assign(Object.create(linear), { viewerId: async () => { throw new Error("no account"); } }) as LinearIssues;
+    const queue = new LinearQueue({ store, linear: reader, clock, now: () => time.now, allowed: async () => s => s !== off });
+    const holds = async () => [(await queue.view({ since: null })).changes.map(c => [c.key, ...c.kinds]), (await queue.needs()).raised.map(r => r.key)];
+    await queue.sweep("morning");
+    issue.priority = 1; time.now += H; await queue.sweep("manual");
+    servers["linear-b"]![how] = true;
+    if (early) { time.now += H; await queue.sweep("manual"); }
+    off = "linear-a"; time.now += H; await queue.sweep("manual");
+    assert.deepEqual(await holds(), [[["ENG-1", "raised"]], ["ENG-1"]], how);
+    servers["linear-b"]![how] = false; time.now += H; await queue.sweep("manual");
+    assert.deepEqual(await holds(), [[["ENG-1", "raised"]], ["ENG-1"]], "and doesn't come back as new");
+    // Gone from both, nothing holds it.
+    servers["linear-b"]!.issues.shift(); time.now += H; await queue.sweep("manual");
+    assert.deepEqual(await holds(), [[["ENG-1", "left"]], []]);
+  }
 });
 
 test("every-linear-server-feeds-the-queue: a server still set up but not heard from for as long as the log is kept leaves, also while the other fails", async t => {
@@ -1397,7 +1418,9 @@ test("every-linear-server-feeds-the-queue: a workspace's spec shows as itself wh
   const spec = (org: string) => linkedView("ws-1", ws0, { spec: { url: link(org), title: `${org} plan` }, artifacts: [] }).items.map(i => [issueOrg(i.url), i.title, i.spec]);
   const ws0 = await ws();
   assert.deepEqual(spec("acme-b"), [["acme-b", "ENG-42 read", true]]);
-  assert.deepEqual(spec("acme-a"), [["acme-a", "acme-a plan", true]]);
+  assert.deepEqual(spec("acme-a"), [["acme-b", "ENG-42 read", false], ["acme-a", "acme-a plan", true]], "both show");
+  const { items } = linkedView("ws-1", ws0, { spec: { url: link("acme-a"), title: "plan" }, artifacts: [] });
+  assert.equal(new Set(items.map(itemRef)).size, 2, "each row has a name of its own");
 });
 
 test("every-linear-server-feeds-the-queue: a link is checked while the first server's teams aren't known", async t => {

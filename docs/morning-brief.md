@@ -37,14 +37,16 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
     sweep says it is partial and names the server; Settings → Sources shows each server's own read. A server the host
     stops listing is treated the same while it is still set up there (`SourceDirectory.configured`), for at most
     `QUEUE.logDays` (one never read whole: from its first try, `since`). Turned off or removed, its issues go without a line each, and so do their changes and raises (one on an
-    issue another server lists stays), in the first sweep that knows it is gone, also when the others fail or are cut off; with every server off, the queue is empty
+    issue another server lists stays, also when that one can't be read just now: the snapshot keeps who else lists it, `also`), in the first sweep that knows it is gone, also when the others fail or are cut off; with every server off, the queue is empty
     and AI priority reads Linear as off (`SourceOffError`), not failed. A server's first whole read is where its changes start, so its issues aren't
     all "new", and until then an issue its cut-off pages stop showing isn't "left".
   - **Renamed:** the developer's user id on a server says which account it is. A server that is gone and one that is
     listed on the same account are one connection, so its issues and their history go on under the new name (the MCP
     endpoint can't say a name was removed, only which ones answer). With no user id known, a server read whole for the
     first time that lists the same organization is taken for it. Until a new name's first read says so, the old name
-    counts as down, not removed, so a failed first read loses nothing.
+    counts as down, not removed, so a failed first read loses nothing (for at most `QUEUE.logDays`, or until the new one's
+    first issues are another organization's). Only a server first tried when the old one was no longer listed (`away`)
+    is a new name: one that never could be read beside it keeps nothing.
   - **Retry** in Settings → Sources starts a new sweep, after any that is running, and shows that server's own result
     (`LinearQueue.retry`).
   - **Finding them:** a discovery older than `MISS_REDISCOVER_MS` is asked again before a sweep (not on the agent

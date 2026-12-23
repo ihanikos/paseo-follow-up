@@ -15,7 +15,8 @@
    servers' reads came to, so turned on
    again it brings back no old raise (every one off: an empty queue, never the old snapshot, and AI priority says off),
    a server's first whole read is never news, and an issue leaves only when its own server was read to the end. A
-   server under a new name on the same account (the developer's user id there) carries its issues on, also when its first read there fails. Retry shows its
+   server under a new name on the same account (the developer's user id there) carries its issues on, also when its first read there fails;
+   one that was already there and never read whole keeps no removed server's issues. Retry shows its
    own server's new read, never an older sweep's error. What names an organization is only about its issue: a lookup
    or a link never takes another one's, and Remove on one ENG-42 leaves the Compass asks on the other. A workspace
    whose link names the organization has that organization's ENG-42 only (`holderOf`, invariant 95), its PRs on that

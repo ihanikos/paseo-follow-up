@@ -30,7 +30,7 @@ import { useCardsOn } from "./display-store";
 import { useFold } from "./fold";
 import { useKept } from "./kept";
 import { useLinked, usePinResource, LinkedGlyph } from "./linked";
-import { linkedRow } from "../shared/linked-display";
+import { itemRef, linkedRow } from "../shared/linked-display";
 
 /** A resource's name, the Linked sheet's (`linkedRow`): "Slack thread", a doc's host and page, never a raw key. */
 const resName = (i: LinkedViewItem, mainAgentId: string | null) => linkedRow(i, mainAgentId).title;
@@ -548,9 +548,9 @@ function useIndexRows(w: Workspace, theme: Theme, now: number, inboxRows: readon
   // (finishedLink) is settled. What was only found sits behind one "N more found" row.
   const items = linked.data?.items ?? specOnly(w);
   const res = resourceRows(items, w.spec?.source);
-  for (const i of res.pinned) out.push({ key: `link:${i.key}`, section: "resources", icon: i.spec ? "FileText" : `kind:${i.kind}`, color: i.spec ? c.foreground : c.foregroundMuted, title: resName(i, w.mainAgentId),
-    meta: finishedLink(i) ? i.status?.toLowerCase() ?? null : i.spec ? "spec" : null, open: { kind: "link", key: i.key }, ...(finishedLink(i) ? { settled: true } : {}),
-    res: { url: i.url ?? null, workspaceId: w.id, pinned: i !== res.detectedSpec, pin: () => pinner.pin(i), unpin: () => pinner.unpin(i), kept: `view-r:${place}:${w.id}:menu:${i.key}` } });
+  for (const i of res.pinned) out.push({ key: `link:${itemRef(i)}`, section: "resources", icon: i.spec ? "FileText" : `kind:${i.kind}`, color: i.spec ? c.foreground : c.foregroundMuted, title: resName(i, w.mainAgentId),
+    meta: finishedLink(i) ? i.status?.toLowerCase() ?? null : i.spec ? "spec" : null, open: { kind: "link", key: itemRef(i) }, ...(finishedLink(i) ? { settled: true } : {}),
+    res: { url: i.url ?? null, workspaceId: w.id, pinned: i !== res.detectedSpec, pin: () => pinner.pin(i), unpin: () => pinner.unpin(i), kept: `view-r:${place}:${w.id}:menu:${itemRef(i)}` } });
   if (res.found.length) out.push({ key: "found", section: "resources", icon: "ChevronRight", color: c.foregroundMuted, title: foundWords(res.found.length, res.pinned.length), muted: true, open: { kind: "found" },
     a11y: `${foundWords(res.found.length, res.pinned.length)}: links seen in the work, not pinned` });
   // Tasks: a row each; done and waived ones are settled.
@@ -929,7 +929,7 @@ function Reader(props: ReaderProps) {
     case "link": case "found": {
       // A resource's page: what it is, who pinned it and why, Open, and Pin or Unpin (invariant 273). Found: every link
       // seen in the work and not pinned, each with Pin.
-      const i = open.kind === "link" ? linked.find(x => x.key === open.key) : null;
+      const i = open.kind === "link" ? linked.find(x => itemRef(x) === open.key) ?? linked.find(x => x.key === open.key) : null;
       const pinned = !!i && res.pinned.includes(i) && i !== res.detectedSpec;
       body = open.kind === "link" ? <>{head(i?.spec ? "FileText" : "Link", c.foreground, (i ? resName(i, w.mainAgentId) : "Resource"), i ? resourceWho(i, pinned, w.mainAgentId) : null)}
         {!!i?.why && <RichText selectable style={[t.body, { color: c.foregroundMuted, marginBottom: 8 }]}>{i.why}</RichText>}
@@ -1603,7 +1603,7 @@ function BoardBand(p: BoardProps & { asks: number }) {
     {o.spec && <Text style={[t.small, { color: c.foreground, fontWeight: "600" }]}>Spec</Text>}
     <RichText plain numberOfLines={1} style={[t.small, { flexShrink: 1, color: o.muted ? c.foregroundMuted : c.foreground }]}>{label}</RichText>
   </Pressable>;
-  const openRes = (i: LinkedViewItem) => () => i.url ? openLinkQuietly(i.url, { workspaceId: w.id }) : onPick({ kind: "link", key: i.key });
+  const openRes = (i: LinkedViewItem) => () => i.url ? openLinkQuietly(i.url, { workspaceId: w.id }) : onPick({ kind: "link", key: itemRef(i) });
   const shown = items.slice(0, CHIPS);
   const more = items.length - shown.length;
   return <View testID="follow-up-board-band" style={{ gap: compact ? 8 : 10, maxWidth: 1100 }}>
@@ -1627,7 +1627,7 @@ function BoardBand(p: BoardProps & { asks: number }) {
       </View>}
     </View>}
     {(items.length > 0 || res.found.length > 0) && <View testID="follow-up-board-resources" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-      {shown.map(i => chip(i.key, resName(i, w.mainAgentId), i.spec ? "FileText" : `kind:${i.kind}`, openRes(i), { spec: !!i.spec }))}
+      {shown.map(i => chip(itemRef(i), resName(i, w.mainAgentId), i.spec ? "FileText" : `kind:${i.kind}`, openRes(i), { spec: !!i.spec }))}
       {more > 0 && chip("more", `${more} more`, "Ellipsis", () => onPick({ kind: "list", section: "resources" }), { a11y: `${more} more resources, the whole list`, muted: true })}
       {res.found.length > 0 && chip("found", `${res.found.length} found`, "Search", () => onPick({ kind: "found" }), { a11y: `${res.found.length} links found in the work, not pinned`, muted: true })}
     </View>}

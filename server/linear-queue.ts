@@ -201,23 +201,31 @@ export class LinearQueue {
     // A server that is gone and one that is here on the same account are one connection (renamed, or two to one account):
     // the one that is here has its issues. No account known: a server first read whole now, listing its organization
     // (never for one turned off). One removed while a new server's first read hasn't said whose it is may be that one:
-    // it counts as down, not gone, until that read.
+    // it counts as down, not gone, until that read. Only a server first tried when this one was no longer listed is new.
     const before = file.sweeps.find(s => s.complete) ?? null;
     const moved = new Map<string, string>();
     for (const s of absent) {
       const me = file.sources[s].viewer, had = orgsOf(Object.values(before?.issues ?? {}).filter(i => i.source === s));
-      const maybe = !allowed(s) ? [] : walks.filter(w => w.server && !file.sources[w.server]?.at && !(me && viewers.get(w.server)));
+      const maybe = !allowed(s) ? [] : walks.filter(w => {
+        const was = w.server ? file.sources[w.server] : null;
+        return w.server && !was?.at && (was?.since ?? at) >= (file.sources[s].away ?? at) && !(me && viewers.get(w.server));
+      });
+      const lists = (w: Walk) => [...orgsOf(w.issues)].some(o => had.has(o));
       const to = walks.find(w => w.server && me && viewers.get(w.server) === me)
-        ?? maybe.find(w => w.whole && [...orgsOf(w.issues)].some(o => had.has(o)));
+        ?? maybe.find(w => w.whole && lists(w));
       if (to) moved.set(s, to.server!);
-      else if (!down.includes(s) && heard(s) && maybe.some(w => !w.whole)) down.push(s);
+      else if (!down.includes(s) && heard(s) && maybe.some(w => !w.whole && (!orgsOf(w.issues).size || !had.size || lists(w)))) down.push(s);
     }
     down = down.filter(s => !moved.has(s));
     gone = gone.filter(s => !moved.has(s) && !down.includes(s));
     // An issue goes by its server's new name, or by another server that lists it when its own is gone.
     const listed = new Map(walks.flatMap(w => w.issues).map(i => [issueId(i), i.source]));
+    // One that lists it but can't be read now is known from the last snapshot (`also`).
+    const alive = new Set([...walks.map(w => w.server!), ...down]);
+    const servers = (i: QueueIssue) => [i.source, ...i.also ?? []].flatMap(s => { const now = s && (moved.get(s) ?? s); return now && alive.has(now) ? [now] : []; });
+    const others = new Map(Object.values(before?.issues ?? {}).map(i => [issueId(i), servers(i)[0]]));
     const rehome = <T extends Pick<QueueIssue, "key" | "url"> & { source?: string | null }>(i: T): T => {
-      const to = i.source && (moved.get(i.source) ?? (gone.includes(i.source) ? listed.get(issueId(i)) : null));
+      const to = i.source && (moved.get(i.source) ?? (gone.includes(i.source) ? listed.get(issueId(i)) ?? others.get(issueId(i)) : null));
       return to ? { ...i, source: to } : i;
     };
     // Which servers are on or still set up decides what stays, whatever this sweep's reads came to: a server that is
@@ -229,6 +237,7 @@ export class LinearQueue {
       f.sweeps = f.sweeps.map(prune);
       f.log = logAfter(f.log.map(rehome), Object.values(before?.issues ?? {}), Object.values(current(f)?.issues ?? {}), s => gone.includes(s));
       for (const s of gone) delete f.sources[s];
+      for (const s of absent) if (f.sources[s]) f.sources[s].away ??= at;
     };
     const complete = !error && !down.length && walks.every(w => w.whole);
     const pages = walks.reduce((n, w) => n + w.pages, 0);
@@ -242,7 +251,10 @@ export class LinearQueue {
       await this.d.store.mutate(f => {
         // Off is remembered (a host that lists only what's on can't say so), its reads aren't.
         if (none) { f.sweeps = []; f.log = []; f.sources = Object.fromEntries(gone.filter(s => !allowed(s)).map(s => [s, { at: null, viewer: f.sources[s]?.viewer ?? null, since: at }])); }
-        else leave(f);
+        else {
+          leave(f);
+          if (Object.keys(f.sources).length) for (const w of walks) if (w.server) { f.sources[w.server] ??= { at: null, viewer: null, since: at }; delete f.sources[w.server].away; }
+        }
         f.last = { at, trigger, ok: false, complete: false, pages, reads, durationMs: this.now() - started, error, total: 0, sources };
       });
       this.d.log?.(`[follow-up] linear queue: sweep failed: ${error}`);
@@ -266,7 +278,15 @@ export class LinearQueue {
     const held = (i: QueueIssue) => i.source ? here(i) && !answers(i) && (known(i.source) || !walks.some(w => w.server === i.source && w.issues.length)) : !complete && !answers(i);
     const fresh = walks.flatMap(w => w.whole || !known(w.server) ? w.issues : []);
     const list = [...fresh, ...base ? Object.values(prev?.issues ?? {}).filter(held) : []];
-    const next: Sweep = { at, complete: base, ...(complete ? {} : { partial: true }), pages, issues: snapshotIssues(list) };
+    // Who else lists each: a server read whole says so now, the others are as they last said.
+    const by = new Map<string, Set<string>>();
+    for (const [i, s] of [...walks.flatMap(w => w.issues.map(i => [i, w.server] as const)), ...Object.values(before?.issues ?? {}).flatMap(i => servers(i).filter(s => !whole.some(w => w.server === s)).map(s => [i, s] as const))])
+      if (s) by.set(issueId(i), (by.get(issueId(i)) ?? new Set()).add(s));
+    const snapshot = (list: readonly QueueIssue[]) => snapshotIssues(list.map(({ also: _, ...i }) => {
+      const also = i.source ? [...by.get(issueId(i)) ?? []].filter(s => s !== i.source) : [];
+      return also.length ? { ...i, also } : i;
+    }));
+    const next: Sweep = { at, complete: base, ...(complete ? {} : { partial: true }), pages, issues: snapshot(list) };
     // Issues that left: one lookup each (the most urgent LOOKUPS_MAX), to say done, canceled or reassigned, on the server
     // that listed them. A lookup that finds the issue still the developer's, in a queue state, is a missed read: it goes
     // back into this sweep from the lookup and logs nothing (the-queue-is-whole).
@@ -285,7 +305,7 @@ export class LinearQueue {
       } catch { left[name] = { cause: "unknown", state: null, to: null }; }
       reads++;
     }
-    if (back.length) next.issues = snapshotIssues([...list, ...back]);
+    if (back.length) next.issues = snapshot([...list, ...back]);
     // A server's first whole read is where its changes start: its issues aren't news, unless a snapshot from before
     // servers were kept already had its organization's. An issue leaves only when its own server was read to the end: one
     // never read whole just wasn't seen, and one turned off or removed takes its issues along without a line each.

@@ -244,19 +244,19 @@ export function LinkedSheet({ workspace: w, theme, compact, open, onClose, onEdi
       : !items.length ? <Text style={[t.meta, { paddingHorizontal: gutter, paddingTop: 8, fontSize: compact ? 14 : 13, lineHeight: compact ? 20 : 18 }]}>{LINKED_EMPTY}</Text>
       : !groups.length && !spec && !paste ? <Text style={[t.meta, { paddingHorizontal: gutter, paddingTop: 8 }]}>Nothing linked matches “{filter.trim()}”.</Text>
       : <>{spec && <View style={{ paddingTop: compact ? 10 : 8 }}>
-        <LinkedRow item={spec} mainAgentId={w.mainAgentId} theme={theme} compact={compact} gutter={gutter} menuOpen={menu === spec.key}
-          onMenu={() => setMenu(m => m === spec.key ? null : spec.key)} onEditSpec={() => { setMenu(null); onEditSpec(); }} onRemove={() => undefined} />
+        <LinkedRow item={spec} mainAgentId={w.mainAgentId} theme={theme} compact={compact} gutter={gutter} menuOpen={menu === itemRef(spec)}
+          onMenu={() => setMenu(m => m === itemRef(spec) ? null : itemRef(spec))} onEditSpec={() => { setMenu(null); onEditSpec(); }} onRemove={() => undefined} />
       </View>}
       {groups.map(g => <View key={g.kind} style={{ paddingTop: compact ? 14 : 12 }}>
         <Text accessibilityRole="header" style={[t.section, { paddingHorizontal: gutter, paddingBottom: 4 }]}>{g.head} · {g.count}</Text>
-        {g.rows.map(i => <LinkedRow key={i.key} item={i} mainAgentId={w.mainAgentId} theme={theme} compact={compact} gutter={gutter} menuOpen={menu === i.key}
-          onMenu={() => setMenu(m => m === i.key ? null : i.key)} onEditSpec={() => { setMenu(null); onEditSpec(); }}
+        {g.rows.map(i => <LinkedRow key={itemRef(i)} item={i} mainAgentId={w.mainAgentId} theme={theme} compact={compact} gutter={gutter} menuOpen={menu === itemRef(i)}
+          onMenu={() => setMenu(m => m === itemRef(i) ? null : itemRef(i))} onEditSpec={() => { setMenu(null); onEditSpec(); }}
           onRemove={label => { setMenu(null); run.mutate({ action: "remove", ref: itemRef(i), key: i.key, label }); }} />)}
         {g.moreOpen > 0 && <FoldLine theme={theme} compact={compact} gutter={gutter} open={false} label={`Show ${g.moreOpen} more`} onPress={() => setExpanded(s => toggle(s, g.kind))} />}
         {g.done.length > 0 && <>
           <FoldLine theme={theme} compact={compact} gutter={gutter} open={doneOpen.has(g.kind)} label={`${g.done.length} done`} onPress={() => setDoneOpen(s => toggle(s, g.kind))} />
-          {doneOpen.has(g.kind) && g.done.map(i => <LinkedRow key={i.key} item={i} mainAgentId={w.mainAgentId} theme={theme} compact={compact} gutter={gutter} menuOpen={menu === i.key}
-            onMenu={() => setMenu(m => m === i.key ? null : i.key)} onEditSpec={() => { setMenu(null); onEditSpec(); }}
+          {doneOpen.has(g.kind) && g.done.map(i => <LinkedRow key={itemRef(i)} item={i} mainAgentId={w.mainAgentId} theme={theme} compact={compact} gutter={gutter} menuOpen={menu === itemRef(i)}
+            onMenu={() => setMenu(m => m === itemRef(i) ? null : itemRef(i))} onEditSpec={() => { setMenu(null); onEditSpec(); }}
             onRemove={label => { setMenu(null); run.mutate({ action: "remove", ref: itemRef(i), key: i.key, label }); }} />)}
         </>}
       </View>)}</>}
