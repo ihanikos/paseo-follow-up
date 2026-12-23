@@ -37,10 +37,10 @@ export class UpdatesStore {
 }
 
 /**
- * Defaults: the channel follows the installed version. An existing install starts at Tell me; a fresh one at Install
- * automatically, which setup shows pre-selected and saves when passed or skipped.
+ * Defaults: the channel follows the installed version, and every install starts at Tell me. Only a saved `auto` ever
+ * installs on its own (invariant 1260, `only-a-saved-choice-installs-updates`), so there is no other default to pass in.
  */
-export function settingsOf(file: UpdatesFile, version: string, fallback: UpdateMode = "notify"): { mode: UpdateMode; channel: Channel; enable_whats_new: boolean } {
-  return { mode: file.mode ?? fallback, channel: isChannel(file.channel) ? file.channel : defaultChannel(version), enable_whats_new: file.enable_whats_new !== false };
+export function settingsOf(file: UpdatesFile, version: string): { mode: UpdateMode; channel: Channel; enable_whats_new: boolean } {
+  return { mode: file.mode ?? "notify", channel: isChannel(file.channel) ? file.channel : defaultChannel(version), enable_whats_new: file.enable_whats_new !== false };
 }
 

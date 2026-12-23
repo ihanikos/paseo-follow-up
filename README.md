@@ -26,8 +26,9 @@ paseo plugin install npm:paseo-follow-up
 ```
 
 Installing from Paseo's plugin list (`paseo plugin install tomgrin10/follow-up`, or Install on its page) works the same
-way: both get automatic updates, the Beta channel and rollback. The first update Follow-up installs on a plugin-list copy
-switches it to npm, keeping its settings and data, so later versions don't wait for the list's review.
+way: both get updates, the Beta channel and rollback. Follow-up tells you when a new version is out and you install it;
+it updates on its own only once you turn on Install automatically, in setup or Settings → General. The first update on a
+plugin-list copy switches it to npm, keeping its settings and data, so later versions don't wait for the list's review.
 
 You need Paseo 0.15 or later and Node 22+ on the machine Paseo runs on; a signed-in GitHub CLI (`gh`) there is optional and turns on PR tracking, and a signed-in GitLab CLI (`glab`) does the same for [GitLab merge requests](#gitlab-merge-requests). It works with any agent Paseo runs. Then open
 Follow-up in Paseo's sidebar. A short setup says what Follow-up adds to your agents, chats and pull requests, checks

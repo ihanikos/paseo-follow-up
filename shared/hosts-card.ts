@@ -1,6 +1,6 @@
 import type { Tr } from "./i18n";
 import { compareVersions } from "./version";
-import { selfUpdates, sentence, type UpdatesView } from "./updates";
+import { selfUpdates, sentence, switchLine, type UpdatesView } from "./updates";
 import { cacheAge } from "./cache-age";
 import { syncedLine } from "./settings-sync";
 
@@ -94,6 +94,7 @@ export function hostRow(h: HostFacts, target: string | null, now: number, t: Tr,
   const p = v.phase;
   const goal = target ?? v.version;
   const behind = compareVersions(v.version, goal) < 0;
+  if (behind) base.hint = switchLine(v.installKind);
   switch (p.kind) {
     case "installing": return { ...base, behind: true, line: t("settings.hosts.installing", { target: p.version }) };
     case "settling": return { ...base, line: t("settings.hosts.settling", { version: p.version, from: p.from }) };

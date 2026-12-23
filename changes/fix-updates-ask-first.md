@@ -1,0 +1,1 @@
+- Follow-up now tells you about a new version and waits for you to install it. It installs updates on its own only if you turn on Install automatically, in setup or Settings → General. A choice you already saved stays.

@@ -44,7 +44,7 @@ export const updatesViewSchema = lazySchema(() => z.object({
   version: z.string(),
   installKind: z.enum(INSTALL_KINDS),
   mode: z.enum(UPDATE_MODES),
-  /** The mode was saved (Settings, setup, an agent); false while the install's default applies. */
+  /** The mode was saved (Settings, setup, an agent); false while the default (Tell me) applies. */
   modeChosen: z.boolean().default(false),
   channel: z.enum(["stable", "beta"]),
   /** What's new opens after an update that brings new release notes (stables only). Applies to every install kind. */
@@ -115,11 +115,17 @@ export const selfUpdates = (kind: InstallKind) => kind === "npm" || kind === "re
 /** The one command that turns any install into one that updates itself. */
 export const REINSTALL_COMMAND = "paseo plugin remove follow-up && paseo plugin install npm:paseo-follow-up";
 const INSTALLED_FROM: Record<InstallKind, string> = { npm: "npm", registry: "Paseo's plugin list", git: "a Git checkout", directory: "a local folder", unknown: "a source Follow-up can't tell" };
-/** Said once, under the status card, while a registry install hasn't switched yet. Null for every other install. */
+/**
+ * What the first update changes for a registry install, said wherever the developer installs one or turns automatic on
+ * (setup's Updates row, Home's notice, the Hosts card, the status card). Null for every other install.
+ */
+export const switchLine = (kind: InstallKind | undefined): string | null => kind === "registry"
+  ? "This copy came from Paseo's plugin list. The first update switches it to npm, so later versions don't wait for the list's review."
+  : null;
+/** The status card's own line: the same, and what stays. */
 export function sourceLine(view: Pick<UpdatesView, "installKind">): string | null {
-  return view.installKind === "registry"
-    ? "Installed from Paseo's plugin list. Installing an update here switches Follow-up to npm, so new versions arrive without waiting for the list's review. Your settings and data stay."
-    : null;
+  const line = switchLine(view.installKind);
+  return line && `${line} Your settings and data stay.`;
 }
 /** The hint on the disabled mode and channel controls. */
 export const updatesDisabledHint = (view: Pick<UpdatesView, "installKind">) =>
