@@ -53,7 +53,7 @@ import { askPrs } from "../shared/presentation";
 import { clearDraft, getDraft, setDraft, useDraft, useDrafts } from "./question-draft";
 import { keptImages, setImages as setDraftImages } from "./reply-draft";
 import { cardReplyKey, decisionDraftKey, draftsToDrop, questionDraftKey } from "../shared/question-draft";
-import { PrSheet } from "./pr-sheet";
+import { PrSheet, openWorkspacePr } from "./pr-sheet";
 import { disabledPrimary, isLight, withAlpha, type Colors } from "./theme";
 import { dismissToast, notice, runAction, runUndoable } from "./toasts";
 import { DismissX, RevealScope, useDismiss } from "./dismiss";
@@ -687,7 +687,11 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
     // Add reviewers is one click too when there is someone to ask; the sheet's picker only when nobody is set.
     const one = oneClick(m);
     if (one) one.run();
-    else if ((m.kind === "merge" || m.kind === "add_reviewers") && m.prKey) { if (workspace?.prs.some(p => p.key === m.prKey)) setSheet({ key: m.prKey, intent: m.kind === "merge" ? "merge" : "reviewers" }); else if (b.workspaceId) deps.openPanel(b.workspaceId); }
+    else if ((m.kind === "merge" || m.kind === "add_reviewers") && m.prKey) {
+      const pr = workspace?.prs.find(p => p.key === m.prKey), intent = m.kind === "merge" ? "merge" : "reviewers";
+      // Beside this card, the open PR is the panel's own: this row may be gone while it is read.
+      if (workspace && pr) { if (!openWorkspacePr({ workspaceId: workspace.id, pr, intent, live: { ...deps.live, get: deps.workspace } })) setSheet({ key: pr.key, intent }); } else if (b.workspaceId) deps.openPanel(b.workspaceId);
+    }
     else if (m.kind === "open_pr" && m.url) pressLink(m.url, () => openLinkQuietly(m.url!, { workspaceId: b.workspaceId }), e);
     else if (m.kind === "sign_off_next") { deps.signOff(agentId); deps.openNext(agentId); }
     else if (m.kind === "retry") void run("retry", answerId => act({ agentId, briefId: b.id, move: "retry", answerId }), tr("home.briefCardBody.retryDidnTStart"));

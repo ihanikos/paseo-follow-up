@@ -339,10 +339,12 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
     results.push({ shot: "side-panel", ok: true });
   }, { noWide: true });
 
+  // Paseo folds a finished turn's tool calls into one row, and from 0.22 a card shown in it too: a press on it draws them.
+  const unfold = async page => { const row = visible(page.getByText(/follow show card$/i)); await page.waitForTimeout(1500); if (await row.count()) { await row.click(); await page.waitForTimeout(900); } };
   // A card in the chat, whose rows had their own way to the Pull requests page.
   await shoot("pr-in-place-chat-card", WIDE, "light", async page => {
     page.keepFocus = true;
-    await page.setViewportSize(WIDE); await openHome(page); await openChat(page, TITLE, PROMPT);
+    await page.setViewportSize(WIDE); await openHome(page); await openChat(page, TITLE, PROMPT); await unfold(page);
     const card = visible(page.getByTestId("follow-up-prs-card")); await card.waitFor({ timeout: 60_000 });
     const path = (await place(page)).path;
     const row = visible(card.getByRole("link", { name: /2215/ })); await row.click();
@@ -365,7 +367,7 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
       const chat = [...document.querySelectorAll("*")].filter(n => n.scrollHeight > n.clientHeight + 400 && /auto|scroll/.test(getComputedStyle(n).overflowY) && n.getClientRects().length && n.clientWidth > 400 && !n.closest('[data-testid="follow-up-pr-panel"]')).sort((a, b) => b.scrollHeight - a.scrollHeight)[0];
       chat.scrollTop += top; return chat.scrollTop;
     }, top);
-    await page.waitForTimeout(1500);
+    await unfold(page); for (let i = 0; i < 3; i++) { await scrollTo(1e6); await page.waitForTimeout(400); }
     check(!await card.count(), "the chat is too short: its card's row is drawn from the start");
     for (let i = 0; i < 60 && !await card.count(); i++) { await scrollTo(-500); await page.waitForTimeout(120); }
     await visible(card).waitFor({ timeout: 10_000 }); await visible(card).scrollIntoViewIfNeeded(); await page.waitForTimeout(600);

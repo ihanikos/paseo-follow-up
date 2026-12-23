@@ -855,6 +855,9 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
     rows: the composer's item (Paseo 0.20+) and Follow-up's sidebar rows. `openPanel` takes the nearest of those to draw
     it (`drawerFor`), so nothing in it starts over; when what draws it goes while the chat is still on screen, `handOn`
     gives it to another, else it closes. `Open.beside` is the chat's scroller: once that is hidden or gone, so is the panel.
+    A workspace's PR that a brief opens is such a panel too (`openWorkspacePr`): the panel alone knows it is open, and it
+    reads its workspace itself, so it says what is true now while the brief's row is gone, and a row that comes back
+    neither opens it again nor takes another PR's place. The brief keeps its own sheet only with the setting off.
   - **Sheet**: under 760 px, and on a phone, the host's modal over the view.
 
   The view under it never unmounts. Close, Esc and the browser's Back each put back the scrolls the panel's own layout
@@ -869,7 +872,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   are kept. Beside the view or a sheet is settled at the press and holds whatever width the window gets. Across 768 px
   Paseo builds the view anew: a workspace's PR sheet is kept with the view (`useKept`, invariant 184) and opens again in
   the new one, from its start, so a surface that is unmounted tells the sheet's owner only once it had the time to go with
-  it (`dropPanel`'s `gone`). A PR opened from a link has no such owner and closes. One followed in a sheet whose window has room by then opens beside the view. Each
+  it (`dropPanel`'s `gone`). A PR opened from a link or a brief has no such owner and closes. One followed in a sheet whose window has room by then opens beside the view. Each
   takes the focus, and closing gives it back to the last thing pressed outside the panel. A key pressed in the panel never reaches
   the view's own keys behind it; `C` on selected description text works there as in the pane. Esc goes to
   what is being typed or recorded, in the panel or behind it, so someone who writes in the reply box beside the PR keeps

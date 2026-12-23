@@ -61,13 +61,15 @@ export function useAnswerRead(): (workspaceId: string) => Promise<Workspace | nu
   return useCallback(async (workspaceId: string) => (await readWorkspace(read, workspaceId)).workspace, [read]);
 }
 
-export function useWorkspace(live: LiveStore | undefined, workspaceId: string, options: { enabled?: boolean } = {}) {
+/** What a read of one workspace follows: a live store, or a card's view of one. */
+export type WorkspaceSource = Partial<Pick<LiveStore, "subscribe" | "get" | "revisionOf" | "refresh">>;
+export function useWorkspace(live: WorkspaceSource | undefined, workspaceId: string, options: { enabled?: boolean } = {}) {
   const enabled = (options.enabled ?? true) && !!workspaceId;
   const read = useRpc(getRpc);
   // The list copy only says when to read again: a change listed after this read re-reads once. By list revision
   // (a-delta-feed-heals-itself, invariant 290): another plugin's row or a dismissal moves no updatedAt, and the view
   // kept drawing a row the worker had dropped. An older worker sends no revision, and updatedAt decides.
-  const listed = useSyncExternalStore(live?.subscribe ?? none, () => enabled ? live?.get(workspaceId) ?? null : null, () => null);
+  const listed = useSyncExternalStore(live?.subscribe ?? none, () => enabled ? live?.get?.(workspaceId) ?? null : null, () => null);
   const listedAt = listed?.updatedAt ?? null;
   const listedRevision = useSyncExternalStore(live?.subscribe ?? none, () => enabled ? live?.revisionOf?.(workspaceId) : undefined, () => undefined);
   // The last full read stays for the app session's reopen (DETAIL_KEEP_MS): opening the workspace again draws it at
@@ -117,7 +119,7 @@ export function useWorkspace(live: LiveStore | undefined, workspaceId: string, o
     error: query.error,
     loadError: query.data?.error ?? null,
     refetching: query.isRefetching,
-    refetch: () => { live?.refresh(); return query.refetch(); },
+    refetch: () => { live?.refresh?.(); return query.refetch(); },
   };
 }
 
