@@ -156,7 +156,7 @@ export function PrsCard({ title: prsTitle, blocks, theme, compact, deps, card }:
       {view.groups.map(g => <View key={g.repo}>
         {/* Phones: the kit's section head (13/18 semibold, sentence case); desktop keeps small caps (DESIGN.md, Phones). */}
         <Text style={{ ...t.section, paddingHorizontal: compact ? 14 : 12, paddingTop: 8, paddingBottom: 2 }}>{`${g.repo} · ${g.rows.length}`}</Text>
-        {g.rows.map(r => <PrsRow key={r.key} row={r} theme={theme} compact={compact} onOpen={e => openRow(r, e)} onPress={() => r.state === "pick" ? deps.openPrs({ item: r.key, n: String(Date.now()) }) : r.state === "check" ? openRow(r) : act([r.key])} />)}
+        {g.rows.map(r => <PrsRow key={r.key} row={r} theme={theme} compact={compact} onOpen={e => openRow(r, e)} onPress={e => r.state === "pick" ? deps.openPrs({ item: r.key, n: String(Date.now()) }) : r.state === "check" ? openRow(r, e) : act([r.key])} />)}
       </View>)}
       {!!view.more && <Text style={{ ...label(12), paddingHorizontal: compact ? 14 : 12, paddingTop: 8 }}>{view.more}</Text>}
       {!compact && view.all && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12, paddingHorizontal: 12, paddingTop: 10 }}>{bulk(view.all)}</View>}
@@ -167,7 +167,7 @@ export function PrsCard({ title: prsTitle, blocks, theme, compact, deps, card }:
   </View>;
 }
 
-function PrsRow({ row, theme, compact, onOpen, onPress }: { row: PrsRowView; theme: Theme; compact: boolean; onOpen: (e?: unknown) => void; onPress: () => void }) {
+function PrsRow({ row, theme, compact, onOpen, onPress }: { row: PrsRowView; theme: Theme; compact: boolean; onOpen: (e?: unknown) => void; onPress: (e?: unknown) => void }) {
   const c = theme.colors;
   const tr = useText();
   const ink = row.tone === "success" ? c.statusSuccess : row.tone === "warning" ? c.statusWarning : row.tone === "danger" ? c.statusDanger : row.tone === "merged" ? mergedColor(c) : c.foregroundMuted;

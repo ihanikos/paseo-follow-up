@@ -115,6 +115,7 @@ test("by default a PR link opens its page, a card's row keeps its own way, and a
       await surface(async (r, pages) => {
         await pressLink(r, /#142/);
         assert.deepEqual(pages.map(p => p.key), ["example/app#142"], "the Pull requests page (invariant 462)");
+        assert.ok(r.root.findAll(n => (n.type as unknown) === link.PrHover && n.props.url === URL_OF(215)).length, "a question's link row previews its PR either way (invariant 461)");
         await press(r.root.findAll(n => n.props.accessibilityRole === "link" && typeof n.props.onPress === "function" && /#151/.test(String(n.props.accessibilityLabel)))[0], "the card's row");
         assert.equal((went[0] as { item: string }).item, "example/app#151", "the card's own callback");
         let browser = 0;
@@ -126,14 +127,34 @@ test("by default a PR link opens its page, a card's row keeps its own way, and a
   }
 });
 
+test("a Cmd-click on a daily message's line opens the browser, and a plain press opens the PR beside it", async () => {
+  const { DailyMessageView } = await import("../client/daily-message");
+  const { opened } = await import("./support/native/plugin-client.mjs" as string) as { opened: string[] };
+  const { buildDailyMessage } = await import("../shared/daily-message");
+  const message = buildDailyMessage({ now: Date.parse("2026-03-03T09:02:00Z"), timeZone: "UTC", trigger: "morning", linear: [], needs: [], others: [], nobody: [], meetings: [], cleared: { line: null, titles: [] }, chatLabel: null, sources: [], readAt: null, asks: null,
+    merged: [{ title: "Line 142", number: 142, repo: "example/app", url: URL_OF(142), at: "2026-03-02T17:40:00Z" }], reviews: [{ title: "Line 151", number: 151, repo: "example/app", url: URL_OF(151), author: "Lee" }] } as never);
+  const view = createElement(DailyMessageView, { theme, compact: false, view: { message, running: false, timeZone: "UTC", lastRegenAt: null }, regenerate: () => undefined, navigation: null, onRow: () => undefined } as never);
+  await surface(async r => {
+    await draft(r);
+    for (const n of [142, 151]) {
+      const row = () => r.root.findAll(x => typeof x.props.onPress === "function" && String(x.props.accessibilityLabel).includes(`Line ${n}`))[0]!;
+      await act(async () => { row().props.onPress({ nativeEvent: { button: 0, metaKey: true } }); });
+      assert.equal(opened.at(-1), URL_OF(n)); assert.equal(panels(r).length, 0, "the browser's");
+      await act(async () => { row().props.onPress({ nativeEvent: { button: 0 } }); });
+      assert.equal(panels(r).length, 1); await closesBack(r);
+    }
+  }, view);
+});
+
 test("a PR's details and comments go to the host whose workspace tracks it, else the Assistant's host", async () => {
   const calls: string[] = [];
   const copy = (host: string, tracks: string[]) => ({ workspaceIds: () => [], subscribe: () => () => undefined, knownHost: () => host, open: () => undefined, tracksPr: (k: string) => tracks.includes(k),
     rpc: (contract: { name: string }, input: { key?: string }) => { calls.push(`${host}:${contract.name}:${input.key}`); return new Promise(() => undefined); } });
-  const page = globalThis as { __followUpSettingsCopies?: unknown; __followUpAssistant?: unknown };
+  const page = globalThis as { __followUpAssistant?: unknown };
+  const { registerSettingsCopy } = await import("../client/settings-host");
   const harbor = copy("harbor", []), kiln = copy("kiln", ["example/app#142"]);
   assert.equal(assistantRpc(), null);
-  page.__followUpSettingsCopies = { copies: new Map([["a", harbor], ["b", kiln]]), listeners: new Set(), version: 0, next: 2 };
+  const registered = [harbor, kiln].map(c => registerSettingsCopy(c as never));
   (page.__followUpAssistant as { choice: unknown; copies: unknown }).choice = { hostId: "harbor", label: "harbor" };
   (page.__followUpAssistant as { copies: unknown }).copies = [{ hostId: "harbor", rpc: harbor.rpc }, { hostId: "kiln", rpc: kiln.rpc }];
   try {
@@ -155,7 +176,7 @@ test("a PR's details and comments go to the host whose workspace tracks it, else
     calls.length = 0;
     for (const [i, c] of about.entries()) void sends[i]!(c === prImageRpc ? { url: "https://example.com/a.png" } : { key: "example/app#142" });
     assert.deepEqual(calls.map(c => c.split(":").slice(0, 2).join(":")), about.map(c => `kiln:${c.name}`));
-  } finally { delete page.__followUpSettingsCopies; resetAssistantHost(); }
+  } finally { registered.forEach(r => r.remove()); resetAssistantHost(); }
 });
 
 test("another PR replaces the one open: never two panels", async () => {

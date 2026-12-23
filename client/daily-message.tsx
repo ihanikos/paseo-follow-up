@@ -168,8 +168,8 @@ const openTold = (url: string, e?: unknown) => pressBeside(url, () => openLinkQu
 const faceOf = (e: Evidence) => sourceFace(e.source);
 
 /** Where a line goes: its Home row, Dispatch on its issue, or its link. */
-const opener = (open: MessageOpen | null, onRow: (key: string) => void, dispatchOn: boolean): (() => void) | undefined =>
-  !open ? undefined : open.kind === "row" ? () => onRow(open.key) : open.kind === "issue" ? (dispatchOn ? () => openNew({ source: open.key }) : open.url ? () => openTold(open.url!) : undefined) : () => openTold(open.url);
+const opener = (open: MessageOpen | null, onRow: (key: string) => void, dispatchOn: boolean): ((e?: unknown) => void) | undefined =>
+  !open ? undefined : open.kind === "row" ? () => onRow(open.key) : open.kind === "issue" ? (dispatchOn ? () => openNew({ source: open.key }) : open.url ? e => openTold(open.url!, e) : undefined) : e => openTold(open.url, e);
 
 /** The "Updated 09:02 · Linear, Slack" words for the date line; no reads: where it came from instead. */
 export function readWords(m: Pick<DailyMessage, "readAt" | "sources">, timeZone: string, tr: Tr = english): string {

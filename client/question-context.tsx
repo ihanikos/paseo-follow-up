@@ -3,7 +3,6 @@ import { useText, textNow } from "./i18n";
 import { prGlyph } from "../shared/pr-glyph";
 import { useOpenLink } from "./open-link";
 import { PrHover, pressBeside } from "./pr-link";
-import { usePrsBeside } from "./display-store";
 // note, the links its text doesn't carry, the PR it is about, and More context. QuestionBody draws it, and so does the brief card for
 // each decision that is a tracked question, so a question in the chat timeline never drops what the panel shows.
 import { View } from "react-native";
@@ -52,7 +51,7 @@ export function QuestionContext({ workspace: w, question: q, theme, dense = fals
   /** A wide reader's context column (invariant 301): the note whole, no More. */ unfold?: boolean;
   /** Drawn right after the note (the reason), before the links: an Action's command row (invariant 1001). */ afterNote?: ReactNode }) {
   const tr = useText();
-  const open = useOpenLink(); const beside = usePrsBeside();
+  const open = useOpenLink();
   const here = useContext(CardHere);
   const [noteOpen, setNoteOpen] = useState(false);
   const known = useAskPrs(w, q.links).changes;
@@ -76,7 +75,7 @@ export function QuestionContext({ workspace: w, question: q, theme, dense = fals
     {!dense && <ChangeChips links={chips} c={c} compact={compact} />}
     {!dense && rest.filter(link => !link.card).map((link, i) => <View key={i} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       <Icon name={link.url ? "Globe" : "FileText"} size={13} color={c.foregroundMuted} />
-      {link.url ? <PrHover url={beside ? link.url : null} browser={() => open(link.url!)} style={{ flexShrink: 1, minWidth: 0 }}><Pressable accessibilityRole="link" accessibilityLabel={tr("needsYou.questionContext.open", { detail: link.label || link.url })} onPress={e => pressBeside(link.url!, () => open(link.url!), e)} hitSlop={4}
+      {link.url ? <PrHover url={link.url} browser={() => open(link.url!)} style={{ flexShrink: 1, minWidth: 0 }}><Pressable accessibilityRole="link" accessibilityLabel={tr("needsYou.questionContext.open", { detail: link.label || link.url })} onPress={e => pressBeside(link.url!, () => open(link.url!), e)} hitSlop={4}
         style={state => ({ flexShrink: 1, flexDirection: "row", alignItems: "baseline", gap: 8, opacity: state.pressed ? 0.7 : 1 })}>
         {/* The host is a sibling, not nested: on web an underline carries into nested text whatever its own style says. */}
         <RichText plain numberOfLines={1} markdown={c} style={[t.meta, { flexShrink: 1, color: c.foreground, textDecorationLine: "underline" }]}>{link.label || link.url}</RichText>

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
 import { useRoutedRpc } from "./fleet";
 import { assistantChoice, assistantRpc } from "./assistant-host";
-import type { SettingsCopy } from "./settings-host";
+import { settingsCopies } from "./settings-host";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { prBatchRpc, prInboxRpc, prSeenRpc, setPrSectionsRpc } from "../shared/contracts";
 import { mergeInboxViews, mergedBoot, splitByOwner } from "../shared/prs-fleet";
@@ -105,7 +105,7 @@ export function PrsFleetRouter({ fleet, children }: { fleet: PrsFleet | null; ch
  * each copy already holds, never by asking. Null with one host: this copy's own call.
  */
 export function prOwnerRpc(key: string): PluginClientContext["rpc"] | null {
-  const copies = [...((globalThis as { __followUpSettingsCopies?: { copies: Map<string, SettingsCopy> } }).__followUpSettingsCopies?.copies.values() ?? [])];
+  const copies = settingsCopies();
   if (copies.length < 2) return null;
   const lead = assistantChoice()?.hostId;
   const tracking = copies.filter(c => c.rpc && c.tracksPr?.(key));

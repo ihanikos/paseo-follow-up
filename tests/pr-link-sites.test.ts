@@ -3,7 +3,7 @@
 // 287), reads through the page's read only once open (invariant 328) and routes a press through `linkPressGoes`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 const src = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
 
@@ -30,7 +30,7 @@ test("each site that draws a PR link uses the wrapper", () => {
     ["client/daily-message.tsx", /openTold = [^\n]*pressBeside\(url/], // the daily message
     ["client/source-strip.tsx", /e\.url && pressBeside\(/], // an item's evidence
     ["client/morning-brief-settings.tsx", /pressBeside\(it\.url!/], // Settings → Sources' examples
-    ["client/spec.tsx", /accessibilityLabel="Open the spec" onPress=\{\(\) => pressBeside\(url/], // the spec, and its artifacts
+    ["client/spec.tsx", /accessibilityLabel="Open the spec" onPress=\{\(e\?: unknown\) => pressBeside\(url/], // the spec, and its artifacts
     ["client/spec.tsx", /pressBeside\(a\.url/],
     ["client/view-r.tsx", /openRes = [^\n]*pressBeside\(i\.url/], // the new view's rows
     ["index.client.tsx", /if \(url\) pressBeside\(url/], // the Command Center's "open the spec"
@@ -46,7 +46,7 @@ test("every surface outside a KeyboardRoom brings the panel: chat rows, the pill
 
 test("a PR link in the Pull requests page's own pane opens in that pane, and Close returns to the PR it was read from", () => {
   const s = src("client/prs.tsx");
-  assert.match(s, /setPrPane\(key => \{ if \(key === open\) return; linked\.current\.push\(\{ to: key, from: open \}\)/);
+  assert.match(s, /setPrPane\(key => \{ if \(key === open\) return; markSeen\(key\); follow\(key\); \}\)/);
   assert.match(src("client/pr-link.tsx"), /if \(takenByPane\(target\.key\)\) return true;\n/);
 });
 
@@ -59,6 +59,13 @@ test("the wrapper hovers through DOM events, reads through the page's read, and 
   assert.match(s, /linkPressGoes\(pressOf\(e\), featureOnNow\("prs"\)\)/);
   // The preview body mounts only while open, so its read happens only then.
   assert.match(s, /open && box \? <PreviewPopover/);
+});
+
+test("every press that can open beside the view carries its event, so Cmd-click stays the browser's; hover previews don't wait for that choice", () => {
+  for (const f of readdirSync(new URL("../client/", import.meta.url)).filter(f => f.endsWith(".tsx") && !/^pr-link/.test(f))) {
+    for (const line of src(`client/${f}`).split("\n")) for (const [, rest] of line.matchAll(/\bpressBeside\((.*)/g)) assert.match(rest!, /, (e|at)(\)|,)/, `client/${f}: ${line.trim().slice(0, 160)}`);
+  }
+  assert.match(src("client/question-context.tsx"), /<PrHover url=\{link\.url\}/);
 });
 
 test("the page opens a PR the list doesn't hold, with the forge button from the first frame", () => {

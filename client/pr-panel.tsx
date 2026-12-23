@@ -65,9 +65,11 @@ type Shown = { href: string; shown(): boolean; end(): void };
 type Page = { open: Shown | null; leaving: { after?: () => void } | null; listening: boolean };
 const PAGE = Symbol.for("paseo-follow-up.pr-panel");
 const page = (): Page => { const g = globalThis as Record<symbol, Page | undefined>; return (g[PAGE] ??= { open: null, leaving: null, listening: false }); };
-const own: Shown = { href: "", shown: () => shown(open?.host.frame()), end: () => { const was = open; if (was) was.scrolls = was.scrolls.filter(s => !moved(s)); set(null); was?.content.closed?.(); } };
+const own: Shown = { href: "", shown: () => shown(open?.host.frame()), end: () => { const was = open; set(null); was?.content.closed?.(); } };
 const set = (next: Open | null) => {
   const p = page();
+  // It leaves its surface (closed, or another surface took the panel): what the developer scrolled there stays.
+  if (open && open.id !== next?.id) open.scrolls = open.scrolls.filter(s => !moved(s));
   if (next && p.open !== own) { p.open?.end(); p.open = own; } else if (!next && p.open === own) p.open = null;
   open = next; listeners.forEach(f => f());
 };
@@ -100,6 +102,19 @@ export const setPrPane = (f: typeof pane) => { pane = f; };
 export function takenByPane(key: string): boolean {
   if (!pane || !openerNow()?.closest('[data-testid="follow-up-pr-pane"]')) return false;
   pane(key); return true;
+}
+
+/**
+ * The PR that pane shows. A link in its own words is followed, and closing returns to the PR it was read from; a PR
+ * opened any other way (a row, a key, a stack's switch, a link elsewhere) starts over, so closing it closes the pane.
+ */
+export function usePaneTrail(first: string | null) {
+  const [open, setOpen] = useState(first);
+  const from = useRef<(string | null)[]>([]);
+  return { open,
+    show: (key: string) => { from.current = []; setOpen(key); },
+    follow: (key: string) => { from.current.push(open); setOpen(key); },
+    close: () => setOpen(from.current.pop() ?? null) };
 }
 
 /** A window with no room beside the view (or no DOM: a phone's app) shows a PR as a sheet. */
@@ -250,7 +265,7 @@ function boxesOf(opener: El | null, root: El | null): Rect[] {
   for (let n = opener; n && n !== root; n = n.parentElement ?? null) { const b = n.getBoundingClientRect(); if (b.width) out.push(b); }
   return out;
 }
-type Placed = { at: string } & ({ dock: Dock } | { float: Float });
+type Placed = { id: number; at: string } & ({ dock: Dock } | { float: Float });
 function arrange(o: Open, view: number): { dock: Dock } | { float: Float } {
   const frame = o.host.frame();
   if (o.host.room && frame && (!o.opener || !o.opener.isConnected || frame.contains(o.opener))) {
@@ -281,9 +296,11 @@ function useHost(frame: { current: unknown }, room: boolean, on: boolean) {
   const [width, setWidth] = useState(0);
   const at = mine ? `${mine.id}:${view.width}:${width}` : "";
   const [placed, setPlaced] = useState<Placed | null>(null);
-  // Measured from the view as it is without the panel, before the browser paints.
-  useLayoutEffect(() => { if (mine && !mine.sheet && !mine.content.own) setPlaced({ at, ...arrange(mine, view.width) }); }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
-  const place = placed && placed.at === at && mine && !mine.sheet && !mine.content.own ? placed : null;
+  // Measured from the view as it is without the panel, before the browser paints. The panel itself stays mounted where
+  // it was meanwhile (`measuring`: the view under it lies as if it weren't docked), so a resize keeps its tab, scroll and focus.
+  useLayoutEffect(() => { if (mine && !mine.sheet && !mine.content.own) setPlaced({ id: mine.id, at, ...arrange(mine, view.width) }); }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
+  const place = placed && mine && placed.id === mine.id && !mine.sheet && !mine.content.own ? placed : null;
+  const measuring = !!place && place.at !== at;
   useEffect(() => (mine && place ? settle(mine) : undefined), [place?.at]); // eslint-disable-line react-hooks/exhaustive-deps
   const last = useRef<Open | null>(null);
   useLayoutEffect(() => {
@@ -307,12 +324,12 @@ function useHost(frame: { current: unknown }, room: boolean, on: boolean) {
     return () => o.disconnect();
   }, [!mine, host]); // eslint-disable-line react-hooks/exhaustive-deps
   const onLayout = useCallback((w: number) => { if (open?.host === host) setWidth(w); }, [host]);
-  return { mine, place, onLayout };
+  return { mine, place, measuring, onLayout };
 }
 
 /** Every surface's root (KeyboardRoom) that brings a theme: it draws the panel, and gives it room when it is docked. */
 export function usePrRoom(frame: { current: unknown }, theme: Theme | undefined): PrRoom {
-  const { mine, place, onLayout } = useHost(frame, true, usePrsBeside() && !!theme);
+  const { mine, place, measuring, onLayout } = useHost(frame, true, usePrsBeside() && !!theme);
   if (!theme) return { onLayout };
   if (!mine || mine.content.own) return { onLayout };
   if (mine.sheet) return { onLayout, panel: <PrLinkTheme theme={theme}>{mine.content.draw({ width: 390, sheet: true, onClose: close })}</PrLinkTheme> };
@@ -320,7 +337,7 @@ export function usePrRoom(frame: { current: unknown }, theme: Theme | undefined)
   if ("float" in place) return { onLayout, panel: <Floating theme={theme} open={mine} place={place.float} /> };
   const d = place.dock;
   return {
-    onLayout, frame: { overflow: "clip" } as object, content: { width: d.content, marginLeft: -d.shift },
+    onLayout, frame: { overflow: "clip" } as object, content: measuring ? undefined : { width: d.content, marginLeft: -d.shift },
     panel: <PanelBox theme={theme} open={mine} style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: d.width, zIndex: 40, backgroundColor: theme.colors.surface0, borderLeftWidth: 1, borderLeftColor: theme.colors.border }} width={d.width} />,
   };
 }

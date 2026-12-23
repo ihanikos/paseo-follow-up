@@ -57,7 +57,7 @@ import { AnchorLine, Disc, Facts, PrHeadline, GLYPH_ICON, MONO, PrDetailBody, Pa
 import { subjectOfInbox, type PrSubject } from "../shared/pr-subject";
 import { browserTarget, fallbackShown, FALLBACK_MS, keyCopyLinks, PR_FROM_LINK, prLinkOf, type PrLinkTarget } from "../shared/pr-link";
 import { canGoBack, goBack } from "./pr-link";
-import { setPrPane } from "./pr-panel";
+import { setPrPane, usePaneTrail } from "./pr-panel";
 import { prsBesideNow } from "./display-store";
 import type { Description } from "./pr-detail";
 import { ReviewButton, RevealContext, useQuoting } from "./pr-review";
@@ -199,14 +199,12 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet }: PrsPageProp
   const [issueRepos, setIssueRepos] = useState<{ choices: string[]; shown: string | null } | null>(null);
   const [statsRepos, setStatsRepos] = useState<{ choices: RepoChoice[]; shown: string | null } | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
-  const [open, setOpen] = useState<string | null>(params.item ?? null);
   // A PR link in the pane's own words opens its PR in this pane; closing that one returns to the PR it was read from.
-  const linked = useRef<{ to: string; from: string }[]>([]);
-  const closePane = () => { const at = linked.current.at(-1); if (at && at.to === open) { linked.current.pop(); setOpen(at.from); } else { linked.current = []; setOpen(null); } };
+  const { open, show, follow, close: closePane } = usePaneTrail(params.item ?? null);
   // The pane's share beside the list, saved per developer when a drag ends (every-divider-is-saved).
   const split = useSplitFraction("prs_pane_fraction");
   // A PR link's press while the page is kept mounted (invariant 462): its PR opens, past any focus or search.
-  useEffect(() => { if (params.from === PR_FROM_LINK && params.item) { setOpen(params.item); setFocus(null); setSearch(""); } }, [params.n]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (params.from === PR_FROM_LINK && params.item) { show(params.item); setFocus(null); setSearch(""); } }, [params.n]); // eslint-disable-line react-hooks/exhaustive-deps
   // Which cards show all their rows (invariant 445): the page's, not a card's own state, so opening or closing the pane
   // (which draws the list in a split) never folds a card back to its first rows under the reader.
   const [shownAll, setShownAll] = useState<ReadonlySet<string>>(() => new Set());
@@ -413,10 +411,10 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet }: PrsPageProp
   const clearSelection = () => { setSelected([]); range.current = null; };
   useEffect(() => {
     if (!listOn || compact || !open || !prsBesideNow()) return;
-    setPrPane(key => { if (key === open) return; linked.current.push({ to: key, from: open }); markSeen(key); setOpen(key); });
+    setPrPane(key => { if (key === open) return; markSeen(key); follow(key); });
     return () => setPrPane(null);
   });
-  const openRow = (key: string) => { setCursor(key); markSeen(key); if (compact && deps.openPr && !params.item) deps.openPr(key); else setOpen(key); };
+  const openRow = (key: string) => { setCursor(key); markSeen(key); if (compact && deps.openPr && !params.item) deps.openPr(key); else show(key); };
   // The rows as the list draws them (folds and pages are the sections' own), read at the key press or click.
   const drawn = (): { key: string; section: string }[] => {
     const root = rootRef.current as unknown as { querySelectorAll?(s: string): Iterable<{ getAttribute(n: string): string | null }> } | null;
@@ -493,7 +491,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet }: PrsPageProp
     order: () => drawn().map(r => r.key),
     scope: () => rootRef.current as unknown as { contains(n: unknown): boolean } | null,
     // With the pane open it follows the cursor, as Home's detail pane does.
-    onSelect: key => { setCursor(key); if (open) { markSeen(key); setOpen(key); } },
+    onSelect: key => { setCursor(key); if (open) { markSeen(key); show(key); } },
     onOpen: key => openRow(key),
     onKeys: () => setKeysOpen(o => !o),
     reveal: () => undefined,
@@ -525,7 +523,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet }: PrsPageProp
         case "section": {
           const to = nextSectionKey(drawn(), from);
           if (!to) return false;
-          setCursor(to); if (open) { markSeen(to); setOpen(to); }
+          setCursor(to); if (open) { markSeen(to); show(to); }
           focusRow(root, to, () => undefined);
           return true;
         }
@@ -653,9 +651,9 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet }: PrsPageProp
       add={narrowCounts && !focus && !typed} search={searchLine} noMatch={noMatch} hold={{ props: { ...steady.props, ...moveProps }, waiting: steady.waiting, apply: steady.apply, hint: hint?.text }} />;
   const fromLink = (key: string) => params.from === PR_FROM_LINK && params.item === key;
   const side = paneRow
-    ? <PrPane ctx={ctx} row={paneRow} width={paneW} copyPulse={copyPulse} onSwitch={k => { markSeen(k); setOpen(k); }} onClose={closePane}
+    ? <PrPane ctx={ctx} row={paneRow} width={paneW} copyPulse={copyPulse} onSwitch={k => { markSeen(k); show(k); }} onClose={closePane}
       back={fromLink(paneRow.key) && canGoBack()} forge={fromLink(paneRow.key) ? browserTarget(paneRow.pr, params.via === "graphite" ? "graphite" : params.via === "github" ? "github" : null) : undefined} />
-    : openTarget ? <LinkedPane ctx={ctx} target={openTarget} copyPulse={copyPulse} via={fromLink(openTarget.key) ? params.via : undefined} logins={v?.logins ?? []} width={paneW} phone={false} onSwitch={k => { markSeen(k); setOpen(k); }} onClose={closePane} />
+    : openTarget ? <LinkedPane ctx={ctx} target={openTarget} copyPulse={copyPulse} via={fromLink(openTarget.key) ? params.via : undefined} logins={v?.logins ?? []} width={paneW} phone={false} onSwitch={k => { markSeen(k); show(k); }} onClose={closePane} />
     : null;
   return <View ref={rootRef} style={{ flex: 1, backgroundColor: c.surface0 }} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}>
     {side

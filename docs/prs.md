@@ -848,7 +848,9 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   - **Sheet**: under 760 px, and on a phone, the host's modal over the view.
 
   The view under it never unmounts. Close, Esc and the browser's Back each put back the scrolls the panel's own layout
-  moved, leave a scroll the developer made while it was open, and give focus back to what was pressed. Esc in a field
+  moved, leave a scroll the developer made while it was open (also when a PR opened from another surface takes the panel),
+  and give focus back to what was pressed. A resize places the panel again without mounting it again, so its tab, scroll
+  and focus stay; only a view that becomes too narrow to dock in starts it over, floating. Esc in a field
   of the panel stays the field's. From the composer pill, Esc also closes the pill's popover: Paseo's app takes that
   key before a plugin can.
 
@@ -860,7 +862,8 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   Its reads and writes (description, threads, replies, review, patches, images) go to the host whose workspace tracks
   the PR, else to the Assistant's host (`prOwnerRpc`, `client/prs-fleet.tsx`; the Pull requests page's own owner comes
   first there). On the Pull requests page a link in a PR's description opens in the page's own pane, whose Close returns
-  to the PR it was read from. A surface with no host at all falls back to the page.
+  to the PR it was read from; picking another PR (a row, a key, a stack's switch) starts over, so Close then closes the
+  pane (`usePaneTrail`). A surface with no host at all falls back to the page.
 - **Reviews on the description** (invariants 384, 385; `shared/pr-review.ts`, `server/pr-review.ts`,
   `client/pr-review.tsx`): on a GitHub PR, select text in the description (the pane and the workspace PR sheet, one
   `PrDetailBody`) and a **Comment** button shows at the end of the selection; `C` does the same. The composer opens under

@@ -175,12 +175,36 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
     results.push({ shot: "scrolled", ok: true });
   }, { noWide: true });
 
+  // A window resized with the PR open: the PR keeps its tab, its scroll and the focus, and still stands beside the question.
+  await shoot("pr-in-place-resized", SHORT, "light", async page => {
+    page.keepFocus = true;
+    await reach(page, SHORT);
+    await about(page).click(); await panelOf(page).getByText(`example/app #${PR}`).first().waitFor();
+    await panelOf(page).getByRole("tab", { name: /^Files/ }).click(); await page.waitForTimeout(600);
+    const state = () => page.evaluate(() => {
+      const panel = [...document.querySelectorAll('[data-testid="follow-up-pr-panel"]')].find(n => n.getClientRects().length);
+      const same = globalThis.__panel === panel; globalThis.__panel = panel;
+      return { same, tab: panel.querySelector('[role="tab"][aria-selected="true"]')?.textContent, scrolled: [...panel.querySelectorAll("*")].some(n => n.scrollTop > 0), focus: panel.contains(document.activeElement) && document.activeElement.textContent };
+    });
+    const before = { ...await state(), same: true };
+    check(/Files/.test(before.tab) && before.scrolled && before.focus, `the fixture has no tab, scroll or focus in the panel: ${JSON.stringify(before)}`);
+    for (const width of [1360, 1500, 1440]) {
+      await page.setViewportSize({ ...SHORT, width }); await page.waitForTimeout(500);
+      const now = await state();
+      check(JSON.stringify(now) === JSON.stringify(before), `${width} px reset the panel: ${JSON.stringify({ before, now })}`);
+      await beside(page, `resized to ${width}`, about(page));
+    }
+    results.push({ shot: "resized", ok: true });
+  }, { noWide: true });
+
   // Leaving Home with the PR open: the screen the router opens stays, and its Back is Home again.
   await shoot("pr-in-place-leave", WIDE, "light", async page => {
     page.keepFocus = true;
     await reach(page, WIDE);
     const from = (await place(page)).path;
-    await about(page).click(); await panelOf(page).waitFor(); await page.waitForTimeout(500);
+    await about(page).click(); await panelOf(page).waitFor(); await page.waitForTimeout(1200);
+    // The gallery's pr-beside-desktop-light.png (scripts/gallery-index.mjs); the phone's is pr-in-place-phone.
+    await shoot.now("pr-in-place-docked", page, "light");
     await page.keyboard.press("Control+k"); await page.keyboard.type("Follow-up: pull requests");
     await page.getByText(/^Follow-up: pull requests/i).filter({ visible: true }).first().waitFor(); await page.keyboard.press("Enter");
     await page.waitForFunction(at => location.pathname !== at, from, { timeout: 30_000 });
