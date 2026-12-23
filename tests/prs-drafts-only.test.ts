@@ -110,7 +110,7 @@ test("a-status-icon-says-what-it-is: each status icon names itself and its state
   assert.deepEqual(tips({ checks: { state: "running", passed: 3, failed: 0, running: 2, failedNames: [] }, decision: "changes", reviewers: [{ login: "dana-l", name: "Dana Lee", state: "changes" }], mergeable: "behind" }),
     ["Checks: 2 running, 3 passed", "Review: changes requested by Dana", "Can't merge yet: behind main, update the branch"]);
   assert.deepEqual(tips({ checks: { state: "none", passed: 0, failed: 0, running: 0, failedNames: [] }, decision: "none", mergeable: "blocked", blockedBy: "Required checks or rules" }),
-    ["Checks: none on this pull request", "Review: not required here", "Can't merge yet: Required checks or rules"]);
+    ["Checks: none on this pull request", "Review: not required here", "Can't merge yet: GitHub gives no reason"]);
   assert.equal(tips({ draft: true })[2], "Can't merge: still a draft");
   assert.equal(tips({ inQueue: true })[2], "Merge: in the merge queue");
   assert.equal(tips({ autoMerge: true, mergeable: "blocked" })[2], "Merge: merges by itself when ready (auto-merge on)");

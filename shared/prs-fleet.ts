@@ -51,6 +51,7 @@ export function mergeInboxViews(views: readonly HostView[], lead: string | null,
     seen, outcomes,
     ...(Object.keys(reviews).length || v.reviews ? { reviews } : {}),
     reading: ordered.some(x => x.view.reading) || undefined,
+    ...(ordered.some(x => x.view.reading) ? { readingKeys: [...rows].filter(([, r]) => ordered.some(x => x.hostId === r.hostId && x.view.reading)).map(([key]) => key) } : {}),
     // Any host restarting shows as a new boot: a batch queued before it settles as unconfirmed (invariant 871).
     boot: mergedBoot(ordered.map(x => ({ hostId: x.hostId, boot: x.view.boot }))),
     turn: Object.assign({}, ...ordered.map(x => x.view.turn ?? {})),

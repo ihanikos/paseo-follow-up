@@ -42,8 +42,6 @@ export default texts(() => ({
       "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: merge icon, the branch is behind its base branch {{base}}."],
     tipMergeBlocked: ["Can't merge yet: {{why}}",
       "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: merge icon, GitHub blocks the merge; {{why}} is GitHub's reason."],
-    tipMergeBlockedPlain: ["Can't merge yet: blocked",
-      "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: merge icon, blocked with no reason given."],
     tipMergeNoReason: ["Can't merge yet: GitHub gives no reason",
       "Tooltip and screen-reader label on a status icon in a pull request's row on the Pull requests page (the Status column: checks, review, merge). Names the icon, then its state. Here: merge icon, GitHub blocks the merge and doesn't say why, and nothing else Follow-up read explains it."],
     mergeUnknown: ["Merge status unknown",

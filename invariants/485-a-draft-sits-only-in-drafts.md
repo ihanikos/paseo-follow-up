@@ -22,9 +22,12 @@
    `tests/prs-drafts-only.test.ts`.
    **A merge status says what is known** (`a-merge-status-says-what-is-known`). The pane's head, a PR link's hover
    preview, the row and the merge icon never call a PR "Blocked" for a merge state nobody has: UNKNOWN, none or one
-   Follow-up doesn't know reads "Merge status unknown" (`mergeUnknown`), and "Checking merge status" with a spinner only in the pane's head while
-   a read is out. BEHIND names the base ("Behind main"). A real blocker says its known reason (`blockReason`: the
-   review, then its checks), else that GitHub gives none, never a guessed rule. Only the words differ: `mergeable`
-   stays "blocked", so what may merge doesn't move, and no request is added. A gray "Blocked" beside a workspace's
-   Merge had vanished on a refresh of the same head (ihanikos/paseo-follow-up#5). Guarded by
-   `tests/pr-merge-status.test.ts`.
+   Follow-up doesn't know reads "Merge status unknown" (`mergeUnknown`), and "Checking merge status" with a spinner
+   only in the pane's head while a read that brings that row is out (never another host's, nor over a held press's
+   line). BEHIND names the base ("Behind main"). A real blocker says its known reason (`blockReason`: the review, or a
+   required check cancelled), else that GitHub gives none, never a guessed rule and never a failed or running check,
+   which may be optional. An unexplained blocker keeps its mark in the row (`blockedBy`, "Required checks or rules")
+   and an unknown one has none, so a row from a host on an older version reads the same. Only the words differ:
+   `mergeable` stays "blocked", so what may merge doesn't move, and no request is added. A gray "Blocked" beside a
+   workspace's Merge had vanished on a refresh of the same head (ihanikos/paseo-follow-up#5). Guarded by
+   `tests/pr-merge-status.test.ts` and `tests/prs-held-press.test.ts`.

@@ -9,6 +9,7 @@ import { parsePrNode, PrInbox, type PrInboxDeps } from "../server/pr-inbox";
 import { parseMrRow } from "../server/gitlab";
 import { buildInbox, linkedRow, mergeState, paneFacts, refuseWhy, statusGlyphs, type InboxPr } from "../shared/pr-inbox";
 import { statusTip } from "../shared/pr-status-tip";
+import { mergeInboxViews } from "../shared/prs-fleet";
 
 // Invented data only.
 const DIR = fileTempDir("pr-merge-status-");
@@ -64,14 +65,46 @@ test("a confirmed blocker says its known reason, and that GitHub gives none when
   const blocked = (o: Record<string, unknown> = {}, checks = PASSED) => said(read({ mergeStateStatus: "BLOCKED", ...o }, checks));
   assert.equal(blocked({ reviewDecision: "REVIEW_REQUIRED" }).head.text, "Review required");
   assert.equal(blocked({ reviewDecision: "CHANGES_REQUESTED" }).head.text, "Changes requested");
-  const failed = blocked({}, [...PASSED, run("lint", "COMPLETED", "FAILURE")]);
-  assert.equal(failed.head.text, "1 check failed"); assert.equal(failed.glyph, "Blocked: 1 check failed"); assert.equal(failed.tip, "Can't merge yet: 1 check failed");
-  const running = blocked({}, [run("unit", "IN_PROGRESS", null)]);
-  assert.equal(running.head.text, "Checks running"); assert.equal(running.glyph, "Blocked: Checks running");
   const bare = blocked();
   assert.deepEqual(bare.head, { text: "Blocked, GitHub gives no reason", tone: "muted" });
   assert.equal(bare.glyph, bare.head.text); assert.equal(bare.word, bare.head.text); assert.equal(bare.tip, "Can't merge yet: GitHub gives no reason");
   assert.doesNotMatch(JSON.stringify([bare.head, bare.facts, bare.word, bare.tip]), /required|rule/i, "no rule is made up");
+  assert.equal(blocked({ repository: { nameWithOwner: "example/app", viewerPermission: "READ" } }).word, bare.head.text, "the row says it to someone who can't merge too");
+});
+
+test("a failed or running check that may be optional is said as itself, never as what blocks the merge", () => {
+  for (const [check, head] of [[run("lint", "COMPLETED", "FAILURE"), "1 check failed"], [run("lint", "IN_PROGRESS", null), "Checks running"]] as const) {
+    const s = said(read({ mergeStateStatus: "BLOCKED" }, [...PASSED, check]));
+    assert.equal(s.head.text, head);
+    assert.equal(s.glyph, "Blocked, GitHub gives no reason"); assert.equal(s.tip, "Can't merge yet: GitHub gives no reason");
+    assert.ok(s.facts.includes("Blocked, GitHub gives no reason"), "the pane still says the merge is blocked");
+  }
+  // cancelledNames holds only required checks (invariant 855), so one of them does explain it.
+  const p = read({ mergeStateStatus: "BLOCKED" });
+  assert.equal(said({ ...p, checks: { ...p.checks, cancelledNames: ["deploy"] } }).glyph, "Blocked: 1 check cancelled");
+});
+
+test("a blocker GitHub doesn't explain keeps its own mark on the row, which the label queue detection reads", () => {
+  assert.equal(read({ mergeStateStatus: "BLOCKED" }).blockedBy, "Required checks or rules");
+  assert.equal(read({ mergeStateStatus: "UNKNOWN" }).blockedBy, undefined);
+});
+
+test("a row from a host on an older version says the same", () => {
+  // What 2.10.0-beta.7 sent: a reason on every BLOCKED row, none on any other state it called blocked.
+  const { blockedBy: _, ...old } = read({ mergeStateStatus: "BLOCKED" });
+  assert.equal(said({ ...old, blockedBy: "Required checks or rules" }).head.text, "Blocked, GitHub gives no reason");
+  const s = said(old);
+  assert.deepEqual([s.head.text, s.glyph, s.word, s.tip], Array(4).fill("Merge status unknown"));
+  assert.equal(said({ ...old, mergeable: "behind" }).head.text, "Behind main");
+  assert.equal(said({ ...old, repo: "gitlab.example.com/acme/web" }).head.text, "Merge status unknown");
+});
+
+test("over several hosts only the rows of a host that is reading are being checked", () => {
+  const view = (n: number, reading: boolean, workspace?: string) => ({ prs: [{ ...read({ number: n, mergeStateStatus: "UNKNOWN" }), ...(workspace ? { workspace } : {}) }], logins: ME, seen: {}, at: NOW, error: null, waitUntil: null, outcomes: {}, reading }) as never;
+  const merged = (a: boolean, b: boolean) => mergeInboxViews([{ hostId: "a", view: view(1, a) }, { hostId: "b", view: view(2, b, "w2") }], "a").view.readingKeys;
+  assert.deepEqual(merged(false, true), ["example/app#2"]);
+  assert.deepEqual(merged(true, false), ["example/app#1"]);
+  assert.equal(merged(false, false), undefined);
 });
 
 test("a known reason stays while the merge state is unknown", () => {
@@ -88,6 +121,11 @@ test("a GitLab merge request still being checked reads unknown; its own reasons 
   assert.equal(said(mr({ detailed_merge_status: "checking" })).head.text, "Merge status unknown");
   assert.equal(said(mr({ detailed_merge_status: "need_rebase" })).head.text, "Behind main");
   assert.equal(said(mr({ detailed_merge_status: "ci_must_pass" })).head.text, "Pipeline must pass");
+  assert.equal(said(mr({ detailed_merge_status: "jira_association_missing" })).head.text, "Required checks or rules");
+  assert.equal(said(mr({ detailed_merge_status: "status_checks_must_pass" })).head.text, "Status checks must pass");
+  assert.equal(said(mr({ detailed_merge_status: "merge_request_blocked" })).head.text, "Blocked by another merge request");
+  const running = said(mr({ detailed_merge_status: "ci_still_running" }));
+  assert.equal(running.head.text, "Pipeline running"); assert.equal(running.glyph, "Blocked: Pipeline running");
 });
 
 test("the next read of the same head turns unknown into Ready to merge, with one request per read", async () => {
