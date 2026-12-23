@@ -143,11 +143,12 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
     to read.
   - **An old ask gives way** as a plain agent's does: the child's next turn that changed something and called no
     `needs_you` ends it ("The agent kept going"), an ask put off with Later too. No finish is flagged in its place: the
-    parent reads that one. Only a child the developer has written to gets a finish flag, which Home hides (`quietFinish`)
-    and the child's pill and its workspace's update show. A turn that changed nothing, or one that ends in `done`, keeps
-    an ask the developer hasn't answered (F7).
+    parent reads that one. Only a child the developer has written to gets a finish flag: Home leaves it out of Needs you
+    (`quietFinish`) but shows it in Later when it is put off, and the child's pill and its workspace's update show it. A
+    turn that changed nothing, or one that ends in `done`, keeps an ask the developer hasn't answered (F7).
   - **A turn that ended while the worker was down** follows the same rule on start: a delegated child's ask shows, its
-    routine finish doesn't.
+    routine finish doesn't, and an older ask gives way when the last of those turns changed something. A child Paseo has
+    unloaded is not read, so its ask stays until its next turn.
   - **An archived parent on this host** reports for nobody (`inboxParent`). Paseo archives an agent's children with it,
     but a prompt brings back only the child it is sent to. That child then stands on its own, like an agent the developer
     started, even with a live agent above the archived one.
