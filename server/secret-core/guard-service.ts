@@ -1,4 +1,4 @@
-// Vendored from paseo-plugin-kit v0.5.1-beta.2 (secret-core/guard-service.ts). Do not edit; change the kit and run `paseo-kit vendor secret-core <dir>`.
+// Vendored from paseo-plugin-kit v0.5.1-beta.4 (secret-core/guard-service.ts). Do not edit; change the kit and run `paseo-kit vendor secret-core <dir>`.
 // Secret core: the guard's wiring, shared by every plugin that writes to one secrets store.
 //
 // Paseo has no tool-call hook, so the guard is a Claude Code PreToolUse hook in every Claude config

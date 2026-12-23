@@ -1,4 +1,4 @@
-// Vendored from paseo-plugin-kit v0.5.1-beta.2 (secret-core/fingerprint.ts). Do not edit; change the kit and run `paseo-kit vendor secret-core <dir>`.
+// Vendored from paseo-plugin-kit v0.5.1-beta.4 (secret-core/fingerprint.ts). Do not edit; change the kit and run `paseo-kit vendor secret-core <dir>`.
 // Secret core: keyed fingerprints for the leak scan. A plain hash of a short secret can be brute
 // forced from the index; an HMAC under the store's own random key (0600, beside the index) can't
 // without that key. Imports only `node:crypto`.

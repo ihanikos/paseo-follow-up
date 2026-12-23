@@ -13,6 +13,8 @@ const optionLine = (o: { letter: string; label: string }, recommend?: string | n
 const quote = (t: string) => t.split("\n").map(l => `>${l}`).join("\n");
 
 export const slackText = {
+  /** The first answer: whoever sent the one-time code is the one person the app talks to. */
+  hello: "Hi, I'm your Paseo Assistant. This is our DM now: I answer only you, and I ignore everyone else.\n\nWrite or record a clip whenever you like. For example: _What needs me today?_",
   /** A message with only a file or a clip: what reaches Follow-up on Slack for now. */
   textOnly: "Only text and voice clips reach your Assistant from Slack: type it, or record it as a clip.",
   clipUnreadable: (why: string) => `Couldn't read that clip (${esc(why)}). Send it again, or type it.`,

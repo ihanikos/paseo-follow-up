@@ -196,6 +196,13 @@ export class SlackInbound {
     this.schedule();
   }
 
+  /** The one-time code named the member: this DM is where answers go from now on, and it gets its first one at once. */
+  async greet(m: { dm: string; ts: string; user: string }): Promise<void> {
+    if (!await this.isMember(m.user)) return;
+    await this.locked(async () => { const s = await this.current(); s.dm = m.dm; s.last = { ts: m.ts, root: m.ts }; await this.save(); });
+    await this.post(m.dm, slackText.hello, null, m.user);
+  }
+
   /** A button under one of the app's messages (a decision's option). */
   async press(p: SlackPress): Promise<void> {
     if (!await this.isMember(p.user)) return;
@@ -436,10 +443,10 @@ export class SlackInbound {
    * `member` is who it's for: checked again just before it goes (invariant 1110.2), so a member changed meanwhile gets
    * nothing meant for the one before.
    */
-  private async post(dm: string, text: string, root: string, member: string | null): Promise<void> {
+  private async post(dm: string, text: string, root: string | null, member: string | null): Promise<void> {
     const kept = this.o.filter ? await this.o.filter(text) : text;
     if (kept === null || !await this.stillMember(member)) return;
-    try { await this.o.withApi(api => api.postMessage({ channel: dm, text: kept, thread_ts: root }), this.sendFor(member)); }
+    try { await this.o.withApi(api => api.postMessage({ channel: dm, text: kept, ...(root ? { thread_ts: root } : {}) }), this.sendFor(member)); }
     catch (error) { this.o.log?.(`slack: sending failed: ${String((error as Error)?.message ?? error)}`); }
   }
 

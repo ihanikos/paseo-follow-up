@@ -1,4 +1,4 @@
-// Vendored from paseo-plugin-kit v0.5.1-beta.2 (secret-core/text.ts). Do not edit; change the kit and run `paseo-kit vendor secret-core <dir>`.
+// Vendored from paseo-plugin-kit v0.5.1-beta.4 (secret-core/text.ts). Do not edit; change the kit and run `paseo-kit vendor secret-core <dir>`.
 // Secret core: what agents read. Never a value. No imports but types.
 import type { SecretRef } from "./store.ts";
 

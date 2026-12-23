@@ -79,6 +79,8 @@ export class SlackSocket {
   private abort: AbortController | null = null;
   private current: SocketLike | null = null;
   private wakeUp: (() => void) | null = null;
+  /** wake() came since the token was last read. Nothing may be waiting just then, so it is remembered, never lost. */
+  private woken = false;
   private journal: Journal | null = null;
   private draining: Promise<void> | null = null;
   private drainAgain = false;
@@ -104,6 +106,7 @@ export class SlackSocket {
 
   /** Read the token again now: after connect, disconnect or a token change, and to retry after `unauthorized`. */
   wake(): void {
+    this.woken = true;
     this.abort?.abort();
     try { this.current?.close(1000); } catch { /* already closed */ }
     this.wakeUp?.();
@@ -127,13 +130,16 @@ export class SlackSocket {
   private async run(): Promise<void> {
     let lastToken: string | null = null;
     while (this.running) {
+      this.woken = false;
       const token = await this.o.token().catch(() => null);
+      if (this.woken) { lastToken = null; continue; }
       if (!token) { this.status_ = { ...TRANSPORT_OFF, state: "off" }; lastToken = null; this.journal = null; await this.idle(); continue; }
       if (token !== lastToken) {
         lastToken = token;
         this.journal = await this.readJournal(token);
         this.status_ = { ...TRANSPORT_OFF, state: "backoff" };
         this.drain(token);
+        if (this.woken) { lastToken = null; continue; }
       }
       if (this.status_.state === "unauthorized") { await this.idle(); lastToken = null; continue; }
       const api = (this.o.api ?? (t => slackApi({ token: t })))(token);
@@ -150,6 +156,7 @@ export class SlackSocket {
         reason = failure.status === 0 ? "network" : failure.status >= 500 ? "server_error" : failure.code;
       }
       this.abort = null;
+      if (this.woken) { lastToken = null; continue; }
       let refresh = false;
       if (url) {
         const ended = await this.session(url, token);
