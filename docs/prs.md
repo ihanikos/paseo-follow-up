@@ -843,13 +843,18 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   - **Docked**: a `KeyboardRoom` with room (Home, a workspace's tab) keeps the column the PR was opened from at its own
     width, slides left when it must, and draws the panel at its right (`dockPlace`).
   - **Floating**: a surface with no room of its own (the side panel, a chat card, the pill's popover, the sidebar)
-    mounts `PrPanelHost` (every chat row gets one from `withPrPanel`), which draws the panel in a `Layer` beside what
+    mounts `PrPanelHost`, which draws the panel in a `Layer` beside what
     was pressed (`floatPlace`), with no dim: the view under it stays live. A `KeyboardRoom` too narrow to dock in floats
     it inside itself; in a `Layer` instead, beside itself when the window has the room there, or over the page when the
     view is under 416 px: the panel's least width (`PANEL_MIN`, 400) and an 8 px gap on each side. A view that gets that
     narrow later keeps the panel inside, 16 px narrower than itself, so it keeps its state. A view that is hidden but
     kept mounted (another tab in front) hides the panel inside it; one in a `Layer` or a sheet, which would stay over
     what is shown next, closes, also when the chat row it came from was scrolled off first. `tests/pr-beside-web.test.ts` has the whole table: how it opened, by what happens next.
+    A chat's panel is beside the chat and not one row, because Paseo drops a long chat's rows (over 100 items, all but the
+    newest 20 to 60 and the ones near what is read). `withPrPanel` gives each chat row a host, and also what outlives the
+    rows: the composer's item (Paseo 0.20+) and Follow-up's sidebar rows. `openPanel` takes the nearest of those to draw
+    it (`drawerFor`), so nothing in it starts over; when what draws it goes while the chat is still on screen, `handOn`
+    gives it to another, else it closes. `Open.beside` is the chat's scroller: once that is hidden or gone, so is the panel.
   - **Sheet**: under 760 px, and on a phone, the host's modal over the view.
 
   The view under it never unmounts. Close, Esc and the browser's Back each put back the scrolls the panel's own layout
@@ -876,7 +881,8 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   shares that state (`Symbol.for("paseo-follow-up.pr-panel")`), so another copy's panel ends when one opens. Closing
   goes back over it at once. One that outlived its panel (its view went away, or it was closed on another screen) goes when
   the page next stands on it (`leaveStale`): a moment later when no other screen opened, else on the Back to it. So leaving
-  never undoes a navigation, and coming back takes one Back. Two rare cases still cost one Back that shows nothing new: a
+  never undoes a navigation, and coming back takes one Back. A PR that replaced one from the screen before notes that
+  one's address too (`enterHistory`). Two rare cases still cost one Back that shows nothing new: a
   page reloaded with a PR open, and a second browser Forward onto a closed one's entry. The first knows nothing of the
   panel any more, and skipping the second each time would also block Forward to the screen after it.
 
