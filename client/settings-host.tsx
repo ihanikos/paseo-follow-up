@@ -46,6 +46,9 @@ const registry = (): Registry =>
   ((globalThis as { __followUpSettingsCopies?: Registry }).__followUpSettingsCopies ??= { copies: new Map(), listeners: new Set(), version: 0, next: 0 });
 const bump = (reg: Registry) => { reg.version++; for (const l of [...reg.listeners]) l(); };
 
+/** Every host's copy on this page, in the order they registered. */
+export const settingsCopies = (): SettingsCopy[] => [...registry().copies.values()];
+
 /** Registers this copy; returns its key (what its screens pass as `own`) and the remover. */
 export function registerSettingsCopy(copy: SettingsCopy): { key: string; remove(): void } {
   const reg = registry();

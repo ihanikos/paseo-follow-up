@@ -7,7 +7,7 @@ import { act, create, createElement, theme, type Rendered } from "./support/rend
 
 const { Platform } = await import("./support/native/react-native.mjs" as string);
 Platform.OS = "web";
-const { useRef } = await import("react");
+const { useEffect, useRef } = await import("react");
 const { displayValues, publishDisplay } = await import("../client/display-store");
 publishDisplay({ ...displayValues(), enable_pr_beside: true } as never);
 
@@ -41,7 +41,7 @@ const rootOf = (scrollers: unknown[]) => ({ isConnected: true, getClientRects: (
 
 /** Runs `body` on a fresh page; each `copy()` is one host's Follow-up, its own module, with a view on screen. */
 let copies = 0;
-async function onPage(body: (page: Page, copy: (scrollers?: unknown[]) => Promise<{ panel: typeof import("../client/pr-panel"); shown(): number; view: Rendered }>) => Promise<void>) {
+async function onPage(body: (page: Page, copy: (scrollers?: unknown[]) => Promise<{ panel: typeof import("../client/pr-panel"); shown(): number; view: Rendered; also(scrollers: unknown[]): Promise<void>; resize(width: number): Promise<void> }>) => Promise<void>) {
   const page = new Page(); const g = globalThis as Record<string | symbol, unknown>;
   const put = ["addEventListener", "removeEventListener", "innerWidth", "document", "history", "location"] as const;
   const was = put.map(k => Object.getOwnPropertyDescriptor(g, k));
@@ -51,11 +51,12 @@ async function onPage(body: (page: Page, copy: (scrollers?: unknown[]) => Promis
   try {
     await body(page, async (scrollers = []) => {
       const panel = await import(`../client/pr-panel?copy=${++copies}` as string) as typeof import("../client/pr-panel");
-      const root = rootOf(scrollers);
-      function Surface() { const frame = useRef(root); const room = panel.usePrRoom(frame, theme); return createElement("View", null, room.panel as never); }
-      let view!: Rendered; await act(async () => { view = create(createElement(Surface, null)); });
-      views.push(view);
-      return { panel, view, shown: () => view.root.findAll(n => n.type === "View" && n.props.testID === "follow-up-pr-panel").length };
+      let laid!: (width: number) => void;
+      function Surface({ root }: { root: ReturnType<typeof rootOf> }) { const frame = useRef(root); const room = panel.usePrRoom(frame, theme); laid = room.onLayout!; return createElement("View", { testID: "surface", content: room.content }, room.panel as never); }
+      const mount = async (within: unknown[]) => { let view!: Rendered; await act(async () => { view = create(createElement(Surface, { root: rootOf(within) })); }); views.push(view); return view; };
+      const view = await mount(scrollers);
+      // `also`: another view of the same copy, on screen beside the first. `resize`: the first view gets another width.
+      return { panel, view, also: async within => { const first = laid; await mount(within); laid = first; }, resize: width => act(async () => { laid(width); }), shown: () => view.root.findAll(n => n.type === "View" && n.props.testID === "follow-up-pr-panel").length };
     });
   } finally {
     await act(async () => { for (const v of views) v.unmount(); }); await tick(450);
@@ -105,6 +106,46 @@ test("two hosts' copies show one panel between them, and each Close and Back is 
     page.navigate("https://app/prs"); page.history.back(); await tick();
     assert.deepEqual(page.routed, ["https://app/home"], "the next Back is the router's");
   });
+});
+
+test("a scroll the developer made stays when another view takes the panel", async () => {
+  await onPage(async (_page, copy) => {
+    const question = scroller(120), list = scroller(300);
+    const { panel, also } = await copy([question, list]);
+    await open(panel);
+    list.scrollTop = 260; await tick(320);
+    question.scrollTop = 480;
+    await also([]); await open(panel, "Pull request #215");
+    assert.deepEqual([question.scrollTop, list.scrollTop], [480, 300], "only what the panel's layout moved goes back");
+  });
+});
+
+test("a resize keeps the open PR as it is: its tab, scroll and focus", async () => {
+  await onPage(async (_page, copy) => {
+    let mounts = 0, unmounts = 0;
+    function Body() { useEffect(() => { mounts++; return () => { unmounts++; }; }, []); return null; }
+    const { panel, view, resize, shown } = await copy();
+    await act(async () => { panel.openPanel({ label: "Pull request #142", draw: () => createElement(Body, null) }); });
+    const laid = () => (view.root.findAll(n => n.props.testID === "surface")[0]!.props.content as { width: number } | undefined)?.width;
+    const docked = laid(); assert.ok(docked);
+    await resize(1100); await resize(980);
+    assert.deepEqual([mounts, unmounts, shown()], [1, 0, 1]);
+    assert.equal(laid(), docked, "and the view beside it is placed again");
+  });
+});
+
+test("closing a PR read from another's words returns to that one, and one opened any other way closes the pane", async () => {
+  const { usePaneTrail } = await import("../client/pr-panel");
+  let pane!: ReturnType<typeof usePaneTrail>;
+  function Pane() { pane = usePaneTrail("A"); return null; }
+  let r!: Rendered; await act(async () => { r = create(createElement(Pane, null)); });
+  const does = async (f: () => void) => { await act(async () => f()); return pane.open; };
+  assert.equal(await does(() => pane.follow("B")), "B");
+  assert.equal(await does(() => pane.close()), "A", "back to the PR it was read from");
+  await does(() => pane.follow("B")); await does(() => pane.show("C"));
+  assert.equal(await does(() => pane.show("B")), "B");
+  assert.equal(await does(() => pane.close()), null, "B was picked in the list: nothing to return to");
+  await act(async () => { r.unmount(); });
 });
 
 test("a panel closed twice goes back once", async () => {

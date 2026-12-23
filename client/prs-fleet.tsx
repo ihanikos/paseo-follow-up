@@ -4,7 +4,7 @@ import { textNow } from "./i18n";
 import { useRoutedRpc } from "./fleet";
 import { assistantChoice, assistantRpc } from "./assistant-host";
 import { notedHost } from "./last-known";
-import type { SettingsCopy } from "./settings-host";
+import { settingsCopies } from "./settings-host";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { prBatchRpc, prInboxRpc, prReviewActRpc, prReviewRpc, prSeenRpc, setPrSectionsRpc } from "../shared/contracts";
 import { mergeInboxViews, mergedBoot, splitByOwner } from "../shared/prs-fleet";
@@ -116,9 +116,8 @@ export function PrsFleetRouter({ fleet, alone, children }: { fleet: PrsFleet | n
  * (`registerSettingsCopy`, on `globalThis`). `one`: one copy is running. That means "this is the only
  * computer" only while this view's own isn't known: a copy that is gone leaves the registry too.
  */
-const everyCopy = (): SettingsCopy[] => [...(globalThis as { __followUpSettingsCopies?: { copies: Map<string, SettingsCopy> } }).__followUpSettingsCopies?.copies.values() ?? []];
-function copyOn(hostId: string): { one: boolean; rpc: SettingsCopy["rpc"] } {
-  const copies = everyCopy();
+function copyOn(hostId: string): { one: boolean; rpc: PluginClientContext["rpc"] | undefined } {
+  const copies = settingsCopies();
   return { one: copies.length < 2, rpc: copies.find(c => c.knownHost() === hostId)?.rpc };
 }
 /** Nothing was sent: the host it is for isn't connected. */
@@ -146,7 +145,7 @@ export const withHost = <T,>(reply: T, host: string): T => {
  * each copy already holds, never by asking. Null with one host: this copy's own call.
  */
 function prOwner(key: string): { rpc: PluginClientContext["rpc"]; host: string | null } | null {
-  const copies = everyCopy();
+  const copies = settingsCopies();
   if (copies.length < 2) return null;
   const lead = assistantChoice()?.hostId ?? null;
   const tracking = copies.filter(c => c.rpc && c.tracksPr?.(key));
