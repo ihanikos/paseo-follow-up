@@ -143,7 +143,7 @@ export function upsertItem(ws: WorkspaceLinks, input: ItemInput, now: number): U
     const upgrade = TRUST[input.origin] > TRUST[prior.origin];
     if (!mayBeSame(prior, input)) {
       if (prior.byLink && (!input.byLink || TRUST[input.origin] < TRUST[prior.origin])) { prior.lastSeen = at; return { ok: true, item: prior, created: false }; }
-      prior.title = prior.status = prior.statusTone = null;
+      prior.title = prior.status = prior.statusTone = prior.checkedAt = null;
     }
     if (input.url && input.byLink) prior.byLink = true;
     prior.url = input.url ?? prior.url;

@@ -26,7 +26,8 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
   - A link is read on the Linear server that lists its organization, and that server's "not found" refuses it. When no
     server here is known to have the organization, the first server's answer counts only if it is that organization's
     issue. Anything else says nothing about the link: it is kept as given, without a title, and the reply says it
-    couldn't be checked. It never takes the place of another organization's issue that a link named (unlink that first).
+    couldn't be checked. It never takes the place of an issue already linked with that key: the add is refused, and the
+    developer can remove that one and add the link in the Linked sheet.
   - When Linear can't be read, the key waits as a candidate. The reply says it is tried for about a day and a half (at
     once, then after 1, 6 and 24 h) and must be linked again if it doesn't show by then.
   - A PR is refused and pointed to `register_pr`.
@@ -68,7 +69,7 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
 - **Exclusions stick.** A removed key stays out against every origin; a removed link keeps out only its own
   organization's issue, and removing by a link never takes another organization's item (`unlink_item` says when one
   stays). The Linked sheet's Remove and Unpin send the row's own link when it has one (`itemRef`), so a derived row
-  keeps out only its own issue. A key alone, with nothing of it linked, is kept out for every organization. Only the developer adding it
+  keeps out only its own issue; an issue that moved to another team goes by the key it was linked by. A key alone, with nothing of it linked, is kept out for every organization. Only the developer adding it
   back clears it, and Undo restores the removed item as it was, unless another organization's issue has its place now
   (then the removal stands).
 - **Cap:** 50 items per workspace. The oldest extracted item makes room. Registered and manual items are never

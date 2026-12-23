@@ -454,7 +454,9 @@ const raise = (org: string) => ({ key: "ENG-42", title: `${org} ENG-42`, url: `h
 test("every-linear-server-feeds-the-queue: a Compass ask sits on its own organization's issue, and one that names only a key on each", async () => {
   const list = suggestions([ask("n-a", "acme-a"), ask("n-b", "acme-b"), ask("n-chat", null)], compassSettingsSchema.parse({ sources: [DANA] }), { now: TUE, clock: await clock(), taken: () => false, removed: new Set() });
   const rows = nobodyNeeds([raise("acme-a"), raise("acme-b")], list);
-  assert.deepEqual(rows.map(r => [r.ref, r.reasons.flatMap(x => x.note ?? []).sort()]), [["acme-a/ENG-42", ["n-a", "n-chat"]], ["acme-b/ENG-42", ["n-b", "n-chat"]]]);
+  assert.deepEqual(rows.map(r => [r.ref, r.reasons.flatMap(x => x.note ?? [])]), [["acme-a/ENG-42", ["n-a"]], ["acme-b/ENG-42", ["n-b"]]], "one ask an issue: of alike ones, the one that links it");
+  const alone = suggestions([ask("n-chat", null)], compassSettingsSchema.parse({ sources: [DANA] }), { now: TUE, clock: await clock(), taken: () => false, removed: new Set() });
+  assert.deepEqual(nobodyNeeds([raise("acme-a"), raise("acme-b")], alone).map(r => r.reasons.at(-1)!.note), ["n-chat", "n-chat"]);
   // The brief's Since block puts each ask on its own organization's line.
   const change = (org: string) => ({ ...raise(org), kinds: ["raised" as const], dueBefore: null, state: "Todo", stateBefore: "Todo", left: null, workspace: null, line: "" });
   const compass = compassSince([], { settings: compassSettingsSchema.parse({}), since: "2026-11-09T00:00:00.000Z", now: TUE, clock: await clock(), suggestions: list.filter(s => s.note !== "n-chat"), titles: new Map(), lastRead: null });
@@ -1022,15 +1024,26 @@ test("every-linear-server-feeds-the-queue: an ask that names only a key is nobod
   assert.deepEqual(nobodyNeeds([], list).map(r => r.ref), ["/ENG-42"]);
 });
 
-test("every-linear-server-feeds-the-queue: an ask that names only a key never takes the place of one that links its issue", async () => {
-  const soon = { ...ask("n-chat", null), until: "2026-11-10", strength: "low" as const };
-  const list = await heard(ask("n-b", "acme-b"), soon);
-  const rows = nobodyNeeds([], list);
-  assert.deepEqual(rows.map(r => [r.ref, queueWords.startOf(r), r.reasons[0]!.note]), [["acme-b/ENG-42", LINK, "n-b"]]);
-  assert.deepEqual(list.map(s => s.note), ["n-b"], "one that isn't urgent adds no second line for the key");
-  // Urgent itself, it is said too: on the linked issue's row.
-  const both = await heard(ask("n-b", "acme-b"), { ...soon, strength: "high" });
-  assert.deepEqual(nobodyNeeds([], both).map(r => r.reasons.map(x => x.note)), [["n-b", "n-chat"]]);
+test("every-linear-server-feeds-the-queue: an ask that names only a key, beside ones that link their issue, is an ask on those issues", async () => {
+  const soon = (strength: "low" | "high") => ({ ...ask("n-chat", null), until: "2026-11-10", strength });
+  const later = { ...ask("n-b", "acme-b"), until: "2026-12-20" };
+  // [notes, the one that stands, urgent]: urgent first, then the sooner; always on the linked issue.
+  for (const [notes, note, urgent] of [
+    [[ask("n-b", "acme-b"), soon("low")], "n-b", true],
+    [[ask("n-b", "acme-b"), soon("high")], "n-chat", true],
+    [[later, soon("high")], "n-chat", true],
+    [[later, soon("low")], "n-chat", false],
+  ] as const) for (const order of [[...notes], [...notes].reverse()]) {
+    const list = await heard(...order);
+    assert.deepEqual(list.map(s => [s.note, s.urgent, s.url]), [[note, urgent, LINK]]);
+    assert.deepEqual(nobodyNeeds([], list).map(r => [r.ref, queueWords.startOf(r)]), urgent ? [["acme-b/ENG-42", LINK]] : []);
+    // The brief's Since block has one line for it, and New starts it by its link.
+    const since = compassSince([], { settings: compassSettingsSchema.parse({}), since: SINCE, now: TUE, clock: await clock(), suggestions: list, titles: new Map(), lastRead: null });
+    assert.equal(since.lines.length, 1);
+    const dispatch = new DispatchService({ store: { read: async () => ({ version: 1, records: [], actions: null, rules: {}, bases: {}, noTeam: null, lastProjectId: null }) }, linear: { list: async () => ({ status: "ok", at: TUE, more: false, issues: [] }) },
+      projects: async () => [], learned: async () => ({}), existing: async () => null, compass: async () => list, now: () => TUE } as never);
+    assert.deepEqual((await dispatch.sources()).compass.map(x => [x.key, x.url]), [["ENG-42", LINK]]);
+  }
 });
 
 test("every-linear-server-feeds-the-queue: a dismissal from before servers were kept outlives another organization's Remove and Undo", async t => {
@@ -1125,6 +1138,7 @@ test("every-linear-server-feeds-the-queue: a tracker's note from before servers 
 test("every-linear-server-feeds-the-queue: Remove in the Linked list takes the row's own issue, and a key alone takes every one", async t => {
   assert.equal(itemRef({ key: "ENG-42", url: link("acme-b"), byLink: true }), link("acme-b"));
   assert.equal(itemRef({ key: "ENG-42", url: link("acme-b") }), "ENG-42", "found by its key alone: nothing says whose");
+  assert.equal(itemRef({ key: "ENG-42", url: link("acme-b", "OPS-7"), byLink: true }), "ENG-42", "moved to another team: its link has the new key, the row the old one");
   const sheet = await readFile(new URL("../client/linked.tsx", import.meta.url), "utf8");
   assert.equal(sheet.split('action: "remove", ref: itemRef(i)').length - 1, 3, "each Remove and Unpin sends it");
   assert.ok(!sheet.includes('action: "remove", ref: i.key'));
@@ -1151,4 +1165,53 @@ test("every-linear-server-feeds-the-queue: a link that waits for Linear says how
   state.down = true;
   const r = await add(link("acme-b"));
   assert.ok(r.ok && r.pending && /about a day/.test(r.message) && /link it again/.test(r.message));
+});
+
+// ---------- the two state machines, whole ----------
+
+const STATES = ["on", "off", "removed", "failing", "cut off"] as const;
+for (const a of STATES) test(`every-linear-server-feeds-the-queue: what stays follows from which servers are on, whatever the other's read came to (${a}, and each state of the other)`, async t => {
+  for (const b of STATES) {
+    const servers: Record<string, Server> = { "linear-a": { issues: [{ key: "ENG-1", org: "acme-a", priority: 4 }] }, "linear-b": { issues: [{ key: "OPS-1", org: "acme-b", priority: 4 }] } };
+    const { linear, store, time } = await setup(t, proxy(servers));
+    let state: Record<string, typeof STATES[number]> = { "linear-a": "on", "linear-b": "on" };
+    const there = (s: string) => state[s] !== "removed";
+    const reader = Object.assign(Object.create(linear), { servers: async () => (await linear.servers()).filter(there), configured: async (list: string[]) => list.filter(there) }) as LinearIssues;
+    const queue = new LinearQueue({ store, linear: reader, clock, now: () => time.now, allowed: async () => s => state[s] !== "off" });
+    const sweep = async (next: typeof state) => { state = next; for (const s of Object.keys(servers)) Object.assign(servers[s]!, { fail: state[s] === "failing", cut: state[s] === "cut off" }); time.now += H; await queue.sweep("manual"); };
+    const holds = async () => { const v = await queue.view({ since: null }); return [v.groups.flatMap(g => g.issues.map(i => i.key)), v.changes.map(c => c.key), (await queue.needs()).raised.map(r => r.key)].map(x => x.sort()); };
+    await sweep(state);
+    for (const s of Object.values(servers)) s.issues[0]!.priority = 1;
+    await sweep(state);
+    assert.deepEqual(await holds(), [["ENG-1", "OPS-1"], ["ENG-1", "OPS-1"], ["ENG-1", "OPS-1"]]);
+    const stays = [a, b].flatMap((x, n) => x === "off" || x === "removed" ? [] : [["ENG-1", "OPS-1"][n]!]);
+    await sweep({ "linear-a": a, "linear-b": b });
+    assert.deepEqual(await holds(), [stays, stays, stays], `${a} / ${b}`);
+    await sweep({ "linear-a": "on", "linear-b": "on" });
+    assert.deepEqual(await holds(), [["ENG-1", "OPS-1"], stays, stays], `${a} / ${b}, then both on again`);
+  }
+});
+
+test("every-linear-server-feeds-the-queue: what a new add does to the item with its key", async t => {
+  const C = link("acme-c"), adds = ["ENG-42", link("acme-a"), link("acme-b"), C, link("acme-d")];
+  // Per existing item, the item after each add: the organization, with "?" when Linear never confirmed it, "no" when refused.
+  const table: Record<string, string[]> = {
+    none: ["a", "a", "b", "c?", "d?"],
+    "ENG-42": ["a", "a", "b", "a no", "a no"],
+    [link("acme-b")]: ["b", "a", "b", "b no", "b no"],
+    [C]: ["c?", "a", "b", "c?", "c? no"],
+  };
+  for (const [first, want] of Object.entries(table)) {
+    const got: string[] = [];
+    for (const next of adds) {
+      const { add, ws } = await linkedOn(t);
+      if (first !== "none") assert.equal((await add(first)).ok, true);
+      const { ok } = await add(next), [item, ...more] = (await ws()).items;
+      assert.equal(more.length, 0);
+      const checked = [item!.title, item!.status, item!.checkedAt].map(Boolean);
+      assert.equal(new Set(checked).size, 1, "nothing of one issue is left on the other");
+      got.push(`${issueOrg(item!.url)!.slice(-1)}${checked[0] ? "" : "?"}${ok ? "" : " no"}`);
+    }
+    assert.deepEqual(got, want, first);
+  }
 });

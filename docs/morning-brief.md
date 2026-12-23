@@ -29,14 +29,15 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
     another organization than the link's or the issue's is not used (`mayBeSame`).
   - **Compass's asks:** a note that links its issue (its source or its quote) is about that organization's, so it shows
     on that row and only that row's Remove clears it. One that names only a key shows on each row with that key, and
-    goes with the last of them. Beside an ask that links its issue it adds no second row or suggestion, and it never
-    takes that ask's place. Undo brings back what that row's own Remove took (`compass.json` `removed`'s `by`). A
+    goes with the last of them. Beside asks that link their issue it is an ask on each of those issues, never an entry
+    of its own. One ask stands per issue, urgent first, then the soonest, then the strongest: `suggestions`
+    (`shared/nobody.ts`) settles that once for Needs you, New, Dispatch's `{why}` and the Since block. Undo brings back what that row's own Remove took (`compass.json` `removed`'s `by`). A
     tracker place's note is named by organization and key too, so it stays one note whatever else is in scope.
   - **One server fails:** the others refresh, and its issues stay as they were last read whole, never as "left". The
     sweep says it is partial and names the server; Settings → Sources shows each server's own read. A server the host
     stops listing is treated the same while it is still set up there (`SourceDirectory.configured`), for at most
     `QUEUE.logDays`. Turned off or removed, its issues go without a line each, and so do their changes and raises (one on an
-    issue another server lists stays), also when the others can't be read; with every server off, the queue is empty
+    issue another server lists stays), in the first sweep that knows it is gone, also when the others fail or are cut off; with every server off, the queue is empty
     and AI priority reads Linear as off (`SourceOffError`), not failed. A server's first whole read is where its changes start, so its issues aren't
     all "new", and until then an issue its cut-off pages stop showing isn't "left".
   - **Renamed:** the developer's user id on a server says which account it is. A server that is gone and one that is
