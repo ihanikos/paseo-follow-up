@@ -846,8 +846,10 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
     mounts `PrPanelHost` (every chat row gets one from `withPrPanel`), which draws the panel in a `Layer` beside what
     was pressed (`floatPlace`), with no dim: the view under it stays live. A `KeyboardRoom` too narrow to dock in floats
     it inside itself; in a `Layer` instead, beside itself when the window has the room there, or over the page when the
-    view is too narrow for the panel's least width (`PANEL_MIN`). A view that gets that narrow later keeps the panel
-    inside, as wide as the view, so it keeps its state.
+    view is under 416 px: the panel's least width (`PANEL_MIN`, 400) and an 8 px gap on each side. A view that gets that
+    narrow later keeps the panel inside, 16 px narrower than itself, so it keeps its state. A view that is hidden but
+    kept mounted (another tab in front) hides the panel inside it; one in a `Layer` or a sheet, which would stay over
+    what is shown next, closes. `tests/pr-beside-web.test.ts` has the whole table: how it opened, by what happens next.
   - **Sheet**: under 760 px, and on a phone, the host's modal over the view.
 
   The view under it never unmounts. Close, Esc and the browser's Back each put back the scrolls the panel's own layout

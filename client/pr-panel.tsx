@@ -282,7 +282,7 @@ function arrange(o: Open, view: number, was: Placed | null): Pick<Placed, "layer
     const own = (b: Rect) => ({ left: b.left - f.left, right: b.right - f.left });
     const dock = dockPlace(f.width, column ? own(column) : null);
     if (dock) return { layer: false, dock };
-    // Opened in a surface narrower than the panel, it goes over the page; one that gets so narrow later keeps it, as wide as it is.
+    // Opened in a surface narrower than the panel, it goes over the page; one that gets so narrow later keeps it, 16 px narrower than itself.
     const float = floatPlace(boxes.map(own), f.width);
     if (was || (float.width >= PANEL_MIN && !besidePlace(f, view))) return { layer: false, float };
   }
@@ -326,15 +326,17 @@ function useHost(frame: { current: unknown }, room: boolean, on: boolean) {
     w.addEventListener("keydown", escape, true);
     return () => w.removeEventListener("keydown", escape, true);
   }, [!mine || mine.sheet]); // eslint-disable-line react-hooks/exhaustive-deps
-  // A surface Paseo hides without unmounting takes its floating panel with it.
+  // A surface Paseo hides without unmounting hides the panel inside it. One drawn over the page (a Layer, a sheet, its
+  // owner's own dialog) would stay over whatever is shown next, so it closes.
+  const inView = !!place && !place.layer;
   useEffect(() => {
     const IO = (globalThis as { IntersectionObserver?: new (f: () => void) => { observe(n: unknown): void; disconnect(): void } }).IntersectionObserver;
     const f = host.frame();
     if (!mine || !web || !IO || !f) return;
-    const o = new IO(() => { if (open?.host === host && !host.room && !shown(host.frame())) dropPanel(); });
+    const o = new IO(() => { if (open?.host === host && !inView && !shown(host.frame())) dropPanel(); });
     o.observe(f);
     return () => o.disconnect();
-  }, [!mine, host]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [!mine, host, inView]); // eslint-disable-line react-hooks/exhaustive-deps
   const onLayout = useCallback((w: number) => { if (open?.host === host) setWidth(w); }, [host]);
   return { mine, place, measuring, onLayout };
 }
