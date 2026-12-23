@@ -709,6 +709,27 @@ export function quietFinish(row: Pick<InboxRow, "agentId" | "needs" | "brief" | 
   return !!row.delegatedFrom || (!!mainAgentId && row.agentId !== mainAgentId);
 }
 
+/**
+ * A same-workspace child whose own entry holds an alert nobody handled yet, recorded while its parent's lookup had no
+ * answer. Until it is handled the child is its own root everywhere (the list, `root`, reconciliation), so the events
+ * that would clear the alert reach the entry that holds it. A finish alone is the parent's to report.
+ */
+export const holdsOwnAlert = (agentId: string, parentAgentId: string | null | undefined, e: Pick<Entry, "needs" | "brief"> | undefined): boolean =>
+  !!e?.needs && !quietFinish({ agentId, needs: e.needs, brief: e.brief, delegatedFrom: parentAgentId ?? null }, null);
+/** The entries an agent's permission may be recorded on: its own and every agent it reports to in its workspace, a
+ * parent the list lacks included. Which one it was depends on what was known about the parents at that moment. */
+export function reportsTo(agent: InboxAgent, byId: ReadonlyMap<string, InboxAgent>): Set<string> {
+  const ids = new Set([agent.id]);
+  for (let at = agent; at.parentAgentId && !ids.has(at.parentAgentId);) {
+    const parent = byId.get(at.parentAgentId);
+    if (parent && inboxParent(at, parent) !== "subagent") break;
+    ids.add(at.parentAgentId);
+    if (!parent) break;
+    at = parent;
+  }
+  return ids;
+}
+
 /** An inbox row's agent is at work (invariant 240): the one rule Home's running count and the view's "N working" read. */
 export const agentRunning = (row: Pick<InboxRow, "status">): boolean => row.status === "running" || row.status === "initializing";
 

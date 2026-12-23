@@ -122,10 +122,15 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
     helper, an archived one, one on another host) is asked for once per full directory read, eight at a time. An alert
     waits `PARENT_LOOKUP_MS` (2 s) at most, counted from the request, so children of one hung parent wait together.
     With no answer the child stands on its own: a finish may show for a while, an alert never waits or disappears. An
-    alert it raised that way keeps its row (`delegatedFrom` its parent) when the parent turns out to share its workspace.
+    alert it raised that way stays the child's (`delegatedFrom` its parent) when the parent turns out to share its
+    workspace: until it is handled, the child is its own root for the list, turns, permissions and pauses
+    (`holdsOwnAlert`, `shared/inbox.ts`), so its next turn or answer clears it. Then its parent reports for it again.
+    A permission leaves whichever entry holds it (`reportsTo`), and a pause is flagged once whichever entry it was on.
   - **What it can't know:** the inbox never contacts the parent's host. A parent archived or deleted there, or a host
     that is off, looks the same as a working one: the child's routine finishes stay quiet although nobody reads them.
-    Asks, permissions and failures still show, and a message from the developer to the child turns its finishes on.
+    Asks, permissions and failures still show. A message from the developer to the child doesn't change that: a
+    delegated finish with no ask is never a Needs-you row (`quietFinish`, invariant 249), so read it in the child's
+    own workspace, where the Agents section shows it idle.
 - **Who wrote a message** (`shared/message-sender.ts`): the one classifier for user-role text. Paseo delivers more
   than the developer's words as user messages, so nothing may treat "user role" as "the developer" without it.
   `messageSender(text)` returns:

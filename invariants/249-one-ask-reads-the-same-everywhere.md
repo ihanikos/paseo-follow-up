@@ -36,7 +36,9 @@
      `inbox_list`, and counts nowhere, even when the workspace has no other row; the Agents section shows it idle. An
      ask, an error, a pause or a permission keeps its own row, also when the lookup of its parent hangs or fails and
      on either host: a delegated child's own ask flags it before the developer ever wrote to it. An agent the developer
-     started alone keeps its row.
+     started alone keeps its row. An alert recorded on a child before its parent was known to share its workspace
+     stays the child's until it is handled, and what handles it reaches it there (`holdsOwnAlert`,
+     `shared/inbox.ts`; `an-alert-stays-with-the-entry-that-holds-it`).
    - **The agent's ask leads.** The agent's own asking brief (a Review included) is the row's headline over Send, as it
      leads the workspace's list in the new view and the panel; only Follow-up's PR news yields to its repair.
    - **Catch up counts what Needs you counts.** Its deck is one card per Needs-you row of the arranged model (Display's

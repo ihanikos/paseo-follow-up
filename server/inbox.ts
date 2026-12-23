@@ -16,7 +16,7 @@ import { deepFreeze } from "./store";
 import { copyOnAccess, detach, peek, type Changes } from "./cow";
 import { z } from "zod";
 import { countStates } from "../shared/agent-tree";
-import { AGENT_TREE_MAX, besideAlert, inboxParent, type InboxAgent, type AgentTreeNode, type SubagentCounts } from "../shared/inbox";
+import { AGENT_TREE_MAX, besideAlert, holdsOwnAlert, inboxParent, reportsTo, type InboxAgent, type AgentTreeNode, type SubagentCounts } from "../shared/inbox";
 import { finishedAgent } from "../shared/finished";
 import { BRIEF_ORIGINS_MAX, briefOriginSchema, emptyInbox, entrySchema, expired, inboxStateSchema, newEntry, reduce, StaleSignOff, type Entry, type InboxEvent, type InboxRow, type InboxState, type Reason, liveFlag, withoutRunState, FACT_REASONS, endedPrs, prEndEvent, reviewersBriefPr, markNotified, notifiedBefore, prNotice, pruneNotified } from "../shared/inbox";
 import type { State as FollowState, Workspace as FollowWorkspace } from "../shared/model";
@@ -560,6 +560,7 @@ export class Inbox {
     for (let depth = 0; depth < 8 && current.parentAgentId; depth++) {
       const { parent, kind } = await this.lookupParent(current);
       if (!parent || kind !== "subagent") return { rootId: current.id, subagent, delegated: kind === "delegated" };
+      if (holdsOwnAlert(current.id, current.parentAgentId, (await this.store.snapshot()).entries[current.id])) return { rootId: current.id, subagent, delegated: true };
       if (!subagent) subagent = await this.o.directory.agent(agent.id).catch(() => null) ?? stub(agent);
       current = parent;
     }
@@ -655,6 +656,7 @@ export class Inbox {
     // a turn the archive itself ended leaves it archived.
     if (!root.subagent) await this.apply(await this.reopening(root.rootId, false));
     if (root.subagent) {
+      this.turns.delete(agent.id); // its start may have been its own row's
       // Subagent finishes are covered by the parent's own turn end; failures surface on the parent's brief.
       if (outcome.kind === "failed") {
         const message = `Subagent ${root.subagent.title ?? ""}: ${outcome.error.message}`.replace("Subagent : ", "A subagent: ");
@@ -733,9 +735,14 @@ export class Inbox {
     this.resolved.add(key);
     const pending = this.grace.get(key);
     if (pending) { clearTimeout(pending.timer); this.grace.delete(key); pending.done(); return; }
-    const root = await this.root(agent);
-    this.pending.delete(root.rootId);
-    await this.apply([{ agentId: root.rootId, event: { type: "permission_resolved", requestId } }]);
+    // The root now may not be the one it was recorded on, so it leaves every entry that holds it.
+    const { rootId } = await this.root(agent);
+    const agents = await this.o.directory.agents().catch(() => []);
+    const { entries } = await this.store.snapshot();
+    const holders = [...reportsTo(agent, new Map(agents.map(a => [a.id, a])))]
+      .filter(id => id !== rootId && entries[id]?.needs?.reasons.some(r => r.dedupeKey === `permission:${requestId}`));
+    for (const id of [rootId, ...holders]) this.pending.delete(id);
+    await this.apply([rootId, ...holders].map(agentId => ({ agentId, event: { type: "permission_resolved", requestId } })));
   }
 
   /**
@@ -753,18 +760,10 @@ export class Inbox {
     if (!open.length) return;
     const agents = await this.o.directory.agents();
     const byId = new Map(agents.map(a => [a.id, a]));
-    const rootOf = (a: AgentInfo) => {
-      for (let i = 0; i < 8 && a.parentAgentId; i++) {
-        const parent = byId.get(a.parentAgentId);
-        if (!parent || inboxParent(a, parent) !== "subagent") break;
-        a = parent;
-      }
-      return a.id;
-    };
     const events: { agentId: string; event: InboxEvent }[] = [];
     for (const { rootId, requestId } of open) {
       if (!byId.has(rootId)) continue;
-      const family = agents.filter(a => rootOf(a) === rootId);
+      const family = agents.filter(a => reportsTo(a, byId).has(rootId));
       if (family.some(a => !Array.isArray(a.pendingPermissionIds))) continue;
       const showing = family.flatMap(a => a.pendingPermissionIds!);
       // "import" stands for whatever prompt was up when the worker started; it clears once none is.
@@ -1027,7 +1026,9 @@ export class Inbox {
     this.waiting = new Map((pauses ?? []).filter(p => p.phase === "waiting" && p.anchorResetsAt).map(p => [p.agentId, p.anchorResetsAt!]));
     if (!pauses || !await this.on()) return;
     const events: { agentId: string; event: InboxEvent; brief?: BriefDecider }[] = [];
-    for (const p of pauses.filter(p => p.phase === "attention" && !p.dismissed)) {
+    // Flagged once, on whichever entry was its root then: a parent that resolves later never raises it again.
+    const flagged = Object.values((await this.store.snapshot()).entries);
+    for (const p of pauses.filter(p => p.phase === "attention" && !p.dismissed && !flagged.some(e => e.seenKeys.includes(`paused:${p.id}`)))) {
       const root = await this.root((await this.o.directory.agent(p.agentId).catch(() => null)) ?? { id: p.agentId, workspaceId: null });
       events.push({ agentId: root.rootId, event: { type: "paused", pauseId: p.id, detail: one(p.note ?? "Paused at the usage limit") }, brief: await this.creator(root.rootId, p.turnId ?? null, `:paused:${p.id}`, "paused", { paused: pauseSource(p) }) });
     }
@@ -1436,8 +1437,7 @@ export class Inbox {
     for (const a of agents) {
       if (a.archivedAt) continue;
       const kind = parents.get(a.id);
-      // An alert raised while the parent's lookup was unanswered is the child's own: it keeps its row until handled.
-      if (kind === "subagent" && !state.entries[a.id]?.needs) continue;
+      if (kind === "subagent" && !holdsOwnAlert(a.id, a.parentAgentId, state.entries[a.id])) continue;
       roots.set(a.id, { agent: this.withLiveStatus(a), delegatedFrom: kind === "independent" || !kind ? null : a.parentAgentId });
     }
     const rootsPer = new Map<string, number>();
