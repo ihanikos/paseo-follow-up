@@ -5,6 +5,7 @@ import { quotaStop } from "./quota-stop";
 import { recoveryBatch } from "./follow-up";
 import { SETTLE_MS, sendDecision } from "./send-decision";
 import { prRef } from "./forge";
+import { rulesVersion } from "./rules-version";
 
 /**
  * The one status model for Follow-up's own work on a workspace. Home's bucket, the panel's agent card, the header's
@@ -175,16 +176,29 @@ export function oneReading<T>(work: () => T): T {
  * realistic test:scale (2026-11-12). An unfrozen workspace (a test's mutable fixture) is always computed afresh.
  */
 export function perSnapshot<T>(fn: (w: Workspace, now: number) => T): (w: Workspace, now?: number) => T {
-  const cache = new WeakMap<Workspace, { now: number; reading: number; value: T }>();
+  const cache = new WeakMap<Workspace, { now: number; reading: number; rules: number; value: T }>();
   return (w, now = Date.now()) => {
     const frozen = Object.isFrozen(w);
     if (!frozen && !activeReading) return fn(w, now);
     const reading = frozen ? 0 : activeReading;
     const hit = cache.get(w);
-    if (hit && hit.now === now && hit.reading === reading) return hit.value;
-    const value = fn(w, now); cache.set(w, { now, reading, value }); return value;
+    const rules = rulesVersion();
+    if (hit && hit.now === now && hit.reading === reading && hit.rules === rules) return hit.value;
+    const value = fn(w, now); cache.set(w, { now, reading, rules, value }); return value;
   };
 }
+/**
+ * home-keeps-an-unchanged-workspace: the clock reading to ask a workspace's questions at. Within one tick of the minute
+ * clock an unchanged workspace keeps the reading it was first asked at, so `perSnapshot` answers it from before; a
+ * changed one (a new object) and the next minute get `now`. As current as Home is when nothing changes: its model is
+ * built again only for a change or that same tick.
+ */
+export function steadyNow(w: object, minute: number, now: number): number {
+  const held = steady.get(w);
+  if (held?.minute === minute) return held.now;
+  steady.set(w, { minute, now }); return now;
+}
+const steady = new WeakMap<object, { minute: number; now: number }>();
 export const batchView = perSnapshot(computeBatchView);
 function computeBatchView(w: Workspace, now: number): BatchView | null {
   const recipientOf = (b: Batch): "main" | "recovery" => b.recipientAgentId && b.recipientAgentId !== w.mainAgentId ? "recovery" : "main";

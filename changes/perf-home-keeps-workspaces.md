@@ -1,0 +1,1 @@
+- With lots of workspaces, a change in one no longer makes Home work out all the others again.

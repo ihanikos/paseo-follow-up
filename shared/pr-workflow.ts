@@ -1,3 +1,4 @@
+import { rulesChanged } from "./rules-version";
 import { z } from "zod";
 import { noReviewers, repoKey } from "./reviewers";
 import type { Pr } from "./model";
@@ -132,7 +133,7 @@ export function setReviewRules(next: Partial<ReviewRules>): void {
     assigned: next.assigned ? Object.fromEntries(Object.entries(next.assigned).map(([k, v]) => [repoKey(k), v])) : rules.assigned,
   };
   if (sameRules(merged, rules)) return;
-  rules = merged; noReviewVersion++;
+  rules = merged; noReviewVersion++; rulesChanged();
   for (const l of noReviewListeners) l();
 }
 export const reviewRules = (): ReviewRules => rules;
@@ -197,7 +198,7 @@ let handedBack: ReadonlySet<string> = new Set();
 export function setHandedBackPrs(keys: Iterable<string>): void {
   const next = new Set(keys);
   if (next.size === handedBack.size && [...next].every(k => handedBack.has(k))) return;
-  handedBack = next; noReviewVersion++;
+  handedBack = next; noReviewVersion++; rulesChanged();
   for (const l of noReviewListeners) l();
 }
 /**

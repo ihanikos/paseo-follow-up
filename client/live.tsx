@@ -70,7 +70,8 @@ export function createLiveStore(client: PluginClientContext) {
   const view = (w: ListWorkspace): ListWorkspace => {
     const pending = pendingAnswers(); const removed = pendingRemovals(); const patched = pendingPatches(); const hit = shown.get(w.id);
     if (hit && hit.from === w && hit.pending === pending && hit.removed === removed && hit.patched === patched) return hit.w;
-    const out = withPendingPatches(withPendingRemovals(withPendingAnswers(w, pending, pendingKey), removed), patched);
+    // Frozen, as the worker's snapshots are, so what is asked of an unchanged workspace is answered once (perSnapshot).
+    const out = Object.freeze(withPendingPatches(withPendingRemovals(withPendingAnswers(w, pending, pendingKey), removed), patched));
     shown.set(w.id, { from: w, pending, removed, patched, w: out });
     return out;
   };
