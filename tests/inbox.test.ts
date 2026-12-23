@@ -644,7 +644,7 @@ test("D3: a permission stays while Paseo shows it, even when a parent between ca
     assert.deepEqual(await rows(), []);
   } finally { await done(); }
 });
-test("D3: the list reads an unlisted local parent as turns do, without a host label", async t => {
+test("D3: the list reads an unlisted local helper parent as turns do, without a host label", async t => {
   for (const [name, workspaceId] of [["another workspace", "helpers"], ["the same workspace", "workspace-b"]] as const) await t.test(name, async () => {
     const child = raw("child", "workspace-b", { "paseo.parent-agent-id": "parent" });
     const { inbox, done } = await makeInbox("host-b", [{ agent: child }], () => ({ ...raw("parent", workspaceId), background: true }));
@@ -653,8 +653,7 @@ test("D3: the list reads an unlisted local parent as turns do, without a host la
       const root = await inbox.root(childEvent);
       await inbox.turnEnded(childEvent, { kind: "completed" }, "routine");
       const { rows } = await inbox.list();
-      if (workspaceId === "helpers") { assert.equal(root.delegated, true); assert.deepEqual(rows.map(r => r.delegatedFrom), ["parent"]); }
-      else assert.deepEqual([root.rootId, rows], ["parent", []]);
+      assert.deepEqual([root.rootId, root.delegated, rows.map(r => r.delegatedFrom)], ["child", true, ["parent"]]);
       assert.equal(childNeeds(rows), 0);
     } finally { await done(); }
   });
@@ -805,6 +804,97 @@ test("D3: a child brought back from the archive loses its old failure when it ru
     await inbox.turnEnded(child, failure, "t2");
     assert.deepEqual(await rows(), [["main", "error"]]);
   } finally { await done(); }
+});
+test("D3: a helper's child reports to the first agent with a row above it, or for itself", async t => {
+  const above: Record<string, [Partial<AgentInfo>, AgentInfo[], string]> = {
+    "none": [{}, [], "leaf"],
+    "an archived agent": [{ parentAgentId: "old" }, [agent({ id: "old", archivedAt: at(0) })], "leaf"],
+    "an agent in another workspace": [{ parentAgentId: "boss" }, [agent({ id: "boss", workspaceId: "w2" })], "leaf"],
+    "another helper": [{ parentAgentId: "helper2" }, [agent({ id: "helper2", background: true })], "leaf"],
+    "the main agent": [{ parentAgentId: "main" }, [agent({ id: "main" })], "main"],
+  };
+  for (const [name, [patch, others, holder]] of Object.entries(above)) await t.test(name, async () => {
+    const leaf = agent({ id: "leaf", parentAgentId: "helper", pendingPermissionIds: ["p"] });
+    const { inbox, rows, done } = await unlisted([...others, agent({ id: "helper", background: true, ...patch }), leaf]);
+    try {
+      await inbox.turnEnded(leaf, { kind: "completed" }, "t0");
+      assert.deepEqual(await rows(), [], "its routine finish is the helper's to read");
+      await inbox.turnEnded(leaf, failure, "t1");
+      await inbox.permissionRequested(leaf, { id: "p", title: "Push?" });
+      assert.deepEqual(await rows(), [[holder, "error", "permission"]]);
+      await inbox.permissionResolved(leaf, "p");
+      assert.deepEqual([await rows(), inbox.pendingPermissions()], [[[holder, "error"]], []]);
+    } finally { await done(); }
+  });
+});
+test("D3: an agent with a plugin's helper label is a helper to the inbox", async () => {
+  const client = { fetchAgents: async () => ({ entries: [], pageInfo: { hasMore: false } }), fetchWorkspaces: async () => ({ entries: [], pageInfo: { hasMore: false } }), listProjects: async () => ({ projects: [] }), fetchAgent: async (id: string) => ({ agent: raw(id, "w1", { "acme.helper": "1" }) }) } as unknown as Daemon;
+  const connect: typeof withDaemon = async work => work(client);
+  assert.equal((await daemonDirectory(new DaemonDirectory(connect), connect).agent("helper", "parent"))?.background, true);
+});
+test("D3: a delegated child's ask from a turn that ended while the worker was down shows on start", async t => {
+  for (const host of ["local", "remote"]) for (const kind of ["action", "done"] as const) await t.test(`${host}, ${kind}`, async () => {
+    const child = agent({ ...childEvent, parentServerId: "host-a", requiresAttention: true, attentionReason: "finished", attentionTimestamp: at(2) });
+    const briefs: BriefHost = { sink: async () => {}, pr: async () => null, call: async id => id === "child" ? { at: Date.parse(at(1)), turnId: "t1", call: { kind, ask: "Confirm the staging deployment" } } : null };
+    const { inbox, done } = await service([child, ...host === "local" ? [agent({ id: "parent" })] : []], { briefs, directory: { serverId: async () => "host-b", workspaces: async () => [{ id: childEvent.workspaceId, name: "B" }] }, now: () => Date.parse(at(3)) });
+    try {
+      await mark(inbox);
+      await inbox.start();
+      await inbox.refreshDirectory();
+      const { rows } = await inbox.list();
+      assert.deepEqual(rows.map(r => [r.agentId, r.brief?.ask]), kind === "action" ? [["child", "Confirm the staging deployment"]] : []);
+      assert.equal(childNeeds(rows), kind === "action" ? 1 : 0);
+    } finally { await done(); }
+  });
+});
+test("D3: a finish left on a subagent goes at its next turn, whatever else its entry holds", async t => {
+  for (const beside of ["Follow-up's PR card", "a mute"]) await t.test(beside, async () => {
+    const sub = agent({ id: "sub", parentAgentId: "main" });
+    const { inbox, done } = await unlisted([agent({ id: "main" }), sub], { briefs: { sink: async () => {}, pr: async () => null, call: async () => null } });
+    try {
+      await inbox.apply([{ agentId: "sub", event: { type: "reconcile", detail: "Finished" } }, { agentId: "sub", event: PR_FLAGS.ci,
+        brief: (_prev, next) => ({ type: "create", id: "b", turnId: null, content: { ...pickBrief({ error: { message: "CI failed" } }), source: "followup", kind: "review" }, flagged: true, seq: next.seq, questionIds: [], workspaceId: "w1" }) }]);
+      if (beside === "a mute") await inbox.store.mutate(s => { s.entries.sub.muteTurn = true; s.entries.sub.brief = null; });
+      await inbox.turnStarted(sub, "t1");
+      const once = (await inbox.store.snapshot()).entries.sub;
+      assert.deepEqual([needs(once), once.muteTurn], [["ci"], beside === "a mute"]);
+      await inbox.turnStarted(sub, "t2");
+      assert.equal((await inbox.store.snapshot()).entries.sub, once, "a later turn writes nothing");
+    } finally { await done(); }
+  });
+});
+test("D3: an answer clears the permission from the entry it was recorded on", async t => {
+  const others = { archived: "its parent was archived since", held: "the list fails while the child holds its own failure", nowhere: "agents have no workspace" };
+  for (const [when, name] of Object.entries(others)) await t.test(name, async () => {
+    const workspaceId = when === "nowhere" ? null : "w1";
+    const sub = agent({ id: "sub", workspaceId, parentAgentId: when === "nowhere" ? null : "main" });
+    let fails = false;
+    const agents = [agent({ id: "main", workspaceId }), sub];
+    const { inbox, archive, done } = await unlisted(agents, { directory: { agents: async () => { if (fails) throw new Error("Unavailable"); return agents.filter(a => !a.archivedAt); } } });
+    try {
+      await inbox.permissionRequested(sub, { id: "p", title: "Push?" });
+      if (when === "nowhere") await inbox.permissionRequested(agents[0], { id: "p", title: "Another agent's own prompt" });
+      if (when === "archived") await archive("main");
+      if (when === "held") { await inbox.apply([{ agentId: "sub", event: { type: "crash", detail: "Failed" } }]); fails = true; }
+      await inbox.permissionResolved(sub, "p");
+      const { main } = (await inbox.store.snapshot()).entries;
+      assert.deepEqual([main ? needs(main) : [], inbox.pendingPermissions()], when === "nowhere" ? [["permission"], ["main"]] : [[], []]);
+    } finally { await done(); }
+  });
+});
+test("D3: an answer after a worker restart clears the permission from its parent or from the agent itself", async t => {
+  for (const [on, parentAgentId] of [["main", "main"], ["sub", null]] as const) await t.test(on, async () => {
+    const dir = fileTempDir("inbox-");
+    const agents = [agent({ id: "main" }), agent({ id: "sub", parentAgentId })];
+    const first = await service(agents, { dir }), next = await service(agents, { dir });
+    try {
+      await mark(first.inbox);
+      await first.inbox.permissionRequested(agents[1], { id: "p", title: "Push?" });
+      assert.deepEqual(needs((await next.inbox.store.snapshot()).entries[on]), ["permission"]);
+      await next.inbox.permissionResolved(agents[1], "p");
+      assert.deepEqual(needs((await next.inbox.store.snapshot()).entries[on]), []);
+    } finally { await first.done(); }
+  });
 });
 test("D3: a delegated main agent's ask and failure each count, even before a direct message", async t => {
   for (const host of ["local", "remote"]) await t.test(host, async () => {
