@@ -78,7 +78,7 @@ test("behind its base, the row says so as the head does, unless a review it need
   assert.equal(required.word, "Waiting on Dana"); assert.match(required.head.text, /review/i);
 });
 
-/** Where the row and the head say different things on purpose. First match wins; anywhere else they are the same, tone included. */
+/** Where the row and the head say different things on purpose. First match wins; in every other case below they are the same, tone included. */
 type Case = { state: string; checks: string; review: string; asked: boolean; write: boolean; section: string };
 const ON_PURPOSE: { why: string; when: (c: Case) => boolean; row: RegExp; head: RegExp }[] = [
   { why: "the section's name already says it is ready", when: c => c.section === "ready", row: /^(Approved)?$/, head: /^Ready to merge$/ },

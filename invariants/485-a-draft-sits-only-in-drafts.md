@@ -25,14 +25,12 @@
    Follow-up doesn't know reads "Merge status unknown" (`mergeUnknown`), and "Checking merge status" with a spinner
    only in the pane's head while a read that brings that row is out (never another host's, nor GitHub's while its limit
    holds that row, `githubHeld`, nor over a held press's line). BEHIND names the base ("Behind main"). On the
-   developer's own open PR in Waiting on others, Ready to merge or No reviewers yet, the row, the narrow row and the head
-   all say it (`behindOnly`), before running checks, a reviewer nobody requires and who may merge, unless a check failed
-   or a review is required; there the row and the head otherwise differ only as the table in
-   `tests/pr-merge-status.test.ts` lists (`ON_PURPOSE`): the row says how far the PR is (running checks, the reviewer
-   asked, the failed check's name), the head who acts or what the forge says ("Waits on its maintainers", "Review
-   required", the block or that it is unknown), and the icon and its hover the merge state alone. Outside this rule, with
-   words of their own: other sections (so auto-merge, "Auto-merge on"; unresolved threads, "1 unresolved"; drafts), and
-   stacks, merge queues, a merged base, conflicts, cancelled checks and change requests. A real blocker says its known reason (`blockReason`: the review, or a
+   developer's own open PR in Waiting on others, the row, the narrow row and the head all say it (`behindOnly`), before
+   running checks, a reviewer nobody requires and who may merge, unless a check failed or a review is required. Outside
+   this rule, the row and the head may use different words on purpose, for example those in `ON_PURPOSE`
+   (`tests/pr-merge-status.test.ts`): the row says how far the PR is, the head who acts or what the forge says. Not
+   covered by it: other sections (so auto-merge, others' unresolved threads and drafts), stacks, merge queues, a merged
+   base, conflicts, cancelled checks and change requests. A real blocker says its known reason (`blockReason`: the review, or a
    required check cancelled), else that GitHub gives none, never a guessed rule and never a failed or running check,
    which may be optional. An unexplained blocker keeps its mark in the row (`blockedBy`, "Required checks or rules")
    and an unknown one has none, so a row from a host on an older version reads the same (an older GitLab row with no
