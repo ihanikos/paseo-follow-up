@@ -5,6 +5,7 @@ import type { WorkstreamRow } from "./overseer";
 import { SCALE, truncated } from "./scale";
 import { zoned, type Clock } from "./linear-queue";
 import type { RankCompassNote } from "./compass";
+import { issueOrg, mayBeSame } from "./issue-workspace";
 import { refOf, prRef, fullRefOf, prKeyOf } from "./forge";
 import { lazySchema } from "./lazy-schema";
 
@@ -20,8 +21,11 @@ export type RankSource = typeof RANK_SOURCES[number];
 export const RANK_SOURCE_LABEL: Record<RankSource, string> = { linear: "Linear", slack: "Chat", github: "GitHub", planning: "Plan", calendar: "Calendar", mail: "Mail" };
 export type SourceHealth = "ok" | "failed" | "off";
 
-/** `row`: the Home row it was read from. Not in the prompt or the stable inputs; the reply's priority keeps it. */
-export type RankWorkstream = { id: string; row?: string; title: string; branch: string | null; group: string; ask: string | null; prs: string[]; keys: string[]; dormant: boolean };
+/**
+ * `row`: the Home row it was read from. Not in the prompt or the stable inputs; the reply's priority keeps it. `links`:
+ * the links it has to its issues, which say whose a key is (`hasIssue`).
+ */
+export type RankWorkstream = { id: string; row?: string; title: string; branch: string | null; group: string; ask: string | null; prs: string[]; keys: string[]; links?: { key: string; url: string | null }[]; dormant: boolean };
 /** `change`: what moved since the last workday's sweep ("raised Low -> High", "new"), from the Morning brief's queue. */
 export type RankIssue = { key: string; title: string; priority: string | null; status: string | null; due: string | null; project: string | null; milestone: string | null; url: string | null; change?: string | null };
 export type RankMessage = { where: string; who: string | null; text: string; at: string | null; url?: string | null };
@@ -67,15 +71,26 @@ const clip = (s: string | null | undefined, n: number) => clipText((s ?? "").rep
 export function rankWorkstream(w: WorkstreamRow): RankWorkstream {
   return {
     id: w.workspaceId, ...(w.key ? { row: w.key } : {}), title: clip(w.title, RANK_LIMITS.titleChars), branch: w.branch, group: w.group, ask: w.ask ? clip(w.ask, RANK_LIMITS.textChars) : null,
-    prs: w.prs.map(p => `${prRef(p.key)} ${p.state.toLowerCase()}${p.checks ? ` checks ${p.checks}` : ""}`), keys: w.keys, dormant: w.dormant,
+    prs: w.prs.map(p => `${prRef(p.key)} ${p.state.toLowerCase()}${p.checks ? ` checks ${p.checks}` : ""}`), keys: w.keys, ...(w.links?.length ? { links: w.links } : {}), dormant: w.dormant,
   };
+}
+
+const linkOf = (w: RankWorkstream, key: string) => w.links?.find(l => l.key.toUpperCase() === key.toUpperCase())?.url ?? null;
+/** Whether a workstream has this issue: it names the key, and its own link, if it has one, isn't another Linear organization's (every-linear-server-feeds-the-queue). */
+const hasIssue = (w: RankWorkstream, issue: { key: string; url: string | null }) => w.keys.some(key => mayBeSame({ key, url: linkOf(w, key) }, issue));
+/** A workstream's keys as the model reads them: with its link where the queue has two organizations' issues of that key. */
+function keyNames(inputs: Pick<RankInputs, "linear">): (w: RankWorkstream) => string[] {
+  const orgs = new Map<string, Set<string>>();
+  for (const i of inputs.linear) { const org = issueOrg(i.url), key = i.key.toUpperCase(); if (org) orgs.set(key, (orgs.get(key) ?? new Set()).add(org)); }
+  return w => w.keys.map(key => { const url = (orgs.get(key.toUpperCase())?.size ?? 0) > 1 ? linkOf(w, key) : null; return url ? `${key} (${url})` : key; });
 }
 
 /** Stable across runs: sorted, no timestamps that move by themselves. Equal text means the model would see the same thing. */
 export function stableInputs(inputs: RankInputs): string {
+  const names = keyNames(inputs);
   const stable = {
-    w: [...inputs.workstreams].sort((a, b) => a.id.localeCompare(b.id)).map(w => [w.id, w.title, w.branch, w.group, w.ask, w.prs, w.keys, w.dormant]),
-    l: [...inputs.linear].sort((a, b) => a.key.localeCompare(b.key)).map(i => [i.key, i.title, i.priority, i.status, i.due, i.project, i.milestone, i.change ?? null]),
+    w: [...inputs.workstreams].sort((a, b) => a.id.localeCompare(b.id)).map(w => [w.id, w.title, w.branch, w.group, w.ask, w.prs, names(w), w.dormant]),
+    l: [...inputs.linear].sort((a, b) => a.key.localeCompare(b.key) || (a.url ?? "").localeCompare(b.url ?? "")).map(i => [i.key, i.title, i.priority, i.status, i.due, i.project, i.milestone, i.change ?? null]),
     s: inputs.slack.map(m => [m.where, m.who, m.text]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
     g: [...inputs.github].sort((a, b) => prKeyOf(a.repo, a.number).localeCompare(prKeyOf(b.repo, b.number))).map(r => [r.repo, r.number, r.title]),
     p: inputs.planning ? inputs.planning.items.map(i => [i.level, i.title, i.keys]) : null,
@@ -110,10 +125,10 @@ Rules:
 
 /** The material for one run, bounded: each list is cut to its limit before the prompt is built, never after. */
 export function rankPrompt(inputs: RankInputs, today: string, maxChars: number, previous: readonly { id: string; score: number }[] = [], timeZone = "UTC"): string {
-  const L = RANK_LIMITS;
+  const L = RANK_LIMITS, names = keyNames(inputs);
   const sections: [string, string[]][] = [
     ["WORKSTREAMS (id · title · group · branch · PRs · keys · open ask)", inputs.workstreams.slice(0, L.workstreams).map(w =>
-      [w.id, w.title, w.dormant ? "resting" : w.group, w.branch ?? "-", w.prs.join(", ") || "-", w.keys.join(" ") || "-", w.ask ?? "-"].join(" · "))],
+      [w.id, w.title, w.dormant ? "resting" : w.group, w.branch ?? "-", w.prs.join(", ") || "-", names(w).join(" ") || "-", w.ask ?? "-"].join(" · "))],
     ["LINEAR (the developer's queue: key · priority · status · due · project / milestone · title · url · change since the last workday)", inputs.linear.slice(0, L.issues).map(i =>
       [i.key, i.priority ?? "-", i.status ?? "-", i.due ?? "-", [i.project, i.milestone].filter(Boolean).join(" / ") || "-", clip(i.title, L.titleChars), i.url ?? "-", i.change || "-"].join(" · "))],
     [`SLACK (DMs and mentions, last ${inputs.chatHours ?? 48} h: where · who · text · when)`, inputs.slack.slice(0, L.messages).map(m => [m.where, m.who ?? "-", clip(m.text, L.textChars), m.at ?? "-"].join(" · "))],
@@ -191,7 +206,7 @@ export function reasonInputs(inputs: RankInputs, ids: readonly string[]): RankIn
   const prs = new Set(workstreams.flatMap(w => w.prs.map(p => p.split(" ")[0])));
   return {
     workstreams,
-    linear: inputs.linear.filter(i => keys.has(i.key.toUpperCase())),
+    linear: inputs.linear.filter(i => workstreams.some(w => hasIssue(w, i))),
     slack: inputs.slack,
     github: inputs.github.filter(r => prs.has(`${refOf(r.repo, r.number)}`)),
     planning: inputs.planning && { ...inputs.planning, items: inputs.planning.items.filter(i => i.keys.some(k => keys.has(k.toUpperCase()))) },
@@ -242,13 +257,12 @@ export function toPriorities(reply: RankReply, inputs: RankInputs, at: string): 
 
 /**
  * Issues someone expects action on that no workstream has: Urgent, or raised to High or Urgent since the last workday,
- * with no workstream naming the key. Read from the queue, not asked of the model (the brief draws them with New's
+ * with no workstream naming the key (one that links another organization's issue with it doesn't have this one). Read from the queue, not asked of the model (the brief draws them with New's
  * actions). Most urgent first, at most 10.
  */
 export function notStartedFrom(inputs: Pick<RankInputs, "workstreams" | "linear">): NotStarted[] {
-  const covered = new Set(inputs.workstreams.flatMap(w => w.keys.map(k => k.toUpperCase())));
   const raised = (i: RankIssue) => /(^|, )raised [^,]*\u2192 (Urgent|High)(,|$)/.test(i.change ?? "");
-  return inputs.linear.filter(i => !covered.has(i.key.toUpperCase()) && (i.priority === "Urgent" || raised(i))).slice(0, 10)
+  return inputs.linear.filter(i => (i.priority === "Urgent" || raised(i)) && !inputs.workstreams.some(w => hasIssue(w, i))).slice(0, 10)
     .map(i => ({ key: i.key, title: i.title, url: i.url, reason: [i.priority, i.change, i.due ? `due ${i.due}` : null].filter(Boolean).join(" · ") }));
 }
 
@@ -303,7 +317,7 @@ export function workspaceInputs(w: RankWorkstream, inputs: RankInputs): string {
   const words = [...keys, ...prs, ...(w.branch ? [w.branch.toLowerCase()] : [])];
   return JSON.stringify([
     [w.title, w.group, w.ask, w.prs, w.keys, w.dormant],
-    inputs.linear.filter(i => keys.has(i.key.toUpperCase())).map(i => [i.key, i.priority, i.status, i.due, i.milestone, i.change ?? null]).sort(),
+    inputs.linear.filter(i => hasIssue(w, i)).map(i => [i.key, i.priority, i.status, i.due, i.milestone, i.change ?? null]).sort(),
     inputs.github.filter(r => prs.has(`${refOf(r.repo, r.number)}`)).map(r => r.number).sort(),
     (inputs.planning?.items ?? []).filter(i => i.keys.some(k => keys.has(k.toUpperCase()))).map(i => i.title).sort(),
     inputs.slack.filter(m => words.some(x => m.text.toUpperCase().includes(x.toUpperCase()))).map(m => [m.who, m.text]).sort(),

@@ -678,7 +678,12 @@ export function settleNotes(notes: readonly CompassNote[], input: { now: number;
   const over = new Set(live.slice(COMPASS.liveNotes).map(n => n.id));
   return over.size ? out.map(n => over.has(n.id) ? end(n, "expired") : n) : out;
 }
-const sameTarget = (a: CompassNote, b: CompassNote) => (a.match.workspace ?? a.match.issue ?? null) === (b.match.workspace ?? b.match.issue ?? null);
+/** One workspace, or one issue: two organizations' issues with one key are two. */
+const sameTarget = (a: CompassNote, b: CompassNote) => (a.match.workspace ?? a.match.issue ?? null) === (b.match.workspace ?? b.match.issue ?? null)
+  && (!!a.match.workspace || !a.match.issue || mayBeSame({ key: a.match.issue, url: noteIssueUrl(a) }, { key: a.match.issue, url: noteIssueUrl(b) }));
+/** The link to the note's own issue, when its source or quote gives one: which organization's it is. */
+export const noteIssueUrl = (n: Pick<CompassNote, "link" | "quote" | "match">): string | null =>
+  n.match.issue ? issueUrlIn(`${n.link ?? ""} ${n.quote ?? ""}`, n.match.issue) : null;
 
 /** The effective strength after age (decay): an undated note not restated for `decayWorkdays` drops one level. Follow-up computes it; the model never does. */
 export function effectiveStrength(n: Pick<CompassNote, "strength" | "until" | "restatedAt">, now: number, expiry: CompassSettings["expiry"]): Strength {

@@ -3243,8 +3243,8 @@ export default function contribute(host: PluginServerContext) {
     return issueWorkspaces({
       workspaces: state.workspaces.map(w => ({ id: w.id, title: w.title, archived: w.archived, enable_tracking: w.enable_tracking, activityAt: latest(w), prs: w.prs })),
       // Every linked item's key (a-source-names-its-own-repo-and-holder): a GitHub issue or a link is held like a Linear key.
-      // Its link says which organization's, unless the link itself was found by the key (`keyed`).
-      links: linked.map(([id, l]) => [id, l.items.filter(i => i.key).map(i => ({ key: i.key, url: i.keyed ? null : i.url }))] as const),
+      // Its link says which organization's, when someone gave one (`byLink`); one found by its key alone doesn't.
+      links: linked.map(([id, l]) => [id, l.items.filter(i => i.key).map(i => ({ key: i.key, url: i.byLink ? i.url : null }))] as const),
     });
   };
   // New's view of it: each holder with the project it's in (Paseo's directory, cached), for resolveWhere.
@@ -3276,7 +3276,7 @@ export default function contribute(host: PluginServerContext) {
       return learnedTeams({
         linked: Object.entries(file.workspaces).map(([id, l]) => [id, l.items.filter(i => i.kind === "linear").map(i => i.key)] as const),
         records: state.workspaces.map(w => [w.id, workspaceRefs(w).map(r => r.raw)] as const),
-        projectOf: id => projectOf.get(id), rejected: file.rejected,
+        projectOf: id => projectOf.get(id), rejected: file.rejected, now: Date.now(),
       });
     },
     existing: async source => {
@@ -3454,7 +3454,12 @@ export default function contribute(host: PluginServerContext) {
   // the page does (invariant 328), and with the feature off it reads GitHub alone, so there is one search, never two.
   const rankSources = liveRankSources(aiJobs, { reviews: async o => (await (await prInbox()).reviewRequests(o)).map(p => ({ repo: p.repo, number: p.number, title: p.title, url: p.url, author: p.author.login })), queue: linearQueue, gate: async id => await gate("compass:inputs") ? briefSources!.gate(id) : { on: false }, model: async () => { const r = await rankerRole(); return r.provider === "claude" ? r.model : null; } });
   ranker = new Ranker({ directory, jobs: aiJobs, priorities: priorityStore, role: rankerRole, enabled: rankerOn, tight: async () => !governor.allowsBackground(),
-    workstreams: () => overseer!.workstreams(), planningUrl: () => morningBrief!.planUrl(), clock: briefClock,
+    workstreams: async () => {
+      const [rows, linked] = await Promise.all([overseer!.workstreams(), linkedOf()]);
+      const links = new Map(linked.map(([id, l]) => [id, l.items.filter(i => i.byLink).map(i => ({ key: i.key, url: i.url }))]));
+      return rows.map(w => ({ ...w, links: links.get(w.workspaceId) ?? [] }));
+    },
+    planningUrl: () => morningBrief!.planUrl(), clock: briefClock,
     windows: async () => { const q = await morningBrief!.settings(); return { chatHours: q.chatHours, calendarDays: q.calendarDays }; },
     sources: { ...rankSources, asks: async () => await gate("compass:inputs") ? briefSources!.askedItems() : [], compass: async () => compass && await gate("compass:show") ? compass.forRanker() : [] } });
   // sources-need-no-proxy (server/source-hosts.ts): without mcpproxy, the servers the developer's own Claude Code

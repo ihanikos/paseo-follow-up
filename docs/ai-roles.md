@@ -326,7 +326,10 @@ it answers itself, bigger work goes to a new workspace.
   developer's workdays, 08:00–20:00 in their zone (the brief's clock: Settings → Morning brief's zone, else the device's, else the host's; the workdays
   are the zone's usual week), within the daily cap, while the governor allows background work.
 - **Not started** (`notStartedFrom`): issues that are Urgent, or were raised to High or Urgent since the last workday,
-  with no workstream naming their key. Read from the queue, never asked of the model.
+  with no workstream naming their key. A workspace whose link names an organization has that organization's issue only,
+  here, in the retry for reasons and in what counts as a change for it (`hasIssue`, invariant 1228); the prompt adds the
+  link to its key while the queue has two organizations' issues of that key. Read from the queue, never asked of the
+  model.
 - **Output:** `priorities.json` (`server/priorities.ts`, `shared/priorities.ts`) and `ranker.json`.
 - **One row shows the reason.** A priority is stored per workspace, and its score orders every row of that
   workspace. A workspace can have several Home rows, one per flagged root agent, and the reason was written about

@@ -1,7 +1,7 @@
 import { clipText } from "./clip-text";
-import { HAND_LABEL, HAND_SOURCE, effectiveStrength, noteWho, type CompassNote, type CompassSettings, type CompassSource } from "./compass";
+import { HAND_LABEL, HAND_SOURCE, effectiveStrength, noteIssueUrl, noteWho, type CompassNote, type CompassSettings, type CompassSource } from "./compass";
 import { dueWords } from "./brief-since";
-import { isWorkday, priorityName, zoned, issueId, issueOrg, issueUrlIn, mayBeSame, refsOf, type Clock, type RaisedNeed } from "./linear-queue";
+import { isWorkday, priorityName, zoned, issueId, issueOrg, mayBeSame, refsOf, type Clock, type RaisedNeed } from "./linear-queue";
 
 /**
  * "Nobody's on it" (invariant nobody-s-on-it-is-needs-you, amended 86): a raised Linear issue and an urgent Compass ask
@@ -47,10 +47,6 @@ export function workdaysUntil(until: string, now: number, clock: Clock): number 
     if (d >= until || n > 60) return n;
   }
 }
-
-/** The link to the note's own issue, when its source or quote gives one: which organization's it is. */
-export const noteIssueUrl = (n: Pick<CompassNote, "link" | "quote" | "match">): string | null =>
-  n.match.issue ? issueUrlIn(`${n.link ?? ""} ${n.quote ?? ""}`, n.match.issue) : null;
 
 /** "Thu", "tomorrow", "Nov 30": a note's date as a line says it. */
 const untilWord = (until: string, now: number, clock: Clock) => dueWords(until, now, clock.timeZone);

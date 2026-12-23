@@ -40,7 +40,10 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
 - **Precision over recall.** An extracted Linear key is a *candidate* and never renders until Linear confirms it.
   It also needs a team prefix that is a known Linear team (`list_teams`, read at most once a day), so lookalikes like
   STATUS-1025 or REVISION-2026 never show.
-- **Not found** is remembered in `rejected` and never checked again. A read error is retried after 1 h, 6 h and 24 h,
+- **Not found** is remembered in `rejected`: a key is never checked again. A link that isn't found, or whose key got
+  another organization's issue, is remembered under its own organization and key (`acme-b/ENG-42`) and is checked again
+  at its first sighting after 24 h (`LINK_RETRY_MS`), when its server may list it, so one link costs at most one answered
+  read a day. A link the developer or an agent gives is always read. A key a full list has no room for isn't read. A read error is retried after 1 h, 6 h and 24 h,
   then dropped. There is never a "couldn't be read" row.
 - **Budget:** at most 6 checks per drain and 120 a day. There are no checks while the resource governor says the VM is
   short of room. An empty queue (the steady state) costs one small file read and no MCP call.
@@ -48,10 +51,14 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
   more trusted origin takes the record over; a less trusted one only fills in missing fields.
 - **Whose Linear issue it is:** two organizations can use one key. A link names its organization, so it is read on a
   Linear server that lists it (`LinkedSources.reads`; the first server's teams and its "not found" say nothing about it),
-  and another organization's answer is never used. A key alone is read on the first server, and the item says so
-  (`keyed`): its URL is that server's answer, not what anyone linked, so it doesn't say whose issue the workspace has
-  (`issueWorkspaces`, invariant 1228). A later link settles it. A workspace has one item a key.
-- **Exclusions stick.** A removed key stays out against every origin. Only the developer adding it back clears it,
+  and another organization's answer is never used. An item someone gave a link to says so (`byLink`). Without it (a key
+  alone, read on the first server, and every item saved before `byLink`) the URL is only that server's answer, so it
+  doesn't say whose issue the workspace has, and the item counts for every organization with that key
+  (`issueWorkspaces`, invariant 1228). A later link settles it: at once when it is the URL's organization, else after its
+  own check, and the item stands until then. One linked on purpose is changed only by linking it again (the Linked sheet
+  offers Add for the link). A workspace has one item a key.
+- **Exclusions stick.** A removed key stays out against every origin; a removed link keeps out only its own
+  organization's issue. Only the developer adding it back clears it,
   and Undo restores the removed item as it was.
 - **Cap:** 50 items per workspace. The oldest extracted item makes room. Registered and manual items are never
   evicted silently: adding past the cap with nothing extracted to evict is refused.
