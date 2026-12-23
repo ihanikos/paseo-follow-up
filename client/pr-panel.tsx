@@ -40,9 +40,10 @@ type Win = {
   document?: { activeElement: El | null; querySelectorAll(s: string): ArrayLike<El> };
   addEventListener(t: string, f: (e: never) => void, capture?: boolean): void; removeEventListener(t: string, f: (e: never) => void, capture?: boolean): void;
 };
-type Host = { frame: () => El | null; room: boolean };
+/** `chat`: a chat row, which Paseo drops while its chat stays. `stays`: one that outlives the rows and only draws for them. */
+type Host = { frame: () => El | null; room: boolean; kind?: "chat" | "stays" };
 /** `id`: the box it is drawn in; `spot`: where that was placed; `turn`: the press that showed this PR, which takes the focus. */
-type Open = { id: number; spot: number; turn: number; content: PanelContent; host: Host; opener: El | null; /** What the opener says, to find it again. */ says: string; sheet: boolean; scrolls: Scroll[] };
+type Open = { id: number; spot: number; turn: number; content: PanelContent; host: Host; /** What it is beside, and goes with: its host's surface, or the chat its row is in. */ beside: () => El | null; opener: El | null; /** What the opener says, to find it again. */ says: string; sheet: boolean; scrolls: Scroll[] };
 /** A scroller's place before the panel, and (`at`) where the panel's own layout left it. */
 type Scroll = { node: El; top: number; left: number; at?: { top: number; left: number } };
 
@@ -67,7 +68,7 @@ type Shown = { href: string; shown(): boolean; end(): void };
 type Page = { open: Shown | null; leaving: { after?: () => void } | null; listening: boolean; stale: Set<string> };
 const PAGE = Symbol.for("paseo-follow-up.pr-panel");
 const page = (): Page => { const g = globalThis as Record<symbol, Page | undefined>; return (g[PAGE] ??= { open: null, leaving: null, listening: false, stale: new Set() }); };
-const own: Shown = { href: "", shown: () => shown(open?.host.frame()), end: () => { end()?.content.closed?.(); } };
+const own: Shown = { href: "", shown: () => shown(open?.beside()), end: () => { end()?.content.closed?.(); } };
 const end = () => { const was = open; page().stale.add(own.href); set(null); return was; };
 const set = (next: Open | null) => {
   const p = page();
@@ -77,6 +78,8 @@ const set = (next: Open | null) => {
   open = next; listeners.forEach(f => f());
 };
 let node: El | null = null;
+/** The press that took the focus last: a panel that is only drawn elsewhere (`handOn`) takes it for no other. */
+let focused = 0;
 
 // ---------- what opened it ----------
 
@@ -124,6 +127,20 @@ export function usePaneTrail(first: string | null) {
 /** A window with no room beside the view (or no DOM: a phone's app) shows a PR as a sheet. */
 const sheetWindow = () => !web || ((globalThis as { innerWidth?: number }).innerWidth ?? 0) < SHEET_BELOW;
 
+/** The chat a row is in: what scrolls it, which stays while Paseo drops the row (scrolled away, or pushed up by newer ones). */
+function chatOf(row: El | null): El | null {
+  let n = row;
+  while (n && !/auto|scroll/.test((globalThis as { getComputedStyle?(n: unknown): { overflowY?: string } }).getComputedStyle?.(n).overflowY ?? "")) n = n.parentElement ?? null;
+  return n ?? row;
+}
+/** What draws a chat's panel: the nearest host that outlives its rows, else (`row`) one of its rows. */
+function drawerFor(chat: El | null, row?: Host): Host | undefined {
+  const staying = hosts.filter(h => h.kind === "stays" && (!web || shown(h.frame())));
+  if (!web) return staying.at(-1) ?? row;
+  for (let n = chat; n && staying.length; n = n.parentElement ?? null) { const near = staying.find(h => n!.contains(h.frame())); if (near) return near; }
+  return row ?? hosts.find(h => h.kind === "chat" && chat?.contains(h.frame()));
+}
+
 /**
  * Opens `content` as the one PR panel. False with no surface to draw it: the caller goes to the full page. A PR followed
  * from the open one stays where that stands and returns to what opened it; one pressed anywhere else is placed anew,
@@ -132,16 +149,19 @@ const sheetWindow = () => !web || ((globalThis as { innerWidth?: number }).inner
  */
 export function openPanel(content: PanelContent): boolean {
   const was = open, opener = openerNow();
-  const live = hosts.filter(h => !web || shown(h.frame()));
+  const live = hosts.filter(h => h.kind !== "stays" && (!web || shown(h.frame())));
   // Nothing under a sheet or a dialog can be pressed, so there every press is from the open PR.
   const inside = !!was && (was.sheet || !!was.content.own || (!!opener && !!node?.contains(opener)));
-  const host = inside ? was.host : (opener && live.find(h => h.frame()?.contains(opener))) || live.at(-1);
-  if (!host) return false;
-  const sheet = sheetWindow();
+  const at = inside ? was.host : (opener && live.find(h => h.frame()?.contains(opener))) || live.at(-1);
+  if (!at) return false;
+  const chat = !inside && at.kind === "chat" ? chatOf(at.frame()) : null;
+  const host = chat ? drawerFor(chat, at)! : at, beside = inside ? was.beside : chat ? () => chat : at.frame;
+  // An owner settled its own as its PR opened: the open one pressed again in a smaller window stays as it is.
+  const sheet = content.own ?? sheetWindow();
   const from = { content, sheet, turn: ++turns, ...(inside ? { opener: was.opener, says: was.says } : { opener, says: saysOf(opener) }) };
   const box = !!was && was.host === host && was.sheet === sheet && !was.content.own === !content.own;
   if (box && inside) set({ ...was, ...from });
-  else set({ ...from, id: box ? was.id : ++ids, spot: ++ids, host, scrolls: was?.host === host ? was.scrolls.filter(s => !moved(s)).map(s => ({ ...s, at: undefined })) : scrollsIn(host.frame()) });
+  else set({ ...from, id: box ? was.id : ++ids, spot: ++ids, host, beside, scrolls: was?.host === host ? was.scrolls.filter(s => !moved(s)).map(s => ({ ...s, at: undefined })) : scrollsIn(host.frame()) });
   if (was && was.content !== content) was.content.closed?.();
   enterHistory();
   return true;
@@ -177,6 +197,16 @@ function dropPanel(content?: PanelContent, gone = false) {
   setTimeout(() => { leaveStale(); if (gone) was?.content.closed?.(); }, LEAVE_MS);
 }
 
+/**
+ * What drew it left the screen. While its chat is still there another host draws it on: only what drew the panel went,
+ * as when Paseo drops the row it was opened from. Its body starts over there, so it takes the focus only if it had it.
+ */
+function handOn(from: Host) {
+  const host = open && open.beside !== from.frame && shown(open.beside()) ? drawerFor(open.beside()) : undefined;
+  if (!host || !open) { dropPanel(undefined, true); return; }
+  set({ ...open, host, turn: node?.contains(win()?.document?.activeElement) ? ++turns : open.turn });
+}
+
 const close = () => closePanel();
 
 const placeOf = (n: El) => ({ top: n.scrollTop ?? 0, left: n.scrollLeft ?? 0 });
@@ -210,7 +240,7 @@ function restore(was: Open) {
   scroll();
   (globalThis as { requestAnimationFrame?(f: () => void): void }).requestAnimationFrame?.(scroll);
   // A live update may have drawn the opener anew since: the one that says the same takes the focus.
-  const back = was.opener?.isConnected ? was.opener : was.opener && Array.from(was.host.frame()?.querySelectorAll(OPENER) ?? []).find(n => shown(n) && saysOf(n) === was.says);
+  const back = was.opener?.isConnected ? was.opener : was.opener && Array.from(was.beside()?.querySelectorAll(OPENER) ?? []).find(n => shown(n) && saysOf(n) === was.says);
   if (page().open || !back) return;
   returning = true;
   try { back.focus({ preventScroll: true }); } finally { returning = false; }
@@ -229,7 +259,8 @@ function enterHistory() {
   if (!w?.history || !w.location) return;
   const p = page();
   if (!p.listening) { p.listening = true; w.addEventListener("popstate", popped, true); }
-  if (p.open) p.open.href = w.location.href;
+  // Moved to another address since: the entry it had there outlives it.
+  if (p.open) { if (p.open.href !== w.location.href) p.stale.add(p.open.href); p.open.href = w.location.href; }
   if (!marked()) w.history.pushState({ ...w.history.state, [MARK]: true }, "", w.location.href);
 }
 function leaveHistory(after?: () => void) {
@@ -320,11 +351,11 @@ function arrange(o: Open, view: number, was: Placed | null): Pick<Placed, "layer
     const float = floatPlace(boxes.map(own), f.width);
     if (was || (float.width >= PANEL_MIN && !besidePlace(f, view))) return { layer: false, float };
   }
-  return { layer: true, float: floatPlace(boxesOf(o.opener, null), view) };
+  return { layer: true, float: floatPlace(boxesOf(o.opener?.isConnected ? o.opener : o.beside(), null), view) };
 }
 
-function useHost(frame: { current: unknown }, room: boolean, on: boolean) {
-  const host = useMemo<Host>(() => ({ frame: () => frame.current as El | null, room }), [frame, room]);
+function useHost(frame: { current: unknown }, room: boolean, on: boolean, kind?: Host["kind"]) {
+  const host = useMemo<Host>(() => ({ frame: () => frame.current as El | null, room, kind }), [frame, room, kind]);
   useLayoutEffect(() => {
     if (!on) return;
     hosts.push(host);
@@ -333,8 +364,7 @@ function useHost(frame: { current: unknown }, room: boolean, on: boolean) {
     return () => {
       hosts.splice(hosts.indexOf(host), 1);
       if (!hosts.length && w) { w.removeEventListener("pointerdown", press, true); w.removeEventListener("keydown", press, true); w.removeEventListener("keydown", escape, true); pressed = null; }
-      // Its surface left the screen, so what it was beside did too.
-      if (open?.host === host) dropPanel(undefined, true);
+      if (open?.host === host) handOn(host);
     };
   }, [host, on]);
   const mine = useSyncExternalStore(subscribe, () => (open?.host === host ? open : null), () => null);
@@ -362,12 +392,14 @@ function useHost(frame: { current: unknown }, room: boolean, on: boolean) {
   const inView = !!place && !place.layer;
   useEffect(() => {
     const RO = (globalThis as { ResizeObserver?: new (f: () => void) => { observe(n: unknown): void; disconnect(): void } }).ResizeObserver;
-    const f = host.frame();
+    const f = mine?.beside();
     if (!mine || !web || !RO || !f) return;
-    const o = new RO(() => { if (open?.host === host && !inView && !shown(host.frame())) dropPanel(); });
+    const gone = () => { if (open?.host === host && !inView && !shown(open.beside())) dropPanel(); };
+    gone(); // a chat that left as the panel was handed on: an observer never tells of a box that never had a size
+    const o = new RO(gone);
     o.observe(f);
     return () => o.disconnect();
-  }, [!mine, host, inView]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mine?.beside, host, inView]); // eslint-disable-line react-hooks/exhaustive-deps
   const onLayout = useCallback((w: number) => { if (w === width.current) return; width.current = w; if (open?.host === host) relay(); }, [host]);
   return { mine, place, measuring, onLayout };
 }
@@ -390,11 +422,11 @@ export function usePrRoom(frame: { current: unknown }, theme: Theme | undefined)
 }
 
 /** The panel for a surface with no KeyboardRoom of its own (a chat card, the pill, the sidebar): always beside it. */
-export function PrPanelHost({ theme }: { theme: Theme }) { return usePrsBeside() ? <BesideHost theme={theme} /> : null; }
-function BesideHost({ theme }: { theme: Theme }) {
+export function PrPanelHost(props: { theme: Theme; kind?: Host["kind"] }) { return usePrsBeside() ? <BesideHost {...props} /> : null; }
+function BesideHost({ theme, kind }: { theme: Theme; kind?: Host["kind"] }) {
   const at = useRef<unknown>(null);
   const setFrame = useCallback((n: View | null) => { at.current = boxed((n as unknown as El | null)?.parentElement ?? null); }, []);
-  const { mine, place } = useHost(at, false, true);
+  const { mine, place } = useHost(at, false, true, kind);
   return <>
     <View ref={setFrame} style={{ display: "none" }} />
     {!mine || mine.content.own ? null
@@ -405,15 +437,18 @@ function BesideHost({ theme }: { theme: Theme }) {
 
 /**
  * The client whose chat rows each bring the panel: a row Follow-up draws in a chat (a brief, a card, an answer) has no
- * surface around it, so every timeline renderer is registered with a PrPanelHost beside it, never per card.
+ * surface around it, so every timeline renderer is registered with a PrPanelHost beside it, never per card. Paseo drops
+ * a row that is scrolled away or that newer ones pushed up, so what stays draws a chat's panel: the composer's item
+ * (Paseo 0.20+), else a row of Follow-up's in the sidebar.
  */
+const HOSTS: Record<string, Host["kind"]> = { addTimelineRenderer: "chat", addComposerPillItem: "stays", addSidebarHeaderItem: "stays" };
 export function withPrPanel(client: PluginClientContext): PluginClientContext {
   return new Proxy(client, { get(target, key, receiver) {
-    const value = Reflect.get(target, key, receiver) as unknown;
-    if (key !== "addTimelineRenderer" || typeof value !== "function") return value;
+    const value = Reflect.get(target, key, receiver) as unknown, kind = HOSTS[key as string];
+    if (!kind || typeof value !== "function") return value;
     return (item: { Component: ComponentType<{ theme: Theme }> }) => {
       const Row = item.Component;
-      return (value as (i: unknown) => unknown).call(target, { ...item, Component: (props: { theme: Theme }) => <><PrPanelHost theme={props.theme} /><Row {...props} /></> });
+      return (value as (i: unknown) => unknown).call(target, { ...item, Component: (props: { theme: Theme }) => <><PrPanelHost theme={props.theme} kind={kind} /><Row {...props} /></> });
     };
   } });
 }
@@ -441,7 +476,8 @@ export function usePanelSlot(key: string | null, press: unknown, label: string, 
     if (ok) mine.current = c; else if (was) dropPanel(was);
     setStranded(!ok);
   }, [key, press]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => { const was = mine.current; mine.current = null; if (was) dropPanel(was); }, []);
+  // A brief in a chat goes with its row, which Paseo drops while the chat stays: what is drawn beside the chat stays too.
+  useEffect(() => () => { const was = mine.current; mine.current = null; if (was && (was.own || open?.beside === open?.host.frame)) dropPanel(was); }, []);
   useEffect(() => { if (!mine.current || own) return; const next = content(); if (updatePanel(mine.current, next)) mine.current = next; });
   return { beside: !!key && !own && !stranded, own, close: () => { if (mine.current) closePanel(mine.current); else closed.current(); } };
 }
@@ -463,7 +499,7 @@ function PanelBox({ theme, open: o, width, layered = false, style }: { theme: Th
   // Keyboard and screen readers start in the panel, with each PR it opens. A key pressed in it never reaches the view's
   // own keys behind it: React listens on the app's root (and on a Layer's own), under every "document" listener, and
   // stopping its event stops the page's. A key the panel's content takes itself listens in the capture phase (C, pr-review.tsx).
-  useEffect(() => { (own.current as El | null)?.focus?.({ preventScroll: true }); }, [o.turn]);
+  useEffect(() => { if (focused === o.turn) return; focused = o.turn; (own.current as El | null)?.focus?.({ preventScroll: true }); }, [o.turn]);
   const keys = (e: { key: string; metaKey?: boolean; ctrlKey?: boolean; nativeEvent?: unknown; stopPropagation(): void }) => { if (e.key === "Escape" ? e.nativeEvent === kept : !e.metaKey && !e.ctrlKey) e.stopPropagation(); };
   return <View ref={setBox as never} testID="follow-up-pr-panel" role={"dialog" as never} aria-label={o.content.label}
     {...({ tabIndex: -1, onKeyDown: keys, dataSet: { followPrPanel: "1" } } as object)} style={[{ outlineStyle: "none" } as object, style]}>
