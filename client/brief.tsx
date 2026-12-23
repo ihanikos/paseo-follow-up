@@ -79,7 +79,7 @@ export type BriefDeps = {
    * The store `workspace` reads, so the card draws again when its workspace changes (an-answered-question-leaves-the-card):
    * a question answered elsewhere leaves the card even on a page that shows only the chat.
    */
-  live?: { subscribe(listener: () => void): () => void; version(): number };
+  live?: { subscribe(listener: () => void): () => void; version(): number; revisionOf(id: string): number | undefined };
   /** The agent's Needs-you inbox row, so a card knows whether its brief is an ask (briefAsks). */
   row?(agentId: string): { needs?: unknown; status?: string; turnStartedAt?: string | null } | null;
   /** Opens Follow-up's panel for a workspace whose record this client hasn't loaded yet. */
@@ -690,7 +690,7 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
     else if ((m.kind === "merge" || m.kind === "add_reviewers") && m.prKey) {
       const pr = workspace?.prs.find(p => p.key === m.prKey), intent = m.kind === "merge" ? "merge" : "reviewers";
       // Beside this card, the open PR is the panel's own: this row may be gone while it is read.
-      if (workspace && pr) { if (!openWorkspacePr({ workspaceId: workspace.id, pr, intent, live: { ...deps.live, get: deps.workspace } })) setSheet({ key: pr.key, intent }); } else if (b.workspaceId) deps.openPanel(b.workspaceId);
+      if (workspace && pr) { if (!deps.live || !openWorkspacePr({ workspaceId: workspace.id, pr, intent, live: { ...deps.live, get: deps.workspace } })) setSheet({ key: pr.key, intent }); } else if (b.workspaceId) deps.openPanel(b.workspaceId);
     }
     else if (m.kind === "open_pr" && m.url) pressLink(m.url, () => openLinkQuietly(m.url!, { workspaceId: b.workspaceId }), e);
     else if (m.kind === "sign_off_next") { deps.signOff(agentId); deps.openNext(agentId); }

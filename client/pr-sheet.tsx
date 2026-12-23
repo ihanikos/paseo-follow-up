@@ -25,10 +25,11 @@ import { toneColor } from "./theme";
 import { useFeatureOn } from "./features";
 import { prsBesideNow, usePrsBeside } from "./display-store";
 import { usePreviewTheme } from "./pr-link-seam";
+import { detailFailure } from "./live-copies";
 import { useDetailGate, useWorkspace, type WorkspaceSource } from "./workspace-data";
 import { browserKey } from "./keys";
 import { AfterDelay, Skeleton, skeletonColor } from "./motion";
-import { useEffect } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { openPrPage } from "./pr-link";
 import { DetailFacts, Disc, PrDetailBody, useDescription } from "./pr-detail";
 import { sheetReviewers, type PrDetail as PrDetailRead } from "../shared/pr-inbox";
@@ -208,13 +209,24 @@ export function openWorkspacePr(o: { workspaceId: string; pr: Pick<Pr, "key" | "
 }
 function WorkspacePr({ workspaceId, pr: of, intent, live, title, sheet, onClose }: Parameters<typeof openWorkspacePr>[0] & { title: string; sheet: boolean; onClose: () => void }) {
   const theme = usePreviewTheme(), browserRead = useRpc(browserStatusRpc);
-  const { workspace, failure } = useWorkspace(live, workspaceId);
+  const { workspace, refetch } = useWorkspace(live, workspaceId), tr = useText();
+  const listed = useSyncExternalStore(live.subscribe, () => !!live.get(workspaceId), () => true);
   const browser = useQuery({ queryKey: browserKey, queryFn: () => browserRead({}), staleTime: 0, refetchOnMount: "always" });
-  const pr = workspace?.prs.find(p => p.key === of.key) ?? null, gone = !!workspace && !pr;
-  useDetailGate(failure, true, onClose);
-  // The workspace no longer has it: nothing of it is left to show.
-  useEffect(() => { if (gone) onClose(); }, [gone]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!theme || gone) return null;
+  const pr = workspace?.prs.find(p => p.key === of.key) ?? null;
+  // What another surface read before can be older than the PR, and no revision tells of a workspace that left the list:
+  // only a read made now says that it is gone.
+  const [gone, setGone] = useState<string | null>(null);
+  useEffect(() => {
+    if (pr && listed) return;
+    let here = true;
+    void refetch().then(({ error, data }) => {
+      const now = error ? null : data?.workspace ?? null;
+      if (here) setGone(detailFailure({ enabled: true, workspace: now, error, reply: data }) ?? (now?.prs.some(p => p.key === of.key) ? null : tr("prs.beside.gone", { ref: refOf(of.repo, of.number) })));
+    });
+    return () => { here = false; };
+  }, [!pr, listed]); // eslint-disable-line react-hooks/exhaustive-deps
+  useDetailGate(gone, true, onClose);
+  if (!theme) return null;
   const view = { workspace, pr, title, intent, theme, browserReady: browser.data?.ready ?? false, onClose };
   return sheet ? <SheetDialog {...view} open compact onLeave={onClose} /> : <BesideView {...view} of={of} />;
 }

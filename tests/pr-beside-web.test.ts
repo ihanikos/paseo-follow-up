@@ -7,7 +7,7 @@ import { act, create, createElement, theme, type Rendered } from "./support/rend
 
 const { Platform } = await import("./support/native/react-native.mjs" as string);
 Platform.OS = "web";
-const { useEffect, useRef, useState } = await import("react");
+const { Suspense, useEffect, useRef, useState } = await import("react");
 const { displayValues, publishDisplay } = await import("../client/display-store");
 const { dockPlace } = await import("../shared/pr-panel");
 publishDisplay({ ...displayValues(), enable_pr_beside: true } as never);
@@ -523,16 +523,17 @@ async function longChat(page: Page, panel: typeof import("../client/pr-panel"), 
   const seen = { left: 0, width: 250 }, app: object = { ...rootOf([], { left: 0, width: 4000 }), parentElement: null, contains: (n: never) => inside(n, app) };
   const tab: object = node(app, { contains: (n: never) => { if (at.leaves) at.hidden = true; return inside(n, tab); } }), chat: object = node(tab, { scrolls: true, contains: (n: never) => inside(n, chat), querySelectorAll: () => page.found });
   (globalThis as { getComputedStyle?: unknown }).getComputedStyle = (n: { scrolls?: boolean }) => ({ display: "block", overflowY: n.scrolls ? "auto" : "visible" });
+  const boxStyle: { display?: string } = {};
   const host = async (frame: object, kind: "chat" | "stays", more: unknown = null) => {
     let r!: Rendered;
     const el = () => around(createElement("View", null, createElement(panel.PrPanelHost, { theme, kind }), more as never)) as never;
     await act(async () => { r = create(el(), { createNodeMock: (el: { props: { testID?: string; style?: { display?: string } } }) => el.props.style?.display === "none" ? { parentElement: frame }
-      : el.props.testID === "follow-up-pr-panel" ? { getClientRects: () => [1], contains: (n: unknown) => n === "in the panel", compareDocumentPosition: () => 0, focus() { page.focused++; }, addEventListener() {}, removeEventListener() {} } : null }); });
+      : el.props.testID === "follow-up-pr-panel" ? { style: boxStyle, getClientRects: () => [1], contains: (n: unknown) => n === "in the panel", compareDocumentPosition: () => 0, focus() { page.focused++; }, addEventListener() {}, removeEventListener() {} } : null }); });
     let on = true;
     return { root: () => r.root, redraw: () => act(async () => { r.update(el()); }), bodies: () => on ? r.root.findAll(n => n.props.testID === "pr-body").length : 0, unmount: () => act(async () => { on = false; r.unmount(); }) };
   };
   const composer = stays ? await host(node(tab), "stays") : null;
-  return { at, composer, compose: () => host(node(tab), "stays"), /** A row of Follow-up's in the sidebar, on screen whatever tab is. */ sidebar: () => host({ ...rootOf([], seen), parentElement: app }, "stays"), row: async (more?: unknown) => { const frame: object = node(chat, { contains: (n: never) => inside(n, frame) }); return { ...await host(frame, "chat", more), link: Object.assign(control(), { parentElement: frame as never }) }; } };
+  return { at, composer, boxStyle, compose: () => host(node(tab), "stays"), /** A row of Follow-up's in the sidebar, on screen whatever tab is. */ sidebar: () => host({ ...rootOf([], seen), parentElement: app }, "stays"), row: async (more?: unknown) => { const frame: object = node(chat, { contains: (n: never) => inside(n, frame) }); return { ...await host(frame, "chat", more), link: Object.assign(control(), { parentElement: frame as never }) }; } };
 }
 
 test("a PR opened from a chat stays while its chat is there, whichever rows Paseo drops, and goes with the chat", async () => {
@@ -576,6 +577,24 @@ test("the composer's item and Follow-up's sidebar rows draw a chat's panel, and 
   });
 });
 
+test("a PR over the page goes with its chat when Paseo suspends the workspace that was left, and isn't there on the way back", async () => {
+  await onPage(async (page, copy) => {
+    const { panel } = await copy([], { left: 0, width: 10, hidden: true });
+    // Paseo 0.22: React hides a suspended tree and ends its layout effects, but neither updates nor unmounts it.
+    let suspend!: (on: boolean) => void; const never = new Promise(() => undefined);
+    function Never(): null { throw never; }
+    function Workspace({ children }: { children: unknown }) { const [away, set] = useState(false); suspend = set; return createElement(Suspense, { fallback: null } as never, children as never, away ? createElement(Never, null) : null); }
+    const { at, composer, boxStyle, row } = await longChat(page, panel, true, el => createElement(Workspace, null, el as never)); const back = suspend, card = await row();
+    page.fire("pointerdown", { target: card.link }); await open(panel); await card.unmount();
+    assert.deepEqual([panel.prOpen(), boxStyle.display], [true, ""]);
+    await act(async () => { back(true); at.hidden = true; page.layout(); });
+    assert.deepEqual([panel.prOpen(), boxStyle.display], [false, "none"], "the workspace was left");
+    await act(async () => { at.hidden = false; back(false); });
+    assert.equal(composer!.root().findAll(n => n.props.testID === "follow-up-pr-panel").length, 0, "it stays closed on the way back");
+    await composer!.unmount(); delete (globalThis as { getComputedStyle?: unknown }).getComputedStyle;
+  });
+});
+
 test("a PR handed on as its chat goes doesn't stay over the next screen", async () => {
   await onPage(async (page, copy) => {
     const { panel } = await copy([], { left: 0, width: 10, hidden: true });
@@ -587,25 +606,55 @@ test("a PR handed on as its chat goes doesn't stay over the next screen", async 
   });
 });
 
+let stop: (() => void) | null = null;
+test.afterEach(() => { stop?.(); stop = null; });
+/**
+ * What a brief in a chat has in the app: the real list store (client/live.tsx) through the source index.client.tsx gives
+ * its cards (`chatSource`), and the worker's own replies, the list's and `follow.get`'s, made by its list cache.
+ */
+async function briefs(page: Page, panel: typeof import("../client/pr-panel")) {
+  const [{ BriefCard }, { briefSchema }, { QueryClientProvider }, { testQueryClient }, native, { createLiveStore }, { chatSource }, { ListCache }, { boundHistory }] = await Promise.all([import("../client/brief"), import("../shared/brief"), import("@tanstack/react-query"), import("./support/query-client"), import("./support/native/plugin-client.mjs" as string), import("../client/live"), import("../client/assistant-asks"), import("../server/list-cache"), import("../shared/history")]);
+  type W = import("../shared/model").Workspace; type State = Parameters<InstanceType<typeof ListCache>["answer"]>[0];
+  let state = { workspaces: [] as W[] } as State, fails: Error | null = null; const cache = new ListCache(), client = testQueryClient(), rpc = native.rpc as { reply: unknown }, was = rpc.reply;
+  const list = async (_: unknown, i: { since?: number; patch?: boolean }) => ({ ...cache.answer(state, i?.since, { patch: i?.patch }), error: null });
+  const store = createLiveStore({ rpc: list } as never); stop = () => store.stop(); const live = chatSource(store, { overseer: () => null, subscribe: () => () => undefined, version: () => 0 });
+  rpc.reply = (name: string, { workspaceId }: { workspaceId?: string } = {}) => {
+    if (name !== "follow.get") return new Promise(() => undefined);
+    if (fails) return Promise.reject(fails);
+    const w = state.workspaces.find(w => w.id === workspaceId && w.enable_tracking); return Promise.resolve({ workspace: w ? boundHistory(w) : null, revision: cache.revisionAt(state), error: null });
+  };
+  const deps = { signOff() {}, openNext() {}, openAgent() {}, openPanel() {}, workspace: (id: string) => live.get(id), live };
+  const brief = (n: number) => briefSchema.parse({ id: `brief:${n}`, source: "agent", kind: "reviewers", ask: "Who reviews it?", at: new Date().toISOString(), workspaceId: "workspace", questionIds: [], decisions: [], moves: [{ kind: "add_reviewers", label: "Pick reviewers", prKey: `example/app#${n}`, url: null, agentId: null }] });
+  const chat = await longChat(page, panel, true, el => createElement(QueryClientProvider, { client }, el as never));
+  const card = (n = 142) => chat.row(createElement(BriefCard, { item: { data: brief(n) }, theme, layout: { compact: false }, agentId: "main-agent", deps } as never));
+  return { composer: chat.composer!, card, client,
+    /** The worker has these workspaces from now on, and the list hears of it. */
+    has: async (...workspaces: W[]) => { state = { ...state, workspaces }; await act(async () => { store.refresh(); }); await tick(); },
+    /** Another surface reads the workspace, and its copy is kept. */
+    kept: async () => { const { readWorkspace } = await import("../client/workspace-data"), { workspaceKey } = await import("../client/keys"); client.setQueryData(workspaceKey("workspace"), await readWorkspace((rpc.reply as (n: string, i: unknown) => never).bind(null, "follow.get") as never, "workspace")); },
+    fails: (e: Error | null) => { fails = e; },
+    press: async (c: Awaited<ReturnType<typeof card>>) => { page.fire("pointerdown", { target: c.link }); await act(async () => { c.root().findAll(n => n.type === "Pressable" && /^Pick reviewers|^Add reviewers/.test(String(n.props.accessibilityLabel ?? "")))[0]!.props.onPress({ nativeEvent: { button: 0 } }); }); await tick(); },
+    says: (words: string) => chat.composer!.root().findAll(n => n.type === "Text" && [n.props.children].flat().join("") === words).length,
+    end: async () => { await act(async () => { panel.closePanel(); }); await tick(); await chat.composer!.unmount(); stop?.(); client.clear(); rpc.reply = was; delete (globalThis as { getComputedStyle?: unknown }).getComputedStyle; } };
+}
+/** The workspace as the worker holds it, with these PRs. */
+async function tracked(title: string, prs = [142, 215]) {
+  const { pr, snapshot, workspace } = await import("./fixtures");
+  return workspace({ prs: prs.map(n => pr({ key: `example/app#${n}`, repo: "example/app", number: n, snapshot: snapshot({ title: `${title} ${n}`, url: `https://github.com/example/app/pull/${n}` }) })) });
+}
+
 test("a PR a brief opened is the chat's: read anew while Paseo drops the brief's row, and closed, it stays closed when the row is back", async () => {
-  const [{ BriefCard }, { briefSchema }, plain, { QueryClientProvider }, { testQueryClient }, { rpc }, { pr, snapshot, workspace }] = await Promise.all([import("../client/brief"), import("../shared/brief"), import("../client/pr-panel"), import("@tanstack/react-query"), import("./support/query-client"), import("./support/native/plugin-client.mjs" as string), import("./fixtures")]);
-  const at = (title: string, updatedAt: string) => workspace({ updatedAt, prs: [142, 215].map(n => pr({ key: `example/app#${n}`, repo: "example/app", number: n, snapshot: snapshot({ title: `${title} ${n}`, url: `https://github.com/example/app/pull/${n}` }) })) });
-  let w = at("Retry declined cards", "2026-01-01T00:00:00.000Z"); const listeners = new Set<() => void>();
-  const was = rpc.reply; rpc.reply = (name: string) => name === "follow.get" ? Promise.resolve({ workspace: w, error: null }) : new Promise(() => undefined);
-  const deps = { signOff() {}, openNext() {}, openAgent() {}, openPanel() {}, workspace: () => w, live: { subscribe: (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; }, version: () => listeners.size } };
-  const brief = (n: number) => briefSchema.parse({ id: `brief:${n}`, source: "agent", kind: "reviewers", ask: "Who reviews it?", at: new Date().toISOString(), workspaceId: w.id, questionIds: [], decisions: [], moves: [{ kind: "add_reviewers", label: "Pick reviewers", prKey: `example/app#${n}`, url: null, agentId: null }] });
+  const plain = await import("../client/pr-panel");
   await onPage(async page => {
-    const client = testQueryClient(), g = globalThis as { innerWidth?: number };
+    const g = globalThis as { innerWidth?: number };
     for (const width of [1440, 700]) {
       g.innerWidth = width;
-      const { composer, row } = await longChat(page, plain, true, el => createElement(QueryClientProvider, { client }, el as never));
-      const card = (n = 142) => row(createElement(BriefCard, { item: { data: brief(n) }, theme, layout: { compact: false }, agentId: "main-agent", deps } as never));
-      const press = async (c: Awaited<ReturnType<typeof card>>) => { page.fire("pointerdown", { target: c.link }); await act(async () => { c.root().findAll(n => n.type === "Pressable" && /^Pick reviewers|^Add reviewers/.test(String(n.props.accessibilityLabel ?? "")))[0]!.props.onPress({ nativeEvent: { button: 0 } }); }); await tick(); };
-      const says = (words: string) => composer!.root().findAll(n => n.type === "Text" && [n.props.children].flat().join("") === words).length;
+      const { card, press, says, has, end } = await briefs(page, plain); await has(await tracked("Retry declined cards"));
       const first = await card(); await press(first);
       assert.equal(says("Retry declined cards 142"), 1, `${width}: open, drawn by what stays`);
       await first.unmount(); await tick();
-      w = at("Retry cards for 72 hours", new Date(Date.now() + width).toISOString()); await act(async () => { for (const f of listeners) f(); }); await tick();
+      // Its `updatedAt` is the same: the list's revision alone says it changed.
+      await has(await tracked("Retry cards for 72 hours"));
       assert.equal(says("Retry cards for 72 hours 142"), 1, `${width}: its row is gone, and it says what its workspace says now`);
       page.focused = 0; const back = await card(); await tick();
       assert.deepEqual([page.focused, says("Retry cards for 72 hours 142")], [0, 1], `${width}: the row is back, and the PR stays as it is`);
@@ -613,11 +662,26 @@ test("a PR a brief opened is the chat's: read anew while Paseo drops the brief's
       assert.deepEqual([plain.prOpen(), page.at], [false, 0], `${width}: closed is closed`);
       await press(again); await again.unmount(); const other = await card(215); await press(other); await other.unmount(); const third = await card(); await tick();
       assert.deepEqual([says("Retry cards for 72 hours 215"), says("Retry cards for 72 hours 142")], [1, 0], `${width}: another PR keeps its place`);
-      await act(async () => { plain.closePanel(); }); await tick(); await third.unmount(); await composer!.unmount();
-      w = at("Retry declined cards", "2026-01-01T00:00:00.000Z"); client.clear();
+      await third.unmount(); await end();
     }
-    rpc.reply = was;
-    delete (globalThis as { getComputedStyle?: unknown }).getComputedStyle;
+  });
+});
+
+test("a brief's PR newer than the copy another surface kept opens, and one that its workspace no longer has closes and says so", async () => {
+  const plain = await import("../client/pr-panel"), { errorToasts: toasts } = await import("./support/native/plugin-ui.mjs" as string) as { errorToasts: string[] };
+  await onPage(async page => {
+    const { card, press, says, has, kept, fails, end } = await briefs(page, plain), told = () => toasts.splice(0); told();
+    await has(await tracked("Retry declined cards", [142])); await kept();
+    await has(await tracked("Retry declined cards")); const row = await card(215); await press(row); await tick();
+    assert.deepEqual([says("Retry declined cards 215"), told()], [1, []], "read once more before it counts as gone");
+    await has(await tracked("Retry declined cards", [142])); await tick();
+    assert.deepEqual([plain.prOpen(), told()], [false, ["Couldn't open it: This workspace no longer has #215."]], "taken out of the workspace");
+    await has(await tracked("Retry declined cards")); await press(row); assert.equal(plain.prOpen(), true);
+    await has(); await tick();
+    assert.deepEqual([plain.prOpen(), told()], [false, ["Couldn't open it: Follow-up has no record of this workspace."]], "the workspace itself is gone");
+    await has(await tracked("Retry declined cards")); fails(new Error("The host is offline")); await press(row); await tick();
+    assert.deepEqual([plain.prOpen(), told()], [false, ["Couldn't open it: The host is offline"]], "a read that fails says why");
+    fails(null); await row.unmount(); await end();
   });
 });
 
@@ -629,7 +693,7 @@ test("Follow-up's sidebar row draws a chat's PR beside that chat, and it goes wh
     page.fire("pointerdown", { target: {} }); assert.equal(panel.openPanel(content("Pull request #142")), false, "no surface of its own: the caller goes to the full page");
     const card = await row(); page.fire("pointerdown", { target: card.link }); await open(panel);
     const left = () => ([stays.root().findAll(n => n.type === "View" && n.props.testID === "follow-up-pr-panel")[0]!.props.style].flat(3) as { left?: number }[]).find(s => s?.left !== undefined)!.left;
-    card.link.isConnected = false; await card.unmount();
+    card.link.isConnected = false; (card.link as { parentElement: unknown }).parentElement = null; await card.unmount();
     // The window gets another width: it is placed again, with the pressed link gone.
     const g = globalThis as { __nativeWindowWidth?: number }; g.__nativeWindowWidth = 1500; await stays.redraw();
     const chat = { left: 900, right: 1400 }; assert.notEqual(floatPlace([chat], 1500).left, floatPlace([], 1500).left);

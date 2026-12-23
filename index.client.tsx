@@ -39,9 +39,8 @@ import { MODE } from "./shared/catch-up";
 import { ROW_ICONS } from "./shared/sidebar-rows";
 import { FollowPanel } from "./client/panel";
 import { AssistantSide } from "./client/assistant-side";
-import { assistantAsksWorkspace } from "./client/assistant-asks";
+import { chatSource } from "./client/assistant-asks";
 import { assistantOpen } from "./shared/overseer";
-import { ASSISTANT_KEY } from "./shared/model";
 import { Dimensions } from "react-native";
 import { createPaseoWorkspaces, useHomeModel, HostWorkspaces, type PaseoWorkspaces } from "./client/home-data";
 import { waitingFor, waitingForPr } from "./shared/home";
@@ -233,13 +232,7 @@ export default function contribute(host: PluginClientContext) {
   setAppLocaleSource(() => i18n?.locale, typeof i18n?.subscribe === "function" ? listener => i18n.subscribe!.call(i18n, listener) : undefined);
   const removeDisplay = contributeDisplay(client, { id: "follow-up-overview", title: textNow()("app.index.followUp"), Component: sidebarItem(sources, OVERVIEW, { openSettings: category => openSettings(category as SettingsCategory), openDispatch: enterNew, openCatchUp: () => openCatchUp(), openPrs: openScreen => openScreen({ screenId: PRS_SCREEN }) }) });
   const removeCatchUpRow = contributeCatchUpRow(client, sources, OVERVIEW, () => openCatchUp());
-  // What a chat card reads its workspace from, and the one source it subscribes to: the workspace store, plus the
-  // Assistant's own asks (invariant 1153), which ride its status, so an answer from Telegram or Slack redraws its card.
-  const briefLive = {
-    get: (id: string) => id === ASSISTANT_KEY ? assistantAsksWorkspace(sources.extras.overseer()) ?? undefined : store.get(id),
-    subscribe(listener: () => void) { const a = store.subscribe(listener), b = extras.subscribe(listener); return () => { a(); b(); }; },
-    version: () => store.version() + extras.version(),
-  };
+  const briefLive = chatSource(store, extras);
   const briefDeps: BriefDeps = {
     signOff: agentId => void inbox.signOff([agentId]), openNext,
     openAgent: agentId => client.openScreen({ screenId: OVERVIEW, params: { next: newOneShot(), open: agentId } }),

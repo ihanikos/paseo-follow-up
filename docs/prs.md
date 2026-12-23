@@ -849,15 +849,18 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
     view is under 416 px: the panel's least width (`PANEL_MIN`, 400) and an 8 px gap on each side. A view that gets that
     narrow later keeps the panel inside, 16 px narrower than itself, so it keeps its state. A view that is hidden but
     kept mounted (another tab in front) hides the panel inside it; one in a `Layer` or a sheet, which would stay over
-    what is shown next, closes, also when the chat row it came from was scrolled off first. `tests/pr-beside-web.test.ts` has the whole table: how it opened, by what happens next.
+    what is shown next, closes, also when the chat row it came from was scrolled off first. Paseo 0.22 suspends a
+    workspace that is left: React lets go of what it drew but never touches a `Layer`, so `PanelBox` hides its own. Known
+    limit: a panel inside such a workspace's view closes too, and isn't there on the way back. `tests/pr-beside-web.test.ts` has the whole table: how it opened, by what happens next.
     A chat's panel is beside the chat and not one row, because Paseo drops a long chat's rows (over 100 items, all but the
     newest 20 to 60 and the ones near what is read). `withPrPanel` gives each chat row a host, and also what outlives the
     rows: the composer's item (Paseo 0.20+) and Follow-up's sidebar rows. `openPanel` takes the nearest of those to draw
     it (`drawerFor`), so nothing in it starts over; when what draws it goes while the chat is still on screen, `handOn`
     gives it to another, else it closes. `Open.beside` is the chat's scroller: once that is hidden or gone, so is the panel.
     A workspace's PR that a brief opens is such a panel too (`openWorkspacePr`): the panel alone knows it is open, and it
-    reads its workspace itself, so it says what is true now while the brief's row is gone, and a row that comes back
-    neither opens it again nor takes another PR's place. The brief keeps its own sheet only with the setting off.
+    reads its workspace itself, again each time the list's copy changes (`chatSource`'s `revisionOf`, invariant 290), so it
+    says what is true now while the brief's row is gone, and a row that comes back neither opens it again nor takes another
+    PR's place. A PR or a workspace that isn't there any more is read once more, and then the panel closes and says why. The brief keeps its own sheet only with the setting off.
   - **Sheet**: under 760 px, and on a phone, the host's modal over the view.
 
   The view under it never unmounts. Close, Esc and the browser's Back each put back the scrolls the panel's own layout
