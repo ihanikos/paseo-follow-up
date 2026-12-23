@@ -1,1 +1,1 @@
-- With a big install, Follow-up's sidebar row and What's new no longer redraw on every update, so both stay smooth.
+- Follow-up's sidebar row, and What's new while it's open, no longer redraw on every update, only when the count moves.
