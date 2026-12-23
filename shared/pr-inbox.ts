@@ -13,7 +13,7 @@ import { RERUN_DONE, RERUN_RUNNING, RERUN_SHORT, rerunBlock } from "./rerun-chec
 import { z } from "zod";
 import { realPrError } from "./pr-error";
 import { PAGE } from "./paged";
-import { changeNoun, copyLinks, forgeOf, prKeyOf, type ChangeNoun, type Forge, refOf, prRef } from "./forge";
+import { changeNoun, copyLinks, forgeOf, isGithubRepo, prKeyOf, repoOfKey, type ChangeNoun, type Forge, refOf, prRef } from "./forge";
 import { baseMergedStatus } from "./pr-actions";
 import { waitingOnWords } from "./pr-ownership";
 import { hasReviewers, reviewerConfig, reviewerConfigSchema, type ReviewerConfig } from "./reviewers";
@@ -173,6 +173,8 @@ export const prInboxViewSchema = lazySchema(() => z.object({
   reading: z.boolean().optional(),
   /** Merged over several hosts, while one reads: the PRs whose row comes from a host that is reading (mergeInboxViews). */
   readingKeys: z.array(z.string()).optional(),
+  /** Merged over several hosts: each GitHub PR whose row's host waits for GitHub's limit, and until when (`githubHeld`). */
+  waits: z.record(z.string(), z.number()).optional(),
   /** The worker's boot (PrInbox.boot): a page batch queued under another boot settles as unconfirmed (invariant 871). */
   boot: z.string().optional(),
   /** The reply's place in each worker's order, by boot: a page never draws an older reply over a newer (`olderView`). */
@@ -516,9 +518,11 @@ export function wordOf(p: InboxPr, section: SectionId, parent: InboxPr | null, n
   if (!p.canMerge && p.decision === "approved") return { text: "Waits on maintainers", tone: "muted" };
   if (p.decision === "changes" && p.answered) return { text: waitingOnWords(reviewerOf(p, "changes") ?? ""), tone: "muted" };
   const waiting = p.reviewers.filter(r => r.state === "waiting").map(firstName);
+  const merge = mergeGlyph(p);
+  // As the head: with no review required, only its base holds it (up to date it would be Ready), whoever was asked.
+  if (behindOnly(p)) return { text: merge.words, tone: merge.tone };
   const why = waiting.length ? `Waiting on ${waiting.slice(0, 2).join(", ")}` : blockReason(p);
   if (why || p.decision === "required" || p.mergeable === "clean") return { text: why ?? "Waiting on review", tone: "muted" };
-  const merge = mergeGlyph(p);
   return { text: merge.words, tone: merge.tone };
 }
 
@@ -783,6 +787,13 @@ const blockedByOf = (p: InboxPr) => p.blockedBy ?? (p.mergeable === "blocked" &&
  * row as every version sends it: a real blocker carries `blockedBy` (on an older GitLab host, unless `blockedByOf` says). `mergeable` stays "blocked", so nothing offers a merge.
  */
 export const mergeUnknown = (p: InboxPr) => p.mergeable === "blocked" && !blockedByOf(p);
+/** Behind its base, and no review it still needs comes first: what the row and the head say. */
+const behindOnly = (p: InboxPr) => p.mergeable === "behind" && p.decision !== "required";
+/** GitHub's limit holds this PR's row until the reset: a read that is out asks GitLab only and brings nothing new for it. */
+export function githubHeld(v: Pick<PrInboxView, "waitUntil" | "waits">, key: string, now: number): boolean {
+  const until = v.waits ? v.waits[key] : isGithubRepo(repoOfKey(key)) ? v.waitUntil : null;
+  return !!until && until > now;
+}
 /** The merge is blocked by the review alone (GitHub's BLOCKED with a review decision that explains it). */
 export const reviewBlocks = (p: InboxPr) => p.mergeable === "blocked" && (p.decision === "changes" || p.decision === "required") && p.blockedBy !== UNEXPLAINED;
 export function reviewGlyph(p: InboxPr, me: readonly string[] = []): Glyph {
@@ -1100,7 +1111,7 @@ export function mergeState(r: Row, now = Date.now(), refreshing = false): { text
   if (reviewBlocks(p)) return { text: reviewWords(p, r.me), tone: "muted" };
   // Behind its base, said as the merge icon says it; a review it still needs comes first (below).
   const merge = mergeGlyph(p);
-  if (p.mergeable === "behind" && p.decision !== "required") return { text: merge.words, tone: merge.tone };
+  if (behindOnly(p)) return { text: merge.words, tone: merge.tone };
   const why = blockReason(p);
   if (why) return { text: why, tone: "muted" };
   if (p.checks.state === "running") return { text: "Checks running", tone: "muted" };

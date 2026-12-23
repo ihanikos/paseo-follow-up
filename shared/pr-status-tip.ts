@@ -6,6 +6,7 @@
  * make it so when hovering on this it says what they are".
  */
 import { english, type Tr } from "./i18n";
+import { refOf } from "./forge";
 import { blockReason, mergeUnknown, type Glyph, type InboxPr } from "./pr-inbox";
 
 const isMe = (login: string, me: readonly string[]) => me.some(l => l.replace(/^@/, "").toLowerCase() === login.replace(/^@/, "").toLowerCase());
@@ -37,6 +38,8 @@ export function statusTip(g: Glyph, p: InboxPr, me: readonly string[] = [], t: T
     return t("prs.tipReviewNotNeeded");
   }
   if (p.inQueue) return t("prs.tipMergeQueued");
+  // As the icon (mergeGlyph): a merge would land in a merged PR's branch, whatever GitHub calls it (invariant 1014).
+  if (p.baseMerged && (!p.draft || p.mergeable === "conflicts")) return t("prs.baseMerged.status", { pr: refOf(p.repo, p.baseMerged.number) });
   if (p.mergeable === "conflicts") return t("prs.tipMergeConflicts", { base });
   if (p.draft) return t("prs.tipMergeDraft");
   if (p.autoMerge) return t("prs.tipMergeAuto");

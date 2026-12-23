@@ -1,3 +1,4 @@
+import { isGithubRepo } from "./forge";
 import { prKey, type PrInboxView } from "./pr-inbox";
 
 /**
@@ -52,6 +53,7 @@ export function mergeInboxViews(views: readonly HostView[], lead: string | null,
     ...(Object.keys(reviews).length || v.reviews ? { reviews } : {}),
     reading: ordered.some(x => x.view.reading) || undefined,
     ...(ordered.some(x => x.view.reading) ? { readingKeys: [...rows].filter(([, r]) => ordered.some(x => x.hostId === r.hostId && x.view.reading)).map(([key]) => key) } : {}),
+    waits: Object.fromEntries([...rows].flatMap(([key, r]) => { const until = ordered.find(x => x.hostId === r.hostId)!.view.waitUntil; return until && isGithubRepo(r.pr.repo) ? [[key, until]] : []; })),
     // Any host restarting shows as a new boot: a batch queued before it settles as unconfirmed (invariant 871).
     boot: mergedBoot(ordered.map(x => ({ hostId: x.hostId, boot: x.view.boot }))),
     turn: Object.assign({}, ...ordered.map(x => x.view.turn ?? {})),
