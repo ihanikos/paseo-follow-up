@@ -517,17 +517,17 @@ test("a view that goes away with no other screen opening takes the panel's histo
  * ones pushed up, is dropped. `row`: a card of Follow-up's in it; `stays`: the composer's item, which outlives them.
  */
 async function longChat(page: Page, panel: typeof import("../client/pr-panel"), stays: boolean) {
-  const at = { left: 300, width: 800, hidden: false };
+  const at = { left: 300, width: 800, hidden: false, /** The chat goes as another host is found for its panel. */ leaves: false };
   const node = (parentElement: unknown, more: object = {}) => ({ ...rootOf([], at), parentElement, ...more });
   const inside = (n: { parentElement?: unknown } | null | undefined, of: unknown): boolean => !!n && (n === of || inside(n.parentElement as never, of));
-  const tab: object = node(null, { contains: (n: never) => inside(n, tab) }), chat: object = node(tab, { scrolls: true, contains: (n: never) => inside(n, chat), querySelectorAll: () => page.found });
+  const tab: object = node(null, { contains: (n: never) => { if (at.leaves) at.hidden = true; return inside(n, tab); } }), chat: object = node(tab, { scrolls: true, contains: (n: never) => inside(n, chat), querySelectorAll: () => page.found });
   (globalThis as { getComputedStyle?: unknown }).getComputedStyle = (n: { scrolls?: boolean }) => ({ display: "block", overflowY: n.scrolls ? "auto" : "visible" });
   const host = async (frame: object, kind: "chat" | "stays", more: unknown = null) => {
     let r!: Rendered;
     await act(async () => { r = create(createElement("View", null, createElement(panel.PrPanelHost, { theme, kind }), more as never), { createNodeMock: (el: { props: { testID?: string; style?: { display?: string } } }) => el.props.style?.display === "none" ? { parentElement: frame }
       : el.props.testID === "follow-up-pr-panel" ? { getClientRects: () => [1], contains: (n: unknown) => n === "in the panel", compareDocumentPosition: () => 0, focus() { page.focused++; }, addEventListener() {}, removeEventListener() {} } : null }); });
     let on = true;
-    return { bodies: () => on ? r.root.findAll(n => n.props.testID === "pr-body").length : 0, unmount: (then?: () => void) => act(async () => { on = false; r.unmount(); then?.(); }) };
+    return { bodies: () => on ? r.root.findAll(n => n.props.testID === "pr-body").length : 0, unmount: () => act(async () => { on = false; r.unmount(); }) };
   };
   const composer = stays ? await host(node(tab), "stays") : null;
   return { at, composer, compose: () => host(node(tab), "stays"), row: async (more?: unknown) => { const frame: object = node(chat, { contains: (n: never) => inside(n, frame) }); return { ...await host(frame, "chat", more), link: Object.assign(control(), { parentElement: frame as never }) }; } };
@@ -580,7 +580,7 @@ test("a PR handed on as its chat goes doesn't stay over the next screen", async 
     const { at, compose, row } = await longChat(page, panel, false), card = await row();
     page.fire("pointerdown", { target: card.link }); await open(panel);
     const other = await compose(); // what stays: here only once the PR is open
-    await card.unmount(() => { at.hidden = true; }); assert.equal(panel.prOpen(), false);
+    at.leaves = true; await card.unmount(); assert.deepEqual([at.hidden, panel.prOpen()], [true, false]);
     await other.unmount(); delete (globalThis as { getComputedStyle?: unknown }).getComputedStyle;
   });
 });
