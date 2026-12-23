@@ -233,6 +233,16 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
       check(JSON.stringify(now) === JSON.stringify(before), `${width} px reset the panel: ${JSON.stringify({ before, now })}`);
       if (!dock) await shoot.now("pr-in-place-narrow", page, "light");
     }
+    // Across Paseo's 768 px breakpoint the view is built anew: the workspace's PR it had open is open in the new one, both ways.
+    await page.keyboard.press("Escape"); await panelOf(page).waitFor({ state: "hidden" });
+    const row = visible(page.getByRole("button", { name: new RegExp(`^Pull request #${PR}:.*Open details$`) }));
+    if (!await row.isVisible()) await visible(page.getByText("Pull requests", { exact: true })).click();
+    await row.click(); await visible(page.getByTestId("follow-up-pr-panel-body")).waitFor({ timeout: 15_000 });
+    for (const width of [700, 1440]) {
+      await page.setViewportSize({ ...SHORT, width });
+      await visible(page.getByRole("button", { name: `Open example/app #${PR} in Pull requests` })).waitFor({ timeout: 15_000 }).catch(() => { throw new Error(`${width} px: the view was built anew without its PR`); });
+      await page.waitForTimeout(700);
+    }
     results.push({ shot: "resized", ok: true });
   }, { noWide: true });
 
