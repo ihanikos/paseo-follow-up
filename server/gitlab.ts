@@ -562,6 +562,16 @@ export class Gitlab {
     return cadence(last?.snapshot, realError(p.error) || realError(last?.error), this.changedAt.get(p.key) ?? null, this.now()) !== "idle";
   }
 
+  /** Drops what is remembered of every merge request no longer tracked (`Github.keepTracked`, which never calls it during a read). */
+  keep(tracked: () => ReadonlySet<string>): void {
+    for (const key of this.last.keys()) if (!tracked().has(key)) {
+      this.last.delete(key); this.prints.delete(key); this.changedAt.delete(key); this.seenAt.delete(key); this.closedAt.delete(key);
+      this.readAt.delete(key); this.full.delete(key);
+    }
+  }
+  /** How many merge requests are remembered, for tests. */
+  held(): number { return this.last.size; }
+
   /** The same contract as `Github.observe`: every PR gets an observation; a failed read never blanks a known one. */
   async observe(prs: Pr[], o: { background?: boolean; fresh?: Set<string>; hot?: Set<string>; watched?: ReadonlyMap<string, number>; action?: boolean } = {}): Promise<Map<string, Observation>> {
     const result = new Map<string, Observation>();
