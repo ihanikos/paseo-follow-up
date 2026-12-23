@@ -24,7 +24,7 @@ import { TurnBusy, type SendHandle } from "../shared/send-behavior";
 import { sendToAgent } from "./worker-send";
 import { lazySchema } from "../shared/lazy-schema";
 import type { LinearIssue } from "../shared/linear-issues";
-import { mayBeSame } from "../shared/linear-queue";
+import { issueOrg, mayBeSame } from "../shared/linear-queue";
 import { assistantStart, handedOver, Refused } from "../shared/errors";
 import { resolveAgentPick, type Catalog } from "../shared/agent-settings";
 import { holderOf } from "../shared/issue-workspace";
@@ -353,10 +353,12 @@ export class DispatchService {
     if (source.kind === "linear" && source.key) {
       // A link names its organization; another one's issue with the same key isn't it. A typed key takes the first.
       const same = (i: LinearIssue) => mayBeSame(i, { key: source.key!, url: source.url });
+      // A listed one with no link isn't known to be the link's: the link stays as it was given.
+      const inList = (i: LinearIssue) => same(i) && (!source.url || !!issueOrg(i.url));
       // No action renders the description (`{body}`): the open list's row has the key, title and url the agent needs,
       // and the agent reads the issue itself. No extra get_issue.
       if (o.body === false) {
-        const listed = (await this.d.linear.list({ limit: LIST_SHOWN }).catch(() => null))?.issues.find(same);
+        const listed = (await this.d.linear.list({ limit: LIST_SHOWN }).catch(() => null))?.issues.find(inList);
         if (listed) return linearSource(listed);
       }
       // The list carries no description: a pasted key is read once (one get_issue), with it.
@@ -366,7 +368,7 @@ export class DispatchService {
       // Another organization's server says nothing about a link: only one that lists the link's own can.
       if (issue === null && (!source.url || await (this.d.linear.reads?.(source.key, source.url).catch(() => false) ?? true))) return { ...source, read: false, state: "Not found in Linear" };
       // Linear couldn't be read: the open list's row (already cached by the dialog) still gives the title.
-      const listed = (await this.d.linear.list({ limit: LIST_SHOWN }).catch(() => null))?.issues.find(same);
+      const listed = (await this.d.linear.list({ limit: LIST_SHOWN }).catch(() => null))?.issues.find(inList);
       return listed ? { ...linearSource(listed), read: false } : source;
     }
     if ((source.kind === "issue" || source.kind === "pr") && source.repo && source.number && this.d.github) {
@@ -412,7 +414,9 @@ export class DispatchService {
     const title = input.title?.trim() || `${titleFor(source)}${also.length ? ` +${also.length}` : ""}`;
     const repo = source.repo ?? project?.repo ?? project?.name ?? "";
     // `{why}` (an-action-is-data): a Compass suggestion's quote, who and date; empty for anything else.
-    const why = source.key ? (await this.d.compass?.().catch(() => []) ?? []).find(x => mayBeSame(x, { key: source.key!, url: source.url }))?.why ?? "" : "";
+    // The issue's own ask, else the only one that can be about it.
+    const asks = source.key ? (await this.d.compass?.().catch(() => []) ?? []).filter(x => mayBeSame(x, { key: source.key!, url: source.url })) : [];
+    const why = (asks.find(x => source.url && issueOrg(x.url) === issueOrg(source.url)) ?? (asks.length === 1 ? asks[0] : null))?.why ?? "";
     const ask = askedKeys(source, also);
     const gate = await this.d.gate?.(actor, ask, input.asked, workOf(title, source, input.context)).catch(error => { blockers.push(errorLine(error)); return null; });
     if (gate?.refusal) blockers.push(gate.refusal);
