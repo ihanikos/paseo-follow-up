@@ -1,0 +1,1 @@
+- What's new no longer comes back after you close it when Follow-up runs on two machines with different versions. Once closed, it stays closed on that device.

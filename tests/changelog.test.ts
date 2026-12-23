@@ -121,12 +121,12 @@ test("what's new: shows once, after an update, from the device's record or the d
   const newDevice = whatsNew({ ...base, deviceSeen: null, previous: "1.5.0" });
   assert.ok(newDevice.show && newDevice.notes.length === 2);
   assert.deepEqual(whatsNew({ ...base, deviceSeen: "2.1.0", previous: "1.5.0" }), { show: false, reason: "seen", record: null }, "once per device per version");
-  assert.deepEqual(whatsNew({ ...base, installed: "1.5.0", deviceSeen: "2.1.0", previous: null }), { show: false, reason: "older", record: "1.5.0" }, "a rollback shows nothing and lowers the record");
-  assert.deepEqual(whatsNew({ ...base, installed: "1.4.0-beta.14", deviceSeen: "1.4.0-beta.12", previous: "1.4.0-beta.13", notes }), { show: false, reason: "prerelease", record: "1.4.0-beta.14" }, "a beta is recorded quietly");
+  assert.deepEqual(whatsNew({ ...base, installed: "1.5.0", deviceSeen: "2.1.0", previous: null }), { show: false, reason: "older", record: null }, "a rollback shows nothing and leaves the mark (closed-notes-stay-closed)");
+  assert.deepEqual(whatsNew({ ...base, installed: "1.4.0-beta.14", deviceSeen: "1.4.0-beta.12", previous: "1.4.0-beta.13", notes }), { show: false, reason: "prerelease", record: null }, "a beta is quiet and leaves the mark");
 });
 
 test("what's new: no popup on first install, and never on top of onboarding", () => {
-  assert.deepEqual(whatsNew({ installed: "1.4.0-beta.14", deviceSeen: null, previous: null, onboarding: false, notes }), { show: false, reason: "first-run", record: "1.4.0-beta.14" });
+  assert.deepEqual(whatsNew({ installed: "1.4.0-beta.14", deviceSeen: null, previous: null, onboarding: false, notes }), { show: false, reason: "first-run", record: null });
   assert.deepEqual(whatsNew({ installed: "1.4.0-beta.14", deviceSeen: "1.4.0-beta.10", previous: "1.4.0-beta.13", onboarding: true, notes }), { show: false, reason: "onboarding", record: null }, "nothing recorded, so it shows once onboarding ends");
   assert.equal(LEGACY_BASELINE, "1.4.0-beta.22");
 });
@@ -226,7 +226,7 @@ test("any rc carries its version's notes: minor rc, major rc and patch rc; a pat
   assert.ok(at("2.6.0-rc.0", "2.6.0-beta.6").show, "from a beta of it too");
   assert.deepEqual(at("2.6.0-rc.1", "2.6.0-rc.0"), { show: false, reason: "no-notes", record: "2.6.0-rc.1" }, "a later rc doesn't pop again");
   assert.deepEqual(at("2.6.0", "2.6.0-rc.1"), { show: false, reason: "no-notes", record: "2.6.0" }, "nor the final release");
-  assert.deepEqual(at("2.6.0-beta.6", "2.5.1"), { show: false, reason: "prerelease", record: "2.6.0-beta.6" }, "a beta stays quiet");
+  assert.deepEqual(at("2.6.0-beta.6", "2.5.1"), { show: false, reason: "prerelease", record: null }, "a beta stays quiet");
   const patch = at("2.5.1", "2.5.0");
   assert.ok(patch.show && patch.notes.map(n => n.version).join() === "2.5.1", "a patch shows its own notes");
   assert.deepEqual(notesFeed(notes, "2.6.0-rc.0").map(n => [n.version, n.installed]), [["2.6.0", true], ["2.5.1", false], ["2.5.0", false]], "the feed marks 2.6.0 installed on its rc");
@@ -405,7 +405,7 @@ test("what's new: 1.x to 2.0.0-rc.0 shows 2.0's notes once; later rcs and 2.0.0 
   assert.deepEqual(at("2.0.0-rc.1", "2.0.0-rc.0"), { show: false, reason: "no-notes", record: "2.0.0-rc.1" });
   assert.deepEqual(at("2.0.0", "2.0.0-rc.1"), { show: false, reason: "no-notes", record: "2.0.0" }, "the final 2.0.0 doesn't pop again");
   assert.ok(at("2.0.0", "1.4.0-beta.32").show, "but someone skipping the rc still sees 2.0 once");
-  assert.deepEqual(at("2.0.0-beta.1", "1.4.0-beta.32"), { show: false, reason: "prerelease", record: "2.0.0-beta.1" }, "a beta of 2.0 stays quiet");
+  assert.deepEqual(at("2.0.0-beta.1", "1.4.0-beta.32"), { show: false, reason: "prerelease", record: null }, "a beta of 2.0 stays quiet");
   assert.equal(notesVersion("2.0.0-rc.3"), "2.0.0"); assert.equal(notesVersion("2.0.0-beta.1"), "2.0.0-beta.1"); assert.equal(notesVersion("2.1.0-rc.0"), "2.1.0");
   assert.equal(announcesUpdate("2.0.0-rc.0", "2.0.0"), true); assert.equal(announcesUpdate("1.4.0-beta.32", "2.0.0-rc.0"), false);
   assert.equal(recentUpdate({ version: "2.0.0-rc.0", previous: "1.4.0-beta.32", updatedAt: 1, notes: majors }, 2), true, "Home's Updated to 2.0.0-rc.0 · What's new line");

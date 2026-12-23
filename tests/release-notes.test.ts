@@ -12,7 +12,7 @@ test("versions: a fresh install has no previous version, so What's new stays qui
   const store = new VersionsStore(await dir(), () => 1000);
   const file = await store.started("1.4.0-beta.21", false);
   assert.deepEqual(file, { running: "1.4.0-beta.21", previous: null, startedAt: null });
-  assert.deepEqual(whatsNew({ installed: "1.4.0-beta.21", deviceSeen: null, previous: file.previous ?? null, onboarding: false, notes: [] }), { show: false, reason: "first-run", record: "1.4.0-beta.21" });
+  assert.deepEqual(whatsNew({ installed: "1.4.0-beta.21", deviceSeen: null, previous: file.previous ?? null, onboarding: false, notes: [] }), { show: false, reason: "first-run", record: null });
 });
 
 test("versions: an existing install's first version with notes starts from the legacy baseline", async () => {
