@@ -167,7 +167,7 @@ test("a Cmd-click on Needs you's Open, a brief's Open PR and a row's PR chip ope
     // A chip draws once its line is measured.
     await act(async () => { for (const n of r.root.findAll(x => typeof x.type === "string" && typeof x.props.onLayout === "function")) n.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 800, height: 24 } } }); });
     // The control itself, as the app presses it: every layer between it and the link has to hand the press on.
-    const at = () => { const n = r.root.findAll(x => typeof x.type === "string" && typeof x.props.onPress === "function" && label.test(String(x.props.accessibilityLabel ?? "")))[0]; assert.ok(n, `${name} draws its control`); return n; };
+    const at = () => { const n = r.root.findAll(x => x.type === "Pressable" && label.test(String(x.props.accessibilityLabel ?? ""))); assert.equal(n.length, 1, `${name} draws its control`); return n[0]!; };
     const before = opened.length;
     await act(async () => { at().props.onPress({ nativeEvent: { button: 0, metaKey: true } }); });
     assert.equal(opened.length, before + 1, name); assert.match(opened.at(-1)!, /\/142$/, name); assert.equal(panels(r).length, 0, `${name}: the browser's`);

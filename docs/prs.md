@@ -845,7 +845,9 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   - **Floating**: a surface with no room of its own (the side panel, a chat card, the pill's popover, the sidebar)
     mounts `PrPanelHost` (every chat row gets one from `withPrPanel`), which draws the panel in a `Layer` beside what
     was pressed (`floatPlace`), with no dim: the view under it stays live. A `KeyboardRoom` too narrow to dock in floats
-    it inside itself, or beside itself in a `Layer` when the window has the room there.
+    it inside itself; in a `Layer` instead, beside itself when the window has the room there, or over the page when the
+    view is too narrow for the panel's least width (`PANEL_MIN`). A view that gets that narrow later keeps the panel
+    inside, as wide as the view, so it keeps its state.
   - **Sheet**: under 760 px, and on a phone, the host's modal over the view.
 
   The view under it never unmounts. Close, Esc and the browser's Back each put back the scrolls the panel's own layout

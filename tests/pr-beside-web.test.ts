@@ -142,6 +142,24 @@ test("a resize keeps the open PR as it is: its tab, scroll and focus", async () 
   });
 });
 
+test("a panel is never opened narrower than its least width; a surface that gets narrower later keeps it whole", async () => {
+  await onPage(async (_page, copy) => {
+    let mounts = 0; const widths: number[] = [];
+    function Body({ width }: { width: number }) { useEffect(() => { mounts++; }, []); widths.push(width); return null; }
+    const draw = (p: { width: number }) => createElement(Body, { width: p.width });
+    const layers = (view: Rendered) => view.root.findAll(n => n.type === "Modal").length;
+    const small = await copy([], { left: 0, width: 300 });
+    await act(async () => { small.panel.openPanel({ label: "Pull request #142", draw }); });
+    assert.equal(layers(small.view), 1, "over the page, not squeezed into a 300 px view");
+    await act(async () => { small.panel.closePanel(); }); await tick();
+    const wide = await copy([], { left: 0, width: 1160 }); mounts = 0;
+    await act(async () => { wide.panel.openPanel({ label: "Pull request #142", draw }); });
+    await wide.resize(300);
+    assert.deepEqual([mounts, wide.shown(), layers(wide.view)], [1, 1, 0], "the same panel, inside its view");
+    assert.equal(widths.at(-1), 284, "as wide as the view allows");
+  });
+});
+
 test("a panel opened beside a narrow surface stays beside it, whatever width that surface gets", async () => {
   await onPage(async (_page, copy) => {
     let mounts = 0, unmounts = 0;

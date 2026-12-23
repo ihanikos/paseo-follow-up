@@ -282,7 +282,9 @@ function arrange(o: Open, view: number, was: Placed | null): Pick<Placed, "layer
     const own = (b: Rect) => ({ left: b.left - f.left, right: b.right - f.left });
     const dock = dockPlace(f.width, column ? own(column) : null);
     if (dock) return { layer: false, dock };
-    if (was || !besidePlace(f, view)) return { layer: false, float: floatPlace(boxes.map(own), f.width) };
+    // Opened in a surface narrower than the panel, it goes over the page; one that gets so narrow later keeps it, as wide as it is.
+    const float = floatPlace(boxes.map(own), f.width);
+    if (was || (float.width >= PANEL_MIN && !besidePlace(f, view))) return { layer: false, float };
   }
   return { layer: true, float: floatPlace(boxesOf(o.opener, null), view) };
 }
