@@ -1,3 +1,4 @@
+import { checkedText } from "./ask-text";
 import { clipText } from "./clip-text";
 import { realPrError } from "./pr-error";
 import { joinedAsks, joinedAskError, QUESTIONS_CONTEXT_ERROR, QUESTIONS_LINKS_ERROR } from "./one-ask";
@@ -79,6 +80,8 @@ export const briefSchema = lazySchema(() => z.object({
   mono: z.string().nullable().default(null),
   /** An Action's one-line command the developer runs (`ask-to-run-shows-the-command`): Copy and Open in terminal. */
   command: z.string().nullable().default(null),
+  /** What the developer sends or pastes, whole (an-ask-carries-its-text): drawn with Copy. */
+  text: z.string().nullable().optional(),
   facts: z.array(briefFactSchema).default([]),
   /** The PR whose state `facts` shows: one the brief references (its review's PR or a PR it links). Null: no PR facts. */
   factsPr: z.string().nullable().default(null),
@@ -145,6 +148,8 @@ export type NeedsYouCall = {
   links?: { label: string; url?: string; path?: string; pr?: string; card?: string }[];
   /** kind action only: the one line the developer runs (shared/terminal-command.ts). */
   command?: string;
+  /** What the developer sends or pastes, whole. */
+  text?: string;
 };
 /** What the bridge records after a valid call; the turn end reads the newest one for the turn. */
 export type NeedsYouRecord = { at: number; turnId: string | null; call: NeedsYouCall; questionIds?: string[];
@@ -207,7 +212,13 @@ export function validateNeedsYou(input: NeedsYouCall, resolvePr: (ref: string) =
   let command = input.command !== undefined ? checkedCommand(input.command) : undefined;
   let context = input.context;
   if (command === undefined && input.kind === "action") { const found = commandFromContext(context); if (found) { command = found.command; context = found.context ?? undefined; } }
-  if ((input.context?.length ?? 0) > 400) throw new Error("Keep context to 400 characters: only what's needed to decide or act.");
+  // an-ask-carries-its-text: on a question's own card, never on a call that only points at one.
+  const text = checkedText(input.text);
+  if (text && input.kind === "done") throw new Error("text is for an ask: something the developer sends or pastes. A done turn asks nothing.");
+  // One text, one card: on two it would show, and go to Telegram or Slack, twice.
+  if (text && decisions.length > 1) throw new Error("text goes with one decision, and this call has " + decisions.length + ". Ask the one it belongs to with ask_question and text, then point at it here: questions=[\"Q…\"], with the others in decisions.");
+  if (text && questions.length && !decisions.length) throw new Error("questions show each question's own card, so this call's text would show nowhere. Put it on the question: ask_question with text and supersedes=\"Q…\", or update_obligation with text for a task's card.");
+  if ((input.context?.length ?? 0) > 400) throw new Error("Keep context to 400 characters: only what's needed to decide or act. A text they send or paste goes in text.");
   const links = input.links ?? [];
   if (links.length > 4) throw new Error("Give at most 4 links.");
   const checked = links.map((l, i) => {
@@ -217,7 +228,7 @@ export function validateNeedsYou(input: NeedsYouCall, resolvePr: (ref: string) =
     if (l.url !== undefined && !/^https?:\/\//i.test(l.url)) throw new Error(`links[${i}].url must be an http(s) link.`);
     return l.pr !== undefined ? { ...l, pr: resolvePr(l.pr) } : l;
   });
-  return { ask, kind: input.kind, ...(decisions.length ? { decisions } : {}), ...(questions.length ? { questions: [...new Set(questions)] } : {}), ...(context?.trim() ? { context: context.trim() } : {}), ...(input.links ? { links: checked } : {}), ...(command ? { command } : {}) };
+  return { ask, kind: input.kind, ...(decisions.length ? { decisions } : {}), ...(questions.length ? { questions: [...new Set(questions)] } : {}), ...(context?.trim() ? { context: context.trim() } : {}), ...(input.links ? { links: checked } : {}), ...(command ? { command } : {}), ...(text ? { text } : {}) };
 }
 
 // ---------- sources and precedence (section 5) ----------
@@ -242,7 +253,7 @@ export type BriefSources = {
   /** S6 extraction is out of scope (Phase 2); kept so the precedence reads like the design. */
   extracted?: null;
 };
-export type BriefContent = Pick<Brief, "source" | "kind" | "ask" | "askedAt" | "slim" | "decisions" | "context" | "mono" | "command" | "facts" | "factsPr" | "links" | "moves" | "also" | "sourceLine">;
+export type BriefContent = Pick<Brief, "source" | "kind" | "ask" | "askedAt" | "slim" | "decisions" | "context" | "mono" | "command" | "text" | "facts" | "factsPr" | "links" | "moves" | "also" | "sourceLine">;
 
 const line = (text: string, max = 140) => { const t = text.replace(/\s+/g, " ").trim(); return t.length > max ? `${t.slice(0, max - 1)}…` : t; };
 const letter = (i: number) => String.fromCharCode(65 + i);
@@ -254,9 +265,9 @@ export const NO_ASK_LINE = "See its last message";
 /** The finish detail Follow-up writes for a turn that ended while it was offline: its own note, never the agent's words. */
 export const OFFLINE_FINISH = "Finished while Follow-up was offline";
 
-function fromAgent(call: NeedsYouCall): Pick<BriefContent, "kind" | "ask" | "decisions" | "context" | "links" | "command"> {
+function fromAgent(call: NeedsYouCall): Pick<BriefContent, "kind" | "ask" | "decisions" | "context" | "links" | "command" | "text"> {
   return {
-    kind: call.kind, ask: line(call.ask), context: call.context ?? null, command: call.kind === "action" ? call.command ?? null : null,
+    kind: call.kind, ask: line(call.ask), context: call.context ?? null, command: call.kind === "action" ? call.command ?? null : null, ...(call.text ? { text: call.text } : {}),
     decisions: (call.decisions ?? []).map((d, i) => ({ id: `D${i + 1}`, question: d.question, options: (d.options ?? []).map((o, j) => ({ letter: letter(j), label: o.label, consequence: o.consequence ?? null })), recommend: d.recommend !== undefined && d.options?.length ? letter(d.recommend) : null, chosen: null, words: null })),
     links: (call.links ?? []).map(l => ({ label: l.label, url: l.url ?? null, path: l.path ?? null, pr: l.pr ?? null, ...(l.card ? { card: l.card } : {}) })),
   };

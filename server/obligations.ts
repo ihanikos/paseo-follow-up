@@ -9,6 +9,7 @@ import { currentQuestion } from "../shared/questions";
 import { RECHECK_DAYS } from "../shared/task-due";
 import { linksFor, pointsAtLinks, pointsOutside } from "../shared/points-at";
 import { ASK_LINKS_MAX, askLinksFor, linksStillAsked } from "../shared/ask-links";
+import { checkedText } from "../shared/ask-text";
 import { resolveTask, sameTask, similarLines, similarOpen, tasksListed } from "../shared/task-dup";
 import { dropEvidence } from "../shared/still-needed";
 
@@ -41,6 +42,8 @@ type Update = {
   touches?: string[];
   /** What a blocked ask is about, on its card (an-ask-carries-what-it-points-at). [] clears them; left out keeps them while the ask stays. */
   links?: Obligation["links"];
+  /** What the developer sends or pastes for the ask (an-ask-carries-its-text). "" clears it; left out keeps it while the ask stays. */
+  text?: string;
   /** False with agent cards off: the refusal then never says to show one. */
   canShow?: boolean;
   /** An upstream issue or PR link it waits for (working-means-something-is-moving); null clears, left out keeps. */
@@ -127,13 +130,18 @@ function applyUpdate(w: Workspace, input: Update): Obligation {
   if (input.links?.length && (!ask || pointed)) throw new Error("links go with a blocked task's own ask (status=blocked, ask); a question asked with ask_question has its own.");
   // Only an agent's new ask is read for a pointer: a status write on the same ask is never refused.
   const sameAsk = !!ask && existing?.status === "blocked" && existing.ask === ask;
+  const givenText = checkedText(input.text);
+  if (givenText && (!ask || pointed)) throw new Error("text goes with a blocked task's own ask (status=blocked, ask); a question asked with ask_question has its own.");
+  const text = !ask || pointed ? undefined : givenText !== undefined ? givenText || undefined : sameAsk ? existing?.text : undefined;
   // an-ask-shows-its-links: what the evidence and the workspace's PRs link answers "links below". The card reads them itself
   // (syncTaskQuestions).
   const allPages = pointsAtLinks(pointsOutside({ question: ask }));
+  // Cleared from the same ask: its words are read again, for the text may have been all they pointed at.
+  const cleared = givenText === "" && !!existing?.text;
   const found = (o: { evidence?: string; note?: string }, given?: Obligation["links"]) => askLinksFor(w, { words: [ask], task: { ...o, afterPrs }, given, allPages });
-  const links = !ask || pointed ? [] : input.links
-    ?? (sameAsk ? existing!.links ?? []
-      : !input.caller ? existing?.links ?? [] : linksFor({ question: ask }, undefined, { cards: w.shownCards ?? [], agentId: input.caller, kept: existing?.links, canShow: input.canShow, found: found({ evidence, note: input.note ?? existing?.note }) }));
+  const read = () => linksFor({ question: ask }, undefined, { cards: w.shownCards ?? [], agentId: input.caller!, kept: existing?.links, canShow: input.canShow, found: found({ evidence, note: input.note ?? existing?.note }), text });
+  if (sameAsk && cleared && !pointed && !input.links && input.caller) read();
+  const links = !ask || pointed ? [] : input.links ?? (sameAsk || !input.caller ? existing?.links ?? [] : read());
   // New evidence on the same ask: what the old one linked stays only while the ask names it or says links are below. Apart
   // from the agent's own links, so the card reads it again each time (a PR that ended since goes).
   const earlier = sameAsk && !pointed && !input.links ? existing!.pastLinks ?? [] : [];
@@ -188,6 +196,7 @@ function applyUpdate(w: Workspace, input: Update): Obligation {
     if (needWithCommand) existing.need = needWithCommand; else delete existing.need;
     if (command) existing.command = command; else delete existing.command;
     if (links.length) existing.links = links; else delete existing.links;
+    if (text) existing.text = text; else delete existing.text;
     if (pastLinks.length) existing.pastLinks = pastLinks; else delete existing.pastLinks;
     if (recheckAt) existing.recheckAt = recheckAt; else delete existing.recheckAt;
     if (finishedAt) existing.finishedAt = finishedAt; else delete existing.finishedAt;
@@ -201,7 +210,7 @@ function applyUpdate(w: Workspace, input: Update): Obligation {
     else if (input.waitsFor && input.waitsFor !== existing.waitsFor?.url) existing.waitsFor = { url: input.waitsFor, at: new Date().toISOString() };
     return existing;
   }
-  const added = { ...record, ...(recheckAt ? { recheckAt } : {}), ...(finishedAt ? { finishedAt } : {}), ...(blockedAt ? { blockedAt } : {}), ...(ask ? { ask } : {}), ...(needWithCommand ? { need: needWithCommand } : {}), ...(command ? { command } : {}), ...(links.length ? { links } : {}), ...(pointed && ask ? { coveredBy: pointed.id } : {}), ...(input.caller ? { createdBy: input.caller } : {}), ...(input.note ? { note: input.note } : {}), ...(input.touches?.length ? { touches: [...new Set(input.touches)] } : {}), ...(input.waitsFor ? { waitsFor: { url: input.waitsFor, at: new Date().toISOString() } } : {}), id: randomUUID(), revision: 0 };
+  const added = { ...record, ...(recheckAt ? { recheckAt } : {}), ...(finishedAt ? { finishedAt } : {}), ...(blockedAt ? { blockedAt } : {}), ...(ask ? { ask } : {}), ...(needWithCommand ? { need: needWithCommand } : {}), ...(command ? { command } : {}), ...(links.length ? { links } : {}), ...(text ? { text } : {}), ...(pointed && ask ? { coveredBy: pointed.id } : {}), ...(input.caller ? { createdBy: input.caller } : {}), ...(input.note ? { note: input.note } : {}), ...(input.touches?.length ? { touches: [...new Set(input.touches)] } : {}), ...(input.waitsFor ? { waitsFor: { url: input.waitsFor, at: new Date().toISOString() } } : {}), id: randomUUID(), revision: 0 };
   w.obligations.push(added); return added;
 }
 

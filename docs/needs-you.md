@@ -849,6 +849,31 @@ it is, whatever the agent linked. No GitHub read is made for it.
   phone draw the same ones; Telegram and Slack write them as links, the rest under the question.
 - Guarded by `tests/ask-shows-its-links.test.ts`.
 
+### A text the developer sends or pastes
+
+`an-ask-carries-its-text` (invariant 1213): `needs_you`, `ask_question` and a blocked task's `update_obligation` take `text`, a message or
+note the developer sends or pastes themselves (`shared/ask-text.ts`).
+
+- **Kept whole.** Line breaks and indents stay; only blank lines around it go. Over 3,000 characters it is refused, with
+  the way out: put it on a card and link the card. It is never cut.
+- **One block.** `CopyText` (`client/copy-text.tsx`), drawn by `BriefBody` and `QuestionBody` where an ask's command goes,
+  while the ask is open. A long text folds after 12 lines behind Show more; Copy text always takes all of it.
+- **It satisfies the rule above** where the words can mean it: "send Dana the note below" with a `text` points at nothing
+  missing. A card the ask names is still linked, and "do these renders look right?" is still refused.
+- **It follows its task.** A status write keeps it, a new `text` replaces it, `""` clears it, and it leaves with the ask.
+  Clearing one the ask points at, with nothing else there, is refused. A task another question already covers is told its
+  text isn't on that question.
+- **Done counts for the text shown.** An answer carries the text its surface drew (`askedText`), so one replaced since is
+  refused and the card shows the new one.
+- **Another text is a changed question.** The same question asked again with a different `text` replaces the open one
+  (`ask_question` and `needs_you` alike), so the card, Telegram and Slack all get the new one; what the repeat leaves out
+  (background, links, PR, task) stays. No `text` given leaves the card, or a replacement's text, as it was.
+- **One decision.** `needs_you` with two decisions refuses it and points to `ask_question`: it belongs on one card.
+- **On Telegram and Slack** it goes as its own message right before the question, so copying it takes nothing else
+  ([channels](channels.md)). If it can't go, the question says it is in Paseo.
+- Follow-up sends none of these: it has no address for them. A send it holds for approval has its own Send (invariant 317).
+- Guarded by `tests/ask-carries-its-text.test.ts`.
+
 ## One Needs you block per surface
 
 `an-open-question-renders-once-per-surface`: the panel and Home's detail pane each draw one "Needs you · N" block

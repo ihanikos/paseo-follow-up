@@ -30,6 +30,8 @@ export const slackText = {
   decision: (name: string, q: { title: string; question: string; options: readonly { letter: string; label: string }[]; recommend?: string | null; /** Linked cards it can't send: named, to open in Paseo. */ cards?: readonly string[]; /** The question with its links (an-ask-shows-its-links), and the pages it links without naming them. */ asked?: readonly TextRun[]; links?: readonly { url: string; label: string }[] }) =>
     [`*${esc(name)}* needs a decision: *${esc(q.title)}*`, "", q.asked ? q.asked.map(r => r.url && r.url !== r.text ? link(r.url, r.text) : esc(r.text)).join("") : esc(q.question), ...(q.links?.length ? ["", ...q.links.map(l => link(l.url, l.label))] : []), ...(q.cards?.length ? ["", ...q.cards.map(c => `In Paseo: *${esc(c)}*`)] : []), ...(q.options.length ? ["", ...q.options.map(o => esc(optionLine(o, q.recommend)))] : []), "",
       q.options.length ? "Press an option, or reply in this thread with its letter or your own answer." : "Reply in this thread with your answer."].join("\n"),
+  /** A decision's text to send, as it is: it goes as plain text (`reply`'s `plain`), so its `*`, `_` and backticks stay characters. */
+  decisionCopy: (text: string) => text,
   decisionButton: (o: { letter: string; label: string }, recommend?: string | null) => optionLine(o, recommend).slice(0, 75),
   /** The decision's message once it's settled: the question stays, the way to answer becomes who answered what. */
   decided: (decision: string, how: { by: "here" | "paseo"; letter: string | null; label: string | null; words?: string | null } | "closed") => {
@@ -42,6 +44,8 @@ export const slackText = {
   decisionSent: (letter: string, label: string) => `Sent: ${letter}. ${label}`.slice(0, 190),
   decisionAlready: "Already answered.",
   decisionWhich: (open: number) => `${open === 2 ? "Two" : open} decisions are open here. Tap the option you mean on the one you're answering.`,
+  decisionChanged: "That question has changed since. Tap the option you mean on the new one.",
   decisionNoSuchOption: (letters: readonly string[]) => `That isn't one of its options (${letters.join(", ")}). Reply with one of them, or with your own answer.`,
   quote,
+  escaped: esc,
 } as const;

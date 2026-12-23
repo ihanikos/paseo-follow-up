@@ -37,7 +37,7 @@ export type RowChip =
 export type RowChips = {
   /** What a chip acts on. */
   target:
-    | { kind: "question"; workspaceId: string; questionId: string; title: string; /** The ask the row answers, sent with the answer (a reworded card refuses it). */ asked?: string }
+    | { kind: "question"; workspaceId: string; questionId: string; title: string; /** The ask the row answers, sent with the answer (a reworded card refuses it). */ asked?: string; /** Its text to send ("": none), the same way. */ askedText?: string }
     | { kind: "brief"; agentId: string; briefId: string | null }
     | { kind: "agent"; agentId: string }
     /** An unread answer to the developer's own question (an update): Read marks it read (question_action done). */
@@ -48,7 +48,7 @@ export type RowChips = {
   chips: RowChip[];
 };
 
-type Q = { id: string; title: string; /** The ask itself, sent with the answer so a reworded card refuses it. */ question?: string; options: readonly { letter: string; label: string; consequence?: string | null }[]; recommend: string | null; need?: string | null; answer?: unknown; closed?: unknown };
+type Q = { id: string; title: string; /** The ask itself, sent with the answer so a reworded card refuses it. */ question?: string; /** What the developer sends or pastes (an-ask-carries-its-text). */ text?: string; options: readonly { letter: string; label: string; consequence?: string | null }[]; recommend: string | null; need?: string | null; answer?: unknown; closed?: unknown };
 type Input = {
   key: HeadlineKey;
   agentId: string | null;
@@ -73,7 +73,7 @@ export function rowChips(i: Input, t: Tr = english): RowChips | null {
   if (i.key === "question" || i.key === "decision" || i.key === "action") {
     const q = linked ?? (i.key === "action" ? open.find(q => isDoneOnly(q)) : open[0]) ?? null;
     if (q && i.workspaceId) {
-      const target = { kind: "question" as const, workspaceId: i.workspaceId, questionId: q.id, title: q.title, ...(q.question !== undefined ? { asked: q.question } : {}) };
+      const target = { kind: "question" as const, workspaceId: i.workspaceId, questionId: q.id, title: q.title, ...(q.question !== undefined ? { asked: q.question, askedText: q.text ?? "" } : {}) };
       const read: RowChip = { kind: "read", hidden: 0 };
       if (isDoneOnly(q)) return { target, chips: [{ kind: "done" }, read] };
       // No options: the answer is words, so Read alone (the card has its field).

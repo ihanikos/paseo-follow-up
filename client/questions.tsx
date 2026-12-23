@@ -18,6 +18,7 @@ import { AttachImageButton, ImageField, PICKER_ON, useImageAttachments } from ".
 import type { Workspace } from "../shared/model";
 import type { ListQuestion, ListWorkspace } from "../shared/list";
 import { CommandRow } from "./command-row";
+import { CopyText } from "./copy-text";
 import { OTHER, OTHER_LABEL, answerMarker, closedLine, isDismissed, answerDraft, answerHeading, answerLabel, answerStatus, answerHasActions, resendTitle, isOpen, isOther, isDoneOnly, questionState, questionText, repeatsTitle, TASK_DONE, type Question, deferredNow } from "../shared/questions";
 import { ago } from "../shared/attention";
 import { RETRYING_DETAIL, deliveryStatus, receiptNote } from "../shared/queue";
@@ -328,7 +329,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
     // A Done card's Done goes alone, its Retry too: what a closed Reply still holds is not on the card.
     const alone = !!pick || isDoneOnly(q) && !isOther(chosen);
     const said = alone ? undefined : sentWords, images = alone ? undefined : img.uploads();
-    const input = { workspaceId: w.id, questionId: q.id, choice: chosen, words: said, action, asked: q.question, ...(images ? { images } : {}) };
+    const input = { workspaceId: w.id, questionId: q.id, choice: chosen, words: said, action, asked: q.question, askedText: q.text ?? "", ...(images ? { images } : {}) };
     // answering-is-optimistic: from this line the question reads as answered on every surface (the stores overlay the
     // entry, shared/optimistic-answers.ts), so it leaves Needs you and every count before the server replies. The entry
     // keeps exactly what was sent, so a failure brings the card back as it was and Retry sends it again.
@@ -449,7 +450,11 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   };
   // ask-to-run-shows-the-command: a Done card's command, after its reason (the note), verbatim with Copy and Open in
   // terminal, while it's open.
-  const commandRow = open && !!q.command ? <CommandRow command={q.command} workspaceId={w.id} theme={theme} compact={compact} /> : null;
+  // an-ask-carries-its-text: what they send or paste, whole, with Copy, in the same place.
+  const commandRow = open && (q.command || q.text) ? <View style={{ gap: 10 }}>
+    {!!q.command && <CommandRow command={q.command} workspaceId={w.id} theme={theme} compact={compact} />}
+    {!!q.text && <CopyText text={q.text} theme={theme} compact={compact} />}
+  </View> : null;
   // The newspaper's lead is drawn above both columns, so the left column starts with the rest of the question.
   const asked = paper ? (paper.rest ? askText(paper.rest, false) : null) : askText(shown.text, true);
   const askedMeta = compact && !dense && !inline;

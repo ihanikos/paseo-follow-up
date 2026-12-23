@@ -1,3 +1,4 @@
+import { TEXT_MAX } from "./ask-text";
 import { unnamedLinks, type Change } from "./change-refs";
 import { clipText } from "./clip-text";
 import { DEFAULT_SECRET_LIFETIME, SECRET_LIFETIMES } from "./secret-requests";
@@ -143,6 +144,8 @@ export const questionSchema = lazySchema(() => z.object({
   need: z.enum(["decision", "action"]).optional(),
   /** A Done card's command, from its task (`ask-to-run-shows-the-command`): drawn with Copy and Open in terminal. */
   command: z.string().max(2000).optional(),
+  /** What the developer sends or pastes, whole (an-ask-carries-its-text): drawn with Copy. */
+  text: z.string().max(TEXT_MAX).optional(),
   /**
    * Another plugin's ask (shared/outside-run.ts outsideQuestions), built at read and never stored: who owns it, its own
    * id, whether it was answered in that plugin's UI, and whether a sent answer came back as still open there.
@@ -508,6 +511,8 @@ export function duplicateOpenQuestions<Q extends Matchable>(questions: readonly 
 /** The question ids a text names ("Q1: may I ...", "see Q12"), in order. */
 export const questionRefs = (text: string): string[] => [...new Set([...text.matchAll(/\bQ(\d+)\b/g)].map(m => `Q${m[1]}`))];
 const SUPERSEDED = /^(?:Superseded by|Duplicate of|Already asked as|Already answered as) (Q\d+)\./;
+/** The question that took this one's place, from how it closed; null when none did. */
+export const replacedBy = (closed: unknown): string | null => SUPERSEDED.exec((closed as { reason?: string } | null | undefined)?.reason ?? "")?.[1] ?? null;
 /**
  * Where a decision lives now: the question itself, or the one that replaced it ("Superseded by Q7."). Null when it was
  * withdrawn (it no longer asks anything) or isn't in this workspace. A dismissed question still stands for its decision.

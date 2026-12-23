@@ -26,7 +26,7 @@ const SNAPSHOT_DETAIL = { missingChecks: true, base: true, trunk: true, headBran
 const PR_DETAIL = { discoveredFromSubmission: true } as const;
 const OBLIGATION_DETAIL = { evidence: true, previousTitles: true, createdBy: true } as const;
 const BATCH_DETAIL = { contextPath: true, recoveryHandoffs: true, acknowledgmentError: true } as const;
-const QUESTION_DETAIL = { background: true, links: true } as const;
+const QUESTION_DETAIL = { background: true, links: true, text: true } as const;
 const WORKSPACE_DETAIL = { inventory: true, excludedStacks: true, nextMessage: true } as const;
 
 /**
@@ -46,7 +46,7 @@ export const listSnapshotSchema = lazySchema(() => snapshotSchema.omit(SNAPSHOT_
 export const listPrSchema = lazySchema(() => prObjectSchema.omit(PR_DETAIL).extend({ snapshot: listSnapshotSchema.nullable() }));
 export const listBatchSchema = lazySchema(() => batchSchema.omit(BATCH_DETAIL).extend({}));
 // An open question keeps its background and links: Needs you shows it inline (client/questions.tsx QuestionBody).
-export const listQuestionSchema = lazySchema(() => questionSchema.omit(QUESTION_DETAIL).extend({ background: questionSchema.shape.background.unwrap().optional(), links: questionSchema.shape.links.unwrap().optional() }));
+export const listQuestionSchema = lazySchema(() => questionSchema.omit(QUESTION_DETAIL).extend({ background: questionSchema.shape.background.unwrap().optional(), links: questionSchema.shape.links.unwrap().optional(), text: questionSchema.shape.text }));
 export const listWorkspaceSchema = lazySchema(() => workspaceSchema.omit(WORKSPACE_DETAIL).extend({
   // A task's evidence goes out only while it's blocked: the list line reads "Blocked - waits for Q1" from it (shared/task-status.ts blockedLine).
   prs: z.array(listPrSchema), obligations: z.array(obligationSchema.omit(OBLIGATION_DETAIL).extend({ evidence: obligationSchema.shape.evidence.optional(), createdBy: obligationSchema.shape.createdBy.optional() })), batches: z.array(listBatchSchema),

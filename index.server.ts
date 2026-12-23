@@ -1947,10 +1947,10 @@ export default function contribute(host: PluginServerContext) {
     const told = secret ? await secretRequests.decline(secret).catch(() => null) : plugin ? await alerts.tellRemoved(plugin.source, plugin.key, workspaceId!).catch(() => null) : null;
     return told ? { ...out, note: told } : out;
   });
-  handle(rpc.answerQuestionRpc, async ({ workspaceId, questionId, choice, words, action, images, asked }, context) => {
+  handle(rpc.answerQuestionRpc, async ({ workspaceId, questionId, choice, words, action, images, asked, askedText }, context) => {
     await requireReady();
     // Images go only with a send (Copy and Put in chat send nothing).
-    return withImages(action === "send" || action === "resend" ? images : undefined, refs => engine.answer(workspaceId, questionId, choice, words, action, actorOf(context), refs, asked));
+    return withImages(action === "send" || action === "resend" ? images : undefined, refs => engine.answer(workspaceId, questionId, choice, words, action, actorOf(context), refs, asked, askedText));
   });
   handle(rpc.declareDoneRpc, async ({ agentId, summary }, { paseo }) => {
     await requireReady();
@@ -2319,8 +2319,8 @@ export default function contribute(host: PluginServerContext) {
     bot: async () => slackKept ? slackKept.appKey() : null,
     // Posted in the request's thread: a reply there carries the thread's root.
     threadOf: (route, ts) => route.replyTo ?? ts,
-    send: async (route, text, key, agentId, buttons) => {
-      const r = await (await slackInbound()).reply(text, key, { kind: "agent", agentId, label: await agentLabel(agentId) }, route.replyTo ?? null, buttons.flat());
+    send: async (route, text, key, agentId, buttons, _pictures, plain) => {
+      const r = await (await slackInbound()).reply(text, key, { kind: "agent", agentId, label: await agentLabel(agentId) }, route.replyTo ?? null, buttons.flat(), plain);
       return r.sent ? r.ts : null;
     },
     edit: async (dm, ts, text) => (await slackInbound()).edit(dm, ts, text),
@@ -4485,7 +4485,7 @@ export default function contribute(host: PluginServerContext) {
         const result = needsYouQuestions(w, agentId, asking, mode, Date.now(), sameTurn ? previous : null, turn?.at ?? null, { actionCard: !!assistant, canShow });
         if (result.createdIds.length) syncTaskQuestions(w, Date.now());
         if (result.questionIds.length || sameTurn) changed(w);
-        return { ...result, ask: foldedAsk(call.ask, result.questionIds, w.questions), foldedLinks: foldedLinksNote(w.questions.filter(q => result.questionIds.includes(q.id))), created: w.questions.filter(q => result.createdIds.includes(q.id)) };
+        return { ...result, ask: foldedAsk(call.ask, result.questionIds, w.questions), shownAs: w.questions.filter(q => result.questionIds.includes(q.id)).map(q => ({ id: q.id, taskId: q.taskId, via: q.via, text: q.text })), created: w.questions.filter(q => result.createdIds.includes(q.id)) };
       });
       questionIds = linked.questionIds; createdIds = linked.createdIds; dismissed = linked.dismissed;
       if (linked.created.length) void relayDecided?.(agentId, tracked.id, linked.created);
@@ -4500,9 +4500,14 @@ export default function contribute(host: PluginServerContext) {
       if (!linked.decisions.length) delete call.decisions;
       // one-needs-you-item-per-ask: a brief that is question cards carries no context of its own. A decision's context
       // went onto the question it made; one folded into cards the server found (a pointer, a task card) is said back.
+      const ownText = call.text;
       if (questionIds.length && call.context) { if (!createdIds.length) folded = true; delete call.context; }
-      // ask-links-reach-the-card: links went onto the questions the call made; folded into cards found here, they're said back.
-      if (questionIds.length && !createdIds.length && !(input.decisions ?? []).length && ownLinks?.some(l => l.url || l.path || l.card)) foldedLinks = linked.foldedLinks;
+      if (questionIds.length) delete call.text;
+      // ask-links-reach-the-card: links and text went onto the questions the call made; folded into cards found here, they're said back.
+      if (questionIds.length && !createdIds.length && !(input.decisions ?? []).length) {
+        const links = !!ownLinks?.some(l => l.url || l.path || l.card);
+        if (links || ownText) foldedLinks = foldedLinksNote(linked.shownAs, { links, text: ownText });
+      }
     } else if (call.questions?.length) throw new Error(stillArchived ? "questions point at a tracked workspace's open questions, and Paseo has this workspace archived. Leave questions out and state the ask in ask and decisions; ask the developer to unarchive the workspace." : "questions point at a tracked workspace's open questions, and this workspace isn't tracked.");
     // dismissing-anything-in-needs-you-sends-the-agent-nothing: an ask the developer dismissed, stated again with nothing
     // new to decide, isn't flagged again: the turn ends quiet, and the call says why.

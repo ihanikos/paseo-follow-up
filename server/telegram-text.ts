@@ -50,6 +50,8 @@ export const botText = {
   decision: (name: string, q: { title: string; question: string; options: readonly { letter: string; label: string }[]; recommend?: string | null; /** Linked cards it can't send: named, to open in Paseo. */ cards?: readonly string[]; /** The question with its links (an-ask-shows-its-links), and the pages it links without naming them. */ asked?: readonly TextRun[]; links?: readonly { url: string; label: string }[] }) =>
     [`<b>${esc(name)}</b> needs a decision: <b>${esc(q.title)}</b>`, "", q.asked ? q.asked.map(r => r.url && r.url !== r.text ? link(r.url, r.text) : esc(r.text)).join("") : esc(q.question), ...(q.links?.length ? ["", ...q.links.map(l => link(l.url, l.label))] : []), ...(q.cards?.length ? ["", ...q.cards.map(c => `In Paseo: <b>${esc(c)}</b>`)] : []), ...(q.options.length ? ["", ...q.options.map(o => esc(optionLine(o, q.recommend)))] : []), "",
       q.options.length ? "Tap an option, or reply with its letter or your own answer." : "Reply to this message with your answer."].join("\n"),
+  /** A decision's text to send, alone in its message (an-ask-carries-its-text). */
+  decisionCopy: (text: string) => esc(text),
   /** A button: the option line as the message shows it. */
   decisionButton: (o: { letter: string; label: string }, recommend?: string | null) => optionLine(o, recommend).slice(0, 60),
   /** The decision's message once it's settled: the question stays, the way to answer becomes who answered what. */
@@ -65,6 +67,7 @@ export const botText = {
   decisionAlready: "Already answered.",
   /** A bare letter while more than one decision is open in the chat: which one isn't guessed. */
   decisionWhich: (open: number) => `${open === 2 ? "Two" : open} decisions are open here. Reply to the one you're answering.`,
+  decisionChanged: "That question has changed since. Press the option you mean on the new one, or reply to it.",
   /** A reply with a letter that isn't one of the decision's options. */
   decisionNoSuchOption: (letters: readonly string[]) => `That isn't one of its options (${letters.join(", ")}). Reply with one of them, or with your own answer.`,
   /** No answer yet after a while: once, never silence. */
