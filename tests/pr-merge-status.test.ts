@@ -113,7 +113,7 @@ test("row, narrow row, head, icon and hover agree in every merge state, but wher
   for (const [c, p] of cases) {
     const s = said(p); const at = `${p.repo} ${JSON.stringify(c)}: row "${s.word}", head "${s.head.text}"`;
     const differs = ON_PURPOSE.find(d => d.when({ ...c, section: s.row.section }));
-    if (differs) { used.add(differs.why); assert.match(s.word, differs.row, at); assert.match(s.head.text, differs.head, at); }
+    if (differs) { if (s.word !== s.head.text) used.add(differs.why); assert.match(s.word, differs.row, at); assert.match(s.head.text, differs.head, at); }
     else assert.deepEqual(s.row.word, s.head, at);
     // A narrow row keeps every word but a gray one, which its section says.
     assert.equal(narrowWord(s.row, false)?.text ?? "", s.row.word.tone === "muted" ? "" : s.word, at);
