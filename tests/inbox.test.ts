@@ -425,6 +425,62 @@ test("D3: initial import and offline reconciliation skip delegated finishes", as
     } finally { await done(); }
   });
 });
+test("D3: a slow parent lookup neither holds up the list nor hides a finish", async () => {
+  const child = (id: string) => agent({ ...childEvent, id, parentAgentId: `parent-${id}`, parentServerId: "host-a" });
+  const asked: string[] = [];
+  const { inbox, done } = await service([child("a"), child("b"), child("c")], { directory: {
+    serverId: async () => "host-b", workspaces: async () => [{ id: "workspace-b", name: "Child" }],
+    agent: (id, purpose) => { if (purpose !== "parent") return Promise.resolve(null); asked.push(id); return id === "parent-a" ? new Promise(() => {}) : Promise.resolve(null); },
+  } });
+  try {
+    inbox.parentMs = 20;
+    await inbox.refreshDirectory();
+    assert.deepEqual(asked.sort(), ["parent-a", "parent-b", "parent-c"]);
+    for (const id of ["a", "b"]) await inbox.turnEnded(child(id), { kind: "completed" }, `turn-${id}`);
+    const { entries } = await inbox.store.snapshot();
+    assert.deepEqual(needs(entries.a), ["finished"], "no answer about the parent: the finish shows");
+    assert.deepEqual(needs(entries.b), []);
+  } finally { await done(); }
+});
+test("D3: a parent that isn't here is asked about once in ten minutes, a failed lookup again at once", async () => {
+  let now = Date.parse(T0), lists = 0, fails = true;
+  const reads: string[] = [];
+  const client = {
+    fetchAgents: async () => { lists++; return { entries: [{ agent: raw("child", "workspace-b", remoteLabels) }], pageInfo: { hasMore: false } }; },
+    fetchWorkspaces: async () => ({ entries: [], pageInfo: { hasMore: false } }), listProjects: async () => ({ projects: [] }),
+    fetchAgent: async (id: string) => { reads.push(id); if (fails) throw new Error("Unavailable"); return { agent: null }; },
+  } as unknown as Daemon;
+  const connect: typeof withDaemon = async work => work(client);
+  const shared = new DaemonDirectory(connect, () => now);
+  const directory = daemonDirectory(shared, connect, undefined, () => now);
+  await directory.agents();
+  await assert.rejects(directory.agent("parent", "parent"));
+  fails = false;
+  assert.equal(await directory.agent("parent", "parent"), null);
+  assert.equal(reads.length, 2, "the failure was not kept");
+  for (let i = 0; i < 3; i++) { now += 61_000; shared.markDirty(); await directory.agents(); assert.equal(await directory.agent("parent", "parent"), null); }
+  assert.equal(lists, 4);
+  assert.equal(reads.length, 2, "a new agent list asks nothing again");
+  now += 600_000;
+  await directory.agent("parent", "parent");
+  assert.equal(reads.length, 3);
+});
+test("D3: what a delegated agent asked before a restart still shows after it", async t => {
+  for (const host of ["local", "remote"]) for (const kind of ["decision", "done"] as const) await t.test(`${host} ${kind}`, async () => {
+    const child = agent({ ...childEvent, parentServerId: "host-a", requiresAttention: true, attentionReason: "finished", attentionTimestamp: at(2) });
+    const { inbox, done } = await service(host === "local" ? [agent({ id: "parent" }), child] : [child], {
+      now: () => Date.parse(at(3)), directory: { serverId: async () => "host-b", workspaces: async () => [{ id: "workspace-b", name: "Child" }] },
+      briefs: { sink: async () => {}, pr: async () => null, call: async () => ({ at: Date.parse(at(1.5)), turnId: "t", call: { kind, ask: "Pick the staging region" } }) },
+    });
+    try {
+      await mark(inbox);
+      await inbox.start();
+      const { rows } = await inbox.list();
+      assert.equal(childNeeds(rows), kind === "decision" ? 1 : 0);
+      if (kind === "decision") assert.equal(rows.find(r => r.agentId === "child")?.brief?.ask, "Pick the staging region");
+    } finally { await done(); }
+  });
+});
 test("D4 first run imports Paseo's unread and recent unanswered agents; older ones go to Unsorted", async () => {
   const now = Date.parse("2026-11-08T12:00:00.000Z");
   const bumped = "2026-11-08T11:59:00.000Z"; // Paseo's updatedAt after a daemon restart: not activity.

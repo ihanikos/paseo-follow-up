@@ -398,11 +398,11 @@ export class Inbox {
     const [agents, workspaces] = await Promise.all([this.o.directory.agents(), this.o.directory.workspaces()]);
     const byId = new Map(agents.map(a => [a.id, a]));
     const parents = new Map<string, ReturnType<typeof inboxParent>>();
-    for (const a of agents) {
-      if (!a.parentAgentId || a.archivedAt) continue;
+    await Promise.all(agents.map(async a => {
+      if (!a.parentAgentId || a.archivedAt) return;
       const parent = byId.get(a.parentAgentId);
       parents.set(a.id, !parent && a.parentServerId ? (await this.lookupParent(a)).kind : inboxParent(a, parent));
-    }
+    }));
     return { agents, workspaces, parents };
   }
   /** One directory read at a time, capped so a silent daemon can't keep it in flight forever. */
@@ -540,9 +540,11 @@ export class Inbox {
     };
   }
 
+  /** How long one parent lookup may take. An unanswered one never says "delegated", so it silences nothing. */
+  parentMs = 5_000;
   private async lookupParent(agent: InboxAgent) {
     const parent = agent.parentAgentId && agent.parentAgentId !== agent.id
-      ? await this.o.directory.agent(agent.parentAgentId, "parent").catch(() => undefined) : undefined;
+      ? await withDeadline(this.o.directory.agent(agent.parentAgentId, "parent"), this.parentMs, "Paseo didn't answer about the parent in time").catch(() => undefined) : undefined;
     const local = parent === null && agent.parentServerId ? await this.o.directory.serverId?.().catch(() => null) : null;
     return { parent, kind: inboxParent(agent, parent, local) };
   }
@@ -1154,6 +1156,13 @@ export class Inbox {
     const now = this.now();
     const at = this.iso();
     const offline: string[] = [];
+    // A delegated agent's finish is quiet, but what it asked in a turn that ended while the worker was down is not.
+    const asks = new Map<string, TurnSources>();
+    for (const { agent, root } of roots) {
+      if (!root.delegated || !agent.requiresAttention || agent.attentionReason !== "finished" || !agent.attentionTimestamp) continue;
+      const stated = await this.sources(agent.id, await this.previousBriefAt(agent.id) ?? 0, null, Date.parse(agent.attentionTimestamp));
+      if (stated.agent && stated.agent.kind !== "done") asks.set(agent.id, stated);
+    }
     await this.store.mutate(state => {
       if (!state.importedAt) {
         const unsorted: string[] = [];
@@ -1166,7 +1175,7 @@ export class Inbox {
           const e = state.entries[agent.id] ?? newEntry(agent.id);
           if (reason === "permission") state.entries[agent.id] = reduce(e, { type: "permission", requestId: "import", detail: "Waiting for your answer" }, since);
           else if (reason === "error") state.entries[agent.id] = reduce(e, { type: "crash", detail: "Errored before Follow-up started" }, since);
-          else if (agent.requiresAttention && !(root.delegated && reason === "finished")) state.entries[agent.id] = reduce(e, { type: "reconcile", detail: IMPORT_UNREAD }, since);
+          else if (agent.requiresAttention && !(root.delegated && reason === "finished" && !asks.has(agent.id))) state.entries[agent.id] = reduce(e, { type: "reconcile", detail: IMPORT_UNREAD }, since);
           else if (idle && !root.delegated && recent(last, now) && unanswered(agent, last)) state.entries[agent.id] = reduce(e, { type: "reconcile", detail: IMPORT_UNANSWERED }, since);
           else if (idle && !root.delegated) unsorted.push(agent.id);
         }
@@ -1189,14 +1198,14 @@ export class Inbox {
           // Paseo's updatedAt can't tell: the daemon bumps it in bulk (restarts, migrations).
           const last = agent.requiresAttention && agent.attentionReason === "finished" ? agent.attentionTimestamp ?? null : null;
           const finishedAfter = !!last && last > state.lastSeen && last > (e?.lastEventAt ?? "");
-          if (last && finishedAfter && agent.status === "idle" && !root.delegated && !e?.goneAt) { state.entries[agent.id] = reduce(e ?? newEntry(agent.id), { type: "reconcile", detail: OFFLINE_FINISH }, last); offline.push(agent.id); }
+          if (last && finishedAfter && agent.status === "idle" && (!root.delegated || asks.has(agent.id)) && !e?.goneAt) { state.entries[agent.id] = reduce(e ?? newEntry(agent.id), { type: "reconcile", detail: OFFLINE_FINISH }, last); offline.push(agent.id); }
         }
       }
       state.lastSeen = at;
     });
     // §5.4: a turn that ended while Follow-up was offline gets its brief now, from what is still known.
     if (this.o.briefs) for (const agentId of offline) {
-      const stated = await this.sources(agentId, null, null);
+      const stated = asks.get(agentId) ?? await this.sources(agentId, null, null);
       const content = pickBrief(stated);
       const appends: { agentId: string; brief: Brief }[] = [];
       await this.store.mutate(s => { const e = s.entries[agentId]; if (e?.needs) this.step(s, agentId, { type: "create", id: `brief:offline:${e.lastEventAt ?? at}`, turnId: null, content, flagged: true, seq: e.seq }, at, appends); });

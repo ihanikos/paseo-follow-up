@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { withDaemon, type Agent } from "./daemon";
-import { DaemonDirectory } from "./directory";
+import { BACKSTOP_REFRESH_MS, DaemonDirectory } from "./directory";
+import { cacheAge } from "../shared/cache-age";
 import type { AgentInfo, Directory } from "./inbox";
 import { isLoaded, liveStatus, waitingCount } from "./agent-load";
 import { TurnTimeline } from "./turn-timeline";
@@ -27,13 +28,16 @@ export { TURN_PAGE, TURN_READ_CAP } from "./turn-timeline";
 /** How long the engine's and the inbox's handlers of one turn end share the read (they run on the same event). */
 const TURN_READ_SHARE_MS = 10_000;
 
-export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(), connect: typeof withDaemon = withDaemon, timeline = new TurnTimeline()): Directory {
+export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(), connect: typeof withDaemon = withDaemon, timeline = new TurnTimeline(), now = Date.now): Directory {
   const turnReads = new Map<string, Promise<unknown[]>>();
-  // A parent missing from the list might be archived here. Share the local metadata lookup until the
-  // next agent list, so refreshing the inbox doesn't fetch every remote parent on every poll.
-  const parents = new WeakMap<object, Map<string, Promise<AgentInfo | null>>>();
+  // A parent missing from the list might be archived here, or run on another host. Its one local lookup is kept as
+  // long as the list itself can be old, so refreshing the inbox doesn't ask about every remote parent again. A parent
+  // that turns up here is in the list, which is read first. Every list drops the ones past their time.
+  const parents = new Map<string, { at: number; read: Promise<AgentInfo | null> }>();
+  const forgetParents = () => { for (const [id, p] of parents) if (cacheAge(now(), p.at) >= BACKSTOP_REFRESH_MS) parents.delete(id); };
   const all = async () => {
     const rows = await shared.read();
+    forgetParents();
     return { agents: rows.agents.map(row => info(row.agent as Snapshot)), workspaces: rows.workspaces.filter(w => !w.archivingAt).map(w => ({ id: w.id, name: w.name })) };
   };
   return {
@@ -47,13 +51,13 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
       if (known) return info(known as Snapshot);
       const fetch = () => connect(async client => { const agent = await shared.live(client, id); return agent ? info(agent as Snapshot) : null; });
       if (purpose !== "parent" || !rows) return fetch();
-      let reads = parents.get(rows.agents);
-      if (!reads) parents.set(rows.agents, reads = new Map());
-      const pending = reads.get(id);
-      if (pending) return pending;
-      const read = fetch();
-      reads.set(id, read);
-      try { return await read; } catch (error) { reads.delete(id); throw error; }
+      forgetParents();
+      const kept = parents.get(id);
+      if (kept) return kept.read;
+      const entry = { at: now(), read: fetch() };
+      parents.set(id, entry);
+      // A failed lookup says nothing about where the parent is: the next reader asks again.
+      try { return await entry.read; } catch (error) { if (parents.get(id) === entry) parents.delete(id); throw error; }
     },
     turnItems(id, turnId) {
       const key = `${id}:${turnId ?? ""}`;
