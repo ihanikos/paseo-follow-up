@@ -24,12 +24,23 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
     (a row's Remove, a line's id), the name is `<organization>/<key>` (`refsOf`).
   - **Its own server:** each issue keeps the server that listed it (`source`). Its pages' cursors, the lookup when it
     leaves and the developer's user id are that server's. With several servers, Start… sends Dispatch the issue's link,
-    which is read on the server that listed it (`serverOf`); a typed key still goes to the first server.
+    which is read on the server that listed it (`serverOf`); a typed key still goes to the first server. An answer from
+    another organization than the link's or the issue's is not used (`mayBeSame`).
+  - **Compass's asks:** a note that links its issue (its source or its quote) is about that organization's, so it shows
+    on that row and only that row's Remove clears it. One that names only a key shows on each row with that key, and
+    goes with the last of them.
   - **One server fails:** the others refresh, and its issues stay as they were last read whole, never as "left". The
     sweep says it is partial and names the server; Settings → Sources shows each server's own read. A server the host
     stops listing is treated the same while it is still set up there (`SourceDirectory.configured`), for at most
-    `QUEUE.logDays`. Turned off or removed, its issues go without a line each. A server's first whole read is where its
-    changes start, so its issues aren't all "new".
+    `QUEUE.logDays`. Turned off or removed, its issues go without a line each, also when the others can't be read; with
+    every server off, the queue is empty. A server's first whole read is where its changes start, so its issues aren't
+    all "new", and until then an issue its cut-off pages stop showing isn't "left".
+  - **Renamed:** the developer's user id on a server says which account it is. A server that is gone and one that is
+    listed on the same account are one connection, so its issues and their history go on under the new name (the MCP
+    endpoint can't say a name was removed, only which ones answer). With no user id known, a server read whole for the
+    first time that lists the same organization is taken for it.
+  - **Retry** in Settings → Sources starts a new sweep, after any that is running, and shows that server's own result
+    (`LinearQueue.retry`).
   - **Finding them:** a discovery older than `MISS_REDISCOVER_MS` is asked again before a sweep (not on the agent
     reader, whose morning check does it), so a server that connected later is read.
   - A workspace holds an issue by its key alone, so a workspace on one organization's ENG-42 counts for the other's too.

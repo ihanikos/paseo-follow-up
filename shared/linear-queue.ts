@@ -105,6 +105,11 @@ export const issueOrg = (url: string | null): string | null => /^https?:\/\/[^/]
  * issue; two organizations' ENG-42 are two. An issue with no link is told apart by its server.
  */
 export const issueId = (i: Identified): string => `${issueOrg(i.url) ?? i.source ?? ""}/${i.key.toUpperCase()}`;
+/** Whether two mentions can be one issue: the same key, and not two different organizations (a mention with no link names none). */
+export function mayBeSame(a: Identified, b: Identified): boolean {
+  const x = issueOrg(a.url), y = issueOrg(b.url);
+  return a.key.toUpperCase() === b.key.toUpperCase() && (!x || !y || x === y);
+}
 /** How to name each of these where a key alone must do: the key, or its `issueId` when another issue here has the same key. */
 export function refsOf(items: readonly Identified[]): (i: Identified) => string {
   const ids = new Map<string, Set<string>>();

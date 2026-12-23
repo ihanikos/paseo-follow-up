@@ -1,4 +1,4 @@
-import { WEEKDAYS, priorityName, refsOf, zoned, type QueueChange, type RaisedNeed } from "./linear-queue";
+import { WEEKDAYS, mayBeSame, priorityName, refsOf, zoned, type QueueChange, type RaisedNeed } from "./linear-queue";
 import type { CompassSince, CompassSinceLine } from "./nobody";
 
 /**
@@ -114,17 +114,16 @@ export function sinceBlock(view: { since: string | null; changes: readonly Since
   const title = words ? `${words} · ${who}` : view.compass?.from.length ? `${who[0]!.toUpperCase()}${who.slice(1)}` : "Your Linear queue";
   // One issue, one line: a Compass ask about an issue the queue also has news on rides that line (its reason after
   // the title) instead of a line of its own.
-  const queued = new Set(view.changes.map(c => c.key.toUpperCase()));
-  const said = new Map<string, string>();
+  const said: { key: string; url: string | null; words: string }[] = [];
   const heard = (view.compass?.lines ?? []).filter(l => {
-    const key = /^c:(?:needs|suggest):(.+)$/.exec(l.id)?.[1];
-    if (!key || !queued.has(key.toUpperCase())) return true;
-    said.set(key.toUpperCase(), (l.sub ?? "").split(" · ").slice(-1)[0] ?? "");
+    const key = /^c:(?:needs|suggest):(?:[^/]*\/)?([^/]+)$/.exec(l.id)?.[1];
+    if (!key || !view.changes.some(c => mayBeSame(c, { key, url: l.url }))) return true;
+    said.push({ key, url: l.url, words: (l.sub ?? "").split(" · ").slice(-1)[0] ?? "" });
     return false;
   }).map(compassLine);
   const first = heard.filter(l => l.id.startsWith("c:heard:") || l.id.startsWith("c:needs:") || l.id.startsWith("c:suggest:"));
   const last = heard.filter(l => !first.includes(l));
-  const withSaid = (l: SinceLine): SinceLine => { const k = l.id.slice(l.id.indexOf("/") + 1).toUpperCase(); const r = said.get(k); return r ? { ...l, sub: l.sub ? `${l.sub} · ${r}` : r } : l; };
+  const withSaid = (l: SinceLine): SinceLine => { const key = l.id.slice(l.id.indexOf("/") + 1); const r = said.find(s => mayBeSame(s, { key, url: l.url }))?.words; return r ? { ...l, sub: l.sub ? `${l.sub} · ${r}` : r } : l; };
   const link = `${view.counts.all} issue${view.counts.all === 1 ? "" : "s"} by priority`;
   const staying = view.changes.filter(c => !c.kinds.includes("left"));
   const left = view.changes.filter(c => c.kinds.includes("left"));

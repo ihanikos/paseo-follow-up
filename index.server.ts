@@ -1932,7 +1932,9 @@ export default function contribute(host: PluginServerContext) {
     }
     // "Nobody's on it" is one row per issue: its Remove takes the queue's raise and every Compass ask on it.
     if (issue) {
-      const asks = await compass?.removeIssue(issue.slice(issue.indexOf("/") + 1), !!undo).catch(() => 0) ?? 0;
+      // An ask that names only the key stays while another organization's row still shows it.
+      const shared = !undo && issue.includes("/") && !!(await nobodyOnIt())?.needs.some(n => n.key.toUpperCase() === issue.slice(issue.indexOf("/") + 1).toUpperCase() && (n.ref ?? n.key) !== issue);
+      const asks = await compass?.removeIssue(issue, !!undo, shared).catch(() => 0) ?? 0;
       try { return await linearQueue!.dismissRaise(issue, !!undo); }
       catch (error) { if (asks) return { name: issue.toUpperCase() }; throw error; }
     }
@@ -3473,7 +3475,7 @@ export default function contribute(host: PluginServerContext) {
     githubAccounts: () => githubApi().accounts(),
     probe: async (id, server) => {
       if (!await gate("compass:read")) throw new Error(featureOffMessage("compass"));
-      if (id === "linear") { const r = await linearQueue!.sweepNow("manual"); if ("ok" in r && !r.ok) throw new Error(r.error ?? "The sweep failed."); const own = server ? (await linearQueue!.lastSweep())?.sources?.[server] : null; if (own && !own.ok) throw new Error(own.error ?? "The sweep failed."); return; }
+      if (id === "linear") return linearQueue!.retry(server);
       if (id === "github") { await rankSources.github({ fresh: true }); return; }
       if (id === "chat") { await rankSources.slack(Date.now() - 3_600_000); return; }
       if (id === "mail") { const now = Date.now(); await rankSources.mail!(now - 86_400_000, now); return; }

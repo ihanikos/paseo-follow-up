@@ -1,7 +1,7 @@
 import { clipText } from "./clip-text";
 import { HAND_LABEL, HAND_SOURCE, effectiveStrength, noteWho, type CompassNote, type CompassSettings, type CompassSource } from "./compass";
 import { dueWords } from "./brief-since";
-import { isWorkday, priorityName, zoned, refsOf, type Clock, type RaisedNeed } from "./linear-queue";
+import { isWorkday, priorityName, zoned, issueId, issueOrg, mayBeSame, refsOf, type Clock, type RaisedNeed } from "./linear-queue";
 
 /**
  * "Nobody's on it" (invariant nobody-s-on-it-is-needs-you, amended 86): a raised Linear issue and an urgent Compass ask
@@ -48,6 +48,12 @@ export function workdaysUntil(until: string, now: number, clock: Clock): number 
   }
 }
 
+/** The link to the note's own issue, when its source or quote gives one: which organization's it is. */
+export function noteIssueUrl(n: Pick<CompassNote, "link" | "quote" | "match">): string | null {
+  const key = n.match.issue?.toUpperCase();
+  return key ? `${n.link ?? ""} ${n.quote ?? ""}`.match(/https?:\/\/[^/\s]+\/[^/\s]+\/issue\/[A-Za-z0-9]+-\d+/g)?.find(u => u.toUpperCase().endsWith(`/${key}`)) ?? null : null;
+}
+
 /** "Thu", "tomorrow", "Nov 30": a note's date as a line says it. */
 const untilWord = (until: string, now: number, clock: Clock) => dueWords(until, now, clock.timeZone);
 
@@ -78,23 +84,30 @@ export function suggestions(notes: readonly CompassNote[], settings: Pick<Compas
   if (settings.routing.suggestions === "off") return [];
   const sources = new Map<string, Pick<CompassSource, "label" | "enable_needs_you" | "enabled">>(settings.sources.map(s => [s.id, s]));
   const strong = (n: CompassNote) => { const s = effectiveStrength(n, ctx.now, settings.expiry); return settings.routing.urgentStrength === "high" ? s === "high" : s !== "low"; };
+  // A key can be two organizations' issues: notes that link different ones are asks on different issues.
+  const urlOf = (n: CompassNote) => noteIssueUrl(n) ?? ctx.issue?.(n.match.issue!.toUpperCase())?.url ?? null;
+  const linked = notes.filter(n => n.state === "live" && n.match.issue).map(n => ({ key: n.match.issue!, url: urlOf(n) })).filter(i => issueOrg(i.url));
+  const ref = refsOf(linked);
   const best = new Map<string, CompassNote>();
   for (const n of notes) {
     const key = n.match.issue?.toUpperCase();
     if (n.state !== "live" || !key || n.match.workspace || ctx.removed.has(n.id) || ctx.taken(key)) continue;
     if (n.source !== HAND_SOURCE && !sources.get(n.source)?.enabled) continue;
-    const was = best.get(key);
+    const id = ref({ key, url: urlOf(n) });
+    const was = best.get(id);
     const order = (x: CompassNote) => [x.until ?? "9999", RANK[effectiveStrength(x, ctx.now, settings.expiry)]] as const;
-    if (!was || order(n)[0] < order(was)[0] || (order(n)[0] === order(was)[0] && order(n)[1] < order(was)[1])) best.set(key, n);
+    if (!was || order(n)[0] < order(was)[0] || (order(n)[0] === order(was)[0] && order(n)[1] < order(was)[1])) best.set(id, n);
   }
   const out: Suggestion[] = [];
-  for (const [key, n] of best) {
+  for (const n of best.values()) {
+    const key = n.match.issue!.toUpperCase();
     const src = sources.get(n.source);
     const label = n.source === HAND_SOURCE ? HAND_LABEL : src!.label;
     const soon = !!n.until && workdaysUntil(n.until, ctx.now, ctx.clock) <= settings.routing.urgentWithinWorkdays;
     const urgent = settings.routing.suggestions === "needs-you-and-new" && !!src?.enable_needs_you && strong(n) && soon;
-    const known = ctx.issue?.(key) ?? null;
-    out.push({ note: n.id, key, title: known?.title ?? n.what, titled: !!known, url: known?.url ?? null, reason: suggestionReason(n, ctx.now, ctx.clock), source: label, until: n.until, urgent, at: n.at, why: whyText(n, label) });
+    const url = urlOf(n), listed = ctx.issue?.(key) ?? null;
+    const known = listed && mayBeSame({ key, url: listed.url }, { key, url }) ? listed : null;
+    out.push({ note: n.id, key, title: known?.title ?? n.what, titled: !!known, url, reason: suggestionReason(n, ctx.now, ctx.clock), source: label, until: n.until, urgent, at: n.at, why: whyText(n, label) });
   }
   return out.sort((a, b) => Number(b.urgent) - Number(a.urgent) || (a.until ?? "9999").localeCompare(b.until ?? "9999") || b.at.localeCompare(a.at));
 }
@@ -123,19 +136,22 @@ export const QUEUE_SOURCE = "Linear queue";
 /** The queue's raises and Compass's urgent asks as one list, one row per issue: raised first (newest first), then Compass's by date. */
 export function nobodyNeeds(raised: readonly RaisedNeed[], urgent: readonly Suggestion[]): NobodyNeed[] {
   const out = new Map<string, NobodyNeed>();
-  const ref = refsOf(raised);
+  // An ask that links its issue is that organization's; one that names only a key is any row's with that key.
+  const asks = urgent.filter(s => s.urgent).sort((a, b) => Number(!issueOrg(a.url)) - Number(!issueOrg(b.url)));
+  const ref = refsOf([...raised, ...urgent.filter(s => issueOrg(s.url))]);
+  const named = (i: { key: string; url: string | null }) => { const r = ref(i); return r !== i.key ? { ref: r } : {}; };
   for (const r of [...raised].sort((a, b) => b.at.localeCompare(a.at))) {
-    out.set(ref(r).toUpperCase(), { key: r.key, title: r.title, url: r.url, ...(ref(r) !== r.key ? { ref: ref(r) } : {}), ...(r.start ? { start: r.start } : {}), due: r.due, raisedTo: r.priority, at: r.at,
+    out.set(ref(r).toUpperCase(), { key: r.key, title: r.title, url: r.url, ...named(r), ...(r.start ? { start: r.start } : named(r).ref && r.url ? { start: r.url } : {}), due: r.due, raisedTo: r.priority, at: r.at,
       reasons: [{ from: "queue", line: `Raised ${priorityName(r.priorityBefore ?? 0)} → ${priorityName(r.priority)}`, source: QUEUE_SOURCE, note: null }] });
   }
-  for (const s of urgent.filter(s => s.urgent)) {
+  for (const s of asks) {
     const reason: NobodyReason = { from: "compass", line: s.reason, source: s.source, note: s.note };
-    // An ask names a key alone: it rides every raised issue with that key.
-    const was = [...out.values()].filter(n => n.key.toUpperCase() === s.key);
+    const was = [...out.values()].filter(n => mayBeSame(n, s));
     if (was.length) { for (const n of was) { n.reasons.push(reason); n.due ??= s.until; } continue; }
-    out.set(s.key, { key: s.key, title: s.title, url: s.url, due: s.until, raisedTo: null, at: s.at, reasons: [reason] });
+    out.set(issueId(s), { key: s.key, title: s.title, url: s.url, ...named(s), ...(named(s).ref ? { start: s.url! } : {}), due: s.until, raisedTo: null, at: s.at, reasons: [reason] });
   }
-  return [...out.values()];
+  const place = (n: NobodyNeed) => n.raisedTo === null ? urgent.findIndex(s => s.note === n.reasons[0]!.note) : -1;
+  return [...out.values()].sort((a, b) => place(a) - place(b));
 }
 
 /**
@@ -207,9 +223,10 @@ export function compassSince(notes: readonly CompassNote[], input: {
     out.push({ id: `c:heard:${ws}`, kind: "heard", head: `${noteWho(n)} on ${title}`, meta: [when(n.until), list.length > 1 ? `+${list.length - 1} more` : null].filter(Boolean).join(" · ") || null,
       sub: clip(n.quote ? `“${n.quote}”` : n.what, 140), source: null, workspace: { workspaceId: ws, title }, url: n.link });
   }
+  const ref = refsOf(input.suggestions);
   const freshSuggest = input.suggestions.filter(s => after(s.at));
-  for (const s of freshSuggest.filter(s => s.urgent)) out.push({ id: `c:needs:${s.key}`, kind: "needs", head: `${s.key} · in Needs you`, meta: null, sub: s.titled ? `${s.title} · ${s.reason}` : s.reason, source: null, workspace: null, url: s.url });
-  for (const s of freshSuggest.filter(s => !s.urgent).slice(0, SUGGEST_MAX)) out.push({ id: `c:suggest:${s.key}`, kind: "suggestion", head: `${s.key} · nobody's on it`, meta: when(s.until), sub: s.titled ? `${s.title} · ${s.reason}` : s.reason, source: s.key, workspace: null, url: s.url });
+  for (const s of freshSuggest.filter(s => s.urgent)) out.push({ id: `c:needs:${ref(s)}`, kind: "needs", head: `${s.key} · in Needs you`, meta: null, sub: s.titled ? `${s.title} · ${s.reason}` : s.reason, source: null, workspace: null, url: s.url });
+  for (const s of freshSuggest.filter(s => !s.urgent).slice(0, SUGGEST_MAX)) out.push({ id: `c:suggest:${ref(s)}`, kind: "suggestion", head: `${s.key} · nobody's on it`, meta: when(s.until), sub: s.titled ? `${s.title} · ${s.reason}` : s.reason, source: s.key, workspace: null, url: s.url });
   for (const n of notes.filter(n => n.state === "retracted" && after(n.endedAt))) out.push({ id: `c:dropped:${n.id}`, kind: "dropped", head: `${noteWho(n)} dropped ${n.what}`, meta: null, sub: null, source: null, workspace: null, url: n.link });
   const unplaced = notes.filter(n => n.state === "live" && !n.match.workspace && !n.match.issue).length;
   if (unplaced) out.push({ id: "c:unplaced", kind: "unplaced", head: unplaced === 1 ? "1 note isn't on any workspace" : `${unplaced} notes aren't on any workspace`, meta: null, sub: "Pin it to a workspace in Settings → Sources, or start one from its words.", source: null, workspace: null, url: null });

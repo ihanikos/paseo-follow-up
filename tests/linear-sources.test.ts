@@ -9,7 +9,11 @@ import { BriefSources } from "../server/brief-sources";
 import { MorningBriefStore } from "../server/morning-brief";
 import { defaultWorkdays, toQueueIssue } from "../shared/linear-queue";
 import { toLinearIssue } from "../shared/linear-issues";
-import { nobodyNeeds } from "../shared/nobody";
+import { compassSince, nobodyNeeds, suggestions } from "../shared/nobody";
+import { compassSettingsSchema, noteSchema, type CompassNote } from "../shared/compass";
+import { Compass, CompassStore } from "../server/compass";
+import { parseReadTools } from "../shared/brief-sources";
+import { mcpproxyText } from "../server/source-tools";
 import { sinceBlock } from "../shared/brief-since";
 import { dismissRpc } from "../shared/contracts";
 import { ISSUES, withPendingIssues } from "../shared/optimistic-removals";
@@ -274,4 +278,193 @@ test("every-linear-server-feeds-the-queue: Settings shows each Linear server's o
     sweep: () => queue.lastSweep(), githubAccounts: async () => [], probe: async () => {} });
   await sources.check();
   assert.deepEqual((await sources.view()).sources.filter(r => r.recipe === "linear").map(r => [r.server, r.health, r.detail]), [["linear-a", "ok", null], ["linear-b", "failed", "linear-b is down"]]);
+});
+
+const seen = async (queue: LinearQueue) => (await queue.view({ since: null })).changes.map(c => [c.key, c.kinds.join(), c.left?.cause ?? null]);
+const clock = async () => ({ timeZone: "UTC", workdays: defaultWorkdays("UTC") });
+/** The same servers behind an MCP endpoint, which lists only what answers. */
+const overHttp = (tools: SourceDirectory, host: ReturnType<typeof proxy>) => tools.useHttp({
+  endpoint: async () => ({ url: "http://127.0.0.1:1/mcp" }),
+  tools: async () => parseReadTools(await host.run("mcpproxy", ["tools"])),
+  call: async (server: string, tool: string, args: object) => mcpproxyText(await host.run("mcpproxy", [`--tool-name=${server}:${tool}`, `--json_args=${JSON.stringify(args)}`])),
+} as never);
+
+test("every-linear-server-feeds-the-queue: an issue missing from a server never read whole is only not seen, until a whole read says why it left", async t => {
+  const servers: Record<string, Server> = {
+    "linear-a": { issues: [{ key: "ENG-1", org: "acme-a" }] },
+    "linear-b": { cut: true, issues: [{ key: "OPS-1", org: "acme-b" }, { key: "OPS-2", org: "acme-b" }, { key: "OPS-3", org: "acme-b" }] },
+  };
+  const { queue, time } = await setup(t, proxy(servers));
+  await queue.sweep("morning");
+  assert.deepEqual(urls(await queue.forRanker()), ["acme-a/ENG-1", "acme-b/OPS-1", "acme-b/OPS-2", "acme-b/OPS-3"], "what its cut-off page gave");
+  servers["linear-b"]!.issues = [{ key: "OPS-2", org: "acme-b" }, { key: "OPS-3", org: "acme-b" }];
+  time.now += H;
+  assert.equal((await queue.sweep("manual")).complete, false);
+  assert.deepEqual(await seen(queue), []);
+  servers["linear-b"] = { issues: [{ key: "OPS-3", org: "acme-b" }], lookups: { "OPS-2": { key: "OPS-2", org: "acme-b", state: "Done", stateType: "completed" } } };
+  time.now += H;
+  assert.equal((await queue.sweep("manual")).complete, true);
+  assert.deepEqual(await seen(queue), [["OPS-2", "left", "done"]]);
+});
+
+for (const agent of [false, true]) test(`every-linear-server-feeds-the-queue: every server turned off empties the queue, and turned on again nothing reads as new (${agent ? "a host that lists only what's on" : "a host that lists them all"})`, async t => {
+  const host = proxy({ "linear-a": { issues: [{ key: "ENG-1", org: "acme-a" }] }, "linear-b": { issues: [{ key: "OPS-1", org: "acme-b" }] } });
+  const { linear, store, time } = await setup(t, host);
+  let on = true;
+  const reader = agent ? Object.assign(Object.create(linear), { servers: async () => on ? linear.servers() : [] }) as LinearIssues : linear;
+  const queue = new LinearQueue({ store, linear: reader, clock, now: () => time.now, allowed: async () => () => on });
+  await queue.sweep("morning");
+  on = false; time.now += H; host.calls.length = 0;
+  const r = await queue.sweep("manual");
+  assert.deepEqual([r.ok, r.error], [false, "Linear is turned off in Sources."]);
+  assert.equal(host.calls.length, 0);
+  const view = await queue.view({ since: null });
+  assert.deepEqual([view.counts.all, view.status.sweptAt, view.changes], [0, null, []]);
+  await assert.rejects(queue.forRanker(), /turned off in Sources/);
+  on = true; time.now += H;
+  assert.equal((await queue.sweep("manual")).total, 2);
+  assert.deepEqual(await seen(queue), []);
+});
+
+test("every-linear-server-feeds-the-queue: a server turned off takes its issues along even when the others can't be read", async t => {
+  const servers: Record<string, Server> = { "linear-a": { issues: [{ key: "ENG-1", org: "acme-a" }] }, "linear-b": { issues: [{ key: "OPS-1", org: "acme-b" }] } };
+  const { linear, store, time } = await setup(t, proxy(servers));
+  let off = "";
+  const queue = new LinearQueue({ store, linear, clock, now: () => time.now, allowed: async () => s => s !== off });
+  await queue.sweep("morning");
+  off = "linear-a"; servers["linear-b"]!.fail = true; time.now += H;
+  assert.equal((await queue.sweep("manual")).ok, false);
+  assert.deepEqual(urls(await queue.forRanker()), ["acme-b/OPS-1"]);
+});
+
+test("every-linear-server-feeds-the-queue: one of two connections to an account turned off leaves the other's queue as it was", async t => {
+  const mine: Server = { viewer: "alice", issues: [{ key: "ENG-1", org: "acme-a", creatorId: "alice" }] };
+  const servers: Record<string, Server> = { "linear-a": { ...mine }, "linear-b": { ...mine } };
+  const { linear, store, time } = await setup(t, proxy(servers));
+  let off = "";
+  const queue = new LinearQueue({ store, linear, clock, now: () => time.now, allowed: async () => s => s !== off });
+  await queue.sweep("morning");
+  off = "linear-a"; servers["linear-b"]!.fail = true; time.now += H;
+  await queue.sweep("manual");
+  assert.deepEqual(urls(await queue.forRanker()), ["acme-a/ENG-1"]);
+  servers["linear-b"]!.fail = false; time.now += H;
+  await queue.sweep("manual");
+  assert.deepEqual(await seen(queue), []);
+});
+
+for (const viewer of ["alice", null]) test(`every-linear-server-feeds-the-queue: a server renamed on the MCP endpoint carries its issues to its new name (${viewer ? "known by the account" : "known by the organization"})`, async t => {
+  const by = viewer ? { creatorId: viewer } : {};
+  const servers: Record<string, Server> = {
+    "linear-a": { issues: [{ key: "ENG-1", org: "acme-a" }] },
+    "linear-b": { viewer: viewer ?? undefined, issues: [{ key: "OPS-1", org: "acme-b", ...by }, { key: "OPS-2", org: "acme-b", ...by }] },
+  };
+  const host = proxy(servers);
+  const { queue, store, time, tools } = await setup(t, host);
+  overHttp(tools, host);
+  await queue.sweep("morning");
+  assert.equal(tools.host(), "http");
+  // Known by the account, even an emptied queue says whose it is.
+  servers["linear-team"] = { viewer: viewer ?? undefined, issues: viewer ? [] : [{ key: "OPS-1", org: "acme-b" }, { key: "OPS-3", org: "acme-b" }],
+    lookups: { "OPS-1": { key: "OPS-1", org: "acme-b", state: "Done", stateType: "completed" }, "OPS-2": { key: "OPS-2", org: "acme-b", state: "Done", stateType: "completed" } } };
+  delete servers["linear-b"]; host.order = ["linear-a", "linear-team"];
+  time.now += H; host.calls.length = 0;
+  const r = await queue.sweep("manual");
+  assert.deepEqual([r.complete, r.error, r.total], [true, null, viewer ? 1 : 3]);
+  assert.deepEqual(await seen(queue), viewer ? [["OPS-1", "left", "done"], ["OPS-2", "left", "done"]] : [["OPS-3", "new", null], ["OPS-2", "left", "done"]]);
+  assert.deepEqual(Object.keys((await store.read()).sources).sort(), ["linear-a", "linear-team"]);
+});
+
+test("every-linear-server-feeds-the-queue: a server the MCP endpoint stops naming keeps its issues while nothing says it was renamed", async t => {
+  const host = proxy({ "linear-a": { viewer: "alice-a", issues: [{ key: "ENG-1", org: "acme-a", creatorId: "x" }] }, "linear-b": { viewer: "alice-b", issues: [{ key: "OPS-1", org: "acme-b", creatorId: "x" }] } });
+  const { queue, time, tools } = await setup(t, host);
+  overHttp(tools, host);
+  await queue.sweep("morning");
+  host.order = ["linear-a"]; time.now += H;
+  const r = await queue.sweep("manual");
+  assert.deepEqual([r.complete, r.total, r.error], [false, 2, "linear-b: Linear isn't connected."]);
+});
+
+test("every-linear-server-feeds-the-queue: a lookup that answers with another organization's issue says nothing about this one", async t => {
+  const servers: Record<string, Server> = { "linear-a": { issues: [{ key: "ENG-42", org: "acme-a" }] } };
+  const { queue, time } = await setup(t, proxy(servers));
+  await queue.sweep("morning");
+  servers["linear-a"] = { issues: [], lookups: { "ENG-42": { key: "ENG-42", org: "acme-b", state: "Done", stateType: "completed" } } };
+  time.now += H; await queue.sweep("manual");
+  assert.deepEqual(await seen(queue), [["ENG-42", "left", "unknown"]]);
+});
+
+test("every-linear-server-feeds-the-queue: Dispatch shows a link's issue only from the link's organization", async t => {
+  const { queue, linear } = await setup(t, proxy({ "linear-a": { issues: [{ key: "ENG-42", org: "acme-a" }] } }));
+  const dispatch = new DispatchService({ linear: { list: (o: object) => linear.list(o), get: async (key: string, url?: string | null) => linear.get(key, url ? await queue.serverOf(key, url) : null) } } as never);
+  const link = "https://linear.app/acme-c/issue/ENG-42/theirs";
+  for (const body of [true, false]) {
+    const read = await dispatch.readSource(link, { body });
+    assert.deepEqual([read.read, read.url, read.title], [false, link, "ENG-42"]);
+  }
+  // An issue moved to another team answers under its new key.
+  const moved = new DispatchService({ linear: { list: async () => ({ status: "ok", issues: [], at: TUE, more: false }), get: async () => toLinearIssue(raw({ key: "OPS-9", org: "acme-c" }), true) } } as never);
+  assert.equal((await moved.readSource(link, { body: true })).key, "OPS-9");
+});
+
+test("every-linear-server-feeds-the-queue: Retry reads now and answers for its own server", async t => {
+  const servers: Record<string, Server> = { "linear-a": { issues: [{ key: "ENG-1", org: "acme-a" }], fail: true }, "linear-b": { issues: [{ key: "OPS-1", org: "acme-b" }], fail: true } };
+  const host = proxy(servers);
+  const { queue, time } = await setup(t, host);
+  // A sweep that began before the fix is still running when Retry is pressed: its error isn't the Retry's.
+  let release = () => {};
+  const held = new Promise<void>(r => { release = r; });
+  const run = host.run; let hold = true;
+  host.run = async (c, args) => { const wait = hold && args[0] === "call"; if (!wait) return run(c, args); await held; throw new Error("the old failure"); };
+  const { tools } = await setup(t, host);
+  const slow = new LinearQueue({ store: testStore(LinearQueueStore, await tempDir(t, "linear-sources-retry-")), linear: new LinearIssues(tools, () => time.now), clock, now: () => time.now });
+  const old = slow.sweep("morning");
+  await new Promise(r => setTimeout(r, 20));
+  servers["linear-a"]!.fail = false;
+  const retry = slow.retry("linear-a");
+  hold = false; release();
+  assert.equal((await old).ok, false);
+  await retry;
+  await assert.rejects(slow.retry("linear-b"), { message: "linear-b is down" });
+  servers["linear-a"]!.fail = true;
+  await assert.rejects(slow.retry("linear-a"), { message: "linear-a is down" }, "its own words, not every server's");
+  await assert.rejects(queue.retry("linear-gone"), /isn't connected|linear-a/);
+});
+
+// ---------- Compass's asks on two organizations' ENG-42 ----------
+
+const ask = (id: string, org: string | null): CompassNote => noteSchema.parse({ id, source: "s-dana", place: "p", role: "priorities", by: { id: "U1", name: "Dana" }, at: "2026-11-10T06:00:00.000Z", link: org ? `https://linear.app/${org}/issue/ENG-42/x` : "https://chat.example/1",
+  quote: "ENG-42 before Thu", what: `${id} ask`, keys: ["ENG-42"], kind: "issue", strength: "high", until: "2026-11-11", untilWords: null, state: "live", match: { issue: "ENG-42", score: 1, how: "key" }, restatedAt: "2026-11-10T06:00:00.000Z" });
+const DANA = { id: "s-dana", label: "Dana", who: { kind: "person", person: { id: "U1", name: "Dana" } }, roles: ["priorities"], places: [{ kind: "conversation", id: "C1", name: "launch", sub: "channel" }], enabled: true, enable_needs_you: true };
+const raise = (org: string) => ({ key: "ENG-42", title: `${org} ENG-42`, url: `https://linear.app/${org}/issue/ENG-42/x`, priority: 1, priorityBefore: 4, due: null, at: "2026-11-10T07:00:00.000Z" });
+
+test("every-linear-server-feeds-the-queue: a Compass ask sits on its own organization's issue, and one that names only a key on each", async () => {
+  const list = suggestions([ask("n-a", "acme-a"), ask("n-b", "acme-b"), ask("n-chat", null)], compassSettingsSchema.parse({ sources: [DANA] }), { now: TUE, clock: await clock(), taken: () => false, removed: new Set() });
+  const rows = nobodyNeeds([raise("acme-a"), raise("acme-b")], list);
+  assert.deepEqual(rows.map(r => [r.ref, r.reasons.flatMap(x => x.note ?? []).sort()]), [["acme-a/ENG-42", ["n-a", "n-chat"]], ["acme-b/ENG-42", ["n-b", "n-chat"]]]);
+  // The brief's Since block puts each ask on its own organization's line.
+  const change = (org: string) => ({ ...raise(org), kinds: ["raised" as const], dueBefore: null, state: "Todo", stateBefore: "Todo", left: null, workspace: null, line: "" });
+  const compass = compassSince([], { settings: compassSettingsSchema.parse({}), since: "2026-11-09T00:00:00.000Z", now: TUE, clock: await clock(), suggestions: list.filter(s => s.note !== "n-chat"), titles: new Map(), lastRead: null });
+  const lines = sinceBlock({ since: "2026-11-09T00:00:00.000Z", changes: [change("acme-a"), change("acme-b")], counts: { all: 2 }, compass }, TUE, "UTC").lines;
+  assert.deepEqual(lines.map(l => [l.id, /n-[ab] ask/.exec(l.sub ?? "")?.[0]]), [["acme-a/ENG-42", "n-a ask"], ["acme-b/ENG-42", "n-b ask"]]);
+  // Only one of them raised: the other's ask is a row of its own, and each Remove names its issue.
+  const one = nobodyNeeds([raise("acme-b")], list);
+  assert.deepEqual(one.map(r => [r.ref, r.raisedTo, r.start?.split("/")[3]]), [["acme-b/ENG-42", 1, "acme-b"], ["acme-a/ENG-42", null, "acme-a"]]);
+});
+
+test("every-linear-server-feeds-the-queue: Remove on one organization's issue leaves the other's Compass asks", async t => {
+  const dir = await tempDir(t, "linear-sources-compass-");
+  const settings = testStore(MorningBriefStore, dir), store = testStore(CompassStore, dir);
+  await settings.mutate(f => { f.compass = compassSettingsSchema.parse({ sources: [DANA] }); });
+  await store.mutate(f => { f.notes = [ask("n-a", "acme-a"), ask("n-b", "acme-b"), ask("n-chat", null)]; });
+  const compass = new Compass({ settings, store, clock, now: () => TUE, index: async () => ({ workspaces: [], issueWorkspace: () => null }) } as never);
+  const removed = async () => (await store.read()).removed.map(r => r.note).sort();
+  // Another row still shows the ask that names only the key: it stays there.
+  await compass.removeIssue("acme-a/ENG-42", false, true);
+  assert.deepEqual(await removed(), ["n-a"]);
+  await compass.removeIssue("acme-b/ENG-42", false, false);
+  assert.deepEqual(await removed(), ["n-a", "n-b", "n-chat"]);
+  await compass.removeIssue("acme-b/ENG-42", true);
+  assert.deepEqual(await removed(), ["n-a"]);
+  await compass.removeIssue("ENG-42", false);
+  assert.deepEqual(await removed(), ["n-a", "n-b", "n-chat"], "a bare key takes every one, as before");
 });
