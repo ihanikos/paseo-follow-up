@@ -24,7 +24,7 @@ import { TurnBusy, type SendHandle } from "../shared/send-behavior";
 import { sendToAgent } from "./worker-send";
 import { lazySchema } from "../shared/lazy-schema";
 import type { LinearIssue } from "../shared/linear-issues";
-import { issueId } from "../shared/linear-queue";
+import { mayBeSame } from "../shared/linear-queue";
 import { assistantStart, handedOver, Refused } from "../shared/errors";
 import { resolveAgentPick, type Catalog } from "../shared/agent-settings";
 import { holderOf } from "../shared/issue-workspace";
@@ -316,7 +316,8 @@ export class DispatchService {
       routes[issue.key] = { project: where.projectName, guess: where.guess, existing: existing ? { workspaceId: existing.workspaceId, title: existing.title, state: existing.state } : null };
     }));
     // Compass's suggestions: never on a search (a search is the developer's own words), and only issues nobody has.
-    const compass = o.query ? [] : (await this.d.compass?.().catch(() => []) ?? []).map(x => ({ key: x.key, title: x.title, url: x.url, reason: x.reason, source: x.source, note: x.note, urgent: x.urgent }));
+    // New's rows are by key alone: one pick a key, and never another organization's reason on a listed issue.
+    const compass = o.query ? [] : (await this.d.compass?.().catch(() => []) ?? []).filter((x, n, all) => all.findIndex(y => y.key === x.key) === n && linear.issues.every(i => i.key.toUpperCase() !== x.key || mayBeSame(i, x))).map(x => ({ key: x.key, title: x.title, url: x.url, reason: x.reason, source: x.source, note: x.note, urgent: x.urgent }));
     return { linear, routes, taken: linear.issues.filter(i => routes[i.key]?.existing).map(i => i.key), recent: recentRecords(file.records, 3).map(r => this.view(r)), compass };
   }
   records(): Promise<DispatchRecord[]> { return this.d.store.read().then(f => recentRecords(f.records, RECORDS_MAX).map(r => this.view(r))); }
@@ -351,7 +352,7 @@ export class DispatchService {
     const source = parseSource(raw, o.images);
     if (source.kind === "linear" && source.key) {
       // A link names its organization; another one's issue with the same key isn't it. A typed key takes the first.
-      const same = (i: LinearIssue) => i.key === source.key && (!source.url || !i.url || issueId(i) === issueId({ key: i.key, url: source.url }));
+      const same = (i: LinearIssue) => mayBeSame(i, { key: source.key!, url: source.url });
       // No action renders the description (`{body}`): the open list's row has the key, title and url the agent needs,
       // and the agent reads the issue itself. No extra get_issue.
       if (o.body === false) {
@@ -360,7 +361,8 @@ export class DispatchService {
       }
       // The list carries no description: a pasted key is read once (one get_issue), with it.
       const issue = await this.d.linear.get(source.key, source.url).catch(() => undefined);
-      if (issue) return linearSource(issue);
+      // Its key may be new (moved to another team); its organization is the link's.
+      if (issue && same({ ...issue, key: source.key })) return linearSource(issue);
       if (issue === null) return { ...source, read: false, state: "Not found in Linear" };
       // Linear couldn't be read: the open list's row (already cached by the dialog) still gives the title.
       const listed = (await this.d.linear.list({ limit: LIST_SHOWN }).catch(() => null))?.issues.find(same);
@@ -409,7 +411,7 @@ export class DispatchService {
     const title = input.title?.trim() || `${titleFor(source)}${also.length ? ` +${also.length}` : ""}`;
     const repo = source.repo ?? project?.repo ?? project?.name ?? "";
     // `{why}` (an-action-is-data): a Compass suggestion's quote, who and date; empty for anything else.
-    const why = source.key ? (await this.d.compass?.().catch(() => []) ?? []).find(x => x.key === source.key!.toUpperCase())?.why ?? "" : "";
+    const why = source.key ? (await this.d.compass?.().catch(() => []) ?? []).find(x => mayBeSame(x, { key: source.key!, url: source.url }))?.why ?? "" : "";
     const ask = askedKeys(source, also);
     const gate = await this.d.gate?.(actor, ask, input.asked, workOf(title, source, input.context)).catch(error => { blockers.push(errorLine(error)); return null; });
     if (gate?.refusal) blockers.push(gate.refusal);
