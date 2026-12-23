@@ -476,8 +476,7 @@ export function usePanelSlot(key: string | null, press: unknown, label: string, 
     if (ok) mine.current = c; else if (was) dropPanel(was);
     setStranded(!ok);
   }, [key, press]); // eslint-disable-line react-hooks/exhaustive-deps
-  // A brief in a chat goes with its row, which Paseo drops while the chat stays: what is drawn beside the chat stays too.
-  useEffect(() => () => { const was = mine.current; mine.current = null; if (was && (was.own || open?.beside === open?.host.frame)) dropPanel(was); }, []);
+  useEffect(() => () => { const was = mine.current; mine.current = null; if (was) dropPanel(was); }, []);
   useEffect(() => { if (!mine.current || own) return; const next = content(); if (updatePanel(mine.current, next)) mine.current = next; });
   return { beside: !!key && !own && !stranded, own, close: () => { if (mine.current) closePanel(mine.current); else closed.current(); } };
 }
