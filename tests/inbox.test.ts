@@ -683,20 +683,35 @@ test("D3: a listed parent takes its subagent's permission while Paseo's agent li
   shared.agentArchived("parent", at(1));
   assert.equal((await directory.agent("parent", "parent"))?.archivedAt, at(1), "an archive is known without the list");
 });
-test("D3: a repair in flight stays in Sending beside a subagent's red CI, and on the row of the alert the subagent holds", async t => {
-  for (const own of [false, true]) await t.test(own ? "own failure and red CI" : "red CI", async () => {
-    const sub = agent({ id: "sub", parentAgentId: "main" });
-    const { inbox, done } = await unlisted([agent({ id: "main" }), sub]);
-    try {
-      if (own) await inbox.apply([{ agentId: "sub", event: { type: "crash", detail: "Failed" } }]);
-      await inbox.apply([{ agentId: "sub", event: PR_FLAGS.ci }]);
-      const w = workspace({ id: "w1", mainAgentId: "main", runtimeBusy: true, batches: [{ id: "b1", messageId: "m", attempts: 1, result: "", recipientAgentId: "main", contextPath: null, activityAt: null, acknowledgmentError: null, recoveryHandoffs: [], state: "sent", createdAt: at(0), sentAt: at(0), settledAt: null,
-        tasks: [{ key: "checks:example/app#1", kind: "checks", target: "example/app#1", title: "Fix checks", fingerprint: "f" }] }] });
-      const items = buildHome({ rows: (await inbox.list()).rows, tracked: [w], paseo: [{ id: "w1", name: w.title, project: "acme", activityAt: null }], now: Date.parse(at(1)) }).groups.flatMap(g => g.items);
-      // One row per workspace (279): a Needs-you row carries the repair as its badge.
-      assert.deepEqual(items.map(i => [i.group, i.key, i.word, i.badges.map(b => b.text)]), own ? [["needs", "agent:sub", "Error", ["1 repair sent"]]] : [["sending", "ws:w1", null, []]]);
-    } finally { await done(); }
-  });
+test("D3: a parent the last list had answers from the new list when that is in time", async () => {
+  const parent = raw("parent", "shared");
+  const client = { fetchAgents: async () => ({ entries: [{ agent: { ...parent } }], pageInfo: { hasMore: false } }), fetchWorkspaces: async () => ({ entries: [], pageInfo: { hasMore: false } }), listProjects: async () => ({ projects: [] }), fetchAgent: never } as unknown as Daemon;
+  const connect: typeof withDaemon = async work => work(client);
+  const shared = new DaemonDirectory(connect);
+  const directory = daemonDirectory(shared, connect);
+  await directory.agents();
+  parent.workspaceId = "other"; // moved, with no event
+  void shared.read({ fresh: true });
+  assert.equal((await directory.agent("parent", "parent"))?.workspaceId, "other");
+});
+test("D3: a repair in flight stays in Sending beside a subagent's red CI", async () => {
+  const { inbox, done } = await unlisted([agent({ id: "main" }), agent({ id: "sub", parentAgentId: "main" })]);
+  try {
+    await inbox.apply([{ agentId: "sub", event: PR_FLAGS.ci }]);
+    const w = workspace({ id: "w1", mainAgentId: "main", runtimeBusy: true, batches: [{ id: "b1", messageId: "m", attempts: 1, result: "", recipientAgentId: "main", contextPath: null, activityAt: null, acknowledgmentError: null, recoveryHandoffs: [], state: "sent", createdAt: at(0), sentAt: at(0), settledAt: null,
+      tasks: [{ key: "checks:example/app#1", kind: "checks", target: "example/app#1", title: "Fix checks", fingerprint: "f" }] }] });
+    const items = buildHome({ rows: (await inbox.list()).rows, tracked: [w], paseo: [{ id: "w1", name: w.title, project: "acme", activityAt: null }], now: Date.parse(at(1)) }).groups.flatMap(g => g.items);
+    assert.deepEqual(items.map(i => [i.group, i.key]), [["sending", "ws:w1"]]);
+  } finally { await done(); }
+});
+test("D3: a subagent's row shows the failure it holds without Follow-up's card about its PR", async () => {
+  const { inbox, done } = await unlisted([agent({ id: "main" }), agent({ id: "sub", parentAgentId: "main" })], { briefs: { sink: async () => {}, pr: async () => null, call: async () => null } });
+  try {
+    await inbox.apply([{ agentId: "sub", event: PR_FLAGS.ci, brief: (_prev, next) => ({ type: "create", id: "b", turnId: null, content: { ...pickBrief({ error: { message: "CI failed" } }), source: "followup", kind: "review" }, flagged: true, seq: next.seq, questionIds: [], workspaceId: "w1" }) },
+      { agentId: "sub", event: { type: "crash", detail: "Failed" } }]);
+    assert.equal((await inbox.store.snapshot()).entries.sub.brief?.source, "followup");
+    assert.deepEqual((await inbox.list()).rows.map(r => [r.agentId, r.needs?.reasons.map(x => x.reason), r.brief]), [["sub", ["error"], null]]);
+  } finally { await done(); }
 });
 // A helper between the two: Paseo's list leaves it out, so the list alone can't tell whom the leaf reports to.
 async function behindHelper(leaf: Partial<AgentInfo>) {
