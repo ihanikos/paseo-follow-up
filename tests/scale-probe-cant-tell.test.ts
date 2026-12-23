@@ -100,12 +100,16 @@ test("beta, rc and stable on every answer: only a confirmed step stops a beta; n
     cleared: b.probeVerdict(pairs(12, 0, 0)), lower: b.probeVerdict(pairs(4, -12, -12)), confirmed: b.probeVerdict(pairs(4, 12, 12)),
     "4 undecided": { ...b.probeVerdict(pairs(4, 3, 0)), next: "Started 4 more pairs: https://github.com/acme/app/actions/runs/9" },
     "8 undecided": b.probeVerdict(pairs(8, 3, 0)), "12 undecided": b.probeVerdict(pairs(12, 3, 0)),
-    "never ran": { state: "unavailable" as const, why: "the probe was cancelled" },
+    "never ran": { state: "unavailable" as const, why: "the probe never started" },
+    "no pair yet": { ...b.probeVerdict([]), next: "Started 4 more pairs" },
   };
-  const goesOn = { cleared: [true, true, true], lower: [true, true, true], confirmed: [false, false, false], "4 undecided": [true, false, false], "8 undecided": [true, false, false], "12 undecided": [true, true, true], "never ran": [false, false, false] };
+  const goesOn = { cleared: [true, true, true], lower: [true, true, true], confirmed: [false, false, false], "4 undecided": [true, false, false], "8 undecided": [true, false, false], "12 undecided": [true, true, true], "never ran": [false, false, false], "no pair yet": [true, false, false] };
   for (const [name, probe] of Object.entries(answers)) {
     const got = ["2.11.0-beta.3", "2.11.0-rc.0", "2.11.0"].map(v => b.releaseDriftDecision({ drift: "success", step: true, probe, kind: b.releaseKind(v) }));
     assert.deepEqual(got.map(d => d.allow), goesOn[name as keyof typeof goesOn], name);
+    // No verdict says so before anything else, and never opens with the step nobody confirmed.
+    if (name === "never ran") for (const d of got) assert.match(d.line, /^refused: the probe never started, so nothing was judged \(no step is confirmed\)\./);
+    if (name === "no pair yet") for (const d of got.slice(1)) assert.match(d.line, /^refused for now: the probe has read no pair yet, so nothing was judged \(no step is confirmed\)\. Started 4 more pairs/);
     if (!name.includes("undecided")) continue;
     for (const d of got) {
       assert.match(d.line, /can't tell.*not cleared/); assert.match(d.line, /after a forced collection \+3 MB \([+-][\d.]+ to \+[\d.]+ MB, limit 3\.8\), peak .* over \d+ pairs/);
@@ -125,13 +129,14 @@ const log = (floor: number, server: string | null = FP) => {
 };
 type Run = { id: number; head: string; by?: string; base?: string; status?: string; conclusion?: string | null; logs: string[] };
 /** A fake gh over a list of probe runs. A dispatched run is added as queued; every write is logged. */
-async function fakeGh(runs: Run[], o: { main?: string; files?: string[]; alert?: { number: number; body: string } } = {}) {
+async function fakeGh(runs: Run[], o: { dispatchFails?: boolean; jobsFail?: boolean; cancelsOnWait?: boolean; main?: string; files?: string[]; alert?: { number: number; body: string } } = {}) {
   const dir = fileTempDir("probe-rounds-"); const state = join(dir, "state.json"), writes = join(dir, "writes"), path = join(dir, "gh"), output = join(dir, "output");
-  await writeFile(state, JSON.stringify({ runs, main: o.main ?? HEAD, files: o.files ?? [], alert: o.alert ?? null, order: [OLD, HEAD, NEXT] })); await writeFile(writes, ""); await writeFile(output, "");
+  await writeFile(state, JSON.stringify({ runs, main: o.main ?? HEAD, files: o.files ?? [], alert: o.alert ?? null, dispatchFails: !!o.dispatchFails, jobsFail: !!o.jobsFail, cancelsOnWait: !!o.cancelsOnWait, order: [OLD, HEAD, NEXT] })); await writeFile(writes, ""); await writeFile(output, "");
   await writeFile(path, `#!/usr/bin/env node
 const fs = require("fs"); const a = process.argv.slice(2); const out = x => process.stdout.write(typeof x === "string" ? x : JSON.stringify(x));
 const S = JSON.parse(fs.readFileSync(${JSON.stringify(state)}, "utf8")); const log = l => fs.appendFileSync(${JSON.stringify(writes)}, l + "\\n");
 const view = r => ({ id: r.id, status: r.status ?? "completed", conclusion: r.conclusion === undefined ? "success" : r.conclusion, created_at: new Date(Date.UTC(2026, 0, 5) + r.id * 6e4).toISOString(), html_url: "https://github.com/acme/app/actions/runs/" + r.id, display_title: "scale probe " + (r.base ?? ${JSON.stringify(b.SCALE_PROBE_BASE)}) + " vs " + r.head + (r.by ? " [" + r.by + "]" : "") });
+if (a[0] === "workflow" && S.dispatchFails) { process.stderr.write("dispatch refused"); process.exit(1); }
 if (a[0] === "workflow") { const f = {}; a.forEach((x, i) => { if (x === "-f") { const [k, v] = a[i + 1].split("="); f[k] = v; } }); const id = Math.max(...S.runs.map(r => r.id)) + 1; S.runs.push({ id, ...f, status: "queued", conclusion: null, logs: [] }); fs.writeFileSync(${JSON.stringify(state)}, JSON.stringify(S)); log("dispatch " + f.head + " " + f.by); process.exit(0); }
 if (a.includes("-X")) { log(a.slice(1).join(" ")); out("{}"); process.exit(0); }
 const p = a[a.length - 1]; let m;
@@ -141,7 +146,9 @@ else if (/check_name=scale-drift$/.test(p)) out({ check_runs: [{ status: "comple
 else if (/commits\\/main$/.test(p)) out({ sha: S.main });
 else if (m = /compare\\/(\\w+)\\.\\.\\.(\\w+)$/.exec(p)) out({ status: S.order.indexOf(m[1]) <= S.order.indexOf(m[2]) ? "ahead" : "behind", files: S.files.map(filename => ({ filename })) });
 else if (m = /workflows\\/([\\w.-]+)\\/runs/.exec(p)) out({ workflow_runs: m[1] === "scale-probe.yml" ? S.runs.map(view).sort((x, y) => y.id - x.id) : [] });
+else if (S.jobsFail && /runs\\/\\d+\\/jobs/.test(p)) { process.stderr.write("jobs refused"); process.exit(1); }
 else if (m = /runs\\/(\\d+)\\/jobs/.exec(p)) { const r = S.runs.find(r => r.id === +m[1]); out({ jobs: r.logs.map((_, i) => ({ id: r.id * 10 + i, name: "pair (" + (i + 1) + ")", status: "completed", started_at: view(r).created_at })) }); }
+else if (S.cancelsOnWait && (m = /runs\\/(\\d+)$/.exec(p))) out({ ...view(S.runs.find(r => r.id === +m[1])), status: "completed", conclusion: "cancelled" });
 else if (m = /runs\\/(\\d+)$/.exec(p)) out(view(S.runs.find(r => r.id === +m[1])));
 else if (m = /jobs\\/(\\d+)\\/logs$/.exec(p)) out(S.runs.find(r => r.id === Math.floor(+m[1] / 10)).logs[+m[1] % 10]);
 else if (/issues\\?labels=/.test(p)) out(S.alert ? [S.alert] : []);
@@ -158,7 +165,7 @@ test("the judge: can't tell is green, says so and asks for the next round; the l
   const g = await fakeGh([{ id: 1, head: HEAD, by: "ensure", logs: four(3) }]);
   const r = g.run("--judge", "--run", "1");
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /::warning title=scale-drift can't tell::.*can't tell yet.*not cleared.*Round 2 of 3 starts now, 4 more pairs/);
+  assert.match(r.stdout, /::warning title=scale-drift can't tell::.*can't tell yet.*not cleared.*Now starting round 2 of 3, 4 more pairs/);
   assert.deepEqual(await g.output(), [`head=${HEAD}`, "round=2"]); assert.deepEqual(await g.written(), [], "no alert yet, and its own token starts nothing");
 
   const last = [{ id: 1, head: HEAD, by: "ensure", logs: four(3) }, { id: 2, head: HEAD, by: "round2", logs: four(3) }, { id: 3, head: HEAD, by: "round3", logs: four(3) }];
@@ -195,7 +202,7 @@ test("--next-round starts one round, once", async () => {
   assert.equal(g.run("--next-round", "--head", HEAD, "--round", "2").status, 0);
   assert.match(g.run("--next-round", "--head", HEAD, "--round", "2").stdout, /already running/);
   assert.deepEqual(await g.written(), [`dispatch ${HEAD} round2`]);
-  for (const bad of [["--head", HEAD, "--round", "4"], ["--head", "main", "--round", "2"]]) assert.equal(g.run("--next-round", ...bad).status, 2);
+  for (const bad of [["--head", HEAD, "--round", "5"], ["--head", "main", "--round", "2"]]) assert.equal(g.run("--next-round", ...bad).status, 2);
 });
 
 test("a release on can't tell: more pairs start; a beta goes on, an rc or a stable is rerun; after 12 pairs both go on", async () => {
@@ -203,7 +210,7 @@ test("a release on can't tell: more pairs start; a beta goes on, an rc or a stab
     const g = await fakeGh([{ id: 1, head: HEAD, by: "ensure", logs: four(3) }]);
     const r = g.run("--release-check", "--wait-min", "5", "--version", version);
     assert.equal(r.status, status, version + r.stdout + r.stderr); assert.match(r.stdout, line);
-    assert.match(r.stdout, /over 4 pairs[\s\S]*Started 4 more pairs: .*runs\/2; a round takes about 60 min/);
+    assert.match(r.stdout, /over 4 pairs[\s\S]*Started 4 more pairs, round 2 of 3: .*runs\/2; a round takes about 60 min/);
     assert.deepEqual(await g.written(), [`dispatch ${HEAD} round2`]);
     const again = g.run("--release-check", "--wait-min", "5", "--version", version);
     assert.equal(again.status, status); assert.match(again.stdout, /runs\/2 is still running/);
@@ -213,6 +220,59 @@ test("a release on can't tell: more pairs start; a beta goes on, an rc or a stab
   const r = done.run("--release-check", "--wait-min", "5", "--version", "2.11.0");
   assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(r.stdout, /going on WITHOUT a cleared probe \(12 pairs read\).*not cleared.*over 12 pairs/);
   assert.deepEqual(await done.written(), []);
+});
+
+test("a lost pair never blocks for good: used rounds under 12 pairs get one top-up, then the way out is named", async () => {
+  assert.equal(b.PROBE_MAX_RUNS, b.PROBE_ROUNDS + 1);
+  const rounds = (n: number, last: string[]): Run[] => Array.from({ length: n }, (_, i) => ({ id: i + 1, head: HEAD, by: i ? `round${i + 1}` : "ensure", logs: i === n - 1 ? last : four(3) }));
+  const lost = "the runner died", short = () => rounds(3, [...four(3).slice(1), lost]);
+  const j = await fakeGh(short()); const judged = j.run("--judge", "--run", "3");
+  assert.equal(judged.status, 0, judged.stdout + judged.stderr);
+  assert.match(judged.stdout, /over 8 pairs \(3 more read[\s\S]*Now starting a top-up round/);
+  assert.deepEqual(await j.output(), [`head=${HEAD}`, "round=4"]);
+  // The next job takes the round the judge named.
+  const n = j.run("--next-round", "--head", HEAD, "--round", "4"); assert.equal(n.status, 0, n.stdout + n.stderr);
+  assert.deepEqual(await j.written(), [`dispatch ${HEAD} round4`]);
+  const g = await fakeGh(short()); const release = g.run("--release-check", "--wait-min", "5", "--version", "2.11.0");
+  assert.equal(release.status, 3, release.stdout + release.stderr); assert.match(release.stdout, /Started 4 more pairs, a top-up round .*runs\/4;[\s\S]*Rerun the release/);
+  assert.deepEqual(await g.written(), [`dispatch ${HEAD} round4`]);
+  // The top-up fills it: twelve pairs decide like any twelve.
+  const full = await fakeGh([...short(), { id: 4, head: HEAD, by: "round4", logs: four(3) }]);
+  const f = full.run("--release-check", "--wait-min", "5", "--version", "2.11.0"); assert.equal(f.status, 0, f.stdout + f.stderr); assert.match(f.stdout, /over 12 pairs/);
+  // Pairs lost in every round and in the top-up: no fifth run, and nothing tells anyone to rerun.
+  const stuck = rounds(4, [lost, lost, lost, lost]); stuck[1]!.logs = [...four(3).slice(1), lost]; stuck[2]!.logs = [...four(3).slice(1), lost];
+  const s = await fakeGh(stuck);
+  for (const version of ["2.11.0-rc.0", "2.11.0"]) {
+    const r = s.run("--release-check", "--wait-min", "5", "--version", version);
+    assert.equal(r.status, 3, r.stdout + r.stderr); assert.doesNotMatch(r.stdout, /rerun/i);
+    assert.match(r.stdout, new RegExp(`2 of 12 pairs are missing[\\s\\S]*--start --head ${HEAD}[\\s\\S]*SKIP_DRIFT_OK`));
+  }
+  assert.equal(s.run("--release-check", "--wait-min", "5", "--version", "2.11.0-beta.1").status, 0, "a beta still goes on");
+  assert.equal(s.run("--judge", "--run", "4").status, 0); assert.deepEqual(await s.output(), []); assert.deepEqual(await s.written(), []);
+  // What the text names does help: a run started by hand brings the pairs, and the next release reads them.
+  assert.equal(s.run("--start", "--head", HEAD).status, 0); assert.equal((await s.written()).length, 1);
+  const helped = await fakeGh([...stuck, { id: 5, head: HEAD, logs: four(3) }]);
+  assert.equal(helped.run("--release-check", "--wait-min", "5", "--version", "2.11.0").status, 0);
+});
+
+test("a release without a verdict names the true cause: never started, cancelled or could not be read", async () => {
+  const lost = "the runner died";
+  const cases: [string, Run[], { dispatchFails?: boolean; jobsFail?: boolean; cancelsOnWait?: boolean }, RegExp][] = [
+    ["never started", [], { dispatchFails: true }, /the probe never started \(dispatch refused\)/],
+    ["could not be read", [{ id: 1, head: HEAD, by: "ensure", logs: four(3) }], { jobsFail: true }, /the probe could not be read \(jobs refused\)/],
+    ["no reading in any run", [1, 2, 3, 4].map(id => ({ id, head: HEAD, by: id === 1 ? "ensure" : `round${id}`, logs: [lost, lost, lost, lost] })), {}, /the probe could not be read \(none of its pairs gave a reading\)/],
+    ["cancelled", [{ id: 1, head: HEAD, by: "ensure", status: "in_progress", conclusion: null, logs: [] }], { dispatchFails: true, cancelsOnWait: true }, /the probe was cancelled \(https:.*runs\/1\)/],
+  ];
+  for (const [what, runs, o, cause] of cases) {
+    const g = await fakeGh(runs, o);
+    for (const version of ["2.11.0-beta.1", "2.11.0"]) {
+      const r = g.run("--release-check", "--wait-min", "5", "--version", version);
+      assert.equal(r.status, 3, `${what}: ${r.stdout}${r.stderr}`);
+      const last = r.stdout.trim().split("\n").at(-1)!;
+      assert.match(last, new RegExp(`^refused: ${cause.source}, so nothing was judged \\(no step is confirmed\\)`), what);
+      if (what === "no reading in any run") { assert.doesNotMatch(last, /rerun/i); assert.match(last, /--start --head/); }
+    }
+  }
 });
 
 test("a release pools other probes of the same server, and only those", async () => {

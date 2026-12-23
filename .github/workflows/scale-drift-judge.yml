@@ -5,9 +5,9 @@ name: Scale drift judge
 # this decides with driftJudgement, the verdict a release reads too (releaseDriftDecision), so the two always agree.
 # Confirmed step up: red, and the drift alert issue (label scale-drift) opens or updates. Step down: green, and the
 # alert asks to re-derive the budget. Cleared: green, and an open alert closes once a later commit of main clears.
-# Can't tell yet: green with a warning in those words, and next-round starts more pairs, up to PROBE_ROUNDS rounds; the
-# last one still undecided goes on the alert with its numbers. A cancelled probe: red, unconfirmed. Probes of another
-# base, or of a commit not on main, are skipped.
+# Can't tell yet: green with a warning in those words, and next-round starts more pairs, up to PROBE_ROUNDS rounds
+# (and one top-up when pairs were lost); 12 pairs still undecided go on the alert with their numbers. A cancelled probe:
+# red, unconfirmed. Probes of another base, or of a commit not on main, are skipped.
 # Never re-runs scale-drift. workflow_run runs this file from main, on main's code; its only input is the run's id.
 on:
   workflow_run:

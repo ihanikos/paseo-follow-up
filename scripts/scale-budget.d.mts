@@ -73,6 +73,7 @@ export function peakDriftVerdict(readings: readonly DriftReading[], opts?: { p50
 export const SCALE_PROBE_BASE: string;
 export const PROBE_PAIRS: number;
 export const PROBE_ROUNDS: number;
+export const PROBE_MAX_RUNS: number;
 export const PROBE_MAX_PAIRS: number;
 export const PROBE_ROUND_MIN: number;
 export const PROBE_FLOOR_SD_MB: number;
@@ -84,14 +85,14 @@ export type ProbeReading = { idleMb: number; peakMb: number | null; forcedFloorM
 export type ProbePair = { base: ProbeReading; head: ProbeReading; server?: string | null };
 export function probePair(logText: string): ProbePair | null;
 export type ProbeLeg = { stepMb: number; lowMb: number; highMb: number; limitMb: number; up: boolean; down: boolean; ruledOut: boolean };
-export type ProbeVerdict = { next?: string; state: "confirmed" | "lower" | "cleared" | "inconclusive"; pairs: number; read: number; floor: ProbeLeg | null; peak: ProbeLeg | null; idleStepMb: number | null; idleLate: { base: number; head: number } };
+export type ProbeVerdict = { next?: string; byHand?: string; state: "confirmed" | "lower" | "cleared" | "inconclusive"; pairs: number; read: number; floor: ProbeLeg | null; peak: ProbeLeg | null; idleStepMb: number | null; idleLate: { base: number; head: number } };
 export function probeVerdict(pairs: readonly (ProbePair | null)[], opts?: { peakLimitMb?: number; floorLimitMb?: number }): ProbeVerdict;
 export function probeNumbers(v: ProbeVerdict): string;
 export type ProbeLegRead = { id: number; at: number; pair: ProbePair | null };
 export function pooledPairs(own: readonly ProbeLegRead[], others: readonly ProbeLegRead[]): ProbePair[];
 export type ReleaseKind = "beta" | "stable";
 export function releaseKind(version: string | null | undefined): ReleaseKind;
-export type ProbeUnavailable = { state: "unavailable"; why?: string };
+export type ProbeUnavailable = { state: "unavailable"; why?: string; byHand?: string };
 export function driftJudgement(probe: ProbeVerdict | ProbeUnavailable, opts?: { kind?: ReleaseKind }): { state: "cleared" | "lower" | "confirmed" | "undecided" | "unconfirmed"; allow: boolean; alert: "up" | "down" | "undecided" | null; line: string };
 export function releaseDriftDecision(input: { drift: string | null; step?: boolean; probe?: ProbeVerdict | ProbeUnavailable | null; kind?: ReleaseKind }): { allow: boolean; probe?: boolean; line: string };
 export const PAIRS: number;

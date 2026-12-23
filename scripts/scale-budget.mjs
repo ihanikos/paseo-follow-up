@@ -646,6 +646,11 @@ export const PROBE_PAIRS = 4;
  */
 export const PROBE_ROUNDS = 3;
 export const PROBE_MAX_PAIRS = PROBE_ROUNDS * PROBE_PAIRS;
+/**
+ * Runs one commit gets by itself: its rounds and one top-up, for when a lost pair (a runner that died, a run without a
+ * reading) left the rounds under PROBE_MAX_PAIRS. Without it 11 readable pairs would refuse a stable for good.
+ */
+export const PROBE_MAX_RUNS = PROBE_ROUNDS + 1;
 /** One round's usual time once it starts (4-pair probes of 2026-12-22 and 12-23 took 55 to 75 min). */
 export const PROBE_ROUND_MIN = 60;
 /**
@@ -774,11 +779,13 @@ export const releaseKind = version => (/-beta\.\d+$/.test(version ?? "") ? "beta
  *   undecided: it can't tell, and says so in those words, never cleared. A beta goes on (the rounds keep running, and a
  *     step they confirm later still opens the alert). An rc or a stable is refused while pairs are still to come; at
  *     PROBE_MAX_PAIRS it goes on, with the numbers in its log and on the alert (the ruling of 2026-12-23).
- *   unconfirmed: no verdict at all (cancelled, never started): refuse; it was never judged.
- * `probe.next`: what was started or still runs, in words (which run, how many pairs, about how long).
+ *   unconfirmed: no verdict at all: refuse, whatever the kind. Its line leads with why (`probe.why`: never started,
+ *     cancelled or could not be read) and says that no step is confirmed, so nobody reads it as a real one.
+ * `probe.next`: what was started or still runs, in words (which run, how many pairs, about how long). `probe.byHand`:
+ * no round is left and the pairs are still short, so a rerun reads the same pairs: the command that adds some.
  */
 export function driftJudgement(probe, { kind = "stable" } = {}) {
-  if (probe.state === "unavailable") return { state: "unconfirmed", allow: false, alert: null, line: `unconfirmed: ${probe.why ?? "the probe could not run"}` };
+  if (probe.state === "unavailable") return { state: "unconfirmed", allow: false, alert: null, line: `${probe.why ?? "the probe never started"}, so nothing was judged (no step is confirmed)` };
   const steps = probeNumbers(probe);
   if (probe.state === "cleared") return { state: "cleared", allow: true, alert: null, line: `cross-runner level, not a step: the paired probe rules out +${PROBE_CLEAR_STEP_MB} MB on main against ${SCALE_PROBE_BASE}: ${steps}` };
   if (probe.state === "lower") return { state: "lower", allow: true, alert: "down", line: `the paired probe confirms main stepped down from ${SCALE_PROBE_BASE}: ${steps}. Re-derive the budget from readings after the step.` };
@@ -804,8 +811,10 @@ export function releaseDriftDecision({ drift, step = false, probe, kind = "stabl
   if (j.state === "lower") return { allow: true, line: `${what}: ${j.line}` };
   if (j.state === "confirmed") return { allow: false, line: `refused: ${j.line}` };
   if (j.state === "undecided" && j.allow) return { allow: true, line: `going on WITHOUT a cleared probe (${kind === "beta" ? "a beta stops only at a confirmed step" : `${PROBE_MAX_PAIRS} pairs read`}): ${what}, and the probe ${j.line}` };
+  if (j.state === "undecided" && probe.byHand) return { allow: false, line: `refused: ${what}, and the probe ${j.line} Releasing again reads the same pairs and stops here again. Start ${PROBE_PAIRS} more by hand first (${probe.byHand}, about ${PROBE_ROUND_MIN} min once it runs), or release anyway with SKIP_DRIFT_OK="<why>".` };
+  if (j.state === "undecided" && !probe.read) return { allow: false, line: `refused for now: the probe has read no pair yet, so nothing was judged (no step is confirmed). ${probe.next ?? "No pairs were started"}. A probe has to read it because ${what}. Rerun the release when it's done, or release anyway with SKIP_DRIFT_OK="<why>".` };
   if (j.state === "undecided") return { allow: false, line: `refused for now: ${what}, and the probe ${j.line} Rerun the release when it's done (the rerun reads every pair), or release anyway with SKIP_DRIFT_OK="<why>".` };
-  return { allow: false, line: `refused: ${what} and it is ${j.line}. Rerun, or release anyway with SKIP_DRIFT_OK="<why>".` };
+  return { allow: false, line: `refused: ${j.line}. A probe has to read it because ${what}. ${probe.byHand ? `Start ${PROBE_PAIRS} pairs by hand first (${probe.byHand}, about ${PROBE_ROUND_MIN} min once it runs)` : "Rerun"}, or release anyway with SKIP_DRIFT_OK="<why>".` };
 }
 const fmt = x => (x === null || x === undefined ? "-" : `${x >= 0 ? "+" : ""}${x} MB`);
 /**

@@ -174,7 +174,7 @@ test("a-release-probe-goes-first: a release's own failed start still starts the 
   assert.equal(r.status, 3, r.stdout + r.stderr);
   assert.deepEqual(await g.cancelled(), [30, 31]);
   assert.deepEqual(await g.dispatched(), [`scale probe v0.0.1 vs ${MID} --ref main`, `scale planted ${OLD} --ref main`], "both back in the queue");
-  assert.match(r.stdout, /couldn't start or be read/);
+  assert.match(r.stdout, /refused: the probe never started \(.*\), so nothing was judged \(no step is confirmed\)/);
 });
 
 test("a-release-probe-goes-first: only a newer probe that may still decide covers a run (a timed-out one covers nothing)", async () => {
