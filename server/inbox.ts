@@ -16,7 +16,7 @@ import { deepFreeze } from "./store";
 import { copyOnAccess, detach, peek, type Changes } from "./cow";
 import { z } from "zod";
 import { countStates } from "../shared/agent-tree";
-import { AGENT_TREE_MAX, besideAlert, holdsOwnAlert, inboxParent, reportsTo, type InboxAgent, type AgentTreeNode, type SubagentCounts } from "../shared/inbox";
+import { AGENT_TREE_MAX, besideAlert, holdsOwnAlert, inboxParent, quietFinish, reportsTo, type InboxAgent, type AgentTreeNode, type SubagentCounts } from "../shared/inbox";
 import { finishedAgent } from "../shared/finished";
 import { BRIEF_ORIGINS_MAX, briefOriginSchema, emptyInbox, entrySchema, expired, inboxStateSchema, newEntry, reduce, StaleSignOff, type Entry, type InboxEvent, type InboxRow, type InboxState, type Reason, liveFlag, withoutRunState, FACT_REASONS, endedPrs, prEndEvent, reviewersBriefPr, markNotified, notifiedBefore, prNotice, pruneNotified } from "../shared/inbox";
 import type { State as FollowState, Workspace as FollowWorkspace } from "../shared/model";
@@ -553,18 +553,36 @@ export class Inbox {
     return { parent, kind: inboxParent(agent, parent, local) };
   }
 
-  /** Same-workspace children roll up to their parent. Other workspaces and other hosts delegate. */
+  /**
+   * Same-workspace children roll up to their parent. Other workspaces and other hosts delegate. An archived agent takes
+   * no flag, so it is passed over: a prompt can bring back an archived child alone, and it then runs under a parent that
+   * stays archived. With no live parent left, the highest live agent below stands on its own.
+   */
   async root(agent: InboxAgent): Promise<Root> {
-    let current = agent;
-    let subagent: AgentInfo | null = null;
+    let current = agent, top = agent, delegated = false;
     for (let depth = 0; depth < 8 && current.parentAgentId; depth++) {
       const { parent, kind } = await this.lookupParent(current);
-      if (!parent || kind !== "subagent") return { rootId: current.id, subagent, delegated: kind === "delegated" };
-      if (holdsOwnAlert(current.id, current.parentAgentId, (await this.store.snapshot()).entries[current.id])) return { rootId: current.id, subagent, delegated: true };
-      if (!subagent) subagent = await this.o.directory.agent(agent.id).catch(() => null) ?? stub(agent);
+      if (!parent || kind !== "subagent") { delegated = kind === "delegated"; break; }
+      const { entries } = await this.store.snapshot();
+      if (current === top && holdsOwnAlert(entries[current.id])) { delegated = true; break; }
       current = parent;
+      if (!parent.archivedAt && !entries[parent.id]?.goneAt) top = parent;
     }
-    return { rootId: current.id, subagent, delegated: false };
+    const subagent = top === agent ? null : await this.o.directory.agent(agent.id).catch(() => null) ?? stub(agent);
+    return { rootId: top.id, subagent, delegated: delegated || top !== current };
+  }
+  /** `agents` by id, plus the parents of `of` that Paseo's list leaves out (archived ones, helpers). */
+  private async withParents(agents: readonly AgentInfo[], of: readonly InboxAgent[]): Promise<Map<string, InboxAgent>> {
+    const byId = new Map<string, InboxAgent>(agents.map(a => [a.id, a]));
+    await eachAtOnce(of, async agent => {
+      for (let at = agent, depth = 0; depth < 8 && at.parentAgentId; depth++) {
+        const parent = byId.get(at.parentAgentId) ?? (await this.lookupParent(at)).parent;
+        if (!parent) return;
+        byId.set(parent.id, parent);
+        at = parent;
+      }
+    });
+    return byId;
   }
 
   /** Paseo 0.16 background agents are another plugin's helpers: their turns never raise rows (background-agents.ts). */
@@ -596,6 +614,8 @@ export class Inbox {
     const current = await this.turnAgent(agent);
     if (!current) return;
     this.live.add(agent.id);
+    // A turn runs only once Paseo has unarchived the agent, so its start reopens an archived row (shared/reopen.ts).
+    await this.apply(await this.reopening(agent.id, true));
     const root = await this.root(current);
     if (root.subagent) return;
     const at = this.now();
@@ -612,8 +632,7 @@ export class Inbox {
     const answers = sender === "tom" && !isCompactCommand(prompt.message?.text);
     if (answers) this.turns.set(agent.id, { turnId: turnId ?? null, at, asked: true });
     const brief: BriefEvent = answers ? { type: "message", text: prompt.message?.text ?? null } : { type: "turn_start" };
-    // A turn runs only once Paseo has unarchived the agent, so its start reopens an archived row (shared/reopen.ts).
-    await this.apply([...await this.reopening(root.rootId, true), { agentId: root.rootId, event: { type: "message", from: answers ? "tom" : "automation" }, brief: () => brief }]);
+    await this.apply([{ agentId: root.rootId, event: { type: "message", from: answers ? "tom" : "automation" }, brief: () => brief }]);
     if (answers && prompt.message?.text) await this.o.briefs?.sentByDeveloper?.(agent.id, prompt.message.text).catch(() => undefined);
     // Invariant 280: the developer wrote while the card's stored questions are open, and the words picked nothing. Only
     // the agent can tell whether they answered; the worker notes it so this turn's end can name what is still open.
@@ -651,10 +670,10 @@ export class Inbox {
     if (!await this.on()) return;
     const current = await this.turnAgent(agent);
     if (!current) return;
-    const root = await this.root(current);
     // A turn whose start this worker missed (a reload) still reopens the row, once Paseo shows the agent unarchived:
     // a turn the archive itself ended leaves it archived.
-    if (!root.subagent) await this.apply(await this.reopening(root.rootId, false));
+    await this.apply(await this.reopening(agent.id, false));
+    const root = await this.root(current);
     if (root.subagent) {
       this.turns.delete(agent.id); // its start may have been its own row's
       // Subagent finishes are covered by the parent's own turn end; failures surface on the parent's brief.
@@ -739,7 +758,7 @@ export class Inbox {
     const { rootId } = await this.root(agent);
     const agents = await this.o.directory.agents().catch(() => []);
     const { entries } = await this.store.snapshot();
-    const holders = [...reportsTo(agent, new Map(agents.map(a => [a.id, a])))]
+    const holders = [...reportsTo(agent, await this.withParents(agents, [agent]))]
       .filter(id => id !== rootId && entries[id]?.needs?.reasons.some(r => r.dedupeKey === `permission:${requestId}`));
     for (const id of [rootId, ...holders]) this.pending.delete(id);
     await this.apply([rootId, ...holders].map(agentId => ({ agentId, event: { type: "permission_resolved", requestId } })));
@@ -759,7 +778,8 @@ export class Inbox {
       .map(r => ({ rootId, requestId: r.dedupeKey.replace(/^permission:/, "") })));
     if (!open.length) return;
     const agents = await this.o.directory.agents();
-    const byId = new Map(agents.map(a => [a.id, a]));
+    // Only an agent that shows a prompt, or whose prompts are unknown, can hold a row back.
+    const byId = await this.withParents(agents, agents.filter(a => a.pendingPermissionIds?.length !== 0));
     const events: { agentId: string; event: InboxEvent }[] = [];
     for (const { rootId, requestId } of open) {
       if (!byId.has(rootId)) continue;
@@ -1437,7 +1457,9 @@ export class Inbox {
     for (const a of agents) {
       if (a.archivedAt) continue;
       const kind = parents.get(a.id);
-      if (kind === "subagent" && !holdsOwnAlert(a.id, a.parentAgentId, state.entries[a.id])) continue;
+      // A subagent has a row only for what its own entry holds: a PR flag, or an alert no parent could take (holdsOwnAlert).
+      const e = state.entries[a.id];
+      if (kind === "subagent" && (!e?.needs || quietFinish({ agentId: a.id, needs: e.needs, brief: e.brief, delegatedFrom: a.parentAgentId }, null))) continue;
       roots.set(a.id, { agent: this.withLiveStatus(a), delegatedFrom: kind === "independent" || !kind ? null : a.parentAgentId });
     }
     const rootsPer = new Map<string, number>();

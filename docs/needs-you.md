@@ -122,10 +122,16 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
     helper, an archived one, one on another host) is asked for once per full directory read, eight at a time. An alert
     waits `PARENT_LOOKUP_MS` (2 s) at most, counted from the request, so children of one hung parent wait together.
     With no answer the child stands on its own: a finish may show for a while, an alert never waits or disappears. An
-    alert it raised that way stays the child's (`delegatedFrom` its parent) when the parent turns out to share its
-    workspace: until it is handled, the child is its own root for the list, turns, permissions and pauses
-    (`holdsOwnAlert`, `shared/inbox.ts`), so its next turn or answer clears it. Then its parent reports for it again.
-    A permission leaves whichever entry holds it (`reportsTo`), and a pause is flagged once whichever entry it was on.
+    alert it raised that way (a permission, a failure, a pause or its own open ask) stays the child's (`delegatedFrom`
+    its parent) when the parent turns out to share its workspace: until it is handled, the child is its own root for
+    turns, permissions and pauses (`holdsOwnAlert`, `shared/inbox.ts`), so its next turn or answer clears it. Then its
+    parent reports for it again. A permission leaves whichever entry holds it (`reportsTo`), and a pause is flagged once
+    whichever entry it was on.
+  - **A subagent's own PR** (red CI, threads, reviewers, merged or closed) flags the subagent's row. That flag ends with
+    the PR, so it never moves the subagent's turns: its parent still reports its failures, permissions and pauses.
+  - **An archived parent** takes no flag. Paseo archives an agent's children with it, but a prompt brings back only the
+    child it is sent to, which then runs under a parent that stays archived. `root` passes over archived agents to the
+    next live one above; with none left, the highest live agent reports for itself.
   - **What it can't know:** the inbox never contacts the parent's host. A parent archived or deleted there, or a host
     that is off, looks the same as a working one: the child's routine finishes stay quiet although nobody reads them.
     Asks, permissions and failures still show. A message from the developer to the child doesn't change that: a

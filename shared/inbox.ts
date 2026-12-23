@@ -709,13 +709,18 @@ export function quietFinish(row: Pick<InboxRow, "agentId" | "needs" | "brief" | 
   return !!row.delegatedFrom || (!!mainAgentId && row.agentId !== mainAgentId);
 }
 
+/** Reasons an agent's own turn raises. The others are about its PRs: they end with the PR, not with the agent's turn. */
+const TURN_REASONS: readonly Reason[] = ["permission", ...RUN_STATE_REASONS];
 /**
- * A same-workspace child whose own entry holds an alert nobody handled yet, recorded while its parent's lookup had no
- * answer. Until it is handled the child is its own root everywhere (the list, `root`, reconciliation), so the events
- * that would clear the alert reach the entry that holds it. A finish alone is the parent's to report.
+ * A same-workspace child whose own entry holds an alert from its turns nobody handled yet (a permission, a failure, a
+ * pause or its own open ask), recorded while no parent could take it. Until it is handled the child is its own root for
+ * turns, permissions and pauses, so the events that would clear the alert reach the entry that holds it. A finish alone
+ * is the parent's to report, and a flag about the child's PR keeps its row without moving the child's turns off its
+ * parent. An archived entry takes no flag, so it holds nothing.
  */
-export const holdsOwnAlert = (agentId: string, parentAgentId: string | null | undefined, e: Pick<Entry, "needs" | "brief"> | undefined): boolean =>
-  !!e?.needs && !quietFinish({ agentId, needs: e.needs, brief: e.brief, delegatedFrom: parentAgentId ?? null }, null);
+export const holdsOwnAlert = (e: Pick<Entry, "needs" | "brief" | "goneAt"> | undefined): boolean =>
+  !!e?.needs && !e.goneAt && (e.needs.reasons.some(r => TURN_REASONS.includes(r.reason))
+    || e.needs.reasons.some(r => r.reason === "finished") && e.brief?.source === "agent" && briefAsks(e.brief, e));
 /** The entries an agent's permission may be recorded on: its own and every agent it reports to in its workspace, a
  * parent the list lacks included. Which one it was depends on what was known about the parents at that moment. */
 export function reportsTo(agent: InboxAgent, byId: ReadonlyMap<string, InboxAgent>): Set<string> {
