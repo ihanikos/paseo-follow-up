@@ -281,7 +281,8 @@ export function sidebarItem(sources: HomeSources, screenId: string, links: { ope
   // number moves (sidebar-row-rests-while-its-count-holds).
   function FollowSidebarRow({ counted, ...props }: PluginSidebarItemProps & { counted: HomeSources }) {
     // The same count as Home's status strip, group header and brief line (useHomeCounts, invariant 249).
-    return <CountedRow {...props} count={useHomeCounts(counted).needs} />;
+    const count = useHomeCounts(counted).needs;
+    return <CountedRow {...props} count={count} />;
   }
   function SidebarRowBody({ currentScreen, openScreen, theme, layout, count }: PluginSidebarItemProps & { count: number }) {
     const tr = useText();
