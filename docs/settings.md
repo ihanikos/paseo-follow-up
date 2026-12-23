@@ -172,7 +172,7 @@
   Follow-up keeps its own, and Paseo opens them under Settings → Hosts → <host> → Plugins. When two hosts or more on
   the page have Follow-up, every settings screen starts with "Settings for <host>" and a link per other host ("Open
   settings for laptop", "(offline)" when Paseo can't reach it) that opens that host's settings on the same category,
-  through that host's own copy (`client/settings-host.tsx`: every copy registers on `globalThis` with its workspace
+  through that host's own copy (`client/settings-host.tsx`, `client/settings-copies.ts`: every copy registers on `globalThis` with its workspace
   ids and its `open`; `followUpHosts` in `shared/settings-hosts.ts` places them). One host draws nothing. Once two
   copies or more keep settings the same, the line says so instead ([below](#the-same-on-every-host)).
 - **The settings screen.** `client/settings.tsx` (categories), `client/settings-shell.tsx` (collapsible blocks) and

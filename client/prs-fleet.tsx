@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
 import { useRoutedRpc } from "./fleet";
 import { assistantChoice, assistantRpc } from "./assistant-host";
-import { settingsCopies } from "./settings-host";
+import { settingsCopies } from "./settings-copies";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { prBatchRpc, prInboxRpc, prSeenRpc, setPrSectionsRpc } from "../shared/contracts";
 import { mergeInboxViews, mergedBoot, splitByOwner } from "../shared/prs-fleet";
