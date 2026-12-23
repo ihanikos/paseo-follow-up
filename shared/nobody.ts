@@ -86,7 +86,7 @@ export function suggestions(notes: readonly CompassNote[], settings: Pick<Compas
   const isUrgent = (n: CompassNote) => settings.routing.suggestions === "needs-you-and-new" && !!sources.get(n.source)?.enable_needs_you && strong(n) && !!n.until && workdaysUntil(n.until, ctx.now, ctx.clock) <= settings.routing.urgentWithinWorkdays;
   const asks = notes.flatMap(n => {
     const key = n.match.issue?.toUpperCase(), url = key ? urlOf(n) : null;
-    if (n.state !== "live" || !key || n.match.workspace || ctx.removed.has(n.id) || ctx.taken(key, url)) return [];
+    if (n.state !== "live" || !key || n.match.workspace || ctx.removed.has(n.id) || issueOrg(url) && ctx.taken(key, url)) return [];
     return n.source === HAND_SOURCE || sources.get(n.source)?.enabled ? [{ n, key, url, urgent: isUrgent(n) }] : [];
   });
   type Ask = typeof asks[number];
@@ -100,7 +100,8 @@ export function suggestions(notes: readonly CompassNote[], settings: Pick<Compas
   for (const a of linked) offer(a);
   for (const a of asks.filter(a => !issueOrg(a.url))) {
     const on = linked.filter(l => l.key === a.key);
-    for (const { url } of on.length ? on : [a]) offer({ ...a, url });
+    // On its own, any workspace with the key has it.
+    for (const { url } of on.length ? on : ctx.taken(a.key, a.url) ? [] : [a]) offer({ ...a, url });
   }
   const out: Suggestion[] = [];
   for (const { n, key, url, urgent } of best.values()) {
