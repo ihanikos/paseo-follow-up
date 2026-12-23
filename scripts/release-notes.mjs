@@ -241,7 +241,11 @@ export const handChangelogLink = line => /\]\([^)]*\/releases\/tag\/v?\d/i.test(
  * Never inherited from the beta line: 2.0.1 kept its betas' number and shipped features as a patch (2026-11-14).
  * After an rc, the final release is the rc's version: X.Y.Z-rc.N already wrote `## X.Y.Z`, so while a `vX.Y.Z-rc.*`
  * tag exists and `vX.Y.Z` doesn't, X.Y.Z is next (Tom approved its notes in the rc; docs/releasing.md "Permission").
- * `tags` is `git tag --list` (null: count from the sections alone).
+ * A section whose version has no tag hasn't shipped either (its notes were curated before the release), so that version
+ * is next too. 2026-12-22: 2.10.1's notes were on main before its tag, and 2.10.2 was the answer. A feature note pending
+ * beside an untagged patch still makes a minor: release:notes refuses the patch (`featuresInPatch`). An untagged minor
+ * takes the feature in.
+ * `tags` is `git tag --list` (null: count from the sections alone, and so does a clone with no stable's tag).
  */
 export function nextVersion(changelog, names, tags = null) {
   // Sections only: a heading inside a <details> list (an archive) isn't a release of its own.
@@ -265,6 +269,12 @@ export function nextVersion(changelog, names, tags = null) {
   }
   const [major, minor, patch] = last.split(".").map(Number);
   const features = names.filter(n => n.startsWith("feat-"));
+  const tagged = stables.find(v => (tags ?? []).includes(`v${v}`));
+  if (tagged && tagged !== last) {
+    const untagged = `CHANGELOG.md has ${last}'s notes but there is no v${last} tag (if it shipped, run git fetch --tags)`;
+    if (patch > 0 && features.length) return { last: tagged, version: `${major}.${minor + 1}.0`, reason: `a minor, not ${last}: ${features.length} of ${names.length} pending note(s) are features (${features.join(", ")}); ${untagged}` };
+    return { last: tagged, version: last, reason: `not released yet: ${untagged}` };
+  }
   const version = features.length ? `${major}.${minor + 1}.0` : `${major}.${minor}.${patch + 1}`;
   const reason = features.length ? `a minor: ${features.length} of ${names.length} pending note(s) are features (${features.join(", ")})` : names.length ? `a patch: ${names.length} pending note(s), none a feature` : "a patch: no pending notes";
   return { last, version, reason };

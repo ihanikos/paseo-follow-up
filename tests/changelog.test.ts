@@ -278,7 +278,21 @@ test("release:version picks the next stable from what it carries, never from the
   assert.equal(nextVersion(afterRc, ["fix-a.md"], rcTags).version, "2.1.0", "a fix after the rc still ships in its final");
   assert.match(nextVersion(afterRc, ["feat-b.md"], rcTags).reason, /final release of 2\.1\.0: v2\.1\.0-rc\.10/, "says why, naming the newest rc");
   assert.equal(nextVersion(afterRc, ["fix-a.md"], [...rcTags, "v2.1.0"]).version, "2.1.1", "once X.Y.0 is tagged, count past it");
-  assert.equal(nextVersion(afterRc, ["fix-a.md"], ["v2.0.1"]).version, "2.1.1", "no rc tag: a section means a shipped stable");
+  // A section with no tag hasn't shipped, rc or not. 2026-12-22: 2.10.1 was curated on main and 2.10.2 was the answer.
+  const curated = "# R\n\n## 2.0.2 (2026-11-16)\n\n- Fixed.\n\n" + changelog.slice("# R\n\n".length);
+  const before = ["v2.0.0", "v2.0.1", "v2.0.2-beta.0"];
+  const next = nextVersion(curated, [], before);
+  assert.equal(next.version, "2.0.2", "a curated patch with no tag is the next version");
+  assert.equal(next.last, "2.0.1", "the last stable is the newest tagged one");
+  assert.match(next.reason, /no v2\.0\.2 tag \(if it shipped, run git fetch --tags\)/);
+  assert.equal(nextVersion(curated, ["fix-a.md"], before).version, "2.0.2", "a fix since joins it");
+  const feature = nextVersion(curated, ["fix-a.md", "feat-b.md"], before);
+  assert.equal(feature.version, "2.1.0", "a feature never ships in the untagged patch");
+  assert.match(feature.reason, /a minor, not 2\.0\.2: 1 of 2 pending note\(s\) are features \(feat-b\.md\)/);
+  assert.equal(featuresInPatch(feature.version, ["feat-b.md"]), null, "release:notes takes the version it names");
+  assert.equal(nextVersion(afterRc, ["feat-b.md"], ["v2.0.1"]).version, "2.1.0", "an untagged minor takes a feature in");
+  assert.equal(nextVersion(curated, ["fix-a.md"], [...before, "v2.0.2"]).version, "2.0.3", "once it's tagged, count past it");
+  for (const unread of [null, []]) assert.equal(nextVersion(curated, ["fix-a.md"], unread).version, "2.0.3", "no tags to go by: count from the sections");
   // The shipped CHANGELOG and changes/ give a version the release-notes rules accept.
   const shipped = await readFile("CHANGELOG.md", "utf8");
   const names = (await readdir("changes")).filter(n => n.endsWith(".md") && n !== "README.md");

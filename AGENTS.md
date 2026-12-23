@@ -286,7 +286,8 @@ Semver by what users get (`version-is-picked-at-release`, `features-ship-in-a-mi
 Pick the version right before the release, never by keeping the betas' number:
 
 1. `npm run release:version` prints the next stable version and why. It counts from the newest stable section:
-   a pending `changes/feat-*.md` makes a minor, and anything else a patch.
+   a pending `changes/feat-*.md` makes a minor, and anything else a patch. A section with no `vX.Y.Z` tag hasn't
+   shipped, so it prints that version (fetch the tags first).
 2. A minor or major: cut its rc with the final curated notes, install it, and ask Tom to approve those notes; the
    stable waits for that approval (How releases work). A patch, a stable hotfix included, needs no ask; tell Tom it
    shipped.
