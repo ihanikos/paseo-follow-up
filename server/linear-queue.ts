@@ -293,8 +293,8 @@ export class LinearQueue {
   async retry(server: string | null): Promise<void> {
     if (this.running) await this.running.catch(() => undefined);
     const r = await this.sweep("manual");
-    const own = server ? r.sources[server] ?? (r.ok ? { ok: false, error: "Linear isn't connected." } : r) : r;
-    if (!own.ok) throw new Error(own.error ?? "The sweep failed.");
+    const { ok, error } = server ? r.sources[server] ?? (r.ok ? { ok: false, error: "Linear isn't connected." } : r) : r;
+    if (!ok) throw new Error(error ?? "The sweep failed.");
   }
 
   /** The last sweep's outcome, for Settings -> Morning brief's Linear source (a partial sweep is ok, with its line). */

@@ -1,6 +1,7 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { testStore, tempDir } from "./support/store-temp-dir";
+import { until } from "./support/until";
 import { LinearIssues } from "../server/linear-issues";
 import { LinearQueue, LinearQueueStore } from "../server/linear-queue";
 import { SourceDirectory } from "../server/source-tools";
@@ -413,12 +414,12 @@ test("every-linear-server-feeds-the-queue: Retry reads now and answers for its o
   // A sweep that began before the fix is still running when Retry is pressed: its error isn't the Retry's.
   let release = () => {};
   const held = new Promise<void>(r => { release = r; });
-  const run = host.run; let hold = true;
-  host.run = async (c, args) => { const wait = hold && args[0] === "call"; if (!wait) return run(c, args); await held; throw new Error("the old failure"); };
+  const run = host.run; let hold = true, reading = false;
+  host.run = async (c, args) => { const wait = hold && args[0] === "call"; if (!wait) return run(c, args); reading = true; await held; throw new Error("the old failure"); };
   const { tools } = await setup(t, host);
   const slow = new LinearQueue({ store: testStore(LinearQueueStore, await tempDir(t, "linear-sources-retry-")), linear: new LinearIssues(tools, () => time.now), clock, now: () => time.now });
   const old = slow.sweep("morning");
-  await new Promise(r => setTimeout(r, 20));
+  await until(() => reading, "the first sweep's read");
   servers["linear-a"]!.fail = false;
   const retry = slow.retry("linear-a");
   hold = false; release();
