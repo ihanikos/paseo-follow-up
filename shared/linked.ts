@@ -396,10 +396,9 @@ export function linkedView(workspaceId: string, ws: WorkspaceLinks | undefined, 
   const add = (url: string, title: string | null, origin: "spec" | "published", at: string | null, by: string | null) => {
     const c = classifyLink(url, true);
     if (!c || c.kind === "pr" || stored.excluded.some(e => keepsOut(e, c))) return;
-    const prior = items.find(i => i.key === c.key);
-    // One row a key: of two organizations' issues with it the spec's shows, else the stored one.
-    if (prior && c.kind === "linear" && !mayBeSame(prior, c)) { if (origin !== "spec") return; items.splice(items.indexOf(prior), 1); }
-    else if (prior) { prior.title ??= title; if (origin === "spec") prior.spec = true; return; }
+    // Another organization's Linear issue with the key is a row of its own.
+    const prior = items.find(i => i.key === c.key && (c.kind !== "linear" || mayBeSame(i, c)));
+    if (prior) { prior.title ??= title; if (origin === "spec") prior.spec = true; return; }
     const when = at ?? new Date(0).toISOString();
     items.push({ ...linkedItemSchema.parse({ key: c.key, kind: c.kind, url: c.url ?? url, title, origin, by, firstSeen: when, lastSeen: when, ...(c.kind === "linear" ? { byLink: true } : {}) }), spec: origin === "spec" });
   };
