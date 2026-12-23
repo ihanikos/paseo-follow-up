@@ -7,7 +7,7 @@ import { realpathSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 // One place for Follow-up's words and the one turn-end decision (shared/agent-text.mjs, shared/turn-checks.mjs).
 // scripts/build.mjs inlines both into hook-source.ts, so the copy in the data directory still imports nothing else.
-import { assistantSubagentNudge, startsSubagent, featuresOff, named, detachedNotice, quietInstruction, stopReason, nudgeReasonFor, syncBookkeeping, syncCall, checksLineFor, pollNudge, pollNudgeGitlab, workspaceText, demotedNotice, needsYouInstruction, actionInstruction, overseerInstruction, waitInstruction, backgroundWorkInstruction, runLineChange, stillOpenLine, openAskLine, unlinkedBriefLine, dispositionLine } from "../shared/agent-text.mjs";
+import { assistantSubagentNudge, startsSubagent, featuresOff, named, detachedNotice, quietInstruction, stopReason, nudgeReasonFor, syncBookkeeping, syncCall, checksLineFor, pollNudge, pollNudgeGitlab, workspaceText, demotedNotice, needsYouInstruction, actionInstruction, overseerInstruction, waitInstruction, backgroundWorkInstruction, runLineChange, stillOpenLine, openAskLine, unlinkedBriefLine, dispositionLine, onlyForwarded, ownWords } from "../shared/agent-text.mjs";
 import { unlinkedHandoff, isAskInput, isAgentReport, ownerBlock, readOnlyCall, pickNudges, nothingMovingBlock, closedBlock, turnEndDecision, reportCall, answerPrompt, developerPrompt, hasPartTool, sessionToolsFor, restartNoticeFor, dueBlock, bookkeepingTurn, treeFingerprint, runStat, TREE_GIT_TIMEOUT_MS, developerText, developerAsk, turnId, disposingCall, clearedTurn, pickDisposition, openWork, promisesLater, promptDone } from "../shared/turn-checks.mjs";
 import { ProgressLog, progressLines, reduceProgressRun } from "../shared/progress-run.mjs";
 
@@ -235,7 +235,7 @@ export function repliedStillOpen(replied, turn, contributor) {
  * continues the turn after its answer (a continuation's reply is the turn's last message, and Paseo folds the rest).
  */
 export async function openAsk(agentId, prompt, dir = directory) {
-  if (!/^[\w-]+$/.test(String(agentId)) || !developerPrompt(prompt)) return null;
+  if (!/^[\w-]+$/.test(String(agentId)) || !developerPrompt(prompt) || onlyForwarded(prompt)) return null; // a forward answers nothing (invariant 1282)
   const note = await json(join(dir, "hook-state", `asks-${agentId}.json`)).catch(() => null);
   const ids = Array.isArray(note?.ids) ? note.ids.filter(id => typeof id === "string" && /^(Q\d+|card)$/.test(id)) : [];
   return ids.length ? say(openAskLine(ids)) : null;
@@ -415,7 +415,7 @@ async function main() {
     const startedAt = Date.now();
     // every-developer-turn-has-a-disposition: the main agent's turn the developer started with a request (never the
     // continuation Follow-up's own line caused: a provider that replays it as a prompt names the turn it asked about).
-    const words = dispositionsOn && workspace && !contributor && !(turn?.dispositionSaid && String(event.prompt ?? "").includes(`(turn ${turn.dispositionSaid})`)) ? developerText(event.prompt) : null;
+    const words = dispositionsOn && workspace && !contributor && !(turn?.dispositionSaid && String(event.prompt ?? "").includes(`(turn ${turn.dispositionSaid})`)) && !onlyForwarded(event.prompt) ? developerText(ownWords(event.prompt)) : null;
     const request = words && developerAsk(words).ask ? { turn: turnId(agentId, startedAt), at: startedAt, words: words.replace(/\s+/g, " ").slice(0, 120) } : null;
     await save(path, { startedAt, ...(request ? { ask: request } : {}), dirtyAt: null, workAt: null, ...(answerPrompt(event.prompt) ? { reportAt: startedAt } : {}), tree, lastToolAt: null, stopped: false, quietRevision, contextHash: hash, ...(print ? { print } : {}), ...(turn?.detachedNotice ? { detachedNotice: turn.detachedNotice } : {}), ...(tellDemoted || turn?.demotedNotice ? { demotedNotice: tellDemoted ? demoted.at : turn.demotedNotice } : {}) });
     // a-count-never-costs-a-turn (876.2): the finished-task count a turn end didn't carry rides on this prompt's text.

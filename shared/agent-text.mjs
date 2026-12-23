@@ -329,6 +329,26 @@ export const channelReplyInstructions = {
   slack: "Answer on Slack with slack_send (short, Slack mrkdwn: *bold*, _italic_, `code`; a new key per answer); a reply in this chat doesn't reach their phone.",
 };
 /**
+ * Words in a developer's message that aren't the developer's (invariant 1282): every line of a forwarded message, and
+ * Follow-up's own line about a part that didn't arrive, starts with one of these. A mark on each line, not a block with
+ * an end: whatever a forwarded message holds, it can't close the block and go on as the developer.
+ */
+export const FORWARD_MARK = "fwd> ";
+export const UNDELIVERED_MARK = "[undelivered] ";
+/** The developer's own words in a message: its lines without the marked ones. Everything that asks what the developer asked, approved or answered reads these. */
+export function ownWords(text) {
+  const t = String(text ?? "");
+  if (!t.includes(FORWARD_MARK.trim()) && !t.includes(UNDELIVERED_MARK.trim())) return t;
+  return t.split("\n").filter(l => !l.trimStart().startsWith(FORWARD_MARK.trim()) && !l.trimStart().startsWith(UNDELIVERED_MARK.trim())).join("\n").trim();
+}
+/** Whether a prompt holds a forwarded message and not one word of the developer's own beside a channel's header and reply line. */
+export function onlyForwarded(text) {
+  const own = ownWords(text);
+  if (own === String(text ?? "")) return false;
+  const replies = new Set(Object.values(channelReplyInstructions).map(r => r.trim()));
+  return own.split("\n").map(l => l.trim()).every((l, i) => !l || i === 0 && /^\w+, from .* \(.*\):$/.test(l) || replies.has(l) || /^<paseo-message\b[^<>]*\/>$/.test(l));
+}
+/**
  * assistant-hands-big-work-to-a-workspace: the one nudge the Assistant gets when it starts a subagent anyway (PostToolUse
  * in server/agent-hook.mjs). No block: the subagent runs; the next big job goes to a workspace.
  */

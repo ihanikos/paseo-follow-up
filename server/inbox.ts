@@ -27,6 +27,8 @@ import { messageSender } from "../shared/message-sender";
 import { classify, compactionOnly, finishedReply, turnPrompt, type Sources } from "./inbox-classifier";
 import { changingTurn } from "./turn-end";
 import { isCompactCommand } from "../shared/status";
+import { channelWords } from "../shared/channel";
+import { ownWords } from "../shared/agent-text.mjs";
 import { STALE_BRIEF } from "../shared/errors";
 import type { Question } from "../shared/questions";
 import { OFFLINE_FINISH, askExpired, cardHoldsRow, briefAnswer, briefReply, briefAsks, briefAnswers, briefOrigin, briefQuestionsEvent, sealedStep, pickBrief, shouldReopen, validPick, wholeBrief, type Brief, type BriefEvent, type BriefKind, type BriefSources, type NeedsYouRecord, type PrState } from "../shared/brief";
@@ -604,12 +606,14 @@ export class Inbox {
     // Only the developer's own message answers the open brief. Another agent's message, Follow-up's prompts, a
     // continuation after compaction or a schedule start a turn but leave the card open: its questions still are.
     // A developer's /compact asks for a compaction, not an answer: the ask stays open (a-compaction-is-not-a-finish).
-    const answers = sender === "tom" && !isCompactCommand(prompt.message?.text);
+    // A message they only forwarded is someone else's words: it answers nothing either (invariant 1282).
+    const words = prompt.message ? channelWords(prompt.message.text) : null;
+    const answers = sender === "tom" && !isCompactCommand(prompt.message?.text) && words !== "";
     if (answers) this.turns.set(agent.id, { turnId: turnId ?? null, at, asked: true });
-    const brief: BriefEvent = answers ? { type: "message", text: prompt.message?.text ?? null } : { type: "turn_start" };
+    const brief: BriefEvent = answers ? { type: "message", text: words === null ? null : ownWords(prompt.message!.text) } : { type: "turn_start" };
     // A turn runs only once Paseo has unarchived the agent, so its start reopens an archived row (shared/reopen.ts).
     await this.apply([...await this.reopening(root.rootId, true), { agentId: root.rootId, event: { type: "message", from: answers ? "tom" : "automation" }, brief: () => brief }]);
-    if (answers && prompt.message?.text) await this.o.briefs?.sentByDeveloper?.(agent.id, prompt.message.text).catch(() => undefined);
+    if (answers && prompt.message?.text) await this.o.briefs?.sentByDeveloper?.(agent.id, ownWords(prompt.message.text)).catch(() => undefined);
     // Invariant 280: the developer wrote while the card's stored questions are open, and the words picked nothing. Only
     // the agent can tell whether they answered; the worker notes it so this turn's end can name what is still open.
     if (answers && this.o.briefs?.replied) {

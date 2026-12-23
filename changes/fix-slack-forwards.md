@@ -1,0 +1,1 @@
+- A message you forward to the Assistant on Slack or Telegram now arrives whole, with who wrote it, and never counts as your answer or approval. If an image or file can't be delivered, you're told.

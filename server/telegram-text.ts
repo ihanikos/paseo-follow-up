@@ -1,4 +1,5 @@
 import type { TextRun } from "../shared/links";
+import { partsList } from "./line-notes";
 /**
  * What the Telegram bot says to whoever writes to it. Only the worker ever sends these, so they live here, beside
  * the bot, and never in `shared/text/` (every area there ships in the client bundle; the worker sent its earlier
@@ -34,6 +35,10 @@ export const botText = {
   unexpectedCode: `That isn't a code I'm expecting. ${ASK} for one: pair my Telegram.`,
   /** After pictures an agent sent (telegram_send) when some didn't go: how many, and why (Telegram's words or the file's). */
   picturesFailed: (count: number, why: string) => `(${count} ${count === 1 ? "picture" : "pictures"} couldn't be sent: ${why})`,
+  /** When redaction refuses such a line: that something is missing, without its name. */
+  undeliveredPlain: "Part of that message didn't arrive.",
+  /** The parts of a message that couldn't be delivered, by name (invariant 1282). */
+  undelivered: (parts: readonly string[]) => `${esc(partsList(parts))} didn't arrive: only text and voice notes reach Follow-up from Telegram.`,
   /** To someone already paired who sends /start or a pairing code again. */
   alreadyPaired: "Already connected. Just write or send a voice note.",
   /** A question asked on Telegram, answered by the agent it went to (a-request-ends-where-it-started). */

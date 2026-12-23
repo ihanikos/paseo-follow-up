@@ -7,6 +7,8 @@ import { backoffMs, channelInput, type ChannelItem, type ChannelTarget } from ".
 import { UnreadableVoice, type VoiceResult } from "./telegram-voice";
 import type { InboundMessage, InboundPress } from "./telegram";
 import { TelegramError, withRetries, worthRetry, type SendOptions, type TelegramApi, type TgPicture } from "./telegram-api";
+import { LineNotes } from "./line-notes";
+import { forwardOrigin, undeliveredParts, type ForwardOrigin } from "./telegram-content";
 import { untag } from "./telegram-html";
 import type { OutPicture } from "./telegram-pictures";
 import { botText } from "./telegram-text";
@@ -28,6 +30,9 @@ import { botText } from "./telegram-text";
  * - **Routing.** To the Assistant by default. A reply to a message that's about a workspace (the bot's own messages
  *   and echoes are remembered with their target) goes to that workspace's agent. `/to` picks where messages go from
  *   now on (buttons, or `/to <words>`); `/to assistant` goes back.
+ * - **Nothing disappears without a word (invariant 1282).** A forwarded message goes marked as someone else's words, and is
+ *   never a command or a decision's answer. A part that can't be delivered (a photo, a file, an unknown kind) gets one
+ *   line naming it, saved with the message and sent until Telegram takes it.
  * - **Nothing lost or twice.** Everything is saved to `telegram/inbound.json` before the update leaves the poller's
  *   journal: the items, each chat's target, the update ids already handled, frozen batches and the keys of delivered
  *   ones. A batch is frozen before its first try and goes again unchanged under the same key; the receiver's queue
@@ -78,6 +83,10 @@ type Item = ChannelItem & {
   updateId: number; messageId: number; state: "ready" | "transcribing" | "unreadable" | "failed"; target: ChannelTarget;
   /** The bot it came through (update ids are per bot): its batch's key names this bot, never one connected later. */
   bot?: string | null;
+  /** Someone else wrote it: `text` is theirs, never the developer's. */
+  origin?: ForwardOrigin;
+  /** The words sent with a voice note (its writer's, as the note is). */
+  caption?: string;
   /** A voice note: its file, failed tries, whether its transcript is in (`text`) and whether it was echoed back. */
   fileId?: string; tries?: number; heard?: boolean; echoed?: boolean; echoTries?: number;
 };
@@ -91,7 +100,8 @@ type Chat = { chatId: number; name: string; items: Item[]; to: ChannelTarget | n
 type Thread = { chatId: number; messageId: number; target: ChannelTarget };
 /** A send done under its caller's key; `part` marks one piece of a multi-part send (never what answers for the key). */
 type Sent = { key: string; chatId: number; messageId: number; part?: string };
-type State = { version: 1; bot?: string | null; chats: Chat[]; seen: number[]; delivered: string[]; threads: Thread[]; sent: Sent[] };
+type State = { version: 1; bot?: string | null; chats: Chat[]; seen: number[]; delivered: string[]; threads: Thread[]; sent: Sent[]; /** Lines about what didn't arrive, until they're sent. */ notes?: Note[]; /** Albums already named in one. */ albums?: string[] };
+type Note = { key: string; chatId: number; messageId: number; text: string; bot: string | null };
 /** What an agent's send did (telegram_send): sent (or already sent under that key), or dropped by the filter. */
 export type ReplyResult = {
   sent: boolean; messageId: number | null; duplicate?: true; filtered?: true; plain?: true;
@@ -108,6 +118,7 @@ const DELIVERED_KEPT = 200;
 const THREADS_KEPT = 500;
 const SENT_KEPT = 500;
 const VOICE_TRIES = 4;
+const ALBUMS_KEPT = 100;
 const ECHO_MAX = 3_500;
 const ACK = { received: "👀", transcribing: "✍", delivered: "👍" } as const;
 const ASSISTANT: ChannelTarget = { kind: "assistant" };
@@ -118,6 +129,13 @@ const CAPTION_MAX = 1024;
 const TEXT_MAX = 4096;
 /** Telegram refusing the HTML (a 400 "can't parse entities"): the same words go as plain text. */
 const parseRefusal = (error: unknown) => error instanceof TelegramError && error.status === 400 && /parse entities/i.test(error.description);
+/** A collected message as the receiver reads it: a forward's words in its marked block, a voice note's caption after it. */
+function channelItem(i: Item): ChannelItem {
+  const { at, undelivered } = i, extra = undelivered ? { undelivered } : {};
+  const text = i.caption ? `${i.text}\n\n${i.caption}` : i.text;
+  if (i.origin) return { kind: "text", text: "", at, forwards: [{ ...i.origin, text, ...(i.kind === "voice" ? { seconds: i.seconds ?? 0 } : {}) }], ...extra };
+  return i.kind === "voice" ? { kind: "voice", text, at, seconds: i.seconds, ...extra } : { kind: "text", text, at, ...extra };
+}
 /** Parts joined by a blank line into messages of at most `max` shown characters; a part is never split. */
 function chunk(parts: readonly string[], max: number): string[] {
   const out: string[] = [];
@@ -169,11 +187,21 @@ export class TelegramInbound {
   private readonly firstMs: number;
   /** The reaction each message should end with, and whether a send of it is running (latest wins, see react). */
   private marks = new Map<string, { emoji: string | null; running: boolean }>();
+  private readonly notes: LineNotes<Note>;
   constructor(private readonly o: InboundOptions) {
     this.now = o.now ?? Date.now;
     this.quietMs = o.quietMs ?? QUIET_MS;
     this.firstMs = Math.min(o.firstMs ?? FIRST_MS, this.quietMs);
     this.retryMs = o.retryMs ?? 5_000;
+    this.notes = new LineNotes<Note>({
+      list: async () => (await this.read()).notes ?? [], retryMs: this.retryMs, worthRetry, log: line => o.log?.(`telegram: ${line}`),
+      drop: key => this.locked(async () => { const s = await this.read(); s.notes = (s.notes ?? []).filter(n => n.key !== key); await this.save(); }),
+      send: async n => {
+        if (((await this.locked(() => this.current())).bot ?? null) !== n.bot) return true; // another bot's chat: it goes nowhere
+        const kept = (this.o.filter ? await this.o.filter(n.text, "html") : n.text) ?? botText.undeliveredPlain;
+        return await this.o.withApi(api => api.sendMessage(n.chatId, kept, { parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_parameters: { message_id: n.messageId, allow_sending_without_reply: true } })) !== null;
+      },
+    });
   }
 
   /** Resume after a start: transcriptions in flight and every chat's timer. */
@@ -181,6 +209,7 @@ export class TelegramInbound {
     const s = await this.read();
     for (const chat of s.chats) { if (chat.batches?.length) void this.flush(chat.chatId, false); else this.schedule(chat.chatId); }
     this.pump();
+    if (s.notes?.length) this.notes.kick();
   }
 
   stop(): void {
@@ -188,6 +217,7 @@ export class TelegramInbound {
     for (const timer of [...this.timers.values(), ...this.retries.values()]) clearTimeout(timer);
     this.timers.clear();
     this.retries.clear();
+    this.notes.stop();
   }
 
   /** A paired developer's message (the poller's journal: a throw retries it, so everything is saved first). */
@@ -196,22 +226,31 @@ export class TelegramInbound {
     const voice = m.message.voice;
     const replyTo = m.message.reply_to_message?.message_id ?? null;
     // An answer to a decision sent here (a letter, or words replying to it) is that answer, not a message for an agent.
-    const decides = !voice && !!this.o.decide && await this.o.decide.claims(m.chatId, replyTo, text);
+    // A forward is someone else's words: never an answer, never a command.
+    const origin = forwardOrigin(m.message.forward_origin);
+    const parts = undeliveredParts(m.message);
+    const decides = !voice && !origin && !!this.o.decide && await this.o.decide.claims(m.chatId, replyTo, text);
     const fresh = await this.locked(async () => {
       const s = await this.current();
       if (s.seen.includes(m.updateId)) return null;
       s.seen = [...s.seen, m.updateId].slice(-SEEN_KEPT);
       // A command is handled once (invariant 1021): saved as seen before it runs (see once). So is a decision's letter.
-      if (!voice && text.startsWith("/")) { await this.save(); return { kind: "command" as const, text }; }
+      const album = parts.length && m.message.media_group_id ? `${m.chatId}:${m.message.media_group_id}` : null;
+      if (parts.length && !(album && s.albums?.includes(album))) {
+        s.notes = [...(s.notes ?? []).filter(x => x.key !== `${m.updateId}`), { key: `${m.updateId}`, chatId: m.chatId, messageId: m.messageId, text: botText.undelivered(parts), bot: s.bot ?? null }];
+        if (album) s.albums = [...(s.albums ?? []), album].slice(-ALBUMS_KEPT);
+      }
+      if (!voice && !origin && text.startsWith("/")) { await this.save(); return { kind: "command" as const, text }; }
       if (decides) { await this.save(); return { kind: "letter" as const, text }; }
       const chat = this.chat(s, m.chatId, m.name);
-      if (!voice && !text) { await this.save(); return { kind: "unsupported" as const }; }
+      if (!voice && !text) { await this.save(); return { kind: "nothing" as const }; }
       const reply = m.message.reply_to_message?.message_id;
       const target = (reply ? s.threads.find(t => t.chatId === m.chatId && t.messageId === reply)?.target : null) ?? chat.to ?? ASSISTANT;
       const bot = s.bot ?? null;
+      const extra = { ...(origin ? { origin } : {}), ...(parts.length ? { undelivered: parts } : {}) };
       chat.items.push(voice
-        ? { updateId: m.updateId, messageId: m.messageId, at: m.at, kind: "voice", text: "", state: "transcribing", fileId: voice.file_id, seconds: voice.duration, target, bot }
-        : { updateId: m.updateId, messageId: m.messageId, at: m.at, kind: "text", text, state: "ready", target, bot });
+        ? { updateId: m.updateId, messageId: m.messageId, at: m.at, kind: "voice", text: "", state: "transcribing", fileId: voice.file_id, seconds: voice.duration, target, bot, ...(text ? { caption: text } : {}), ...extra }
+        : { updateId: m.updateId, messageId: m.messageId, at: m.at, kind: "text", text, state: "ready", target, bot, ...extra });
       chat.prevAt = chat.lastAt;
       chat.lastAt = this.now();
       // A /send kept for a transcript is over once nothing is transcribing: a message after it waits its quiet time.
@@ -221,12 +260,13 @@ export class TelegramInbound {
       return { kind: "item" as const, voice: !!voice };
     });
     if (!fresh) return;
+    this.notes.kick();
     if (fresh.kind === "command") { await this.once(m.updateId, () => this.command(m.chatId, fresh.text)); return; }
     if (fresh.kind === "letter") {
       await this.once(m.updateId, async () => { const say = await this.o.decide!.typed(m.chatId, replyTo, fresh.text); if (say) await this.send(m.chatId, say, { reply_to_message_id: m.messageId }); });
       return;
     }
-    if (fresh.kind === "unsupported") { await this.send(m.chatId, "Only text and voice notes reach Follow-up for now."); return; }
+    if (fresh.kind === "nothing") return;
     void this.react(m.chatId, m.messageId, fresh.voice ? ACK.transcribing : ACK.received);
     if (fresh.voice) this.pump();
     this.schedule(m.chatId);
@@ -522,10 +562,18 @@ export class TelegramInbound {
             await this.locked(async () => { item.echoTries = echoTries; await this.save(); });
             await new Promise(resolve => setTimeout(resolve, backoffMs(echoTries, { min: 2_000, max: 30_000 })));
             continue;
+          } else if (settled !== "ready") {
+            // Telegram stayed out of reach: the answer is kept and goes once it's back, while the other notes go on.
+            const kept = echo;
+            await this.locked(async () => { const st = await this.current(); st.notes = [...(st.notes ?? []), { key: `${item.updateId}:voice`, chatId: chat.chatId, messageId: item.messageId, text: kept, bot: st.bot ?? null }]; await this.save(); });
+            this.notes.kick();
           }
         }
         await this.react(chat.chatId, item.messageId, settled === "ready" ? ACK.received : null);
-        await this.locked(async () => { item.echoed = true; item.state = settled; await this.save(); });
+        await this.locked(async () => { item.echoed = true; item.state = settled;
+          // Its caption still goes: only the recording couldn't be read.
+          if (settled !== "ready" && item.caption) { item.kind = "text"; item.text = item.caption; delete item.caption; item.undelivered = [...(item.undelivered ?? []), item.origin ? "a forwarded voice note" : "a voice note"]; item.state = "ready"; }
+          await this.save(); });
         this.schedule(chat.chatId);
       }
     })().catch(error => this.o.log?.(`telegram: transcribing stopped: ${String((error as Error)?.message ?? error)}`)).finally(() => { this.pumping = null; });
@@ -593,7 +641,7 @@ export class TelegramInbound {
     for (const batch of plan.batches) {
       if (!(await this.read()).delivered.includes(batch.key)) {
         try {
-          await this.o.deliver(batch.target, channelInput({ channel: "telegram", name: batch.name, items: batch.items }), batch.key);
+          await this.o.deliver(batch.target, channelInput({ channel: "telegram", name: batch.name, items: batch.items.map(channelItem) }), batch.key);
         } catch (error) {
           this.o.log?.(`telegram: delivering ${batch.key} failed: ${String((error as Error)?.message ?? error)}`);
           this.retry(chatId);
@@ -702,7 +750,7 @@ export class TelegramInbound {
   private async current(): Promise<State> {
     const s = await this.read();
     const bot = this.o.bot ? await this.o.bot().catch(() => null) : null;
-    if (bot !== null && (s.bot ?? null) !== bot) { s.seen = []; s.threads = []; s.delivered = []; s.sent = []; s.bot = bot; }
+    if (bot !== null && (s.bot ?? null) !== bot) { s.seen = []; s.threads = []; s.delivered = []; s.sent = []; s.albums = []; s.bot = bot; }
     return s;
   }
   private async save(): Promise<void> {

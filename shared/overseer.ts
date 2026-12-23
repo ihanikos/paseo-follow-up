@@ -436,7 +436,7 @@ function cardApproval(text: string, teams?: Teams): StartApproval | null | undef
  * these up", approves the keys it named.
  */
 export function startApproval(message: string | null | undefined, proposal?: string | null, teams?: Teams): StartApproval | null {
-  const m = (message ?? "").trim();
+  const m = channelWords((message ?? "").trim()); // never a message they forwarded (invariant 1282)
   if (!m) return null;
   const card = cardApproval(m, teams);
   if (card !== undefined) return card;
@@ -479,7 +479,7 @@ export function asksForWork(message: string | null | undefined): boolean {
  * the developer wrote on that key's decision. Never the Overseer's paraphrase of the issue: the agent reads it itself.
  */
 export function developerNote(message: string | null | undefined, key: string | null, teams?: Teams): string | null {
-  const m = (message ?? "").trim();
+  const m = channelWords((message ?? "").trim());
   if (!m) return null;
   const head = envelopeParts(m)[0] ?? m;
   if (head.trim().startsWith(ANSWER_PREFIX)) {
