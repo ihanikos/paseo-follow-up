@@ -667,16 +667,6 @@ export class Inbox {
     }
   }
 
-  /** A completed turn's flag and card, for a turn that just ended and for one that ended while the worker was down. */
-  private async finished(root: Root, turnId: string | null, stated: TurnSources, items: readonly unknown[], { quiet, asked, detail }: { quiet: boolean; asked: boolean; detail: string }): Promise<void> {
-    const said = stated.agent?.kind === "done";
-    const moved = !stated.agent && changingTurn(items);
-    const create = await this.creator(root.rootId, turnId, "", "finished", stated, !quiet || said, quiet, !stated.agent && !moved);
-    const flagged = (e: Entry) => !!e.needs?.reasons.some(r => r.reason === "finished");
-    const brief: BriefDecider = (prev, next, at) => create(prev, next, at) ?? (flagged(prev) && !flagged(next) && briefAsks(prev.brief, prev) && prev.brief.source === "agent" ? { type: "moved_on" } : null);
-    await this.apply([{ agentId: root.rootId, event: { type: "turn_end", outcome: "completed", detail, delegated: root.delegated, hasAsk: !!stated.agent && !quiet, quiet, moved, ...(said ? { done: true, ...(asked ? { asked: true } : {}) } : {}) }, brief }]);
-  }
-
   async turnEnded(agent: InboxAgent, outcome: { kind: "completed" } | { kind: "failed"; error: { message: string } } | { kind: "canceled"; reason: string }, turnId: string | null): Promise<void> {
     // The turn's end, before any await: a next turn can start while this one's brief is built (sources).
     const endedAt = this.now();
@@ -719,7 +709,11 @@ export class Inbox {
       const status = await this.settledStatus(agent.id);
       const quiet = finishIsQuiet(stated.agent?.kind ?? null, status);
       // The ask replaces the reply's last line as the reason's detail (§4); the fallback keeps the old detail.
-      await this.finished(root, turnId, stated, items, { quiet, asked, detail: reply?.text ? lastLine(reply.text) : "" });
+      const moved = !stated.agent && changingTurn(items);
+      const create = await this.creator(root.rootId, turnId, "", "finished", stated, !quiet || stated.agent?.kind === "done", quiet, !stated.agent && !moved);
+      const finished = (e: Entry) => !!e.needs?.reasons.some(r => r.reason === "finished");
+      const brief: BriefDecider = (prev, next, at) => create(prev, next, at) ?? (finished(prev) && !finished(next) && briefAsks(prev.brief, prev) && prev.brief.source === "agent" ? { type: "moved_on" } : null);
+      await this.apply([{ agentId: root.rootId, event: { type: "turn_end", outcome: "completed", detail: reply?.text ? lastLine(reply.text) : "", delegated: root.delegated, hasAsk: !!stated.agent && !quiet, quiet, moved, ...(stated.agent?.kind === "done" ? { done: true, ...(asked ? { asked: true } : {}) } : {}) }, brief }]);
     } else if (outcome.kind === "failed" && quotaStop(outcome.error.message, (agent as { provider?: string }).provider)) {
       // Invariant 494 (a-quota-stop-waits): the provider's usage limit stopped the turn. Session Guard's waiting path: no
       // flag and no error brief, so Needs you and Catch up skip it; the row waits under Waiting on others.
@@ -1206,17 +1200,12 @@ export class Inbox {
       const last = agent.requiresAttention && agent.attentionReason === "finished" ? agent.attentionTimestamp ?? null : null;
       return last && state.lastSeen && last > state.lastSeen && last > (e?.lastEventAt ?? "") && agent.status === "idle" && !e?.goneAt ? last : null;
     };
-    // Of a delegated child only an ask shows, as at a turn's end: what it stated since its last brief. A turn that stated
-    // nothing may have left an older ask behind, so it gets that turn's end now.
+    // Of a delegated child only an ask shows, as at a turn's end: what it stated since its last brief.
     const asks = new Map<string, TurnSources>();
-    const silent = new Map<string, { root: Root; stated: TurnSources; items: unknown[] }>();
     const before = await this.store.snapshot();
-    await eachAtOnce(roots.filter(r => r.root.delegated && missed(r.agent, before)), async ({ agent, root }) => {
+    await eachAtOnce(roots.filter(r => r.root.delegated && missed(r.agent, before)), async ({ agent }) => {
       const stated = await this.sources(agent.id, await this.previousBriefAt(agent.id) ?? 0, null);
       if (stated.agent && !finishIsQuiet(stated.agent.kind, agent.status)) asks.set(agent.id, stated);
-      if (stated.agent || !before.entries[agent.id]?.needs?.reasons.some(r => r.reason === "finished")) return;
-      const items = await this.o.directory.turnItems?.(agent.id, null).catch(() => []) ?? [];
-      if (changingTurn(items)) silent.set(agent.id, { root, stated, items });
     });
     await this.store.mutate(state => {
       if (!state.importedAt) {
@@ -1251,12 +1240,10 @@ export class Inbox {
           const e = state.entries[agent.id];
           const last = missed(agent, state);
           if (last && (!root.delegated || asks.has(agent.id))) { state.entries[agent.id] = reduce(e ?? newEntry(agent.id), { type: "reconcile", detail: OFFLINE_FINISH }, last); offline.push(agent.id); }
-          else if (!last) silent.delete(agent.id); // a turn that ended meanwhile was handled as it ended
         }
       }
       state.lastSeen = at;
     });
-    for (const { root, stated, items } of silent.values()) await this.finished(root, null, stated, items, { quiet: false, asked: false, detail: OFFLINE_FINISH });
     // §5.4: a turn that ended while Follow-up was offline gets its brief now, from what is still known.
     if (this.o.briefs) for (const agentId of offline) {
       const stated = asks.get(agentId) ?? await this.sources(agentId, null, null);

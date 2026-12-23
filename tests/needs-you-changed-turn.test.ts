@@ -96,3 +96,15 @@ test("the turn-end event agrees: no nudge after a words-only turn, one after a F
   assert.match(turnEndCheck(base([prompt, { type: "tool_call", callId: "e1", name: "edit" }])).text ?? "", /follow_needs_you/, "an edit");
   assert.match(turnEndCheck(base([{ type: "user_message", text: "Follow-up answer Q4 (Which cache?): B — In memory" }])).text ?? "", /follow_needs_you/, "a card's answer arrived");
 });
+
+test("what Paseo itself writes in a turn is no change: no turn-end message, as the Stop hook sees no tool", () => {
+  const prompt = { type: "user_message", text: "is the build done?" };
+  const base = (items: unknown[]): TurnEndInput => ({ provider: "pi", entry: { role: "main", workspaceId: "w1" }, items, startedAt: 1000, syncedAt: null, needsYouAt: null, nudge: true, receipt: {}, now: 5000 });
+  const written = [
+    { type: "tool_call", callId: "task_notification_1", name: "task_notification", status: "completed", metadata: { synthetic: true, source: "claude_task_notification" } },
+    { type: "tool_call", callId: "paseo-agent-message:m1", name: "agent_finished", status: "completed" },
+    { type: "tool_call", callId: "paseo-change-request:m2", name: "change_request_update", status: "completed" },
+  ];
+  assert.equal(turnEndCheck(base([prompt, ...written])).text, null);
+  assert.match(turnEndCheck(base([prompt, ...written, { type: "tool_call", callId: "e1", name: "edit" }])).text ?? "", /sync_workspace/, "an edit beside them");
+});

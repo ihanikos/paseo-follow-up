@@ -145,10 +145,12 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
     `needs_you` ends it ("The agent kept going"), an ask put off with Later too. No finish is flagged in its place: the
     parent reads that one. Only a child the developer has written to gets a finish flag: Home leaves it out of Needs you
     (`quietFinish`) but shows it in Later when it is put off, and the child's pill and its workspace's update show it. A
-    turn that changed nothing, or one that ends in `done`, keeps an ask the developer hasn't answered (F7).
-  - **A turn that ended while the worker was down** follows the same rule on start: a delegated child's ask shows, its
-    routine finish doesn't, and an older ask gives way when the last of those turns changed something. A child Paseo has
-    unloaded is not read, so its ask stays until its next turn.
+    turn that changed nothing, or one that ends in `done`, keeps an ask the developer hasn't answered (F7). What Paseo
+    itself writes in a turn (a background job's end, another agent's message, a schedule) changes nothing
+    (`paseoWrote`, `server/turn-end.ts`), for a plain agent too.
+  - **A turn that ended while the worker was down** shows a delegated child's ask on start, never its routine finish.
+    It never closes an older ask without a new one to replace it: the older ask stays until the child's next live turn
+    that changes something, or until the developer acts.
   - **An archived parent on this host** reports for nobody (`inboxParent`). Paseo archives an agent's children with it,
     but a prompt brings back only the child it is sent to. That child then stands on its own, like an agent the developer
     started, even with a live agent above the archived one.
