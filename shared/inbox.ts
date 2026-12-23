@@ -409,7 +409,9 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
           break;
         }
         if (!e.enable_finish_flags) break;
-        if (event.delegated && !event.hasAsk && !e.lastTomMessageAt) break;
+        // A delegated child's finish is its parent's to read, unless a finish of its own already stands: a newer turn
+        // supersedes that one, and the ask in its brief, as a plain agent's does (newest-brief-decides).
+        if (event.delegated && !event.hasAsk && !e.lastTomMessageAt && !e.needs?.reasons.some(r => r.reason === "finished")) break;
         flag("finished", event.detail, "finished");
       } else if (event.outcome === "failed") flag("error", event.detail, "error"); // #2
       else if (event.guard === "attention") flag("paused", event.detail, "paused"); // #3b -> #7

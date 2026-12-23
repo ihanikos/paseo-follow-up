@@ -140,6 +140,9 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
     agent above the helper that can have one in this workspace (`lookupParent`, `server/inbox.ts`). With none, the
     child's asks, failures and permissions show on the child, and its routine finishes stay quiet: they are the helper's
     to read.
+  - **An old ask gives way** as a plain agent's does: the child's next turn that changed something and called no
+    `needs_you` ends it, and nothing shows in its place (the parent reads that finish). A turn that changed nothing, or
+    one that ends in `done`, keeps an ask the developer hasn't answered (F7).
   - **A turn that ended while the worker was down** follows the same rule on start: a delegated child's ask shows, its
     routine finish doesn't.
   - **An archived parent on this host** reports for nobody (`inboxParent`). Paseo archives an agent's children with it,
