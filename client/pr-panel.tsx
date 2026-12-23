@@ -27,12 +27,12 @@ import { besidePlace, dockPlace, floatPlace, COLUMN_MIN, PANEL_MIN, SHEET_BELOW,
  * full page.
  */
 export type PanelDraw = (p: { width: number; sheet: boolean; onClose: () => void }) => ReactNode;
-/** `key`: the PR, so pressing it again finds it open. `label`: its accessible name. `own`: the caller draws its own sheet; the store only keeps it the one open. */
-export type PanelContent = { key?: string; label: string; draw: PanelDraw; own?: boolean; closed?: () => void };
+/** `label`: its accessible name. `own`: the caller draws its own sheet; the store only keeps it the one open. */
+export type PanelContent = { label: string; draw: PanelDraw; own?: boolean; closed?: () => void };
 
 type Rect = Span & { top: number; width: number };
 type El = {
-  parentElement?: El | null; isConnected?: boolean; scrollTop?: number; scrollLeft?: number; scrollHeight?: number; clientHeight?: number; scrollWidth?: number; clientWidth?: number; tagName?: string;
+  parentElement?: El | null; isConnected?: boolean; isContentEditable?: boolean; scrollTop?: number; scrollLeft?: number; scrollHeight?: number; clientHeight?: number; scrollWidth?: number; clientWidth?: number; tagName?: string;
   getBoundingClientRect(): Rect; getClientRects(): { length: number }; contains(n: unknown): boolean; compareDocumentPosition(n: unknown): number; textContent?: string | null; getAttribute(k: string): string | null; closest(s: string): El | null; focus(o?: { preventScroll?: boolean }): void; querySelectorAll(s: string): ArrayLike<El>;
 };
 type Win = {
@@ -63,11 +63,12 @@ const subscribe = (f: () => void) => { listeners.add(f); return () => { listener
  * one took the other's Back.
  */
 type Shown = { href: string; shown(): boolean; end(): void };
-/** `stale`: the addresses whose panel entry outlived its panel. */
+/** `stale`: the addresses a panel ended on, whose entry may still be there. */
 type Page = { open: Shown | null; leaving: { after?: () => void } | null; listening: boolean; stale: Set<string> };
 const PAGE = Symbol.for("paseo-follow-up.pr-panel");
 const page = (): Page => { const g = globalThis as Record<symbol, Page | undefined>; return (g[PAGE] ??= { open: null, leaving: null, listening: false, stale: new Set() }); };
-const own: Shown = { href: "", shown: () => shown(open?.host.frame()), end: () => { const was = open; set(null); was?.content.closed?.(); } };
+const own: Shown = { href: "", shown: () => shown(open?.host.frame()), end: () => { end()?.content.closed?.(); } };
+const end = () => { const was = open; page().stale.add(own.href); set(null); return was; };
 const set = (next: Open | null) => {
   const p = page();
   // It leaves its surface (closed, or another surface took the panel): what the developer scrolled there stays.
@@ -126,8 +127,8 @@ const sheetWindow = () => !web || ((globalThis as { innerWidth?: number }).inner
 /**
  * Opens `content` as the one PR panel. False with no surface to draw it: the caller goes to the full page. A PR followed
  * from the open one stays where that stands and returns to what opened it; one pressed anywhere else is placed anew,
- * beside what it was pressed in, in the same box. The open one pressed again stays as it is, tab, scroll and draft, takes
- * the focus and returns to that press. Beside or a sheet is settled when a PR opens, and holds until it closes.
+ * beside what it was pressed in, in the same box, so the open one pressed again keeps its tab, scroll and draft. Beside
+ * or a sheet is settled at the press, and holds until the next one.
  */
 export function openPanel(content: PanelContent): boolean {
   const was = open, opener = openerNow();
@@ -136,11 +137,10 @@ export function openPanel(content: PanelContent): boolean {
   const inside = !!was && (was.sheet || !!was.content.own || (!!opener && !!node?.contains(opener)));
   const host = inside ? was.host : (opener && live.find(h => h.frame()?.contains(opener))) || live.at(-1);
   if (!host) return false;
-  const same = !!was && was.host === host && !!content.key && was.content.key === content.key;
-  const sheet = same ? was.sheet : sheetWindow();
+  const sheet = sheetWindow();
   const from = { content, sheet, turn: ++turns, ...(inside ? { opener: was.opener, says: was.says } : { opener, says: saysOf(opener) }) };
   const box = !!was && was.host === host && was.sheet === sheet && !was.content.own === !content.own;
-  if (box && (inside || same)) set({ ...was, ...from });
+  if (box && inside) set({ ...was, ...from });
   else set({ ...from, id: box ? was.id : ++ids, spot: ++ids, host, scrolls: was?.host === host ? was.scrolls.filter(s => !moved(s)).map(s => ({ ...s, at: undefined })) : scrollsIn(host.frame()) });
   if (was && was.content !== content) was.content.closed?.();
   enterHistory();
@@ -166,14 +166,15 @@ export function closePanel(content?: PanelContent, after?: () => void) {
 /**
  * Its surface left the screen, most often because the router is opening another one: a Back now would undo the entry
  * the router is about to push. The panel's entry goes once that had its time, or, under another screen by then, as soon
- * as the page is back on it.
+ * as the page is back on it. `gone`: the surface was unmounted. Its owner most often goes with it, still open where the
+ * developer left it (a view Paseo builds anew opens it again, invariant 184), so one that stays is told only then.
  */
 const LEAVE_MS = 400;
-function dropPanel(content?: PanelContent) {
+function dropPanel(content?: PanelContent, gone = false) {
   if (!open || (content && open.content !== content)) return;
-  own.end();
-  if (!win()) return;
-  page().stale.add(own.href); setTimeout(leaveStale, LEAVE_MS);
+  const was = end();
+  if (!gone) was?.content.closed?.();
+  setTimeout(() => { leaveStale(); if (gone) was?.content.closed?.(); }, LEAVE_MS);
 }
 
 const close = () => closePanel();
@@ -219,8 +220,8 @@ function restore(was: Open) {
 
 // The panel is one history entry over the same address, a copy of the router's own state with this mark. Back pops it
 // and ends the panel; the router never sees that pop, so the screen behind doesn't move. Closing pops it too. One
-// listener for the page, whichever copy put it there. The entry lives as long as its panel: one whose view went away
-// goes when the page next stands on it with no panel open, unless the next panel opened there takes it again.
+// listener for the page, whichever copy put it there. An entry that outlived its panel (its view went away, another
+// screen was opened over it, the browser's Forward) goes when the page next stands on it with no panel open.
 const MARK = "followUpPrPanel";
 const marked = () => !!win()?.history?.state?.[MARK];
 function enterHistory() {
@@ -229,8 +230,7 @@ function enterHistory() {
   const p = page();
   if (!p.listening) { p.listening = true; w.addEventListener("popstate", popped, true); }
   if (p.open) p.open.href = w.location.href;
-  if (marked()) p.stale.delete(w.location.href);
-  else w.history.pushState({ ...w.history.state, [MARK]: true }, "", w.location.href);
+  if (!marked()) w.history.pushState({ ...w.history.state, [MARK]: true }, "", w.location.href);
 }
 function leaveHistory(after?: () => void) {
   const p = page();
@@ -268,17 +268,17 @@ function covered(d: NonNullable<Win["document"]>): boolean {
 /** The Esc that something in the panel uses: it gets there, and no further. */
 let kept: unknown = null;
 /**
- * An Esc pressed with the panel on top is the panel's, its keydown and its keyup: what is being typed or recorded in it
- * uses it, else it closes the panel. Nothing behind the panel hears it.
+ * An Esc goes to what is being typed or recorded, else it closes the panel. One pressed in the panel, or that closed it,
+ * is the panel's whole, its keydown and its keyup: nothing behind it hears it. One typed in a field behind it is that field's.
  */
 // A popover of Paseo's own (the composer pill's) is the exception: the app's key handler is on the window before any
 // plugin loads and closes its top popover on Esc, so there Esc ends both. Close and Back return to the popover.
 function escape(e: { key: string; isComposing?: boolean; target: unknown; defaultPrevented: boolean; preventDefault(): void; stopImmediatePropagation(): void }) {
   const d = win()?.document;
   if (e.key !== "Escape" || !d || !shown(node) || previewing || covered(d)) return;
-  // A recording's (client/dictation.tsx, whichever copy's) first, then an input method's or a field's.
+  // A recording's (client/dictation.tsx, whichever copy's) first, then an input method's or a field's, in the panel or behind it.
   const box = d.querySelectorAll("[data-dictating]")[0], inside = node!.contains(box ?? e.target);
-  const used = !!box || !!e.isComposing || (inside && /^(INPUT|TEXTAREA)$/.test((e.target as El).tagName ?? ""));
+  const on = e.target as El | null, used = !!box || !!e.isComposing || !!on?.isContentEditable || /^(INPUT|TEXTAREA)$/.test(on?.tagName ?? "");
   if (used && !inside) return;
   if (used) kept = e; else { e.preventDefault(); e.stopImmediatePropagation(); }
   // React Native Web's Modal (a question's dialog) closes on Esc's keyup: this Esc was the panel's.
@@ -334,7 +334,7 @@ function useHost(frame: { current: unknown }, room: boolean, on: boolean) {
       hosts.splice(hosts.indexOf(host), 1);
       if (!hosts.length && w) { w.removeEventListener("pointerdown", press, true); w.removeEventListener("keydown", press, true); w.removeEventListener("keydown", escape, true); pressed = null; }
       // Its surface left the screen, so what it was beside did too.
-      if (open?.host === host) dropPanel();
+      if (open?.host === host) dropPanel(undefined, true);
     };
   }, [host, on]);
   const mine = useSyncExternalStore(subscribe, () => (open?.host === host ? open : null), () => null);
@@ -426,14 +426,14 @@ export function withPrPanel(client: PluginClientContext): PluginClientContext {
  * closes through `close`, which takes the history entry with it.
  */
 export function usePanelSlot(key: string | null, press: unknown, label: string, draw: PanelDraw, onClose: () => void): { beside: boolean; own: boolean; close: () => void } {
-  // Settled as the PR opens, as in openPanel: a window resized later never draws it another way.
+  // Settled as the PR opens: a window resized later never draws it another way.
   const as = useRef<{ key: string | null; own: boolean }>({ key: null, own: false });
   if (as.current.key !== key) as.current = { key, own: !!key && sheetWindow() };
   const { own } = as.current;
   const [stranded, setStranded] = useState(false);
   const mine = useRef<PanelContent | null>(null);
   const closed = useRef(onClose); closed.current = onClose;
-  const content = (): PanelContent => ({ key: `sheet:${key}`, label, draw, own, closed: () => { if (mine.current) { mine.current = null; closed.current(); } } });
+  const content = () => { const c: PanelContent = { label, draw, own, closed: () => { if (mine.current === c) { mine.current = null; closed.current(); } } }; return c; };
   useEffect(() => {
     const was = mine.current; mine.current = null;
     if (!key) { if (was) closePanel(was); return; }
