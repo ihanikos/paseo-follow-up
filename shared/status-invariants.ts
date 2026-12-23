@@ -103,6 +103,7 @@ export const INVARIANTS: Invariant[] = [
       const parent = { id: "parent", workspaceId: "other" };
       if (inboxParent(child, undefined, "host-b") !== "independent") return "a failed lookup hid a finish";
       if (inboxParent(child, { ...parent, workspaceId: child.workspaceId }, "host-b") !== "subagent") return "a stale host label overruled a local parent";
+      for (const workspaceId of ["work", "other"]) if (inboxParent(child, { ...parent, workspaceId, archivedAt: "2026-12-22T00:00:00Z" }, "host-b") !== "independent") return "an archived parent was left to report for its child";
       for (const local of [parent, null]) {
         const delegated = inboxParent(child, local, "host-b") === "delegated";
         const event = { type: "turn_end", outcome: "completed", detail: "", delegated } as const;
@@ -115,7 +116,7 @@ export const INVARIANTS: Invariant[] = [
   },
   {
     id: "an-alert-stays-with-the-entry-that-holds-it",
-    why: "2026-12-23, review of the cross-host fix: a child's alert recorded while its parent's lookup hung stayed on the child, but once the parent resolved as local, turns and permissions went to the parent. An open permission was cleared, and a failure stayed after the child recovered. The first fix counted a PR flag as such an alert, so a subagent with red CI kept its failures from its parent, and an archived agent with an open alert swallowed those of the agents below it.",
+    why: "2026-12-23, review of the cross-host fix: a child's alert recorded while its parent's lookup hung stayed on the child, but once the parent resolved as local, turns and permissions went to the parent. An open permission was cleared, and a failure stayed after the child recovered. The first fix counted a PR flag as such an alert, so a subagent with red CI kept its failures from its parent, and an archived parent swallowed those of a child brought back without it.",
     check() {
       const at = "2026-12-23T00:00:00Z";
       const child = { id: "child", workspaceId: "work", parentAgentId: "parent" };
@@ -128,7 +129,7 @@ export const INVARIANTS: Invariant[] = [
         if (holdsOwnAlert(reduce(newEntry("child"), pr, at))) return `a PR flag (${pr.type}) took a subagent's turns from its parent`;
         if (!holdsOwnAlert(reduce(failed, pr, at))) return `a PR flag (${pr.type}) hid that the child holds its own failure`;
       }
-      if (holdsOwnAlert(reduce(failed, { type: "archive" }, at))) return "an archived agent, which takes no flag, held its children's alerts";
+      if (holdsOwnAlert(reduce(failed, { type: "archive" }, at))) return "an archived entry, which takes no flag, kept its agent's alerts from the parent";
       const holders = reportsTo(child, byId);
       if (!holders.has("child") || !holders.has("parent")) return "a permission's holder was not looked at";
       if (reportsTo(child, new Map([["parent", { id: "parent", workspaceId: "other" }]])).has("parent")) return "a permission went to a parent in another workspace";

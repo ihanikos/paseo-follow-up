@@ -19,13 +19,15 @@ export type Reason = typeof REASONS[number];
 /** Most urgent first. The displayed reason is the first unresolved one in this order. */
 export const reasonRank = (reason: Reason) => REASONS.indexOf(reason);
 
-export type InboxAgent = { id: string; workspaceId: string | null; parentAgentId?: string | null; parentServerId?: string | null };
+export type InboxAgent = { id: string; workspaceId: string | null; parentAgentId?: string | null; parentServerId?: string | null; archivedAt?: string | null };
 
 /** A local parent wins over a stale host label. Only an explicit miss (null), never a failed read
- * (undefined), can establish that the parent is on another host. */
+ * (undefined), can establish that the parent is on another host. An archived parent reports for nobody: a prompt can
+ * bring back an archived child alone, and that child then stands on its own. */
 export function inboxParent(child: InboxAgent, parent: InboxAgent | null | undefined, localServerId?: string | null): "subagent" | "delegated" | "independent" {
   if (!child.parentAgentId?.trim() || child.parentAgentId === child.id) return "independent";
   if (parent?.id === child.parentAgentId) {
+    if (parent.archivedAt) return "independent";
     if (parent.workspaceId === child.workspaceId) return "subagent";
     return parent.workspaceId ? "delegated" : "independent";
   }
@@ -709,7 +711,7 @@ export function quietFinish(row: Pick<InboxRow, "agentId" | "needs" | "brief" | 
   return !!row.delegatedFrom || (!!mainAgentId && row.agentId !== mainAgentId);
 }
 
-/** Reasons an agent's own turn raises. The others are about its PRs: they end with the PR, not with the agent's turn. */
+/** Reasons an agent's own turn raises. The others but "finished" are about its PRs, and its next turn settles none of them. */
 const TURN_REASONS: readonly Reason[] = ["permission", ...RUN_STATE_REASONS];
 /**
  * A same-workspace child whose own entry holds an alert from its turns nobody handled yet (a permission, a failure, a

@@ -553,36 +553,20 @@ export class Inbox {
     return { parent, kind: inboxParent(agent, parent, local) };
   }
 
-  /**
-   * Same-workspace children roll up to their parent. Other workspaces and other hosts delegate. An archived agent takes
-   * no flag, so it is passed over: a prompt can bring back an archived child alone, and it then runs under a parent that
-   * stays archived. With no live parent left, the highest live agent below stands on its own.
-   */
+  /** Same-workspace children roll up to their live parent. Other workspaces and other hosts delegate. */
   async root(agent: InboxAgent): Promise<Root> {
-    let current = agent, top = agent, delegated = false;
+    let current = agent;
+    let subagent: AgentInfo | null = null;
     for (let depth = 0; depth < 8 && current.parentAgentId; depth++) {
       const { parent, kind } = await this.lookupParent(current);
-      if (!parent || kind !== "subagent") { delegated = kind === "delegated"; break; }
-      const { entries } = await this.store.snapshot();
-      if (current === top && holdsOwnAlert(entries[current.id])) { delegated = true; break; }
+      if (!parent || kind !== "subagent") return { rootId: current.id, subagent, delegated: kind === "delegated" };
+      if (holdsOwnAlert((await this.store.snapshot()).entries[current.id])) return { rootId: current.id, subagent, delegated: true };
+      if (!subagent) subagent = await this.o.directory.agent(agent.id).catch(() => null) ?? stub(agent);
       current = parent;
-      if (!parent.archivedAt && !entries[parent.id]?.goneAt) top = parent;
+      // Unarchived without a prompt, so no turn start reopened its row, and an archived row takes no flag.
+      await this.apply(await this.reopening(parent.id, true));
     }
-    const subagent = top === agent ? null : await this.o.directory.agent(agent.id).catch(() => null) ?? stub(agent);
-    return { rootId: top.id, subagent, delegated: delegated || top !== current };
-  }
-  /** `agents` by id, plus the parents of `of` that Paseo's list leaves out (archived ones, helpers). */
-  private async withParents(agents: readonly AgentInfo[], of: readonly InboxAgent[]): Promise<Map<string, InboxAgent>> {
-    const byId = new Map<string, InboxAgent>(agents.map(a => [a.id, a]));
-    await eachAtOnce(of, async agent => {
-      for (let at = agent, depth = 0; depth < 8 && at.parentAgentId; depth++) {
-        const parent = byId.get(at.parentAgentId) ?? (await this.lookupParent(at)).parent;
-        if (!parent) return;
-        byId.set(parent.id, parent);
-        at = parent;
-      }
-    });
-    return byId;
+    return { rootId: current.id, subagent, delegated: false };
   }
 
   /** Paseo 0.16 background agents are another plugin's helpers: their turns never raise rows (background-agents.ts). */
@@ -758,7 +742,7 @@ export class Inbox {
     const { rootId } = await this.root(agent);
     const agents = await this.o.directory.agents().catch(() => []);
     const { entries } = await this.store.snapshot();
-    const holders = [...reportsTo(agent, await this.withParents(agents, [agent]))]
+    const holders = [...reportsTo(agent, new Map(agents.map(a => [a.id, a])))]
       .filter(id => id !== rootId && entries[id]?.needs?.reasons.some(r => r.dedupeKey === `permission:${requestId}`));
     for (const id of [rootId, ...holders]) this.pending.delete(id);
     await this.apply([rootId, ...holders].map(agentId => ({ agentId, event: { type: "permission_resolved", requestId } })));
@@ -778,16 +762,17 @@ export class Inbox {
       .map(r => ({ rootId, requestId: r.dedupeKey.replace(/^permission:/, "") })));
     if (!open.length) return;
     const agents = await this.o.directory.agents();
-    // Only an agent that shows a prompt, or whose prompts are unknown, can hold a row back.
-    const byId = await this.withParents(agents, agents.filter(a => a.pendingPermissionIds?.length !== 0));
+    const byId = new Map(agents.map(a => [a.id, a]));
     const events: { agentId: string; event: InboxEvent }[] = [];
     for (const { rootId, requestId } of open) {
       if (!byId.has(rootId)) continue;
+      // The list can lack a parent between the two (a helper), so a prompt any agent of the workspace shows is still open.
+      if (agents.some(a => a.workspaceId === byId.get(rootId)!.workspaceId && a.pendingPermissionIds?.includes(requestId))) continue;
       const family = agents.filter(a => reportsTo(a, byId).has(rootId));
       if (family.some(a => !Array.isArray(a.pendingPermissionIds))) continue;
       const showing = family.flatMap(a => a.pendingPermissionIds!);
       // "import" stands for whatever prompt was up when the worker started; it clears once none is.
-      if (requestId === "import" ? showing.length : showing.includes(requestId)) continue;
+      if (requestId === "import" && showing.length) continue;
       events.push({ agentId: rootId, event: { type: "permission_resolved", requestId } });
       if (!showing.length) this.pending.delete(rootId);
     }

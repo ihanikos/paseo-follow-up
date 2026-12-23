@@ -127,11 +127,11 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
     turns, permissions and pauses (`holdsOwnAlert`, `shared/inbox.ts`), so its next turn or answer clears it. Then its
     parent reports for it again. A permission leaves whichever entry holds it (`reportsTo`), and a pause is flagged once
     whichever entry it was on.
-  - **A subagent's own PR** (red CI, threads, reviewers, merged or closed) flags the subagent's row. That flag ends with
-    the PR, so it never moves the subagent's turns: its parent still reports its failures, permissions and pauses.
-  - **An archived parent** takes no flag. Paseo archives an agent's children with it, but a prompt brings back only the
-    child it is sent to, which then runs under a parent that stays archived. `root` passes over archived agents to the
-    next live one above; with none left, the highest live agent reports for itself.
+  - **A subagent's own PR** (red CI, threads, reviewers, merged or closed) flags the subagent's row. The subagent's
+    turns don't settle that flag, so it never moves them: its parent still reports its failures, permissions and pauses.
+  - **An archived parent on this host** reports for nobody (`inboxParent`). Paseo archives an agent's children with it,
+    but a prompt brings back only the child it is sent to. That child then stands on its own, like an agent the developer
+    started, even with a live agent above the archived one.
   - **What it can't know:** the inbox never contacts the parent's host. A parent archived or deleted there, or a host
     that is off, looks the same as a working one: the child's routine finishes stay quiet although nobody reads them.
     Asks, permissions and failures still show. A message from the developer to the child doesn't change that: a
