@@ -355,7 +355,7 @@ test("D3: an unlisted local parent beats a stale foreign label on turns and in t
   } finally { await done(); }
 });
 // Paseo answers a parent lookup only when the test says so. The held timer stands in for the worker's own sockets.
-async function slowParents(children: Agent[], answer: (id: string) => Promise<Agent | null>, parentMs = 40, options: { pauses?: GuardPause[]; now?: () => number } = {}) {
+async function slowParents(children: Agent[], answer: (id: string) => Promise<Agent | null>, parentMs = 40, options: { pauses?: GuardPause[]; now?: () => number; briefs?: BriefHost } = {}) {
   const reads: string[] = []; const running = { now: 0, most: 0 };
   const client = {
     fetchAgents: async () => ({ entries: children.map(agent => ({ agent })), pageInfo: { hasMore: false } }),
@@ -434,7 +434,7 @@ test("D3: an alert raised before its parent answered stays when the parent turns
   } finally { await done(); }
 });
 // The child's alert is recorded while its parent's lookup hangs; then the parent turns out to share its workspace.
-async function lateParent(raise: (inbox: Inbox, child: { id: string; workspaceId: string; parentAgentId: string }) => Promise<void>, options: { child?: Partial<Agent>; pauses?: GuardPause[]; now?: () => number } = {}) {
+async function lateParent(raise: (inbox: Inbox, child: { id: string; workspaceId: string; parentAgentId: string }) => Promise<void>, options: { child?: Partial<Agent>; pauses?: GuardPause[]; now?: () => number; briefs?: BriefHost } = {}) {
   const event = { id: "child", workspaceId: "shared", parentAgentId: "parent" };
   let answer!: (parent: Agent) => void;
   const parent = new Promise<Agent>(resolve => { answer = resolve; });
@@ -550,51 +550,102 @@ test("D3: a child's own failure and a PR flag together: the failure leaves on it
     assert.deepEqual((await rows()).toSorted(), [["child", "ci"], ["parent", "error"]]);
   } finally { await done(); }
 });
-// Paseo archives an agent's children with it, but a prompt brings back only the child it is sent to, still labelled
-// with its archived parent. Paseo's agent list then leaves the parent out; a lookup still finds it.
-async function underArchived(agents: AgentInfo[], now: () => number = () => Date.parse(at(1))) {
-  const result = await service(agents, { now, directory: { agents: async () => agents.filter(a => !a.archivedAt) } });
-  await mark(result.inbox);
-  const rows = async () => { await result.inbox.refreshDirectory(); return (await result.inbox.list()).rows.map(r => [r.agentId, ...r.needs?.reasons.map(x => x.reason) ?? []]); };
-  const archive = async (...ids: string[]) => { for (const a of agents) if (ids.includes(a.id)) a.archivedAt = at(1); await result.inbox.archived(ids); };
-  return { ...result, rows, archive };
-}
-test("D3: a running agent's failure and permission reach the main agent past an archived parent with an open alert", async () => {
-  let now = Date.parse(at(1));
-  const leaf = agent({ id: "leaf", parentAgentId: "middle", pendingPermissionIds: ["p"] });
-  const { inbox, rows, archive, done } = await underArchived([agent({ id: "main", pendingPermissionIds: [] }), agent({ id: "middle", parentAgentId: "main", pendingPermissionIds: [] }), leaf], () => now);
+test("D3: a child's own ask is updated by its next turn when its parent resolves late", async () => {
+  let turn = { turnId: "t1", ask: "Confirm the staging deployment" };
+  const briefs: BriefHost = { sink: async () => {}, pr: async () => null, call: async () => ({ at: Date.parse(at(1)), turnId: turn.turnId, call: { kind: "action", ask: turn.ask } }) };
+  const { inbox, event, done } = await lateParent((inbox, c) => inbox.turnEnded(c, { kind: "completed" }, "t1"), { briefs });
+  const asks = async () => (await inbox.list()).rows.map(r => [r.agentId, r.brief?.ask]);
   try {
-    await inbox.apply([{ agentId: "middle", event: { type: "crash", detail: "Failed" } }]);
-    await archive("middle");
-    await inbox.turnEnded(leaf, failure, "t1");
-    await inbox.permissionRequested(leaf, { id: "p", title: "Push?" });
-    assert.deepEqual(await rows(), [["main", "error", "permission"]]);
-    now += 31_000;
-    await inbox.reconcilePermissions();
-    assert.deepEqual(await rows(), [["main", "error", "permission"]], "still open in Paseo");
-    leaf.pendingPermissionIds = [];
-    await inbox.reconcilePermissions();
-    assert.deepEqual(await rows(), [["main", "error"]]);
+    assert.deepEqual(await asks(), [["child", "Confirm the staging deployment"]]);
+    turn = { turnId: "t2", ask: "Confirm the production deployment" };
+    await inbox.turnStarted(event, "t2");
+    await inbox.turnEnded(event, { kind: "completed" }, "t2");
+    assert.deepEqual(await asks(), [["child", "Confirm the production deployment"]]);
   } finally { await done(); }
 });
-test("D3: a running agent whose every parent is archived reports for itself", async () => {
+// Paseo archives an agent's children with it, but a prompt brings back only the child it is sent to, still labelled
+// with its archived parent. Paseo's agent list leaves archived agents and helpers out; a lookup still finds them.
+async function unlisted(agents: AgentInfo[], options: Parameters<typeof service>[1] = {}) {
+  const result = await service(agents, { ...options, directory: { agents: async () => agents.filter(a => !a.archivedAt && !a.background), ...options.directory } });
+  await mark(result.inbox);
+  const rows = async () => { await result.inbox.refreshDirectory(); return (await result.inbox.list()).rows.map(r => [r.agentId, ...r.needs?.reasons.map(x => x.reason) ?? []]); };
+  const archive = async (id: string) => { agents.find(a => a.id === id)!.archivedAt = at(1); await result.inbox.archived([id]); };
+  return { ...result, rows, archive };
+}
+test("D3: a running agent whose parent is archived reports for itself", async t => {
+  for (const above of ["with a live agent above it", "with none"]) await t.test(above, async () => {
+    let now = Date.parse(at(1));
+    const leaf = agent({ id: "leaf", parentAgentId: "parent", pendingPermissionIds: ["p"] });
+    const parent = agent({ id: "parent", parentAgentId: above === "with none" ? null : "main", pendingPermissionIds: [] });
+    const { inbox, rows, archive, done } = await unlisted([agent({ id: "main", pendingPermissionIds: [] }), parent, leaf], { now: () => now });
+    try {
+      await inbox.apply([{ agentId: "parent", event: { type: "crash", detail: "Failed" } }]);
+      await archive("parent");
+      await inbox.turnEnded(leaf, failure, "t1");
+      await inbox.permissionRequested(leaf, { id: "p", title: "Push?" });
+      now += 31_000;
+      await inbox.reconcilePermissions();
+      assert.deepEqual(await rows(), [["leaf", "error", "permission"]]);
+      leaf.pendingPermissionIds = [];
+      await inbox.reconcilePermissions();
+      await inbox.turnStarted(leaf, "t2");
+      assert.deepEqual(await rows(), []);
+    } finally { await done(); }
+  });
+});
+test("D3: a running agent whose parent is archived shows the Done of a turn the developer started", async () => {
   const leaf = agent({ id: "leaf", parentAgentId: "main" });
-  const { inbox, rows, archive, done } = await underArchived([agent({ id: "main" }), leaf]);
+  const { inbox, rows, archive, done } = await unlisted([agent({ id: "main" }), leaf], { briefs: { sink: async () => {}, pr: async () => null, call: async () => ({ at: Date.parse(at(1)), turnId: "t1", call: { kind: "done", ask: "The export works" } }) }, tails: { leaf: [{ type: "user_message", text: "Fix the export" }] } });
   try {
     await archive("main");
+    await inbox.turnStarted(leaf, "t1");
     await inbox.turnEnded(leaf, { kind: "completed" }, "t1");
-    assert.deepEqual(await rows(), [], "a finish alone asks nothing");
-    await inbox.turnEnded(leaf, failure, "t2");
+    assert.deepEqual(await rows(), [["leaf", "finished"]]);
+    assert.equal((await inbox.list()).rows[0].delegatedFrom, null);
+  } finally { await done(); }
+});
+test("D3: a finish under an archived parent keeps its row before and after the parent is looked up", async () => {
+  const child = raw("child", "shared", { "paseo.parent-agent-id": "parent" });
+  const { inbox, reads, done } = await slowParents([child], async () => ({ ...raw("parent", "shared"), archivedAt: at(1) }));
+  const rows = async () => { await inbox.refreshDirectory(); return (await inbox.list()).rows.map(r => [r.agentId, r.delegatedFrom]); };
+  try {
+    await inbox.apply([{ agentId: "child", event: { type: "reconcile", detail: "Finished" } }]);
+    assert.deepEqual(await rows(), [["child", null]]);
+    assert.deepEqual(await inbox.root({ id: "child", workspaceId: "shared", parentAgentId: "parent" }), { rootId: "child", subagent: null, delegated: false });
+    assert.deepEqual(reads, ["parent"]);
+    assert.deepEqual(await rows(), [["child", null]]);
+  } finally { await done(); }
+});
+test("D3: a child's failure reaches a parent that was unarchived but not prompted", async () => {
+  const main = agent({ id: "main" }), child = agent({ id: "child", parentAgentId: "main" });
+  const { inbox, rows, archive, done } = await unlisted([main, child]);
+  try {
+    await inbox.apply([{ agentId: "main", event: { type: "ci", detail: "CI failed", dedupeKey: "acme/app#1:checks:a" } }]);
+    await archive("main");
+    main.archivedAt = null;
+    await inbox.turnEnded(child, failure, "t1");
+    assert.deepEqual(await rows(), [["main", "ci", "error"]]);
+  } finally { await done(); }
+});
+test("D3: a permission stays while Paseo shows it, even when a parent between can't be looked up", async () => {
+  let now = Date.parse(at(1)), answers = true;
+  const leaf = agent({ id: "leaf", parentAgentId: "helper", pendingPermissionIds: ["p"] });
+  const agents = [agent({ id: "main", pendingPermissionIds: [] }), agent({ id: "helper", parentAgentId: "main", background: true }), leaf];
+  const { inbox, rows, done } = await unlisted(agents, { now: () => now, directory: { agent: async id => { if (!answers && id === "helper") throw new Error("Unavailable"); return agents.find(a => a.id === id) ?? null; } } });
+  try {
     await inbox.permissionRequested(leaf, { id: "p", title: "Push?" });
-    assert.deepEqual(await rows(), [["leaf", "error", "permission"]]);
-    await inbox.permissionResolved(leaf, "p");
-    await inbox.turnStarted(leaf, "t3");
+    assert.deepEqual(await rows(), [["main", "permission"]]);
+    answers = false; now += 31_000;
+    await inbox.reconcilePermissions();
+    assert.deepEqual(await rows(), [["main", "permission"]]);
+    leaf.pendingPermissionIds = [];
+    await inbox.reconcilePermissions();
     assert.deepEqual(await rows(), []);
   } finally { await done(); }
 });
 test("D3: a child brought back from the archive loses its old failure when it runs, and its parent reports the next one", async () => {
   const child = agent({ id: "child", parentAgentId: "main" });
-  const { inbox, rows, archive, done } = await underArchived([agent({ id: "main" }), child]);
+  const { inbox, rows, archive, done } = await unlisted([agent({ id: "main" }), child]);
   try {
     await inbox.apply([{ agentId: "child", event: { type: "crash", detail: "Failed" } }]);
     await archive("child");
