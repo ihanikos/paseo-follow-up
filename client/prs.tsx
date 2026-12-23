@@ -500,6 +500,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
     openMenu: (key, anchor, returnTo, keyboard) => setMenu({ key, anchor: compact ? null : anchor, returnTo, keyboard }),
     picking, setPicking, startReview: toReview.length ? { count: toReview.length, open: startReview } : null,
     refresh: () => { refresh(); void cache.invalidateQueries({ queryKey: ["follow-up", "pr-detail"] }); }, refreshing: refreshing || !!v?.reading,
+    rowReading: key => refreshing || !!v?.reading && (!v.readingKeys || v.readingKeys.includes(key)),
     pickReviewers: (key, reviewers, remember, kind = "reviewers") => {
       setPicking(null);
       const repo = parsePrKey(key)?.repo;
@@ -777,6 +778,7 @@ type RowCtx = {
   retry: (row: Row, action: Action) => void;
   /** The pane's Refresh: the page's own fresh read (pr_inbox fresh), and the open PR's pane read again. */
   refresh: () => void; refreshing: boolean;
+  /** A read that brings this PR's row is out now, never another host's (the pane's "Checking merge status"). */ rowReading: (key: string) => boolean;
   /** Opens a section card's gear (invariant 375); the card whose gear is open keeps it drawn. */
   openGear: (id: string, anchor: MenuAnchor, returnTo: DomNode | null) => void; gearId: string | null;
   /** Add section's form, or null at the cap or where custom sections can't search (a GitLab-only page). */ addSection: (() => void) | null;
@@ -1596,7 +1598,8 @@ function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, back,
   const compact = phone;
   const t = text(c, compact);
   const p = row.pr;
-  const state = mergeState(row, now, ctx.refreshing);
+  // A linked PR (`read`) isn't in the list's read, so that one never checks it.
+  const state = mergeState(row, now, !read && ctx.rowReading(row.key));
   const stack = inbox.stacks.get(row.key);
   const subject = subjectOfInbox(p, row.me);
   const own = useDescription(subject, !read);
