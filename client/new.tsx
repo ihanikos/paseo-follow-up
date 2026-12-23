@@ -17,7 +17,7 @@ import { Field as TextField } from "./field";
 import { AttachImageButton, ImageField, useImageAttachments, type ImageAttachments } from "./image-attach";
 import { imagesWord } from "../shared/images";
 import { agentSettingsRpc, dispatchPreviewRpc, dispatchRecordsRpc, dispatchRpc, dispatchSettingsRpc, dispatchSourcesRpc, dispatchUndoRpc, setDispatchSettingsRpc } from "../shared/contracts";
-import type { ActionAgent, DispatchPlan, DispatchRecord, DispatchSources } from "../shared/dispatch";
+import { againSource, type ActionAgent, type DispatchPlan, type DispatchRecord, type DispatchSources } from "../shared/dispatch";
 import type { Catalog } from "../shared/agent-settings";
 import { isMac } from "../shared/search-key";
 import {
@@ -637,7 +637,7 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
         read: () => via(dispatchRecordsRpc, rpcs.current.readRecords, sentVia)({}) as Promise<{ records: DispatchRecord[] }>,
         undo: dispatchId => via(dispatchUndoRpc, rpcs.current.undoRpc, sentVia)({ dispatchId }) as Promise<DispatchRecord>,
         openWorkspace: navigation ? workspaceId => navigation.openWorkspace({ workspaceId, ...(sentHost ? { serverId: sentHost } : {}) }) : undefined,
-        retry: (r, field) => openNew({ source: r.source.key ?? r.source.url ?? r.source.title, reopen: field, ...(host ? { hostId: host.hostId } : {}) }),
+        retry: (r, field) => openNew({ source: againSource(r.source), reopen: field, ...(host ? { hostId: host.hostId } : {}) }),
       });
       onClose();
     } catch (e) { setPhase({ kind: "edit" }); setPlanError(errorText(e)); }
@@ -843,7 +843,7 @@ export function DispatchRows({ records, theme, compact, navigation }: { records:
       const l = recordLine(r, now);
       const color = l.tone === "failed" ? c.statusWarning : l.tone === "done" ? c.statusSuccess : c.foregroundMuted;
       // A failed one reopens New on its source (the reason is the second line); a started one opens its workspace.
-      const again = l.tone === "failed" ? r.source.key ?? r.source.url ?? r.source.title : null;
+      const again = l.tone === "failed" ? againSource(r.source) : null;
       const onRow = again ? () => openNew({ source: again }) : r.workspaceId && navigation ? () => navigation.openWorkspace({ workspaceId: r.workspaceId! }) : undefined;
       return <View key={r.id} style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 56 : 40 }}>
         {l.tone === "busy" ? <Spinner color={c.foregroundMuted} size={13} label="Starting" /> : <Icon name={l.tone === "failed" ? "TriangleAlert" : "CircleCheck"} size={15} color={color} />}

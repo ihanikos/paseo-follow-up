@@ -1936,7 +1936,7 @@ export default function contribute(host: PluginServerContext) {
       const shared = !undo && issue.includes("/") && !!(await nobodyOnIt())?.needs.some(n => n.key.toUpperCase() === issue.slice(issue.indexOf("/") + 1).toUpperCase() && (n.ref ?? n.key) !== issue);
       const asks = await compass?.removeIssue(issue, !!undo, shared).catch(() => 0) ?? 0;
       try { return await linearQueue!.dismissRaise(issue, !!undo); }
-      catch (error) { if (asks) return { name: issue.toUpperCase() }; throw error; }
+      catch (error) { if (asks) return { name: issue.slice(issue.lastIndexOf("/") + 1).toUpperCase() }; throw error; }
     }
     const out = await store.mutateWorkspace(workspaceId!, w => {
       const r = undo ? undoDismissItem(w, key!, actor) : dismissItem(w, key!, actor, Date.now());
@@ -3558,7 +3558,7 @@ export default function contribute(host: PluginServerContext) {
       const view = await linearQueue.view({});
       if (view.status.sweptAt) {
         const heard = compass ? await compass.since(view.since).catch(() => null) : null;
-        linear = sinceBlock({ since: view.since, changes: view.changes, counts: view.counts, compass: heard }, now, clock.timeZone, new Set((queue?.needs ?? []).map(n => n.key))).lines;
+        linear = sinceBlock({ since: view.since, changes: view.changes, counts: view.counts, compass: heard }, now, clock.timeZone, queue?.needs ?? []).lines;
         if (view.status.last?.ok && zoned(Date.parse(view.status.sweptAt), clock.timeZone).day === zoned(now, clock.timeZone).day) sources.push("Linear");
       }
     }

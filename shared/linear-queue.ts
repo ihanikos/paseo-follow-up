@@ -110,6 +110,11 @@ export function mayBeSame(a: Identified, b: Identified): boolean {
   const x = issueOrg(a.url), y = issueOrg(b.url);
   return a.key.toUpperCase() === b.key.toUpperCase() && (!x || !y || x === y);
 }
+/**
+ * What Dispatch takes to start it: its own link, which names its organization. A bare key is read from the first Linear
+ * server, so it stands only for an issue with no link.
+ */
+export const startOf = (i: { key: string; url: string | null }): string => issueOrg(i.url) ? i.url! : i.key;
 /** How to name each of these where a key alone must do: the key, or its `issueId` when another issue here has the same key. */
 export function refsOf(items: readonly Identified[]): (i: Identified) => string {
   const ids = new Map<string, Set<string>>();
@@ -131,6 +136,8 @@ const idsIn = (sweep: Sweep) => new Map(Object.values(sweep.issues).map(i => [is
 export const sweepSchema = lazySchema(() => z.object({
   at: z.string(),
   complete: z.boolean(),
+  /** Some server wasn't read whole in this sweep: its part is from an earlier one, or not all of it. */
+  partial: z.boolean().optional(),
   pages: z.number().int().min(0),
   issues: z.record(z.string(), queueIssueSchema),
 }));
@@ -251,8 +258,6 @@ export type ChangeKind = typeof CHANGE_KINDS[number];
 /** One issue's change since a point, folded over every sweep since then. */
 export type QueueChange = {
   key: string; title: string; url: string | null; source?: string | null;
-  /** What Dispatch takes to start it, when the key alone could mean another server's issue: its link. */
-  start?: string;
   kinds: ChangeKind[];
   /** Priority now (or when it left), and before. */
   priority: number; priorityBefore: number | null;
@@ -382,7 +387,7 @@ export function leftCause(issue: (Pick<LinearIssue, "stateType" | "state"> & { a
 }
 
 /** A raise that needs the developer (decision Q8): to Urgent or High, on an issue still in the queue with no workspace. */
-export type RaisedNeed = Pick<QueueChange, "key" | "title" | "url" | "priority" | "priorityBefore" | "due" | "at" | "source" | "start">;
+export type RaisedNeed = Pick<QueueChange, "key" | "title" | "url" | "priority" | "priorityBefore" | "due" | "at" | "source">;
 /**
  * Decision Q8: every raise to Urgent or High in the log window, on an issue still in the snapshot with no workspace,
  * that the developer hasn't dismissed since it was raised. A raise taken back, a workspace, or the issue leaving ends it.

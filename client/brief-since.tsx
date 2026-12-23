@@ -2,7 +2,7 @@ import { useText } from "./i18n";
 import { english, type Tr } from "../shared/i18n";
 import { useFeatureOn } from "./features";
 import { useRoutedRpc } from "./fleet";
-import { issueId, queueMoved } from "../shared/linear-queue";
+import { issueId, queueMoved, startOf } from "../shared/linear-queue";
 import { RichText } from "./rich-text";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PagedRows } from "./paged-list";
@@ -36,7 +36,7 @@ import { hoverTitle } from "./hover-title";
  */
 
 type Workspace = { workspaceId: string; title: string } | null;
-type QueueIssueRow = { key: string; title: string; priority: number; state: string | null; stateType: string | null; due: string | null; url: string | null; workspace: Workspace; change: string | null; source?: string | null; start?: string;
+type QueueIssueRow = { key: string; title: string; priority: number; state: string | null; stateType: string | null; due: string | null; url: string | null; workspace: Workspace; change: string | null; source?: string | null;
   createdAt?: string | null; creator?: string | null; openedByYou?: boolean | null };
 type QueueViewData = {
   status: { sweptAt: string | null; complete: boolean | null; running: boolean; total: number; stale: boolean; timeZone: string; sweepAt: string; last: { ok: boolean; error: string | null } | null };
@@ -127,13 +127,13 @@ function Line({ l, c, compact, actions, onStarted, navigation }: { l: SinceLine;
           <Text numberOfLines={2} style={t.meta}>{l.sub}</Text>
         </Pressable>
         : <Text numberOfLines={2} style={t.meta}>{l.sub}</Text>)}
-      {!!l.source && actions.length > 0 && <LineActions source={l.source} from={l.start ?? l.source} actions={actions} c={c} compact={compact} onStarted={onStarted} />}
+      {!!l.source && actions.length > 0 && <LineActions source={l.source} from={startOf({ key: l.source, url: l.url })} actions={actions} c={c} compact={compact} onStarted={onStarted} />}
     </View>
   </View>;
 }
 
 /** The brief pane's "Since Friday · your Linear queue" block. Opening it is the developer's read (follow.linear-queue open). */
-export function SinceBlock({ theme, compact, openQueue, onStarted, navigation, raised, revision }: { theme: Theme; compact: boolean; openQueue: () => void; onStarted: () => void; navigation: Nav; raised: ReadonlySet<string>; revision: string }) {
+export function SinceBlock({ theme, compact, openQueue, onStarted, navigation, raised, revision }: { theme: Theme; compact: boolean; openQueue: () => void; onStarted: () => void; navigation: Nav; raised: readonly { key: string; url: string | null }[]; revision: string }) {
   const tr = useText();
   const c = theme.colors; const t = text(c, compact);
   const { view, error, reload } = useQueueView({ open: true });
@@ -208,7 +208,7 @@ function QueueRow({ i, change, c, compact, timeZone, navigation }: { i: QueueIss
   const ws = i.workspace;
   // Dispatch off (invariant 242): an issue without a workspace has no Start…, and its row opens nothing.
   const dispatchOn = useFeatureOn("dispatch");
-  const open = ws ? () => navigation?.openWorkspace({ workspaceId: ws.workspaceId }) : () => openNew({ source: i.start ?? i.key });
+  const open = ws ? () => navigation?.openWorkspace({ workspaceId: ws.workspaceId }) : () => openNew({ source: startOf(i) });
   const label = `${i.key} ${i.title}. ${meta}${opened ? `. ${opened.label}` : ""}${chip ? `. ${chip.text}` : ""}${ws ? tr("home.queueRow.in", { title: ws.title }) : tr("home.queueRow.noWorkspace")}`;
   const body = <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 10, flex: 1, minWidth: 0 }}>
     <View style={{ paddingTop: 2 }}><Icon name={stateIcon(i.stateType)} size={15} color={c.foregroundMuted} /></View>
@@ -328,7 +328,7 @@ export function NobodyRows({ theme, compact, data, onDismissed }: { theme: Theme
     const first = r.reasons[0]!;
     const reason = <PriorityLine reason={first.line} source={first.from === "compass" ? { kind: "compass", label: first.source } : { kind: "linear", label: first.source }} c={c} size={compact ? 12 : 11} lines={compact ? 2 : 1} />;
     const when = age(r.at, now);
-    const start = dispatchOn ? <BarBtn c={c} compact={compact} small primary={false} disabled={false} b={{ name: "Start…", icon: "Play", key: null }} onPress={() => openNew({ source: r.start ?? r.key })} /> : null;
+    const start = dispatchOn ? <BarBtn c={c} compact={compact} small primary={false} disabled={false} b={{ name: "Start…", icon: "Play", key: null }} onPress={() => openNew({ source: startOf(r) })} /> : null;
     const x = <DismissX theme={theme} compact={compact} label={tr("home.nobodyRows.remove", { key: r.key })} onPress={() => dismiss({ issue: r.ref ?? r.key }, { restore: { need: r, index: data.needs.indexOf(r) } })} />;
     const glyph = <View style={{ width: compact ? 18 : 16, alignItems: "center", paddingTop: compact ? 2 : 0 }}><Icon name={row.compass ? "MessagesSquare" : "ArrowUp"} size={compact ? 17 : 15} color={c.statusWarning} /></View>;
     return <RevealScope key={r.ref ?? r.key} accessibilityLabel={tr("home.nobodyRows.needsYou", { label: row.label })}

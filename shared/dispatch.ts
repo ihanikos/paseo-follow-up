@@ -324,6 +324,9 @@ export function linearSource(issue: LinearIssue): DispatchSource {
   return { kind: "linear", key: issue.key, title: issue.title, url: issue.url, body: issue.description ?? "", team: issue.team, repo: null, number: null, branchHint: issue.branchName, state: issue.state, read: true };
 }
 
+/** What starts a dispatch's source again: its own link (`startOf`'s rule), else its key, else the developer's words. */
+export const againSource = (s: { key: string | null; url: string | null; title: string }): string => s.url ?? s.key ?? s.title;
+
 // ---------- title and branch ----------
 
 /** `<KEY> <title>` (a typed source has no key), at most TITLE_MAX characters cut at a word: Home and the sidebar read the same. */

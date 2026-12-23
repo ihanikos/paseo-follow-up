@@ -118,10 +118,8 @@ export type NobodyReason = { from: "queue" | "compass"; line: string; source: st
 /** One "Nobody's on it" row: an issue with no workspace that matters now, and every reason it does. */
 export type NobodyNeed = {
   key: string; title: string; url: string | null;
-  /** Which issue, when two organizations' share the key (`issueId`): Remove takes this one. */
+  /** Which issue it is (`issueId`), the same whatever else shares its key: its Remove and Undo take this one. Absent from an older host. */
   ref?: string;
-  /** What Dispatch takes to start it, when the key alone could mean another server's issue: its link. */
-  start?: string;
   /** The issue's due date (the queue's), or the Compass note's date: "due Thu". */
   due: string | null;
   /** A raise to Urgent or High: "raised to Urgent" (with the queue's reason line "Raised Low → Urgent"). */
@@ -138,17 +136,15 @@ export function nobodyNeeds(raised: readonly RaisedNeed[], urgent: readonly Sugg
   const out = new Map<string, NobodyNeed>();
   // An ask that links its issue is that organization's; one that names only a key is any row's with that key.
   const asks = urgent.filter(s => s.urgent).sort((a, b) => Number(!issueOrg(a.url)) - Number(!issueOrg(b.url)));
-  const ref = refsOf([...raised, ...urgent.filter(s => issueOrg(s.url))]);
-  const named = (i: { key: string; url: string | null }) => { const r = ref(i); return r !== i.key ? { ref: r } : {}; };
   for (const r of [...raised].sort((a, b) => b.at.localeCompare(a.at))) {
-    out.set(ref(r).toUpperCase(), { key: r.key, title: r.title, url: r.url, ...named(r), ...(r.start ? { start: r.start } : named(r).ref && r.url ? { start: r.url } : {}), due: r.due, raisedTo: r.priority, at: r.at,
+    out.set(issueId(r), { key: r.key, title: r.title, url: r.url, ref: issueId(r), due: r.due, raisedTo: r.priority, at: r.at,
       reasons: [{ from: "queue", line: `Raised ${priorityName(r.priorityBefore ?? 0)} → ${priorityName(r.priority)}`, source: QUEUE_SOURCE, note: null }] });
   }
   for (const s of asks) {
     const reason: NobodyReason = { from: "compass", line: s.reason, source: s.source, note: s.note };
     const was = [...out.values()].filter(n => mayBeSame(n, s));
     if (was.length) { for (const n of was) { n.reasons.push(reason); n.due ??= s.until; } continue; }
-    out.set(issueId(s), { key: s.key, title: s.title, url: s.url, ...named(s), ...(named(s).ref ? { start: s.url! } : {}), due: s.until, raisedTo: null, at: s.at, reasons: [reason] });
+    out.set(issueId(s), { key: s.key, title: s.title, url: s.url, ref: issueId(s), due: s.until, raisedTo: null, at: s.at, reasons: [reason] });
   }
   const place = (n: NobodyNeed) => n.raisedTo === null ? urgent.findIndex(s => s.note === n.reasons[0]!.note) : -1;
   return [...out.values()].sort((a, b) => place(a) - place(b));

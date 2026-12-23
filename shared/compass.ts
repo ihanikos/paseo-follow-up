@@ -1,6 +1,6 @@
 import { clipText } from "./clip-text";
 import { z } from "zod";
-import { WEEKDAYS, zoned, type Clock, type Weekday } from "./linear-queue";
+import { WEEKDAYS, mayBeSame, zoned, type Clock, type Weekday } from "./linear-queue";
 import { issueKey, keysIn } from "./issue-workspace";
 import { guardedProvider } from "./agent-settings";
 import { GUARDED_PHRASE } from "./provider-support";
@@ -397,7 +397,8 @@ export const compassFileSchema = lazySchema(() => z.object({
   /** Rule codes of refused notes from the last reads (never their text). */
   refused: z.array(z.object({ at: z.string(), code: z.string() })).max(50).default([]),
   /** Suggestions the developer removed (Needs you's Remove, New's, `dismiss_item {compass}`), by note id. */
-  removed: z.array(z.object({ note: z.string(), at: z.string() })).max(COMPASS.removed).default([]),
+  /** `by`: the "Nobody's on it" row whose Remove took it (its `ref`, or a bare key), so that row's Undo brings back only its own. */
+  removed: z.array(z.object({ note: z.string(), at: z.string(), by: z.string().optional() })).max(COMPASS.removed).default([]),
   /** The last daytime read (the app open, every `cadence`): when it ran, in the brief's zone. */
   dayReadAt: z.string().nullable().default(null),
 }));
@@ -888,16 +889,18 @@ export function syncRuleNotes(notes: readonly CompassNote[], input: {
   const at = new Date(input.now).toISOString();
   const mine = (n: CompassNote) => n.state === "live" && n.source === input.source.id && n.place === input.place && !!n.ref;
   const live = new Map(notes.filter(mine).map(n => [n.ref!, n]));
+  // A Linear issue's note from before several servers were read is named by the key alone: its own issue takes it over.
+  const before = (it: RuleItem) => { const n = it.key && it.ref !== it.key ? live.get(it.key) : undefined; return n && mayBeSame({ key: it.key!, url: n.link }, { key: it.key!, url: it.link }) ? n : undefined; };
   const keep = new Map<string, CompassNote>();
   let made = 0;
   for (const it of input.items) {
     if (keep.size >= input.cap) break;
     if (keep.has(it.ref)) continue;
     const fields = { what: it.title.replace(/\s+/g, " ").trim().slice(0, COMPASS.whatChars), quote: it.quote.slice(0, COMPASS.quoteChars), keys: it.key ? [it.key] : [], kind: it.kind, strength: it.strength, until: it.until, untilWords: null, link: it.link };
-    const was = live.get(it.ref);
+    const was = live.get(it.ref) ?? before(it);
     if (was) {
       // Still in scope is said again: an undated note lives while its item stays (its undatedDays count from here).
-      keep.set(it.ref, { ...was, ...fields, restatedAt: at, match: placeNote({ ...fields, match: was.match }, input.index) });
+      keep.set(it.ref, { ...was, ...fields, ref: it.ref, restatedAt: at, match: placeNote({ ...fields, match: was.match }, input.index) });
       continue;
     }
     const draft = { ...fields, match: { score: 0, how: "none" as const } };
@@ -908,10 +911,11 @@ export function syncRuleNotes(notes: readonly CompassNote[], input: {
     made++;
   }
   let ended = 0;
+  const kept = new Map([...keep.values()].map(k => [k.id, k]));
   const out = notes.map(n => {
     if (!mine(n)) return n;
-    const k = keep.get(n.ref!);
-    if (k && k.id === n.id) { keep.delete(n.ref!); return k; }
+    const k = kept.get(n.id);
+    if (k) { keep.delete(k.ref!); return k; }
     ended++;
     return { ...n, state: "retracted" as const, endedAt: at };
   });

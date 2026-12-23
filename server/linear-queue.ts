@@ -66,18 +66,12 @@ export type QueueView = {
   since: string | null;
   changes: (QueueChange & { line: string; workspace: { workspaceId: string; title: string } | null })[];
   /** Each issue with its workspace, its change since, and `openedByYou`: its creator is the developer (null: can't tell). */
-  groups: { priority: number; name: string; count: number; issues: (QueueIssue & { workspace: { workspaceId: string; title: string } | null; change: string | null; openedByYou: boolean | null; /** What Dispatch takes, when the key alone could mean another server's issue. */ start?: string })[] }[];
+  groups: { priority: number; name: string; count: number; issues: (QueueIssue & { workspace: { workspaceId: string; title: string } | null; change: string | null; openedByYou: boolean | null; })[] }[];
   counts: { all: number; noWorkspace: number; changed: number };
   more: number;
   /** Decision Q8: raises to Urgent or High on issues with no workspace, not dismissed. Home shows them in Needs you. */
   raised: RaisedNeed[];
 };
-
-/** With issues from several servers, one is started by its link: Dispatch reads a bare key from the first server. */
-function starter(snap: Sweep | null): (i: { url: string | null }) => { start?: string } {
-  const several = new Set(Object.values(snap?.issues ?? {}).map(x => x.source)).size > 1;
-  return i => several && i.url ? { start: i.url } : {};
-}
 
 /**
  * The Morning brief's Linear queue (docs/morning-brief.md). One sweep at a time reads every page of the developer's
@@ -241,7 +235,7 @@ export class LinearQueue {
     const held = (i: QueueIssue) => i.source ? here(i.source) && !answers(i) && (known(i.source) || !walks.some(w => w.server === i.source && w.issues.length)) : !complete && !answers(i);
     const fresh = walks.flatMap(w => w.whole || !known(w.server) ? w.issues : []);
     const list = [...fresh, ...base ? Object.values(prev?.issues ?? {}).filter(held) : []];
-    const next: Sweep = { at, complete: base, pages, issues: snapshotIssues(list) };
+    const next: Sweep = { at, complete: base, ...(complete ? {} : { partial: true }), pages, issues: snapshotIssues(list) };
     // Issues that left: one lookup each (the most urgent LOOKUPS_MAX), to say done, canceled or reassigned, on the server
     // that listed them. A lookup that finds the issue still the developer's, in a queue state, is a missed read: it goes
     // back into this sweep from the lookup and logs nothing (the-queue-is-whole).
@@ -304,14 +298,17 @@ export class LinearQueue {
   }
 
   /**
-   * The developer opened the brief: sweep in the background when the last complete sweep is older than 6 h, and mark
+   * The developer opened the brief: sweep in the background when any server's last whole read is older than 6 h, and mark
    * the read (a-change-is-against-what-you-last-saw). Returns the view against the read before this session.
    */
   async open(): Promise<QueueView> {
     const now = this.now();
     const file = await this.read();
     const last = file.sweeps.find(s => s.complete) ?? null;
-    if (!this.running && (!last || now - Date.parse(last.at) >= QUEUE.staleMs)) void this.sweep("open").catch(() => undefined);
+    // A server that failed in the last sweep is as old as its own last whole read, not as the others'.
+    const reads = Object.values(file.sources).map(s => s.at ?? "1970");
+    const oldest = last && [last.at, ...reads].sort()[0]!;
+    if (!this.running && (!oldest || now - Date.parse(oldest) >= QUEUE.staleMs)) void this.sweep("open").catch(() => undefined);
     await this.d.store.mutate(f => { f.seen = markSeen(f.seen, now); });
     return this.view({});
   }
@@ -321,22 +318,22 @@ export class LinearQueue {
     const [file, settings, clock, workspaces] = await Promise.all([this.read(), this.settings(), this.d.clock(), this.d.workspaces?.().catch(() => new Map()) ?? Promise.resolve(new Map())]);
     const now = this.now();
     const since = o.since !== undefined ? o.since : briefSince(file, now, clock, settings.since);
-    const snap = current(file), startOf = starter(snap);
-    const changes = changesSince(file.log, since).map(c => ({ ...c, ...startOf(c), line: changeLine(c), workspace: workspaces.get(c.key) ?? null }));
+    const snap = current(file);
+    const changes = changesSince(file.log, since).map(c => ({ ...c, line: changeLine(c), workspace: workspaces.get(c.key) ?? null }));
     const changed = new Map(changes.map(c => [issueId(c), c.line]));
-    const all = queueIssues(snap).map(i => ({ ...i, ...startOf(i), workspace: workspaces.get(i.key) ?? null, change: changed.get(issueId(i)) ?? null, openedByYou: openedByYou(i, i.source ? file.sources[i.source]?.viewer ?? null : file.viewer) }));
+    const all = queueIssues(snap).map(i => ({ ...i, workspace: workspaces.get(i.key) ?? null, change: changed.get(issueId(i)) ?? null, openedByYou: openedByYou(i, i.source ? file.sources[i.source]?.viewer ?? null : file.viewer) }));
     const filtered = o.filter === "no-workspace" ? all.filter(i => !i.workspace) : o.filter === "changed" ? all.filter(i => i.change) : all;
     const limit = o.limit ?? filtered.length;
     const shown = filtered.slice(0, limit);
     const groups = [1, 2, 3, 4, 0].map(priority => ({ priority, name: priorityName(priority), count: filtered.filter(i => i.priority === priority).length, issues: shown.filter(i => i.priority === priority) })).filter(g => g.count);
     const lastAttempt = file.last;
     return {
-      status: { sweptAt: snap?.at ?? null, complete: snap ? snap.complete && !(lastAttempt?.at === snap.at && !lastAttempt.complete) : null, running: this.isRunning(), total: all.length, last: lastAttempt,
+      status: { sweptAt: snap?.at ?? null, complete: snap ? snap.complete && !snap.partial : null, running: this.isRunning(), total: all.length, last: lastAttempt,
         stale: !!snap && !!lastAttempt && lastAttempt.at !== snap.at, timeZone: clock.timeZone, sweepAt: settings.sweepAt },
       since, changes, groups,
       counts: { all: all.length, noWorkspace: all.filter(i => !i.workspace).length, changed: all.filter(i => i.change).length },
       more: Math.max(0, filtered.length - shown.length),
-      raised: raisedNeeds(file, key => workspaces.has(key)).map(n => ({ ...n, ...startOf(n) })),
+      raised: raisedNeeds(file, key => workspaces.has(key)),
     };
   }
 
@@ -347,41 +344,43 @@ export class LinearQueue {
    */
   async needs(): Promise<{ raised: RaisedNeed[]; timeZone: string; revision: string; since: string | null; issues: ReadonlyMap<string, { title: string; url: string | null }> }> {
     const [file, clock, workspaces, settings] = await Promise.all([this.read(), this.d.clock(), this.d.workspaces?.().catch(() => new Map()) ?? Promise.resolve(new Map()), this.settings()]);
-    const snap = current(file), startOf = starter(snap);
+    const snap = current(file);
     // The snapshot's titles, so a Compass suggestion names its issue without a read of its own.
     // A key two organizations share names neither.
     const all = Object.values(snap?.issues ?? {}), ref = refsOf(all);
     const issues = new Map(all.filter(i => ref(i) === i.key).map(i => [i.key.toUpperCase(), { title: i.title, url: i.url ?? null }]));
-    return { raised: raisedNeeds(file, key => workspaces.has(key)).map(n => ({ ...n, ...startOf(n) })), timeZone: clock.timeZone, revision: `${file.last?.at ?? ""}|${snap?.at ?? ""}|${file.dismissed.length}`,
+    return { raised: raisedNeeds(file, key => workspaces.has(key)), timeZone: clock.timeZone, revision: `${file.last?.at ?? ""}|${snap?.at ?? ""}|${file.dismissed.length}`,
       since: briefSince(file, this.now(), clock, settings.since), issues };
   }
 
   /**
    * Decision Q8: dismiss a raised issue's Needs-you item (its small x, or `dismiss_item {issue}`), or bring it back.
    * Only this record changes; nothing is sent. The item returns if the issue is raised again. `key`: the issue's
-   * key (every raised issue with it), or its `issueId` where two organizations share the key.
+   * key (every raised issue with it), or its `issueId` (that one, whichever others share the key).
    */
   async dismissRaise(key: string, undo: boolean): Promise<{ name: string }> {
     const workspaces = await (this.d.workspaces?.().catch(() => new Map()) ?? Promise.resolve(new Map()));
+    const name = key.slice(key.lastIndexOf("/") + 1);
     return this.d.store.mutate(f => {
       if (undo) {
-        const it = (d: { key: string; id?: string }) => d.key === key || d.id === key;
-        if (!f.dismissed.some(it)) throw new Error(`${key} isn't dismissed.`);
+        const it = (d: { key: string; id?: string }) => d.id === key || d.key === (d.id ? key : name);
+        if (!f.dismissed.some(it)) throw new Error(`${name} isn't dismissed.`);
         f.dismissed = f.dismissed.filter(d => !it(d));
-        return { name: key };
+        return { name };
       }
       const needs = raisedNeeds(f, k => workspaces.has(k)).filter(n => n.key === key || issueId(n) === key);
       // Moot, not failed: it left Needs you by itself (a workspace, lowered again, out of the queue) before the click.
-      if (!needs.length) throw new Error(`${key} is already gone from Needs you.`);
+      if (!needs.length) throw new Error(`${name} is already gone from Needs you.`);
       const ids = new Set(needs.map(issueId));
       f.dismissed = [...f.dismissed.filter(d => d.id ? !ids.has(d.id) : !needs.some(n => n.key === d.key)), ...needs.map(n => ({ key: n.key, at: n.at, id: issueId(n) }))];
-      return { name: key };
+      return { name };
     }).finally(() => this.d.onChange?.());
   }
 
-  /** The server that lists the issue at this link, so opening it from the queue reads that one; null: not in the queue. */
+  /** The server to read the issue at this link from: the one that lists it, else one that lists its organization; null: none known. */
   async serverOf(key: string, url: string): Promise<string | null> {
-    return Object.values(current(await this.read())?.issues ?? {}).find(i => issueId(i) === issueId({ key, url }))?.source ?? null;
+    const all = Object.values(current(await this.read())?.issues ?? {}), org = issueOrg(url);
+    return (all.find(i => issueId(i) === issueId({ key, url })) ?? all.find(i => org && issueOrg(i.url) === org))?.source ?? null;
   }
 
   /**

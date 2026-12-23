@@ -9,7 +9,7 @@ import { NoSourceError, type SourceDirectory } from "./source-tools";
 import type { AiJobs } from "./ai-jobs";
 import type { MorningBriefStore } from "./morning-brief";
 import { artifactLinks, parseChatRefs } from "../shared/morning-brief";
-import { isWorkday, issueOrg, priorityName, refsOf, zoned, type Clock, type QueueIssue } from "../shared/linear-queue";
+import { isWorkday, issueId, issueOrg, priorityName, zoned, type Clock, type QueueIssue } from "../shared/linear-queue";
 import { chatSearchArgs, parseEvents, rangeArgs } from "../shared/brief-sources";
 import { compassSince, digestLines, noteIssueUrl, suggestions, type CompassSince, type Suggestion } from "../shared/nobody";
 import {
@@ -469,9 +469,8 @@ export class Compass {
     if (ref.tracker === "linear") {
       if (!this.d.queue) throw new NoSourceError("linear", "list_issues");
       const issues = (await this.d.queue()).filter(i => (ref.scope === "project" ? i.project : i.milestone)?.toLowerCase() === ref.value.toLowerCase());
-      const refOfIssue = refsOf(issues);
       items = issues.map(i => ({
-        ref: refOfIssue(i), key: i.key, title: i.title, kind: "issue" as const, link: i.url, at: i.updatedAt ?? new Date(now).toISOString(),
+        ref: issueId(i), key: i.key, title: i.title, kind: "issue" as const, link: i.url, at: i.updatedAt ?? new Date(now).toISOString(),
         quote: [`${i.key} ${i.title}`, i.due ? `due ${i.due.slice(0, 10)}` : null, priorityName(i.priority), i.state].filter(Boolean).join(" · "),
         until: ruleUntil(i.due, now), strength: plan ? "low" as const : priorityStrength(i.priority) ?? "normal",
       }));
@@ -729,16 +728,16 @@ export class Compass {
 
   /** "Nobody's on it" Remove on an issue: every live Compass note on it stops suggesting it (the queue's raise is the queue's).
    * `ref`: its key, or `<organization>/<key>` for one organization's: another's asks stay, and so does one that names only
-   * the key while another row with that key shows it (`shared`). */
+   * the key while another row with that key shows it (`shared`). Undo brings back what that row's own Remove took. */
   async removeIssue(ref: string, undo: boolean, shared = false): Promise<number> {
     const file = await this.d.store.read();
     const at = ref.lastIndexOf("/"), org = at < 0 ? null : ref.slice(0, at).toLowerCase(), k = ref.slice(at + 1).toUpperCase();
-    const known = org ? (await this.d.issues?.().catch(() => null))?.get(k)?.url ?? null : null;
+    const known = org !== null ? (await this.d.issues?.().catch(() => null))?.get(k)?.url ?? null : null;
     const on = (n: CompassNote) => { const its = issueOrg(noteIssueUrl(n) ?? known); return its ? its === org : !shared; };
-    const ids = (file.notes as CompassNote[]).filter(n => n.state === "live" && n.match.issue?.toUpperCase() === k && (!org || on(n))).map(n => n.id);
+    const ids = (file.notes as CompassNote[]).filter(n => n.state === "live" && n.match.issue?.toUpperCase() === k && (org === null || on(n))).map(n => n.id);
     if (!ids.length) return 0;
     const when = new Date(this.now()).toISOString();
-    await this.d.store.mutate(f => { f.removed = undo ? f.removed.filter(r => !ids.includes(r.note)) : [...f.removed.filter(r => !ids.includes(r.note)), ...ids.map(note => ({ note, at: when }))].slice(-COMPASS.removed); });
+    await this.d.store.mutate(f => { f.removed = undo ? f.removed.filter(r => !ids.includes(r.note) || org !== null && !!r.by?.includes("/") && r.by !== ref) : [...f.removed, ...ids.filter(id => !f.removed.some(r => r.note === id)).map(note => ({ note, at: when, by: ref }))].slice(-COMPASS.removed); });
     this.d.onChange?.();
     return ids.length;
   }

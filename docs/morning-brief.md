@@ -20,15 +20,17 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
   matches the Linear recipe and isn't turned off in Settings → Sources, side by side and in name order, so the order the
   host lists them in never matters. Their issues are one queue, which AI priority, Compass and the brief read as before.
   - **One issue, once:** an issue is its organization (from its link) and key (`issueId`). Two connections to one
-    organization count it once; two organizations' ENG-42 are two issues. Where only a key fits and two issues share it
-    (a row's Remove, a line's id), the name is `<organization>/<key>` (`refsOf`).
+    organization count it once; two organizations' ENG-42 are two issues. A "Nobody's on it" row is always named
+    that way (`ref`), also when no other row shares its key, so its Remove and its Undo touch only its own issue.
   - **Its own server:** each issue keeps the server that listed it (`source`). Its pages' cursors, the lookup when it
-    leaves and the developer's user id are that server's. With several servers, Start… sends Dispatch the issue's link,
-    which is read on the server that listed it (`serverOf`); a typed key still goes to the first server. An answer from
+    leaves and the developer's user id are that server's. Start…, a suggestion in Dispatch and Try again send
+    Dispatch the issue's link whenever it has one (`startOf`, `againSource`), which is read on the server that listed it,
+    else on one that lists its organization (`serverOf`); a typed key still goes to the first server. An answer from
     another organization than the link's or the issue's is not used (`mayBeSame`).
   - **Compass's asks:** a note that links its issue (its source or its quote) is about that organization's, so it shows
     on that row and only that row's Remove clears it. One that names only a key shows on each row with that key, and
-    goes with the last of them.
+    goes with the last of them. Undo brings back what that row's own Remove took (`compass.json` `removed`'s `by`). A
+    tracker place's note is named by organization and key too, so it stays one note whatever else is in scope.
   - **One server fails:** the others refresh, and its issues stay as they were last read whole, never as "left". The
     sweep says it is partial and names the server; Settings → Sources shows each server's own read. A server the host
     stops listing is treated the same while it is still set up there (`SourceDirectory.configured`), for at most
@@ -84,7 +86,8 @@ it left. The log is what answers "since Friday" on a Monday.
 
 **`the-queue-is-whole`** (invariant 76): the sweep reads every page or says it is partial, and a partial sweep never
 replaces a complete one (it is kept only while there is no complete sweep at all). A failed sweep keeps the last
-complete snapshot; the status says which one is showing (`stale`). A missed read is never a change: an issue the walk
+complete snapshot; the status says which one is showing (`stale`), and that a server's part of it wasn't read whole
+(`partial` on the sweep) until a whole sweep replaces it. A missed read is never a change: an issue the walk
 missed but a lookup finds still the developer's, in a queue state, is neither "left" nor, next sweep, "new".
 
 ## What changed, and since when
@@ -108,7 +111,7 @@ today). An agent's read (`linear_queue`) never moves it.
 - once each workday at the sweep time (07:00 in the developer's zone by default), from the worker's existing 15 s loop
   (`LinearQueue.tick`, no timer of its own), while the governor allows background work. A host that was off at 07:00
   sweeps at its first tick after; a tight governor makes it wait, still due;
-- when the developer opens the brief and the last complete sweep is older than `QUEUE.staleMs` (6 h), in the
+- when the developer opens the brief and any server's last whole read is older than `QUEUE.staleMs` (6 h), in the
   background, so the reply doesn't wait on Linear;
 - on Sweep now (the queue screen's button, `follow.sweep-queue`), which waits up to 45 s and then answers `running`,
   and on Regenerate (`regenerate_day`), which sweeps beside its other reads;

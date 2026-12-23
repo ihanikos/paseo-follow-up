@@ -27,8 +27,6 @@ export type SinceLine = {
   sub: string | null;
   /** The issue New starts from, when the line carries New's actions (Q9: urgent or raised, no workspace). */
   source: string | null;
-  /** What Dispatch takes for it, when the key alone could mean another server's issue: its link. */
-  start?: string;
   workspace: Workspace;
   url: string | null;
 };
@@ -77,7 +75,7 @@ function changeLine(c: SinceChange, id: string, now: number, timeZone: string): 
   const actionable = !c.workspace && urgentOrHigh(c.priority) && (k.includes("raised") || k.includes("new"));
   return {
     id, icon, warn: urgentOrHigh(c.priority) && (k.includes("raised") || k.includes("new")), head, meta,
-    sub: `${c.title} · ${has}`, source: actionable ? c.key : null, ...(actionable && c.start ? { start: c.start } : {}), workspace: c.workspace, url: c.url,
+    sub: `${c.title} · ${has}`, source: actionable ? c.key : null, workspace: c.workspace, url: c.url,
   };
 }
 
@@ -104,10 +102,11 @@ export type SinceBlock = {
 
 /**
  * The block: at most SINCE_LINES lines, most urgent first across kinds (changesSince's order). New Low and No-priority
- * issues fold into one "+N new, Low" line, and issues that left share one line. An issue in `raised` is a Needs-you item
- * with its own Start… (Q8), so its line here carries no actions: one set of actions per issue on screen.
+ * issues fold into one "+N new, Low" line, and issues that left share one line. An issue in `raised` (Needs you's
+ * "Nobody's on it" rows) is a Needs-you item with its own Start… (Q8), so its line here carries no actions: one set of
+ * actions per issue on screen.
  */
-export function sinceBlock(view: { since: string | null; changes: readonly SinceChange[]; counts: { all: number }; compass?: CompassSince | null }, now: number, timeZone: string, raised: ReadonlySet<string> = new Set()): SinceBlock {
+export function sinceBlock(view: { since: string | null; changes: readonly SinceChange[]; counts: { all: number }; compass?: CompassSince | null }, now: number, timeZone: string, raised: readonly { key: string; url: string | null }[] = []): SinceBlock {
   const words = sinceWords(view.since, now, timeZone);
   // One Since block for every source (design §8): "Since Friday · Dana, your Linear queue".
   const who = [...(view.compass?.from ?? []), "your Linear queue"].join(", ");
@@ -132,7 +131,7 @@ export function sinceBlock(view: { since: string | null; changes: readonly Since
   const lines: SinceLine[] = [];
   const ref = refsOf(view.changes);
   const room = SINCE_LINES - (left.length ? 1 : 0);
-  for (const c of shown.slice(0, room)) { const l = changeLine(c, ref(c), now, timeZone); lines.push(raised.has(c.key) ? { ...l, source: null } : l); }
+  for (const c of shown.slice(0, room)) { const l = changeLine(c, ref(c), now, timeZone); lines.push(raised.some(n => mayBeSame(n, c)) ? { ...l, source: null } : l); }
   let drawn = lines.length;
   if (folded.length) {
     const fold = `+${folded.length} new, ${folded.every(c => c.priority === 0) ? "No priority" : "Low"}`;
