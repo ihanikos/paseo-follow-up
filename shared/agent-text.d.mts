@@ -55,6 +55,7 @@ export const channelReplyInstructions: { telegram: string; slack: string };
 /** Starts each line of a message the developer forwarded; `UNDELIVERED_MARK`, Follow-up's line about a part that didn't arrive. */
 export const FORWARD_MARK: string;
 export const UNDELIVERED_MARK: string;
+export const CHANNEL_HEAD: RegExp;
 export function ownWords(text: unknown): string;
 export function onlyForwarded(text: unknown): boolean;
 export const slackConnectAsk: string;

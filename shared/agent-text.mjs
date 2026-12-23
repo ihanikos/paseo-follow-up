@@ -335,18 +335,27 @@ export const channelReplyInstructions = {
  */
 export const FORWARD_MARK = "fwd> ";
 export const UNDELIVERED_MARK = "[undelivered] ";
-/** The developer's own words in a message: its lines without the marked ones. Everything that asks what the developer asked, approved or answered reads these. */
+const NOT_THEIRS = /^\s*(?:fwd(?:>|&gt;)|\[undelivered\])/;
+/** A channel message's header line (shared/channel.ts channelInput): its channel's name, then what the message holds. */
+export const CHANNEL_HEAD = /^(\w+), from .* \((?:a message|a voice note|\d+ messages(?:, (?:1 voice note|\d+ voice notes))?)\):$/;
+/** Paseo's marker after a message the developer sent (0.18.1+); an agent's keeps its own, so its words never pass here. */
+const USER_MARKER = /^<paseo-message\b[^<>]*\bkind="user-message"[^<>]*\/>$/;
+/**
+ * The developer's own words in a message: every line but the marked ones and what Follow-up and Paseo wrap a message in
+ * (a channel's header and reply line, Paseo's trailing marker), in each message of a batch. The one function everything
+ * that asks what the developer asked, approved or answered reads (invariant 1282); "" when none of it is theirs. A raw
+ * prompt goes through `wordsIn` or `developerWords` (shared/message-sender.ts), which open Paseo's envelope first.
+ */
 export function ownWords(text) {
   const t = String(text ?? "");
-  if (!t.includes(FORWARD_MARK.trim()) && !t.includes(UNDELIVERED_MARK.trim())) return t;
-  return t.split("\n").filter(l => !l.trimStart().startsWith(FORWARD_MARK.trim()) && !l.trimStart().startsWith(UNDELIVERED_MARK.trim())).join("\n").trim();
+  const replies = Object.values(channelReplyInstructions).map(r => r.trim());
+  const wrap = l => NOT_THEIRS.test(l) || CHANNEL_HEAD.test(l.trim()) || replies.includes(l.trim()) || USER_MARKER.test(l.trim());
+  const lines = t.split("\n");
+  return lines.some(wrap) ? lines.filter(l => !wrap(l)).join("\n").trim() : t;
 }
-/** Whether a prompt holds a forwarded message and not one word of the developer's own beside a channel's header and reply line. */
+/** Whether a prompt holds a forwarded message and not one word of the developer's own. */
 export function onlyForwarded(text) {
-  const own = ownWords(text);
-  if (own === String(text ?? "")) return false;
-  const replies = new Set(Object.values(channelReplyInstructions).map(r => r.trim()));
-  return own.split("\n").map(l => l.trim()).every((l, i) => !l || i === 0 && /^\w+, from .* \(.*\):$/.test(l) || replies.has(l) || /^<paseo-message\b[^<>]*\/>$/.test(l));
+  return String(text ?? "").split("\n").some(l => NOT_THEIRS.test(l)) && !ownWords(text).trim();
 }
 /**
  * assistant-hands-big-work-to-a-workspace: the one nudge the Assistant gets when it starts a subagent anyway (PostToolUse

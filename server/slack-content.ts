@@ -7,8 +7,8 @@ import type { Forward } from "../shared/channel";
  * Slack puts a forward in the event's `attachments` and leaves `text` empty, or puts the developer's comment there. Its
  * docs don't describe the shape; recorded events (2022 to 2024) carry `is_share: true` with `text`, `fallback`,
  * `author_name`, `channel_id`, `channel_name` or a footer, `ts`, and the original's blocks under `message_blocks`. A
- * link to a message that Slack unfurled carries `is_msg_unfurl` without `is_share`: the link is in the text, so its
- * preview is no forward. With no text there was no link either, so then it is one.
+ * link Slack unfurled is an attachment too, without `is_share`: a preview is one whose link is in the text, and it is
+ * no forward. Any other attachment is read as a forward, or named when nothing in it can be read.
  */
 type Raw = Record<string, any>;
 const list = (v: unknown): Raw[] => Array.isArray(v) ? v.filter(x => x && typeof x === "object") : [];
@@ -50,6 +50,14 @@ export function fileWords(f: Raw, forwarded = false): string {
   return `${type.startsWith("image/") ? a("image", "an") : type.startsWith("video/") ? a("video", "a") : a("file", "a")}${name ? ` (${name})` : ""}`;
 }
 
+/** An address to compare, as text and as an attachment write it: escapes, scheme and what trails it aside. */
+const address = (url: string) => url.replace(/&amp;/g, "&").replace(/^https?:\/\/(?:www\.)?/i, "").replace(/[).,;!?/]+$/, "");
+/** Slack's preview of a link in the text: the text has the attachment's own address. */
+function previews(a: Raw, text: string): boolean {
+  const links = new Set((text.match(/https?:\/\/[^\s<>|]+/gi) ?? []).map(address));
+  return a.is_share !== true && [a.from_url, a.original_url, a.app_unfurl_url].some(u => !!str(u) && links.has(address(u)));
+}
+
 /** Where a forwarded message was written, as far as the event says. */
 function placeOf(a: Raw): string | null {
   if (str(a.channel_name)) return "#" + a.channel_name.replace(/^#/, "");
@@ -61,7 +69,7 @@ function placeOf(a: Raw): string | null {
 
 /** One forward, or null when nothing in it can be read. */
 function forwardOf(a: Raw): Forward | null {
-  const inner = list(a.message_blocks).map(m => blocksText(m.message?.blocks)).filter(Boolean).join("\n\n");
+  const inner = [blocksText(a.blocks), ...list(a.message_blocks).map(m => blocksText(m.message?.blocks))].filter(Boolean).join("\n\n");
   // `text` can be a shortened preview, and the blocks the whole message: the longer one holds more of it.
   let text = [str(a.text).trim(), inner].reduce((x, y) => y.length > x.length ? y : x);
   // The preview line, "[<date>] <name>: <words>": the last resort, for an app's message with neither.
@@ -75,26 +83,29 @@ export type SlackContent = { text: string; forwards: Forward[]; /** What can't b
 
 /** The parts of a DM event. A voice clip of the developer's own is not listed: the line transcribes it (`clipOf`). */
 export function slackContent(e: Raw): SlackContent {
-  const text = str(e.text).trim() || blocksText(e.blocks);
+  const typed = str(e.text).trim(), blocks = typed ? "" : blocksText(e.blocks);
   const forwards: Forward[] = [], undelivered: string[] = [];
-  let left = FORWARD_MAX, cut = 0;
+  let left = FORWARD_MAX, cut = 0, beside = false;
+  const add = (forward: Forward) => {
+    const kept = forward.text.slice(0, left), over = forward.text.length - kept.length;
+    left -= kept.length; cut += over;
+    forwards.push({ ...forward, text: kept, ...(over ? { cut: over } : {}) });
+  };
   for (const a of list(e.attachments)) {
-    if (!(a.is_share === true || a.is_msg_unfurl === true && !text)) {
-      // Slack's preview of a link in the text. Without text it is something the line doesn't know.
-      if (!text) undelivered.push("an attachment");
-      continue;
-    }
+    if (previews(a, typed || blocks)) continue;
+    beside = true;
     const files = [...list(a.files), ...list(a.message_blocks).flatMap(m => list(m.message?.files))];
     const images = blockImages(a.blocks) + list(a.message_blocks).reduce((n, m) => n + blockImages(m.message?.blocks), 0) + (!files.length && str(a.image_url) ? 1 : 0);
     const seen = new Set<string>();
     for (const f of files) { const id = str(f.id); if (id && seen.has(id)) continue; seen.add(id); undelivered.push(fileWords(f, true)); }
     for (let i = 0; i < images; i++) undelivered.push("a forwarded image");
     const forward = forwardOf(a);
-    if (!forward) { if (!files.length && !images) undelivered.push("a forwarded message with nothing readable in it"); continue; }
-    const kept = forward.text.slice(0, left), over = forward.text.length - kept.length;
-    left -= kept.length; cut += over;
-    forwards.push({ ...forward, text: kept, ...(over ? { cut: over } : {}) });
+    if (!forward) { if (!files.length && !images) undelivered.push(a.is_share === true || a.is_msg_unfurl === true ? "a forwarded message with nothing readable in it" : "an attachment"); continue; }
+    add(forward);
   }
+  // Words found only in the blocks beside someone else's message may be that message's: marked, never the developer's.
+  if (beside && blocks && !forwards.some(f => f.text.includes(blocks))) add({ by: null, where: null, at: null, text: blocks });
+  const text = beside ? typed : typed || blocks;
   let clips = 0;
   for (const f of list(e.files)) if (!isClip(f)) undelivered.push(fileWords(f)); else if (clips++) undelivered.push("a second voice clip");
   if (!text && !forwards.length && !undelivered.length && !clips) undelivered.push("a message with nothing readable in it");

@@ -371,7 +371,8 @@ export class SlackInbound {
           const at = s.items.findIndex(i => i.key === key);
           if (at < 0) return;
           const mine = s.items[at];
-          if (result && result.text) { s.items[at] = { ...mine, text: result.text, seconds: result.seconds, transcribing: undefined }; }
+          if (result?.text && mine.transcribing?.theirs) s.items[at] = { ...mine, kind: "text", transcribing: undefined, forwards: [{ by: null, where: null, at: null, text: result.text, seconds: result.seconds }] };
+          else if (result && result.text) { s.items[at] = { ...mine, text: result.text, seconds: result.seconds, transcribing: undefined }; }
           else { s.items.splice(at, 1); why ??= slackText.clipUnreadable("no words in it"); }
           // Only to the member the clip came from, in its own DM and thread, while they're still the line's member on this
           // app: after a change of member (current() forgets the DM) or of app, the notice goes nowhere.

@@ -495,15 +495,17 @@ or at start when `slack/inbound.json` is there; with the switch off it never loa
 - **Forwards.** A message the developer forwards arrives with who wrote it, where and when, beside their own comment;
   several in one message all arrive (`server/slack-content.ts`). Slack's docs don't describe the event: recorded ones
   leave `text` empty and carry the forward in `attachments` with `is_share`. A pasted link's preview (`is_msg_unfurl`
-  alone, with text) is no forward. Each forwarded line starts with `fwd> `, so nothing in it reads as the developer's
+  alone, with text) is no forward. Only an attachment whose address is in the text is a preview; any other is a forward, or named.
+  A voice clip someone else recorded (`files[].user`) goes as a forwarded one, and words found only in the blocks beside a
+  forward are marked too. Each forwarded line starts with `fwd> `, so nothing in it reads as the developer's
   words (below). At most 20,000 characters of forwarded text a message, the cut said in it and in the thread.
 - **Nothing disappears without a word** (invariant 1282). Text and voice clips are delivered ([Slack voice](#slack-voice)).
   Anything else (an image, a file, an unknown kind) is named in one line in the thread, and to the agent after
   `[undelivered] `. The line is saved with the message (`notes` in `slack/inbound.json`) and sent again until Slack takes
   it (`server/line-notes.ts`), across restarts too.
-- **Someone else's words.** The checks that ask what the developer asked, approved or answered (`channelWords`,
-  `ownWords`: `startApproval`, `asksForWork`, `developerNote`, the open card, the hook's turn start) skip the marked
-  lines, and a message with a forward never answers a decision.
+- **Someone else's words.** The checks that ask what the developer asked, approved or answered read one function (`ownWords`,
+  `shared/agent-text.mjs`: `startApproval`, `asksForWork`, `developerNote`, the open card, the hook's turn start, a pick in the chat); it skips the marked
+  lines and Paseo's envelope, and a message with a forward never answers a decision.
 
 ### Slack voice
 

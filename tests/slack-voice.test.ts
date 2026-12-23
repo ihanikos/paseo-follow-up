@@ -25,7 +25,7 @@ import { until } from "./support/until";
 
 const FAKE_FFMPEG = fileURLToPath(new URL("./fixtures/fake-ffmpeg.mjs", import.meta.url));
 const mp4 = (n = 4096) => { const b = Buffer.alloc(n); b.writeUInt32BE(24, 0); b.write("ftypM4A ", 4, "latin1"); return b; };
-const clipFile = (id: string, url: string, size: number, mimetype = "audio/webm") => ({ id, url_private_download: url, size, mimetype, subtype: "slack_audio", filetype: "webm" });
+const clipFile = (id: string, url: string, size: number, mimetype = "audio/webm") => ({ id, user: FAKE_DEVELOPER, url_private_download: url, size, mimetype, subtype: "slack_audio", filetype: "webm" });
 /** ffmpeg = the fake, with its own env for this run (never the host's ffmpeg). */
 const fakeFfmpeg = (env: Record<string, string>, timeoutMs?: number): Ffmpeg & { spawns: string[][] } => {
   const spawns: string[][] = [];
@@ -132,7 +132,7 @@ test("slack voice: a clip becomes a voice item in its batch; one that can't be r
     transcribe: async () => { if (fail) throw fail; return { text: "ship the acme fix today", seconds: 7, parts: 1 }; },
   });
   t.after(() => inbound.stop());
-  const msg = (ts: string): SlackMessage => ({ channel: "slack", key: `ev:${ts}`, dm: "D0ACMEDM01", ts, threadTs: null, user: FAKE_DEVELOPER, text: "", at: Date.now(), clip: clipOf([clipFile("F1", "http://127.0.0.1:1/api/files/F1", 10)]) });
+  const msg = (ts: string): SlackMessage => ({ channel: "slack", key: `ev:${ts}`, dm: "D0ACMEDM01", ts, threadTs: null, user: FAKE_DEVELOPER, text: "", at: Date.now(), clip: clipOf([clipFile("F1", "http://127.0.0.1:1/api/files/F1", 10)], FAKE_DEVELOPER) });
   await inbound.message(msg("1700000100.000100"));
   await until(() => delivered.length === 1, "the clip's batch");
   assert.match(delivered[0], /a voice note/);
@@ -205,7 +205,7 @@ test("slack voice: a status reply never waits on the ffmpeg check (unknown reads
 });
 
 // CR #1114: a clip never holds the batches: its whole run is bounded, and settling it is saved with retries.
-const clipMsg = (ts: string, dm = "D0ACMEDM01", user = FAKE_DEVELOPER, file = "F1"): SlackMessage => ({ channel: "slack", key: `ev:${ts}`, dm, ts, threadTs: null, user, text: "", at: Date.now(), clip: clipOf([clipFile(file, `http://127.0.0.1:1/api/files/${file}`, 10)]) });
+const clipMsg = (ts: string, dm = "D0ACMEDM01", user = FAKE_DEVELOPER, file = "F1"): SlackMessage => ({ channel: "slack", key: `ev:${ts}`, dm, ts, threadTs: null, user, text: "", at: Date.now(), clip: clipOf([clipFile(file, `http://127.0.0.1:1/api/files/${file}`, 10)], FAKE_DEVELOPER) });
 const textMsg = (ts: string, text: string, dm = "D0ACMEDM01", user = FAKE_DEVELOPER): SlackMessage => ({ ...clipMsg(ts, dm, user), clip: null, text });
 
 test("slack voice: a clip whose engine never answers fails at its deadline, aborts its download, and the batch goes on", async t => {

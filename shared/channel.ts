@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { lazySchema } from "./lazy-schema";
-import { channelReplyInstructions, FORWARD_MARK, ownWords, UNDELIVERED_MARK } from "./agent-text.mjs";
+import { CHANNEL_HEAD, channelReplyInstructions, FORWARD_MARK, UNDELIVERED_MARK } from "./agent-text.mjs";
 
 /**
  * Channels: outside chat lines into the Assistant (docs/channels.md). A channel brings the developer's text in from
@@ -192,21 +192,10 @@ export function channelInput({ channel, name, items }: { channel: ChannelId; nam
  * developer typing in Paseo, an agent, Follow-up). The Assistant's relay reads it from the prompt it is answering, so a
  * request asked on Telegram records Telegram as its origin (shared/relay.ts) without the model having to say so.
  */
-const HEAD = /^(\w+), from .* \((?:a message|a voice note|\d+ messages(?:, (?:1 voice note|\d+ voice notes))?)\):\n/;
 export function channelOf(text: string): ChannelId | null {
-  const m = HEAD.exec(text.trimStart());
+  const t = text.trimStart(), end = t.indexOf("\n");
+  const m = end < 0 ? null : CHANNEL_HEAD.exec(t.slice(0, end));
   return m ? CHANNELS.find(c => CHANNEL_NAMES[c] === m[1]) ?? null : null;
-}
-
-/**
- * The developer's own words in a message: a channel message (`channelInput`) without its header line and its reply
- * line, anything else as it is, and never a forwarded message's lines (`ownWords`). The Assistant's checks of what the developer asked (shared/overseer.ts `asksForWork`)
- * read these, never the envelope Follow-up wrapped them in.
- */
-export function channelWords(text: string): string {
-  if (!channelOf(text)) return ownWords(text);
-  const replies = new Set(Object.values(channelReplyInstructions).map(r => r.trim()));
-  return ownWords(text.trimStart()).split("\n").slice(1).filter(line => !replies.has(line.trim())).join("\n").trim();
 }
 
 /** Exponential backoff with full jitter: `min * 2^(failures-1)`, capped at `max`, then a random part of it (at least `min`). */

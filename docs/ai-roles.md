@@ -271,7 +271,7 @@ it answers itself, bigger work goes to a new workspace.
   a short brief pointing at what the Assistant found. Its own main agent runs it, never parented to the Assistant, so
   the work has a sidebar, tasks, PR tracking, cards and Needs you like any other. The developer's request is the
   go-ahead for a job with no issue key (`asksForWork`: an instruction, not a question or a "don't", read from their
-  words without a channel's envelope, `channelWords`); a key still needs its own approval (invariant 105). The start
+  words without a channel's envelope, `ownWords`); a key still needs its own approval (invariant 105). The start
   is kept in `handoffs.json` with where it was asked (this chat, Telegram, Slack); once the workspace exists, each new
   question its agent opens (`ask_question`, `needs_you` decisions) and each Done that holds, Follow-up queues the
   Assistant one message (once per key, to the live Assistant only, never one it starts for this) with the workspace's
