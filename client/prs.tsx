@@ -145,7 +145,9 @@ function useInboxRead(on: boolean, fleet: PrsFleet | null = null) {
   useEffect(() => { if (q.data && !q.isPlaceholderData) notePrsRead(hosts, q.data); }, [q.data, q.isPlaceholderData, hosts]);
   // A worker still on its first read answers with nothing yet: the kept list stays up until a read that finished.
   const data = kept && q.data && q.data.at === null && q.data.reading ? kept : q.data;
-  return { data, error: q.error, kept: isKeptPrs(data) };
+  const isKept = isKeptPrs(data);
+  // The kept copy never says a read is out (keptPrsView): while it is drawn, the page's own read is, or the worker's first one.
+  return { data, error: q.error, kept: isKept, keptReading: isKept && (q.isFetching || !!q.data?.reading) };
 }
 
 type PrsPageProps = { theme: Theme; compact: boolean; params: PrsParams; deps: PrsDeps;
@@ -439,7 +441,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet }: PrsPageProp
     openMenu: (key, anchor, returnTo, keyboard) => setMenu({ key, anchor: compact ? null : anchor, returnTo, keyboard }),
     picking, setPicking,
     refresh: () => { refresh(); void cache.invalidateQueries({ queryKey: ["follow-up", "pr-detail"] }); }, refreshing: refreshing || !!v?.reading,
-    rowReading: key => refreshing || !!v?.reading && (!v.readingKeys || v.readingKeys.includes(key)),
+    rowReading: key => refreshing || query.keptReading || !!v?.reading && (!v.readingKeys || v.readingKeys.includes(key)),
     pickReviewers: (key, reviewers, remember) => {
       setPicking(null);
       const repo = parsePrKey(key)?.repo;

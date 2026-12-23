@@ -27,7 +27,8 @@
    line). BEHIND names the base ("Behind main"). A real blocker says its known reason (`blockReason`: the review, or a
    required check cancelled), else that GitHub gives none, never a guessed rule and never a failed or running check,
    which may be optional. An unexplained blocker keeps its mark in the row (`blockedBy`, "Required checks or rules")
-   and an unknown one has none, so a row from a host on an older version reads the same. Only the words differ:
-   `mergeable` stays "blocked", so what may merge doesn't move, and no request is added. A gray "Blocked" beside a
-   workspace's Merge had vanished on a refresh of the same head (ihanikos/paseo-follow-up#5). Guarded by
-   `tests/pr-merge-status.test.ts` and `tests/prs-held-press.test.ts`.
+   and an unknown one has none, so a row from a host on an older version reads the same. A GitLab block with no words
+   of its own says "A GitLab merge check", never unknown. Only the words differ: `mergeable` stays "blocked", so what
+   may merge doesn't move, and no request is added. A gray "Blocked" beside a workspace's Merge had vanished on a
+   refresh of the same head (ihanikos/paseo-follow-up#5). Guarded by `tests/pr-merge-status.test.ts`,
+   `tests/prs-held-press.test.ts` and `tests/prs-last-known.test.ts`.
