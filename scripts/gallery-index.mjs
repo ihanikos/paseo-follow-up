@@ -15,6 +15,7 @@ export const SURFACES = {
   panel: "The workspace panel beside the chat: status, Needs you, pull requests and activity (desktop); the larger view (phone).",
   pill: "The composer pill opened above the chat: the open question and the workspace's other asks.",
   "pr-sheet": "The PR sheet for a PR whose checks failed: checks, reviewers and merge controls.",
+  "pr-beside": "A pull request open beside the question that named it (Display enable_pr_beside, off by default): docked on the right (desktop), a sheet (phone). From the pr-in-place scene.",
   "catch-up": "Catch up: everything that needs you, one card at a time, on the question card.",
   overseer: "The Assistant, asked from Home's search box, answering about every workspace.",
   new: "New: start work from a Linear issue, a link or your own words.",

@@ -1,6 +1,6 @@
 461. **A PR link previews its PR** (`a-pr-link-previews-its-pr`). Every PR link in Follow-up (a PR number or URL in
-   rendered text, Needs you's Open #N and its icon link, a row's PR chip, a brief's links and Open PR, a workspace's PR
-   resource lines, PR statistics' rows) goes through one wrapper (`usePrLink`, `PrLinkText`, `PrHover`;
+   rendered text, Needs you's Open #N and its icon link, a row's PR chip, a brief's links and Open PR, a question's
+   link rows, a workspace's PR resource lines, PR statistics' rows) goes through one wrapper (`usePrLink`, `PrLinkText`, `PrHover`;
    `client/pr-link.tsx`, its rules pure in `shared/pr-link.ts`), never per-site code. On desktop web a rest of the
    peek's intent (`OPEN_MS`) on the link, or keyboard focus on it, opens the Pull requests page's PR detail in a popover:
    its head, title and line (`PrHeadline`), its state, then `PrDetailBody` with the page's facts, read-only (no switch,
