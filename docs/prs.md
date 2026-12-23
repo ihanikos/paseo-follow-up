@@ -849,7 +849,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
     view is under 416 px: the panel's least width (`PANEL_MIN`, 400) and an 8 px gap on each side. A view that gets that
     narrow later keeps the panel inside, 16 px narrower than itself, so it keeps its state. A view that is hidden but
     kept mounted (another tab in front) hides the panel inside it; one in a `Layer` or a sheet, which would stay over
-    what is shown next, closes. `tests/pr-beside-web.test.ts` has the whole table: how it opened, by what happens next.
+    what is shown next, closes, also when the chat row it came from was scrolled off first. `tests/pr-beside-web.test.ts` has the whole table: how it opened, by what happens next.
   - **Sheet**: under 760 px, and on a phone, the host's modal over the view.
 
   The view under it never unmounts. Close, Esc and the browser's Back each put back the scrolls the panel's own layout
