@@ -115,14 +115,15 @@ test("agent parity: catch_up_deck carries each card's sent state; the developer'
 });
 
 test("the home feed pushes every field it carries: a note's change alone (queued → failed) reaches the client", async () => {
-  const { homeFeedKey } = await import("../server/feeds");
-  const { homeFeed } = await import("../shared/contracts");
+  const { homePart, homeSent } = await import("../shared/home-parts");
+  const { homeValueSchema } = await import("../shared/contracts");
   const base: Record<string, unknown> = { priorities: [], rank: null, overseer: null, usage: null, usageLive: true, context: [], notes: [sentNote({})], version: "2.9.0" };
-  assert.notEqual(homeFeedKey(base), homeFeedKey({ ...base, notes: [sentNote({ state: "failed", error: "Cancelled" })] }), "a note's state change must change the key");
-  // Every field the event schema names counts (usage through usageKey), so a new field can't be left out of the key.
-  for (const field of Object.keys(homeFeed.event.shape)) {
+  const moved = (next: Record<string, unknown>) => homePart(homeSent(base), homeSent(next), next, 1);
+  assert.ok(moved({ ...base, notes: [sentNote({ state: "failed", error: "Cancelled" })] }), "a note's state change must be sent");
+  // Every field the event schema names counts (usage through usageKey), so a new field can't be left out.
+  for (const field of Object.keys(homeValueSchema.shape)) {
     if (field === "usage") continue;
-    assert.notEqual(homeFeedKey(base), homeFeedKey({ ...base, [field]: { changed: field } }), `${field} is left out of the home feed's key`);
+    assert.ok(moved({ ...base, [field]: { changed: field } }), `${field} is left out of the home feed`);
   }
 });
 

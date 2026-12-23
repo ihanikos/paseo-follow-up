@@ -3,8 +3,9 @@ import { reportInstalledVersion } from "./install-scope";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import type { ImageUpload } from "../shared/images";
 import { withPendingReads } from "../shared/your-questions";
-import { dailyMessageRpc, dailyMessageSeenRpc, type daySignalSchema, agentTitlesRpc, catchUpNoteRpc, contextAskRpc, contextListRpc, questionActionRpc, dispatchRecordsRpc, homeFeed, queueNeedsSchema, overseerAskRpc, overseerRestartRpc, overseerStartRpc, overseerStatusRpc, prioritiesRpc, prStatsSettingsRpc, rankNowRpc, rankStatusRpc, usageRpc } from "../shared/contracts";
-import { openFeed } from "./feeds";
+import { dailyMessageRpc, dailyMessageSeenRpc, type daySignalSchema, agentTitlesRpc, catchUpNoteRpc, contextAskRpc, contextListRpc, questionActionRpc, dispatchRecordsRpc, homeFeed, homeValueSchema, queueNeedsSchema, overseerAskRpc, overseerRestartRpc, overseerStartRpc, overseerStatusRpc, prioritiesRpc, prStatsSettingsRpc, rankNowRpc, rankStatusRpc, usageRpc } from "../shared/contracts";
+import { openFeed, type Feed } from "./feeds";
+import { applyHomePart } from "../shared/home-parts";
 import { followDisplayDoc } from "./display-store";
 import { sharedRead, USAGE_SHARED_MS } from "./shared-read";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
@@ -100,9 +101,9 @@ export function createHomeExtras(client: PluginClientContext) {
   let compass: Record<string, string> = {};
   /** Workspaces that only ever held helper agents (background-only-workspaces-never-list): background rows. From the home feed. */
   let helperOnly: readonly string[] = [];
-  const setCompass = (next: Record<string, string> | undefined) => { if (!next || JSON.stringify(next) === JSON.stringify(compass)) return false; compass = next; return true; };
+  const setCompass = (next: Record<string, string> | undefined) => { if (!next || next === compass || JSON.stringify(next) === JSON.stringify(compass)) return false; compass = next; return true; };
   const setQueue = (next: QueueNeeds | undefined) => {
-    if (!next || JSON.stringify(next) === JSON.stringify(queue)) return false;
+    if (!next || next === queue || JSON.stringify(next) === JSON.stringify(queue)) return false;
     queue = next;
     const settled = settledIssues(queue, pendingRemovals()); if (settled.length) settleRemovals(settled);
     return true;
@@ -110,7 +111,7 @@ export function createHomeExtras(client: PluginClientContext) {
   /** Other plugins' Home-level rows (shared/alerts.ts), from the worker: pushed on the home feed, on 0.15 with the priorities. */
   let alerts: readonly Alert[] = [];
   const setAlerts = (next: readonly Alert[] | undefined) => {
-    if (!next || JSON.stringify(next) === JSON.stringify(alerts)) return false;
+    if (!next || next === alerts || JSON.stringify(next) === JSON.stringify(alerts)) return false;
     const before = alerts; alerts = next;
     const settled = settledAlerts(alerts, pendingRemovals(), before); if (settled.length) settleRemovals(settled);
     return true;
@@ -130,6 +131,7 @@ export function createHomeExtras(client: PluginClientContext) {
     return shownQueue.out;
   };
   const setContext = (next: ContextRequest[]) => {
+    if (next === context) return false;
     // A read the server's copy now carries is settled: nothing left to overlay.
     for (const r of next) if (r.readAt) pendingReads.delete(r.id);
     if (JSON.stringify(next) === JSON.stringify(context)) return false; context = next; return true;
@@ -153,7 +155,7 @@ export function createHomeExtras(client: PluginClientContext) {
   const offRemovals = subscribePendingRemovals(() => { const before = shownQueue.out, was = shownAlerts.out; if (readQueue() !== before || readAlerts() !== was) emit(); });
   // a-client-restart-never-blanks-follow-up (invariant 213): the last client's home-feed values draw the first frame
   // (Home, the badge's queue, Compass lines); the feed's first event replaces them. Values only: no side effects.
-  const keptHome = homeFeed.event.extend({ rank: homeFeed.event.shape.rank.nullable(), overseer: homeFeed.event.shape.overseer.nullable() });
+  const keptHome = homeValueSchema.extend({ rank: homeValueSchema.shape.rank.nullable(), overseer: homeValueSchema.shape.overseer.nullable() });
   const seedKept = (kept: z.output<typeof keptHome>) => {
     priorities = kept.priorities; rank = kept.rank; overseer = kept.overseer;
     context = kept.context ?? []; notes = kept.notes ?? []; dispatches = kept.dispatches ?? []; prStatsOn = kept.prStats ?? false;
@@ -232,9 +234,14 @@ export function createHomeExtras(client: PluginClientContext) {
   // (follow.home-feed, follow.display-feed); nothing polls. Opening reads the order once (it migrates this device's old
   // choice) and the meters once, for the worker's live resources, which the feed leaves out. A feed that goes down (the
   // worker restarted) polls its part until it is back (client/feeds.ts).
-  const home = openFeed(client, homeFeed, {}, {
-    event: event => {
+  // home-feed-sends-what-moved: the worker's last value, which each part goes on top of. A part that isn't the next one
+  // (an event was lost) subscribes again for a whole value; parts until then are the old copy's and are skipped.
+  let homeHeld: z.output<typeof homeValueSchema> | null = null;
+  const home: Feed | null = openFeed(client, homeFeed, { patch: true }, {
+    event: sent => {
       if (stopped) return;
+      if ("part" in sent && (!homeHeld || sent.seq !== (homeHeld.seq ?? 0) + 1)) { if (homeHeld) { homeHeld = null; home?.resubscribe(); } return; }
+      const event = homeHeld = "part" in sent ? { ...applyHomePart(homeHeld!, sent), seq: sent.seq } : sent;
       reportInstalledVersion(event.version);
       heard = true;
       priorities = event.priorities; rank = event.rank; overseer = event.overseer; day = event.day ?? null;

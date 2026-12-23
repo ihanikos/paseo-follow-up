@@ -1,16 +1,7 @@
 import type { ListCache } from "./list-cache";
 import type { State } from "../shared/model";
 import { READS_PUSH_MS, type EntryPatch, type ListEntry, type ReadStamps } from "../shared/list";
-import { usageKey, type Usage } from "../shared/usage";
-
-/**
- * The home feed's key: every field the value carries, so a change to any of them (a Catch up note going from queued
- * to sent or failed, catch-up-says-what-it-sent) reaches the client. Only `usage` is coarsened (usageKey), so its
- * meters' small moves don't push. A key that listed fields by hand dropped `notes`.
- */
-export function homeFeedKey(value: Record<string, unknown>): string {
-  return JSON.stringify(Object.keys(value).sort().map(k => [k, k === "usage" ? usageKey(value[k] as Usage | null) : value[k] ?? null]));
-}
+import { homePart, homeSent, type HomePart, type HomeSent } from "../shared/home-parts";
 
 /**
  * Pushes instead of client polling (Paseo 0.16 subscriptions, plan item 6). A feed is one shared serve per topic: a
@@ -62,6 +53,52 @@ export class ValueFeed<E> {
           sub.key = key;
           // A push that didn't go out isn't held: the next change pushes again, even an unchanged value.
           return sub.push(value).catch(() => { sub.key = null; });
+        }));
+      } while (this.again && this.subs.size);
+    })().catch(() => undefined).finally(() => { this.reading = null; });
+    return this.reading;
+  }
+}
+
+/**
+ * Home's feed (home-feed-sends-what-moved): one read per change like `ValueFeed`, but a subscriber that asked for parts
+ * (`patch`) gets its first value whole and then only what moved since the last one it was sent (shared/home-parts.ts).
+ * Home's value holds every More context ask, so on a big install a whole value was some 370 KB for one moved field.
+ * A push that didn't go out makes that subscriber's next one whole (a-delta-feed-heals-itself, invariant 290).
+ */
+export class HomeFeed {
+  private subs = new Set<{ push: Push<Record<string, unknown> | HomePart>; patch: boolean; sent: HomeSent | null; seq: number }>();
+  private reading: Promise<void> | null = null;
+  private again = false;
+  constructor(private o: { read: () => Promise<Record<string, unknown>>; onFirst?: () => void; onLast?: () => void }) {}
+  get size() { return this.subs.size; }
+
+  serve(push: Push<Record<string, unknown> | HomePart>, opts: { patch?: boolean } = {}): () => void {
+    const sub = { push, patch: !!opts.patch, sent: null as HomeSent | null, seq: 0 };
+    this.subs.add(sub);
+    if (this.subs.size === 1) this.o.onFirst?.();
+    void this.changed();
+    return () => { if (this.subs.delete(sub) && !this.subs.size) this.o.onLast?.(); };
+  }
+
+  changed(): Promise<void> {
+    if (!this.subs.size) return Promise.resolve();
+    if (this.reading) { this.again = true; return this.reading; }
+    this.reading = (async () => {
+      do {
+        this.again = false;
+        const value = await this.o.read();
+        const now = homeSent(value);
+        // Subscribers that were last sent the same value share one part: worked out once.
+        const parts = new Map<HomeSent, HomePart | null>();
+        await Promise.all([...this.subs].map(sub => {
+          const was = sub.sent;
+          if (was && !parts.has(was)) parts.set(was, homePart(was, now, value, 0));
+          const part = was ? parts.get(was)! : null;
+          if (was && !part) return undefined;
+          sub.sent = now;
+          const event = part && sub.patch ? { ...part, seq: ++sub.seq } : sub.patch ? { ...value, seq: sub.seq = 0 } : value;
+          return sub.push(event).catch(() => { sub.sent = null; });
         }));
       } while (this.again && this.subs.size);
     })().catch(() => undefined).finally(() => { this.reading = null; });
