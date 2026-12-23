@@ -1,1 +1,1 @@
-- With lots of workspaces, the app no longer slows down each time an agent does something: only what changed is worked out again.
+- With lots of workspaces, a change in one no longer makes Home work out all the others again.
