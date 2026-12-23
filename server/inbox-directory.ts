@@ -3,6 +3,7 @@ import { withDaemon, type Agent } from "./daemon";
 import { DaemonDirectory } from "./directory";
 import type { AgentInfo, Directory } from "./inbox";
 import { isLoaded, liveStatus, waitingCount } from "./agent-load";
+import { isBackgroundAgent } from "./background-agents";
 import { TurnTimeline } from "./turn-timeline";
 import { withDeadline } from "./delivery";
 import { localServerId } from "./workspace-agent";
@@ -15,7 +16,7 @@ const info = (a: Snapshot): AgentInfo => ({
     ? null : a.labels?.["paseo.parent-server-id"] ?? null,
   title: a.title ?? null, status: liveStatus(a), archivedAt: a.archivedAt ?? null, updatedAt: a.updatedAt ?? null,
   lastUserMessageAt: a.lastUserMessageAt ?? null, requiresAttention: !!a.requiresAttention, attentionReason: a.attentionReason ?? null,
-  attentionTimestamp: a.attentionTimestamp ?? null, createdAt: a.createdAt ?? null, ...(a.background === true ? { background: true } : {}),
+  attentionTimestamp: a.attentionTimestamp ?? null, createdAt: a.createdAt ?? null, ...(isBackgroundAgent(a) ? { background: true } : {}),
   ...(waitingCount(a) ? { backgroundWork: waitingCount(a) } : {}),
   pendingPermissionIds: Array.isArray(a.pendingPermissions) ? a.pendingPermissions.flatMap(p => typeof (p as { id?: unknown })?.id === "string" ? [(p as { id: string }).id] : []) : null,
 });

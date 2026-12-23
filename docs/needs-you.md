@@ -129,13 +129,19 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
     child. An alert it raised that way (a permission, a failure, a pause or its own open ask) stays the child's (`delegatedFrom`
     its parent) when the parent turns out to share its workspace: until it is handled, the child is its own root for
     turns, permissions and pauses (`holdsOwnAlert`, `shared/inbox.ts`), so its next turn or answer clears it. Then its
-    parent reports for it again. An answered permission leaves every entry of the workspace that holds it, and a pause is
+    parent reports for it again. An answered permission leaves the entry it was recorded on, and a pause is
     flagged once whichever entry it was on. Reconciliation never clears a permission on a guess: while the list lacks a
     parent in between (`reportsTo`), an agent whose prompts are unknown holds the row back.
   - **A subagent has a row only for an alert it holds** (`holdsOwnAlert`), and the row shows that alert alone
     (`ownAlert`). A flag about its PR (red CI, threads, reviewers, merged or closed) draws no row, and never moves its
     turns: its parent still reports its failures, permissions and pauses. A finish left on the subagent's entry draws
     nothing either. On Home the row stands for its workspace like any other agent's own alert.
+  - **A helper parent** (`background`, or a `<plugin>.helper` label) never has a row, so its child reports to the first
+    agent above the helper that can have one in this workspace (`lookupParent`, `server/inbox.ts`). With none, the
+    child's asks, failures and permissions show on the child, and its routine finishes stay quiet: they are the helper's
+    to read.
+  - **A turn that ended while the worker was down** follows the same rule on start: a delegated child's ask shows, its
+    routine finish doesn't.
   - **An archived parent on this host** reports for nobody (`inboxParent`). Paseo archives an agent's children with it,
     but a prompt brings back only the child it is sent to. That child then stands on its own, like an agent the developer
     started, even with a live agent above the archived one.

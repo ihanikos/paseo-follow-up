@@ -40,7 +40,8 @@
      known to share its workspace stays the child's until it is handled, and what handles it reaches it there
      (`holdsOwnAlert`, `shared/inbox.ts`; `an-alert-stays-with-the-entry-that-holds-it`). A flag about a subagent's own
      PR draws no row, and its parent still reports its failures, permissions and pauses. An archived parent
-     on this host reports for nobody: a child brought back without it stands on its own.
+     on this host reports for nobody: a child brought back without it stands on its own. A helper has no row, so its
+     child reports to the first agent above it that can have one, or keeps its own alerts.
    - **The agent's ask leads.** The agent's own asking brief (a Review included) is the row's headline over Send, as it
      leads the workspace's list in the new view and the panel; only Follow-up's PR news yields to its repair.
    - **Catch up counts what Needs you counts.** Its deck is one card per Needs-you row of the arranged model (Display's
