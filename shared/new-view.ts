@@ -1,6 +1,7 @@
 import type { CompassPick } from "./dispatch";
-import { UNDO_WINDOW_MS, parseSource, undoable, type DispatchPlan, type DispatchRecord, type DispatchSources, type SourceKind, type SourceRoute } from "./dispatch";
+import { UNDO_WINDOW_MS, againSource, parseSource, undoable, type DispatchPlan, type DispatchRecord, type DispatchSources, type SourceKind, type SourceRoute } from "./dispatch";
 import type { LinearIssue } from "./linear-issues";
+import { mayBeSame, startOf } from "./linear-queue";
 import { NEW_WORK } from "./new-name";
 import { imageLine, imagesWord, ourLine } from "./images";
 
@@ -16,7 +17,9 @@ export type RowTone = "plain" | "open";
 export type NewRow =
   | { kind: "issue"; id: string; key: string; title: string; icon: string; state: string; age: string; route: { text: string; tone: RowTone }; tag: string | null; taken: boolean;
     /** A Compass suggestion's reason line ("Dana: renewal call Thu"): it sorts first in My issues and says why. */
-    reason?: string | null }
+    reason?: string | null;
+    /** What starts it, when it isn't in the list the key is read from: a suggestion's own link. */
+    source?: string }
   /** The last row while some listed issues already have a workspace: "N issues already have a workspace", opens in place. */
   | { kind: "fold"; id: "taken"; count: number; open: boolean; title: string }
   | { kind: "pasted"; id: "pasted"; key: string; title: string; icon: string; sourceKind: SourceKind; raw: string }
@@ -79,7 +82,7 @@ function withSuggestions(rows: NewRow[], picks: readonly CompassPick[], routes: 
     if (routes[p.key]?.existing) continue;
     const listed = byKey.get(k);
     first.push(listed && listed.kind === "issue" ? { ...listed, reason: p.reason }
-      : { kind: "issue", id: p.key, key: p.key, title: p.title, icon: "MessagesSquare", state: "", age: "", route: routeText(routes[p.key]), tag: null, taken: false, reason: p.reason });
+      : { kind: "issue", id: p.key, key: p.key, title: p.title, icon: "MessagesSquare", state: "", age: "", route: routeText(routes[p.key]), tag: null, taken: false, reason: p.reason, source: startOf(p) });
   }
   const moved = new Set(first.map(r => r.id));
   return [...first, ...rows.filter(r => !moved.has(r.id))];
@@ -128,7 +131,7 @@ export function newRows(sources: Pick<DispatchSources, "linear" | "routes" | "co
   const parsed = parseSource(q);
   if (parsed.kind !== "text") {
     // A pasted link is never a suggestion: its row comes first and selected, taken or not (Open is then ↵).
-    const listed = parsed.kind === "linear" ? issues.find(i => i.key === parsed.key) : undefined;
+    const listed = parsed.kind === "linear" ? issues.find(i => mayBeSame(i, { key: parsed.key!, url: parsed.url })) : undefined;
     const { free, taken } = split(issues.filter(i => i !== listed));
     if (listed) return { rows: [issueRow(listed, routes, now, "From your link"), ...withFold(free, taken, foldOpen)], selected: listed.key, empty: null };
     const pasted: NewRow = { kind: "pasted", id: "pasted", key: parsed.key ?? q, title: parsed.kind === "link" ? q : parsed.key ?? q, icon: kindIcon(parsed.kind), sourceKind: parsed.kind, raw: q };
@@ -146,7 +149,7 @@ export function newRows(sources: Pick<DispatchSources, "linear" | "routes" | "co
 export function rowSource(row: NewRow | null | undefined): string | null {
   if (!row) return null;
   switch (row.kind) {
-    case "issue": return row.key;
+    case "issue": return row.source ?? row.key;
     case "pasted": case "words": return row.raw;
     default: return null;
   }
@@ -212,7 +215,7 @@ export function targetLine(plan: Pick<DispatchPlan, "source" | "where" | "base" 
 }
 
 /** What Try again puts in the task field: nothing for work that was only images (they are not kept), never our own title. */
-export const retryOf = (r: Pick<DispatchRecord, "source" | "imagesOnly" | "also">) => (r.also?.length ? [r.source.key, ...r.also].join(", ") : r.source.key) ?? r.source.url ?? (r.imagesOnly ? "" : r.source.title);
+export const retryOf = (r: Pick<DispatchRecord, "source" | "imagesOnly" | "also">) => (r.also?.length ? [r.source.key, ...r.also].join(", ") : r.imagesOnly ? "" : againSource(r.source));
 /** The source card's first line: "Linear · ACME-142", "GitHub issue · example/app#77", "Your words". */
 export function sourceLine(source: Pick<DispatchPlan["source"], "kind" | "key" | "body">, images = 0): string {
   const n = images ? imagesWord(images) : "";
