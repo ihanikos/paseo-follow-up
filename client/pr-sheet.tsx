@@ -19,7 +19,7 @@ import { PrControls } from "./pr-controls";
 import { AddCheckToRepairs, RerunChecksButton } from "./check-actions";
 import { DialogFrame, WideDialog } from "./dialog-frame";
 import { prSheetFacts, prSheetWidth } from "../shared/dialog-fit";
-import { usePanelSlot, closePanel } from "./pr-panel";
+import { usePanelSlot, closePanel, prOpen } from "./pr-panel";
 import { STABLE_GUTTER } from "./scroll-gutter";
 import { toneColor } from "./theme";
 import { useFeatureOn } from "./features";
@@ -119,7 +119,7 @@ function PrLinks({ workspace: w, pr, theme, compact, onLeave }: { workspace: Wor
   const prsOn = useFeatureOn("prs");
   const page = prLink(pr).url;
   return <>
-    {prsOn && <View style={compact ? { flex: 1 } : undefined}><Button theme={theme} compact={compact} grow={compact} icon="PanelRightOpen" title="Open in Pull requests" accessibilityLabel={`Open ${pr.repo} ${refOf(pr.repo, pr.number)} in Pull requests`} onPress={() => closePanel(undefined, () => { if (openPrPage(page)) onLeave?.(); else open(page); })} /></View>}
+    {prsOn && <View style={compact ? { flex: 1 } : undefined}><Button theme={theme} compact={compact} grow={compact} icon="PanelRightOpen" title="Open in Pull requests" accessibilityLabel={`Open ${pr.repo} ${refOf(pr.repo, pr.number)} in Pull requests`} onPress={() => { const told = prOpen(); closePanel(undefined, () => { if (!openPrPage(page)) open(page); else if (!told) onLeave?.(); }); }} /></View>}
     {viaGraphite(pr) && <View style={compact ? { flex: 1 } : undefined}><Button theme={theme} compact={compact} grow={compact} icon="ExternalLink" title="Open in Graphite" accessibilityLabel={`Open ${pr.repo} pull request ${pr.number} in Graphite`} onPress={() => open(graphitePrUrl(pr))} /></View>}
     {s?.url && s.prWorkflow === "github" && <View style={compact ? { flex: 1 } : undefined}><Button theme={theme} compact={compact} grow={compact} icon="ExternalLink" title="Open on GitHub" accessibilityLabel={`Open ${pr.repo} pull request ${pr.number} on GitHub`} onPress={() => open(s.url)} /></View>}
     {forgeOf(pr.repo) === "gitlab" && <View style={compact ? { flex: 1 } : undefined}><Button theme={theme} compact={compact} grow={compact} icon="ExternalLink" title="Open on GitLab" accessibilityLabel={`Open ${pr.repo} merge request ${pr.number} on GitLab`} onPress={() => open(prLink(pr).url)} /></View>}

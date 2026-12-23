@@ -1,7 +1,7 @@
 import { createElement as h, useEffect, useRef, useState } from "react";
-import { pressBesideSeam as pressBeside, prHint, prLinkText, usePrLinkSeam } from "./pr-link-seam";
+import { pressBesideSeam as pressBeside, usePrHint, prLinkText, usePrLinkSeam } from "./pr-link-seam";
 import { prLinkOf } from "../shared/pr-link";
-import { prsBesideNow } from "./display-store";
+import { usePrsBeside } from "./display-store";
 import { useText } from "./i18n";
 import { Image, Platform, View, type ViewStyle } from "react-native";
 import { Icon, ScrollView, copyText } from "@getpaseo/plugin/client/ui";
@@ -410,12 +410,12 @@ type ListItem = { text: string; detail?: string; state?: ItemState; tag?: string
 
 /** A ref: a URL opens outside Paseo (its address shown); a file:line is copied, since Paseo gives plugins no file panel to open. */
 function Ref({ value, ctx }: { value: string; ctx: BlockCtx }) {
-  const c = ctx.theme.colors; const tr = useText();
+  const c = ctx.theme.colors;
   const url = /^https?:\/\//.test(value) ? value : null;
   const shown = url ? shownAddress(url) : value;
   const node = useRef<unknown>(null);
-  const pr = usePrLinkSeam(url, node, () => url && open(url, ctx));
-  return <><Pressable ref={node as never} hintTitle={false} accessibilityRole={url ? "link" : "button"} accessibilityLabel={url ? `Open ${shown}` : `Copy ${value}`} accessibilityHint={pr ? prHint(tr) : url ? "Opens in your browser" : "Copies it, to open in your editor"} hitSlop={ctx.compact ? 6 : 3}
+  const pr = usePrLinkSeam(url, node, () => url && open(url, ctx)), hint = usePrHint();
+  return <><Pressable ref={node as never} hintTitle={false} accessibilityRole={url ? "link" : "button"} accessibilityLabel={url ? `Open ${shown}` : `Copy ${value}`} accessibilityHint={pr ? hint : url ? "Opens in your browser" : "Copies it, to open in your editor"} hitSlop={ctx.compact ? 6 : 3}
     onLongPress={pr?.onLongPress}
     onPress={e => { if (pr) pr.onPress(e); else if (url) open(url, ctx); else void copyText(value).then(() => notice(`Copied ${value}`), () => undefined); }}
     style={s => ({ paddingHorizontal: 5, paddingVertical: ctx.compact ? 4 : 1, borderRadius: 4, backgroundColor: s.pressed ? c.surface2 : (s as { hovered?: boolean }).hovered ? withAlpha(c.foreground, 0.12) : c.surface2, maxWidth: "100%" })}>
@@ -538,13 +538,13 @@ function FilesBlock({ block, ctx }: { block: Extract<Block, { type: "files" }>; 
   const c = ctx.theme.colors; const t = text(c, ctx.compact); const tr = useText();
   const [viewing, setViewing] = useState<Viewed | null>(null);
   const [playing, setPlaying] = useState<FileItem | null>(null);
-  const items = block.items as FileItem[];
+  const items = block.items as FileItem[], beside = usePrsBeside();
   return <View>
     {items.map((f, i) => {
       const kind = fileKind(f);
       const name = f.label ?? (f.url ? shownAddress(f.url) : baseName(f.path ?? ""));
       // A link's icon already says it opens outside; a narrow card keeps its width for the name and address.
-      const isPr = prsBesideNow() && !!prLinkOf(f.url);
+      const isPr = beside && !!prLinkOf(f.url);
       const right = f.gone ? "moved or deleted" : f.url ? (isPr || cardMode(ctx.width, ctx.compact).freshInSubtitle ? null : "opens in your browser") : bytesLabel(f.bytes);
       const note = f.gone ? `Not found: ${f.path}. Ask the agent to show it again.` : f.url ? [f.note, shownAddress(f.url)].filter(Boolean).join(" · ") : f.note ?? f.path;
       const act = f.gone ? null : f.url ? (e?: unknown) => pressBeside(f.url!, () => open(f.url!, ctx), e)

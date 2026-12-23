@@ -103,6 +103,7 @@ test("set_display: trust bypass and the other Display switches, planned, merged 
   await assert.rejects(f.agent.run("a", "set_display", { values: { enable_everything: true } }), /unknown setting/);
   const same = await f.agent.run("a", "set_display", { values: { enable_inbox: true } }) as { planId: string | null };
   assert.equal(same.planId, null, "nothing changes, nothing to confirm");
+  assert.equal((await f.agent.run("a", "set_display", { values: { enable_pr_beside: false } }) as { planId: string | null }).planId, null, "unset is off, as display_settings says");
   const plan = await f.agent.run("a", "set_display", { values: { enable_trust_bypass: false } }) as { planId: string; changes: unknown };
   assert.deepEqual(plan.changes, [{ key: "enable_trust_bypass", from: true, to: false }]);
   assert.deepEqual(f.writes, []);

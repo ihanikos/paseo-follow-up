@@ -38,6 +38,14 @@ test("each site that draws a PR link uses the wrapper", () => {
   for (const [file, re] of sites) assert.match(src(file), re, `${file} draws a PR link outside the wrapper`);
 });
 
+test("every link that previews says where its press goes through usePrHint, as the setting is", () => {
+  for (const f of readdirSync(new URL("../client/", import.meta.url)).filter(f => f.endsWith(".tsx"))) {
+    const s = src(`client/${f}`);
+    assert.doesNotMatch(s, /["`]Opens it (in Pull requests|beside)/, f);
+    if (/= usePrLinkSeam\(/.test(s)) assert.match(s, /usePrHint\(\)/, f);
+  }
+});
+
 test("every surface outside a KeyboardRoom brings the panel: chat rows, the pill and the sidebar", () => {
   assert.match(src("index.client.tsx"), /const client = withPrPanel\(/);
   for (const f of ["client/pill.tsx", "client/sidebar-view.tsx"]) assert.match(src(f), /<PrPanelHost theme=/, f);
@@ -47,6 +55,9 @@ test("every surface outside a KeyboardRoom brings the panel: chat rows, the pill
 test("a PR link in the Pull requests page's own pane opens in that pane, and Close returns to the PR it was read from", () => {
   const s = src("client/prs.tsx");
   assert.match(s, /setPrPane\(key => \{ if \(key === open\) return; markSeen\(key\); follow\(key\); \}\)/);
+  // Each root that pane has is one takenByPane knows (client/pr-panel.tsx).
+  const known = /openerNow\(\)\?\.closest\('([^']+)'/.exec(src("client/pr-panel.tsx"))![1]!;
+  for (const [, id] of s.matchAll(/<View testID="(follow-up-pr-(?:pane|linked))"/g)) assert.ok(known.includes(`"${id}"`), id);
   assert.match(src("client/pr-link.tsx"), /if \(takenByPane\(target\.key\)\) return true;\n/);
 });
 

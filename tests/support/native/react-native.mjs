@@ -60,6 +60,7 @@ export const AppRegistry = { registerComponent() {} };
 // The system font size (Android Settings → Display → Font size): a test sets globalThis.__nativeFontScale.
 const fontScale = () => globalThis.__nativeFontScale ?? 1;
 export const Dimensions = { get: () => ({ width: 390, height: 844, scale: 3, fontScale: fontScale() }), addEventListener: () => sub };
-export const useWindowDimensions = () => ({ width: 390, height: 844, scale: 3, fontScale: fontScale() });
+/** A phone, unless a test sets `__nativeWindowWidth`. */
+export const useWindowDimensions = () => ({ width: globalThis.__nativeWindowWidth ?? 390, height: 844, scale: 3, fontScale: fontScale() });
 export const findNodeHandle = () => null;
 export const StyleSheet = { create: s => s, flatten: s => (Array.isArray(s) ? Object.assign({}, ...s.flat(Infinity).filter(Boolean)) : s ?? {}), hairlineWidth: 1, absoluteFill: {}, absoluteFillObject: {} };

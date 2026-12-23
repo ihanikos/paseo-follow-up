@@ -212,8 +212,9 @@ export function ReviewDescription({ ctx, s, body, raw = body, shown = {}, style,
       const a = d.activeElement; const typing = !!a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || !!a.isContentEditable);
       if (commentKey(e, typing)) { e.preventDefault(); compose(selection); }
     };
-    d.addEventListener("keydown", key as never);
-    return () => d.removeEventListener("keydown", key as never);
+    // In the capture phase: the panel beside a view keeps its keys from the page behind it (client/pr-panel.tsx).
+    d.addEventListener("keydown", key as never, true);
+    return () => d.removeEventListener("keydown", key as never, true);
   }, [selection]);
   // The floating Comment button draws past this section (over Conversation's header): its section rises meanwhile.
   useRaiseWhile(!!selection && !composing);

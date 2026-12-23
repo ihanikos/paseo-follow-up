@@ -857,7 +857,11 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   and give focus back to what was pressed. A resize places the panel again without mounting it again, so its tab, scroll
   and focus stay: docked and floating inside the view are one element, both ways. A panel in a `Layer` is elsewhere in the
   document, where a move would start it over, so it floats until it closes, also when its surface gets room to dock
-  (`arrange`). Esc in a field of the panel stays the field's. From the composer pill, Esc also closes the pill's popover: Paseo's app takes that
+  (`arrange`). A PR followed from the open one takes its place where it stands; one pressed anywhere else is placed anew,
+  beside what it was pressed in, and one followed in a sheet whose window has room by then opens beside the view. Each
+  takes the focus, and closing returns it to what the first was opened from. A key pressed in the panel never reaches
+  the view's own keys behind it; `C` on selected description text works there as in the pane. Esc in a field of the panel
+  stays the field's, Esc while an input method composes is that method's, and Esc while a box records cancels the recording. From the composer pill, Esc also closes the pill's popover: Paseo's app takes that
   key before a plugin can.
 
   The panel is one history entry, a copy of the current one, and the page has one panel: every host's copy of Follow-up

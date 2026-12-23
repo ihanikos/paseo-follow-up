@@ -56,6 +56,6 @@ export function besidePlace(b: Span, view: number): Float | null {
  */
 export function floatPlace(boxes: readonly Span[], view: number): Float {
   for (const b of [...boxes].reverse()) { const at = besidePlace(b, view); if (at) return at; }
-  const width = Math.min(PANEL_MIN + 80, view - 2 * GAP);
+  const width = Math.max(0, Math.min(PANEL_MIN + 80, view - 2 * GAP));
   return { left: view - GAP - width, width };
 }

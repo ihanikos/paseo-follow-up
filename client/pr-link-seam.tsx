@@ -1,7 +1,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { Theme } from "./kit";
-import type { Tr } from "../shared/i18n";
-import { prsBesideNow } from "./display-store";
+import { useText } from "./i18n";
+import { usePrsBeside } from "./display-store";
 
 /**
  * The seam between low modules (kit's PrLinkButton, RichText's links, KeyboardRoom) and every PR link's preview and
@@ -34,8 +34,8 @@ export const pressBesideSeam: Press = (url, browser, e) => seam.press(url, brows
 export const usePrRoomSeam: UsePrRoom = (frame, theme) => seam.room(frame, theme);
 export const usePrLinkSeam: UsePrLink = (url, node, browser) => seam.use(url, node, browser);
 export const prLinkText = () => seam.Text;
-/** What a press on a PR link does, for a screen reader. */
-export const prHint = (tr: Tr) => tr(prsBesideNow() ? "app.kit.opensItBesideThisView" : "app.kit.opensItInPullRequestsHoverTo");
+/** What a press on a PR link does, for a screen reader, as the setting is now. */
+export function usePrHint(): string { return useText()(usePrsBeside() ? "app.kit.opensItBesideThisView" : "app.kit.opensItInPullRequestsHoverTo"); }
 
 /** The surface's theme: a link inside RichText has none of its own, so each surface's root (KeyboardRoom) says it here. */
 const ThemeContext = createContext<Theme | null>(null);

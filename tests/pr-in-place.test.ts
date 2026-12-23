@@ -237,6 +237,42 @@ test("a workspace's PR sheet is the one PR open: a PR link replaces it, and its 
   }, createElement(Sheet, null));
 });
 
+test("Open in Pull requests tells the sheet's owner once, however the sheet is drawn", async () => {
+  for (const [on, compact] of [[false, true], [true, true], [true, false]] as const) {
+    let closed = 0;
+    function Sheet() { const [key, setKey] = useState<string | null>("example/app#142"); return createElement(PrSheet, { workspace: w, prKey: key, intent: null, theme, compact, browserReady: false, onClose: () => { closed++; setKey(null); } }); }
+    choose(on);
+    try { await surface(async (r, pages) => {
+      await press(named(r.root, /in Pull requests$/), "Open in Pull requests");
+      assert.deepEqual([closed, pages.map(p => p.key)], [1, ["example/app#142"]], `${on} ${compact}`);
+    }, createElement(Sheet, null)); } finally { choose(true); }
+  }
+});
+
+test("a PR card's row whose key names no repository opens the page, whatever the setting", async () => {
+  for (const on of [false, true]) {
+    const went: { item?: string }[] = []; choose(on);
+    const card = createElement(PrsCard, { title: "Ready to review", blocks: [{ type: "prs", keys: ["an old key"] }], theme, compact: false, deps: { openPrs: (p: object) => { went.push(p); } } } as never);
+    try { await surface(async r => { await press(r.root.findAll(n => n.props.accessibilityRole === "link" && typeof n.props.onPress === "function" && /an old key/.test(String(n.props.accessibilityLabel)))[0], "the row"); assert.equal(went[0]?.item, "an old key"); }, card); }
+    finally { choose(true); }
+  }
+});
+
+test("a PR link on screen says where a press goes as the setting is now", async () => {
+  const { PrLinkButton } = await import("../client/kit");
+  const { Card } = { Card: (await import("../client/card-blocks")).BlockView };
+  const files = createElement(Card, { block: { type: "files", items: [{ url: URL_OF(142), label: "The change" }] }, ctx: { theme, compact: false, width: 600, workspaceId: w.id } } as never);
+  await surface(async r => {
+    const hints = () => ["Open #142", "The change"].map(l => r.root.findAll(n => typeof n.type === "string" && n.props.accessibilityLabel === l)[0]?.props.accessibilityHint);
+    const beside = "Opens it beside this view";
+    assert.deepEqual(hints(), [beside, beside]);
+    await act(async () => { choose(false); });
+    assert.equal(hints()[0], "Opens it in Pull requests; hover to preview"); assert.match(String(hints()[1]), /in your browser$/);
+    await act(async () => { choose(true); });
+    assert.deepEqual(hints(), [beside, beside]);
+  }, createElement("View", null, createElement(PrLinkButton, { link: { url: URL_OF(142), number: 142, ref: "#142", label: "Open #142" }, theme }), files));
+});
+
 test("Open full page goes to the Pull requests page, and the panel closes behind it", async () => {
   await surface(async (r, pages) => {
     await pressLink(r, /#142/);
@@ -302,5 +338,6 @@ test("floating, the panel stands beside the surface it was opened from, never ov
   const sidebar = { left: 0, right: 320 };
   assert.ok(floatPlace([sidebar, page], 1440).left >= sidebar.right, "right of the sidebar");
   const only = floatPlace([{ left: 200, right: 700 }], 900);
+  assert.equal(floatPlace([], 10).width, 0, "never less than nothing, in a view as good as gone");
   assert.ok(only.left >= 8 && only.left + only.width <= 900, "with no room beside it, inside the window");
 });
