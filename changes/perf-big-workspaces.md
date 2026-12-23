@@ -1,1 +1,1 @@
-- On a big install, Home's live updates send only what changed, so the app does far less work while agents are busy.
+- On a big install, Home's live updates send only what changed, so much less data reaches the app.
