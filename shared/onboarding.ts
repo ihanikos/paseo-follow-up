@@ -376,8 +376,8 @@ export const CHOICE_WRITES = {
 } as const;
 
 /**
- * Setup's Updates row (invariant 435) shows the mode updates run in now: a saved choice, or the install's default (a
- * fresh install installs automatically, `defaultMode` in index.server.ts). Changing it saves through set-updates at
+ * Setup's Updates row (invariant 435) shows the mode updates run in now: a saved choice, or the default, Tell me first,
+ * on every install (invariant 1260; `settingsOf` in server/updates.ts). Changing it saves through set-updates at
  * once; Finish saves what the row shows when nothing was saved yet, so the choice is on record. Skip and Close save
  * nothing: the default keeps applying, never a silent write.
  */

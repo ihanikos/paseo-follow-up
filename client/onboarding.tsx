@@ -8,6 +8,7 @@ import { useRoutedRpc as useRpc } from "./fleet";
 import { useOptimisticSetting } from "./optimistic-setting";
 import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { switchLine } from "../shared/updates";
 import { followSettingsRpc, onboardingChecksRpc, setFollowSettingsRpc, setOnboardingRpc, setUpdatesRpc, updatesRpc } from "../shared/contracts";
 import { BRIEF_NUDGE_SETUP_HINT, displayPreferences, trustBypassEnabled } from "../shared/display";
 import { QUESTION_MODES, QUESTION_MODE_RULES, questionPreferences, type QuestionMode } from "../shared/questions";
@@ -395,7 +396,7 @@ function ChooseStep({ theme, compact, held, install, updates }: { theme: Theme; 
           hint={`${ROLE_INFO.about.does} ${ROLE_COST.about}`}
           onChange={v => summaries.set(v)} />
         <ChoiceRow theme={theme} compact={compact} label="Updates" value={mode}
-          hint={mode === "auto" ? "New versions install on their own when no agent is busy. Checked about every 6 hours." : mode === "off" ? "Follow-up doesn't check for new versions." : "Follow-up says when a new version is out, and you install it."}
+          hint={[mode === "auto" ? "New versions install on their own when no agent is busy. Checked about every 6 hours." : mode === "off" ? "Follow-up doesn't check for new versions." : "Follow-up says when a new version is out, and you install it.", mode && mode !== "off" ? switchLine(updates.data?.installKind) : null].filter(Boolean).join(" ")}
           options={updateOptions} onChange={m => { if (m !== "off") updateMode.mutate(m); }} />
       </Panel>
     </View>

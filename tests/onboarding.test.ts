@@ -326,6 +326,7 @@ test("the Updates choice is explicit (invariant 436): Finish saves the mode show
   assert.equal(finishSavesUpdates(null), false, "unknown: write nothing");
   assert.equal(updatesViewSchema.shape.modeChosen.parse(undefined), false, "an older host reads as not chosen");
   const flow = await readFile(new URL("../client/onboarding.tsx", import.meta.url), "utf8");
+  assert.match(flow, /switchLine\(updates\.data\?\.installKind\)/, "a plugin-list copy reads what the first update changes where it turns automatic on");
   // Only Finish writes the mode, through set-updates' RPC; the host's onboarding action writes no other setting.
   assert.match(flow, /finishSavesUpdates\(/);
   assert.match(flow, /label: "Install automatically"[\s\S]{0,200}label: "Tell me first"/);

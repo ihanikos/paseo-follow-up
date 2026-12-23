@@ -26,6 +26,15 @@ Follow-up is organised around your attention instead. The work comes to you, in 
 
 It never merges, requests reviewers, archives, answers a question for you or wakes a resting agent on its own.
 
+## Updates
+
+Follow-up tells you when a new version is out, and you install it. It never updates on its own unless you
+turn on Install automatically, in setup or in Settings → General. Off there stops the regular checks.
+
+If you installed from Paseo's plugin list, the first update moves Follow-up to npm, so later versions don't wait for the
+list's review. Your settings and data stay. Each version's npm provenance and hash are checked before it installs, and
+Follow-up goes back to the old version if the new one fails.
+
 ## Requirements
 
 You need Paseo 0.15 or later and Node 22+ on the machine Paseo runs on. A signed-in GitHub CLI there is optional and

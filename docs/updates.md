@@ -30,11 +30,12 @@ Updates part of Settings → General (`UpdatesSections` in `client/updates.tsx`)
 
 ## Defaults and modes
 
-- A fresh install defaults to Install automatically. Setup's Choose page shows the mode in effect (Install
-  automatically or Tell me first), and Finish saves what it shows through `follow.set-updates` only when no mode is
-  saved yet (`finishSavesUpdates`; the updates view's `modeChosen`). Skip and Close save nothing, so the default keeps
-  applying.
-- An existing install defaults to Tell me, and its setup never writes a mode it didn't pick.
+- With no saved mode every install is on Tell me: fresh or existing, from npm or from Paseo's plugin list. Only a saved
+  `auto` ever installs on its own (invariant 1260, `only-a-saved-choice-installs-updates`; `settingsOf` in
+  `server/updates.ts` holds the one default), and a saved choice is never changed.
+- Setup's Choose page shows the mode in effect, so it starts on Tell me first; one click turns Install automatically on.
+  Finish saves what it shows through `follow.set-updates` only when no mode is saved yet (`finishSavesUpdates`; the
+  updates view's `modeChosen`). Skip and Close save nothing, so Tell me keeps applying.
 - Off means no scheduled checks and no check when Settings opens. Check now still works.
 - Home's available-update line follows `update-notice-every-stable`: major, minor and patch releases count;
   prereleases, first installs, downgrades, Install automatically and Off stay quiet. Dismissal is per version.
@@ -70,8 +71,9 @@ the reviewed registry pin"), and `paseo plugin install` refuses an id that is al
   from npm (Update history shows it).
 - Going back (probation failed, a different artifact, npm failing after the remove) removes what's there, restores
   the settings and reinstalls from the same registry (`registrySources`), else `npm:paseo-follow-up@<from>`.
-- Settings → General says once, under the status card, what installing changes (`sourceLine`); after the switch the
-  install is npm and the line is gone. `copyCommand` for a registry install reinstalls from npm, since `--version` is
+- Every place the developer installs an update or turns automatic on says what the first update changes (`switchLine`):
+  Settings → General under the status card (`sourceLine`), setup's Updates row, Home's notice and the Hosts card's row.
+  After the switch the install is npm and the line is gone. `copyCommand` for a registry install reinstalls from npm, since `--version` is
   refused. `npm run test:registry-updates` proves it end to end in an isolated daemon.
 
 ## Installing

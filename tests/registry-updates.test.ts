@@ -16,7 +16,7 @@ import { EMPTY_SNAPSHOT, type RegistrySnapshot } from "../server/update-registry
 import { run } from "../server/update-watchdog.mjs";
 import type { UpdatesFile } from "../server/updates";
 import type { InstallKind } from "../shared/changelog";
-import { REINSTALL_COMMAND, copyCommand, generalSummary, selfUpdates, sourceLine, statusCopy, updatesDisabledHint, type UpdatesView } from "../shared/updates";
+import { REINSTALL_COMMAND, copyCommand, generalSummary, selfUpdates, sourceLine, statusCopy, switchLine, updatesDisabledHint, type UpdatesView } from "../shared/updates";
 
 const INTEGRITY = "sha512-kM/c8bZm2HxcQQMwaiSMYCyjq+HTquHiLEbam/EyTedfZ9H+os1VcSNtQecqKxvKA/LyO+rOzm8ShRSOSy/QVQ==";
 const REGISTRY = { url: "https://plugins.example.test", id: "acme/follow-up" };
@@ -110,6 +110,8 @@ test("468: the registry install's status card is the npm one, and one line says 
   assert.match(line ?? "", /npm/);
   assert.match(line ?? "", /settings and data stay/);
   assert.equal(sourceLine(view("npm")), null, "an npm install has nothing to explain");
+  assert.match(switchLine("registry") ?? "", /^This copy came from Paseo's plugin list\. The first update switches it to npm, so later versions don't wait for the list's review\.$/);
+  for (const k of ["npm", "git", "directory", "unknown", undefined] as const) assert.equal(switchLine(k), null, String(k));
   assert.equal(copyCommand("3.1.0", "registry"), "paseo plugin remove follow-up && paseo plugin install npm:paseo-follow-up@3.1.0", "Paseo refuses --version for a registry install");
   assert.equal(copyCommand("3.1.0"), "paseo plugin update follow-up --version 3.1.0");
   for (const k of ["registry", "npm"] as const) assert.doesNotMatch(JSON.stringify(statusCopy(view(k), 0)), /checkout/, `${k}: never the checkout text`);

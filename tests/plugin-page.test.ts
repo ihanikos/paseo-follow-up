@@ -10,7 +10,8 @@ import { resolve } from "node:path";
  * file names or internals (the full data statement is docs/data-access.md).
  */
 const read = (f: string) => readFile(resolve(f), "utf8");
-const MAX_WORDS = 450;
+// Raised 2026-12-23: the plugin registry's review asked for a part on updates.
+const MAX_WORDS = 550;
 
 test("one description, the same in package.json and paseo-plugin.json, opening with README's line", async () => {
   const pkg = JSON.parse(await read("package.json")).description as string;
@@ -29,6 +30,8 @@ test("OVERVIEW.md is short, opens with README's line and has no release labels, 
   assert.ok(words <= MAX_WORDS, `OVERVIEW.md has ${words} words; the plugin page stays under ${MAX_WORDS}`);
   const opening = /^\*\*(.+?)\*\*\s*$/m.exec(await read("README.md"))?.[1];
   assert.ok(opening && text.includes(opening), "OVERVIEW says what README's opening says");
+  assert.match(text, /^## Updates$/m, "how updates work, which the registry's review asked for");
+  for (const said of [/tells you when a new version is out/, /never updates on its own unless you\s+turn on Install automatically/, /moves Follow-up to npm/, /provenance and hash/, /goes back to the old version/, /Off there stops/]) assert.match(text, said);
   const lines = prose.split("\n");
   const bad = (re: RegExp) => lines.filter(l => re.test(l)).map(l => l.trim().slice(0, 120));
   assert.deepEqual(bad(/\(\s*v?\d+(\.\d+)+[^)]*\)|\bv?\d+\.\d+\.\d+-(beta|rc|alpha)\b/i), [], "no version-tagged labels such as (1.4 beta)");

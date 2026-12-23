@@ -6,7 +6,8 @@ import { Updater, type InstallJob } from "../server/updater";
 import { EMPTY_SNAPSHOT, type CheckReason, type RegistrySnapshot } from "../server/update-registry";
 import { integrityHex, judgeStatement, checkProvenance } from "../server/update-provenance";
 import { run } from "../server/update-watchdog.mjs";
-import type { UpdatesFile } from "../server/updates";
+import { settingsOf, type UpdatesFile } from "../server/updates";
+import { updatesAdapter } from "../server/settings-sync";
 import type { Busy } from "../shared/update-policy";
 import type { Provenance } from "../server/update-provenance";
 import { updatePhaseViolations } from "../shared/status-invariants";
@@ -16,7 +17,7 @@ import { fileTempDir } from "./support/store-temp-dir";
 const INTEGRITY = "sha512-kM/c8bZm2HxcQQMwaiSMYCyjq+HTquHiLEbam/EyTedfZ9H+os1VcSNtQecqKxvKA/LyO+rOzm8ShRSOSy/QVQ==";
 const HEX = "90cfdcf1b666d87c5c4103306a248c602ca3abe1d3aae1e22c46da9bf1324de75f67d1fea2cd5571236d41e72a2b1bca03f2f23beacece6f1285148e4b2fd055";
 
-async function rig(o: { file?: UpdatesFile; installed?: string; tags?: Record<string, string>; versions?: string[]; trust?: (v: string) => Provenance; busy?: Busy[]; kind?: "npm" | "git"; checkError?: string; onChecked?: (r: { ok: boolean; error: string | null; nextAt: number }) => void } = {}) {
+async function rig(o: { file?: UpdatesFile; installed?: string; tags?: Record<string, string>; versions?: string[]; trust?: (v: string) => Provenance; busy?: Busy[]; kind?: "npm" | "registry" | "git"; checkError?: string; onChecked?: (r: { ok: boolean; error: string | null; nextAt: number }) => void } = {}) {
   const directory = fileTempDir("updater-");
   let file: UpdatesFile = o.file ?? {};
   let now = 1_000_000_000_000;
@@ -50,6 +51,50 @@ async function rig(o: { file?: UpdatesFile; installed?: string; tags?: Record<st
     log: (event: Record<string, unknown>) => appendFile(join(directory, "updates.jsonl"), `${JSON.stringify({ at: now, from: "1.4.0-beta.23", to: "1.4.0-beta.24", ...event })}\n`),
   };
 }
+
+// only-a-saved-choice-installs-updates (invariant 1260): 2026-12-23, the plugin registry's review: a fresh install from
+// Paseo's list switched itself to a newer npm version without asking, because an unsaved mode fell back to `auto`.
+test("only a saved Install automatically installs unattended, whatever else is on file", async () => {
+  const waiting = { version: "1.0.2", since: 1, manual: false, lastBusyAt: null };
+  const files: UpdatesFile[] = [{}, { channel: "stable" }, { channel: "beta" }, { enable_whats_new: false, dismissed: ["x"] },
+    // What a release whose default was `auto` left behind: an update already waiting, and no saved choice.
+    { ready: waiting }, { mode: "notify", ready: waiting }, { mode: "off", ready: waiting },
+    // A mode this version doesn't know is no yes.
+    { mode: "always" as never }];
+  const day = 24 * 3_600_000;
+  const run = async (kind: "npm" | "registry", file: UpdatesFile) => {
+    const r = await rig({ kind, file, installed: "1.0.1", tags: { latest: "1.0.2", beta: "1.0.2" }, versions: ["1.0.1", "1.0.2"] });
+    await r.updater.start();
+    for (const reason of ["scheduled", "settings", "manual"] as const) await r.updater.check(reason);
+    // Quiet for longer than any window, with turns ending in between.
+    for (const ms of [10 * 60_000, day, day]) { r.advance(ms); r.updater.activity(); await r.updater.evaluate(); await r.updater.evaluate(); }
+    const view = await r.updater.view();
+    r.updater.stop();
+    return { spawned: r.spawned.length, view };
+  };
+  for (const kind of ["npm", "registry"] as const) {
+    for (const file of files) {
+      const { spawned, view } = await run(kind, file);
+      assert.equal(spawned, 0, `${kind} ${JSON.stringify(file)}: nothing installs`);
+      assert.equal(view.phase.kind, "available", `${kind} ${JSON.stringify(file)}: it is offered`);
+      if (!file.mode) { assert.equal(view.mode, "notify"); assert.equal(view.modeChosen, false); assert.equal(view.notice?.kind, "available", "Home tells"); }
+    }
+    assert.equal((await run(kind, { mode: "auto" })).spawned, 1, `${kind}: a saved auto installs`);
+  }
+});
+
+test("only-a-saved-choice-installs-updates: one default, and no way to hand the updater another", async () => {
+  assert.equal(settingsOf({}, "1.0.0").mode, "notify");
+  assert.equal(settingsOf.length, 2, "no fallback mode to pass in");
+  const server = await readFile(new URL("../index.server.ts", import.meta.url), "utf8");
+  const built = /new Updater\(\{[\s\S]*?\n  \}\);/.exec(server)?.[0];
+  assert.ok(built, "the updater's construction");
+  assert.doesNotMatch(built, /[mM]ode\b|"auto"/, "the server hands the updater no mode");
+  assert.equal(server.match(/updater\.setSettings\(/g)?.length, 2, "a mode is written by follow.set-updates and settings sync alone");
+  // Sync copies saved choices between hosts, never a host's default.
+  const read = await updatesAdapter({ read: async () => ({}), write: async () => undefined, set: async () => undefined }).read();
+  assert.deepEqual(Object.values(read).filter(v => v !== undefined), []);
+});
 
 test("Off: no scheduled or Settings checks; Check now still asks npm", async () => {
   const r = await rig({ file: { mode: "off" } });

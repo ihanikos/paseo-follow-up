@@ -191,9 +191,11 @@ Your agents can do anything you can click in Follow-up, after showing you a plan
 
 ## Updates and What's new
 
-Follow-up updates itself when nothing is busy, and rolls back if an update fails. With Updates set to **Tell me**,
-Home says when any newer stable version is available, including minor and patch releases. On the Beta channel, betas
-show only in Settings → General.
+Follow-up tells you when a new version is out, and you install it with one click. Home says when any newer stable version
+is available, including minor and patch releases; on the Beta channel, betas show only in Settings → General. To have
+new versions install on their own when nothing is busy, turn on **Install automatically** in setup or in Settings →
+General; nothing installs on its own until you do. **Off** stops the regular checks. Either way, Follow-up checks each
+version's npm provenance and hash first, and rolls back if an update fails.
 
 After an update that brings new release notes, Follow-up shows **What's new** once: every version's changes in one
 scroll, newest first, each with its date and an **Installed** tag on the one you run. Scroll down for older versions;
@@ -235,7 +237,7 @@ never posts anything.
 
 Settings (the gear on Home, or ⌘K → **Follow-up: settings**) has seven categories:
 
-- General: updates (Install automatically, Tell me or Off; Stable or Beta), setup, and the release notes.
+- General: updates (Tell me, Install automatically or Off; Stable or Beta), setup, and the release notes.
 - Following: which projects and workspaces Follow-up follows, auto-send, how each repository ships PRs (GitHub or
   Graphite, the merge method, how agents handle review comments: fix and reply, fix only so people write every GitHub comment, or off), and Trust bypass for permission prompts.
 - Reviewers: who **Add reviewers** asks, with a default for every repository and a list per repository.
