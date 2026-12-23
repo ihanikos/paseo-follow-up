@@ -80,7 +80,7 @@ export function openPrBeside(target: PrLinkTarget): boolean {
   if (!prsBesideNow()) return false;
   if (takenByPane(target.key)) return true;
   const label = `${changeNoun([target.repo]).One} ${refOf(target.repo, target.number)}`;
-  return openPanel({ key: target.key, label, draw: p => <PrPanel key={target.key} target={target} {...p} /> });
+  return openPanel({ label, draw: p => <PrPanel key={target.key} target={target} {...p} /> });
 }
 
 // ---------- the hover (invariant 461) ----------

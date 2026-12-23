@@ -858,20 +858,27 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   and focus stay: docked and floating inside the view are one element, both ways. A panel in a `Layer` is elsewhere in the
   document, where a move would start it over, so it floats until it closes, also when its surface gets room to dock
   (`arrange`). A PR followed from the open one takes its place where it stands; one pressed anywhere else is placed anew,
-  beside what it was pressed in, in the same box. The open one pressed again keeps its place, tab, scroll and draft, and
-  closing then returns to that press (`press` of `PrSheet`: its owner's state, new for each press). Beside the view or a
-  sheet is settled as a PR opens and holds until it closes, whatever width the window gets. One followed in a sheet whose window has room by then opens beside the view. Each
+  beside what it was pressed in, in the same box. The open one pressed again in the same view keeps its tab, scroll and
+  draft, and closing then returns to that press (`press` of `PrSheet`: its owner's state, new for each press). Pressed in
+  another view (a second chat card, whose panel is elsewhere in the document) it starts over there; only its unsent words
+  are kept. Beside the view or a sheet is settled at the press and holds whatever width the window gets. Across 768 px
+  Paseo builds the view anew: a workspace's PR sheet is kept with the view (`useKept`, invariant 184) and opens again in
+  the new one, from its start, so a surface that is unmounted tells the sheet's owner only once it had the time to go with
+  it (`dropPanel`'s `gone`). A PR opened from a link has no such owner and closes. One followed in a sheet whose window has room by then opens beside the view. Each
   takes the focus, and closing gives it back to the last thing pressed outside the panel. A key pressed in the panel never reaches
-  the view's own keys behind it; `C` on selected description text works there as in the pane. An Esc pressed with the panel
-  on top is the panel's, keydown and keyup: a recording, an input method or a field in the panel uses it, else it closes
-  the panel, and nothing behind the panel hears it. A menu, a link's preview or a picture over the panel has it first. From the composer pill, Esc also closes the pill's popover: Paseo's app takes that
+  the view's own keys behind it; `C` on selected description text works there as in the pane. Esc goes to
+  what is being typed or recorded, in the panel or behind it, so someone who writes in the reply box beside the PR keeps
+  both; anywhere else it closes the panel. One pressed in the panel, or that closed it, is the panel's whole, keydown and
+  keyup, and nothing behind it hears it. A menu, a link's preview or a picture over the panel has it first. From the composer pill, Esc also closes the pill's popover: Paseo's app takes that
   key before a plugin can.
 
   The panel is one history entry, a copy of the current one, and the page has one panel: every host's copy of Follow-up
-  shares that state (`Symbol.for("paseo-follow-up.pr-panel")`), so another copy's panel ends when one opens. The entry
-  lives as long as its panel: closing goes back over it at once, and one whose view went away (`dropPanel`) goes when the
-  page next stands on it (`leaveStale`): a moment later when no other screen opened, else on the Back to it. So leaving
-  never undoes a navigation, and coming back takes one Back.
+  shares that state (`Symbol.for("paseo-follow-up.pr-panel")`), so another copy's panel ends when one opens. Closing
+  goes back over it at once. One that outlived its panel (its view went away, or it was closed on another screen) goes when
+  the page next stands on it (`leaveStale`): a moment later when no other screen opened, else on the Back to it. So leaving
+  never undoes a navigation, and coming back takes one Back. Two rare cases still cost one Back that shows nothing new: a
+  page reloaded with a PR open, and a second browser Forward onto a closed one's entry. The first knows nothing of the
+  panel any more, and skipping the second each time would also block Forward to the screen after it.
 
   Its reads and writes (description, threads, replies, review, patches, images) go to the host whose workspace tracks
   the PR, else to the Assistant's host (`prOwnerRpc`, `client/prs-fleet.tsx`; the Pull requests page's own owner comes

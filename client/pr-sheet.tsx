@@ -157,7 +157,7 @@ export function PrSheet({ workspace: w, prKey, intent, press, theme, compact, br
   if (slot.beside) return null;
   // One that opened in a small window keeps that dialog when the window gets wider.
   const wide = compact || slot.own ? null : prSheetWidth(win.width);
-  if (wide) return <WideDialog theme={theme} title={title} icon={icon} open={!!pr} onClose={slot.close} width={wide} contentContainerStyle={{ padding: 20, gap: 14 }}
+  if (wide) return <WideDialog theme={theme} title={title} icon={icon} open={!!pr} onClose={onClose} width={wide} contentContainerStyle={{ padding: 20, gap: 14 }}
     footer={pr && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 12, borderTopWidth: 1, borderTopColor: c.border, marginHorizontal: 20, paddingBottom: 20 }}>
       <PrLinks workspace={w} pr={pr} theme={theme} compact={false} onLeave={onClose} />
     </View>}>
