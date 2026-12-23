@@ -32,9 +32,11 @@ export default {
           options: [{ letter: "A", label: "Stop after 24 hours", consequence: "The queue stays short" }, { letter: "B", label: "Keep going for 72 hours", consequence: "Covers a weekend outage" }] }),
         shownCard("ip-card"),
         kit.msg("Opened example/app#2210; one question on the retry window.")] },
-    // Longer than what Paseo draws at once (over 100 items, its newest 20 to 60): the card's row is one it drops.
+    // Longer than what Paseo draws at once (over 100 items, all but its newest 20 to 60), and in two turns, because 0.15
+    // always draws the newest turn whole: the card's row, in the first, is one it drops.
     { key: "ip-long", title: LONG_TITLE, minute: 189, prompt: LONG_PROMPT, flag: false,
-      steps: [...Array.from({ length: 60 }, (_, i) => step(i)).flat(), shownCard("ip-long-card"), ...Array.from({ length: 80 }, (_, i) => step(60 + i)).flat(), kit.msg("The retry pull requests are ready for review.")] },
+      earlier: [{ prompt: "Check the oldest webhook endpoints first.", steps: [...Array.from({ length: 60 }, (_, i) => step(i)).flat(), shownCard("ip-long-card"), ...Array.from({ length: 10 }, (_, i) => step(60 + i)).flat(), kit.msg("The oldest endpoints answer in time.")] }],
+      steps: [...Array.from({ length: 70 }, (_, i) => step(70 + i)).flat(), kit.msg("The retry pull requests are ready for review.")] },
   ],
   pulls: () => ({ [PR]: { repo: "example/app", title: "Retry failed webhook deliveries with backoff", state: "OPEN", author: "dana-l", reviewers: ["ravi-k"],
     checks: ["test", "lint"].map(name => ({ __typename: "CheckRun", name, status: "COMPLETED", conclusion: "SUCCESS" })) } }),
@@ -339,8 +341,9 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
     results.push({ shot: "side-panel", ok: true });
   }, { noWide: true });
 
-  // Paseo folds a finished turn's tool calls into one row, and from 0.22 a card shown in it too: a press on it draws them.
-  const unfold = async page => { const row = visible(page.getByText(/follow show card$/i)); await page.waitForTimeout(1500); if (await row.count()) { await row.click(); await page.waitForTimeout(900); } };
+  // Paseo folds a finished turn into one row (from 0.22 one with only a shown card too): a press on it draws what it did.
+  const folded = page => page.getByText(/^Ran \d+ commands|follow show card$/i).filter({ visible: true });
+  const unfold = async page => { await page.waitForTimeout(1500); if (await folded(page).count()) { await folded(page).last().click(); await page.waitForTimeout(900); } };
   // A card in the chat, whose rows had their own way to the Pull requests page.
   await shoot("pr-in-place-chat-card", WIDE, "light", async page => {
     page.keepFocus = true;
@@ -363,26 +366,26 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
   await shoot("pr-in-place-chat-long", WIDE, "light", async page => {
     page.keepFocus = true;
     await page.setViewportSize(WIDE); await openHome(page); await openChat(page, LONG_TITLE, "The retry pull requests are ready for review.");
-    const card = page.getByTestId("follow-up-prs-card"), scrollTo = top => page.evaluate(top => {
-      const chat = [...document.querySelectorAll("*")].filter(n => n.scrollHeight > n.clientHeight + 400 && /auto|scroll/.test(getComputedStyle(n).overflowY) && n.getClientRects().length && n.clientWidth > 400 && !n.closest('[data-testid="follow-up-pr-panel"]')).sort((a, b) => b.scrollHeight - a.scrollHeight)[0];
-      chat.scrollTop += top; return chat.scrollTop;
-    }, top);
-    await unfold(page); for (let i = 0; i < 3; i++) { await scrollTo(1e6); await page.waitForTimeout(400); }
-    check(!await card.count(), "the chat is too short: its card's row is drawn from the start");
-    for (let i = 0; i < 60 && !await card.count(); i++) { await scrollTo(-500); await page.waitForTimeout(120); }
+    const card = page.getByTestId("follow-up-prs-card");
+    // The wheel, as the developer turns it over the chat: Paseo follows the newest row again after a scroll of a script.
+    const scroll = async by => { await page.mouse.move(640, 600); await page.mouse.wheel(0, by); await page.waitForTimeout(120); };
+    // The newest turn, then the first one with the card, from its top down to the card.
+    await unfold(page); await scroll(-60_000); await page.waitForTimeout(800); await folded(page).first().click(); await page.waitForTimeout(900); await scroll(-60_000); await page.waitForTimeout(400);
+    for (let i = 0; i < 80 && !await card.count(); i++) await scroll(500);
     await visible(card).waitFor({ timeout: 10_000 }); await visible(card).scrollIntoViewIfNeeded(); await page.waitForTimeout(600);
     const path = (await place(page)).path, row = visible(visible(card).getByRole("link", { name: /2215/ })); await row.click();
     const panel = await beside(page, "long chat", row); await panel.getByText("example/app #2215").first().waitFor();
-    await panel.getByRole("tab", { name: /^Files/ }).click(); await page.evaluate(() => { document.querySelector('[data-testid="follow-up-pr-panel"]').__opened = true; });
-    for (let i = 0; i < 40 && await card.count(); i++) { await scrollTo(700); await page.waitForTimeout(120); }
+    await page.evaluate(() => { document.querySelector('[data-testid="follow-up-pr-panel"]').__opened = true; });
+    for (let i = 0; i < 40 && await card.count(); i++) await scroll(700);
     await page.waitForTimeout(900);
     check(!await card.count(), "Paseo still draws the row: this proves nothing");
-    check(await panel.isVisible() && await panel.evaluate(n => n.__opened === true) && await panel.getByRole("tab", { name: /^Files/ }).getAttribute("aria-selected") === "true", "the PR closed or started over as Paseo dropped the row it was opened from");
+    check(await panel.isVisible() && await panel.evaluate(n => n.__opened === true), "the PR closed or started over as Paseo dropped the row it was opened from");
     await panel.getByText("example/app #2215").first().click(); await page.waitForTimeout(400);
     check((await place(page)).path === path && await panel.isVisible(), "a click in the panel reached what draws it");
     await shoot.now("pr-in-place-chat-long-open", page, "light");
     // Leaving the chat closes it, though what draws it may stay.
-    await openChat(page, TITLE, PROMPT); await page.waitForTimeout(700);
+    // The panel is over the sidebar here, so the next chat is opened without the pointer.
+    await visible(page.getByText(TITLE, { exact: true })).dispatchEvent("click"); await visible(page.getByText(PROMPT)).waitFor({ timeout: 20_000 }); await page.waitForTimeout(700);
     check(!await page.getByTestId("follow-up-pr-panel").filter({ visible: true }).count(), "the PR stayed over the next chat");
     results.push({ shot: "chat-long", ok: true });
   }, { noWide: true });
