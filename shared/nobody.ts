@@ -1,7 +1,7 @@
 import { clipText } from "./clip-text";
 import { HAND_LABEL, HAND_SOURCE, effectiveStrength, noteWho, type CompassNote, type CompassSettings, type CompassSource } from "./compass";
 import { dueWords } from "./brief-since";
-import { isWorkday, priorityName, zoned, issueId, issueOrg, mayBeSame, refsOf, type Clock, type RaisedNeed } from "./linear-queue";
+import { isWorkday, priorityName, zoned, issueId, issueOrg, issueUrlIn, mayBeSame, refsOf, type Clock, type RaisedNeed } from "./linear-queue";
 
 /**
  * "Nobody's on it" (invariant nobody-s-on-it-is-needs-you, amended 86): a raised Linear issue and an urgent Compass ask
@@ -49,10 +49,8 @@ export function workdaysUntil(until: string, now: number, clock: Clock): number 
 }
 
 /** The link to the note's own issue, when its source or quote gives one: which organization's it is. */
-export function noteIssueUrl(n: Pick<CompassNote, "link" | "quote" | "match">): string | null {
-  const key = n.match.issue?.toUpperCase();
-  return key ? `${n.link ?? ""} ${n.quote ?? ""}`.match(/https?:\/\/[^/\s]+\/[^/\s]+\/issue\/[A-Za-z0-9]+-\d+/g)?.find(u => u.toUpperCase().endsWith(`/${key}`)) ?? null : null;
-}
+export const noteIssueUrl = (n: Pick<CompassNote, "link" | "quote" | "match">): string | null =>
+  n.match.issue ? issueUrlIn(`${n.link ?? ""} ${n.quote ?? ""}`, n.match.issue) : null;
 
 /** "Thu", "tomorrow", "Nov 30": a note's date as a line says it. */
 const untilWord = (until: string, now: number, clock: Clock) => dueWords(until, now, clock.timeZone);
@@ -78,7 +76,7 @@ export function whyText(n: Pick<CompassNote, "by" | "what" | "quote" | "until" |
  * `routing.urgentStrength`, and the note's date is within `routing.urgentWithinWorkdays` workdays. `off`: none at all.
  */
 export function suggestions(notes: readonly CompassNote[], settings: Pick<CompassSettings, "sources" | "routing" | "expiry">, ctx: {
-  now: number; clock: Clock; taken: (key: string) => boolean; removed: ReadonlySet<string>;
+  now: number; clock: Clock; taken: (key: string, url: string | null) => boolean; removed: ReadonlySet<string>;
   issue?: (key: string) => { title: string; url: string | null } | null;
 }): Suggestion[] {
   if (settings.routing.suggestions === "off") return [];
@@ -91,7 +89,7 @@ export function suggestions(notes: readonly CompassNote[], settings: Pick<Compas
   const best = new Map<string, CompassNote>();
   for (const n of notes) {
     const key = n.match.issue?.toUpperCase();
-    if (n.state !== "live" || !key || n.match.workspace || ctx.removed.has(n.id) || ctx.taken(key)) continue;
+    if (n.state !== "live" || !key || n.match.workspace || ctx.removed.has(n.id) || ctx.taken(key, urlOf(n))) continue;
     if (n.source !== HAND_SOURCE && !sources.get(n.source)?.enabled) continue;
     const id = ref({ key, url: urlOf(n) });
     const was = best.get(id);

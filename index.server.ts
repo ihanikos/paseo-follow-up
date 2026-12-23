@@ -207,7 +207,7 @@ import { BriefTimeline } from "./server/brief-timeline";
 import { DailyMessages, DailyMessageStore, DayTimeline, type MessageGround } from "./server/daily-message";
 import { ASK_CANDIDATES_MAX, DAY_CARD_KIND, DAY_CARD_VERSION, askReplySchema, chatLabel, daySignal, liveDay, sourceErrorLine, withNeeds } from "./shared/daily-message";
 import { sinceBlock } from "./shared/brief-since";
-import { current as currentSweep, queueIssues, zoned } from "./shared/linear-queue";
+import { current as currentSweep, keyOfRef, queueIssues, startOf, zoned } from "./shared/linear-queue";
 import { daemonDirectory, guardPath } from "./server/inbox-directory";
 import { compactionOnly, fileSources, type Sources } from "./server/inbox-classifier";
 import { readInTurn, tookUp } from "./server/turn-answer";
@@ -256,7 +256,7 @@ import type { ChannelId } from "./shared/channel-id";
 import type { Went } from "./server/telegram-decisions";
 import type { BundleRoute, DecisionRow } from "./server/decision-bundle";
 import { TurnsSeen } from "./server/turns-seen";
-import { issueWorkspaces, sourceHolder } from "./shared/issue-workspace";
+import { holderOf as issueHolderOf, issueWorkspaces, sourceHolder } from "./shared/issue-workspace";
 import { accountHold, jobAccount } from "./server/account-room";
 import { currentSummary } from "./shared/about";
 import { RpcTiming } from "./server/rpc-timing";
@@ -747,7 +747,7 @@ export default function contribute(host: PluginServerContext) {
   const governor = new Governor();
   const linkedStore = new LinkedStore(directory);
   const cards = new Cards(new CardsStore(directory), directory);
-  const linked = new LinkedService({ store: linkedStore, sources: liveLinkedSources(), roomForBackground: async () => governor.allowsBackground(),
+  const linked = new LinkedService({ store: linkedStore, sources: liveLinkedSources(undefined, { serverOf: async (key, url) => await linearQueue?.serverOf(key, url) ?? null, get: (key, server) => linearIssues.get(key, server) }), roomForBackground: async () => governor.allowsBackground(),
     workspaces: async () => (await store.snapshot()).workspaces,
     titlesChanged: async (titles: TitleIndex) => {
       for (const w of (await store.snapshot()).workspaces) {
@@ -2337,10 +2337,10 @@ export default function contribute(host: PluginServerContext) {
     // "Nobody's on it" is one row per issue: its Remove takes the queue's raise and every Compass ask on it.
     if (issue) {
       // An ask that names only the key stays while another organization's row still shows it.
-      const shared = !undo && issue.includes("/") && !!(await nobodyOnIt())?.needs.some(n => n.key.toUpperCase() === issue.slice(issue.indexOf("/") + 1).toUpperCase() && (n.ref ?? n.key) !== issue);
+      const shared = !undo && issue.includes("/") && !!(await nobodyOnIt())?.needs.some(n => n.key.toUpperCase() === keyOfRef(issue).toUpperCase() && (n.ref ?? n.key) !== issue);
       const asks = await compass?.removeIssue(issue, !!undo, shared).catch(() => 0) ?? 0;
       try { return await linearQueue!.dismissRaise(issue, !!undo); }
-      catch (error) { if (asks) return { name: issue.slice(issue.lastIndexOf("/") + 1).toUpperCase() }; throw error; }
+      catch (error) { if (asks) return { name: keyOfRef(issue).toUpperCase() }; throw error; }
     }
     const out = await store.mutateWorkspace(workspaceId!, w => {
       const r = undo ? undoDismissItem(w, key!, actor) : dismissItem(w, key!, actor, Date.now());
@@ -3977,7 +3977,8 @@ export default function contribute(host: PluginServerContext) {
     return issueWorkspaces({
       workspaces: state.workspaces.map(w => ({ id: w.id, title: w.title, archived: w.archived, enable_tracking: w.enable_tracking, activityAt: latest(w), prs: w.prs })),
       // Every linked item's key (a-source-names-its-own-repo-and-holder): a GitHub issue or a link is held like a Linear key.
-      links: linked.map(([id, l]) => [id, l.items.flatMap(i => i.key ? [i.key] : [])] as const),
+      // Its link says which organization's, unless the link itself was found by the key (`keyed`).
+      links: linked.map(([id, l]) => [id, l.items.filter(i => i.key).map(i => ({ key: i.key, url: i.keyed ? null : i.url }))] as const),
     });
   };
   // New's view of it: each holder with the project it's in (Paseo's directory, cached), for resolveWhere.
@@ -4078,7 +4079,8 @@ export default function contribute(host: PluginServerContext) {
     },
     afterCreate: async (record, source) => {
       if (!record.workspaceId) return;
-      const ref = source.kind === "linear" ? source.key : source.url;
+      // Its link, so the workspace holds that organization's issue and no other one's with the same key.
+      const ref = source.kind === "linear" && source.key ? startOf({ key: source.key, url: source.url }) : source.url;
       if (ref) await linked.link(record.workspaceId, ref, { origin: "manual", by: record.by, title: source.title || null }).catch(() => undefined);
       for (const key of record.also ?? []) await linked.link(record.workspaceId, key, { origin: "manual", by: record.by, title: null }).catch(() => undefined);
       // any-agent-starts-a-workspace: followed whatever the project's default (the developer asked for this one), with the
@@ -4326,7 +4328,7 @@ export default function contribute(host: PluginServerContext) {
       const titles = new Map(linked.map(([id, l]) => [id, l.items.flatMap(i => i.title ? [i.title] : [])]));
       return {
         workspaces: rows.map(w => ({ id: w.workspaceId, title: w.title, summary: aboutFile.entries[w.workspaceId]?.gist ?? null, branch: w.branch, linked: titles.get(w.workspaceId) ?? [], prs: [] })),
-        issueWorkspace: key => holders.get(key.toUpperCase())?.workspaceId ?? null,
+        issueWorkspace: (key, url) => issueHolderOf(holders, key, url)?.workspaceId ?? null,
       };
     },
     // Each reader honours its input's switch in Settings -> Connections (a chat, docs or calendar server turned off isn't read).
