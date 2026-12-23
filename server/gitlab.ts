@@ -734,6 +734,10 @@ export function mineQueries(me: string, since: number) {
 const BLOCKED_BY: Record<string, string> = {
   not_approved: "Needs review", requested_changes: "Changes requested", discussions_not_resolved: "Unresolved threads",
   ci_must_pass: "Pipeline must pass", blocked_status: "Blocked by another merge request", jira_association_missing: "Required checks or rules",
+  // A row GitLab blocks always carries its reason: without one the page reads "Merge status unknown" (`mergeUnknown`).
+  ci_still_running: "Pipeline running", merge_request_blocked: "Blocked by another merge request", status_checks_must_pass: "Status checks must pass",
+  security_policy_violations: "Security policy violations", security_policy_pipeline_check: "Security policy pipeline must pass", commits_status: "No commits to merge",
+  merge_time: "Scheduled to merge later", locked_paths: "Locked paths", locked_lfs_files: "Locked LFS files", title_regex: "Title doesn't match the required format",
 };
 const msOf = (s: unknown) => typeof s === "string" ? Date.parse(s) || 0 : 0;
 /** One GitLab list item as the page's row. `approved`: keys the developer approved; `canMerge`: by repository, unknown is no. */
@@ -769,7 +773,7 @@ export function parseMrRow(mr: Node, host: string, me: string, approved: Readonl
     yourReview: !mine && approved.has(key) ? { state: "approved", at: updatedAt } : null,
     decision: status === "not_approved" ? "required" : status === "requested_changes" ? "changes" : "none",
     checks: { state: status === "ci_still_running" ? "running" : "none", passed: 0, failed: 0, running: 0, failedNames: [] },
-    mergeable, ...(blockedBy ? { blockedBy } : {}), ...(mergeable === "blocked" && !blockedBy && mergeState(mr) === "UNKNOWN" ? { mergeUnknown: true } : {}),
+    mergeable, ...(blockedBy ? { blockedBy } : {}),
     canMerge: canMerge.get(repo) === true,
     autoMerge: !!(mr.merge_when_pipeline_succeeds || mr.auto_merge_enabled), inQueue: false,
     labels: (mr.labels ?? []).map((l: unknown) => typeof l === "string" ? l : String((l as Node)?.name ?? "")).filter(Boolean),
