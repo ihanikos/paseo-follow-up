@@ -844,14 +844,16 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
     width, slides left when it must, and draws the panel at its right (`dockPlace`).
   - **Floating**: a surface with no room of its own (the side panel, a chat card, the pill's popover, the sidebar)
     mounts `PrPanelHost` (every chat row gets one from `withPrPanel`), which draws the panel in a `Layer` beside what
-    was pressed (`floatPlace`), with no dim: the view under it stays live.
+    was pressed (`floatPlace`), with no dim: the view under it stays live. A `KeyboardRoom` too narrow to dock in floats
+    it inside itself, or beside itself in a `Layer` when the window has the room there.
   - **Sheet**: under 760 px, and on a phone, the host's modal over the view.
 
   The view under it never unmounts. Close, Esc and the browser's Back each put back the scrolls the panel's own layout
   moved, leave a scroll the developer made while it was open (also when a PR opened from another surface takes the panel),
   and give focus back to what was pressed. A resize places the panel again without mounting it again, so its tab, scroll
-  and focus stay; only a view that becomes too narrow to dock in starts it over, floating. Esc in a field
-  of the panel stays the field's. From the composer pill, Esc also closes the pill's popover: Paseo's app takes that
+  and focus stay: docked and floating inside the view are one element, both ways. A panel in a `Layer` is elsewhere in the
+  document, where a move would start it over, so it floats until it closes, also when its surface gets room to dock
+  (`arrange`). Esc in a field of the panel stays the field's. From the composer pill, Esc also closes the pill's popover: Paseo's app takes that
   key before a plugin can.
 
   The panel is one history entry, a copy of the current one, and the page has one panel: every host's copy of Follow-up

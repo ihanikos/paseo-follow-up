@@ -138,7 +138,7 @@ type Row = { key: string; section: IndexSection; icon: string; color: string; ti
    * row's hover or focus (client/hover-within.ts), always on touch; right-click and long-press open the same menu.
    */
   res?: { url: string | null; workspaceId: string; pinned: boolean; pin: () => void; unpin: () => void; /** useKept key of its menu sheet on a phone. */ kept: string } };
-type OnChip = (s: ChipRow, chip: RowChip) => void;
+type OnChip = (s: ChipRow, chip: RowChip, e?: unknown) => void;
 
 /** What the view's Needs-you list is built from: the permissions, the brief (folding into its question) and the questions. */
 export const needsExtra = (w: Workspace, parts: Pick<ReaderParts, "permissionCount" | "brief" | "asked">) => ({ permissions: parts.permissionCount, brief: parts.brief?.ask ?? null, questions: allQuestions(w), lite: liteMarks(w), answers: parts.asked });

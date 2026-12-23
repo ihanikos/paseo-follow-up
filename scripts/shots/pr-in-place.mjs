@@ -194,7 +194,38 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
       check(JSON.stringify(now) === JSON.stringify(before), `${width} px reset the panel: ${JSON.stringify({ before, now })}`);
       await beside(page, `resized to ${width}`, about(page));
     }
+    // Too narrow to dock, it floats over the view, still the same panel; and docks again with the room back.
+    const docked = () => page.evaluate(() => { const b = globalThis.__panel.getBoundingClientRect(); return b.right > innerWidth - 2; });
+    check(await docked(), "1440 px did not dock the panel");
+    for (const [width, dock] of [[1100, false], [1440, true]]) {
+      await page.setViewportSize({ ...SHORT, width }); await page.waitForTimeout(500);
+      const now = await state();
+      check(await docked() === dock, `${width} px: the panel is ${dock ? "not docked" : "docked"}`);
+      check(JSON.stringify(now) === JSON.stringify(before), `${width} px reset the panel: ${JSON.stringify({ before, now })}`);
+      if (!dock) await shoot.now("pr-in-place-narrow", page, "light");
+    }
     results.push({ shot: "resized", ok: true });
+  }, { noWide: true });
+
+  // The other way: opened floating in a narrow window, then given the room to dock.
+  await shoot("pr-in-place-widened", { ...SHORT, width: 1100 }, "light", async page => {
+    page.keepFocus = true;
+    await reach(page, { ...SHORT, width: 1100 });
+    await about(page).click(); await panelOf(page).getByText(`example/app #${PR}`).first().waitFor();
+    await panelOf(page).getByRole("tab", { name: /^Files/ }).click(); await page.waitForTimeout(600);
+    const state = () => page.evaluate(() => {
+      const panel = [...document.querySelectorAll('[data-testid="follow-up-pr-panel"]')].find(n => n.getClientRects().length);
+      const same = !globalThis.__panel || globalThis.__panel === panel; globalThis.__panel = panel;
+      return { same, tab: panel.querySelector('[role="tab"][aria-selected="true"]')?.textContent, scrolled: [...panel.querySelectorAll("*")].some(n => n.scrollTop > 0), docked: panel.getBoundingClientRect().right > innerWidth - 2 };
+    });
+    const before = await state();
+    check(/Files/.test(before.tab) && before.scrolled && !before.docked, `the fixture is not floating on its Files tab, scrolled: ${JSON.stringify(before)}`);
+    await page.setViewportSize({ ...SHORT, width: 1440 }); await page.waitForTimeout(500);
+    const now = await state();
+    check(JSON.stringify(now) === JSON.stringify({ ...before, docked: true }), `1440 px reset the panel: ${JSON.stringify({ before, now })}`);
+    await beside(page, "widened", about(page));
+    await page.keyboard.press("Escape"); await panelOf(page).waitFor({ state: "hidden" });
+    results.push({ shot: "widened", ok: true });
   }, { noWide: true });
 
   // Leaving Home with the PR open: the screen the router opens stays, and its Back is Home again.

@@ -469,7 +469,8 @@ PLAYWRIGHT_CORE=<playwright-core dir> CHROMIUM=<chromium binary> ~/paseo-harness
 - **Gallery.** `npm run shots:gallery` (`scripts/gallery-shots.sh`) re-shoots `docs/screenshots/gallery/`: the
   `gallery` set (Home, the decision card, the panel, the pill, the PR sheet, Catch up, Settings, Dispatch, the Assistant asked
   from Home's search, setup, and the sidebar view on 0.16+), desktop light and 390×844 dark, plus What's new, in one run
-  on the global Paseo CLI. Files are named `<surface>-<desktop|phone>-<light|dark>.png`, and
+  on the global Paseo CLI. A second run, on the pinned Paseo, shoots the pull request beside the view (`pr-beside-*`, the
+  `pr-in-place` scene; `-- --shot pr-in-place` runs it with nothing else). Files are named `<surface>-<desktop|phone>-<light|dark>.png`, and
   `scripts/gallery-index.mjs` rewrites `INDEX.md` (what each shows, its size and the commit it was shot at). The
   gallery stays out of the npm package (`package.json` `files` ships only the slides). AGENTS.md has the rule for keeping it current.
 - **Click timing (`--only snappy`).** Times every step in `scripts/snappy/steps.mjs`, from the pointer or key event to the

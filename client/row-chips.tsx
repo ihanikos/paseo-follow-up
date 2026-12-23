@@ -81,11 +81,11 @@ export function useRowChipActions(inbox: InboxStore | null, open: (s: ChipRow) =
   const readServer = useAnswerRead();
   const readAnswer = useReadAnswer();
   const sendBatch = useSendBatch();
-  const self = useRef<(s: ChipRow, chip: RowChip) => void>(() => undefined);
-  const act = useCallback((s: ChipRow, chip: RowChip) => {
+  const self = useRef<(s: ChipRow, chip: RowChip, e?: unknown) => void>(() => undefined);
+  const act = useCallback((s: ChipRow, chip: RowChip, e?: unknown) => {
     const r = s.chips; if (!r) return;
     if (chip.kind === "read") { open(s); return; }
-    if (chip.kind === "openpr") { pressLink(chip.url, () => openLinkQuietly(chip.url, { workspaceId: s.workspaceId })); return; }
+    if (chip.kind === "openpr") { pressLink(chip.url, () => openLinkQuietly(chip.url, { workspaceId: s.workspaceId }), e); return; }
     const k = heldKey(s);
     if (held.get(k)?.state === "holding") return;
     const undone = () => setHeld(k, null);
@@ -160,7 +160,7 @@ function ChipCard({ chip, els, beside, theme }: { chip: Extract<RowChip, { kind:
 }
 
 /** The chip line, under the row's text. */
-export const ChipLine = memo(function ChipLine({ s, theme, layout, onChip, anchor, top: base = 0, above, hover = false }: { s: ChipRow; theme: Theme; layout: Layout; onChip: (s: ChipRow, chip: RowChip) => void;
+export const ChipLine = memo(function ChipLine({ s, theme, layout, onChip, anchor, top: base = 0, above, hover = false }: { s: ChipRow; theme: Theme; layout: Layout; onChip: (s: ChipRow, chip: RowChip, e?: unknown) => void;
   /** The row's element: Read's peek hangs beside it on desktop Home. */
   anchor?: () => unknown;
   /** A cut option shows its whole label (and consequence) on hover or focus (client/line-hover.tsx): every desktop row. */
@@ -262,7 +262,7 @@ export const ChipLine = memo(function ChipLine({ s, theme, layout, onChip, ancho
       const quiet = link || reads;
       const own = chip.kind === "pick" ? elsOf(i) : null;
       const el = <Pressable key={i} ref={own ? ((n: unknown) => { own.row.current = n; }) as never : undefined} {...(own ? { dataSet: { followChip: "" } } as object : {})} accessibilityRole={link ? "link" : "button"} accessibilityLabel={spoken} hitSlop={chipSlop}
-        onPress={e => { const d = (e?.nativeEvent as { detail?: number } | undefined)?.detail; if ((d && d > 1) || !measured) return; if (chip.kind === "read") { read(chip); return; } if (fresh) return; onChip(s, chip); }}
+        onPress={e => { const d = (e?.nativeEvent as { detail?: number } | undefined)?.detail; if ((d && d > 1) || !measured) return; if (chip.kind === "read") { read(chip); return; } if (fresh) return; onChip(s, chip, e); }}
         style={state => ({ ...chipRing((state as { focused?: boolean }).focused, c), flexDirection: "row", alignItems: "center", gap: 5, height, flexShrink: 0, ...(max && !whole ? { maxWidth: max } : {}), // a-whole-label-is-never-capped
           paddingLeft: chip.kind === "pick" ? 3 : quiet ? 4 : touch ? 12 : 9, paddingRight: quiet ? 4 : touch ? 12 : 9, ...(reads ? { marginLeft: touch ? 2 : 4 } : {}), borderRadius: height / 2,
           // A link out is navigation, not an answer: no pill, like the Needs-you card's quiet external-link icon.

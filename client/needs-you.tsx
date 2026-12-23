@@ -139,7 +139,7 @@ export function NeedsYouList({ workspace: w, theme, compact, actions, now = Date
       // The agent said only a person can move it: ask the reviewer again (the PR sheet's reviewers), or hand it back.
       // Only a part of it (one thread waits on the reviewer's call): the developer's first move is to read that part on the PR.
       case "person": if (item.part) return item.pr
-        ? <PrHover url={item.pr.url} browser={() => openLinkQuietly(item.pr!.url, { workspaceId: w.id })}><Button theme={theme} compact={compact} icon="ExternalLink" title={tr("needsYou.needsYou.open", { ref: item.pr.ref })} accessibilityLabel={tr("needsYou.needsYou.openToSee", { ref: item.pr.ref, context: item.detail || item.title })} onPress={() => pressLink(item.pr!.url, () => openLinkQuietly(item.pr!.url, { workspaceId: w.id }))} /></PrHover>
+        ? <PrHover url={item.pr.url} browser={() => openLinkQuietly(item.pr!.url, { workspaceId: w.id })}><Button theme={theme} compact={compact} icon="ExternalLink" title={tr("needsYou.needsYou.open", { ref: item.pr.ref })} accessibilityLabel={tr("needsYou.needsYou.openToSee", { ref: item.pr.ref, context: item.detail || item.title })} onPress={(e?: unknown) => pressLink(item.pr!.url, () => openLinkQuietly(item.pr!.url, { workspaceId: w.id }), e)} /></PrHover>
         : null;
       return item.review && item.prKey && actions.openPr
         ? <Button theme={theme} compact={compact} icon="UserPlus" title={tr("needsYou.needsYou.askForReReview")} accessibilityLabel={tr("needsYou.needsYou.askForAReReview", { title: item.title })} onPress={() => actions.openPr!(item.prKey!, "reviewers")} />
