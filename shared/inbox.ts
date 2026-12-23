@@ -19,6 +19,21 @@ export type Reason = typeof REASONS[number];
 /** Most urgent first. The displayed reason is the first unresolved one in this order. */
 export const reasonRank = (reason: Reason) => REASONS.indexOf(reason);
 
+export type InboxAgent = { id: string; workspaceId: string | null; parentAgentId?: string | null; parentServerId?: string | null };
+
+/** A local parent wins over a stale host label. Only an explicit miss (null), never a failed read
+ * (undefined), can establish that the parent is on another host. */
+export function inboxParent(child: InboxAgent, parent: InboxAgent | null | undefined, localServerId?: string | null): "subagent" | "delegated" | "independent" {
+  if (!child.parentAgentId?.trim() || child.parentAgentId === child.id) return "independent";
+  if (parent?.id === child.parentAgentId) {
+    if (parent.workspaceId === child.workspaceId) return "subagent";
+    return parent.workspaceId ? "delegated" : "independent";
+  }
+  const host = child.parentServerId?.trim();
+  const local = localServerId?.trim();
+  return parent === null && child.workspaceId && host && local && host !== local ? "delegated" : "independent";
+}
+
 const isoSchema = lazySchema(() => z.string());
 export const reasonEntrySchema = lazySchema(() => z.object({ reason: z.enum(REASONS), at: isoSchema, detail: z.string(), dedupeKey: z.string(),
   /** "reviewers" only: the PR it asks about, so the client can withdraw it the moment that PR's repository goes No review. */
@@ -129,6 +144,8 @@ export const emptyInbox = (): InboxState => inboxStateSchema.parse({ version: 1 
 
 export type InboxEvent =
   | { type: "turn_end"; outcome: "completed"; detail: string; delegated?: boolean;
+      /** An explicit ask (including the turn's open questions) needs a row even on a delegated agent. */
+      hasAsk?: boolean;
       /** F7: the agent said there is nothing for the developer (needs_you kind=done), or Paseo still shows it running. No finish flag. */
       quiet?: boolean;
       /** newest-brief-decides: the agent said so itself (needs_you kind=done), not only a still-running turn. */
@@ -390,7 +407,7 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
           break;
         }
         if (!e.enable_finish_flags) break;
-        if (event.delegated && !e.lastTomMessageAt) break;
+        if (event.delegated && !event.hasAsk && !e.lastTomMessageAt) break;
         flag("finished", event.detail, "finished");
       } else if (event.outcome === "failed") flag("error", event.detail, "error"); // #2
       else if (event.guard === "attention") flag("paused", event.detail, "paused"); // #3b -> #7
