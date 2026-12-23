@@ -48,6 +48,11 @@
 //   three PRs; host B's first workspace tracks example/app#402. The Pull requests page on host A's route lists each PR
 //   once, #402 with B's workspace; its pane's read goes to host B's GitHub (counted per host); then the page at 1440
 //   and the phone, light and dark (14r-<size>-<scheme>), and the pane open on #402.
+// --open-workspace: Open workspace on a PR's page puts that PR's workspace on screen, for a workspace on host A (#403) and
+//   one on host B (#402), with the PR reached from Catch up, from the Pull requests list and (the control) from the
+//   workspace's own Follow-up tab. Every case clicks through the app. It asserts what is under the
+//   window's centre and the header's title, not only the route, and exits 1 when a case fails (15-<case>.png). `--cases
+//   <name,…>` runs some of them.
 // Shots: <out>/<mode>-<step>.png at 1440x1000, light. Prints one JSON summary (also <out>/<mode>-summary.json): per
 // surface, which seeded workspace titles it lists, by host, and any error text or console errors seen.
 // It reports what the app shows; it asserts only that the harness itself came up.
@@ -107,7 +112,13 @@ const TITLES = { a: SEED.a.map(w => w.title), b: SEED.b.map(w => w.title) };
 const byHost = titles => ({ a: titles.filter(t => TITLES.a.includes(t)), b: titles.filter(t => TITLES.b.includes(t)) });
 
 // --prs: the PRs both hosts' fake GitHub lists (invented), and each host's own GitHub requests.
-const PRS = argv.includes("--prs");
+const OPEN_WORKSPACE = argv.includes("--open-workspace");
+const PRS = argv.includes("--prs") || OPEN_WORKSPACE;
+if (OPEN_WORKSPACE) {
+  const ask = (w, title, question, options) => ({ ...w, question: { title, question, options }, need: { kind: "decision", ask: title, questions: ["Q1"] } });
+  SEED.a[1] = ask(SEED.a[1], "Search index size", "Should #403 ship with one staging search index or two?", ["One index", "Two indexes"]);
+  SEED.b[0] = ask(SEED.b[0], "Push default", "Should #402 start new accounts on mentions only?", ["Mentions only", "Everything"]);
+}
 const PR_SEED = [
   { n: 401, title: "Retry export uploads on a timeout", author: ["dana-l", "Dana Lee"], asked: true },
   { n: 402, title: "Default new accounts to mentions only", author: ["kai-dev", "Kai Doe"], fail: true },
@@ -249,6 +260,7 @@ try {
       await call(h, "follow.needs-you", { agentId: agent.id, ...w.need });
       // --prs: host B's first workspace tracks example/app#402.
       if (PRS && name === "b" && i === 0) await call(h, "follow.register-pr", { agentId: agent.id, repo: "example/app", number: 402, stack: "Push defaults" });
+      if (OPEN_WORKSPACE && name === "a" && i === 1) await call(h, "follow.register-pr", { agentId: agent.id, repo: "example/app", number: 403, stack: "Search filters" });
     }
     summary.hosts[name].serverId = h.serverId;
   }
@@ -684,6 +696,71 @@ try {
     await page.setViewportSize(VIEWPORT); await page.emulateMedia({ colorScheme: "light" });
   };
 
+  // --open-workspace: from a PR's page to its workspace, wherever the PR was opened from.
+  const openWorkspaceSteps = async () => {
+    const shown = l => l.filter({ visible: true }).first();
+    const CASES = [{ host: "a", n: 403, ws: hosts.a.workspaces[1], ask: "staging search index or two" }, { host: "b", n: 402, ws: hosts.b.workspaces[0], ask: "new accounts on mentions only" }];
+    // What is in front: the element under the main area's centre, and which kind of screen holds it.
+    const front = p => p.evaluate(() => {
+      const at = document.elementFromPoint(innerWidth * 0.6, innerHeight / 2);
+      const deck = at?.closest('[data-testid^="workspace-deck-entry-"]');
+      const title = [...document.querySelectorAll('[data-testid="workspace-header-title"]')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }).map(e => e.textContent);
+      return { path: location.pathname, workspace: deck?.getAttribute("data-testid").replace("workspace-deck-entry-", "") ?? null, plugin: !!at?.closest('[data-testid="plugin-surface-body"]'), title: title[0] ?? null };
+    });
+    const pane = async (p, c) => { await shown(p.getByText(PR_SEED.find(s => s.n === c.n).title)).waitFor(); await shown(p.getByRole("button", { name: "Open workspace", exact: true })).waitFor(); };
+    const link = (scope, c) => shown(scope.getByRole("link", { name: new RegExp(`#${c.n}\\b`) }));
+    const openInApp = async (p, host, ws) => {
+      await p.goto(`${ORIGIN}/h/${hosts[host].serverId}/workspace/${ws.workspaceId}`); await shown(p.getByTestId("workspace-header-title")).waitFor();
+      await p.waitForTimeout(1500); await command(p, "Follow-up: Catch up on what needs you");
+    };
+    const command = async (p, name) => { await p.keyboard.press("Control+k"); await p.keyboard.type(name); await p.getByText(name).first().waitFor(); await p.keyboard.press("Enter"); };
+    const catchUpLink = async (p, c) => {
+      const ask = shown(p.locator("[data-catch-up-card]").getByText(new RegExp(c.ask)));
+      await shown(p.locator("[data-catch-up-card]")).waitFor();
+      for (let i = 0; !(await ask.isVisible()); i++) { if (i > 20) throw new Error(`Catch up never showed #${c.n}'s card`); await shown(p.getByRole("button", { name: /^Skip this (?!workspace)/ })).click(); await p.waitForTimeout(300); }
+      await link(p.locator("[data-catch-up-card]"), c).click();
+    };
+    const reach = {
+      "its-follow-up-tab": async (p, c) => {
+        await p.goto(`${ORIGIN}/h/${hosts[c.host].serverId}/workspace/${c.ws.workspaceId}`); await shown(p.getByTestId("workspace-header-title")).waitFor();
+        await command(p, "Follow-up: open for this workspace");
+        await link(p.getByTestId("follow-up-view-tab"), c).click();
+      },
+      "catch-up": async (p, c) => { await p.goto(`${homeUrl(ORIGIN, hosts.a.serverId)}?param.view=catchup&param.n=${Date.now()}`); await catchUpLink(p, c); },
+      // Catch up opened inside the app over a workspace, so that workspace's screen stays mounted underneath.
+      "catch-up-over-host-a-workspace": async (p, c) => { await openInApp(p, "a", hosts.a.workspaces[0]); await catchUpLink(p, c); },
+      "catch-up-over-host-b-workspace": async (p, c) => { await openInApp(p, "b", hosts.b.workspaces[1]); await catchUpLink(p, c); },
+      "catch-up-over-its-workspace": async (p, c) => { await openInApp(p, c.host, c.ws); await catchUpLink(p, c); },
+      // The Pull requests page was read a moment ago, then Catch up: the PR's page opens on the list the app already has.
+      "catch-up-after-pull-requests": async (p, c) => {
+        await p.goto(prsUrl(hosts.a.serverId)); await shown(p.locator(`[data-pr-key="example/app#${c.n}"]`)).waitFor(); await p.waitForTimeout(3000);
+        await command(p, "Follow-up: Catch up on what needs you"); await catchUpLink(p, c);
+      },
+      "pull-requests": async (p, c) => { await p.goto(prsUrl(hosts.a.serverId)); await shown(p.locator(`[data-pr-key="example/app#${c.n}"]`)).click(); },
+    };
+    // Each case has its own page, so they run side by side.
+    const picked = arg("--cases")?.split(",");
+    await Promise.all(CASES.flatMap(c => Object.entries(reach).filter(([from]) => !picked || picked.includes(from)).map(async ([from, go]) => {
+      const id = `15-${from}-host-${c.host}`; const p = await context.newPage(); p.setDefaultTimeout(20_000);
+      const started = Date.now(); const entry = { id, errors: [] }; p.on("pageerror", e => entry.errors.push(String(e.message).slice(0, 300)));
+      const want = `${hosts[c.host].serverId}:${c.ws.workspaceId}`;
+      const right = s => s.workspace === want && !s.plugin && s.title === c.ws.title && s.path === `/h/${hosts[c.host].serverId}/workspace/${s.path.split("/").pop()}`;
+      try {
+        await go(p, c); await pane(p, c); await p.waitForTimeout(1500);
+        entry.before = await front(p); await p.screenshot({ path: join(out, `${id}-before.png`) });
+        await shown(p.getByRole("button", { name: "Open workspace", exact: true })).click();
+        for (let i = 0; i < 32 && !right(entry.after = await front(p)); i++) await p.waitForTimeout(250);
+        await p.waitForTimeout(1500); entry.after = await front(p); // a late move would take the developer away again
+        entry.ok = right(entry.after);
+      } catch (error) { entry.ok = false; entry.error = String(error.message).split("\n")[0]; }
+      await p.screenshot({ path: join(out, `${id}.png`) }).catch(() => {}); await p.close();
+      entry.want = want; entry.ms = Date.now() - started; summary.steps.push(entry); log(JSON.stringify(entry));
+    })));
+    const failed = summary.steps.filter(s => !s.ok).map(s => s.id);
+    log(failed.length ? `FAIL: Open workspace didn't show the workspace: ${failed.join(", ")}` : "ok: Open workspace showed the workspace in every case");
+    if (failed.length) process.exitCode = 1;
+  };
+
   // --read-answer (invariant 903): Read on another host's answer, from Home on host A.
   const readAnswerSteps = async () => {
     // B's second workspace: no open question there, so its row's ask is the answer (one row per workspace, invariant 279).
@@ -731,6 +808,9 @@ try {
   if (argv.includes("--last-known")) {
     if (mode !== "both") throw new Error("--last-known needs --follow-up both");
     await lastKnownSteps();
+  } else if (OPEN_WORKSPACE) {
+    if (mode !== "both") throw new Error("--open-workspace needs --follow-up both");
+    await openWorkspaceSteps();
   } else if (PRS) {
     if (mode !== "both") throw new Error("--prs needs --follow-up both");
     await prsSteps();
