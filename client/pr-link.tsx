@@ -45,7 +45,7 @@ import { changeNoun, prSites, prUrl, refOf } from "../shared/forge";
  * (react-native-web's Modal focuses itself on open; focus goes back where it was).
  */
 
-import { bindPrLinkSeam, prHint, usePreviewTheme, type PrLinkProps } from "./pr-link-seam";
+import { bindPrLinkSeam, usePrHint, usePreviewTheme, type PrLinkProps } from "./pr-link-seam";
 import { STABLE_GUTTER } from "./scroll-gutter";
 import { closePanel, focusReturning, fontOf, openPanel, passThrough, setPreviewing, takenByPane, usePrRoom, withFont } from "./pr-panel";
 export { PrLinkTheme } from "./pr-link-seam";
@@ -210,12 +210,12 @@ export function usePrLink(url: string | null | undefined, node: { current: unkno
  * browser natively), the press and the preview from `usePrLink`.
  */
 export function PrLinkText({ url, label, look, open, children }: { url: string; label?: string; look?: StyleProp<TextStyle>; open: (url: string) => void; children: ReactNode }) {
-  const tr = useText();
+  const hint = usePrHint();
   const node = useRef<unknown>(null);
   const link = usePrLink(url, node, () => open(url));
   return <>
     <Text ref={node as never} accessibilityRole="link" accessibilityLabel={label ?? `Open ${typeof children === "string" ? children : url}`}
-      accessibilityHint={link && featureOnNow("prs") ? prHint(tr) : "Opens in your browser"} hintTitle={false}
+      accessibilityHint={link && featureOnNow("prs") ? hint : "Opens in your browser"} hintTitle={false}
       {...(Platform.OS === "web" ? { href: url, hrefAttrs: { target: "_blank", rel: "noopener noreferrer" } } : {})}
       onPress={(e: { preventDefault?: () => void; stopPropagation?: () => void }) => { e?.preventDefault?.(); e?.stopPropagation?.(); if (link) link.onPress(e); else open(url); }}
       onLongPress={link?.onLongPress}

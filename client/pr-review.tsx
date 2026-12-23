@@ -195,8 +195,9 @@ export function CommentHere({ theme, x, y, onPress }: { theme: Theme; x: number;
   const now = useRef(go); now.current = go;
   useEffect(() => {
     const d = doc()!, key = (e: ListKeyEvent & { preventDefault(): void }) => { const a = d.activeElement; if (commentKey(e, !!a && (/^(INPUT|TEXTAREA)$/.test(a.tagName ?? "") || !!a.isContentEditable))) { e.preventDefault(); now.current(); } };
-    setQuoting(1); d.addEventListener("keydown", key as never);
-    return () => { setQuoting(-1); d.removeEventListener("keydown", key as never); };
+    // In the capture phase: the panel beside a view keeps its keys from the page behind it (client/pr-panel.tsx).
+    setQuoting(1); d.addEventListener("keydown", key as never, true);
+    return () => { setQuoting(-1); d.removeEventListener("keydown", key as never, true); };
   }, []);
   return <View nativeID={HERE} {...{ onMouseDown: (e: { preventDefault(): void }) => e.preventDefault() } as object} style={{ position: "absolute", left: x, top: y, zIndex: 20 }}>
     <Button theme={theme} kind="primary" icon="MessageSquarePlus" title={tr("prs.session.verdict.comment")} keyHint="C" onPress={go} />
