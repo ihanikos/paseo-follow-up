@@ -124,6 +124,12 @@ test("the pane's status line: a spinner while an unknown merge status is read, t
   assert.match(pageText(r), /Behind main/); assert.equal(spinner(r), 0);
 });
 
+for (const phone of [false, true]) test(`an unknown merge status has an icon of its own (${phone ? "the pane's facts" : "a row"})`, async t => {
+  // A failed check is the head's word, so the pane's facts say the merge status.
+  const { r } = await keptPage(t, v => v, { phone, row: { decision: "none", mergeable: "blocked", blockedBy: undefined, checks: { state: "failed", passed: 0, failed: 1, running: 0, failedNames: ["unit"] } } });
+  assert.ok(r.root.findAll(n => typeof n.type !== "string" && n.props.name === "CircleHelp").length > 0);
+});
+
 test("the pane says Checking merge status over the kept list while a worker just started is on its first read", async t => {
   const { r, land } = await keptPage(t, v => ({ ...v, at: null, reading: true, prs: [] }), { phone: true, row: { decision: "none", mergeable: "blocked", blockedBy: undefined } });
   await land();

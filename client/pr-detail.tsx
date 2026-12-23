@@ -35,6 +35,7 @@ import {
   type AddKind, type BatchKind, type FoldedFact, type Outcome, type PrCheck, type PrIssue, type Row, type Tone,
   type InboxPr, type PrDetail, type PrInboxView, type PrFile, type PatchLine, type Reviewer, type ReviewThread, type ThreadAction,
   issueStateWord, issueTone, limitLine, prKey, threadsShort, threadsTone, threadsWords, mergeWhenReadyShown, mineOf, reviewerStateWord,
+  type GlyphKind,
 } from "../shared/pr-inbox";
 import { joinLabels, joinsByLabel } from "../shared/merge-queue";
 import { fileTotals, type PrSubject } from "../shared/pr-subject";
@@ -710,7 +711,7 @@ export function DetailFacts({ ctx, detail, add }: { ctx: DetailCtx; detail: PrDe
   </>;
 }
 
-export const GLYPH_ICON: Record<string, string> = { approved: "CircleCheck", changes: "CircleAlert", required: "CircleDashed", none: "Minus", merged: "GitMerge", passed: "Check", failed: "X", cancelled: "CircleSlash", running: "LoaderCircle", clean: "GitMerge", conflicts: "TriangleAlert", behind: "ArrowDown", blocked: "Lock" };
+export const GLYPH_ICON: Record<GlyphKind, string> = { approved: "CircleCheck", changes: "CircleAlert", required: "CircleDashed", none: "Minus", merged: "GitMerge", passed: "Check", failed: "X", cancelled: "CircleSlash", running: "LoaderCircle", clean: "GitMerge", conflicts: "TriangleAlert", behind: "ArrowDown", blocked: "Lock", unknown: "CircleHelp" };
 
 export const toneInk = (c: Colors, t: Tone) => t === "danger" ? c.statusDanger : t === "warning" ? warnInk(c) : t === "approved" ? c.statusSuccess : t === "merged" ? mergedColor(c) : c.foregroundMuted;
 
@@ -793,7 +794,7 @@ export function Facts({ ctx, row: shown, state, compact, folded, detail }: { ctx
   const canAuto = !ctx.readOnly && mergeWhenReadyShown(row);
   const statusLines = glyphs.length > 0 && <View style={{ gap: compact ? 4 : 2 }}>
     {glyphs.map(g => <View key={g.what} style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: compact ? 32 : 24 }}>
-      <Icon name={GLYPH_ICON[g.kind] ?? "Minus"} size={13} color={g.kind === "none" ? c.foregroundMuted : toneInk(c, g.tone)} />
+      <Icon name={GLYPH_ICON[g.kind]} size={13} color={g.kind === "none" ? c.foregroundMuted : toneInk(c, g.tone)} />
       <Text numberOfLines={2} style={[t.meta, { flex: 1, color: g.tone === "muted" ? c.foregroundMuted : toneInk(c, g.tone) }]}>{g.words}</Text>
     </View>)}
   </View>;
