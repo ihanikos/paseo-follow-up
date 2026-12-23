@@ -7,7 +7,7 @@ import { checkedApi } from "./support/checked-graphql";
 import { fileTempDir, trackPersistence } from "./support/store-temp-dir";
 import { parsePrNode, PrInbox, type PrInboxDeps } from "../server/pr-inbox";
 import { parseMrRow } from "../server/gitlab";
-import { buildInbox, linkedRow, mergeState, paneFacts, refuseWhy, statusGlyphs, type InboxPr } from "../shared/pr-inbox";
+import { buildInbox, linkedRow, mergeState, narrowWord, paneFacts, refuseWhy, statusGlyphs, type InboxPr } from "../shared/pr-inbox";
 import { statusTip } from "../shared/pr-status-tip";
 import { mergeInboxViews } from "../shared/prs-fleet";
 
@@ -61,6 +61,13 @@ test("a branch behind its base names the base", () => {
   assert.equal(said(read({ mergeStateStatus: "BEHIND" }, [run("unit", "IN_PROGRESS", null)])).head.text, "Behind main", "running checks don't hide it");
 });
 
+test("the row's word has the merge icon's tone, so a narrow row says Behind main too", () => {
+  const { row } = said(read({ mergeStateStatus: "BEHIND" }));
+  assert.deepEqual(row.word, { text: "Behind main", tone: "warning" });
+  assert.equal(narrowWord(row, false)?.text, "Behind main");
+  assert.equal(said(read({ mergeStateStatus: "UNKNOWN" })).row.word.tone, "muted");
+});
+
 test("a confirmed blocker says its known reason, and that GitHub gives none when it gives none", () => {
   const blocked = (o: Record<string, unknown> = {}, checks = PASSED) => said(read({ mergeStateStatus: "BLOCKED", ...o }, checks));
   assert.equal(blocked({ reviewDecision: "REVIEW_REQUIRED" }).head.text, "Review required");
@@ -97,6 +104,17 @@ test("a row from a host on an older version says the same", () => {
   assert.deepEqual([s.head.text, s.glyph, s.word, s.tip], Array(4).fill("Merge status unknown"));
   assert.equal(said({ ...old, mergeable: "behind" }).head.text, "Behind main");
   assert.equal(said({ ...old, repo: "gitlab.example.com/acme/web" }).head.text, "Merge status unknown");
+});
+
+test("a GitLab row from an older host says its pipeline is running, and unknown where the row can't tell", () => {
+  // What 2.10.0-beta.7's worker sent for ci_still_running: no reason, but the checks say it. For checking,
+  // status_checks_must_pass and merge_request_blocked it sent one and the same row, so nothing there says blocked.
+  const { blockedBy: _, ...p } = read({ mergeStateStatus: "BLOCKED" });
+  const old = { ...p, repo: "gitlab.example.com/acme/web", checks: { state: "none", passed: 0, failed: 0, running: 0, failedNames: [] } } satisfies InboxPr;
+  const running = said({ ...old, checks: { ...old.checks, state: "running" } });
+  assert.deepEqual([running.head.text, running.glyph, running.tip], ["Pipeline running", "Blocked: Pipeline running", "Can't merge yet: Pipeline running"]);
+  assert.equal(mergeState(running.row, NOW, true).text, "Pipeline running", "never being checked");
+  assert.equal(said(old).glyph, "Merge status unknown");
 });
 
 test("over several hosts only the rows of a host that is reading are being checked", () => {

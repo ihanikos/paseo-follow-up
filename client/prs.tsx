@@ -1074,7 +1074,7 @@ function GlyphIcon({ theme, g, p, me, touch = false, size = 14 }: { theme: Theme
   const node = useMemo(() => hoverTitle(tip).ref as never as Ref<View>, [tip]);
   // A slot the forge didn't fill holds its place in the column and draws nothing, like any unknown on the page.
   if (g.unknown) return <View style={{ width: 20 }} />;
-  const icon = <Icon name={GLYPH_ICON[g.kind] ?? "Minus"} size={size} color={g.kind === "none" ? withAlpha(c.foregroundMuted, 0.5) : toneInk(c, g.tone)} />;
+  const icon = <Icon name={GLYPH_ICON[g.kind]} size={size} color={g.kind === "none" ? withAlpha(c.foregroundMuted, 0.5) : toneInk(c, g.tone)} />;
   if (touch) return <Pressable accessibilityRole="button" accessibilityLabel={tip} hitSlop={8} onPress={() => pushToast("info", tip)} style={{ width: 20, alignItems: "center" }}>{icon}</Pressable>;
   return <View ref={node} accessible accessibilityLabel={tip} style={{ width: 20, alignItems: "center" }}>{icon}</View>;
 }

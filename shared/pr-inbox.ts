@@ -516,7 +516,10 @@ export function wordOf(p: InboxPr, section: SectionId, parent: InboxPr | null, n
   if (!p.canMerge && p.decision === "approved") return { text: "Waits on maintainers", tone: "muted" };
   if (p.decision === "changes" && p.answered) return { text: waitingOnWords(reviewerOf(p, "changes") ?? ""), tone: "muted" };
   const waiting = p.reviewers.filter(r => r.state === "waiting").map(firstName);
-  return { text: waiting.length ? `Waiting on ${waiting.slice(0, 2).join(", ")}` : blockReason(p) ?? (p.decision !== "required" && p.mergeable !== "clean" ? mergeGlyph(p).words : "Waiting on review"), tone: "muted" };
+  const why = waiting.length ? `Waiting on ${waiting.slice(0, 2).join(", ")}` : blockReason(p);
+  if (why || p.decision === "required" || p.mergeable === "clean") return { text: why ?? "Waiting on review", tone: "muted" };
+  const merge = mergeGlyph(p);
+  return { text: merge.words, tone: merge.tone };
 }
 
 /**
@@ -732,9 +735,11 @@ export function pageColumns(sections: readonly Section[]): Column[] {
 
 // ---------- the status glyphs ----------
 
+/** Every glyph's kind: `GLYPH_ICON` (client/pr-detail.tsx) has an icon for each. */
+export type GlyphKind = "approved" | "changes" | "required" | "none" | "merged" | "passed" | "failed" | "cancelled" | "running" | "clean" | "conflicts" | "behind" | "blocked" | "unknown";
 /** One status glyph: `words` is its hover tip, its part of the row's accessibility label, and the pane's fact. */
 /** `unknown`: a slot the forge's read didn't fill (a GitLab MR's pipeline or review): drawn blank, said nowhere. */
-export type Glyph = { kind: string; tone: Tone; words: string; what: "checks" | "review" | "merge"; unknown?: true };
+export type Glyph = { kind: GlyphKind; tone: Tone; words: string; what: "checks" | "review" | "merge"; unknown?: true };
 /** Reviewers' first names, two and then "+N": "Dana", "Dana and Rin", "Dana, Rin +1". */
 function whoNames(names: readonly string[]): string {
   const first = names.map(n => n.replace(/^@/, "").split(" ")[0]!);
@@ -769,10 +774,15 @@ export function reviewWords(p: InboxPr, me: readonly string[] = []): string {
  */
 const UNEXPLAINED = "Required checks or rules";
 /**
- * The forge hasn't said whether it can merge (GitHub's UNKNOWN, none, or a state Follow-up doesn't know). Read from the
- * row as every version sends it: a real blocker always carries `blockedBy`. `mergeable` stays "blocked", so nothing offers a merge.
+ * What the row says blocks it. A GitLab row from an older host has no `blockedBy` for a running pipeline, but its
+ * checks are running only then; its other gaps (status checks, a blocking merge request) read exactly as "still checking".
  */
-export const mergeUnknown = (p: InboxPr) => p.mergeable === "blocked" && !p.blockedBy;
+const blockedByOf = (p: InboxPr) => p.blockedBy ?? (p.mergeable === "blocked" && p.checks.state === "running" && forgeOf(p.repo) === "gitlab" ? "Pipeline running" : undefined);
+/**
+ * The forge hasn't said whether it can merge (GitHub's UNKNOWN, none, or a state Follow-up doesn't know). Read from the
+ * row as every version sends it: a real blocker carries `blockedBy` (on an older GitLab host, unless `blockedByOf` says). `mergeable` stays "blocked", so nothing offers a merge.
+ */
+export const mergeUnknown = (p: InboxPr) => p.mergeable === "blocked" && !blockedByOf(p);
 /** The merge is blocked by the review alone (GitHub's BLOCKED with a review decision that explains it). */
 export const reviewBlocks = (p: InboxPr) => p.mergeable === "blocked" && (p.decision === "changes" || p.decision === "required") && p.blockedBy !== UNEXPLAINED;
 export function reviewGlyph(p: InboxPr, me: readonly string[] = []): Glyph {
@@ -802,7 +812,8 @@ export function checksGlyph(p: InboxPr): Glyph {
  * reason. Null: nothing says.
  */
 export function blockReason(p: InboxPr): string | null {
-  if (p.blockedBy && !(p.blockedBy === UNEXPLAINED && forgeOf(p.repo) === "github")) return p.blockedBy;
+  const said = blockedByOf(p);
+  if (said && !(said === UNEXPLAINED && forgeOf(p.repo) === "github")) return said;
   const c = p.checks;
   return p.mergeable === "blocked" && c.state !== "running" && c.cancelledNames?.length ? `${c.cancelledNames.length} check${c.cancelledNames.length === 1 ? "" : "s"} cancelled` : null;
 }
