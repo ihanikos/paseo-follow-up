@@ -553,13 +553,15 @@ export function overseerAsk(row: Pick<InboxRow, "needs" | "snooze" | "brief"> | 
   const b = row?.brief;
   return b && b.state === "open" && OVERSEER_ASK_KINDS.includes(b.kind) && row!.needs && !row!.snooze ? b : null;
 }
+/** What the Assistant waits on the developer for: its open questions, then the secrets it asked for. */
+export const assistantOpen = <Q extends object, A extends object>(status: { asks?: readonly Q[]; alerts?: readonly A[] } | null | undefined): readonly (Q | A)[] => [...status?.asks ?? [], ...status?.alerts ?? []];
 /** The pinned row's state and line, from the Overseer's status and its own inbox row. Null: the Overseer is off. */
 /**
  * The pinned Overseer row: its state, its line and the day's dot (invariant 323). While it's idle or not started yet
  * the line is today's message title (`daySignal`, shared/daily-message.ts); running, an ask and an error keep their own
  * lines. The dot (ink) shows until the developer opens today's message on any device.
  */
-export function overseerRowState(status: { enabled: boolean; agentId: string | null; error: string | null; asks?: readonly { title: string }[] } | null, row: Pick<InboxRow, "status" | "needs" | "snooze" | "brief"> | null, day: { line: string; dot: boolean } | null = null):
+export function overseerRowState(status: { enabled: boolean; agentId: string | null; error: string | null; asks?: readonly { title: string }[]; alerts?: readonly { title: string }[] } | null, row: Pick<InboxRow, "status" | "needs" | "snooze" | "brief"> | null, day: { line: string; dot: boolean } | null = null):
   { state: "start" | "idle" | "running" | "asks" | "error"; line: string; dot: boolean } | null {
   if (!status?.enabled) return null;
   const dot = !!day?.dot;
@@ -568,7 +570,8 @@ export function overseerRowState(status: { enabled: boolean; agentId: string | n
   if (row && ["running", "initializing"].includes(row.status)) return { state: "running", line: "Working on your ask…", dot };
   // Its open questions (invariant 1153) outlast the turn that asked them: the first one names the line, with the count
   // when there are more ("Asks you · 2 · …"). Put off with Later, the row waits like any other.
-  const open = row?.snooze ? [] : status.asks ?? [];
+  // A secret it asked for waits the same way, named by the secret (assistantOpen).
+  const open = row?.snooze ? [] : assistantOpen(status);
   if (open.length) return { state: "asks", line: open.length > 1 ? `Asks you · ${open.length} · ${open[0].title}` : `Asks you · ${open[0].title}`, dot };
   const ask = overseerAsk(row);
   if (ask) return { state: "asks", line: `Asks you · ${ask.ask}`, dot };

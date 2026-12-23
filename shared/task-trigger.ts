@@ -50,8 +50,25 @@ export function storedTrigger(input: TaskTriggerInput | TaskTrigger | null | und
 }
 /** The message an at trigger sends: its header, the time as the agent reads it (ISO with offset) and what to do. */
 export const SCHEDULED_HEADER = "Follow-up scheduled task";
-export function scheduledText(o: Pick<Obligation, "id" | "title" | "evidence">, at: string, now: number): string {
-  const late = now - Date.parse(at) > 5 * 60_000 ? ` (late: it went out at ${new Date(now).toISOString()}, after Follow-up was down)` : "";
+/** A message this much past its time says it is late; a delay is explained when no more than this is left over. */
+const LATE_MS = 5 * 60_000;
+/** What the worker knows about itself: when it started, and when the resource governor held background work. */
+export type WorkerRunning = { startedAt: number; held: readonly { from: number; to: number | null }[] };
+/**
+ * Why a time trigger went out late, from what the worker knows, never from the lateness itself: it started after the
+ * time, or the governor held its passes. Null when those leave more than LATE_MS unexplained (Paseo unreachable, a
+ * suspended machine): no reason is better than a wrong one. Anything under a minute isn't a reason.
+ */
+export function lateReason(at: number, now: number, running: WorkerRunning): string | null {
+  const from = Math.max(at, running.startedAt);
+  const held = running.held.reduce((sum, h) => sum + Math.max(0, Math.min(h.to ?? now, now) - Math.max(h.from, from)), 0);
+  if (now - from - held > LATE_MS) return null;
+  return [...(from - at >= 60_000 ? [`Follow-up only started at ${new Date(from).toISOString()}`] : []),
+    ...(held >= 60_000 ? ["the machine was short on memory or CPU"] : [])].join(" and ") || null;
+}
+export function scheduledText(o: Pick<Obligation, "id" | "title" | "evidence">, at: string, now: number, running: WorkerRunning | null = null): string {
+  const reason = running && lateReason(Date.parse(at), now, running);
+  const late = now - Date.parse(at) > LATE_MS ? ` (late: it went out at ${new Date(now).toISOString()}${reason ? `, because ${reason}` : ""})` : "";
   const evidence = (o.evidence ?? "").trim();
   return [`${SCHEDULED_HEADER} ${o.id}, set for ${at}${late}: ${o.title}`,
     ...(evidence ? [`Where it stood: ${evidence.length > 600 ? `${evidence.slice(0, 600)}…` : evidence}`] : []),

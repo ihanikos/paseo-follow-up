@@ -485,14 +485,24 @@ per source (Q5). Each ask, on a workday morning after the sweep time (`BriefSour
 preview and on Retry:
 
 1. **Plan.** A fast model (the Summaries role in Settings → Agents, Claude Haiku by default: simple AI jobs run on fast
-   models) sees that server's read-only tools, names, descriptions and inputs with their types, trimmed
-   (`askPlanPrompt`), and proposes at most `ASK.calls` (3) reads for what needs the developer today. The plan is kept in
-   `morning-brief.json` (`sources.plans`) and reused for `ASK.planMs` (a week) while the server's tools hash the same,
-   so most mornings are reads plus one model call.
-2. **Check.** Every call is validated (`validateCall`): the tool is one of that server's read tools (a write it proposes
-   is refused), each argument is one its schema takes, of its type, strings capped, and every required one is there. A
-   cached plan is checked again against the tools as they are now.
+   models) sees that server's read-only tools, names, descriptions and inputs with their types and allowed values, trimmed
+   (`askPlanPrompt`), and proposes at most `ASK.calls` (3) reads for what needs the developer today. When a tool needs an
+   id that another of its tools gives (a tracker with several sites), the model first names up to `ASK.lookups` (2) calls
+   whose replies it wants to see, once; Follow-up makes them and shows it the replies. It gets `ASK.turns` (3) turns in
+   all, and a refused answer goes back to it with why.
+2. **Check.** Every call, a lookup's too, is validated (`validateCall`): the tool is one of that server's read tools (a
+   write it proposes is refused), each argument is one its schema takes, of its type, strings capped, and every required
+   one is there. An id must be one a reply holds, or one that stands in the text of the server's own read tools
+   (`toStep`): code finds it, so a made-up id is never sent. After a look, an address in any argument must be one a
+   reply or that text has, exactly (`madeUpAddress`), so nothing the model read can leave in a link it wrote. When the id can't be had, the row says which input is missing ("search_items needs siteId,
+   and none of its other tools gave it.").
 3. **Read.** Valid calls run through `SourceDirectory.callTool` (`tool-read`, 20 s each).
+
+   The plan is kept as steps (`shared/source-plan.ts`: each call as the model wrote it, and where each value came from) in `morning-brief.json`
+   (`sources.stepPlans`) and reused for `ASK.planMs` (a week) while the server's tools hash the same, checked again against
+   the tools as they are now. So most mornings are the reads, with today's times, plus one model call. When a read that
+   takes an id from a lookup fails, the lookups run again with no model, and the read once more if the id changed; an id
+   the new reply no longer gives is planned again, once.
 4. **Items.** A second short call turns the replies into at most `ASK.items` (5) items `{title, why, url, due}`,
    validated (`validateItems`): a link is kept only when a reply carries it verbatim, a due date only when it reads as one.
 
@@ -518,6 +528,6 @@ the model does with them, a call still has to pass validation and a link still h
 | Chat, calendar, mail (in the ranker's run) | 2 chat, 1 calendar, 1 mail (off by default) | 0 |
 | Discovery | 2 calls: on Settings open, Check sources again and once a workday morning | 0 |
 | The daily message | none of its own: the round's reads (on the agent reader, one turn for the round) | 1 fast call a day for the asks, only when the chat read found messages; one more per Regenerate |
-| An Ask source (each one turned on) | at most 3, once a workday morning | 1 (the items), plus 1 when its plan is made (weekly, or when its tools change); about 3 k tokens |
+| An Ask source (each one turned on) | at most 3, once a workday morning; at most 2 lookups more when it is planned or a read that needs one fails | 1 (the items), plus 1 when its plan is made (weekly, or when its tools change), 3 at most when it has to look something up; about 3 k tokens each |
 
 Idle, the queue costs one file stat per 15 s tick. Tests: `tests/linear-queue.test.ts`, `tests/ranker.test.ts`, `tests/morning-brief.test.ts`, `tests/brief-sources.test.ts`, `tests/ask.test.ts`.

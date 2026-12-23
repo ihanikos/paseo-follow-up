@@ -87,7 +87,7 @@ export class AgentSettingsStore {
     this.tail = next.catch(() => undefined);
     return next;
   }
-  /** The load threshold (docs/coordination.md section 3): agent-started turns an hour. */
+  /** The load threshold (docs/coordination.md section 3): messages from agents an hour. */
   async agentMessagesPerHour(): Promise<number> { return (await this.load()).file.agent_messages_per_hour ?? LOAD.agentMessagesPerHour; }
   /** null goes back to the default (the key leaves the file). */
   setAgentMessagesPerHour(value: number | null): Promise<AgentSettingsFile> {
@@ -284,7 +284,7 @@ function clean(role: AgentRole, entry: SavedRole): SavedRole {
 
 type SnapshotEntry = { provider: string; status?: string; enabled?: boolean; error?: string; label?: string;
   models?: { id: string; label?: string; description?: string; isDefault?: boolean; isSelectable?: boolean; thinkingOptions?: { id: string; label?: string; isDefault?: boolean }[] }[];
-  modes?: { id: string; label?: string }[]; defaultModeId?: string | null };
+  modes?: { id: string; label?: string; permissionTier?: string; colorTier?: string; isUnattended?: boolean }[]; defaultModeId?: string | null };
 export type CatalogSource = () => Promise<{ entries?: SnapshotEntry[] } | null>;
 
 /** Turns Paseo's provider snapshot into the picker's catalog. Unavailable providers stay listed with the reason. */
@@ -296,7 +296,7 @@ export function catalogFrom(entries: SnapshotEntry[]): CatalogProvider[] {
       id: e.provider, label: e.label || e.provider, available: !reason, reason,
       models: (e.models ?? []).filter(m => m.isSelectable !== false && !/\[1m\]/.test(m.id)).map(m => ({ id: m.id, label: m.label || m.id, isDefault: !!m.isDefault, ...(m.description ? { description: m.description.slice(0, 200) } : {}),
         thinking: (m.thinkingOptions ?? []).map(t => ({ id: t.id, label: t.label || t.id, isDefault: !!t.isDefault })) })),
-      modes: (e.modes ?? []).map(m => ({ id: m.id, label: m.label || m.id })), defaultMode: e.defaultModeId ?? null,
+      modes: (e.modes ?? []).map(m => { const tier = m.permissionTier ?? m.colorTier; return { id: m.id, label: m.label || m.id, ...(tier ? { tier } : {}), ...(m.isUnattended ? { unattended: true } : {}) }; }), defaultMode: e.defaultModeId ?? null,
     };
   });
 }

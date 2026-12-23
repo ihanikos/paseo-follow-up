@@ -85,7 +85,7 @@ export class PrReviews {
   }
   private save(next: ReviewDrafts) { this.value = next; this.store?.set(next); }
 
-  /** Unsent comments per PR key (the list's "Submit review · N" and the batch refusal, invariant 385). */
+  /** Unsent comments per PR key (the list's "Submit review - N" and the batch refusal, invariant 385). */
   async counts(): Promise<Record<string, number>> {
     const all = await this.all();
     return Object.fromEntries(Object.entries(all).filter(([, d]) => d.comments.length).map(([k, d]) => [k, d.comments.length]));

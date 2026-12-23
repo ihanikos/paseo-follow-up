@@ -29,7 +29,7 @@ const withNewer = [...cancelledOnly, fresh("build", 7290), fresh("smoke", 7291)]
 
 function prNode(runs: Run[]) {
   return {
-    number: 62, title: "Speed up the importer", url: "https://github.com/acme/app/pull/62", state: "OPEN", updatedAt: "2026-04-07T08:01:00Z",
+    number: 62, title: "Speed up the importer", url: "https://github.com/acme/app/pull/62", state: "OPEN", updatedAt: "2026-04-07T08:05:00Z",
     headRefOid: HEAD, headRefName: "importer", baseRefName: "main", isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED", reviewDecision: "",
     isInMergeQueue: false, autoMergeRequest: null, mergeCommit: null, mergedAt: null, author: { login: "alice" },
     reviewRequests: { pageInfo: { hasNextPage: false }, nodes: [] }, latestReviews: { pageInfo: { hasNextPage: false }, nodes: [] },
@@ -40,7 +40,7 @@ function prNode(runs: Run[]) {
     } } } }] },
   };
 }
-const snap = (runs: Run[]) => parsePr(prNode(runs), "main", "2026-04-07T08:01:00Z", ["build"]);
+const snap = (runs: Run[]) => parsePr(prNode(runs), "main", "2026-04-07T08:05:00Z", ["build"]);
 
 test("checkVerdict: one rule for every reader; cancelled, skipped and stale are never failed", () => {
   const run = (status: string, conclusion: string | null) => ({ __typename: "CheckRun", name: "x", status, conclusion });
@@ -118,7 +118,7 @@ test("a passing status context of the same name never hides a cancelled check ru
   const run = { __typename: "CheckRun", ...old("build", 7401) };
   for (const nodes of [[status, run], [run, status]]) {
     const node = prNode([]); (node.commits.nodes[0]!.commit.statusCheckRollup.contexts as { nodes: unknown[] }).nodes = nodes;
-    assert.deepEqual(parsePr(node, "main", "2026-04-07T08:01:00Z", ["build"]).cancelledChecks, ["build"]);
+    assert.deepEqual(parsePr(node, "main", "2026-04-07T08:05:00Z", ["build"]).cancelledChecks, ["build"]);
   }
 });
 
@@ -151,7 +151,7 @@ test("the page's Rerun sends the cancelled checks it offered, and its indicators
 // Invariant 1170 (`passed-needs-every-required-check`). A run was cancelled on purpose while the job before the required
 // one ran. GitHub then never lists the required check under its name (the gate job reports under its unexpanded
 // expression, or not at all), nothing runs, and the wait said "all checks passed" on a head that can't merge.
-const gated = (runs: Run[], required = ["gate"]) => parsePr(prNode(runs), "main", "2026-04-07T08:01:00Z", required);
+const gated = (runs: Run[], required = ["gate"]) => parsePr(prNode(runs), "main", "2026-04-07T08:05:00Z", required);
 const ok = (name: string, id: number): Run => ({ name, status: "COMPLETED", conclusion: "SUCCESS", databaseId: id, startedAt: "2026-04-07T08:00:05Z" });
 const at = (runs: Run[], required?: string[]): WatchedPr => ({ key: "acme/app#62", repo: "acme/app", number: 62, error: null, snapshot: gated(runs, required) });
 

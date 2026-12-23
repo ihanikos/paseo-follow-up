@@ -19,6 +19,7 @@ import { NOW } from "./support/inbox-pr";
 
 const { PrsPage } = await import("../client/prs");
 const { PRS_KEY } = await import("../client/prs-entry");
+const { toastsNow, dismissToast } = await import("../client/toast-store");
 const { rpc, rpcCalls } = await import("./support/native/plugin-client.mjs" as string) as { rpc: { reply: (name: string, input: unknown) => unknown }; rpcCalls: { name: string; input: any }[] };
 
 // Invented: a fictional repository, people and words.
@@ -159,4 +160,26 @@ test("a-page-batch-replies-once-queued: an earlier batch's outcome in a same-boo
   await reread();
   assert.match(rowText(r), new RegExp(RESTARTED_BEFORE_ANSWER.slice(0, 40)));
   assert.ok(labelled(r, "Check").length > 0);
+});
+
+test("merged-stays-merged: Merge says it merged in a toast, and a slow read from before the click never brings the button back", async t => {
+  const base = await baseView(t);
+  const ready = { ...base, prs: base.prs.map(p => ({ ...p, decision: "approved" as const, mergeable: "clean" as const, canMerge: true, checks: { ...p.checks, state: "passed" as const } })) };
+  const served: Served = { view: { ...ready, boot: "w1", turn: { w1: 1 } } };
+  const { r, client, reread } = await page(t, served, ackReply);
+  for (const x of toastsNow()) dismissToast(x.id);
+  const merge = () => labelled(r, "Merge").filter(n => !n.props.disabled);
+  assert.ok(merge().length > 0, `the row offers Merge: ${rowText(r).slice(0, 400)}`);
+  const old = structuredClone(served.view);
+  served.view = { ...ready, boot: "w1", turn: { w1: 3 }, prs: ready.prs.map(p => ({ ...p, state: "MERGED" as const, mergedAt: NOW })), outcomes: { [KEY]: { action: "merge", state: "submitted", result: "Merged #7312.", at: NOW, batch: BATCH } } };
+  await act(async () => { merge()[0]!.props.onPress(); });
+  await act(async () => { await until(() => toastsNow().some(x => x.message === "Merged #7312."), "the merge's toast"); });
+  assert.equal(toastsNow().filter(x => x.message === "Merged #7312.").length, 1, "said once");
+  assert.equal(merge().length, 0);
+  // The read that left before the click answers last.
+  served.view = { ...old, turn: { w1: 2 } };
+  await reread();
+  assert.equal(merge().length, 0, "the older read changes nothing");
+  assert.equal(client.isFetching(), 0);
+  for (const x of toastsNow()) dismissToast(x.id);
 });

@@ -52,6 +52,12 @@ test("each form of a moving dist-tag is caught, a pinned version is not", () => 
   for (const line of pinned) assert.deepEqual(movingTagLines(line), [], line);
 });
 
+/**
+ * The one check whose subject IS the newest version: `check-job-tools.mjs --newest`, run by hand before a release
+ * (docs/releasing.md), asks whether a CLI published since then gives a job tools. CI runs it without the flag, pinned.
+ */
+const NEWEST_ON_PURPOSE = /check-job-tools\.mjs: await exec\("npm", \["install", .*"@openai\/codex@latest"/;
+
 test("no script under scripts/ takes a fixture version from a moving npm dist-tag (invariant 502)", async () => {
   const found: string[] = [];
   const walk = async (dir: string) => {
@@ -63,5 +69,6 @@ test("no script under scripts/ takes a fixture version from a moving npm dist-ta
     }
   };
   await walk("scripts");
-  assert.deepEqual(found, [], "pin the version as a named constant instead (scripts/check-move.mjs LAST_1X)");
+  assert.equal(found.filter(f => NEWEST_ON_PURPOSE.test(f)).length, 1, "the exemption still names a real line");
+  assert.deepEqual(found.filter(f => !NEWEST_ON_PURPOSE.test(f)), [], "pin the version as a named constant instead (scripts/check-move.mjs LAST_1X)");
 });

@@ -358,8 +358,10 @@ First, pick where it lives:
   that writes the change into the cached copy. The control is never disabled while its write is out. A quick second
   change is never undone by the first's reply, and a refusal shows a toast and reads the server's copy again. Several
   workspaces' exceptions go in one `follow.set-follow-settings` call (`workspaces`, `mergeFollowWrites`), never one
-  call each. Settings → Following, Projects and Developer, Updates, the Wait switch and setup's Choose page use it so
-  far.
+  call each. The worker applies the change to the file inside its write (`store.mutate`), so two changes in flight both
+  land. Settings → Following, Projects and Developer, Updates, the Wait switch, setup's Choose page, Sources and Shipping
+  PRs (their `apply`s: `client/settings-shown.ts`) use it; `tests/click-guard.test.ts` lists the controls that still
+  wait, and fails a new one.
 
 ## Getting started (onboarding)
 

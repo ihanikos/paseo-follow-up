@@ -13,7 +13,7 @@ export default {
   // Opens Paseo's sidebar view (Settings > Sidebar > Default view), which Paseo 0.15 doesn't draw.
   paseo: 16,
   review: true,
-  traits: { gallery: ["linear-new-issues", "overseer-provider"], frames: ["linear-new-issues", "overseer-provider"] },
+  traits: { gallery: ["linear-new-issues", "overseer-provider", "claude-labels"], frames: ["linear-new-issues", "overseer-provider", "claude-labels"] },
   init: k => { kit = k; },
   run: ({ shoot, call, home, billing, seeded }) => galleryShots({ shoot, call, home, billing, seeded }),
 };
@@ -24,7 +24,7 @@ export default {
  * prefixes and writes INDEX.md). Synthetic data only. The sidebar view needs Paseo 0.16+; on 0.15 it is skipped.
  *
  * frames (README images, `npm run shots:readme`): 16:9 frames of the app in context, Paseo's sidebar visible, as
- * light/dark pairs (`frame-<surface>-<theme>`: Home, the sidebar view, the Overseer, a task waiting on a deploy), the
+ * light/dark pairs (`frame-<surface>-<theme>`: Home, the sidebar view, a task waiting on a deploy; the Assistant's is `assistant-frame`), the
  * the README's Catch up on a phone (`catch-up-phone-<theme>`), and the slide set's sources for scripts/cover.mjs
  * (`cover-home`, Home in dark, and the `slide-*` crops, all dark).
  */
@@ -168,7 +168,7 @@ async function galleryShots({ shoot, call, home, billing, seeded }) {
       const pad = 10, x = Math.max(0, rb.left - pad), y = Math.max(0, rb.top - pad);
       return { x, y, width: Math.min(innerWidth - x, rb.width + 2 * pad), height: opt.getBoundingClientRect().bottom + 5 - y };
     }, question);
-  }, { scale: 4.5 });
+  }, { scale: 6 });
   // Automatic repairs: Home's Sending group, each workspace's main agent already working on the repairs sent to it.
   if (F) await shoot("slide-repairs", TALL, "dark", async page => {
     await openHome(page); await narrow(page, TALL); await homeRow(page, "Saved views");
@@ -225,7 +225,7 @@ async function galleryShots({ shoot, call, home, billing, seeded }) {
   await both("pill", async (page, vp) => {
     await openChat(page, "Billing retries", billing.prompt); await narrow(page, vp);
     await page.getByRole("button", { name: /^Follow-up · / }).last().click();
-    await page.getByText("fail with card_declined retry").last().waitFor();
+    await page.getByText("Which failed charges should retry?").last().waitFor();
   });
   // The PR sheet for #142 (failed checks).
   // Narrow before opening the sheet, as a phone does: a sheet opened at desktop width doesn't survive the window
@@ -240,7 +240,7 @@ async function galleryShots({ shoot, call, home, billing, seeded }) {
   const catchUp = async (page, vp) => {
     await openHome(page); await narrow(page, vp);
     await openCatchUp(page);
-    const card = () => page.locator("[data-catch-up-card]").getByText("fail with card_declined retry").filter({ visible: true }).first();
+    const card = () => page.locator("[data-catch-up-card]").getByText("Which failed charges should retry?").filter({ visible: true }).first();
     for (let i = 0; !(await card().isVisible()); i++) {
       if (i > 30) throw new Error("gallery catch-up: no card shows the billing question");
       await page.getByRole("button", { name: /^Skip this (?!workspace)/ }).filter({ visible: true }).first().click();
@@ -329,11 +329,9 @@ async function galleryShots({ shoot, call, home, billing, seeded }) {
   await fs.writeFile(join(home, "fixture-scripts.json"), JSON.stringify(scripts));
   const question = "What's blocked on review?";
   let asked = false;
-  // The harness's Overseer runs on the fixture provider (a test label) and adds its home ("overseer-home") to Paseo's
-  // sidebar. Show the model a developer would see and hide that one project, as scripts/demo-video.mjs does.
+  // The harness's Overseer adds its home ("overseer-home") to Paseo's sidebar: hide that one project, as
+  // scripts/demo-video.mjs does. The model a developer would see comes from the claude-labels trait.
   const tidyOverseer = page => page.evaluate(() => {
-    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    for (let n = walk.nextNode(); n; n = walk.nextNode()) if (/Followup-fixture/i.test(n.data)) n.data = n.data.replace(/Followup-fixture · Fixture|Followup-fixture/gi, "Claude · Opus");
     for (const row of document.querySelectorAll('[data-testid^="sidebar-project-row-"]')) {
       if (!(row.textContent ?? "").includes("overseer-home")) continue;
       const key = row.getAttribute("data-testid").slice("sidebar-project-row-".length);
@@ -356,6 +354,5 @@ async function galleryShots({ shoot, call, home, billing, seeded }) {
     await tidyOverseer(page); await page.waitForTimeout(200);
   };
   await both("overseer", overseerDrive);
-  await pair("overseer", overseerDrive);
   if (F) await shoot("slide-overseer", PHONE, "dark", async page => { await overseerDrive(page, PHONE); return region(page, question, "Two workspaces wait on review", { minWidth: 340, padTop: 44, padBottom: 28 }); }, SLIDE);
 }

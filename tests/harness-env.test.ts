@@ -122,7 +122,8 @@ test("harnessEnv resolves no external tool to a real binary outside the harness 
     const faked = harnessEnv(root, { base: process.env, set: { PATH: `${bin}:${process.env.PATH}` } });
     assert.equal(await which("gh", faked.PATH), join(bin, "gh"));
     assert.equal(await which("paseo", faked.PATH), await which("paseo", process.env.PATH ?? ""), "the Paseo CLI stays the host's");
-    // Only the live-model checks opt out, and only of claude.
+    // Only the live-model checks opt out, and only of claude. check-job-tools runs the real claude and codex against
+    // model servers of its own, without a login (a-codex-job-is-offered-no-tools).
     const live = harnessEnv(root, { base: process.env, real: ["claude"] });
     assert.ok(!(await which("claude", live.PATH))?.startsWith(root), "real: claude stays the host's");
     assert.ok((await which("mcpproxy", live.PATH))?.startsWith(root), "everything else stays stubbed");
@@ -134,7 +135,7 @@ test("harnessEnv resolves no external tool to a real binary outside the harness 
     // check-tool-text: the opt-in real-agent check that a main agent makes the right calls on Follow-up's tool text (invariant 208).
     // check-agent-tools: a real claude CLI on the pins (test:install), its model calls answered by a local fake API; no login.
     // check-transfer: keeps Claude a real provider only so Paseo imports its written transcript; it never sends a turn.
-    assert.deepEqual(optOuts, ["agent-check-harness.mjs", "check-agent-tools.mjs", "check-progress-proof.mjs", "check-tool-text.mjs", "check-transfer.mjs", "check-wait-for-checks.mjs", "check-wait.mjs"], "only the opt-in live-model checks keep a real tool");
+    assert.deepEqual(optOuts, ["agent-check-harness.mjs", "check-agent-tools.mjs", "check-job-tools.mjs", "check-progress-proof.mjs", "check-tool-text.mjs", "check-transfer.mjs", "check-wait-for-checks.mjs", "check-wait.mjs"], "only the opt-in live-model checks keep a real tool");
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

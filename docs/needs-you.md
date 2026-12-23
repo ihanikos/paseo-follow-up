@@ -245,8 +245,10 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   holds the send for the toast's Undo window, since a sent message can't be taken back. With no ToastHost mounted it
   sends at once. Only Action briefs take it; reviews, decisions and failed turns are refused.
   A brief that folded into a task's action card (`isDoneOnly`) answers that card instead: Done sends the card's A
-  through `follow.answer-question` (with the note, when one is open), the brief settles when the card does, and no
-  `Done: <ask>` goes out beside it. Such a card draws no option rows: Done, Add note and Reply instead (one-ask-one-item).
+  through `follow.answer-question` (Done alone, never with words or images), the brief settles when the card does, and no
+  `Done: <ask>` goes out beside it. Such a card draws no option rows: Done and one Reply, for anything more
+  than "done". While that Reply (or a card's own) is open, Done is off the card, since it would settle the card without
+  the words on screen; Cancel beside Send closes the Reply and brings Done back (one-ask-one-item, a-quiet-link-opens-its-field).
   During the window the composer pill reads Done and its Undo cancels the same toast (`client/done-windows.ts`, one
   window per agent); Ctrl+Z (Cmd+Z on a Mac) presses the showing toast's Undo, never inside a text field.
 - **`needs_you`** (`follow.needs-you`) is the agent's end-of-turn statement.
@@ -322,6 +324,17 @@ Queued with when it retries, Retrying, Failed with **Retry**, Not sent) and clea
   points at), "Replaced by a newer card" or "No longer needed · the agent moved on". A resolved card drops a status
   prefix the agent wrote into its ask (`pastAsk`: "Still open: Q35, …"). A card shows a stored question's live, full text; `decisionOf` never
   cuts it.
+- **A card stays until its last item is settled** (invariant 1227, `a-card-stays-until-its-last-item-is-settled`,
+  `shared/card-items.ts`). A chat's card is the agent's ask with every other open item of its workspace
+  (`NeedsYouBlock`, `ChatAsk` in `client/brief.tsx`). Each settled item becomes one short line where it stood (`SettledLine`:
+  "Removed · …", "Done · …", "You picked B · …"), leaves the header's count, and comes back there on Undo; the rest stay
+  whole and answerable. Only when nothing on it is open does the card collapse to the ask's one line. While the ask is
+  open the card holds everything in Needs you; as it closes the server records what the card held (`Brief.beside`,
+  `cardItemKeys`, set in `Inbox.step`), so a reload draws the same card and an item that arrives later never re-opens an
+  old one. A newer ask's card takes over what is still open. A question's and a dismissal's line are read back from the
+  store. A row that leaves without a dismissal says "Done · …" only when the workspace proves it: a Merge whose PR is
+  merged, until the page reloads. Any other (a new commit, a red check, a conflict, a closed PR, an alert its source
+  took back, a secret's row) leaves without a line, never a false Done. A settled line shows a pasted PR URL as its short link (`shortPrLinks`).
 - **A card settles only three ways** (invariant 280, `a-card-never-says-answered-while-its-question-is-open`), whatever
   its kind (question, Action, Review, decision): (1) the developer's Done (or a pick on the card); (2) the card's
   **Reply** with words, which sends them tied to the card (`briefReply`: `Reply to your card "<ask>":` then the words)
@@ -329,7 +342,7 @@ Queued with when it retries, Retrying, Failed with **Retry**, Not sent) and clea
   the question's id, or with id `"card"` for a card without stored questions (`Inbox.recordReply`). Nothing else settles
   a card: a chat message, even a bare option letter, leaves it open (`briefStep` `message`). Every card that asks
   something and has no stored question behind it shows a quiet Reply beside its main button on every surface; a card
-  about a question answers it with Something else (an action card's Reply instead), so the card and the question never
+  about a question answers it with Something else (an action card's Reply), so the card and the question never
   disagree, and a Reply sent to such a card is refused with that way. A developer message on a failed or paused
   turn's card retires it as any new turn does; Retry has its own event. When the developer writes in chat while a card
   asks, the turn's start names the open ask ("Q7 on your card is still open. If the developer's message answers it,
@@ -1152,6 +1165,11 @@ An agent that needs a secret the developer has (an API key, a token, a password,
   that secret's row (`needsYouBlock`), so it is one item with the field, never a second card. `request_secrets`'
   description and reply tell the agent its row is the ask, and to end a turn that waits on it with
   `needs_you kind=action ask="Write <NAME>"` (invariant 1136, `an-open-secret-shows-its-field-wherever-its-agent-asks`).
+- **The Assistant asks too.** Its workspace is never tracked, so its requests sit on its own record (`state.assistant`,
+  beside its questions): the row, field and Write show at the top of its panel, in its chat card and as its sidebar
+  row's "Asks you" line, never as a Home-level row. After a restart the open row stays, and the message with the path
+  goes to the Assistant that runs now. Its record is never archived, so the lifetime "until the workspace is archived"
+  is 30 days for its files. Only the Assistant that runs now may ask (`server/assistant-caller.ts`).
 - **Write.** The press goes through `follow.alert-act` like any row's button, to the host that shows the row (the
   agent's). For a `follow-up` row the worker handles it itself (`withSecretWrites`), never through the daemon, so no
   other plugin or agent can reach the write. It checks the value against its kind (`pem` gets its line breaks back
@@ -1189,11 +1207,18 @@ default; Never turns the row off, reads no task and leaves tasks alone) joins on
 still needed?", a line saying how long and in how many workspaces, and **Review**. Review opens the list: each task's
 title, its workspace and "no change for 3 weeks", with **Keep** (it stays open and asks again after another period)
 and **Drop** (waived with a note, kept in Activity). An answered task leaves the list at once; the row goes with the
-last one. The row counts once in every Needs-you count however many tasks it holds, and it has no Remove: a task
-leaves it only by an answer or a change of its own. Each press goes to the host that owns the task's workspace. What
-counts as a change and which tasks are left out: [workspaces.md](workspaces.md#tasks-obligations). Agents read the same
+last one. The row counts once in every Needs-you count however many tasks it holds. A task leaves it only by an answer
+or a change of its own.
+
+The row's **x** hides the row, never a task (invariant `the-still-needed-row-can-be-hidden`, 1165.3). It opens a line
+under the row with two choices: **Hide for 2 weeks**, and **Don't ask again**, which is the setting's Never. Either takes the row away
+on the click, with Undo in the toast. The tasks stay open in their workspaces, and tasks that go quiet meanwhile don't
+bring the row back early. While it is hidden, Settings → Agents says until when, with Show now; picking a period there
+shows it again too.
+
+Each Keep or Drop goes to the host that owns the task's workspace. What counts as a change and which tasks are left out: [workspaces.md](workspaces.md#tasks-obligations). Agents read the same
 list with `still_needed` and answer with `keep_or_drop_task` (planned); the setting is `set_question_mode`
-`still_needed_after`.
+`still_needed_after`, and hiding is its `still_needed_hide` (`2w`, or `show` to bring the row back).
 
 ## An agent's request to install or start code
 

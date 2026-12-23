@@ -9,6 +9,7 @@ import { agentSettingsRpc, setAgentSettingRpc } from "../shared/contracts";
 import { displayPreferences, rankerEnabled } from "../shared/display";
 import { useOnboarding } from "./onboarding-read";
 import { ROLE_DEFAULTS, ROLE_INFO, SAME_LABEL, hasSame, isJobRole, modelName, providerName, type AgentRole, type AgentSettingsView, type CatalogProvider, type SavedRole } from "../shared/agent-settings";
+import { modeSavedOnPick } from "../shared/launch-mode";
 import { NO_PROMPT_MODE, READING_PROVIDERS as READING, jobRow, jobsHeader, loadingHeader, preselect as toPreselect, recommendedEntry, type JobRowModel } from "../shared/job-rows";
 import { Button, Chip, Switch, errorText, text, type Theme } from "./kit";
 import { AfterDelay, Skeleton, SkeletonText, skeletonColor } from "./motion";
@@ -249,7 +250,7 @@ export function RolePickers({ r, catalog, busy, save }: { r: RoleView; catalog: 
     const p = catalog.find(x => x.id === value);
     const defaults = ROLE_DEFAULTS[role];
     const same = value === defaults.provider;
-    set({ same: false, provider: value, model: same ? defaults.model : null, thinking: null, ...(jobs ? {} : { mode: same ? defaults.mode : NO_PROMPT_MODE[value] ?? p?.defaultMode ?? null }) });
+    set({ same: false, provider: value, model: same ? defaults.model : null, thinking: null, ...(jobs ? {} : { mode: same ? defaults.mode : NO_PROMPT_MODE[value] ?? modeSavedOnPick(p) }) });
   };
   const models = current?.models ?? [];
   const model = r.model ? models.find(m => m.id === r.model) : null;

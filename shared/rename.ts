@@ -29,7 +29,7 @@ export const nameRule = (limits: NameLimits = DEFAULT_NAME_LIMITS) => `Start wit
 const ISSUE_KEY = /^([A-Z][A-Z0-9]{1,9}-\d{1,7})$/;
 /** A token that is an issue key, with any punctuation after it ("ABC-12:", "ABC-12,"). */
 const keyOf = (token: string) => ISSUE_KEY.exec(token.replace(/[:,;.!?)]+$/, ""))?.[1] ?? null;
-const QUOTES = /["`\u201c\u201d\u201e«»]|^'|'$|\u2018|\u2019(?=\s|$)|^\u2019/;
+const QUOTES = /["`\u201c\u201d\u201e\u00ab\u00bb]|^'|'$|\u2018|\u2019(?=\s|$)|^\u2019/;
 /** "feat/x", "fix: x", "chore(x): x": the shapes of a branch or a commit subject, not a name. */
 const BRANCH_PREFIX = /^(feat|fix|chore|refactor|docs|test|tests|ci|build|perf|style|wip|hotfix|release)(\([^)]*\))?[:/!]/i;
 
@@ -86,7 +86,7 @@ export const renameIssueKeys = (links: readonly { key: string }[]) => [...new Se
 
 /** Repair mechanical model mistakes without spending a second job. Human edits still use checkName unchanged. */
 export function normalizeSuggestion(raw: string, keys: readonly string[] = [], limits: NameLimits = DEFAULT_NAME_LIMITS): string {
-  let name = raw.replace(/["`\u201c\u201d\u201e«»]/g, "").replace(/[\u2018\u2019]/g, "'").replace(/[<>{}\[\]|\\]/g, " ").replace(/\s+/g, " ").trim().replace(/^'+|'+$/g, "");
+  let name = raw.replace(/["`\u201c\u201d\u201e\u00ab\u00bb]/g, "").replace(/[\u2018\u2019]/g, "'").replace(/[<>{}\[\]|\\]/g, " ").replace(/\s+/g, " ").trim().replace(/^'+|'+$/g, "");
   name = name.replace(/[.,;:!?\u2026'*)\]}]+$/u, "").trim();
   const allowed = new Set(keys);
   const tokens = name.split(" ").filter(Boolean).flatMap(token => {

@@ -8,7 +8,8 @@ import {
   READ_SYSTEM, readPrompt, toolPrefix, type FoundServer,
 } from "../shared/source-hosts";
 import { childEnv, parseJsonReply, spawnJob, type AiJobs, type Runner } from "./ai-jobs";
-import { guardFor, refusedCalls, type ToolGrant } from "./job-guard";
+import { refusedCalls, withGuard, type ToolGrant } from "./job-guard";
+import { claudeEndpoint } from "./job-models";
 import { JsonFileStore } from "./json-file-store";
 import { cacheAge } from "../shared/cache-age";
 import type { UsageTrigger } from "../shared/usage-record";
@@ -312,13 +313,13 @@ export class AgentReader {
     const runner: Runner = async input => {
       const cwd = await realpath(await mkdtemp(join(tmpdir(), "follow-up-read-")));
       try {
-        const guard = guardFor(t.grant);
-        return await spawnJob(command, [...readerArgs({ model: input.model, system: input.system, maxTurns: t.maxTurns, allowed: Object.keys(t.grant), mcp }), ...guard.args], input.prompt, stdout => {
+        const read = (guard: { args: string[]; env: Record<string, string> }) => spawnJob(command, [...readerArgs({ model: input.model, system: input.system, maxTurns: t.maxTurns, allowed: Object.keys(t.grant), mcp }), ...guard.args], input.prompt, stdout => {
           const s = parseReaderStream(stdout);
           if (s.error && !s.calls.length) throw new Error(`Claude returned no reply (${s.error}).`);
           const reply: StreamReply = { loaded: s.loaded, calls: s.calls.map(c => ({ id: c.id, name: c.name, input: c.input, ok: c.ok, text: c.text })), reply: s.reply ?? "" };
           return { text: JSON.stringify(reply), costUsd: s.costUsd, inputTokens: s.inputTokens, cachedInputTokens: s.cachedInputTokens, outputTokens: s.outputTokens, ...(refusedCalls(s.denials).length ? { refused: refusedCalls(s.denials) } : {}) };
         }, input, childEnv(guard.env), { cwd, maxStdout: t.maxOutputChars + 2 * 1024 * 1024 });
+        return await withGuard(t.grant, await claudeEndpoint(process.env), read);
       } finally {
         // Claude Code keeps a large tool result on disk under its project folder for this cwd: none of it stays.
         await Promise.all([rm(cwd, { recursive: true, force: true }), rm(join(configDir, "projects", cwd.replace(/[^A-Za-z0-9]/g, "-")), { recursive: true, force: true })]).catch(() => undefined);

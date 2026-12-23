@@ -11,7 +11,7 @@ import { openLinkQuietly } from "./open-link";
 import { PagedRows } from "./paged-list";
 import { View } from "react-native";
 import { Icon, SettingsAction, SettingsCard, SettingsSection, SettingsSelect, SettingsSwitch, copyText, useToast } from "@getpaseo/plugin/client/ui";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pressable, Text } from "./text";
 import { Button, IconButton, Switch, errorText, text, type Theme } from "./kit";
 import { raised, tint, withAlpha } from "./theme";
@@ -23,6 +23,9 @@ import { QUEUE_STATE_TYPES, WEEKDAYS, defaultWorkdays, isZone, type Weekday } fr
 import {
   PLAN_MODES, planCard, queueStateLabel, type BriefSettingsView, type PlanChange, type PlanMode, type PlanView, type QueueChange,
 } from "../shared/morning-brief";
+import { useOptimisticSetting } from "./optimistic-setting";
+import { settingUnsettled } from "./setting-mutation";
+import { inputsShown, planShown, queueShown } from "./settings-shown";
 import { Field } from "./field";
 import { EndpointFold } from "./mcp-endpoint";
 import { useText } from "./i18n";
@@ -68,16 +71,13 @@ export function MorningBriefCategory({ theme, compact }: { theme: Theme; compact
  */
 function useSourcesView() {
   const read = useRoutedRpc(briefSourcesRpc); const write = useRoutedRpc(setBriefSourcesRpc);
-  const cache = useQueryClient(); const toast = useToast();
+  const cache = useQueryClient();
   const checked = useRef(false);
   // While the host is being asked or a source read again, look again soon; otherwise every 15 s.
   const query = useQuery({ queryKey: briefSourcesKey, refetchInterval: q => q.state.data?.checking || q.state.data?.retrying.length || q.state.data?.previewing?.length ? 1_500 : 15_000,
     queryFn: async () => { const check = !checked.current; checked.current = true; return await read({ check }) as SourcesView; } });
-  const change = useMutation({
-    mutationFn: async (input: SourcesChange) => await write(input) as SourcesView,
-    onSuccess: value => { cache.setQueryData(briefSourcesKey, value); void cache.invalidateQueries({ queryKey: compassKey }); },
-    onError: error => toast.error(errorText(error)),
-  });
+  const change = useOptimisticSetting({ queryKey: briefSourcesKey, write: async (input: SourcesChange) => await write(input) as SourcesView, apply: inputsShown,
+    onSuccess: () => void cache.invalidateQueries({ queryKey: compassKey }) });
   return { query, change };
 }
 type SourcesState = ReturnType<typeof useSourcesView>;
@@ -90,13 +90,9 @@ type SourcesState = ReturnType<typeof useSourcesView>;
 function InputRows({ view, sources, theme, compact }: { view: BriefSettingsView; sources: SourcesState; theme: Theme; compact: boolean }) {
   const tr = useText();
   const c = theme.colors; const t = text(c, compact);
-  const writeQueue = useRoutedRpc(setBriefSettingsRpc); const cache = useQueryClient(); const toast = useToast();
+  const toast = useToast();
   const { query, change } = sources;
-  const windows = useMutation({
-    mutationFn: async (input: QueueChange) => await writeQueue(input) as BriefSettingsView,
-    onSuccess: value => cache.setQueryData(briefSettingsKey, value),
-    onError: error => toast.error(errorText(error)),
-  });
+  const windows = useQueueChange();
   const data = query.data;
   // What the brief reads first (Paseo's own state is always read, so it isn't a row); servers it could Ask (off) after them.
   const used = (data?.sources ?? []).filter(r => r.kind !== "skipped" && r.id !== "paseo" && !(r.kind === "ask" && !r.on));
@@ -107,11 +103,11 @@ function InputRows({ view, sources, theme, compact }: { view: BriefSettingsView;
   const q = view.queue;
   const detail = (row: BriefSource): { line: string; body: ReactNode } | null => {
     if (row.recipe === "linear") return { line: q.states.map(queueStateLabel).join(", "), body: <ChipGroup label="Counts as the queue" hint="Issues assigned to you in these states. At least one."
-      options={QUEUE_STATE_TYPES.map(st => ({ value: st, label: queueStateLabel(st) }))} value={q.states} disabled={windows.isPending}
+      options={QUEUE_STATE_TYPES.map(st => ({ value: st, label: queueStateLabel(st) }))} value={q.states}
       onChange={states => windows.mutate({ states: states as typeof q.states })} theme={theme} compact={compact} /> };
-    if (row.recipe === "chat") return { line: `last ${q.chatHours} h`, body: <SettingsCard><SettingsSelect label="AI priority reads chat from" hint={tr("settings.hints.chatWindow")} value={String(q.chatHours)} disabled={windows.isPending}
+    if (row.recipe === "chat") return { line: `last ${q.chatHours} h`, body: <SettingsCard><SettingsSelect label="AI priority reads chat from" hint={tr("settings.hints.chatWindow")} value={String(q.chatHours)}
       options={[24, 48, 72].map(h => ({ value: String(h), label: `Last ${h} h` }))} onValueChange={v => windows.mutate({ chatHours: Number(v) as 24 | 48 | 72 })} /></SettingsCard> };
-    if (row.recipe === "calendar") return { line: q.calendarDays === 2 ? "today and tomorrow" : "today", body: <SettingsCard><SettingsSelect label="AI priority reads meetings for" hint={tr("settings.hints.meetingsWindow")} value={String(q.calendarDays)} disabled={windows.isPending}
+    if (row.recipe === "calendar") return { line: q.calendarDays === 2 ? "today and tomorrow" : "today", body: <SettingsCard><SettingsSelect label="AI priority reads meetings for" hint={tr("settings.hints.meetingsWindow")} value={String(q.calendarDays)}
       options={[{ value: "1", label: "Today" }, { value: "2", label: "Today and tomorrow" }]} onValueChange={v => windows.mutate({ calendarDays: Number(v) as 1 | 2 })} /></SettingsCard> };
     return null;
   };
@@ -127,7 +123,7 @@ function InputRows({ view, sources, theme, compact }: { view: BriefSettingsView;
         <Text style={t.meta}>No recipe fits these. Preview one to see what a fast model would pick out for you.</Text>
       </View>}
       <SourceRow row={row} first={false} theme={theme} compact={compact} checking={checking} sweepAt={q.sweepAt} detail={detail(row)}
-        busy={data!.retrying.includes(row.id) || (!!pending && (pending.retry === row.id || (pending.on ? row.id in pending.on : false)))}
+        busy={data!.retrying.includes(row.id) || pending?.retry === row.id}
         previewing={data!.previewing.includes(row.id) || pending?.preview === row.id}
         onToggle={on => change.mutate({ on: { [row.id]: on } })} onRetry={() => change.mutate({ retry: row.id })} onCheck={() => change.mutate({ check: true })} onCopy={toastCopy}
         onPreview={() => change.mutate({ preview: row.id })} />
@@ -161,7 +157,7 @@ function ConnectionsSection({ sources, theme, compact }: { sources: SourcesState
         <Text style={[t.meta, MONO, { color: c.foreground }]}>{row.label}</Text>
         <Text style={[t.meta, { flexShrink: 1 }]}>{row.detail ?? row.adds}</Text>
         {/* Found, not listed yet: turning it on looks at its tools (one fast-model turn); viewing never does. */}
-        {row.canToggle && <Switch theme={theme} compact={compact} label={compact ? "" : row.on ? "On" : "Off"} accessibilityLabel={`Read ${row.label}`} value={row.on} disabled={change.isPending} onChange={on => change.mutate({ on: { [row.id]: on } })} />}
+        {row.canToggle && <Switch theme={theme} compact={compact} label={compact ? "" : row.on ? "On" : "Off"} accessibilityLabel={`Read ${row.label}`} value={row.on} onChange={on => change.mutate({ on: { [row.id]: on } })} />}
       </View>} />}
     </View>}
     <EndpointFold data={data} busy={change.isPending && change.variables?.endpoint !== undefined} onChange={input => change.mutate(input)}
@@ -254,7 +250,7 @@ function SourceRow({ row, first, busy, checking, previewing, sweepAt, detail, on
     {ask && !row.on
       ? <Text style={[t.meta, { minHeight: compact ? 44 : 28, lineHeight: compact ? 44 : 28 }]}>Off</Text>
       : row.canToggle
-      ? <Switch theme={theme} compact={compact} label={compact ? "" : row.on ? "On" : "Off"} accessibilityLabel={`Read ${label}`} value={row.on} disabled={busy} onChange={onToggle} />
+      ? <Switch theme={theme} compact={compact} label={compact ? "" : row.on ? "On" : "Off"} accessibilityLabel={`Read ${label}`} value={row.on} onChange={onToggle} />
       : <Text style={[t.meta, { minHeight: compact ? 44 : 28, lineHeight: compact ? 44 : 28 }]}>Always</Text>}
   </View>;
 }
@@ -308,13 +304,15 @@ function AskPreview({ row, previewing, fresh, sweepAt, onPreview, onToggle, busy
   </View>;
 }
 
+function useQueueChange() {
+  const write = useRoutedRpc(setBriefSettingsRpc);
+  return useOptimisticSetting({ queryKey: briefSettingsKey, write: async (input: QueueChange) => await write(input) as BriefSettingsView, apply: queueShown });
+}
 function usePlanChange() {
-  const write = useRoutedRpc(setBriefPlanRpc); const cache = useQueryClient(); const toast = useToast();
-  return useMutation({
-    mutationFn: async (input: PlanChange) => await write(input) as PlanView,
-    onSuccess: plan => { cache.setQueryData<BriefSettingsView>(briefSettingsKey, v => v ? { ...v, plan } : v); void cache.invalidateQueries({ queryKey: briefSettingsKey }); void cache.invalidateQueries({ queryKey: compassKey }); },
-    onError: error => toast.error(errorText(error)),
-  });
+  const write = useRoutedRpc(setBriefPlanRpc); const cache = useQueryClient();
+  // The reply is the plan alone: it goes into the copy as it is by then, so a queue change made meanwhile stays.
+  return useOptimisticSetting({ queryKey: briefSettingsKey, apply: planShown, onSuccess: () => void cache.invalidateQueries({ queryKey: compassKey }),
+    write: async (input: PlanChange) => { const plan = await write(input) as PlanView; return { ...cache.getQueryData<BriefSettingsView>(briefSettingsKey)!, plan }; } });
 }
 
 /**
@@ -341,24 +339,24 @@ function PlanSection({ view, theme, compact }: { view: BriefSettingsView; theme:
   return <SettingsSection title="This week's plan" info={tr("settings.hints.weekPlan")}>
     {env
       ? <Text style={t.meta}>Set by the environment (FOLLOW_UP_PLAN_URL), which wins over these settings. Unset it to choose here.</Text>
-      : <Segmented<PlanMode> label="Where the plan comes from" value={mode} options={PLAN_MODES.map(m => ({ value: m, label: MODE_LABEL[m] }))} onChange={choose} disabled={change.isPending} theme={theme} compact={compact} />}
+      : <Segmented<PlanMode> label="Where the plan comes from" value={mode} options={PLAN_MODES.map(m => ({ value: m, label: MODE_LABEL[m] }))} onChange={choose} theme={theme} compact={compact} />}
     {!env && mode === "link" && <LinkField initial={plan.link ?? ""} busy={change.isPending} onUse={link => change.mutate({ link, mode: "link" })} theme={theme} compact={compact} />}
     {card && <PlanCardView card={card} busy={change.isPending} theme={theme} compact={compact} onAnother={() => setPicked("link")} onPaste={link => change.mutate({ link, mode: "link" })} />}
     {!env && plan.unmoved.length > 0 && <Warning text={`Who posts the plan moved into your sources, but chat search couldn't find ${plan.unmoved.join(", ")}. Add them to a source with Posts the plan.`} theme={theme} compact={compact} />}
     {!env && mode === "link" && plan.sources.length > 0 && <SettingsCard>
-      <SettingsSwitch label="Replace when a newer one arrives" hint={`A plan that ${plan.sources.map(x => `“${x.label}”`).join(" or ")} shares after you pasted this one takes over.`} value={plan.replaceWhenNewer} disabled={change.isPending}
+      <SettingsSwitch label="Replace when a newer one arrives" hint={`A plan that ${plan.sources.map(x => `“${x.label}”`).join(" or ")} shares after you pasted this one takes over.`} value={plan.replaceWhenNewer}
         onValueChange={value => change.mutate({ replaceWhenNewer: value })} />
     </SettingsCard>}
   </SettingsSection>;
 }
 
 /** Three choices in one row: 44 px tall on a phone. */
-function Segmented<V extends string>({ label, value, options, onChange, disabled, theme, compact }: { label: string; value: V; options: { value: V; label: string }[]; onChange: (v: V) => void; disabled?: boolean; theme: Theme; compact: boolean }) {
+function Segmented<V extends string>({ label, value, options, onChange, theme, compact }: { label: string; value: V; options: { value: V; label: string }[]; onChange: (v: V) => void; theme: Theme; compact: boolean }) {
   const c = theme.colors;
   return <View accessibilityRole="radiogroup" accessibilityLabel={label} style={{ flexDirection: "row", alignSelf: compact ? "stretch" : "flex-start", backgroundColor: c.surface2, borderRadius: 8, padding: 2, gap: 2 }}>
     {options.map(choice => {
       const on = choice.value === value;
-      return <Pressable key={choice.value} accessibilityRole="radio" accessibilityState={{ checked: on, disabled }} disabled={disabled} onPress={() => onChange(choice.value)}
+      return <Pressable key={choice.value} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onChange(choice.value)}
         style={state => ({ flexGrow: compact ? 1 : 0, flexBasis: compact ? 0 : "auto", minHeight: compact ? 44 : 30, paddingHorizontal: 12, borderRadius: 6, alignItems: "center", justifyContent: "center",
           backgroundColor: on ? c.surface0 : (state as { hovered?: boolean }).hovered ? tint(c.foreground, c) : "transparent", ...(on ? { boxShadow: "0px 0px 0px 1px rgba(127,127,127,0.18)" } : {}) })}>
         <Text numberOfLines={1} style={{ color: on ? c.foreground : c.foregroundMuted, fontSize: compact ? 14 : 13, fontWeight: "500", textAlign: "center" }}>{choice.label}</Text>
@@ -418,34 +416,30 @@ const SWEEP_TIMES = ["05:00", "05:30", "06:00", "06:30", "07:00", "07:30", "08:0
 function WhenSection({ view, theme, compact }: { view: BriefSettingsView; theme: Theme; compact: boolean }) {
   const tr = useText();
   const c = theme.colors; const t = text(c, compact);
-  const write = useRoutedRpc(setBriefSettingsRpc); const cache = useQueryClient(); const toast = useToast();
-  const change = useMutation({
-    mutationFn: async (input: QueueChange) => await write(input) as BriefSettingsView,
-    onSuccess: value => cache.setQueryData(briefSettingsKey, value),
-    onError: error => toast.error(errorText(error)),
-  });
+  const change = useQueueChange(); const cache = useQueryClient();
   const q = view.queue;
   const times = [...new Set([...SWEEP_TIMES, q.sweepAt])].sort();
   const zoneFrom = view.clock.zoneFrom === "setting" ? "set here" : view.clock.zoneFrom === "device" ? "this device's" : "the host's";
   const usual = defaultWorkdays(view.clock.timeZone);
   return <SettingsSection title="When" info={tr("settings.hints.when")}>
     <SettingsCard>
-      <SettingsSelect label="Morning read at" hint={`On workdays, in ${view.clock.timeZone}.`} value={q.sweepAt} disabled={change.isPending}
+      <SettingsSelect label="Morning read at" hint={`On workdays, in ${view.clock.timeZone}.`} value={q.sweepAt}
         options={times.map(v => ({ value: v, label: v }))} onValueChange={sweepAt => change.mutate({ sweepAt })} />
       <CompassWhen theme={theme} compact={compact} part="cadence" />
       <CompassWhen theme={theme} compact={compact} part="routing" />
       <SettingsSelect label="Changes since" hint={q.since === "read" ? tr("settings.hints.sinceRead") : tr("settings.hints.sinceWorkday")}
-        value={q.since} disabled={change.isPending} options={[{ value: "read", label: "Your last read" }, { value: "workday", label: "Your last workday" }]} onValueChange={since => change.mutate({ since })} />
+        value={q.since} options={[{ value: "read", label: "Your last read" }, { value: "workday", label: "Your last workday" }]} onValueChange={since => change.mutate({ since })} />
     </SettingsCard>
     <ZoneField view={view} zoneFrom={zoneFrom} busy={change.isPending} onChange={timeZone => change.mutate({ timeZone })} theme={theme} compact={compact} />
-    <ChipGroup label="Workdays" hint={q.workdays ? "Set here." : "The zone's usual week."} options={WEEKDAYS.map(d => ({ value: d, label: d }))} value={q.workdays ?? usual} disabled={change.isPending}
-      onChange={days => change.mutate({ workdays: sameDays(days, usual) ? null : days as Weekday[] })} theme={theme} compact={compact} />
+    <ChipGroup label="Workdays" hint={q.workdays ? "Set here." : "The zone's usual week."} options={WEEKDAYS.map(d => ({ value: d, label: d }))} value={q.workdays ?? usual}
+      // null follows the zone, so it is these days only once the zone is known: while one is being saved, the days go as picked.
+      onChange={days => change.mutate({ workdays: sameDays(days, usual) && !settingUnsettled<QueueChange>(cache, briefSettingsKey, c => c.timeZone !== undefined) ? null : days as Weekday[] })} theme={theme} compact={compact} />
   </SettingsSection>;
 }
 const sameDays = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every(d => b.includes(d));
 
 /** A labelled row of on/off chips (checkboxes): at least one stays on. 44 px on a phone. */
-function ChipGroup({ label, hint, options, value, onChange, disabled, theme, compact }: { label: string; hint?: string; options: { value: string; label: string }[]; value: readonly string[]; onChange: (v: string[]) => void; disabled?: boolean; theme: Theme; compact: boolean }) {
+function ChipGroup({ label, hint, options, value, onChange, theme, compact }: { label: string; hint?: string; options: { value: string; label: string }[]; value: readonly string[]; onChange: (v: string[]) => void; theme: Theme; compact: boolean }) {
   const c = theme.colors; const t = text(c, compact);
   return <View style={{ gap: 6 }}>
     <Text style={t.label}>{label}</Text>
@@ -454,7 +448,7 @@ function ChipGroup({ label, hint, options, value, onChange, disabled, theme, com
       {options.map(choice => {
         const on = value.includes(choice.value);
         const last = on && value.length === 1;
-        return <Pressable key={choice.value} accessibilityRole="checkbox" accessibilityState={{ checked: on, disabled: disabled || last }} accessibilityLabel={choice.label} disabled={disabled || last}
+        return <Pressable key={choice.value} accessibilityRole="checkbox" accessibilityState={{ checked: on, disabled: last }} aria-checked={on} accessibilityLabel={choice.label} disabled={last}
           onPress={() => onChange(on ? value.filter(x => x !== choice.value) : options.map(x => x.value).filter(x => x === choice.value || value.includes(x)))}
           style={state => ({ minWidth: compact ? 44 : 40, minHeight: compact ? 44 : 30, paddingHorizontal: 10, borderRadius: 6, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, borderWidth: 1,
             borderColor: on ? withAlpha(c.accent, 0.55) : c.border, backgroundColor: on ? withAlpha(c.accent, 0.1) : (state as { hovered?: boolean }).hovered ? c.surface1 : "transparent" })}>

@@ -187,14 +187,17 @@ export class Compass {
    * is read at once over the last week, in the background, so it is useful right away.
    */
   async set(change: CompassChange, by: string, opts: { workspaceExists?: (id: string) => boolean } = {}): Promise<CompassView> {
-    const before = await this.settings();
     const readers = await this.readers();
-    const r = applyCompassChange(before, change, { now: this.now(), newId: () => this.newId("s-"), by, readers, workspaceExists: opts.workspaceExists });
-    if (!r.ok) throw new Error(r.error);
-    await this.d.settings.mutate(f => { f.compass = r.settings; });
+    // Applied to the file inside the write: two choices made at once both land (a-click-draws-in-its-frame).
+    const { was, now } = await this.d.settings.mutate(f => {
+      const before = f.compass;
+      const r = applyCompassChange(before, change, { now: this.now(), newId: () => this.newId("s-"), by, readers, workspaceExists: opts.workspaceExists });
+      if (!r.ok) throw new Error(r.error);
+      const touched = (s: CompassSettings) => s.sources.find(x => x.id === r.touched);
+      const was = touched(before); f.compass = r.settings;
+      return { was, now: touched(r.settings) };
+    });
     if (change.remove) await this.d.store.mutate(f => { f.notes = f.notes.map(n => n.source === change.remove && n.state === "live" ? { ...n, state: "unpinned", endedAt: new Date(this.now()).toISOString() } : n); });
-    const was = before.sources.find(s => s.id === r.touched);
-    const now = r.settings.sources.find(s => s.id === r.touched);
     const fresh = now && now.enabled && now.places.some(p => !was?.places.some(q => placeKey(q) === placeKey(p)));
     if (fresh) void this.read("added", { source: now!.id }).catch(() => undefined);
     if (change.remove || change.glossary || change.routing) this.d.onChange?.();
@@ -380,7 +383,7 @@ export class Compass {
       });
       extractions++;
       await this.d.store.mutate(f => { f.day = { date: o.today, extractions }; });
-      if (!r.ok) return { made, all: false, cursorAt, done, failed: `The model couldn't read it (${r.reason}).` };
+      if (!r.ok) return { made, all: false, cursorAt, done, failed: r.reason === "model" ? r.error : `The model couldn't read it (${r.reason}).` };
       const v = validateExtraction(r.value, { source, items: batch, open, glossary: settings.glossary, instructions: settings.instructions, clock: o.clock, now, newId: () => this.newId("n-") });
       refused.push(...v.refused);
       const fresh = v.notes.map(n => { const note = { ...n, place: key }; return { ...note, match: placeNote(note, index) }; });

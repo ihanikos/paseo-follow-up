@@ -50,12 +50,12 @@ async function catchUpShots({ shoot, call, out }) {
   // The first cards of the deck in order, on a phone: Home's Needs-you order and each kind of card.
   for (let i = 0; i < 6; i++) await shoot(`cu-deck-${String(i).padStart(2, "0")}-phone-light`, PHONE, "light", async page => { await enter(page, PHONE); await skips(page, i); });
   for (const theme of ["light", "dark"]) {
-    await shoot(`cu-question-phone-${theme}`, PHONE, theme, page => enter(page, PHONE, "fail with card_declined retry"));
-    await shoot(`cu-rail-desktop-${theme}`, DESKTOP, theme, page => enter(page, DESKTOP, "fail with card_declined retry"));
+    await shoot(`cu-question-phone-${theme}`, PHONE, theme, page => enter(page, PHONE, "Which failed charges should retry?"));
+    await shoot(`cu-rail-desktop-${theme}`, DESKTOP, theme, page => enter(page, DESKTOP, "Which failed charges should retry?"));
   }
   await shoot("cu-merge-phone-dark", PHONE, "dark", page => enter(page, PHONE, /Search filters/));
-  await shoot("cu-more-phone-light", PHONE, "light", async page => { await enter(page, PHONE, "fail with card_declined retry"); await more(page); await visible(page, "I don't get it").scrollIntoViewIfNeeded(); });
-  await shoot("cu-more-desktop-dark", DESKTOP, "dark", async page => { await enter(page, DESKTOP, "fail with card_declined retry"); await more(page); await visible(page, "I don't get it").scrollIntoViewIfNeeded(); });
+  await shoot("cu-more-phone-light", PHONE, "light", async page => { await enter(page, PHONE, "Which failed charges should retry?"); await more(page); await visible(page, "I don't get it").scrollIntoViewIfNeeded(); });
+  await shoot("cu-more-desktop-dark", DESKTOP, "dark", async page => { await enter(page, DESKTOP, "Which failed charges should retry?"); await more(page); await visible(page, "I don't get it").scrollIntoViewIfNeeded(); });
   // The real round trip: ask the card's agent, the deck moves on ("1 getting context"), the agent answers with
   // context_reply, and the workspace comes back as the very next card with the answer on it.
   for (const [size, theme, tag] of [[DESKTOP, "dark", "desktop"], [PHONE, "light", "phone"]]) {
@@ -79,36 +79,36 @@ async function catchUpShots({ shoot, call, out }) {
   }
   // The keys (desktop): S shows the sheet, B picks by key, R and ↓ walk the queue, M then 2 picks a More context ask.
   for (const theme of ["light", "dark"]) {
-    await shoot(`cu-keys-sheet-desktop-${theme}`, DESKTOP, theme, async page => { await enter(page, DESKTOP, "fail with card_declined retry"); await page.keyboard.press("s"); await page.getByRole("dialog", { name: "Catch up keys" }).waitFor(); });
+    await shoot(`cu-keys-sheet-desktop-${theme}`, DESKTOP, theme, async page => { await enter(page, DESKTOP, "Which failed charges should retry?"); await page.keyboard.press("s"); await page.getByRole("dialog", { name: "Catch up keys" }).waitFor(); });
   }
-  await shoot("cu-keys-pick-desktop-dark", DESKTOP, "dark", async page => { await enter(page, DESKTOP, "fail with card_declined retry"); await page.keyboard.press("b"); await page.waitForTimeout(400); });
-  await shoot("cu-keys-rail-desktop-light", DESKTOP, "light", async page => { await enter(page, DESKTOP, "fail with card_declined retry"); await page.keyboard.press("r"); await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown"); page.keepFocus = true; await page.waitForTimeout(400); });
-  await shoot("cu-keys-more-desktop-dark", DESKTOP, "dark", async page => { await enter(page, DESKTOP, "fail with card_declined retry"); await page.keyboard.press("m"); await page.keyboard.press("2"); await page.waitForTimeout(700); });
+  await shoot("cu-keys-pick-desktop-dark", DESKTOP, "dark", async page => { await enter(page, DESKTOP, "Which failed charges should retry?"); await page.keyboard.press("b"); await page.waitForTimeout(400); });
+  await shoot("cu-keys-rail-desktop-light", DESKTOP, "light", async page => { await enter(page, DESKTOP, "Which failed charges should retry?"); await page.keyboard.press("r"); await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown"); page.keepFocus = true; await page.waitForTimeout(400); });
+  await shoot("cu-keys-more-desktop-dark", DESKTOP, "dark", async page => { await enter(page, DESKTOP, "Which failed charges should retry?"); await page.keyboard.press("m"); await page.keyboard.press("2"); await page.waitForTimeout(700); });
   // Tom's notes on beta.3. Once a card has an answer, Send to agent is on the move bar too.
   const pickB = page => page.locator("[data-catch-up-card]").getByRole("radio", { name: /^B\. / }).filter({ visible: true }).first().click();
   for (const theme of ["light", "dark"]) {
-    await shoot(`cu-footer-send-phone-${theme}`, PHONE, theme, async page => { await enter(page, PHONE, "fail with card_declined retry"); await pickB(page); await page.waitForTimeout(500); });
-    await shoot(`cu-footer-send-desktop-${theme}`, DESKTOP, theme, async page => { await enter(page, DESKTOP, "fail with card_declined retry"); await pickB(page); await page.waitForTimeout(500); });
+    await shoot(`cu-footer-send-phone-${theme}`, PHONE, theme, async page => { await enter(page, PHONE, "Which failed charges should retry?"); await pickB(page); await page.waitForTimeout(500); });
+    await shoot(`cu-footer-send-desktop-${theme}`, DESKTOP, theme, async page => { await enter(page, DESKTOP, "Which failed charges should retry?"); await pickB(page); await page.waitForTimeout(500); });
   }
   // a-move-bar-action-opens-in-view: More context and Later open where you are, a sheet above the phone's bar (the
   // keyboard down and up, the ask box focused) and a popover on the desktop button. Nothing scrolls them into view here.
   const KB_UP = { width: PHONE.width, height: 508 };
   for (const theme of ["light", "dark"]) {
-    await shoot(`cu-more-sheet-phone-${theme}`, PHONE, theme, async page => { await enter(page, PHONE, "fail with card_declined retry"); await more(page); page.keepFocus = true; await page.waitForTimeout(600); });
+    await shoot(`cu-more-sheet-phone-${theme}`, PHONE, theme, async page => { await enter(page, PHONE, "Which failed charges should retry?"); await more(page); page.keepFocus = true; await page.waitForTimeout(600); });
     await shoot(`cu-more-sheet-kb-up-phone-${theme}`, KB_UP, theme, async page => {
-      await enter(page, PHONE, "fail with card_declined retry"); await more(page);
+      await enter(page, PHONE, "Which failed charges should retry?"); await more(page);
       await page.getByLabel("What do you want to know?").filter({ visible: true }).first().focus();
       page.keepFocus = true; await page.setViewportSize(KB_UP); await page.waitForTimeout(800);
     });
-    await shoot(`cu-more-popover-desktop-${theme}`, DESKTOP, theme, async page => { await enter(page, DESKTOP, "fail with card_declined retry"); await more(page); page.keepFocus = true; await page.waitForTimeout(600); });
+    await shoot(`cu-more-popover-desktop-${theme}`, DESKTOP, theme, async page => { await enter(page, DESKTOP, "Which failed charges should retry?"); await more(page); page.keepFocus = true; await page.waitForTimeout(600); });
   }
-  await shoot("cu-later-sheet-phone-dark", PHONE, "dark", async page => { await enter(page, PHONE, "fail with card_declined retry"); await page.getByRole("button", { name: /^Later$/ }).filter({ visible: true }).first().click(); page.keepFocus = true; await page.waitForTimeout(600); });
-  await shoot("cu-later-popover-desktop-light", DESKTOP, "light", async page => { await enter(page, DESKTOP, "fail with card_declined retry"); await page.keyboard.press("l"); page.keepFocus = true; await page.waitForTimeout(600); });
+  await shoot("cu-later-sheet-phone-dark", PHONE, "dark", async page => { await enter(page, PHONE, "Which failed charges should retry?"); await page.getByRole("button", { name: /^Later$/ }).filter({ visible: true }).first().click(); page.keepFocus = true; await page.waitForTimeout(600); });
+  await shoot("cu-later-popover-desktop-light", DESKTOP, "light", async page => { await enter(page, DESKTOP, "Which failed charges should retry?"); await page.keyboard.press("l"); page.keepFocus = true; await page.waitForTimeout(600); });
   // a-focused-field-and-its-send-stay-in-view: writing your own answer on a phone, the keyboard down (390x844) and up
   // (390x508, the page resized for it). The bar steps aside; the field and its Send stay in view.
   for (const theme of ["light", "dark"]) for (const [kb, frame] of [["kb-down", PHONE], ["kb-up", KB_UP]]) {
     await shoot(`cu-own-${kb}-phone-${theme}`, frame, theme, async page => {
-      await enter(page, PHONE, "fail with card_declined retry");
+      await enter(page, PHONE, "Which failed charges should retry?");
       await page.locator("[data-catch-up-card]").getByRole("radio", { name: /^Something else/ }).filter({ visible: true }).first().click();
       await page.getByLabel(/^Your answer.*required$/).filter({ visible: true }).first().fill("Retry soft declines once after a day; hard declines go straight to dunning.");
       page.keepFocus = true; if (kb === "kb-up") await page.setViewportSize(KB_UP); await page.waitForTimeout(800);
@@ -144,7 +144,7 @@ async function catchUpShots({ shoot, call, out }) {
     await enter(page, DESKTOP);
     await probe("the page opens");
     await probe("J", "j"); await probe("K", "k");
-    await enter(page, DESKTOP, "fail with card_declined retry");
+    await enter(page, DESKTOP, "Which failed charges should retry?");
     await page.locator("[data-catch-up-card]").getByRole("radio", { name: /^B\. / }).filter({ visible: true }).first().click(); await page.waitForTimeout(300);
     await probe("clicking an option");
     await page.getByRole("heading", { name: /^Catch up/ }).filter({ visible: true }).first().click(); await page.waitForTimeout(200);
@@ -178,11 +178,11 @@ async function catchUpShots({ shoot, call, out }) {
     // Leave Catch up for a workspace in Paseo's sidebar, come back to Home and open Catch up again: a surface Paseo kept
     // mounted must not take the keys (or the clicks) of the one on screen.
     await page.getByRole("button", { name: /^Leave Catch up/ }).filter({ visible: true }).first().click(); await page.waitForTimeout(400);
-    await enter(page, DESKTOP, "fail with card_declined retry");
+    await enter(page, DESKTOP, "Which failed charges should retry?");
     await pickB("opening Catch up again from Home");
     await moreM("opening Catch up again from Home");
     await page.locator("[data-catch-up-rail] [role=button]").filter({ visible: true }).nth(2).click(); await page.waitForTimeout(300);
-    await enter(page, DESKTOP, "fail with card_declined retry");
+    await enter(page, DESKTOP, "Which failed charges should retry?");
     await pickB("walking back to the question card");
     await page.keyboard.press("Control+k"); await page.waitForTimeout(400);
     await page.keyboard.type("Catch up on what needs you"); await page.waitForTimeout(500); await page.keyboard.press("Enter"); await page.waitForTimeout(1500);
@@ -204,7 +204,7 @@ async function catchUpShots({ shoot, call, out }) {
     await shoot(`cu-drag-half-phone-${theme}`, PHONE, theme, async page => {
       // The harness renders with reduced motion, where the drag rightly doesn't follow the finger: this shot wants motion.
       await page.emulateMedia({ reducedMotion: "no-preference" });
-      await enter(page, PHONE, "fail with card_declined retry");
+      await enter(page, PHONE, "Which failed charges should retry?");
       const box = await page.locator("[data-catch-up-drag]").filter({ visible: true }).first().boundingBox();
       if (!box) throw new Error("catch-up: no draggable card");
       const y = box.y + 150; const x0 = box.x + box.width * 0.8;

@@ -158,7 +158,7 @@ still controls focus. `tests/move-testids.test.ts` pins the strings, every rende
 | `shared/workspace-layout.ts` | The workspace view's tiers from width (`layoutFor`) and its card placement into the shorter column (`placeCards`). |
 | `client/hint.tsx` | A section's help behind a ? after its title (`useHint`, `HintIcon`, `HintBubble`). |
 | `client/header.tsx` | The stack bar and the header status. |
-| `client/stacks.tsx` | Stacks drawn top to base. |
+| `client/stacks.tsx` | Stacks drawn top to base; merged and closed PRs always behind a fold (`foldedPr`, invariant `finished-prs-fold`). |
 | `client/section-search.tsx`, `shared/section-search.ts` | Section search in the panel's Pull requests and Activity. See [Section search](#section-search). |
 | `client/paged-list.tsx`, `shared/paged.ts`, `shared/history.ts` | Every long list in pages, and a workspace's history bounded on the wire. See [Paged lists](#paged-lists). |
 | `client/pr-sheet.tsx`, `client/pr-controls.tsx` | One PR's sheet, with merge and reviewer controls. |

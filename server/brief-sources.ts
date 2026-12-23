@@ -4,6 +4,7 @@ import type { AskItem } from "../shared/ask";
 import type { AskPlan, AskResult } from "./ask";
 import { clockFor, isWorkday, zoned } from "../shared/linear-queue";
 import type { MorningBriefStore } from "./morning-brief";
+import { inTurn } from "./in-turn";
 import { endpointUpstreams, LIST_RANK, type SourceDirectory } from "./source-tools";
 import type { ListScope } from "./source-hosts";
 import { readKeyFile } from "./http-mcp";
@@ -58,6 +59,7 @@ export class BriefSources {
   private retrying = new Set<string>();
   private previewing = new Set<string>();
   private asking: Promise<void> | null = null;
+  private turn = inTurn();
   /** gh's account count, refreshed after each read (the card never waits on gh); null until gh first answers. */
   private accounts: number | null = null;
   private githubOff: GithubOff | null = null;
@@ -151,11 +153,18 @@ export class BriefSources {
   async set(change: SourcesChange): Promise<SourcesView> {
     // The whole change is checked before anything is kept: a refused source id never leaves a new endpoint saved.
     if (change.endpoint) await checkEndpoint(change.endpoint);
-    const rows = await this.rows();
-    const next = applySourcesChange((await this.d.store.read()).sources.on, rows, change, this.now());
-    if (!next.ok) throw new Error(next.error);
     const endpointChanged = change.endpoint !== undefined;
-    await this.d.store.mutate(f => { f.sources.on = next.on; if (endpointChanged) f.sources.endpoint = change.endpoint ?? null; });
+    // Applied to the file inside the write, each change in its turn: two switches flipped at once both land, and off then
+    // on ends on, though rows() reads files that may finish in any order (a-click-draws-in-its-frame).
+    const rows = await this.turn(async () => {
+      const rows = await this.rows();
+      await this.d.store.mutate(f => {
+        const next = applySourcesChange(f.sources.on, rows, change, this.now());
+        if (!next.ok) throw new Error(next.error);
+        f.sources.on = next.on; if (endpointChanged) f.sources.endpoint = change.endpoint ?? null;
+      });
+      return rows;
+    });
     // A new endpoint: the host is asked again at once (after any check already running), so reads move to it, or off it.
     // Check sources again lists every server; turning one on that isn't listed yet lists it (the ones that are on).
     if (change.check) void this.check({ list: "all", renew: endpointChanged });
@@ -188,10 +197,10 @@ export class BriefSources {
     const last = file.sources.asked[row.id];
     const since = last && !last.preview ? Date.parse(last.at) : this.now() - 86_400_000;
     const timeZone = clockFor(file.queue, this.d.deviceZone()).timeZone;
-    const r = await this.d.ask(row.server, { since, plan: file.sources.plans[row.server] ?? null, timeZone, trigger });
+    const r = await this.d.ask(row.server, { since, plan: file.sources.stepPlans[row.server] ?? null, timeZone, trigger });
     await this.d.store.mutate(f => {
       f.sources.asked[row.id] = { at: r.at, preview, items: r.items, calls: r.calls, error: r.error ? r.error.slice(0, 300) : null };
-      if (r.plan) f.sources.plans[row.server!] = r.plan;
+      if (r.plan) f.sources.stepPlans[row.server!] = r.plan;
     });
   }
 

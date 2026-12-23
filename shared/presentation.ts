@@ -1,7 +1,7 @@
 import { settled, statusKnown } from "./model";
 import { recordedSettled } from "./finished";
 import type { ListPr as Pr } from "./list";
-import { deployed } from "./follow-up";
+import { deployed, deployState } from "./follow-up";
 
 export const graphitePrUrl = (pr: { repo: string; number: number }): string => `https://app.graphite.com/github/pr/${pr.repo}/${pr.number}`;
 
@@ -46,14 +46,25 @@ export function settledForDisplay(pr: Pr): boolean {
   // A closed PR never deploys, so only a merged one waits for its deploy check.
   return recordedSettled(pr) || statusKnown(pr) && settled(pr) && (pr.snapshot.state === "CLOSED" || !pr.snapshot.deployment?.environment || deployed(pr));
 }
+/**
+ * Whether the Pull requests section keeps a PR behind a toggle (`finished-prs-fold`): merged or closed, whatever its
+ * deploy says. A PR whose status isn't known stays in view. Display only: what waits for a deploy asks
+ * `settledForDisplay`, `deployed` or the completion gate.
+ */
+export const foldedPr = (pr: Pr): boolean => recordedSettled(pr) || statusKnown(pr) && settled(pr);
+/** What a fold row adds about the PRs it hides: " · 2 not deployed yet"; "" when none is known to wait (unknown says nothing). */
+export function notDeployedWords(prs: readonly Pr[]): string {
+  const n = prs.filter(p => deployState(p) === "not-deployed").length;
+  return n ? ` · ${n} not deployed yet` : "";
+}
 /** The quiet line a known PR gets when its latest read failed: when its status was last read. Null otherwise. */
 export function staleHint(pr: Pr, ago: (iso: string) => string): string | null {
   return pr.error && statusKnown(pr) && pr.snapshot!.observedAt ? `Last checked ${ago(pr.snapshot!.observedAt)}` : null;
 }
-export function orderedStacks<P extends Pr>(prs: P[]): { name: string; prs: P[] }[] {
+export function orderedStacks<P extends Pr>(prs: P[], done: (pr: Pr) => boolean = settledForDisplay): { name: string; prs: P[] }[] {
   const groups = new Map<string, P[]>();
   for (const pr of prs) { const rows = groups.get(pr.stack) ?? []; rows.push(pr); groups.set(pr.stack, rows); }
-  const priority = (rows: Pr[]) => rows.every(settledForDisplay) ? 2 : rows.some(p => prPresentation(p).tone === "warning" || !statusKnown(p)) ? 0 : 1;
+  const priority = (rows: Pr[]) => rows.every(done) ? 2 : rows.some(p => prPresentation(p).tone === "warning" || !statusKnown(p)) ? 0 : 1;
   return [...groups].map(([name, prs]) => ({ name, prs })).sort((a, b) => priority(a.prs) - priority(b.prs));
 }
 

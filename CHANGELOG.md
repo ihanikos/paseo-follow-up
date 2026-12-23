@@ -2,33 +2,86 @@
 
 What changed in each version of Follow-up, newest first. Follow-up shows "What's new" after an update that brings new release notes: the curated part of each stable release since you last looked (betas install quietly; Settings → General can turn it off), and every version's notes from Home's version line.
 
+## 2.10.1 (2026-12-23)
+
+We fixed the things people hit in 2.10.0, mostly in pull requests, Needs you and AI jobs, plus many smaller things.
+
+- A workspace shows its open PRs first, with merged and closed ones behind a toggle. After you merge a PR, its Merge button no longer comes back.
+- Tasks that wait for a deploy now go after you merge from Follow-up. Older ones that were stuck may start right after this update.
+- Dismissing one item on a Needs you card in a chat keeps the others. A card you answer with Done has one Reply; its Add note link did nothing, so it's gone.
+- Summaries, AI priority and sources now run on models from Pi extensions and your own endpoints. When a source's tools need an ID from another of its tools, Follow-up looks it up, or says what's missing.
+- Helper agents on providers other than Claude Code and Codex now start in a mode that asks for permission, where the provider has one, unless you chose full permissions. They wait until you answer.
+- AI jobs on Codex now run without any tools, web search included. If your Codex can't turn them all off, the job stops and asks you to update it.
+
+<details><summary>All 26 changes since 2.10.0</summary>
+
+### Home and Needs you
+
+- When an item in Needs you names a pull request or an issue by its number, the number is now a link, also when the agent didn't link it. Links the text doesn't name show under it.
+- When an agent renames a task that waits on you, its card in Needs you takes the new title, and an ask you already answered isn't asked again.
+- AI jobs on Codex now run with none of its tools, web search included. If your Codex version can't turn them all off, the job stops and tells you to update Codex.
+
+### Repairs and PRs
+
+- An agent waiting on checks is now told when Follow-up can't read the PR, instead of waiting for hours.
+- A workspace's Pull requests section shows open PRs first. Merged and closed ones are always behind a toggle, which says how many aren't deployed yet.
+- After a merge from Follow-up, tasks that wait for the deploy now go. Before, Follow-up never read the merge commit of a PR it merged itself, so its deploy stayed unknown and those tasks waited forever.
+
+### The Assistant and AI priority
+
+- Summaries, AI priority and sources now run on any Claude, Codex or Pi model you can pick, including your own endpoint's or a Pi extension's. If a model can't run, the message names it and says where to change it.
+
+### Agents and tools
+
+- A main agent's message count now includes reports that arrive while it is working, so the advice to split up its work appears when it is really busy.
+- A source whose tools need an ID from another of its tools, as Jira's do, can now be turned on: Follow-up looks the ID up. When it can't, the source's row says what is missing.
+- Follow-up's background process uses about 10 MB less memory.
+
+### Setup, Settings and updates
+
+- The "still needed?" row comes back at once when you press Show now in Settings, and a hide or show reaches your other hosts right away.
+- Settings → Sources: workdays you pick while a new time zone is still saving stay the days you picked.
+
+### More
+
+- The Assistant, and a workspace's other agents, can ask you for a key or token. The field shows where they ask, and the value goes straight to a file, never into their chat.
+- A settled line shows a pull request as a short link instead of its full address.
+
+### Fixes
+
+- An agent can no longer ask you about something you can't see, like "the card above" or "the text in chat". What it's about is linked right on the item in Needs you.
+- Dismissing or answering one item on a Needs you card in a chat no longer hides the others. The open ones stay, and each settled one becomes a short line in its place.
+- PRs with more than 100 checks are read in full: agents hear when the checks finish, and these PRs no longer use up your GitHub limit, even after they merge.
+- "All checks passed" no longer comes from an old read when GitHub can't be read, and waiting on a reopened PR no longer answers that it's closed.
+- A card you answer with Done now shows Done and one Reply. Its Add note link did nothing when pressed, so it's gone; Reply opens a field for anything more than "done".
+- Helper agents on providers other than Claude Code and Codex no longer start with full permissions unless you chose that. They use a mode that still asks, and wait for you when they need permission.
+- A late reminder no longer tells your agent that Follow-up was down when it wasn't. It says what held it up, like a machine short on memory, or gives no reason.
+- On PRs with many checks, the PR panel no longer keeps saying a check is running after it finished, and Rerun says so when nothing could be rerun.
+- On the Pull requests page, a PR with more than 50 checks now shows when a later one failed or is still running, instead of looking ready to merge.
+- Reloading or updating Follow-up while it is still starting up no longer cuts it off before it saves its latest changes.
+- After you merge a PR, its Merge button no longer comes back while GitHub catches up, on any screen or in another workspace.
+- Merge on the Pull requests page now says what happened, and a PR that was already merged reads as merged, not failed.
+
+</details>
+
 ## 2.10.0 (2026-12-22)
 
-The Assistant asks you in one place and gives big jobs their own workspace, finished work leaves Home, and most clicks answer at once.
+We made Follow-up snappier and easier to use: most clicks answer right away, finished work gets out of your way, and the Pull requests page is clearer. We also improved the Assistant and fixed lots of small things.
 
-### The Assistant
+### Snappier
 
-- Everything the Assistant needs from you is at the top of its panel, and its row shows the count. Answer there, in its chat or from your phone, and it's settled everywhere.
-- A big job you give it runs in its own workspace, with its own tasks and cards. It tells you where the work went, and again with a link when it finishes or needs you.
-- It answers status questions like "are we ready for the release?" itself, and asks an agent only when it needs that agent's judgement.
-
-![The Assistant's chat beside its panel: Asks you lists two open asks on top, a decision with lettered options and a sign-in to approve, and its sidebar row shows the count](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/398b15a47e4c140fa74e6a5acb463ff77e38397c/docs/screenshots/follow-up-notes-2100-assistant.png#900x563)
-
-### From Telegram and Slack
-
-- A question you ask on Telegram gets its answer on Telegram, even when another agent has to answer it. If that takes over 10 minutes, you get a short status first.
-- A decision an agent needs while it works on your question comes to the same chat, with a button for each option.
-- Agents can send you pictures on Telegram, one or an album of up to 10.
-- Beta: talk to the Assistant in a Slack DM, through your own Slack app. It answers only you, in the thread. It's off until you turn it on in Settings → Agents → Slack.
+- Most settings, Keep, Drop, Mark important, Later, Done, Stop following and Archive show their result as you click, even on a slow connection. If a change fails, it goes back.
+- Opening a workspace responds right away, and the Pull requests page opens on the list from your last visit.
+- Press a button there while the list is still loading and it runs once the list is in. If that PR changed meanwhile, nothing happens and the page says so.
 
 ### Finished work leaves
 
 - Once every PR is merged or closed, no agent is working, nothing waits on you and git has nothing unsaved, a workspace reads Finished and moves to Ready to archive.
 - Archive N clears them all after one confirm. It wakes no agent and skips anything with unsaved work.
 - Every other idle workspace says in one line what keeps it, like an open PR or 3 changed files.
-- Tasks nobody touched for two weeks ask once, in one "still needed?" row: Keep or Drop each. Nothing is dropped without your answer.
+- Tasks nobody touched for two weeks ask once, in one "still needed?" row: Keep or Drop each, or press × to hide the row for 2 weeks or stop it asking. Nothing is dropped without your answer.
 
-![Home's Ready to archive list with three finished workspaces and one confirm that says what archiving them does](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/398b15a47e4c140fa74e6a5acb463ff77e38397c/docs/screenshots/follow-up-notes-2100-archive.png#900x563)
+![Home's Ready to archive list with three finished workspaces and one confirm that says what archiving them does](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/46dd37963ead0350830bafc60edb775015220c65/docs/screenshots/follow-up-notes-2100-archive.png#900x563)
 
 ### Pull requests
 
@@ -47,10 +100,13 @@ The Assistant asks you in one place and gives big jobs their own workspace, fini
 - A decision card shows the pictures and links its agent attached, and no longer repeats its title as the question.
 - When an agent needs a secret, you can paste it right on the card in its chat.
 
-### Clicks answer at once
+### The Assistant
 
-- Most settings, Mark important, Later, Done, Stop following and Archive show their result as you click, even on a slow connection. If a change fails, it goes back.
-- Opening a workspace responds right away, and the Pull requests page opens on the list from your last visit.
+- What it needs from you is listed at the top of its panel.
+- Bigger jobs run in their own workspace, and it tells you when they finish.
+- It answers simple status questions itself instead of asking an agent.
+- Ask it something on Telegram and the answer comes back there, with buttons when it needs a decision. Agents can send you pictures there too.
+- Beta: talk to it in a Slack DM, through your own Slack app. It's off until you turn it on in Settings → Agents → Slack.
 
 ### Smaller changes and fixes
 
@@ -60,14 +116,14 @@ The Assistant asks you in one place and gives big jobs their own workspace, fini
 - Agents: one waiting for checks no longer hears "all checks passed" while a required check is missing, and the agent on a task can update it itself.
 - Sources: signing in waits for you instead of expiring, and Slack's own MCP server works as a source.
 
-<details><summary>All 93 changes since 2.9.2</summary>
+<details><summary>All 96 changes since 2.9.2</summary>
 
 ### Home and Needs you
 
 - Big jobs you give the Assistant now run in their own workspace, with a sidebar, tasks and cards. It tells you where the work went, and again with a link when it finishes or needs you, wherever you asked.
 - Finished work leaves Needs you on its own: once every PR merged or closed, no agent is working, nothing is waiting on you and git holds nothing unsaved, the workspace reads Finished and moves to Ready to archive.
 - Workspaces that only ever held another plugin's helper agents now count as background workspaces: hidden from Home, the sidebar, counts and search unless Show background is on.
-- Tasks nobody touched for two weeks ask you once, in one "Still needed?" row in Needs you. Keep or Drop each; none is dropped without your answer. Change when it asks, or turn it off with Never, in Settings → Agents.
+- Tasks nobody touched for two weeks ask you once, in one "Still needed?" row in Needs you: Keep or Drop each. None is dropped without your answer. Its × offers Hide for 2 weeks or Don't ask again, with Undo.
 - Waiting tasks now say when nothing named will wake them, a task's set time goes to the agent that owns it, and a question you answer "later" comes back tomorrow or at the time you name. Settings has a switch.
 - In a narrow Home pane, the Assistant's action items and sources row now fit: Open a workspace shortens to Open, and a source that needs you, such as a sign-in, always shows in full.
 - Archiving a workspace takes it off Home and the sidebar at once, whether you archive from Follow-up or from Paseo. It comes back if the archive fails or you undo it.
@@ -120,6 +176,7 @@ The Assistant asks you in one place and gives big jobs their own workspace, fini
 - The Pull requests page remembers where you drag the divider between the list and the open PR, after a reload, an update and on your other devices.
 - A pull request reviewed only by bots or by its own author now counts as having no reviewers, so Add reviewers works on it and it shows under No reviewers yet.
 - Following a workspace again brings back its merge conflict, failed checks or review threads when they still hold, instead of staying quiet until the PR changes.
+- On the Pull requests page, a button pressed while the list is still updating now runs when the update lands, unless that PR changed; then it says so and does nothing.
 
 ### Summary and Linked items
 
@@ -140,12 +197,14 @@ The Assistant asks you in one place and gives big jobs their own workspace, fini
 
 - Settings switches and choices change the moment you click them, even on a slow connection, and stay usable while they save. "Change N followed" saves in one go.
 - The Pull requests page opens on the list from your last visit at once, and updates it in place.
+- Settings → Sources and Shipping PRs: switches and choices change the moment you click them and stay usable while they save. Two quick changes in a row now both stick.
 
 ### Performance
 
 - The Follow-up page downloads about 12 KB less, so it opens a little faster.
 - Follow-up starts with less memory: its worker cleans up once after loading, so its start-up peak is about 60 MB lower.
 - Follow-up keeps about 1 MB less in memory when you have many workspaces.
+- Summaries reuse the agent list Follow-up already has where possible, instead of asking Paseo for it each time.
 
 ### Phone
 

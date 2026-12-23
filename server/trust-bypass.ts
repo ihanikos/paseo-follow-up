@@ -98,7 +98,7 @@ export class TrustBypass {
     return decisions;
   }
 
-  /** Appends one line; past keep × 1.5 lines, keeps the newest `keep`. Serialized so concurrent approvals don't race the trim. */
+  /** Appends one line; past keep x 1.5 lines, keeps the newest `keep`. Serialized so concurrent approvals don't race the trim. */
   private record(entry: Approval): Promise<void> {
     const keep = this.o.keep ?? 500;
     const run = async () => {

@@ -126,8 +126,8 @@ export function isStale(o: Pick<Obligation, "nudged" | "revision">, d: TaskDue |
 }
 
 /**
- * The task row's one line for the developer: "Due · #231 merged", "Due since Nov 22", "After #232 merges", "Re-check
- * Nov 25", "Stale · …". "Re-check" is only ever a date ahead; a passed one says Due since, with the year when it isn't
+ * The task row's one line for the developer: "Due - #231 merged", "Due since Nov 22", "After #232 merges", "Re-check
+ * Nov 25", "Stale - …". "Re-check" is only ever a date ahead; a passed one says Due since, with the year when it isn't
  * this one.
  */
 export function dueLabel(o: ListObligation, w: Pick<ListWorkspace, "prs" | "questions">, now: number): string | null {
@@ -137,10 +137,10 @@ export function dueLabel(o: ListObligation, w: Pick<ListWorkspace, "prs" | "ques
 }
 
 /**
- * A stale task's line, in the developer's words: what came due, as the Due line says it ("Stale · #231 merged · …",
- * "Stale · due since Jan 1 · …"), never the agent's "re-check 2026-01-01".
+ * A stale task's line, in the developer's words: what came due, as the Due line says it ("Stale - #231 merged - …",
+ * "Stale - due since Jan 1 - …"), never the agent's "re-check 2026-01-01".
  */
-export const staleLabel = (d: TaskDue) => `Stale · ${d.label.replace(/^Due · /, "").replace(/^Due since /, "due since ")} · nudged twice, no answer`;
+export const staleLabel = (d: TaskDue) => `Stale · ${d.label.replace(/^Due \u00b7 /, "").replace(/^Due since /, "due since ")} · nudged twice, no answer`;
 
 /** A title of at most 60 characters, cut at a word. */
 const short = (title: string) => clipText(title, 60);

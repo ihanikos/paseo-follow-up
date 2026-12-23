@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join, win32 } from "node:path";
 import type { PluginBeforeRequests } from "@getpaseo/plugin/server";
 import type { Agent } from "./daemon";
+import type { LaunchConfig } from "../shared/launch-mode";
 
 type Config = Partial<PluginBeforeRequests["agent.create"]["config"]>;
 
@@ -45,4 +46,14 @@ export function applyRecoveryRole(main: Pick<Agent, "provider" | "model">, confi
   if (role.thinking) next.thinkingOptionId = role.thinking;
   if (role.mode) next.modeId = role.mode;
   return { provider: role.provider, model: role.model ?? (role.provider === main.provider ? main.model ?? null : null), config: next };
+}
+
+/**
+ * The recovery agent's permissions, asked for on purpose (shared/launch-mode.ts): `launch` is the rule's answer for its
+ * provider and the mode it has so far. What the main agent's copied configuration says stays (same as the main agent);
+ * only what nothing says is filled in.
+ */
+export function withLaunch(config: Config, launch: LaunchConfig): Config {
+  const said = config.providerOptions && "auto_accept" in config.providerOptions || config.featureValues && "auto_accept" in config.featureValues;
+  return { ...config, ...(launch.modeId ? { modeId: launch.modeId } : {}), ...(launch.providerOptions && !said ? { providerOptions: { ...config.providerOptions, ...launch.providerOptions } } : {}) };
 }

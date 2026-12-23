@@ -156,7 +156,8 @@ test("the pill and the moved hint sit in a tray docked under the list: never ove
   assert.match(float, /alignItems: "center"/, "centred over the list");
   assert.match(float, /shadowRadius: 12[^\n]*elevation: 6/, "raised: it reads as floating, not as a row's cell");
   assert.match(float, /testID="follow-up-prs-updates"/);
-  assert.match(float, /tr\("prs\.steady\.movedHint"\)/, "the hint is drawn here");
+  assert.match(float, /testID="follow-up-prs-moved-hint"[\s\S]*>\{hint\}<\/Text>/, "the hint is drawn here");
+  assert.match(body("PrsPageBody"), /setHint\(\{ text: tr\("prs\.steady\.movedHint"\) \}\)/, "a moved row's press sets it");
   assert.doesNotMatch(src, /toast\.show\(tr\("prs\.steady\.movedHint"\)/, "never Paseo's top toast, which covered the page title and the List/Stats tabs");
   // Desktop: after the scroll area, inside the hold's View (pressing the pill never leaves the hold).
   assert.match(body("ListColumn"), /\{\.\.\.hold\.props\}>\n\s*<ScrollView[\s\S]*<\/ScrollView>\n\s*<SteadyFloat /);

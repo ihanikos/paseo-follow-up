@@ -42,6 +42,8 @@ export function forgeOf(repo: string): Forge {
 
 /** The key of PR `number` in `repo`. */
 export const prKeyOf = (repo: string, number: number | string) => `${repo}#${number}`;
+/** A PR key as an index: GitHub compares names without their case (samePrKey). */
+export const mergedKey = (key: string) => key.toLowerCase();
 /** Whether two PR keys name the same PR. Owner and repo names are case-insensitive on both forges, and Paseo reports a
  * project's repository in lower case while links keep the real case, so keys are compared without case (invariant 418). */
 export const samePrKey = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();

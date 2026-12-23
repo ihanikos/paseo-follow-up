@@ -8,7 +8,7 @@ import { isStale, staleLabel, taskDue } from "./task-due";
 //
 // Tasks are the agent's to-do list, not the developer's. The developer needs three things from it: how many are open,
 // whether the agent is keeping up (a stale task: due, nudged twice, no answer), and what moves each one. So the card is
-// one collapsed line by default ("6 open · 2 due · 1 stale"), due stays neutral (it's the agent's normal work), and only
+// one collapsed line by default ("6 open - 2 due - 1 stale"), due stays neutral (it's the agent's normal work), and only
 // stale is amber. Expanded, a row says what moves it in a few words. The send queue, repairs, finished tasks and the
 // schedule editor live elsewhere (the Messages to the agent card, Activity, the task's own detail).
 
@@ -19,7 +19,7 @@ const ORDER: readonly TaskKind[] = ["stale", "due", "working", "blocked", "after
 export type TaskViewRow = {
   o: Obligation;
   kind: TaskKind;
-  /** The row's one line: what moves it ("Due · #231 merged", "After #232 merges", "Re-check Nov 25", "In Needs you"). */
+  /** The row's one line: what moves it ("Due - #231 merged", "After #232 merges", "Re-check Nov 25", "In Needs you"). */
   meta: string;
   /** The shared status (agent link, delivery tone), for the working and delivery cases. */
   status: TaskStatus;
@@ -31,7 +31,7 @@ export type TaskViewRow = {
 
 /** A blocked line short enough for one row; the whole reason is in the row's detail. */
 export const BLOCKED_ROW_MAX = 44;
-const cut = (s: string, max: number) => s.length <= max ? s : `${s.slice(0, max).replace(/[\s,;:·]+\S*$/, "")}…`;
+const cut = (s: string, max: number) => s.length <= max ? s : `${s.slice(0, max).replace(/[\s,;:\u00b7]+\S*$/, "")}…`;
 
 
 export function taskViewRow(o: Obligation, w: Workspace, agents: TaskAgents = w.taskAgents ?? {}, now = Date.now()): TaskViewRow {

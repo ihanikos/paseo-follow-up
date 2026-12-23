@@ -3,9 +3,11 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  SECRET_SOURCE, SECRET_WRITE_RPC, restorePem, secretLifetimeMs, secretRequestsFile, secretRow, shownPath,
+  DEFAULT_SECRET_LIFETIME, SECRET_SOURCE, SECRET_WRITE_RPC, restorePem, secretLifetimeMs, secretRequestsFile, secretRow, shownPath,
   type RequestSecretsInput, type SecretLifetime, type SecretRequest,
 } from "../shared/secret-requests";
+import { ASSISTANT_KEY } from "../shared/model";
+import { assistantOr } from "./assistant-caller";
 import type { PluginCallResult } from "./call-plugin/index";
 import { usageLines, validateName, validateValue, type SecretGuard, type SecretStore } from "./secret-core/index";
 
@@ -30,6 +32,11 @@ export type SecretRequestsDeps = {
   store: SecretStore;
   guard: Pick<SecretGuard, "sync"> | null;
   lifetime(): Promise<SecretLifetime>;
+  /**
+   * The Assistant that runs now, or null. A request of the Assistant's own (ASSISTANT_KEY) outlives a restart: its row
+   * and its message go to this one.
+   */
+  assistant?(): Promise<string | null>;
   /** Queues a message to the agent (the message queue, invariant 36). */
   tell(agentId: string, text: string): void;
   /** The rows changed: publish them. */
@@ -73,6 +80,11 @@ export class SecretRequests {
     return next;
   }
 
+  /** Who a request belongs to now: the Assistant that runs now for the Assistant's own, else the agent that asked. */
+  private async asker(r: Pick<SecretRequest, "workspaceId" | "agentId">): Promise<string> {
+    return assistantOr(r, r.workspaceId === ASSISTANT_KEY ? await this.d.assistant?.().catch(() => null) ?? null : null);
+  }
+
   /** Every request, for status and tests: names, kinds, states and paths. */
   async list(): Promise<readonly SecretRequest[]> { await this.load(); return this.requests; }
 
@@ -80,7 +92,7 @@ export class SecretRequests {
   async rows() {
     await this.load();
     const where = { host: this.d.host(), root: shownPath(this.d.store.root, this.d.home ?? homedir()) };
-    return this.requests.filter(r => r.state === "open").map(r => secretRow(r, where));
+    return Promise.all(this.requests.filter(r => r.state === "open").map(async r => secretRow({ ...r, agentId: await this.asker(r) }, { ...where, assistant: r.workspaceId === ASSISTANT_KEY })));
   }
 
   /**
@@ -98,7 +110,9 @@ export class SecretRequests {
       const asked: string[] = [], open: string[] = [], declined: string[] = [];
       for (const s of input.secrets) {
         const mine = this.requests.filter(r => r.agentId === asker.agentId && r.workspaceId === asker.workspaceId && r.name === s.name);
-        if (mine.some(r => r.state === "open")) { open.push(s.name); continue; }
+        // The Assistant's own request is still open after a restart, whichever Assistant made it.
+        const already = asker.workspaceId === ASSISTANT_KEY ? this.requests.filter(r => r.workspaceId === ASSISTANT_KEY && r.name === s.name) : mine;
+        if (already.some(r => r.state === "open")) { open.push(s.name); continue; }
         const last = mine.filter(r => r.state !== "open").sort((a, b) => (b.settledAt ?? "").localeCompare(a.settledAt ?? ""))[0];
         if (last?.state === "declined") { declined.push(s.name); continue; }
         this.requests.push({
@@ -126,7 +140,10 @@ export class SecretRequests {
       const shaped = r.kind === "pem" ? restorePem(value) : value;
       const valid = validateValue(shaped, r.kind);
       if ("error" in valid) throw new Error(`${r.name}: ${valid.error}`);
-      const lifetime = await this.d.lifetime();
+      // The Assistant's record is never archived, so "until the workspace is archived" would keep its file for good.
+      const chosen = await this.d.lifetime();
+      const own = r.workspaceId === ASSISTANT_KEY;
+      const lifetime = own && chosen === "archive" ? DEFAULT_SECRET_LIFETIME : chosen;
       let ref;
       try {
         ref = await this.d.store.write({ name: r.name, value: shaped, owner: { workspaceId: r.workspaceId, agentId: r.agentId }, ttlMs: secretLifetimeMs(lifetime), source: "agent-request" });
@@ -137,7 +154,7 @@ export class SecretRequests {
       r.state = "written"; r.settledAt = this.iso(); r.path = ref.path;
       await this.save();
       await this.d.guard?.sync().catch(() => undefined);
-      this.d.tell(r.agentId, writtenText(r.name, ref.path, lifetime));
+      this.d.tell(await this.asker(r), writtenText(r.name, ref.path, lifetime, own));
       this.d.changed();
       return { text: `Wrote ${r.name} to ${shownPath(ref.path, this.d.home ?? homedir())}. The agent has the path.` };
     });
@@ -189,12 +206,13 @@ export function askReply(asked: string[], open: string[], declined: string[]): s
   return parts.join(" ");
 }
 
-export function writtenText(name: string, path: string, lifetime: SecretLifetime): string {
+/** `assistant`: the Assistant's own request; its record has no workspace to archive. */
+export function writtenText(name: string, path: string, lifetime: SecretLifetime, assistant = false): string {
   const days = lifetime === "archive" ? null : Number(lifetime.replace("d", ""));
   return [
     `Follow-up: the developer wrote secret ${name} to the file ${path} (you asked for it; the value is not in this conversation).`,
     ...usageLines(path),
-    days ? `The file is deleted in ${days} ${days === 1 ? "day" : "days"} or when this workspace is archived.` : "The file is deleted when this workspace is archived.",
+    days ? `The file is deleted in ${days} ${days === 1 ? "day" : "days"}${assistant ? "" : " or when this workspace is archived"}.` : "The file is deleted when this workspace is archived.",
   ].join("\n");
 }
 

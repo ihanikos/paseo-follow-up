@@ -62,6 +62,7 @@ const EXEMPT: Record<string, string> = {
   "follow.agent-settings": "Settings → Agents reads Paseo's provider catalog (cached ten minutes); read-only.",
   "follow.set-agent-setting": "Saves the role's agent, then returns the view with Paseo's provider catalog.",
   "follow.set-feature": "A Display-backed switch (Dispatch, Compass, the Assistant, AI priority, Summaries) is saved through the host's own settings RPC over the daemon connection, as set_display's confirm is; the host gives the worker no other write. agents.json switches reply at once.",
+  "follow.hide-still-needed": "The Still needed? row's hide is saved in the host's questions settings, over the daemon connection as follow.set-feature's are; the row leaves on the click and comes back with the reason if the save is refused.",
   "follow.onboarding-checks": "Getting started's readiness checks run gh and ask Paseo; read-only.",
   "follow.updates": "Settings → General asks Paseo for this install's source and npm for a newer version; read-only.",
   "follow.set-updates": "Saves the update mode, then returns the view above.",

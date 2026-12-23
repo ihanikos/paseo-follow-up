@@ -21,7 +21,7 @@
    the job's grant before it runs, whatever `--allowedTools` or the text say; the default grant is nothing and the
    plan reader's (and Settings' title read) is the Artifact tool's `read` only. A refused call is logged by tool and
    action name only (`usage.jsonl` `refused`) and the job still completes on what it read. Codex jobs run in a
-   read-only sandbox without the shell tool, Pi jobs with `--no-tools` and nothing of the developer's loaded, and
+   read-only sandbox and only on a Codex whose own request offers no tools (a-codex-job-is-offered-no-tools), Pi jobs with `--no-tools` and nothing of the developer's loaded, and
    OpenCode jobs as an agent whose session denies every permission (`lockedConfig`). Compass's extraction runs only on
    those: with Summaries on any other provider it reads nothing at all and says why (compass-text-is-data). Any other
    provider (ACP agents among them) runs a job as a Paseo agent with its own tools and can't promise otherwise, so a job

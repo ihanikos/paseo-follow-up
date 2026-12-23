@@ -1,6 +1,11 @@
 1. **Never wake a dormant agent.** Reading an unloaded agent's timeline or provider subagents loads it (about 650 MB)
    for an hour. Check `isLoaded()` (`shared/agent-load.ts`) or use the cached directory first. For an unloaded
-   agent, read its transcript on disk (`server/transcript.ts`). Sending is not reading: whether Paseo has an agent
+   agent, read its transcript on disk (`server/transcript.ts`). A cached row can say loaded up to ten minutes after
+   Paseo unloaded the agent, so a read outside a turn's own events confirms it first (`DaemonDirectory.confirmLoaded`);
+   no answer counts as unloaded. It asks about that agent, unless an agent list says so that started in this engine tick
+   and under 15 s ago, and the agent hasn't closed since: an answer older than a close never says loaded again. 2026-12-22:
+   Summaries read the live history on the row's word alone; now an agent that isn't running is read from disk first
+   (`summaryHistory`). Sending is not reading: whether Paseo has an agent
    loaded never decides an Auto-send (Q177; Paseo unloads after an idle hour, so 106 of 118 main agents read unloaded
    and Auto-send almost never sent), and a send resumes it. What decides is use: a main agent not in use within the
    active window (`activeWindowDays`, Settings → Following → Advanced) gets its repairs on the developer's Send only

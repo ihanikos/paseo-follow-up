@@ -62,6 +62,7 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
         return timeline.started(client, id);
       });
     },
+    joined: id => timeline.takeJoined(id),
     async tail(id, limit) {
       return connect(async client => {
         // Called from turn hooks, so the agent is normally live. Never wake one that isn't. The directory row, patched

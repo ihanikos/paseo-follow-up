@@ -91,7 +91,7 @@ and a part the cloud returns empty falls back to the local model there (`server/
   A note of any length holds about one part in memory, never its whole PCM or its whole file (a 20-minute note
   stays under 25 MB in tests/telegram-voice.test.ts). Telegram serves files up to 20 MB (`VOICE_MAX_BYTES`), about
   80 minutes of voice.
-- **Resident only while used.** The `opus-decoder` module is imported on the first voice note. One decoder
+- **Resident only while used.** The decoder module is run on the first voice note. One decoder
   (`DecoderPool`) serves note after note, one at a time and reset between notes, and is freed after
   `DECODER_IDLE_MS` (60 s) with nothing to decode, so no WASM memory sits between notes.
 - **Unreadable notes.** A file that isn't OGG/Opus, is damaged, or holds no audio raises `UnreadableVoice`
@@ -112,10 +112,15 @@ The tree is pinned. The package ships an `npm-shrinkwrap.json` of the runtime tr
 @wasm-audio-decoders/common, @eshaz/web-worker, simple-yenc), written by prepack from package-lock.json
 (`scripts/shrinkwrap.mjs`), so a user's install gets the reviewed versions and npm checks each one's integrity
 (invariant `runtime-deps-ship-a-pinned-tree`). npm installs a shrinkwrapped package's tree under the package itself
-(`node_modules/paseo-follow-up/node_modules/`), where `import("opus-decoder")` resolves. Bundling the dependencies
+(`node_modules/paseo-follow-up/node_modules/`). Bundling the dependencies
 into the tarball (`bundleDependencies`) was the other way; the shrinkwrap was picked because it's the lockfile form
-the plugin listing's review asks for, keeps the dependencies' code out of Follow-up's tarball, and is checked by npm
-on every install.
+the plugin listing's review asks for and is checked by npm on every install.
+
+The worker loads a built copy, `server/vendored/opus-decoder.cjs`, not the package itself. `scripts/vendor-ascii.mjs`
+(run by `scripts/build.mjs`) bundles the pinned package into one file with every character above U+007F escaped. The
+package keeps its WASM in a `String.raw` template, which Paseo's compiler copies as written, and one such character
+makes the worker hold its whole bundle at two bytes a character (invariant 1024). The copy decodes to the same samples
+(tests/vendored-decoder.test.ts). It's built, never committed, and ships in the tarball.
 ### Inbound
 
 A paired developer's messages go through `server/telegram-inbound.ts` (`TelegramInbound`): the channel hands it each

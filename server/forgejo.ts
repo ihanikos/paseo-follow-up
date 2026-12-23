@@ -103,15 +103,15 @@ export function forgejoSnapshot(pull: ForgejoPull, askedAt: string): { snapshot:
       ...(cancelledChecks.length ? { cancelledChecks } : {}),
       checksHead: head || null, checksSeen: checks.length,
       // Checks Forgejo couldn't say: the status isn't complete, so no surface reads "passed" off an empty list.
-      complete: !checksError && !!head,
+      complete: !!head && (state !== "OPEN" || !checksError),
       observedAt: askedAt,
       mergedAt: pull.mergedAt ?? pull.merged_at ?? null,
-      closedAt: state === "OPEN" ? null : pull.closedAt ?? pull.closed_at ?? pull.mergedAt ?? pull.merged_at ?? null,
+      closedAt: state === "OPEN" ? null : pull.closedAt ?? pull.closed_at ?? pull.mergedAt ?? pull.merged_at ?? undefined,
       mergeCommit: pull.mergeCommit ?? pull.merge_commit_sha ?? null,
       ...(pull.labels ? { labels: pull.labels.map(l => typeof l === "string" ? l : l.name).slice(0, FORGEJO_LABELS_MAX) } : {}), // blind-cut-ok: a list of labels capped by count, no text cut
       prWorkflow: "github",
     },
-    error: checksError ? `Forgejo checks unavailable: ${checksError.slice(0, 200)}` : null,
+    error: checksError && state === "OPEN" ? `Forgejo checks unavailable: ${checksError.slice(0, 200)}` : null,
   };
 }
 
@@ -158,7 +158,7 @@ export class Forgejo {
    * Reads `prs` through the plugin. A PR it has no answer for gets `fallback`'s observation (GitHub's, or for a known
    * Forgejo repository its last known status with an error). `fresh` reads skip the background pace.
    */
-  async observe(prs: readonly Pr[], o: { background?: boolean; fresh?: Set<string>; hot?: Set<string> }, fallback: (p: Pr) => Observation): Promise<Map<string, Observation>> {
+  async observe(prs: readonly Pr[], o: { background?: boolean; fresh?: Set<string>; hot?: Set<string>; watched?: ReadonlyMap<string, number> }, fallback: (p: Pr) => Observation): Promise<Map<string, Observation>> {
     const result = new Map<string, Observation>();
     const queue = [...prs];
     const work = async () => {
@@ -171,12 +171,23 @@ export class Forgejo {
   /** The plugin was removed or turned off: forget what it answered, so GitHub reads those repositories again. */
   forget(): void { this.repos.clear(); this.last.clear(); }
 
-  private async read(p: Pr, o: { background?: boolean; fresh?: Set<string>; hot?: Set<string> }, fallback: (p: Pr) => Observation): Promise<Observation> {
+  /** Drops the status of every PR no longer tracked (a-map-by-id-forgets-what-is-gone); `tracked` is asked only when there is one. */
+  keep(tracked: () => ReadonlySet<string>): void {
+    if (!this.last.size) return;
+    const keys = tracked();
+    for (const key of this.last.keys()) if (!keys.has(key)) this.last.delete(key);
+  }
+  /** How many PRs' statuses are in memory, for tests. */
+  held(): number { return this.last.size; }
+
+  private async read(p: Pr, o: { background?: boolean; fresh?: Set<string>; hot?: Set<string>; watched?: ReadonlyMap<string, number> }, fallback: (p: Pr) => Observation): Promise<Observation> {
     const fresh = !!o.fresh?.has(p.key);
     const last = this.last.get(p.key);
     if (last && !fresh && o.background && !o.hot?.has(p.key)) {
       const settled = last.observation.snapshot?.complete && last.observation.snapshot.state !== "OPEN";
-      if (settled || cacheAge(this.now(), last.at) < FORGEJO_OPEN_READ_MS) return last.observation;
+      // A closed one an agent began to wait on since its last read is read again: it may have been reopened.
+      const reopened = last.observation.snapshot?.state === "CLOSED" && last.at < (o.watched?.get(p.key) ?? 0);
+      if (settled && !reopened || cacheAge(this.now(), last.at) < FORGEJO_OPEN_READ_MS) return last.observation;
     }
     const [owner, name] = p.repo.split("/");
     const askedAt = new Date(this.now()).toISOString();

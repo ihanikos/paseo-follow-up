@@ -1,4 +1,4 @@
-import { STILL_NEEDED_CHOICES, stillNeededOf } from "../shared/still-needed";
+import { STILL_NEEDED_CHOICES, hideStillNeeded, stillNeededValues } from "../shared/still-needed";
 import { clipText } from "../shared/clip-text";
 import { SECRET_LIFETIMES, requestSecretsInput, secretLifetimeOf } from "../shared/secret-requests";
 import { realPrError } from "../shared/pr-error";
@@ -322,7 +322,7 @@ export const TOOL_INPUT = {
   display_settings: z.strictObject({}),
   use_sidebar_view: z.strictObject({ view: z.enum(SIDEBAR_VIEW_CHOICES).optional(), ...confirm }),
   question_settings: z.strictObject({}),
-  set_question_mode: z.strictObject({ mode: z.enum(QUESTION_MODES).optional(), secret_lifetime: z.enum(SECRET_LIFETIMES).optional(), still_needed_after: z.enum(STILL_NEEDED_CHOICES).optional(), ...confirm }),
+  set_question_mode: z.strictObject({ mode: z.enum(QUESTION_MODES).optional(), secret_lifetime: z.enum(SECRET_LIFETIMES).optional(), still_needed_after: z.enum(STILL_NEEDED_CHOICES).optional(), still_needed_hide: z.enum(["2w", "show"]).optional(), ...confirm }),
   make_main_agent: z.strictObject({ agentId: id.optional(), reason: z.string().trim().min(1).max(200).optional(), requested: z.enum(["developer", "self"]).optional(), ...confirm }),
   set_display: z.strictObject({ values: z.record(z.string(), z.union([z.boolean(), z.string(), z.number(), z.record(z.string(), z.unknown())])).optional(), ...confirm }),
   // workspace_id is the shared module's subject (followUpReportConfig): it reads and strips it before its own schema.
@@ -597,17 +597,22 @@ export class AgentActions {
     const mode = (QUESTION_MODES as readonly string[]).includes(current.values.mode as string) ? current.values.mode as QuestionMode : DEFAULT_QUESTION_MODE;
     const modes = QUESTION_MODES.map(id => ({ id, label: QUESTION_MODE_RULES[id].label, hint: QUESTION_MODE_RULES[id].hint }));
     const lifetime = secretLifetimeOf(current.values.secret_lifetime);
-    const stillNeeded = stillNeededOf(current.values.still_needed_after);
-    if (tool === "question_settings") return { mode, modes, secret_lifetime: lifetime, secret_lifetimes: [...SECRET_LIFETIMES], still_needed_after: stillNeeded, still_needed_choices: [...STILL_NEEDED_CHOICES], change: "set_question_mode changes them, only when the developer asked. The mode applies to every agent's open questions from the next turn; secret_lifetime to secrets written from now on; still_needed_after to Needs you's Still needed? row at once." };
-    if (!args.mode && !args.secret_lifetime && !args.still_needed_after) throw new Error(`set_question_mode: give mode (${QUESTION_MODES.join(", ")}), secret_lifetime (${SECRET_LIFETIMES.join(", ")}) or still_needed_after (${STILL_NEEDED_CHOICES.join(", ")}). question_settings lists them.`);
+    const now = Date.now(), saved = stillNeededValues(current.values, now), stillNeeded = saved.still_needed_after;
+    if (tool === "question_settings") return { mode, modes, secret_lifetime: lifetime, secret_lifetimes: [...SECRET_LIFETIMES], still_needed_after: stillNeeded, still_needed_choices: [...STILL_NEEDED_CHOICES], still_needed_hidden_until: saved.still_needed_hidden_until, change: "set_question_mode changes them, only when the developer asked. The mode applies to every agent's open questions from the next turn; secret_lifetime to secrets written from now on; still_needed_after to Needs you's Still needed? row at once." };
+    if (!args.mode && !args.secret_lifetime && !args.still_needed_after && !args.still_needed_hide) throw new Error(`set_question_mode: give mode (${QUESTION_MODES.join(", ")}), secret_lifetime (${SECRET_LIFETIMES.join(", ")}), still_needed_after (${STILL_NEEDED_CHOICES.join(", ")}) or still_needed_hide (2w, show). question_settings lists them.`);
+    // A new period shows the row again; then still_needed_hide, as the row's x and its Undo (the-still-needed-row-can-be-hidden).
+    const period = args.still_needed_after ? { still_needed_after: args.still_needed_after, still_needed_hidden_until: null } : saved;
+    const row = args.still_needed_hide ? hideStillNeeded(period, args.still_needed_hide, now) : period;
     const changes = [
       ...(args.mode && args.mode !== mode ? [{ key: "mode", from: mode, to: args.mode }] : []),
       ...(args.secret_lifetime && args.secret_lifetime !== lifetime ? [{ key: "secret_lifetime", from: lifetime, to: args.secret_lifetime }] : []),
-      ...(args.still_needed_after && args.still_needed_after !== stillNeeded ? [{ key: "still_needed_after", from: stillNeeded, to: args.still_needed_after }] : []),
+      ...(["still_needed_after", "still_needed_hidden_until"] as const).flatMap(key => row[key] === saved[key] ? [] : [{ key, from: saved[key], to: row[key] }]),
     ];
     const planId = changes.length ? this.plan(caller, "set_question_mode", async () => {
       const now = await this.d.questions!.read();
       const next = Object.fromEntries(changes.map(c => [c.key, c.to]));
+      // The developer may have hidden the row since the plan: a new period shows it all the same.
+      if (args.still_needed_after) next.still_needed_hidden_until = row.still_needed_hidden_until;
       await this.d.questions!.write(now.revision, { ...now.values, ...next });
       await this.note(caller, caller, "set_question_mode");
       return { changed: changes.map(c => c.key), ...next };

@@ -357,7 +357,7 @@ test("a source read says whose it is: a developer's Ask preview on the agent rea
   const tools = await h.tools.serverTools(ISSUES);
   assert.ok(tools.some(x => x.name === "list_issues"));
   const now = Date.parse("2026-11-24T07:30:00Z");
-  const plan = { at: new Date(now).toISOString(), hash: toolsHash(tools), calls: [{ tool: "list_issues", args: { assignee: "me" } }] };
+  const plan = { v: 2 as const, at: new Date(now).toISOString(), hash: toolsHash(tools), says: null, steps: [{ use: "read" as const, tool: "list_issues", args: { assignee: "me" } }] };
   const items = new AiJobs({ runner: async () => ({ text: JSON.stringify({ items: [] }), costUsd: null, inputTokens: null, outputTokens: null }) });
   const deps = { tools: h.tools, jobs: items, role: async () => ({ provider: "claude", model: "haiku", thinking: null }) };
   const background = await askSource(deps, ISSUES, { since: now - 86_400_000, now, timeZone: "UTC", plan, trigger: "background" });

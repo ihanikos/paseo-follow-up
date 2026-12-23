@@ -1,4 +1,7 @@
-import type { NeedItem } from "./attention";
+import { liveAlerts, type NeedItem } from "./attention";
+import { alertId } from "./alerts";
+import { secretRequestIdOf } from "./secret-requests";
+import type { Workspace } from "./model";
 import { pointedQuestions, type Question } from "./questions";
 import { repairBriefPrs, reviewersBriefPr, type Brief } from "./brief";
 import { askEnded, type AskCopy } from "./ask-ended";
@@ -67,8 +70,11 @@ export function needsYouBlock(items: readonly NeedItem[], brief: BlockBrief | nu
  * ("Paste STRIPE_SECRET_KEY …") is that secret's row, whose masked field and Write are the move; the row carries it.
  */
 const namesSecret = (brief: BlockBrief, i: NeedItem) => i.kind === "alert" && i.key.startsWith("alert:follow-up/secret:")
-  && !!brief.agentId && i.agentId === brief.agentId
-  && new RegExp(`(^|[^\\w])${i.title.split(" · ")[0]}($|[^\\w])`).test(brief.ask ?? "");
+  && !!brief.agentId && i.agentId === brief.agentId && saysSecret(brief.ask, i.title);
+const saysSecret = (ask: string | undefined, title: string) => new RegExp(`(^|[^\\w])${title.split(" \u00b7 ")[0]}($|[^\\w])`).test(ask ?? "");
+/** The same rule over a record's stored rows: whether this agent's ask names a secret it has open there. */
+export const asksOpenSecret = (w: Pick<Workspace, "alerts">, agentId: string, ask: string | undefined, now: number): boolean =>
+  liveAlerts(w, now).some(a => !!secretRequestIdOf(alertId(a)) && a.agentId === agentId && saysSecret(ask, a.title));
 
 /**
  * The invariant's check: every open question appears once among the cards and never as a row, for any brief this

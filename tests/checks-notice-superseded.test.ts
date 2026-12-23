@@ -36,7 +36,7 @@ function prNode(nodes: Node[]) {
     } } } }] },
   };
 }
-const snap = (nodes: Node[]) => parsePr(prNode(nodes), "main", "2026-05-02T10:02:00Z", REQUIRED);
+const snap = (nodes: Node[]) => parsePr(prNode(nodes), "main", "2026-05-02T10:10:00Z", REQUIRED);
 const watch = { id: "w9", agentId: "agent-9", workspaceId: "ws-9", prKey: "acme/app#314", url: "", createdAt: "2026-05-02T10:00:00Z", until: "2026-05-02T11:00:00Z", answering: false, runningHead: HEAD } as CheckWatch;
 const watched = (nodes: Node[]): WatchedPr => ({ key: "acme/app#314", repo: "acme/app", number: 314, error: null, snapshot: snap(nodes) });
 const now = Date.parse("2026-05-02T10:10:00Z");

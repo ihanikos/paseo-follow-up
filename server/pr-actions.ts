@@ -8,7 +8,9 @@ import { prQueue, prQueueState } from "../shared/pr-actions";
 import { autoMergeAllowed, landingBranch, stackLanding, GITLAB_NO_PIPELINE, gitlabPipelineOnHead, realPrError, downstack, forgeMerges, forgeName, prRefs, mergeBlockers, prActionBlocks, readinessChanged, type ActionPlan, type BrowserPr, type MergeStage, type PrActionKind } from "../shared/pr-actions";
 import type { MergeMethod } from "../shared/pr-workflow";
 import { maintainersLine, whoMerges } from "../shared/pr-workflow";
-import type { Workspace, Pr } from "../shared/model";
+import type { State, Workspace, Pr } from "../shared/model";
+import { ALREADY_MERGED, alreadyMergedText } from "../shared/merge-click";
+import { recordSnapshot } from "./deployment-anchor";
 import { findWorkspace } from "./engine";
 import { Store } from "./store";
 import type { Github } from "./github";
@@ -17,7 +19,7 @@ import { BrowserBridge } from "./browser-bridge";
 import { allAssigned, alreadyAsked, askedFor, noteAsked, noReviewers, reviewerLabel, sameLogin, withoutAuthor, type ReviewerEntry } from "../shared/reviewers";
 import { chooseMethod, GithubWriteError, ReviewRequestError } from "./github";
 import { errorText, plainError } from "../shared/errors";
-import { forgeOf, repoOfKey, refOf, sameRepo } from "../shared/forge";
+import { forgeOf, prRef, repoOfKey, refOf, samePrKey, sameRepo } from "../shared/forge";
 import { cacheAge } from "../shared/cache-age";
 import { RERUN_HOLD_MS, rerunBlock, rerunResultText, type RerunSubject } from "../shared/rerun-checks";
 
@@ -72,8 +74,34 @@ export class PrActions {
     const observations = await this.github.observe(saved.prs, { action: true });
     return this.store.mutate(state => {
       const w = findWorkspace(state, workspaceId); active(w);
-      for (const p of w.prs) { const observed = observations.get(p.key); if (observed) { p.error = observed.error; if (observed.snapshot) p.snapshot = observed.snapshot; } }
+      for (const p of w.prs) { const observed = observations.get(p.key); if (observed) { p.error = observed.error; if (observed.snapshot) recordSnapshot(p, observed.snapshot, this.now()); } }
       return w;
+    });
+  }
+  /**
+   * The forge said these merged (invariant `merged-stays-merged`): every workspace that tracks one says so now, not only
+   * the one clicked in. 2026-12-22: a PR tracked by two workspaces merged from one, and the other's Merge stayed.
+   */
+  private async markMerged(keys: readonly string[], also?: (s: State) => void): Promise<void> {
+    // A PR another workspace registered and hasn't read yet counts too: its first read may already be on its way, saying open.
+    const has = (p: Pr) => (!p.snapshot || p.snapshot.state === "OPEN") && keys.some(k => samePrKey(k, p.key));
+    const known = keys.length ? (await this.store.snapshot()).workspaces : [];
+    const ids = known.filter(w => w.prs.some(has)).map(w => w.id);
+    const readOf = (key: string) => known.flatMap(w => w.prs).find(p => p.snapshot && samePrKey(p.key, key))?.snapshot;
+    if (!ids.length && !also) return;
+    await this.store.mutate(s => {
+      also?.(s);
+      const at = new Date(this.now()).toISOString();
+      for (const id of ids) {
+        const w = findWorkspace(s, id);
+        for (const p of w.prs) if (has(p)) {
+          const read = p.snapshot ?? readOf(p.key);
+          if (read) p.snapshot = { ...read, state: "MERGED", mergedAt: read.mergedAt ?? at, closedAt: null }; // closedAt null: not read yet (mergeUnread)
+        }
+        w.updatedAt = at;
+        // Tasks and Needs you agree too: a queued repair for a PR that just merged goes now, not on the nudged tick.
+        if (w.enable_tracking && !w.archived) this.settleTasks(w);
+      }
     });
   }
   private async read(prs: Pr[]): Promise<BrowserPr[]> {
@@ -118,7 +146,10 @@ export class PrActions {
     await this.needGithub(kind === "merge" ? "Merging" : "Merge when ready", false, repoOfKey(key));
     const w = await this.fresh(workspaceId);
     const prs = downstack(w.prs, key);
-    if (!prs.length || prs.at(-1)?.key !== key) throw new Error("This PR is already merged.");
+    if (!prs.length || prs.at(-1)?.key !== key) {
+      if (w.prs.find(p => p.key === key)?.snapshot?.state === "MERGED") await this.markMerged([key]);
+      throw new Error(ALREADY_MERGED);
+    }
     const blockers: string[] = [];
     // An earlier request still unconfirmed (a merge Graphite never answered) is checked against this fresh read first:
     // a read that shows it queued or merged settles it, and one that shows it went nowhere lets this click through.
@@ -218,7 +249,7 @@ export class PrActions {
     try {
       await this.github.requestReviewers(pr, reviewers.map(r => r.login));
       const observed = (await this.github.observe([pr])).get(key);
-      if (observed) await this.store.mutate(saved => { const p = findWorkspace(saved, workspaceId).prs.find(p => p.key === key)!; p.error = observed.error; if (observed.snapshot) p.snapshot = observed.snapshot; });
+      if (observed) await this.store.mutate(saved => { const p = findWorkspace(saved, workspaceId).prs.find(p => p.key === key)!; p.error = observed.error; if (observed.snapshot) recordSnapshot(p, observed.snapshot, this.now()); });
       const assigned = observed?.snapshot?.reviewers;
       // The raw error on purpose: a confirm read during a rate-limit pause is the last status, never a confirmation.
       if (!observed?.error && assigned?.complete && allAssigned(reviewers.map(r => r.login), assigned)) {
@@ -275,6 +306,9 @@ export class PrActions {
       const out = await this.github.rerunFailed({ repo: t.repo, number: t.number }, t.head, t.failedNames);
       const words = rerunResultText(t.repo, t.number, out);
       const forge = onGitlab(t.repo) ? "GitLab" : "GitHub";
+      // GitHub was asked for nothing (every failure is a commit status, named or past the page the row read): not a
+      // rerun, so no surface says one is running. GitLab's retry has already gone out when it answers.
+      if (!onGitlab(t.repo) && !out.reran.length && !out.external.length) return { state: "failed", result: words };
       return { state: "submitted", result: out.refused.length ? `${words} ${forge} refused ${out.refused.join("; ")}.` : words };
     } catch (error) {
       return { state: error instanceof GithubWriteError && error.uncertain ? "uncertain" : "failed", result: error instanceof Error ? errorText(plainError(error)) : `${onGitlab(t.repo) ? "GitLab" : "GitHub"} did not confirm the rerun.` };
@@ -288,10 +322,11 @@ export class PrActions {
    * mergeBlockers, the maintainers' refusal, the stack's bases, githubExecute's bottom-up merge, Graphite for Graphite
    * repositories. Approve is pinned to the head the row showed (`heads`), so a push since is refused, never approved.
    */
-  inboxAct(action: InboxAction, chain: Pr[], heads: Record<string, string>, logins?: string[], base?: string): Promise<{ state: "submitted" | "failed" | "uncertain"; result: string; merge?: MergeStage; asked?: string[]; from?: string }> {
+  inboxAct(action: InboxAction, chain: Pr[], heads: Record<string, string>, logins?: string[], base?: string): Promise<{ state: "submitted" | "failed" | "uncertain"; result: string; merge?: MergeStage; merged?: string[]; asked?: string[]; from?: string }> {
     const work = this.executeInbox(action, chain, heads, logins, base); this.running.add(work);
     void work.finally(() => this.running.delete(work)).catch(() => undefined);
-    return work;
+    // A workspace may track it too, one the page didn't act through (tracking off, another stack).
+    return work.then(async (out: Awaited<ReturnType<PrActions["inboxAct"]>>) => { if (out.merged?.length) await this.markMerged(out.merged).catch(() => undefined); return out; });
   }
   private async executeInbox(action: InboxAction, chain: Pr[], heads: Record<string, string>, logins?: string[], base?: string) {
     if (!chain.length) throw new Error("Nothing to act on.");
@@ -302,6 +337,8 @@ export class PrActions {
     const prs = chain.map(p => { const o = observed.get(p.key); return { ...p, error: o ? o.error : p.error, snapshot: o?.snapshot ?? p.snapshot }; });
     const target = prs.at(-1)!;
     for (const p of prs) if (realPrError(p.error) || !p.snapshot?.complete) throw new Error(`${refOf(p.repo, p.number)}'s status couldn't be read. Refresh and try again.`);
+    // Merged already (another device, a click the page never heard back from) is what Merge asked for, never a failure.
+    if (action === "merge" && target.snapshot!.state === "MERGED") return { state: "submitted" as const, result: alreadyMergedText(refOf(target.repo, target.number)), merge: "merged" as const, merged: prs.filter(p => p.snapshot!.state === "MERGED").map(p => p.key) };
     for (const p of prs) if (heads[p.key] && p.snapshot!.head !== heads[p.key]) throw new Error(`New commits on ${refOf(p.repo, p.number)} since you looked. Look again first.`);
     const s = target.snapshot!;
     if (s.state !== "OPEN") throw new Error(s.state === "MERGED" ? "Already merged." : "This PR is closed.");
@@ -421,12 +458,20 @@ export class PrActions {
     this.plans.delete(planId);
     const { plan } = saved;
     const w = await this.fresh(plan.workspaceId);
+    // Merged since the check, from anywhere: what Merge asked for, never "the stack changed" (merged-stays-merged).
+    const landed = async () => {
+      await this.markMerged([plan.target]);
+      return { state: "submitted" as const, result: alreadyMergedText(prRef(plan.target)), merge: "merged" as const, merged: [plan.target] };
+    };
+    if (plan.kind === "merge" && w.prs.find(p => p.key === plan.target)?.snapshot?.state === "MERGED") return landed();
     const full = downstack(w.prs, plan.target);
     if (stackIdentity(w.prs, plan.target) !== saved.identity) throw new Error("PR revisions or stack membership changed. Review a fresh confirmation.");
     const prs = scope === "target" ? full.slice(-1) : full;
     if (plan.kind === "merge") {
       if (scope === "target" && full.length > 1) throw new Error("This PR still depends on downstack PRs. Merge the listed stack together or cancel.");
-      const updated = await this.prepare(plan.workspaceId, plan.target, plan.kind); this.plans.delete(updated.id);
+      const updated = await this.prepare(plan.workspaceId, plan.target, plan.kind).catch((e: unknown) => { if ((e as Error)?.message === ALREADY_MERGED) return null; throw e; });
+      if (!updated) return landed();
+      this.plans.delete(updated.id);
       if (updated.blockers.length || updated.prs.some(p => p.blockers.length)) throw new Error(readinessChanged(plan, updated));
       if (stackIdentity(findWorkspace(await this.store.snapshot(), plan.workspaceId).prs, plan.target) !== saved.identity) throw new Error("The stack changed during readiness verification.");
     } else {
@@ -451,13 +496,13 @@ export class PrActions {
     });
     let state: "submitted" | "failed" | "uncertain" = "submitted";
     let result: string;
-    let merge: MergeStage | undefined;
+    let merge: MergeStage | undefined; let merged: string[] | undefined;
     // The branch the stack lands on, as every read of this confirm agreed (stackIdentity).
     const landing = stackLanding(w.prs, full[0].key) ?? prs[0].snapshot!.trunk;
     const route = plan.kind === "merge" ? mergeRoute(prs.at(-1)!.snapshot) : null;
     try {
       if (route === "label") ({ state, result, merge } = await this.graphiteEnqueue(prs, prQueue(prs.at(-1)!.snapshot).label!));
-      else if (route === "forge" || route === null && forgeMerges(prs[0].snapshot)) ({ state, result, merge } = await this.githubExecute(plan.kind, prs, landing));
+      else if (route === "forge" || route === null && forgeMerges(prs[0].snapshot)) ({ state, result, merge, merged } = await this.githubExecute(plan.kind, prs, landing));
       else if (plan.kind === "merge") {
         await this.graphite.merge(prs[0].repo, prs.map(p => p.number), landing);
         merge = "requested";
@@ -474,22 +519,18 @@ export class PrActions {
     }
     // The result crosses an RPC as textSchema (2000 chars): a long one ends in an ellipsis, it never fails the reply.
     if (result.length > 2000) result = `${result.slice(0, 1999)}…`;
-    await this.store.mutate(s => {
+    // a-merge-outcome-reads-the-same-everywhere: GitHub answered that it merged these PRs, so every surface says so now
+    // (header, rows, progress, Needs you), not after the next PR read, which keeps its backoff. That read confirms. A
+    // stack that stopped partway marks the PRs that did merge.
+    await this.markMerged(merged ?? [], s => {
       const current = findWorkspace(s, w.id);
       const action = current.prActions.find(a => a.id === id)!; action.state = state; action.result = result; if (state === "submitted" && merge) action.merge = merge;
       // A client keeps the newer of its live copy and a fresh read by updatedAt (useWorkspace): without this bump the
       // read after the click lost to the stale copy, and the panel said "Waiting for GitHub to confirm" beside "Merged".
       current.updatedAt = new Date(this.now()).toISOString();
-      // a-merge-outcome-reads-the-same-everywhere: GitHub answered that it merged these PRs, so every surface says so
-      // now (header, rows, progress, Needs you), not after the next PR read, which keeps its backoff. That read confirms.
-      if (state === "submitted" && merge === "merged") for (const p of current.prs) if (prs.some(m => m.key === p.key) && p.snapshot && p.snapshot.state === "OPEN") {
-        p.snapshot = { ...p.snapshot, state: "MERGED", mergedAt: p.snapshot.mergedAt ?? new Date(this.now()).toISOString() };
-      }
-      // Tasks and Needs you agree too: a queued repair for a PR that just merged goes now, not on the nudged tick.
-      if (state === "submitted" && merge === "merged") this.settleTasks(current);
     });
     this.graphite.invalidate();
-    return { state, result, ...(state === "submitted" && merge ? { merge } : {}) };
+    return { state, result, ...(state === "submitted" && merge ? { merge } : {}), ...(merged?.length ? { merged } : {}) };
   }
   /**
    * Graphite's queue (invariant 829): the queue label on the stack's top PR. Graphite labels the PRs below it and
@@ -513,7 +554,7 @@ export class PrActions {
    * merges, its child is retargeted to trunk with `gh pr edit --base` when GitHub hasn't already, and gets a few seconds
    * for GitHub to recompute mergeability. When ready is the forge's auto-merge. Partial progress is reported as it happened.
    */
-  private async githubExecute(kind: PrActionKind, prs: Pr[], landing = landingBranch(prs[0].snapshot) ?? prs[0].snapshot!.trunk): Promise<{ state: "submitted" | "failed" | "uncertain"; result: string; merge?: MergeStage }> {
+  private async githubExecute(kind: PrActionKind, prs: Pr[], landing = landingBranch(prs[0].snapshot) ?? prs[0].snapshot!.trunk): Promise<{ state: "submitted" | "failed" | "uncertain"; result: string; merge?: MergeStage; merged?: string[] }> {
     const gh = this.github;
     const forge = forgeName(prs[0].snapshot);
     await this.needGithub("Merging", true, prs[0].repo);
@@ -521,6 +562,8 @@ export class PrActions {
     // What happened so far, as numbers: said with prRefs, so a long stack's result stays one short paragraph.
     const retargeted: number[] = [], merged: number[] = [], toggled: number[] = []; let queued: number | null = null;
     const refs = (ns: number[]) => prRefs(ns.map(n => refOf(prs[0].repo, n)));
+    /** Every PR the forge said it merged, on a run that stopped partway too. */
+    const landed = () => merged.length ? { merged: prs.filter(p => merged.includes(p.number)).map(p => p.key) } : {};
     // Children move to `landing`, the branch the stack lands on, which may be an integration branch, not the default one (invariant 419).
     const progress = () => [retargeted.length ? `Retargeted ${refs(retargeted)} to ${landing}.` : "", merged.length ? `Merged ${refs(merged)}.` : "",
       queued !== null ? `Added ${refOf(prs[0].repo, queued)} to the merge queue.` : "", toggled.length ? `Auto-merge ${kind === "enable_mwr" ? "on" : "off"} for ${refs(toggled)}.` : ""].filter(Boolean).join(" ");
@@ -545,16 +588,16 @@ export class PrActions {
           if (queue) queued = p.number; else merged.push(p.number);
           if (queue) break; // The queue merges the rest in order once the first lands; GitHub retargets nothing yet.
         }
-        return { state: "submitted", result: progress(), merge: queue ? "queued" : "merged" };
+        return { state: "submitted", result: progress(), merge: queue ? "queued" : "merged", ...landed() };
       }
       for (const p of prs) {
         const done = await gh.autoMerge(p, kind === "enable_mwr" ? { enable: true, method: method(p), head: p.snapshot!.head, mergeQueue: !!p.snapshot!.repoMerge?.mergeQueue } : { enable: false });
         // GitLab merged it at once (nothing left to wait for): said as a merge, and the stack goes on.
         if (done?.merged) merged.push(p.number); else toggled.push(p.number);
       }
-      return { state: "submitted", result: progress() };
+      return { state: "submitted", result: progress(), ...landed() };
     } catch (error) {
-      return { state: error instanceof GithubWriteError && !error.uncertain ? "failed" : "uncertain", result: partial(error) };
+      return { state: error instanceof GithubWriteError && !error.uncertain ? "failed" : "uncertain", result: partial(error), ...landed() };
     }
   }
   /** How long close waits on actions in flight (a gh or gt call can hang for good); tests shorten it. */

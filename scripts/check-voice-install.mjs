@@ -6,7 +6,8 @@
 //   - npm installed from the shrinkwrap (its tree sits under the package, not hoisted), every installed runtime package
 //     is the shrinkwrap's version and integrity, and nothing else is installed;
 //   - the same tarball with one pin's integrity broken fails to install (npm reads the pin, not just the ranges);
-//   - the installed copy's own server/telegram-voice.ts decodes a fake voice note.
+//   - the installed copy's own server/telegram-voice.ts decodes a fake voice note, with the decoder built into the
+//     tarball (server/vendored/, scripts/vendor-ascii.mjs).
 //
 //   npx tsx scripts/check-voice-install.mjs [--keep]
 import { execFile } from "node:child_process";
@@ -94,7 +95,7 @@ try {
   if (refused === null) throw new Error(`a broken integrity for ${nameOf(firstPin[0])} in npm-shrinkwrap.json still installed: npm didn't read the pin`);
   if (!/EINTEGRITY|integrity/i.test(refused)) throw new Error(`the tampered install failed for another reason:\n${refused.slice(0, 2_000)}`);
 
-  // 3. The installed copy, not this checkout: its imports resolve from the installation's node_modules.
+  // 3. The installed copy, not this checkout: its imports resolve inside the installation.
   const voice = await import(join(install, `node_modules/${NAME}/server/telegram-voice.ts`));
   const pool = new voice.DecoderPool();
   const engine = fakeEngine({ words: parts => `heard ${parts.length} parts` });

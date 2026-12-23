@@ -10,8 +10,11 @@
    click in flight and answers a second click at the same head inside `RERUN_HOLD_MS` from the first, with no second
    request. Its GitHub calls (`Github.rerunFailed`) are one read of the head's latest check runs, then GitHub Actions'
    rerun-failed-jobs once per failed workflow run and a check-suite rerequest once per other app's failed suite; a commit
-   status has no rerun on GitHub, so the result names it ("rerun it where it runs"). Every request is counted under PR
-   actions at its caller's priority (invariant 439: a click is a click, an agent's call the agent's). On GitLab it is
+   status has no rerun on GitHub, so the result names it ("rerun it where it runs"); only a name that no check run on
+   the head has is one, so a check already running again or passed is never called that. When that leaves nothing to
+   rerun, the result is a failure that says so, never "Checks rerunning" (2026-12-22: a status past the checks a row
+   reads). Every request is counted under PR actions at its caller's priority (invariant 439: a click is a click, an
+   agent's call the agent's). On GitLab it is
    the head pipeline's retry (`Gitlab.retryPipeline`, `server/gitlab.ts`): one read of the MR, then `POST
    …/pipelines/:id/retry` through glab, pinned to the head the developer saw (a push since, or no pipeline on the head,
    retries nothing) and counted against the host's own pace, with no call during its pause. 2026-12-15 (the PR actions audit, Q3): rerunning a failed check meant

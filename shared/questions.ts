@@ -27,7 +27,9 @@ export const questionPreferences = defineSettings({
     /** How long a secret an agent asked for stays on disk (shared/secret-requests.ts); every one also goes with its workspace. */
     secret_lifetime: z.enum(SECRET_LIFETIMES).default(DEFAULT_SECRET_LIFETIME),
     /** one-row-for-old-tasks (shared/still-needed.ts): how long a task goes untouched before the Still needed? row asks about it. */
-    still_needed_after: z.enum(STILL_NEEDED_CHOICES).default(DEFAULT_STILL_NEEDED) })),
+    still_needed_after: z.enum(STILL_NEEDED_CHOICES).default(DEFAULT_STILL_NEEDED),
+    /** The row's x, "Hide for 2 weeks" (the-still-needed-row-can-be-hidden): no row until this time; null: shown. */
+    still_needed_hidden_until: z.string().nullable().default(null) })),
 });
 
 const HOLD = "Build no option before the answer, not even your recommendation. Keep working on everything the question doesn't affect. If nothing else is left, end your turn and say in chat which question you're waiting on.";
@@ -582,10 +584,10 @@ export function findTaskCover<Q extends Coverable>(o: { id: string; title: strin
 // from the same agent, and no brief pointed at them; 4 of those cards were made in the brief's own turn.
 
 /** The one option of an action-shaped task card: the developer did it. Something else stays for "I can't" and more. */
-export const TASK_DONE = { letter: "A", label: "Done", consequence: "Tells the agent it's done. Add a note if there's more to say." } as const;
+export const TASK_DONE = { letter: "A", label: "Done", consequence: "Tells the agent it's done." } as const;
 /**
  * one-done-button: a card whose one answer is Done (a blocked task's action, need=action) is answered by one Done
- * button on every surface, never an option to pick and then Send. Add note and Reply instead stay quiet beside it.
+ * button on every surface, never an option to pick and then Send. Reply stays quiet beside it, for anything more.
  */
 export const isDoneOnly = (q: { options: readonly { letter?: string; label?: string }[]; need?: string | null }): boolean =>
   q.need === "action" && q.options.length === 1 && q.options[0].letter === TASK_DONE.letter && q.options[0].label === TASK_DONE.label;

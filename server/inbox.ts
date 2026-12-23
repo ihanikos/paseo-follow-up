@@ -23,6 +23,7 @@ import type { State as FollowState, Workspace as FollowWorkspace } from "../shar
 import { reviewersAskStands } from "../shared/attention";
 import { followUpObligations } from "../shared/follow-up";
 import { suggestedReviewers } from "../shared/reviewers";
+import { messageSender } from "../shared/message-sender";
 import { classify, compactionOnly, finishedReply, turnPrompt, type Sources } from "./inbox-classifier";
 import { changingTurn } from "./turn-end";
 import { isCompactCommand } from "../shared/status";
@@ -268,6 +269,8 @@ export interface Directory {
   turnItems?(id: string, turnId: string | null): Promise<unknown[]>;
   /** A turn start's read: what's new since the agent's last read, normally the prompt (a-turn-s-timeline-is-read-once). */
   turnStart?(id: string): Promise<unknown[]>;
+  /** Messages that joined the agent's running turns since the last call, from those same reads (turn-timeline.ts takeJoined). */
+  joined?(id: string): { item: unknown; at: number | null; started?: boolean }[];
   clearAttention(ids: string[]): Promise<void>;
 }
 export type GuardPause = { id: string; agentId: string; phase: string; turnId?: string | null; anchorResetsAt?: string; dismissed?: boolean; note?: string };
@@ -290,6 +293,8 @@ export type BriefHost = {
   workspaceId?(agentId: string): Promise<string | null>;
   /** Which of these stored questions are settled, and how (invariant 300): a pick on one is refused. */
   settledQuestions?(workspaceId: string, ids: string[]): Promise<ReadonlyMap<string, "answered" | "removed" | "closed">>;
+  /** The items on this brief's card right now (shared/card-items.ts cardItemKeys), as it closes. Sync: read inside the inbox's write. */
+  beside?(agentId: string, brief: Brief): string[];
   /** A brief collapsed; its decisions stored as questions may need settling. */
   settled?(agentId: string, brief: Brief): Promise<void>;
   /**
@@ -447,6 +452,12 @@ export class Inbox {
       e.needs = reasons.length ? { reasons, since: reasons.map(r => r.at).sort()[0]! } : null;
       if (!e.needs) e.snooze = null;
     }
+    // a-card-stays-until-its-last-item-is-settled: an ask that closes keeps the keys of what its card held. A newer brief's
+    // card takes over the old one's items, so a replaced brief records none.
+    if (e.brief?.state === "open" && result.brief && result.brief.state !== "open" && result.brief.id === e.brief.id && result.brief.workspaceId) {
+      const beside = this.o.briefs.beside?.(agentId, result.brief) ?? [];
+      if (beside.length) { const kept = { ...result.brief, beside }; result.appends = result.appends.map(b => b.id === kept.id ? kept : b); result.brief = kept; }
+    }
     e.brief = result.brief;
     for (const b of result.appends) appends.push({ agentId, brief: b });
     if (event.type === "create" && event.flagged) state.briefOrigins = [...state.briefOrigins, { at, origin: briefOrigin(event.content.source) }].slice(-BRIEF_ORIGINS_MAX);
@@ -553,7 +564,9 @@ export class Inbox {
     const items = await (this.o.directory.turnStart?.(agent.id) ?? this.o.directory.tail(agent.id, 20)).catch(() => []);
     const prompt = turnPrompt(items);
     const sender = prompt.from ?? await classify(prompt.message, agent.id, at, this.o.sources);
-    this.o.load?.record(agent.id, sender, at);
+    // The messages of the turn before (a stopped one is read only now) come first: one may be that turn's own prompt.
+    await this.countJoined(agent.id, at);
+    this.o.load?.record(agent.id, sender, at, true);
     // Only the developer's own message answers the open brief. Another agent's message, Follow-up's prompts, a
     // continuation after compaction or a schedule start a turn but leave the card open: its questions still are.
     // A developer's /compact asks for a compaction, not an answer: the ask stays open (a-compaction-is-not-a-finish).
@@ -572,6 +585,23 @@ export class Inbox {
       // (invariant 21), so a message after it notes nothing to record (no-record-answer-loop, invariant 432).
       const asks = cardHoldsRow(b);
       if (b) await this.o.briefs.replied(root.rootId, !asks ? [] : b.questionIds.length ? b.questionIds : ["card"]).catch(() => undefined);
+    }
+  }
+
+  /**
+   * the-main-agents-load-is-counted: a message Paseo added to a running turn counts like one that started a turn, by
+   * the same classification. The provider's own wrappers and hook feedback are in the turn too, but nobody sent them.
+   * `started`: the turn's own prompt, added after the turn start was read and counted; it corrects that count.
+   */
+  private async countJoined(agentId: string, now: number): Promise<void> {
+    if (!this.o.load) return;
+    for (const { item, at, started } of this.o.directory.joined?.(agentId) ?? []) {
+      const { message, from } = turnPrompt([item]);
+      if (started && this.o.load.startedBy(agentId, from ?? await classify(message, agentId, at ?? now, this.o.sources))) continue;
+      const text = message ? messageSender(message.text) : null;
+      if (text?.kind === "system" && text.source === "harness" || text?.kind === "follow-up" && text.what === "hook") continue;
+      const when = Math.min(at ?? now, now);
+      this.o.load.record(agentId, from ?? await classify(message, agentId, when, this.o.sources), when);
     }
   }
 
@@ -603,6 +633,7 @@ export class Inbox {
     const stated = await this.sources(agent.id, since, turnId, endedAt);
     if (outcome.kind === "completed") {
       const items = await (this.o.directory.turnItems?.(agent.id, turnId) ?? this.o.directory.tail(agent.id, 20)).catch(() => []);
+      await this.countJoined(agent.id, endedAt);
       // A turn that only compacted (/compact, Smart Session's request, a provider's auto-compaction) is not the agent
       // finishing: no flag, no brief, and the ask from before stays open and current (a-compaction-is-not-a-finish).
       if (compactionOnly(items)) return;
@@ -1244,7 +1275,8 @@ export class Inbox {
       for (const agentId of due) {
         const b = s.entries[agentId]?.brief;
         if (!b || b.state === "open") continue;
-        const reopened: Brief = { ...b, state: "open", outcome: null, outcomeAt: null };
+        const { beside: _closed, ...was } = b;
+        const reopened: Brief = { ...was, state: "open", outcome: null, outcomeAt: null };
         s.entries[agentId]!.brief = reopened; appends.push({ agentId, brief: reopened });
       }
     });

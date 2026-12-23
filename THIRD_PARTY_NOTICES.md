@@ -45,11 +45,13 @@ trademarks of their owners and are used only to say which service a linked item 
 ## Voice notes: opus-decoder and libopus
 
 Follow-up decodes Telegram voice notes (OGG/Opus) with its one runtime dependency, [opus-decoder](https://github.com/eshaz/wasm-audio-decoders/tree/main/src/opus-decoder)
-0.7.12 by Ethan Halsall (MIT). It is installed from npm with Follow-up and loaded only when a voice note arrives
+0.7.12 by Ethan Halsall (MIT). It is installed from npm with Follow-up, and its code runs only when a voice note arrives
 (`server/telegram-voice.ts`). Its own dependencies: `@wasm-audio-decoders/common` 9.0.7 (MIT) and `simple-yenc`
 1.0.4 (MIT) by the same author, and `@eshaz/web-worker` 1.2.2 (Apache-2.0). opus-decoder includes
 [libopus](https://opus-codec.org) compiled to WebAssembly, under libopus's BSD 3-Clause license (Copyright the Xiph.Org
-Foundation and contributors). The Ogg demuxer in `server/ogg-demux.ts` is Follow-up's own.
+Foundation and contributors). Follow-up's package also carries a built copy of opus-decoder with those dependencies,
+`server/vendored/opus-decoder.cjs`: the same code, bundled by `scripts/vendor-ascii.mjs` with its text escaped to
+ASCII, under the same licenses below. The Ogg demuxer in `server/ogg-demux.ts` is Follow-up's own.
 
 ```
 MIT License

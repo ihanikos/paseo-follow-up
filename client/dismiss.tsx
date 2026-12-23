@@ -150,7 +150,9 @@ const clickCount = (e: PressEvent) => e?.nativeEvent?.detail ?? e?.detail ?? 0;
  * design: the muted foreground at 14 px (16 on phones), no fill until hovered, never the size or colour of an action.
  * Armed (the first click), it is a quiet "Keep" and a red "Remove" in the same place; Remove calls `onPress`.
  */
-export function DismissX({ theme, compact, label, onPress, disabled = false, onArmed }: { theme: Theme; compact: boolean; label: string; onPress: () => void; disabled?: boolean;
+export function DismissX({ theme, compact, label, onPress = () => {}, disabled = false, onArmed, ask }: { theme: Theme; compact: boolean; label: string; onPress?: () => void; disabled?: boolean;
+  /** A row that offers its own choices instead of Keep and Remove (the Still needed? row): the x opens and closes them, Esc closes. */
+  ask?: { open: boolean; toggle: () => void };
   /** Told when this x arms or disarms, for a row that clears room for the pair (the sources invite hides its Set up). */
   onArmed?: (armed: boolean) => void }) {
   const tr = useText();
@@ -171,7 +173,7 @@ export function DismissX({ theme, compact, label, onPress, disabled = false, onA
   const touch = compact || Platform.OS !== "web";
   // Hidden until hover only inside a RevealScope, the card the pointer reveals it from. Anywhere else (a dialog, the
   // pill's stepper, a peek, a reader) nothing would ever reveal it, so it shows (every-dismiss-can-be-seen).
-  const shown = touch || reveal === "always" || pointerIn === null || hovered || focused || armed;
+  const shown = touch || reveal === "always" || pointerIn === null || hovered || focused || armed || !!ask?.open;
   const root = useRef<View>(null);
   const tip = useRef<View>(null);
   const keep = useRef<View>(null);
@@ -227,6 +229,14 @@ export function DismissX({ theme, compact, label, onPress, disabled = false, onA
     g.addEventListener("keydown", onKey, true);
     return () => { doc.removeEventListener?.("pointerdown", onDown, true); g.removeEventListener?.("keydown", onKey, true); };
   }, [armed]);
+  const asking = !!ask?.open;
+  useEffect(() => {
+    const g = globalThis as unknown as Listen;
+    if (!asking || typeof g.addEventListener !== "function") return;
+    const onKey = (e: DomEvent) => { if (e.key !== "Escape") return; e.preventDefault?.(); e.stopPropagation?.(); ask!.toggle(); dom(tip)?.focus?.(); };
+    g.addEventListener("keydown", onKey, true);
+    return () => g.removeEventListener?.("keydown", onKey, true);
+  }, [asking]);
   const arm = () => { setArmed(me); AccessibilityInfo.announceForAccessibility?.(textNow()("needsYou.dismiss.removeOrKeepToCancel")); };
   // A double-click on the x lands its second click where Remove now is: that click never removes.
   const remove = (e?: PressEvent) => { if (clickCount(e) >= 2) return; disarm(); onPress(); };
@@ -261,7 +271,8 @@ export function DismissX({ theme, compact, label, onPress, disabled = false, onA
   const pill = (w: number) => ({ width: w, height: box, borderRadius: box / 2, justifyContent: "center" as const });
   return <View ref={root} testID="dismiss-x" style={layout} {...(hoverWeb as object)}>
     {live}
-    {!armed ? <Pressable {...hoverTitle(textNow()("needsYou.dismiss.remove2", { subject: textNow()("needsYou.dismiss.itNoLongerNeedsYouAndThe") }), tip)} accessibilityRole="button" accessibilityLabel={`${label}: ${textNow()("needsYou.dismiss.itNoLongerNeedsYouAndThe")}`} disabled={disabled} onPress={arm}
+    {!armed ? <Pressable {...hoverTitle(ask ? asking ? null : label : textNow()("needsYou.dismiss.remove2", { subject: textNow()("needsYou.dismiss.itNoLongerNeedsYouAndThe") }), tip)} accessibilityRole="button" accessibilityLabel={ask ? label : `${label}: ${textNow()("needsYou.dismiss.itNoLongerNeedsYouAndThe")}`} disabled={disabled}
+      {...(ask ? { accessibilityState: { expanded: ask.open } } : {})} onPress={ask ? ((e?: PressEvent) => { if (clickCount(e) < 2) ask.toggle(); }) as () => void : arm}
       hitSlop={4} onFocus={focusIn} onBlur={() => { setFocused(false); setKeyed(false); }}
       style={(state: { hovered?: boolean; pressed: boolean; focused?: boolean }) => ({ ...focusRing(state.focused, c), flex: 1, borderRadius: box / 2, alignItems: "center", justifyContent: "center",
         opacity: shown ? (disabled ? 0.4 : 1) : 0, backgroundColor: state.pressed ? c.surface2 : state.hovered ? withAlpha(c.foreground, 0.06) : "transparent" })}>

@@ -89,7 +89,9 @@ export const OWED_MAX_MS = 2 * 3600_000;
 /** Checks still running whose counts moved (one more finished, none failed) are read in full at most this often. */
 export const RUNNING_FULL_MS = 5 * 60_000;
 /** What a probe sees of a PR: `core` is everything but checks, as one string; checks are counts by state. */
-export type Fingerprint = { core: string; checks: string; running: number; failed: number };
+export type Fingerprint = { core: string; checks: string; running: number; failed: number;
+  /** More review threads than a probe reads: one resolved past its page shows only in a full read, so those come every RUNNING_FULL_MS. */
+  partial?: true };
 /**
  * Whether a probe's fingerprint calls for a full read, given the fingerprint of the last full read and its age.
  * Anything outside checks (head, updatedAt, state, base, draft, mergeability, review decision, merge queue, auto-merge,
@@ -97,7 +99,7 @@ export type Fingerprint = { core: string; checks: string; running: number; faile
  * whose counts moved otherwise wait RUNNING_FULL_MS: a required check that passes changes mergeStateStatus, which is core.
  */
 export function probeVerdict(before: Fingerprint, now: Fingerprint, fullAge: number): "same" | "read" {
-  if (fullAge >= SAFETY_READ_MS) return "read";
+  if (fullAge >= (now.partial ? RUNNING_FULL_MS : SAFETY_READ_MS)) return "read";
   if (before.core !== now.core || before.failed !== now.failed || (before.running === 0) !== (now.running === 0)) return "read";
   if (before.checks !== now.checks && fullAge >= RUNNING_FULL_MS) return "read";
   return "same";
@@ -117,6 +119,21 @@ export const CRITICAL_BUDGET = 100;
 /** The limit GitHub reports for a user token; used when a response doesn't say. */
 export const DEFAULT_LIMIT = 5000;
 export const LOW_IDLE_MS = 5 * 60_000;
+/**
+ * A PR whose read failed or came back incomplete is tried again on the next tick, then after twice as long each time, up
+ * to UNREAD_MAX_MS (invariant `an-unread-pr-never-spins`): most gaps close in seconds (GitHub still working out
+ * mergeability), and one that never closes must not cost a full read every tick.
+ */
+export const UNREAD_FIRST_MS = TICK_MS - 1_000; // a second of slack: a tick a little early still counts
+export const UNREAD_MAX_MS = 5 * 60_000;
+/**
+ * What a run of unread reads says about a background pass: `rest` (not now), `read` (its wait is over), or null when
+ * the last read worked and the usual cadence decides. An agent's new wait gets one read at once.
+ */
+export function unreadPace(failing: { at: number; until: number } | null, watchedSince: number | null | undefined, now: number): "rest" | "read" | null {
+  if (!failing) return null;
+  return failing.until > now && !(watchedSince != null && watchedSince > failing.at) ? "rest" : "read";
+}
 /** A read budget, keyed per forge host: a GitHub account's (by owner) or a GitLab host's pace (`paceKey`, with `pace`). */
 export type Budget = { remaining: number; resetAt: number; limit?: number; pace?: Pace };
 /**
