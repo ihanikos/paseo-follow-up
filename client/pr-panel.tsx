@@ -176,9 +176,13 @@ function updatePanel(from: PanelContent, to: PanelContent): boolean {
   set({ ...open, content: to }); return true;
 }
 
-/** Closes it (only `content`'s, when given); `after` runs once the browser's history is back where it was. */
+/**
+ * Closes it (only `content`'s, when given); `after` runs once the browser's history is back where it was. With its surface
+ * hidden, Paseo closed its sheet as another screen opened (0.22), which is no Back of ours (`dropPanel`).
+ */
 export function closePanel(content?: PanelContent, after?: () => void) {
   if (!open || (content && open.content !== content)) { after?.(); return; }
+  if (web && !own.shown()) { dropPanel(content); after?.(); return; }
   own.end();
   leaveHistory(after);
 }
@@ -492,7 +496,7 @@ function PanelBox({ theme, open: o, width, layered = false, style }: { theme: Th
   const setBox = useCallback((n: unknown) => {
     // Another box may be up already (another surface's): this one leaving never unnames it.
     if (n) node = n as El; else if (node === own.current) node = null;
-    // Paseo 0.22 suspends a workspace that is left: React hides what it draws and lets go of its refs, but never touches a
+    // Paseo 0.22 suspends a chat that is left: React hides what it draws and lets go of its refs, but never touches a
     // Layer, which is elsewhere in the document and would stay over the next screen.
     const layer = layered ? layerRoot((n ?? own.current) as LayerNode) as unknown as { style?: { display: string } } : null;
     if (layer?.style) layer.style.display = n ? "" : "none";

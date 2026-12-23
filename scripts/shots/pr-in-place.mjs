@@ -390,6 +390,40 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
     results.push({ shot: "chat-long", ok: true });
   }, { noWide: true });
 
+  // A PR docked in a workspace's own view: leaving the workspace hides it, and coming back shows the same panel.
+  await shoot("pr-in-place-tab", WIDE, "light", async page => {
+    page.keepFocus = true;
+    await page.setViewportSize(WIDE); await openHome(page); await openChat(page, TITLE, PROMPT);
+    await page.getByRole("button", { name: "Follow-up", exact: true }).last().click();
+    const view = visible(page.locator('[data-testid="follow-up-view-tab"], [data-testid="follow-up-view-r"]')); await view.waitFor({ timeout: 60_000 }); await page.waitForTimeout(2000);
+    const link = visible(view.getByRole("link", { name: /2210/ }).or(view.getByRole("button", { name: /2210/ }))); await link.click();
+    const panel = panelOf(page); await panel.getByText(`Pull request #${PR}`).first().waitFor(); await page.waitForTimeout(600);
+    check(await panel.evaluate(n => { n.__opened = true; return n.getBoundingClientRect().right > innerWidth - 20; }), "the PR is not docked in the workspace's view");
+    await shoot.now("pr-in-place-tab-open", page, "light");
+    await visible(page.getByText(LONG_TITLE, { exact: true })).dispatchEvent("click"); await visible(page.getByText("The retry pull requests are ready for review.")).waitFor({ timeout: 20_000 }); await page.waitForTimeout(700);
+    check(!await page.getByTestId("follow-up-pr-panel").filter({ visible: true }).count(), "the PR stayed over the next workspace");
+    await visible(page.getByText(TITLE, { exact: true })).dispatchEvent("click"); await page.waitForTimeout(1500);
+    check(await panel.isVisible() && await panel.evaluate(n => n.__opened === true), "the PR in the workspace's view closed or started over as the workspace was left");
+    await page.keyboard.press("Escape"); await panelOf(page).waitFor({ state: "hidden" });
+    results.push({ shot: "tab", ok: true });
+  }, { noWide: true });
+
+  // A sheet over a chat, left for another screen: Paseo 0.22 closes the sheet itself, and the new screen stays.
+  await shoot("pr-in-place-sheet-leave", { width: 700, height: 900 }, "light", async page => {
+    page.keepFocus = true;
+    await page.setViewportSize(WIDE); await openHome(page); await openChat(page, TITLE, PROMPT); await unfold(page);
+    await page.setViewportSize({ width: 700, height: 900 }); await page.waitForTimeout(1500);
+    const link = about(page); await link.scrollIntoViewIfNeeded(); const from = (await place(page)).path; await link.click();
+    await panelOf(page).getByText(`example/app #${PR}`).first().waitFor({ timeout: 15_000 }); await page.waitForTimeout(700);
+    await page.keyboard.press("Control+k"); await page.keyboard.type("Follow-up: pull requests");
+    await page.getByText(/^Follow-up: pull requests/i).filter({ visible: true }).first().waitFor({ timeout: 10_000 }); await page.keyboard.press("Enter");
+    await page.waitForFunction(at => location.pathname !== at, from, { timeout: 20_000 }).catch(() => { throw new Error("leaving a sheet's chat was undone"); });
+    const to = (await place(page)).path; await page.waitForTimeout(1500);
+    check((await place(page)).path === to && to !== from, `leaving a sheet's chat was undone: ${to} went back to ${(await place(page)).path}`);
+    check(!await page.getByTestId("follow-up-pr-panel").filter({ visible: true }).count(), "the sheet came along to the next screen");
+    results.push({ shot: "sheet-leave", ok: true });
+  }, { noWide: true });
+
   // With a second question open the pill draws the first whole, its links included.
   await call("follow.ask-question", { agentId, title: "Name the limit on the usage page?", question: `Should the retry limit show beside the plan limit? It sits on the same page.`, options: [{ letter: "A", label: "Show it" }, { letter: "B", label: "Leave it out" }], recommend: "A" });
   // The composer's pill: its popover stays while the PR is read, clicks in the panel included.

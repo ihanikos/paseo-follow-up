@@ -1,5 +1,5 @@
 import * as sdk from "@getpaseo/plugin/client";
-import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useRef, type ReactNode } from "react";
 import { textNow } from "./i18n";
 import { useRoutedRpc } from "./fleet";
 import { assistantChoice, assistantRpc } from "./assistant-host";
@@ -9,6 +9,7 @@ import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { prBatchRpc, prInboxRpc, prReviewActRpc, prReviewRpc, prSeenRpc, setPrSectionsRpc } from "../shared/contracts";
 import { mergeInboxViews, mergedBoot, splitByOwner } from "../shared/prs-fleet";
 import { prKey } from "../shared/pr-inbox";
+import type { SidebarHost } from "../shared/sidebar-hosts";
 import type { PrInboxView } from "../shared/pr-inbox";
 
 /**
@@ -142,19 +143,29 @@ export const withHost = <T,>(reply: T, host: string): T => {
 /**
  * The page's owner rule for a PR read away from the page (a link's preview, the panel beside a view, a workspace's
  * sheet): the host whose workspace tracks it, the Assistant's host's first, else the Assistant's host. Read from what
- * each copy already holds, never by asking. Null with one host: this copy's own call.
+ * each copy already holds, never by asking. Null with one host: this copy's own call. A host that is `down` keeps what
+ * its copy last held, but answers nothing: a PR only it tracks is read and answered like one nobody tracks, on the
+ * Assistant's host, or with that one down too on the first that is up (any host's GitHub sign-in reads any PR).
  */
-function prOwner(key: string): { rpc: PluginClientContext["rpc"]; host: string | null } | null {
+function prOwner(key: string, down: Down): { rpc: PluginClientContext["rpc"]; host: string | null } | null {
   const copies = settingsCopies();
   if (copies.length < 2) return null;
   const lead = assistantChoice()?.hostId ?? null;
-  const tracking = copies.filter(c => c.rpc && c.tracksPr?.(key));
-  const own = tracking.find(c => !!lead && c.knownHost() === lead) ?? tracking[0], assistant = assistantRpc();
-  return own?.rpc ? { rpc: own.rpc, host: own.knownHost() } : assistant ? { rpc: assistant, host: lead } : null;
+  const up = copies.filter(c => c.rpc && !down.has(c.knownHost() ?? "")), tracking = up.filter(c => c.tracksPr?.(key));
+  const own = tracking.find(c => !!lead && c.knownHost() === lead) ?? tracking[0] ?? (lead && down.has(lead) ? up[0] : undefined), assistant = assistantRpc();
+  return own?.rpc ? { rpc: own.rpc, host: own.knownHost() } : assistant && !(lead && down.has(lead)) ? { rpc: assistant, host: lead } : null;
 }
 /** The calls about a review not sent yet: it is kept on the host it was written on (a-review-stays-on-its-computer), so
  * these never move with the PR's owner. Nor does a check added to repairs: its batch is this host's. */
 const ON_DRAFTS: ReadonlySet<string> = new Set([prReviewRpc.name, prReviewActRpc.name]);
+/** The hosts Paseo says it can't reach now. */
+type Down = ReadonlySet<string>;
+const NONE_DOWN: Down = new Set();
+const useDownHosts = (): { current: Down } => {
+  const hosts = (sdk as unknown as { useHosts?(): readonly SidebarHost[] }).useHosts?.() ?? [], down = useRef(NONE_DOWN);
+  down.current = new Set(hosts.filter(h => h.status !== "online").map(h => h.serverId));
+  return down;
+};
 
 /**
  * The fleet's routed `useRpc` (fleet-sources-route-to-the-owner), sent to the PR's owner while the page is merged
@@ -167,12 +178,12 @@ const ON_DRAFTS: ReadonlySet<string> = new Set([prReviewRpc.name, prReviewActRpc
  */
 export function usePrRpc<C extends Parameters<typeof useRoutedRpc>[0]>(contract: C, forKey?: string): (input: Parameters<ReturnType<typeof useRoutedRpc<RpcIn<C>, RpcOut<C>>>>[0], at?: string) => ReturnType<ReturnType<typeof useRoutedRpc<RpcIn<C>, RpcOut<C>>>> {
   const plain = useRoutedRpc(contract) as unknown as (input: unknown) => Promise<unknown>;
-  const { fleet, alone } = useContext(RouterContext);
+  const { fleet, alone } = useContext(RouterContext), down = useDownHosts();
   return useCallback(async (input: unknown, at?: string) => {
     const named = input as { key?: unknown; repairCheck?: { prKey?: unknown } } | null;
     const key = forKey ?? named?.key ?? named?.repairCheck?.prKey;
     if (typeof key !== "string") return plain(input);
-    const owner = at || fleet || alone !== undefined || named?.repairCheck || ON_DRAFTS.has((contract as { name: string }).name) ? null : prOwner(key);
+    const owner = at || fleet || alone !== undefined || named?.repairCheck || ON_DRAFTS.has((contract as { name: string }).name) ? null : prOwner(key, down.current);
     if (owner) { const r = await (owner.rpc as unknown as Call)(contract, input); return owner.host ? withHost(r, owner.host) : r; }
     const own = alone ?? notedHost(), host = at ?? (fleet ? fleet.hostForKey(key) : own);
     if (!host) return plain(input);
@@ -181,7 +192,7 @@ export function usePrRpc<C extends Parameters<typeof useRoutedRpc>[0]>(contract:
     if (!rpc) throw new HostAway(textNow()("prs.session.away"));
     const r = await rpc(contract, input);
     return contract as unknown === prReviewRpc ? { ...r as object, host } : withHost(r, host);
-  }, [fleet, alone, plain, contract, forKey]) as never;
+  }, [fleet, alone, plain, contract, forKey, down]) as never;
 }
 type RpcIn<C> = C extends { input: infer I } ? I extends import("zod").ZodType ? I : never : never;
 type RpcOut<C> = C extends { output: infer O } ? O extends import("zod").ZodType ? O : never : never;
