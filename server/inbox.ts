@@ -1175,7 +1175,11 @@ export class Inbox {
           const e = state.entries[agent.id] ?? newEntry(agent.id);
           if (reason === "permission") state.entries[agent.id] = reduce(e, { type: "permission", requestId: "import", detail: "Waiting for your answer" }, since);
           else if (reason === "error") state.entries[agent.id] = reduce(e, { type: "crash", detail: "Errored before Follow-up started" }, since);
-          else if (agent.requiresAttention && !(root.delegated && reason === "finished" && !asks.has(agent.id))) state.entries[agent.id] = reduce(e, { type: "reconcile", detail: IMPORT_UNREAD }, since);
+          else if (agent.requiresAttention && !(root.delegated && reason === "finished" && !asks.has(agent.id))) {
+            state.entries[agent.id] = reduce(e, { type: "reconcile", detail: IMPORT_UNREAD }, since);
+            // Without its card, a delegated agent's ask reads as a quiet finish and Home leaves it out.
+            if (asks.has(agent.id)) offline.push(agent.id);
+          }
           else if (idle && !root.delegated && recent(last, now) && unanswered(agent, last)) state.entries[agent.id] = reduce(e, { type: "reconcile", detail: IMPORT_UNANSWERED }, since);
           else if (idle && !root.delegated) unsorted.push(agent.id);
         }
@@ -1207,8 +1211,11 @@ export class Inbox {
     if (this.o.briefs) for (const agentId of offline) {
       const stated = asks.get(agentId) ?? await this.sources(agentId, null, null);
       const content = pickBrief(stated);
+      // The card's links to its questions, as `creator` gives them: an answer on either side settles the other.
+      const workspaceId = await this.o.briefs.workspaceId?.(agentId).catch(() => null) ?? null;
+      const questionIds = content.source === "agent" ? stated.questionIds ?? [] : [];
       const appends: { agentId: string; brief: Brief }[] = [];
-      await this.store.mutate(s => { const e = s.entries[agentId]; if (e?.needs) this.step(s, agentId, { type: "create", id: `brief:offline:${e.lastEventAt ?? at}`, turnId: null, content, flagged: true, seq: e.seq }, at, appends); });
+      await this.store.mutate(s => { const e = s.entries[agentId]; if (e?.needs) this.step(s, agentId, { type: "create", id: `brief:offline:${e.lastEventAt ?? at}`, turnId: null, content, flagged: true, seq: e.seq, questionIds, workspaceId }, at, appends); });
       await this.flush(appends);
     }
   }

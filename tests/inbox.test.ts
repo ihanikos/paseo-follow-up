@@ -481,6 +481,49 @@ test("D3: what a delegated agent asked before a restart still shows after it", a
     } finally { await done(); }
   });
 });
+test("D3: on the first run a delegated agent's ask shows on Home, a finish without one stays quiet", async t => {
+  for (const host of ["local", "remote"]) for (const kind of ["action", "decision", "done", null] as const) await t.test(`${host} ${kind ?? "nothing stated"}`, async () => {
+    const child = agent({ ...childEvent, parentServerId: "host-a", requiresAttention: true, attentionReason: "finished", attentionTimestamp: at(2) });
+    const { inbox, done } = await service(host === "local" ? [agent({ id: "parent" }), child] : [child], {
+      now: () => Date.parse(at(3)), directory: { serverId: async () => "host-b", workspaces: async () => [{ id: "workspace-b", name: "Child" }] },
+      briefs: { sink: async () => {}, pr: async () => null, call: async () => kind && { at: Date.parse(at(1.5)), turnId: "t", call: { kind, ask: "Pick the staging region" } } },
+    });
+    try {
+      await inbox.start();
+      const asks = kind === "action" || kind === "decision";
+      const { rows } = await inbox.list();
+      assert.equal(childNeeds(rows), asks ? 1 : 0);
+      const { entries } = await inbox.store.snapshot();
+      assert.deepEqual(needs(entries.child ?? newEntry("child")), asks ? ["finished"] : []);
+      assert.equal(entries.child?.brief?.ask, asks ? "Pick the staging region" : undefined);
+    } finally { await done(); }
+  });
+});
+test("D3: a card made at startup is tied to its question: an answer on either side settles the other", async t => {
+  const options = [{ label: "North" }, { label: "South" }];
+  for (const start of ["first", "offline"]) await t.test(start, async () => {
+    const child = agent({ ...childEvent, parentServerId: "host-a", requiresAttention: true, attentionReason: "finished", attentionTimestamp: at(2) });
+    let settled = new Map<string, "answered" | "removed" | "closed">();
+    const { inbox, done } = await service([child], {
+      now: () => Date.parse(at(3)), directory: { serverId: async () => "host-b" },
+      briefs: { sink: async () => {}, pr: async () => null, workspaceId: async () => "workspace-b", settledQuestions: async () => settled,
+        call: async () => ({ at: Date.parse(at(1.5)), turnId: "t", questionIds: ["Q1"], call: { kind: "decision", ask: "Pick the staging region", decisions: [{ question: "Which region?", options }] } as never }) },
+    });
+    try {
+      if (start === "offline") await mark(inbox);
+      await inbox.start();
+      const brief = async () => (await inbox.store.snapshot()).entries.child!.brief!;
+      const card = await brief();
+      assert.equal(card.state, "open");
+      assert.deepEqual([card.questionIds, card.workspaceId, card.decisions.map(d => d.id)], [["Q1"], "workspace-b", ["Q1"]]);
+      settled = new Map([["Q1", "answered"]]);
+      await assert.rejects(inbox.briefAction("child", { briefId: card.id, decisionId: "Q1", choice: "North" }), /already answered/);
+      await inbox.questionsChanged([{ id: "workspace-b", questions: [{ id: "Q1", title: "Which region?", options, answer: { choice: "North", words: null }, closed: null } as never] }]);
+      assert.notEqual((await brief()).state, "open", "answered elsewhere: the card closes");
+      assert.equal(childNeeds((await inbox.list()).rows), 0);
+    } finally { await done(); }
+  });
+});
 test("D4 first run imports Paseo's unread and recent unanswered agents; older ones go to Unsorted", async () => {
   const now = Date.parse("2026-11-08T12:00:00.000Z");
   const bumped = "2026-11-08T11:59:00.000Z"; // Paseo's updatedAt after a daemon restart: not activity.
