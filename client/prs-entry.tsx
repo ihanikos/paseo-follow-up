@@ -4,7 +4,7 @@ import { useRoutedRpc as useRpc } from "./fleet";
 import { SettingsSection } from "@getpaseo/plugin/client/ui";
 import { OwnedSidebarRow } from "./sidebar-mark";
 import { text, type Theme } from "./kit";
-import { replaceEqualDeep, useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, replaceEqualDeep, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Text } from "./text";
 import { useText } from "./i18n";
 import { displayValues, subscribeDisplay } from "./display-store";
@@ -13,7 +13,8 @@ import { sidebarVisibility } from "./sidebar-visibility";
 import { PRS_ROW_POINTER, ROW_ICONS, ownedTitle, rowRegistered, sidebarBadges } from "../shared/sidebar-rows";
 import { prInboxBadgeRpc } from "../shared/contracts";
 import { buildInbox, olderView, pageNoun, pageOffered, reviewCount, type PageNoun, type PrInboxView } from "../shared/pr-inbox";
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
+import { subscribeClock } from "./home-data";
 
 /** The Pull requests page's Paseo screen (`addScreen`), beside Home's. */
 export const PRS_SCREEN = "prs";
@@ -73,22 +74,36 @@ const emit = () => listeners.forEach(f => f());
 export function markPrsShown(): () => void { shown++; emit(); return () => { shown--; emit(); }; }
 export const usePrsShown = () => useSyncExternalStore(f => { listeners.add(f); return () => listeners.delete(f); }, () => shown > 0, () => shown > 0);
 
-/** Needs your review's count and the page's name, from the newest of the page's read and the badge's. */
+/**
+ * What the page's read holds now, followed without reading or keeping it: a query observer here would replace the
+ * page's own options on the shared query and hold a closed page's list in memory.
+ */
+function useHeldPrs(cache: QueryClient): PrInboxView | undefined {
+  const subscribe = useCallback((f: () => void) => { const hash = hashKey(PRS_KEY); return cache.getQueryCache().subscribe(e => { if (e.query.queryHash === hash) f(); }); }, [cache]);
+  const held = () => cache.getQueryData<PrInboxView>(PRS_KEY);
+  return useSyncExternalStore(subscribe, held, held);
+}
+
+/**
+ * Needs your review's count and the page's name, from the newest of the page's read and the badge's. It follows both
+ * reads and the minute clock itself, so a row that draws it needs no other redraw to stay current: `overDay` turns on
+ * the minute a review has waited a day, and a tick that changes nothing draws nothing.
+ */
 export function usePrsSummary(): { name: string; review: number; overDay: boolean } {
   const on = useFeatureOn("prs");
   const read = useRpc(prInboxBadgeRpc);
   const cache = useQueryClient();
   const badge = useQuery({ queryKey: BADGE_KEY, queryFn: () => read({}), enabled: on, structuralSharing: newestPrs, refetchInterval: BADGE_MS, refetchIntervalInBackground: false, staleTime: BADGE_MS });
-  const page = cache.getQueryData<PrInboxView>(PRS_KEY);
+  const page = useHeldPrs(cache);
   const v = [page, badge.data].filter((x): x is PrInboxView => !!x?.at).sort((a, b) => (b.at ?? 0) - (a.at ?? 0))[0];
-  const now = Date.now();
-  const inbox = on && v ? buildInbox({ prs: v.prs, logins: v.logins, now, seen: v.seen, sections: v.sections, customKeys: v.customKeys }) : null;
+  const inbox = on && v ? buildInbox({ prs: v.prs, logins: v.logins, now: Date.now(), seen: v.seen, sections: v.sections, customKeys: v.customKeys }) : null;
   useEffect(() => { if (inbox) notePrsNoun(inbox.noun); }, [inbox?.noun.Many]);
   const isOffered = v ? pageOffered(v) : badge.data ? pageOffered(badge.data) : undefined;
   useEffect(() => { if (isOffered !== undefined) notePrsOffered(isOffered); }, [isOffered]);
+  const late = () => !!inbox && reviewCount(inbox, Date.now()).overDay;
+  const overDay = useSyncExternalStore(subscribeClock, late, late);
   if (!inbox) return { name: prsNoun().Many, review: 0, overDay: false };
-  const r = reviewCount(inbox, now);
-  return { name: inbox.noun.Many, review: r.count, overDay: r.overDay };
+  return { name: inbox.noun.Many, review: reviewCount(inbox, Date.now()).count, overDay };
 }
 
 /**

@@ -1,5 +1,5 @@
 import { useText } from "./i18n";
-import { useSyncExternalStore } from "react";
+import { memo, useSyncExternalStore } from "react";
 import { WithFleet } from "./fleet-view";
 import { ChatAnswersSeen } from "./chat-seen";
 import { View } from "react-native";
@@ -274,13 +274,19 @@ export function headerIcon(store: LiveStore, paseo?: () => PaseoWorkspaces | und
 export function sidebarItem(sources: HomeSources, screenId: string, links: { openSettings?: (category?: string) => void } & Omit<OneRowLinks, "openSettings"> = {}) {
   // With two hosts or more the count is every host's (one-needs-you-number-fleet-wide, invariant 402).
   const noOpen = () => undefined;
+  const CountedRow = memo(SidebarRowBody);
   return function FollowSidebarItem(props: PluginSidebarItemProps) {
     return <><HostWorkspaces paseo={sources.paseo} /><WithFleet own={sources} openView={noOpen} dockSide={noOpen}>{f => <FollowSidebarRow {...props} counted={f.sources} />}</WithFleet></>;
   };
-  function FollowSidebarRow({ currentScreen, openScreen, theme, layout, counted }: PluginSidebarItemProps & { counted: HomeSources }) {
-    const tr = useText();
+  // The count reads every change in Home; the row, the popups and the toasts under it are drawn again only when the
+  // number moves (sidebar-row-rests-while-its-count-holds).
+  function FollowSidebarRow({ counted, ...props }: PluginSidebarItemProps & { counted: HomeSources }) {
     // The same count as Home's status strip, group header and brief line (useHomeCounts, invariant 249).
     const count = useHomeCounts(counted).needs;
+    return <CountedRow {...props} count={count} />;
+  }
+  function SidebarRowBody({ currentScreen, openScreen, theme, layout, count }: PluginSidebarItemProps & { count: number }) {
+    const tr = useText();
     const inSidebarView = useSidebarViewActive();
     const display = useDisplayNow();
     // The count shows once (invariant 333): on Catch up while its row is on.
