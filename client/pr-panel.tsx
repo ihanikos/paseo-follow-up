@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { Platform, View, useWindowDimensions } from "react-native";
-import { Layer } from "./layer";
+import { Layer, layerRoot, type LayerNode } from "./layer";
 import { PrLinkTheme, type PrRoom } from "./pr-link-seam";
 import type { Theme } from "./kit";
 import { isLight, raised } from "./theme";
@@ -492,6 +492,10 @@ function PanelBox({ theme, open: o, width, layered = false, style }: { theme: Th
   const setBox = useCallback((n: unknown) => {
     // Another box may be up already (another surface's): this one leaving never unnames it.
     if (n) node = n as El; else if (node === own.current) node = null;
+    // Paseo 0.22 suspends a workspace that is left: React hides what it draws and lets go of its refs, but never touches a
+    // Layer, which is elsewhere in the document and would stay over the next screen.
+    const layer = layered ? layerRoot((n ?? own.current) as LayerNode) as unknown as { style?: { display: string } } : null;
+    if (layer?.style) layer.style.display = n ? "" : "none";
     own.current = n;
     if (n && layered) { passThrough(n); withFont(fontOf(o.host.frame()))(n); }
   }, [layered]); // eslint-disable-line react-hooks/exhaustive-deps
