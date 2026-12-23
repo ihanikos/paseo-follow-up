@@ -143,7 +143,7 @@ still controls focus. `tests/move-testids.test.ts` pins the strings, every rende
 | `client/off-screen-hold.tsx` | The sidebar view while it is off screen: Paseo keeps it mounted under a closed phone drawer or a collapsed sidebar, so `HoldWhileHidden` holds its list in React's `Activity` (hidden) while the host says `visible: false` or, on web, an IntersectionObserver can't see it; the list catches up in one render when it shows. A host that says neither, or a React without `Activity`, draws as before (invariant 949, `tests/off-screen-hold.test.ts`). |
 | `client/list-keys.ts`, `shared/list-keys.ts` | The keyboard walk through a list's rows, for Home and the sidebar view. See [Keyboard walk](#keyboard-walk). |
 | `client/current-row.tsx`, `shared/current-row.ts` | Where am I (AGENTS.md invariant 355): the current row's foreground bar and once-only pulse (`CurrentMark`), the edge marker with its name while it is scrolled off (`CurrentWaypoint`), and the reveal on a switch that never moves a list being scrolled (`useCurrentRow`, `mayReveal`). `listEntries`' `current` keeps the row drawn through folds, pages and Display's filters. |
-| `client/row-menu.tsx`, `client/menu-item.tsx`, `client/row-actions.ts`, `shared/row-menu.ts`, `client/panel-menu.tsx`, `client/rename.tsx` | The row menu: right-click, long-press or the menu key (Shift+F10) on a Home row or search result. See [Row menu](#row-menu). |
+| `client/row-menu.tsx`, `client/submenu.tsx`, `client/menu-item.tsx`, `client/row-actions.ts`, `shared/row-menu.ts`, `client/panel-menu.tsx`, `client/rename.tsx` | The row menu: right-click, long-press or the menu key (Shift+F10) on a Home row or search result. See [Row menu](#row-menu). |
 | `client/home-view.ts` | Home's derived model: sort choice, priorities, titles for search, limits. |
 | `client/home-data.ts` | Paseo's own workspace list, for untracked rows (Quiet) and header buttons; `useHomeModel`, Home's model for every surface that draws it (Home, Catch up, the sidebar view, the sidebar rows' count), built once per store change and shared (`sharedHome`, invariant 141). |
 | `client/sidebar-view.tsx`, `client/sidebar-visibility.ts`, `shared/sidebar-hosts.ts` | Home's list as Paseo's sidebar (on hosts that support it), and its registration. With two hosts or more it draws one list over every host: each host's copy registers its fleet entry (`registerSidebarSection`, placed by `assignHostSections`), `client/fleet.ts` merges them into one `HomeSources` and routes every action to the owning copy, a host without a compatible copy adds its workspaces as plain Quiet rows, and rows from hosts other than the main one carry the host's label (AGENTS.md invariants 356, 363, 364). `client/fleet-view.tsx` is the gate: the registry, the last-seen memory and `WithFleet`, through which Home, the Catch up it draws and the sidebar rows' badges read the same merged sources (one host: their own copy's, unchanged), with every action routed to the owning host and the detail pane naming the host (invariants 401-403). On a phone the list ends with room for Paseo's floating controls only where they float over the view: `FrameGuard` reports the window under the view's frame and `phoneEnd` drops the room on Paseo 0.21.2+, which bounds the view above them itself (invariant 413). |
@@ -218,6 +218,14 @@ still controls focus. `tests/move-testids.test.ts` pins the strings, every rende
 
 Right-click a Home row or search result (or long-press it on a phone, or press the menu key or Shift+F10 on a focused
 row) for quick moves without opening it. `rowMenu()` in `shared/row-menu.ts` lists only what applies to that row:
+
+An item with choices of its own (Later, a section's Sort) opens them as a submenu beside the menu, and so do the Display
+menu's rows (`submenus-open-beside-their-item`). `useSubmenu` (`client/submenu.tsx`) is the one submenu, since the plugin
+API has none, with Paseo's own menus' timings and overlap (`shared/submenu.ts`): it opens 90 ms after the pointer rests
+on the item, or at once on a click, and closes 260 ms after the pointer leaves. A pointer inside the triangle toward it
+changes nothing on the items it crosses. It flips left without room on the right. Right or Enter opens it on its first
+choice, Left or Esc closes only it, the arrows, Home, End and typed letters move in it. On touch, and in a window with
+no room on either side, the choices open in place on a tap or click, so it never covers its own item.
 
 1. Triage: Later (the same four choices as the detail pane and the pill, `LATER_CHOICES`), Bring back now on a
    snoozed row (`inbox_act` `unsnooze`; the detail pane offers it too), then Sign off. Later and Sign off show the

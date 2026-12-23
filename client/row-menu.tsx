@@ -4,12 +4,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { Platform, View } from "react-native";
 import { Pressable, Text } from "./text";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
-import { flatItems, isMenuKey, moveFocus, sheetArmed, type RowMenuItem, type RowMenuSection } from "../shared/row-menu";
+import { isMenuKey, sheetArmed, type RowMenuItem, type RowMenuSection } from "../shared/row-menu";
 import type { Workstream } from "../shared/home";
 import { Button, text, type Theme } from "./kit";
 import { floating, readable, withAlpha } from "./theme";
 import { MenuItemContent, menuItemRow } from "./menu-item";
 import { gestureNow } from "./gesture-clock";
+import { useSubmenu } from "./submenu";
 
 /**
  * The row menu's two shapes: a popover at the pointer (right-click, or the menu key at the row) and, on touch, a sheet
@@ -67,9 +68,10 @@ export function useRowMenuTrigger(s: Workstream | undefined, maybeOpen: OpenRowM
   return { ref, onLongPress };
 }
 
+const SUBMENU_WIDTH = 220;
+
 /** The open menu, drawn once by the list. Picking a leaf calls `onPick` and the caller closes the menu at once. */
 export function RowMenu({ menu, theme, onClose, onPick }: { menu: RowMenuOpen; theme: Theme; onClose: () => void; onPick: (item: RowMenuItem) => void }) {
-  const [expanded, setExpanded] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<RowMenuItem | null>(null);
   const close = useCallback(() => {
     onClose();
@@ -78,29 +80,28 @@ export function RowMenu({ menu, theme, onClose, onPick }: { menu: RowMenuOpen; t
     if (back?.focus) setTimeout(() => back.focus(), 0);
   }, [onClose, menu.returnTo]);
   const choose = useCallback((item: RowMenuItem) => {
-    if (item.children) { setExpanded(k => k === item.key ? null : item.key); return; }
     if (item.confirm && confirm?.key !== item.key) { setConfirm(item); return; }
     close(); onPick(item);
   }, [close, onPick, confirm]);
-  const body = { menu, theme, expanded, setExpanded, confirm, setConfirm, choose, close };
+  const body = { menu, theme, confirm, setConfirm, choose, close };
   return menu.anchor ? <Popover {...body} anchor={menu.anchor} /> : <Sheet {...body} />;
 }
 
-type BodyProps = { menu: RowMenuOpen; theme: Theme; expanded: string | null; setExpanded: (k: string | null) => void; confirm: RowMenuItem | null; setConfirm: (i: RowMenuItem | null) => void; choose: (i: RowMenuItem) => void; close: () => void };
+type BodyProps = { menu: RowMenuOpen; theme: Theme; confirm: RowMenuItem | null; setConfirm: (i: RowMenuItem | null) => void; choose: (i: RowMenuItem) => void; close: () => void };
 
-function Popover({ menu, theme, expanded, setExpanded, confirm, setConfirm, choose, close, anchor }: BodyProps & { anchor: { x: number; y: number } }) {
+function Popover({ menu, theme, confirm, setConfirm, choose: pick, close, anchor }: BodyProps & { anchor: { x: number; y: number } }) {
   const tr = useText();
   const c = theme.colors;
-  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
-  const items = flatItems(menu.sections, expanded);
-  const [active, setActive] = useState(menu.keyboard ? 0 : -1);
-  // The ring shows only while the keyboard drives the menu; hover keeps the quiet fill.
-  const [keys, setKeys] = useState(!!menu.keyboard);
-  const nodes = useRef<(DomNode | null)[]>([]);
+  // Later (or a section's Sort) opens beside the menu; `sub.inline` is one opened in place, in a window too narrow for two.
+  const sub = useSubmenu({ on: !confirm, width: SUBMENU_WIDTH, keyboard: menu.keyboard });
+  const nodes = useRef<Record<string, DomNode | null>>({});
   const confirmRef = useRef<DomNode | null>(null);
-  const focusAt = (i: number) => { setActive(i); nodes.current[i]?.focus?.(); };
   const confirmButtons = () => Array.from(confirmRef.current?.querySelectorAll?.("[tabindex]") ?? []);
-  useLayoutEffect(() => { if (confirm) setTimeout(() => confirmButtons()[0]?.focus(), 0); else if (size && active >= 0) setTimeout(() => nodes.current[active]?.focus?.(), 0); }, [size, confirm]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The confirm step takes the focus, and gives it back to its item; opened by a key, the menu starts on its first item.
+  const start = useRef(menu.keyboard ? menu.sections[0]?.items[0]?.key : undefined);
+  const [sized, setSized] = useState(false);
+  useLayoutEffect(() => { if (!sized) return; const at = start.current; start.current = confirm?.key; setTimeout(() => (confirm ? confirmButtons()[0] : nodes.current[at ?? ""])?.focus(), 0); }, [sized, confirm]);
+  const choose = (item: RowMenuItem) => { if (!item.children) pick(item); else if (sub.inline === item.key) sub.close(); else sub.show(item.key); };
 
   useEffect(() => {
     if (!web) return;
@@ -116,46 +117,30 @@ function Popover({ menu, theme, expanded, setExpanded, confirm, setConfirm, choo
         return;
       }
       if (e.key === "Tab") { e.preventDefault(); close(); return; }
-      setKeys(true);
-      const item = items[active];
-      if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) { e.preventDefault(); e.stopPropagation(); focusAt(moveFocus(active, items.length, e.key)); return; }
-      if (e.key === "ArrowRight" && item?.children) { e.preventDefault(); setExpanded(item.key); setTimeout(() => focusAt(active + 1), 0); return; }
-      if (e.key === "ArrowLeft") {
-        // Only from inside the open Later: back to Later, closed.
-        const parent = items.findIndex(i => i.key === expanded);
-        const inside = parent >= 0 && !!items[parent].children?.some(ch => ch.key === item?.key);
-        if (inside) { e.preventDefault(); setExpanded(null); setTimeout(() => focusAt(parent), 0); }
-        return;
-      }
-      if ((e.key === "Enter" || e.key === " ") && item) {
-        e.preventDefault(); e.stopPropagation();
-        if (item.children) { setExpanded(expanded === item.key ? null : item.key); if (expanded !== item.key) setTimeout(() => focusAt(active + 1), 0); }
-        else choose(item);
-      }
     };
     const d = doc();
     d?.addEventListener("keydown", onKey, true);
     return () => d?.removeEventListener("keydown", onKey, true);
   });
 
+  const looks = { paddingVertical: 4, borderRadius: 8, backgroundColor: c.surface1, ...floating(c) };
+  const beside = sub.beside ? menu.sections.flatMap(s => s.items).find(i => i.key === sub.beside) : undefined;
   return <FloatingSurface anchor={anchor} onClose={close} dismissOnEscape={false} role={confirm ? "alertdialog" : "menu"}
-    label={confirm ? confirm.label.replace(/…$/, "") : tr("needsYou.rowMenu.actionsFor", { title: menu.s.title })} onSize={next => setSize(old => old?.width === next.width && old.height === next.height ? old : next)}
-    style={{ paddingVertical: 4, borderRadius: 8, backgroundColor: c.surface1, ...floating(c) }}>
+    label={confirm ? confirm.label.replace(/…$/, "") : tr("needsYou.rowMenu.actionsFor", { title: menu.s.title })} onSize={() => setSized(true)} contentRef={sub.root}
+    style={looks} flyout={beside && sub.flyout(beside.label, looks, beside.children!.map(ch => <MenuRow key={ch.key} item={ch} theme={theme} touch={false} slot={beside.children!.some(x => x.current)} keys={sub.keys} onPress={() => pick(ch)} />))}>
       {confirm ? <ConfirmBody theme={theme} item={confirm} onCancel={() => setConfirm(null)} onConfirm={() => choose(confirm)} cancelRef={confirmRef} /> : menu.sections.map((sec, si) => <View key={sec.key} style={si ? { marginTop: 4, paddingTop: 4, borderTopWidth: 1, borderTopColor: c.border } : undefined}>
         {sec.items.map(item => {
-          const open = expanded === item.key;
-          const row = (i: RowMenuItem, child: boolean) => {
-            const index = items.findIndex(x => x.key === i.key);
-            return <MenuRow key={i.key} item={i} theme={theme} touch={false} child={child} open={open} active={index === active} ring={keys && index === active}
-              nodeRef={n => { nodes.current[index] = n; }} onHover={() => { setKeys(false); setActive(index); }} onPress={() => { setActive(index); choose(i); }} />;
-          };
-          return <View key={item.key}>{row(item, false)}{open && item.children && <View role="group" aria-label={item.label}>{item.children.map(ch => row(ch, true))}</View>}</View>;
+          const open = sub.inline === item.key;
+          const row = (i: RowMenuItem, child?: "inline") => <MenuRow key={i.key} item={i} theme={theme} touch={false} child={child} keys={sub.keys} opener={i.children && sub.item(i.key)} active={sub.beside === i.key}
+            open={open} nodeRef={n => { nodes.current[i.key] = n; }} onPress={() => choose(i)} />;
+          return <View key={item.key}>{row(item)}{open && item.children && <View role="group" aria-label={item.label}>{item.children.map(ch => row(ch, "inline"))}</View>}</View>;
         })}
       </View>)}
   </FloatingSurface>;
 }
 
-function Sheet({ menu, theme, expanded, confirm, setConfirm, choose: pick, close }: BodyProps) {
+function Sheet({ menu, theme, confirm, setConfirm, choose: pick, close }: BodyProps) {
+  const [expanded, setExpanded] = useState<string | null>(null);
   const tr = useText();
   const c = theme.colors; const t = text(c, true);
   const state = [menu.s.word, menu.s.line].filter(Boolean).join(" · ");
@@ -169,7 +154,7 @@ function Sheet({ menu, theme, expanded, confirm, setConfirm, choose: pick, close
     d?.addEventListener("touchend", lift, true); d?.addEventListener("pointerup", lift, true); d?.addEventListener("keydown", onKey, true);
     return () => { d?.removeEventListener("touchend", lift, true); d?.removeEventListener("pointerup", lift, true); d?.removeEventListener("keydown", onKey, true); };
   }, [close]);
-  const choose = (item: RowMenuItem) => { if (sheetArmed(released.current, gestureNow())) pick(item); };
+  const choose = (item: RowMenuItem) => { if (!sheetArmed(released.current, gestureNow())) return; if (item.children) setExpanded(k => k === item.key ? null : item.key); else pick(item); };
   return <Modal title={menu.s.title} open onOpenChange={o => { if (!o) close(); }}>
     <Modal.Content contentContainerStyle={{ paddingVertical: 8, paddingHorizontal: 0, gap: 0 }}>
       {confirm ? <View style={{ paddingHorizontal: 16 }}><ConfirmBody theme={theme} item={confirm} touch onCancel={() => setConfirm(null)} onConfirm={() => choose(confirm)} /></View>
@@ -190,24 +175,24 @@ function Sheet({ menu, theme, expanded, confirm, setConfirm, choose: pick, close
   </Modal>;
 }
 
-function MenuRow({ item, theme, touch, child = false, open = false, active = false, ring = false, nodeRef, onHover, onPress }: {
-  item: RowMenuItem; theme: Theme; touch: boolean; child?: boolean; open?: boolean; active?: boolean; ring?: boolean; nodeRef?: (n: DomNode | null) => void; onHover?: () => void; onPress: () => void;
+function MenuRow({ item, theme, touch, child, slot, opener, open = false, active = false, keys = false, nodeRef, onPress }: {
+  item: RowMenuItem; theme: Theme; touch: boolean; /** A choice under its open item. */ child?: "inline"; slot?: boolean; /** The submenu's props for an item with children. */ opener?: object; open?: boolean; /** Its submenu is open beside it. */ active?: boolean; /** The keyboard drives the menu: a focused item draws its ring. */ keys?: boolean; nodeRef?: (n: DomNode | null) => void; onPress: () => void;
 }) {
   const checkGlyph = "Check";
   const c = theme.colors;
-  // Later opens in place (a disclosure), so it says expanded/collapsed, not "has a submenu".
+  // On touch Later opens in place (a disclosure), so it says expanded/collapsed; beside the menu it has a submenu (`opener`).
   return <Pressable ref={nodeRef as never} accessibilityRole="menuitem" aria-expanded={item.children ? open : undefined}
-    accessibilityState={item.children ? { expanded: open } : undefined} accessibilityLabel={item.hint ? `${item.label}: ${item.hint}` : item.label}
-    onPress={onPress} onHoverIn={onHover}
+    accessibilityState={item.children ? { expanded: open } : undefined} accessibilityLabel={item.hint ? `${item.label}: ${item.hint}` : item.label} {...opener}
+    onPress={onPress}
     style={state => ({ ...menuItemRow(touch), minHeight: touch ? 48 : 32, paddingVertical: item.hint ? (touch ? 6 : 4) : 0,
-      paddingLeft: (touch ? 16 : 10) + (child ? (touch ? 30 : 23) : 0), paddingRight: touch ? 16 : 10,
+      paddingLeft: (touch ? 16 : 10) + (child === "inline" ? (touch ? 30 : 23) : 0), paddingRight: touch ? 16 : 10,
       marginHorizontal: touch ? 0 : 4, borderRadius: touch ? 0 : 5,
       // Touch has no hover: a fill without a finger on it reads as selected.
-      backgroundColor: state.pressed ? c.surface2 : active || (!touch && (state as { hovered?: boolean }).hovered) ? withAlpha(c.foreground, 0.07) : "transparent",
+      backgroundColor: state.pressed ? c.surface2 : active || !touch && ((state as { hovered?: boolean }).hovered || (state as { focused?: boolean }).focused) ? withAlpha(c.foreground, 0.07) : "transparent",
       // The keyboard's focus ring: a 2px ring at 3:1 or better, only while keys drive the menu.
-      ...(ring ? { boxShadow: `inset 0 0 0 2px ${withAlpha(c.foreground, 0.55)}` } as object : {}),
+      ...(keys && (state as { focused?: boolean }).focused ? { boxShadow: `inset 0 0 0 2px ${withAlpha(c.foreground, 0.55)}` } as object : {}),
       ...(web ? { outlineStyle: "none" } as object : {}) })}>
-    <MenuItemContent theme={theme} touch={touch} glyph={child ? (item.current ? checkGlyph : null) : item.icon} quietGlyph label={item.label} hint={item.hint} hintLines={2}
+    <MenuItemContent theme={theme} touch={touch} glyph={child ? (item.current ? checkGlyph : null) : item.icon} quietGlyph label={item.label} hint={item.hint} hintLines={2} slot={slot}
       trailing={item.children && <Icon name={open ? "ChevronDown" : "ChevronRight"} size={touch ? 16 : 13} color={c.foregroundMuted} />} />
   </Pressable>;
 }

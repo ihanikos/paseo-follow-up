@@ -15,8 +15,8 @@ type Browser = Events & { visualViewport?: Events & { offsetLeft: number; offset
  * Nonmodal keys help stays in its visible pane instead. The probe stays with the opener; resize and captured scroll
  * remeasure it only while the popup is mounted.
  */
-export function FloatingSurface({ children, header, anchor, side = "below", width = 256, onClose, role = "dialog", label, style, contentRef, onSize, dismissOnEscape = true, dataSet, modal = true }: {
-  children: ReactNode; /** Drawn above the scrolling content and never scrolled away (a long list's search field). */ header?: ReactNode; anchor?: { x: number; y: number }; side?: FloatSide; width?: number; onClose?: () => void;
+export function FloatingSurface({ children, header, flyout, anchor, side = anchor ? "point" : "below", width = 256, onClose, role = "dialog", label, style, contentRef, onSize, dismissOnEscape = true, dataSet, modal = true }: {
+  children: ReactNode; /** Drawn above the scrolling content and never scrolled away (a long list's search field). */ header?: ReactNode; /** An open submenu (client/submenu.tsx), drawn beside the content and over it. */ flyout?: ReactNode; anchor?: { x: number; y: number; width?: number; height?: number }; side?: FloatSide; width?: number; onClose?: () => void;
   role?: "menu" | "dialog" | "alertdialog" | "region"; label?: string; style?: ViewStyle; dataSet?: Record<string, string>;
   modal?: boolean; dismissOnEscape?: boolean; contentRef?: { current: unknown }; onSize?: (s: { width: number; height: number }) => void;
 }) {
@@ -59,9 +59,9 @@ export function FloatingSurface({ children, header, anchor, side = "below", widt
     doc?.addEventListener("keydown", close);
     return () => doc?.removeEventListener("keydown", close);
   }, [onClose, dismissOnEscape]);
-  const target = anchor ? { ...anchor, width: 0, height: 0 } : box;
+  const target = anchor ? { width: 0, height: 0, ...anchor } : box;
   const area = !modal && box ? intersectFloatBox(box, viewport) : viewport;
-  const at = floatingPlacement(target ?? { x: 0, y: 0, width: 0, height: 0 }, { width, height: size?.height ?? 0 }, area, anchor ? "point" : side);
+  const at = floatingPlacement(target ?? { x: 0, y: 0, width: 0, height: 0 }, { width, height: size?.height ?? 0 }, area, side);
   const content = <View ref={contentRef as never} role={role} aria-label={label} {...({ dataSet: { ...dataSet, floatingOwner: owner } } as object)}
     onLayout={e => { const next = e.nativeEvent.layout; setSize(old => old?.width === next.width && old.height === next.height ? old : { width: next.width, height: next.height }); onSize?.(next); }}
     // The caller's own maxHeight (a peek's cap) still holds: the placement's is only the viewport's.
@@ -77,6 +77,7 @@ export function FloatingSurface({ children, header, anchor, side = "below", widt
       <View style={{ flex: 1 }}>
         <Pressable accessible={false} focusable={false} onPress={onClose} style={{ position: "absolute", inset: 0 }} />
         {content}
+        {flyout}
       </View>
     </Layer> : content}
   </>;

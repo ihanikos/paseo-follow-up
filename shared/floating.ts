@@ -1,7 +1,8 @@
 import { placeMenu } from "./row-menu";
+import { SUBMENU_OVERLAP } from "./submenu";
 
 export type FloatBox = { x: number; y: number; width: number; height: number };
-export type FloatSide = "point" | "below" | "above" | "top-right";
+export type FloatSide = "point" | "below" | "above" | "top-right" | /** A submenu beside its menu; its first item lines up with the item it opened from. */ "right" | "left";
 /** Viewport coordinates throughout: portals have no transformed plugin ancestor or host clipping box. */
 export function floatingPlacement(anchor: FloatBox, wanted: { width: number; height: number }, viewport: FloatBox, side: FloatSide = "point") {
   const margin = Math.min(8, viewport.width / 2, viewport.height / 2);
@@ -13,8 +14,9 @@ export function floatingPlacement(anchor: FloatBox, wanted: { width: number; hei
   if (side === "point") at = placeMenu({ x, y }, { width, height }, viewport, margin);
   else {
     const below = y + anchor.height + 4, above = y - height - 8;
-    const top = side === "top-right" ? y + 8 : side === "above" ? (above >= margin ? above : below) : (below + height <= viewport.height - margin ? below : above);
-    const left = side === "above" ? x : x + anchor.width - width;
+    const beside = side === "right" || side === "left";
+    const top = beside ? y - 4 : side === "top-right" ? y + 8 : side === "above" ? (above >= margin ? above : below) : (below + height <= viewport.height - margin ? below : above);
+    const left = beside ? side === "right" ? x + anchor.width - SUBMENU_OVERLAP : x - width + SUBMENU_OVERLAP : side === "above" ? x : x + anchor.width - width;
     at = { left: Math.max(margin, Math.min(left, viewport.width - width - margin)), top: Math.max(margin, Math.min(top, viewport.height - height - margin)) };
   }
   return { left: at.left + viewport.x, top: at.top + viewport.y, width, maxHeight: Math.max(0, viewport.height - 2 * margin) };

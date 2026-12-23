@@ -94,7 +94,7 @@ export type RowMenuItem = {
   hint?: string;
   /** A submenu's choice that is in effect now (a section's sort): a check in the popover, a filled chip on touch. */
   current?: boolean;
-  /** A submenu that opens in place (Later). */
+  /** A submenu (Later): beside the menu, in place on touch. */
   children?: RowMenuItem[];
   /** Destructive: asks first with this line. Several lines (`\n`): the first is the step's question, set as its title. */
   confirm?: string;
