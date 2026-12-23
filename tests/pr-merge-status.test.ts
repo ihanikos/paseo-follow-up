@@ -7,7 +7,7 @@ import { checkedApi } from "./support/checked-graphql";
 import { fileTempDir, trackPersistence } from "./support/store-temp-dir";
 import { parsePrNode, PrInbox, type PrInboxDeps } from "../server/pr-inbox";
 import { parseMrRow } from "../server/gitlab";
-import { buildInbox, linkedRow, mergeState, narrowWord, paneFacts, refuseWhy, statusGlyphs, type InboxPr } from "../shared/pr-inbox";
+import { buildInbox, githubHeld, linkedRow, mergeState, narrowWord, paneFacts, refuseWhy, statusGlyphs, type InboxPr } from "../shared/pr-inbox";
 import { statusTip } from "../shared/pr-status-tip";
 import { mergeInboxViews } from "../shared/prs-fleet";
 
@@ -68,6 +68,24 @@ test("the row's word has the merge icon's tone, so a narrow row says Behind main
   assert.equal(said(read({ mergeStateStatus: "UNKNOWN" })).row.word.tone, "muted");
 });
 
+test("behind its base, the row says so as the head does, unless a review it needs comes first", () => {
+  const asked = { mergeStateStatus: "BEHIND", reviewRequests: { nodes: [{ requestedReviewer: { __typename: "User", login: "dana", name: "Dana Roe" } }] } };
+  // Nobody has to review it: up to date, it would be Ready to merge with the same reviewer asked.
+  assert.equal(said(read({ ...asked, mergeStateStatus: "CLEAN" })).row.section, "ready");
+  const optional = said(read(asked));
+  assert.deepEqual([optional.head, optional.row.word], Array(2).fill({ text: "Behind main", tone: "warning" }));
+  const required = said(read({ ...asked, reviewDecision: "REVIEW_REQUIRED" }));
+  assert.equal(required.word, "Waiting on Dana"); assert.match(required.head.text, /review/i);
+});
+
+test("the merge icon's hover says a merged base, as the icon does", () => {
+  for (const mergeStateStatus of ["UNKNOWN", "CLEAN", "BEHIND", "BLOCKED"]) {
+    const s = said({ ...read({ mergeStateStatus, baseRefName: "feat-a" }), baseMerged: { number: 3, into: "main" } });
+    assert.deepEqual([s.head.text, s.word, s.tip], Array(3).fill(s.glyph), mergeStateStatus);
+    assert.match(s.tip, /#3/);
+  }
+});
+
 test("a confirmed blocker says its known reason, and that GitHub gives none when it gives none", () => {
   const blocked = (o: Record<string, unknown> = {}, checks = PASSED) => said(read({ mergeStateStatus: "BLOCKED", ...o }, checks));
   assert.equal(blocked({ reviewDecision: "REVIEW_REQUIRED" }).head.text, "Review required");
@@ -125,6 +143,20 @@ test("over several hosts only the rows of a host that is reading are being check
   assert.equal(merged(false, false), undefined);
 });
 
+test("GitHub's rows are never being checked while its limit holds their host's reads", () => {
+  const view = (n: number, waitUntil: number | null) => ({ prs: [{ ...read({ number: n, mergeStateStatus: "UNKNOWN" }), workspace: `w${n}` }, { ...read({ number: n }), repo: "gitlab.example.com/acme/web" }],
+    logins: ME, seen: {}, at: NOW, error: null, waitUntil, outcomes: {}, reading: true }) as never;
+  const held = (v: Parameters<typeof githubHeld>[0], key: string, now = NOW) => githubHeld(v, key, now);
+  assert.equal(held(view(1, NOW + 1), "example/app#1"), true);
+  assert.equal(held(view(1, NOW + 1), "example/app#1", NOW + 1), false, "the limit reset");
+  assert.equal(held(view(1, NOW + 1), "gitlab.example.com/acme/web#1"), false, "GitLab still reads");
+  assert.equal(held(view(1, null), "example/app#1"), false);
+  for (const [a, b] of [[NOW + 1, null], [null, NOW + 1]] as const) {
+    const merged = mergeInboxViews([{ hostId: "a", view: view(1, a) }, { hostId: "b", view: view(2, b) }], "a").view;
+    assert.deepEqual(["example/app#1", "example/app#2"].map(k => held(merged, k)), [!!a, !!b], "each row by its own host");
+  }
+});
+
 test("a known reason stays while the merge state is unknown", () => {
   const unknown = { mergeStateStatus: "UNKNOWN", mergeable: "UNKNOWN" };
   assert.equal(said(read({ ...unknown, reviewDecision: "REVIEW_REQUIRED" })).head.text, "Review required");
@@ -159,6 +191,8 @@ test("every GitLab status that blocks a merge says a reason, and reads as the wo
   assert.equal(said(row({ detailed_merge_status: "policies_denied" })).head.text, "Security policy violations");
   assert.equal(said(row({ detailed_merge_status: "broken_status" })).head.text, "Conflicts with the base branch");
   assert.equal(said(row({ merge_status: "cannot_be_merged" })).head.text, "Conflicts with the base branch", "GitLab before detailed_merge_status");
+  // GitLab fails it for a deleted source branch too, so the words name both.
+  assert.equal(said(row({ detailed_merge_status: "commits_status" })).head.text, "Source branch is missing or has no commits");
   for (const status of ["checking", "unchecked", "preparing", "approvals_syncing"]) assert.equal(said(row({ detailed_merge_status: status })).head.text, "Merge status unknown", status);
   // Before detailed_merge_status, "can be merged" speaks of conflicts only: no reason, and never Ready to merge.
   for (const o of [{}, { merge_status: "can_be_merged" }]) { const s = said(row(o)); assert.equal(s.head.text, "Merge status unknown"); assert.equal(refuseWhy("merge", s.row), "not ready"); }

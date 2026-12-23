@@ -137,6 +137,14 @@ test("the pane says Checking merge status over the kept list while a worker just
   assert.match(pageText(r), /Checking merge status/);
 });
 
+for (const waiting of [false, true]) test(`while a read is out the pane ${waiting ? "never says Checking merge status for a GitHub PR its limit holds" : "says Checking merge status"}`, async t => {
+  // GitHub's limit is low and a GitLab host still reads: the worker answers `reading` and keeps GitHub's rows as they were.
+  const { r, land } = await keptPage(t, v => ({ ...v, reading: true, waitUntil: waiting ? Date.now() + 600_000 : null }), { phone: true, row: { decision: "none", mergeable: "blocked", blockedBy: undefined } });
+  await land();
+  assert.match(pageText(r), waiting ? /Merge status unknown/ : /Checking merge status/);
+  assert.doesNotMatch(pageText(r), waiting ? /Checking merge status/ : /Merge status unknown/);
+});
+
 test("another action on a PR whose first press is still held is refused, never guessed", async t => {
   const { r, land } = await keptPage(t, v => v, { phone: true });
   await press(r, "Add reviewers");

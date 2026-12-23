@@ -24,7 +24,7 @@ type Kept = { hosts: string | null; view: PrInboxView };
  * past read's error or limit line: the header then says only how old the copy is ("Updated … ago", from its `at`).
  */
 export function keptPrsView(v: PrInboxView): PrInboxView {
-  const { outcomes: _o, boot: _b, turn: _t, reading: _r, readingKeys: _k, error: _e, waitUntil: _w, ...drawn } = v;
+  const { outcomes: _o, boot: _b, turn: _t, reading: _r, readingKeys: _k, waits: _s, error: _e, waitUntil: _w, ...drawn } = v;
   return { ...drawn, error: null, waitUntil: null, outcomes: {} };
 }
 
