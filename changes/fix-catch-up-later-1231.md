@@ -1,0 +1,1 @@
+- Later in Catch up now holds for a merge or anything else the workspace itself is waiting on. The card used to come back on the next refresh.

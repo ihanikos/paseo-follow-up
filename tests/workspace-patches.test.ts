@@ -214,8 +214,9 @@ test("every surface reads the overlay: the live store, useWorkspace, Home's mode
   assert.match(panel, /const setAuto = \(next: boolean\) => \{ const p = patchNow\(w\.id, "auto", \{ enable_auto_sends: next \}\)/);
   assert.equal([...panel.matchAll(/onAuto=\{setAuto\} autoPending=\{false\}/g)].length, 2, "both headers flip on the click and are never disabled while the write is out");
   const rows = await src("row-actions.ts");
-  for (const action of ["important", "not_important", "later_ws", "bring_back_ws", "clear_hold", "make_main", "stop_following", "pin", "unpin"])
+  for (const action of ["important", "not_important", "bring_back_ws", "clear_hold", "make_main", "stop_following", "pin", "unpin"])
     assert.match(rows, new RegExp(`case "${action}": (?:\\{[\\s\\S]{0,400}?)?return runAction\\(\\{ label: [^,]+, optimistic: `), `${action} declares its patch`);
+  assert.match(rows, /optimistic: \(\) => patchNow\(workspaceId, "snooze", \{ snooze: \{ until,/, "a workspace Later declares its patch (putOff)");
   assert.match(await src("rename.tsx"), /optimistic: named\(workspaceId, title\)/);
 });
 

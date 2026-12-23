@@ -9,6 +9,9 @@ import { nextAfter, snoozeUntil, wakeLabel, type InboxRow } from "../shared/inbo
 import { Button, focusSoon, rowDomId, type Theme } from "./kit";
 import { raised } from "./theme";
 import type { InboxStore } from "./inbox-store";
+import type { HomeSources } from "./home-data";
+import { putOff } from "./row-actions";
+import { controlRpc } from "../shared/contracts";
 import { textNow, useText } from "./i18n";
 import { followDisplayDoc, subscribeDisplay } from "./display-store";
 import { SIDEBAR_REQUEST_FRESH_MS, SIDEBAR_VIEW_ID, sidebarRequestDue } from "../shared/sidebar-setup";
@@ -188,7 +191,7 @@ export function installSidebarViewChoice(client: PluginClientContext): () => voi
 }
 
 /** ⌘K items and /ok. The keyboard path is ⌘K, "ok", Enter. */
-export function contributeInboxCommands(client: PluginClientContext, store: InboxStore, openNext: (from: string | null) => void) {
+export function contributeInboxCommands(client: PluginClientContext, store: InboxStore, live: HomeSources["live"], openNext: (from: string | null) => void) {
   // The moves' titles are in Follow-up's language (invariant 199): registered again when it changes.
   const moveItems = (t: Tr) => [
     client.addCommandCenterItem({ id: "inbox-sign-off-next", title: t("commands.signOffNext"), icon: "ArrowRight", keywords: ["ok", "done", "ack", "read", "needs you", "sign off", "next"], context: "agent",
@@ -196,7 +199,13 @@ export function contributeInboxCommands(client: PluginClientContext, store: Inbo
     client.addCommandCenterItem({ id: "inbox-sign-off", title: t("commands.signOff"), icon: "Check", keywords: ["ok", "done", "ack", "read", "needs you", "sign off"], context: "agent",
       onSelect({ agent }) { void store.signOff([agent.id]); } }),
     client.addCommandCenterItem({ id: "inbox-later", title: t("commands.laterTomorrow"), icon: "AlarmClock", keywords: ["ok", "snooze", "later", "needs you"], context: "agent",
-      onSelect({ agent }) { void store.snooze([agent.id], snoozeUntil("tomorrow", new Date())); } }),
+      // The chat of a workspace whose own needs wait (no flag on its main agent): they are what Later puts off.
+      onSelect({ agent, workspace }) {
+        const w = live.get(workspace.id);
+        const own = w?.mainAgentId === agent.id && !store.rows().some(r => r.agentId === agent.id && r.needs);
+        void putOff({ sources: { inbox: store, live }, control: input => client.rpc(controlRpc, input) },
+          { key: own ? `ws:${workspace.id}` : `agent:${agent.id}`, agentId: agent.id, workspaceId: workspace.id, title: w?.title ?? agent.title ?? "" }, snoozeUntil("tomorrow", new Date()));
+      } }),
   ];
   let shown = textNow();
   let moves = moveItems(shown);

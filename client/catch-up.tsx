@@ -21,7 +21,7 @@ import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { ImageField, useImageAttachments } from "./image-attach";
 import type { ImageUpload } from "../shared/images";
 import { useQuery } from "@tanstack/react-query";
-import { inboxBriefRpc } from "../shared/contracts";
+import { controlRpc, inboxBriefRpc } from "../shared/contracts";
 import { liveBrief } from "../shared/brief";
 import { age, snoozeUntil } from "../shared/inbox";
 import { laterChoices } from "../shared/row-menu";
@@ -41,6 +41,7 @@ import { DismissReveal, useDismiss } from "./dismiss";
 import { NeedsYouList } from "./needs-you";
 import { BriefCard, type BriefDeps } from "./brief";
 import { SummaryLine } from "./about";
+import { laterOn, putOff } from "./row-actions";
 import { ReferencesLine } from "./linked";
 import { openRowCopy, useWorkspace } from "./workspace-data";
 import { mergedColor, withAlpha, tint } from "./theme";
@@ -351,7 +352,7 @@ export function CatchUp({ theme, compact, deps, navigation, onExit }: { theme: T
       request={askFor(context, card)} answer={card.requestId ? context.find(r => r.id === card.requestId) ?? null : null} waiting={!!session.parked[card.s.key]} onAsk={ask}
       sent={sentOnCard(notes, context, { workspaceId: card.s.workspaceId, cardKey: card.key })} note={noteFor(notes, card)} sendNote={extras.sendNote}
       sameWorkspace={session.order.filter(k => cardOf(k)?.s.key === card.s.key)}
-      onDone={() => settle("done")} onSkip={skip} onBack={session.pos > 0 ? back : undefined} onLater={() => settle("later")} /></DismissReveal.Provider>;
+      onDone={() => settle("done")} onSkip={skip} onBack={session.pos > 0 ? back : undefined} onLater={() => { const key = card.key; settle("later"); return () => setSession(s => settleCard(s, "skipped", key)); }} /></DismissReveal.Provider>;
 
   const rail = <ScrollView style={STABLE_GUTTER} {...({ dataSet: { catchUpRail: "1" } } as object)} contentContainerStyle={{ paddingVertical: 8 }}>
     {railPage.shown.map((k, at) => {
@@ -430,7 +431,7 @@ function CardViewBody({ card, w, theme, compact, deps, navigation, gone, more, s
   sent?: SentMark | null; note?: SentNote | null; sendNote?: HomeSources["extras"]["sendNote"];
   card: DeckCard; w: ListWorkspace | undefined; theme: Theme; compact: boolean; deps: CatchUpDeps; navigation: Nav; gone: boolean; more: boolean; setMore: (v: boolean | ((v: boolean) => boolean)) => void;
   request: ContextRequest | null; /** An `answer` card's question (Your questions). */ answer: ContextRequest | null; waiting: boolean; onAsk: (words: string, images?: ImageUpload[]) => Promise<void>;
-  sameWorkspace: string[]; onDone: () => void; onSkip: () => void; onBack?: () => void; onLater: () => void;
+  sameWorkspace: string[]; onDone: () => void; onSkip: () => void; onBack?: () => void; /** Moves on; returns what a refused Later calls: the card is still open, so it counts as skipped. */ onLater: () => () => void;
 }) {
   const tr = useText();
   const c = theme.colors; const t = text(c, compact);
@@ -440,6 +441,7 @@ function CardViewBody({ card, w, theme, compact, deps, navigation, gone, more, s
   const [laterOpen, setLaterOpen] = useKept(`catch-up:${s.key}:later`, false);
   const [ready, setReady] = useState<SendReady | null>(null);
   const dismiss = useDismiss();
+  const control = useRpc(controlRpc);
   const openChat = () => { if (!navigation) return; if (s.agentId) navigation.openAgent({ agentId: s.agentId }); else if (s.workspaceId) navigation.openWorkspace({ workspaceId: s.workspaceId }); };
   const word = cardWord(card, tr);
   const compassLine = s.compass ?? (s.priority?.source?.kind === "compass" ? s.priority.reason : null);
@@ -539,7 +541,9 @@ function CardViewBody({ card, w, theme, compact, deps, navigation, gone, more, s
   // phone's bar or a popover on their button on desktop, never appended below the card.
   const closeMore = () => { setMore(false); if (!compact) focusSoon("catch-up-more"); };
   const moreBlock = more && <MorePanel theme={theme} compact={compact} onClose={closeMore} onAsk={onAsk} sent={sent && { mark: sent, words: sent.what === "note" ? note?.words ?? null : null }} target={s.workspaceId ? { kind: "workspace", workspaceId: s.workspaceId } : s.agentId ? { kind: "agent", agentId: s.agentId } : null} />;
-  const later = (until: string) => { setLaterOpen(false); if (s.agentId) void deps.sources.inbox.snooze([s.agentId], until); onLater(); };
+  // later-goes-where-the-need-is: the agent's flag or the workspace's own needs, by the row menu's path; neither, no Later.
+  const canLater = !!laterOn(deps.sources, s);
+  const later = (until: string) => { setLaterOpen(false); const work = putOff({ sources: deps.sources, control }, s, until); const undone = onLater(); void work.then(ok => { if (!ok) undone(); }); };
   const laterBlock = laterOpen && <View {...({ dataSet: { catchUpLater: "1" } } as object)} accessibilityRole="menu" accessibilityLabel={tr("moves.later")} style={{ gap: 8 }}>
     <Text style={[t.small, { fontWeight: "600" }]}>{tr("moves.laterBack")}</Text>
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
@@ -564,8 +568,8 @@ function CardViewBody({ card, w, theme, compact, deps, navigation, gone, more, s
       : <IconButton theme={theme} icon="ChevronLeft" label={tr("home.cardViewBody.backKOr")} disabled={!onBack} onPress={() => onBack?.()} />}
     {isAnswer ? null : compact ? <DockMove theme={theme} icon="Sparkles" caption={tr("home.cardViewBody.context")} label={tr("home.cardViewBody.moreContext")} onPress={toggleMore} />
       : <View>{popover(moreBlock, tr("home.cardViewBody.moreContext"), 560)}<Tip label={tr("home.cardViewBody.moreContextM")}><Button theme={theme} icon="Sparkles" title={tr("home.cardViewBody.moreContext")} accessibilityHint={tr("home.cardViewBody.m")} nativeID="catch-up-more" onPress={toggleMore} /></Tip></View>}
-    {compact ? <DockMove theme={theme} icon="AlarmClock" caption={tr("moves.later")} label={tr("moves.later")} disabled={!s.agentId} onPress={toggleLater} />
-      : <View>{popover(laterBlock, tr("moves.later"), 380)}<IconButton theme={theme} icon="AlarmClock" label={tr("moves.laterKey")} disabled={!s.agentId} onPress={toggleLater} /></View>}
+    {compact ? <DockMove theme={theme} icon="AlarmClock" caption={tr("moves.later")} label={tr("moves.later")} disabled={!canLater} onPress={toggleLater} />
+      : <View>{popover(laterBlock, tr("moves.later"), 380)}<IconButton theme={theme} icon="AlarmClock" label={tr("moves.laterKey")} disabled={!canLater} onPress={toggleLater} /></View>}
     {compact ? <DockMove theme={theme} icon="MessageSquare" caption={tr("home.cardViewBody.chat")} label={tr("home.cardViewBody.openChat")} disabled={!navigation} onPress={openChat} />
       : <IconButton theme={theme} icon="MessageSquare" label={tr("home.cardViewBody.openChatO")} disabled={!navigation} onPress={openChat} />}
     {!compact && <View style={{ flex: 1, flexDirection: "row", justifyContent: "flex-end", paddingHorizontal: 8, minWidth: 0 }}>{sentMark}</View>}
