@@ -279,6 +279,13 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
     await shoot.now("pr-in-place-side-panel-open", page, "light");
     await page.keyboard.press("Escape"); await panelOf(page).waitFor({ state: "hidden" });
     check((await place(page)).path === path && await side.isVisible(), "closing left the side panel");
+    // Hidden but kept mounted, as Paseo does behind another tab, the side panel takes the PR beside it along.
+    await link.click(); await panelOf(page).waitFor();
+    const room = await side.elementHandle();
+    await room.evaluate(n => { const w = n.offsetWidth; while (n.parentElement && Math.abs(n.parentElement.offsetWidth - w) < 4) n = n.parentElement; n.style.display = "none"; });
+    await page.waitForTimeout(700);
+    check(!await room.isVisible(), "the side panel was not hidden");
+    check(!await page.getByTestId("follow-up-pr-panel").filter({ visible: true }).count(), "the panel stayed over the page without the view it was opened from");
     results.push({ shot: "side-panel", ok: true });
   }, { noWide: true });
 
