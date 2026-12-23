@@ -895,8 +895,8 @@ export function syncRuleNotes(notes: readonly CompassNote[], input: {
   const at = new Date(input.now).toISOString();
   const mine = (n: CompassNote) => n.state === "live" && n.source === input.source.id && n.place === input.place && !!n.ref;
   const live = new Map(notes.filter(mine).map(n => [n.ref!, n]));
-  // A Linear issue's note from before several servers were read is named by the key alone: its own issue takes it over.
-  const before = (it: RuleItem) => { const n = it.key && it.ref !== it.key ? live.get(it.key) : undefined; return n && mayBeSame({ key: it.key!, url: n.link }, { key: it.key!, url: it.link }) ? n : undefined; };
+  // A Linear issue's note from before several servers were read is named by the key alone: its own issue takes it over, once.
+  const before = (it: RuleItem) => { const n = it.key && it.ref !== it.key ? live.get(it.key) : undefined; return n && mayBeSame({ key: it.key!, url: n.link }, { key: it.key!, url: it.link }) && live.delete(it.key!) ? n : undefined; };
   const keep = new Map<string, CompassNote>();
   let made = 0;
   for (const it of input.items) {

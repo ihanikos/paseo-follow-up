@@ -11,7 +11,8 @@
    its issues never read as left, the sweep says it is partial and names it, its row in Settings shows its own
    failure, the snapshot stays marked partial until a whole sweep, and opening the brief reads again once that
    server's own last whole read is old, at most once in `QUEUE.retryMs` while it can't be read whole (with no snapshot yet, every open tries). A server turned
-   off or removed takes its issues along without a line each (every one off: an empty queue, never the old snapshot),
+   off or removed takes its issues along without a line each, and their changes and raises (`logAfter`), so turned on
+   again it brings back no old raise (every one off: an empty queue, never the old snapshot, and AI priority says off),
    a server's first whole read is never news, and an issue leaves only when its own server was read to the end. A
    server under a new name on the same account (the developer's user id there) carries its issues on. Retry shows its
    own server's new read, never an older sweep's error. What names an organization is only about its issue: a lookup
@@ -23,7 +24,10 @@
    because nothing says whose it is and a missed suggestion costs less than work started twice; linking the issue there
    settles it. What a check came to is remembered for what was asked: a key's "not found" says nothing about a link, and
    a link nobody here can confirm is read at most once a day (`isRejected`, `shared/linked.ts`), and a check that fails
-   waits 1, 6 and 24 h and is then dropped, so neither uses up the other checks' budget. A link an agent only mentions
+   waits 1, 6 and 24 h and is then dropped, so neither uses up the other checks' budget. A server that doesn't have a
+   link's organization says nothing about the link: one linked on purpose is kept unchecked and the reply says so, and
+   it never replaces another organization's linked issue. A Compass source's label is never an organization, and an ask
+   or an old dismissal that names only the key never takes the place of, or goes with, one organization's. A link an agent only mentions
    never says whose a branch's key is. A link removes and keeps out only its own organization's issue, a Compass ask
    supersedes only an ask on the same organization's issue, and a PR's branch key opens an issue only when one
    organization can be meant. 2026-12, issue #1228: with two organizations behind one MCPProxy, the order it listed

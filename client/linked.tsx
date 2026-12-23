@@ -15,7 +15,7 @@ import { runAction } from "./toast-store";
 import { workspaceKey } from "./keys";
 import type { LinkedKind, LinkedView, LinkedViewItem } from "../shared/linked";
 import type { ListWorkspace as Workspace } from "../shared/list";
-import { CHIP_MAX, LINKED_EMPTY, linkedChip, linkedFilter, linkedGroups, linkedRow, linkedSpec, pasteToAdd, referencesShown, type LinkedChipModel, type RowGlyph } from "../shared/linked-display";
+import { CHIP_MAX, LINKED_EMPTY, itemRef, linkedChip, linkedFilter, linkedGroups, linkedRow, linkedSpec, pasteToAdd, referencesShown, type LinkedChipModel, type RowGlyph } from "../shared/linked-display";
 import { BRAND_ICONS } from "./brand-icons";
 import { Button, CardRow, IconButton, errorText, space, text, type Theme } from "./kit";
 import { AfterDelay, Skeleton, SkeletonText, skeletonColor } from "./motion";
@@ -177,12 +177,12 @@ export function LinkedSheet({ workspace: w, theme, compact, open, onClose, onEdi
     void cache.invalidateQueries({ queryKey: linkedIndexKey });
   };
   const run = useMutation({
-    mutationFn: (input: { action: "add" | "remove" | "undo"; ref: string; label?: string }) => write({ workspaceId: w.id, action: input.action, ref: input.ref }),
+    mutationFn: (input: { action: "add" | "remove" | "undo"; ref: string; key?: string; label?: string }) => write({ workspaceId: w.id, action: input.action, ref: input.ref }),
     onMutate: () => { setError(null); setNote(null); },
     onSuccess: ({ message, ...view }, input) => {
       settle(view as LinkedView);
       if (input.action === "add") { setFilter(""); if (message) setNote(message); else toast.show(`Linked ${input.label ?? input.ref}`, { variant: "success" }); }
-      if (input.action === "remove") setRemoved({ key: input.ref, label: input.label ?? input.ref });
+      if (input.action === "remove") setRemoved({ key: input.key ?? input.ref, label: input.label ?? input.ref });
       if (input.action === "undo") { setRemoved(null); if (message) setNote(message); }
     },
     onError: (e, input) => { if (input.action === "add") setError(errorText(e)); else toast.error(errorText(e)); },
@@ -251,13 +251,13 @@ export function LinkedSheet({ workspace: w, theme, compact, open, onClose, onEdi
         <Text accessibilityRole="header" style={[t.section, { paddingHorizontal: gutter, paddingBottom: 4 }]}>{g.head} · {g.count}</Text>
         {g.rows.map(i => <LinkedRow key={i.key} item={i} mainAgentId={w.mainAgentId} theme={theme} compact={compact} gutter={gutter} menuOpen={menu === i.key}
           onMenu={() => setMenu(m => m === i.key ? null : i.key)} onEditSpec={() => { setMenu(null); onEditSpec(); }}
-          onRemove={label => { setMenu(null); run.mutate({ action: "remove", ref: i.key, label }); }} />)}
+          onRemove={label => { setMenu(null); run.mutate({ action: "remove", ref: itemRef(i), key: i.key, label }); }} />)}
         {g.moreOpen > 0 && <FoldLine theme={theme} compact={compact} gutter={gutter} open={false} label={`Show ${g.moreOpen} more`} onPress={() => setExpanded(s => toggle(s, g.kind))} />}
         {g.done.length > 0 && <>
           <FoldLine theme={theme} compact={compact} gutter={gutter} open={doneOpen.has(g.kind)} label={`${g.done.length} done`} onPress={() => setDoneOpen(s => toggle(s, g.kind))} />
           {doneOpen.has(g.kind) && g.done.map(i => <LinkedRow key={i.key} item={i} mainAgentId={w.mainAgentId} theme={theme} compact={compact} gutter={gutter} menuOpen={menu === i.key}
             onMenu={() => setMenu(m => m === i.key ? null : i.key)} onEditSpec={() => { setMenu(null); onEditSpec(); }}
-            onRemove={label => { setMenu(null); run.mutate({ action: "remove", ref: i.key, label }); }} />)}
+            onRemove={label => { setMenu(null); run.mutate({ action: "remove", ref: itemRef(i), key: i.key, label }); }} />)}
         </>}
       </View>)}</>}
 
@@ -332,7 +332,7 @@ function LinkedRow({ item: i, mainAgentId, theme, compact, gutter, menuOpen, onM
  * detection never brings it back; Undo stays in Edit); a spec set by an agent or the developer, which isn't stored as a
  * linked item, is unpinned by removing the spec link (set_workspace_spec remove).
  */
-export function usePinResource(workspaceId: string): { pin: (i: Pick<LinkedViewItem, "key" | "url" | "title">) => void; unpin: (i: Pick<LinkedViewItem, "key" | "url" | "title" | "origin" | "spec">) => void } {
+export function usePinResource(workspaceId: string): { pin: (i: Pick<LinkedViewItem, "key" | "url" | "title">) => void; unpin: (i: Pick<LinkedViewItem, "key" | "url" | "title" | "origin" | "spec" | "byLink">) => void } {
   const cache = useQueryClient(); const toast = useToast();
   const write = useRpc(setLinkedItemsRpc); const spec = useRpc(workspaceSpecRpc);
   const label = (i: { key: string; title: string | null }) => i.title ?? i.key;
@@ -346,7 +346,7 @@ export function usePinResource(workspaceId: string): { pin: (i: Pick<LinkedViewI
     unpin: i => {
       if (i.origin === "spec") void runAction({ label: "Unpin", toast, run: () => spec({ workspaceId, action: "remove" }), success: `Unpinned ${label(i)}`,
         onSuccess: () => { settle(); void cache.invalidateQueries({ queryKey: workspaceKey(workspaceId) }); }, failure: `${label(i)} not unpinned` }, `pin:${i.key}`);
-      else void runAction({ label: "Unpin", toast, run: () => write({ workspaceId, action: "remove", ref: i.key }), success: `Unpinned ${label(i)}`,
+      else void runAction({ label: "Unpin", toast, run: () => write({ workspaceId, action: "remove", ref: itemRef(i) }), success: `Unpinned ${label(i)}`,
         onSuccess: ({ message: _m, ...view }) => settle(view as LinkedView), failure: `${label(i)} not unpinned` }, `pin:${i.key}`);
     },
   };

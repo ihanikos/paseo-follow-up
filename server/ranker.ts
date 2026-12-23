@@ -6,7 +6,7 @@ import { z } from "zod";
 import { mkdir } from "node:fs/promises";
 import { atomic } from "./overseer";
 import { claudeArgs, claudeRunner, type AiJobs, type RunInput } from "./ai-jobs";
-import { NoSourceError, sourceDirectory, type SourceDirectory } from "./source-tools";
+import { NoSourceError, SourceOffError, sourceDirectory, type SourceDirectory } from "./source-tools";
 import { chatJsonMessages, chatSearchArgs, parseEvents, parseMail, rangeArgs, type ChatQuery } from "../shared/brief-sources";
 import {
   damped, emptyReasons, fillReasons, rankChatSince, RANK_READS, workspaceInputs, healthLine, inRankWindow, RANK_STRICT, REASON_SYSTEM, reasonInputs, reasonReplySchema, stableInputs, rankPrompt, rankReplySchema, RANK_SYSTEM, rankWorkstream, toPriorities,
@@ -128,8 +128,6 @@ export const PLAN_ENV = { CLAUDE_CODE_ARTIFACT: "1", CLAUDE_CODE_DISABLE_NONESSE
 /** Moved to shared/morning-brief.ts (Settings -> Morning brief owns the plan link); kept here for older imports. */
 export { canonicalArtifactUrl };
 
-/** A source the developer turned off in Settings -> Morning brief: the ranker reads it as "off", not failed. */
-export class SourceOffError extends Error { constructor(label: string) { super(`${label} is off in the brief.`); this.name = "SourceOffError"; } }
 /** The brief's switches for one source: whether it's on, and which mcpproxy servers it may read. */
 export type SourceGate = (id: "chat" | "calendar" | "mail" | "github") => Promise<{ on: boolean; allowed?: (server: string) => boolean }>;
 

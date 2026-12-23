@@ -180,8 +180,7 @@ export function excludeItem(ws: WorkspaceLinks, key: string, by: string, reason:
   url ??= removed && stated(removed).url;
   ws.candidates = ws.candidates.filter(c => !(c.key === key && mayBeSame({ key, url: c.url ?? null }, { key, url })));
   // Kept once, unless what is removed now is an issue the earlier removals of this key don't keep out.
-  const org = issueOrg(url);
-  if (!ws.excluded.some(e => e.key === key && (!removed && !org || [null, org].includes(issueOrg(e.url))))) ws.excluded.push({ key, at, by, reason: reason?.slice(0, 200) ?? null, item: removed, ...(url ? { url } : {}) });
+  if (!ws.excluded.some(e => e.key === key && [null, issueOrg(url)].includes(issueOrg(e.url)))) ws.excluded.push({ key, at, by, reason: reason?.slice(0, 200) ?? null, item: removed, ...(url ? { url } : {}) });
   if (ws.excluded.length > LIMITS.excluded) ws.excluded.splice(0, ws.excluded.length - LIMITS.excluded);
   return removed;
 }
@@ -201,7 +200,7 @@ export function unexcludeItem(ws: WorkspaceLinks, key: string, restore?: LinkedI
 // ---------- Linear candidates and the check queue ----------
 
 /** What a check's outcome is remembered under: a link is its own organization's issue, whatever the key alone is. */
-const outcomeId = (key: string, url: string | null | undefined) => { const org = issueOrg(url); return org ? `${org}/${key}` : key; };
+export const outcomeId = (key: string, url: string | null | undefined) => { const org = issueOrg(url); return org ? `${org}/${key}` : key; };
 /** Whether Linear already said it can't confirm this mention: a key for good, a link for LINK_RETRY_MS. */
 export function isRejected(rejected: Readonly<Record<string, string>>, key: string, url: string | null | undefined, now: number): boolean {
   const id = outcomeId(key, url), at = rejected[id];
@@ -263,7 +262,7 @@ export function dueChecks(file: LinkedFile, now: number, max: number = LIMITS.ch
     due.push({ workspaceId, key: c.key, ...(c.url ? { url: c.url } : {}), firstSeen: c.firstSeen });
   }
   // One check an issue. A link's comes before its key's: the key's answer is the first server's, and settles what waits on it.
-  const id = (d: { key: string; url?: string }) => `${issueOrg(d.url) ?? ""}/${d.key}`;
+  const id = (d: { key: string; url?: string }) => outcomeId(d.key, d.url);
   return due.sort((a, b) => Number(!a.url) - Number(!b.url) || a.firstSeen.localeCompare(b.firstSeen)).filter(d => !seen.has(id(d)) && seen.add(id(d))).slice(0, max).map(({ firstSeen: _, ...d }) => d);
 }
 

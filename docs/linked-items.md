@@ -23,7 +23,12 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
 - **`link_item` / `unlink_item`** (an agent, origin `registered`) and **`set_linked_items`** / `follow.set-linked-items`
   (the developer or an agent for them, origin `manual`).
   - A Linear key is confirmed with Linear on the spot. An unknown key or a non-team prefix is refused, not stored.
-  - When Linear can't be read, the key waits as a candidate.
+  - A link is read on the Linear server that lists its organization, and that server's "not found" refuses it. When no
+    server here is known to have the organization, the first server's answer counts only if it is that organization's
+    issue. Anything else says nothing about the link: it is kept as given, without a title, and the reply says it
+    couldn't be checked. It never takes the place of another organization's issue that a link named (unlink that first).
+  - When Linear can't be read, the key waits as a candidate. The reply says it is tried for about a day and a half (at
+    once, then after 1, 6 and 24 h) and must be linked again if it doesn't show by then.
   - A PR is refused and pointed to `register_pr`.
 - **Extraction** (origin `extracted`) rides discovery's own timeline batch (`PaseoGateway.linkRefs`). Only loaded
   agents are read, so a dormant agent is never woken for this.
@@ -47,7 +52,8 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
   room for isn't read. A read error is retried after 1 h, 6 h and 24 h, then dropped (a later sighting starts again).
   There is never a "couldn't be read" row.
 - **Budget:** at most 6 checks per drain and 120 a day. There are no checks while the resource governor says the VM is
-  short of room. An empty queue (the steady state) costs one small file read and no MCP call.
+  short of room. The first server is asked for a key once per drain, also when a key alone and a link it answers for
+  both wait on it. An empty queue (the steady state) costs one small file read and no MCP call.
 - **Trust order** when one key arrives from several origins: manual > registered > spec/published > extracted. A
   more trusted origin takes the record over; a less trusted one only fills in missing fields.
 - **Whose Linear issue it is:** two organizations can use one key. A link names its organization, so it is read on a
@@ -60,7 +66,9 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
   key seen in the work is. One linked on purpose is changed only by linking it again (the Linked sheet
   offers Add for the link). A workspace has one item a key.
 - **Exclusions stick.** A removed key stays out against every origin; a removed link keeps out only its own
-  organization's issue, and removing by a link never takes another organization's item. Only the developer adding it
+  organization's issue, and removing by a link never takes another organization's item (`unlink_item` says when one
+  stays). The Linked sheet's Remove and Unpin send the row's own link when it has one (`itemRef`), so a derived row
+  keeps out only its own issue. A key alone, with nothing of it linked, is kept out for every organization. Only the developer adding it
   back clears it, and Undo restores the removed item as it was, unless another organization's issue has its place now
   (then the removal stands).
 - **Cap:** 50 items per workspace. The oldest extracted item makes room. Registered and manual items are never

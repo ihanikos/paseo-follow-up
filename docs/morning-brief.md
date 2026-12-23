@@ -29,13 +29,15 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
     another organization than the link's or the issue's is not used (`mayBeSame`).
   - **Compass's asks:** a note that links its issue (its source or its quote) is about that organization's, so it shows
     on that row and only that row's Remove clears it. One that names only a key shows on each row with that key, and
-    goes with the last of them. Undo brings back what that row's own Remove took (`compass.json` `removed`'s `by`). A
+    goes with the last of them. Beside an ask that links its issue it adds no second row or suggestion, and it never
+    takes that ask's place. Undo brings back what that row's own Remove took (`compass.json` `removed`'s `by`). A
     tracker place's note is named by organization and key too, so it stays one note whatever else is in scope.
   - **One server fails:** the others refresh, and its issues stay as they were last read whole, never as "left". The
     sweep says it is partial and names the server; Settings → Sources shows each server's own read. A server the host
     stops listing is treated the same while it is still set up there (`SourceDirectory.configured`), for at most
-    `QUEUE.logDays`. Turned off or removed, its issues go without a line each, also when the others can't be read; with
-    every server off, the queue is empty. A server's first whole read is where its changes start, so its issues aren't
+    `QUEUE.logDays`. Turned off or removed, its issues go without a line each, and so do their changes and raises (one on an
+    issue another server lists stays), also when the others can't be read; with every server off, the queue is empty
+    and AI priority reads Linear as off (`SourceOffError`), not failed. A server's first whole read is where its changes start, so its issues aren't
     all "new", and until then an issue its cut-off pages stop showing isn't "left".
   - **Renamed:** the developer's user id on a server says which account it is. A server that is gone and one that is
     listed on the same account are one connection, so its issues and their history go on under the new name (the MCP
@@ -186,7 +188,7 @@ draws them for the queue screen).
   open brief pane re-reads its Since block when the feed's queue revision moves. It has Start… and the same two-click
   Remove as every Needs-you item (`follow.dismiss` with `issue`; agents: `dismiss_item {issue}`).
   Dismissing records the key and the raise's sweep time (`linear-queue.json` `dismissed`), so a later raise brings it
-  back; a workspace for it, a raise taken back, or the issue leaving ends it without one. `linear_queue` returns them
+  back; a dismissal from before servers were kept has the key alone, and only the key alone undoes it; a workspace for it, a raise taken back, or the issue leaving ends it without one. `linear_queue` returns them
   as `raised`.
 
 ## The daily message

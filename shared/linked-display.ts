@@ -119,6 +119,9 @@ export type PasteAdd =
   | { action: "add"; ref: string; key: string; kind: LinkedKind; label: string; hint: string }
   | { action: "refuse"; key: string; message: string };
 
+/** What a row's Remove names it by: its link when a link said whose issue it is (a derived row is no stored item, so its key alone would keep out every organization's), else its key. */
+export const itemRef = (i: Pick<LinkedViewItem, "key" | "url" | "byLink">): string => i.byLink && i.url ? i.url : i.key;
+
 /**
  * The field's "+ Add …" row: what's typed is a Linear key or a link (explicit, so any http(s) URL counts) that isn't in
  * the list yet. A Linear link is offered until a link says the key in the list is that organization's. A PR is refused

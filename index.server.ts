@@ -220,7 +220,7 @@ import { AiJobs } from "./server/ai-jobs";
 import { USAGE_FILE, readUsage } from "./server/usage-record";
 import { HOUR_MS } from "./shared/usage-record";
 import { runningCost, turnCause, turnRow } from "./server/turn-usage";
-import { liveRankSources, Ranker, RANKER_ROLE_DEFAULT, SourceOffError } from "./server/ranker";
+import { liveRankSources, Ranker, RANKER_ROLE_DEFAULT } from "./server/ranker";
 import { MorningBrief, MorningBriefStore, mcpproxyChat } from "./server/morning-brief";
 import { matchPlan } from "./shared/morning-brief";
 import { askSource } from "./server/ask";
@@ -232,7 +232,7 @@ import { briefReads } from "./shared/source-display";
 import { featureOffMessage } from "./shared/features.mjs";
 import { heardWords, nobodyNeeds } from "./shared/nobody";
 import { COMPASS } from "./shared/compass";
-import { liveRun, NoSourceError, sourceDirectory } from "./server/source-tools";
+import { liveRun, NoSourceError, SourceOffError, sourceDirectory } from "./server/source-tools";
 import { AgentReader, SourceToolsStore } from "./server/source-hosts";
 import { HttpMcpHost } from "./server/http-mcp";
 import { anySourceOn, SourceSetup, SourceSetupStore } from "./server/source-setup";
@@ -1864,7 +1864,7 @@ export default function contribute(host: PluginServerContext) {
   });
   // Linked items: the agent's own workspace (main or a contributor), and the developer's list for any workspace.
   const linkReceipt = (workspaceId: string, r: LinkResult) => r.ok
-    ? { workspaceId, ok: true, key: r.key, pending: r.pending, message: r.pending ? r.message : `${r.created ? "Linked" : "Already linked"}: ${r.item.title ? `${r.key} · ${r.item.title}` : r.key}.` }
+    ? { workspaceId, ok: true, key: r.key, pending: r.pending, message: r.pending ? r.message : `${r.created ? "Linked" : "Already linked"}: ${r.item.title ? `${r.key} · ${r.item.title}` : r.key}.${r.note ? ` ${r.note}` : ""}` }
     : { workspaceId, ok: false, key: null, pending: false, message: r.reason };
   const linkedDerived = (w: Workspace) => ({ spec: w.spec?.url ? { url: w.spec.url, title: w.spec.title ?? null } : null, artifacts: w.artifacts ?? [] });
   handle(rpc.linkItemRpc, async ({ agentId, ref, why, title }, { paseo }) => {
@@ -1875,8 +1875,8 @@ export default function contribute(host: PluginServerContext) {
   handle(rpc.unlinkItemRpc, async ({ agentId, ref, reason }, { paseo }) => {
     await requireReady();
     const w = agentWorkspace(await store.snapshot(), agentId, "write", await callerWorkspaceId(agentId, paseo), "pr");
-    const { removed, key } = await linked.unlink(w.id, ref, agentId, reason);
-    return { workspaceId: w.id, ok: true, key, pending: false, message: removed ? `Unlinked ${key}. It stays out unless the developer adds it back.` : `${key} wasn't linked; it is now kept out.` };
+    const { removed, key, other } = await linked.unlink(w.id, ref, agentId, reason);
+    return { workspaceId: w.id, ok: true, key, pending: false, message: removed ? `Unlinked ${key}. It stays out unless the developer adds it back.` : other ? `The ${key} at that link wasn't linked; it is now kept out. Another organization's ${key} is linked here and stays.` : `${key} wasn't linked; it is now kept out.` };
   });
   handle(rpc.linkedItemsRpc, async ({ workspaceId }) => {
     await requireReady();
@@ -1896,7 +1896,7 @@ export default function contribute(host: PluginServerContext) {
     if (input.action === "add") {
       const r = await linked.link(w.id, input.ref, { origin: "manual", by, title: input.title });
       if (!r.ok) throw new Error(r.reason);
-      if (r.pending) message = r.message;
+      message = r.pending ? r.message : r.note ?? null;
     } else if (input.action === "remove") {
       // The spec and published artifacts are derived: removing one records the exclusion, and the view leaves it out.
       await linked.unlink(w.id, input.ref, by, null);

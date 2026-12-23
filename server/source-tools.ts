@@ -52,6 +52,9 @@ export class NoSourceError extends Error {
   constructor(id: RecipeId, role: string) { super(`${recipe(id).label} tools not found (no connected read-only server has ${role}).`); this.name = "NoSourceError"; }
 }
 
+/** A source the developer turned off in Settings -> Morning brief: the ranker reads it as "off", not failed. */
+export class SourceOffError extends Error { constructor(label: string) { super(`${label} is off in the brief.`); this.name = "SourceOffError"; } }
+
 /** The host that served a discovery. */
 export type HostKind = "http" | "mcpproxy" | "agent";
 /** Which host served the last discovery, the reads each host served since the worker started (counts, no data), and the endpoint's last error. */
