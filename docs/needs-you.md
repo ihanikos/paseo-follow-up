@@ -135,8 +135,7 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   - **A subagent has a row only for an alert it holds** (`holdsOwnAlert`), and the row shows that alert alone
     (`ownAlert`). A flag about its PR (red CI, threads, reviewers, merged or closed) draws no row, and never moves its
     turns: its parent still reports its failures, permissions and pauses. A finish left on the subagent's entry draws
-    nothing either. On Home the row stands for its workspace like any other agent's own alert: while it is there (put
-    off with Later too), a repair on its way to the main agent has no Sending row.
+    nothing either. On Home the row stands for its workspace like any other agent's own alert.
   - **An archived parent on this host** reports for nobody (`inboxParent`). Paseo archives an agent's children with it,
     but a prompt brings back only the child it is sent to. That child then stands on its own, like an agent the developer
     started, even with a live agent above the archived one.
