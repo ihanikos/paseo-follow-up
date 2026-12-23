@@ -258,7 +258,7 @@ export class SlackInbound {
    * An agent's message to the developer (slack_send) or the line's own (an answer, a decision): mrkdwn, through the
    * filter hook, at most once per `key`. `root` is the thread it goes in: the developer's newest message's when not
    * given, or top level with `root: null` explicitly and no message yet. A reply in its thread goes to `target`.
-   * `plain`: the text as it is, never read as mrkdwn (the notification's line is escaped, for Slack reads that one so).
+   * `plain`: the text as it is, never read as mrkdwn (nor the notification's line, which Slack reads so unless told; its &, < and > are escaped).
    */
   async reply(text: string, key: string, target: ChannelTarget, root?: string | null, buttons: readonly SlackButton[] = [], plain = false): Promise<SlackReplyResult> {
     return this.locked(async () => {
@@ -271,7 +271,7 @@ export class SlackInbound {
       const labels = await Promise.all(buttons.map(async b => ({ ...b, text: this.o.filter ? await this.o.filter(b.text) : b.text })));
       const thread = root === undefined ? s.last?.root ?? null : root;
       if (!await this.stillMember(s.member ?? null)) throw new Error("The line's member changed: nothing goes out until the new member writes to the Slack app.");
-      const posted = await this.o.withApi(api => api.postMessage({ channel: s.dm!, text: plain ? slackText.escaped(kept) : kept, ...(thread ? { thread_ts: thread } : {}), blocks: messageBlocks(kept, labels.filter((b): b is SlackButton => b.text !== null), plain) }), this.sendFor(s.member ?? null));
+      const posted = await this.o.withApi(api => api.postMessage({ channel: s.dm!, text: plain ? slackText.escaped(kept) : kept, ...(plain ? { mrkdwn: false as const } : {}), ...(thread ? { thread_ts: thread } : {}), blocks: messageBlocks(kept, labels.filter((b): b is SlackButton => b.text !== null), plain) }), this.sendFor(s.member ?? null));
       if (!posted) throw new Error("Slack isn't connected.");
       s.sent = [...s.sent, { key, ts: posted.ts }].slice(-SENT_KEPT);
       const at = thread ?? posted.ts;

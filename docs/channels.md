@@ -274,7 +274,7 @@ A decision asked while the developer is on Telegram is answered there (`a-decisi
   same key.
 - **Its text first** (`an-ask-carries-its-text`). A question with a `text` to send or paste gets that text as its own
   message just before it (key `decision:<workspace>:<question>:text`), on Slack too, there as
-  plain text (`plain_text`), so `*`, `_` and backticks in it are copied as they are. If that fails, the question still
+  plain text (`plain_text`), so `*`, `_` and backticks in it are copied as they are, and its notification isn't read as markup (`mrkdwn: false`). If that fails, the question still
   goes and says the text is in Paseo.
 - **Answered like the card.** A press, a reply with an option's letter, or a reply in the developer's own words (the
   card's Something else, `other` with those words) calls `Engine.answer` as the developer: recorded and sent through
@@ -282,7 +282,8 @@ A decision asked while the developer is on Telegram is answered there (`a-decisi
   question, says what was chosen and loses its buttons; a second press says "Already answered." A reply with a letter
   that isn't an option gets a one-line hint.
 - **Which one.** A bare letter (not a reply) answers the chat's only open decision. With more than one open it answers
-  none, and the bot asks the developer to reply to the one they mean. Text that is neither a letter nor a reply to an
+  none, and the bot asks the developer to reply to the one they mean. Nor does a letter answer a question that took
+  another's place in the chat (in the thread, on Slack), since it may be meant for the old one: the bot asks for its button. Text that is neither a letter nor a reply to an
   open decision is an ordinary message.
 - **Answered elsewhere.** Answered or closed in Paseo (the store's change), the message says so once and loses its
   buttons.

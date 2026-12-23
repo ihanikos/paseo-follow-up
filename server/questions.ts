@@ -113,7 +113,10 @@ export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode
   const find = (given: readonly AskLink[] | undefined) => askLinksFor(w, { words, task: taskId ? w.obligations.find(o => o.id === taskId) : null, given, allPages: toLinks });
   // What the replaced question linked and these words name or point at comes along; the rest of it was about the old words.
   const was = input.links ? [] : linksStillAsked(w, words.filter(Boolean).join("\n"), replace?.links ?? [], toLinks);
-  const said = corrected ? withLinks(corrected.links, input.links) : linksFor(input, input.links, { cards: w.shownCards ?? [], agentId, kept: replace?.links, canShow: opts.canShow, found: find(input.links ?? was), text });
+  const read = () => linksFor(input, input.links, { cards: w.shownCards ?? [], agentId, kept: replace?.links, canShow: opts.canShow, found: find(input.links ?? was), text });
+  // A correction that clears the text is read again: the text may have been all its words pointed at.
+  if (corrected && !text) read();
+  const said = corrected ? withLinks(corrected.links, input.links) : read();
   const own = [...said, ...was.filter(l => !said.some(x => "url" in x && x.url === l.url))];
   const links = [...own, ...find(own).links].slice(0, 10);
   if (corrected) for (const o of options) if (!o.consequence) { const was = corrected.options.find(x => x.label === o.label)?.consequence; if (was) o.consequence = was; }
@@ -131,7 +134,7 @@ export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode
   if (replace && isOpen(replace)) replace.closed = { at: question.askedAt, reason: `Superseded by ${question.id}.`, by: agentId };
   const rule = QUESTION_MODE_RULES[mode].rule({ recommend, big: question.big });
   const instruction = [
-    `Asked ${question.id}${replace ? ` (it replaces ${replace.id}, now closed as superseded)` : ""}.${corrected ? " Its card shows the new text." : given === undefined && text ? " Its text to send stays as it was; pass text to change it." : ""} Question mode: ${QUESTION_MODE_RULES[mode].label}. ${rule}`,
+    `Asked ${question.id}${replace ? ` (it replaces ${replace.id}, now closed as superseded)` : ""}.${corrected ? text ? " Its card shows the new text." : " Its text to send is gone." : given === undefined && text ? " Its text to send stays as it was; pass text to change it." : ""} Question mode: ${QUESTION_MODE_RULES[mode].label}. ${rule}`,
     `The developer answers in Follow-up and the answer arrives in this chat as "Follow-up answer ${question.id} …"; it is already recorded. When one card asks several decisions, they are answered together in one message: a summary line, then one line per decision ("Q<n> (<question>): <letter> — <label>"), and any decision the developer skipped says "skipped" and stays open. If they answer in chat instead, call record_answer. Call withdraw_question if it stops mattering. ${askedPointLine(question.id)}`,
   ].join("\n");
   return { question, instruction, outcome: replace ? "superseded" : "asked", of: replace?.id ?? null };
@@ -212,7 +215,9 @@ export type AnswerAction = "send" | "resend";
 /** The developer's answer from the UI. Sending happens outside the state lock; this only records it. */
 export function developerAnswer(w: Workspace, id: string, choice: string, words: string | undefined, action: AnswerAction, now: number, actor: Actor = DEVELOPER, opts: { later?: boolean; timeZone?: string | null;
   /** The ask the developer answered, as their surface showed it. A task card can be reworded in place (one-request-one-item), so an answer given to its old words is refused, never recorded on the new ask. */
-  asked?: string } = {}): Question {
+  asked?: string;
+  /** The text to send on the card they answered ("": none). It is replaced in place too, so Done never counts for a text they didn't see (an-ask-carries-its-text). */
+  askedText?: string } = {}): Question {
   const q = w.questions.find(q => q.id === id);
   if (!q) throw new Error(`No question ${id} in this workspace.`);
   if (isDismissed(q)) throw new Error(`${id} was dismissed, so nothing was sent.`);
@@ -227,6 +232,7 @@ export function developerAnswer(w: Workspace, id: string, choice: string, words:
   if (action !== "send") throw new Error(`Only a sent answer is recorded; ${String(action)} isn't one.`);
   if (q.answer) throw new Error(`${id} is already answered.`);
   if (opts.asked !== undefined && opts.asked.trim() !== q.question.trim()) throw new Error(`${id} changed since you saw it, so nothing was sent. It now asks: ${q.question}`);
+  if (opts.askedText !== undefined && opts.askedText !== (q.text ?? "")) throw new Error(`${id}'s text to send changed since you saw it, so nothing was sent. ${q.text ? "Its card shows the new one." : "Its card has none now."}`);
   // parked-names-its-wake: an answer that only says "later" is no answer. The question keeps its place, leaves Needs
   // you until the time it names (tomorrow 09:00 by default) and comes back by itself; nothing goes to the agent.
   // A picked option is an answer, whatever words ride with it; only free words (or a typed choice) can defer.
@@ -358,7 +364,7 @@ export function coverNote(w: Workspace, taskId: string): string | null {
   }
   if (isDismissed(q)) return dismissedInstruction(q);
   if (q.answer) return `Already answered as ${q.id}: the developer decided, and the answer is in this chat as "Follow-up answer ${q.id} …". No new card was made. Act on that answer and move this task (working, waiting or done) instead of keeping it blocked on it.`;
-  return `Already asked as ${q.id}: the task shows as waiting on it and no second card was made. Its answer arrives as "Follow-up answer ${q.id} …". At the turn's end point at it with needs_you questions=["${q.id}"], don't restate it.`;
+  return `Already asked as ${q.id}: the task shows as waiting on it and no second card was made. Its answer arrives as "Follow-up answer ${q.id} …". At the turn's end point at it with needs_you questions=["${q.id}"], don't restate it.${o.text && o.text !== q.text ? ` Your text isn't on it, so the developer doesn't see it: ask it again with ask_question, text="…" and supersedes="${q.id}".` : ""}`;
 }
 
 type NeedsYouDecision = { question: string; options?: { label: string; consequence?: string }[]; recommend?: number };
@@ -464,9 +470,10 @@ export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: 
   // An ask that names a secret it has open is that secret's row (invariant 1136), never a Done card beside the field.
   if (opts.actionCard && call.kind === "action" && call.ask?.trim() && !questionIds.length && !asksOpenSecret(w, agentId, call.ask, now)) {
     const ask = call.ask.replace(/\s+/g, " ").trim();
-    const question = call.context?.trim() || ask;
     const title = questionTitle(clipText(ask, QUESTION_ASK_TITLE_MAX));
     const same = w.questions.find(q => q.need === "action" && q.title === title && (isOpen(q) || isDismissed(q)));
+    // Asked again without its context: the open card's stays, as everything a repeat leaves out does.
+    const question = call.context?.trim() || (same && isOpen(same) ? same.question : ask);
     if (same && isDismissed(same)) dismissed.push(same.id);
     else if (same && !textChanged(same, call.text)) { questionIds.push(same.id); decisions.push(decisionOf(same)); }
     else {

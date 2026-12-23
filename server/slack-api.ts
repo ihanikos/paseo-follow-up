@@ -61,7 +61,7 @@ export function redactAll(text: string, secrets: readonly (string | null | undef
 export type SlackAuth = { team: string; team_id: string; user_id: string; bot_id?: string };
 export type SlackPosted = { channel: string; ts: string };
 export type SlackBlock = Record<string, unknown>;
-export type PostArgs = { channel: string; text: string; thread_ts?: string; blocks?: SlackBlock[]; unfurl_links?: boolean; unfurl_media?: boolean };
+export type PostArgs = { channel: string; text: string; /** False: `text` (the notification) is read as it is, without markup. */ mrkdwn?: false; thread_ts?: string; blocks?: SlackBlock[]; unfurl_links?: boolean; unfurl_media?: boolean };
 
 export type SlackApi = {
   /** The bot token's workspace and bot user. */

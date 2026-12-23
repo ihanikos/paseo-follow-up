@@ -661,13 +661,13 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
     const doneId = newAnswerId();
     // answering-is-optimistic: the action card it answers reads as answered everywhere from the click; Undo (nothing
     // sent) or a failure brings it back.
-    const card = doneQ && workspace ? { wid: workspace.id, qid: doneQ.id, asked: doneQ.question } : null;
+    const card = doneQ && workspace ? { wid: workspace.id, qid: doneQ.id, asked: doneQ.question, askedText: doneQ.text ?? "" } : null;
     if (card) { setPendingAnswer(card.wid, card.qid, { choice: TASK_DONE.letter }); markSentHere(card.wid, card.qid); }
     // an-ask-action-shows-at-the-click: a Done with no card behind it leaves Needs you on the click too (the inbox row
     // reads answered on every surface), not when the Undo window ends and the next read lands; Undo or a failure brings it back.
     const release = card ? null : deps.holdAnswered?.(agentId) ?? null;
     const undone = () => { setMarked(null); if (card) clearPendingAnswer(card.wid, card.qid); release?.(); };
-    const id = runUndoable(tr("home.briefCardBody.tellingTheAgentItSDone"), { label: tr("home.briefCardBody.done"), toast, run: async (): Promise<unknown> => card ? answerQuestion({ workspaceId: card.wid, questionId: card.qid, choice: TASK_DONE.letter, action: "send", asked: card.asked })
+    const id = runUndoable(tr("home.briefCardBody.tellingTheAgentItSDone"), { label: tr("home.briefCardBody.done"), toast, run: async (): Promise<unknown> => card ? answerQuestion({ workspaceId: card.wid, questionId: card.qid, choice: TASK_DONE.letter, action: "send", asked: card.asked, askedText: card.askedText })
       : act({ agentId, briefId: b.id, move: "done", answerId: doneId }), success: tr("home.briefCardBody.markedDoneTheAgentHasIt"),
       failure: tr("home.briefCardBody.doneNotSent"), open: () => deps.openAgent(agentId), onSuccess: () => { setSent(true); if (card) confirmPendingAnswer(card.wid, card.qid); }, onError: e => { undone(); setError(errorText(e)); }, reconcile: e => { undone(); reconcile(e); } }, undone, `done:${b.id}`, () => deps.endDone?.(agentId));
     // The pill's Undo is this toast's Undo: it closes the toast (so nothing is sent) and reopens the card.
@@ -756,10 +756,12 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
       catch (e) { setAnswering(null); release?.(); throw e; }
     }
     const wid = workspace!.id;
+    // What this card showed of each question, sent with its answer: one changed since is refused, never answered unseen.
+    const shown = new Map(workspace!.questions.map(q => [q.id, { asked: q.question, askedText: q.text ?? "" }]));
     for (const x of list) { setPendingAnswer(wid, x.decisionId, { choice: x.choice, words: x.words }); markSentHere(wid, x.decisionId); }
     try {
       // The images ride the first answer's message: one message to the agent carries them once.
-      for (const [i, x] of list.entries()) { await answerQuestion({ workspaceId: wid, questionId: x.decisionId, choice: x.choice, ...(x.words ? { words: x.words } : {}), ...(i === 0 ? images : {}), action: "send" }); confirmPendingAnswer(wid, x.decisionId); }
+      for (const [i, x] of list.entries()) { await answerQuestion({ workspaceId: wid, questionId: x.decisionId, choice: x.choice, ...(x.words ? { words: x.words } : {}), ...(i === 0 ? images : {}), action: "send", ...shown.get(x.decisionId) }); confirmPendingAnswer(wid, x.decisionId); }
     } catch (e) {
       // The questions are open again on every surface, each with what was picked and "Not sent · Retry"; this card
       // carries the reason too, with its picks and words (cleared only on success).

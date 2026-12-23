@@ -136,10 +136,12 @@ function applyUpdate(w: Workspace, input: Update): Obligation {
   // an-ask-shows-its-links: what the evidence and the workspace's PRs link answers "links below". The card reads them itself
   // (syncTaskQuestions).
   const allPages = pointsAtLinks(pointsOutside({ question: ask }));
+  // Cleared from the same ask: its words are read again, for the text may have been all they pointed at.
+  const cleared = givenText === "" && !!existing?.text;
   const found = (o: { evidence?: string; note?: string }, given?: Obligation["links"]) => askLinksFor(w, { words: [ask], task: { ...o, afterPrs }, given, allPages });
-  const links = !ask || pointed ? [] : input.links
-    ?? (sameAsk ? existing!.links ?? []
-      : !input.caller ? existing?.links ?? [] : linksFor({ question: ask }, undefined, { cards: w.shownCards ?? [], agentId: input.caller, kept: existing?.links, canShow: input.canShow, found: found({ evidence, note: input.note ?? existing?.note }), text }));
+  const read = () => linksFor({ question: ask }, undefined, { cards: w.shownCards ?? [], agentId: input.caller!, kept: existing?.links, canShow: input.canShow, found: found({ evidence, note: input.note ?? existing?.note }), text });
+  if (sameAsk && cleared && !pointed && !input.links && input.caller) read();
+  const links = !ask || pointed ? [] : input.links ?? (sameAsk || !input.caller ? existing?.links ?? [] : read());
   // New evidence on the same ask: what the old one linked stays only while the ask names it or says links are below. Apart
   // from the agent's own links, so the card reads it again each time (a PR that ended since goes).
   const earlier = sameAsk && !pointed && !input.links ? existing!.pastLinks ?? [] : [];

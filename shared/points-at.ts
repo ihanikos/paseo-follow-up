@@ -80,15 +80,25 @@ const WITH_CARDS = [
   re("(?:^|[.!?:;(]\\s*|\\n)(?:please\\s+)?(?:pick|choose|select|use|take|copy|paste|send|approve)\\s+[^.?!\\n]{1,60}?\\bfrom the card\\b"),
 ];
 
+/** Pointing words an ask's own text answers (an-ask-carries-its-text): they name something written ("the draft below"), or only a place it can stand ("paste this below"). Never a card, a picture, a page or links. */
+const WRITTEN_THING = re(`\\b${SENT}\\b`), OTHER_THING = re(`\\b(?:${SHOWN}|page|attached|attachments?|my (?:last|previous|earlier|latest))\\b`);
+const PLACE = re("\\b(?:above|below)\\b"), SHOWN_THERE = re("^(?:as|like|what)\\b|\\b(?:shown|pictured|explained|described|mentioned)\\b");
+const meansText = (said: string) => !SAYS_LINKS.test(said) && !OTHER_THING.test(said) && (WRITTEN_THING.test(said) || PLACE.test(said) && !SHOWN_THERE.test(said));
+
 /** The words that point at something outside the ask, or null. */
-export function pointsOutside(ask: AskWords, cardsShown = false, /** Its links are there to open, so "links below" is true. */ linked = false): string | null {
+export function pointsOutside(ask: AskWords, cardsShown = false, /** Its links are there to open, so "links below" is true. */ linked = false, /** It carries a text to send, which answers the words that can mean it. */ text = false): string | null {
+  const carried = text;
   const own = [ask.title, ask.question, ask.background, ask.big].filter((t): t is string => !!t?.trim());
   const options = (ask.options ?? []).flatMap(o => [o.label, o.consequence ?? ""]).filter(Boolean);
   const hit = (texts: readonly string[], rules: readonly RegExp[], ok: (text: string, at: number) => boolean = () => true) => {
     for (const text of texts) {
       // A page the words link themselves (URLs in an ask are clickable) is what they point at.
       if (/https?:\/\/\S/i.test(text)) continue;
-      for (const rule of rules) { const m = rule.exec(text); if (m && ok(text, m.index)) return m[0].replace(/^[\s(\[:;.!?\u2013\u2014-]+/, "").replace(/\s+/g, " ").trim(); }
+      for (const rule of rules) for (const m of carried ? text.matchAll(new RegExp(rule, "gi")) : [rule.exec(text)]) {
+        if (!m || !ok(text, m.index)) continue;
+        const said = m[0].replace(/^[\s(\[:;.!?\u2013\u2014-]+/, "").replace(/\s+/g, " ").trim();
+        if (!carried || !meansText(said)) return said;
+      }
     }
     return null;
   };
@@ -146,10 +156,10 @@ export const pointsRefusal = (error: unknown) => !!(error as { pointsOutside?: b
  */
 export function linksFor<L extends { card?: string; label?: string }>(ask: AskWords, given: readonly L[] | undefined, at: { cards: readonly ShownCard[]; agentId: string | null; kept?: readonly L[]; canShow?: boolean; /** The links Follow-up found itself (an-ask-shows-its-links): the caller adds them, and here they answer "links below". */ found?: { any: boolean; missing: readonly string[] }; /** The ask's own text to send (an-ask-carries-its-text): what "the draft below" means. */ text?: string | null }): (L | { card: string; label?: string })[] {
   if (given) return [...given];
-  const said = pointsOutside(ask, at.cards.length > 0, !!at.found?.any && !at.found.missing.length);
-  if (!said) return [];
+  const look = (text: boolean) => pointsOutside(ask, at.cards.length > 0, !!at.found?.any && !at.found.missing.length, text);
   const kept = (at.kept ?? []).filter(l => !l.card || at.cards.some(c => c.id === l.card));
-  if (at.text && !pointsAtLinks(said)) return kept;
+  const said = look(!!at.text);
+  if (!said) return at.text && look(false) ? kept : [];
   const named = namedCards(ask, at.cards).slice(0, 4);
   if (named.length) return named.map(c => ({ card: c.id }));
   if (kept.length) return kept;

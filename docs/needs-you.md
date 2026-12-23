@@ -858,8 +858,13 @@ note the developer sends or pastes themselves (`shared/ask-text.ts`).
   the way out: put it on a card and link the card. It is never cut.
 - **One block.** `CopyText` (`client/copy-text.tsx`), drawn by `BriefBody` and `QuestionBody` where an ask's command goes,
   while the ask is open. A long text folds after 12 lines behind Show more; Copy text always takes all of it.
-- **It satisfies the rule above**: "send Dana the note below" with a `text` points at nothing missing.
+- **It satisfies the rule above** where the words can mean it: "send Dana the note below" with a `text` points at nothing
+  missing. A card the ask names is still linked, and "do these renders look right?" is still refused.
 - **It follows its task.** A status write keeps it, a new `text` replaces it, `""` clears it, and it leaves with the ask.
+  Clearing one the ask points at, with nothing else there, is refused. A task another question already covers is told its
+  text isn't on that question.
+- **Done counts for the text shown.** An answer carries the text its surface drew (`askedText`), so one replaced since is
+  refused and the card shows the new one.
 - **Another text is a changed question.** The same question asked again with a different `text` replaces the open one
   (`ask_question` and `needs_you` alike), so the card, Telegram and Slack all get the new one; what the repeat leaves out
   (background, links, PR, task) stays. No `text` given leaves the card, or a replacement's text, as it was.
