@@ -231,6 +231,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
   const [issueRepos, setIssueRepos] = useState<{ choices: string[]; shown: string | null } | null>(null);
   const [statsRepos, setStatsRepos] = useState<{ choices: RepoChoice[]; shown: string | null } | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
+  // A PR link in the pane's own words opens its PR in this pane; closing that one returns to the PR it was read from.
   const { open, show, follow, close: closePane } = usePaneTrail(params.item ?? null);
   // Files over the whole page (its All view's button), kept per developer. Esc gives the list back until the page is
   // left or the button pressed: it never changes the saved choice.
@@ -240,7 +241,6 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
   const full = !!open && filesAll && wide === "page" && !gaveBack;
   const saveWide = useRef(setWide); saveWide.current = setWide;
   const filesOver = useMemo(() => ({ full, setFull: (on: boolean) => { setGaveBack(false); saveWide.current(on ? "page" : null); } }), [full]);
-  // A PR link in the pane's own words opens its PR in this pane; closing that one returns to the PR it was read from.
   // The pane's share beside the list, saved per developer when a drag ends (every-divider-is-saved).
   const split = useSplitFraction("prs_pane_fraction");
   // A PR link's press while the page is kept mounted (invariant 462): its PR opens, past any focus or search.

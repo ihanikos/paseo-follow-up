@@ -4,7 +4,7 @@ import { textNow } from "./i18n";
 import { useRoutedRpc } from "./fleet";
 import { assistantChoice, assistantRpc } from "./assistant-host";
 import { notedHost } from "./last-known";
-import { settingsCopies } from "./settings-host";
+import { settingsCopies } from "./settings-copies";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { prBatchRpc, prInboxRpc, prReviewActRpc, prReviewRpc, prSeenRpc, setPrSectionsRpc } from "../shared/contracts";
 import { mergeInboxViews, mergedBoot, splitByOwner } from "../shared/prs-fleet";
