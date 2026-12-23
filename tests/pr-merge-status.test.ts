@@ -78,6 +78,51 @@ test("behind its base, the row says so as the head does, unless a review it need
   assert.equal(required.word, "Waiting on Dana"); assert.match(required.head.text, /review/i);
 });
 
+/** Where the row and the head say different things on purpose. First match wins; anywhere else they are the same, tone included. */
+type Case = { state: string; checks: string; review: string; asked: boolean; write: boolean; section: string };
+const ON_PURPOSE: { why: string; when: (c: Case) => boolean; row: RegExp; head: RegExp }[] = [
+  { why: "the section's name already says it is ready", when: c => c.section === "ready", row: /^(Approved)?$/, head: /^Ready to merge$/ },
+  { why: "a failed check: the row names it, the head counts, its Checks block names them", when: c => c.section === "waiting" && c.checks === "failed", row: /^Checks failed: unit$/, head: /^1 check failed$/ },
+  { why: "the section says nobody is asked, so the row says whom to ask", when: c => c.section === "noreviewers", row: /^(Nobody to suggest yet|Only maintainers can add reviewers here)$/, head: /^(Review required|Waits on its maintainers|Checks running|1 check failed)$/ },
+  { why: "someone else merges: the head says who acts, beside the PR's actions; the row says how far the PR is", when: c => !c.write && !(c.state === "behind" && c.review !== "required"),
+    row: /^(Waits on maintainers|Approved · checks running|Checks running|Waiting on (Dana|review)|Merge status unknown|Blocked, GitHub gives no reason|Pipeline must pass)$/, head: /^Waits on its maintainers$/ },
+  { why: "running checks: the row says them first (green once approved), the head a review or a pipeline known to block", when: c => c.checks === "running" && !(c.state === "behind" && c.review !== "required"),
+    row: /^(Approved · )?checks running$/i, head: /^(Checks running|Pipeline running|Review required from Dana)$/ },
+  { why: "a reviewer who was asked: the row names them, the head says what the forge says", when: c => c.asked && c.state !== "clean" && !(c.state === "behind" && c.review !== "required") || c.review === "required",
+    row: /^Waiting on Dana$/, head: /^(Review required from Dana|Merge status unknown|Blocked, GitHub gives no reason|Pipeline must pass)$/ },
+];
+/** The merge icon and its hover say the merge state alone, whatever the checks, the reviewers or who merges. */
+const ICON: Record<string, [icon: RegExp, tip: RegExp]> = {
+  clean: [/^Can merge$/, /^Merge: can merge into main$/], behind: [/^Behind main$/, /^Can't merge yet: behind main, update the branch$/], unknown: [/^Merge status unknown$/, /^Merge status unknown$/],
+  blocked: [/^Blocked(: (Needs review|Pipeline running|Pipeline must pass)|, GitHub gives no reason)$/, /^Can't merge yet: (Needs review|Pipeline running|Pipeline must pass|GitHub gives no reason)$/],
+};
+
+test("row, narrow row, head, icon and hover agree in every merge state, but where they differ on purpose", () => {
+  const cases: [Omit<Case, "section">, InboxPr][] = [];
+  const both = [true, false];
+  for (const state of ["clean", "behind", "blocked", "unknown"]) for (const checks of ["passed", "running", "failed"]) for (const review of ["required", "approved", "none"]) for (const asked of both) for (const write of both)
+    cases.push([{ state, checks, review, asked, write }, read({ mergeStateStatus: state.toUpperCase(), reviewDecision: { required: "REVIEW_REQUIRED", approved: "APPROVED", none: null }[review],
+      reviewRequests: { nodes: asked ? [{ requestedReviewer: { __typename: "User", login: "dana", name: "Dana Roe" } }] : [] }, repository: { nameWithOwner: "example/app", viewerPermission: write ? "WRITE" : "READ" } },
+    [run("unit", checks === "running" ? "IN_PROGRESS" : "COMPLETED", checks === "running" ? null : checks === "failed" ? "FAILURE" : "SUCCESS")])]);
+  // GitLab says one status at a time, so these are all its combinations.
+  for (const [status, state, checks, review] of [["mergeable", "clean", "none", "none"], ["need_rebase", "behind", "none", "none"], ["not_approved", "blocked", "none", "required"], ["ci_still_running", "blocked", "running", "none"],
+    ["ci_must_pass", "blocked", "none", "none"], ["checking", "unknown", "none", "none"]] as const) for (const asked of both) for (const write of both)
+    cases.push([{ state, checks, review, asked, write }, parseMrRow({ iid: 7, title: "Export", web_url: "https://gitlab.example.com/acme/web/-/merge_requests/7", state: "opened", author: { username: "kai-dev" }, target_branch: "main",
+      source_branch: "export", updated_at: "2026-03-10T09:00:00Z", reviewers: asked ? [{ username: "dana", name: "Dana Roe" }] : [], detailed_merge_status: status }, "gitlab.example.com", "kai-dev", new Set(), new Map([["gitlab.example.com/acme/web", write]]))!]);
+  const used = new Set<string>();
+  for (const [c, p] of cases) {
+    const s = said(p); const at = `${p.repo} ${JSON.stringify(c)}: row "${s.word}", head "${s.head.text}"`;
+    const differs = ON_PURPOSE.find(d => d.when({ ...c, section: s.row.section }));
+    if (differs) { used.add(differs.why); assert.match(s.word, differs.row, at); assert.match(s.head.text, differs.head, at); }
+    else assert.deepEqual(s.row.word, s.head, at);
+    // A narrow row keeps every word but a gray one, which its section says.
+    assert.equal(narrowWord(s.row, false)?.text ?? "", s.row.word.tone === "muted" ? "" : s.word, at);
+    const [icon, tip] = ICON[c.state]!; assert.match(s.glyph, icon, at); assert.match(s.tip, tip, at);
+    if (c.state === "behind" && c.review !== "required" && c.checks !== "failed") assert.deepEqual([s.row.word, s.head, narrowWord(s.row, false)], Array(3).fill({ text: "Behind main", tone: "warning" }), at);
+  }
+  assert.deepEqual(ON_PURPOSE.filter(d => !used.has(d.why)).map(d => d.why), [], "every listed difference is real");
+});
+
 test("the merge icon's hover says a merged base, as the icon does", () => {
   for (const mergeStateStatus of ["UNKNOWN", "CLEAN", "BEHIND", "BLOCKED"]) {
     const s = said({ ...read({ mergeStateStatus, baseRefName: "feat-a" }), baseMerged: { number: 3, into: "main" } });
