@@ -22,11 +22,11 @@ const press = async (r: Rendered, label: string) => { const [b] = labelled(r, la
 const spins = (r: Rendered, label: string) => labelled(r, label).some(n => n.props.accessibilityState?.busy);
 
 /** The page on its kept list, its read out. `fresh` is what the read then answers. */
-async function keptPage(t: T, fresh: (base: PrInboxView) => PrInboxView | Error, o: { merge?: boolean; phone?: boolean; numbers?: number[] } = {}) {
+async function keptPage(t: T, fresh: (base: PrInboxView) => PrInboxView | Error, o: { merge?: boolean; phone?: boolean; numbers?: number[]; kept?: Partial<PrInboxView>; row?: Partial<InboxPr> } = {}) {
   await withReviewers(t);
   const store = withStorage(t);
-  const base = o.merge ? ready(await baseView(t)) : await baseView(t, o.numbers?.map(node));
-  store.setItem(LAST_KNOWN_PREFIX + "prs", keptRecord({ ...base, at: Date.now() - 60_000 }));
+  const base = edit(o.merge ? ready(await baseView(t)) : await baseView(t, o.numbers?.map(node)), o.row ?? {});
+  store.setItem(LAST_KNOWN_PREFIX + "prs", keptRecord({ ...base, ...o.kept, at: Date.now() - 60_000 }));
   const answer = fresh({ ...base, at: Date.now() });
   const page = await slowPage(t, answer, o.phone ? { compact: true, params: { item: KEY } } : {});
   const land = () => act(async () => { page.release(); await until(() => !page.client.isFetching({ queryKey: ["follow-up", "prs"] }), "the page's read"); });
@@ -109,6 +109,19 @@ test("a page left with nothing held says nothing", async t => {
   errorToasts.length = 0;
   await act(async () => { r.update(null); });
   assert.deepEqual(errorToasts, []);
+});
+
+test("the pane's status line: a spinner while an unknown merge status is read, the held press's words without one, a dot once known", async t => {
+  const unknown = { decision: "none", mergeable: "blocked", blockedBy: undefined } as const;
+  const spinner = (r: Rendered) => r.root.findAll(n => ["Checking merge status", "Updating first…"].includes(n.props.label) && n.props.size === 10).length;
+  const { r, land } = await keptPage(t, v => edit({ ...v, reading: false }, { mergeable: "behind" }), { phone: true, row: unknown, kept: { reading: true } });
+  assert.match(pageText(r), /Checking merge status/); assert.equal(spinner(r), 1);
+  const [auto] = r.root.findAll(n => n.props.label === "Merge when ready" && typeof n.props.onChange === "function");
+  await act(async () => { auto!.props.onChange(true); });
+  assert.match(pageText(r), /Updating first…/); assert.doesNotMatch(pageText(r), /Checking merge status/);
+  assert.equal(spinner(r), 0, "the held press keeps its own line");
+  await land();
+  assert.match(pageText(r), /Behind main/); assert.equal(spinner(r), 0);
 });
 
 test("another action on a PR whose first press is still held is refused, never guessed", async t => {
