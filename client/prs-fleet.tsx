@@ -4,7 +4,9 @@ import { useRoutedRpc } from "./fleet";
 import { assistantChoice, assistantRpc } from "./assistant-host";
 import { settingsCopies } from "./settings-copies";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
-import { prBatchRpc, prInboxRpc, prSeenRpc, setPrSectionsRpc } from "../shared/contracts";
+import { textNow } from "./i18n";
+import { prBatchRpc, prDetailRpc, prImageRpc, prInboxRpc, prPatchRpc, prSeenRpc, setPrSectionsRpc } from "../shared/contracts";
+import { errorText } from "../shared/errors";
 import { mergeInboxViews, mergedBoot, splitByOwner } from "../shared/prs-fleet";
 import { prKey } from "../shared/pr-inbox";
 import type { SidebarHost } from "../shared/sidebar-hosts";
@@ -104,9 +106,9 @@ export function PrsFleetRouter({ fleet, children }: { fleet: PrsFleet | null; ch
 /**
  * The page's owner rule for a PR read away from the page (a link's preview, the panel beside a view, a workspace's
  * sheet): the host whose workspace tracks it, the Assistant's host's first, else the Assistant's host. Read from what
- * each copy already holds, never by asking. Null with one host: this copy's own call. A host that is `down` keeps what
- * its copy last held, but answers nothing: a PR only it tracks is read and answered like one nobody tracks, on the
- * Assistant's host, or with that one down too on the first that is up (any host's GitHub sign-in reads any PR).
+ * each copy already holds, never by asking. Null with one host: this copy's own call. Plain reads pass the hosts that are
+ * `down` (a down host's copy stays loaded, but answers nothing): a PR only they track is read on the Assistant's host, or
+ * with that one down too on the first that is up. Everything else leaves `down` out, so it gets the owner, up or not.
  */
 export function prOwnerRpc(key: string, down: Down = NONE_DOWN): PluginClientContext["rpc"] | null {
   const copies = settingsCopies();
@@ -115,6 +117,12 @@ export function prOwnerRpc(key: string, down: Down = NONE_DOWN): PluginClientCon
   const up = copies.filter(c => c.rpc && !down.has(c.knownHost() ?? "")), tracking = up.filter(c => c.tracksPr?.(key));
   return (tracking.find(c => !!lead && c.knownHost() === lead) ?? tracking[0])?.rpc ?? (lead && down.has(lead) ? up[0]?.rpc ?? null : assistantRpc());
 }
+/** What any host's GitHub sign-in can answer. Every other call about a PR, a new one too, is only its owner's to take:
+ * unsent review comments are kept there alone, so a review another host sends would go out without them. */
+const PLAIN_READS: ReadonlySet<string> = new Set([prDetailRpc.name, prPatchRpc.name, prImageRpc.name]);
+/** The host never got the call, or its connection went before it answered (Paseo's own errors, never the worker's). */
+const unreachable = (error: unknown) => (error as { code?: unknown } | null)?.code === "DAEMON_CONNECTION_LOST" || /^(Paseo host is disconnected|Transport not connected|Timed out waiting for connection)/.test(errorText(error));
+const offline = () => new Error(textNow()("prs.beside.offline"));
 /** The hosts Paseo says it can't reach now. */
 type Down = ReadonlySet<string>;
 const NONE_DOWN: Down = new Set();
@@ -126,15 +134,27 @@ const useDownHosts = (): { current: Down } => {
 
 /**
  * The fleet's routed `useRpc` (fleet-sources-route-to-the-owner), sent to the PR's owner over several hosts: inputs that
- * name a PR `key`, or every input when the caller says which PR it is about (`forKey`: an image in its words).
+ * name a PR `key`, or every input when the caller says which PR it is about (`forKey`: an image in its words). An owner
+ * that can't be reached: a plain read is answered by another host, also when only the failed call showed it (a copy that
+ * doesn't know its host yet); anything else fails and says why.
  */
 export function usePrRpc<C extends Parameters<typeof useRoutedRpc>[0]>(contract: C, forKey?: string): ReturnType<typeof useRoutedRpc<RpcIn<C>, RpcOut<C>>> {
   const plain = useRoutedRpc(contract) as unknown as (input: unknown) => Promise<unknown>;
   const fleet = useContext(RouterContext), down = useDownHosts();
   return useCallback((input: unknown) => {
     const key = forKey ?? (input as { key?: unknown } | null)?.key;
-    const rpc = typeof key !== "string" ? null : fleet ? fleet.rpcForKey(key, down.current) : prOwnerRpc(key, down.current);
-    return rpc ? (rpc as unknown as Call)(contract, input) : plain(input);
+    if (typeof key !== "string") return plain(input);
+    const send = (rpc: PluginClientContext["rpc"]) => (rpc as unknown as Call)<unknown, unknown>(contract, input);
+    if (PLAIN_READS.has((contract as { name: string }).name)) {
+      const rpc = fleet ? fleet.rpcForKey(key, down.current) : prOwnerRpc(key, down.current);
+      return rpc ? send(rpc).catch(error => { if (unreachable(error)) return plain(input); throw error; }) : plain(input);
+    }
+    // The merged page lists only hosts that are up, so the owner is asked for first there too.
+    const owner = prOwnerRpc(key);
+    if (!owner && settingsCopies().length > 1 && assistantChoice()) return Promise.reject(offline());
+    const rpc = owner ?? fleet?.rpcForKey(key);
+    // Sent, but the connection went before the answer: it may have been done, so Paseo's own words stay.
+    return rpc ? send(rpc).catch(error => { throw unreachable(error) && (error as { outcome?: unknown }).outcome !== "unknown" ? offline() : error; }) : plain(input);
   }, [fleet, plain, contract, forKey, down]) as never;
 }
 type RpcIn<C> = C extends { input: infer I } ? I extends import("zod").ZodType ? I : never : never;

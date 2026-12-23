@@ -12,6 +12,7 @@ export default texts(() => ({
       close: ["Close {{noun}} {{ref}}", "Screen-reader label and tooltip of the X on a pull request's panel, which opens beside the view a PR link was pressed in. Closes the panel; the pull request itself stays open. {{noun}} is \"pull request\" or \"merge request\", {{ref}} its number, e.g. #142."],
       cant: ["Couldn't show {{ref}}", "Start of an error toast when a pull request's panel can't open or closes; a colon and the reason follow. {{ref}} is the pull request's number, e.g. #142."],
       gone: ["This workspace no longer has it.", "The reason after prs.beside.cant: the workspace dropped the pull request, or is gone itself."],
+      offline: ["This pull request's host is offline. Try again when it's back.", "Why a reply, a review or a resolve on a pull request failed: the computer (host) it belongs to can't be reached. Often after \"Reply not sent: \"."],
     },
     draftMark: ["Draft",
       "Muted label beside the draft pull request icon, wherever a draft PR shows: its row on the Pull requests page, its page's header, the hover preview of a PR link, and the PR chip on a workspace row. GitHub's own word for a PR not ready for review."],

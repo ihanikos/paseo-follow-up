@@ -876,7 +876,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   are kept. Beside the view or a sheet is settled at the press and holds whatever width the window gets. Across 768 px
   Paseo builds the view anew: a workspace's PR sheet is kept with the view (`useKept`, invariant 184) and opens again in
   the new one, from its start, so a surface that is unmounted tells the sheet's owner only once it had the time to go with
-  it (`dropPanel`'s `gone`). A PR opened from a link or a brief has no such owner and closes. One followed in a sheet whose window has room by then opens beside the view. Each
+  it (`dropPanel`'s `gone`). A PR opened from a link or a brief in a workspace view has no such owner and closes; in a chat, which Paseo keeps, it stays. One followed in a sheet whose window has room by then opens beside the view. Each
   takes the focus, and closing gives it back to the last thing pressed outside the panel. A key pressed in the panel never reaches
   the view's own keys behind it; `C` on selected description text works there as in the pane. Esc goes to
   what is being typed or recorded, in the panel or behind it, so someone who writes in the reply box beside the PR keeps
@@ -895,8 +895,12 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
 
   Its reads and writes (description, threads, replies, review, patches, images) go to the host whose workspace tracks
   the PR, else to the Assistant's host (`prOwnerRpc`, `client/prs-fleet.tsx`; the Pull requests page's own owner comes
-  first there). A host Paseo can't reach is skipped: a PR only it tracks goes to the Assistant's host, or to the first
-  one up. On the Pull requests page a link in a PR's description opens in the page's own pane, whose Close returns
+  first there). Paseo keeps an offline host's copy loaded, so the owner may be out of reach. Then only the plain reads
+  (`PLAIN_READS`: details, a patch, an image) are answered by another host: at once when Paseo's host list names the owner
+  as down, else after the failed call shows it (a copy that doesn't know its host yet, `copyHost`). Every other call, a new
+  one too, stays with the owner, also from the Pull requests page's pane, and fails with "This pull request's host is
+  offline": unsent review comments are kept on that host alone, and a review sent from another would go out without
+  them. On the Pull requests page a link in a PR's description opens in the page's own pane, whose Close returns
   to the PR it was read from; picking another PR (a row, a key, a stack's switch) starts over, so Close then closes the
   pane (`usePaneTrail`). A surface with no host at all falls back to the page.
 - **Reviews on the description** (invariants 384, 385; `shared/pr-review.ts`, `server/pr-review.ts`,

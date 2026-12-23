@@ -19,6 +19,7 @@ import { bindOpenPrPage, pressBeside } from "./client/pr-link";
 import { withPrPanel } from "./client/pr-panel";
 import { linkParams } from "./shared/pr-link";
 import { findPr } from "./shared/forge";
+import { linkablePrs } from "./shared/lite-list";
 import { contributePrsRow, prsEntryShown, prsNoun, PRS_SCREEN, subscribePrsNoun, subscribePrsOffered } from "./client/prs-entry";
 import { PrsPage } from "./client/prs";
 import { useViewChoice } from "./client/view-choice";
@@ -59,7 +60,7 @@ import { withTypeScale } from "./client/type-scale";
 import { LargeRedirect, LARGE_SCREEN } from "./client/large";
 import { bindDismissInbox } from "./client/dismiss";
 import { createInboxStore } from "./client/inbox-store";
-import { keepLastKnown, needsFleetHost, noteFleetHost, noteLastKnownHost, notedHost, startLastKnownClient } from "./client/last-known";
+import { copyHost, keepLastKnown, needsFleetHost, noteFleetHost, noteLastKnownHost, notedHost, startLastKnownClient } from "./client/last-known";
 import { appVisible, onVisibilityChange } from "./client/visibility";
 // Before any store recalls: on the phone the last-known records live in the device document (invariant 873).
 import "./client/last-known-device";
@@ -220,7 +221,7 @@ export default function contribute(host: PluginClientContext) {
   const sources = { inbox, live: store, paseo: paseoWorkspaces, extras };
   // settings-name-their-host (invariant 453): with two hosts or more, each settings screen names its host and links
   // to the others' settings, which each host's own copy opens (client/settings-host.tsx).
-  const settingsCopy = registerSettingsCopy({ workspaceIds: () => sources.paseo.all().map(w => w.id), subscribe: sources.paseo.subscribe, knownHost: notedHost, tracksPr: key => sources.live.all().some(w => !!findPr(w.prs, key)), open: category => openSettings(category), rpc: client.rpc.bind(client) as typeof client.rpc, client });
+  const settingsCopy = registerSettingsCopy({ workspaceIds: () => sources.paseo.all().map(w => w.id), subscribe: sources.paseo.subscribe, knownHost: copyHost, tracksPr: key => sources.live.all().some(w => !!findPr(linkablePrs(w), key)), open: category => openSettings(category), rpc: client.rpc.bind(client) as typeof client.rpc, client });
   const offActivity = extras.onActivity(() => { inbox.nudge(); store.nudge(); });
   // "Sign off & next" from a pill or ⌘K: the screen relays it to the host's navigation.
   const openNext = (from: string | null) => client.openScreen({ screenId: OVERVIEW, params: { next: newOneShot(), ...(from ? { from } : {}) } });
