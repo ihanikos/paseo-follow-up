@@ -1,5 +1,6 @@
 // --only still-needed: old tasks ask "Still needed?" in one Needs-you row (invariants 1165 and 1165.2,
-// docs/needs-you.md#old-tasks-still-needed).
+// docs/needs-you.md#old-tasks-still-needed). --only still-needed-hide: its x (invariant 1165.3) at rest, with the two
+// choices and after Hide for 2 weeks; each frame's parts to look at go to still-needed-hide.json.
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
 
@@ -21,8 +22,9 @@ const SN_STATES = [
 ];
 
 export default {
-  names: ["still-needed"],
+  names: ["still-needed", "still-needed-hide"],
   review: true,
+  paseo: 16,
   states: () => SN_STATES,
   init: k => { kit = k; },
   run: ({ shoot, call, seeded }) => stillNeededShots({ shoot, call, seeded }),
@@ -30,7 +32,7 @@ export default {
 
 async function stillNeededShots({ shoot: shootAny, call, seeded }) {
   const { DESKTOP, PHONE, clockFile, failures, log, openHome, openSettingsAt, out, setDaemonClock, until } = kit;
-  const shoot = (name, vp, theme, drive) => shootAny(name, vp, theme, drive, { init: () => { try { localStorage.setItem("@paseo:plugin-execution-approval-bypass", "true"); } catch { /* none */ } } });
+  const shoot = (name, vp, theme, drive, options = {}) => shootAny(name, vp, theme, drive, { ...options, init: () => { try { localStorage.setItem("@paseo:plugin-execution-approval-bypass", "true"); } catch { /* none */ } } });
   const ws = key => seeded.workspaces.find(w => w.key === key);
   const DAY = 86_400_000;
   const stepClock = async ms => { const c = JSON.parse(await fs.readFile(clockFile, "utf8")); await setDaemonClock(Math.round(c.fake + (Date.now() - c.real) * c.rate) + ms); };
@@ -51,6 +53,7 @@ async function stillNeededShots({ shoot: shootAny, call, seeded }) {
   const review = page => page.getByRole("button", { name: /^Show the \d+ tasks/ }).filter({ visible: true }).first();
   const sideways = async (page, name) => { if (await page.evaluate(() => document.documentElement.scrollWidth) > page.viewportSize().width) failures.push(`still-needed: ${name} scrolls sideways`); };
   const park = async (page, vp) => { page.keepPointer = true; await page.mouse.move(Math.round(vp.width / 2), 6); await page.waitForTimeout(400); };
+  if (kit.only.includes("still-needed-hide")) return hideShots({ shoot, call, n });
   const size = DESKTOP;
   for (const theme of ["light", "dark"]) {
     // Folded: one row for all of them, at the head of Needs you.
@@ -88,4 +91,59 @@ async function stillNeededShots({ shoot: shootAny, call, seeded }) {
     await park(page, size);
   });
   await fs.writeFile(join(out, "still-needed.json"), JSON.stringify({ listed, dropped }, null, 2)).catch(() => undefined);
+}
+
+async function hideShots({ shoot, call, n }) {
+  const { DESKTOP, ORIGIN, PHONE, SIDEBAR, failures, openHome, openSettingsAt, out } = kit;
+  const frames = {};
+  const X = `Hide: ${n} tasks: still needed?`;
+  const views = [["home-1440", DESKTOP], ["home-1024", { width: 1024, height: 800 }], ["sidebar", SIDEBAR], ["phone-390", PHONE]];
+  for (const [view, size] of views) for (const theme of ["light", "dark"]) await shoot(`still-needed-hide-${view}-${theme}`, size, theme, async page => {
+    page.keepPointer = true;
+    if (view === "sidebar") {
+      await page.goto(`${ORIGIN}/settings/sidebar`);
+      await page.getByText("Default view", { exact: true }).first().click();
+      await page.getByText("Follow-up: Needs you", { exact: true }).last().click();
+    }
+    await openHome(page); await page.setViewportSize(size);
+    const root = view === "sidebar" ? page.getByTestId("plugin-sidebar-view") : page;
+    const see = l => l.filter({ visible: true }).first();
+    const button = name => see(root.getByRole("button", { name, exact: true }));
+    await see(root.getByText(`${n} tasks: still needed?`, { exact: true })).waitFor({ timeout: 60_000 });
+    const frame = async (state, parts) => {
+      await page.waitForTimeout(400);
+      const dpr = await page.evaluate(() => devicePixelRatio), name = `${view}-${theme}-${state}`;
+      if (await page.evaluate(() => document.documentElement.scrollWidth) > size.width) failures.push(`still-needed-hide: ${name} scrolls sideways`);
+      const edge = view === "sidebar" ? await root.boundingBox() : { x: 0, width: size.width };
+      frames[name] = []; for (const p of parts) { const b = await p.boundingBox(); if (state !== "hidden" && (!b || b.x < edge.x || b.x + b.width > edge.x + edge.width + 8)) failures.push(`still-needed-hide: ${name} cuts ${p}`); if (b) frames[name].push([b.x - 4, b.y - 4, b.width + 8, b.height + 8].map(v => Math.max(0, Math.round(v * dpr))).join(",")); }
+      await fs.writeFile(join(out, `still-needed-hide-${name}.png`), await page.screenshot());
+    };
+    await see(root.getByText(`${n} tasks: still needed?`, { exact: true })).hover();
+    await frame("rest", [button(X)]);
+    await button(X).click(); await button("Hide for 2 weeks").waitFor({ timeout: 5000 });
+    await frame("choices", [button("Hide for 2 weeks"), button("Don't ask again"), button(X)]);
+    await button("Hide for 2 weeks").click();
+    const undo = see(page.getByRole("button", { name: /^Undo\b.*Hidden for 2 weeks/ })); await undo.waitFor({ timeout: 10_000 });
+    if (await root.getByText(`${n} tasks: still needed?`, { exact: true }).filter({ visible: true }).count()) failures.push(`still-needed-hide: ${view}-${theme} still shows the row`);
+    if (!(await call("follow.still-needed", {})).hiddenUntil) failures.push(`still-needed-hide: ${view}-${theme} saved no hide`);
+    await frame("hidden", [see(page.getByText("Hidden for 2 weeks. The tasks stay open.", { exact: true })), undo]);
+    await undo.click();
+    await see(root.getByText(`${n} tasks: still needed?`, { exact: true })).waitFor({ timeout: 10_000 });
+    for (let i = 0; i < 20 && (await call("follow.still-needed", {})).hiddenUntil; i++) await page.waitForTimeout(250);
+    const after = await call("follow.still-needed", {});
+    if (after.hiddenUntil || after.tasks.length !== n) failures.push(`still-needed-hide: ${view}-${theme} after Undo: ${after.hiddenUntil}, ${after.tasks.length} tasks`);
+    // Each frame hides the one row on the server, so a wide copy at the same time would hide it under this one.
+  }, { noWide: true, setup: () => call("follow.hide-still-needed", { hide: "show" }) });
+  // Settings while it is hidden: until when, and Show now.
+  await call("follow.hide-still-needed", { hide: "2w" });
+  for (const theme of ["light", "dark"]) await shoot(`still-needed-hide-settings-1440-${theme}`, DESKTOP, theme, async page => {
+    await page.setViewportSize(DESKTOP); await openSettingsAt(page, "agents", DESKTOP);
+    const line = page.getByText(/^Hidden until /).filter({ visible: true }).first();
+    await line.waitFor({ timeout: 30_000 }); await line.scrollIntoViewIfNeeded(); await page.mouse.wheel(0, 200); await page.waitForTimeout(500);
+    const dpr = await page.evaluate(() => devicePixelRatio), b = await line.boundingBox(), s = await page.getByRole("button", { name: "Show now" }).filter({ visible: true }).first().boundingBox();
+    frames[`settings-1440-${theme}`] = [b, s].filter(Boolean).map(r => [r.x - 4, r.y - 4, r.width + 8, r.height + 8].map(v => Math.max(0, Math.round(v * dpr))).join(","));
+    await fs.writeFile(join(out, `still-needed-hide-settings-1440-${theme}.png`), await page.screenshot());
+  }, { noWide: true });
+  await call("follow.hide-still-needed", { hide: "show" });
+  await fs.writeFile(join(out, "still-needed-hide.json"), JSON.stringify(frames, null, 2));
 }

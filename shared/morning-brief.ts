@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { type Clock, BRIEF_SETTINGS_DEFAULT, QUEUE_STATE_TYPES, SINCE_MODES, WEEKDAYS, briefSettingsSchema, isZone, type BriefSettings } from "./linear-queue";
 import { ASK, askCallSchema, askItemSchema } from "./ask";
+import { PLAN_STEPS_MAX, planStepSchema } from "./source-plan";
 import { COMPASS, compassChangeSchema, compassSettingsSchema, emptyCompass, type CompassSettings, type CompassSource, type Place } from "./compass";
 import { sourcesChangeSchema } from "./brief-sources";
 import { mcpEndpointSchema } from "./http-mcp";
@@ -77,19 +78,23 @@ export const morningBriefFileSchema = lazySchema(() => z.object({
     on: z.record(z.string(), z.boolean()).default({}),
     checkedAt: z.string().nullable().default(null),
     reads: z.record(z.string(), z.object({ at: z.string(), ok: z.boolean(), error: z.string().max(300).nullable() })).default({}),
-    /** Ask (shared/ask.ts): each server's plan of reads, reused for a week while its tools are the same. */
-    plans: z.record(z.string(), z.object({ at: z.string(), hash: z.string(), calls: z.array(askCallSchema).max(ASK.calls) })).default({}),
+    /**
+     * Ask (shared/ask.ts): each server's saved steps (shared/source-plan.ts), reused for a week while its tools are the
+     * same. A key of its own: an older version, whose `plans` have another shape, must still read this file. Steps that
+     * don't parse are only planned again, so they never cost the rest of the file.
+     */
+    stepPlans: z.record(z.string(), z.object({ v: z.literal(2), at: z.string(), hash: z.string(), says: z.string().nullable(), steps: z.array(planStepSchema).max(PLAN_STEPS_MAX) })).catch({}).default({}),
     /** Ask: each source's last ask, a preview or a morning's: its items, the reads it ran, or why it failed. */
     asked: z.record(z.string(), z.object({ at: z.string(), preview: z.boolean(), items: z.array(askItemSchema).max(ASK.items), calls: z.array(askCallSchema).max(ASK.calls), error: z.string().max(300).nullable() })).default({}),
     /** The MCP endpoint sources are read from first (shared/http-mcp.ts): a URL, a key file path (never the key) and the key's header. */
     endpoint: mcpEndpointSchema.nullable().default(null),
-  }).default({ on: {}, checkedAt: null, reads: {}, plans: {}, asked: {}, endpoint: null }),
+  }).default({ on: {}, checkedAt: null, reads: {}, stepPlans: {}, asked: {}, endpoint: null }),
   /** Compass (shared/compass.ts): the sources that set the developer's priorities, their reading notes, the glossary. */
   compass: compassSettingsSchema.default(emptyCompass),
 }));
 export type MorningBriefFile = z.infer<typeof morningBriefFileSchema>;
 export const emptyMorningBrief = (): MorningBriefFile => ({
-  version: 1, queue: { ...BRIEF_SETTINGS_DEFAULT }, plan: planSettingsSchema.parse({}), found: null, previous: null, importedAt: null, sources: { on: {}, checkedAt: null, reads: {}, plans: {}, asked: {}, endpoint: null }, compass: emptyCompass(),
+  version: 1, queue: { ...BRIEF_SETTINGS_DEFAULT }, plan: planSettingsSchema.parse({}), found: null, previous: null, importedAt: null, sources: { on: {}, checkedAt: null, reads: {}, stepPlans: {}, asked: {}, endpoint: null }, compass: emptyCompass(),
 });
 
 /** A claude.ai artifact link without a query string or fragment, so no share key travels. */

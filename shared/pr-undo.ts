@@ -88,6 +88,11 @@ export function batchResults(outcomes: Readonly<Record<string, { state: string; 
   return out;
 }
 
+/** What a batch with no Undo says once it ran: the server's own words, once each; null when nothing went through. */
+export function doneWords(results: readonly BatchResult[]): string | null {
+  return [...new Set(results.filter(r => r.state === "submitted" && r.result).map(r => r.result))].join(" ") || null;
+}
+
 export function undoToast(action: BatchKind, results: readonly BatchResult[], say?: (done: readonly BatchResult[]) => string): UndoToast | null {
   const inverse = UNDO_OF[action]; const words = WORDS[action];
   if (!inverse || !words) return null;

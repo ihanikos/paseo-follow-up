@@ -15,6 +15,7 @@ import { agentSettingsRpc, setAgentSettingRpc, setFeatureRpc } from "../shared/c
 import { featuresKey } from "./features";
 import { WAIT_HOST_NOTE, WAIT_NOT_ATTACHED, waitNote, waitSwitchCopy } from "../shared/wait";
 import { hasSame, isJobRole, type AgentRole, type AgentSettingsView, type SavedRole } from "../shared/agent-settings";
+import { defaultModeShown } from "../shared/launch-mode";
 import { NO_PROMPT_MODE, SETTINGS_ORDER, isReset, resetEntry } from "../shared/job-rows";
 import { providerNotes } from "../shared/provider-support";
 import { useText } from "./i18n";
@@ -162,7 +163,7 @@ function RoleMore({ r, save, busy, theme, compact, invalid }: { r: Role; save: (
     ...(role === "about" ? { renameWords: r.renameWords ?? undefined, renameChars: r.renameChars ?? undefined } : {}) };
   const set = (patch: SavedRole) => save({ ...base, ...patch });
   const modes = current?.modes ?? [];
-  const modeDefault = modes.find(m => m.id === current?.defaultMode);
+  const modeDefault = modes.find(m => current && m.id === defaultModeShown(current));
   const modeLabel = (m: { id: string; label: string }) => NO_PROMPT_MODE[r.provider] === m.id ? `${m.label} · no prompts` : m.label;
   // Reset puts back the declared defaults, unless they can't run here: then the recommendation, with default limits.
   const reset = resetEntry(role, query.data?.catalog);

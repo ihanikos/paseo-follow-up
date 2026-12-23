@@ -68,7 +68,7 @@ export function BarBtn({ b, primary, c, compact, disabled, onPress, grow, traili
         : disabled ? { borderWidth: 1, borderColor: withAlpha(c.border, 0.6), backgroundColor: "transparent" }
         : { borderWidth: 1, borderColor: c.border, backgroundColor: s.pressed ? c.surface2 : s.hovered ? c.surface1 : c.surface0 }),
       ...focusRing(c, s.focused) })}>
-    {!trailing && icon}
+    {!trailing && !!b.icon && icon}
     <Text numberOfLines={1} style={{ color: fg, fontSize: compact ? 15 : small ? 12 : 13, fontWeight: disabled ? "500" : "600", flexShrink: 0 }}>{b.name}</Text>
     {trailing && icon}
     {b.key && !disabled && !compact && Platform.OS === "web" && <Text style={{ color: fg, opacity: 0.75, fontSize: 12 }}>{keyText(b.key)}</Text>}

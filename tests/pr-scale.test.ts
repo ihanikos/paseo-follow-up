@@ -278,7 +278,7 @@ const FIXED_CAPS: Record<string, string> = {
   "shared/morning-brief.ts:states:4": "Linear's four queue state types",
   "shared/morning-brief.ts:unmoved:PLAN_CHANNELS_MAX + 1": "the old plan settings' person and channels, once, at the move",
   "shared/linear-queue.ts:sweeps:2": "the last two complete sweeps; the issues in one are a record, bounded by QUEUE.pagesMax pages",
-  "shared/ask.ts:calls:10": "Ask planner's reply (model output); validation keeps ASK.calls",
+  "shared/ask.ts:proposed:10": "Ask planner's reply (model output); validation keeps ASK.lookups and ASK.calls",
   "shared/ask.ts:items:20": "Ask summary's reply (model output); validation keeps ASK.items",
   "shared/morning-brief.ts:calls:ASK.calls": "one Ask source's reads, fixed per morning",
   "shared/morning-brief.ts:items:ASK.items": "one Ask source's items, fixed per morning",

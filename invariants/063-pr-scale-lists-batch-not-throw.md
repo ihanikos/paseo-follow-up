@@ -37,7 +37,8 @@
    Merged and closed PRs are history regardless of disposition, and settled everywhere (`closed-prs-are-settled`):
    `settled` is `finishedPr`, so display, stack order, counts ("2 of 6 PRs merged, 1 closed", `prCountText`), the
    stack bar (closed fills in a muted ink) and the Done gate agree; a disposition is optional context nothing waits
-   for. 2026-11-29, the developer: "also closed PR should be marked as settled, it doesn't seem like that"; closed
+   for. (What folds in the Pull requests section is `finished-prs-fold`'s: it never waits for a deploy.)
+   2026-11-29, the developer: "also closed PR should be marked as settled, it doesn't seem like that"; closed
    PRs read "0 of 6 merged" and blocked Done until the agent gave a disposition. Guarded by
    `tests/closed-prs-settled.test.ts`. On 2026-11-27, closed unanswered questions consumed the
    live budget and reduced every recent-history glance to zero. The regression seed must retain `PAGE.recentDone`

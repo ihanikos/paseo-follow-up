@@ -17,6 +17,7 @@ import type { SpecSource } from "./spec";
 import type { ContextRequest } from "./catch-up";
 import { unreadAnswers } from "./your-questions";
 import { shownTone } from "./overview-waits";
+import { foldedPr } from "./presentation";
 import { mainClosed } from "./main-closed";
 import { changeNoun, forgeOf, prRef, refOf } from "./forge";
 
@@ -330,7 +331,8 @@ export function stackRows(prs: readonly Pr[], toneOf: (p: Pr) => PrTone = prTone
     const words = [count, fix ? `${fix} to fix` : look ? `${look} to look at` : merged === mine.length ? "all merged" : merged ? `${merged} merged` : null].filter(Boolean).join(" · ");
     return [{ kind: "stack", stack, prs: mine, worst, words }, i];
   });
-  const rank = (r: StackRow) => { const t = r.kind === "lone" ? toneOf(r.pr) : r.worst; return t === "danger" ? 0 : t === "warning" ? 1 : 2; };
+  // Finished stacks and PRs come last (`finished-prs-fold`).
+  const rank = (r: StackRow) => { if (r.kind === "lone" ? foldedPr(r.pr) : r.prs.every(foldedPr)) return 3; const t = r.kind === "lone" ? toneOf(r.pr) : r.worst; return t === "danger" ? 0 : t === "warning" ? 1 : 2; };
   return out.sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(x => x[0]);
 }
 

@@ -252,3 +252,34 @@ test("a stale failure clears: Home's line drops 'no longer list it' once a later
   await sources.settled();
   await rm(dir, { recursive: true, force: true });
 });
+
+test("a-click-draws-in-its-frame: two sources switched at once both land (nothing disables the second while the first is out)", async () => {
+  const dir = fileTempDir("brief-sources-two-");
+  const store = testStore(MorningBriefStore, dir);
+  const run = async (_c: string, args: string[]) => discoveryReply(args) ?? wrap("{}");
+  const sources = new BriefSources({ store, tools: new SourceDirectory(run), deviceZone: () => "UTC", now: () => Date.parse("2026-11-24T05:00:00Z"),
+    ranker: async () => ({ lastRunAt: null, health: {}, errors: {} }), sweep: async () => null, githubAccounts: async () => ["alice"], probe: async () => {} });
+  await sources.view({ check: true }); await sources.settled();
+  const chat = (await sources.view()).sources.find(r => r.server === FAKE_SERVERS.chat)!;
+  await Promise.all([sources.set({ on: { [chat.id]: false } }), sources.set({ on: { gh: false } })]);
+  const rows = (await sources.view()).sources;
+  assert.deepEqual([rows.find(r => r.id === chat.id)!.on, rows.find(r => r.id === "gh")!.on], [false, false]);
+  await rm(dir, { recursive: true, force: true });
+});
+
+test("a-click-draws-in-its-frame: a source switched off then on ends on, though the first press's reads finish last", async () => {
+  let release!: () => void; const held = new Promise<void>(r => { release = r; }); let hold = false;
+  const over = (store: MorningBriefStore) => new BriefSources({ store, tools: new SourceDirectory(async (_c: string, args: string[]) => discoveryReply(args) ?? wrap("{}")), deviceZone: () => "UTC", now: () => Date.parse("2026-11-24T05:00:00Z"),
+    ranker: async () => { if (hold) { hold = false; await held; } return { lastRunAt: null, health: {}, errors: {} }; }, sweep: async () => null, githubAccounts: async () => ["alice"], probe: async () => {} });
+  const store = testStore(MorningBriefStore, fileTempDir("brief-sources-order-")); const sources = over(store);
+  const other = over(testStore(MorningBriefStore, fileTempDir("brief-sources-other-")));
+  hold = true;
+  const off = sources.set({ on: { gh: false } }); const on = sources.set({ on: { gh: true } });
+  // Long enough for the second to overtake the first if it could: whole changes made elsewhere meanwhile.
+  for (let i = 0; i < 5; i++) await other.set({ on: { gh: i % 2 === 0 } });
+  release(); await Promise.all([off, on]);
+  assert.equal((await store.read()).sources.on.gh, true);
+  await assert.rejects(sources.set({ on: { nope: true } }), /No source nope/);
+  await sources.set({ on: { gh: false } });
+  assert.equal((await store.read()).sources.on.gh, false, "a refused change doesn't stop the next");
+});

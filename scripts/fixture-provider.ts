@@ -28,7 +28,7 @@ export async function spanTurn() {
 
 export default function contribute(server: PluginServerContext) {
   server.registerProvider({
-    id: "followup-fixture", label: "Follow-up test agent",
+    id: "followup-fixture", label: process.env.FIXTURE_PROVIDER_LABEL || "Follow-up test agent",
     async status() { return { available: true }; },
     async connect() {
       const listeners = new Set<(event: ProviderEvent) => void>();

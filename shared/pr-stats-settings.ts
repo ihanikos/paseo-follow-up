@@ -42,7 +42,7 @@ export const statsStatusSchema = lazySchema(() => z.object({
 export type StatsStatus = z.infer<typeof statsStatusSchema>;
 
 export const statsRepoSettingsSchema = lazySchema(() => z.object({
-  /** On: synced and shown. Off with data kept: "Paused · data up to <date>". Deleting removes the entry. */
+  /** On: synced and shown. Off with data kept: "Paused - data up to <date>". Deleting removes the entry. */
   enable_stats: z.boolean(),
   windowDays: z.union([z.literal(30), z.literal(90), z.literal(180)]).default(90),
   team: statsTeamSchema.default({ kind: "everyone" }),
@@ -176,7 +176,7 @@ export type PrStatsOutput = z.infer<typeof prStatsOutputSchema>;
 const shortDate = (s: number, timeZone: string) => { try { return new Date(s * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone }); } catch { return new Date(s * 1000).toISOString().slice(0, 10); } };
 const count = (n: number) => n.toLocaleString("en-US");
 export const sizeWords = (bytes: number) => bytes >= 1_000_000 ? `${(bytes / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1000))} KB`;
-/** One repository's line in Settings (its window is in its options' summary): "On · 3,248 PRs · 1.0 MB", "On · reading · back to Oct 3", "Paused · data up to Nov 2", "Off". */
+/** One repository's line in Settings (its window is in its options' summary): "On - 3,248 PRs - 1.0 MB", "On - reading - back to Oct 3", "Paused - data up to Nov 2", "Off". */
 export function statsRepoLine(row: z.infer<typeof statsRepoRowSchema>, timeZone: string): string {
   const s = row.settings, st = s?.status ?? null;
   if (row.state === "off" || !s) return "Off";

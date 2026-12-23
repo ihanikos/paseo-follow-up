@@ -3,7 +3,7 @@ import type { MessageQueue, Resolution } from "./message-queue";
 import type { QueueItem } from "../shared/queue";
 import type { State, Workspace } from "../shared/model";
 import { followUpObligations } from "../shared/follow-up";
-import { scheduledText } from "../shared/task-trigger";
+import { scheduledText, type WorkerRunning } from "../shared/task-trigger";
 import { pendingAt } from "../shared/task-due";
 
 /** What the channel needs to know about the agent when the message goes: nothing here loads it. */
@@ -22,7 +22,7 @@ export const NOT_SENT = { archived: "the agent was archived", workspace: "the wo
  * `scheduled` queue message first (a-message-is-saved-before-sent-and-arrives-once) and then marked `queuedAt` on the
  * task, so a crash between the two re-enqueues the same id, which the queue returns as it is. An archived workspace, an archived agent or a gone
  * agent gets nothing, and the task row says why (`notSent`); a worker down at the time fires once, late, on its first
- * pass. The channel resolves the agent when it goes, waits for a running turn to end, and sends even
+ * pass, and the message names the reason only when it accounts for the delay (lateReason). The channel resolves the agent when it goes, waits for a running turn to end, and sends even
  * when Paseo unloaded the agent (status `closed`): it asked for this message, as with wait_for_checks (the one exception to invariant 1).
  */
 export class ScheduledTasks {
@@ -39,6 +39,8 @@ export class ScheduledTasks {
      * Unset or unreadable: the main agent, as before.
      */
     toOwner?: () => Promise<boolean>;
+    /** Why a message is late (lateReason): this worker's start and the governor's holds. Unset: it gives no reason. */
+    running?: () => WorkerRunning;
     now?: () => number;
   }) {}
   private now(): number { return (this.deps.now ?? Date.now)(); }
@@ -65,7 +67,7 @@ export class ScheduledTasks {
     const why = w.archived ? NOT_SENT.workspace : owner ? null : !w.mainAgentId ? NOT_SENT.none : !agent || agent.archived ? NOT_SENT.archived : null;
     if (!why && this.queue) {
       this.queue.enqueue({ id: scheduledItemId(w.id, o.id, at), kind: "scheduled", key: w.id, ref: { workspaceId: w.id, obligationId: o.id, agentId: to, at },
-        messageId: `scheduled-${o.id}-${Date.parse(at).toString(36)}`, text: scheduledText(o, at, now), priority: "now", state: "queued" });
+        messageId: `scheduled-${o.id}-${Date.parse(at).toString(36)}`, text: scheduledText(o, at, now, this.deps.running?.() ?? null), priority: "now", state: "queued" });
     }
     if (!why && !this.queue) return;
     await this.mark(w.id, o.id, at, t => { if (why) t.notSent = why; else t.queuedAt = new Date(now).toISOString(); });

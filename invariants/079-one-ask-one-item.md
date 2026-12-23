@@ -5,8 +5,8 @@
    `taskCardsFor`), so the brief folds into the card (`needsYouBlock`) instead of standing beside it. A brief's ask is
    never hidden by a card it doesn't name or restate: an unrelated brief and a card made in the same turn are two items. The fold is the
    server's: `update_obligation` says nothing about the task's own card, so the agent reads zero extra words. An action
-   card is answered by one Done button on every surface (`isDoneOnly`: no option to pick and then Send; Add note and
-   Reply instead stay quiet), and a brief's Done on it answers the card, never a second "Done: …" message.
+   card is answered by one Done button on every surface (`isDoneOnly`: no option to pick and then Send; one
+   quiet Reply beside it, and Done sends no words), and a brief's Done on it answers the card, never a second "Done: …" message.
    2026-11-22, the developer: an Action brief and its task's card asked the same thing, the card as "Write the
    decision"; live, 7 of 9 open task cards sat beside an open brief from the same agent, none pointed at, and Done
    took two clicks. In review, a first draft folded the brief into any card made in the turn, so an unrelated

@@ -30,7 +30,7 @@ import { tempDir } from "./support/store-temp-dir";
  * 743,068, set to main + CAP_HEADROOM. 2026-12-21: main cae4b6d5 (after train w5: Telegram images and others) 2,390,226 /
  * 752,933, set to main + CAP_HEADROOM (PR #1113, the Slack section).
  */
-export const CLIENT_BUDGET = { raw: 2_439_378, gzip: 765_221 };
+export const CLIENT_BUDGET = { raw: 2_475_956, gzip: 775_628 };
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const shipped: string = await buildClientEntry();

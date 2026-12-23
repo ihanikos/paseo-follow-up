@@ -54,6 +54,7 @@ export const UNREAD_OK = {
   "client/shipping.tsx:w.name": { section: "Workflows", hintKey: "settings.hints.workflows" },
   "client/pr-stats-settings.tsx:row.repo": "a repository's PR statistics switch; PR statistics is the setting",
   "client/settings.tsx:project.name": "a project's switch; Projects is the setting",
+  'client/settings.tsx:tr("settings.questions.stillNeededHidden", { date })': "only while the Still needed? row is hidden; Ask about tasks untouched for is the setting",
   "client/reviewers.tsx:repo": "a repository's reviewer list; Repositories is the setting",
   'client/new-settings.tsx:tr("settings.routing.issues", { team: rule.team })': "a team's rule; the rules section is the setting",
   "client/new-settings.tsx:`${l.team} → ${l.project}`": "a learned team, shown under the rules",

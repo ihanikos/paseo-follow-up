@@ -212,7 +212,7 @@ export function roleSummary(c: RoleConfig, labels?: { provider?: string | null; 
 
 /** What the Settings screen gets from the live provider catalog. */
 export type CatalogModel = { id: string; label: string; isDefault: boolean; description?: string; thinking: { id: string; label: string; isDefault: boolean }[] };
-export type CatalogProvider = { id: string; label: string; available: boolean; reason: string | null; models: CatalogModel[]; modes: { id: string; label: string }[]; defaultMode: string | null; acp?: boolean; base?: string };
+export type CatalogProvider = { id: string; label: string; available: boolean; reason: string | null; models: CatalogModel[]; modes: { id: string; label: string; tier?: string; unattended?: boolean }[]; defaultMode: string | null; acp?: boolean; base?: string };
 export type Catalog = { providers: CatalogProvider[]; error: string | null; fetchedAt: string | null };
 /** Paseo's reasons for a provider that isn't there at all; any other reason means it's there and hasn't answered yet. */
 const ABSENT = /not installed|turned off|disabled|not found|doesn't have/i;
@@ -230,7 +230,7 @@ export const roleConfigSchema = lazySchema(() => z.object({
 }));
 const catalogModelSchema = lazySchema(() => z.object({ id: z.string(), label: z.string(), isDefault: z.boolean(), description: z.string().optional(), thinking: z.array(z.object({ id: z.string(), label: z.string(), isDefault: z.boolean() })) }));
 export const catalogSchema = lazySchema(() => z.object({
-  providers: z.array(z.object({ id: z.string(), label: z.string(), available: z.boolean(), reason: z.string().nullable(), models: z.array(catalogModelSchema), modes: z.array(z.object({ id: z.string(), label: z.string() })), defaultMode: z.string().nullable(), acp: z.boolean().optional(), base: z.string().optional(), blockedTools: z.union([z.array(z.string()), z.literal("all")]).optional(), toolsWhy: z.object({ reasons: z.array(z.enum(TOOLS_OFF_REASONS)), sure: z.boolean() }).optional() })),
+  providers: z.array(z.object({ id: z.string(), label: z.string(), available: z.boolean(), reason: z.string().nullable(), models: z.array(catalogModelSchema), modes: z.array(z.object({ id: z.string(), label: z.string(), tier: z.string().optional(), unattended: z.boolean().optional() })), defaultMode: z.string().nullable(), acp: z.boolean().optional(), base: z.string().optional(), blockedTools: z.union([z.array(z.string()), z.literal("all")]).optional(), toolsWhy: z.object({ reasons: z.array(z.enum(TOOLS_OFF_REASONS)), sure: z.boolean() }).optional() })),
   error: z.string().nullable(), fetchedAt: z.string().nullable(),
 }));
 /** Settings -> Agents: every role as used, which saved entries were invalid, and (when asked) the live catalog. */

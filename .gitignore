@@ -18,6 +18,8 @@ video/node_modules/
 # so two PRs that touch a source can't conflict in its generated copy too (AGENTS.md, Hard rules).
 /server/*-source.ts
 /server/.generated-build.lock/
+# The worker's runtime dependencies as pure ASCII modules (invariant 1024), built by scripts/build.mjs from node_modules.
+/server/vendored/
 # The list schemas' fingerprint (invariant 908) and settings search's index (invariant 268), built by scripts/build.mjs:
 # one hash line and one line per setting that every PR touching a list schema or a setting rewrote, so parallel PRs
 # conflicted on them (scripts/generated-files.mjs).

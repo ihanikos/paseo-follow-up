@@ -11,6 +11,9 @@ import { SessionGuard } from "../server/session-guard";
 import { Engine, type Gateway, type Runtime } from "../server/engine";
 import { ConversationGone } from "../server/delivery";
 import { Store } from "../server/store";
+import { AboutService, confirmTogether, summaryHistory, type AboutDeps } from "../server/about";
+import { TICK_MS } from "../shared/poll";
+import { until } from "./support/until";
 import { isLoaded, workspaceActive, conversationGone, DAY_MS } from "../server/agent-load";
 import { ACTIVE_SCOPE_MIGRATION, migrateActiveScope } from "../shared/settings";
 import type { State, Workspace } from "../shared/model";
@@ -232,4 +235,120 @@ test("a-tick-copies-the-state-at-most-once: observing 140 workspaces indexes the
   assert.equal(agentIndexStats.builds - before, 1, "one agent index for the directory snapshot");
   assert.ok(runtimes.every(r => r.busy && r.backgroundBusy && r.mainLoaded === false), "each workspace still sees only its own agents");
   assert.deepEqual(d.reads, [], "no timeline read");
+});
+
+// 2026-12-22: Summaries took its agents from the shared list, whose rows are up to ten minutes old, and read the live
+// history of any agent the list called loaded. Once Paseo has unloaded one, that read can load it again.
+type SummaryCase = { listed?: Partial<Agent>; saved: boolean; confirm(): Promise<{ agent: Agent } | null> };
+async function summaryOf({ listed, saved, confirm }: SummaryCase) {
+  let now = clock, asked = 0;
+  const d = daemon([agent("root", "w", { loaded: true, ...listed })], [{ id: "w", name: "Synthetic", projectId: "project" }]);
+  const directory = new DaemonDirectory(d.connect, () => now);
+  await directory.read(); now += 5 * 60_000;
+  (d.client as { fetchAgent: unknown }).fetchAgent = () => { asked++; return confirm(); };
+  assert.equal(isLoaded(directory.cached("root")), true, "the list says loaded");
+  const prompts: string[] = [];
+  const file = { version: 1, entries: {}, failures: {}, daily: null };
+  const about = new AboutService({
+    store: { read: async () => file, mutate: async (change: (f: typeof file) => unknown) => change(file) }, now: () => now, usage: async () => ({ accounts: [] }),
+    jobs: { run: async (spec: { prompt: string }) => { prompts.push(spec.prompt); return { ok: false, reason: "failed", error: "Synthetic", costUsd: null, durationMs: 1 }; } },
+    workspace: async () => ({ id: "w", title: "Synthetic", goal: "", mainAgentId: "root", prs: [], spec: null }),
+    context: () => ({
+      history: (id: string) => summaryHistory(id, { directory, connect: d.connect,
+        timeline: async () => (await d.client.fetchAgentTimeline(id, {})).entries.map(e => e.item),
+        disk: async () => saved ? { first: ["Make the export button faster"], items: [] } : null }),
+      subagents: async () => [],
+    }),
+  } as unknown as AboutDeps);
+  await about.background(["w"]);
+  return { reads: d.reads, asked, prompt: prompts[0] ?? "" };
+}
+// Paseo unloaded it and sent no event.
+const unloaded = async () => ({ agent: agent("root", "w") });
+test("a Summary of an idle agent with a transcript on disk asks Paseo nothing and reads no live history", async () => {
+  const r = await summaryOf({ saved: true, confirm: async () => ({ agent: agent("root", "w", { loaded: true }) }) });
+  assert.equal(r.asked, 0); assert.deepEqual(r.reads, []);
+  assert.match(r.prompt, /Make the export button faster/);
+});
+test("a Summary never reads the live history of an agent Paseo has unloaded, whatever the list says", async () => {
+  const saved = await summaryOf({ saved: true, confirm: unloaded });
+  assert.deepEqual(saved.reads, [], "no timeline read: it could load the agent");
+  assert.match(saved.prompt, /Make the export button faster/, "written from the transcript on disk");
+  const none = await summaryOf({ saved: false, confirm: unloaded });
+  assert.equal(none.asked, 1, "no transcript: Paseo is asked first"); assert.deepEqual(none.reads, []);
+});
+test("a Summary reads no live history when Paseo doesn't say whether the agent is loaded", async () => {
+  const away = async () => { throw new Error("daemon away"); };
+  assert.deepEqual((await summaryOf({ saved: false, confirm: away })).reads, []);
+  const saved = await summaryOf({ saved: true, confirm: away });
+  assert.deepEqual(saved.reads, []); assert.match(saved.prompt, /Make the export button faster/);
+});
+test("a Summary reads a running agent live without asking, and an idle one without a transcript once Paseo confirms it", async () => {
+  const running = await summaryOf({ listed: { status: "running" }, saved: true, confirm: unloaded });
+  assert.equal(running.asked, 0); assert.deepEqual(running.reads, ["root"]);
+  const idle = await summaryOf({ saved: false, confirm: async () => ({ agent: agent("root", "w", { loaded: true }) }) });
+  assert.equal(idle.asked, 1); assert.deepEqual(idle.reads, ["root"]);
+});
+
+// 2026-12-22, a review of the above: the agent list that spares each fetch_agent was stamped when it LANDED and trusted
+// for the whole engine tick. An answer older than a close said "loaded" again, and a paused engine holds its tick.
+async function listThenConfirm(during: (d: DaemonDirectory, at: { land(): void; unload(id: string): void; advance(ms: number): void }) => void, after?: typeof during) {
+  let now = clock, land = () => {}, held: Promise<void> | null = null;
+  const gone = new Set<string>(), asked: string[] = [], live: string[] = [];
+  const d = daemon(["a", "b", "c"].map(id => agent(id, "w", { loaded: true })), [{ id: "w", name: "Synthetic", projectId: "project" }]);
+  const list = d.client.fetchAgents.bind(d.client);
+  Object.assign(d.client, {
+    fetchAgents: async (o: never) => { const rows = structuredClone(await list(o)); await held; return rows; },
+    fetchAgent: async (id: string) => { asked.push(id); return { agent: agent(id, "w", { loaded: !gone.has(id) }) }; },
+  });
+  const directory = new DaemonDirectory(d.connect, () => now);
+  const at = { land: () => land(), unload: (id: string) => { gone.add(id); }, advance: (ms: number) => { now += ms; } };
+  directory.tickStarted(); await directory.read();
+  now += 5 * 60_000; directory.tickStarted();
+  held = new Promise(res => { land = res; });
+  const listing = confirmTogether(["a", "b", "c"], { directory, hasTranscript: async () => false });
+  await until(() => (directory.requests.fetch_agents_request ?? 0) === 2, "the list is asked");
+  during(directory, at); land(); await listing; held = null; after?.(directory, at);
+  for (const id of ["a", "b", "c"]) await summaryHistory(id, { directory, connect: d.connect, timeline: async () => { live.push(id); return []; }, disk: async () => null });
+  return { asked, live, directory };
+}
+test("an agent that closes while the agent list is in flight stays closed; the list still answers for the others", async () => {
+  const r = await listThenConfirm((directory, at) => { at.unload("b"); directory.agentClosed("b"); });
+  assert.deepEqual(r.live, ["a", "c"]); assert.deepEqual(r.asked, [], "one closed agent costs the others nothing");
+  assert.equal(isLoaded(r.directory.cached("b")), false, "the next reader doesn't see it loaded either");
+  const back = await listThenConfirm(directory => { directory.agentClosed("b"); directory.turnStarted({ id: "b", workspaceId: "w", provider: "claude", cwd: "/fixture", title: null }, "t"); });
+  assert.deepEqual(back.live, ["a", "b", "c"], "closed and running again: loaded");
+});
+test("an agent list answers for the tick it started in: once another starts, each agent is asked about", async () => {
+  const r = await listThenConfirm((directory, at) => { for (const id of ["a", "b", "c"]) at.unload(id); directory.tickStarted(); });
+  assert.deepEqual(r.live, []); assert.deepEqual(r.asked, ["a", "b", "c"]);
+});
+test("a paused engine never stretches an agent list past 15 s, counted from its start", async () => {
+  const slow = await listThenConfirm((_, at) => { at.unload("a"); at.advance(TICK_MS); });
+  assert.deepEqual(slow.live, ["b", "c"], "the list took 15 s to answer"); assert.deepEqual(slow.asked, ["a", "b", "c"]);
+  const paused = await listThenConfirm(() => {}, (_, at) => { at.unload("a"); at.advance(TICK_MS); });
+  assert.deepEqual(paused.live, ["b", "c"]); assert.deepEqual(paused.asked, ["a", "b", "c"]);
+  const soon = await listThenConfirm(() => {}, (_, at) => { at.advance(TICK_MS - 1); });
+  assert.deepEqual(soon.asked, [], "inside them it spares the asking");
+});
+test("discovery reads no timeline of an agent that closed while the full read was in flight", async t => {
+  const dir = await temp(t);
+  const d = daemon(["a", "b"].map(id => agent(id, `w-${id}`, { loaded: true, lastUserMessageAt: iso(clock - 60_000) })), ["a", "b"].map(id => ({ id: `w-${id}`, name: id, projectId: "project" })));
+  const gateway = new PaseoGateway(d.connect, new SessionGuard(dir), async () => false, new HistoryCache(null), () => clock);
+  // The agent pages are in; the project list is still on its way.
+  const projects = d.client.listProjects.bind(d.client);
+  d.client.listProjects = async () => { const rows = await projects(); await new Promise(res => setImmediate(res)); gateway.directory.agentClosed("b"); return rows; };
+  gateway.tickStarted(); await gateway.discover({ version: 1, workspaces: [] });
+  assert.deepEqual(d.reads, ["a"]);
+});
+test("a list that started before the newest one never replaces its rows", async () => {
+  const answers: (() => void)[] = []; let n = 0;
+  const d = daemon([], [{ id: "w", name: "Synthetic", projectId: "project" }]);
+  d.client.fetchAgents = (async () => { const id = `list-${n++}`; if (n > 1) await new Promise<void>(res => answers.push(res)); return { entries: [{ agent: agent(id, "w", { loaded: true }) }], pageInfo: { hasMore: false, nextCursor: null } }; }) as never;
+  const directory = new DaemonDirectory(d.connect, () => clock);
+  directory.tickStarted(); await directory.read(); directory.tickStarted();
+  const older = directory.read({ fresh: "agents" }), newer = directory.read({ fresh: "agents", force: true });
+  await until(() => answers.length === 2, "both lists are asked");
+  answers[1]!(); await newer; answers[0]!(); await older;
+  assert.deepEqual((await directory.read()).agents.map(r => r.agent.id), ["list-2"]);
 });

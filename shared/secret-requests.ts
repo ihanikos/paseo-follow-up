@@ -75,7 +75,7 @@ export function secretRequestIdOf(id: string): string | null {
 const clip = (s: string, n: number) => clipText(s, n);
 
 /** Where a request's value goes: this host by name and the store's folder as the row shows it (`~/.paseo/secrets`). */
-export type SecretWhere = { host: string; root: string };
+export type SecretWhere = { host: string; root: string; /** The Assistant's own request. */ assistant?: boolean };
 
 /**
  * The row's second line: who asked (every row, main agent or contributor), their why, and where the value goes: the
@@ -83,7 +83,7 @@ export type SecretWhere = { host: string; root: string };
  */
 export function secretRowDetail(r: Pick<SecretRequest, "why" | "askedBy" | "agentTitle" | "kind" | "name">, where: SecretWhere): string {
   // Who asked, after the why: an agent's title is often a sentence of its own, so it reads as a name only after one.
-  const who = r.askedBy === "main" ? " Asked by the main agent." : ` Asked by ${r.agentTitle ?? "a contributor"}.`;
+  const who = where.assistant ? " Asked by the Assistant." : r.askedBy === "main" ? " Asked by the main agent." : ` Asked by ${r.agentTitle ?? "a contributor"}.`;
   const kind = r.kind === "pem" ? " PEM." : r.kind === "json" ? " JSON." : "";
   const fixed = `${who}${kind} Saved to ${where.root}/…/${r.name} on ${where.host}. The agent never sees the value.`;
   const why = clip(r.why.replace(/\s+/g, " ").trim(), 240 - fixed.length - 2);

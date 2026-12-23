@@ -262,6 +262,11 @@ export function parseLine(line: string): TranscriptItem[] {
 }
 
 
+/** Whether `readTranscript` has a file to read for this agent. */
+export async function hasTranscript(paseoHome: string, agentId: string, roots?: TranscriptRoots): Promise<boolean> {
+  try { const record = await agentRecord(paseoHome, agentId); return !!record && !!await transcriptFile(record, roots); } catch { return false; }
+}
+
 /** The first developer messages and the last `limit` items of an agent's transcript, or null when there is none. */
 export async function readTranscript(paseoHome: string, agentId: string, limit: number, roots?: TranscriptRoots): Promise<{ first: TranscriptItem[]; tail: TranscriptItem[] } | null> {
   try {

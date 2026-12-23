@@ -31,13 +31,16 @@ caller's own workspace (the caller is `context.agent.id`; there is no `agentId` 
      failures once nothing runs;
    - merged, closed, or a merge conflict, whichever comes first;
    - a check cancelled with nothing newer, a required one or one that kept a required check from reporting, once nothing runs and the head has been quiet 3 minutes;
+   - Follow-up couldn't read the PR's full status for 10 minutes (`unread`, `WATCH_UNREAD_MS`): it says so and stops, never silence;
    - the time limit ran out (3 h by default, at most 12 h, like Wait's jobs).
 5. One-shot: a verdict, the PR leaving the workspace, or `cancel: true` ends the watch. Asking again for the same PR
    restarts its clock.
 
-Only a read made after the watch began decides anything (`watchVerdict`, `shared/check-watch.ts`): an older read may
-predate the agent's push. "All passed" needs the checks to have been seen running on that head, or the head to have
+Only a read made after the watch began decides anything about checks (`watchVerdict`, `shared/check-watch.ts`): an older read may
+predate the agent's push. Merged is final, so any read of it counts. A closed PR can be reopened, so "closed" needs a read made after the wait began: the wait gets it one check (`Github.recheckClosed`, retried like any failing read). "All passed" needs the checks to have been seen running on that head, or the head to have
 been quiet for `WATCH_SETTLE_MS` (60 s), because right after a push GitHub can list a head with no check suites yet.
+Quiet is measured up to the last read that worked (`Github.askedAt`), never up to now: while reads fail or wait for
+GitHub's limit, nobody knows whether new checks started.
 
 ### Reviews
 
@@ -51,7 +54,7 @@ and the developer decides when those go out.
   itself: it judges the observations the engine's passes already made. A watched PR counts as due at the running-checks
   cadence (`watchedSince` in `dueForRead`, `shared/poll.ts`): once after its wait began, then at most every 30 s (2 min
   once checks run past 10 min), as a probe unless the probe sees a change, and never past the reserve or for a merged
-  or closed PR. Guarded by `tests/wait-for-checks.test.ts`.
+  PR; a closed one is checked once per wait. Guarded by `tests/wait-for-checks.test.ts`.
 - **A requested verdict reopens an unloaded agent** (`a-requested-verdict-reopens-an-unloaded-agent`, renamed from
   `a-watch-never-wakes-a-closed-agent`). Paseo's `closed` means the runtime was unloaded (idle cleanup, shutdown or
   provider retirement). The requested verdict still arrives once: sending reopens it. A running agent waits for its
@@ -149,4 +152,4 @@ system prompt instead, it still names GitHub's commands.
 - `server/check-watches.ts`: `CheckWatches` (the store, `evaluate`, the `checks` queue channel).
 - `server/wait-for-checks.ts`: the tool's answer (`waitForChecksAnswer`), `hostWatches`, `unseenAdvice`.
 - `server/agent-hook.mjs`: `pollsGithub`, `pollsGitlab`, `pollNudge`, `checksLine`; `shared/agent-text.mjs`: `pollNudgeGitlab`, `checksLineFor`.
-- Tests: `tests/wait-for-checks.test.ts`; the live check `scripts/check-wait-for-checks.mjs`.
+- Tests: `tests/wait-for-checks.test.ts`, `tests/unread-prs.test.ts`; the live check `scripts/check-wait-for-checks.mjs`.

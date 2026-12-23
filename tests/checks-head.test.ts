@@ -150,12 +150,12 @@ test("checks-belong-to-the-current-head: a head with no checks yet never passes 
 
 test("checks-belong-to-the-current-head: a repository with no CI hears 'no checks ran' after the long quiet, never 'passed'", () => {
   const w = watch(T0);
-  const empty = watched({ url: "https://github.com/example/app/pull/375", state: "OPEN", head: "h2bbbbbbbb", conflict: false, complete: true, observedAt: iso(T0 + 1_000), failedChecks: [], otherFailedChecks: [], checksPending: false, checksRunning: false, checksHead: "h2bbbbbbbb", checksSeen: 0 });
-  assert.equal(watchVerdict(w, empty, T0 + WATCH_NO_CHECKS_MS - 1_000, T0).fire, null);
-  const v = watchVerdict(w, empty, T0 + WATCH_NO_CHECKS_MS, T0).fire!;
+  const read = (at: number) => watched({ url: "https://github.com/example/app/pull/375", state: "OPEN", head: "h2bbbbbbbb", conflict: false, complete: true, observedAt: iso(at), failedChecks: [], otherFailedChecks: [], checksPending: false, checksRunning: false, checksHead: "h2bbbbbbbb", checksSeen: 0 });
+  assert.equal(watchVerdict(w, read(T0 + WATCH_NO_CHECKS_MS - 1_000), T0 + WATCH_NO_CHECKS_MS - 1_000, T0).fire, null);
+  const v = watchVerdict(w, read(T0 + WATCH_NO_CHECKS_MS), T0 + WATCH_NO_CHECKS_MS, T0).fire!;
   assert.equal(v.text, "Follow-up checks example/app#375: no checks ran on h2bbbbb in 10 minutes, so there is nothing to wait for.");
   // An older snapshot without the count keeps the settle rule it had.
-  const { checksSeen: _, ...old } = empty.snapshot!;
+  const { checksSeen: _, ...old } = read(T0 + WATCH_SETTLE_MS).snapshot!;
   assert.equal(watchVerdict(w, watched(old), T0 + WATCH_SETTLE_MS, T0).fire?.kind, "passed");
 });
 

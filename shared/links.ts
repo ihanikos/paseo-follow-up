@@ -1,5 +1,5 @@
 import { changeLabel, refsNamed, type Change } from "./change-refs";
-import { GITHUB_KEY_IN_TEXT, prUrl, REF_SOURCE } from "./forge";
+import { GITHUB_KEY_IN_TEXT, prOfUrl, prUrl, REF_SOURCE, refOf } from "./forge";
 /**
  * Links inside text an agent or the developer wrote (a question, a brief, a task's evidence, a Done summary). Pure, so
  * every surface and the tests share one rule; client/rich-text.tsx renders the result. No markdown: only bare
@@ -70,3 +70,12 @@ export function linkify(input: string, prs?: KnownPrs): TextRun[] {
 
 /** Whether the text has anything to link, so a surface can skip the extra elements when it doesn't. */
 export const hasLinks = (text: string | null | undefined, prs?: KnownPrs) => !!text && linkify(text, prs).some(r => r.url);
+
+/**
+ * A pasted PR URL as its short link, "#123" ("!123" on GitLab), in the Markdown RichText draws. A link that is already
+ * Markdown keeps its words and address; only words that are themselves the PR's URL become its short name.
+ */
+export const shortPrLinks = (text: string) => text.replace(/\[([^\][]*)\](\([^\s()]*\))|https?:\/\/[^\s<>"'`[\](),]*[\w/]/gi, (all: string, words?: string, to?: string) => {
+  const p = /\s/.test(words ?? "") ? null : prOfUrl(words ?? all);
+  return p ? `[${refOf(p.repo, p.number)}]${to ?? `(${all})`}` : all;
+});

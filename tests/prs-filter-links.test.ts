@@ -75,6 +75,34 @@ test("a-link-holds-any-words: a card's inline runs read a linked image as its li
   assert.ok(runs.length > 0 && runs.every(r => r.url === URL_), JSON.stringify(runs));
 });
 
+/**
+ * Twice the text takes about twice the reads of it (a walk per marker takes four times as many). The reads are counted,
+ * never timed: a time limit fails on a slow runner, and the count is the same on any machine. A search (indexOf,
+ * lastIndexOf, includes) counts every character it scans. Not counted: what a regular expression scans, and work on a
+ * slice of the text (a slice is one read), so a slice and a regex per marker would pass here.
+ */
+function parsesInLinearReads(marker: string) {
+  const reads = (n: number) => {
+    const source = marker.repeat(n); let count = 0;
+    const searches: Record<string, unknown> = {
+      indexOf(find: string, from = 0) { const at = source.indexOf(find, from); count += Math.max(0, (at < 0 ? source.length : at + find.length) - from); return at; },
+      lastIndexOf(find: string, from = source.length) { const at = source.lastIndexOf(find, from); count += Math.max(0, Math.min(from + find.length, source.length) - Math.max(at, 0)); return at; },
+      includes(find: string, from = 0) { return (searches.indexOf as typeof source.indexOf)(find, from) >= 0; },
+    };
+    const text = new Proxy(new String(source), { get(target, key) {
+      count++;
+      if (typeof key === "string" && Object.hasOwn(searches, key)) return searches[key];
+      const value: unknown = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    } });
+    parseInline(text as unknown as string);
+    return count;
+  };
+  const [once, twice] = [reads(1_000), reads(2_000)];
+  assert.ok(once >= 1_000, `the parse read the counted text: ${once}`);
+  assert.ok(twice < once * 2.5, `unclosed ${JSON.stringify(marker)} parses in linear time: ${once} reads for 1,000, ${twice} for 2,000`);
+}
+
 test("a-link-holds-any-words: nested emphasis reads as GitHub reads it (bold in italic, italic in bold, *** and ___ runs)", () => {
   const table: [string, { text: string; bold?: true; italic?: true }[]][] = [
     ["Made with *help from **Quill***", [{ text: "Made with " }, { text: "help from ", italic: true }, { text: "Quill", bold: true, italic: true }]],
@@ -89,15 +117,15 @@ test("a-link-holds-any-words: nested emphasis reads as GitHub reads it (bold in 
   for (const [md, want] of table) assert.deepEqual(parseInline(md), want, md);
   // What doesn't close still reads as typed, and a long run of openers stays fast (one scan each).
   assert.equal(parseInline("*a **b").map(s => s.text).join(""), "*a **b");
-  // Unclosed openers cost one walk in all: 8,000 of them (quadratic took 4.5 s, linear ~30 ms), with room for a busy machine.
-  for (const m of ["*a ", "**a ", "_a ", "~~a "]) { const t0 = Date.now(); parseInline(m.repeat(8000)); assert.ok(Date.now() - t0 < 1000, `unclosed ${m.trim()} markers are linear: ${Date.now() - t0} ms`); }
+  // Unclosed openers cost one walk in all, never one per opener (8,000 of them once took 4.5 s).
+  for (const m of ["*a ", "**a ", "_a ", "~~a "]) parsesInLinearReads(m);
 });
 
 test("422: unmatched link brackets parse in linear time, and an inner link still balances", () => {
   // Each `[` used to walk the rest of the text looking for its `]`: 32,000 of them took ~5e8 steps.
   for (const m of ["[", "[a ", "[`x` ", "**label** ["]) {
-    const t0 = Date.now(); const spans = parseInline(m.repeat(32000));
-    assert.ok(Date.now() - t0 < 1000, `unmatched ${JSON.stringify(m)} brackets are linear: ${Date.now() - t0} ms`);
+    parsesInLinearReads(m);
+    const spans = parseInline(m.repeat(32000));
     if (!m.includes("*")) assert.equal(spans.map(s => s.text).join(""), m.replace(/`/g, "").repeat(32000).replace(/`/g, ""));
   }
   // An outer `[` that never closes leaves the inner link whole.

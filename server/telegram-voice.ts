@@ -93,9 +93,10 @@ export class DecoderPool {
   }
 }
 
-/** Imported only here, on the first voice note. */
+/** Imported only here, on the first voice note: opus-decoder, built as ASCII by scripts/vendor-ascii.mjs (invariant 1024). */
 async function defaultDecoder(channels: number): Promise<OpusDecoder> {
-  const { OpusDecoder } = await import("opus-decoder");
+  // @ts-expect-error: built JavaScript, no types
+  const { OpusDecoder } = await import("./vendored/opus-decoder.cjs");
   return new OpusDecoder({ channels, sampleRate: SAMPLE_RATE, preSkip: 0 }) as unknown as OpusDecoder;
 }
 

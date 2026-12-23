@@ -6,5 +6,10 @@
    again, an install's read-back) asks `fresh`; nothing calls the daemon's list methods anywhere else in the worker.
    2026-12-15: four callers read the plugin list on their own and the Progress owner check did so once a minute, ~1
    `plugin.list` a minute, so idle readings sat at the budget's edge (1.8, 2.0) and a client-only PR failed at 2.4.
+   Background work that reads the lists during a pass (Summaries) takes the rows in memory (`DaemonDirectory.recent`),
+   never the re-read a dirty mark owes: the engine tick does that one, after the burst. A pass with more agents
+   to confirm than the agent list has pages takes that list alone, once (`confirmTogether`). 2026-12-22: Summaries re-read
+   mid-burst while their failed jobs made workspaces, so one burst cost two full reads (14 requests in 6.7 minutes
+   instead of 8, over the budget at 2.2 a minute).
    Guarded by `tests/idle-requests.test.ts` (30 simulated idle minutes of the worker's readers counted per request
-   type, and a sweep of the worker's sources for list reads outside their owner) and `test:scale`.
+   type, a Summaries pass whose jobs make workspaces, and a sweep of the worker's sources for list reads outside their owner) and `test:scale`.

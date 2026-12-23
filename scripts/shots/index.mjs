@@ -7,7 +7,8 @@
 //   traits    shared setup it needs from scripts/screenshots.mjs, read through wants(trait): "pr-stats" (PR stats
 //             seeded), "prs-api" (the Pull requests page's fake GitHub API), "fixture-owners", "linear-new-issues",
 //             "compass-claude", "fake-cgroup", "seed-audit-billing-email", "reviewer-ravi", "repo-ops",
-//             "needs-you-states", "pick-notes-states", "overseer-provider". A list applies to every name; an object
+//             "needs-you-states", "pick-notes-states", "overseer-provider", "claude-labels" (the fixture provider
+//             reads Claude · Opus 5.6, for a public picture). A list applies to every name; an object
 //             ({ name: [traits] }) gives each name its own
 //   paseo     optional: the lowest Paseo CLI minor it needs (16 for a scene that opens Paseo's sidebar view); the
 //             preflight refuses an older CLI instead of letting its shots time out

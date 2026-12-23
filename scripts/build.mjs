@@ -54,6 +54,13 @@ const settingsIndex = await import("./settings-index.mjs").catch(() => null);
   catch (error) { if (standIn) dropStandIn(); throw new Error(`scripts/build.mjs: scripts/list-fingerprint.ts failed:\n${String(error.stderr ?? error.message)}`); }
   else needs("shared/list-fingerprint.ts", "tsx (a dev dependency)");
 }
+// The runtime dependencies the worker bundles, as pure ASCII (scripts/vendor-ascii.mjs, invariant 1024): needs esbuild, a
+// dev dependency, so an install from the npm package (which ships server/vendored/ already built) skips it.
+{
+  let esbuild = true; try { import.meta.resolve("esbuild"); } catch { esbuild = false; }
+  const vendor = await import("./vendor-ascii.mjs").catch(() => null);
+  if (vendor && esbuild) await vendor.vendorAscii(); else needs("server/vendored/opus-decoder.cjs", "esbuild (a dev dependency)");
+}
 // The invariants' index (scripts/invariants.mjs): generated, not committed, so a new clone or worktree gets it at install.
 // The npm package ships no invariants/, and the script skips a missing folder.
 await import("./invariants.mjs").then(m => m.writeIndex()).catch(() => null);

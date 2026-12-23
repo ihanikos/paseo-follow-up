@@ -110,7 +110,7 @@ export class Deployments {
   /**
    * A Cloud Run revision is immutable: its image (so its commit) never changes. Once a revision has been read ready,
    * its commit is reused, so a fleet read costs one services list instead of one read per serving revision as well
-   * (cpu-load REPORT.md §5: 6 gcloud calls a minute). Failures and unready revisions aren't cached.
+   * (cpu-load REPORT.md section 5: 6 gcloud calls a minute). Failures and unready revisions aren't cached.
    */
   private revisionCommit(name: string, region: string, config: DeployConfig): Promise<string> {
     const key = `${config.gcpProject}/${region}/${name}`; const cached = this.revisions.get(key); if (cached) return cached;

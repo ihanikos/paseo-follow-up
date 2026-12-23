@@ -593,6 +593,7 @@ const RAW_ERROR_ALLOWED: [file: RegExp, receivers: string[], line: RegExp | null
   [/^(shared\/(home|brief|turn|created|ask|history|linked-extract|pr-stats-page)|server\/(local-titles|spec|submissions|turn-timeline|turn-events|codex-hooks))\.ts$/, ["it", "s", "v", "item", "card", "message", "page"], null, "a turn's or tool call's error, a stats sync"],
   [/^shared\/nobody\.ts$/, ["lastRead"], null, "Compass's last read"],
   [/^server\/source-hosts\.ts$/, ["s", "res"], null, "the agent reader's stream and its round's results: a Claude turn's own error"],
+  [/^server\/ask\.ts$/, ["v", "planned", "g", "s"], null, "Ask: a call's validation, its plan or a lookup of a source, never a PR"],
   [/^(server|shared)\/source-setup\.ts$/, ["p", "check", "o"], null, "setup by conversation: a source's probe, check or read, never a PR"],
   [/^server\/secret-requests\.ts$/, ["checked", "valid"], null, "a secret's name or value check (the kit's validate), in the error naming the secret, never a PR"],
   [/^server\/secret-gives\.ts$/, ["valid"], null, "a given secret's value check (the kit's validate), in the error naming the secret, never a PR"],

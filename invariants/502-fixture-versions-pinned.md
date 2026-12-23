@@ -5,6 +5,8 @@
    `@beta`; once that was 2.9.0-beta.2, already under the new id, the check failed on main before reaching the move.
    The same day `test:move:registry` failed because it read only the tools an agent lists, while since invariant 139
    `retry_move` is reached through `find_action`/`run_action`; a check counts what an agent can use, listed or not.
+   One exception, named in the test: `check-job-tools.mjs --newest`, run by hand before a release, tests the newest
+   CLIs on purpose; CI runs it pinned.
    Guarded by `tests/fixture-versions-pinned.test.ts` (a scan of `scripts/`). Once pinned, the check found a product
    bug: the move's rollback read its enable's reply, so an old id running again after a dropped connection logged
    `move-rollback-failed`; it is now judged by the plugin list (`a-rollback-is-judged-by-the-plugin-list`, `runMove`

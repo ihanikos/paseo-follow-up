@@ -16,10 +16,12 @@ import type { Workspace } from "../shared/model";
 import { messageSender, senderLabel, workItems } from "../shared/message-sender";
 import type { AiJobs } from "./ai-jobs";
 import { githubApi, type GithubApi } from "./github-api";
-import { isLoaded, type LoadSignals } from "../shared/agent-load";
+import { isLoaded, LIVE_STATUSES, type LoadSignals } from "../shared/agent-load";
 import { cacheAge } from "../shared/cache-age";
 import { forgeOf, gitlabMrApi, gitlabParts, prKeyUrl } from "../shared/forge";
 import type { GlabApi } from "./gitlab";
+import type { withDaemon } from "./daemon";
+import type { DaemonDirectory } from "./directory";
 
 
 /** Bounds on what goes into one overview prompt. */
@@ -102,10 +104,12 @@ type TimelineItem = { type?: string; text?: string; name?: string; title?: strin
 export type HistorySource = "live" | "transcript" | "none";
 export type AboutContext = {
   /**
-   * The root agent's first developer messages and last items (oldest first). Live timeline only when the agent is
-   * loaded; otherwise its provider transcript on disk; otherwise nothing (the goal and PR titles stand in).
+   * The root agent's first developer messages and last items (oldest first), from its live timeline or its provider
+   * transcript on disk (`summaryHistory`); otherwise nothing (the goal and PR titles stand in).
    */
   history(agentId: string, limit: number): Promise<{ first: string[]; items: readonly unknown[]; source: HistorySource }>;
+  /** Before a pass reads these agents' histories one after another: what can be asked once for all of them (`confirmTogether`). */
+  prepare?(agentIds: readonly string[]): Promise<void>;
   /** Titles of agents the root agent launched. */
   subagents(agentId: string): Promise<string[]>;
 };
@@ -117,6 +121,46 @@ export async function rootHistory(snapshot: LoadSignals | null | undefined, time
   if (isLoaded(snapshot)) return { first: [], items: await timeline(), source: "live" };
   const saved = await disk().catch(() => null);
   return saved ? { ...saved, source: "transcript" } : { first: [], items: [], source: "none" };
+}
+
+export type AgentMeta = { id: string; title: string | null; parent: string | null };
+/**
+ * Agent metadata only, from the one shared agent list (invariant 501): it never loads an agent, and it holds the
+ * agents of a workspace with no project, which the plugin API leaves out. `recent`, never `read`: a pass asks several
+ * times per workspace while its own jobs mark the directory dirty.
+ */
+export const agentsMeta = async (directory: Pick<DaemonDirectory, "recent">): Promise<Map<string, AgentMeta>> => new Map((await directory.recent()).agents.map(({ agent: a }): [string, AgentMeta] =>
+  [a.id, { id: a.id, title: a.title ?? null, parent: a.labels?.["paseo.parent-agent-id"] ?? null }]));
+
+/**
+ * One agent's history for a Summary. A running agent is read live. Any other is read from its transcript on disk, which
+ * costs no request and can't load it. With none there, the live history only once Paseo confirms the agent is loaded:
+ * the shared list can say so for up to ten minutes after Paseo unloaded it, and that read would load it again
+ * (invariant 1). Not loaded, or no answer: nothing.
+ */
+export async function summaryHistory(agentId: string, d: {
+  directory: Pick<DaemonDirectory, "recent" | "confirmLoaded">; connect: typeof withDaemon;
+  timeline: () => Promise<readonly unknown[]>; disk: () => Promise<{ first: string[]; items: readonly unknown[] } | null>;
+}): ReturnType<typeof rootHistory> {
+  const row = (await d.directory.recent()).agents.find(r => r.agent.id === agentId)?.agent;
+  const running = !!row && LIVE_STATUSES.includes(row.status);
+  const saved = running ? null : await d.disk().catch(() => null);
+  if (saved) return { ...saved, source: "transcript" };
+  const agent = row && isLoaded(row) ? await d.connect(client => d.directory.confirmLoaded(client, row)).catch(() => null) : null;
+  return rootHistory(agent, d.timeline, running ? d.disk : async () => null);
+}
+
+/**
+ * `summaryHistory` asks Paseo about each idle agent the list calls loaded that has no transcript on disk. When one fresh
+ * agent list costs fewer requests than those, a pass takes it first, and `confirmLoaded` trusts it for the rest of the
+ * engine's tick. A pass that outlives the tick is asked again agent by agent.
+ */
+export async function confirmTogether(agentIds: readonly string[], d: { directory: Pick<DaemonDirectory, "recent" | "agentPages" | "listAgentsNow">; hasTranscript(agentId: string): Promise<boolean> }): Promise<void> {
+  const ids = new Set(agentIds);
+  let ask = 0;
+  for (const { agent } of (await d.directory.recent()).agents)
+    if (ids.has(agent.id) && isLoaded(agent) && !LIVE_STATUSES.includes(agent.status) && !await d.hasTranscript(agent.id)) ask++;
+  if (d.directory.agentPages() < ask) await d.directory.listAgentsNow();
 }
 
 export type AboutInputs = {
@@ -349,6 +393,7 @@ export class AboutService {
     if (!ctx) return { started: 0, skipped: "no-session" };
     const cap = (await this.role()).dailyCap ?? DAILY_BACKGROUND_CAP;
     let started = 0;
+    if (ctx.prepare && !await this.paced()) await ctx.prepare(await this.nextAgents(workspaceIds, cap)).catch(() => undefined);
     for (const id of workspaceIds) {
       if (this.inflight.has(id)) continue;
       // Paced (invariant 203): at most SUMMARIES_PER_HOUR ahead of time, and nothing past the hour's ceiling, so a fresh
@@ -372,15 +417,38 @@ export class AboutService {
     return { started, skipped: null };
   }
 
+  /** The main agents whose history a pass over these workspaces reads before its hour's pace or daily cap stops it. */
+  private async nextAgents(workspaceIds: readonly string[], cap: number): Promise<string[]> {
+    const file = await this.deps.store.read(), agents: string[] = [];
+    if (!dailyBudget(file.daily, this.now(), cap).allowed) return agents;
+    // A workspace with no Summary yet takes one of the hour's; one with an old Summary is mostly read and left as it is.
+    let left = SUMMARIES_PER_HOUR - await this.lastHour();
+    for (const id of workspaceIds) {
+      if (left <= 0) break;
+      const w = this.inflight.has(id) ? null : await this.deps.workspace(id);
+      const prior = currentSummary(file.entries[id]);
+      if (!w || prior && this.now() - Date.parse(prior.generatedAt) < ABOUT_TTL_MS) continue;
+      agents.push(w.mainAgentId);
+      if (!prior) left--;
+    }
+    return agents;
+  }
+
   private async role() {
     const fallback = { provider: "claude", model: "haiku", thinking: null, dailyCap: DAILY_BACKGROUND_CAP, maxPromptChars: LIMITS.promptChars };
     return this.deps.role ? await this.deps.role().catch(() => fallback) : fallback;
   }
 
+  /** Background Summaries started in the last hour. */
+  private async lastHour(): Promise<number> {
+    const { record } = this.deps.jobs as Partial<Pick<AiJobs, "record">>;
+    return record ? record.countLastHour(r => r.kind === "job" && r.name === "about" && r.trigger === "background") : 0;
+  }
+
   /** Why a background Summary can't start this hour: the per-hour pace, the ceiling or the account's usage; null: it can. */
   private async paced(): Promise<string | null> {
-    const jobs = this.deps.jobs as Partial<Pick<AiJobs, "room" | "record">>;
-    if (jobs.record && await jobs.record.countLastHour(r => r.kind === "job" && r.name === "about" && r.trigger === "background") >= SUMMARIES_PER_HOUR) return "paced";
+    const jobs = this.deps.jobs as Partial<Pick<AiJobs, "room">>;
+    if (await this.lastHour() >= SUMMARIES_PER_HOUR) return "paced";
     const room = jobs.room ? await jobs.room() : "ok";
     return room === "ok" ? null : room;
   }

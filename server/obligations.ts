@@ -179,8 +179,14 @@ function applyUpdate(w: Workspace, input: Update): Obligation {
   // coordination: every write stamps the task, so a quiet hand-off counts from the last word on it.
   Object.assign(record, { updatedAt: new Date(now).toISOString() });
   if (existing) {
+    const before = existing.revision;
     const reopened = ["done", "waived", "blocked"].includes(existing.status) && ["pending", "waiting"].includes(status);
     if (reopened || existing.title !== title || JSON.stringify(existing.afterPrs) !== JSON.stringify(afterPrs) || existing.dependencyStage !== stage || JSON.stringify(existing.communication) !== JSON.stringify(destination) || JSON.stringify(existing.trigger) !== JSON.stringify(trigger) || existing.enable_follow_up !== followUp || (existing.ask ?? "") !== (ask ?? "") || existing.need !== needWithCommand || existing.recheckAt !== recheckAt) existing.revision++;
+    // a-task-s-card-keeps-its-title: a new name isn't a new ask, so the card the developer answered or dismissed still
+    // stands for it and doesn't come back as a new one.
+    if (ask && existing.status === "blocked" && existing.ask === ask && existing.title !== title) {
+      for (const q of w.questions) if (q.taskId === existing.id && q.taskRevision === before && q.question === ask) q.taskRevision = existing.revision;
+    }
     // A changed ask is a new decision: what covered the old one doesn't cover it (syncTaskQuestions looks again).
     if ((existing.ask ?? "") !== (ask ?? "")) delete existing.coveredBy;
     Object.assign(existing, record);

@@ -2,7 +2,11 @@
 // whose agents are idle read "Finished" and join Ready to archive beside a declared Done; the strip's "to archive"
 // filter shows the header's Archive N, one press opens its confirm, and the last shot archives them (Paseo's own
 // archive, no agent woken). Quiet's other rows say why each stays. Desktop and phone, light and dark. The seed's
-// project folders aren't git checkouts, so the git read is clean. All data fictional.
+// project folders aren't git checkouts, so the git read is clean. All data fictional. The release notes show
+// `finish-confirm-1440-light`, so Today beside it has a morning's news and the Assistant's model reads as a real one.
+import { drawnHeadline } from "../ui-home.mjs";
+import { seedMorning } from "./assistant-frame.mjs";
+
 let kit;
 const rpc = (name, input) => ({ rpc: name, input });
 const msg = text => ({ item: { type: "assistant_message", text } });
@@ -17,16 +21,17 @@ const STAYS = { key: "finish-invoices", title: "Invoice CSV", number: 9413, prom
 export default {
   names: ["finish-flow"],
   review: true,
+  traits: ["claude-labels"],
   init: k => { kit = k; },
   pulls: () => Object.fromEntries([...FINISHED, STAYS].map(f => [f.number, { title: f.pr, state: "MERGED", author: "dana", checks: [ok("lint"), ok("test")] }])),
   states: () => [...FINISHED, STAYS].map((f, i) => ({ key: f.key, title: f.title, minute: 190 + i, prompt: f.prompt, flag: false,
     steps: [rpc("follow.enroll", { goal: f.prompt }), rpc("follow.register-pr", { repo: "example/app", number: f.number, stack: f.title }),
       ...(f.task ? [rpc("follow.obligation", { title: f.task, status: "pending" })] : []),
       msg(`Merged example/app#${f.number}.`)] })),
-  run: ({ shoot, call, seeded }) => shots({ shoot, call, seeded }),
+  run: ({ shoot, call, seeded, home }) => shots({ shoot, call, seeded, home }),
 };
 
-async function shots({ shoot, call, seeded }) {
+async function shots({ shoot, call, seeded, home }) {
   const { DESKTOP, PHONE, openHome, until } = kit;
   // Their agents' finished turns are news first (Updates): the developer reads them, then the rows are Finished.
   const agents = [...FINISHED, STAYS].map(f => seeded.workspaces.find(x => x.key === f.key)?.agentId).filter(Boolean);
@@ -39,6 +44,13 @@ async function shots({ shoot, call, seeded }) {
     console.error("[finish-flow]", JSON.stringify(r.workspaces?.map(w => [w.title, w.readyToArchive, w.line]) ?? r));
     throw error;
   });
+  // The day's first message comes from GitHub and the workspaces alone (no source reads, no model); the morning replaces it.
+  await call("follow.set-feature", { id: "compass", on: false });
+  const day = await call("follow.regenerate-day", {});
+  if (!["started", "running"].includes(day.state)) throw new Error(`regenerate-day answered ${day.state}`);
+  let first;
+  await until("the day's first message", async () => { first = await call("follow.daily-message", {}); return !first.running && !!first.message; }, { tries: 240, every: 250 });
+  const morning = await seedMorning({ kit, call, home, now: Date.parse(first.message.createdAt) + 30_000 });
   const sideways = async (page, n) => { if (await page.evaluate(() => document.documentElement.scrollWidth) > page.viewportSize().width) throw new Error(`${n} scrolls sideways`); };
   const toArchive = async page => {
     await openHome(page);
@@ -52,6 +64,9 @@ async function shots({ shoot, call, seeded }) {
     await toArchive(page);
     await page.getByTestId("follow-up-archive-all").filter({ visible: true }).first().click();
     await page.getByTestId("follow-up-archive-all-confirm").filter({ visible: true }).first().waitFor();
+    if (page.viewportSize().width >= DESKTOP.width) await page.getByText(drawnHeadline(morning.headline)).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    // A public picture never names the harness's provider.
+    if (/test agent|followup-fixture/i.test(await page.evaluate(() => document.body.innerText))) throw new Error("the picture shows the fixture provider's name");
     await page.waitForTimeout(300);
   };
   const quiet = async page => {

@@ -157,6 +157,26 @@ test("question_settings and set_question_mode: the questions document Settings w
   assert.ok(PLANNED_TOOLS.includes("set_question_mode" as never) && READ_ONLY_TOOLS.includes("question_settings" as never));
 });
 
+test("set_question_mode hides the Still needed? row and shows it again, planned like the setting (invariant 1165.3)", async () => {
+  let doc = { revision: "q1", values: { mode: "stop", still_needed_after: "30d" } as Record<string, unknown> };
+  const f = rpcFixture({ questions: { read: async () => doc, write: async (_: string, values: Record<string, unknown>) => { doc = { revision: `${doc.revision}+`, values }; return { status: "saved" }; } } } as Partial<AgentActionDeps>);
+  const set = async (args: Record<string, unknown>) => { const before = doc; const plan = await f.agent.run("a", "set_question_mode", args) as { planId: string }; assert.ok(plan.planId); assert.equal(doc, before, "a plan writes nothing"); await f.agent.run("a", "set_question_mode", { confirm: true, planId: plan.planId }); };
+  const until = async () => (await f.agent.run("a", "question_settings", {}) as { still_needed_hidden_until: string | null }).still_needed_hidden_until;
+  assert.equal(await until(), null);
+  await set({ still_needed_hide: "2w" });
+  const days = (Date.parse((await until())!) - Date.now()) / 86_400_000;
+  assert.ok(days > 13.9 && days <= 14, `${days} days`); assert.equal(doc.values.still_needed_after, "30d"); assert.equal(doc.values.mode, "stop");
+  await set({ still_needed_hide: "show" }); assert.equal(await until(), null);
+  await set({ still_needed_hide: "2w" }); await set({ still_needed_after: "7d" });
+  assert.equal(await until(), null, "a new period shows the row again");
+  // Hidden by the developer between an agent's plan and its confirm: the new period still shows the row.
+  const plan = await f.agent.run("a", "set_question_mode", { still_needed_after: "14d" }) as { planId: string; changes: { key: string }[] };
+  assert.deepEqual(plan.changes.map(c => c.key), ["still_needed_after"]);
+  doc = { revision: "q9", values: { ...doc.values, still_needed_hidden_until: new Date(Date.now() + 86_400_000).toISOString() } };
+  await f.agent.run("a", "set_question_mode", { confirm: true, planId: plan.planId });
+  assert.equal(await until(), null); assert.equal(doc.values.still_needed_after, "14d");
+});
+
 test("set_display: the one sidebar row is a planned Display switch, and display_settings reads it on by default", async () => {
   const f = rpcFixture();
   const read = await f.agent.run("a", "display_settings", {}) as { values: Record<string, unknown> };

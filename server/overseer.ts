@@ -1,4 +1,5 @@
 import { clipText } from "../shared/clip-text";
+import { picksOwnMode, withoutFacts, type HelperLaunch } from "../shared/launch-mode";
 import { workspaceName } from "../shared/workspace-name";
 import { writeFileAtomic } from "./atomic-write";
 import { CARD_CLICKS_MAX, clickLine, type CardClick } from "../shared/card-prs";
@@ -103,6 +104,8 @@ export type OverseerDeps = {
    * contributor). Absent (tests of the plain forward), every send is a plain forward.
    */
   relay?(input: { agentId: string; ask: string; origin: RelayOrigin | null }): Promise<{ id: string } | { refused: string }>;
+  /** The permission part of an agent's launch config (shared/launch-mode.ts), from Paseo's catalog and config. */
+  launch?: HelperLaunch;
   /** The "overseer" role from Settings -> Agents. Default: Claude, newest Opus, bypass. */
   agent?: () => Promise<OverseerAgentSetting>;
   /** Harness override ("provider/model", from FOLLOW_UP_OVERSEER_PROVIDER): wins over the setting. */
@@ -266,7 +269,7 @@ export class Overseer {
       const workspace = await paseo.workspaces.create({ title: OVERSEER_TITLE, source: { kind: "directory", path: home } });
       const chosen = await this.chosen(paseo);
       const agent = await workspace.agents.create({
-        config: { provider: chosen.provider, ...(chosen.mode ? { modeId: chosen.mode } : {}), ...(chosen.thinking ? { thinkingOptionId: chosen.thinking } : {}), systemPrompt: overseerPrompt },
+        config: { provider: chosen.provider, ...await this.launch(chosen.provider, chosen.mode), ...(chosen.thinking ? { thinkingOptionId: chosen.thinking } : {}), systemPrompt: overseerPrompt },
         title: OVERSEER_TITLE, labels: { [OVERSEER_LABEL]: "1" },
         ...(handoff ? { prompt: `Handoff from the previous Assistant, ${why}. Its last steps:\n${handoff}\n\nNothing to do until the developer writes. Reply "Ready." only.` } : {}),
       });
@@ -318,6 +321,7 @@ export class Overseer {
     const provider = s.model ? `${s.provider}/${s.model}` : s.provider === "claude" ? await providerModel(paseo, "claude", /opus/i) : await providerModel(paseo, s.provider);
     return { provider, mode: s.mode, thinking: s.thinking, key: settingKey(s) };
   }
+  private get launch(): HelperLaunch { return this.d.launch ?? withoutFacts; }
   private async setting(): Promise<OverseerAgentSetting> {
     return (await this.d.agent?.().catch(() => null)) ?? DEFAULT_OVERSEER_AGENT;
   }
@@ -759,7 +763,7 @@ export class Overseer {
       // start_workspace's own pick (provider, model, thinking) wins over it.
       const providerId = own?.pick.provider ?? fallback;
       const selection = own?.pick.model ? `${providerId}/${own.pick.model}` : await providerModel(paseo, providerId);
-      const agent = await w.agents.create({ config: { provider: selection, ...(providerId === "claude" ? { modeId: "bypassPermissions" } : {}), ...(own?.pick.thinking ? { thinkingOptionId: own.pick.thinking } : {}) }, title, prompt: plan.firstMessage });
+      const agent = await w.agents.create({ config: { provider: selection, ...await this.launch(providerId, providerId === "claude" ? "bypassPermissions" : picksOwnMode(providerId) ? null : own?.pick.mode), ...(own?.pick.thinking ? { thinkingOptionId: own.pick.thinking } : {}) }, title, prompt: plan.firstMessage });
       const origin = args.pr === false ? await this.relayOrigin(paseo, s.agentId!) : null;
       if (args.pr === false) await this.d.handoffs?.started({ workspaceId: w.id, agentId: agent.id, title, origin }).catch(() => undefined);
       return { started: true, workspaceId: w.id, agentId: agent.id, title, branch, ...(args.pr === false ? { note: handoffNote(title, origin) } : {}) };

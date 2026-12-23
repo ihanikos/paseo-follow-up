@@ -8,7 +8,7 @@ import { AccessibilityInfo, Platform, View, type LayoutChangeEvent } from "react
 import { useRoutedRpc as useRpc } from "./fleet";
 import { Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { markPrsShown, notePrsNoun, PRS_KEY } from "./prs-entry";
+import { markPrsShown, newestPrs, notePrsNoun, PRS_KEY } from "./prs-entry";
 import { useFeatureOn } from "./features";
 import { Pressable, Text } from "./text";
 import { RepoMenu, type RepoChoice } from "./repo-menu";
@@ -34,12 +34,13 @@ import { Field } from "./field";
 import { QueryField } from "./home-chrome";
 import { RowMenu, useRowMenuTrigger, type DomNode, type MenuAnchor, type RowMenuOpen } from "./row-menu";
 import { copyPrLink, copyStack, runPrAction, runSectionAction } from "./row-actions";
+import { realPrError } from "../shared/pr-error";
 import { applySectionOp, checkSection, filtersChanged, SECTION_WORDS, sectionMenu, sectionTally, type SectionOp } from "../shared/pr-sections";
 import { Modal } from "@getpaseo/plugin/client/ui";
 import { DialogFrame } from "./dialog-frame";
 import { dismissToast, pushToast, runAction, updateToast } from "./toast-store";
 import { ToastHost } from "./toasts";
-import { UNDO_MS, UNDO_WAIT_MS, batchResults, queuedOutcomes, undoFlow, type BatchResult } from "../shared/pr-undo";
+import { UNDO_MS, UNDO_WAIT_MS, batchResults, doneWords, queuedOutcomes, undoFlow, type BatchResult } from "../shared/pr-undo";
 import { openNew } from "./new";
 import { reviewerSettingsKey } from "./reviewers";
 import { setReviewerConfig } from "../shared/reviewers";
@@ -67,7 +68,7 @@ import {
   editLink,
   rowLabel, CUSTOM_MAX, SORTS, statusGlyphs, threadsTone, threadsWords, type Action, type BatchKind, type Column, type Glyph, type Inbox, type InboxPr,
   type Outcome, type PageNoun, type PrInboxView, type PrSections, type Row, type Section, type SectionPref, type Tone,
-  refuseWhy,
+  offerOf, refuseWhy,
   compactRef, rowSubLine, threadsShort, wideLayout, slackBefore, reviewerName, linkedRow,
 } from "../shared/pr-inbox";
 import { STABLE_GUTTER } from "./scroll-gutter";
@@ -125,7 +126,7 @@ export function toOutcome(key: string, o: PrInboxView["outcomes"][string]): Outc
   const action = OUTCOME_ACTION[o.action];
   if (!action) return null;
   if (o.state === "running") return { action, phase: "running" };
-  if (o.state === "submitted") return { action, phase: "done", ...(o.queued ? { queued: true } : {}) };
+  if (o.state === "submitted") return { action, phase: "done", ...(o.queued ? { queued: true } : {}), ...(o.requested ? { requested: true } : {}) };
   return { action, phase: "failed", reason: o.result || (o.state === "uncertain" ? `${changeNoun([parsePrKey(key)?.repo ?? ""]).site} didn't confirm it` : undefined), ...(o.state === "uncertain" ? { unconfirmed: true } : {}) };
 }
 
@@ -139,7 +140,7 @@ function useInboxRead(on: boolean, fleet: PrsFleet | null = null) {
   useEffect(() => onKeptPrs(() => late(n => n + 1)), []);
   const kept = on ? keptPrs(hosts) : null;
   // The worker never waits on GitHub: while its search runs (`reading`) the page reads again shortly.
-  const q = useQuery({ queryKey: prsPageKey(PRS_KEY, fleet), queryFn: () => read({}), enabled: on, refetchInterval: q => prsRefetchMs(q.state.data), refetchIntervalInBackground: false, staleTime: 30_000, placeholderData: prev => prev ?? kept ?? undefined });
+  const q = useQuery({ queryKey: prsPageKey(PRS_KEY, fleet), queryFn: () => read({}), enabled: on, structuralSharing: newestPrs, refetchInterval: q => prsRefetchMs(q.state.data), refetchIntervalInBackground: false, staleTime: 30_000, placeholderData: prev => prev ?? kept ?? undefined });
   useEffect(() => { if (q.data && !q.isPlaceholderData) notePrsRead(hosts, q.data); }, [q.data, q.isPlaceholderData, hosts]);
   // A worker still on its first read answers with nothing yet: the kept list stays up until a read that finished.
   const data = kept && q.data && q.data.at === null && q.data.reading ? kept : q.data;
@@ -220,7 +221,9 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet }: PrsPageProp
   /** Where a range select (⇧J/K, ⇧click) started, and what was selected then. */
   const range = useRef<{ anchor: string; base: string[] } | null>(null);
   const rootRef = useRef<View>(null);
-  const v = query.data;
+  /** Section edits made on the kept list: drawn at once, saved once the server's read lands. */
+  const [heldOps, setHeldOps] = useState<readonly SectionOp[]>([]);
+  const v = useMemo(() => query.data && heldOps.length ? { ...query.data, sections: heldOps.reduce(tryOp, query.data.sections) } : query.data, [query.data, heldOps]);
   const repo = view === "list" && chosenRepo && v && !v.prs.some(p => p.repo === chosenRepo) ? null : chosenRepo;
   // "/" searches the page (invariant 379): every section keeps its matches, in place, and its count follows.
   const [search, setSearch] = useState(""); const [searching, setSearching] = useState(false);
@@ -252,14 +255,13 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet }: PrsPageProp
   const navSections = useMemo(() => heldCounts(inbox.sections, steady.counts), [inbox.sections, steady.counts]);
   // The refused press's hint is drawn in the list's own bottom slot, never Paseo's top toast: that one covered the
   // page title and the List/Stats tabs (invariant 489).
-  const [movedAt, setMovedAt] = useState(0);
-  useEffect(() => { if (!movedAt) return; const t = setTimeout(() => setMovedAt(0), HINT_MS); return () => clearTimeout(t); }, [movedAt]);
-  const moves = useMoveGuard(placedRows(steady.sections, shownAll), () => { setRefusedKept(false); setMovedAt(n => n + 1); });
-  // The list kept from the last visit is drawn, never acted on (invariant 489): every action waits for the server's read.
+  const [hint, setHint] = useState<{ text: string } | null>(null);
+  useEffect(() => { if (!hint) return; const t = setTimeout(() => setHint(null), HINT_MS); return () => clearTimeout(t); }, [hint]);
+  const { guard, props: moveProps } = useMoveGuard(placedRows(steady.sections, shownAll), () => setHint({ text: tr("prs.steady.movedHint") }));
+  // The list kept from the last visit is drawn, never acted on (invariant 489): a press on it is held, drawn as pending,
+  // and runs once when the server's read lands, if its PR is as it was pressed (offerOf).
   const kept = query.kept;
-  const [refusedKept, setRefusedKept] = useState(false);
-  const refuseKept = () => { setRefusedKept(true); setMovedAt(n => n + 1); };
-  const guard = (key: string, run: () => void) => kept ? refuseKept() : moves.guard(key, run);
+  const held = useRef<{ action: BatchKind; keys: string[]; reviewers?: string[]; was: string[] }[]>([]);
   const setView = (next: PrInboxView) => cache.setQueryData(pageKey, next);
   const refresh = () => { setRefreshing(true); readFresh({ fresh: true }).then(setView, e => toast.error(errorText(e))).finally(() => setRefreshing(false)); };
   /** Runs one action on some PRs through follow.pr-batch: the rows read "Approving…" at once, then the server's outcome. */
@@ -276,8 +278,19 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet }: PrsPageProp
       if (r) { queued.current.delete(id); q.done(r); }
     }
   }, [v]);
+  /** A merge has no Undo toast, so it says itself what happened, in the server's words (merged, queued or requested). */
+  const sayMerged = (results: readonly BatchResult[]) => { const said = doneWords(results); if (said) pushToast("success", said); };
   const act = (action: BatchKind, keys: string[], reviewers?: string[], undoing = false) => {
-    if (kept) return refuseKept();
+    if (kept) {
+      const same = (h: { action: BatchKind; reviewers?: string[] }) => h.action === action && `${h.reviewers ?? ""}` === `${reviewers ?? ""}`;
+      // Another action on a PR that already has one held: which should win is the developer's to say, so neither is guessed.
+      if (held.current.some(h => !same(h) && h.keys.some(k => keys.includes(k)))) return setHint({ text: tr("prs.steady.keptHint") });
+      const mine = keys.filter(k => !held.current.some(h => h.keys.includes(k)));
+      held.current.push({ action, keys: mine, reviewers, was: mine.map(k => offerOf(action, k, read, reviewers)) });
+      const waits = OUTCOME_ACTION[action];
+      if (waits) setPending(p => ({ ...p, ...Object.fromEntries(mine.map(k => [k, { action: waits, phase: "running", held: true } as Outcome])) }));
+      return;
+    }
     if (action === "add_reviewers") for (const k of keys) { if (reviewers?.length) pickedLogins.current[k] = reviewers; else delete pickedLogins.current[k]; }
     const shown = OUTCOME_ACTION[action];
     if (shown) setPending(p => ({ ...p, ...Object.fromEntries(keys.map(k => [k, { action: shown, phase: "running" } as Outcome])) }));
@@ -297,6 +310,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet }: PrsPageProp
       if (r.batch && r.results.some(x => x.state === "running")) {
         queued.current.set(r.batch, { keys: r.results.map(x => x.key), boot: r.boot, at: Date.now(), done: results => {
           undo?.settle(results);
+          if (action === "merge") sayMerged(results);
           clear();
           // Unconfirmed stays on its row (warning, Check), never cleared to nothing: the worker's own outcome is gone (a
           // restart, or past its keep). A PR a later batch took over (no reason) shows that batch's own outcome.
@@ -313,6 +327,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet }: PrsPageProp
         return;
       }
       undo?.settle(r.results);
+      if (action === "merge") sayMerged(r.results);
       // The server's outcome (follow.pr-inbox `outcomes`) takes over from the local "running" once it's read.
       await cache.invalidateQueries({ queryKey: pageKey });
       clear();
@@ -342,16 +357,41 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet }: PrsPageProp
    * One section edit (invariant 375): the gear, Add section and a card's fold all send the whole new value through
    * follow.set-pr-sections, which set_pr_sections runs with plan → confirm. Shown at once; a refusal puts it back.
    */
-  const editSections = (op: SectionOp) => {
+  const editSections = (...ops: SectionOp[]) => {
     if (!v) return;
-    if (kept) return refuseKept();
     let next: PrSections;
-    try { next = applySectionOp(v.sections, op); } catch (e) { toast.error(errorText(e)); return; }
+    try { next = ops.reduce(applySectionOp, kept ? v.sections : query.data!.sections); } catch (e) { toast.error(errorText(e)); return; }
+    if (kept) return setHeldOps(o => [...o, ...ops]);
     setView({ ...v, sections: next });
     // A new or changed filter is searched on the next read, so read now: its section shows its count in seconds.
     saveSections(next).then(saved => { const now = cache.getQueryData<PrInboxView>(pageKey); if (now) setView({ ...now, sections: saved }); if (filtersChanged(v.sections, saved)) void cache.invalidateQueries({ queryKey: pageKey }); },
       e => { toast.error(errorText(e)); void cache.invalidateQueries({ queryKey: pageKey }); });
   };
+  // The server's read landed (or failed): what was pressed on the kept list runs now, once, or says why it didn't.
+  const dropHeld = () => { const any = held.current.length + heldOps.length > 0; held.current = []; if (any) toast.error(tr("prs.steady.heldFailed")); };
+  const leave = useRef(dropHeld); leave.current = dropHeld;
+  useEffect(() => () => leave.current(), []);
+  useEffect(() => {
+    const presses = held.current;
+    if (kept || !v && !query.error || !presses.length && !heldOps.length) return;
+    const drop = presses.flatMap(h => h.keys);
+    setPending(p => Object.fromEntries(Object.entries(p).filter(([k]) => !drop.includes(k))));
+    setHeldOps([]);
+    if (!v || realPrError(v.error) || v.waitUntil) return dropHeld();
+    held.current = [];
+    const changed: string[] = [];
+    for (const h of presses) {
+      const same = h.keys.filter((k, i) => offerOf(h.action, k, read, h.reviewers) === h.was[i]);
+      changed.push(...h.keys.filter(k => !same.includes(k)));
+      if (same.length) act(h.action, same, h.reviewers);
+    }
+    if (changed.length) {
+      const prs = changed.map(prRef).join(", "); const { noun } = inbox;
+      setHint({ text: drop.length === 1 ? tr("prs.steady.heldChanged", { pr: prs })
+        : changed.length === 1 ? tr("prs.steady.heldSkippedOne", { noun: noun.short, prs }) : tr("prs.steady.heldSkipped", { count: changed.length, noun: noun.shorts, prs }) });
+    }
+    if (heldOps.length) editSections(...heldOps);
+  }, [kept, v, query.error]);
   const savePref = (id: string, patch: SectionPref) => editSections({ op: "pref", id, patch });
   /** The gear open now: its section, where it opens (null: the phone's sheet) and where focus goes back. */
   const [gear, setGear] = useState<{ id: string; anchor: MenuAnchor; returnTo: DomNode | null } | null>(null);
@@ -383,7 +423,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet }: PrsPageProp
   const keyApprove = keyBatch("approve", targets, inbox, running);
   const ctx: RowCtx = {
     theme, compact, now, inbox, grouped, navSections, selected, outcomes, open, selecting: selecting || selected.length > 0, toggle, openRow, act, savePref, guard,
-    notice: <SteadyFloat theme={theme} hint={movedAt > 0} kept={refusedKept} waiting={0} apply={steady.apply} />,
+    notice: <SteadyFloat theme={theme} hint={hint?.text} waiting={0} apply={steady.apply} />,
     openGear: (id, anchor, returnTo) => setGear({ id, anchor: compact ? null : anchor, returnTo }), gearId: gear?.id ?? null,
     addSection: canAddSection(inbox, v?.sections) ? () => setForm({ field: "name" }) : null,
     editFilter: id => setForm({ id, field: "filter" }),
@@ -538,6 +578,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet }: PrsPageProp
       {row ? <PrPane ctx={ctx} row={row} width={390} phone onSwitch={k => deps.openPr?.(k)} />
         : target ? <LinkedPane ctx={ctx} target={target} via={params.via} logins={v?.logins ?? []} width={390} phone onSwitch={k => deps.openPr?.(k)} />
         : <Text style={[text(c, true).body, { padding: 16 }]}>{`This ${inbox.noun.short} isn't in your list any more.`}</Text>}
+      {!row && ctx.notice}
       {rowMenu}
       {toasts}
     </View>;
@@ -569,16 +610,16 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet }: PrsPageProp
   const focusLine = focus ? <FocusLine theme={theme} compact={compact} name={inbox.sections.find(s => s.id === focus)?.name ?? ""} onClear={() => setFocus(null)} /> : null;
 
   if (compact) return <View style={{ flex: 1, backgroundColor: c.surface0 }}>
-    <ScrollView {...moves.props} style={[STABLE_GUTTER, { flex: 1 }]} contentContainerStyle={{ paddingBottom: bar ? 168 : 48 }}>
+    <ScrollView {...moveProps} style={[STABLE_GUTTER, { flex: 1 }]} contentContainerStyle={{ paddingBottom: bar ? 168 : 48 }}>
       {header}
       {searchLine}
       {noMatch}
       {empty ? <EmptyPage theme={theme} compact repos={inbox.repos} noun={inbox.noun} /> : shownSections.map(s => <PhoneSection key={s.id} ctx={ctx} section={s} />)}
       {!empty && !focus && !typed && <AddSectionButton ctx={ctx} />}
     </ScrollView>
-    {!bar && <SteadyFloat theme={theme} hint={movedAt > 0} kept={refusedKept} waiting={0} apply={steady.apply} />}
+    {!bar && <SteadyFloat theme={theme} hint={hint?.text} waiting={0} apply={steady.apply} />}
     {bar && <View style={{ position: "absolute", left: 0, right: 0, bottom: 0, borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.surface0, paddingHorizontal: 16, paddingTop: 10, ...bottomInset(true) }}>
-      <SteadyFloat theme={theme} hint={movedAt > 0} kept={refusedKept} waiting={0} apply={steady.apply} />{bar}
+      <SteadyFloat theme={theme} hint={hint?.text} waiting={0} apply={steady.apply} />{bar}
     </View>}
     {rowMenu}
     {formDialog}
@@ -591,7 +632,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet }: PrsPageProp
     ? listError ? <View style={{ flex: 1 }}>{header}{listError}</View> : <ListSkeleton theme={theme} header={header} column={false} wide={width - paneW - 2 * LIST_PAD >= WIDE_LIST} label={loadingLabel} />
     : v && !pageOffered(v) ? <View style={{ flex: 1 }}>{header}<NothingToList theme={theme} compact={compact} noun={inbox.noun} /></View>
     : <ListColumn ctx={ctx} header={header} bar={bar} empty={empty} counts={narrowCounts} sections={shownSections} focusLine={focusLine}
-      add={narrowCounts && !focus && !typed} search={searchLine} noMatch={noMatch} hold={{ props: { ...steady.props, ...moves.props }, waiting: steady.waiting, apply: steady.apply, hint: movedAt > 0, kept: refusedKept }} />;
+      add={narrowCounts && !focus && !typed} search={searchLine} noMatch={noMatch} hold={{ props: { ...steady.props, ...moveProps }, waiting: steady.waiting, apply: steady.apply, hint: hint?.text }} />;
   const fromLink = (key: string) => params.from === PR_FROM_LINK && params.item === key;
   const side = paneRow
     ? <PrPane ctx={ctx} row={paneRow} width={paneW} copyPulse={copyPulse} onSwitch={k => { markSeen(k); setOpen(k); }} onClose={() => setOpen(null)}
@@ -774,7 +815,7 @@ function FocusLine({ theme, compact, name, onClear }: { theme: Theme; compact: b
 }
 
 function ListColumn({ ctx, header, bar, empty, counts, sections, focusLine, add, search, noMatch, hold }: { ctx: RowCtx; header: ReactNode; bar: ReactNode; empty: boolean; counts: boolean; sections: Section[]; focusLine: ReactNode;
-  /** Invariant 489: the list's pointer handlers (hold, pointerdown), what the held layout keeps back, and a refused press's hint. */ hold: { props: object; waiting: number; apply: () => void; hint: boolean; kept?: boolean };
+  /** Invariant 489: the list's pointer handlers (hold, pointerdown), what the held layout keeps back, and a refused press's hint. */ hold: { props: object; waiting: number; apply: () => void; hint?: string };
   /** The search field under the header, and its "No PR matches" line (invariant 379). */ search: ReactNode; noMatch: ReactNode;
   /** Add section ends the cards (the sections column, which has it, isn't drawn: a PR is open). */ add: boolean }) {
   const { theme, inbox } = ctx; const c = theme.colors; const tr = useText();
@@ -798,7 +839,7 @@ function ListColumn({ ctx, header, bar, empty, counts, sections, focusLine, add,
         {empty ? <EmptyPage theme={theme} compact={false} repos={inbox.repos} noun={inbox.noun} /> : sections.map(s => <SectionCard key={s.id} ctx={ctx} section={s} wide={wide} grid={grid} />)}
         {!empty && add && <AddSectionButton ctx={ctx} />}
       </ScrollView>
-      <SteadyFloat theme={theme} hint={hold.hint} kept={hold.kept} waiting={hold.waiting} apply={hold.apply} />
+      <SteadyFloat theme={theme} hint={hold.hint} waiting={hold.waiting} apply={hold.apply} />
     </View>
   </View>;
 }
@@ -807,6 +848,9 @@ function ListColumn({ ctx, header, bar, empty, counts, sections, focusLine, add,
 function placedRows(sections: readonly Section[], shownAll: ReadonlySet<string>): Placed[] {
   return sections.filter(s => !s.folded).flatMap(s => s.rows.slice(0, shownAll.has(s.id) ? PAGE.size : PAGE.preview).map(r => ({ key: r.key, section: s.id, action: r.primary?.label ?? null })));
 }
+
+/** A section edit drawn over the kept list; one that no longer fits it draws nothing (its save says why). */
+const tryOp = (s: PrSections, op: SectionOp): PrSections => { try { return applySectionOp(s, op); } catch { return s; } };
 
 /** How long a refused press's hint stays. */
 const HINT_MS = 4000;
@@ -818,16 +862,16 @@ const HINT_MS = 4000;
  * buttons or icons ever sit under it (an overlay at 1440 read as a cell of the row beneath), and it grows from the
  * bottom, so its showing never moves a row. Never at the top, where the title, the tabs and the column heads are.
  */
-function SteadyFloat({ theme, hint, kept, waiting, apply }: { theme: Theme; hint: boolean; kept?: boolean; waiting: number; apply: () => void }) {
+function SteadyFloat({ theme, hint, waiting, apply }: { theme: Theme; hint?: string; waiting: number; apply: () => void }) {
   const c = theme.colors; const tr = useText();
   if (!hint && waiting <= 0) return null;
   const words = waiting === 1 ? tr("prs.steady.oneUpdate") : tr("prs.steady.updates", { count: waiting });
   const lift = { shadowColor: "#000", shadowOpacity: isLight(c) ? 0.16 : 0.5, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 6 };
   return <View testID="follow-up-prs-steady-float" style={{ alignItems: "center", gap: 8, paddingTop: 8, paddingBottom: 12, paddingHorizontal: 12 }}>
-    {hint && <View accessibilityRole="alert" testID="follow-up-prs-moved-hint" style={{ ...lift, flexDirection: "row", alignItems: "flex-start", gap: 8, maxWidth: 420, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8,
+    {!!hint && <View accessibilityRole="alert" testID="follow-up-prs-moved-hint" style={{ ...lift, flexDirection: "row", alignItems: "flex-start", gap: 8, maxWidth: 420, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8,
       borderWidth: 1, borderColor: c.statusWarning, backgroundColor: c.surface1 }}>
       <View style={{ marginTop: 2 }}><Icon name="TriangleAlert" size={14} color={c.statusWarning} /></View>
-      <Text style={{ flexShrink: 1, color: c.foreground, fontSize: 13, lineHeight: 18 }}>{kept ? tr("prs.steady.keptHint") : tr("prs.steady.movedHint")}</Text>
+      <Text style={{ flexShrink: 1, color: c.foreground, fontSize: 13, lineHeight: 18 }}>{hint}</Text>
     </View>}
     {waiting > 0 && <Pressable accessibilityRole="button" accessibilityLabel={tr("prs.steady.showUpdates", { updates: words })} testID="follow-up-prs-updates" onPress={apply}
       style={state => ({ ...focusRing(focused(state), c, false), ...lift, flexDirection: "row", alignItems: "center", gap: 6, height: 30, paddingHorizontal: 14, borderRadius: 15,
@@ -1516,6 +1560,7 @@ function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, forge
 
 
 type PaneButton = { title: string; icon?: string; primary?: boolean; run: () => void;
+  /** Its action, so the button that was pressed is the one that spins. */ action?: BatchKind;
   /** The ⋯ menu has it too (Pick reviewers…): a phone's dock leaves it out, so the dock's buttons read whole at 390. */ inMenu?: boolean };
 
 /** The pane's actions for the row's section, each the same follow.pr-batch path as the row's own button. */
@@ -1523,7 +1568,7 @@ function paneButtons(ctx: RowCtx, row: Row): PaneButton[] {
   const p = row.pr;
   // An action the forge can't take here is left out (FORGE_ACTIONS): never a button that fails.
   const b: PaneButton[] = [];
-  const add = (action: BatchKind, x: PaneButton) => { if (forgeActs(p.repo, action)) b.push(x); };
+  const add = (action: BatchKind, x: PaneButton) => { if (forgeActs(p.repo, action)) b.push({ ...x, action }); };
   if (p.state !== "OPEN") return b;
   // Approve is the review button's (ReviewButton), split with its other verdicts, on GitHub and GitLab (invariants 384, 410).
   // Auto-merge is the Status block's "Merge when ready" switch, never a second button here.
@@ -1545,7 +1590,11 @@ function ActionsRow({ ctx, row, state, dock = false }: { ctx: RowCtx; row: Row; 
   const { theme, compact } = ctx; const c = theme.colors;
   const p = row.pr;
   const buttons = paneButtons(ctx, row);
-  const busy = ctx.outcomes[row.key]?.phase === "running";
+  const now = ctx.outcomes[row.key];
+  const busy = now?.phase === "running";
+  // A press held on the kept list says so where the status is; it sent nothing yet.
+  const line = now?.held ? outcomeWord(now) : state;
+  const spins = (b: PaneButton) => busy && b.action === now.action;
   // Open workspace when a tracked workspace owns the PR, else Send to an agent: Dispatch's form with the PR and the
   // page's words, which starts nothing until the developer picks an action there (invariant 371).
   const workspace = p.workspace && ctx.openWorkspace ? { title: "Open workspace", icon: "PanelRightOpen", run: () => ctx.openWorkspace!(p.workspace!) }
@@ -1556,8 +1605,8 @@ function ActionsRow({ ctx, row, state, dock = false }: { ctx: RowCtx; row: Row; 
   const rerun = p.checks.state === "failed" || p.checks.cancelledNames?.length ? <PaneRerun theme={theme} compact={dock || compact} row={row} outcome={ctx.outcomes[row.key]} act={(a, keys) => ctx.act(a, keys)} /> : null;
   const stateWord = <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-      <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: toneInk(c, state.tone) }} />
-      <Text style={{ color: toneInk(c, state.tone), fontSize: compact ? 13 : 12, fontWeight: "600" }}>{state.text}</Text>
+      <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: toneInk(c, line.tone) }} />
+      <Text style={{ color: toneInk(c, line.tone), fontSize: compact ? 13 : 12, fontWeight: "600" }}>{line.text}</Text>
     </View>
     {rerun}
   </View>;
@@ -1574,13 +1623,13 @@ function ActionsRow({ ctx, row, state, dock = false }: { ctx: RowCtx; row: Row; 
     {waiting && <WaitingLine theme={theme} compact waiting={waiting} />}
     {(docked.length > 0 || workspace || review) && <View style={{ flexDirection: "row", gap: 8 }}>
       {review}
-      {docked.slice(0, 2).map(b => <View key={b.title} style={{ flex: 1 }}><Button theme={theme} compact kind={b.primary ? "primary" : "secondary"} icon={b.icon} title={b.title} grow disabled={busy} onPress={b.run} /></View>)}
+      {docked.slice(0, 2).map(b => <View key={b.title} style={{ flex: 1 }}><Button theme={theme} compact kind={b.primary ? "primary" : "secondary"} icon={b.icon} title={b.title} grow loading={spins(b)} disabled={busy} onPress={b.run} /></View>)}
       {workspace && <View style={{ flex: docked.length || review ? undefined : 1 }}><Button theme={theme} compact kind="secondary" icon={workspace.icon} title={docked.length || review ? (p.workspace ? "Workspace" : "Send to agent") : workspace.title} accessibilityLabel={workspace.title} grow={!docked.length && !review} onPress={workspace.run} /></View>}
     </View>}
   </View>;
   return <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, paddingTop: 2 }}>
     {review}
-    {buttons.map(b => <Button key={b.title} theme={theme} kind={b.primary ? "primary" : "secondary"} icon={b.icon} title={b.title} disabled={busy} onPress={b.run} />)}
+    {buttons.map(b => <Button key={b.title} theme={theme} kind={b.primary ? "primary" : "secondary"} icon={b.icon} title={b.title} loading={spins(b)} disabled={busy} onPress={b.run} />)}
     {stateWord}
     <View style={{ flex: 1 }} />
     {/* Together, so a narrow pane cuts the waiting line short instead of pushing Open workspace to its own row. */}

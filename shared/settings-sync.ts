@@ -51,7 +51,7 @@ export const SETTING_SCOPE = {
     sidebar_view_request: "record",
   },
   /** Paseo host settings document `questions` (shared/questions.ts). */
-  questions: { mode: "yours", secret_lifetime: "yours", still_needed_after: "yours" },
+  questions: { mode: "yours", secret_lifetime: "yours", still_needed_after: "yours", still_needed_hidden_until: "yours" },
   /** `state.json` (shared/model.ts `stateSchema`): Settings -> Following's fields; the rest is tracked work. */
   state: {
     version: "record", workspaces: "record", projectDefaults: "project", enable_follow_every: "yours", enable_auto_sends_default: "yours",

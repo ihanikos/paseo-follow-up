@@ -4,7 +4,7 @@ import { useRoutedRpc as useRpc } from "./fleet";
 import { SettingsSection } from "@getpaseo/plugin/client/ui";
 import { OwnedSidebarRow } from "./sidebar-mark";
 import { text, type Theme } from "./kit";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { replaceEqualDeep, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Text } from "./text";
 import { useText } from "./i18n";
 import { displayValues, subscribeDisplay } from "./display-store";
@@ -12,13 +12,32 @@ import { FeatureBody, FeatureSwitch, featureOnNow, useFeatureOn } from "./featur
 import { sidebarVisibility } from "./sidebar-visibility";
 import { PRS_ROW_POINTER, ROW_ICONS, ownedTitle, rowRegistered, sidebarBadges } from "../shared/sidebar-rows";
 import { prInboxBadgeRpc } from "../shared/contracts";
-import { buildInbox, pageNoun, pageOffered, reviewCount, type PageNoun, type PrInboxView } from "../shared/pr-inbox";
+import { buildInbox, olderView, pageNoun, pageOffered, reviewCount, type PageNoun, type PrInboxView } from "../shared/pr-inbox";
 import { useEffect } from "react";
 
 /** The Pull requests page's Paseo screen (`addScreen`), beside Home's. */
 export const PRS_SCREEN = "prs";
 /** The page's read (follow.pr-inbox); the sidebar's count prefers it while it is fresher than the badge's. */
 export const PRS_KEY = ["follow-up", "prs"];
+/**
+ * Every query of the page's list takes a reply through this (merged-stays-merged): one older than what the cache holds,
+ * a slow read or refresh landing after a click's own, changes nothing. Fetches and setQueryData both pass here.
+ */
+export function newestPrs(had: unknown, next: unknown): unknown {
+  if (!had || !next) return next;
+  const held = had as PrInboxView, reply = next as PrInboxView;
+  const newest = turns.get(held) ?? held.turn;
+  // The page's own edit of what it holds (a click marked running) carries the held turn: it applies, order unchanged.
+  const edit = reply.turn === held.turn;
+  if (!edit && olderView(reply, { turn: newest })) return had;
+  // Only its place in the order is new: the same object stays, so a poll that found nothing redraws nothing.
+  if (!edit && replaceEqualDeep(held, { ...reply, turn: held.turn }) === held) { turns.set(held, reply.turn); return had; }
+  const out = replaceEqualDeep(held, reply);
+  if (edit) turns.set(out, newest);
+  return out;
+}
+/** The newest reply each held view stands for, when that reply said nothing new. */
+const turns = new WeakMap<PrInboxView, PrInboxView["turn"]>();
 export const BADGE_KEY = ["follow-up", "prs-badge"];
 /** The badge reads the worker's copy at most this often (the worker reads GitHub for it only after the page was opened). */
 const BADGE_MS = 10 * 60_000;
@@ -59,7 +78,7 @@ export function usePrsSummary(): { name: string; review: number; overDay: boolea
   const on = useFeatureOn("prs");
   const read = useRpc(prInboxBadgeRpc);
   const cache = useQueryClient();
-  const badge = useQuery({ queryKey: BADGE_KEY, queryFn: () => read({}), enabled: on, refetchInterval: BADGE_MS, refetchIntervalInBackground: false, staleTime: BADGE_MS });
+  const badge = useQuery({ queryKey: BADGE_KEY, queryFn: () => read({}), enabled: on, structuralSharing: newestPrs, refetchInterval: BADGE_MS, refetchIntervalInBackground: false, staleTime: BADGE_MS });
   const page = cache.getQueryData<PrInboxView>(PRS_KEY);
   const v = [page, badge.data].filter((x): x is PrInboxView => !!x?.at).sort((a, b) => (b.at ?? 0) - (a.at ?? 0))[0];
   const now = Date.now();

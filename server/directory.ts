@@ -3,6 +3,7 @@ import { pages, withDaemon, type Agent, type Daemon } from "./daemon";
 import { isBackgroundAgent } from "./background-agents";
 import { isLoaded } from "./agent-load";
 import { cacheAge } from "../shared/cache-age";
+import { TICK_MS } from "../shared/poll";
 
 /** A row of Paseo's workspace list. fetch_workspaces carries more (git and GitHub runtime) for the Overseer. */
 export type WorkspaceRow = { id: string; name: string; projectId?: string | null; labels?: string[]; archivingAt?: string | null; [key: string]: unknown };
@@ -14,6 +15,8 @@ export const DIRTY_REFRESH_MS = 60_000;
 export const BACKSTOP_REFRESH_MS = 600_000;
 /** Archived agents the directory remembers across re-reads (Paseo's list leaves them out), least recently used first out. */
 export const ARCHIVED_MEMO_MAX = 500;
+/** Agents per page of Paseo's agent list. */
+const AGENT_PAGE = 100;
 /** At most this many ids looked up by one call (the created-items RPC caps its input at 40 too). */
 export const LOOKUP_MAX = 40;
 
@@ -40,6 +43,8 @@ function withoutHelpers<T extends { agents: { agent: Agent }[] }>(rows: T, seen:
   return rows.agents.some(r => isBackgroundAgent(r.agent)) ? { ...rows, agents: rows.agents.filter(r => !isBackgroundAgent(r.agent)) } : rows;
 }
 
+const markClosed = (agent: Agent): void => { agent.status = "closed"; delete agent.activeTurn; };
+
 export class DaemonDirectory {
   /** Discovery metadata changed; passive consumers can retry work for agents now loaded. */
   onAgentsChanged: () => void = () => {};
@@ -50,7 +55,7 @@ export class DaemonDirectory {
    * (server/helper-workspaces.ts, background-only-workspaces-never-list) learns each workspace's kind from it.
    */
   onAgentsSeen: (agents: readonly Agent[]) => void = () => {};
-  private rows: (DirectoryRows & { at: number; agentsAt: number; projectsAt: number }) | null = null;
+  private rows: (DirectoryRows & { at: number; projectsAt: number }) | null = null;
   /**
    * In-flight reads, joined by every concurrent caller (concurrent-readers-share-one-request): one request per list,
    * whatever the number of readers. 2026-11-14 live: each repository's PR-workflow detection read the project list
@@ -83,15 +88,25 @@ export class DaemonDirectory {
   /**
    * The engine's tick (a-send-lists-agents-at-most-once-per-tick). A decision that needs current status (`fresh:
    * "agents"`: a send) re-lists agents at most once per tick, then reads that list, which lifecycle events keep patched.
-   * Within that tick a "loaded" row is trusted without a fetch_agent, and each agent's subagents are listed at most once.
+   * Within that tick a "loaded" row is trusted without a fetch_agent (`trusted`), and each agent's subagents are listed
+   * at most once.
    * 2026-11-13: each send listed every agent three times and fetched its recipient. Tick 0 (no engine) memoizes nothing.
    */
   private tick = 0;
-  private agentsTick = -1;
+  /**
+   * The list the agent rows came from: its order, and the tick and time it STARTED, since Paseo may answer from any
+   * moment after that. `size`: its rows, helpers included, which is what its pages cost.
+   */
+  private agentList = { order: 0, tick: -1, at: -Infinity, size: 0 };
+  private lists = 0;
+  /** Reads of agents in flight, each with the agents that closed since it started: its answer may predate the close. */
+  private closedDuring = new Set<Set<string>>();
   private subagents = new Map<string, { tick: number; running: boolean }>();
   tickStarted(): void { this.tick++; this.subagents.clear(); }
   /** Whether the agent rows were listed during this engine tick. */
-  listedThisTick(): boolean { return this.tick > 0 && this.agentsTick === this.tick; }
+  listedThisTick(): boolean { return this.tick > 0 && this.agentList.tick === this.tick; }
+  /** Whether the rows may answer `confirmLoaded`: a list that started this tick, under 15 s ago (a paused engine holds its tick). */
+  private trusted(): boolean { return this.listedThisTick() && cacheAge(this.now(), this.agentList.at) < TICK_MS; }
   /** An agent's subagent answer from earlier in this tick, or undefined. */
   subagentsThisTick(id: string): boolean | undefined { const m = this.subagents.get(id); return this.tick > 0 && m?.tick === this.tick ? m.running : undefined; }
   rememberSubagents(id: string, running: boolean): void { if (this.tick > 0) this.subagents.set(id, { tick: this.tick, running }); }
@@ -102,6 +117,28 @@ export class DaemonDirectory {
   private count(type: string, n = 1) { this.requests[type] = (this.requests[type] ?? 0) + n; }
   private async list<T>(type: string, fetch: (cursor?: string) => Promise<{ entries: T[]; pageInfo: { hasMore: boolean; nextCursor: string | null } }>): Promise<T[]> {
     return pages(cursor => { this.count(type); return fetch(cursor); });
+  }
+
+  /**
+   * One read of agents, from its request to its rows landing here. An agent that closed in between stays closed, whatever
+   * the answer says: `settle` marks it, called on the answer's agents just before they land.
+   */
+  private async reading<T>(work: (settle: (agents: readonly { agent: Agent }[]) => void) => Promise<T>): Promise<T> {
+    const closed = new Set<string>(); this.closedDuring.add(closed);
+    try { return await work(agents => { for (const { agent } of agents) if (closed.has(agent.id)) markClosed(agent); }); }
+    finally { this.closedDuring.delete(closed); }
+  }
+  /** Every page of Paseo's agent list, with where it stands among the others. */
+  private async listed(client: Daemon) {
+    const list = { order: ++this.lists, tick: this.tick, at: this.now(), size: 0 };
+    const agents = await this.list("fetch_agents_request", cursor => client.fetchAgents({ page: { limit: AGENT_PAGE, ...(cursor ? { cursor } : {}) } }));
+    list.size = agents.length;
+    return { agents, list };
+  }
+  /** The agent rows to keep once `list` answered: its own, or the ones here when a list that started later landed first. */
+  private newest(agents: { agent: Agent }[], list: typeof this.agentList): { agent: Agent }[] {
+    if (this.rows && list.order < this.agentList.order) return this.rows.agents;
+    this.agentList = list; return agents;
   }
 
   /** Something changed that events don't fully describe: re-read on the next read at least a minute after the last. */
@@ -129,23 +166,28 @@ export class DaemonDirectory {
     if (!due && rows && options.fresh === "agents") return this.listedThisTick() && !options.force ? rows : this.refreshAgents(options.force === true);
     if (!due && rows && !this.projectsStale) return rows;
     if (!due && rows) return this.refreshProjects();
+    return this.reading(settle => this.readAll(settle));
+  }
+  private async readAll(settle: (agents: readonly { agent: Agent }[]) => void): Promise<DirectoryRows> {
+    const now = this.now();
     let failedProjects = false;
     const loading = this.connect(async client => {
-      const [agents, workspaces, catalog] = await Promise.all([
-        this.list("fetch_agents_request", cursor => client.fetchAgents({ page: { limit: 100, ...(cursor ? { cursor } : {}) } })),
+      const [{ agents, list }, workspaces, catalog] = await Promise.all([
+        this.listed(client),
         this.list("fetch_workspaces_request", cursor => client.fetchWorkspaces({ page: { limit: 100, ...(cursor ? { cursor } : {}) } }) as Promise<{ entries: WorkspaceRow[]; pageInfo: { hasMore: boolean; nextCursor: string | null } }>),
         // Projects only matter to discovery's defaults; a failed read keeps the last list and retries next time.
         Promise.resolve().then(() => { this.count("project.list.request"); return client.listProjects(); }).then(c => c.projects, () => { failedProjects = true; return this.rows?.projects ?? []; }),
       ]);
-      return { agents, workspaces, projects: catalog };
+      return { agents, workspaces, projects: catalog, list };
     });
     this.loading = loading;
     this.dirty = false; this.projectsStale = false;
     try {
-      const fresh = withoutHelpers(await loading, this.onAgentsSeen);
+      const { list, ...fresh } = withoutHelpers(await loading, this.onAgentsSeen);
+      settle(fresh.agents);
       this.rememberArchived(this.rows?.agents); this.rememberArchived(fresh.agents);
       const at = this.now();
-      this.rows = { ...fresh, at, agentsAt: at, projectsAt: at }; this.agentsTick = this.tick; this.notePending();
+      this.rows = { ...fresh, agents: this.newest(fresh.agents, list), at, projectsAt: at }; this.notePending();
       this.onAgentsChanged();
       this.onWorkspacesRead(fresh.workspaces, now);
       if (failedProjects) this.projectsStale = true;
@@ -154,19 +196,42 @@ export class DaemonDirectory {
     finally { if (this.loading === loading) this.loading = null; }
   }
 
+  /**
+   * The rows in memory, for background work that reads the lists many times in one pass (Summaries). It never takes the
+   * re-read a dirty mark owes: that is the engine tick's (every 15 s), once, after the burst of events that owed it.
+   * Taken inside the burst, the events still to come owe a second one (idle-daemon-reads-are-shared). With no rows
+   * yet, or rows past the backstop (no tick read them), it reads.
+   */
+  async recent(): Promise<DirectoryRows> {
+    const rows = this.rows;
+    return rows && cacheAge(this.now(), rows.at) < BACKSTOP_REFRESH_MS ? rows : this.read();
+  }
+
+  /**
+   * The agent list alone, once per tick, for a pass about to confirm many agents (Summaries): `confirmLoaded` then
+   * trusts it until the next tick, for 15 s at most. Unlike `read({ fresh: "agents" })` it never becomes the full
+   * re-read a dirty mark owes. `agentPages`: what it costs in requests.
+   */
+  async listAgentsNow(): Promise<void> {
+    if (this.loading) await this.loading.catch(() => undefined);
+    if (this.rows && this.tick > 0 && !this.trusted()) await this.refreshAgents(false);
+  }
+  agentPages(): number { return Math.max(1, Math.ceil(this.agentList.size / AGENT_PAGE)); }
+
   /** Joins a list already in flight, except for `force`: that caller needs a list started after it asked. */
   private refreshAgents(force: boolean): Promise<DirectoryRows> {
     if (this.loadingAgents && !force) return this.loadingAgents;
     const loading = this.listAgents().finally(() => { if (this.loadingAgents === loading) this.loadingAgents = null; });
     this.loadingAgents = loading; return loading;
   }
-  private async listAgents(): Promise<DirectoryRows> {
-    const agents = withoutHelpers({ agents: await this.connect(client => this.list("fetch_agents_request", cursor => client.fetchAgents({ page: { limit: 100, ...(cursor ? { cursor } : {}) } }))) }, this.onAgentsSeen).agents;
+  private listAgents(): Promise<DirectoryRows> { return this.reading(async settle => {
+    const { agents, list } = withoutHelpers(await this.connect(client => this.listed(client)), this.onAgentsSeen);
+    settle(agents);
     this.rememberArchived(this.rows?.agents); this.rememberArchived(agents);
-    if (this.rows) { this.rows.agents = agents; this.rows.agentsAt = this.now(); this.agentsTick = this.tick; }
+    if (this.rows) this.rows.agents = this.newest(agents, list);
     this.onAgentsChanged();
     return this.rows!;
-  }
+  }); }
   private refreshProjects(): Promise<DirectoryRows> {
     if (this.loadingProjects) return this.loadingProjects;
     const loading = (async () => {
@@ -247,10 +312,10 @@ export class DaemonDirectory {
    * One agent as Paseo has it now (a single fetch_agent), patched into the directory. Call before anything that
    * would wake an unloaded agent, since the cached snapshot may predate the daemon unloading it.
    */
-  async live(client: Daemon, id: string): Promise<Agent | null> {
+  live(client: Daemon, id: string): Promise<Agent | null> { return this.reading(async settle => {
     this.count("fetch_agent_request");
     const agent = (await client.fetchAgent(id))?.agent ?? null;
-    if (agent) this.onAgentsSeen([agent]);
+    if (agent) { settle([{ agent }]); this.onAgentsSeen([agent]); }
     // A helper is never remembered as an archived agent either: nothing names it (background-only-workspaces-never-list).
     if (agent?.archivedAt && !isBackgroundAgent(agent)) this.remember(agent);
     // Paseo's own lists leave background agents out, so a row for one would only flicker until the next re-read.
@@ -263,16 +328,18 @@ export class DaemonDirectory {
     }
     this.onAgentsChanged();
     return agent;
-  }
+  }); }
 
   /**
    * The agent if it is loaded right now, else null. A running agent can't be unloaded mid-turn, so its snapshot is
-   * trusted; any other "loaded" snapshot is confirmed with one fetch_agent first.
+   * trusted; any other "loaded" snapshot is confirmed with one fetch_agent first, unless a list just said so: one that
+   * started this tick and under 15 s ago, for an agent that hasn't closed since. Every reader that could wake an agent
+   * asks here. What is left is Paseo unloading it with no event yet, inside those 15 s or between the answer and the read.
    */
   async confirmLoaded(client: Daemon, agent: Agent): Promise<Agent | null> {
     if (["running", "initializing"].includes(agent.status)) return agent;
-    // Listed this tick and patched by events since: the daemon's own answer, no older than the tick.
-    if (this.listedThisTick() && this.cached(agent.id) === agent) return isLoaded(agent) ? agent : null;
+    // A closed row that still reads loaded (a permission it held) is asked about.
+    if (this.trusted() && this.cached(agent.id) === agent && !(agent.status === "closed" && isLoaded(agent))) return isLoaded(agent) ? agent : null;
     const current = await this.live(client, agent.id);
     return current && isLoaded(current) ? current : null;
   }
@@ -290,6 +357,7 @@ export class DaemonDirectory {
   turnStarted(agent: HookAgent, turnId: string | null): void {
     // A turn runs only on an agent Paseo unarchived (a prompt unarchives it, with no event of its own).
     this.archived.delete(agent.id);
+    for (const closed of this.closedDuring) closed.delete(agent.id); // closed, and loaded again since
     this.patch(agent.id, a => { a.status = "running"; a.activeTurn = { id: turnId }; a.archivedAt = null; if (agent.title) a.title = agent.title; });
     this.dirty = true;
   }
@@ -305,7 +373,10 @@ export class DaemonDirectory {
     this.patch(agentId, a => { a.pendingPermissions = a.pendingPermissions.filter(p => (p as { id?: string })?.id !== requestId); });
   }
   agentArchived(agentId: string, at: string): void { this.patch(agentId, a => { a.archivedAt = at; this.remember(a); }); }
-  agentClosed(agentId: string): void { this.patch(agentId, a => { a.status = "closed"; delete a.activeTurn; }); }
+  agentClosed(agentId: string): void {
+    for (const closed of this.closedDuring) closed.add(agentId);
+    this.patch(agentId, markClosed);
+  }
   /** A new agent: its full snapshot (labels, parent) comes from one fetch_agent, so discovery can place it. */
   async agentCreated(agent: HookAgent): Promise<void> {
     if (!this.rows) return;

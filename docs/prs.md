@@ -368,6 +368,14 @@ mergeability, or a content change in the last 5 minutes. The developer's Refresh
 `a-turn-end-never-reads-other-workspaces-prs`; until 2026-11-12 each one re-read every tracked PR fresh). A settled open PR's change shows within 75 s, inside the completion gate's 120 s
 freshness; the `poll-backoff-never-hides-a-moving-pr` invariant holds both. Opening a workspace's panel refreshes it.
 
+**A PR is read whole, or it backs off** (`an-unread-pr-never-spins`). GitHub serves an open PR's checks and review threads
+100 at a time, so `Github.readRest` follows both lists to their end: one query a page for every PR with more, about a
+point each. Pages of two different heads are never mixed. A PR with more than 100 threads is still probed, and read
+whole every 5 minutes for a thread resolved past the probe's page (`Fingerprint.partial`). Merged and closed PRs are
+final whatever their read was missing. A read that fails or stays incomplete, on GitHub or GitLab, is retried on the
+next tick, then after twice as long each time up to 5 minutes (`unreadPace`), in a busy workspace too; a Refresh and an
+agent's new wait read at once, and a rate limit isn't a failed read. Guarded by `tests/unread-prs.test.ts`.
+
 **Waited-for PRs.** A PR an agent waits on with `wait_for_checks` is due once after its wait began, then at the
 running-checks cadence even when it looks settled, inside the reserve; the agent hears from these reads, never from one
 of its own ([wait-for-checks.md](wait-for-checks.md)).
@@ -474,6 +482,12 @@ the cold start's spawns and compares).
   the client, the merge's fresh read reaches every live store before the toast (`readWorkspace`, `acceptWorkspace`,
   `client/live-copies.ts`), so Home and the pill drop the row with the panel; a store keeps the newer copy by updatedAt
   (`a-merge-outcome-reads-the-same-everywhere`, `tests/pr-workflow.test.ts`).
+- **Merged stays merged** (`merged-stays-merged`, `tests/merged-stays-merged.test.ts`). Every read of a PR's status goes
+  through `recordSnapshot` (`server/deployment-anchor.ts`): a read asked before the one on record, or one that says a
+  merged PR is open, changes nothing (`supersedes`). A merge marks its PRs in every workspace that tracks them
+  (`PrActions.markMerged`), the ones a stack merged before it stopped too. The Pull requests page keeps every merge it
+  knows (`PrInbox.merged`) over a lagging search and in its saved copy, and takes a tracked workspace's merges without a
+  search (`mergedAt`). Merge on a PR that already merged says "#12 was already merged.", never a failure.
 - **Agents** use `merge`, `enable_merge_when_ready` and `disable_merge_when_ready`, which plan and then confirm.
 - **Interrupted sends.** A reload mid-send marks the action `uncertain`.
 - **An earlier action still unconfirmed** is re-checked against a fresh read before a new plan (`prepare`): one the
@@ -689,7 +703,9 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   Replies and reads carry the worker's `boot`; a queued batch read under another boot (restart, kill, a write held past
   the stop) settles its unanswered PRs as uncertain (`RESTARTED_BEFORE_ANSWER`), which the page keeps on the row as
   unconfirmed; a same-boot read without the batch waits (`QUEUED_KEEP_MS`); an earlier batch never overwrites a later
-  batch's outcome on the same PR (`PrInbox.claims`). An
+  batch's outcome on the same PR (`PrInbox.claims`). A done outcome stays on its row until a search asked after it landed
+  (`merged-stays-merged`), and each reply carries its place in the worker's order (`turn`), so a slow read never draws
+  over a newer one (`newestPrs`, `client/prs-entry.tsx`). Merge has no Undo, so its toast says what happened. An
   agent's `pr_batch` passes no `ack` and still waits for the answers. 2026-12-15: under load, Add reviewers to
   all 8 at ~3.5 s per PR ran past the plugin RPC timeout, and every row read "Not requested: Plugin RPC timed out" while
   the worker asked them all.
@@ -1025,9 +1041,13 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   that list in its first frame while the read runs, not after it (it took 203 ms at 0 ms RTT, 452 ms at 300 ms). The
   copy holds what the rows and header draw, never the actions' state (outcomes, the worker's boot) or a past error or
   limit line, so the header says only how old it is ("Updated 5m ago"). With several hosts it is kept under this
-  copy's own host with the hosts it merged, and drawn only for the same set. It never acts (invariant 489): while it is
-  on screen every row, batch and section action is refused with a hint in the list's own slot, until the
-  server's read replaces it. Opening a PR works at once; its read mark is sent when that read lands.
+  copy's own host with the hosts it merged, and drawn only for the same set. It never acts (invariant 489): a
+  press on it is held, its button spinning and its row (or its page's status line) reading "Updating first…", and runs once when the server's read
+  replaces the copy, only if each PR is as it was pressed: the same head and base, still offering that action, a merge
+  with the same PRs under it (`offerOf`). One that changed is left alone and named in the list's own slot; when the
+  read fails, or the page is left first, nothing is done and a toast says so. A second, different action on a PR whose
+  first is held is refused with a hint. A section edit is drawn at once and saved when the read lands. Opening a PR
+  works at once; its read mark is sent then too.
 - **The open PR first** (invariant 807, `prs-open-pr-first`): opening a PR never waits on the list. Its pane reads
   the PR itself (`follow.pr-detail`) and draws at once; on desktop the list's side of the split shows its skeleton and
   fills in when the list lands, and a PR the list doesn't hold stays in the split's pane (`LinkedPane`) instead of
@@ -1046,6 +1066,9 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
 - **The waiting line holds its place** (invariant 874, `the-waiting-line-holds-its-place`): when the PR's workspace
   waits on the developer, Home says so before the PR's read (`waitingForPr`), and the head skeleton holds the waiting
   line and Open workspace's slot, so the pane doesn't move when the PR's text lands.
+- **Checks past the first 50** (invariant 1215): a row reads 50 checks by name (100 brought heavy accounts back to GitHub's timeout) plus
+  GitHub's counts by state in the same query, at no extra cost. `pastPage` (`shared/latest-checks.ts`) turns the counts into
+  failed and running checks past that page, without names, so such a PR never reads as passed or ready to merge.
 - **Ids first, then the PRs** (invariant 400): each account's read is an ids-only search, then the PRs' fields by id in
   chunks of 20 (`nodes(ids:)`, in parallel, each retried once), so no request runs into GitHub's 10 s timeout. A chunk
   that fails keeps its PRs' rows from the last read and the error line says so; under the reserve no chunk is read and

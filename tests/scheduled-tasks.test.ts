@@ -8,7 +8,7 @@ import { Store } from "../server/store";
 import { ScheduledTasks, NOT_SENT, scheduledItemId, type ScheduledAgent } from "../server/scheduled-tasks";
 import { updateObligation } from "../server/obligations";
 import { tasksFor } from "../server/tasks";
-import { atLabel, clockLabel, storedTrigger, taskTriggerInputSchema, SCHEDULED_HEADER } from "../shared/task-trigger";
+import { atLabel, clockLabel, lateReason, storedTrigger, taskTriggerInputSchema, SCHEDULED_HEADER } from "../shared/task-trigger";
 import { taskDue } from "../shared/task-due";
 import { taskViewRow } from "../shared/task-view";
 import { liveLine } from "../shared/attention";
@@ -24,7 +24,7 @@ const MIN = 60_000;
 const iso = (ms: number) => new Date(ms).toISOString();
 const timed = (at: number, patch: Partial<Obligation> = {}): Obligation => ({ id: "registry", title: "Recheck the registry publish", status: "waiting", afterPrs: [], evidence: "Published 1.4.0; the CDN lags.", enable_follow_up: true, revision: 0, trigger: { event: "at", delayDays: 0, at: iso(at) }, ...patch });
 
-async function fixture(t: { after: (f: () => Promise<void>) => void }, w: Workspace, o: { agent?: (id: string) => ScheduledAgent; now?: number } = {}) {
+async function fixture(t: { after: (f: () => Promise<void>) => void }, w: Workspace, o: { agent?: (id: string) => ScheduledAgent; now?: number; held?: () => { from: number; to: number | null }[] } = {}) {
   const root = fileTempDir("follow-scheduled-");
   const store = testStore(Store, root); await store.mutate(s => { s.workspaces.push(w); });
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -34,8 +34,9 @@ async function fixture(t: { after: (f: () => Promise<void>) => void }, w: Worksp
   const gateway: Gateway = { prepareRecovery: async () => ({ agentId: "recovery-agent", contextPath: "/fixture/recovery.json" }), observe: async () => runtime, send: async (_w, _b, text) => { sends.push(text); }, label: async () => undefined };
   const github = { observe: async (prs: { key: string }[]) => new Map(prs.map(p => [p.key, { snapshot: { ...w.prs.find(x => x.key === p.key)!.snapshot!, observedAt: iso(now) }, error: null }])) };
   const build = () => {
+    const startedAt = now;
     const engine = new Engine(store, github as never, gateway, () => now);
-    const scheduled = new ScheduledTasks({ snapshot: () => store.snapshot(), mutateWorkspace: (id, work) => store.mutateWorkspace(id, work), agent: async id => agent(id), now: () => now });
+    const scheduled = new ScheduledTasks({ snapshot: () => store.snapshot(), mutateWorkspace: (id, work) => store.mutateWorkspace(id, work), agent: async id => agent(id), running: () => ({ startedAt, held: o.held?.() ?? [] }), now: () => now });
     engine.scheduledTasks = scheduled;
     return { engine, scheduled };
   };
@@ -162,9 +163,43 @@ test("a worker down at the time fires once, late, on its first pass, and a secon
   const f = await fixture(t, workspace({ obligations: [timed(clock + MIN)] }));
   f.advance(25 * MIN); await f.restart(); await f.engine.tick();
   assert.equal(f.items().length, 1);
-  assert.match(f.items()[0].text, new RegExp(`set for ${iso(clock + MIN)} \\(late: it went out at ${iso(clock + 25 * MIN)}`));
+  assert.match(f.items()[0].text, new RegExp(`set for ${iso(clock + MIN)} \\(late: it went out at ${iso(clock + 25 * MIN)}, because Follow-up only started at ${iso(clock + 25 * MIN)}\\): `));
   await f.restart(); await f.engine.tick(); f.advance(MIN); await f.engine.tick();
   assert.equal(f.items().length, 1, "once across restarts");
+});
+
+test("a late message held by a busy machine says so, never that Follow-up was down", async t => {
+  // 2026-12-22: the governor held every pass over a due time; the message blamed a worker that was up.
+  const held: { from: number; to: number | null }[] = [];
+  const f = await fixture(t, workspace({ obligations: [timed(clock + 41 * MIN)] }), { held: () => held });
+  f.advance(40 * MIN); held.push({ from: f.at(), to: null }); f.engine.paused = () => true;
+  f.advance(MIN); await f.engine.tick({ background: true }); f.advance(8 * MIN); await f.engine.tick({ background: true });
+  assert.equal(f.items().length, 0, "held with the rest of background work");
+  held[0].to = f.at(); f.engine.paused = () => false; f.advance(MIN / 2); await f.engine.tick({ background: true });
+  assert.equal(f.items().length, 1);
+  assert.match(f.items()[0].text, new RegExp(`\\(late: it went out at ${iso(f.at())}, because the machine was short on memory or CPU\\): `));
+  assert.doesNotMatch(f.items()[0].text, /down|started/);
+});
+
+test("a late message whose delay nothing explains gives no reason", async t => {
+  const f = await fixture(t, workspace({ obligations: [timed(clock + MIN)] }));
+  f.advance(MIN); f.setAgent(() => { throw new Error("Paseo unreachable"); }); await f.engine.tick();
+  f.advance(9 * MIN); f.setAgent(() => ({ status: "idle", archived: false, workspaceId: "w" })); await f.engine.tick();
+  assert.match(f.items()[0].text, new RegExp(`\\(late: it went out at ${iso(f.at())}\\): `));
+});
+
+test("the reason for a late message is only what accounts for the delay", () => {
+  const at = clock, late = (startedMin: number, held: [number, number | null][], nowMin: number) => lateReason(at, clock + nowMin * MIN, { startedAt: clock + startedMin * MIN, held: held.map(([from, to]) => ({ from: clock + from * MIN, to: to === null ? null : clock + to * MIN })) });
+  const down = (min: number) => `Follow-up only started at ${iso(clock + min * MIN)}`, busy = "the machine was short on memory or CPU";
+  assert.equal(late(-90, [[-30, -20]], 13), null, "a hold that ended before the time explains nothing");
+  assert.equal(late(-90, [[-1, 3]], 13), null, "a short hold doesn't explain a long delay");
+  assert.equal(late(-90, [[-1, 4], [4.5, 9], [9.2, 12.5]], 13), busy, "holds a few seconds apart add up");
+  assert.equal(late(-90, [[-1, null]], 13), busy, "a hold still open counts up to now");
+  assert.equal(late(20, [], 20.5), down(20));
+  assert.equal(late(20, [[20.1, 20.4]], 21), down(20), "seconds of a hold aren't the reason");
+  assert.equal(late(20, [], 40), null, "up for 20 minutes: having started late isn't the whole story");
+  assert.equal(late(20, [[21, 40]], 41), `${down(20)} and ${busy}`);
+  assert.equal(late(0.5, [[1, 13]], 13), busy, "a reload around the time isn't the reason");
 });
 
 test("the row, the live line and due by fact read a time trigger in the developer's words", () => {

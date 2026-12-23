@@ -165,7 +165,7 @@ export class Engine {
   statusCheck: (w: Workspace, now: number, inputs?: string) => Promise<void> = async () => {};
   /** Background refreshes skipped while paused, for tests and the resource check. */
   skipped = 0;
-  constructor(readonly store: Store, private github: Pick<Github, "observe"> & Partial<Pick<Github, "waitUntil" | "off" | "onForgejo">>, private gateway: Gateway, private now = Date.now, private settleMs = 60_000, private nudgeMs = NUDGE_MS) {}
+  constructor(readonly store: Store, private github: Pick<Github, "observe"> & Partial<Pick<Github, "waitUntil" | "off" | "onForgejo" | "keepTracked">>, private gateway: Gateway, private now = Date.now, private settleMs = 60_000, private nudgeMs = NUDGE_MS) {}
   async recover(): Promise<void> {
     await this.store.mutate(state => {
       for (const w of state.workspaces) {
@@ -302,6 +302,7 @@ export class Engine {
     // Dormant workspaces stay listed but cost nothing: no PR or agent observation until they're active again.
     let current = await this.store.snapshot();
     if (this.gateway.reopenable && current.workspaces.some(w => w.enable_tracking && w.archived) && await this.reopenArchived(current)) current = await this.store.snapshot();
+    if (!o.affected) { const all = current.workspaces; this.github.keepTracked?.(() => new Set(all.flatMap(w => w.enable_tracking && !w.archived ? w.prs.map(p => p.key) : []))); }
     const active = current.workspaces.filter(w => w.enable_tracking && !w.archived && !w.dormant);
     // pr-events-go-to-the-pr-owner: which open PRs a coordinator owns, from this pass's starting state (no read).
     const routes = prRoutes(current.workspaces);

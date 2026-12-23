@@ -173,3 +173,13 @@ test("a failed file read says why in one line, never the path, and keeps what wa
   } finally { await rm(dir, { recursive: true, force: true }); await rm(files, { recursive: true, force: true }); }
 });
 void DEV;
+
+test("a-click-draws-in-its-frame: two Compass choices made at once both land (nothing disables the second while the first is out)", async () => {
+  const dir = fileTempDir("compass-two-");
+  try {
+    const t = harness({ dir, tools: CHAT_TOOLS(false), workspaces: [], holders: {}, answer: () => "", reply: () => ({ notes: [], retracts: [], nothing: true }), github: () => [] });
+    await Promise.all([t.compass.set({ cadence: "4h" }, "developer"), t.compass.set({ routing: { suggestions: "off" } }, "developer")]);
+    const s = (await t.compass.view()).settings;
+    assert.deepEqual([s.cadence, s.routing.suggestions], ["4h", "off"]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

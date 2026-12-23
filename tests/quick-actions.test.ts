@@ -65,7 +65,7 @@ test("Send on a question closes the dialog before the server answers; Copy and P
   assert.ok(putIn, "QuestionBody has its Put in chat");
   assert.match(putIn[1], /onClose\?\.\(\);\s*void putInChatOrCopy\(/, "the dialog closes first and the insert isn't awaited");
   assert.doesNotMatch(putIn[1], /setPendingAnswer|run\.mutate|quick\(/, "a draft is never held or sent as an answer");
-  const quick = /const quick = \(action: "send", pick\?: \{ choice: string; words\?: string \}\) => \{([\s\S]*?)\n  \};/.exec(source);
+  const quick = /const quick = \(action: "send", pick\?: \{ choice: string \}\) => \{([\s\S]*?)\n  \};/.exec(source);
   assert.ok(quick, "QuestionBody has its quick send");
   assert.match(quick[1], /setPendingAnswer\([\s\S]*void runAction\([\s\S]*\}\);\s*onClose\?\.\(\); onAnswered\?\.\(\);$/, "the answer is kept, the work starts, and the dialog closes without awaiting it");
   assert.match(source, /onPress=\{\(\) => quick\("send"\)\}/);

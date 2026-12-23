@@ -185,3 +185,22 @@ test("GitHub off speaks only for a workspace with a PR on GitHub: all-Forgejo ha
   assert.equal(byId.get("github")!.githubOff, "missing", "all-GitHub: the line as before");
   assert.match(liveLine(byId.get("github")!, clock).text ?? "", /GitHub not connected/);
 });
+
+test("a-map-by-id-forgets-what-is-gone: a PR no longer tracked leaves the Forgejo reader, a tracked one isn't read again", async t => {
+  const store = testStore(Store, await tempDir(t, "forgejo-forgets-"));
+  const { call, inputs } = fakePlugin(() => ({ status: "ok", value: pull({ state: "merged", mergedAt: "2026-01-01T09:00:00Z" }) }));
+  const github = new Github(undefined, undefined, undefined, notOnGithub().api, () => clock);
+  const reader = new Forgejo(async () => true, call, () => clock);
+  github.forgejo = reader;
+  const idle: Runtime = { busy: false, reason: "", archived: false };
+  const gateway = { observe: async () => idle } as unknown as Gateway;
+  await store.mutate(state => { state.workspaces = [workspace({ id: "w1", prs: [forgejoPr(1), forgejoPr(2)] }), workspace({ id: "w2", prs: [forgejoPr(3)] })]; });
+  const engine = new Engine(store, github, gateway, () => clock);
+  await engine.tick({ background: true });
+  assert.equal(reader.held(), 3);
+  const reads = inputs.length;
+  await store.mutate(state => { state.workspaces[0]!.prs = [forgejoPr(1)]; state.workspaces[1]!.archived = true; });
+  await engine.tick({ background: true });
+  assert.equal(reader.held(), 1, "the PR taken off and the archived workspace's PR are dropped");
+  assert.equal(inputs.length, reads, "and the merged PR still tracked isn't read again");
+});

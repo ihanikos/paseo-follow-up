@@ -68,6 +68,9 @@ const COPY_ON_ACCESS: Record<string, Collected> = {
  * not listed here or above fails the walk.
  */
 const EXEMPT: Record<string, string> = {
+  "server/ai-jobs.ts": "a Pi job's prompt (invariant 1194) or a Codex job's model catalog (invariant 1199): one private file in the job's own temp folder, removed with it; not a store",
+  "server/job-guard.ts": "a Claude job's settings (invariant 1194): one private file in the job's own temp folder, removed with it; not a store",
+  "server/codex-tools.ts": "the Codex tool check (invariant 1199): a model catalog and an invented login in the check's own temp folder, removed with it; not a store",
   "server/secret-requests.ts": "secret-requests.json (invariant 930): a few hundred small rows, no secret values, written whole on each ask, Write or Remove; no mutation copies a collection",
   "server/secret-core/store.ts": "the vendored secret store (paseo-plugin-kit): one 0600 file per secret plus its small index, written atomically; no collection in memory to copy",
   "server/secret-core/guard-service.ts": "the vendored secrets guard (paseo-plugin-kit): the hook script and the list of folders it went into, rewritten whole when the hook goes in or out",

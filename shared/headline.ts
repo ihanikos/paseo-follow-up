@@ -61,7 +61,7 @@ export type Headline = {
   source: "flag" | "workspace";
   /**
    * The row's word when the key's own word says less than the ask (`rowWord`): a person item reads who it waits on
-   * ("Reviewer"), never the generic "Blocked" (2026-11-29: "Blocked · Part of the review feedback").
+   * ("Reviewer"), never the generic "Blocked" (2026-11-29: "Blocked - Part of the review feedback").
    */
   word?: string;
   /**
@@ -99,7 +99,7 @@ function headReason(needs: InboxRow["needs"]): ReasonEntry | null {
 /**
  * When the event the flag's word names happened (invariant 337, a-word-s-age-is-its-event-s): the headline's reason's own time, never
  * the row's first flag (`needs.since`, kept across re-flags). The pill's age reads it, so it agrees with the card that
- * came with that event (the brief's `at`): 2026-12-08, a card under a finished turn read "Finished · now" over a pill
+ * came with that event (the brief's `at`): 2026-12-08, a card under a finished turn read "Finished - now" over a pill
  * reading "Finished 5m".
  */
 export function flagAt(row: Pick<InboxRow, "needs">): string | null {
@@ -126,14 +126,14 @@ export function flagHeadline(row: Pick<InboxRow, "needs" | "snooze" | "brief">, 
   // and the popover lead with what the developer has to do (2026-11-29 audit: "Merged 34m" over an open Q1).
   if (FYI_KEYS.has(key) && brief && briefAsks(brief, row)) key = briefKey(brief.kind);
   const since = age(top.at, now);
-  // "Finished · No ask stated" or "Merged" while the workspace has an open question, or an answer the developer
+  // "Finished - No ask stated" or "Merged" while the workspace has an open question, or an answer the developer
   // hasn't sent yet, tells them to skip it; that is the ask.
   if (FYI_KEYS.has(key) && (!brief || brief.source === "none" || !briefAsks(brief, row))) {
     const asked = workspaceHeadline(items.filter(isAsk));
     if (asked) return { ...asked, source: "flag" };
     // A turn that asked through another plugin's run, or finished it, never reads "No ask stated": an ask answered in
     // the owner's UI says where it went ("Q1 answered in Progress"); a finished run says so once, since the row's word
-    // is already Finished ("Finished · Progress run · 4 of 4 done").
+    // is already Finished ("Finished - Progress run - 4 of 4 done").
     const there = runOpen(run) ? run.asks.find(a => a.answeredThere) : undefined;
     const word = since ? `${HEADLINE_WORD[key]} ${since}` : HEADLINE_WORD[key];
     if (there) return { key, label: word, line: answeredThereText(run!.plugin, there.id), source: "flag" };
@@ -167,7 +167,7 @@ export function flagHeadline(row: Pick<InboxRow, "needs" | "snooze" | "brief">, 
   // a-brief-without-an-ask-never-sits-beside-needs-you: a brief that asks nothing ("No ask stated", "Nothing needed")
   // speaks only where its card would draw (briefCardShown) and only for the finish it came with. Beside drawn Needs-you
   // items the top item is the line; for another flag (a merged PR) the flag's own fact is (2026-11-13: Billing's row
-  // read "Merged · No ask stated" over "1 repair ready" and "#143 is approved").
+  // read "Merged - No ask stated" over "1 repair ready" and "#143 is approved").
   const speaks = !!brief && briefCardShown(brief, row, items.length) && (briefAsks(brief, row) || key === "finished");
   // a-settled-done-check-is-not-queued-again: a finish after a Done check that declared nothing says so, with its
   // reason, never "No ask stated".
@@ -226,7 +226,7 @@ export function sayNew(line: string, shown: { label?: string | null; chip?: stri
   const refs = new Set([shown.label, shown.chip].flatMap(x => refsIn(x).map(r => r.ref)));
   let out = line;
   for (const ref of refs) out = out.replace(new RegExp(`(?:\\s+(?:on|to|for|in|of))?\\s*${ref}(?!\\d):?`, "gi"), " ");
-  out = out.replace(/\s+/g, " ").trim().replace(/^[,:·-]\s*/, "");
+  out = out.replace(/\s+/g, " ").trim().replace(/^[,:\u00b7-]\s*/, "");
   return out === line ? line : out ? out[0].toUpperCase() + out.slice(1) : line;
 }
 
@@ -255,8 +255,8 @@ export function workspaceHeadline(items: NeedItem[]): Headline | null {
   if (top.kind === "question") {
     const stopped = top.state === "stopped";
     if (questions.length > 1) return { key: "question", label: plural(questions.length, "question"), line: stopped ? `The main agent stopped until you answer ${top.questionId}` : questionMetaLine(top), source: "workspace", ...(stopped ? {} : { agentWords: true }) };
-    // An outside ask keeps "Progress Q1 · title" on a row with one ask too: its id says whose question it is. The line
-    // names it, so the label doesn't again (say-it-once: not "Question Progress Q1 / Progress Q1 · title").
+    // An outside ask keeps "Progress Q1 - title" on a row with one ask too: its id says whose question it is. The line
+    // names it, so the label doesn't again (say-it-once: not "Question Progress Q1 / Progress Q1 - title").
     if (isOutsideId(top.questionId)) return { key: "question", label: "Question", line: questionMetaLine(top), source: "workspace", agentWords: true };
     return { key: "question", label: `Question ${top.questionId}`, line: top.detail || top.title, source: "workspace", agentWords: true };
   }
@@ -272,7 +272,7 @@ export function workspaceHeadline(items: NeedItem[]): Headline | null {
     case "alert": return top.severity === "critical"
       ? { key: "blocked", word: "Urgent", label: "Urgent", line: top.title, source: "workspace", agentWords: true }
       : { key: "action", label: "Action", line: top.title, source: "workspace", agentWords: true };
-    case "stuck": return { key: "blocked", label: "Stuck", line: top.title.replace(/^Stuck · /, "") || top.detail, source: "workspace" };
+    case "stuck": return { key: "blocked", label: "Stuck", line: top.title.replace(/^Stuck \u00b7 /, "") || top.detail, source: "workspace" };
     case "answer": return { key: "blocked", label: "Check answer", line: top.title, source: "workspace" };
     case "finish": return { key: "finish", label: FINISH_WORD, line: FINISH_ASK[0].toUpperCase() + FINISH_ASK.slice(1), source: "workspace" };
     case "send": return { key: "repairs", label: sendButton(top.what), line: top.title, source: "workspace" };

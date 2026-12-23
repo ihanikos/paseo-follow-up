@@ -2,7 +2,7 @@ import type { Alert } from "./alerts";
 import type { Obligation, Workspace } from "./model";
 import { finishedPr, finishedTask, prState } from "./finished";
 import { closable } from "./landed-closes";
-import { STILL_NEEDED_KEY, STILL_NEEDED_MAX, STILL_NEEDED_SOURCE } from "./still-needed-setting";
+import { STILL_NEEDED_KEY, STILL_NEEDED_MAX, STILL_NEEDED_SOURCE, stillNeededDays, type StillNeededValues } from "./still-needed-setting";
 
 /**
  * Old tasks ask "Still needed?" (docs/workspaces.md "Old tasks ask Still needed?"; invariants
@@ -20,13 +20,14 @@ import { STILL_NEEDED_KEY, STILL_NEEDED_MAX, STILL_NEEDED_SOURCE } from "./still
  *   needed?". Expanded, each task shows its title, its workspace and how long it has been quiet, with Keep (quiet
  *   again for another period) and Drop (waived with a note, the developer's or the agent's).
  * - No answer: the task stays as it is and the row stays. Nothing here finishes a task; only Drop does.
+ * - Its x hides the row, never a task (the-still-needed-row-can-be-hidden): for two weeks, or for good (the setting's Never).
  * - Tasks that already close on their own are left alone: while Landed work closes itself writes (not its dry run), a
  *   task it may close (closable, every PR merged) is not asked about.
  *
  * Pure: the worker (index.server.ts) adds the row to Home's alerts and runs Keep and Drop (server/obligations.ts).
  */
 
-export { STILL_NEEDED_CHOICES, DEFAULT_STILL_NEEDED, stillNeededOf, stillNeededDays, STILL_NEEDED_KEY, STILL_NEEDED_SOURCE, STILL_NEEDED_MAX, isStillNeeded, quietAge, type StillNeededAfter } from "./still-needed-setting";
+export { STILL_NEEDED_CHOICES, DEFAULT_STILL_NEEDED, stillNeededOf, stillNeededDays, STILL_NEEDED_KEY, STILL_NEEDED_SOURCE, STILL_NEEDED_MAX, isStillNeeded, quietAge, stillNeededValues, hideStillNeeded, type StillNeededAfter, type StillNeededValues } from "./still-needed-setting";
 const DAY = 86_400_000;
 
 export type StillNeededTask = {
@@ -110,4 +111,11 @@ export async function stillNeededList(days: number | null, now: number, load: ()
   if (days === null) return { days, tasks: [] };
   const { workspaces, landedLive } = await load();
   return { days, tasks: quietTasks(workspaces, { days, now, landedLive }) };
+}
+
+/** Home's row for the setting, or null: hidden (its x) or off (Never) reads no task; new quiet tasks never end a hide early. */
+export async function stillNeededRow(values: StillNeededValues, now: number, load: () => Promise<{ workspaces: readonly Workspace[]; landedLive: boolean }>): Promise<Alert | null> {
+  if (values.still_needed_hidden_until) return null;
+  const { days, tasks } = await stillNeededList(stillNeededDays(values.still_needed_after), now, load);
+  return days === null ? null : stillNeededAlert(tasks, { days, now });
 }

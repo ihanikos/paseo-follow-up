@@ -106,6 +106,7 @@ export default texts(() => ({
           mode: ["While a question is open", "Name of the Agents setting, as listed on the settings-sync card's list of what differs."],
           secret_lifetime: ["Secrets agents ask for", "Name of the Agents setting for how long a pasted secret stays on disk, as listed on the settings-sync card's list of what differs."],
           still_needed_after: ["Ask about tasks untouched for", "Name of the Agents setting for when an untouched task asks \"still needed?\", as listed on the settings-sync card's list of what differs."],
+          still_needed_hidden_until: ["Still needed? hidden until", "Name of the time until which the \"still needed?\" row stays hidden, as listed on the settings-sync card's list of what differs."],
         },
         state: {
           enable_follow_every: ["Follow every workspace", "Name of the Following setting, as listed on the settings-sync card's list of what differs."],
@@ -287,6 +288,10 @@ export default texts(() => ({
       "stillNeededNever": ["Never", "Settings → Agents → With your agents. Still-needed option: off, no \"still needed?\" row and tasks are left alone."],
       "stillNeededSaved": ["Still needed? asks after {{after}}",
         "Settings → Agents → With your agents. Success toast after saving the still-needed setting. {{after}} is the chosen option."],
+      "stillNeededHidden": ["Hidden until {{date}}",
+        "Settings → Agents → With your agents. Row under the still-needed select while the \"still needed?\" row is hidden from its x. {{date}} is like \"Jan 5\"."],
+      "stillNeededShow": ["Show now", "Settings → Agents → With your agents. Button that brings the hidden \"still needed?\" row back."],
+      "stillNeededShown": ["Still needed? shows again", "Settings → Agents → With your agents. Success toast after Show now."],
       "stillNeededOff": ["Still needed? is off", "Settings → Agents → With your agents. Success toast after setting the still-needed select to Never."],
     },
     following: {

@@ -1,5 +1,5 @@
 import { finishedTask } from "../shared/finished";
-import { foldedAsk } from "../shared/needs-block";
+import { asksOpenSecret, foldedAsk } from "../shared/needs-block";
 import { askedPointLine, taskCardLine } from "../shared/agent-text.mjs";
 import type { NeedsYouRecord } from "../shared/brief";
 import { prKeyUrl } from "../shared/forge";
@@ -276,10 +276,14 @@ export function syncTaskQuestions(w: Workspace, now: number): boolean {
     // request: the card is reworded in place (same id, same age), never closed and asked again as a second card. Keyed
     // by the task alone; words never decide it. An answered card stays as it is: a new ask after it is a new step.
     if (open && !cover && ask && open.question !== ask) {
-      open.question = ask; open.taskRevision = o.revision; open.title = questionTitle(clipText(o.title, QUESTION_TITLE_MAX));
+      open.question = ask; open.taskRevision = o.revision;
       if (need === "action") { open.options = [{ ...TASK_DONE }]; open.need = need; } else { open.options = []; delete open.need; }
       changed = true;
     }
+    // a-task-s-card-keeps-its-title: the task renamed alone reaches its open card too (same id, same age).
+    // Its revision too: a card left on an older one was asked again the moment it was answered.
+    const title = questionTitle(clipText(o.title, QUESTION_TITLE_MAX));
+    if (open && !cover && open.question === ask && (open.title !== title || open.taskRevision !== o.revision)) { open.title = title; open.taskRevision = o.revision; changed = true; }
     // A card that asks the same thing in the wrong shape is reshaped in place (it keeps its id), never closed and made
     // again: a card from before 2.4 that framed an action as "write the decision" gets its Done.
     if (open && !cover && open.question === ask && (open.need ?? "decision") !== need) {
@@ -457,7 +461,8 @@ export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: 
   }
   // Invariant 1153: the Assistant has no tasks, so its action ask is a Done card of its own (the card a blocked task's
   // action gets), answerable on every surface like its decisions.
-  if (opts.actionCard && call.kind === "action" && call.ask?.trim() && !questionIds.length) {
+  // An ask that names a secret it has open is that secret's row (invariant 1136), never a Done card beside the field.
+  if (opts.actionCard && call.kind === "action" && call.ask?.trim() && !questionIds.length && !asksOpenSecret(w, agentId, call.ask, now)) {
     const ask = call.ask.replace(/\s+/g, " ").trim();
     const question = call.context?.trim() || ask;
     const title = questionTitle(clipText(ask, QUESTION_ASK_TITLE_MAX));
