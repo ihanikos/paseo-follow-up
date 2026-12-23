@@ -1,0 +1,1 @@
+- With a big install, Follow-up's sidebar row and What's new no longer redraw on every update, so both stay smooth.
