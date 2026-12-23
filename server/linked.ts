@@ -118,7 +118,7 @@ export class LinkedService {
    * read the key waits as a candidate and the drain adds it later. A PR is refused: it has register_pr. A link names its
    * issue's organization: it is read on a server that lists it, whose word is final. With none here, the first server's
    * answer counts only when it is that organization's: else the link is kept as given, the reply says it wasn't checked,
-   * and it never takes the place of another organization's linked issue. It is
+   * and it never takes the place of an issue linked here with its key. It is
    * always read: what an earlier check of its key, or a passing sighting of it, came to doesn't refuse it.
    */
   async link(workspaceId: string, raw: string, opts: { origin: "registered" | "manual"; by: string; why?: string | null; title?: string | null }): Promise<LinkResult> {
@@ -136,7 +136,7 @@ export class LinkedService {
         const result = await this.check(c.key, link);
         const about = "found" in result && result.found && mayBeSame({ key: c.key, url: result.found.url }, c) ? result.found : null;
         if ("found" in result && !about && c.url && !link) {
-          if (file.workspaces[workspaceId]?.items.some(i => i.key === c.key && i.byLink)) return { ok: false, reason: `This link couldn't be checked, and another organization's ${c.key} is linked here. Unlink that one first to link this one.` };
+          if (file.workspaces[workspaceId]?.items.some(i => i.key === c.key)) return { ok: false, reason: `This link couldn't be checked, and another organization's ${c.key} is linked here, so that one stays. The developer can remove it in the Linked items list and add this link there.` };
           note = "It couldn't be checked: no Linear connection here is known to have its organization.";
         } else if ("found" in result && !about) { await this.deps.store.mutate(f => applyCheck(f, c.key, result, now, link, c.url)); return { ok: false, reason: `Linear has no issue ${c.key}.` }; }
         if ("error" in result) {
