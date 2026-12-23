@@ -2,10 +2,11 @@ import * as sdk from "@getpaseo/plugin/client";
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
 import { textNow } from "./i18n";
 import { useRoutedRpc } from "./fleet";
+import { assistantChoice, assistantRpc } from "./assistant-host";
 import { notedHost } from "./last-known";
 import type { SettingsCopy } from "./settings-host";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
-import { prBatchRpc, prInboxRpc, prReviewRpc, prSeenRpc, setPrSectionsRpc } from "../shared/contracts";
+import { prBatchRpc, prInboxRpc, prReviewActRpc, prReviewRpc, prSeenRpc, setPrSectionsRpc } from "../shared/contracts";
 import { mergeInboxViews, mergedBoot, splitByOwner } from "../shared/prs-fleet";
 import { prKey } from "../shared/pr-inbox";
 import type { PrInboxView } from "../shared/pr-inbox";
@@ -115,8 +116,9 @@ export function PrsFleetRouter({ fleet, alone, children }: { fleet: PrsFleet | n
  * (`registerSettingsCopy`, on `globalThis`). `one`: one copy is running. That means "this is the only
  * computer" only while this view's own isn't known: a copy that is gone leaves the registry too.
  */
+const everyCopy = (): SettingsCopy[] => [...(globalThis as { __followUpSettingsCopies?: { copies: Map<string, SettingsCopy> } }).__followUpSettingsCopies?.copies.values() ?? []];
 function copyOn(hostId: string): { one: boolean; rpc: SettingsCopy["rpc"] } {
-  const copies = [...(globalThis as { __followUpSettingsCopies?: { copies: Map<string, SettingsCopy> } }).__followUpSettingsCopies?.copies.values() ?? []];
+  const copies = everyCopy();
   return { one: copies.length < 2, rpc: copies.find(c => c.knownHost() === hostId)?.rpc };
 }
 /** Nothing was sent: the host it is for isn't connected. */
@@ -139,19 +141,40 @@ export const withHost = <T,>(reply: T, host: string): T => {
 };
 
 /**
+ * The page's owner rule for a PR read away from the page (a link's preview, the panel beside a view, a workspace's
+ * sheet): the host whose workspace tracks it, the Assistant's host's first, else the Assistant's host. Read from what
+ * each copy already holds, never by asking. Null with one host: this copy's own call.
+ */
+function prOwner(key: string): { rpc: PluginClientContext["rpc"]; host: string | null } | null {
+  const copies = everyCopy();
+  if (copies.length < 2) return null;
+  const lead = assistantChoice()?.hostId ?? null;
+  const tracking = copies.filter(c => c.rpc && c.tracksPr?.(key));
+  const own = tracking.find(c => !!lead && c.knownHost() === lead) ?? tracking[0], assistant = assistantRpc();
+  return own?.rpc ? { rpc: own.rpc, host: own.knownHost() } : assistant ? { rpc: assistant, host: lead } : null;
+}
+/** The calls about a review not sent yet: it is kept on the host it was written on (a-review-stays-on-its-computer), so
+ * these never move with the PR's owner. Nor does a check added to repairs: its batch is this host's. */
+const ON_DRAFTS: ReadonlySet<string> = new Set([prReviewRpc.name, prReviewActRpc.name]);
+
+/**
  * The fleet's routed `useRpc` (fleet-sources-route-to-the-owner), sent to the PR's owner while the page is merged
  * over several hosts (inputs that name a PR: `key`, or a check added to repairs). `at`: only that host, whoever owns the
  * PR by the newest read of the list, which may have missed a host or been made without it (a-review-stays-on-its-computer).
- * Outside the page (a workspace's PR sheet, a PR link's preview) no router says which hosts there are: a call is this
- * copy's own, but one for another host goes to the copy there or nowhere, and every answer still says whose it is.
+ * Outside the page (a workspace's PR sheet, a PR link's preview, the panel beside a view) no router says which hosts there
+ * are: a call goes to the PR's owner (`prOwner`), a review's to this copy's own host, one for another host to the copy
+ * there or nowhere, and every answer still says whose it is. `forKey`: the PR a call is about that names none (an image
+ * in its words).
  */
-export function usePrRpc<C extends Parameters<typeof useRoutedRpc>[0]>(contract: C): (input: Parameters<ReturnType<typeof useRoutedRpc<RpcIn<C>, RpcOut<C>>>>[0], at?: string) => ReturnType<ReturnType<typeof useRoutedRpc<RpcIn<C>, RpcOut<C>>>> {
+export function usePrRpc<C extends Parameters<typeof useRoutedRpc>[0]>(contract: C, forKey?: string): (input: Parameters<ReturnType<typeof useRoutedRpc<RpcIn<C>, RpcOut<C>>>>[0], at?: string) => ReturnType<ReturnType<typeof useRoutedRpc<RpcIn<C>, RpcOut<C>>>> {
   const plain = useRoutedRpc(contract) as unknown as (input: unknown) => Promise<unknown>;
   const { fleet, alone } = useContext(RouterContext);
   return useCallback(async (input: unknown, at?: string) => {
     const named = input as { key?: unknown; repairCheck?: { prKey?: unknown } } | null;
-    const key = named?.key ?? named?.repairCheck?.prKey;
+    const key = forKey ?? named?.key ?? named?.repairCheck?.prKey;
     if (typeof key !== "string") return plain(input);
+    const owner = at || fleet || alone !== undefined || named?.repairCheck || ON_DRAFTS.has((contract as { name: string }).name) ? null : prOwner(key);
+    if (owner) { const r = await (owner.rpc as unknown as Call)(contract, input); return owner.host ? withHost(r, owner.host) : r; }
     const own = alone ?? notedHost(), host = at ?? (fleet ? fleet.hostForKey(key) : own);
     if (!host) return plain(input);
     const there = fleet || host === own || alone !== undefined ? null : copyOn(host);
@@ -159,7 +182,7 @@ export function usePrRpc<C extends Parameters<typeof useRoutedRpc>[0]>(contract:
     if (!rpc) throw new HostAway(textNow()("prs.session.away"));
     const r = await rpc(contract, input);
     return contract as unknown === prReviewRpc ? { ...r as object, host } : withHost(r, host);
-  }, [fleet, alone, plain, contract]) as never;
+  }, [fleet, alone, plain, contract, forKey]) as never;
 }
 type RpcIn<C> = C extends { input: infer I } ? I extends import("zod").ZodType ? I : never : never;
 type RpcOut<C> = C extends { output: infer O } ? O extends import("zod").ZodType ? O : never : never;

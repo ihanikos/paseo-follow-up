@@ -2,7 +2,8 @@
 // followers. contributeDisplay (client/display.tsx) feeds it; i18n, features, the inbox and the sidebar rows read it
 // without importing the Display settings screen (invariant 357).
 import { useSyncExternalStore } from "react";
-import { displayPreferences, newViewOn } from "../shared/display";
+import { displayPreferences, newViewOn, prBesideOn } from "../shared/display";
+import { featureOn } from "../shared/features.mjs";
 
 export type Display = import("zod").infer<typeof displayPreferences.schema>;
 const listeners = new Set<(values: Display) => void>();
@@ -21,6 +22,9 @@ export function publishDisplay(values: Display) { for (const listener of listene
 export function useNewView(): boolean {
   return useSyncExternalStore(subscribeDisplay, () => newViewOn(latest), () => false);
 }
+/** One PR opens beside the view that named it (`a-pr-opens-beside-its-context`): the developer's choice, with the Pull requests feature on. */
+export const prsBesideNow = (): boolean => prBesideOn(latest) && featureOn("prs", latest);
+export function usePrsBeside(): boolean { return useSyncExternalStore(subscribeDisplay, prsBesideNow, () => false); }
 export function useCardsOn(): boolean {
   return useSyncExternalStore(subscribeDisplay, () => latest?.enable_cards !== false, () => true);
 }

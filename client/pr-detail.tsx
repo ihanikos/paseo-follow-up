@@ -157,7 +157,7 @@ export const OutOfSight = createContext(false);
  */
 export function useDescription(s: PrSubject, enabled = true): Description {
   const unseen = useContext(OutOfSight);
-  const read = usePrRpc(prDetailRpc); const image = useRpc(prImageRpc);
+  const read = usePrRpc(prDetailRpc); const image = usePrRpc(prImageRpc, s.key);
   const client = useQueryClient();
   const queryKey = ["follow-up", "pr-detail", s.key, s.headSha, s.updatedAt] as const;
   // Invariant 807: the PR's newest kept read under any head (the hover preview's, a link's, the list's older one)
