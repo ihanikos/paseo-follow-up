@@ -734,9 +734,8 @@ export function mineQueries(me: string, since: number) {
 const BLOCKED_BY: Record<string, string> = {
   not_approved: "Needs review", requested_changes: "Changes requested", discussions_not_resolved: "Unresolved threads",
   ci_must_pass: "Pipeline must pass", blocked_status: "Blocked by another merge request", jira_association_missing: "Required checks or rules",
-  // A row GitLab blocks always carries its reason: without one the page reads "Merge status unknown" (`mergeUnknown`).
-  ci_still_running: "Pipeline running", merge_request_blocked: "Blocked by another merge request", status_checks_must_pass: "Status checks must pass",
-  security_policy_violations: "Security policy violations", security_policy_pipeline_check: "Security policy pipeline must pass", commits_status: "No commits to merge",
+  ci_still_running: "Pipeline running", merge_request_blocked: "Blocked by another merge request", status_checks_must_pass: "Status checks must pass", external_status_checks: "Status checks must pass",
+  security_policy_violations: "Security policy violations", policies_denied: "Security policy violations", security_policy_pipeline_check: "Security policy pipeline must pass", commits_status: "No commits to merge",
   merge_time: "Scheduled to merge later", locked_paths: "Locked paths", locked_lfs_files: "Locked LFS files", title_regex: "Title doesn't match the required format",
 };
 const msOf = (s: unknown) => typeof s === "string" ? Date.parse(s) || 0 : 0;
@@ -756,9 +755,11 @@ export function parseMrRow(mr: Node, host: string, me: string, approved: Readonl
   const reviewers: InboxPr["reviewers"] = (mr.reviewers ?? []).filter((r: Node) => r?.username && r.username !== author)
     .map((r: Node) => ({ login: String(r.username), ...(r.name ? { name: String(r.name) } : {}), state: same(r.username) && approved.has(key) ? "approved" as const : "waiting" as const }));
   const mine = same(author);
-  const conflicts = !!mr.has_conflicts || status === "conflict";
-  const mergeable: InboxPr["mergeable"] = conflicts ? "conflicts" : status === "need_rebase" ? "behind" : status === "mergeable" ? "clean" : "blocked";
-  const blockedBy = mergeable === "blocked" ? mr.blocking_discussions_resolved === false ? "Unresolved threads" : BLOCKED_BY[status] : undefined;
+  const merge = mergeState(mr);
+  // Clean only by detailed_merge_status: before it, GitLab's "can be merged" speaks of conflicts alone.
+  const mergeable: InboxPr["mergeable"] = mr.has_conflicts || merge === "DIRTY" ? "conflicts" : merge === "BEHIND" ? "behind" : status && merge === "CLEAN" ? "clean" : "blocked";
+  // A row GitLab blocks always carries a reason, a status with no words here included: without one the page reads "Merge status unknown" (`mergeUnknown`).
+  const blockedBy = mergeable !== "blocked" ? undefined : mr.blocking_discussions_resolved === false ? "Unresolved threads" : BLOCKED_BY[status] ?? (merge === "BLOCKED" ? "A GitLab merge check" : undefined);
   return {
     repo, number: iid, title: String(mr.title ?? ""), url: String(mr.web_url || "") || prUrl(repo, iid),
     author: { login: author, name: String(mr.author?.name || author) },

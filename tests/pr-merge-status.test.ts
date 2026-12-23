@@ -128,6 +128,24 @@ test("a GitLab merge request still being checked reads unknown; its own reasons 
   assert.equal(running.head.text, "Pipeline running"); assert.equal(running.glyph, "Blocked: Pipeline running");
 });
 
+test("every GitLab status that blocks a merge says a reason, and reads as the workspace's own merge state does", () => {
+  const raw = (o: Record<string, unknown>) => ({ iid: 7, title: "Export", web_url: "https://gitlab.example.com/acme/web/-/merge_requests/7", state: "opened",
+    author: { username: "kai-dev" }, target_branch: "main", source_branch: "export", updated_at: "2026-03-10T09:00:00Z", reviewers: [], ...o });
+  const row = (o: Record<string, unknown>) => parseMrRow(raw(o), "gitlab.example.com", "kai-dev", new Set(), new Map([["gitlab.example.com/acme/web", true]]))!;
+  // A status GitLab adds later: blocked, by a check of GitLab's that has no words here yet.
+  const added = said(row({ detailed_merge_status: "some_future_check" }));
+  assert.deepEqual([added.head.text, added.glyph, added.word, added.tip], ["A GitLab merge check", "Blocked: A GitLab merge check", "A GitLab merge check", "Can't merge yet: A GitLab merge check"]);
+  assert.equal(refuseWhy("merge", added.row), "not ready");
+  // Older GitLab's names.
+  assert.equal(said(row({ detailed_merge_status: "external_status_checks" })).head.text, "Status checks must pass");
+  assert.equal(said(row({ detailed_merge_status: "policies_denied" })).head.text, "Security policy violations");
+  assert.equal(said(row({ detailed_merge_status: "broken_status" })).head.text, "Conflicts with the base branch");
+  assert.equal(said(row({ merge_status: "cannot_be_merged" })).head.text, "Conflicts with the base branch", "GitLab before detailed_merge_status");
+  for (const status of ["checking", "unchecked", "preparing", "approvals_syncing"]) assert.equal(said(row({ detailed_merge_status: status })).head.text, "Merge status unknown", status);
+  // Before detailed_merge_status, "can be merged" speaks of conflicts only: no reason, and never Ready to merge.
+  for (const o of [{}, { merge_status: "can_be_merged" }]) { const s = said(row(o)); assert.equal(s.head.text, "Merge status unknown"); assert.equal(refuseWhy("merge", s.row), "not ready"); }
+});
+
 test("the next read of the same head turns unknown into Ready to merge, with one request per read", async () => {
   let status = "UNKNOWN", requests = 0, now = NOW;
   const deps: PrInboxDeps = {
