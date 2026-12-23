@@ -12,6 +12,7 @@ export const SCALE_JOB_KEYS: string[];
 export function scaleJobs(workflows: Record<string, string>): string[];
 export function harnessFiles(root: string, entries?: string[]): string[];
 export function fingerprint(root: string, opts?: { externals?: string[] }): Promise<{ inputs: Inputs; files: string[] }>;
+export function fingerprintId(inputs: Inputs | null | undefined): string;
 export function compareFingerprints(base: Inputs | null | undefined, head: Inputs | null | undefined): { identical: boolean; differing: string[] };
 export function sameServerNote(result: { base: string }): string;
 export function fingerprintLines(result: SameServer): string[];

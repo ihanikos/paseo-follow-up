@@ -640,8 +640,37 @@ export function peakDriftVerdict(readings, { p50Mb = CI_PEAK_P50_MB, limitMb = P
 // again (the interim's hidden-peak gap is closed).
 export const SCALE_PROBE_BASE = "v2.10.0-beta.0";
 export const PROBE_PAIRS = 4;
-/** At least this many complete pairs (both trees read on the runner) decide; fewer is inconclusive. */
-export const PROBE_MIN_PAIRS = 3;
+/**
+ * a-probe-says-when-it-cant-tell (invariant 1259): the most rounds of PROBE_PAIRS pairs one commit's probe takes, the
+ * first included. THE one place that bounds the wait: a round is about PROBE_ROUND_MIN minutes in the two probe slots.
+ */
+export const PROBE_ROUNDS = 3;
+export const PROBE_MAX_PAIRS = PROBE_ROUNDS * PROBE_PAIRS;
+/**
+ * Runs one commit gets by itself: its rounds and one top-up, for when a lost pair (a runner that died, a run without a
+ * reading) left the rounds under PROBE_MAX_PAIRS. Without it 11 readable pairs would refuse a stable for good.
+ */
+export const PROBE_MAX_RUNS = PROBE_ROUNDS + 1;
+/** One round's usual time once it starts (4-pair probes of 2026-12-22 and 12-23 took 55 to 75 min). */
+export const PROBE_ROUND_MIN = 60;
+/**
+ * How far apart one pair reads two copies of ONE tree (the SD of head - base), from 57 readings of v2.10.0-beta.0's tree
+ * in the probes of 2026-12-22 and 12-23 (tests/fixtures/ci-one-tree-readings.txt): forced floor SD 4.39, judged peak
+ * 2.19, each times sqrt(2), as if a pair's two readings were independent (they are, within noise, for the floor: base
+ * and head on one runner correlate 0.13). The verdict uses these, never the spread of the few pairs at hand: four pairs
+ * say almost nothing about their own noise. Re-derive them with SCALE_PROBE_BASE and the budgets.
+ */
+export const PROBE_FLOOR_SD_MB = 6.2;
+export const PROBE_PEAK_SD_MB = 3.1;
+/** The step a probe must rule out before it says cleared. */
+export const PROBE_CLEAR_STEP_MB = 5;
+/** One-sided 95 %. */
+const Z95 = 1.645;
+/**
+ * How sure a step up (or down) must be at each look (4, 8, 12 pairs): stricter early, since every look is one more chance
+ * for noise to pass. One per round of PROBE_ROUNDS, and the last is the plain 95 %.
+ */
+export const PROBE_LOOK_Z = Object.freeze([2.33, 2.0, Z95]);
 /**
  * How long a release waits for the probe (scale-probe.mjs --release-check --wait-min, default this) before refusing.
  * A release runs under a 5300 s timeout, so it can't wait out a whole probe (two test:scale runs per job, ~45-60 min).
@@ -651,70 +680,141 @@ export const PROBE_MIN_PAIRS = 3;
 export const PROBE_WAIT_MIN = 45;
 /**
  * One probe job's log as its pair: the scale-diag readings after each `PROBE-TREE base|head` marker. A tree whose run
- * printed no line (it failed before judging) is missing, and the job is no pair.
+ * printed no line (it failed before judging) is missing, and the job is no pair. `server`: the head tree's server
+ * fingerprint (scripts/server-fingerprint.mjs --print, the job's `PROBE-FINGERPRINT` line), null when it printed none.
  */
 export function probePair(logText) {
-  const out = {}; let tree = null;
+  const out = {}; let tree = null, server = null;
   for (const line of logText.split("\n")) {
+    const print = /(?:^|Z )PROBE-FINGERPRINT ([0-9a-f]{64})\s*$/.exec(line);
+    if (print) { server ??= print[1]; continue; }
     const m = /PROBE-TREE (base|head)\b/.exec(line);
     if (m) { tree = m[1]; continue; }
     if (!tree || out[tree]) continue;
     const [r] = scaleDiagReadings(line);
     if (r) out[tree] = r;
   }
-  return out.base && out.head ? { base: out.base, head: out.head } : null;
+  return out.base && out.head ? { base: out.base, head: out.head, server } : null;
+}
+const round1 = x => Math.round(x * 10) / 10;
+const mean = xs => xs.reduce((a, x) => a + x, 0) / xs.length;
+/** One leg over the judged pairs: the mean step, its one-sided 95 % bounds, and whether it is a step up or down at `z`. */
+function probeLeg(steps, sdMb, limitMb, z) {
+  const step = mean(steps), se = sdMb / Math.sqrt(steps.length);
+  return {
+    stepMb: round1(step), lowMb: round1(step - Z95 * se), highMb: round1(step + Z95 * se), limitMb,
+    up: step > limitMb && step - z * se > 0, down: step < -limitMb && step + z * se < 0, ruledOut: step + Z95 * se < PROBE_CLEAR_STEP_MB,
+  };
 }
 /**
- * The probe's verdict over its jobs' pairs (nulls: jobs without one). `confirmed`: a real step up (median head - base
- * over a limit); `cleared`: enough pairs and none over; `inconclusive`: fewer than PROBE_MIN_PAIRS pairs.
+ * The probe's verdict over its pairs, oldest first (nulls: jobs without one). It judges two legs, head - base:
+ *   floor: the RSS a forced full collection leaves (forcedFloor), against DRIFT_LIMIT_MB;
+ *   peak: the judged cold-start peak, against PEAK_DRIFT_LIMIT_MB.
+ * and answers one of:
+ *   confirmed: a leg's mean is over its limit AND surely above zero (PROBE_LOOK_Z);
+ *   lower: no leg can hide a PROBE_CLEAR_STEP_MB step up, and one is surely down, past its limit;
+ *   cleared: a step up of PROBE_CLEAR_STEP_MB is ruled out on both legs (their 95 % upper bounds are under it);
+ *   inconclusive: it can't tell. Never cleared: more pairs decide, up to PROBE_MAX_PAIRS.
+ * Looks come only at whole rounds: `pairs` is the largest multiple of PROBE_PAIRS at hand, taken oldest first, and the
+ * rest (`read` counts them too) wait for the next look, so pairs pooled from other probes never buy an extra one.
+ *
+ * What the idle median no longer decides here (2026-12-23): V8 runs a full collection of its own about 40 s into the
+ * idle phase in some runs, on its own timing; scale-check then restarts its window 150 s later, on a refilled heap. On
+ * one tree such late readings are ~10 MB higher than early ones (242.5 against 232.9, 133 readings), about half are
+ * late, and the runner doesn't decide which, so half the pairs compared a late reading with an early one. The median of
+ * four such pairs confirmed a step on unchanged code in a quarter of probes (it stopped v2.10.1). The forced floor reads
+ * both trees in one state. `idleStepMb` and `idleLate` are printed, not judged.
+ * So growth that a full collection frees (more garbage, nothing retained) shows here only if the peak moves. What still
+ * reads idle: test:scale's own idle budget (REALISTIC_IDLE_BUDGET_MB, 250) on every PR and main run, and, only for a run
+ * over that budget, the same-runner round's PAIRED_IDLE_LIMIT_MB; scale-drift reads main's idle against CI_IDLE_P50_MB,
+ * but only to start this probe. Such growth can therefore reach the 250 budget before any gate fails.
  */
-export function probeVerdict(pairs, { minPairs = PROBE_MIN_PAIRS, peakLimitMb = PEAK_DRIFT_LIMIT_MB, idleLimitMb = DRIFT_LIMIT_MB } = {}) {
-  const got = pairs.filter(Boolean);
-  const peaks = got.filter(p => typeof p.base.peakMb === "number" && typeof p.head.peakMb === "number").map(p => p.head.peakMb - p.base.peakMb);
-  // Idle reads in-phase pairs only (idle-reading-waits-out-a-settle): a settle in either window moves it ~40 MB.
-  const idles = got.filter(p => p.base.inPhase !== false && p.head.inPhase !== false).map(p => p.head.idleMb - p.base.idleMb);
-  const peakStepMb = peaks.length ? median(peaks) : null; const idleStepMb = idles.length >= minPairs ? median(idles) : null;
-  if (peaks.length < minPairs) return { state: "inconclusive", pairs: got.length, peakStepMb, idleStepMb, peakLimitMb, idleLimitMb };
-  const over = peakStepMb > peakLimitMb || (idleStepMb !== null && idleStepMb > idleLimitMb);
-  // A step down is no regression, but the budget then sits loose over main and would hide the next step up.
-  const under = peakStepMb < -peakLimitMb || (idleStepMb !== null && idleStepMb < -idleLimitMb);
-  return { state: over ? "confirmed" : under ? "lower" : "cleared", pairs: got.length, peakStepMb, idleStepMb, peakLimitMb, idleLimitMb };
+export function probeVerdict(pairs, { peakLimitMb = PEAK_DRIFT_LIMIT_MB, floorLimitMb = DRIFT_LIMIT_MB } = {}) {
+  const got = pairs.filter(p => p && [p.base, p.head].every(r => typeof r.peakMb === "number" && typeof r.forcedFloorMb === "number"));
+  const looks = Math.floor(got.length / PROBE_PAIRS); const judged = got.slice(0, looks * PROBE_PAIRS);
+  const idle = got.map(p => p.head.idleMb - p.base.idleMb);
+  const out = {
+    pairs: judged.length, read: got.length, floor: null, peak: null,
+    idleStepMb: idle.length ? round1(median(idle)) : null,
+    idleLate: { base: got.filter(p => p.base.waitS > 0).length, head: got.filter(p => p.head.waitS > 0).length },
+  };
+  if (!looks) return { state: "inconclusive", ...out };
+  const z = PROBE_LOOK_Z[Math.min(looks, PROBE_LOOK_Z.length) - 1];
+  const floor = probeLeg(judged.map(p => p.head.forcedFloorMb - p.base.forcedFloorMb), PROBE_FLOOR_SD_MB, floorLimitMb, z);
+  const peak = probeLeg(judged.map(p => p.head.peakMb - p.base.peakMb), PROBE_PEAK_SD_MB, peakLimitMb, z);
+  const legs = [floor, peak];
+  const state = legs.some(l => l.up) ? "confirmed" : !legs.every(l => l.ruledOut) ? "inconclusive" : legs.some(l => l.down) ? "lower" : "cleared";
+  return { state, ...out, floor, peak };
+}
+const legLine = (name, l) => `${name} ${fmt(l.stepMb)} (${signedMb(l.lowMb)} to ${fmt(l.highMb)}, limit ${l.limitMb})`;
+const signedMb = x => `${x >= 0 ? "+" : ""}${x}`;
+/** The verdict's numbers in one line: both judged legs, the pairs, and the idle median beside them (not judged). */
+export function probeNumbers(v) {
+  const extra = v.read > v.pairs ? ` (${v.read - v.pairs} more read, judged with the next round)` : "";
+  if (!v.floor) return `${v.read} pairs read so far, too few to judge (a look needs ${PROBE_PAIRS})`;
+  return `${legLine("memory after a forced collection", v.floor)}, ${legLine("peak", v.peak)} over ${v.pairs} pairs${extra}; not judged: idle ${fmt(v.idleStepMb)}, read late in ${v.idleLate.base} base and ${v.idleLate.head} head runs of ${v.read}`;
 }
 /**
- * drift-is-judged-by-its-probe: the one verdict on a finished probe of main against SCALE_PROBE_BASE, read by both the
+ * pool-only-the-same-server (invariant 1259): which pairs of other probes count beside `own` (one commit's). Only pairs
+ * against the same base commit whose head printed the same server fingerprint as this commit's own pairs did: the bytes the
+ * worker runs, never a commit message or a guess. All of them, whatever they read, oldest first. Own pairs that printed
+ * none, or more than one, pool nothing: one commit is only ever proven the same as itself.
+ */
+export function pooledPairs(own, others) {
+  const prints = new Set(own.map(o => o.pair?.server ?? null));
+  const [server] = prints; const proven = prints.size === 1 && !!server;
+  const all = [...own, ...(proven ? others.filter(o => o.pair && o.pair.server === server) : [])];
+  return all.filter(o => o.pair).sort((a, b) => a.at - b.at || a.id - b.id).map(o => o.pair);
+}
+/** The kind of version a release check is for: only an `-beta.N` is a beta; an rc, a stable or no version waits. */
+export const releaseKind = version => (/-beta\.\d+$/.test(version ?? "") ? "beta" : "stable");
+/**
+ * drift-is-judged-by-its-probe: the one verdict on a probe of main against SCALE_PROBE_BASE, read by both the
  * workflow_run judge (scale-drift-judge.yml, scale-probe.mjs --judge) and a release (releaseDriftDecision), so the two
- * never disagree. `allow`: a release may go ahead, and the judge's run is green exactly then. `alert`: the drift alert
- * issue opens or updates ("up": main stepped up, fix it; "down": main stepped down, re-derive the budget).
+ * never disagree. `allow`: a release of `kind` may go ahead. `alert`: the drift alert issue opens or updates ("up": main
+ * stepped up, fix it; "down": re-derive the budget; "undecided": PROBE_MAX_PAIRS pairs and it still can't tell).
  *   cleared: cross-runner level, not a step: allow, no alert.
  *   lower: a confirmed step down: allow (an improvement never blocks a release), alert "down".
  *   confirmed: a confirmed step up: refuse, alert "up".
- *   inconclusive, unavailable (cancelled, never started, timed out): refuse, no alert; it is unconfirmed, never cleared.
+ *   undecided: it can't tell, and says so in those words, never cleared. A beta goes on (the rounds keep running, and a
+ *     step they confirm later still opens the alert). An rc or a stable is refused while pairs are still to come; at
+ *     PROBE_MAX_PAIRS it goes on, with the numbers in its log and on the alert (the ruling of 2026-12-23).
+ *   unconfirmed: no verdict at all: refuse, whatever the kind. Its line leads with why (`probe.why`: never started,
+ *     cancelled or could not be read) and says that no step is confirmed, so nobody reads it as a real one.
+ * `probe.next`: what was started or still runs, in words (which run, how many pairs, about how long). `probe.byHand`:
+ * no round is left and the pairs are still short, so a rerun reads the same pairs: the command that adds some.
  */
-export function driftJudgement(probe) {
-  const steps = `peak ${fmt(probe.peakStepMb)} (limit ${probe.peakLimitMb}), idle ${fmt(probe.idleStepMb)} (limit ${probe.idleLimitMb}) over ${probe.pairs} pairs`;
-  if (probe.state === "cleared") return { state: "cleared", allow: true, alert: null, line: `cross-runner level, not a step: the paired probe read main against ${SCALE_PROBE_BASE} at ${steps}` };
+export function driftJudgement(probe, { kind = "stable" } = {}) {
+  if (probe.state === "unavailable") return { state: "unconfirmed", allow: false, alert: null, line: `${probe.why ?? "the probe never started"}, so nothing was judged (no step is confirmed)` };
+  const steps = probeNumbers(probe);
+  if (probe.state === "cleared") return { state: "cleared", allow: true, alert: null, line: `cross-runner level, not a step: the paired probe rules out +${PROBE_CLEAR_STEP_MB} MB on main against ${SCALE_PROBE_BASE}: ${steps}` };
   if (probe.state === "lower") return { state: "lower", allow: true, alert: "down", line: `the paired probe confirms main stepped down from ${SCALE_PROBE_BASE}: ${steps}. Re-derive the budget from readings after the step.` };
   if (probe.state === "confirmed") return { state: "confirmed", allow: false, alert: "up", line: `the paired probe confirms main stepped up from ${SCALE_PROBE_BASE}: ${steps}. Find what grew and fix it.` };
-  const why = probe.state === "inconclusive" ? `the probe read too few pairs (${probe.pairs} of ${PROBE_MIN_PAIRS} needed)` : probe.why ?? "the probe could not run";
-  return { state: "unconfirmed", allow: false, alert: null, line: `unconfirmed: ${why}` };
+  const final = probe.pairs >= PROBE_MAX_PAIRS;
+  const next = final ? `${PROBE_MAX_PAIRS} pairs are the most a probe takes` : probe.next ?? "No more pairs were started";
+  return { state: "undecided", allow: kind === "beta" || final, alert: final ? "undecided" : null, line: `${final ? "can't tell" : "can't tell yet"} if main stepped up from ${SCALE_PROBE_BASE} (not cleared): ${steps}. ${next}.` };
 }
 /**
  * What a release does with main's scale-drift and, when it saw a step, the probe. `drift`: the newest finished
  * scale-drift's conclusion on main ("success", "failure", or null for none). `step`: that commit's scale-drift saw a
  * step and its scale-drift-probe job ran (scale-drift itself stays green then, drift-is-judged-by-its-probe). `probe`:
- * probeVerdict's result, or { state: "unavailable", why } when it could not start or finish within PROBE_WAIT_MIN. A
- * step, or a red scale-drift, is decided by driftJudgement, the judge's own verdict: a probe that can't decide never
- * lets a release through on its own (the fallback is the stated override, SKIP_DRIFT_OK).
+ * probeVerdict's result, or { state: "unavailable", why } when none could be had. `kind`: releaseKind's. A step, or a red
+ * scale-drift, is decided by driftJudgement, the judge's own verdict; a release that goes on without a cleared probe says
+ * so in its line. The stated override stays SKIP_DRIFT_OK.
  */
-export function releaseDriftDecision({ drift, step = false, probe }) {
+export function releaseDriftDecision({ drift, step = false, probe, kind = "stable" }) {
   if (drift !== "failure" && !step) return { allow: true, line: `scale-drift on main: ${drift ?? "no finished run"}` };
   const what = step ? "scale-drift saw a step on main" : "scale-drift is red on main";
   if (!probe) return { allow: false, probe: true, line: `${what}: suspect until a same-runner paired probe confirms it` };
-  const j = driftJudgement(probe);
+  const j = driftJudgement(probe, { kind });
   if (j.state === "cleared") return { allow: true, line: `${what}, and it is ${j.line}` };
   if (j.state === "lower") return { allow: true, line: `${what}: ${j.line}` };
   if (j.state === "confirmed") return { allow: false, line: `refused: ${j.line}` };
-  return { allow: false, line: `refused: ${what} and it is ${j.line}. Rerun, or release anyway with SKIP_DRIFT_OK="<why>".` };
+  if (j.state === "undecided" && j.allow) return { allow: true, line: `going on WITHOUT a cleared probe (${kind === "beta" ? "a beta stops only at a confirmed step" : `${PROBE_MAX_PAIRS} pairs read`}): ${what}, and the probe ${j.line}` };
+  if (j.state === "undecided" && probe.byHand) return { allow: false, line: `refused: ${what}, and the probe ${j.line} Releasing again reads the same pairs and stops here again. Start ${PROBE_PAIRS} more by hand first (${probe.byHand}, about ${PROBE_ROUND_MIN} min once it runs), or release anyway with SKIP_DRIFT_OK="<why>".` };
+  if (j.state === "undecided" && !probe.read) return { allow: false, line: `refused for now: the probe has read no pair yet, so nothing was judged (no step is confirmed). ${probe.next ?? "No pairs were started"}. A probe has to read it because ${what}. Rerun the release when it's done, or release anyway with SKIP_DRIFT_OK="<why>".` };
+  if (j.state === "undecided") return { allow: false, line: `refused for now: ${what}, and the probe ${j.line} Rerun the release when it's done (the rerun reads every pair), or release anyway with SKIP_DRIFT_OK="<why>".` };
+  return { allow: false, line: `refused: ${j.line}. A probe has to read it because ${what}. ${probe.byHand ? `Start ${PROBE_PAIRS} pairs by hand first (${probe.byHand}, about ${PROBE_ROUND_MIN} min once it runs)` : "Rerun"}, or release anyway with SKIP_DRIFT_OK="<why>".` };
 }
 const fmt = x => (x === null || x === undefined ? "-" : `${x >= 0 ? "+" : ""}${x} MB`);
 /**

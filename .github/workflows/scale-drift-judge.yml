@@ -5,7 +5,9 @@ name: Scale drift judge
 # this decides with driftJudgement, the verdict a release reads too (releaseDriftDecision), so the two always agree.
 # Confirmed step up: red, and the drift alert issue (label scale-drift) opens or updates. Step down: green, and the
 # alert asks to re-derive the budget. Cleared: green, and an open alert closes once a later commit of main clears.
-# Too few pairs or a cancelled probe: red, unconfirmed. Probes of another base, or of a commit not on main, are skipped.
+# Can't tell yet: green with a warning in those words, and next-round starts more pairs, up to PROBE_ROUNDS rounds
+# (and one top-up when pairs were lost); 12 pairs still undecided go on the alert with their numbers. A cancelled probe:
+# red, unconfirmed. Probes of another base, or of a commit not on main, are skipped.
 # Never re-runs scale-drift. workflow_run runs this file from main, on main's code; its only input is the run's id.
 on:
   workflow_run:
@@ -26,6 +28,9 @@ jobs:
       queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      head: ${{ steps.judge.outputs.head }}
+      round: ${{ steps.judge.outputs.round }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,7 +39,36 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - run: node scripts/scale-probe.mjs --judge --run "$RUN_ID"
+      - id: judge
+        run: node scripts/scale-probe.mjs --judge --run "$RUN_ID"
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
+
+  # a-probe-says-when-it-cant-tell: the one job here whose token may start a workflow, and only when the judge asked for
+  # another round of a commit it can't tell about. The round waits in the probe slots like any probe, so a release's own
+  # probe still goes first (a-release-probe-goes-first).
+  next-round:
+    needs: judge
+    if: ${{ needs.judge.result == 'success' && needs.judge.outputs.round != '' }}
+    concurrency:
+      group: follow-up-short-runner
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: node scripts/scale-probe.mjs --next-round --head "$HEAD_SHA" --round "$ROUND"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ needs.judge.outputs.head }}
+          ROUND: ${{ needs.judge.outputs.round }}

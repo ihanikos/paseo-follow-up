@@ -21,8 +21,8 @@ const OFF = "decaf00000000000000000000000000000000004"; // a commit off main (so
 // What `a...b` compares say: OLD < MID < HEAD on main, OFF elsewhere.
 const ORDER = [OLD, MID, HEAD];
 
-const diag = (peakMb: number, idleMb: number) => `scale-diag ${JSON.stringify({ judgedPeakMb: peakMb, idleMedianMb: idleMb, idleInPhase: true })}`;
-const noise = [-4, 3, 0, 5].map((l, i) => `PROBE-TREE base\n${diag(b.CI_PEAK_P50_MB + l, 240 + l)}\nPROBE-TREE head\n${diag(b.CI_PEAK_P50_MB + l + [1, -1, 2, 0][i]!, 240 + l)}`);
+const diag = (peakMb: number, idleMb: number) => `scale-diag ${JSON.stringify({ judgedPeakMb: peakMb, idleMedianMb: idleMb, idleInPhase: true, forcedFloorMb: idleMb - 25 })}`;
+const noise = [-4, 3, 0, 5].map((l, i) => `PROBE-TREE base\n${diag(b.CI_PEAK_P50_MB + l, 240 + l)}\nPROBE-TREE head\n${diag(b.CI_PEAK_P50_MB + l + [1, -1, 2, 0][i]!, 239 + l)}`);
 
 type Leg = "queued" | "in_progress" | "completed";
 type Run = {
@@ -174,7 +174,7 @@ test("a-release-probe-goes-first: a release's own failed start still starts the 
   assert.equal(r.status, 3, r.stdout + r.stderr);
   assert.deepEqual(await g.cancelled(), [30, 31]);
   assert.deepEqual(await g.dispatched(), [`scale probe v0.0.1 vs ${MID} --ref main`, `scale planted ${OLD} --ref main`], "both back in the queue");
-  assert.match(r.stdout, /couldn't start or be read/);
+  assert.match(r.stdout, /refused: the probe never started \(.*\), so nothing was judged \(no step is confirmed\)/);
 });
 
 test("a-release-probe-goes-first: only a newer probe that may still decide covers a run (a timed-out one covers nothing)", async () => {
@@ -209,7 +209,7 @@ test("a-release-probe-goes-first: SKIP_DRIFT_OK's short wait moves nobody's runs
   const r = wait.run();
   assert.equal(r.status, 3, r.stdout + r.stderr);
   assert.deepEqual(await wait.dispatched(), [OURS, `scale probe v0.0.1 vs ${MID} --ref main`]);
-  assert.match(r.stdout, /re-queued [\s\S]*didn't finish within 5 min: https:\/\/github\.com\/acme\/app\/actions\/runs\/\d+ is still running; rerun the release when it's done/);
+  assert.match(r.stdout, /re-queued [\s\S]*didn't finish within 5 min: https:\/\/github\.com\/acme\/app\/actions\/runs\/\d+ is still running;[\s\S]*Rerun the release when it's done/);
 });
 
 test("one probe per head: a release reuses main's push probe in every state, and starts a new one only after it failed", async () => {
@@ -220,7 +220,7 @@ test("one probe per head: a release reuses main's push probe in every state, and
   assert.match(r.stdout, /reusing the probe .*runs\/61/);
   assert.deepEqual(await queued.cancelled(), [60], "the run ahead of it moves behind it");
   assert.deepEqual(await queued.dispatched(), [`scale probe v0.0.1 vs ${MID} --ref main`], "no second probe of HEAD");
-  assert.match(r.stdout, /runs\/61 is still running; rerun the release when it's done/);
+  assert.match(r.stdout, /runs\/61 is still running;[\s\S]*Rerun the release when it's done/);
 
   // Partly running, named by a short sha: reused; nothing ahead of it is moved (only runs created before it count).
   const partly = await slotsGh([probe(62, BASE, HEAD.slice(0, 7), ["in_progress", "in_progress", "queued", "queued"]), probe(63, "v0.0.1", MID)]);
@@ -287,10 +287,13 @@ test("one probe per head: --start by hand always runs a new probe, never dedupli
   assert.match(r.stdout, /started https:\/\/github\.com\/acme\/app\/actions\/runs\/82 /);
 });
 
-test("a-release-probe-goes-first: nothing in the probe workflows may cancel runs", async () => {
-  for (const f of ["scale-probe.yml", "scale-planted.yml", "scale-drift-judge.yml"]) {
+test("a-release-probe-goes-first: the probes' own token cancels nothing; the judge's file has one job that may start a round", async () => {
+  for (const f of ["scale-probe.yml", "scale-planted.yml"]) {
     assert.doesNotMatch(await readFile(`.github/workflows/${f}`, "utf8"), /actions: write/, `${f}: its token can't cancel a run`);
   }
+  const judge = await readFile(".github/workflows/scale-drift-judge.yml", "utf8");
+  assert.equal(judge.match(/actions: write/g)?.length, 1);
+  assert.match(judge.slice(judge.indexOf("\n  next-round:")), /actions: write[\s\S]*--next-round --head "\$HEAD_SHA" --round "\$ROUND"/, "the job that starts the next round, and only that");
   // The slots stay as invariant 963 has them: the release's probe goes first in them, it never gets more.
   const wf = await readFile(".github/workflows/scale-probe.yml", "utf8");
   assert.match(wf, /group: follow-up-probe-runner-\$\{\{ contains\(fromJSON\('\[1, 3\]'\), matrix\.n\) && 'a' \|\| 'b' \}\}\n\s+queue: max/);

@@ -5,6 +5,9 @@
 // When any input differs, or the fingerprint can't be taken, they judge as before. The publish gate never reads it.
 //
 //   node scripts/server-fingerprint.mjs --out <file> [--base <ref>]
+//   node scripts/server-fingerprint.mjs --print
+//     the checkout's own fingerprint as one line, `PROBE-FINGERPRINT <sha256>`: every probe job (scale-probe.yml) prints
+//     its head's, so two probes of one server prove it in their logs (pool-only-the-same-server). Exit 1 when it can't.
 //
 // Writes { identical, base, head, from, differing, inputs: { base, head }, error } to <file> and prints what it compared.
 // The base is the same-runner round's (pairedBase, scripts/paired-base.mjs) unless --base names one. It always exits 0:
@@ -164,6 +167,13 @@ export async function fingerprint(root, { externals } = {}) {
   return { inputs, files };
 }
 
+/** One hash over every input (INPUTS order): two trees have the same one exactly when compareFingerprints says identical. */
+export function fingerprintId(inputs) {
+  const missing = INPUTS.map(([name]) => name).filter(name => !inputs?.[name]);
+  if (missing.length) throw new Error(`no hash for ${missing.join(", ")}`);
+  return sha(JSON.stringify(INPUTS.map(([name]) => [name, inputs[name]])));
+}
+
 /** Whether two fingerprints match, and which inputs differ (INPUTS order). A missing input always differs. */
 export function compareFingerprints(base, head) {
   const differing = INPUTS.map(([name]) => name).filter(name => !base?.[name] || base[name] !== head?.[name]);
@@ -229,6 +239,10 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   const arg = name => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : null; };
   const out = arg("out");
   const root = process.cwd();
+  if (process.argv.includes("--print")) {
+    console.log(`PROBE-FINGERPRINT ${fingerprintId((await fingerprint(root)).inputs)}`);
+    process.exit(0);
+  }
   let result;
   try {
     const { resolvePairedBase } = await import("./paired-base.mjs");
