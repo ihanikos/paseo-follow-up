@@ -1,10 +1,11 @@
-import { classifyLink, type LinkedFile, type LinkRef } from "./linked";
+import { classifyLink, outcomeId, type LinkedFile, type LinkRef } from "./linked";
 import type { Workspace } from "./model";
 
 export type TitleEvidence = { title: string; rank: number };
 export type TitleIndex = Map<string, TitleEvidence>;
 export const shortTitle = (value: unknown): string | null => typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, 120) || null : null;
-export const titleKey = (url: string): string => classifyLink(url, true)?.key ?? url;
+/** A Linear link's is its own organization's issue: another one's with the same key has another title. */
+export const titleKey = (url: string): string => { const c = classifyLink(url, true); return c ? outcomeId(c.key, c.url) : url; };
 export function rememberTitle(index: TitleIndex, url: string, evidence: TitleEvidence | null): void {
   const key = titleKey(url);
   if (evidence && (!index.has(key) || index.get(key)!.rank < evidence.rank)) index.set(key, evidence);

@@ -87,7 +87,8 @@ export class LinkedService {
       if (!had && !await this.deps.store.mutate(f => takeBudget(f, this.now()))) return { checked, skipped: "daily-cap" };
       const result = had ?? await this.check(key, link);
       if (!link) byKey.set(key, result);
-      await this.deps.store.mutate(f => applyCheck(f, key, result, this.now(), link, url ?? null));
+      // An answer used again is about this link only: it already counted for the key and what else waits on it.
+      await this.deps.store.mutate(f => applyCheck(f, key, result, this.now(), had ? url : link, url ?? null));
       checked++;
     }
     return { checked, skipped: null };
@@ -136,7 +137,7 @@ export class LinkedService {
         const result = await this.check(c.key, link);
         const about = "found" in result && result.found && mayBeSame({ key: c.key, url: result.found.url }, c) ? result.found : null;
         if ("found" in result && !about && c.url && !link) {
-          if (file.workspaces[workspaceId]?.items.some(i => i.key === c.key)) return { ok: false, reason: `This link couldn't be checked, and another organization's ${c.key} is linked here, so that one stays. The developer can remove it in the Linked items list and add this link there.` };
+          if (file.workspaces[workspaceId]?.items.some(i => i.key === c.key)) return { ok: false, reason: `This link couldn't be checked, and ${otherStays(c.key)}` };
           note = "It couldn't be checked: no Linear connection here is known to have its organization.";
         } else if ("found" in result && !about) { await this.deps.store.mutate(f => applyCheck(f, c.key, result, now, link, c.url)); return { ok: false, reason: `Linear has no issue ${c.key}.` }; }
         if ("error" in result) {
@@ -159,7 +160,7 @@ export class LinkedService {
         key: c.key, kind: c.kind, url: facts?.url ?? c.url, title: facts?.title ?? opts.title ?? ws.items.find(i => i.key === c.key && mayBeSame(i, c))?.title ?? titles.get(titleKey(c.url ?? c.key))?.title ?? null, origin: opts.origin, by: opts.by, why: opts.why ?? null, byLink: c.kind === "linear" && !!c.url,
         ...(facts ? { status: facts.state, statusTone: toneOf(facts.state), checkedAt: new Date(now).toISOString() } : {}),
       }, now);
-      if (!r.ok) return { ok: false as const, reason: r.reason === "excluded" ? excludedReason(c.key) : LINKED_FULL };
+      if (!r.ok) return { ok: false as const, reason: r.reason === "excluded" ? excludedReason(c.key) : r.reason === "other" ? `Not linked: ${otherStays(c.key)}` : LINKED_FULL };
       return { ok: true as const, pending: false as const, key: c.key, item: r.item, created: r.created, ...(note ? { note } : {}) };
     });
     await this.backfill();
@@ -220,6 +221,7 @@ export class LinkedService {
 
 export type LinkResult = { ok: false; reason: string } | { ok: true; pending: true; key: string; message: string } | { ok: true; pending: false; key: string; item: LinkedItem; created: boolean; /** What the developer or agent should know about it. */ note?: string };
 type CheckResult = { found: LinearIssueFacts | null } | { error: string };
+const otherStays = (key: string) => `another organization's ${key} is linked here, so that one stays. The developer can remove it in the Linked items list and add this link there.`;
 const excludedReason = (key: string) => `${key} was removed from this workspace's linked items, so it stays out. The developer can add it back in the Linked items list.`;
 
 /** The live reads, through mcpproxy like the Summary: Linear's get_issue and list_teams. */

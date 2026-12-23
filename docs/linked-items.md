@@ -27,7 +27,8 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
     server here is known to have the organization, the first server's answer counts only if it is that organization's
     issue. Anything else says nothing about the link: it is kept as given, without a title, and the reply says it
     couldn't be checked. It never takes the place of an issue already linked with that key: the add is refused, and the
-    developer can remove that one and add the link in the Linked sheet.
+    developer can remove that one and add the link in the Linked sheet. An agent's link never replaces one the developer
+    gave for another organization's issue either, and the reply says so.
   - When Linear can't be read, the key waits as a candidate. The reply says it is tried for about a day and a half (at
     once, then after 1, 6 and 24 h) and must be linked again if it doesn't show by then.
   - A PR is refused and pointed to `register_pr`.
@@ -45,7 +46,7 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
 
 - **Precision over recall.** An extracted Linear key is a *candidate* and never renders until Linear confirms it.
   It also needs a team prefix that is a known Linear team (`list_teams`, read at most once a day), so lookalikes like
-  STATUS-1025 or REVISION-2026 never show.
+  STATUS-1025 or REVISION-2026 never show. A link is held to neither that list nor its being read.
 - **Not found** is remembered in `rejected`: a key is never checked again. A link that isn't found, or whose key got
   another organization's issue, is remembered under its own organization and key (`acme-b/ENG-42`) and is checked again
   at its first sighting after 24 h (`LINK_RETRY_MS`), when its server may list it, so one link costs at most one answered
@@ -65,7 +66,8 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
   (`issueWorkspaces`, invariant 1228). A later link settles it: at once when it is the URL's organization, else after its
   own check, and the item stands until then. A link an agent only mentions in prose (a weak sighting) never says whose a
   key seen in the work is. One linked on purpose is changed only by linking it again (the Linked sheet
-  offers Add for the link). A workspace has one item a key.
+  offers Add for the link). A workspace has one item a key: an issue that takes another organization's place starts
+  over (its own title, who and why), and a spec that is another organization's issue shows in the stored one's place.
 - **Exclusions stick.** A removed key stays out against every origin; a removed link keeps out only its own
   organization's issue, and removing by a link never takes another organization's item (`unlink_item` says when one
   stays). The Linked sheet's Remove and Unpin send the row's own link when it has one (`itemRef`), so a derived row
@@ -123,6 +125,7 @@ limited to the first 8 KB and harmless when a file has disappeared. A completed 
 or explicitly labelled page title without counting as a publish. Unknown-tool timeline projection preserves input
 and output, including MCP text blocks. Failed calls, assets, list and quickstart receipts contribute nothing.
 
+A Linear link's title is kept by its organization and key (`titleKey`), so another organization's issue never gets it.
 The index includes every tracked workspace's `artifacts`, specs and locally titled linked artifacts/docs. A title
 known in one workspace fills an unnamed item in another, including existing items at worker start. The backfill is
 idempotent and runs without timeline or network reads. New sightings repeat the same fill operation, so a title
