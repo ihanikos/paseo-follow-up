@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { hoverTitle } from "./hover-title";
-import { usePrLinkSeam } from "./pr-link-seam";
+import { usePrHint, usePrLinkSeam } from "./pr-link-seam";
 import { useOpenLink } from "./open-link";
 import { SpecCardChip } from "./spec-card-chip";
 import { useCardsOn } from "./display-store";
@@ -292,13 +292,13 @@ function LinkedRow({ item: i, mainAgentId, theme, compact, gutter, menuOpen, onM
   const showMenu = compact || hover || focus || menuOpen;
   // A linked PR previews on hover and opens in Pull requests (invariants 461, 462); any other link opens the browser.
   const rowRef = useRef<unknown>(null);
-  const pr = usePrLinkSeam(url, rowRef, () => url && openUrl(url));
+  const pr = usePrLinkSeam(url, rowRef, () => url && openUrl(url)), hint = usePrHint();
   const finished = i.statusTone === "done" || i.statusTone === "cancelled";
   // Focus anywhere in the row (the row link or ⋯ itself) shows ⋯: a focused control is never left at opacity 0.
   return <View {...({ onMouseEnter: () => setHover(true), onMouseLeave: () => setHover(false), onFocus: () => setFocus(true), onBlur: () => setFocus(false) } as object)}
     style={{ backgroundColor: menuOpen ? c.surface1 : "transparent" }}>
     <View style={{ flexDirection: "row", alignItems: "flex-start" }}>
-      <Pressable ref={rowRef as never} hintTitle={false} accessibilityRole="link" accessibilityLabel={`${r.lead ? `${r.lead} ` : ""}${r.title}${r.spec ? ", spec" : ""}. ${r.meta}`} accessibilityHint={pr ? "Opens it in Pull requests; hover to preview" : url ? "Opens in the browser" : undefined}
+      <Pressable ref={rowRef as never} hintTitle={false} accessibilityRole="link" accessibilityLabel={`${r.lead ? `${r.lead} ` : ""}${r.title}${r.spec ? ", spec" : ""}. ${r.meta}`} accessibilityHint={pr ? hint : url ? "Opens in the browser" : undefined}
         disabled={!url} onPress={e => { if (pr) pr.onPress(e); else if (url) openUrl(url); }} onLongPress={pr?.onLongPress}
         style={state => ({ flex: 1, minWidth: 0, flexDirection: "row", gap: 12, paddingLeft: gutter, paddingRight: 4, paddingVertical: compact ? 10 : 8,
           backgroundColor: state.pressed ? c.surface2 : hovered(state) && !menuOpen ? c.surface1 : "transparent" })}>

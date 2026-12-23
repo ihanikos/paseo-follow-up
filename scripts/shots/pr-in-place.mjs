@@ -123,6 +123,14 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
     return panel;
   };
   const focused = page => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent ?? "");
+  /** Keys pressed in the panel stay in it: a listener on the document (the view's own keys) hears none of them. */
+  const keepsKeys = async (page, what) => {
+    check(await page.evaluate(() => !!document.activeElement?.closest('[data-testid="follow-up-pr-panel"]')), `${what}: the focus is not in the panel`);
+    await page.evaluate(() => { window.__heard = []; window.__hear = e => window.__heard.push(e.key); document.addEventListener("keydown", window.__hear); });
+    for (const key of ["a", "j", "/", "ArrowDown"]) await page.keyboard.press(key);
+    const heard = await page.evaluate(() => { document.removeEventListener("keydown", window.__hear); return window.__heard; });
+    check(!heard.length, `${what}: the page behind the panel heard ${heard.join(" ")}`);
+  };
   const other = page => visible(page.locator(`a[href="${URL_OF(2201)}"]`));
   const WIDE = { width: 1440, height: 900 };
 
@@ -152,6 +160,21 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
     check((await place(page)).path === before.path && !await panelOf(page).isVisible(), "Back from the full page did not return to Home");
     await about(page).click(); await panelOf(page).waitFor(); await page.waitForTimeout(1200);
     results.push({ shot: "replace", ok: true });
+  }, { noWide: true });
+
+  // Its keys are its own: none reaches the view behind it, and C comments on the text selected in its description.
+  await shoot("pr-in-place-keys", WIDE, "light", async page => {
+    page.keepFocus = true;
+    await reach(page, WIDE);
+    await about(page).click(); await panelOf(page).getByText(`example/app #${PR}`).first().waitFor();
+    const words = panelOf(page).locator("[data-review-block]").first(); await words.waitFor({ timeout: 30_000 }); await page.waitForTimeout(400);
+    await keepsKeys(page, "docked");
+    await words.evaluate(n => { const t = document.createTreeWalker(n, NodeFilter.SHOW_TEXT).nextNode(), r = document.createRange(); r.selectNodeContents(t); const at = getSelection(); at.removeAllRanges(); at.addRange(r); });
+    await visible(panelOf(page).getByRole("button", { name: /^Comment(?![… ])/ })).waitFor({ timeout: 10_000 });
+    await page.keyboard.press("c");
+    await visible(panelOf(page).getByRole("textbox", { name: "Your comment" })).waitFor({ timeout: 10_000 });
+    check(await questionOpen(), "a key in the panel answered the question behind it");
+    results.push({ shot: "keys", ok: true });
   }, { noWide: true });
 
   // Reading on beside the PR: a scroll made with the wheel while it is open is the developer's, and every way out keeps it.
@@ -194,10 +217,10 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
       check(JSON.stringify(now) === JSON.stringify(before), `${width} px reset the panel: ${JSON.stringify({ before, now })}`);
       await beside(page, `resized to ${width}`, about(page));
     }
-    // Too narrow to dock, it floats over the view, still the same panel; and docks again with the room back.
+    // Too narrow to dock (Home is one column of about 580 px), it floats over the view, still the same panel; and docks again with the room back.
     const docked = () => page.evaluate(() => { const b = globalThis.__panel.getBoundingClientRect(); return b.right > innerWidth - 2; });
     check(await docked(), "1440 px did not dock the panel");
-    for (const [width, dock] of [[1100, false], [1440, true]]) {
+    for (const [width, dock] of [[900, false], [1440, true]]) {
       await page.setViewportSize({ ...SHORT, width }); await page.waitForTimeout(500);
       const now = await state();
       check(await docked() === dock, `${width} px: the panel is ${dock ? "not docked" : "docked"}`);
@@ -208,9 +231,9 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
   }, { noWide: true });
 
   // The other way: opened floating in a narrow window, then given the room to dock.
-  await shoot("pr-in-place-widened", { ...SHORT, width: 1100 }, "light", async page => {
+  await shoot("pr-in-place-widened", { ...SHORT, width: 900 }, "light", async page => {
     page.keepFocus = true;
-    await reach(page, { ...SHORT, width: 1100 });
+    await reach(page, { ...SHORT, width: 900 });
     await about(page).click(); await panelOf(page).getByText(`example/app #${PR}`).first().waitFor();
     await panelOf(page).getByRole("tab", { name: /^Files/ }).click(); await page.waitForTimeout(600);
     const state = () => page.evaluate(() => {
@@ -275,7 +298,7 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
     const side = visible(page.locator('[data-testid="follow-up-view-panel"], [data-testid="follow-up-view-panel-in-tab"]')); await side.waitFor({ timeout: 60_000 });
     const link = visible(side.getByRole("link", { name: /2210/ }).or(side.getByRole("button", { name: /2210/ }))); await link.waitFor({ timeout: 30_000 });
     const path = (await place(page)).path;
-    await link.click(); await beside(page, "side panel", side); await page.waitForTimeout(1000);
+    await link.click(); await beside(page, "side panel", side); await page.waitForTimeout(1000); await keepsKeys(page, "beside the side panel");
     await shoot.now("pr-in-place-side-panel-open", page, "light");
     await page.keyboard.press("Escape"); await panelOf(page).waitFor({ state: "hidden" });
     check((await place(page)).path === path && await side.isVisible(), "closing left the side panel");

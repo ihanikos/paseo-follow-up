@@ -113,6 +113,8 @@ test("record, see the words so far, Done: the text lands in the field and nothin
   assert.deepEqual(ops().slice(0, 2).sort(), ["start", "warm"]);
   assert.ok(c.texts().includes("Listening…"), "the bar says it's listening");
   assert.ok(c.texts().includes("0:00"));
+  const marked = () => c.root().findAll(n => (n.props.dataSet as { dictating?: string } | undefined)?.dictating === "1").length > 0;
+  assert.ok(marked(), "Esc is the recording's, before a panel's beside it (client/pr-panel.tsx)");
   // 11 s of speech: one part is cut, kept and sent; the poll reads the words so far.
   const loud = new Float32Array(16_000).map((_, i) => Math.sin(i / 3) * 0.5);
   await act(() => { for (let s = 0; s < 11; s++) feed!(loud, 16_000); });
@@ -121,7 +123,7 @@ test("record, see the words so far, Done: the text lands in the field and nothin
   assert.ok(c.texts().includes("0:11"), "the clock runs");
   assert.ok(c.texts().includes("retry twice"), "the live words show");
   await c.press(/^Done: stop and put the text in$/);
-  assert.equal(micStopped, 1, "the mic stopped");
+  assert.equal(micStopped, 1, "the mic stopped"); assert.ok(!marked());
   assert.equal(c.field().props.value, "retry twice then email the customer");
   assert.ok(ops().includes("finish") && ops().includes("inserted"), "finished, then marked inserted");
   assert.equal(rpcCalls.some(x => x.name === "follow.answer-question"), false, "dictation never sends");

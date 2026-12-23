@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { Platform, View, useWindowDimensions } from "react-native";
 import { Layer } from "./layer";
@@ -41,7 +41,8 @@ type Win = {
   addEventListener(t: string, f: (e: never) => void, capture?: boolean): void; removeEventListener(t: string, f: (e: never) => void, capture?: boolean): void;
 };
 type Host = { frame: () => El | null; room: boolean };
-type Open = { id: number; content: PanelContent; host: Host; opener: El | null; /** What the opener says, to find it again. */ says: string; sheet: boolean; scrolls: Scroll[] };
+/** `id`: this placement; `turn`: this PR in it, which takes the focus. */
+type Open = { id: number; turn: number; content: PanelContent; host: Host; opener: El | null; /** What the opener says, to find it again. */ says: string; sheet: boolean; scrolls: Scroll[] };
 /** A scroller's place before the panel, and (`at`) where the panel's own layout left it. */
 type Scroll = { node: El; top: number; left: number; at?: { top: number; left: number } };
 
@@ -52,7 +53,7 @@ const boxed = (n: El | null): El | null => { while (n && (globalThis as { getCom
 const shown = (n: El | null | undefined) => !!n && n.getClientRects().length > 0;
 
 let open: Open | null = null;
-let ids = 0;
+let ids = 0, turns = 0;
 const hosts: Host[] = [];
 const listeners = new Set<() => void>();
 const subscribe = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
@@ -100,7 +101,8 @@ function openerNow(): El | null {
 let pane: ((key: string) => void) | null = null;
 export const setPrPane = (f: typeof pane) => { pane = f; };
 export function takenByPane(key: string): boolean {
-  if (!pane || !openerNow()?.closest('[data-testid="follow-up-pr-pane"]')) return false;
+  // `linked`: that pane for a PR the list doesn't hold.
+  if (!pane || !openerNow()?.closest('[data-testid="follow-up-pr-pane"], [data-testid="follow-up-pr-linked"]')) return false;
   pane(key); return true;
 }
 
@@ -120,21 +122,29 @@ export function usePaneTrail(first: string | null) {
 /** A window with no room beside the view (or no DOM: a phone's app) shows a PR as a sheet. */
 const sheetWindow = (width: number) => !web || width < SHEET_BELOW;
 
-/** Opens `content` as the one PR panel. False with no surface to draw it: the caller goes to the full page. */
-export function openPanel(content: PanelContent): boolean {
-  const opener = openerNow();
+/**
+ * Opens `content` as the one PR panel. False with no surface to draw it: the caller goes to the full page. A PR followed
+ * from the open one stays where that stands and returns to what opened it; one pressed anywhere else is placed anew,
+ * beside what it was pressed in. `again`: the same PR, its window got wide or narrow enough to draw it another way.
+ */
+export function openPanel(content: PanelContent, again = false): boolean {
+  const was = open, opener = openerNow();
   const live = hosts.filter(h => !web || shown(h.frame()));
-  const inside = !!opener && !!node?.contains(opener);
-  const host = inside && open ? open.host : (opener && live.find(h => h.frame()?.contains(opener))) || live.at(-1);
+  // Nothing under a sheet or a dialog can be pressed, so there every press is from the open PR.
+  const inside = !!was && (again || was.sheet || !!was.content.own || (!!opener && !!node?.contains(opener)));
+  const host = inside ? was.host : (opener && live.find(h => h.frame()?.contains(opener))) || live.at(-1);
   if (!host) return false;
-  const was = open;
   const sheet = sheetWindow((globalThis as { innerWidth?: number }).innerWidth ?? 0);
-  if (was && was.host === host) set({ ...was, content, sheet, ...(inside ? {} : { opener, says: saysOf(opener) }) });
-  else set({ id: ++ids, content, host, opener, says: saysOf(opener), sheet, scrolls: scrollsIn(host.frame()) });
+  const from = { content, sheet, turn: ++turns, ...(inside ? { opener: was.opener, says: was.says } : { opener, says: saysOf(opener) }) };
+  if (inside && was.sheet === sheet && !was.content.own === !content.own) set({ ...was, ...from });
+  else set({ ...from, id: ++ids, host, scrolls: was?.host === host ? was.scrolls.filter(s => !moved(s)).map(s => ({ ...s, at: undefined })) : scrollsIn(host.frame()) });
   if (was && was.content !== content) was.content.closed?.();
   enterHistory();
   return true;
 }
+
+/** Whether a PR is open here: closing it tells its owner, who has nothing left to close. */
+export const prOpen = () => !!open;
 
 /** Draws the same content again (a sheet's owner rendered): never opens one that closed. */
 function updatePanel(from: PanelContent, to: PanelContent): boolean {
@@ -244,16 +254,21 @@ function covered(d: NonNullable<Win["document"]>): boolean {
 }
 // A popover of Paseo's own (the composer pill's) is the exception: the app's key handler is on the window before any
 // plugin loads and closes its top popover on Esc, so there Esc ends both. Close and Back return to the popover.
-function escape(e: { key: string; target: unknown; defaultPrevented: boolean; preventDefault(): void; stopImmediatePropagation(): void }) {
+function escape(e: { key: string; isComposing?: boolean; target: unknown; defaultPrevented: boolean; preventDefault(): void; stopImmediatePropagation(): void }) {
   const d = win()?.document;
   if (e.key !== "Escape" || !d || !shown(node) || previewing || covered(d)) return;
+  // Esc is the input method's while it composes, and a recording's (client/dictation.tsx, whichever copy's) while it runs.
+  if (e.isComposing || d.querySelectorAll("[data-dictating]").length) return;
   // A field in the panel (a reviewer search) clears itself first.
   if (node!.contains(e.target) && /^(INPUT|TEXTAREA)$/.test((e.target as El).tagName ?? "")) return;
   e.preventDefault(); e.stopImmediatePropagation();
   // React Native Web's Modal (a question's dialog) closes on Esc's keyup: this Esc was the panel's.
+  // Another press of Esc means that keyup went to another window.
   const w = win()!;
-  const up = (u: typeof e) => { if (u.key !== "Escape") return; w.removeEventListener("keyup", up, true); u.preventDefault(); u.stopImmediatePropagation(); };
-  w.addEventListener("keyup", up, true);
+  const done = () => { w.removeEventListener("keyup", up, true); w.removeEventListener("keydown", next, true); };
+  const up = (u: typeof e) => { if (u.key !== "Escape") return; done(); u.preventDefault(); u.stopImmediatePropagation(); };
+  const next = (u: { key: string; repeat?: boolean }) => { if (u.key === "Escape" && !u.repeat) done(); };
+  w.addEventListener("keyup", up, true); w.addEventListener("keydown", next, true);
   closePanel();
 }
 
@@ -305,8 +320,10 @@ function useHost(frame: { current: unknown }, room: boolean, on: boolean) {
   }, [host, on]);
   const mine = useSyncExternalStore(subscribe, () => (open?.host === host ? open : null), () => null);
   const view = useWindowDimensions();
-  const [width, setWidth] = useState(0);
-  const at = mine ? `${mine.id}:${view.width}:${width}` : "";
+  // The surface's width is followed while no PR is open too: one that comes back to an old width is still a change.
+  const width = useRef(0);
+  const [laid, relay] = useReducer((n: number) => n + 1, 0);
+  const at = mine ? `${mine.id}:${view.width}:${laid}` : "";
   const [placed, setPlaced] = useState<Placed | null>(null);
   // Measured from the view as it is without the panel, before the browser paints. The panel itself stays mounted where
   // it was meanwhile (`measuring`: the view under it lies as if it weren't docked), so a resize keeps its tab, scroll and focus.
@@ -338,7 +355,7 @@ function useHost(frame: { current: unknown }, room: boolean, on: boolean) {
     o.observe(f);
     return () => o.disconnect();
   }, [!mine, host, inView]); // eslint-disable-line react-hooks/exhaustive-deps
-  const onLayout = useCallback((w: number) => { if (open?.host === host) setWidth(w); }, [host]);
+  const onLayout = useCallback((w: number) => { if (w === width.current) return; width.current = w; if (open?.host === host) relay(); }, [host]);
   return { mine, place, measuring, onLayout };
 }
 
@@ -396,16 +413,19 @@ export function withPrPanel(client: PluginClientContext): PluginClientContext {
 export function usePanelSlot(key: string | null, label: string, draw: PanelDraw, onClose: () => void): boolean {
   const own = sheetWindow(useWindowDimensions().width);
   const [stranded, setStranded] = useState(false);
-  const mine = useRef<PanelContent | null>(null);
+  const mine = useRef<PanelContent | null>(null), drawn = useRef(key);
   const closed = useRef(onClose); closed.current = onClose;
   const content = (): PanelContent => ({ label, draw, own, closed: () => { if (mine.current) { mine.current = null; closed.current(); } } });
   useEffect(() => {
-    if (!key) return;
-    const c = content();
-    if (!openPanel(c)) { setStranded(true); return; }
-    mine.current = c; setStranded(false);
-    return () => { const was = mine.current; mine.current = null; if (was) dropPanel(was); };
+    const was = mine.current, again = !!was && drawn.current === key;
+    mine.current = null; drawn.current = key;
+    if (!key) { if (was) closePanel(was); return; }
+    // Another PR, or the same one drawn another way, takes the open one's place: what that one was opened over is still known.
+    const c = content(), ok = openPanel(c, again);
+    if (ok) mine.current = c; else if (was) dropPanel(was);
+    setStranded(!ok);
   }, [key, own]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { const was = mine.current; mine.current = null; if (was) dropPanel(was); }, []);
   useEffect(() => { if (!mine.current || own) return; const next = content(); if (updatePanel(mine.current, next)) mine.current = next; });
   return !!key && !own && !stranded;
 }
@@ -422,8 +442,10 @@ function PanelBox({ theme, open: o, width, layered = false, style }: { theme: Th
     own.current = n; node = n as El | null;
     if (n && layered) { passThrough(n); withFont(fontOf(o.host.frame()))(n); }
   }, [layered]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Keyboard and screen readers start in the panel; a press in it never reaches the list's own keys behind it.
-  useEffect(() => { (own.current as El | null)?.focus?.({ preventScroll: true }); }, [o.id]);
+  // Keyboard and screen readers start in the panel, with each PR it opens. A key pressed in it never reaches the view's
+  // own keys behind it: React listens on the app's root (and on a Layer's own), under every "document" listener, and
+  // stopping its event stops the page's. A key the panel's content takes itself listens in the capture phase (C, pr-review.tsx).
+  useEffect(() => { (own.current as El | null)?.focus?.({ preventScroll: true }); }, [o.turn]);
   const keys = (e: { key: string; metaKey?: boolean; ctrlKey?: boolean; stopPropagation(): void }) => { if (e.key !== "Escape" && !e.metaKey && !e.ctrlKey) e.stopPropagation(); };
   return <View ref={setBox as never} testID="follow-up-pr-panel" role={"dialog" as never} aria-label={o.content.label}
     {...({ tabIndex: -1, onKeyDown: keys, dataSet: { followPrPanel: "1" } } as object)} style={[{ outlineStyle: "none" } as object, style]}>
