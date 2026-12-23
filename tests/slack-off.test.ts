@@ -95,8 +95,15 @@ test("slack-off-means-zero: Settings reads the line's status only while the swit
   assert.match(src, /const on = useFeature\("slack"\)\.on;/);
   assert.match(src, /queryKey: KEY, enabled: on,/, "the status query waits for the switch");
   assert.equal([...src.matchAll(/read\(\{\}\)/g)].length, 1, "one status read, the query's");
-  // The tokens never pass through Settings: Connect asks the Assistant, which uses request_secrets.
-  assert.doesNotMatch(src, /app_token_file|bot_token_file|xoxb|xapp/);
+  // A pasted token goes to the worker once, with a plain call: a React Query mutation would keep it in its cache. The
+  // box is masked and emptied with the answer, and what is said about it is the worker's words, never the text.
+  assert.match(src, /await send\(\{ text: value, box \}\)/);
+  assert.equal([...src.matchAll(/slackTokenRpc/g)].length, 2, "the import and its one use");
+  assert.doesNotMatch(src, /mutationFn:[^\n]*(send|text: value)/);
+  assert.match(src, /if \(!paste\.retry\) hold\(box, ""\);/);
+  assert.match(src, /secureTextEntry/);
+  // Setting up never sends anyone to the Assistant.
+  assert.doesNotMatch(src, /openAssistant|request_secrets|app_token_file/);
 });
 
 test("slack-off-means-zero: off, nothing of the line runs; a relayed answer keeps its thread; decisions survive a restart", async () => {

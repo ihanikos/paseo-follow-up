@@ -123,7 +123,7 @@ export function useRowChipActions(inbox: InboxStore | null, open: (s: ChipRow) =
     id = runUndoable(chip.kind === "pick" ? textNow()("needsYou.rowChips.answeringWith", { subject: t.questionId, detail: pickWords(chip) }) : textNow()("needsYou.rowChips.tellingTheAgentItSDone"), {
       label: tr("needsYou.rowChips.answer"), toast,
       // a-failed-send-reconciles-with-the-server: a lost reply over a recorded answer is a success, never "not sent".
-      run: () => sendAnswerChecked(() => answer({ workspaceId: t.workspaceId, questionId: t.questionId, choice, action: "send", asked: t.asked }), readServer,
+      run: () => sendAnswerChecked(() => answer({ workspaceId: t.workspaceId, questionId: t.questionId, choice, action: "send", asked: t.asked, askedText: t.askedText }), readServer,
         { workspaceId: t.workspaceId, questionId: t.questionId, choice }, recorded => ({ question: recorded }) as unknown as Awaited<ReturnType<typeof answer>>),
       success: null, failure: tr("needsYou.rowChips.answerToNotSent", { questionId: t.questionId }), open: () => open(s), inPlace: true,
       onSuccess: () => sent(what),

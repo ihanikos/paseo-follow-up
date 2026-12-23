@@ -1,3 +1,4 @@
+import { TEXT_MAX } from "./ask-text";
 import { STILL_NEEDED_CHOICES, STILL_NEEDED_HIDES } from "./still-needed-setting";
 import { archiveOutcomeSchema } from "./finish";
 import { activityPageSchema, JOB_IDS } from "./activity-page";
@@ -35,7 +36,7 @@ import { CONTEXT_ANSWER_MAX, CONTEXT_TARGETS, NOTE_STATES, contextRequestSchema,
 import { HISTORY_FILTERS, QUESTION_ACTIONS } from "./your-questions";
 import { ONBOARDING_ACTIONS, stepSchema, checksSchema, onboardingViewSchema } from "./onboarding";
 import { sendToPaseoViewSchema } from "./send-to-paseo";
-import { REDACTION_RULES_MAX, redactionRuleSchema, slackStatusSchema, telegramStatusSchema } from "./channel";
+import { REDACTION_RULES_MAX, redactionRuleSchema, slackPasteSchema, slackStatusSchema, telegramStatusSchema } from "./channel";
 import { WORKS_WELL_IDS, worksWellViewSchema } from "./works-well";
 import { z } from "zod";
 import { HISTORY_KINDS, pageInput } from "./paged";
@@ -328,7 +329,9 @@ export const answerQuestionRpc = defineRpc({ name: "follow.answer-question", inp
   /** Pasted images (shared/images.ts): they ride the answer's message, on Send only. */
   images: imageUploadsSchema.optional(),
   /** The ask as the developer's surface showed it: a task card reworded since is refused, not answered (one-request-one-item). An agent's answer_question leaves it out. */
-  asked: z.string().max(20000).optional() })), output: lazySchema(() => z.object({ workspace: workspaceSchema, question: questionSchema })) });
+  asked: z.string().max(20000).optional(),
+  /** The text to send that surface showed ("": none): replaced since, the answer is refused the same way (an-ask-carries-its-text). */
+  askedText: z.string().max(TEXT_MAX).optional() })), output: lazySchema(() => z.object({ workspace: workspaceSchema, question: questionSchema })) });
 // Cards an agent shows the developer (shared/cards.ts, docs/cards.md). show is the agent's; the rest the view's, with agent parity.
 const cardOut = lazySchema(() => cardSchema.extend({ freshness: z.object({ kind: z.enum(["live", "updated", "stale", "old"]), label: z.string() }), summary: z.string(), contents: z.string(), question: z.string().nullable() }));
 export const showRpc = defineRpc({ name: "follow.show", input: lazySchema(() => z.object({ agentId: idSchema }).passthrough()), output: lazySchema(() => z.object({ workspaceId: idSchema.nullable(), id: z.string(), shown: z.boolean(), removed: z.boolean().optional(), blocks: z.number(), bytes: z.number(), notes: z.array(z.string()),
@@ -631,9 +634,13 @@ export const telegramSendRpc = defineRpc({ name: "follow.telegram-send", input: 
 export const slackStatusRpc = defineRpc({ name: "follow.slack-status", input: lazySchema(() => z.object({})), output: slackStatusSchema });
 /**
  * connect (`app_token_file`, `bot_token_file`: the files request_secrets wrote for SLACK_APP_TOKEN and SLACK_BOT_TOKEN;
- * optional `user`), user (`user`: the one member id the line answers), disconnect.
+ * optional `user`), user (`user`: the one member id the line answers), name (`name`: the owner's name in the app's
+ * names, "" for none; answers with the create link), code (a fresh one-time code to send the app in a DM: whoever does is the member),
+ * disconnect.
  */
-export const slackActRpc = defineRpc({ name: "follow.slack-act", input: lazySchema(() => z.strictObject({ action: z.enum(["connect", "user", "disconnect"]), app_token_file: z.string().trim().min(1).max(4096).optional(), bot_token_file: z.string().trim().min(1).max(4096).optional(), user: z.string().trim().min(1).max(40).optional() })), output: slackStatusSchema });
+export const slackActRpc = defineRpc({ name: "follow.slack-act", input: lazySchema(() => z.strictObject({ action: z.enum(["connect", "user", "name", "code", "disconnect"]), app_token_file: z.string().trim().min(1).max(4096).optional(), bot_token_file: z.string().trim().min(1).max(4096).optional(), user: z.string().trim().min(1).max(40).optional(), name: z.string().max(200).optional() })), output: slackStatusSchema });
+/** One token from Settings' masked boxes, straight to the worker (docs/channels.md#slack): checked with Slack, never answered back. `text` null drops the one waiting for its pair. */
+export const slackTokenRpc = defineRpc({ name: "follow.slack-token", input: lazySchema(() => z.strictObject({ text: z.string().max(4000).nullable(), box: z.enum(["app", "bot"]) })), output: lazySchema(() => z.object({ paste: slackPasteSchema.nullable(), status: slackStatusSchema })) });
 /**
  * An agent's message to the developer on Slack (slack_send, docs/channels.md#slack-conversation): mrkdwn, once per
  * `key`, in the thread of the developer's newest DM. A reply in that thread comes back to the sender.

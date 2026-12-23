@@ -9,6 +9,7 @@ import { parseMd } from "../shared/card-md";
 import type { Block } from "../shared/cards";
 
 const { BlockView } = await import("../client/card-blocks");
+const { CopyText } = await import("../client/copy-text");
 const { copied, failCopies } = await import("@getpaseo/plugin/client/ui" as string) as { copied: string[]; failCopies: (on: boolean) => void };
 
 type Node = { type: unknown; props: Record<string, unknown> };
@@ -37,6 +38,21 @@ test("every code block on a card has its own Copy, which takes exactly its text"
     assert.deepEqual(copied, [NOTE, LONG, DIFF], "whole when folded, breaks and tabs kept, no line numbers");
     assert.equal(find("Copied").length, 3, "each says Copied");
   });
+});
+
+test("an ask's text and a card's code side by side: each Copy takes its own, and only the pressed one says Copied", async () => {
+  const SEND = "Hi Lee,\n\nthe menu is frozen.";
+  for (const compact of [false, true]) for (const [mine, other, text] of [["Copy text", "Copy code", SEND], ["Copy code", "Copy text", NOTE]] as const) {
+    let r: ReturnType<typeof create> | undefined;
+    const buttons = (label: string) => r!.root.findAll(n => typeof n.type === "string" && typeof n.props.onPress === "function" && n.props.accessibilityLabel === label) as unknown as Node[];
+    try {
+      await act(async () => { r = create(createElement("div" as never, null, createElement(CopyText, { text: SEND, theme, compact }), createElement(BlockView, { block: { type: "code", text: NOTE } as Block, ctx: ctx(compact) as never }))); });
+      copied.length = 0;
+      await press(buttons(mine)[0]!);
+      assert.deepEqual(copied, [text]);
+      assert.deepEqual([buttons("Copied").length, buttons(mine).length, buttons(other).length], [1, 0, 1]);
+    } finally { await act(async () => { r?.unmount(); }); }
+  }
 });
 
 test("copying the path and copying the code can't be mixed up", async () => {
@@ -94,7 +110,7 @@ test("every selectable monospace text in the client has a Copy with it", async (
     const lines = (await readFile(join(dir, f), "utf8")).split("\n");
     lines.forEach((l, i) => {
       if (!/<(?:Rich)?Text\b[^>]*\bselectable(?!=\{false\})/.test(l) || !/fontFamily|\bmono(?:Text)?\b|\bfont\b|CODE_FONT|\[style, box/.test(l)) return;
-      if (/Copy(?:Button|Row)\b|icon="Copy"|copyText\(|read\("copy"\)|onPress=\{\(\) => setup && copy|onPress=\{copy\}|slack\.steps\.copy/.test(lines.slice(Math.max(0, i - 12), i + 13).join("\n"))) return;
+      if (/Copy(?:Button|Row)\b|icon="Copy"|copyText\(|read\("copy"\)|onPress=\{\(\) => setup && copy|onPress=\{copy\}|\bcopy\(tr, /.test(lines.slice(Math.max(0, i - 12), i + 13).join("\n"))) return;
       if (NO_COPY[`client/${f}`]) { used.add(`client/${f}`); return; }
       missing.push(`client/${f}:${i + 1}`);
     });

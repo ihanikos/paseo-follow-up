@@ -1,4 +1,4 @@
-// Vendored from paseo-plugin-kit v0.5.1-beta.2 (secret-core/store.ts). Do not edit; change the kit and run `paseo-kit vendor secret-core <dir>`.
+// Vendored from paseo-plugin-kit v0.5.1-beta.4 (secret-core/store.ts). Do not edit; change the kit and run `paseo-kit vendor secret-core <dir>`.
 // Secret core: the store. Imports only `node:` modules and its own files, so it can move to
 // paseo-plugin-kit as-is and Follow-up can share it. Nothing here knows about Paseo.
 import { randomBytes } from "node:crypto";

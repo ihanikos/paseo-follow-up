@@ -141,3 +141,25 @@ test("a-tick-copies-the-state-at-most-once: unchanged discovery rows don't copy 
   now += 61_000; await engine.tick();
   assert.equal(mutates, 1, "the full pass applies discovery again");
 });
+
+test("a-map-by-id-forgets-what-is-gone: a workspace that leaves takes its last pass and its last check with it", async t => {
+  const store = await fleet(t, 6);
+  const gateway: Gateway = { prepareRecovery: async () => ({ agentId: "r", contextPath: "/r.json" }), observe: async () => ({ busy: false, reason: null, archived: false, mainLoaded: true, mainRecent: true }), send: async () => {}, label: async () => {} };
+  let tracked: ReadonlySet<string> = new Set();
+  const github = { observe: async (prs: { key: string; snapshot: unknown; error: string | null }[]) => new Map(prs.map(p => [p.key, { snapshot: p.snapshot, error: p.error }])), keepTracked: (keys: () => ReadonlySet<string>) => { tracked = keys(); } };
+  const engine = new Engine(store, github as never, gateway, () => clock);
+  const check = statusCheck(join(store.directory, "status-diagnostics.jsonl")); engine.statusCheck = check;
+  const passes = (engine as unknown as { observedPass: Map<string, unknown> }).observedPass;
+  await engine.tick(); await engine.tick();
+  assert.deepEqual([passes.size, check.held()], [6, 6]);
+  await store.mutateWorkspace("w4", w => { w.archived = true; }); await store.mutateWorkspace("w5", w => { w.archived = true; });
+  engine.checkWatches = { watched: () => new Map([["example/app#6", clock]]), evaluate: async () => undefined as never };
+  const writes = engine.observationWrites;
+  await engine.tick();
+  assert.deepEqual([passes.size, check.held()], [4, 4]);
+  assert.equal(engine.observationWrites, writes, "the ones that stay aren't observed again");
+  assert.deepEqual([...tracked].sort(), ["example/app#1", "example/app#2", "example/app#3", "example/app#4", "example/app#6"], "a PR an agent waits on stays, though its workspace is archived");
+  for (const id of ["w0", "w1", "w2", "w3"]) await store.mutateWorkspace(id, w => { w.archived = true; });
+  await engine.tick();
+  assert.deepEqual([passes.size, check.held()], [0, 0], "with nothing left to follow too");
+});

@@ -91,15 +91,15 @@ test("pr_inbox takes the same query and answers with the same matches", () => {
 
 test("\"/\" searches the page: it is in the sheet, never Paseo's, and means search on Home too", () => {
   const k = PRS_KEYS.find(x => x.action === "search")!;
-  assert.deepEqual(k.combos, ["/"]);
+  assert.ok(k.combos.includes("/"));
   assert.equal(prsKey({ key: "/" }, false), "search");
   assert.equal(prsKey({ key: "/" }, true), null, "a slash typed in a field stays text");
   assert.equal(prsKey({ key: "/", metaKey: true }, false), null);
   assert.ok(!new Set(normalizeCombos(PASEO_BOUND)).has("/"));
   assert.equal(HOME_KEYS.find(x => x.key === "/")?.what, "Search", "Home's / is its search: the same meaning");
   const sheet = (rows: number) => prsKeysSheet({ rows, sections: 2, pane: false, selected: 0, merge: null, approve: null, cursor: null }).flatMap(g => g.keys.map(x => x.key));
-  assert.ok(sheet(3).includes("/"), "the sheet lists it");
-  assert.ok(!sheet(0).includes("/"), "never with nothing to search");
+  assert.ok(sheet(3).includes("⌘F or /"), "the sheet lists it, with ⌘F (tests/pr-find-key.test.ts)");
+  assert.ok(!sheet(0).includes("⌘F or /"), "never with nothing to search");
 });
 
 const node = (number: number) => ({

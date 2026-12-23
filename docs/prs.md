@@ -933,8 +933,8 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   `pr_batch` plan), and do nothing where no row offers it. The walk is Home's (`useListKeys`, invariant 27); the page
   adds its keys through the hook's `onExtra`, so they share its guards: never while typing, never under a menu or
   dialog, only while focus is on the page. / opens the search (below). S (or the header's keyboard icon) shows the keys sheet, which lists only
-  the keys that work right now, from `PRS_KEYS`. Every key but one is plain; none is a combo Paseo binds (`PASEO_BOUND`) and
-  none means something else on Home. The one modifier key, ⌘⇧C (Ctrl+Shift+C; `copyLinkKey`), copies the open PR's
+  the keys that work right now, from `PRS_KEYS`. Every key but two is plain; none is a combo Paseo binds (`PASEO_BOUND`) and
+  none means something else on Home. ⌘F (Ctrl+F) opens the search too (Search, below). The other modifier key, ⌘⇧C (Ctrl+Shift+C; `copyLinkKey`), copies the open PR's
   link by pressing the pane's own Copy link (`copyPulse`: its Copied state), else the cursor's row's, as the row menu's
   Copy link does. Either way a success toast says which link and which PR it copied (`copiedKeyText`: "Graphite link to
   #42 copied", "Link to #41 copied"; 2026-12-21, the developer: "when using cmd+shift+c to copy a url, do a nice toast
@@ -966,8 +966,11 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   section's `filterError`. A new or changed filter is read at once (`filtersChanged`: the page reads again after the
   save, the worker searches on that read), and until its search lands the card and the sections column show a spinner
   where the count goes (`sectionTally`), never an empty count; `pr_inbox` marks it `reading`.
-- **Search** (invariant 379; `searchInbox` in `shared/pr-inbox.ts`): "/" or the header's search icon opens one field
-  under the header. It matches a PR's title, number (`#4101` or `4101`), author (name or login), repository and the
+- **Search** (invariant 379; `searchInbox` in `shared/pr-inbox.ts`): "/", ⌘F (Ctrl+F) or the header's search icon opens
+  one field under the header; ⌘F with words in it goes back to them, selected. ⌘F works wherever focus is while the list
+  is on screen (`client/page-find.ts`, `findOwner`), but stays with another tab or chat in front, an open menu or dialog,
+  any other field or editor, and, in a browser, the PR open beside the list (the browser's find searches its words; the
+  desktop app has no find, so there it searches the list). It matches a PR's title, number (`#4101` or `4101`), author (name or login), repository and the
   name of the tracked workspace it belongs to, with Home's matcher (`filterItems`), and filters the sections in place:
   each keeps its matches, the counts follow, sections with none hide, All stays in the sections column so each hit shows once, a row found by its workspace's name says
   "Workspace · <name>" on its second line, and the field says how many it found. Esc clears

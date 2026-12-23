@@ -22,7 +22,7 @@ export function statusCheck(file: string, check: typeof violations = violations)
    * each tick was the idle worker's second-biggest allocator). Time-based invariants run on the sweep every
    * STATUS_SWEEP_MS. Invariant a-tick-copies-the-state-at-most-once.
    */
-  return async (w: Workspace, now: number, inputs = ""): Promise<void> => {
+  const run = async (w: Workspace, now: number, inputs = ""): Promise<void> => {
     const seen = checked.get(w.id);
     if (seen && seen.w === w && seen.inputs === inputs && cacheAge(now, seen.at) < STATUS_SWEEP_MS) return;
     checked.set(w.id, { w, inputs, at: now });
@@ -34,4 +34,10 @@ export function statusCheck(file: string, check: typeof violations = violations)
     if (((await stat(file).catch(() => null))?.size ?? 0) > MAX_BYTES) await rename(file, `${file}.1`).catch(() => undefined);
     await appendFile(file, JSON.stringify({ at: new Date(now).toISOString(), workspaceId: w.id, violations: found }) + "\n", { mode: 0o600 });
   };
+  return Object.assign(run, {
+    /** Drops the state it last checked of every workspace not in `ids` (a-map-by-id-forgets-what-is-gone); what it logged stays, so a workspace that comes back isn't logged twice. */
+    keep(ids: ReadonlySet<string>): void { for (const id of checked.keys()) if (!ids.has(id)) checked.delete(id); },
+    /** How many workspaces' states are held, for tests. */
+    held: () => checked.size,
+  });
 }

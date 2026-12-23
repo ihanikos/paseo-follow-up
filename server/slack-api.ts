@@ -58,10 +58,11 @@ export function redactAll(text: string, secrets: readonly (string | null | undef
   return secrets.reduce<string>((t, s) => s ? t.split(s).join("<token>") : t, text);
 }
 
-export type SlackAuth = { team: string; team_id: string; user_id: string; bot_id?: string };
+/** `scopes`: what the token may do, from the answer's x-oauth-scopes header (null when Slack didn't say). */
+export type SlackAuth = { team: string; team_id: string; user_id: string; bot_id?: string; scopes?: string[] | null };
 export type SlackPosted = { channel: string; ts: string };
 export type SlackBlock = Record<string, unknown>;
-export type PostArgs = { channel: string; text: string; thread_ts?: string; blocks?: SlackBlock[]; unfurl_links?: boolean; unfurl_media?: boolean };
+export type PostArgs = { channel: string; text: string; /** False: `text` (the notification) is read as it is, without markup. */ mrkdwn?: false; thread_ts?: string; blocks?: SlackBlock[]; unfurl_links?: boolean; unfurl_media?: boolean };
 
 export type SlackApi = {
   /** The bot token's workspace and bot user. */
@@ -76,7 +77,7 @@ export type SlackApi = {
 export function slackApi({ token, base = SLACK_API, fetch = globalThis.fetch, timeoutMs = 15_000 }: {
   token: string; base?: string; fetch?: typeof globalThis.fetch; timeoutMs?: number;
 }): SlackApi {
-  const call = async <T>(method: string, body: Record<string, unknown>, signal: AbortSignal | undefined): Promise<T> => {
+  const call = async <T>(method: string, body: Record<string, unknown>, signal: AbortSignal | undefined, head?: (h: Headers) => void): Promise<T> => {
     const controller = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
@@ -98,10 +99,15 @@ export function slackApi({ token, base = SLACK_API, fetch = globalThis.fetch, ti
       const code = redactAll(String(said ?? response.statusText ?? "no_error_code"), [token]).replace(/[^\w.-]/g, "").slice(0, 80) || "no_error_code";
       throw new SlackError(response.status || 500, code, Number.isFinite(retry) && retry > 0 ? retry : null);
     }
+    head?.(response.headers);
     return reply.body;
   };
   return {
-    authTest: signal => call<SlackAuth>("auth.test", {}, signal),
+    authTest: async signal => {
+      let scopes: string[] | null = null;
+      const auth = await call<SlackAuth>("auth.test", {}, signal, h => { scopes = h.get("x-oauth-scopes")?.split(",").map(s => s.trim()).filter(Boolean) ?? null; });
+      return { ...auth, scopes };
+    },
     connectionsOpen: async signal => {
       const r = await call<{ url?: string }>("apps.connections.open", {}, signal);
       if (!r.url || !/^wss?:\/\//.test(r.url)) throw new SlackError(200, "no_socket_url");

@@ -414,3 +414,38 @@ test("829: an observation a tick didn't re-read leaves with the merge queue the 
   now += TICK_MS;
   assert.equal((await github.observe(prs, { background: true })).get(prs[0].key)!.snapshot!.queue?.from, "none", "and clearing it is followed too");
 });
+
+test("a-map-by-id-forgets-what-is-gone: PRs no longer tracked leave the GitHub reader, and a tracked one costs no extra read", async () => {
+  let now = clock;
+  const { rows, prs } = fleet(40, 4);
+  const f = fakeGithub(rows);
+  const github = new Github(undefined, undefined, undefined, f.api, () => now);
+  await github.observe(prs, { background: true });
+  now += RECENT_CHANGE_MS; await github.observe(prs, { background: true });
+  assert.equal(github.held(), 40);
+  const kept = prs.slice(0, 5); const read = f.calls.graphql;
+  github.keepTracked(() => new Set(kept.map(p => p.key)));
+  assert.equal(github.held(), 5);
+  now += TICK_MS;
+  const seen = await github.observe(kept, { background: true });
+  assert.equal(f.calls.graphql, read, "the tracked ones still stand on what was read");
+  assert.ok(kept.every(p => seen.get(p.key)!.snapshot && github.quietSince(p.key) !== null));
+  assert.equal(github.quietSince(prs[9]!.key), null, "nothing is left of one that went");
+  assert.ok((await github.observe([prs[9]!], { background: true })).get(prs[9]!.key)!.snapshot, "one tracked again is read again");
+});
+
+test("a-map-by-id-forgets-what-is-gone: nothing is dropped while a read runs", async () => {
+  const { rows, prs } = fleet(3, 1);
+  const f = fakeGithub(rows);
+  let hold: Promise<void> | null = null; let release!: () => void;
+  const github = new Github(undefined, undefined, undefined, checkedApi({ ...f.api, async graphql(...args) { await hold; return f.api.graphql(...args); } }), () => clock);
+  await github.observe(prs);
+  hold = new Promise(resolve => { release = resolve; });
+  const running = github.observe(prs);
+  github.keepTracked(() => new Set());
+  assert.equal(github.held(), 3);
+  release();
+  assert.ok([...(await running).values()].every(o => o.snapshot && !o.error));
+  github.keepTracked(() => new Set());
+  assert.equal(github.held(), 0, "the next pass drops them");
+});

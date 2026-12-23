@@ -501,7 +501,7 @@ same sheets and actions.
 - **Pull requests**: one row per stack ("Checkout retries · 4 PRs · 1 to fix") and one per PR outside a stack
   (`stackRows`, the ones to fix first). A stack opens in the reader base to top, joined by a stack line, each PR with
   its state, checks and what's queued for its agent; the header's **All** opens every stack and lone PR, merged ones
-  folded. A PR opens `PrDetail` (`client/pr-sheet.tsx`, the sheet's facts and controls inline), where each failing
+  folded: a stack's in the stack, those outside a stack behind one toggle at the end (`loneFold`). A PR opens `PrDetail` (`client/pr-sheet.tsx`, the sheet's facts and controls inline), where each failing
   optional check has **Add to repairs** (invariant 222).
 - **The reader** opens on the first ask on wide surfaces. A question there (`QuestionBody` `split`) is stacked, its
   answers under it, unless it is long and the reader has room: then it is a newspaper, its first lines full width and

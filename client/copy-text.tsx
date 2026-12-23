@@ -8,13 +8,14 @@ import { Button, type Theme } from "./kit";
 import { useText } from "./i18n";
 import { hoverTitle } from "./hover-title";
 import type { Colors } from "./theme";
+import { TextRole, useRoleScale } from "./type-scale";
 import { notice } from "./toast-store";
 
 /** Lines a long text shows before Show more. Copy always takes all of it. */
 const LINES = 12;
 const COPIED_MS = 1500;
-/** About how many lines it takes at this width (7 px a character). */
-const linesOf = (text: string, width: number) => text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length * 7 / (width || 300))), 0);
+/** About how many lines it takes at this width (7 px a character at the default Content size). */
+const linesOf = (text: string, width: number, scale: number) => text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length * 7 * scale / (width || 300))), 0);
 
 /**
  * The one copy control (`code-copies-in-one-press`): copies exactly `text` and says Copied where it was pressed, or says
@@ -42,10 +43,11 @@ export function CopyText({ text, theme, compact }: { text: string; theme: Theme;
   const c = theme.colors;
   const [whole, setWhole] = useState(false);
   const [width, setWidth] = useState(0);
-  const long = linesOf(text, width) > LINES + 2;
+  const long = linesOf(text, width, useRoleScale("content")) > LINES + 2;
   return <View style={{ borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, paddingHorizontal: 12, paddingTop: 10, paddingBottom: compact ? 6 : 8, gap: 8, minWidth: 0 }}>
     <View onLayout={e => setWidth(e.nativeEvent.layout.width)}>
-      <Text accessibilityLabel={`${t("needsYou.text.label")}: ${text}`} selectable numberOfLines={long && !whole ? LINES : undefined} style={{ color: c.foreground, fontSize: compact ? 14 : 13, lineHeight: compact ? 21 : 20 }}>{text}</Text>
+      {/* Someone else's words: they follow Content size (invariant 479), the buttons Interface size. */}
+      <TextRole role="content"><Text accessibilityLabel={`${t("needsYou.text.label")}: ${text}`} selectable numberOfLines={long && !whole ? LINES : undefined} style={{ color: c.foreground, fontSize: compact ? 14 : 13, lineHeight: compact ? 21 : 20 }}>{text}</Text></TextRole>
     </View>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
       <CopyButton text={text} colors={c} compact={compact} look="secondary" title={t("needsYou.text.copy")} label={t("needsYou.text.copy")} failed={t("needsYou.text.failed")} />

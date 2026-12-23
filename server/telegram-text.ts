@@ -67,6 +67,7 @@ export const botText = {
   decisionAlready: "Already answered.",
   /** A bare letter while more than one decision is open in the chat: which one isn't guessed. */
   decisionWhich: (open: number) => `${open === 2 ? "Two" : open} decisions are open here. Reply to the one you're answering.`,
+  decisionChanged: "That question has changed since. Press the option you mean on the new one, or reply to it.",
   /** A reply with a letter that isn't one of the decision's options. */
   decisionNoSuchOption: (letters: readonly string[]) => `That isn't one of its options (${letters.join(", ")}). Reply with one of them, or with your own answer.`,
   /** No answer yet after a while: once, never silence. */

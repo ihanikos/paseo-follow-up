@@ -55,7 +55,7 @@ import { onlyFailingPr, RerunChecksButton } from "./check-actions";
 import type { RowChip, RowChips } from "../shared/row-chips";
 import { CHIP_SLOP_DOWN } from "../shared/row-chips";
 import { linkedQuestion } from "../shared/task-status";
-import { prTally, capRows, unsettledRows, showAllWords, dockTiles, dockRows, dockOneLine, foundWords, resourceRows, startsOpen, fitCount, indexSections, lastActivityWords, needChips, needLook, needWords, needsCount, needsEntries, needSubs, needsHeading, isUpdateRow, quietNeedsRow, readerAsks, readerPlace, updateEntry, quietRows, sectionSummary, stackRows, keyIntent, queuedWords, readerFor, rowSelect, taskWaitsOnYou, taskWord, viewAtRow, navBack, navGo, INDEX_SPLIT, indexDefaultFraction, type DockTile, type IndexSection, type NavHow, type NeedEntry } from "../shared/view-r";
+import { loneFold, prTally, capRows, unsettledRows, showAllWords, dockTiles, dockRows, dockOneLine, foundWords, resourceRows, startsOpen, fitCount, indexSections, lastActivityWords, needChips, needLook, needWords, needsCount, needsEntries, needSubs, needsHeading, isUpdateRow, quietNeedsRow, readerAsks, readerPlace, updateEntry, quietRows, sectionSummary, stackRows, keyIntent, queuedWords, readerFor, rowSelect, taskWaitsOnYou, taskWord, viewAtRow, navBack, navGo, INDEX_SPLIT, indexDefaultFraction, type DockTile, type IndexSection, type NavHow, type NeedEntry } from "../shared/view-r";
 import { DisplaySplit } from "./display-split";
 import { BAND_CHIPS, boardLayout, COLUMN_MIN, LEAD_MIN, PAIR_MIN, TILE_ROWS, type BoardTile } from "../shared/overview-board";
 import { takeViewAt, useViewAt } from "./view-at";
@@ -877,11 +877,13 @@ function Reader(props: ReaderProps) {
     }
     case "prs-all": {
       const groups = stackRows(w.prs, x => shownTone(x, w, now));
+      const { rows, folded, words } = loneFold(groups);
       body = <>{head("GitPullRequest", c.foreground, "All pull requests", allWords(w.prs.length, groups))}
-        {groups.map(g => <View key={g.kind === "lone" ? g.pr.key : g.stack} style={{ marginBottom: 18 }}>
+        {rows.map(g => <View key={g.kind === "lone" ? g.pr.key : g.stack} style={{ marginBottom: 18 }}>
           {g.kind === "stack" ? <AllStack w={w} stack={g.stack} words={g.words} now={now} theme={theme} compact={compact} onPick={onPick} fix={fix} />
             : <StackLadder w={w} prs={[g.pr]} now={now} theme={theme} compact={compact} onPick={onPick} fix={fix} />}
-        </View>)}</>;
+        </View>)}
+        {folded.length > 0 && <LoneFinished w={w} prs={folded} words={words} now={now} theme={theme} compact={compact} onPick={onPick} fix={fix} />}</>;
       break;
     }
     case "card": case "earlier": {
@@ -1055,11 +1057,26 @@ function AllStack({ w, stack, words, now, theme, compact, onPick, fix }: { w: Wo
       <Icon name="Layers" size={14} color={c.foreground} /><Text style={[t.label, { flex: 1 }]}>{stack}</Text><Text style={t.meta}>{words}</Text>
     </Pressable>
     <StackLadder w={w} prs={shown} now={now} theme={theme} compact={compact} onPick={onPick} fix={fix} />
-    {settled.length > 0 && <Pressable accessibilityRole="button" accessibilityState={{ expanded: showMerged }} onPress={() => setShowMerged(v => !v)} style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: compact ? 10 : 4, paddingLeft: 28 }}>
-      <Icon name={showMerged ? "ChevronDown" : "ChevronRight"} size={12} color={c.foregroundMuted} />
-      <Text style={t.meta}>{showMerged ? "Hide merged" : `${settled.length} merged${notDeployedWords(settled)}`}</Text>
-    </Pressable>}
+    {settled.length > 0 && <MergedToggle open={showMerged} words={`${settled.length} merged${notDeployedWords(settled)}`} indent={28} theme={theme} compact={compact} onPress={() => setShowMerged(v => !v)} />}
   </View>;
+}
+
+/** All pull requests' finished PRs outside a stack, behind one toggle after everything else (`finished-prs-fold`). */
+function LoneFinished({ w, prs, words, now, theme, compact, onPick, fix }: { w: Workspace; prs: readonly Pr[]; words: string; now: number; theme: Theme; compact: boolean; onPick: (o: Open) => void; fix: QueuedFix | null }) {
+  const [open, setOpen] = useState(false);
+  return <View style={{ gap: 4 }}>
+    <MergedToggle open={open} words={words} indent={0} theme={theme} compact={compact} onPress={() => setOpen(v => !v)} />
+    {open && prs.map(p => <StackLadder key={p.key} w={w} prs={[p]} now={now} theme={theme} compact={compact} onPick={onPick} fix={fix} />)}
+  </View>;
+}
+
+/** The row that shows and hides finished PRs in All pull requests. */
+function MergedToggle({ open, words, indent, theme, compact, onPress }: { open: boolean; words: string; indent: number; theme: Theme; compact: boolean; onPress: () => void }) {
+  const c = theme.colors; const t = text(c, compact);
+  return <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={onPress} style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: compact ? 10 : 4, paddingLeft: indent }}>
+    <Icon name={open ? "ChevronDown" : "ChevronRight"} size={12} color={c.foregroundMuted} />
+    <Text style={t.meta}>{open ? "Hide merged" : words}</Text>
+  </Pressable>;
 }
 
 /** What a PR's checks are doing, in words: the failed ones by name, else running or passed. */

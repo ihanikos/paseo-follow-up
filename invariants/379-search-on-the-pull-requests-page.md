@@ -8,4 +8,11 @@
    ("Workspace · Billing retries", `matchedBy`, as Home's search does, invariant 15), and no match at all says so. Esc clears and closes it. `pr_inbox` takes the same `query` through the same function, so
    an agent sees what the page shows. A custom section's PRs stay in their built-in sections, and its gear says so
    under Edit filter… (`ALSO_ABOVE`). "/" is in the keys sheet, is never Paseo's and means search on Home too.
-   Guarded by `tests/pr-search.test.ts`.
+   ⌘F (Ctrl+F) opens the same search, or goes back to it with its words selected (`usePageFind`, `client/page-find.ts`;
+   `findOwner`, `shared/prs-keys.ts`). It works wherever focus is while the list is on screen, the sidebar row that opened
+   the page included, and stays with whatever else has a find: another tab or chat in front, an open menu or dialog, any
+   field or editor but the search itself, the Stats and Issues views, and the PR open beside the list, whose text the
+   browser's find searches (focus in it, or the last click on its text). Paseo's desktop app has no find of its own, so
+   there a press in the PR searches the list instead of doing nothing. A held ⌘F never lets its repeat reach the browser.
+   2026-12-22, the developer: "in the PRs list page, make cmd+f also search". Guarded by `tests/pr-search.test.ts`,
+   `tests/pr-find-key.test.ts` and `scripts/screenshots.mjs --only prs-find`.

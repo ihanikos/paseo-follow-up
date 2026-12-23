@@ -1,4 +1,4 @@
-// Vendored from paseo-plugin-kit v0.5.1-beta.2 (secret-core/guard.ts). Do not edit; change the kit and run `paseo-kit vendor secret-core <dir>`.
+// Vendored from paseo-plugin-kit v0.5.1-beta.4 (secret-core/guard.ts). Do not edit; change the kit and run `paseo-kit vendor secret-core <dir>`.
 // Secret core: the guard. Decides whether an agent's tool call would put a secret's value into its
 // own context. Pure apart from the `secretFor` lookup it is given. Imports only core files.
 //

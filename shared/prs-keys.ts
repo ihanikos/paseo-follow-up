@@ -30,11 +30,12 @@ export const PRS_KEYS: readonly { key: string; what: string; action: PrsKeyActio
   // A description image open in the pane's viewer: B drops a box, arrows move it, ⇧ arrows resize it, Enter comments.
   { key: "B", what: "Draw a box on the image", action: "box", combos: ["B"], when: "image" },
   // The open PR's link, else the cursor's row's (2026-12-20): Copy link's own URL (Graphite's where the repository ships
-  // there) and its toast. The page's one modifier key, a combo Paseo doesn't bind (PASEO_BOUND).
+  // there) and its toast. With ⌘F, the page's only modifier keys: combos Paseo doesn't bind (PASEO_BOUND).
   { key: "⌘⇧C", what: "Copy link", action: "copy", combos: ["Cmd+Shift+C", "Ctrl+Shift+C"], when: "target" },
   { key: "Esc", what: "Close the pane", action: "close", combos: ["Escape"], when: "pane" },
   { key: "Esc", what: "Clear the selection", action: "clear", combos: ["Escape"], when: "selection" },
-  { key: "/", what: "Search the list", action: "search", combos: ["/"], when: "rows" },
+  // ⌘F too (2026-12-22): findKey and findOwner below say when it is the page's.
+  { key: "⌘F or /", what: "Search the list", action: "search", combos: ["Cmd+F", "Ctrl+F", "/"], when: "rows" },
   { key: "S", what: "Show the keys", action: "keys", combos: ["S"] },
 ];
 
@@ -163,3 +164,25 @@ export const boxKey = (e: ListKeyEvent, typing: boolean): boolean => !typing && 
  */
 export const copyLinkKey = (e: ListKeyEvent, mac: boolean): boolean =>
   !!e.shiftKey && !e.altKey && (mac ? !!e.metaKey && !e.ctrlKey : !!e.ctrlKey && !e.metaKey) && (e.key === "c" || e.key === "C");
+
+/**
+ * Mod+F (⌘F on a Mac, Ctrl+F elsewhere): exact modifiers, so ⌘⇧F stays Paseo's. The physical F counts only where the
+ * layout types no Latin letter there (Hebrew, Russian), never where it types another one (Dvorak's U).
+ */
+export const findKey = (e: ListKeyEvent & { code?: string }, mac: boolean): boolean =>
+  !e.shiftKey && !e.altKey && (mac ? !!e.metaKey && !e.ctrlKey : !!e.ctrlKey && !e.metaKey)
+  && (e.key.toLowerCase() === "f" || e.code === "KeyF" && !/^[a-z]$/i.test(e.key));
+
+/**
+ * Whose Mod+F is: the page's search, or whatever else would take it ("other": the browser's find, a chat's, an
+ * editor's). The page takes it wherever focus is, the sidebar row that opened it included, except: while it isn't the
+ * one on screen, under a menu or dialog, in any field but its own search, and in the PR open beside the list, whose
+ * text the browser's find searches. Paseo's desktop app has no find of its own, so there the PR's press searches the
+ * list too instead of doing nothing.
+ */
+export function findOwner(at: { visible: boolean; overlay: boolean; typing: boolean; ownField: boolean; inPane: boolean; desktop: boolean }): "page" | "other" {
+  if (!at.visible || at.overlay) return "other";
+  if (at.ownField) return "page";
+  if (at.typing) return "other";
+  return at.inPane && !at.desktop ? "other" : "page";
+}

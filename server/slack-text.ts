@@ -13,6 +13,8 @@ const optionLine = (o: { letter: string; label: string }, recommend?: string | n
 const quote = (t: string) => t.split("\n").map(l => `>${l}`).join("\n");
 
 export const slackText = {
+  /** The first answer: whoever sent the one-time code is the one person the app talks to. */
+  hello: "Hi, I'm your Paseo Assistant. This is our DM now: I answer only you, and I ignore everyone else.\n\nWrite or record a clip whenever you like. For example: _What needs me today?_",
   /** A message with only a file or a clip: what reaches Follow-up on Slack for now. */
   textOnly: "Only text and voice clips reach your Assistant from Slack: type it, or record it as a clip.",
   clipUnreadable: (why: string) => `Couldn't read that clip (${esc(why)}). Send it again, or type it.`,
@@ -42,6 +44,7 @@ export const slackText = {
   decisionSent: (letter: string, label: string) => `Sent: ${letter}. ${label}`.slice(0, 190),
   decisionAlready: "Already answered.",
   decisionWhich: (open: number) => `${open === 2 ? "Two" : open} decisions are open here. Tap the option you mean on the one you're answering.`,
+  decisionChanged: "That question has changed since. Tap the option you mean on the new one.",
   decisionNoSuchOption: (letters: readonly string[]) => `That isn't one of its options (${letters.join(", ")}). Reply with one of them, or with your own answer.`,
   quote,
   escaped: esc,

@@ -197,6 +197,13 @@ export class SlackInbound {
     this.schedule();
   }
 
+  /** The one-time code named the member: this DM is where answers go from now on, and it gets its first one at once. */
+  async greet(m: { dm: string; ts: string; user: string }): Promise<void> {
+    if (!await this.isMember(m.user)) return;
+    await this.locked(async () => { const s = await this.current(); s.dm = m.dm; s.last = { ts: m.ts, root: m.ts }; await this.save(); });
+    await this.post(m.dm, slackText.hello, null, m.user);
+  }
+
   /** A button under one of the app's messages (a decision's option). */
   async press(p: SlackPress): Promise<void> {
     if (!await this.isMember(p.user)) return;
@@ -258,7 +265,7 @@ export class SlackInbound {
    * An agent's message to the developer (slack_send) or the line's own (an answer, a decision): mrkdwn, through the
    * filter hook, at most once per `key`. `root` is the thread it goes in: the developer's newest message's when not
    * given, or top level with `root: null` explicitly and no message yet. A reply in its thread goes to `target`.
-   * `plain`: the text as it is, never read as mrkdwn (the notification's line is escaped, for Slack reads that one so).
+   * `plain`: the text as it is, never read as mrkdwn (nor the notification's line, which Slack reads so unless told; its &, < and > are escaped).
    */
   async reply(text: string, key: string, target: ChannelTarget, root?: string | null, buttons: readonly SlackButton[] = [], plain = false): Promise<SlackReplyResult> {
     return this.locked(async () => {
@@ -271,7 +278,7 @@ export class SlackInbound {
       const labels = await Promise.all(buttons.map(async b => ({ ...b, text: this.o.filter ? await this.o.filter(b.text) : b.text })));
       const thread = root === undefined ? s.last?.root ?? null : root;
       if (!await this.stillMember(s.member ?? null)) throw new Error("The line's member changed: nothing goes out until the new member writes to the Slack app.");
-      const posted = await this.o.withApi(api => api.postMessage({ channel: s.dm!, text: plain ? slackText.escaped(kept) : kept, ...(thread ? { thread_ts: thread } : {}), blocks: messageBlocks(kept, labels.filter((b): b is SlackButton => b.text !== null), plain) }), this.sendFor(s.member ?? null));
+      const posted = await this.o.withApi(api => api.postMessage({ channel: s.dm!, text: plain ? slackText.escaped(kept) : kept, ...(plain ? { mrkdwn: false as const } : {}), ...(thread ? { thread_ts: thread } : {}), blocks: messageBlocks(kept, labels.filter((b): b is SlackButton => b.text !== null), plain) }), this.sendFor(s.member ?? null));
       if (!posted) throw new Error("Slack isn't connected.");
       s.sent = [...s.sent, { key, ts: posted.ts }].slice(-SENT_KEPT);
       const at = thread ?? posted.ts;
@@ -438,10 +445,10 @@ export class SlackInbound {
    * `member` is who it's for: checked again just before it goes (invariant 1110.2), so a member changed meanwhile gets
    * nothing meant for the one before.
    */
-  private async post(dm: string, text: string, root: string, member: string | null): Promise<void> {
+  private async post(dm: string, text: string, root: string | null, member: string | null): Promise<void> {
     const kept = this.o.filter ? await this.o.filter(text) : text;
     if (kept === null || !await this.stillMember(member)) return;
-    try { await this.o.withApi(api => api.postMessage({ channel: dm, text: kept, thread_ts: root }), this.sendFor(member)); }
+    try { await this.o.withApi(api => api.postMessage({ channel: dm, text: kept, ...(root ? { thread_ts: root } : {}) }), this.sendFor(member)); }
     catch (error) { this.o.log?.(`slack: sending failed: ${String((error as Error)?.message ?? error)}`); }
   }
 
