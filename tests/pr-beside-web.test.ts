@@ -26,6 +26,8 @@ class Page {
   boxes = 0;
   /** The page's observers, each told only of a change in what it watches, as a real one is: on screen or not, or the size. */
   watched = new Set<{ of: () => unknown; last: unknown; tell: () => void }>(); IntersectionObserver: unknown; ResizeObserver: unknown;
+  /** What a chat holds that can take the focus. */
+  found: unknown[] = [];
   /** What the page draws, by the selector that finds it. */
   drawn: (string | { as: string; inPanel: boolean })[] = [];
   document = { activeElement: null, querySelectorAll: (s: string) => this.drawn.filter(d => s.includes(typeof d === "string" ? d : d.as)) };
@@ -507,6 +509,127 @@ test("a view that goes away with no other screen opening takes the panel's histo
     await open(panel); assert.equal(page.at, 1);
     await act(async () => { view.unmount(); }); await tick(450);
     assert.equal(page.at, 0); assert.deepEqual(page.routed, []);
+  });
+});
+
+/**
+ * A long chat as Paseo draws it: only the rows near what is read are there, so one that is scrolled away, or that newer
+ * ones pushed up, is dropped. `row`: a card of Follow-up's in it; `stays`: the composer's item, which outlives them.
+ */
+async function longChat(page: Page, panel: typeof import("../client/pr-panel"), stays: boolean) {
+  const at = { left: 300, width: 800, hidden: false };
+  const node = (parentElement: unknown, more: object = {}) => ({ ...rootOf([], at), parentElement, ...more });
+  const inside = (n: { parentElement?: unknown } | null | undefined, of: unknown): boolean => !!n && (n === of || inside(n.parentElement as never, of));
+  const tab: object = node(null, { contains: (n: never) => inside(n, tab) }), chat: object = node(tab, { scrolls: true, contains: (n: never) => inside(n, chat), querySelectorAll: () => page.found });
+  (globalThis as { getComputedStyle?: unknown }).getComputedStyle = (n: { scrolls?: boolean }) => ({ display: "block", overflowY: n.scrolls ? "auto" : "visible" });
+  const host = async (frame: object, kind: "chat" | "stays", more: unknown = null) => {
+    let r!: Rendered;
+    await act(async () => { r = create(createElement("View", null, createElement(panel.PrPanelHost, { theme, kind }), more as never), { createNodeMock: (el: { props: { testID?: string; style?: { display?: string } } }) => el.props.style?.display === "none" ? { parentElement: frame }
+      : el.props.testID === "follow-up-pr-panel" ? { getClientRects: () => [1], contains: (n: unknown) => n === "in the panel", compareDocumentPosition: () => 0, focus() { page.focused++; }, addEventListener() {}, removeEventListener() {} } : null }); });
+    let on = true;
+    return { bodies: () => on ? r.root.findAll(n => n.props.testID === "pr-body").length : 0, unmount: (then?: () => void) => act(async () => { on = false; r.unmount(); then?.(); }) };
+  };
+  const composer = stays ? await host(node(tab), "stays") : null;
+  return { at, composer, compose: () => host(node(tab), "stays"), row: async (more?: unknown) => { const frame: object = node(chat, { contains: (n: never) => inside(n, frame) }); return { ...await host(frame, "chat", more), link: Object.assign(control(), { parentElement: frame as never }) }; } };
+}
+
+test("a PR opened from a chat stays while its chat is there, whichever rows Paseo drops, and goes with the chat", async () => {
+  await onPage(async (page, copy) => {
+    for (const stays of [true, false]) for (const leave of ["hidden", "unmounted"]) {
+      const cell = `${stays ? "the composer's item" : "another row"} draws it, ${leave}`;
+      const { panel } = await copy([], { left: 0, width: 10, hidden: true }); let mounts = 0;
+      function Body() { useEffect(() => { mounts++; }, []); return createElement("View", { testID: "pr-body" }); }
+      const { at, composer, row } = await longChat(page, panel, stays);
+      const card = await row(), later = await row(); page.focused = 0;
+      const bodies = () => [composer, card, later].reduce((n, h) => n + (h?.bodies() ?? 0), 0);
+      page.fire("pointerdown", { target: card.link });
+      await act(async () => { assert.ok(panel.openPanel({ label: "Pull request #142", draw: () => createElement(Body, null) })); });
+      assert.deepEqual([bodies(), page.at], [1, 1], cell);
+      page.fire("pointerdown", { target: {} }); // the developer is elsewhere on the page by now
+      card.link.isConnected = false; await card.unmount(); await tick(450);
+      assert.deepEqual([bodies(), page.at, page.focused, mounts], [1, 1, 1, stays ? 1 : 2], `${cell}: the same PR${stays ? ", with all it holds" : ""}, and it takes no focus`);
+      // The row comes back as another one, and says the same: Close returns to it.
+      const again = await row(); page.found = [again.link];
+      await act(async () => { panel.closePanel(); }); await tick(); assert.deepEqual([bodies(), page.at, again.link.focused], [0, 0, 1], cell);
+      page.fire("pointerdown", { target: again.link }); await open(panel); assert.equal(panel.prOpen(), true);
+      await again.unmount(); assert.equal(panel.prOpen(), true, cell);
+      if (leave === "hidden") await act(async () => { at.hidden = true; page.layout(); });
+      else { at.hidden = true; await later.unmount(); await act(async () => { page.layout(); }); }
+      assert.equal(panel.prOpen(), false, `${cell}: gone with its chat`);
+      await tick(450); assert.equal(page.at, 0, cell);
+      await composer?.unmount(); if (leave === "hidden") await later.unmount();
+    }
+    delete (globalThis as { getComputedStyle?: unknown }).getComputedStyle; page.found = [];
+  });
+});
+
+test("the composer's item and Follow-up's sidebar rows draw a chat's panel, and every other registration is untouched", async () => {
+  await onPage(async (_page, copy) => {
+    const { panel } = await copy(); const got = new Map<string, { Component: unknown }>();
+    const take = (k: string) => (item: { Component: unknown }) => { got.set(k, item); };
+    const Row = () => null, client = panel.withPrPanel({ addTimelineRenderer: take("row"), addComposerPillItem: take("composer"), addSidebarHeaderItem: take("sidebar"), addScreen: take("screen") } as never) as unknown as Record<string, (i: object) => void>;
+    for (const k of ["addTimelineRenderer", "addComposerPillItem", "addSidebarHeaderItem", "addScreen"]) client[k]!({ Component: Row });
+    const kind = (k: string) => { const C = got.get(k)!.Component as (p: object) => { props: { children: { props: { kind?: string } }[] } } | null; return C === Row ? "as it was" : C({ theme })!.props.children[0]!.props.kind; };
+    assert.deepEqual(["row", "composer", "sidebar", "screen"].map(kind), ["chat", "stays", "stays", "as it was"]);
+  });
+});
+
+test("a PR handed on as its chat goes doesn't stay over the next screen", async () => {
+  await onPage(async (page, copy) => {
+    const { panel } = await copy([], { left: 0, width: 10, hidden: true });
+    const { at, compose, row } = await longChat(page, panel, false), card = await row();
+    page.fire("pointerdown", { target: card.link }); await open(panel);
+    const other = await compose(); // what stays: here only once the PR is open
+    await card.unmount(() => { at.hidden = true; }); assert.equal(panel.prOpen(), false);
+    await other.unmount(); delete (globalThis as { getComputedStyle?: unknown }).getComputedStyle;
+  });
+});
+
+test("a brief's PR opened from a chat stays when Paseo drops the brief's row", async () => {
+  await onPage(async (page, copy) => {
+    const { panel } = await copy([], { left: 0, width: 10, hidden: true });
+    const { composer, row } = await longChat(page, panel, true); let press!: (k: string) => void;
+    function Brief() { const [k, set] = useState<string | null>(null); press = set; panel.usePanelSlot(k, k, "Pull request #142", () => createElement("View", { testID: "pr-body" }), () => set(null)); return null; }
+    const card = await row(createElement(Brief, null));
+    page.fire("pointerdown", { target: card.link }); await act(async () => { press("example/app#142"); }); assert.equal(composer!.bodies(), 1);
+    await card.unmount(); await tick(450); assert.deepEqual([composer!.bodies(), page.at], [1, 1]);
+    await act(async () => { panel.closePanel(); }); await tick(); assert.deepEqual([composer!.bodies(), page.at], [0, 0]);
+    await composer!.unmount(); delete (globalThis as { getComputedStyle?: unknown }).getComputedStyle;
+  });
+});
+
+test("a workspace's PR pressed again after the window got small stays beside the view", async () => {
+  await onPage(async (page, copy) => {
+    const g = globalThis as { innerWidth?: number }; let mounts = 0;
+    function Body() { useEffect(() => { mounts++; }, []); return null; }
+    const { dialog, shown } = await copy([], { left: 0, width: 700 }); const pr = () => ({ label: "Pull request #142", draw: () => createElement(Body, null) });
+    await dialog(pr()); g.innerWidth = 700; await dialog(pr());
+    assert.deepEqual([mounts, shown()], [1, 1]);
+    await act(async () => { assert.equal(page.esc().down, false); }); assert.equal(shown(), 0);
+  });
+});
+
+test("a PR that replaced another on the next screen leaves no Back that does nothing", async () => {
+  await onPage(async (page, copy) => {
+    const { panel } = await copy(); // a surface that stays through a navigation
+    await open(panel); page.navigate("https://app/chat"); await open(panel, "Pull request #215");
+    await act(async () => { panel.closePanel(); }); await tick(); assert.equal(page.location.href, "https://app/chat");
+    page.history.back(); await tick(40); assert.deepEqual([page.at, page.location.href], [0, "https://app/home"]);
+  });
+});
+
+test("a PR opened just after its surface went is still open once the first one's owner is told", async () => {
+  await onPage(async (_page, copy) => {
+    const { panel } = await copy(); let press!: (k: string | null) => void, only!: (on: boolean) => void; const closed: string[] = [];
+    function Owner() { const [k, set] = useState<string | null>(null); press = set; panel.usePanelSlot(k, k, k ?? "", () => null, () => { closed.push(k!); set(null); }); return null; }
+    function Room() { const room = panel.usePrRoom(useRef(rootOf([])), theme); return room.panel as never; }
+    function Home() { const [on, set] = useState(true); only = set; return createElement("View", null, on ? createElement(Room, null) : null, createElement(Owner, null)); }
+    let r!: Rendered; await act(async () => { r = create(createElement(Home, null)); });
+    await act(async () => { press("Pull request #142"); }); await act(async () => { only(false); });
+    await act(async () => { only(true); }); await act(async () => { press("Pull request #215"); });
+    await tick(450);
+    assert.deepEqual([closed, panel.prOpen()], [[], true]);
+    await act(async () => { panel.closePanel(); r.unmount(); });
   });
 });
 

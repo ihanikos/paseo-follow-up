@@ -15,6 +15,10 @@ const NOTE = ["The delivery worker retries a failed webhook with backoff, and th
   "Dana's review asks the same question in its second thread, and the pull request changes the queue's dead-letter rule too."].join("\n\n");
 const TITLE = "Delivery retry window", PROMPT = "Decide how long failed webhook deliveries retry.";
 const CARD = { id: "retry-prs", title: "The retry pull requests", blocks: [{ type: "prs", id: "retry", keys: ["example/app#2215", "example/app#2207"], action: "add_reviewers" }] };
+const LONG_TITLE = "Delivery retry checks", LONG_PROMPT = "Check every webhook endpoint against the new retry window.";
+const shownCard = callId => ({ item: { type: "tool_call", callId, name: "mcp__paseo__follow_show_card", status: "completed", error: null, detail: { type: "unknown", input: CARD, output: { output: { workspaceId: null, id: CARD.id, shown: true, blocks: 1, bytes: 300, notes: [] } } } } });
+/** An endpoint checked: what the agent said, and what it ran, so that no two of the chat's rows are one. */
+const step = i => [kit.msg(`Endpoint ${i + 1} answers within its window.`), { item: { type: "tool_call", callId: `ip-long-${i}`, name: "Bash", status: "completed", error: null, detail: { type: "shell", command: `curl -I https://hooks.example/${i + 1}`, output: "HTTP/2 200", exitCode: 0 } } }];
 
 export default {
   names: ["pr-in-place"],
@@ -26,8 +30,11 @@ export default {
       steps: [kit.rpc("follow.enroll", { goal: "Retry failed deliveries with backoff" }), kit.rpc("follow.register-pr", { repo: "example/app", number: PR, stack: "Webhook retries" }),
         kit.rpc("follow.ask-question", { title: "Retry for 24 or 72 hours?", question: `Failed deliveries retry with backoff. Stop after 24 hours, or keep going for 72? ${URL_OF(2201)} moves other writes to the same queue.`, background: NOTE, pr: `example/app#${PR}`, recommend: "B",
           options: [{ letter: "A", label: "Stop after 24 hours", consequence: "The queue stays short" }, { letter: "B", label: "Keep going for 72 hours", consequence: "Covers a weekend outage" }] }),
-        { item: { type: "tool_call", callId: "ip-card", name: "mcp__paseo__follow_show_card", status: "completed", error: null, detail: { type: "unknown", input: CARD, output: { output: { workspaceId: null, id: CARD.id, shown: true, blocks: 1, bytes: 300, notes: [] } } } } },
+        shownCard("ip-card"),
         kit.msg("Opened example/app#2210; one question on the retry window.")] },
+    // Longer than what Paseo draws at once (over 100 items, its newest 20 to 60): the card's row is one it drops.
+    { key: "ip-long", title: LONG_TITLE, minute: 189, prompt: LONG_PROMPT, flag: false,
+      steps: [...Array.from({ length: 60 }, (_, i) => step(i)).flat(), shownCard("ip-long-card"), ...Array.from({ length: 80 }, (_, i) => step(60 + i)).flat(), kit.msg("The retry pull requests are ready for review.")] },
   ],
   pulls: () => ({ [PR]: { repo: "example/app", title: "Retry failed webhook deliveries with backoff", state: "OPEN", author: "dana-l", reviewers: ["ravi-k"],
     checks: ["test", "lint"].map(name => ({ __typename: "CheckRun", name, status: "COMPLETED", conclusion: "SUCCESS" })) } }),
@@ -348,6 +355,34 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
     check((await place(page)).path === path, "the chat's About link left the chat");
     await page.keyboard.press("Escape"); await asked.waitFor({ state: "hidden" });
     results.push({ shot: "chat-card", ok: true });
+  }, { noWide: true });
+
+  // A long chat: Paseo drops the rows that are scrolled away, and the PR stays as it is while its chat is on screen.
+  await shoot("pr-in-place-chat-long", WIDE, "light", async page => {
+    page.keepFocus = true;
+    await page.setViewportSize(WIDE); await openHome(page); await openChat(page, LONG_TITLE, "The retry pull requests are ready for review.");
+    const card = page.getByTestId("follow-up-prs-card"), scrollTo = top => page.evaluate(top => {
+      const chat = [...document.querySelectorAll("*")].filter(n => n.scrollHeight > n.clientHeight + 400 && /auto|scroll/.test(getComputedStyle(n).overflowY) && n.getClientRects().length && n.clientWidth > 400 && !n.closest('[data-testid="follow-up-pr-panel"]')).sort((a, b) => b.scrollHeight - a.scrollHeight)[0];
+      chat.scrollTop += top; return chat.scrollTop;
+    }, top);
+    await page.waitForTimeout(1500);
+    check(!await card.count(), "the chat is too short: its card's row is drawn from the start");
+    for (let i = 0; i < 60 && !await card.count(); i++) { await scrollTo(-500); await page.waitForTimeout(120); }
+    await visible(card).waitFor({ timeout: 10_000 }); await visible(card).scrollIntoViewIfNeeded(); await page.waitForTimeout(600);
+    const path = (await place(page)).path, row = visible(visible(card).getByRole("link", { name: /2215/ })); await row.click();
+    const panel = await beside(page, "long chat", row); await panel.getByText("example/app #2215").first().waitFor();
+    await panel.getByRole("tab", { name: /^Files/ }).click(); await page.evaluate(() => { document.querySelector('[data-testid="follow-up-pr-panel"]').__opened = true; });
+    for (let i = 0; i < 40 && await card.count(); i++) { await scrollTo(700); await page.waitForTimeout(120); }
+    await page.waitForTimeout(900);
+    check(!await card.count(), "Paseo still draws the row: this proves nothing");
+    check(await panel.isVisible() && await panel.evaluate(n => n.__opened === true) && await panel.getByRole("tab", { name: /^Files/ }).getAttribute("aria-selected") === "true", "the PR closed or started over as Paseo dropped the row it was opened from");
+    await panel.getByText("example/app #2215").first().click(); await page.waitForTimeout(400);
+    check((await place(page)).path === path && await panel.isVisible(), "a click in the panel reached what draws it");
+    await shoot.now("pr-in-place-chat-long-open", page, "light");
+    // Leaving the chat closes it, though what draws it may stay.
+    await openChat(page, TITLE, PROMPT); await page.waitForTimeout(700);
+    check(!await page.getByTestId("follow-up-pr-panel").filter({ visible: true }).count(), "the PR stayed over the next chat");
+    results.push({ shot: "chat-long", ok: true });
   }, { noWide: true });
 
   // With a second question open the pill draws the first whole, its links included.
