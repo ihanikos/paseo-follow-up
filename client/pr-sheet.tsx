@@ -133,13 +133,13 @@ function PrLinks({ workspace: w, pr, theme, compact, onLeave }: { workspace: Wor
  * detail (invariant 377, `one-pr-detail`): the workspace's facts and controls in the facts slot, then the description,
  * conversation and files, read only while it is open and the Pull requests feature is on.
  */
-export function PrSheet({ workspace: w, prKey, intent, theme, compact, browserReady, onClose }: { workspace: Workspace; prKey: string | null; intent: "merge" | "reviewers" | null; theme: Theme; compact: boolean; browserReady: boolean; onClose: () => void }) {
+export function PrSheet({ workspace: w, prKey, intent, press, theme, compact, browserReady, onClose }: { workspace: Workspace; prKey: string | null; intent: "merge" | "reviewers" | null; /** The owner's state, new for each press on the PR. */ press?: unknown; theme: Theme; compact: boolean; browserReady: boolean; onClose: () => void }) {
   const c = theme.colors; const tr = useText();
   const pr = w.prs.find(p => p.key === prKey) ?? null;
   const tone = pr ? prTone(pr) : "unknown";
   const title = pr ? `${changeNoun([pr.repo]).One} ${refOf(pr.repo, pr.number)}` : "Pull request";
   const icon = <Icon name={prGlyph(pr?.snapshot)} size={18} color={toneColor(c, tone)} />;
-  const beside = usePanelSlot(usePrsBeside() ? pr?.key ?? null : null, title, ({ onClose: close }) => pr && <View style={{ flex: 1, minHeight: 0 }}>
+  const slot = usePanelSlot(usePrsBeside() ? pr?.key ?? null : null, press, title, ({ onClose: close }) => pr && <View style={{ flex: 1, minHeight: 0 }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 16, paddingRight: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: c.border }}>
       {icon}
       <Text role="heading" numberOfLines={1} style={{ flex: 1, minWidth: 0, color: c.foreground, fontSize: 14, fontWeight: "600" }}>{title}</Text>
@@ -154,15 +154,16 @@ export function PrSheet({ workspace: w, prKey, intent, theme, compact, browserRe
   </View>, onClose);
   // A large screen draws the sheet wider than the host's dialog, so its facts stand beside the reading (prSheetWidth).
   const win = useWindowDimensions();
-  if (beside) return null;
-  const wide = compact ? null : prSheetWidth(win.width);
-  if (wide) return <WideDialog theme={theme} title={title} icon={icon} open={!!pr} onClose={onClose} width={wide} contentContainerStyle={{ padding: 20, gap: 14 }}
+  if (slot.beside) return null;
+  // One that opened in a small window keeps that dialog when the window gets wider.
+  const wide = compact || slot.own ? null : prSheetWidth(win.width);
+  if (wide) return <WideDialog theme={theme} title={title} icon={icon} open={!!pr} onClose={slot.close} width={wide} contentContainerStyle={{ padding: 20, gap: 14 }}
     footer={pr && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 12, borderTopWidth: 1, borderTopColor: c.border, marginHorizontal: 20, paddingBottom: 20 }}>
       <PrLinks workspace={w} pr={pr} theme={theme} compact={false} onLeave={onClose} />
     </View>}>
     {pr && <SheetBody key={pr.key} workspace={w} pr={pr} intent={intent} theme={theme} compact={false} browserReady={browserReady} factsWidth={prSheetFacts(wide)} />}
   </WideDialog>;
-  return <Modal title={title} icon={icon} open={!!pr} onOpenChange={next => { if (!next) onClose(); }}>
+  return <Modal title={title} icon={icon} open={!!pr} onOpenChange={next => { if (!next) slot.close(); }}>
     {/* The links stay under the body in a short window (invariant 43, DialogFrame). */}
     <DialogFrame compact={compact} contentContainerStyle={{ padding: compact ? 16 : 20, gap: compact ? 16 : 14 }} footer={pr && <>
         {/* Phones: the links split the row evenly. GitHub-mode repositories have no Graphite link; GitHub is the link. */}
