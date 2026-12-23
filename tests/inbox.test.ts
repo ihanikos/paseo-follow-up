@@ -527,28 +527,28 @@ const PR_FLAGS: Record<string, InboxEvent> = {
   pr_closed: { type: "pr_closed", detail: "#1 closed", dedupeKey: "acme/app#1:closed", prKey: "acme/app#1", merged: false },
   pr_merged: { type: "pr_closed", detail: "#1 merged", dedupeKey: "acme/app#1:merged", prKey: "acme/app#1", merged: true },
 };
-test("D3: a subagent's own PR flag keeps its row, and its parent still reports its failure and permission", async t => {
+test("D3: a subagent's own PR flag draws no row, and its parent still reports its failure and permission", async t => {
   for (const [reason, event] of Object.entries(PR_FLAGS)) await t.test(reason, async () => {
     const { inbox, sub, rows, done } = await flaggedSub(event);
     try {
-      assert.deepEqual(await rows(), { sub: [reason] });
+      assert.deepEqual(await rows(), {});
       await inbox.turnEnded(sub, failure, "t1");
       await inbox.permissionRequested(sub, { id: "p", title: "Push?" });
-      assert.deepEqual(await rows(), { sub: [reason], main: ["error", "permission"] });
+      assert.deepEqual(await rows(), { main: ["error", "permission"] });
       await inbox.permissionResolved(sub, "p");
-      assert.deepEqual(await rows(), { sub: [reason], main: ["error"] });
+      assert.deepEqual(await rows(), { main: ["error"] });
     } finally { await done(); }
   });
 });
-test("D3: a child's own failure and a PR flag together: the failure leaves on its next turn, the PR flag stays, and its parent reports the next failure", async () => {
+test("D3: a child's own failure and a PR flag together: only the failure draws a row, it leaves on its next turn, and its parent reports the next failure", async () => {
   const { inbox, event, rows, done } = await lateParent((inbox, c) => inbox.turnEnded(c, failure, "t1"));
   try {
     await inbox.apply([{ agentId: "child", event: PR_FLAGS.ci }]);
-    assert.deepEqual(await rows(), [["child", "error", "ci"]]);
+    assert.deepEqual(await rows(), [["child", "error"]]);
     await inbox.turnStarted(event, "t2");
-    assert.deepEqual(await rows(), [["child", "ci"]]);
+    assert.deepEqual(await rows(), []);
     await inbox.turnEnded(event, failure, "t3");
-    assert.deepEqual((await rows()).toSorted(), [["child", "ci"], ["parent", "error"]]);
+    assert.deepEqual(await rows(), [["parent", "error"]]);
   } finally { await done(); }
 });
 test("D3: a child's own ask is updated by its next turn when its parent resolves late", async () => {
@@ -668,6 +668,36 @@ test("D3: a parent lookup answers in time when Paseo's agent list fails or hangs
     assert.equal(await Promise.race([directory.agent("parent", "parent").catch(() => "unanswered"), late]), "unanswered");
   });
 });
+test("D3: a listed parent takes its subagent's permission while Paseo's agent list is slow", async () => {
+  const slow = { now: false };
+  const agents = [raw("parent", "shared"), raw("child", "shared", { "paseo.parent-agent-id": "parent" })];
+  const client = { fetchAgents: () => slow.now ? never() : Promise.resolve({ entries: agents.map(agent => ({ agent })), pageInfo: { hasMore: false } }), fetchWorkspaces: async () => ({ entries: [], pageInfo: { hasMore: false } }), listProjects: async () => ({ projects: [] }), fetchAgent: never } as unknown as Daemon;
+  const connect: typeof withDaemon = async work => work(client);
+  const shared = new DaemonDirectory(connect);
+  const directory = daemonDirectory(shared, connect, undefined, 40);
+  await directory.agents();
+  slow.now = true; void shared.read({ fresh: true }).catch(() => undefined);
+  const late = new Promise(resolve => setTimeout(resolve, 1_000, null));
+  const parent = await Promise.race([directory.agent("parent", "parent").catch(() => undefined), late]) as AgentInfo | null | undefined;
+  assert.equal(parent?.id, "parent");
+  shared.agentArchived("parent", at(1));
+  assert.equal((await directory.agent("parent", "parent"))?.archivedAt, at(1), "an archive is known without the list");
+});
+test("D3: a repair in flight stays in Sending beside a subagent's red CI, and on the row of the alert the subagent holds", async t => {
+  for (const own of [false, true]) await t.test(own ? "own failure and red CI" : "red CI", async () => {
+    const sub = agent({ id: "sub", parentAgentId: "main" });
+    const { inbox, done } = await unlisted([agent({ id: "main" }), sub]);
+    try {
+      if (own) await inbox.apply([{ agentId: "sub", event: { type: "crash", detail: "Failed" } }]);
+      await inbox.apply([{ agentId: "sub", event: PR_FLAGS.ci }]);
+      const w = workspace({ id: "w1", mainAgentId: "main", runtimeBusy: true, batches: [{ id: "b1", messageId: "m", attempts: 1, result: "", recipientAgentId: "main", contextPath: null, activityAt: null, acknowledgmentError: null, recoveryHandoffs: [], state: "sent", createdAt: at(0), sentAt: at(0), settledAt: null,
+        tasks: [{ key: "checks:example/app#1", kind: "checks", target: "example/app#1", title: "Fix checks", fingerprint: "f" }] }] });
+      const items = buildHome({ rows: (await inbox.list()).rows, tracked: [w], paseo: [{ id: "w1", name: w.title, project: "acme", activityAt: null }], now: Date.parse(at(1)) }).groups.flatMap(g => g.items);
+      // One row per workspace (279): a Needs-you row carries the repair as its badge.
+      assert.deepEqual(items.map(i => [i.group, i.key, i.word, i.badges.map(b => b.text)]), own ? [["needs", "agent:sub", "Error", ["1 repair sent"]]] : [["sending", "ws:w1", null, []]]);
+    } finally { await done(); }
+  });
+});
 // A helper between the two: Paseo's list leaves it out, so the list alone can't tell whom the leaf reports to.
 async function behindHelper(leaf: Partial<AgentInfo>) {
   const clock = { now: Date.parse(at(1)) };
@@ -719,7 +749,7 @@ test("D3: a permission stays while the prompts of an agent behind a helper are u
     } finally { await done(); }
   });
 });
-test("D3: a subagent has a row exactly when its own entry holds an alert or a PR flag", async () => {
+test("D3: a subagent has a row exactly when its own entry holds an alert, and its next turn leaves nothing of a dropped one", async () => {
   const sub = agent({ id: "sub", parentAgentId: "main" });
   const { inbox, rows, done } = await unlisted([agent({ id: "main" }), sub], { briefs: { sink: async () => {}, pr: async () => null, call: async () => null } });
   try {
@@ -731,7 +761,10 @@ test("D3: a subagent has a row exactly when its own entry holds an alert or a PR
     assert.equal((await inbox.root(sub)).rootId, "main");
     assert.deepEqual(await rows(), []);
     await inbox.apply([{ agentId: "sub", event: PR_FLAGS.ci }]);
-    assert.deepEqual(await rows(), [["sub", "finished", "ci"]]);
+    assert.deepEqual(await rows(), []);
+    await inbox.turnStarted(sub, "t3");
+    const { needs: left, brief } = (await inbox.store.snapshot()).entries.sub;
+    assert.deepEqual([left?.reasons.map(r => r.reason), brief?.state], [["ci"], "superseded"]);
   } finally { await done(); }
 });
 test("D3: an ask the developer answered leaves nothing on the child when its next turn starts", async () => {
@@ -741,7 +774,7 @@ test("D3: an ask the developer answered leaves nothing on the child when its nex
     await inbox.apply([{ agentId: "child", event: PR_FLAGS.pr_merged }]);
     await inbox.briefAction("child", { briefId: (await inbox.store.snapshot()).entries.child.brief!.id, move: "done" });
     await inbox.turnStarted(event, "t2");
-    assert.deepEqual(await rows(), [["child", "pr_merged"]]);
+    assert.deepEqual(needs((await inbox.store.snapshot()).entries.child), ["pr_merged"]);
   } finally { await done(); }
 });
 test("D3: a child brought back from the archive loses its old failure when it runs, and its parent reports the next one", async () => {

@@ -64,8 +64,13 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
     agents: async () => (await all()).agents,
     workspaces: async () => (await all()).workspaces,
     status(id) { const known = shared.cached(id); return known ? liveStatus(known as Snapshot) : null; },
-    // The whole parent lookup is bounded, the agent list it reads first included.
-    agent: (id, purpose) => purpose === "parent" ? inTime(find(id, purpose)) : find(id),
+    // The whole parent lookup is bounded, the agent list it reads first included. A parent the last list had answers
+    // from there once time is up: lifecycle events patch that row (an archive too).
+    agent: (id, purpose) => purpose !== "parent" ? find(id) : inTime(find(id, purpose)).catch(error => {
+      const known = shared.cached(id);
+      if (!known) throw error;
+      return info(known as Snapshot);
+    }),
     turnItems(id, turnId) {
       const key = `${id}:${turnId ?? ""}`;
       const known = turnReads.get(key);

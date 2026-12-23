@@ -16,7 +16,7 @@ import { deepFreeze } from "./store";
 import { copyOnAccess, detach, peek, type Changes } from "./cow";
 import { z } from "zod";
 import { countStates } from "../shared/agent-tree";
-import { AGENT_TREE_MAX, besideAlert, holdsOwnAlert, hasOwnRow, inboxParent, reportsTo, type InboxAgent, type AgentTreeNode, type SubagentCounts } from "../shared/inbox";
+import { AGENT_TREE_MAX, besideAlert, holdsOwnAlert, inboxParent, ownAlert, reportsTo, type InboxAgent, type AgentTreeNode, type SubagentCounts } from "../shared/inbox";
 import { finishedAgent } from "../shared/finished";
 import { BRIEF_ORIGINS_MAX, briefOriginSchema, emptyInbox, entrySchema, expired, inboxStateSchema, newEntry, reduce, StaleSignOff, type Entry, type InboxEvent, type InboxRow, type InboxState, type Reason, liveFlag, withoutRunState, FACT_REASONS, endedPrs, prEndEvent, reviewersBriefPr, markNotified, notifiedBefore, prNotice, pruneNotified } from "../shared/inbox";
 import type { State as FollowState, Workspace as FollowWorkspace } from "../shared/model";
@@ -603,9 +603,10 @@ export class Inbox {
     const root = await this.root(current);
     if (root.subagent) {
       // A finish left on its own entry (its parent resolved late, or its ask was answered since) is over: the parent
-      // reports from here on.
+      // reports from here on. An outlived failure's card closes first, as on any turn start: open, it keeps the finish.
       if ((await this.store.snapshot()).entries[agent.id]?.needs?.reasons.some(r => r.reason === "finished"))
-        await this.apply([{ agentId: agent.id, event: { type: "turn_end", outcome: "completed", detail: "", quiet: true, done: true } }]);
+        await this.apply([{ agentId: agent.id, event: { type: "message", from: "automation" }, brief: () => ({ type: "turn_start" }) },
+          { agentId: agent.id, event: { type: "turn_end", outcome: "completed", detail: "", quiet: true, done: true } }]);
       return;
     }
     const at = this.now();
@@ -1447,12 +1448,13 @@ export class Inbox {
     if (!this.cache) throw new Error("Paseo's agent list is still loading");
     const { agents, workspaces, parents } = this.cache;
     const names = new Map(workspaces.map(w => [w.id, w.name]));
-    const roots = new Map<string, { agent: AgentInfo; delegatedFrom: string | null }>();
+    const roots = new Map<string, { agent: AgentInfo; delegatedFrom: string | null; e: Entry | undefined }>();
     for (const a of agents) {
       if (a.archivedAt) continue;
       const kind = parents.get(a.id);
-      if (kind === "subagent" && !hasOwnRow(state.entries[a.id])) continue;
-      roots.set(a.id, { agent: this.withLiveStatus(a), delegatedFrom: kind === "independent" || !kind ? null : a.parentAgentId });
+      const e = state.entries[a.id];
+      if (kind === "subagent" && !holdsOwnAlert(e)) continue;
+      roots.set(a.id, { agent: this.withLiveStatus(a), e: kind === "subagent" && e ? ownAlert(e) : e, delegatedFrom: kind === "independent" || !kind ? null : a.parentAgentId });
     }
     const rootsPer = new Map<string, number>();
     for (const { agent } of roots.values()) if (agent.workspaceId) rootsPer.set(agent.workspaceId, (rootsPer.get(agent.workspaceId) ?? 0) + 1);
@@ -1494,8 +1496,7 @@ export class Inbox {
     };
     const rows: InboxRow[] = [];
     let overseer: InboxRow | null = null;
-    for (const { agent, delegatedFrom } of roots.values()) {
-      const e = state.entries[agent.id];
+    for (const { agent, delegatedFrom, e } of roots.values()) {
       // The Overseer stands apart: its own pinned row, never in Needs you or its counts.
       if (agent.id === overseerId) { overseer = row(agent, delegatedFrom, e); continue; }
       if (e?.goneAt) continue;

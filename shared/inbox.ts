@@ -717,15 +717,15 @@ const TURN_REASONS: readonly Reason[] = ["permission", ...RUN_STATE_REASONS];
  * A same-workspace child whose own entry holds an alert from its turns nobody handled yet (a permission, a failure, a
  * pause or its own open ask), recorded while no parent could take it. Until it is handled the child is its own root for
  * turns, permissions and pauses, so the events that would clear the alert reach the entry that holds it. A finish alone
- * is the parent's to report, and a flag about the child's PR keeps its row without moving the child's turns off its
+ * is the parent's to report, and a flag about the child's PR neither draws a row nor moves the child's turns off its
  * parent. An archived entry takes no flag, so it holds nothing.
  */
 export const holdsOwnAlert = (e: Pick<Entry, "needs" | "brief" | "goneAt"> | undefined): boolean =>
   !!e?.needs && !e.goneAt && (e.needs.reasons.some(r => TURN_REASONS.includes(r.reason))
     || e.needs.reasons.some(r => r.reason === "finished") && e.brief?.source === "agent" && briefAsks(e.brief, e));
-/** Whether a subagent has a row of its own: only for an alert it holds, or a flag about its PR. */
-export const hasOwnRow = (e: Pick<Entry, "needs" | "brief" | "goneAt"> | undefined): boolean =>
-  holdsOwnAlert(e) || !!e?.needs?.reasons.some(r => r.reason !== "finished" && !TURN_REASONS.includes(r.reason));
+/** What a subagent's row shows: the alert it holds, never a flag or Follow-up's card about its PR. */
+export const ownAlert = (e: Entry): Entry => ({ ...e, brief: e.brief?.source === "followup" ? null : e.brief,
+  needs: withoutReasons(e.needs, REASONS.filter(r => r !== "finished" && !TURN_REASONS.includes(r))) });
 /** The agents one's permission may be recorded on, as far as the list knows: its own and every agent it reports to in its
  * workspace. A parent the list lacks ends the chain and is included, so a caller can tell the chain is incomplete. */
 export function reportsTo(agent: InboxAgent, byId: ReadonlyMap<string, InboxAgent>): Set<string> {

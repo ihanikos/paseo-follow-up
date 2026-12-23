@@ -703,8 +703,9 @@ export function buildHome(input: { rows: InboxRow[]; tracked: Workspace[]; paseo
       out.push(make({ ...base, group, tier: tierOf(h.key), icon: HEADLINE_ICON[h.key], tone: HEADLINE_TONE[h.key], word: rowWord(h),
         line: line === rowWord(h) ? "" : line, badges: badges({ headline: h, row, workspace: w, items }), pr: chip, at: askedAt(h, items, w) ?? row.needs!.since,
         chips: group === "needs" ? chipsOf(h.key, row.agentId, w, w ? eligible(w) : [], row.brief, chip) : null }));
-      // Another root agent's ask never carries the workspace's: with a live item the workspace's own row shows it.
-      if (row.workspaceId && (main || !(w && eligible(w).length))) covered.add(row.workspaceId);
+      // Another root agent's ask never carries the workspace's: with a live item the workspace's own row shows it. Nor
+      // does the ask of an agent that reports to another hide a repair on its way: its row then carries it (oneRowPerWorkspace).
+      if (row.workspaceId && (main || !(w && (eligible(w).length || row.delegatedFrom && sendingOf(w, now, { held }))))) covered.add(row.workspaceId);
     } else if (section === "later") {
       const h = flagHeadline({ ...row, snooze: null }, now);
       out.push(make({ ...base, group: "later", tier: null, icon: "AlarmClock", tone: "muted", word: h ? rowWord(h) : null,
