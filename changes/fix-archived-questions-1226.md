@@ -1,0 +1,1 @@
+- Archiving a workspace now closes its open questions, and unarchiving opens them again. An answer to one still on screen says the workspace was archived instead of only "not sent".

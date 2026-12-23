@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Store } from "../server/store";
-import { developerAnswer, settleTaskAsks } from "../server/questions";
+import { developerAnswer, settleAsks, settleTaskAsks } from "../server/questions";
 import { updateObligation } from "../server/obligations";
 import { needsYou } from "../shared/attention";
 import { isDoneOnly, isOpen } from "../shared/questions";
@@ -32,7 +32,7 @@ async function storeWith(t: { after(fn: () => Promise<void> | void): void }, w: 
   await mkdir(directory, { recursive: true });
   await writeFile(join(directory, "state.json"), JSON.stringify({ version: 1, workspaces: [w] }));
   const store = testStore(Store, directory, 0);
-  store.normalize = settleTaskAsks;
+  store.normalize = settleAsks;
   t.after(() => store.close().catch(() => undefined));
   return store;
 }
@@ -82,7 +82,7 @@ test("a-task-ask-is-always-answerable: Needs you has no item kind without an ans
 
 test("a-task-ask-is-always-answerable: the worker's store runs the rule on every commit", async () => {
   const source = await readFile(new URL("../index.server.ts", import.meta.url), "utf8");
-  assert.match(source, /store\.normalize = settleTaskAsks/);
+  assert.match(source, /store\.normalize = settleAsks/);
 });
 
 test("a-task-ask-is-always-answerable: a card made for an old blocked task keeps the ask's age, not the load time", async t => {

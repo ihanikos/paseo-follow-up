@@ -357,6 +357,10 @@ Queued with when it retries, Retrying, Failed with **Retry**, Not sent) and clea
   message, until Done, the card's Reply or `record_answer` settles it. A card stored as "You replied" while its question is open reads open (`shownBrief`), and the one-time
   repair `reopen-collapsed-briefs-2` reopens it on the server. 2026-12-06: an unrelated message collapsed a card to
   "Answered · You replied" while its question stayed open in Needs you; the same on Action cards.
+- **An archived workspace asks nothing** (invariant 1226, `an-archived-workspace-asks-nothing`). Archiving closes its open
+  questions (`settleArchivedAsks` in `server/questions.ts`, part of `Store.normalize`, so a question an earlier version
+  left open closes at load) and unarchiving opens those same ones again. No agent is woken or told. An answer that
+  arrives anyway is refused with what happened ("This workspace was archived. Your pick wasn't sent."), nothing recorded.
 - **A moot refusal reconciles.** "Already answered", "replaced" and "withdrawn" refusals (`isMoot` in
   `shared/errors.ts`) aren't failures: `runAction`'s `reconcile` refreshes the card instead of offering Retry
   (`tests/stale-brief.test.ts`).
