@@ -38,6 +38,7 @@ import { ROW_ICONS } from "./shared/sidebar-rows";
 import { FollowPanel } from "./client/panel";
 import { AssistantSide } from "./client/assistant-side";
 import { assistantAsksWorkspace } from "./client/assistant-asks";
+import { assistantOpen } from "./shared/overseer";
 import { ASSISTANT_KEY } from "./shared/model";
 import { Dimensions } from "react-native";
 import { createPaseoWorkspaces, useHomeModel, HostWorkspaces, type PaseoWorkspaces } from "./client/home-data";
@@ -274,8 +275,8 @@ export default function contribute(host: PluginClientContext) {
       const off = layout.subscribe?.(() => { if (chatThere()) place(); });
       const timer = setTimeout(place, 4000);
       if (chatThere()) place();
-    } else if (status.asks?.length) {
-      // A phone with an open ask (invariant 1153): the panel opens over the chat (Explorer), its asks first.
+    } else if (assistantOpen(status).length) {
+      // A phone with an open ask, a secret it asked for included (invariants 1153, 1246): the panel opens over the chat (Explorer), its asks first.
       setTimeout(() => openAssistantPanel(workspaceId), 1200);
     }
     return true;

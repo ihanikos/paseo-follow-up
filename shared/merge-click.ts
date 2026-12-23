@@ -68,8 +68,12 @@ export function planBlockers(scope: MergeScope, plan: Pick<ActionPlan, "prs" | "
   return out;
 }
 
+/** What preparing a merge says when the fresh read found the PR merged; the click shows it as the good news it is. */
+export const ALREADY_MERGED = "This PR is already merged.";
+export const alreadyMergedText = (ref: string) => `${ref} was already merged.`;
+
 export type MergeClickResult =
-  | { state: "submitted"; result: string; stage: MergeStage }
+  | { state: "submitted"; result: string; stage: MergeStage; /** Merged before the click. */ already?: true }
   | { state: "uncertain"; result: string }
   | { state: "blocked"; blockers: string[] }
   | { state: "failed"; result: string };
@@ -84,12 +88,17 @@ export async function mergeClick(io: {
 }, prKey: string, scope: MergeScope): Promise<MergeClickResult> {
   // The plan carries each PR's head; the server pins it from prepare to confirm (PrActions.execute re-checks it), and
   // planBlockers refuses a plan whose heads aren't the ones the button showed.
-  const plan = await io.prepare(prKey);
+  let plan: ActionPlan;
+  try { plan = await io.prepare(prKey); } catch (e) {
+    // Merged before this click (another device, an earlier click): the outcome Merge asked for, never "Not merged".
+    if (String((e as Error)?.message ?? e).includes(ALREADY_MERGED)) return { state: "submitted", result: alreadyMergedText(prRef(prKey)), stage: "merged", already: true };
+    throw e;
+  }
   const blockers = planBlockers(scope, plan);
   if (blockers.length) return { state: "blocked", blockers };
   const reply = await io.confirm({ planId: plan.id, scope: plan.prs.length > 1 ? "downstack" : "target" });
   // A submit that doesn't say it merged is only a request: never "Merged" without the server saying so.
-  return reply.state === "submitted" ? { state: "submitted", result: reply.result, stage: reply.merge ?? "requested" } : { state: reply.state, result: reply.result };
+  return reply.state === "submitted" ? { state: "submitted", result: reply.result, stage: reply.merge ?? "requested", ...(reply.result === alreadyMergedText(prRef(prKey)) ? { already: true as const } : {}) } : { state: reply.state, result: reply.result };
 }
 
 /**
@@ -104,7 +113,8 @@ export function mergeWords(scope: MergeScope, outcome: MergeClickResult | null, 
   if (outcome?.state === "uncertain") return { button: "Unconfirmed", toast: { text: `Unconfirmed: ${outcome.result}`, variant: "warning" } };
   if (outcome?.state !== "submitted") return { button: scope.label, toast: null };
   switch (outcome.stage) {
-    case "merged": return { button: "Merged", toast: { text: `Merged ${list(numbers)}.`, variant: "success" } };
+    case "merged": if (outcome.already) return { button: "Merged", toast: { text: outcome.result, variant: "success" } };
+      return { button: "Merged", toast: { text: `Merged ${list(numbers)}.`, variant: "success" } };
     case "queued": if (scope.graphite) return { button: "Queued", toast: { text: `Queued ${list(numbers)} in the merge queue on Graphite.`, variant: "success" } };
       return { button: "Queued", toast: { text: `Queued ${numbers.length > 1 ? `${numbers[0]} to merge; ${list(numbers.slice(1))} follow after it lands` : `${numbers[0]} to merge`}.`, variant: "success" } };
     case "requested": return { button: compact ? "Requested" : "Merge requested", toast: { text: `Merge requested: ${list(numbers)}. Waiting for the merge result.`, variant: "success" } };

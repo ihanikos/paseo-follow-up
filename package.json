@@ -1,7 +1,7 @@
 {
   "name": "paseo-follow-up",
   "private": false,
-  "version": "2.10.0",
+  "version": "2.10.1",
   "description": "Every agent, one inbox. Follows every workspace your coding agents work in until it's done: one list of what needs you.",
   "type": "module",
   "files": [
@@ -34,7 +34,8 @@
     "test:trust": "node scripts/check-trust-bypass.mjs",
     "check:client-cap": "node scripts/check-client-cap.mjs",
     "preview": "node scripts/check-install.mjs --keep",
-    "test:install": "node scripts/check-pinned-tree.mjs && node scripts/check-install.mjs && node scripts/check-agent-tools.mjs && node scripts/check-wait.mjs && node scripts/check-archived-lookup.mjs && tsx scripts/check-voice-install.mjs",
+    "check:newest-agents": "tsx scripts/check-job-tools.mjs --newest",
+    "test:install": "node scripts/check-pinned-tree.mjs && node scripts/check-install.mjs && node scripts/check-agent-tools.mjs && tsx scripts/check-job-tools.mjs && node scripts/check-wait.mjs && node scripts/check-archived-lookup.mjs && tsx scripts/check-voice-install.mjs",
     "test:move": "tsx scripts/check-move.mjs",
     "test:move:registry": "tsx scripts/check-move.mjs --registry",
     "test:registry-updates": "tsx scripts/check-registry-updates.mjs",

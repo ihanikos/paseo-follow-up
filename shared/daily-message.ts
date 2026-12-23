@@ -3,7 +3,7 @@
 // (invariant 323, the-day-is-one-message). Pure: the worker builds it from what it already holds plus one fast-model
 // pick of the asks in what the morning round read; nothing here reads anything.
 //
-// Its title is the date and what's in it ("Tue, Dec 8 · 2 asks from Slack, ACME-311 raised to Urgent"), built in code,
+// Its title is the date and what's in it ("Tue, Dec 8 - 2 asks from Slack, ACME-311 raised to Urgent"), built in code,
 // never a concept name: no "Morning brief", no "daily message" on screen.
 import { clipText } from "./clip-text";
 import { z } from "zod";
@@ -28,7 +28,7 @@ export type MainTask = { id: string; title: string; why: string; open: MessageOp
 export type ActionItem = { id: string; kind: "chat" | "issue"; title: string;
   /**
    * The meta line: where it came from and why it is an action item, from the rule that picked it (`actionWhy`):
-   * "Slack · Dana asked you in DM", "Linear · raised to Urgent · assigned to you, no workspace on it".
+   * "Slack - Dana asked you in DM", "Linear - raised to Urgent - assigned to you, no workspace on it".
    */
   who: string; quote: string | null; url: string | null; source: string;
   /** The workspace already on it: the item shows it instead of Open a workspace. */
@@ -44,7 +44,7 @@ export type DailyMessage = {
   date: string;
   /** What's in it, the title's second half: "2 asks from Slack, ACME-311 raised to Urgent". */
   headline: string;
-  /** `${date} · ${headline}`: the Overseer row's line and the chat card's title. */
+  /** `${date} - ${headline}`: the Overseer row's line and the chat card's title. */
   title: string;
   since: MessageLine[];
   tasks: MainTask[];
@@ -176,7 +176,7 @@ export function sourceErrorLine(label: string, error: unknown): string {
     return `${label} ${words} (HTTP ${code})`;
   }
   const lead = label.toLowerCase();
-  const rest = raw.toLowerCase().startsWith(lead) ? raw.slice(label.length).replace(/^[\s:·-]+/, "") : raw;
+  const rest = raw.toLowerCase().startsWith(lead) ? raw.slice(label.length).replace(/^[\s:\u00b7-]+/, "") : raw;
   return `${label}: ${rest.slice(0, 160) || "the read failed"}`;
 }
 
@@ -198,7 +198,7 @@ export function issueWhy(n: Pick<NobodyNeed, "raisedTo" | "reasons">): string {
   return to ? `Linear · raised to ${to} · assigned to you, no workspace on it` : "No workspace on it";
 }
 
-/** Why a chat ask is an action item: someone asked the developer, and where ("Slack · Dana asked you in DM"). */
+/** Why a chat ask is an action item: someone asked the developer, and where ("Slack - Dana asked you in DM"). */
 export function askWhy(who: string | null, where: string, label: string | null = null): string {
   const asked = `${who ? `${who} asked you` : "Asked of you"}${where ? ` in ${where}` : ""}`;
   return label ? `${label} · ${asked}` : asked;
@@ -239,14 +239,14 @@ export function messageHeadline(input: Pick<MessageInput, "linear" | "merged" | 
 
 /** A chat ask's evidence: the message it came from ("Dana in DM"), its link and when it was sent. */
 function askEvidence(a: ActionItem, chat: string | null): Evidence[] {
-  const m = /^(?:.* · )?(.+?) asked you(?: in (.+))?$/.exec(a.who);
+  const m = /^(?:.* \u00b7 )?(.+?) asked you(?: in (.+))?$/.exec(a.who);
   const label = m ? [m[1], m[2]].filter(Boolean).join(" in ") : clipText(a.title, 40);
   return linked([{ source: { label: chat ?? "Chat", recipe: "chat" }, label, url: a.url, at: a.at ?? null }]);
 }
 
 /**
  * Today's headline (or title) with what still waits on the developer (#884, invariant 904): "Nothing new since
- * yesterday · 3 need you". `needs` is the pill's number (`homeCounts(...).needs`, read live: the app's
+ * yesterday - 3 need you". `needs` is the pill's number (`homeCounts(...).needs`, read live: the app's
  * `useHomeCounts`, the worker's `needsNow`), in the badge's own words; 0 adds nothing. Joined where the words are drawn
  * or returned, never into the stored message, which a count would leave stale.
  */
@@ -263,7 +263,7 @@ export function liveDay<M extends { headline: string; title: string }>(m: M, nee
 export function buildDailyMessage(input: MessageInput): DailyMessage {
   const z = zoned(input.now, input.timeZone);
   const date = dateWords(input.now, input.timeZone);
-  // A chat ask's meta line names the chat it came from ("Slack · Dana asked you in DM").
+  // A chat ask's meta line names the chat it came from ("Slack - Dana asked you in DM").
   const chat = (input.asks?.filter(a => a.kind === "chat") ?? []).map(a => ({ ...(input.chatLabel && !a.who.startsWith(`${input.chatLabel} · `) ? { ...a, who: `${input.chatLabel} · ${a.who}` } : a), evidence: askEvidence(a, input.chatLabel) }));
   const actions = input.asks === null ? null : [...chat, ...issueActions(input.nobody)].slice(0, ACTIONS_MAX);
   const headline = messageHeadline({ ...input, chatAsks: chat.length });

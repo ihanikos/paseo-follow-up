@@ -1,7 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic-write";
-import { OTHER } from "../shared/questions";
+import { OTHER, questionText } from "../shared/questions";
+import { linkify, type TextRun } from "../shared/links";
+import { askPrs } from "../shared/presentation";
 import { botText } from "./telegram-text";
 import type { OutPicture } from "./telegram-pictures";
 
@@ -22,7 +24,7 @@ export type DecisionQuestion = {
   id: string; title: string; question: string; options: readonly { letter: string; label: string }[]; recommend?: string | null;
   answer?: { choice: string; words?: string } | null; closed?: unknown;
   /** What it points at; a card's pictures go with it (`pictures`). */
-  links?: readonly { card?: string }[];
+  links?: readonly { card?: string; url?: string; label?: string }[];
 };
 
 /**
@@ -33,7 +35,7 @@ export type DecisionRoute<C extends number | string = number> = { chatId: C; bot
 
 /** What the line says about a decision: Telegram's HTML by default (server/telegram-text.ts), Slack's mrkdwn (server/slack-text.ts). */
 export type DecisionText = {
-  decision: (name: string, q: { title: string; question: string; options: readonly { letter: string; label: string }[]; recommend?: string | null }) => string;
+  decision: (name: string, q: { title: string; question: string; options: readonly { letter: string; label: string }[]; recommend?: string | null; cards?: readonly string[]; asked?: readonly TextRun[]; links?: readonly { url: string; label: string }[] }) => string;
   decisionButton: (o: { letter: string; label: string }, recommend?: string | null) => string;
   decided: (decision: string, how: { by: "here" | "paseo"; letter: string | null; label: string | null; words?: string | null } | "closed") => string;
   decisionSent: (letter: string, label: string) => string;
@@ -72,6 +74,13 @@ export type DecisionsOptions<C extends number | string = number> = {
   send: (route: DecisionRoute<C>, text: string, key: string, agentId: string, buttons: { text: string; data: string }[][], pictures: readonly OutPicture[]) => Promise<C | null>;
   /** The pictures on the card(s) the question points at, read when it is sent (none: text only). */
   pictures?: (workspaceId: string, q: DecisionQuestion) => Promise<readonly OutPicture[]>;
+  /**
+   * The workspace's shown cards. A linked card whose pictures don't go along (it has none, or the line sends no pictures:
+   * Slack) is named in the message, so nothing it points at is missing. Required, so no line can leave it out.
+   */
+  cards: (workspaceId: string) => Promise<readonly { id: string; title: string; pictures: boolean }[]>;
+  /** The workspace's PRs, so one the question names is a link (an-ask-shows-its-links). None given: only what it links itself. */
+  prs?: (workspaceId: string) => Promise<Parameters<typeof askPrs>[0]>;
   /** Rewrite a sent message (filtered), dropping its buttons. */
   edit: (chatId: C, messageId: C, text: string) => Promise<void>;
   /** Record the developer's answer, as the card's send does (Engine.answer): a letter, or OTHER with their words. Throws when it can't (already answered). */
@@ -107,7 +116,11 @@ export class TelegramDecisions<C extends number | string = number> {
       if (s.open.some(x => x.workspaceId === workspaceId && x.questionId === q.id) || q.answer || q.closed) return false;
       const options = q.options.map(o => ({ letter: o.letter, label: o.label }));
       const token = this.o.token?.() ?? Math.random().toString(36).slice(2, 10);
-      const text = this.text.decision(await this.o.name(workspaceId), { title: q.title, question: q.question, options, recommend: q.recommend ?? null });
+      const cards = q.links?.some(l => l.card) ? (await this.o.cards(workspaceId).catch(() => [])).filter(c => q.links!.some(l => l.card === c.id) && !(c.pictures && this.o.pictures)).map(c => c.title) : [];
+      // an-ask-shows-its-links: what the words name is a link in them; every other page the question links stands under it.
+      const known = askPrs(this.o.prs ? await this.o.prs(workspaceId).catch(() => []) : [], q.links ?? []);
+      const links = questionText(q.question, q.links ?? [], false, known.changes).below.flatMap(l => l.url ? [{ url: l.url, label: l.label?.trim() || l.url }] : []);
+      const text = this.text.decision(await this.o.name(workspaceId), { title: q.title, question: q.question, options, recommend: q.recommend ?? null, cards, asked: linkify(q.question, known), links });
       const buttons = options.map(o => [{ text: this.text.decisionButton(o, q.recommend), data: `qa:${token}:${o.letter}` }]);
       const pictures = this.o.pictures ? await this.o.pictures(workspaceId, q).catch(error => { this.o.log?.(`${this.line}: a decision's pictures couldn't be read: ${String((error as Error)?.message ?? error).slice(0, 200)}`); return []; }) : [];
       const key = `decision:${workspaceId}:${q.id}`;

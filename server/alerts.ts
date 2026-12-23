@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { ALERT_SOURCES_MAX, actionFailure, alertId, alertLive, alertOrder, alertSchema, applySet, linkReply, pressInput, withoutValue, type Alert, type AttentionSetInput } from "../shared/alerts";
-import type { State, Workspace } from "../shared/model";
+import { questionHolders, type State, type Workspace } from "../shared/model";
 import type { PluginCallResult } from "./call-plugin/index";
 import { WriteBehind, type WriteHealth } from "./write-behind";
 
@@ -12,6 +12,8 @@ import { WriteBehind, type WriteHealth } from "./write-behind";
  *
  * - An item about a workspace Follow-up tracks lives on that workspace (`Workspace.alerts`), so it is one of its
  *   Needs-you items on every surface (`needsYou`), counted, ranked and dismissed like the rest.
+ * - An item of the Assistant's own (a secret it asked for) lives the same way on its record (ASSISTANT_KEY), so it shows
+ *   where the Assistant's asks show and never as a Home-level row.
  * - Every other item (no workspace, or one Follow-up doesn't track) is a Home-level row, kept here and in
  *   `attention.json`, and pushed on `follow.home-feed` (`alerts`).
  * - A set writes only the workspaces whose items changed (a-mutation-copies-only-what-it-changes). Expiry needs no timer
@@ -25,7 +27,7 @@ const fileSchema = z.object({ version: z.literal(1), alerts: z.array(alertSchema
 type FileShape = z.infer<typeof fileSchema>;
 
 export type AlertsStore = {
-  snapshot(): Promise<Pick<State, "workspaces">>;
+  snapshot(): Promise<Pick<State, "workspaces" | "assistant">>;
   mutateWorkspace<T>(id: string, work: (w: Workspace) => T | Promise<T>): Promise<T>;
 };
 export type CallPluginFn = (pluginId: string, method: string, input: unknown, call?: { timeoutMs?: number }) => Promise<PluginCallResult>;
@@ -86,17 +88,19 @@ export class Alerts {
       if (oldest !== input.source) await this.apply({ source: oldest, items: [] });
       this.heard.delete(oldest);
     }
-    const { workspaces } = await this.workspaces.snapshot();
-    const byId = new Map(workspaces.map(w => [w.id, w]));
+    const state = await this.workspaces.snapshot();
+    const { workspaces } = state;
+    const holders = questionHolders(state);
+    const byId = new Map(holders.map(w => [w.id, w]));
     // Everything this source holds now, wherever it is, so a resend keeps each item's `since` and `failed`.
-    const held = [...this.home.filter(a => a.source === input.source), ...workspaces.flatMap(w => (w.alerts ?? []).filter(a => a.source === input.source))];
+    const held = [...this.home.filter(a => a.source === input.source), ...holders.flatMap(w => (w.alerts ?? []).filter(a => a.source === input.source))];
     // An item that names only its agent goes to the tracked workspace Follow-up already knows holds that agent, from
     // its own data: reading the agent from Paseo could wake a dormant one. An agent Follow-up doesn't know stays Home-level.
     const next = applySet(held, input, now).filter(a => a.source === input.source)
       .map(a => a.workspaceId || !a.agentId ? a : { ...a, workspaceId: workspaces.find(w => Alerts.holds(w) && (w.mainAgentId === a.agentId || !!w.contributorAgentIds?.includes(a.agentId!)))?.id ?? null });
     const onWorkspace = (a: Alert) => !!a.workspaceId && Alerts.holds(byId.get(a.workspaceId));
     // The workspaces that held or now hold one of this source's items: only those are written.
-    const touched = new Set([...workspaces.filter(w => w.alerts?.some(a => a.source === input.source)).map(w => w.id), ...next.filter(onWorkspace).map(a => a.workspaceId!)]);
+    const touched = new Set([...holders.filter(w => w.alerts?.some(a => a.source === input.source)).map(w => w.id), ...next.filter(onWorkspace).map(a => a.workspaceId!)]);
     for (const id of touched) {
       const mine = next.filter(a => a.workspaceId === id && onWorkspace(a));
       await this.workspaces.mutateWorkspace(id, w => {
@@ -126,7 +130,7 @@ export class Alerts {
   /** Every live item, for agents (`alert_action`'s plan): Home-level ones and each tracked workspace's. */
   async list(): Promise<{ home: Alert[]; workspaces: { workspaceId: string; title: string | null; alerts: Alert[] }[] }> {
     const now = this.now();
-    const { workspaces } = await this.workspaces.snapshot();
+    const workspaces = questionHolders(await this.workspaces.snapshot());
     return {
       home: await this.homeRows(),
       workspaces: workspaces.filter(w => Alerts.holds(w) && w.alerts?.some(a => alertLive(a, now)))
@@ -140,7 +144,7 @@ export class Alerts {
     const now = this.now();
     const home = this.home.find(a => a.source === source && a.key === key && alertLive(a, now));
     if (home) return { alert: home, workspaceId: null };
-    for (const w of (await this.workspaces.snapshot()).workspaces) {
+    for (const w of questionHolders(await this.workspaces.snapshot())) {
       const a = w.alerts?.find(a => a.source === source && a.key === key && alertLive(a, now));
       if (a && Alerts.holds(w)) return { alert: a, workspaceId: w.id };
     }
@@ -192,7 +196,7 @@ export class Alerts {
   async tellRemoved(source: string, key: string, workspaceId: string | null): Promise<string | null> {
     await this.load();
     const a = workspaceId
-      ? (await this.workspaces.snapshot()).workspaces.find(w => w.id === workspaceId)?.alerts?.find(x => x.source === source && x.key === key)
+      ? questionHolders(await this.workspaces.snapshot()).find(w => w.id === workspaceId)?.alerts?.find(x => x.source === source && x.key === key)
       : this.home.find(x => x.source === source && x.key === key);
     if (!a || a.source === "follow-up") return null;
     const rpc = a.action?.plugin === a.source ? a.action.dismissRpc : undefined;
@@ -243,7 +247,7 @@ export class Alerts {
       this.home = home; this.dismissed = dismissed; this.save();
       if (changed) this.onHomeChanged();
     }
-    for (const w of (await this.workspaces.snapshot()).workspaces) {
+    for (const w of questionHolders(await this.workspaces.snapshot())) {
       if (!w.alerts?.some(a => !alertLive(a, now))) continue;
       await this.workspaces.mutateWorkspace(w.id, d => {
         const live = (d.alerts ?? []).filter(a => alertLive(a, now));

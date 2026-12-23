@@ -41,6 +41,8 @@ export interface WorkerParts {
   /** Start-up; it ends by sending to the daemon, so it may be stuck. */
   ready: Promise<unknown>;
   hooks?: () => Promise<unknown>;
+  /** The secrets guard: its hook, socket and lease, given back once its own start is over (which waits on `ready`). */
+  guard?: () => Promise<unknown>;
   actions: { close(within: Deadline): Promise<void> };
   closeConnections(within: Deadline): Promise<void>;
   engine: { stop(within: Deadline): Promise<void> };
@@ -63,6 +65,8 @@ export async function stopWorker(parts: WorkerParts, ms = STOP_WAIT_MS): Promise
   // Each part bounds its own waits by the deadline it is given; the deadline bounds the call too, so one part that
   // doesn't (or a hook that hangs) can't stretch the stop.
   const step = (run: () => unknown, by = work) => settleWithin(Promise.resolve().then(run), by);
+  // Beside the steps below, not before them: a guard that is stuck takes none of their time.
+  const guard = parts.guard ? step(parts.guard) : null;
   await settleWithin(parts.ready, work);
   if (parts.hooks) await step(parts.hooks);
   await step(() => parts.actions.close(work));
@@ -73,6 +77,7 @@ export async function stopWorker(parts: WorkerParts, ms = STOP_WAIT_MS): Promise
   await step(() => parts.store.close(work, save), save);
   if (parts.inbox) await step(() => parts.inbox!.flush(), save);
   if (parts.files?.length) await step(() => Promise.allSettled(parts.files!.map(f => f.flush())), save);
+  await guard;
   // stop-completes-lock-release: the caller may process.exit() as soon as we return. An expired save deadline
   // must never win a race with lock removal. Store's release uses synchronous local filesystem operations.
   if (parts.unlock) {

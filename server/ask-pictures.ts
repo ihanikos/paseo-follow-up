@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { open } from "node:fs/promises";
+import { open, readFile } from "node:fs/promises";
 import { isVideo } from "../shared/cards";
 import { clipText } from "../shared/clip-text";
 import { resolveInside, sniffMedia, type Author, type Cards } from "./cards";
@@ -13,9 +13,11 @@ import { resolveInside, sniffMedia, type Author, type Cards } from "./cards";
 export type AskLink = { url?: string; path?: string; card?: string; label?: string };
 
 /** The card id for a linked picture: stable per path, so asking again replaces it instead of adding one. */
-export const pictureCardId = (path: string) => `pic-${createHash("sha256").update(path).digest("hex").slice(0, 12)}`;
+export const pictureCardId = (path: string, version = "") => `pic-${createHash("sha256").update(path + version).digest("hex").slice(0, 12)}`;
 
-export async function picturesAsCards<L extends AskLink>(links: readonly L[], at: { cards: Pick<Cards, "show">; workspaceId: string; author: Author }): Promise<{ links: (L | AskLink)[]; notes: string[]; shown: boolean }> {
+export async function picturesAsCards<L extends AskLink>(links: readonly L[], at: { cards: Pick<Cards, "show">; workspaceId: string; author: Author;
+  /** The picture (its hash) an open question already shows on this card, or null: a new picture at the same path then gets a card of its own, so the older question keeps the one it asked about. */
+  held?: (cardId: string) => string | null }): Promise<{ links: (L | AskLink)[]; notes: string[]; shown: boolean }> {
   const out: (L | AskLink)[] = []; const notes: string[] = []; let shown = false;
   for (const link of links) {
     if (!link.path) { out.push(link); continue; }
@@ -30,7 +32,9 @@ export async function picturesAsCards<L extends AskLink>(links: readonly L[], at
     if (handle) { try { await handle.read(head, 0, 16, 0); } finally { await handle.close(); } }
     const mime = handle ? sniffMedia(head) : null;
     if (!mime || isVideo(mime)) { out.push(link); continue; }
-    const id = pictureCardId(link.path);
+    const held = at.held?.(pictureCardId(link.path)) ?? null;
+    const hash = held && createHash("sha256").update(await readFile(found.abs)).digest("hex");
+    const id = pictureCardId(link.path, held && hash !== held ? `\n${hash}` : "");
     const name = link.path.split(/[\\/]/).pop() || link.path;
     try {
       await at.cards.show(at.workspaceId, at.author, { id, title: clipText(link.label?.trim() || name, 80), blocks: [{ type: "media", items: [{ src: link.path }] }] });

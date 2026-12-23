@@ -42,6 +42,8 @@ export function forgeOf(repo: string): Forge {
 
 /** The key of PR `number` in `repo`. */
 export const prKeyOf = (repo: string, number: number | string) => `${repo}#${number}`;
+/** A PR key as an index: GitHub compares names without their case (samePrKey). */
+export const mergedKey = (key: string) => key.toLowerCase();
 /** Whether two PR keys name the same PR. Owner and repo names are case-insensitive on both forges, and Paseo reports a
  * project's repository in lower case while links keep the real case, so keys are compared without case (invariant 418). */
 export const samePrKey = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -96,6 +98,8 @@ export const leadingRef = (text: string | null | undefined): { ref: string; numb
   const m = new RegExp(`^${REF_SOURCE}`).exec(text ?? "");
   return m ? { ref: m[0], number: m[0].slice(1) } : null;
 };
+/** A ref with the name before it, if any: "acme-sandbox #83", "acme/app#83", "PR #83". No space before the sigil makes it a key; with one, the word may be a repository (`refsNamed` decides). */
+export const NAMED_REF_IN_TEXT = /(?<![\w./#!&-])(?:([A-Za-z0-9][\w.-]*(?:\/[\w.-]+)*)(\s+(?:(?:PRs?|MRs?|issues?|pull requests?|merge requests?)\s+)?)?)?([#!])(\d+)(?![\w#])/g;
 /** Whether `text` names `ref` ("#12", "!12") as a ref, not as part of a longer number. */
 export const hasRef = (text: string, ref: string) => refsIn(text).some(r => r.ref === ref);
 /** Whether `text` names this change: "#N", or "!N" too on GitLab (where "#N" can also be an issue). */

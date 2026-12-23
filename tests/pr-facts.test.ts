@@ -306,6 +306,31 @@ test("a kept read holding a running check is read again after the page's cadence
   assert.equal(calls.length, 2, "nothing running: kept until the PR moves");
 });
 
+test("a kept read whose only running check is past the page is read again too, with a failure beside it or not", async t => {
+  for (const failed of [0, 1]) {
+    const dir = await tempDir(t, "pr-facts-");
+    const calls: string[] = [];
+    let now = NOW;
+    // Every named check has finished; GitHub's counts say one more still runs, so the pane's row says so (invariant 1215).
+    const contexts = (running: number) => ({ totalCount: 101, nodes: [{ __typename: "CheckRun", name: "build", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: null }],
+      checkRunCountsByState: [{ state: "SUCCESS", count: 100 - running }, { state: "FAILURE", count: failed }, { state: "IN_PROGRESS", count: running }], statusContextCountsByState: [] });
+    const node: Record<string, unknown> = { number: 2140, title: "Retry a failed delivery", state: "OPEN", updatedAt: "2026-03-10T11:00:00Z", author: { login: "kai-dev" }, repository: { nameWithOwner: "example/app", viewerPermission: "WRITE" } };
+    const checksAre = (running: number) => { node.commits = node.rowCommits = { nodes: [{ commit: { statusCheckRollup: { contexts: contexts(running) } } }] }; };
+    checksAre(1);
+    const inbox = trackPersistence(dir, new PrInbox({ ...deps({ calls, node }), now: () => now }));
+    (inbox as unknown as { cache: { prs: InboxPr[] } }).cache = { prs: [pr({ number: 2140, headSha: "abc1234" })] };
+    const first = await inbox.detail(KEY);
+    assert.equal(first.pr!.checks.running, 1);
+    assert.ok(!first.checks.some(c => c.state === "running"), "no named check runs");
+    now += OPEN_MS + 1;
+    checksAre(0);
+    assert.equal((await inbox.detail(KEY)).pr!.checks.running, 0, `${failed} failed: the pane never keeps saying running`);
+    now += 10 * OPEN_MS;
+    await inbox.detail(KEY);
+    assert.equal(calls.length, 2, "nothing running: kept until the PR moves");
+  }
+});
+
 test("pr_detail says its checks are bounded, and where the rest are", async () => {
   const mcp = await readFile(new URL("../server/mcp.mjs", import.meta.url), "utf8");
   assert.match(mcp, /its head's checks \(up to 100; moreChecks counts the rest/);

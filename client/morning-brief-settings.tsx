@@ -24,6 +24,7 @@ import {
   PLAN_MODES, planCard, queueStateLabel, type BriefSettingsView, type PlanChange, type PlanMode, type PlanView, type QueueChange,
 } from "../shared/morning-brief";
 import { useOptimisticSetting } from "./optimistic-setting";
+import { settingUnsettled } from "./setting-mutation";
 import { inputsShown, planShown, queueShown } from "./settings-shown";
 import { Field } from "./field";
 import { EndpointFold } from "./mcp-endpoint";
@@ -415,7 +416,7 @@ const SWEEP_TIMES = ["05:00", "05:30", "06:00", "06:30", "07:00", "07:30", "08:0
 function WhenSection({ view, theme, compact }: { view: BriefSettingsView; theme: Theme; compact: boolean }) {
   const tr = useText();
   const c = theme.colors; const t = text(c, compact);
-  const change = useQueueChange();
+  const change = useQueueChange(); const cache = useQueryClient();
   const q = view.queue;
   const times = [...new Set([...SWEEP_TIMES, q.sweepAt])].sort();
   const zoneFrom = view.clock.zoneFrom === "setting" ? "set here" : view.clock.zoneFrom === "device" ? "this device's" : "the host's";
@@ -431,7 +432,8 @@ function WhenSection({ view, theme, compact }: { view: BriefSettingsView; theme:
     </SettingsCard>
     <ZoneField view={view} zoneFrom={zoneFrom} busy={change.isPending} onChange={timeZone => change.mutate({ timeZone })} theme={theme} compact={compact} />
     <ChipGroup label="Workdays" hint={q.workdays ? "Set here." : "The zone's usual week."} options={WEEKDAYS.map(d => ({ value: d, label: d }))} value={q.workdays ?? usual}
-      onChange={days => change.mutate({ workdays: sameDays(days, usual) ? null : days as Weekday[] })} theme={theme} compact={compact} />
+      // null follows the zone, so it is these days only once the zone is known: while one is being saved, the days go as picked.
+      onChange={days => change.mutate({ workdays: sameDays(days, usual) && !settingUnsettled<QueueChange>(cache, briefSettingsKey, c => c.timeZone !== undefined) ? null : days as Weekday[] })} theme={theme} compact={compact} />
   </SettingsSection>;
 }
 const sameDays = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every(d => b.includes(d));

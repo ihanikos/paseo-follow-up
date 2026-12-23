@@ -83,3 +83,20 @@ export function checkVerdict(c: CheckLike & { status?: string | null; conclusion
   if (SKIPPED_STATES.has(state)) return "skipped";
   return "passed";
 }
+
+/** Check counts by state in a rollup's query: the whole connection's, whatever page of nodes comes back. */
+export const CHECK_COUNTS = "checkRunCountsByState{state count} statusContextCountsByState{state count}";
+/**
+ * The failed and running checks a rollup's counts report past the page of checks that came with it (invariant
+ * 1215, `a-row-sees-every-check`). GitHub counts every run, so this subtracts what the page itself holds, replaced runs
+ * included. It can't tell a replaced run past the page from a current one: such a failure counts until its PR is read
+ * whole. Without counts (GitLab, Forgejo) or with every check on the page: nothing.
+ */
+export function pastPage(contexts: { nodes?: readonly CheckLike[] | null; checkRunCountsByState?: readonly StateCount[] | null; statusContextCountsByState?: readonly StateCount[] | null } | null | undefined): { failed: number; running: number } {
+  const counts = [...contexts?.checkRunCountsByState ?? [], ...contexts?.statusContextCountsByState ?? []];
+  const past = (verdict: CheckVerdict) => Math.max(0,
+    counts.reduce((sum, c) => sum + (c?.state && checkVerdict({ state: c.state }) === verdict ? Number(c.count) || 0 : 0), 0)
+    - (contexts?.nodes ?? []).filter(c => c && checkVerdict(c) === verdict).length);
+  return { failed: past("failed"), running: past("running") };
+}
+type StateCount = { state?: string | null; count?: number | null };

@@ -107,6 +107,6 @@ test("one-answer-flow-for-every-question: every question surface draws QuestionB
   // The brief card's decisions follow the same shape: the answer field only on Something else, a note only on Add note.
   const brief = await src("client/brief.tsx");
   assert.match(brief, /\{!readonly && isOther\(picks\[d\.id\]\) && <View (?:\{\.\.\.PRIMARY_FORM\} )?style=\{\{ gap: 8 \}\}>\s*(?:<WithImages [^>]*>)?<(?:Dictated)?Field [^>]*?accessibilityLabel=\{tr\("home\.briefBody\.yourAnswerRequired"/);
-  assert.match(brief, /\{!readonly && !isOther\(picks\[d\.id\]\) && \(notesOpen\[d\.id\] \? <View/);
+  assert.match(brief, /\{!readonly && !done && !isOther\(picks\[d\.id\]\) && \(notesOpen\[d\.id\] \? <View/);
   assert.match(brief, /\{OWN_ANSWER_HINT\}/, "one hint for a Something else without words");
 });

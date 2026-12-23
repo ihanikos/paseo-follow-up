@@ -2,14 +2,16 @@ import { latestChecks } from "../shared/latest-checks";
 import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import type { Pr, Snapshot } from "../shared/model";
-import { cadence, dueForRead, GITLAB_RESERVE, paceKey, paceLimited, paceNow, paceRoom, paceTake, type ServerRate, PACE_PAUSE_MAX_MS, PACE_PAUSE_MS, type Budget } from "../shared/poll";
+import { cadence, dueForRead, GITLAB_RESERVE, paceKey, paceLimited, paceNow, paceRoom, paceTake, type ServerRate, PACE_PAUSE_MAX_MS, PACE_PAUSE_MS, UNREAD_FIRST_MS, UNREAD_MAX_MS, unreadPace, type Budget } from "../shared/poll";
 import { cacheAge } from "../shared/cache-age";
 import { gitlabMrApi, gitlabParts, gitlabProjectApi, NOT_ARCHIVED, parsePrKey, repoUrl, prKeyOf, prOfUrl, prUrl } from "../shared/forge";
 import type { InboxPr } from "../shared/pr-inbox";
 import { GITLAB_USER } from "../shared/reviewers";
 import { GITLAB_LIMITED, GITLAB_NO_PIPELINE, gitlabPipelineOnHead, realPrError } from "../shared/pr-actions";
 import { GithubWriteError, ReviewRequestError, type Observation } from "./github";
+import { ReadBackoff } from "./read-backoff";
 import { httpStatusOf } from "./http-status";
+import { mergeUnread } from "./deployment-anchor";
 
 /**
  * GitLab merge requests, read through `glab api` (invariant 335, `gitlab-reads-load-on-demand`). Loaded only by a
@@ -288,8 +290,8 @@ export function parseMr(mr: Node, parts: { trunk: string; approvals: Node | null
     graphiteMergeStatus: null, reviewDecision: reviewDecision(mr, parts.approvals), changesRequested: null,
     mergeWhenReady: open ? (mr.merge_when_pipeline_succeeds || mr.auto_merge_enabled ? "on" : "off") : "unknown",
     threads: parts.threads, ...checksOf(mr, parts.jobs), reviewers: reviewersOf(mr, parts.approvals),
-    mergeCommit: mr.merge_commit_sha ?? mr.squash_commit_sha ?? null, mergedAt: mr.merged_at ?? null, closedAt: mr.closed_at ?? mr.merged_at ?? null,
-    complete: parts.whole && (!open || mergeStateStatus !== "UNKNOWN"), observedAt: parts.observedAt,
+    mergeCommit: mr.merge_commit_sha ?? mr.squash_commit_sha ?? null, mergedAt: mr.merged_at ?? null, closedAt: mr.closed_at ?? mr.merged_at ?? (open ? null : undefined),
+    complete: !open || parts.whole && mergeStateStatus !== "UNKNOWN", observedAt: parts.observedAt,
     prWorkflow: "gitlab", mergeStateStatus,
     // Invariant 381: the developer opened it when its author is the signed-in user; unknown when glab didn't say.
     ...(parts.me && typeof mr.author?.username === "string" ? { mine: mr.author.username.toLowerCase() === parts.me.toLowerCase() } : {}),
@@ -337,13 +339,15 @@ export const REFRESH_REUSE_MS = 30_000;
 /** One read's glab calls, to settle what it reserved from the host's pace. */
 type Spend = { calls: number };
 const hostOf = (p: Pr) => gitlabParts(p.repo).host;
-const finalMerged = (p: Pr) => (p.snapshot?.state === "MERGED" || p.snapshot?.state === "CLOSED") && !!p.snapshot.complete;
+const finalMerged = (p: Pr) => (p.snapshot?.state === "MERGED" || p.snapshot?.state === "CLOSED") && !!p.snapshot.complete && !mergeUnread(p.snapshot);
 
 export class Gitlab {
   private last = new Map<string, Observation>();
   private readAt = new Map<string, number>();
   private changedAt = new Map<string, number>();
   private seenAt = new Map<string, number>();
+  /** Closed merge requests: when the newest read that still found one closed was asked. */
+  private closedAt = new Map<string, number>();
   private prints = new Map<string, string>();
   /** The last full read of each MR: its print, when, and the parts a lone MR read can't see. */
   private full = new Map<string, { notes: string; pipe: string; at: number; approvals: Node | null; threads: Snapshot["threads"]; whole: boolean; jobs: Node[]; jobsWhole: boolean }>();
@@ -356,7 +360,7 @@ export class Gitlab {
    */
   readonly stats = { calls: 0, skipped: 0, reused: 0, limited: 0, held: 0, coalesced: 0, spared: 0 };
   /** `budgets`: the read budgets keyed per forge host, shared with Github's (one governor); each host's pace is `paceKey(host)`. */
-  constructor(private api: GlabApi = glabApi(), private now = Date.now, private budgets = new Map<string, Budget>(), private run: GlabRun = glabRun(), private bytes: GlabBytes = glabBytes()) {}
+  constructor(private api: GlabApi = glabApi(), private now = Date.now, private budgets = new Map<string, Budget>(), private run: GlabRun = glabRun(), private bytes: GlabBytes = glabBytes(), private unread = new ReadBackoff(() => this.now(), { firstMs: UNREAD_FIRST_MS, maxMs: UNREAD_MAX_MS })) {}
 
   /**
    * The review's foreground reads and writes (server/gitlab-review.ts, invariant 410): counted against the host's pace
@@ -567,7 +571,11 @@ export class Gitlab {
       const inRepo = targets.filter(p => p.repo === repo);
       const repoUrgent = inRepo.some(p => o.hot?.has(p.key) || o.fresh?.has(p.key) || this.hot(p));
       for (const p of inRepo) {
-        const isDue = finalMerged(p) ? !!o.fresh?.has(p.key)
+        const unread = o.background && this.last.has(p.key) && !o.fresh?.has(p.key) ? unreadPace(this.unread.failing(p.key), o.watched?.get(p.key), this.now()) : null;
+        // Final, except a closed one an agent began to wait on since its last read: it may have been reopened.
+        const closedAsked = p.snapshot?.state === "CLOSED" ? Math.max(Date.parse(p.snapshot.observedAt), this.closedAt.get(p.key) ?? 0) : Infinity;
+        const isDue = finalMerged(p) ? !!o.fresh?.has(p.key) || closedAsked < (o.watched?.get(p.key) ?? 0) && unread !== "rest"
+          : unread ? unread === "read"
           : !o.background || !this.last.has(p.key) || !!o.fresh?.has(p.key) || !!o.hot?.has(p.key)
             || dueForRead({ snapshot: this.last.get(p.key)!.snapshot, error: realError(p.error) || realError(this.last.get(p.key)!.error), changedAt: this.changedAt.get(p.key) ?? null, readAt: this.readAt.get(p.key) ?? 0, now: this.now(), tier: "normal", repoUrgent, since: this.changedAt.get(p.key) ?? this.seenAt.get(p.key) ?? null, watchedSince: o.watched?.get(p.key) ?? null });
         if (isDue) due.push(p);
@@ -597,7 +605,12 @@ export class Gitlab {
         if (!fresh && paceRoom(pace, this.now()) < cost) { pace.pace.held = true; this.stats.held++; return [p, this.standIn(p, this.last.has(p.key) || p.snapshot?.complete ? undefined : PACED)] as const; }
         paceTake(pace, cost, this.now());
         const spend: Spend = { calls: 0 };
-        try { return [p, await this.read(p, fresh, spend)] as const; }
+        try {
+          const value = await this.read(p, fresh, spend);
+          // The host's pause is not this read's failure: it ends by itself.
+          if (!this.paused(host)) { if (value.error || !value.snapshot?.complete) this.unread.failed(p.key, value.error); else this.unread.succeeded(p.key); }
+          return [p, value] as const;
+        }
         finally { if (!this.paused(host)) this.spend(host, spend.calls - cost); }
       }));
       for (const [p, value] of read) result.set(p.key, value);
@@ -684,6 +697,8 @@ export class Gitlab {
     const previous = this.prints.get(key);
     if (previous !== print) { if (previous !== undefined) this.changedAt.set(key, this.now()); this.prints.set(key, print); }
     this.last.set(key, value);
+    if (value.snapshot?.state !== "CLOSED") this.closedAt.delete(key);
+    else this.closedAt.set(key, Math.max(this.closedAt.get(key) ?? 0, Date.parse(value.snapshot.observedAt)));
     if (!this.seenAt.has(key)) this.seenAt.set(key, this.now());
   }
 }

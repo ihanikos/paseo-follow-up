@@ -1,1 +1,0 @@
-- A workspace's Pull requests section shows open PRs first. Merged and closed ones are always behind a toggle, which says how many aren't deployed yet.

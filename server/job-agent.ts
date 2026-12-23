@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Runner, RunInput } from "./ai-jobs";
 import { baseProvider } from "../shared/provider-support";
+import { withoutFacts, type HelperLaunch } from "../shared/launch-mode";
 
 /**
  * One-shot jobs on any Paseo provider: the job runs as a short-lived agent in a background workspace, so it never shows
@@ -32,6 +33,8 @@ export type JobAgentOptions = {
   paseo: () => JobPaseo | null;
   /** Follow-up's plugin-data directory: the jobs workspace lives in `jobs-home` there. */
   directory: string;
+  /** The permission part of the launch config (shared/launch-mode.ts), from Paseo's catalog and config. */
+  launch?: HelperLaunch;
 };
 
 /**
@@ -39,6 +42,8 @@ export type JobAgentOptions = {
  * OpenCode takes a session permission rule, and Paseo turns `permission: "deny"` into `*` denied for every tool, its
  * own MCP tools included, before any prompt; Auto Accept stays off (Paseo turns it on for an unattended agent
  * otherwise). A job never needs a tool, so every job there is locked, not only one that reads other people's words.
+ * Any other provider here asks for the mode that asks about each tool, with Auto Accept off (shared/launch-mode.ts).
+ * That guarantees nothing, so it never makes a provider a guarded one (sources-are-read-only).
  * Belt and braces: a job that still asks for a permission fails and is archived (status "permission").
  */
 export function lockedConfig(provider: string): Record<string, unknown> {
@@ -65,8 +70,9 @@ export function jobAgentRunner(opts: JobAgentOptions): Runner {
     return created;
   };
   const create = async (paseo: JobPaseo, input: RunInput) => {
+    const launch = await (opts.launch ?? withoutFacts)(input.provider, null, "job");
     const options = {
-      config: { provider: providerModel(input.provider, input.model), systemPrompt: input.system, ...(input.thinking ? { thinkingOptionId: input.thinking } : {}), ...lockedConfig(input.provider) },
+      config: { provider: providerModel(input.provider, input.model), systemPrompt: input.system, ...(input.thinking ? { thinkingOptionId: input.thinking } : {}), ...launch, ...lockedConfig(input.provider) },
       title: `${JOBS_TITLE}: one-shot`, labels: { [JOB_LABEL]: "1" }, prompt: input.prompt, autoArchive: true,
     };
     // A saved workspace can be archived or gone (a fresh Paseo home): make a new one once, then give up.

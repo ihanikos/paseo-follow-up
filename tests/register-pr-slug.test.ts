@@ -26,14 +26,14 @@ test("a Forgejo repository is never refused: GitHub not seeing it proves nothing
   const missing = () => ({ data: { repository: null }, errors: [{ type: "NOT_FOUND", path: ["repository"], message: "Could not resolve to a Repository" }] });
   const calls: unknown[] = [];
   const known = new Github(undefined, undefined, undefined, api(missing, calls), () => clock);
-  known.forgejo = { known: () => true, available: async () => true, observe: async () => new Map(), forget: () => {} };
+  known.forgejo = { known: () => true, available: async () => true, observe: async () => new Map(), forget: () => {}, keep: () => undefined };
   assert.equal(await known.prExists("acme/forge-app", 3), "unknown");
   assert.equal(calls.length, 0, "a known Forgejo repository asks GitHub nothing");
   const installed = new Github(undefined, undefined, undefined, api(missing), () => clock);
-  installed.forgejo = { known: () => false, available: async () => true, observe: async () => new Map(), forget: () => {} };
+  installed.forgejo = { known: () => false, available: async () => true, observe: async () => new Map(), forget: () => {}, keep: () => undefined };
   assert.equal(await installed.prExists("acme/forge-app", 3), "unknown", "a new repository may be on Forgejo");
   const gone = new Github(undefined, undefined, undefined, api(missing), () => clock);
-  gone.forgejo = { known: () => false, available: async () => false, observe: async () => new Map(), forget: () => {} };
+  gone.forgejo = { known: () => false, available: async () => false, observe: async () => new Map(), forget: () => {}, keep: () => undefined };
   assert.equal(await gone.prExists("acme-typo/parser", 4417), "no-repo", "without the plugin GitHub's answer stands");
 });
 

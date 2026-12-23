@@ -383,7 +383,7 @@ export class Compass {
       });
       extractions++;
       await this.d.store.mutate(f => { f.day = { date: o.today, extractions }; });
-      if (!r.ok) return { made, all: false, cursorAt, done, failed: `The model couldn't read it (${r.reason}).` };
+      if (!r.ok) return { made, all: false, cursorAt, done, failed: r.reason === "model" ? r.error : `The model couldn't read it (${r.reason}).` };
       const v = validateExtraction(r.value, { source, items: batch, open, glossary: settings.glossary, instructions: settings.instructions, clock: o.clock, now, newId: () => this.newId("n-") });
       refused.push(...v.refused);
       const fresh = v.notes.map(n => { const note = { ...n, place: key }; return { ...note, match: placeNote(note, index) }; });

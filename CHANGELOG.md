@@ -2,6 +2,68 @@
 
 What changed in each version of Follow-up, newest first. Follow-up shows "What's new" after an update that brings new release notes: the curated part of each stable release since you last looked (betas install quietly; Settings → General can turn it off), and every version's notes from Home's version line.
 
+## 2.10.1 (2026-12-23)
+
+We fixed the things people hit in 2.10.0, mostly in pull requests, Needs you and AI jobs, plus many smaller things.
+
+- A workspace shows its open PRs first, with merged and closed ones behind a toggle. After you merge a PR, its Merge button no longer comes back.
+- Tasks that wait for a deploy now go after you merge from Follow-up. Older ones that were stuck may start right after this update.
+- Dismissing one item on a Needs you card in a chat keeps the others. A card you answer with Done has one Reply; its Add note link did nothing, so it's gone.
+- Summaries, AI priority and sources now run on models from Pi extensions and your own endpoints. When a source's tools need an ID from another of its tools, Follow-up looks it up, or says what's missing.
+- Helper agents on providers other than Claude Code and Codex now start in a mode that asks for permission, where the provider has one, unless you chose full permissions. They wait until you answer.
+- AI jobs on Codex now run without any tools, web search included. If your Codex can't turn them all off, the job stops and asks you to update it.
+
+<details><summary>All 26 changes since 2.10.0</summary>
+
+### Home and Needs you
+
+- When an item in Needs you names a pull request or an issue by its number, the number is now a link, also when the agent didn't link it. Links the text doesn't name show under it.
+- When an agent renames a task that waits on you, its card in Needs you takes the new title, and an ask you already answered isn't asked again.
+- AI jobs on Codex now run with none of its tools, web search included. If your Codex version can't turn them all off, the job stops and tells you to update Codex.
+
+### Repairs and PRs
+
+- An agent waiting on checks is now told when Follow-up can't read the PR, instead of waiting for hours.
+- A workspace's Pull requests section shows open PRs first. Merged and closed ones are always behind a toggle, which says how many aren't deployed yet.
+- After a merge from Follow-up, tasks that wait for the deploy now go. Before, Follow-up never read the merge commit of a PR it merged itself, so its deploy stayed unknown and those tasks waited forever.
+
+### The Assistant and AI priority
+
+- Summaries, AI priority and sources now run on any Claude, Codex or Pi model you can pick, including your own endpoint's or a Pi extension's. If a model can't run, the message names it and says where to change it.
+
+### Agents and tools
+
+- A main agent's message count now includes reports that arrive while it is working, so the advice to split up its work appears when it is really busy.
+- A source whose tools need an ID from another of its tools, as Jira's do, can now be turned on: Follow-up looks the ID up. When it can't, the source's row says what is missing.
+- Follow-up's background process uses about 10 MB less memory.
+
+### Setup, Settings and updates
+
+- The "still needed?" row comes back at once when you press Show now in Settings, and a hide or show reaches your other hosts right away.
+- Settings → Sources: workdays you pick while a new time zone is still saving stay the days you picked.
+
+### More
+
+- The Assistant, and a workspace's other agents, can ask you for a key or token. The field shows where they ask, and the value goes straight to a file, never into their chat.
+- A settled line shows a pull request as a short link instead of its full address.
+
+### Fixes
+
+- An agent can no longer ask you about something you can't see, like "the card above" or "the text in chat". What it's about is linked right on the item in Needs you.
+- Dismissing or answering one item on a Needs you card in a chat no longer hides the others. The open ones stay, and each settled one becomes a short line in its place.
+- PRs with more than 100 checks are read in full: agents hear when the checks finish, and these PRs no longer use up your GitHub limit, even after they merge.
+- "All checks passed" no longer comes from an old read when GitHub can't be read, and waiting on a reopened PR no longer answers that it's closed.
+- A card you answer with Done now shows Done and one Reply. Its Add note link did nothing when pressed, so it's gone; Reply opens a field for anything more than "done".
+- Helper agents on providers other than Claude Code and Codex no longer start with full permissions unless you chose that. They use a mode that still asks, and wait for you when they need permission.
+- A late reminder no longer tells your agent that Follow-up was down when it wasn't. It says what held it up, like a machine short on memory, or gives no reason.
+- On PRs with many checks, the PR panel no longer keeps saying a check is running after it finished, and Rerun says so when nothing could be rerun.
+- On the Pull requests page, a PR with more than 50 checks now shows when a later one failed or is still running, instead of looking ready to merge.
+- Reloading or updating Follow-up while it is still starting up no longer cuts it off before it saves its latest changes.
+- After you merge a PR, its Merge button no longer comes back while GitHub catches up, on any screen or in another workspace.
+- Merge on the Pull requests page now says what happened, and a PR that was already merged reads as merged, not failed.
+
+</details>
+
 ## 2.10.0 (2026-12-22)
 
 We made Follow-up snappier and easier to use: most clicks answer right away, finished work gets out of your way, and the Pull requests page is clearer. We also improved the Assistant and fixed lots of small things.

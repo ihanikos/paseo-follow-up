@@ -166,7 +166,8 @@ async function orphanGoesAway(t: TestContext, env: NodeJS.ProcessEnv = {}) {
   const exit = await Promise.race([exited.then(() => "exited"), new Promise(r => { timer = setTimeout(() => r("alive"), 10_000); })]).finally(() => clearTimeout(timer));
   t.diagnostic(`disconnect-to-exit: ${Date.now() - gone} ms; lock remains: ${existsSync(lock)}`);
   assert.equal(exit, "exited", "the worker exits once its host's channel closes");
-  assert.ok(Date.now() - gone < 3_000, `within Paseo's stop window: ${Date.now() - gone} ms`);
+  // A coarse limit with room for a slow runner, not Paseo's 2 s: tests/worker-stop-whole.test.ts guards the deadline itself.
+  assert.ok(Date.now() - gone < 3_000, `the worker exits soon after its host goes away: ${Date.now() - gone} ms`);
   assert.equal(existsSync(lock), false, "and frees the lock on the way out");
 }
 

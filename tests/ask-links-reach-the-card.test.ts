@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { foldedLinksNote } from "../shared/one-ask";
 import { askQuestion, needsYouQuestions, questionLinksOf } from "../server/questions";
 import { validateNeedsYou } from "../shared/brief";
 import { QUESTIONS_LINKS_ERROR } from "../shared/one-ask";
@@ -61,7 +62,10 @@ test("needs_you refuses url and path links beside questions alone, and says wher
 
 test("a needs_you folded into cards it didn't make says its links aren't shown", () => {
   const src = readFileSync(new URL("../index.server.ts", import.meta.url), "utf8");
-  assert.match(src, /foldedLinks \? \{ note: FOLDED_LINKS_NOTE \}/);
+  assert.match(src, /foldedLinks \? \{ note: foldedLinks \}/);
+  assert.match(foldedLinksNote([{ id: "Q4", via: "ask" }]), /ask_question links and supersedes="Q4"/);
+  const task = foldedLinksNote([{ id: "Q5", via: "task", taskId: "task-1" }]);
+  assert.match(task, /update_obligation id="task-1" status=blocked links=/); assert.doesNotMatch(task, /supersedes/);
 });
 
 test("a linked picture inside the workspace shows as a picture card; outside, the reply says why; a text file stays a path", async t => {
@@ -103,4 +107,43 @@ test("a picture card linked from a question draws at the column's width, on a ph
   // Every surface that draws a question's context draws its card links (the pill keeps the one-line form).
   const ctx = readFileSync(new URL("../client/question-context.tsx", import.meta.url), "utf8");
   assert.match(ctx, /<CardLinkRow [^>]*dense=\{dense\}/);
+});
+
+test("an open question keeps its picture: a new picture at the same path gets a card of its own", async t => {
+  const { writeFile } = await import("node:fs/promises");
+  const { createHash } = await import("node:crypto");
+  const { join } = await import("node:path");
+  const { picturesAsCards, pictureCardId } = await import("../server/ask-pictures");
+  const root = await tempDir(t, "ask-pictures-");
+  const png = (n: number) => Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, n]);
+  const cards = { show: async () => ({}) as never };
+  const at = (held: string | null) => ({ cards, workspaceId: "ws-1", author: { agentId: MAIN, title: null, root }, held: () => held });
+  await writeFile(join(root, "options.png"), png(2));
+  const first = createHash("sha256").update(png(1)).digest("hex"), now = createHash("sha256").update(png(2)).digest("hex");
+  const id = async (held: string | null) => ((await picturesAsCards([{ path: "options.png" }], at(held))).links[0] as { card?: string }).card;
+  assert.equal(await id(null), pictureCardId("options.png"), "no open question shows it: replaced in place");
+  assert.equal(await id(now), pictureCardId("options.png"), "the same picture again: the same card");
+  assert.notEqual(await id(first), pictureCardId("options.png"));
+});
+
+test("show_card remove and card_action remove both ask cardHeld (its cases: ask-carries-what-it-points-at.test.ts)", () => {
+  const src = readFileSync(new URL("../index.server.ts", import.meta.url), "utf8");
+  assert.match(src, /action === "remove" && actorOf\(context\)\.kind === "agent" \? cardHeld\(id, w\.questions, await openAsk\(w\)\)/);
+  assert.match(src, /input\.remove \? cardHeld\(String\(input\.id\), w\.questions, await openAsk\(w\)\)/);
+});
+
+test("a decision names each linked card its line can't send: on Telegram those without pictures, on Slack every one", async t => {
+  const { TelegramDecisions } = await import("../server/telegram-decisions");
+  const { slackText } = await import("../server/slack-text");
+  const shown = [{ id: "plans", title: "Plans, side by side", pictures: false }, { id: "shots", title: "Three layouts", pictures: true }, { id: "other", title: "Not linked", pictures: false }];
+  const q = { id: "Q1", title: "Which plan?", question: "Which plan?", options: [{ letter: "A", label: "Small" }], links: [{ card: "plans" }, { card: "shots" }] };
+  const say = async (line: object) => {
+    const sent: string[] = [];
+    const d = new TelegramDecisions<string>({ directory: await tempDir(t, "ask-lines-"), bot: async () => "1", cards: async () => shown, edit: async () => undefined, answer: async () => undefined, name: async () => "acme",
+      send: async (_route, text) => { sent.push(text); return "1"; }, ...line });
+    assert.equal(await d.forward({ chatId: "5", bot: "1" }, MAIN, "ws-1", q), true);
+    return sent[0].match(/In Paseo: .*/g);
+  };
+  assert.deepEqual(await say({ channel: "slack", text: slackText }), ["In Paseo: *Plans, side by side*", "In Paseo: *Three layouts*"]);
+  assert.deepEqual(await say({ pictures: async () => [] }), ["In Paseo: <b>Plans, side by side</b>"]);
 });

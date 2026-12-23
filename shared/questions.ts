@@ -1,3 +1,4 @@
+import { unnamedLinks, type Change } from "./change-refs";
 import { clipText } from "./clip-text";
 import { DEFAULT_SECRET_LIFETIME, SECRET_LIFETIMES } from "./secret-requests";
 import { DEFAULT_STILL_NEEDED, STILL_NEEDED_CHOICES } from "./still-needed-setting";
@@ -580,10 +581,10 @@ export function findTaskCover<Q extends Coverable>(o: { id: string; title: strin
 // from the same agent, and no brief pointed at them; 4 of those cards were made in the brief's own turn.
 
 /** The one option of an action-shaped task card: the developer did it. Something else stays for "I can't" and more. */
-export const TASK_DONE = { letter: "A", label: "Done", consequence: "Tells the agent it's done. Add a note if there's more to say." } as const;
+export const TASK_DONE = { letter: "A", label: "Done", consequence: "Tells the agent it's done." } as const;
 /**
  * one-done-button: a card whose one answer is Done (a blocked task's action, need=action) is answered by one Done
- * button on every surface, never an option to pick and then Send. Add note and Reply instead stay quiet beside it.
+ * button on every surface, never an option to pick and then Send. Reply stays quiet beside it, for anything more.
  */
 export const isDoneOnly = (q: { options: readonly { letter?: string; label?: string }[]; need?: string | null }): boolean =>
   q.need === "action" && q.options.length === 1 && q.options[0].letter === TASK_DONE.letter && q.options[0].label === TASK_DONE.label;
@@ -809,12 +810,12 @@ export const repeatsTitle = (question: string, title: string): boolean => {
  * question and in the 'attachment'". A link written as Markdown keeps its own words; a bare URL with a labelled link
  * becomes `[label](url)`; links the text doesn't carry stay below it.
  */
-export function questionText<L extends { url?: string | null; label?: string | null }>(question: string, links: readonly L[], repeats = false): { text: string; below: L[] } {
+export function questionText<L extends { url?: string | null; label?: string | null }>(question: string, links: readonly L[], repeats = false, /** What the text can name (an-ask-shows-its-links, `askPrs`): a PR or an issue it names is a link there, so its own chip goes. */ known: readonly Change[] = []): { text: string; below: L[] } {
   // a-question-never-repeats-its-title (invariant 1160): a question that only says its title again (`repeatsTitle`)
   // has no body under the title that heads it.
   let text = repeats ? "" : question;
   const below: L[] = [];
-  for (const link of links) {
+  for (const link of unnamedLinks(text, links, known)) {
     const url = link.url?.trim();
     if (!url || !text.includes(url)) { below.push(link); continue; }
     const label = link.label?.replace(/[[\]]/g, "").trim();

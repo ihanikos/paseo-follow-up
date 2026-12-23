@@ -68,14 +68,14 @@ export const settledQuestionSchema = lazySchema(() => z.object({ id: z.string(),
   answer: z.object({ choice: z.string(), by: z.enum(["developer", "agent"]), agentTitle: z.string().nullable().optional(), words: z.string().optional(), sentAt: z.string().optional(),
     /** When it was answered: a card that settled through it reads "Answered <time>" (shownBrief, invariant 292). */
     at: z.string().optional() }).nullable(),
-  closed: z.object({ reason: z.string(), dismissed: z.boolean().optional() }).nullable() }));
+  closed: z.object({ reason: z.string(), dismissed: z.boolean().optional(), /** When: its line on the card it settled on (shared/card-items.ts). */ at: z.string().optional() }).nullable() }));
 export type SettledQuestion = z.infer<typeof settledQuestionSchema>;
 
 type Snap = { state: string; head?: string; complete?: boolean; title?: string; url?: string; prWorkflow?: "graphite" | "github" | "gitlab"; mergedAt?: string | null; deployment?: { state: string } | null } | null | undefined;
 type P = { key: string; repo: string; number: number; stack: string; parent: string | null; snapshot?: Snap; recordedState?: "OPEN" | "MERGED" | "CLOSED" | null };
 type T = { id: string; title: string; status: SettledTask["status"]; movedTo?: { host: string; at: string }; finishedAt?: string; afterPrs: readonly string[]; category?: "follow_up" | "pr_lifecycle"; communication?: Communication | null };
 type Q = { id: string; title: string; taskId?: string | null; prKey?: string | null; options?: readonly { letter: string; label: string }[]; askedBy?: string | null;
-  answer?: { choice: string; words?: string; at: string; by: "developer" | "agent"; agentTitle?: string | null; delivery: { state: string; at?: string | null } } | null; closed?: { reason: string; dismissed?: boolean } | null } & Parameters<typeof finishedQuestion>[0];
+  answer?: { choice: string; words?: string; at: string; by: "developer" | "agent"; agentTitle?: string | null; delivery: { state: string; at?: string | null } } | null; closed?: { reason: string; dismissed?: boolean; at?: string } | null } & Parameters<typeof finishedQuestion>[0];
 type B = { state: string; settledAt: string | null; sentAt: string | null; movedOn?: unknown; inProgress?: boolean | null; tasks: readonly { key: string; kind: string }[] };
 type A = { state: string; prs: readonly string[]; kind?: string; heads?: Readonly<Record<string, string>> };
 type W = { heldTasks?: readonly { task: { key: string } }[] | null; prs: readonly P[]; obligations: readonly T[]; questions: readonly Q[]; batches: readonly B[]; prActions: readonly A[]; settled?: SettledCounts; settledPrs?: SettledPr[]; settledTasks?: SettledTask[]; settledQuestions?: SettledQuestion[] };
@@ -183,12 +183,12 @@ export function liteHistory<X extends W>(w: X): X & Lite {
   // shared/your-questions.ts questionLine, which the card applies again (idempotent): the first line, cut at LINK_LINE.
   const line = (s: string | undefined) => { const l = (s ?? "").split("\n")[0]!.trim(); return l.length > LINK_LINE ? `${l.slice(0, LINK_LINE - 1)}…` : l; };
   const settledQuestions = [...w.settledQuestions ?? [], ...w.questions.filter(q => !keptQuestions.has(q)).map((q): SettledQuestion => ({ id: q.id, title: q.title,
-    // Only the chosen option: the card names it ("A · West").
+    // Only the chosen option: the card names it ("A - West").
     options: (q.options ?? []).filter(o => o.letter === q.answer?.choice).map(o => ({ letter: o.letter, label: o.label })),
     ...(q.askedBy !== undefined ? { askedBy: q.askedBy } : {}),
     answer: q.answer ? { choice: q.answer.choice, by: q.answer.by, ...(q.answer.at ? { at: q.answer.at } : {}), ...(q.answer.agentTitle !== undefined ? { agentTitle: q.answer.agentTitle } : {}), ...(q.answer.words ? { words: line(q.answer.words) } : {}),
       ...(ON_ITS_WAY.has(q.answer.delivery.state) ? { sentAt: q.answer.delivery.at ?? q.answer.at } : {}) } : null,
-    closed: q.closed ? { reason: line(q.closed.reason), ...(q.closed.dismissed !== undefined ? { dismissed: q.closed.dismissed } : {}) } : null }))];
+    closed: q.closed ? { reason: line(q.closed.reason), ...(q.closed.dismissed !== undefined ? { dismissed: q.closed.dismissed } : {}), ...(q.closed.at ? { at: q.closed.at } : {}) } : null }))];
   return { ...w, prs, obligations, questions, batches, prActions, settled, settledPrs, ...(settledTasks.length ? { settledTasks } : {}), ...(settledQuestions.length ? { settledQuestions } : {}) };
 }
 

@@ -611,6 +611,8 @@ export class AgentActions {
     const planId = changes.length ? this.plan(caller, "set_question_mode", async () => {
       const now = await this.d.questions!.read();
       const next = Object.fromEntries(changes.map(c => [c.key, c.to]));
+      // The developer may have hidden the row since the plan: a new period shows it all the same.
+      if (args.still_needed_after) next.still_needed_hidden_until = row.still_needed_hidden_until;
       await this.d.questions!.write(now.revision, { ...now.values, ...next });
       await this.note(caller, caller, "set_question_mode");
       return { changed: changes.map(c => c.key), ...next };

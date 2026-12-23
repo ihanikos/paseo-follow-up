@@ -172,10 +172,13 @@ export function withPendingAlerts<A extends Keyed>(alerts: readonly A[], pending
   if (gone.size && out.some(a => gone.has(alertRef(a)))) out = out.filter(a => !gone.has(alertRef(a)));
   return out;
 }
-/** The worker's list settled these: a removed row is gone from it, a confirmed Undo's row is back. */
-export function settledAlerts(alerts: readonly Keyed[], pending: Pending): string[] {
-  const has = (id: string) => alerts.some(a => alertRef(a) === id);
-  return entriesFor(ALERTS, pending).filter(([id, p]) => p.restore ? !!p.confirmed && has(id) : !has(id)).map(([id]) => `${ALERTS}/${id}`);
+/**
+ * The worker's list settled these: a removed row it had (`before`) is gone from it, a confirmed Undo's row is back. The
+ * removals are shared by every host's lists on the page, so a list that never had the row says nothing about it.
+ */
+export function settledAlerts(alerts: readonly Keyed[], pending: Pending, before: readonly Keyed[]): string[] {
+  const has = (id: string, list = alerts) => list.some(a => alertRef(a) === id);
+  return entriesFor(ALERTS, pending).filter(([id, p]) => p.restore ? !!p.confirmed && has(id) : has(id, before) && !has(id)).map(([id]) => `${ALERTS}/${id}`);
 }
 
 // ---------- Archived workspaces (an-archive-hides-the-row-at-once, invariant 1139) ----------

@@ -1,3 +1,7 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 /**
  * The one guard on every Claude job (sources-are-read-only): an AI job that reads outside content can only read.
  *
@@ -8,7 +12,7 @@
  * no and carries on, so a plan reader whose plan says "publish this" still reads the plan. Claude Code reports each
  * refusal in the reply's `permission_denials`; the job log keeps the tool and action names only (refusedCalls).
  *
- * Codex jobs need no hook: `codex exec` runs in a read-only sandbox without the shell tool (ai-jobs.ts codexArgs).
+ * Codex jobs need no hook: a job starts only on a Codex whose own request was seen to offer no tools (codex-tools.ts).
  */
 
 /** The tool calls a job may make: a tool name, the `action` values it may take (absent: any), and inputs it may never carry. */
@@ -52,11 +56,30 @@ export function nodeRuntime(runtime = { execPath: process.execPath, electron: pr
   return { command: runtime.electron ? runtime.appImage ?? runtime.execPath : runtime.execPath, env: runtime.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {} };
 }
 
-/** The `--settings` argument and environment that put the guard on one `claude -p` job. */
-export function guardFor(grant: ToolGrant, runtime = nodeRuntime()): { args: string[]; env: Record<string, string> } {
+/**
+ * The `--settings` argument and environment that put the guard on one `claude -p` job. `endpoint`: the settings and variables that reach the
+ * developer's own model endpoint (server/job-models.ts claudeEndpoint); the guard's hooks always win.
+ */
+export function guardFor(grant: ToolGrant, endpoint: { env: Record<string, string>; settings: Record<string, unknown> } = { env: {}, settings: {} }, runtime = nodeRuntime()): { args: string[]; env: Record<string, string> } {
   const command = `${shellQuote(runtime.command)} -e ${shellQuote(GUARD_SCRIPT)}`;
-  const settings = { hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command, timeout: 10 }] }] } };
-  return { args: ["--settings", JSON.stringify(settings)], env: { ...runtime.env, [GRANT_ENV]: JSON.stringify(grant) } };
+  const settings = { ...endpoint.settings, hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command, timeout: 10 }] }] } };
+  return { args: ["--settings", JSON.stringify(settings)], env: { ...endpoint.env, ...runtime.env, [GRANT_ENV]: JSON.stringify(grant) } };
+}
+
+/**
+ * Runs one `claude -p` job under the guard. The developer's endpoint settings can hold a credential (an `apiKeyHelper`
+ * that prints a key), and other users on the machine can read a command line, so with any of them `--settings` names a
+ * private file, gone with the job. Claude Code refuses to start when that file is missing, so the guard can't be lost.
+ */
+export async function withGuard<T>(grant: ToolGrant, endpoint: { env: Record<string, string>; settings: Record<string, unknown> }, run: (guard: { args: string[]; env: Record<string, string> }) => Promise<T>): Promise<T> {
+  const guard = guardFor(grant, endpoint);
+  if (!Object.keys(endpoint.settings).length) return run(guard);
+  const dir = await mkdtemp(join(tmpdir(), "follow-up-guard-"));
+  try {
+    const file = join(dir, "settings.json");
+    await writeFile(file, guard.args[1]!, { mode: 0o600 });
+    return await run({ args: ["--settings", file], env: guard.env });
+  } finally { await rm(dir, { recursive: true, force: true }).catch(() => undefined); }
 }
 
 /** The refused calls in a `claude -p` reply, as "Tool.action" names only (never their inputs). */

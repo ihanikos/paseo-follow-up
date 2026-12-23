@@ -7,6 +7,19 @@ import { parse } from "@babel/parser";
 
 type N = { type: string; start: number; end: number; loc: { start: { line: number } }; [k: string]: unknown };
 const kids = (n: N): N[] => Object.entries(n).flatMap(([k, v]) => k === "loc" || k === "extra" ? [] : Array.isArray(v) ? v.filter(x => x && typeof x.type === "string") : v && typeof (v as N).type === "string" ? [v as N] : []);
+/** The names a pattern binds: `m`, `{ m }`, `{ a: m = 1 }`, `[m]`, `...m`. */
+const bound = (p: N | null | undefined): string[] => !p ? [] : p.type === "Identifier" ? [p.name as string]
+  : p.type === "ObjectPattern" ? (p.properties as N[]).flatMap(x => bound((x.type === "RestElement" ? x.argument : x.value) as N)) : p.type === "ArrayPattern" ? (p.elements as (N | null)[]).flatMap(bound)
+  : p.type === "AssignmentPattern" ? bound(p.left as N) : p.type === "RestElement" ? bound(p.argument as N) : [];
+/** Whether this node is a scope that declares `name` itself: a function's own name and parameters, a block's, a loop's, a catch's. */
+function declares(n: N, name: string): boolean {
+  const by = (s: N | null | undefined): string[] => !s ? [] : /^Export/.test(s.type) ? by(s.declaration as N) : s.type === "VariableDeclaration" ? (s.declarations as N[]).flatMap(d => bound(d.id as N))
+    : /^(?:Function|Class)Declaration$/.test(s.type) ? bound(s.id as N) : [];
+  const names = /^(?:Program|BlockStatement)$/.test(n.type) ? (n.body as N[]).flatMap(by) : n.type === "SwitchStatement" ? (n.cases as N[]).flatMap(k => (k.consequent as N[]).flatMap(by))
+    : /^For(?:In|Of)?Statement$/.test(n.type) ? by((n.init ?? n.left) as N) : n.type === "CatchClause" ? bound(n.param as N)
+    : /^(?:Function(?:Declaration|Expression)|ArrowFunctionExpression|ObjectMethod|ClassMethod)$/.test(n.type) ? [...(n.params as N[]).flatMap(bound), ...n.type === "FunctionExpression" ? bound(n.id as N) : []] : [];
+  return names.includes(name);
+}
 const WRITES = new Set(["useMutation", "runAction", "runUndoable"]);
 /**
  * a-click-draws-in-its-frame (invariant 1143), the guard. 2026-12-21, the click-timing audit (task ead72c6f) measured
@@ -23,20 +36,23 @@ export type Site = { where: string; line: number; drawn: boolean };
 export function clickWrites(file: string, src: string): { sites: Site[]; waiting: string[] } {
   const ast = parse(src, { sourceType: "module", plugins: ["typescript", "jsx"], errorRecovery: true }).program as unknown as N;
   const text = (n: N) => src.slice(n.start, n.end);
-  // Read in the function that declares it: another function's mutation of the same name is not this one's feedback.
-  const readsPending = (name: string, scope: N | undefined) => new RegExp(`(?<![\\w.])${name}\\.(?:isPending|variables)\\b`).test(scope ? text(scope) : src);
-  const FN = /^(?:FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/;
+  /** The nearest scope around a site that declares `name`; its reads are those no inner scope's own `name` takes over. */
+  const home = (name: string, up: N[]) => up.findLast(p => declares(p, name)) ?? ast;
+  const readsPending = (name: string, scope: N): boolean => (function reads(n: N): boolean {
+    if (/^(?:Optional)?MemberExpression$/.test(n.type) && !n.computed && (n.object as N).type === "Identifier" && (n.object as N).name === name && /^(?:isPending|variables)$/.test((n.property as N).name as string)) return true;
+    return kids(n).some(k => !declares(k, name) && reads(k));
+  })(scope);
   /** The names `hook`'s callers here give its mutation: the hook's own result, or (`key`) that field taken from it. */
-  const callers = (hook: string, key = "") => { const out: { name: string; scope: N | undefined }[] = [];
-    (function find(n: N, fn: N | undefined) {
+  const callers = (hook: string, key = "") => { const out: { name: string; scope: N }[] = [];
+    (function find(n: N, up: N[]) {
       const init = n.type === "VariableDeclarator" ? n.init as N | null : null;
       if (init?.type === "CallExpression" && (init.callee as N).name === hook) {
         const id = n.id as N;
-        if (!key && id.type === "Identifier") out.push({ name: id.name as string, scope: fn });
-        for (const p of key && id.type === "ObjectPattern" ? id.properties as N[] : []) if ((p.key as N | undefined)?.name === key && (p.value as N).type === "Identifier") out.push({ name: (p.value as N).name as string, scope: fn });
+        if (!key && id.type === "Identifier") out.push({ name: id.name as string, scope: home(id.name as string, up) });
+        for (const p of key && id.type === "ObjectPattern" ? id.properties as N[] : []) if ((p.key as N | undefined)?.name === key && (p.value as N).type === "Identifier") out.push({ name: (p.value as N).name as string, scope: home((p.value as N).name as string, up) });
       }
-      for (const k of kids(n)) find(k, FN.test(n.type) ? n : fn);
-    })(ast, undefined);
+      for (const k of kids(n)) find(k, [...up, n]);
+    })(ast, []);
     return out; };
   const sites: Site[] = []; const waiting: string[] = []; const seen = new Map<string, number>();
   (function visit(n: N, up: N[]) {
@@ -52,7 +68,7 @@ export function clickWrites(file: string, src: string): { sites: Site[]; waiting
         : /^use[A-Z]/.test(fnName) && name && new RegExp(`return \\{[^{}]*\\b${name}\\b[^{}:]*\\}`).test(text(fn!)) ? callers(fnName, name) : [];
       const base = [file, fnName, kase?.test ? (kase.test as N).value : name || (label ? text(label.value as N).replace(/^.*?["'`]([^"'`]+)["'`].*$/s, "$1") : "")].filter(Boolean).join(" ");
       const nth = (seen.get(base) ?? 0) + 1; seen.set(base, nth);
-      const drawn = props.has("optimistic") || props.has("onMutate") || /\b(?:patchNow|hideNow|settingMutation)\(/.test(text(n)) || !!name && readsPending(name, up.findLast(p => FN.test(p.type))) || held.length > 0 && held.every(h => readsPending(h.name, h.scope));
+      const drawn = props.has("optimistic") || props.has("onMutate") || /\b(?:patchNow|hideNow|settingMutation)\(/.test(text(n)) || !!name && readsPending(name, home(name, up)) || held.length > 0 && held.every(h => readsPending(h.name, h.scope));
       sites.push({ where: nth > 1 ? `${base} #${nth}` : base, line: n.loc.start.line, drawn });
     }
     if (n.type === "JSXOpeningElement" && CONTROLS.has((n.name as N).name as string)) {
@@ -120,6 +136,12 @@ test("a-click-draws-in-its-frame: the sweep tells a write that draws on the clic
   assert.deepEqual(drawn(`${hook} function A() { const m = useIt(); return <B loading={m.isPending} />; }`), [["x.tsx useIt", true]]);
   assert.deepEqual(drawn(`${hook} function A() { const m = useIt(); return <B loading={m.isPending} />; } function C() { const n = useIt(); return <B onPress={n.mutate} />; }`), [["x.tsx useIt", false]], "every caller shows it");
   assert.deepEqual(drawn("function A() { const m = useMutation({ mutationFn }); return <B loading={m.isPending} />; } function C() { const m = useMutation({ mutationFn }); return <B onPress={m.mutate} />; }"), [["x.tsx A m", true], ["x.tsx C m", false]], "another function's mutation of the same name");
+  const inner = (body: string) => `function A() { const m = useMutation({ mutationFn }); ${body} return <B onPress={() => m.mutate()} />; }`;
+  for (const body of ["const Row = () => { const m = useQuery(q); return <B loading={m.isPending} />; };", "const Row = ({ m }) => <B loading={m.isPending} />;", "if (x) { const m = other; use(m.isPending); }", "// m.isPending\n", 'const s = "m.isPending";'])
+    assert.deepEqual(drawn(inner(body)), [["x.tsx A m", false]], `not this mutation's: ${body}`);
+  assert.deepEqual(drawn(inner("const Row = () => <B loading={m.isPending} />;")), [["x.tsx A m", true]], "a nested function reading this one");
+  assert.deepEqual(drawn(inner("const Row = () => <B loading={m?.isPending} on={m.variables} />;")), [["x.tsx A m", true]]);
+  assert.deepEqual(drawn(`${hook} ${inner("const Row = ({ m }) => <B loading={m.isPending} />;").replace("useMutation({ mutationFn })", "useIt()")}`), [["x.tsx useIt", false]], "a caller's too");
   const given = "function useIt() { const m = useMutation({ mutationFn }); return { query, m }; }";
   assert.deepEqual(drawn(`${given} function A() { const { m } = useIt(); return <B loading={m.isPending} />; }`), [["x.tsx useIt m", true]], "handed back in an object");
   assert.deepEqual(drawn(`${given} function A() { const { m } = useIt(); return <B onPress={m.mutate} />; }`), [["x.tsx useIt m", false]]);

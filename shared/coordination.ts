@@ -102,18 +102,19 @@ export function quietHandoffs(w: Workspace, now = Date.now()): Array<{ id: strin
 }
 
 /**
- * The main agent's load (docs/coordination.md, section 3; invariant `the-main-agents-load-is-counted`): its turns started
- * in the last hour by what started them, from the inbox's own classification of each turn start (no read of its own).
+ * The main agent's load (docs/coordination.md, section 3; invariant `the-main-agents-load-is-counted`): the messages it got
+ * in the last hour by who sent them, whether one started a turn or joined a running one, from the inbox's own
+ * classification (no read of its own).
  * The developer: their message (or a decision they clicked). Agents: another agent's message or a child's report.
  * Follow-up: its batch, recovery, hook continuation, an Assistant forward or a scheduled start. Other: anything else
  * (Paseo's system prompts, a session continuation, a deferred message, a start nobody can name).
  */
-/** Turns per agent kept for the window; a busier hour counts the newest (the inbox row's bound too). */
+/** Messages per agent kept for the window; a busier hour counts the newest (the inbox row's bound too). */
 export const LOAD_TURNS_MAX = 200;
 export const LOAD = {
   windowMs: 3_600_000,
   cap: LOAD_TURNS_MAX,
-  /** Agent-started turns an hour from which the advice and the developer's phrase speak (agents.json can change it). */
+  /** Agents' messages an hour from which the advice and the developer's phrase speak (agents.json can change it). */
   agentMessagesPerHour: 12,
 } as const;
 export const LOAD_SOURCES = ["developer", "agents", "followUp", "other"] as const;
@@ -124,7 +125,7 @@ export type LoadCounts = Record<LoadSource, number> & { total: number };
 export function loadSource(sender: string): LoadSource {
   return sender === "tom" ? "developer" : sender === "agent" ? "agents" : sender === "follow-up" || sender === "schedule" ? "followUp" : "other";
 }
-/** Counts of turn starts (`[at, source]`) within the window ending `now`. */
+/** Counts of messages (`[at, source]`) within the window ending `now`. */
 export function loadCounts(turns: readonly (readonly [number, LoadSource])[], now: number): LoadCounts {
   const out: LoadCounts = { developer: 0, agents: 0, followUp: 0, other: 0, total: 0 };
   for (const [at, source] of turns) if (now - at < LOAD.windowMs && at <= now) { out[source]++; out.total++; }

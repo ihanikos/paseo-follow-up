@@ -15,7 +15,7 @@
  * - Wait: every provider with a shell tool. Claude Code backgrounds the command itself; any other provider runs a
  *   command that detaches itself (server/wait-jobs.ts).
  * - Read-only jobs (a job that reads words other people wrote, sources-are-read-only): only where the provider itself
- *   guarantees the job has no tools. Claude Code (the job guard), Codex (read-only sandbox, no shell) and Pi
+ *   guarantees the job has no tools. Claude Code (the job guard), Codex (no tools, read from its own request first) and Pi
  *   (`--no-tools`) through their CLIs; OpenCode through a session whose every permission is denied. Nothing else
  *   guarantees it, so such a job never runs there.
  */

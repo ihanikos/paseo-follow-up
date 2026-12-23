@@ -56,7 +56,9 @@ secret the agent made, [below](#a-secret)). A card is a title
 ## A question points at a card
 
 `ask_question`'s `links` items take `card` (a shown card's id) besides `url` and `path`; an unknown id is refused
-with how to show it first. `follow.cards` returns each card with `question`: the open question pointing at it.
+with how to show it first. `needs_you` links and a blocked task's `links` (`update_obligation`) take it too. A question
+that points at a card without linking it is refused ([needs-you](needs-you.md#an-ask-carries-what-it-points-at)), and a
+card an open question links can't be removed by an agent until that question closes. `follow.cards` returns each card with `question`: the open question pointing at it.
 
 ## Freshness
 

@@ -8,6 +8,7 @@ import { Store } from "../server/store";
 import { PrActions } from "../server/pr-actions";
 import { BrowserBridge } from "../server/browser-bridge";
 import * as teardown from "../server/teardown";
+import { createSecretStore, SecretGuard } from "../server/secret-core";
 import { clock, workspace } from "./fixtures";
 
 /**
@@ -103,7 +104,9 @@ test("worker stop: the worker's teardown routes every wait through one deadline"
   const awaits = [...stop.slice(0, stop.indexOf("\n  })();")).matchAll(/await ([^;]+);/g)].map(m => m[1]!.trim());
   assert.ok(awaits.length > 0, "found the worker's stop function");
   assert.ok(awaits.some(a => a.startsWith("stopWorker(")), "the worker's stop doesn't go through stopWorker: each wait gets its own bound, one after another");
-  for (const a of awaits) assert.match(a, /^stopWorker\(|^settleWithin\(|^(engine\.stop|actions\.close|closeConnections|store\.close)\(|^unlock\?\.\(\)$/, `unbounded wait in the worker's stop: await ${a}`);
+  // Its only wait: one before or after it, bounded or not, comes on top of the one deadline (2026-12-22: 1.5 s for the
+  // secrets guard ran first, and a stop during a stuck start-up outlived Paseo's 2 s; tests/worker-stop-whole.test.ts).
+  for (const a of awaits) assert.match(a, /^stopWorker\(/, `a wait outside the worker's one stop deadline: await ${a}`);
 });
 
 /**
@@ -142,6 +145,36 @@ test("worker stop: the whole stop shares one deadline; once it is over, nothing 
   assert.ok(await settlesWithin(stop, BOUND_MS), "stop waited on stuck work after its deadline was over");
   assert.ok(unlocked, "the lock is released once the store is closed");
   assert.equal(store.writes, 0, "stuck work wrote nothing");
+});
+
+test("worker stop: the secrets guard is let go beside the other steps, and a stuck one takes none of their time", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() }); // The clock never moves unless the test moves it.
+  const turns = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
+  const steps: string[] = [];
+  const parts = (guard: () => Promise<unknown>) => ({
+    ready: Promise.resolve(), guard, actions: { close: async () => { steps.push("actions"); } }, closeConnections: async () => { steps.push("connections"); },
+    engine: { stop: async () => { steps.push("engine"); } }, store: { close: async () => { steps.push("store"); } }, unlock: async () => { steps.push("unlock"); },
+  });
+  let stopped = false;
+  void teardown.stopWorker(parts(() => { steps.push("guard"); return never(); })).then(() => { stopped = true; });
+  await turns();
+  assert.deepEqual(steps, ["guard", "actions", "connections", "engine", "store"], "every step ran with the guard stuck and no time gone");
+  assert.equal(stopped, false, "stop still gives the guard what is left of the deadline");
+  t.mock.timers.tick(teardown.stopDeadline().work.left()); await turns();
+  assert.equal(stopped, true, "and no longer");
+  assert.equal(steps.at(-1), "unlock");
+  // One that finishes in time is let go before stop returns, with no clock spent.
+  steps.length = 0;
+  await teardown.stopWorker(parts(async () => { await new Promise(resolve => setImmediate(resolve)); steps.push("guard let go"); }));
+  assert.ok(steps.includes("guard let go") && steps.at(-1) === "unlock", `the guard is let go before stop returns: ${steps.join(", ")}`);
+});
+
+test("worker stop: a guard lease a killed worker left is taken back at once by the next one", async t => {
+  const root = await directory(t); const store = createSecretStore({ root }); const options = { pluginId: "follow-up", store, paseoHome: root };
+  assert.equal(await store.claimGuard("follow-up"), true); // The worker is killed here: no releaseGuard.
+  const next = new SecretGuard(options); t.after(() => next.stop());
+  await next.start();
+  assert.equal(next.holds, true, "the next worker holds the guard without waiting out the lease");
 });
 
 test("worker stop: Store.close bounds the queue, a flush and the last write by the one deadline it is given", async t => {

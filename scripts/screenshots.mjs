@@ -548,7 +548,7 @@ const items = process.argv.some(a => a.startsWith("You turn read-only lookup res
 const compass = process.argv.some(a => a.startsWith("You read messages for one developer"));
 if (!plan && !items && !compass) { process.stderr.write("not logged in"); process.exit(1); }
 let input = ""; process.stdin.on("data", d => input += d); process.stdin.on("end", () => {
-  const value = compass ? { notes: [], retracts: [], nothing: true } : plan ? { calls: [{ tool: "search_tickets", args: { query: "waiting on me", limit: "10" } }] }
+  const value = compass ? { notes: [], retracts: [], nothing: true } : plan ? { reads: [{ tool: "search_tickets", args: { query: "waiting on me", limit: "10" } }] }
     : { items: [
       { title: "T-7: review the retry limits for soft declines", why: "Waiting on your review, due tomorrow", url: "https://tracker.example/T-7", due: "2026-03-03" },
       { title: "T-12: bob asked about the refund export", why: "A question waiting on you since yesterday", url: "https://tracker.example/T-12", due: null },

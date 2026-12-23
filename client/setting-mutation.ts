@@ -39,6 +39,7 @@ export function settingMutation<D, I, R>(cache: QueryClient, say: (text: string)
   const { queryKey, write, apply, reply = true } = spec;
   const c = coordinationOf(cache, queryKey);
   return {
+    mutationKey: queryKey,
     mutationFn: (input: I) => write(input),
     onMutate: async (input: I) => {
       const seq = ++c.latest;
@@ -71,3 +72,11 @@ export function settingMutation<D, I, R>(cache: QueryClient, say: (text: string)
     },
   };
 }
+
+/**
+ * Whether the cached copy may still differ from the server's in what `touches` names: such a write is out, or the copy
+ * is being read again (after a refusal it holds the refused value until then). Read it on the click, not in a render.
+ */
+export const settingUnsettled = <I,>(cache: QueryClient, queryKey: QueryKey, touches: (input: I) => boolean): boolean =>
+  cache.isFetching({ queryKey, exact: true }) > 0 ||
+  cache.isMutating({ mutationKey: queryKey, exact: true, predicate: m => m.state.variables !== undefined && touches(m.state.variables as I) }) > 0;

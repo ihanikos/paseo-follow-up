@@ -5,7 +5,7 @@ import { githubOffLine } from "./github-setup";
 import { batchView, doneCheckLine, FINISH_LINE, perSnapshot, stuckLine, unconfirmedRefs } from "./status";
 import { deliveryStatus } from "./queue";
 import { sentence } from "./errors";
-import { completionCheck, liveWorkingTask, quotaHold, statusKnown, summary, type Task, type Status } from "./model";
+import { completionCheck, liveWorkingTask, quotaHold, statusKnown, summary, type State, type Task, type Status } from "./model";
 import { finishedPr, prState } from "./finished";
 import { finished } from "./finish";
 import type { ListBatch as Batch, ListPr as Pr, ListWorkspace as Workspace } from "./list";
@@ -27,6 +27,7 @@ import { isOutsideId, outsideQuestions, runOpen } from "./outside-run";
 import { flagFate, sectionOf, type InboxRow } from "./inbox";
 import { alertFailed, alertLive, alertNeedKey, alertOrder, type Alert, type AlertField } from "./alerts";
 import { alertCard } from "./one-ask";
+import { SCALE } from "./scale";
 import { fixHandled, shownTone } from "./overview-waits";
 import { refOf, prRef, changeNoun, refsIn, hasRef, dropRepoFromRefs } from "./forge";
 import { type PrTone, prTone } from "./pr-tone";
@@ -445,6 +446,9 @@ export function alertsOnCards(w: Pick<Workspace, "alerts" | "questions" | "oblig
 }
 /** A workspace's live alerts (shared/alerts.ts), critical first, then the oldest. */
 export const liveAlerts = (w: Pick<Workspace, "alerts">, now: number): Alert[] => (w.alerts ?? []).filter(a => alertLive(a, now)).sort(alertOrder);
+/** The Assistant's own open rows (a secret it asked for): live and not removed. Its questions are `assistantAsks`. */
+export const assistantAlerts = (state: Pick<State, "assistant">, now: number): Alert[] => !state.assistant ? []
+  : liveAlerts(state.assistant, now).filter(a => !isDismissedNeed(state.assistant!, alertNeedKey(a), dismissPrint(alertItem(a), state.assistant!))).slice(0, SCALE.perWorkspace);
 const alertItem = (a: Alert): NeedItem => ({ kind: "alert", key: alertNeedKey(a), source: a.source, alertKey: a.key, severity: a.severity, label: a.action?.label ?? null,
   failed: alertFailed(a), agentId: a.agentId, title: a.title, detail: a.detail ?? "",
   ...(a.action?.opens ? { opens: a.action.opens } : {}), ...(a.action?.field ? { field: a.action.field } : {}) });

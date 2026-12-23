@@ -68,8 +68,13 @@ test("a-task-s-agent-updates-its-task: the worker writes through writerTask, re-
   assert.match(body, /const link = await taskCaller\(agentId, input\.id, paseo\);/);
   assert.match(body, /link \? taskWorkspace\(state, agentId, link\)/);
   assert.match(body, /auditTask\(/);
-  // The root guard elsewhere is untouched: agent_act still refuses non-root agents.
-  assert.match(source, /Follow-up's action tools are for root agents\. Ask your parent agent\./);
+  // The root guard elsewhere is untouched: agent_act still refuses non-root agents, through the one guard it calls.
+  const act = source.indexOf("handle(rpc.agentActRpc,");
+  assert.ok(act > 0, "index.server.ts handles agent_act");
+  assert.match(source.slice(act, source.indexOf("handle(rpc.", act + 10)), /await mayAct\(tool, agent,/);
+  assert.match(source, /import \{ mayAct \} from "\.\/server\/may-act";/);
+  const guard = await readFile(new URL("../server/may-act.ts", import.meta.url), "utf8");
+  assert.match(guard, /if \(!await isWorkspaceRoot\(agent, find\)\) throw new Error\("Follow-up's action tools are for root agents\. Ask your parent agent\."\);/);
 });
 
 test("a-task-s-agent-updates-its-task: the audit keeps the caller, how it may write, the status and when", () => {
