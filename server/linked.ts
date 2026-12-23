@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { JsonFileStore } from "./json-file-store";
 import { liveSources } from "./about";
 import { sourceDirectory, type SourceDirectory } from "./source-tools";
+import { mayBeSame } from "../shared/issue-workspace";
 import { LINKED_FULL, TEAMS_TTL_MS, applyCheck, classifyLink, emptyWorkspaceLinks, excludeItem, linkedView, noteCandidate, noteRefs, setTeams, dueChecks, emptyLinkedFile, linkedFileSchema, workspaceLinksSchema, linkedSearchIndex, migrateAboutLinks, takeBudget, teamOf, toneOf, unexcludeItem, upsertItem, type LinearIssueFacts, type LinkedFile, type LinkedItem, type LinkRef, type LinkedView } from "../shared/linked";
 
 /**
@@ -18,7 +19,12 @@ export class LinkedStore extends JsonFileStore<LinkedFile> {
 
 /** Daemon-side Linear reads. `issue` returns null for "not found" and throws when Linear couldn't be read. */
 export type LinkedSources = {
-  issue(key: string): Promise<LinearIssueFacts | null>;
+  issue(key: string, url?: string | null): Promise<LinearIssueFacts | null>;
+  /**
+   * Whether one of the Linear servers lists this link's organization: `issue(key, url)` then reads it there, whatever the
+   * first server's teams or its word on the key. Absent or false: the first server answers, as for a key.
+   */
+  reads?(key: string, url: string): Promise<boolean>;
   teams(): Promise<string[]>;
 };
 
@@ -73,13 +79,19 @@ export class LinkedService {
     }
     const due = dueChecks(await this.deps.store.read(), now);
     let checked = 0;
-    for (const { key } of due) {
+    for (const { key, url } of due) {
       if (!await this.deps.store.mutate(f => takeBudget(f, this.now()))) return { checked, skipped: "daily-cap" };
-      const result = await this.deps.sources.issue(key).then(found => ({ found }), (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }));
-      await this.deps.store.mutate(f => applyCheck(f, key, result, this.now()));
+      const link = await this.linkRead(key, url);
+      const result = await this.deps.sources.issue(key, link).then(found => ({ found }), (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }));
+      await this.deps.store.mutate(f => applyCheck(f, key, result, this.now(), link));
       checked++;
     }
     return { checked, skipped: null };
+  }
+
+  /** The link to read an issue by, when a server lists its organization; else null, and the key is read on the first server. */
+  private async linkRead(key: string, url: string | null | undefined): Promise<string | null> {
+    return url && await this.deps.sources.reads?.(key, url).catch(() => false) ? url : null;
   }
 
   /** All title lookups share this index; filling blanks is idempotent and never changes link ownership. */
@@ -95,7 +107,8 @@ export class LinkedService {
   /**
    * An explicit link: an agent's link_item (origin registered, by its id) or the developer's Add link (manual). A Linear
    * key is confirmed with Linear first: unknown keys and non-team prefixes are refused, not stored. When Linear can't be
-   * read the key waits as a candidate and the drain adds it later. A PR is refused: it has register_pr.
+   * read the key waits as a candidate and the drain adds it later. A PR is refused: it has register_pr. A link names its
+   * issue's organization: it is read on a server that lists it, and another organization's answer isn't about it.
    */
   async link(workspaceId: string, raw: string, opts: { origin: "registered" | "manual"; by: string; why?: string | null; title?: string | null }): Promise<LinkResult> {
     const c = classifyLink(raw, true);
@@ -104,29 +117,29 @@ export class LinkedService {
     const now = this.now();
     let facts: LinearIssueFacts | null = null;
     if (c.kind === "linear") {
-      const file = await this.deps.store.read();
-      if (file.rejected[c.key]) return { ok: false, reason: `Linear has no issue ${c.key}.` };
-      if (file.teams && !file.teams.keys.includes(teamOf(c.key))) return { ok: false, reason: `${teamOf(c.key)} isn't a Linear team here (teams: ${file.teams.keys.join(", ") || "none"}).` };
-      const known = file.workspaces[workspaceId]?.items.some(i => i.key === c.key);
+      const file = await this.deps.store.read(), link = await this.linkRead(c.key, c.url);
+      if (!link && file.rejected[c.key]) return { ok: false, reason: `Linear has no issue ${c.key}.` };
+      if (!link && file.teams && !file.teams.keys.includes(teamOf(c.key))) return { ok: false, reason: `${teamOf(c.key)} isn't a Linear team here (teams: ${file.teams.keys.join(", ") || "none"}).` };
+      const known = file.workspaces[workspaceId]?.items.some(i => i.key === c.key && mayBeSame(i, c));
       if (!known) {
-        const result = await this.deps.sources.issue(c.key).then(found => ({ found }), (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }));
-        if ("found" in result && !result.found) { await this.deps.store.mutate(f => applyCheck(f, c.key, result, now)); return { ok: false, reason: `Linear has no issue ${c.key}.` }; }
+        const result = await this.deps.sources.issue(c.key, link).then(found => ({ found }), (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }));
+        if ("found" in result && !result.found) { await this.deps.store.mutate(f => applyCheck(f, c.key, result, now, link)); return { ok: false, reason: `Linear has no issue ${c.key}.` }; }
         if ("error" in result) {
           const excluded = await this.deps.store.mutate(f => {
             if (opts.origin === "manual") { const ws = f.workspaces[workspaceId] ??= emptyWorkspaceLinks(); ws.excluded = ws.excluded.filter(e => e.key !== c.key); }
-            return !noteCandidate(f, workspaceId, c.key, now, true) && !!f.workspaces[workspaceId]?.excluded.some(e => e.key === c.key);
+            return !noteCandidate(f, workspaceId, c.key, now, true, c.url) && !!f.workspaces[workspaceId]?.excluded.some(e => e.key === c.key);
           });
           if (excluded) return { ok: false, reason: excludedReason(c.key) };
           return { ok: true, pending: true, key: c.key, message: `Linear couldn't be read just now. ${c.key} is queued and shows once Linear confirms it.` };
         }
-        facts = result.found;
+        facts = result.found && mayBeSame({ key: c.key, url: result.found.url }, c) ? result.found : null;
       }
     }
     const titles = localTitles(await this.deps.workspaces?.() ?? [], await this.deps.store.read());
     const result = await this.deps.store.mutate(f => {
       const ws = f.workspaces[workspaceId] ??= emptyWorkspaceLinks();
       const r = upsertItem(ws, {
-        key: c.key, kind: c.kind, url: facts?.url ?? c.url, title: facts?.title ?? opts.title ?? ws.items.find(i => i.key === c.key)?.title ?? titles.get(titleKey(c.url ?? c.key))?.title ?? null, origin: opts.origin, by: opts.by, why: opts.why ?? null,
+        key: c.key, kind: c.kind, url: facts?.url ?? c.url, title: facts?.title ?? opts.title ?? ws.items.find(i => i.key === c.key && mayBeSame(i, c))?.title ?? titles.get(titleKey(c.url ?? c.key))?.title ?? null, origin: opts.origin, by: opts.by, why: opts.why ?? null, ...(c.kind === "linear" && !c.url ? { keyed: true } : {}),
         ...(facts ? { status: facts.state, statusTone: toneOf(facts.state), checkedAt: new Date(now).toISOString() } : {}),
       }, now);
       if (!r.ok) return { ok: false as const, reason: r.reason === "excluded" ? excludedReason(c.key) : LINKED_FULL };
@@ -190,10 +203,11 @@ export type LinkResult = { ok: false; reason: string } | { ok: true; pending: tr
 const excludedReason = (key: string) => `${key} was removed from this workspace's linked items, so it stays out. The developer can add it back in the Linked items list.`;
 
 /** The live reads, through mcpproxy like the Summary: Linear's get_issue and list_teams. */
-export function liveLinkedSources(tools: SourceDirectory = sourceDirectory()): LinkedSources {
+export function liveLinkedSources(tools: SourceDirectory = sourceDirectory(), byLink?: { /** The server that lists the link's organization, or null. */ serverOf(key: string, url: string): Promise<string | null>; get(key: string, server: string): Promise<LinearIssueFacts | null> }): LinkedSources {
   const about = liveSources(tools);
   return {
-    async issue(key) { const i = await about.linear(key); return i ? { title: i.title, state: i.state, url: i.url } : null; },
+    async reads(key, url) { return !!await byLink?.serverOf(key, url); },
+    async issue(key, url) { const server = url ? await byLink?.serverOf(key, url) : null; const i = server ? await byLink!.get(key, server) : await about.linear(key); return i ? { title: i.title, state: i.state, url: i.url } : null; },
     async teams() {
       return parseLinearTeams(await tools.call("linear", "list_teams", {}, { reason: "which Linear keys are real", timeoutMs: 45_000, fit: false, trigger: "background" }));
     },

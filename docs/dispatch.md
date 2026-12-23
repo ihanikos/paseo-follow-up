@@ -181,7 +181,8 @@ opening on a Home mounted later.
   ACME-12 never matches ACME-123). Every linked key counts, so a pasted GitHub issue (`owner/name#12`) or link is held
   by the workspace that linked it, and a GitHub issue by one tracking a PR on Dispatch's `issue-12-…` branch in its
   repository; `sourceHolder` reads it for every source kind, after a PR's own tracking workspace. Several: the PR's workspace over one that only links it, then the most recently
-  active. The worker builds it once per read from state it holds (`issueHolders`, `takenIssues` in `index.server.ts`)
+  active. Two Linear organizations' issues with one key are two issues: a workspace whose link names the organization has
+  only that one's, and one known by the key alone has it for each (`holderOf`, invariant 1228). The worker builds it once per read from state it holds (`issueHolders`, `takenIssues` in `index.server.ts`)
   for Dispatch's list (`taken` in `follow.dispatch-sources` and `dispatch_sources`, with each one's `routes[key].existing`),
   dispatch's `existing` (paste, preview and the `dispatch` dry run) and the Morning brief's queue.
 - **Failures:** the toast's button is the remedy: Change agent when the agent didn't start (the workspace was archived

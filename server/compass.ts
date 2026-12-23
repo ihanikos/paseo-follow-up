@@ -701,7 +701,7 @@ export class Compass {
     if (!file.notes.some(n => n.state === "live" && n.match.issue && !n.match.workspace)) return [];
     const [clock, index, issues] = await Promise.all([this.d.clock(), this.d.index().catch(() => null), known ? Promise.resolve(known) : this.d.issues?.().catch(() => null) ?? Promise.resolve(null)]);
     return suggestions(file.notes as CompassNote[], settings, {
-      now: this.now(), clock, taken: k => !!index?.issueWorkspace(k), removed: new Set(file.removed.map(r => r.note)),
+      now: this.now(), clock, taken: (k, url) => !!index?.issueWorkspace(k, url), removed: new Set(file.removed.map(r => r.note)),
       issue: k => issues?.get(k) ?? null,
     });
   }

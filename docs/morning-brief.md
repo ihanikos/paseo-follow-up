@@ -45,7 +45,11 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
     (`LinearQueue.retry`).
   - **Finding them:** a discovery older than `MISS_REDISCOVER_MS` is asked again before a sweep (not on the agent
     reader, whose morning check does it), so a server that connected later is read.
-  - A workspace holds an issue by its key alone, so a workspace on one organization's ENG-42 counts for the other's too.
+  - **Has a workspace:** a workspace whose link names the organization has that organization's ENG-42 only, its PRs on
+    that key included, so the other's raise still reaches Needs you, Dispatch and Compass's suggestions (`holderOf`).
+    One known by the key alone (a branch, a PR title, a key Linear found: [linked-items.md](linked-items.md#rules)) counts
+    for every organization with that key: nothing says whose it is, and a missed suggestion costs less than starting
+    work twice. Link the issue in that workspace to say whose. Dispatch links a new workspace by the issue's link.
 - **What it reads:** on each server, for each state type that counts as the queue (Triage, Backlog, Todo, In Progress by default),
   `linear:list_issues {assignee: "me", state, orderBy: "createdAt", limit: 25, fields: QUEUE_FIELDS}`, following the
   cursor until Linear says there is no next page. Pages stay at 25 because mcpproxy cuts replies near 20 k characters.
@@ -112,7 +116,8 @@ today). An agent's read (`linear_queue`) never moves it.
   (`LinearQueue.tick`, no timer of its own), while the governor allows background work. A host that was off at 07:00
   sweeps at its first tick after; a tight governor makes it wait, still due;
 - when the developer opens the brief and any server's last whole read is older than `QUEUE.staleMs` (6 h), in the
-  background, so the reply doesn't wait on Linear;
+  background, so the reply doesn't wait on Linear. With a snapshot to show, at most once in `QUEUE.retryMs` (30 min)
+  after any sweep, so a server that can't be read whole doesn't cost a full sweep on every open;
 - on Sweep now (the queue screen's button, `follow.sweep-queue`), which waits up to 45 s and then answers `running`,
   and on Regenerate (`regenerate_day`), which sweeps beside its other reads;
 - once, when the ranker runs with no snapshot at all (a fresh install).

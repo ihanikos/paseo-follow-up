@@ -10,10 +10,15 @@
    that fails, is cut off or stops being listed while still set up keeps its last whole part while the others refresh:
    its issues never read as left, the sweep says it is partial and names it, its row in Settings shows its own
    failure, the snapshot stays marked partial until a whole sweep, and opening the brief reads again once that
-   server's own last whole read is old. A server turned off or removed takes its issues along without a line each
-   (every one off: an empty queue, never the old snapshot), a server's first whole read is never news, and an issue
-   leaves only when its own server was read to the end. A server under a new name on the same account (the developer's
-   user id there) carries its issues on. Retry shows its own server's new read, never an older sweep's error. What
-   names an organization is only about its issue: a lookup or a link never takes another one's, and Remove on one
-   ENG-42 leaves the Compass asks on the other. 2026-12, issue #1228: with two organizations behind one MCPProxy, the
+   server's own last whole read is old, at most once in `QUEUE.retryMs` while it can't be read whole. A server turned
+   off or removed takes its issues along without a line each (every one off: an empty queue, never the old snapshot),
+   a server's first whole read is never news, and an issue leaves only when its own server was read to the end. A
+   server under a new name on the same account (the developer's user id there) carries its issues on. Retry shows its
+   own server's new read, never an older sweep's error. What names an organization is only about its issue: a lookup
+   or a link never takes another one's, and Remove on one ENG-42 leaves the Compass asks on the other. A workspace
+   whose link names the organization has that organization's ENG-42 only (`holderOf`, invariant 95), its PRs on that
+   key included: the other's raise reaches Needs you, and Dispatch and Compass offer it. The limit: a workspace known
+   by the key alone (a branch, a PR title, or a linked key the first server found, `keyed`) counts for every
+   organization with that key, because nothing says whose it is and a missed suggestion costs less than work started
+   twice; linking the issue there settles it. 2026-12, issue #1228: with two organizations behind one MCPProxy, the
    order it listed them in decided whose urgent issues reached the brief. Guarded by `tests/linear-sources.test.ts`.

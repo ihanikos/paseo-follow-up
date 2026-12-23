@@ -166,7 +166,7 @@ export class DispatchService {
     const taken = this.d.taken ? await this.d.taken().catch(() => null) : null;
     await Promise.all(linear.issues.map(async issue => {
       const source = linearSource(issue);
-      const existing = taken ? holderOf(taken, issue.key) : await this.d.existing(source).catch(() => null);
+      const existing = taken ? holderOf(taken, issue.key, issue.url) : await this.d.existing(source).catch(() => null);
       const where = resolveWhere({ source, projects, picked: null, rules: file.rules, learned, lastProjectId: file.lastProjectId, workspaceProjectId: existing?.projectId ?? null, noTeam: file.noTeam });
       routes[issue.key] = { project: where.projectName, guess: where.guess, existing: existing ? { workspaceId: existing.workspaceId, title: existing.title, state: existing.state } : null };
     }));

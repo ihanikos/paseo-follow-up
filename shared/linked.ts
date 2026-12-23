@@ -2,6 +2,7 @@ import { z } from "zod";
 import { classifyUrl, keysFromBranch } from "./about";
 import { githubIssueOfUrl, githubIssueUrl, prKeyOf } from "./forge";
 import { lazySchema } from "./lazy-schema";
+import { issueOrg, mayBeSame } from "./issue-workspace";
 
 /**
  * Linked items (1.4.0-beta.28): the verified things a workspace's work is about (Linear issues, Slack threads, Claude
@@ -42,6 +43,8 @@ export const linkedItemSchema = lazySchema(() => z.object({
   firstSeen: z.string(),
   lastSeen: z.string(),
   checkedAt: z.string().nullable().default(null),
+  /** A Linear issue known by its key alone: `url` is the first Linear server's answer, not what anyone linked, so it doesn't say whose issue it is. */
+  keyed: z.boolean().optional(),
 }));
 export type LinkedItem = z.infer<typeof linkedItemSchema>;
 /** `item`: what was removed, so Undo brings it back as it was. */
@@ -50,7 +53,7 @@ const exclusionSchema = lazySchema(() => z.object({ key: short(300), at: z.strin
  * `strong`: seen in a tool receipt, the developer's words, the goal or a PR. A key only an agent's prose mentions is
  * weak and waits for a second sighting (`seen` ≥ 2) before Linear is asked.
  */
-const candidateSchema = lazySchema(() => z.object({ key: short(40), seen: z.number().int().min(1), firstSeen: z.string(), retryAt: z.string().nullable().default(null), failures: z.number().int().min(0).default(0), strong: z.boolean().default(true) }));
+const candidateSchema = lazySchema(() => z.object({ key: short(40), seen: z.number().int().min(1), firstSeen: z.string(), retryAt: z.string().nullable().default(null), failures: z.number().int().min(0).default(0), strong: z.boolean().default(true), /** The link it was seen as, which names its organization. */ url: short(2000).optional() }));
 export const workspaceLinksSchema = lazySchema(() => z.object({
   items: z.array(linkedItemSchema).default([]),
   excluded: z.array(exclusionSchema).default([]),
@@ -106,7 +109,7 @@ export function classifyLink(raw: string, explicit = false): Classified | null {
 
 // ---------- upsert, exclusion, the cap ----------
 
-export type ItemInput = Pick<LinkedItem, "key" | "kind" | "url"> & Partial<Pick<LinkedItem, "title" | "status" | "statusTone" | "by" | "why" | "checkedAt">> & { origin: LinkedOrigin };
+export type ItemInput = Pick<LinkedItem, "key" | "kind" | "url"> & Partial<Pick<LinkedItem, "title" | "status" | "statusTone" | "by" | "why" | "checkedAt" | "keyed">> & { origin: LinkedOrigin };
 export type UpsertResult = { ok: true; item: LinkedItem; created: boolean } | { ok: false; reason: "excluded" | "cap" };
 
 /**
@@ -114,6 +117,8 @@ export type UpsertResult = { ok: true; item: LinkedItem; created: boolean } | { 
  * trusted origin (manual > registered > spec/published > extracted) takes over. An excluded key is refused unless the
  * developer adds it by hand, which clears the exclusion. Past the cap the oldest extracted item makes room; registered,
  * manual and derived items are never evicted silently, so adding past the cap with none to evict is refused.
+ * One item a key: of two organizations' issues with it, a link beats what a key alone found, then the more trusted or
+ * later one stands, and nothing of the other's is mixed in.
  */
 export function upsertItem(ws: WorkspaceLinks, input: ItemInput, now: number): UpsertResult {
   const at = new Date(now).toISOString();
@@ -125,6 +130,12 @@ export function upsertItem(ws: WorkspaceLinks, input: ItemInput, now: number): U
   const prior = ws.items.find(i => i.key === input.key);
   if (prior) {
     const upgrade = TRUST[input.origin] > TRUST[prior.origin];
+    if (!mayBeSame(prior, input)) {
+      if (!prior.keyed && (input.keyed || TRUST[input.origin] < TRUST[prior.origin])) { prior.lastSeen = at; return { ok: true, item: prior, created: false }; }
+      prior.title = prior.status = prior.statusTone = null;
+    }
+    if (input.url && !input.keyed) delete prior.keyed;
+    else if (input.url && !prior.url) prior.keyed = true;
     prior.url = input.url ?? prior.url;
     prior.title = (input.origin === "extracted" ? prior.title ?? input.title : input.title ?? prior.title) ?? null;
     if (input.status !== undefined) { prior.status = input.status; prior.statusTone = input.statusTone ?? null; }
@@ -141,7 +152,7 @@ export function upsertItem(ws: WorkspaceLinks, input: ItemInput, now: number): U
   }
   const item: LinkedItem = linkedItemSchema.parse({
     key: input.key, kind: input.kind, url: input.url, title: input.title?.slice(0, 200) ?? null, status: input.status ?? null, statusTone: input.statusTone ?? null,
-    origin: input.origin, by: input.by ?? null, why: input.why?.slice(0, 140) ?? null, firstSeen: at, lastSeen: at, checkedAt: input.checkedAt ?? null,
+    origin: input.origin, by: input.by ?? null, why: input.why?.slice(0, 140) ?? null, firstSeen: at, lastSeen: at, checkedAt: input.checkedAt ?? null, ...(input.keyed ? { keyed: true } : {}),
   });
   ws.items.push(item);
   ws.candidates = ws.candidates.filter(c => c.key !== input.key);
@@ -170,17 +181,20 @@ export function unexcludeItem(ws: WorkspaceLinks, key: string, restore: LinkedIt
  * An extracted Linear-shaped key. Known items refresh their lastSeen; excluded and rejected keys, and keys whose team
  * prefix isn't a known Linear team, are dropped on the spot. Returns whether it is (now) a candidate.
  */
-export function noteCandidate(file: LinkedFile, workspaceId: string, raw: string, now: number, strong = true): boolean {
+export function noteCandidate(file: LinkedFile, workspaceId: string, raw: string, now: number, strong = true, url: string | null = null): boolean {
   const key = linearKey(raw);
   if (!key || file.rejected[key]) return false;
   const ws = file.workspaces[workspaceId] ??= emptyWorkspaceLinks();
   if (ws.excluded.some(e => e.key === key)) return false;
   const item = ws.items.find(i => i.key === key);
-  if (item) { item.lastSeen = new Date(now).toISOString(); return false; }
-  if (file.teams && !file.teams.keys.includes(teamOf(key))) return false;
+  if (item) {
+    if (url && strong && item.keyed) upsertItem(ws, { key, kind: "linear", url, origin: "extracted" }, now);
+    item.lastSeen = new Date(now).toISOString(); return false;
+  }
+  if (!url && file.teams && !file.teams.keys.includes(teamOf(key))) return false;
   const c = ws.candidates.find(c => c.key === key);
-  if (c) { c.seen++; c.strong ||= strong; return true; }
-  ws.candidates.push({ key, seen: 1, firstSeen: new Date(now).toISOString(), retryAt: null, failures: 0, strong });
+  if (c) { c.seen++; c.strong ||= strong; if (url) c.url ??= url; return true; }
+  ws.candidates.push({ key, seen: 1, firstSeen: new Date(now).toISOString(), retryAt: null, failures: 0, strong, ...(url ? { url } : {}) });
   if (ws.candidates.length > LIMITS.candidates) ws.candidates.splice(0, ws.candidates.length - LIMITS.candidates);
   return true;
 }
@@ -188,21 +202,23 @@ export function noteCandidate(file: LinkedFile, workspaceId: string, raw: string
 /** The team list arrived: candidates whose prefix isn't a Linear team ("STATUS-1025", "REVISION-2026") go for good. */
 export function setTeams(file: LinkedFile, keys: string[], now: number): void {
   file.teams = { keys: [...new Set(keys)].sort(), at: new Date(now).toISOString() };
-  for (const ws of Object.values(file.workspaces)) ws.candidates = ws.candidates.filter(c => keys.includes(teamOf(c.key)));
+  for (const ws of Object.values(file.workspaces)) ws.candidates = ws.candidates.filter(c => c.url || keys.includes(teamOf(c.key)));
 }
 
 /** Up to `max` candidates due for a Linear check, oldest first. Nothing while the team list is unknown; weak ones wait for a second sighting. */
-export function dueChecks(file: LinkedFile, now: number, max: number = LIMITS.checksPerDrain): { workspaceId: string; key: string }[] {
+export function dueChecks(file: LinkedFile, now: number, max: number = LIMITS.checksPerDrain): { workspaceId: string; key: string; url?: string }[] {
   if (!file.teams) return [];
-  const due: { workspaceId: string; key: string; firstSeen: string }[] = [];
+  const due: { workspaceId: string; key: string; url?: string; firstSeen: string }[] = [];
   const seen = new Set<string>();
   for (const [workspaceId, ws] of Object.entries(file.workspaces)) for (const c of ws.candidates) {
     if (c.retryAt && Date.parse(c.retryAt) > now) continue;
     if (!c.strong && c.seen < 2) continue;
-    if (!file.teams.keys.includes(teamOf(c.key))) continue;
-    due.push({ workspaceId, key: c.key, firstSeen: c.firstSeen });
+    if (!c.url && !file.teams.keys.includes(teamOf(c.key))) continue;
+    due.push({ workspaceId, key: c.key, ...(c.url ? { url: c.url } : {}), firstSeen: c.firstSeen });
   }
-  return due.sort((a, b) => a.firstSeen.localeCompare(b.firstSeen)).filter(d => !seen.has(d.key) && seen.add(d.key)).slice(0, max).map(({ workspaceId, key }) => ({ workspaceId, key }));
+  // One check an issue. A link's comes before its key's: the key's answer is the first server's, and settles what waits on it.
+  const id = (d: { key: string; url?: string }) => `${issueOrg(d.url) ?? ""}/${d.key}`;
+  return due.sort((a, b) => Number(!a.url) - Number(!b.url) || a.firstSeen.localeCompare(b.firstSeen)).filter(d => !seen.has(id(d)) && seen.add(id(d))).slice(0, max).map(({ firstSeen: _, ...d }) => d);
 }
 
 export type LinearIssueFacts = { title: string; state: string | null; url: string | null };
@@ -219,17 +235,20 @@ export function toneOf(state: string | null): LinkedItem["statusTone"] {
 /**
  * One check's result, for every workspace holding the key as a candidate. Found: it becomes an extracted item with
  * Linear's title, state and URL. Not found: rejected for good. A failure: retried with back-off, then dropped.
+ * `url`: the link it was read by, on the server that lists that organization: only about candidates seen with a link to
+ * it, and not found there is no word on the key elsewhere. An answer from another organization than a candidate's link
+ * isn't about it: the candidate goes, and its next sighting is checked again.
  */
-export function applyCheck(file: LinkedFile, key: string, result: { found: LinearIssueFacts | null } | { error: string }, now: number): void {
+export function applyCheck(file: LinkedFile, key: string, result: { found: LinearIssueFacts | null } | { error: string }, now: number, url: string | null = null): void {
   const at = new Date(now).toISOString();
-  if ("found" in result && !result.found) {
+  if ("found" in result && !result.found && !url) {
     file.rejected[key] = at;
     const keys = Object.keys(file.rejected);
     if (keys.length > LIMITS.rejected) for (const k of keys.sort((a, b) => file.rejected[a].localeCompare(file.rejected[b])).slice(0, keys.length - LIMITS.rejected)) delete file.rejected[k];
   }
   for (const ws of Object.values(file.workspaces)) {
     const c = ws.candidates.find(c => c.key === key);
-    if (!c) continue;
+    if (!c || url && !(c.url && mayBeSame({ key, url }, { key, url: c.url }))) continue;
     if ("error" in result) {
       c.failures++;
       if (c.failures > RETRY_MS.length) ws.candidates = ws.candidates.filter(x => x !== c);
@@ -237,7 +256,7 @@ export function applyCheck(file: LinkedFile, key: string, result: { found: Linea
       continue;
     }
     ws.candidates = ws.candidates.filter(x => x !== c);
-    if (result.found) upsertItem(ws, { key, kind: "linear", url: result.found.url, title: result.found.title, status: result.found.state, statusTone: toneOf(result.found.state), origin: "extracted", checkedAt: at }, now);
+    if (result.found && mayBeSame({ key, url: c.url ?? null }, { key, url: result.found.url })) upsertItem(ws, { key, kind: "linear", url: result.found.url, title: result.found.title, status: result.found.state, statusTone: toneOf(result.found.state), origin: "extracted", checkedAt: at, ...(c.url ? {} : { keyed: true }) }, now);
   }
 }
 
@@ -280,7 +299,7 @@ export function migrateAboutLinks(file: LinkedFile, about: Record<string, { link
       if (l.kind === "linear") {
         const key = linearKey(l.key);
         if (!key) continue;
-        if (l.title) { if (upsertItem(ws, { key, kind: "linear", url: l.url, title: l.title, status: l.state ?? null, statusTone: toneOf(l.state ?? null), origin: "extracted" }, now).ok) items++; }
+        if (l.title) { if (upsertItem(ws, { key, kind: "linear", url: l.url, title: l.title, status: l.state ?? null, statusTone: toneOf(l.state ?? null), origin: "extracted", keyed: true }, now).ok) items++; }
         else if (noteCandidate(file, workspaceId, key, now)) candidates++;
       } else if (l.kind === "slack" && l.title || l.kind === "artifact" || l.kind === "doc") {
         if (upsertItem(ws, { key: l.key, kind: l.kind as LinkedKind, url: l.url, title: l.title, origin: "extracted" }, now).ok) items++;
@@ -306,7 +325,7 @@ export function noteRefs(file: LinkedFile, workspaceId: string, refs: readonly L
   for (const ref of refs) {
     const c = classifyLink(ref.raw, false);
     if (!c || c.kind === "pr" || c.kind === "link") continue;
-    if (c.kind === "linear") { if (noteCandidate(file, workspaceId, c.key, now, ref.strong)) candidates++; continue; }
+    if (c.kind === "linear") { if (noteCandidate(file, workspaceId, c.key, now, ref.strong, c.url)) candidates++; continue; }
     const ws = file.workspaces[workspaceId] ??= emptyWorkspaceLinks();
     const r = upsertItem(ws, { key: c.key, kind: c.kind, url: c.url, title: ref.title ?? null, origin: "extracted" }, now);
     if (r.ok && r.created) items++;

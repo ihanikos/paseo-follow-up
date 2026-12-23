@@ -1,6 +1,6 @@
 import { clipText } from "./clip-text";
 import { z } from "zod";
-import { WEEKDAYS, mayBeSame, zoned, type Clock, type Weekday } from "./linear-queue";
+import { WEEKDAYS, issueUrlIn, mayBeSame, zoned, type Clock, type Weekday } from "./linear-queue";
 import { issueKey, keysIn } from "./issue-workspace";
 import { guardedProvider } from "./agent-settings";
 import { GUARDED_PHRASE } from "./provider-support";
@@ -606,8 +606,8 @@ function validDate(until: string | null, at: number): string | null {
 
 export type PlaceIndex = {
   workspaces: readonly { id: string; title: string; summary?: string | null; branch?: string | null; linked?: readonly string[]; prs?: readonly string[] }[];
-  /** Issue key → the workspace that has it (issueWorkspaces: invariant 95's one predicate). */
-  issueWorkspace: (key: string) => string | null;
+  /** An issue's key and link (null: unknown) → the workspace that has it (issueWorkspaces: invariant 95's one predicate). */
+  issueWorkspace: (key: string, url?: string | null) => string | null;
   glossary: readonly GlossaryEntry[];
 };
 
@@ -621,17 +621,18 @@ const overlap = (a: Set<string>, b: Set<string>) => { if (!a.size || !b.size) re
  * branch 0.2), chosen at ≥ 0.5 and ≥ 0.15 above the next. A key with no workspace makes the note about that issue. A
  * hand placement is never re-scored.
  */
-export function placeNote(note: Pick<CompassNote, "what" | "quote" | "keys" | "match">, index: PlaceIndex): CompassNote["match"] {
+export function placeNote(note: Pick<CompassNote, "what" | "quote" | "keys" | "match"> & Partial<Pick<CompassNote, "link">>, index: PlaceIndex): CompassNote["match"] {
   if (note.match.how === "hand") return note.match;
   const words = `${note.what} ${note.quote ?? ""}`.toLowerCase();
+  const holder = (key: string) => index.issueWorkspace(key, issueUrlIn(`${note.link ?? ""} ${note.quote ?? ""}`, key));
   for (const g of index.glossary) {
     if (!new RegExp(`(^|[^\\p{L}\\p{N}])${g.words.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}\\p{N}])`, "u").test(words)) continue;
     if ("workspace" in g.means) return { workspace: g.means.workspace, score: 1, how: "glossary" };
-    if ("issue" in g.means) { const w = index.issueWorkspace(g.means.issue); return w ? { workspace: w, issue: g.means.issue, score: 1, how: "glossary" } : { issue: g.means.issue, score: 1, how: "glossary" }; }
+    if ("issue" in g.means) { const w = holder(g.means.issue); return w ? { workspace: w, issue: g.means.issue, score: 1, how: "glossary" } : { issue: g.means.issue, score: 1, how: "glossary" }; }
     return { account: g.means.account, score: 1, how: "glossary" };
   }
   for (const k of note.keys) {
-    const w = index.issueWorkspace(k);
+    const w = holder(k);
     if (w) return { workspace: w, issue: k, score: 1, how: "key" };
   }
   if (note.keys.length) return { issue: note.keys[0], score: 1, how: "key" };

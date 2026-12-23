@@ -122,11 +122,11 @@ test("all taken: the list says so in one line, never a blank pane", () => {
 test("every surface reads the one predicate: dispatch's existing, New's list, the queue's raised issues", async () => {
   const server = await readFile(join(import.meta.dirname, "..", "index.server.ts"), "utf8");
   assert.match(server, /return sourceHolder\(source, await takenIssues\(\), \(\) => tracked\);/, "dispatch's existing (paste and preview), for every source kind");
-  assert.match(server, /links: linked\.map\(\(\[id, l\]\) => \[id, l\.items\.flatMap\(i => i\.key \? \[i\.key\] : \[\]\)\]/, "every linked item's key, not only Linear's");
+  assert.match(server, /links: linked\.map\(\(\[id, l\]\) => \[id, l\.items\.filter\(i => i\.key\)\.map\(i => \(\{ key: i\.key, url: i\.keyed \? null : i\.url \}\)\)\]/, "every linked item's key, not only Linear's, with the link that says whose it is");
   assert.match(server, /taken: takenIssues,/, "New's list");
   assert.match(server, /workspaces: issueHolders,/, "the queue: raised issues, the brief's Since block, the queue screen");
   assert.doesNotMatch(server, /i\.kind === "linear" && i\.key === /, "no surface matches a linked key its own way");
   // raisedNeeds reads the queue's map, so a PR-named issue is no raised Needs-you item either.
-  assert.match(await readFile(join(import.meta.dirname, "..", "server", "linear-queue.ts"), "utf8"), /raisedNeeds\(file, key => workspaces\.has\(key\)\)/);
+  assert.match(await readFile(join(import.meta.dirname, "..", "server", "linear-queue.ts"), "utf8"), /raisedNeeds\(file, \(key, url\) => !!holderOf\(workspaces, key, url\)\)/);
   assert.equal(typeof raisedNeeds, "function");
 });

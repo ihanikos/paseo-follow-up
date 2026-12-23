@@ -2,6 +2,7 @@ import { z } from "zod";
 import { PRIORITY_NAMES, type LinearIssue } from "./linear-issues";
 import { WEEKDAYS, defaultWorkdays, type Weekday } from "./workweek";
 import { lazySchema } from "./lazy-schema";
+import { issueOrg, mayBeSame } from "./issue-workspace";
 
 export { WEEKDAYS, defaultWorkdays, type Weekday };
 
@@ -98,18 +99,17 @@ export function toQueueIssue(i: LinearIssue, source: string | null = null): Queu
 }
 
 type Identified = { key: string; url: string | null; source?: string | null };
-/** The Linear organization in an issue's link (`linear.app/<organization>/issue/<key>`), or null. */
-export const issueOrg = (url: string | null): string | null => /^https?:\/\/[^/]+\/([^/]+)\/issue\//i.exec(url ?? "")?.[1]?.toLowerCase() ?? null;
+export { issueOrg, mayBeSame };
 /**
  * Which issue it is, whichever server listed it: `<organization>/<key>`. Two connections to one organization give one
  * issue; two organizations' ENG-42 are two. An issue with no link is told apart by its server.
  */
 export const issueId = (i: Identified): string => `${issueOrg(i.url) ?? i.source ?? ""}/${i.key.toUpperCase()}`;
-/** Whether two mentions can be one issue: the same key, and not two different organizations (a mention with no link names none). */
-export function mayBeSame(a: Identified, b: Identified): boolean {
-  const x = issueOrg(a.url), y = issueOrg(b.url);
-  return a.key.toUpperCase() === b.key.toUpperCase() && (!x || !y || x === y);
-}
+/** The key in an `issueId` (a server's name can hold spaces and slashes), or the key itself. */
+export const keyOfRef = (ref: string): string => ref.slice(ref.lastIndexOf("/") + 1);
+/** The link to the issue with this key in a text, if it has one: which organization's it is. */
+export const issueUrlIn = (text: string, key: string): string | null =>
+  text.match(/https?:\/\/[^/\s]+\/[^/\s]+\/issue\/[A-Za-z0-9]+-\d+/g)?.find(u => u.toUpperCase().endsWith(`/${key.toUpperCase()}`)) ?? null;
 /**
  * What Dispatch takes to start it: its own link, which names its organization. A bare key is read from the first Linear
  * server, so it stands only for an issue with no link.
@@ -211,6 +211,8 @@ export const QUEUE = {
   logDays: 14,
   /** Opening the brief sweeps again when the last complete sweep is older than this. */
   staleMs: 6 * 3_600_000,
+  /** Opening the brief tries again for a server it couldn't read whole at most this often. */
+  retryMs: 30 * 60_000,
   /** Opens closer together than this are one viewing session: "since" stays put while the developer reads. */
   sessionGapMs: 4 * 3_600_000,
   /** The ranker's view: the queue's top issues by priority, plus every changed one. */
@@ -392,12 +394,12 @@ export type RaisedNeed = Pick<QueueChange, "key" | "title" | "url" | "priority" 
  * Decision Q8: every raise to Urgent or High in the log window, on an issue still in the snapshot with no workspace,
  * that the developer hasn't dismissed since it was raised. A raise taken back, a workspace, or the issue leaving ends it.
  */
-export function raisedNeeds(file: Pick<QueueFile, "log" | "sweeps" | "dismissed">, hasWorkspace: (key: string) => boolean): RaisedNeed[] {
+export function raisedNeeds(file: Pick<QueueFile, "log" | "sweeps" | "dismissed">, hasWorkspace: (key: string, url: string | null) => boolean): RaisedNeed[] {
   const snap = current(file);
   if (!snap) return [];
   const here = idsIn(snap);
   return changesSince(file.log, null)
-    .filter(c => c.kinds.includes("raised") && (c.priority === 1 || c.priority === 2) && here.has(issueId(c)) && !hasWorkspace(c.key))
+    .filter(c => c.kinds.includes("raised") && (c.priority === 1 || c.priority === 2) && here.has(issueId(c)) && !hasWorkspace(c.key, c.url))
     .filter(c => !file.dismissed.some(d => (d.id ? d.id === issueId(c) : d.key === c.key) && d.at >= c.at))
     .map(c => ({ key: c.key, title: c.title, url: c.url, ...(c.source ? { source: c.source } : {}), priority: c.priority, priorityBefore: c.priorityBefore, due: c.due, at: c.at }));
 }

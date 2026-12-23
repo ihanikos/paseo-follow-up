@@ -2,8 +2,10 @@ import { join } from "node:path";
 import { JsonFileStore } from "./json-file-store";
 import { readError, linearMissing } from "./linear-issues";
 import type { LinearIssue } from "../shared/linear-issues";
+import { cacheAge } from "../shared/cache-age";
+import { holderOf } from "../shared/issue-workspace";
 import {
-  BRIEF_SETTINGS_DEFAULT, QUEUE, briefSince, byUrgency, changeLine, changesSince, current, diffSweeps, emptyQueueFile, issueId, issueOrg, leftCause, leftKeys, markSeen, mayBeSame, missedRead, morningDue,
+  BRIEF_SETTINGS_DEFAULT, QUEUE, briefSince, byUrgency, changeLine, changesSince, current, diffSweeps, emptyQueueFile, issueId, issueOrg, keyOfRef, leftCause, leftKeys, markSeen, mayBeSame, missedRead, morningDue,
   openedByYou, priorityName, pruneLog, queueFileSchema, queueIssues, raisedNeeds, refsOf, snapshotIssues, toQueueIssue, workdaySince, zoned,
   type BriefSettings, type RaisedNeed, type Clock, type LogEntry, type QueueChange, type QueueFile, type QueueIssue, type Sweep, type SweepTrigger,
 } from "../shared/linear-queue";
@@ -308,7 +310,9 @@ export class LinearQueue {
     // A server that failed in the last sweep is as old as its own last whole read, not as the others'.
     const reads = Object.values(file.sources).map(s => s.at ?? "1970");
     const oldest = last && [last.at, ...reads].sort()[0]!;
-    if (!this.running && (!oldest || now - Date.parse(oldest) >= QUEUE.staleMs)) void this.sweep("open").catch(() => undefined);
+    // One it can't read whole stays that old: the last try counts too, or every open would sweep.
+    const tried = !!current(file) && !!file.last && cacheAge(now, Date.parse(file.last.at)) < QUEUE.retryMs;
+    if (!this.running && !tried && (!oldest || now - Date.parse(oldest) >= QUEUE.staleMs)) void this.sweep("open").catch(() => undefined);
     await this.d.store.mutate(f => { f.seen = markSeen(f.seen, now); });
     return this.view({});
   }
@@ -319,9 +323,9 @@ export class LinearQueue {
     const now = this.now();
     const since = o.since !== undefined ? o.since : briefSince(file, now, clock, settings.since);
     const snap = current(file);
-    const changes = changesSince(file.log, since).map(c => ({ ...c, line: changeLine(c), workspace: workspaces.get(c.key) ?? null }));
+    const changes = changesSince(file.log, since).map(c => ({ ...c, line: changeLine(c), workspace: holderOf(workspaces, c.key, c.url) }));
     const changed = new Map(changes.map(c => [issueId(c), c.line]));
-    const all = queueIssues(snap).map(i => ({ ...i, workspace: workspaces.get(i.key) ?? null, change: changed.get(issueId(i)) ?? null, openedByYou: openedByYou(i, i.source ? file.sources[i.source]?.viewer ?? null : file.viewer) }));
+    const all = queueIssues(snap).map(i => ({ ...i, workspace: holderOf(workspaces, i.key, i.url), change: changed.get(issueId(i)) ?? null, openedByYou: openedByYou(i, i.source ? file.sources[i.source]?.viewer ?? null : file.viewer) }));
     const filtered = o.filter === "no-workspace" ? all.filter(i => !i.workspace) : o.filter === "changed" ? all.filter(i => i.change) : all;
     const limit = o.limit ?? filtered.length;
     const shown = filtered.slice(0, limit);
@@ -333,7 +337,7 @@ export class LinearQueue {
       since, changes, groups,
       counts: { all: all.length, noWorkspace: all.filter(i => !i.workspace).length, changed: all.filter(i => i.change).length },
       more: Math.max(0, filtered.length - shown.length),
-      raised: raisedNeeds(file, key => workspaces.has(key)),
+      raised: raisedNeeds(file, (key, url) => !!holderOf(workspaces, key, url)),
     };
   }
 
@@ -349,7 +353,7 @@ export class LinearQueue {
     // A key two organizations share names neither.
     const all = Object.values(snap?.issues ?? {}), ref = refsOf(all);
     const issues = new Map(all.filter(i => ref(i) === i.key).map(i => [i.key.toUpperCase(), { title: i.title, url: i.url ?? null }]));
-    return { raised: raisedNeeds(file, key => workspaces.has(key)), timeZone: clock.timeZone, revision: `${file.last?.at ?? ""}|${snap?.at ?? ""}|${file.dismissed.length}`,
+    return { raised: raisedNeeds(file, (key, url) => !!holderOf(workspaces, key, url)), timeZone: clock.timeZone, revision: `${file.last?.at ?? ""}|${snap?.at ?? ""}|${file.dismissed.length}`,
       since: briefSince(file, this.now(), clock, settings.since), issues };
   }
 
@@ -360,7 +364,7 @@ export class LinearQueue {
    */
   async dismissRaise(key: string, undo: boolean): Promise<{ name: string }> {
     const workspaces = await (this.d.workspaces?.().catch(() => new Map()) ?? Promise.resolve(new Map()));
-    const name = key.slice(key.lastIndexOf("/") + 1);
+    const name = keyOfRef(key);
     return this.d.store.mutate(f => {
       if (undo) {
         const it = (d: { key: string; id?: string }) => d.id === key || d.key === (d.id ? key : name);
@@ -368,7 +372,7 @@ export class LinearQueue {
         f.dismissed = f.dismissed.filter(d => !it(d));
         return { name };
       }
-      const needs = raisedNeeds(f, k => workspaces.has(k)).filter(n => n.key === key || issueId(n) === key);
+      const needs = raisedNeeds(f, (k, url) => !!holderOf(workspaces, k, url)).filter(n => n.key === key || issueId(n) === key);
       // Moot, not failed: it left Needs you by itself (a workspace, lowered again, out of the queue) before the click.
       if (!needs.length) throw new Error(`${name} is already gone from Needs you.`);
       const ids = new Set(needs.map(issueId));

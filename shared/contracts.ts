@@ -315,8 +315,9 @@ export const dismissQuestionRpc = defineRpc({ name: "follow.dismiss-question", i
  */
 export const dismissRpc = defineRpc({ name: "follow.dismiss", input: lazySchema(() => z.strictObject({ workspaceId: idSchema.optional(), key: z.string().min(1).max(400).optional(), agentId: idSchema.optional(),
   /** A "Nobody's on it" row (it has no workspace), by its issue key: the queue's raise and Compass's asks on it alike. Or one
-   * issue by its row's `ref`, `<organization>/<key>` (shared/linear-queue.ts issueId; empty: its link isn't known). */
-  issue: z.string().regex(/^(?:[^/\s]{0,100}\/)?[A-Za-z][A-Za-z0-9]{0,20}-\d{1,9}$/).optional(),
+   * issue by its row's `ref`, `<organization>/<key>` (shared/linear-queue.ts issueId; its Linear server's name, which can
+   * hold spaces and slashes, or nothing when its link isn't known). */
+  issue: z.string().regex(/^(?:[^\r\n]{0,300}\/)?[A-Za-z][A-Za-z0-9]{0,20}-\d{1,9}$/).optional(),
   /** One Compass suggestion, by its note id (New's Remove, or a row Compass alone put in Needs you). */
   compass: z.string().min(1).max(80).optional(),
   /** A Home-level row another plugin sent (no workspace Follow-up tracks), as `<source>/<key>` (shared/alerts.ts). */

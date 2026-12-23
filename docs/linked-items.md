@@ -46,6 +46,11 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
   short of room. An empty queue (the steady state) costs one small file read and no MCP call.
 - **Trust order** when one key arrives from several origins: manual > registered > spec/published > extracted. A
   more trusted origin takes the record over; a less trusted one only fills in missing fields.
+- **Whose Linear issue it is:** two organizations can use one key. A link names its organization, so it is read on a
+  Linear server that lists it (`LinkedSources.reads`; the first server's teams and its "not found" say nothing about it),
+  and another organization's answer is never used. A key alone is read on the first server, and the item says so
+  (`keyed`): its URL is that server's answer, not what anyone linked, so it doesn't say whose issue the workspace has
+  (`issueWorkspaces`, invariant 1228). A later link settles it. A workspace has one item a key.
 - **Exclusions stick.** A removed key stays out against every origin. Only the developer adding it back clears it,
   and Undo restores the removed item as it was.
 - **Cap:** 50 items per workspace. The oldest extracted item makes room. Registered and manual items are never
