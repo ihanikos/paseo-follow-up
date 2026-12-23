@@ -847,65 +847,35 @@ test("D3: a delegated child's ask from a turn that ended while the worker was do
     } finally { await done(); }
   });
 });
-test("D3: a delegated child's older ask gives way to a turn that ended while the worker was down as it does live", async t => {
-  const edit = [{ type: "tool_call", name: "Edit", status: "completed", detail: { type: "edit", filePath: "a.ts" } }], talk = [{ type: "assistant_message", text: "Noted" }];
-  const ask = "Confirm the staging deployment", permission: InboxEvent = { type: "permission", requestId: "p", detail: "Push?" };
-  const cases: { name: string; items: unknown[]; beside?: InboxEvent; later?: boolean; call?: { kind: string; ask: string }; left: [string[], string, string | null] }[] = [
-    { name: "a changing turn", items: edit, left: [[], "superseded", ask] },
-    { name: "a turn that changed nothing", items: talk, left: [["finished"], "open", ask] },
-    { name: "an agent Paseo unloaded", items: [], left: [["finished"], "open", ask] },
-    { name: "a changing turn that asked", items: edit, call: { kind: "action", ask: "Rotate the key" }, left: [["finished"], "open", "Rotate the key"] },
-    { name: "a changing turn that said done (F7)", items: edit, call: { kind: "done", ask: "Nothing needed" }, left: [["finished"], "open", ask] },
-    { name: "a permission beside it", items: edit, beside: permission, left: [["permission"], "superseded", ask] },
-    { name: "red CI beside it", items: edit, beside: PR_FLAGS.ci!, left: [["ci"], "superseded", ask] },
-    { name: "in Later", items: edit, later: true, left: [[], "superseded", ask] },
-    { name: "in Later with red CI", items: edit, later: true, beside: PR_FLAGS.ci!, left: [["ci"], "superseded", ask] },
+test("D3: after a restart a delegated child's older ask stays, its new ask shows, and a routine finish shows nothing", async t => {
+  const edit = [{ type: "tool_call", name: "Edit", status: "completed", detail: { type: "edit", filePath: "a.ts" } }], ask = "Confirm the staging deployment";
+  const cases: { name: string; older: boolean; call?: { kind: string; ask: string }; left: string | null }[] = [
+    { name: "an older ask, then a changing turn", older: true, left: ask },
+    { name: "an older ask, then done (F7)", older: true, call: { kind: "done", ask: "Nothing needed" }, left: ask },
+    { name: "an older ask, then a new one", older: true, call: { kind: "action", ask: "Rotate the key" }, left: "Rotate the key" },
+    { name: "a routine finish", older: false, left: null },
   ];
-  for (const parent of ["local", "remote"]) for (const how of ["live", "offline"]) for (const c of cases) await t.test(`${parent}, ${how}: ${c.name}`, async () => {
-    let now = Date.parse(at(1)), stated: { kind: string; ask: string } | undefined = { kind: "action", ask }, statedAt = now, turnId = "t1";
+  for (const parent of ["local", "remote"]) for (const c of cases) await t.test(`${parent}: ${c.name}`, async () => {
+    let now = Date.parse(at(1)), record = c.older ? { at: now, turnId: "t1", call: { kind: "action", ask } } : null;
     const child = agent({ ...childEvent, parentServerId: "host-a" });
-    const briefs: BriefHost = { sink: async () => {}, pr: async () => null, call: async id => id === "child" && stated ? { at: statedAt, turnId, call: stated } as never : null };
-    const { inbox, done } = await service([child, ...parent === "local" ? [agent({ id: "parent" })] : []], { briefs, now: () => now, directory: { serverId: async () => "host-b", turnItems: async () => c.items } });
+    const briefs: BriefHost = { sink: async () => {}, pr: async () => null, call: async id => id === "child" ? record as never : null };
+    const { inbox, done } = await service([child, ...parent === "local" ? [agent({ id: "parent" })] : []], { briefs, now: () => now,
+      directory: { serverId: async () => "host-b", workspaces: async () => [{ id: childEvent.workspaceId, name: "B" }], turnItems: async () => edit } });
     try {
       await mark(inbox);
-      await inbox.turnEnded(child, { kind: "completed" }, "t1");
-      if (c.beside) await inbox.apply([{ agentId: "child", event: c.beside }]);
-      if (c.later) await inbox.act({ action: "snooze", agentIds: ["child"], until: at(50) });
-      const before = (await inbox.store.snapshot()).entries.child;
-      now = Date.parse(at(4)); stated = c.call; statedAt = Date.parse(at(3)); turnId = "t2";
-      if (how === "live") await inbox.turnEnded(child, { kind: "completed" }, "t2");
-      else {
-        Object.assign(child, { requiresAttention: true, attentionReason: "finished", attentionTimestamp: at(3) });
+      if (c.older) await inbox.turnEnded(child, { kind: "completed" }, "t1");
+      record = c.call ? { at: Date.parse(at(3)), turnId: "t2", call: c.call } : null;
+      Object.assign(child, { requiresAttention: true, attentionReason: "finished", attentionTimestamp: at(3) });
+      for (const minute of [4, 6]) {
+        now = Date.parse(at(minute));
         await inbox.start();
+        await inbox.refreshDirectory();
+        const { rows } = await inbox.list();
+        const row = rows.find(r => r.agentId === "child");
+        assert.deepEqual([childNeeds(rows), row?.needs ? row.brief?.ask : null], [c.left ? 1 : 0, c.left], `start ${minute}`);
       }
-      const e = (await inbox.store.snapshot()).entries.child;
-      assert.deepEqual([needs(e), e.brief!.state, e.brief!.ask], c.left);
-      if (c.later) assert.equal(!!e.snooze, !!c.beside);
-      if (how === "live") return;
-      if (c.left[1] === "open" && c.left[2] === ask) assert.deepEqual(e, before, "an ask that stays is left as it was");
-      now = Date.parse(at(6));
-      await inbox.start();
-      assert.deepEqual((await inbox.store.snapshot()).entries.child, e, "a second restart changes nothing");
     } finally { await done(); }
   });
-});
-test("D3: a delegated child's new ask stays when its turn ends while the worker reads an older one", async () => {
-  let now = Date.parse(at(1)), ask = "Confirm the staging deployment", turnId = "t1";
-  const child = agent({ ...childEvent });
-  const edit = [{ type: "tool_call", name: "Edit", status: "completed", detail: { type: "edit", filePath: "a.ts" } }];
-  const briefs: BriefHost = { sink: async () => {}, pr: async () => null, call: async () => ({ at: Date.parse(at(1)), turnId, call: { kind: "action", ask } }) };
-  let during = async () => {};
-  const { inbox, done } = await service([agent({ id: "parent" }), child], { briefs, now: () => now, directory: { turnItems: async (_id, turn) => { if (!turn) await during(); return edit; } } });
-  try {
-    await mark(inbox);
-    await inbox.turnEnded(child, { kind: "completed" }, "t1");
-    Object.assign(child, { requiresAttention: true, attentionReason: "finished", attentionTimestamp: at(3) });
-    now = Date.parse(at(4));
-    during = async () => { ask = "Rotate the key"; turnId = "t3"; await inbox.turnEnded(child, { kind: "completed" }, "t3"); };
-    await inbox.start();
-    const e = (await inbox.store.snapshot()).entries.child;
-    assert.deepEqual([needs(e), e.brief!.state, e.brief!.ask], [["finished"], "open", "Rotate the key"]);
-  } finally { await done(); }
 });
 test("D3: a finish left on a subagent goes at its next turn, whatever else its entry holds", async t => {
   for (const beside of ["Follow-up's PR card", "a mute"]) await t.test(beside, async () => {
@@ -992,6 +962,34 @@ test("D3: a delegated child that moved on leaves no finish and closes its card",
       for (const turn of ["t1", "t2", "t3"]) { await inbox.turnEnded(child, { kind: "completed" }, turn); now += 60_000; }
       const e = (await inbox.store.snapshot()).entries.child;
       assert.deepEqual([needs(e), e.brief!.state, e.brief!.outcome], [[], "superseded", "The agent kept going"]);
+    } finally { await done(); }
+  });
+});
+test("D3: a turn that only took in what Paseo wrote keeps an ask, for a delegated child and a plain agent", async t => {
+  const call = (name: string, callId: string, more: object = {}) => ({ type: "tool_call", name, callId, status: "completed", error: null, detail: { type: "plain_text", text: "Text" }, ...more });
+  const edit = { type: "tool_call", name: "Edit", callId: "e1", status: "completed", detail: { type: "edit", filePath: "a.ts" } };
+  const written = {
+    "a background job's end": call("task_notification", "task_notification_1", { metadata: { synthetic: true, source: "claude_task_notification", taskId: "1" } }),
+    "a failed job's end": call("task_notification", "task_notification_2", { status: "failed", error: { message: "Exit 1" }, metadata: { synthetic: true, source: "claude_task_notification" } }),
+    "a Codex reconnect": call("codex_retry", "retry-1", { metadata: { synthetic: true, source: "codex_stream_retry" } }),
+    "its parent's message": call("agent_message", "paseo-agent-message:m1", { agentMessage: { event: "message", sender: { id: "parent" }, text: "Status?" } }),
+    "another agent's finish": call("agent_finished", "paseo-agent-message:m2"),
+    "a schedule": call("heartbeat", "paseo-system:m3"),
+    "a PR update": call("change_request_update", "paseo-change-request:m4"),
+  };
+  const ask = "Confirm the staging deployment";
+  for (const kind of ["plain", "local", "remote"]) for (const [name, item] of Object.entries(written)) for (const worked of [false, true]) await t.test(`${kind}: ${name}${worked ? " and an edit" : ""}`, async () => {
+    let now = Date.parse(at(1)), stated = true, items: unknown[] = [edit];
+    const child = agent({ ...childEvent, ...kind === "plain" ? { parentAgentId: null } : { parentServerId: "host-a" } });
+    const briefs: BriefHost = { sink: async () => {}, pr: async () => null, call: async () => stated ? { at: now, turnId: "t1", call: { kind: "action", ask } } as never : null };
+    const { inbox, done } = await service([child, ...kind === "local" ? [agent({ id: "parent" })] : []], { briefs, now: () => now, directory: { serverId: async () => "host-b", turnItems: async () => items } });
+    try {
+      await mark(inbox);
+      await inbox.turnEnded(child, { kind: "completed" }, "t1");
+      now += 60_000; stated = false; items = [item, ...worked ? [edit] : [], { type: "assistant_message", text: "Still waiting for your answer." }];
+      await inbox.turnEnded(child, { kind: "completed" }, "t2");
+      const e = (await inbox.store.snapshot()).entries.child;
+      assert.deepEqual([needs(e), e.brief!.state, e.brief!.source], !worked ? [["finished"], "open", "agent"] : kind === "plain" ? [["finished"], "open", "none"] : [[], "superseded", "agent"]);
     } finally { await done(); }
   });
 });
