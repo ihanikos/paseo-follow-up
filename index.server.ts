@@ -1932,9 +1932,7 @@ export default function contribute(host: PluginServerContext) {
     }
     // "Nobody's on it" is one row per issue: its Remove takes the queue's raise and every Compass ask on it.
     if (issue) {
-      // An ask that names only the key stays while another organization's row still shows it.
-      const shared = !undo && issue.includes("/") && !!(await nobodyOnIt())?.needs.some(n => n.key.toUpperCase() === keyOfRef(issue).toUpperCase() && (n.ref ?? n.key) !== issue);
-      const asks = await compass?.removeIssue(issue, !!undo, shared).catch(() => 0) ?? 0;
+      const asks = await compass?.removeIssue(issue, !!undo, undo || !issue.includes("/") ? [] : (await nobodyOnIt())?.needs).catch(() => 0) ?? 0;
       try { return await linearQueue!.dismissRaise(issue, !!undo); }
       catch (error) { if (asks) return { name: keyOfRef(issue).toUpperCase() }; throw error; }
     }
@@ -3261,7 +3259,7 @@ export default function contribute(host: PluginServerContext) {
     compass: async () => compass && await gate("compass:show") ? compass.suggestions() : [],
     images: imageStore,
     // An issue started from the queue is read on the server that listed it (its link says which); a typed key as before.
-    linear: { list: o => linearIssues.list(o), search: q => linearIssues.search(q), get: async (key, url) => linearIssues.get(key, url ? await linearQueue?.serverOf(key, url) : null) },
+    linear: { list: o => linearIssues.list(o), search: q => linearIssues.search(q), get: async (key, url) => linearIssues.get(key, url ? await linearQueue?.serverOf(key, url) : null), reads: async (key, url) => !!await linearQueue?.serverOf(key, url) },
     github: async (kind, repo, number) => {
       const j = await withGithub({ path: "linked" }, () => githubApi().rest(repo, `repos/${repo}/${kind === "pr" ? "pulls" : "issues"}/${number}`)) as { title?: unknown; body?: unknown; state?: unknown; merged_at?: unknown } | null;
       if (!j || typeof j.title !== "string") return null;

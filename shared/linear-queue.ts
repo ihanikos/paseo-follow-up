@@ -191,8 +191,8 @@ export const queueFileSchema = lazySchema(() => z.object({
   morningDay: z.string().nullable(),
   /** The developer's Linear user id in a file from before several servers were read; `sources` has each one's now. */
   viewer: z.string().nullable().default(null),
-  /** Each Linear server read: when it was last read whole, and the developer's user id there (`get_user me`, read once). */
-  sources: z.record(z.string(), z.object({ at: z.string().nullable(), viewer: z.string().nullable() })).default({}),
+  /** Each Linear server read: when it was last read whole (`since`: when it was first tried, until then), and the developer's user id there (`get_user me`, read once). */
+  sources: z.record(z.string(), z.object({ at: z.string().nullable(), viewer: z.string().nullable(), since: z.string().optional() })).default({}),
   /**
    * Raised-issue Needs-you items the developer dismissed (decision Q8): the issue's key and the raise's sweep time, so
    * a later raise of the same issue comes back. Pruned with the log.
@@ -389,7 +389,7 @@ export function leftCause(issue: (Pick<LinearIssue, "stateType" | "state"> & { a
 }
 
 /** A raise that needs the developer (decision Q8): to Urgent or High, on an issue still in the queue with no workspace. */
-export type RaisedNeed = Pick<QueueChange, "key" | "title" | "url" | "priority" | "priorityBefore" | "due" | "at" | "source">;
+export type RaisedNeed = Pick<QueueChange, "key" | "title" | "url" | "priority" | "priorityBefore" | "due" | "at" | "source"> & { /** Its `issueId`: what dismisses this one and no other issue with its key. */ ref?: string };
 /**
  * Decision Q8: every raise to Urgent or High in the log window, on an issue still in the snapshot with no workspace,
  * that the developer hasn't dismissed since it was raised. A raise taken back, a workspace, or the issue leaving ends it.
@@ -401,7 +401,7 @@ export function raisedNeeds(file: Pick<QueueFile, "log" | "sweeps" | "dismissed"
   return changesSince(file.log, null)
     .filter(c => c.kinds.includes("raised") && (c.priority === 1 || c.priority === 2) && here.has(issueId(c)) && !hasWorkspace(c.key, c.url))
     .filter(c => !file.dismissed.some(d => (d.id ? d.id === issueId(c) : d.key === c.key) && d.at >= c.at))
-    .map(c => ({ key: c.key, title: c.title, url: c.url, ...(c.source ? { source: c.source } : {}), priority: c.priority, priorityBefore: c.priorityBefore, due: c.due, at: c.at }));
+    .map(c => ({ key: c.key, ref: issueId(c), title: c.title, url: c.url, ...(c.source ? { source: c.source } : {}), priority: c.priority, priorityBefore: c.priorityBefore, due: c.due, at: c.at }));
 }
 
 /**

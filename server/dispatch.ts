@@ -64,7 +64,7 @@ export type DispatchDeps = {
    */
   featureGate?: (id: "dispatch:run") => Promise<boolean>;
   store: DispatchStore;
-  linear: { list(o?: { limit?: number; fresh?: boolean }): Promise<LinearList>; /** `url`: the link it was started from; the server whose queue lists that issue reads it. */ get(key: string, url?: string | null): Promise<LinearIssue | null>; search(query: string): Promise<LinearList> };
+  linear: { list(o?: { limit?: number; fresh?: boolean }): Promise<LinearList>; /** `url`: the link it was started from; the server whose queue lists that issue reads it. */ get(key: string, url?: string | null): Promise<LinearIssue | null>; /** Whether a server here lists the link's organization, so `get` asks it. Absent: every link. */ reads?(key: string, url: string): Promise<boolean>; search(query: string): Promise<LinearList> };
   /** A GitHub issue or PR, read in process (server/github-api.ts); null when it can't be read. */
   github?: (kind: "issue" | "pr", repo: string, number: number) => Promise<GithubItem | null>;
   projects(): Promise<DispatchProject[]>;
@@ -172,7 +172,7 @@ export class DispatchService {
     }));
     // Compass's suggestions: never on a search (a search is the developer's own words), and only issues nobody has.
     // New's rows are by key alone: one pick a key, and never another organization's reason on a listed issue.
-    const compass = o.query ? [] : (await this.d.compass?.().catch(() => []) ?? []).filter((x, n, all) => all.findIndex(y => y.key === x.key) === n && linear.issues.every(i => i.key.toUpperCase() !== x.key || mayBeSame(i, x))).map(x => ({ key: x.key, title: x.title, url: x.url, reason: x.reason, source: x.source, note: x.note, urgent: x.urgent }));
+    const compass = o.query ? [] : (await this.d.compass?.().catch(() => []) ?? []).filter(x => linear.issues.every(i => i.key.toUpperCase() !== x.key || mayBeSame(i, x))).filter((x, n, all) => all.findIndex(y => y.key === x.key) === n).map(x => ({ key: x.key, title: x.title, url: x.url, reason: x.reason, source: x.source, note: x.note, urgent: x.urgent }));
     return { linear, routes, taken: linear.issues.filter(i => routes[i.key]?.existing).map(i => i.key), recent: recentRecords(file.records, 3).map(r => this.view(r)), compass };
   }
   records(): Promise<DispatchRecord[]> { return this.d.store.read().then(f => recentRecords(f.records, RECORDS_MAX).map(r => this.view(r))); }
@@ -194,7 +194,8 @@ export class DispatchService {
       const issue = await this.d.linear.get(source.key, source.url).catch(() => undefined);
       // Its key may be new (moved to another team); its organization is the link's.
       if (issue && same({ ...issue, key: source.key })) return linearSource(issue);
-      if (issue === null) return { ...source, read: false, state: "Not found in Linear" };
+      // Another organization's server says nothing about a link: only one that lists the link's own can.
+      if (issue === null && (!source.url || await (this.d.linear.reads?.(source.key, source.url).catch(() => false) ?? true))) return { ...source, read: false, state: "Not found in Linear" };
       // Linear couldn't be read: the open list's row (already cached by the dialog) still gives the title.
       const listed = (await this.d.linear.list({ limit: LIST_SHOWN }).catch(() => null))?.issues.find(same);
       return listed ? { ...linearSource(listed), read: false } : source;

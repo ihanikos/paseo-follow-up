@@ -15,7 +15,7 @@
    servers' reads came to, so turned on
    again it brings back no old raise (every one off: an empty queue, never the old snapshot, and AI priority says off),
    a server's first whole read is never news, and an issue leaves only when its own server was read to the end. A
-   server under a new name on the same account (the developer's user id there) carries its issues on. Retry shows its
+   server under a new name on the same account (the developer's user id there) carries its issues on, also when its first read there fails. Retry shows its
    own server's new read, never an older sweep's error. What names an organization is only about its issue: a lookup
    or a link never takes another one's, and Remove on one ENG-42 leaves the Compass asks on the other. A workspace
    whose link names the organization has that organization's ENG-42 only (`holderOf`, invariant 95), its PRs on that
@@ -32,5 +32,7 @@
    an old dismissal that names only the key never goes with one organization's. A link an agent only mentions
    never says whose a branch's key is. A link removes and keeps out only its own organization's issue, a Compass ask
    supersedes only an ask on the same organization's issue, and a PR's branch key opens an issue only when one
-   organization can be meant. 2026-12, issue #1228: with two organizations behind one MCPProxy, the order it listed
+   organization can be meant. Whose issue it is comes from a link alone, never from a server's name in a `ref`: what
+   another organization's server, title, raise or removal says is not about it, and one that takes another's place takes
+   nothing of it. 2026-12, issue #1228: with two organizations behind one MCPProxy, the order it listed
    them in decided whose urgent issues reached the brief. Guarded by `tests/linear-sources.test.ts`.

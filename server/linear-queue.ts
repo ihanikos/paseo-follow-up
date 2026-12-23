@@ -170,6 +170,8 @@ export class LinearQueue {
     const started = this.now();
     const at = new Date(started).toISOString();
     const [settings, file] = await Promise.all([this.settings(), this.read()]);
+    // One never read whole is counted from when it was first tried.
+    const heard = (s: string) => started - Date.parse(file.sources[s].at ?? file.sources[s].since ?? "1970") <= QUEUE.logDays * 86_400_000;
     let walks: Walk[] = [], down: string[] = [], gone: string[] = [], absent: string[] = [], none = false, unread = false, error: string | null = null, allowed: (server: string) => boolean = () => true;
     try {
       const named = await this.d.linear.servers?.();
@@ -179,7 +181,7 @@ export class LinearQueue {
       // from the host, or not heard from for as long as the log is kept.
       absent = Object.keys(file.sources).filter(s => !servers.includes(s));
       const off = gone = absent.filter(s => !allowed(s));
-      const recent = absent.filter(s => !off.includes(s) && started - Date.parse(file.sources[s].at ?? "1970") <= QUEUE.logDays * 86_400_000);
+      const recent = absent.filter(s => !off.includes(s) && heard(s));
       down = recent.length ? await this.d.linear.configured?.(recent) ?? recent : [];
       gone = absent.filter(s => !down.includes(s));
       // No server is left to answer for any issue: the queue empties, never yesterday's snapshot of what was turned off.
@@ -198,18 +200,26 @@ export class LinearQueue {
     await identify(w => absent.length > 0 || w.issues.some(i => i.creatorId));
     // A server that is gone and one that is here on the same account are one connection (renamed, or two to one account):
     // the one that is here has its issues. No account known: a server first read whole now, listing its organization
-    // (never for one turned off).
+    // (never for one turned off). One removed while a new server's first read hasn't said whose it is may be that one:
+    // it counts as down, not gone, until that read.
     const before = file.sweeps.find(s => s.complete) ?? null;
     const moved = new Map<string, string>();
     for (const s of absent) {
       const me = file.sources[s].viewer, had = orgsOf(Object.values(before?.issues ?? {}).filter(i => i.source === s));
+      const maybe = !allowed(s) ? [] : walks.filter(w => w.server && !file.sources[w.server]?.at && !(me && viewers.get(w.server)));
       const to = walks.find(w => w.server && me && viewers.get(w.server) === me)
-        ?? (!allowed(s) ? undefined : walks.find(w => w.server && w.whole && !file.sources[w.server] && !(me && viewers.get(w.server)) && [...orgsOf(w.issues)].some(o => had.has(o))));
+        ?? maybe.find(w => w.whole && [...orgsOf(w.issues)].some(o => had.has(o)));
       if (to) moved.set(s, to.server!);
+      else if (!down.includes(s) && heard(s) && maybe.some(w => !w.whole)) down.push(s);
     }
     down = down.filter(s => !moved.has(s));
-    gone = gone.filter(s => !moved.has(s));
-    const rehome = <T extends { source?: string | null }>(i: T): T => i.source && moved.has(i.source) ? { ...i, source: moved.get(i.source)! } : i;
+    gone = gone.filter(s => !moved.has(s) && !down.includes(s));
+    // An issue goes by its server's new name, or by another server that lists it when its own is gone.
+    const listed = new Map(walks.flatMap(w => w.issues).map(i => [issueId(i), i.source]));
+    const rehome = <T extends Pick<QueueIssue, "key" | "url"> & { source?: string | null }>(i: T): T => {
+      const to = i.source && (moved.get(i.source) ?? (gone.includes(i.source) ? listed.get(issueId(i)) : null));
+      return to ? { ...i, source: to } : i;
+    };
     // Which servers are on or still set up decides what stays, whatever this sweep's reads came to: a server that is
     // gone takes its issues and their changes out of every snapshot kept, and a moved one's go by its new name.
     const here = (i: QueueIssue) => !i.source || !gone.includes(i.source);
@@ -231,7 +241,7 @@ export class LinearQueue {
       // A failed sweep keeps the last complete snapshot; the status says which one is showing.
       await this.d.store.mutate(f => {
         // Off is remembered (a host that lists only what's on can't say so), its reads aren't.
-        if (none) { f.sweeps = []; f.log = []; f.sources = Object.fromEntries(gone.filter(s => !allowed(s)).map(s => [s, { at: null, viewer: f.sources[s]?.viewer ?? null }])); }
+        if (none) { f.sweeps = []; f.log = []; f.sources = Object.fromEntries(gone.filter(s => !allowed(s)).map(s => [s, { at: null, viewer: f.sources[s]?.viewer ?? null, since: at }])); }
         else leave(f);
         f.last = { at, trigger, ok: false, complete: false, pages, reads, durationMs: this.now() - started, error, total: 0, sources };
       });
@@ -294,7 +304,8 @@ export class LinearQueue {
       for (const s of moved.keys()) delete f.sources[s];
       for (const w of walks) {
         const viewer = viewers.get(w.server) ?? null;
-        if (w.server) f.sources[w.server] = { at: w.whole ? at : readAt(w.server), viewer }; else f.viewer = viewer;
+        const read = w.whole ? at : readAt(w.server);
+        if (w.server) f.sources[w.server] = { at: read, viewer, ...(read ? {} : { since: file.sources[w.server]?.since ?? at }) }; else f.viewer = viewer;
       }
       if (entries.length || f.log.some(e => started - Date.parse(e.at) > QUEUE.logDays * 86_400_000)) f.log = [...pruneLog(f.log, started), ...entries];
       f.dismissed = f.dismissed.filter(d => started - Date.parse(d.at) <= QUEUE.logDays * 86_400_000);

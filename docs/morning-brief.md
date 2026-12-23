@@ -28,7 +28,7 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
     else on one that lists its organization (`serverOf`); a typed key still goes to the first server. An answer from
     another organization than the link's or the issue's is not used (`mayBeSame`).
   - **Compass's asks:** a note that links its issue (its source or its quote) is about that organization's, so it shows
-    on that row and only that row's Remove clears it. One that names only a key shows on each row with that key, and
+    on that row and only that row's Remove clears it (on a row with no link, only while its own organization has no row). One that names only a key shows on each row with that key, and
     goes with the last of them. Beside asks that link their issue it is an ask on each of those issues, never an entry
     of its own. One ask stands per issue, urgent first, then the soonest, then the strongest: `suggestions`
     (`shared/nobody.ts`) settles that once for Needs you, New, Dispatch's `{why}` and the Since block. Undo brings back what that row's own Remove took (`compass.json` `removed`'s `by`). A
@@ -36,14 +36,15 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
   - **One server fails:** the others refresh, and its issues stay as they were last read whole, never as "left". The
     sweep says it is partial and names the server; Settings → Sources shows each server's own read. A server the host
     stops listing is treated the same while it is still set up there (`SourceDirectory.configured`), for at most
-    `QUEUE.logDays`. Turned off or removed, its issues go without a line each, and so do their changes and raises (one on an
+    `QUEUE.logDays` (one never read whole: from its first try, `since`). Turned off or removed, its issues go without a line each, and so do their changes and raises (one on an
     issue another server lists stays), in the first sweep that knows it is gone, also when the others fail or are cut off; with every server off, the queue is empty
     and AI priority reads Linear as off (`SourceOffError`), not failed. A server's first whole read is where its changes start, so its issues aren't
     all "new", and until then an issue its cut-off pages stop showing isn't "left".
   - **Renamed:** the developer's user id on a server says which account it is. A server that is gone and one that is
     listed on the same account are one connection, so its issues and their history go on under the new name (the MCP
     endpoint can't say a name was removed, only which ones answer). With no user id known, a server read whole for the
-    first time that lists the same organization is taken for it.
+    first time that lists the same organization is taken for it. Until a new name's first read says so, the old name
+    counts as down, not removed, so a failed first read loses nothing.
   - **Retry** in Settings → Sources starts a new sweep, after any that is running, and shows that server's own result
     (`LinearQueue.retry`).
   - **Finding them:** a discovery older than `MISS_REDISCOVER_MS` is asked again before a sweep (not on the agent

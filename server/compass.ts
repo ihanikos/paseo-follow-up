@@ -726,18 +726,33 @@ export class Compass {
     return { name };
   }
 
-  /** "Nobody's on it" Remove on an issue: every live Compass note on it stops suggesting it (the queue's raise is the queue's).
-   * `ref`: its key, or `<organization>/<key>` for one organization's: another's asks stay, and so does one that names only
-   * the key while another row with that key shows it (`shared`). Undo brings back what that row's own Remove took. */
-  async removeIssue(ref: string, undo: boolean, shared = false): Promise<number> {
+  /**
+   * "Nobody's on it" Remove on an issue: every live Compass note on it stops suggesting it (the queue's raise is the queue's).
+   * `ref`: its key, for every issue with it, or the row's `ref` for that row's own: an ask goes with its organization's
+   * row, and one that another of the `rows` shows too stays. Undo brings back what that row's Remove took (`by`).
+   * Returns how many asks are on it, or for Undo how many came back.
+   */
+  async removeIssue(ref: string, undo: boolean, rows: readonly { key: string; url: string | null; ref?: string }[] = []): Promise<number> {
     const file = await this.d.store.read();
-    const at = ref.lastIndexOf("/"), org = at < 0 ? null : ref.slice(0, at).toLowerCase(), k = ref.slice(at + 1).toUpperCase();
-    const known = org !== null ? (await this.d.issues?.().catch(() => null))?.get(k)?.url ?? null : null;
-    const on = (n: CompassNote) => { const its = issueOrg(noteIssueUrl(n) ?? known); return its ? its === org : !shared; };
-    const ids = (file.notes as CompassNote[]).filter(n => n.state === "live" && n.match.issue?.toUpperCase() === k && (org === null || on(n))).map(n => n.id);
+    const at = ref.lastIndexOf("/"), prefix = at < 0 ? null : ref.slice(0, at).toLowerCase(), k = ref.slice(at + 1).toUpperCase();
+    const notes = (file.notes as CompassNote[]).filter(n => n.state === "live" && n.match.issue?.toUpperCase() === k);
+    if (undo) {
+      const back = new Set(file.removed.filter(r => {
+        const n = notes.find(n => n.id === r.note), its = n && issueOrg(noteIssueUrl(n));
+        return !!n && (prefix === null || (r.by?.includes("/") ? r.by.toLowerCase() === ref.toLowerCase() : !its || its === prefix));
+      }).map(r => r.note));
+      if (back.size) { await this.d.store.mutate(f => { f.removed = f.removed.filter(r => !back.has(r.note)); }); this.d.onChange?.(); }
+      return back.size;
+    }
+    // Whose row it is says its link: a row with none goes by its server's name, which is no organization.
+    const row = rows.find(r => (r.ref ?? r.key) === ref), org = row ? issueOrg(row.url) : prefix;
+    const others = rows.filter(r => r !== row && r.key.toUpperCase() === k).map(r => issueOrg(r.url));
+    const known = prefix !== null ? (await this.d.issues?.().catch(() => null))?.get(k)?.url ?? null : null;
+    const on = (n: CompassNote) => { const its = issueOrg(noteIssueUrl(n) ?? known); return its && (org || !row) ? its === org : !others.some(o => !o || !its || o === its); };
+    const ids = notes.filter(n => prefix === null || on(n)).map(n => n.id);
     if (!ids.length) return 0;
     const when = new Date(this.now()).toISOString();
-    await this.d.store.mutate(f => { f.removed = undo ? f.removed.filter(r => !ids.includes(r.note) || org !== null && !!r.by?.includes("/") && r.by !== ref) : [...f.removed, ...ids.filter(id => !f.removed.some(r => r.note === id)).map(note => ({ note, at: when, by: ref }))].slice(-COMPASS.removed); });
+    await this.d.store.mutate(f => { f.removed = [...f.removed, ...ids.filter(id => !f.removed.some(r => r.note === id)).map(note => ({ note, at: when, by: ref }))].slice(-COMPASS.removed); });
     this.d.onChange?.();
     return ids.length;
   }

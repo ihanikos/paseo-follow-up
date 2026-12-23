@@ -124,7 +124,7 @@ export type ItemInput = Pick<LinkedItem, "key" | "kind" | "url"> & Partial<Pick<
 const stated = (i: { key: string; url: string | null; byLink?: boolean }) => ({ key: i.key, url: i.byLink ? i.url : null });
 /** Whether a removal keeps a mention out: the same key, and not another organization's issue than the one removed. */
 export const keepsOut = (e: WorkspaceLinks["excluded"][number], m: { key: string; url: string | null }) => e.key === m.key && mayBeSame({ key: e.key, url: e.url ?? null }, m);
-export type UpsertResult = { ok: true; item: LinkedItem; created: boolean } | { ok: false; reason: "excluded" | "cap" };
+export type UpsertResult = { ok: true; item: LinkedItem; created: boolean } | { ok: false; reason: "excluded" | "cap" | /** Another organization's issue has its key here and stays. */ "other" };
 
 /**
  * Adds or refreshes one item. The same key from another origin merges into one record: fields fill in, and a more
@@ -132,7 +132,7 @@ export type UpsertResult = { ok: true; item: LinkedItem; created: boolean } | { 
  * developer adds it by hand, which clears the exclusion; a removed link keeps out only its own organization's issue.
  * Past the cap the oldest extracted item makes room; registered, manual and derived items are never evicted silently,
  * so adding past the cap with none to evict is refused. One item a key: of two organizations' issues with it, a link
- * beats what a key alone found, then the more trusted or later one stands, and nothing of the other's is mixed in.
+ * beats what a key alone found, then the more trusted or later one stands: the other is refused, or replaced whole.
  */
 export function upsertItem(ws: WorkspaceLinks, input: ItemInput, now: number): UpsertResult {
   const at = new Date(now).toISOString();
@@ -140,11 +140,13 @@ export function upsertItem(ws: WorkspaceLinks, input: ItemInput, now: number): U
   else if (ws.excluded.some(e => keepsOut(e, stated(input)))) return { ok: false, reason: "excluded" };
   const prior = ws.items.find(i => i.key === input.key);
   if (prior) {
-    const upgrade = TRUST[input.origin] > TRUST[prior.origin];
-    if (!mayBeSame(prior, input)) {
-      if (prior.byLink && (!input.byLink || TRUST[input.origin] < TRUST[prior.origin])) { prior.lastSeen = at; return { ok: true, item: prior, created: false }; }
-      prior.title = prior.status = prior.statusTone = prior.checkedAt = null;
+    const other = !mayBeSame(prior, input);
+    if (other) {
+      if (prior.byLink && (!input.byLink || TRUST[input.origin] < TRUST[prior.origin])) return { ok: false, reason: "other" };
+      prior.title = prior.status = prior.statusTone = prior.checkedAt = prior.by = prior.why = null;
+      prior.origin = input.origin; prior.firstSeen = at;
     }
+    const upgrade = TRUST[input.origin] > TRUST[prior.origin];
     if (input.url && input.byLink) prior.byLink = true;
     prior.url = input.url ?? prior.url;
     prior.title = (input.origin === "extracted" ? prior.title ?? input.title : input.title ?? prior.title) ?? null;
@@ -153,7 +155,7 @@ export function upsertItem(ws: WorkspaceLinks, input: ItemInput, now: number): U
     if (upgrade) { prior.origin = input.origin; prior.by = input.by ?? prior.by; prior.why = input.why ?? prior.why; }
     else { prior.why ??= input.why ?? null; prior.by ??= input.by ?? null; }
     prior.lastSeen = at;
-    return { ok: true, item: prior, created: false };
+    return { ok: true, item: prior, created: other };
   }
   if (ws.items.length >= LIMITS.items) {
     const evictable = ws.items.filter(i => i.origin === "extracted").sort((a, b) => a.lastSeen.localeCompare(b.lastSeen))[0];
@@ -250,15 +252,14 @@ export function setTeams(file: LinkedFile, keys: string[], now: number): void {
   for (const ws of Object.values(file.workspaces)) ws.candidates = ws.candidates.filter(c => c.url || keys.includes(teamOf(c.key)));
 }
 
-/** Up to `max` candidates due for a Linear check, oldest first. Nothing while the team list is unknown; weak ones wait for a second sighting. */
+/** Up to `max` candidates due for a Linear check, oldest first. No key while the team list is unknown (a link isn't held to it); weak ones wait for a second sighting. */
 export function dueChecks(file: LinkedFile, now: number, max: number = LIMITS.checksPerDrain): { workspaceId: string; key: string; url?: string }[] {
-  if (!file.teams) return [];
   const due: { workspaceId: string; key: string; url?: string; firstSeen: string }[] = [];
   const seen = new Set<string>();
   for (const [workspaceId, ws] of Object.entries(file.workspaces)) for (const c of ws.candidates) {
     if (c.retryAt && Date.parse(c.retryAt) > now) continue;
     if (!c.strong && c.seen < 2) continue;
-    if (!c.url && !file.teams.keys.includes(teamOf(c.key))) continue;
+    if (!c.url && !file.teams?.keys.includes(teamOf(c.key))) continue;
     due.push({ workspaceId, key: c.key, ...(c.url ? { url: c.url } : {}), firstSeen: c.firstSeen });
   }
   // One check an issue. A link's comes before its key's: the key's answer is the first server's, and settles what waits on it.
@@ -396,7 +397,9 @@ export function linkedView(workspaceId: string, ws: WorkspaceLinks | undefined, 
     const c = classifyLink(url, true);
     if (!c || c.kind === "pr" || stored.excluded.some(e => keepsOut(e, c))) return;
     const prior = items.find(i => i.key === c.key);
-    if (prior) { prior.title ??= title; if (origin === "spec") prior.spec = true; return; }
+    // One row a key: of two organizations' issues with it the spec's shows, else the stored one.
+    if (prior && c.kind === "linear" && !mayBeSame(prior, c)) { if (origin !== "spec") return; items.splice(items.indexOf(prior), 1); }
+    else if (prior) { prior.title ??= title; if (origin === "spec") prior.spec = true; return; }
     const when = at ?? new Date(0).toISOString();
     items.push({ ...linkedItemSchema.parse({ key: c.key, kind: c.kind, url: c.url ?? url, title, origin, by, firstSeen: when, lastSeen: when, ...(c.kind === "linear" ? { byLink: true } : {}) }), spec: origin === "spec" });
   };
