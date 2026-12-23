@@ -120,15 +120,19 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   daemon confirms the parent is absent and the two known host IDs differ.
   - **Looking the parent up** (`agent(id, "parent")`, `server/inbox-directory.ts`): a parent the agent list lacks (a
     helper, an archived one, one on another host) is asked for once per full directory read, eight at a time. An alert
-    waits `PARENT_LOOKUP_MS` (2 s) at most, counted from the request, so children of one hung parent wait together.
+    waits `PARENT_LOOKUP_MS` (2 s) at most, a hung agent list included, counted from the request, so children of one
+    hung parent wait together. The list looks parents up the same way, so it and the turns agree.
     With no answer the child stands on its own: a finish may show for a while, an alert never waits or disappears. An
     alert it raised that way (a permission, a failure, a pause or its own open ask) stays the child's (`delegatedFrom`
     its parent) when the parent turns out to share its workspace: until it is handled, the child is its own root for
     turns, permissions and pauses (`holdsOwnAlert`, `shared/inbox.ts`), so its next turn or answer clears it. Then its
-    parent reports for it again. A permission leaves whichever entry holds it (`reportsTo`), and a pause is flagged once
-    whichever entry it was on.
+    parent reports for it again. An answered permission leaves every entry of the workspace that holds it, and a pause is
+    flagged once whichever entry it was on. Reconciliation never clears a permission on a guess: while the list lacks a
+    parent in between (`reportsTo`), an agent whose prompts are unknown holds the row back.
   - **A subagent's own PR** (red CI, threads, reviewers, merged or closed) flags the subagent's row. The subagent's
     turns don't settle that flag, so it never moves them: its parent still reports its failures, permissions and pauses.
+    Beside an alert it holds, a subagent has no other row (`hasOwnRow`), and a finish left on its entry goes when its
+    next turn starts.
   - **An archived parent on this host** reports for nobody (`inboxParent`). Paseo archives an agent's children with it,
     but a prompt brings back only the child it is sent to. That child then stands on its own, like an agent the developer
     started, even with a live agent above the archived one.

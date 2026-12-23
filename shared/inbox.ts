@@ -723,8 +723,11 @@ const TURN_REASONS: readonly Reason[] = ["permission", ...RUN_STATE_REASONS];
 export const holdsOwnAlert = (e: Pick<Entry, "needs" | "brief" | "goneAt"> | undefined): boolean =>
   !!e?.needs && !e.goneAt && (e.needs.reasons.some(r => TURN_REASONS.includes(r.reason))
     || e.needs.reasons.some(r => r.reason === "finished") && e.brief?.source === "agent" && briefAsks(e.brief, e));
-/** The entries an agent's permission may be recorded on: its own and every agent it reports to in its workspace, a
- * parent the list lacks included. Which one it was depends on what was known about the parents at that moment. */
+/** Whether a subagent has a row of its own: only for an alert it holds, or a flag about its PR. */
+export const hasOwnRow = (e: Pick<Entry, "needs" | "brief" | "goneAt"> | undefined): boolean =>
+  holdsOwnAlert(e) || !!e?.needs?.reasons.some(r => r.reason !== "finished" && !TURN_REASONS.includes(r.reason));
+/** The agents one's permission may be recorded on, as far as the list knows: its own and every agent it reports to in its
+ * workspace. A parent the list lacks ends the chain and is included, so a caller can tell the chain is incomplete. */
 export function reportsTo(agent: InboxAgent, byId: ReadonlyMap<string, InboxAgent>): Set<string> {
   const ids = new Set([agent.id]);
   for (let at = agent; at.parentAgentId && !ids.has(at.parentAgentId);) {

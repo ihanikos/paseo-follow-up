@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { pickBrief } from "../shared/brief";
 import { wakeLabel, compareNeeds, displayReason, newEntry, nextAfter, quietFinish, reduce, replay, rowTitle, sectionRows, StaleSignOff, stateOf, type Entry, type InboxEvent, type InboxRow } from "../shared/inbox";
 import { classify, fileSources, latestPrompt, type Sources } from "../server/inbox-classifier";
 import { followUpEvents, Inbox, REVISION, type AgentInfo, type BriefHost, type Directory, type GuardPause } from "../server/inbox";
@@ -641,6 +642,106 @@ test("D3: a permission stays while Paseo shows it, even when a parent between ca
     leaf.pendingPermissionIds = [];
     await inbox.reconcilePermissions();
     assert.deepEqual(await rows(), []);
+  } finally { await done(); }
+});
+test("D3: the list reads an unlisted local parent as turns do, without a host label", async t => {
+  for (const [name, workspaceId] of [["another workspace", "helpers"], ["the same workspace", "workspace-b"]] as const) await t.test(name, async () => {
+    const child = raw("child", "workspace-b", { "paseo.parent-agent-id": "parent" });
+    const { inbox, done } = await makeInbox("host-b", [{ agent: child }], () => ({ ...raw("parent", workspaceId), background: true }));
+    try {
+      await inbox.store.mutate(s => { s.entries.child = { ...newEntry("child"), lastTomMessageAt: T0 }; });
+      const root = await inbox.root(childEvent);
+      await inbox.turnEnded(childEvent, { kind: "completed" }, "routine");
+      const { rows } = await inbox.list();
+      if (workspaceId === "helpers") { assert.equal(root.delegated, true); assert.deepEqual(rows.map(r => r.delegatedFrom), ["parent"]); }
+      else assert.deepEqual([root.rootId, rows], ["parent", []]);
+      assert.equal(childNeeds(rows), 0);
+    } finally { await done(); }
+  });
+});
+test("D3: a parent lookup answers in time when Paseo's agent list fails or hangs", async t => {
+  for (const list of ["fails", "hangs"]) await t.test(list, async () => {
+    const client = { fetchAgents: () => list === "fails" ? Promise.reject(new Error("Unavailable")) : never(), fetchWorkspaces: async () => ({ entries: [], pageInfo: { hasMore: false } }), listProjects: async () => ({ projects: [] }), fetchAgent: never } as unknown as Daemon;
+    const connect: typeof withDaemon = async work => work(client);
+    const directory = daemonDirectory(new DaemonDirectory(connect), connect, undefined, 40);
+    const late = new Promise(resolve => setTimeout(resolve, 1_000, "late"));
+    assert.equal(await Promise.race([directory.agent("parent", "parent").catch(() => "unanswered"), late]), "unanswered");
+  });
+});
+// A helper between the two: Paseo's list leaves it out, so the list alone can't tell whom the leaf reports to.
+async function behindHelper(leaf: Partial<AgentInfo>) {
+  const clock = { now: Date.parse(at(1)) };
+  const child = agent({ id: "leaf", parentAgentId: "helper", ...leaf });
+  const result = await unlisted([agent({ id: "main", pendingPermissionIds: [] }), agent({ id: "helper", parentAgentId: "main", background: true }), child], { now: () => clock.now });
+  return { ...result, leaf: child, later: () => { clock.now += 31_000; } };
+}
+test("D3: an answered permission leaves the main agent at once when its agent behind a helper has its own row", async t => {
+  for (const answered of ["by its event", "with no event"]) await t.test(answered, async () => {
+    const { inbox, leaf, rows, later, done } = await behindHelper({ pendingPermissionIds: ["p"] });
+    try {
+      await inbox.permissionRequested(leaf, { id: "p", title: "Push?" });
+      await inbox.apply([{ agentId: "leaf", event: { type: "crash", detail: "Failed" } }]);
+      leaf.pendingPermissionIds = [];
+      if (answered === "by its event") await inbox.permissionResolved(leaf, "p"); else { later(); await inbox.reconcilePermissions(); }
+      assert.deepEqual(await rows(), [["leaf", "error"]]);
+      assert.deepEqual(inbox.pendingPermissions(), []);
+    } finally { await done(); }
+  });
+});
+test("D3: a permission stays while the prompts of an agent behind a helper are unknown or open", async t => {
+  await t.test("unknown", async () => {
+    const { inbox, leaf, rows, later, done } = await behindHelper({ pendingPermissionIds: null });
+    try {
+      await inbox.permissionRequested(leaf, { id: "p", title: "Push?" });
+      later(); await inbox.reconcilePermissions();
+      assert.deepEqual(await rows(), [["main", "permission"]]);
+    } finally { await done(); }
+  });
+  await t.test("up when the worker started", async () => {
+    const { inbox, leaf, rows, later, done } = await behindHelper({ pendingPermissionIds: ["p"] });
+    try {
+      await inbox.apply([{ agentId: "main", event: { type: "permission", requestId: "import", detail: "Waiting for your answer" } }]);
+      later(); await inbox.reconcilePermissions();
+      assert.deepEqual(await rows(), [["main", "permission"]]);
+      leaf.pendingPermissionIds = [];
+      await inbox.reconcilePermissions();
+      assert.deepEqual(await rows(), []);
+    } finally { await done(); }
+  });
+  for (const answered of ["by its event", "with no event"]) await t.test(`one of two answered ${answered}`, async () => {
+    const { inbox, leaf, rows, later, done } = await behindHelper({ pendingPermissionIds: ["p", "q"] });
+    try {
+      for (const id of ["p", "q"]) await inbox.permissionRequested(leaf, { id, title: id });
+      leaf.pendingPermissionIds = ["q"];
+      if (answered === "by its event") await inbox.permissionResolved(leaf, "p"); else { later(); await inbox.reconcilePermissions(); }
+      assert.deepEqual(await rows(), [["main", "permission"]]);
+      assert.deepEqual(inbox.pendingPermissions(), ["main"]);
+    } finally { await done(); }
+  });
+});
+test("D3: a subagent has a row exactly when its own entry holds an alert or a PR flag", async () => {
+  const sub = agent({ id: "sub", parentAgentId: "main" });
+  const { inbox, rows, done } = await unlisted([agent({ id: "main" }), sub], { briefs: { sink: async () => {}, pr: async () => null, call: async () => null } });
+  try {
+    // A finish, then a failure, recorded before its parent answered; a restart while it runs drops the failure's flag.
+    await inbox.apply([{ agentId: "sub", event: { type: "reconcile", detail: "Finished" } },
+      { agentId: "sub", event: { type: "crash", detail: "Failed" }, brief: (_prev, next, now) => ({ type: "create", id: "b", turnId: null, content: pickBrief({ error: { message: "Failed" } }), flagged: true, seq: next.seq, questionIds: [], workspaceId: "w1" }) }]);
+    assert.deepEqual(await rows(), [["sub", "finished", "error"]]);
+    await inbox.store.mutate(s => { s.entries.sub.needs = { ...s.entries.sub.needs!, reasons: s.entries.sub.needs!.reasons.filter(r => r.reason !== "error") }; });
+    assert.equal((await inbox.root(sub)).rootId, "main");
+    assert.deepEqual(await rows(), []);
+    await inbox.apply([{ agentId: "sub", event: PR_FLAGS.ci }]);
+    assert.deepEqual(await rows(), [["sub", "finished", "ci"]]);
+  } finally { await done(); }
+});
+test("D3: an ask the developer answered leaves nothing on the child when its next turn starts", async () => {
+  const briefs: BriefHost = { sink: async () => {}, pr: async () => null, call: async () => ({ at: Date.parse(at(1)), turnId: "t1", call: { kind: "action", ask: "Confirm the staging deployment" } }) };
+  const { inbox, event, rows, done } = await lateParent((inbox, c) => inbox.turnEnded(c, { kind: "completed" }, "t1"), { briefs });
+  try {
+    await inbox.apply([{ agentId: "child", event: PR_FLAGS.pr_merged }]);
+    await inbox.briefAction("child", { briefId: (await inbox.store.snapshot()).entries.child.brief!.id, move: "done" });
+    await inbox.turnStarted(event, "t2");
+    assert.deepEqual(await rows(), [["child", "pr_merged"]]);
   } finally { await done(); }
 });
 test("D3: a child brought back from the archive loses its old failure when it runs, and its parent reports the next one", async () => {

@@ -40,29 +40,32 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
     const rows = await shared.read();
     return { agents: rows.agents.map(row => info(row.agent as Snapshot)), workspaces: rows.workspaces.filter(w => !w.archivingAt).map(w => ({ id: w.id, name: w.name })) };
   };
+  const inTime = <T>(work: Promise<T>) => withDeadline(work, parentMs, "Paseo didn't answer about a parent agent in time");
+  const find = async (id: string, purpose?: "parent"): Promise<AgentInfo | null> => {
+    const rows = await shared.read().catch(() => null);
+    const known = shared.cached(id);
+    if (known) return info(known as Snapshot);
+    const fetch = () => connect(async client => { const agent = await shared.live(client, id); return agent ? info(agent as Snapshot) : null; });
+    if (purpose !== "parent" || !rows) return fetch();
+    let reads = parents.get(rows);
+    if (!reads) parents.set(rows, reads = new Map());
+    const asked = reads.get(id);
+    if (asked) return asked;
+    // Counted from the request, not from each caller: a hung parent holds its children up once, together. The late
+    // answer replaces the timeout, and a failed request is asked again.
+    const read = fetch();
+    const answer = inTime(read);
+    reads.set(id, answer);
+    read.then(() => reads.set(id, read), () => reads.delete(id));
+    return answer;
+  };
   return {
     serverId: localServerId,
     agents: async () => (await all()).agents,
     workspaces: async () => (await all()).workspaces,
     status(id) { const known = shared.cached(id); return known ? liveStatus(known as Snapshot) : null; },
-    async agent(id, purpose) {
-      const rows = await shared.read().catch(() => null);
-      const known = shared.cached(id);
-      if (known) return info(known as Snapshot);
-      const fetch = () => connect(async client => { const agent = await shared.live(client, id); return agent ? info(agent as Snapshot) : null; });
-      if (purpose !== "parent" || !rows) return fetch();
-      let reads = parents.get(rows);
-      if (!reads) parents.set(rows, reads = new Map());
-      const asked = reads.get(id);
-      if (asked) return asked;
-      // Counted from the request, not from each caller: a hung parent holds its children up once, together. The late
-      // answer replaces the timeout, and a failed request is asked again.
-      const read = fetch();
-      const answer = withDeadline(read, parentMs, "Paseo didn't answer about a parent agent in time");
-      reads.set(id, answer);
-      read.then(() => reads.set(id, read), () => reads.delete(id));
-      return answer;
-    },
+    // The whole parent lookup is bounded, the agent list it reads first included.
+    agent: (id, purpose) => purpose === "parent" ? inTime(find(id, purpose)) : find(id),
     turnItems(id, turnId) {
       const key = `${id}:${turnId ?? ""}`;
       const known = turnReads.get(key);

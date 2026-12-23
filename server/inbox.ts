@@ -16,7 +16,7 @@ import { deepFreeze } from "./store";
 import { copyOnAccess, detach, peek, type Changes } from "./cow";
 import { z } from "zod";
 import { countStates } from "../shared/agent-tree";
-import { AGENT_TREE_MAX, besideAlert, holdsOwnAlert, inboxParent, quietFinish, reportsTo, type InboxAgent, type AgentTreeNode, type SubagentCounts } from "../shared/inbox";
+import { AGENT_TREE_MAX, besideAlert, holdsOwnAlert, hasOwnRow, inboxParent, reportsTo, type InboxAgent, type AgentTreeNode, type SubagentCounts } from "../shared/inbox";
 import { finishedAgent } from "../shared/finished";
 import { BRIEF_ORIGINS_MAX, briefOriginSchema, emptyInbox, entrySchema, expired, inboxStateSchema, newEntry, reduce, StaleSignOff, type Entry, type InboxEvent, type InboxRow, type InboxState, type Reason, liveFlag, withoutRunState, FACT_REASONS, endedPrs, prEndEvent, reviewersBriefPr, markNotified, notifiedBefore, prNotice, pruneNotified } from "../shared/inbox";
 import type { State as FollowState, Workspace as FollowWorkspace } from "../shared/model";
@@ -398,8 +398,8 @@ export class Inbox {
   private directoryRefresh: Promise<void> | null = null;
   /** How long the first list (no snapshot yet) waits for Paseo's directory before answering "still loading". */
   firstListMs = 300;
-  /** The list alone can omit a local parent. Confirm a possible foreign launch during refresh, never
-   * on the path that draws the rows. A local row always takes precedence over the host label. */
+  /** The list alone can omit a local parent. Look it up as `root` does, during refresh, never on the path that draws
+   * the rows. A local row always takes precedence over the host label. */
   private async directorySnapshot() {
     const [agents, workspaces] = await Promise.all([this.o.directory.agents(), this.o.directory.workspaces()]);
     const byId = new Map(agents.map(a => [a.id, a]));
@@ -407,7 +407,7 @@ export class Inbox {
     await eachAtOnce(agents, async a => {
       if (!a.parentAgentId || a.archivedAt) return;
       const parent = byId.get(a.parentAgentId);
-      parents.set(a.id, !parent && a.parentServerId ? (await this.lookupParent(a)).kind : inboxParent(a, parent));
+      parents.set(a.id, parent ? inboxParent(a, parent) : (await this.lookupParent(a)).kind);
     });
     return { agents, workspaces, parents };
   }
@@ -601,7 +601,13 @@ export class Inbox {
     // A turn runs only once Paseo has unarchived the agent, so its start reopens an archived row (shared/reopen.ts).
     await this.apply(await this.reopening(agent.id, true));
     const root = await this.root(current);
-    if (root.subagent) return;
+    if (root.subagent) {
+      // A finish left on its own entry (its parent resolved late, or its ask was answered since) is over: the parent
+      // reports from here on.
+      if ((await this.store.snapshot()).entries[agent.id]?.needs?.reasons.some(r => r.reason === "finished"))
+        await this.apply([{ agentId: agent.id, event: { type: "turn_end", outcome: "completed", detail: "", quiet: true, done: true } }]);
+      return;
+    }
     const at = this.now();
     this.turns.set(agent.id, { turnId: turnId ?? null, at });
     const items = await (this.o.directory.turnStart?.(agent.id) ?? this.o.directory.tail(agent.id, 20)).catch(() => []);
@@ -738,14 +744,19 @@ export class Inbox {
     this.resolved.add(key);
     const pending = this.grace.get(key);
     if (pending) { clearTimeout(pending.timer); this.grace.delete(key); pending.done(); return; }
-    // The root now may not be the one it was recorded on, so it leaves every entry that holds it.
+    // The root now may not be the one it was recorded on, so it leaves every entry of the workspace that holds it.
     const { rootId } = await this.root(agent);
-    const agents = await this.o.directory.agents().catch(() => []);
+    const here = (await this.o.directory.agents().catch(() => [])).filter(a => a.workspaceId === agent.workspaceId && a.id !== agent.id);
     const { entries } = await this.store.snapshot();
-    const holders = [...reportsTo(agent, new Map(agents.map(a => [a.id, a])))]
+    const holders = [agent, ...here].map(a => a.id)
       .filter(id => id !== rootId && entries[id]?.needs?.reasons.some(r => r.dedupeKey === `permission:${requestId}`));
-    for (const id of [rootId, ...holders]) this.pending.delete(id);
-    await this.apply([rootId, ...holders].map(agentId => ({ agentId, event: { type: "permission_resolved", requestId } })));
+    await this.clearPermissions([rootId, ...holders].map(agentId => ({ agentId, requestId })));
+  }
+  /** Clears answered prompts; an entry that holds another one stays in `pending`. */
+  private async clearPermissions(answered: { agentId: string; requestId: string }[]): Promise<void> {
+    await this.apply(answered.map(({ agentId, requestId }) => ({ agentId, event: { type: "permission_resolved", requestId } })));
+    const { entries } = await this.store.snapshot();
+    for (const { agentId } of answered) if (!entries[agentId]?.needs?.reasons.some(r => r.reason === "permission")) this.pending.delete(agentId);
   }
 
   /**
@@ -763,20 +774,18 @@ export class Inbox {
     if (!open.length) return;
     const agents = await this.o.directory.agents();
     const byId = new Map(agents.map(a => [a.id, a]));
-    const events: { agentId: string; event: InboxEvent }[] = [];
+    const answered: { agentId: string; requestId: string }[] = [];
     for (const { rootId, requestId } of open) {
       if (!byId.has(rootId)) continue;
-      // The list can lack a parent between the two (a helper), so a prompt any agent of the workspace shows is still open.
-      if (agents.some(a => a.workspaceId === byId.get(rootId)!.workspaceId && a.pendingPermissionIds?.includes(requestId))) continue;
-      const family = agents.filter(a => reportsTo(a, byId).has(rootId));
-      if (family.some(a => !Array.isArray(a.pendingPermissionIds))) continue;
-      const showing = family.flatMap(a => a.pendingPermissionIds!);
+      const here = agents.filter(a => a.workspaceId === byId.get(rootId)!.workspaceId);
+      if (here.some(a => a.pendingPermissionIds?.includes(requestId))) continue;
+      // A chain that ends in a parent the list lacks (a helper) may lead to this root, so it holds the row back too.
+      const family = here.filter(a => [...reportsTo(a, byId)].some(id => id === rootId || !byId.has(id)));
       // "import" stands for whatever prompt was up when the worker started; it clears once none is.
-      if (requestId === "import" && showing.length) continue;
-      events.push({ agentId: rootId, event: { type: "permission_resolved", requestId } });
-      if (!showing.length) this.pending.delete(rootId);
+      if (family.some(a => !a.pendingPermissionIds || requestId === "import" && a.pendingPermissionIds.length)) continue;
+      answered.push({ agentId: rootId, requestId });
     }
-    await this.apply(events);
+    if (answered.length) await this.clearPermissions(answered);
   }
 
   /** Root agents with a permission prompt showing, for the Stop-hook nudge to skip (R2). */
@@ -1442,9 +1451,7 @@ export class Inbox {
     for (const a of agents) {
       if (a.archivedAt) continue;
       const kind = parents.get(a.id);
-      // A subagent has a row only for what its own entry holds: a PR flag, or an alert no parent could take (holdsOwnAlert).
-      const e = state.entries[a.id];
-      if (kind === "subagent" && (!e?.needs || quietFinish({ agentId: a.id, needs: e.needs, brief: e.brief, delegatedFrom: a.parentAgentId }, null))) continue;
+      if (kind === "subagent" && !hasOwnRow(state.entries[a.id])) continue;
       roots.set(a.id, { agent: this.withLiveStatus(a), delegatedFrom: kind === "independent" || !kind ? null : a.parentAgentId });
     }
     const rootsPer = new Map<string, number>();

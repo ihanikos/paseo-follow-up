@@ -18,7 +18,7 @@ import { decodeLastKnown, encodeLastKnown } from "./last-known";
 import { answerMessage, chatPick, duplicateOpenQuestions, findTaskCover, isOpen, isOther, pointedQuestions, TASK_DONE, taskCardsFor, taskNeed, turnQuestions, parseAnswerMessage, parseAnswersMessage } from "./questions";
 import { BRIEF_KINDS, BRIEF_STATES, askExpired, briefAnswer, briefAnswers, briefAsks, briefStep, pickBrief, quietDone, reviewersBriefPr, shouldReopen, shownBrief, stillAsked, selectsFirst, pickedCount, sendBar, type Brief } from "./brief";
 import { workspaceHeadline, sayNew, repeatsRow, flagHeadline, HEADLINE_WORD, FYI_KEYS, isAsk } from "./headline";
-import { endedPrs, finishOutlived, flagFate, holdsOwnAlert, inboxParent, reportsTo, inboxRowSchema, newEntry, prEndEvent, REASONS, reduce, subagentsOf, type InboxEvent, type InboxRow } from "./inbox";
+import { endedPrs, finishOutlived, flagFate, hasOwnRow, holdsOwnAlert, inboxParent, reportsTo, inboxRowSchema, newEntry, prEndEvent, REASONS, reduce, subagentsOf, type InboxEvent, type InboxRow } from "./inbox";
 import { blockedOnDeveloper, completionCheck, liveWorkingTask, summary, type Pr } from "./model";
 import { isDismissedNeed, liveLine, liveNeedItems, needsYou, needsYouShown, reviewersAskStands, type NeedItem } from "./attention";
 import { alertLive, alertNeedKey } from "./alerts";
@@ -125,8 +125,10 @@ export const INVARIANTS: Invariant[] = [
       if (!holdsOwnAlert(failed) || !holdsOwnAlert(reduce(newEntry("child"), { type: "permission", requestId: "p", detail: "" }, at))) return "a child's unhandled alert went to its parent";
       if (holdsOwnAlert(reduce(failed, { type: "message", from: "automation" }, at))) return "a handled alert kept the child apart from its parent";
       if (holdsOwnAlert(reduce(newEntry("child"), { type: "reconcile", detail: "" }, at))) return "a finish alone kept the child apart from its parent";
+      if (hasOwnRow(reduce(newEntry("child"), { type: "reconcile", detail: "" }, at)) || !hasOwnRow(failed)) return "a subagent's row didn't follow the alert it holds";
       for (const pr of [{ type: "ci", detail: "", dedupeKey: "acme/app#1:checks:a" }, { type: "review", detail: "", dedupeKey: "acme/app#1:threads:a" }, { type: "reviewers", detail: "", dedupeKey: "acme/app#1:reviewers", prKey: "acme/app#1", url: null, names: [] }, { type: "pr_closed", detail: "", dedupeKey: "acme/app#1:merged", prKey: "acme/app#1", merged: true }] satisfies InboxEvent[]) {
         if (holdsOwnAlert(reduce(newEntry("child"), pr, at))) return `a PR flag (${pr.type}) took a subagent's turns from its parent`;
+        if (!hasOwnRow(reduce(newEntry("child"), pr, at))) return `a subagent's own PR flag (${pr.type}) lost its row`;
         if (!holdsOwnAlert(reduce(failed, pr, at))) return `a PR flag (${pr.type}) hid that the child holds its own failure`;
       }
       if (holdsOwnAlert(reduce(failed, { type: "archive" }, at))) return "an archived entry, which takes no flag, kept its agent's alerts from the parent";
