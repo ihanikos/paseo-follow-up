@@ -24,8 +24,13 @@
    preview, the row and the merge icon never call a PR "Blocked" for a merge state nobody has: UNKNOWN, none or one
    Follow-up doesn't know reads "Merge status unknown" (`mergeUnknown`), and "Checking merge status" with a spinner
    only in the pane's head while a read that brings that row is out (never another host's, nor GitHub's while its limit
-   holds that row, `githubHeld`, nor over a held press's line). BEHIND names the base ("Behind main"), in the row as in
-   the head, unless a review it needs comes first; a reviewer nobody requires doesn't hide it. A real blocker says its known reason (`blockReason`: the review, or a
+   holds that row, `githubHeld`, nor over a held press's line). BEHIND names the base ("Behind main"), in the row,
+   the narrow row and the head alike (`behindOnly`), before running checks, a reviewer nobody requires and who may
+   merge; a conflict, a failed or cancelled check, changes asked, a required review and, in a stack's row, the PR below
+   it come first. For the developer's own open PR outside a stack and a queue, with no change request, the row and the
+   head otherwise differ only where the table in `tests/pr-merge-status.test.ts` lists it (`ON_PURPOSE`): the row says how far the PR is (running checks, the reviewer asked, the failed check's name), the head
+   who acts or what the forge says ("Waits on its maintainers", "Review required", the block or that it is unknown). The
+   icon and its hover say the merge state alone. A real blocker says its known reason (`blockReason`: the review, or a
    required check cancelled), else that GitHub gives none, never a guessed rule and never a failed or running check,
    which may be optional. An unexplained blocker keeps its mark in the row (`blockedBy`, "Required checks or rules")
    and an unknown one has none, so a row from a host on an older version reads the same (an older GitLab row with no

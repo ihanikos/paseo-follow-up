@@ -513,14 +513,13 @@ export function wordOf(p: InboxPr, section: SectionId, parent: InboxPr | null, n
   if (p.checks.state === "failed") return { text: `Checks failed${p.checks.failedNames[0] ? `: ${p.checks.failedNames[0]}` : ""}`, tone: "danger" };
   if (p.checks.state !== "running" && p.checks.cancelledNames?.length) return { text: `Check cancelled: ${p.checks.cancelledNames[0]}`, tone: "warning" };
   if (parent) return { text: `Waits on ${refOf(parent.repo, parent.number)}`, tone: "muted" };
+  const merge = mergeGlyph(p);
+  if (behindOnly(p)) return { text: merge.words, tone: merge.tone };
   if (p.decision === "approved" && p.checks.state === "running") return { text: "Approved · checks running", tone: "approved" };
   if (p.checks.state === "running") return { text: "Checks running", tone: "muted" };
   if (!p.canMerge && p.decision === "approved") return { text: "Waits on maintainers", tone: "muted" };
   if (p.decision === "changes" && p.answered) return { text: waitingOnWords(reviewerOf(p, "changes") ?? ""), tone: "muted" };
   const waiting = p.reviewers.filter(r => r.state === "waiting").map(firstName);
-  const merge = mergeGlyph(p);
-  // As the head: with no review required, only its base holds it (up to date it would be Ready), whoever was asked.
-  if (behindOnly(p)) return { text: merge.words, tone: merge.tone };
   const why = waiting.length ? `Waiting on ${waiting.slice(0, 2).join(", ")}` : blockReason(p);
   if (why || p.decision === "required" || p.mergeable === "clean") return { text: why ?? "Waiting on review", tone: "muted" };
   return { text: merge.words, tone: merge.tone };
@@ -787,8 +786,11 @@ const blockedByOf = (p: InboxPr) => p.blockedBy ?? (p.mergeable === "blocked" &&
  * row as every version sends it: a real blocker carries `blockedBy` (on an older GitLab host, unless `blockedByOf` says). `mergeable` stays "blocked", so nothing offers a merge.
  */
 export const mergeUnknown = (p: InboxPr) => p.mergeable === "blocked" && !blockedByOf(p);
-/** Behind its base, and no review it still needs comes first: what the row and the head say. */
-const behindOnly = (p: InboxPr) => p.mergeable === "behind" && p.decision !== "required";
+/**
+ * Behind its base with no review in the way: only an update of the branch moves it on, so the row and the head both say
+ * so, before running checks (an update runs them again), a reviewer nobody requires and who may merge.
+ */
+const behindOnly = (p: InboxPr) => p.mergeable === "behind" && (p.decision === "approved" || p.decision === "none");
 /** GitHub's limit holds this PR's row until the reset: a read that is out asks GitLab only and brings nothing new for it. */
 export function githubHeld(v: Pick<PrInboxView, "waitUntil" | "waits">, key: string, now: number): boolean {
   const until = v.waits ? v.waits[key] : isGithubRepo(repoOfKey(key)) ? v.waitUntil : null;
@@ -1107,11 +1109,10 @@ export function mergeState(r: Row, now = Date.now(), refreshing = false): { text
   if (p.checks.state === "failed") return { text: `${p.checks.failed} check${p.checks.failed === 1 ? "" : "s"} failed`, tone: "danger" };
   if (p.checks.state !== "running" && p.checks.cancelledNames?.length) return { text: `${p.checks.cancelledNames.length} check${p.checks.cancelledNames.length === 1 ? "" : "s"} cancelled`, tone: "warning" };
   if (p.decision === "changes") return p.answered ? { text: waitingOnWords(reviewerOf(p, "changes") ?? ""), tone: "muted" } : { text: reviewWords(p, r.me), tone: "warning" };
-  if (!p.canMerge) return { text: "Waits on its maintainers", tone: "muted" };
-  if (reviewBlocks(p)) return { text: reviewWords(p, r.me), tone: "muted" };
-  // Behind its base, said as the merge icon says it; a review it still needs comes first (below).
   const merge = mergeGlyph(p);
   if (behindOnly(p)) return { text: merge.words, tone: merge.tone };
+  if (!p.canMerge) return { text: "Waits on its maintainers", tone: "muted" };
+  if (reviewBlocks(p)) return { text: reviewWords(p, r.me), tone: "muted" };
   const why = blockReason(p);
   if (why) return { text: why, tone: "muted" };
   if (p.checks.state === "running") return { text: "Checks running", tone: "muted" };
