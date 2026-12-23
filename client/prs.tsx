@@ -77,7 +77,7 @@ import { startEvent, type ReviewEvent, type ReviewView } from "../shared/pr-revi
 /** Kept here too for tests that import it from the page (tests/pr-copy-line.test.ts). */
 export { CodeText } from "./pr-detail";
 import {
-  BATCH_ACTIONS, queueMoving, tagsPr, ago, age, batchOf, forgeActs, buildInbox, inboxInputOf, drawnSections, searchInbox, sectionAsks, countLine, mergeState, narrowWord, isUndoAction, outcomeButton, outcomeOver, outcomeWord, pageColumns, pageOffered, prKey, readFailedEmpty, PREVIEW, railItems, railPill, refusedLine,
+  BATCH_ACTIONS, queueMoving, tagsPr, ago, age, githubHeld, batchOf, forgeActs, buildInbox, inboxInputOf, drawnSections, searchInbox, sectionAsks, countLine, mergeState, narrowWord, isUndoAction, outcomeButton, outcomeOver, outcomeWord, pageColumns, pageOffered, prKey, readFailedEmpty, PREVIEW, railItems, railPill, refusedLine,
   editLink,
   rowLabel, CUSTOM_MAX, SORTS, statusGlyphs, type Action, type BatchKind, type Column, type Glyph, type Inbox, type InboxPr,
   type Outcome, type PageNoun, type PrDetail, type PrInboxView, type PrSections, type Row, type Section, type SectionPref, type Tone,
@@ -502,7 +502,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
     openMenu: (key, anchor, returnTo, keyboard) => setMenu({ key, anchor: compact ? null : anchor, returnTo, keyboard }),
     picking, setPicking, startReview: toReview.length ? { count: toReview.length, open: startReview } : null,
     refresh: () => { refresh(); void cache.invalidateQueries({ queryKey: ["follow-up", "pr-detail"] }); }, refreshing: refreshing || !!v?.reading,
-    rowReading: key => refreshing || query.keptReading || !!v?.reading && (!v.readingKeys || v.readingKeys.includes(key)),
+    rowReading: key => !(v && githubHeld(v, key, now)) && (refreshing || query.keptReading || !!v?.reading && (!v.readingKeys || v.readingKeys.includes(key))),
     pickReviewers: (key, reviewers, remember, kind = "reviewers") => {
       setPicking(null);
       const repo = parsePrKey(key)?.repo;

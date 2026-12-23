@@ -735,7 +735,7 @@ const BLOCKED_BY: Record<string, string> = {
   not_approved: "Needs review", requested_changes: "Changes requested", discussions_not_resolved: "Unresolved threads",
   ci_must_pass: "Pipeline must pass", blocked_status: "Blocked by another merge request", jira_association_missing: "Required checks or rules",
   ci_still_running: "Pipeline running", merge_request_blocked: "Blocked by another merge request", status_checks_must_pass: "Status checks must pass", external_status_checks: "Status checks must pass",
-  security_policy_violations: "Security policy violations", policies_denied: "Security policy violations", security_policy_pipeline_check: "Security policy pipeline must pass", commits_status: "No commits to merge",
+  security_policy_violations: "Security policy violations", policies_denied: "Security policy violations", security_policy_pipeline_check: "Security policy pipeline must pass", commits_status: "Source branch is missing or has no commits",
   merge_time: "Scheduled to merge later", locked_paths: "Locked paths", locked_lfs_files: "Locked LFS files", title_regex: "Title doesn't match the required format",
 };
 const msOf = (s: unknown) => typeof s === "string" ? Date.parse(s) || 0 : 0;
