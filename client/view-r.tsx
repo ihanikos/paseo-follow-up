@@ -1,5 +1,5 @@
 import { workspaceKey } from "./keys";
-import { pressLink, usePrLink } from "./pr-link";
+import { pressBeside, usePrLink } from "./pr-link";
 import { carriesBriefWords } from "../shared/one-ask";
 import { prGlyph } from "../shared/pr-glyph";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -933,7 +933,7 @@ function Reader(props: ReaderProps) {
       const pinned = !!i && res.pinned.includes(i) && i !== res.detectedSpec;
       body = open.kind === "link" ? <>{head(i?.spec ? "FileText" : "Link", c.foreground, (i ? resName(i, w.mainAgentId) : "Resource"), i ? resourceWho(i, pinned, w.mainAgentId) : null)}
         {!!i?.why && <RichText selectable style={[t.body, { color: c.foregroundMuted, marginBottom: 8 }]}>{i.why}</RichText>}
-        {i && <LinkLine theme={theme} compact={compact} glyph={i.spec ? "FileText" : `kind:${i.kind}`} title={resName(i, w.mainAgentId)} url={i.url ?? i.key} onPress={e => i.url && pressLink(i.url, () => openLinkQuietly(i.url!, { workspaceId: w.id }), e)} />}
+        {i && <LinkLine theme={theme} compact={compact} glyph={i.spec ? "FileText" : `kind:${i.kind}`} title={resName(i, w.mainAgentId)} url={i.url ?? i.key} onPress={e => i.url && pressBeside(i.url, () => openLinkQuietly(i.url!, { workspaceId: w.id }), e)} />}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
           {i && (pinned ? <Button theme={theme} compact={compact} kind="secondary" icon="PinOff" title="Unpin" accessibilityLabel={`Unpin ${resName(i, w.mainAgentId)}`} onPress={() => pin.unpin(i)} />
             : <Button theme={theme} compact={compact} kind="secondary" icon="Pin" title="Pin" accessibilityLabel={`Pin ${resName(i, w.mainAgentId)}`} onPress={() => pin.pin(i)} />)}
@@ -941,7 +941,7 @@ function Reader(props: ReaderProps) {
         </View></>
       : <>{head("Search", c.foreground, "Found", "Links seen in the work. Pin the ones that matter.")}
         {res.found.map(x => <View key={x.key} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-          <View style={{ flex: 1, minWidth: 0 }}><LinkLine theme={theme} compact={compact} glyph={x.spec ? "FileText" : `kind:${x.kind}`} title={resName(x, w.mainAgentId)} url={x.url ?? x.key} onPress={e => x.url && pressLink(x.url, () => openLinkQuietly(x.url!, { workspaceId: w.id }), e)} /></View>
+          <View style={{ flex: 1, minWidth: 0 }}><LinkLine theme={theme} compact={compact} glyph={x.spec ? "FileText" : `kind:${x.kind}`} title={resName(x, w.mainAgentId)} url={x.url ?? x.key} onPress={e => x.url && pressBeside(x.url, () => openLinkQuietly(x.url!, { workspaceId: w.id }), e)} /></View>
           <IconButton icon="Pin" label={`Pin ${resName(x, w.mainAgentId)}`} onPress={() => pin.pin(x)} theme={theme} compact={compact} />
         </View>)}</>;
       break;
@@ -1603,7 +1603,7 @@ function BoardBand(p: BoardProps & { asks: number }) {
     {o.spec && <Text style={[t.small, { color: c.foreground, fontWeight: "600" }]}>Spec</Text>}
     <RichText plain numberOfLines={1} style={[t.small, { flexShrink: 1, color: o.muted ? c.foregroundMuted : c.foreground }]}>{label}</RichText>
   </Pressable>;
-  const openRes = (i: LinkedViewItem) => (e?: unknown) => i.url ? pressLink(i.url, () => openLinkQuietly(i.url!, { workspaceId: w.id }), e) : onPick({ kind: "link", key: i.key });
+  const openRes = (i: LinkedViewItem) => (e?: unknown) => i.url ? pressBeside(i.url, () => openLinkQuietly(i.url!, { workspaceId: w.id }), e) : onPick({ kind: "link", key: i.key });
   const shown = items.slice(0, CHIPS);
   const more = items.length - shown.length;
   return <View testID="follow-up-board-band" style={{ gap: compact ? 8 : 10, maxWidth: 1100 }}>

@@ -5,7 +5,7 @@
 // and the way to fix it. Every brief item's evidence is a link that opens in one click.
 import { useState, type ReactNode } from "react";
 import { useRoutedRpc } from "./fleet";
-import { pressLink } from "./pr-link";
+import { pressBeside } from "./pr-link";
 import { View } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -186,7 +186,7 @@ export function EvidenceLinks({ theme, compact, items, now, timeZone }: { theme:
       const face = sourceFace(e.source);
       const when = agoWords(e.at, now, timeZone);
       // Evidence always has a link (the model drops one without): one click opens it in its source.
-      return <Pressable key={`${e.label}:${i}`} accessibilityRole="link" accessibilityLabel={`Open ${e.label} in ${face.name}${when ? `, ${when}` : ""}`} disabled={!e.url} onPress={at => e.url && pressLink(e.url, () => openLinkQuietly(e.url!), at)}
+      return <Pressable key={`${e.label}:${i}`} accessibilityRole="link" accessibilityLabel={`Open ${e.label} in ${face.name}${when ? `, ${when}` : ""}`} disabled={!e.url} onPress={at => e.url && pressBeside(e.url, () => openLinkQuietly(e.url!), at)}
         // Never wider than its column: the name stays whole, the time gives way first (the label says both).
         style={(s: Hover) => ({ flexDirection: "row", alignItems: "center", gap: 5, height: compact ? 32 : 22, maxWidth: "100%", paddingHorizontal: 7, borderRadius: 6, borderWidth: 1, borderColor: s.hovered ? c.foregroundMuted : c.border, backgroundColor: s.hovered ? c.surface1 : c.surface0 })}>
         <SourceMark theme={theme} face={face} size={11} color={c.foregroundMuted} />

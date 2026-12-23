@@ -1,5 +1,6 @@
 // --only pr-in-place: a specific PR opens beside what the developer was reading, and closing it changes nothing there
-// (invariant `a-pr-opens-beside-its-context`).
+// (invariant `a-pr-opens-beside-its-context`), once Display `enable_pr_beside` is on. Off, the default, is shot first: the
+// same press goes to the Pull requests page.
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { homeRow, openHomeRow } from "../ui-home.mjs";
@@ -49,7 +50,7 @@ const place = page => page.evaluate(() => {
 });
 
 async function prInPlaceShots({ shoot, call, seeded, out }) {
-  const { PHONE, openChat, openHome } = kit;
+  const { PHONE, actPlanned, openChat, openHome } = kit;
   const results = [];
   const { workspaceId: wid, agentId } = seeded.workspaces.find(w => w.key === "ip-window");
   const questionOpen = async () => (await call("follow.get", { workspaceId: wid })).workspace.questions.some(q => q.title === "Retry for 24 or 72 hours?" && !q.answer && !q.closed);
@@ -70,6 +71,19 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
     await visible(page.locator('textarea[aria-label*="nswer"]')).fill("72 hours, but only if");
   };
   const SHORT = { width: 1440, height: 620 };
+  const turn = on => actPlanned(call, agentId, "set_display", { values: { enable_pr_beside: on } });
+
+  // As installed: the About link goes to the Pull requests page, whose Back returns.
+  await shoot("pr-in-place-default", { width: 1440, height: 900 }, "light", async page => {
+    await reach(page, { width: 1440, height: 900 });
+    const from = (await place(page)).path;
+    await about(page).click(); await visible(page.getByTestId("follow-up-pr-pane")).waitFor({ timeout: 60_000 });
+    check((await place(page)).path !== from && !await page.getByTestId("follow-up-pr-panel").count(), "the default opened a panel instead of the Pull requests page");
+    await page.goBack(); await about(page).waitFor({ timeout: 30_000 });
+    check((await place(page)).path === from, "Back from the page did not return to Home");
+    results.push({ shot: "default", ok: true });
+  }, { noWide: true });
+  await turn(true);
 
   await shoot("pr-in-place-about", SHORT, "light", async page => {
     page.keepFocus = true;
@@ -138,6 +152,44 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
     check((await place(page)).path === before.path && !await panelOf(page).isVisible(), "Back from the full page did not return to Home");
     await about(page).click(); await panelOf(page).waitFor(); await page.waitForTimeout(1200);
     results.push({ shot: "replace", ok: true });
+  }, { noWide: true });
+
+  // Reading on beside the PR: a scroll made with the wheel while it is open is the developer's, and every way out keeps it.
+  await shoot("pr-in-place-scrolled", SHORT, "light", async page => {
+    page.keepFocus = true;
+    await reach(page, SHORT);
+    const ways = { Esc: () => page.keyboard.press("Escape"), Close: () => panelOf(page).getByRole("button", { name: `Close pull request #${PR}` }).click(), Back: () => page.goBack() };
+    for (const [how, leave] of Object.entries(ways)) {
+      await about(page).scrollIntoViewIfNeeded(); await page.waitForTimeout(300);
+      await about(page).click(); await panelOf(page).getByText(`example/app #${PR}`).first().waitFor(); await page.waitForTimeout(600);
+      const start = (await place(page)).scrolls, b = await about(page).boundingBox();
+      await page.mouse.move(b.x + 5, b.y + 5);
+      await page.mouse.wheel(0, 90); await page.waitForTimeout(500);
+      let read = (await place(page)).scrolls;
+      if (JSON.stringify(read) === JSON.stringify(start)) { await page.mouse.wheel(0, -90); await page.waitForTimeout(500); read = (await place(page)).scrolls; }
+      check(JSON.stringify(read) !== JSON.stringify(start), `${how}: the wheel moved nothing beside the panel`);
+      await leave(); await panelOf(page).waitFor({ state: "hidden" }); await page.waitForTimeout(500);
+      const after = (await place(page)).scrolls;
+      check(JSON.stringify(after) === JSON.stringify(read), `${how} undid the scroll: ${JSON.stringify({ start, read, after })}`);
+    }
+    results.push({ shot: "scrolled", ok: true });
+  }, { noWide: true });
+
+  // Leaving Home with the PR open: the screen the router opens stays, and its Back is Home again.
+  await shoot("pr-in-place-leave", WIDE, "light", async page => {
+    page.keepFocus = true;
+    await reach(page, WIDE);
+    const from = (await place(page)).path;
+    await about(page).click(); await panelOf(page).waitFor(); await page.waitForTimeout(500);
+    await page.keyboard.press("Control+k"); await page.keyboard.type("Follow-up: pull requests");
+    await page.getByText(/^Follow-up: pull requests/i).filter({ visible: true }).first().waitFor(); await page.keyboard.press("Enter");
+    await page.waitForFunction(at => location.pathname !== at, from, { timeout: 30_000 });
+    const to = (await place(page)).path; await page.waitForTimeout(1500);
+    check((await place(page)).path === to, `leaving was undone: ${to} went back to ${(await place(page)).path}`);
+    check(!await panelOf(page).isVisible(), "the panel came along to the next screen");
+    await page.goBack(); await about(page).waitFor({ timeout: 30_000 });
+    check((await place(page)).path === from, "Back after leaving did not return to Home");
+    results.push({ shot: "leave", ok: true });
   }, { noWide: true });
 
   await shoot("pr-in-place-2000", { width: 2000, height: 1100 }, "light", async page => {

@@ -5,7 +5,7 @@ import { english, type Tr } from "../shared/i18n";
 // the worker wrote, the same one `daily_message` returns.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useRoutedRpc } from "./fleet";
-import { pressLink } from "./pr-link";
+import { pressBeside } from "./pr-link";
 import { View } from "react-native";
 import { type PluginClientContext, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
@@ -164,7 +164,7 @@ function ActionRow({ theme, compact, a, first, navigation, onRow, evidence }: { 
 }
 
 /** A link the message carries: a PR opens beside the message, anything else in the browser. */
-const openTold = (url: string, e?: unknown) => pressLink(url, () => openLinkQuietly(url), e);
+const openTold = (url: string, e?: unknown) => pressBeside(url, () => openLinkQuietly(url), e);
 const faceOf = (e: Evidence) => sourceFace(e.source);
 
 /** Where a line goes: its Home row, Dispatch on its issue, or its link. */

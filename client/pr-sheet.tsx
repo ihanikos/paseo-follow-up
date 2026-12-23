@@ -1,7 +1,7 @@
 import { checksState } from "../shared/pr-status";
 import { prGlyph } from "../shared/pr-glyph";
 import { openLinkQuietly } from "./open-link";
-import { View } from "react-native";
+import { View, useWindowDimensions } from "react-native";
 import { Text } from "./text";
 import { useText } from "./i18n";
 import { Icon, Modal, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
@@ -17,11 +17,13 @@ import { prTone } from "../shared/pr-tone";
 import { Button, Chip, IconButton, errorText, text, useNow, type Theme } from "./kit";
 import { PrControls } from "./pr-controls";
 import { AddCheckToRepairs, RerunChecksButton } from "./check-actions";
-import { DialogFrame } from "./dialog-frame";
+import { DialogFrame, WideDialog } from "./dialog-frame";
+import { prSheetFacts, prSheetWidth } from "../shared/dialog-fit";
 import { usePanelSlot, closePanel } from "./pr-panel";
 import { STABLE_GUTTER } from "./scroll-gutter";
 import { toneColor } from "./theme";
 import { useFeatureOn } from "./features";
+import { usePrsBeside } from "./display-store";
 import { openPrPage } from "./pr-link";
 import { DetailFacts, Disc, PrDetailBody, useDescription } from "./pr-detail";
 import { sheetReviewers, type PrDetail as PrDetailRead } from "../shared/pr-inbox";
@@ -126,8 +128,8 @@ function PrLinks({ workspace: w, pr, theme, compact, onLeave }: { workspace: Wor
 }
 
 /**
- * Everything about one PR of a workspace, with its merge and reviewer controls: the panel beside the view on desktop
- * (`a-pr-opens-beside-its-context`, client/pr-panel.tsx), a sheet on phones. Its body is the Pull requests page's PR
+ * Everything about one PR of a workspace, with its merge and reviewer controls. A sheet on phones, a dialog on desktop, or
+ * there the panel beside the view when the developer chose it (`a-pr-opens-beside-its-context`, client/pr-panel.tsx). Its body is the Pull requests page's PR
  * detail (invariant 377, `one-pr-detail`): the workspace's facts and controls in the facts slot, then the description,
  * conversation and files, read only while it is open and the Pull requests feature is on.
  */
@@ -137,7 +139,7 @@ export function PrSheet({ workspace: w, prKey, intent, theme, compact, browserRe
   const tone = pr ? prTone(pr) : "unknown";
   const title = pr ? `${changeNoun([pr.repo]).One} ${refOf(pr.repo, pr.number)}` : "Pull request";
   const icon = <Icon name={prGlyph(pr?.snapshot)} size={18} color={toneColor(c, tone)} />;
-  const beside = usePanelSlot(pr?.key ?? null, title, ({ onClose: close }) => pr && <View style={{ flex: 1, minHeight: 0 }}>
+  const beside = usePanelSlot(usePrsBeside() ? pr?.key ?? null : null, title, ({ onClose: close }) => pr && <View style={{ flex: 1, minHeight: 0 }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 16, paddingRight: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: c.border }}>
       {icon}
       <Text role="heading" numberOfLines={1} style={{ flex: 1, minWidth: 0, color: c.foreground, fontSize: 14, fontWeight: "600" }}>{title}</Text>
@@ -150,7 +152,16 @@ export function PrSheet({ workspace: w, prKey, intent, theme, compact, browserRe
       <PrLinks workspace={w} pr={pr} theme={theme} compact={false} onLeave={onClose} />
     </View>
   </View>, onClose);
+  // A large screen draws the sheet wider than the host's dialog, so its facts stand beside the reading (prSheetWidth).
+  const win = useWindowDimensions();
   if (beside) return null;
+  const wide = compact ? null : prSheetWidth(win.width);
+  if (wide) return <WideDialog theme={theme} title={title} icon={icon} open={!!pr} onClose={onClose} width={wide} contentContainerStyle={{ padding: 20, gap: 14 }}
+    footer={pr && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 12, borderTopWidth: 1, borderTopColor: c.border, marginHorizontal: 20, paddingBottom: 20 }}>
+      <PrLinks workspace={w} pr={pr} theme={theme} compact={false} onLeave={onClose} />
+    </View>}>
+    {pr && <SheetBody key={pr.key} workspace={w} pr={pr} intent={intent} theme={theme} compact={false} browserReady={browserReady} factsWidth={prSheetFacts(wide)} />}
+  </WideDialog>;
   return <Modal title={title} icon={icon} open={!!pr} onOpenChange={next => { if (!next) onClose(); }}>
     {/* The links stay under the body in a short window (invariant 43, DialogFrame). */}
     <DialogFrame compact={compact} contentContainerStyle={{ padding: compact ? 16 : 20, gap: compact ? 16 : 14 }} footer={pr && <>
@@ -165,7 +176,7 @@ export function PrSheet({ workspace: w, prKey, intent, theme, compact, browserRe
 }
 
 /** The open sheet's body: mounted only while the sheet shows a PR, so its read happens only then (invariant 328). */
-function SheetBody({ workspace: w, pr, intent, theme, compact, browserReady }: { workspace: Workspace; pr: Pr; intent: "merge" | "reviewers" | null; theme: Theme; compact: boolean; browserReady: boolean }) {
+function SheetBody({ workspace: w, pr, intent, theme, compact, browserReady, factsWidth }: { workspace: Workspace; pr: Pr; intent: "merge" | "reviewers" | null; theme: Theme; compact: boolean; browserReady: boolean; factsWidth?: number }) {
   const now = useNow();
   const subject = subjectOfWorkspacePr(pr);
   const reads = sheetReads(pr, useFeatureOn("prs"));
@@ -176,7 +187,7 @@ function SheetBody({ workspace: w, pr, intent, theme, compact, browserReady }: {
     <PrTitle workspace={w} pr={pr} theme={theme} compact={compact} />
     {/* One place per fact (invariant 377): the sheet's own status already says the checks and reviewers, so from the
         detail's facts it adds only what the detail read alone knows (Linked, Assignees). */}
-    <PrDetailBody ctx={ctx} s={subject ?? fallback} description={description} edit={sheetEdit(pr, description.detail)}
+    <PrDetailBody ctx={ctx} s={subject ?? fallback} description={description} edit={sheetEdit(pr, description.detail)} factsWidth={factsWidth}
       facts={() => <View style={{ gap: compact ? 16 : 14 }}>
         <WorkspacePrFacts workspace={w} pr={pr} intent={intent} theme={theme} compact={compact} browserReady={browserReady} detail={description.detail} />
         <DetailFacts ctx={ctx} detail={description.detail} />

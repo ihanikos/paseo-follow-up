@@ -58,6 +58,7 @@ import { subjectOfInbox, type PrSubject } from "../shared/pr-subject";
 import { browserTarget, fallbackShown, FALLBACK_MS, keyCopyLinks, PR_FROM_LINK, prLinkOf, type PrLinkTarget } from "../shared/pr-link";
 import { canGoBack, goBack } from "./pr-link";
 import { setPrPane } from "./pr-panel";
+import { prsBesideNow } from "./display-store";
 import type { Description } from "./pr-detail";
 import { ReviewButton, RevealContext, useQuoting } from "./pr-review";
 import { AfterDelay, Skeleton, Spinner, skeletonColor } from "./motion";
@@ -411,7 +412,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet }: PrsPageProp
   };
   const clearSelection = () => { setSelected([]); range.current = null; };
   useEffect(() => {
-    if (!listOn || compact || !open) return;
+    if (!listOn || compact || !open || !prsBesideNow()) return;
     setPrPane(key => { if (key === open) return; linked.current.push({ to: key, from: open }); markSeen(key); setOpen(key); });
     return () => setPrPane(null);
   });

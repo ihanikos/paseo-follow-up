@@ -25,15 +25,15 @@ test("each site that draws a PR link uses the wrapper", () => {
     ["client/pr-stats.tsx", /<PrLinkButton [^\n]*link=\{\{ url/], // PR statistics' rows
     ["client/card-blocks.tsx", /usePrLinkSeam\(url, node/], // a card's refs
     // Callbacks of their own, which opened the page or the browser before (`a-pr-opens-beside-its-context`).
-    ["client/card-blocks.tsx", /pressLink\(f\.url!/], // a card's file list
-    ["client/card-prs.tsx", /openRow = [^\n]*pressLink\(url/], // a PR card's rows
-    ["client/daily-message.tsx", /openTold = [^\n]*pressLink\(url/], // the daily message
-    ["client/source-strip.tsx", /e\.url && pressLink\(/], // an item's evidence
-    ["client/morning-brief-settings.tsx", /pressLink\(it\.url!/], // Settings → Sources' examples
-    ["client/spec.tsx", /accessibilityLabel="Open the spec" onPress=\{\(\) => pressLink\(url/], // the spec, and its artifacts
-    ["client/spec.tsx", /pressLink\(a\.url/],
-    ["client/view-r.tsx", /openRes = [^\n]*pressLink\(i\.url/], // the new view's rows
-    ["index.client.tsx", /if \(url\) pressLink\(url/], // the Command Center's "open the spec"
+    ["client/card-blocks.tsx", /pressBeside\(f\.url!/], // a card's file list
+    ["client/card-prs.tsx", /openRow = [^\n]*pressBeside\(url/], // a PR card's rows
+    ["client/daily-message.tsx", /openTold = [^\n]*pressBeside\(url/], // the daily message
+    ["client/source-strip.tsx", /e\.url && pressBeside\(/], // an item's evidence
+    ["client/morning-brief-settings.tsx", /pressBeside\(it\.url!/], // Settings → Sources' examples
+    ["client/spec.tsx", /accessibilityLabel="Open the spec" onPress=\{\(\) => pressBeside\(url/], // the spec, and its artifacts
+    ["client/spec.tsx", /pressBeside\(a\.url/],
+    ["client/view-r.tsx", /openRes = [^\n]*pressBeside\(i\.url/], // the new view's rows
+    ["index.client.tsx", /if \(url\) pressBeside\(url/], // the Command Center's "open the spec"
   ];
   for (const [file, re] of sites) assert.match(src(file), re, `${file} draws a PR link outside the wrapper`);
 });
@@ -70,7 +70,7 @@ test("the page opens a PR the list doesn't hold, with the forge button from the 
 });
 
 test("client/pr-link.tsx binds itself into the seam on import, and index.client.tsx imports it before anything renders", () => {
-  assert.match(src("client/pr-link.tsx"), /\nbindPrLinkSeam\(usePrLink, PrLinkText, usePrRoom, pressLink\);\n/);
+  assert.match(src("client/pr-link.tsx"), /\nbindPrLinkSeam\(usePrLink, PrLinkText, usePrRoom, pressBeside\);\n/);
   assert.match(src("index.client.tsx"), /from "\.\/client\/pr-link"/);
 });
 

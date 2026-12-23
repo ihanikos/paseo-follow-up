@@ -69,9 +69,10 @@ const focused = (s: unknown) => (s as { focused?: boolean }).focused;
 /** Prose keeps a reading width; the Files section (its tree and patches) takes the pane's whole width (invariant 434). */
 export const READING_MAX = 760;
 
-export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, initialWidth = 0 }: { ctx: DetailCtx; s: PrSubject; description: Description; facts: (wide: boolean) => ReactNode; rail?: ReactNode; anchors?: DetailAnchors;
+export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, initialWidth = 0, factsWidth = FACTS_W }: { ctx: DetailCtx; s: PrSubject; description: Description; facts: (wide: boolean) => ReactNode; rail?: ReactNode; anchors?: DetailAnchors;
   /** Description's Edit (`editLink`): the developer's own open PR on its forge. */ edit?: { label: string; url: string } | null;
-  /** The box's width before it lays out (the pane's split), so a wide pane doesn't draw folded first. */ initialWidth?: number; }) {
+  /** The box's width before it lays out (the pane's split), so a wide pane doesn't draw folded first. */ initialWidth?: number;
+  /** The facts column's width beside the reading: the pane's 280, the wide sheet's own (`prSheetFacts`). */ factsWidth?: number }) {
   const { theme, compact } = ctx; const c = theme.colors; const t = text(c, compact); const tr = useText();
   // The description's loading lines are its reading lines at the Content ratio, so nothing jumps when it lands.
   const readingLine = scaleSize(t.reading.lineHeight, useRoleScale("content"));
@@ -109,7 +110,7 @@ export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, 
   return <View testID="follow-up-pr-detail" style={{ gap: 16 }} onLayout={(e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width)}>
     {beside && rail}
     <View style={beside ? { flexDirection: "row-reverse", gap: 24, alignItems: "flex-start" } : { gap: 16 }}>
-      <View key="facts" style={beside ? { width: FACTS_W } : undefined}>{facts(beside || wide)}</View>
+      <View key="facts" style={beside ? { width: factsWidth } : undefined}>{facts(beside || wide)}</View>
       {!beside && rail ? <View key="rail">{rail}</View> : null}
       {reading ? <View key="reading" style={beside ? { flex: 1, minWidth: 0 } : undefined}>{reading}</View> : null}
     </View>
@@ -123,7 +124,7 @@ export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, 
  * the body draws it in place. An image that doesn't load stays a link chip (invariant 185).
  */
 export function useDescription(s: PrSubject, enabled = true): Description {
-  const read = usePrRpc(prDetailRpc); const image = useRpc(prImageRpc);
+  const read = usePrRpc(prDetailRpc); const image = usePrRpc(prImageRpc, s.key);
   const client = useQueryClient();
   const queryKey = ["follow-up", "pr-detail", s.key, s.headSha, s.updatedAt] as const;
   // Invariant 807: the PR's newest kept read under any head (the hover preview's, a link's, the list's older one)

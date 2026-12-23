@@ -32,6 +32,8 @@ export type SettingsCopy = {
   subscribe(listener: () => void): () => void;
   /** The host a mounted surface of this copy was given, if any. */
   knownHost(): string | null;
+  /** Whether a workspace on this copy's host tracks the PR (one-pull-requests-page-over-every-host: its reads go there). Absent on older copies. */
+  tracksPr?(key: string): boolean;
   /** Opens this copy's settings (its own host's) on `category`. */
   open(category?: SettingsCategory): void;
   /** This copy's own client, bound to its host (one-assistant-on-one-host: the app tells each copy where the Assistant is). */

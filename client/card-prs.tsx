@@ -20,7 +20,7 @@ import { askedMessage, prsView, removedToast, type PrsRowView, type PrsView } fr
 import type { PrsBlock } from "../shared/cards";
 import { parsePrKey, prUrl } from "../shared/forge";
 import { openLinkQuietly } from "./open-link";
-import { pressLink } from "./pr-link";
+import { pressBeside } from "./pr-link";
 
 /**
  * A `prs` block, live, wherever a card is drawn (the chat's card, docs/assistant-cards.md). It reads the Pull requests
@@ -124,8 +124,8 @@ export function PrsCard({ title: prsTitle, blocks, theme, compact, deps, card }:
   };
   const views = blocks.map(b => prsView(b, inbox, outcomes));
   const count = views.reduce((n, x) => n + x.count, 0);
-  // A row's PR opens beside the chat (`a-pr-opens-beside-its-context`); Open all is the page, and so is Pick reviewers, whose picker is there.
-  const openRow = (r: PrsRowView, e?: unknown) => { const url = r.url ?? prUrl(r.repo, parsePrKey(r.key)!.number); pressLink(url, () => openLinkQuietly(url), e); };
+  // A row's PR opens on the page, or beside the chat when chosen (`a-pr-opens-beside-its-context`); Open all is the page, and so is Pick reviewers, whose picker is there.
+  const openRow = (r: PrsRowView, e?: unknown) => { const url = r.url ?? prUrl(r.repo, parsePrKey(r.key)!.number); pressBeside(url, () => deps.openPrs({ item: r.key, n: String(Date.now()) }), e, () => openLinkQuietly(url)); };
   const openAll = () => deps.openPrs({ n: String(Date.now()) });
   const label = (size: number) => ({ color: c.foregroundMuted, fontSize: size, lineHeight: size + 5 });
   const t = text(c, compact);

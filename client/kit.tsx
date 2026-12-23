@@ -6,7 +6,7 @@ import { Pressable, Text } from "./text";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { type PluginSvgIcon } from "@getpaseo/plugin/client";
 import { PressScale, Spinner } from "./motion";
-import { usePrLinkSeam } from "./pr-link-seam";
+import { prHint, usePrLinkSeam } from "./pr-link-seam";
 import { disabledPrimary, isLight, raised, tint, withAlpha, type Colors, type Theme } from "./theme";
 import { FoldButton, PANEL_FOLDS, useFold, type PanelFold } from "./fold";
 import { HintBubble, HintIcon, useHint } from "./hint";
@@ -268,7 +268,7 @@ export function PrLinkButton({ link, theme, compact = false }: { link: { url: st
   // Hover previews the PR, a press opens its page in Pull requests (invariants 461, 462); the title would cover the preview.
   const pr = usePrLinkSeam(link.url, tip, () => open(link.url));
   const tipRef = useMemo(() => hoverTitle(pr ? null : tr("app.kit.openPr", { reference: link.ref }), tip).ref as never as Ref<View>, [link.ref, !pr, tr]); // eslint-disable-line react-hooks/exhaustive-deps
-  return <View ref={tipRef}><PressScale hintTitle={false} accessibilityRole="link" accessibilityLabel={link.label} accessibilityHint={pr ? tr("app.kit.opensItBesideThisView") : tr("app.kit.opensInYourBrowser")} hitSlop={compact ? 0 : 6}
+  return <View ref={tipRef}><PressScale hintTitle={false} accessibilityRole="link" accessibilityLabel={link.label} accessibilityHint={pr ? prHint(tr) : tr("app.kit.opensInYourBrowser")} hitSlop={compact ? 0 : 6}
     {...(Platform.OS === "web" ? { href: link.url, hrefAttrs: { target: "_blank", rel: "noopener noreferrer" } } as object : {})}
     onLongPress={pr?.onLongPress}
     onPress={(e: { preventDefault?: () => void }) => { e?.preventDefault?.(); if (pr) pr.onPress(e); else open(link.url); }}

@@ -11,6 +11,7 @@ import { useText } from "./i18n";
 import { Button, IconButton, text, useNow, type Theme } from "./kit";
 import { isLight, raised } from "./theme";
 import { featureOnNow, useFeatureOn } from "./features";
+import { prsBesideNow } from "./display-store";
 import { openLinkQuietly } from "./open-link";
 import { PRS_KEY } from "./prs-entry";
 import { AnchorLine, Facts, PrDetailBody, PrHeadline, toneInk, useDescription, useSections, type FactsCtx } from "./pr-detail";
@@ -33,9 +34,9 @@ import { changeNoun, refOf } from "../shared/forge";
  *   leave, Esc or a click outside. One preview at a time app-wide. Its read is the page's (`useDescription`: the same
  *   `follow.pr-detail`, cache and budget, invariants 328/329/331), made only once it opens: a pointer passing over costs
  *   nothing. Off with the Pull requests feature (nothing reads for it then).
- * - Press: with the feature on, a plain press opens the PR beside the view it was pressed in (client/pr-panel.tsx,
- *   `a-pr-opens-beside-its-context`), whose Open full page goes to the Pull requests tab; Cmd/Ctrl/Shift and the middle
- *   button open the browser, as off does (`linkPressGoes`).
+ * - Press: with the feature on, a plain press opens the PR's page in the Pull requests tab, or, with Display
+ *   `enable_pr_beside` on, the PR beside the view it was pressed in (client/pr-panel.tsx, `a-pr-opens-beside-its-context`);
+ *   Cmd/Ctrl/Shift and the middle button open the browser, as off does (`linkPressGoes`).
  * - Touch: a tap is the press; a long-press opens the same preview as a sheet.
  *
  * The popover draws in a Follow-up Layer (the only portal above a card's stacking context) whose page-wide shield lets
@@ -43,7 +44,7 @@ import { changeNoun, refOf } from "../shared/forge";
  * (react-native-web's Modal focuses itself on open; focus goes back where it was).
  */
 
-import { bindPrLinkSeam, usePreviewTheme, type PrLinkProps } from "./pr-link-seam";
+import { bindPrLinkSeam, prHint, usePreviewTheme, type PrLinkProps } from "./pr-link-seam";
 import { STABLE_GUTTER } from "./scroll-gutter";
 import { closePanel, focusReturning, fontOf, openPanel, passThrough, setPreviewing, takenByPane, usePrRoom, withFont } from "./pr-panel";
 export { PrLinkTheme } from "./pr-link-seam";
@@ -62,24 +63,24 @@ export function pressOf(e: unknown): LinkPress | null {
   return n && typeof n === "object" ? { button: n.button, metaKey: n.metaKey, ctrlKey: n.ctrlKey, shiftKey: n.shiftKey } : null;
 }
 
-/** A press on a PR link: the PR beside this view (its page, with no surface to draw it), or `browser()` as before. */
+/** A press on a PR link: its page in the Pull requests tab, the PR beside this view when the developer chose that, or `browser()`. */
 export function pressPrLink(target: PrLinkTarget, e: unknown, browser: () => void) {
-  if (linkPressGoes(pressOf(e), featureOnNow("prs")) === "page" && openPrBeside(target)) { closeOpen?.(); return; }
+  const page = linkPressGoes(pressOf(e), featureOnNow("prs")) === "page";
+  if (page && openPrBeside(target)) { closeOpen?.(); return; }
   closeOpen?.();
-  browser();
+  if (page && openPage) { noteLinkPush(); openPage(target); } else browser();
 }
 
 /**
- * The one way a specific PR opens in Follow-up (`a-pr-opens-beside-its-context`): beside the view, which stays as it is.
- * A link in the Pull requests page's own pane opens in that pane. False with the feature off (the caller keeps its way).
+ * One PR beside the view, which stays as it is (`a-pr-opens-beside-its-context`). A link in the Pull requests page's own
+ * pane opens in that pane. False while the developer hasn't chosen it, or with no surface to draw it: the caller opens
+ * the page.
  */
 export function openPrBeside(target: PrLinkTarget): boolean {
-  if (!featureOnNow("prs")) return false;
+  if (!prsBesideNow()) return false;
   if (takenByPane(target.key)) return true;
   const label = `${changeNoun([target.repo]).One} ${refOf(target.repo, target.number)}`;
-  if (openPanel({ label, draw: p => <PrPanel key={target.key} target={target} {...p} /> })) return true;
-  if (!openPage) return false;
-  noteLinkPush(); openPage(target); return true;
+  return openPanel({ label, draw: p => <PrPanel key={target.key} target={target} {...p} /> });
 }
 
 // ---------- the hover (invariant 461) ----------
@@ -210,7 +211,7 @@ export function PrLinkText({ url, label, linkColor, open, children }: { url: str
   const link = usePrLink(url, node, () => open(url));
   return <>
     <Text ref={node as never} accessibilityRole="link" accessibilityLabel={label ?? `Open ${typeof children === "string" ? children : url}`}
-      accessibilityHint={link && featureOnNow("prs") ? tr("app.kit.opensItBesideThisView") : "Opens in your browser"} hintTitle={false}
+      accessibilityHint={link && featureOnNow("prs") ? prHint(tr) : "Opens in your browser"} hintTitle={false}
       {...(Platform.OS === "web" ? { href: url, hrefAttrs: { target: "_blank", rel: "noopener noreferrer" } } : {})}
       onPress={(e: { preventDefault?: () => void; stopPropagation?: () => void }) => { e?.preventDefault?.(); e?.stopPropagation?.(); if (link) link.onPress(e); else open(url); }}
       onLongPress={link?.onLongPress}
@@ -374,5 +375,13 @@ export function pressLink(url: string, browser: () => void, e?: unknown) {
   if (target) pressPrLink(target, e ?? null, browser); else browser();
 }
 
+/**
+ * A press whose own way was the browser or the page (a file row, a spec, a PR card's row): that way, unless PRs open
+ * beside the view (`a-pr-opens-beside-its-context`). `browser`: what a Cmd-click does then, when `was` isn't it.
+ */
+export function pressBeside(url: string, was: () => void, e?: unknown, browser: () => void = was) {
+  if (prsBesideNow()) pressLink(url, browser, e); else was();
+}
+
 const LONG_PRESS_MS = 500;
-bindPrLinkSeam(usePrLink, PrLinkText, usePrRoom, pressLink);
+bindPrLinkSeam(usePrLink, PrLinkText, usePrRoom, pressBeside);

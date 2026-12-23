@@ -44,7 +44,7 @@ export const SETTING_SCOPE = {
     enable_trust_bypass: "yours", home_sort: "yours", view_choices: "yours", sidebar_sort: "yours", home_active: "yours", sidebar_active: "yours",
     notices_seen: "yours", home_view: "yours", home_detail_fraction: "yours", catch_up_rail_fraction: "yours", prs_pane_fraction: "yours", view_index_fraction: "yours", search_shortcut: "yours",
     new_shortcut: "yours", enable_new_sidebar_row: "yours", enable_catch_up_sidebar_row: "yours", enable_dispatch: "yours",
-    enable_compass: "yours", enable_prs: "yours", enable_prs_sidebar_row: "yours", enable_issues: "yours", issue_triage: "yours", enable_slack: "machine", prs_files_view: "yours", open_workspace_on: "yours",
+    enable_compass: "yours", enable_prs: "yours", enable_prs_sidebar_row: "yours", enable_issues: "yours", issue_triage: "yours", enable_slack: "machine", prs_files_view: "yours", enable_pr_beside: "yours", open_workspace_on: "yours",
     header_button_opens: "yours", enable_dock_beside_chat: "yours", enable_cards: "yours", enable_chat_questions: "yours",
     enable_summaries: "yours", enable_chat_cards: "yours", enable_workspace_view_beta: "yours", language: "yours",
     // An agent's use_sidebar_view (invariant 801): a one-time request each open client acts on, not a preference.

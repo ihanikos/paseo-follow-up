@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
 import { useRoutedRpc } from "./fleet";
+import { assistantChoice, assistantRpc } from "./assistant-host";
+import type { SettingsCopy } from "./settings-host";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { prBatchRpc, prInboxRpc, prSeenRpc, setPrSectionsRpc } from "../shared/contracts";
 import { mergeInboxViews, mergedBoot, splitByOwner } from "../shared/prs-fleet";
@@ -73,7 +75,8 @@ export function createPrsFleet(copies: readonly PrsCopy[], lead: () => string | 
     },
     // The page's sections are the Assistant's host's (one-host since invariant 481's table).
     saveSections: input => call(copyOf(leadId()))(setPrSectionsRpc, input),
-    rpcForKey: key => copyOf(owners[key] ?? leadId()).rpc,
+    // A PR the lists don't hold (a merged one, a link to one) still goes to the host whose workspace tracks it.
+    rpcForKey: key => owners[key] ? copyOf(owners[key]).rpc : prOwnerRpc(key) ?? copyOf(leadId()).rpc,
     hostOfWorkspace: id => workspaceHosts.get(id) ?? null,
   };
 }
@@ -97,17 +100,30 @@ export function PrsFleetRouter({ fleet, children }: { fleet: PrsFleet | null; ch
 }
 
 /**
- * The fleet's routed `useRpc` (fleet-sources-route-to-the-owner), sent to the PR's owner while the page is merged
- * over several hosts (inputs that name a PR `key`).
+ * The page's owner rule for a PR read away from the page (a link's preview, the panel beside a view, a workspace's
+ * sheet): the host whose workspace tracks it, the Assistant's host's first, else the Assistant's host. Read from what
+ * each copy already holds, never by asking. Null with one host: this copy's own call.
  */
-export function usePrRpc<C extends Parameters<typeof useRoutedRpc>[0]>(contract: C): ReturnType<typeof useRoutedRpc<RpcIn<C>, RpcOut<C>>> {
+export function prOwnerRpc(key: string): PluginClientContext["rpc"] | null {
+  const copies = [...((globalThis as { __followUpSettingsCopies?: { copies: Map<string, SettingsCopy> } }).__followUpSettingsCopies?.copies.values() ?? [])];
+  if (copies.length < 2) return null;
+  const lead = assistantChoice()?.hostId;
+  const tracking = copies.filter(c => c.rpc && c.tracksPr?.(key));
+  return (tracking.find(c => !!lead && c.knownHost() === lead) ?? tracking[0])?.rpc ?? assistantRpc();
+}
+
+/**
+ * The fleet's routed `useRpc` (fleet-sources-route-to-the-owner), sent to the PR's owner over several hosts: inputs that
+ * name a PR `key`, or every input when the caller says which PR it is about (`forKey`: an image in its words).
+ */
+export function usePrRpc<C extends Parameters<typeof useRoutedRpc>[0]>(contract: C, forKey?: string): ReturnType<typeof useRoutedRpc<RpcIn<C>, RpcOut<C>>> {
   const plain = useRoutedRpc(contract) as unknown as (input: unknown) => Promise<unknown>;
   const fleet = useContext(RouterContext);
   return useCallback((input: unknown) => {
-    const key = (input as { key?: unknown } | null)?.key;
-    if (!fleet || typeof key !== "string") return plain(input);
-    return (fleet.rpcForKey(key) as unknown as Call)(contract, input);
-  }, [fleet, plain, contract]) as never;
+    const key = forKey ?? (input as { key?: unknown } | null)?.key;
+    const rpc = typeof key !== "string" ? null : fleet ? fleet.rpcForKey(key) : prOwnerRpc(key);
+    return rpc ? (rpc as unknown as Call)(contract, input) : plain(input);
+  }, [fleet, plain, contract, forKey]) as never;
 }
 type RpcIn<C> = C extends { input: infer I } ? I extends import("zod").ZodType ? I : never : never;
 type RpcOut<C> = C extends { output: infer O } ? O extends import("zod").ZodType ? O : never : never;

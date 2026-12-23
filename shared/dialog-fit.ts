@@ -16,3 +16,23 @@ export function dialogBodyMax(windowHeight: number, footerHeight: number): numbe
   const card = Math.floor(HOST_CARD_MAX * (windowHeight - HOST_OVERLAY_PAD));
   return Math.max(DIALOG_BODY_MIN, card - HOST_HEADER - Math.ceil(footerHeight));
 }
+
+/**
+ * The workspace PR sheet's width on a large screen (docs/prs.md › One PR detail): Paseo's plugin dialog card stops at
+ * 520 px (`desktopCard`, Paseo 0.20), so its facts never stood beside the reading, which needs a 680 px box. From
+ * `SHEET_WIDE_FROM` the sheet draws its own dialog, 70 % of the window up to `SHEET_MAX`; below it (and on a landscape
+ * phone, the desktop tier at 844) null: the host's dialog, with the facts above the reading.
+ */
+export const SHEET_WIDE_FROM = 1200;
+export const SHEET_MAX = 1040;
+export function prSheetWidth(windowWidth: number): number | null {
+  if (windowWidth < SHEET_WIDE_FROM) return null;
+  return Math.min(SHEET_MAX, Math.round(windowWidth * 0.7), windowWidth - 96);
+}
+/**
+ * The wide sheet's facts column (px): a third of the sheet, 320 to 360, so a linked item's state ("In progress") and the
+ * Auto-merge switch sit whole beside a readable title. The detail pane keeps its own 280 px column.
+ */
+export function prSheetFacts(sheetWidth: number): number {
+  return Math.max(320, Math.min(360, Math.round(sheetWidth * 0.34)));
+}

@@ -194,6 +194,9 @@ export const displayPreferences = defineSettings({
     // 2.8 (invariant 434): how the Pull requests pane lists a PR's changed files, "list" (the default when absent) or
     // "tree" (folders that fold). Its List / Tree switch writes it; set_display sets it.
     prs_files_view: z.enum(FILES_VIEWS).optional(),
+    // 2.10 (a-pr-opens-beside-its-context): a PR pressed anywhere in Follow-up opens beside the view it was pressed in.
+    // No schema default (invariant 1107): unset reads off (`prBesideOn`), and a PR link opens its page (invariant 462).
+    enable_pr_beside: z.boolean().optional(),
     // 2.9 (invariant 500): the view choices made on Follow-up's pages (the Pull requests page's repository and tab, PR
     // stats' period and sort, Follow-up activity's period), so a reload, an update or another device keeps them
     // (shared/view-choices.ts). A link's params never write here. set_display merges it; null forgets one.
@@ -243,6 +246,9 @@ export const displayPreferences = defineSettings({
 export const newViewOn = (values: { enable_workspace_view_beta?: unknown } | null | undefined): boolean =>
   values?.enable_workspace_view_beta === true;
 
+/** Whether one PR opens beside the view that named it (`a-pr-opens-beside-its-context`): only once chosen; unset or unknown is off. */
+export const prBesideOn = (values: { enable_pr_beside?: unknown } | null | undefined): boolean => values?.enable_pr_beside === true;
+
 /** Every Display key, set or not: what set_display accepts. The schema's keys, written out so importing builds no
  * schema (invariant 894; a test checks they match). */
 export const DISPLAY_KEYS: readonly string[] = [
@@ -251,7 +257,7 @@ export const DISPLAY_KEYS: readonly string[] = [
   "home_sort", "sidebar_sort", "home_active", "sidebar_active", "notices_seen", "home_view", "home_detail_fraction",
   "catch_up_rail_fraction", "prs_pane_fraction", "view_index_fraction", "search_shortcut", "new_shortcut", "enable_new_sidebar_row",
   "enable_catch_up_sidebar_row", "enable_dispatch", "enable_compass", "enable_prs", "enable_prs_sidebar_row", "enable_issues", "issue_triage", "enable_slack",
-  "sidebar_rows", "prs_files_view", "view_choices", "open_workspace_on", "header_button_opens", "enable_dock_beside_chat",
+  "sidebar_rows", "prs_files_view", "enable_pr_beside", "view_choices", "open_workspace_on", "header_button_opens", "enable_dock_beside_chat",
   "enable_cards", "enable_chat_questions", "enable_summaries", "enable_chat_cards", "enable_workspace_view_beta",
   "language", "sidebar_view_request",
 ];

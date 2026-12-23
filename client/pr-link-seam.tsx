@@ -1,5 +1,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { Theme } from "./kit";
+import type { Tr } from "../shared/i18n";
+import { prsBesideNow } from "./display-store";
 
 /**
  * The seam between low modules (kit's PrLinkButton, RichText's links, KeyboardRoom) and every PR link's preview and
@@ -27,11 +29,13 @@ type Press = (url: string, browser: () => void, e?: unknown) => void;
 const seam: { use: UsePrLink; Text: LinkText | null; room: UsePrRoom; press: Press } = { use: () => null, Text: null, room: () => NO_ROOM, press: (_url, browser) => browser() };
 /** client/pr-link.tsx, once at import: bound before the first render, so a component's hooks never change between renders. */
 export function bindPrLinkSeam(use: UsePrLink, Text: LinkText, room: UsePrRoom, press: Press) { seam.use = use; seam.Text = Text; seam.room = room; seam.press = press; }
-/** A press on a link that may name a PR (`e`: its event, for Cmd-click): the PR beside this view, else `browser()`. */
-export const pressLinkSeam: Press = (url, browser, e) => seam.press(url, browser, e);
+/** A press on a link that may name a PR (`e`: its event, for Cmd-click): `browser()`, or the PR beside this view when chosen (client/pr-link.tsx pressBeside). */
+export const pressBesideSeam: Press = (url, browser, e) => seam.press(url, browser, e);
 export const usePrRoomSeam: UsePrRoom = (frame, theme) => seam.room(frame, theme);
 export const usePrLinkSeam: UsePrLink = (url, node, browser) => seam.use(url, node, browser);
 export const prLinkText = () => seam.Text;
+/** What a press on a PR link does, for a screen reader. */
+export const prHint = (tr: Tr) => tr(prsBesideNow() ? "app.kit.opensItBesideThisView" : "app.kit.opensItInPullRequestsHoverTo");
 
 /** The surface's theme: a link inside RichText has none of its own, so each surface's root (KeyboardRoom) says it here. */
 const ThemeContext = createContext<Theme | null>(null);
