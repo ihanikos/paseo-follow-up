@@ -547,7 +547,9 @@ export type BriefEvent =
   /** Undo on an ask Follow-up closed that way: the same card, open again. */
   | { type: "ask_back"; briefId: string }
   /** Still needed? takes the ask over, or gives it back (null). */
-  | { type: "ask_quiet"; briefId: string; quiet: Quiet | null };
+  | { type: "ask_quiet"; briefId: string; quiet: Quiet | null }
+  /** A delegated child's later turn left its ask behind (shared/inbox.ts `moved`), with no newer card to replace it. */
+  | { type: "moved_on" };
 
 
 /**
@@ -643,6 +645,9 @@ export function briefStep(prev: Brief | null, event: BriefEvent, now: string): {
         const asked = prev.kind === "reviewers" && prev.moves.some(m => m.kind === "add_reviewers" && !!m.prKey && !!event.requested?.includes(m.prKey));
         const b = collapse(prev, "superseded", asked ? RESOLVED.reviewersRequested : RESOLVED.factEnded); return { brief: b, appends: [b] };
       }
+    case "moved_on":
+      if (prev?.state !== "open") return keep;
+      { const b = collapse(prev, "superseded", "The agent kept going"); return { brief: b, appends: [b] }; }
     case "ask_ended": {
       if (prev?.state !== "open" || prev.id !== event.briefId || prev.questionIds.length) return keep;
       const b = collapse(prev, "superseded", event.why ? closedByFollowUpLine(event.why) : RESOLVED.factEnded);
