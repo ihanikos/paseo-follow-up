@@ -53,13 +53,13 @@ export const linkedItemSchema = lazySchema(() => z.object({
   byLink: z.boolean().optional(),
 }));
 export type LinkedItem = z.infer<typeof linkedItemSchema>;
-/** `item`: what was removed, so Undo brings it back as it was. */
-const exclusionSchema = lazySchema(() => z.object({ key: short(300), at: z.string(), by: short(120), reason: short(200).nullable().default(null), item: linkedItemSchema.nullable().default(null) }));
+/** `item`: what was removed, so Undo brings it back as it was. `url`: the link that says whose issue was removed; absent, every organization's with that key. */
+const exclusionSchema = lazySchema(() => z.object({ key: short(300), at: z.string(), by: short(120), reason: short(200).nullable().default(null), item: linkedItemSchema.nullable().default(null), url: short(2000).optional() }));
 /**
  * `strong`: seen in a tool receipt, the developer's words, the goal or a PR. A key only an agent's prose mentions is
  * weak and waits for a second sighting (`seen` ≥ 2) before Linear is asked.
  */
-const candidateSchema = lazySchema(() => z.object({ key: short(40), seen: z.number().int().min(1), firstSeen: z.string(), retryAt: z.string().nullable().default(null), failures: z.number().int().min(0).default(0), strong: z.boolean().default(true), /** The link it was seen as, which names its organization. */ url: short(2000).optional() }));
+const candidateSchema = lazySchema(() => z.object({ key: short(40), seen: z.number().int().min(1), firstSeen: z.string(), retryAt: z.string().nullable().default(null), failures: z.number().int().min(0).default(0), strong: z.boolean().default(true), /** The link it was seen as, which names its organization: a strong one, unless the candidate is weak. */ url: short(2000).optional() }));
 export const workspaceLinksSchema = lazySchema(() => z.object({
   items: z.array(linkedItemSchema).default([]),
   excluded: z.array(exclusionSchema).default([]),
@@ -123,7 +123,7 @@ export type ItemInput = Pick<LinkedItem, "key" | "kind" | "url"> & Partial<Pick<
 /** A mention as its link states it: an item's URL counts only when a link gave it. */
 const stated = (i: { key: string; url: string | null; byLink?: boolean }) => ({ key: i.key, url: i.byLink ? i.url : null });
 /** Whether a removal keeps a mention out: the same key, and not another organization's issue than the one removed. */
-export const keepsOut = (e: WorkspaceLinks["excluded"][number], m: { key: string; url: string | null }) => mayBeSame({ key: e.key, url: e.item ? stated(e.item).url : null }, m);
+export const keepsOut = (e: WorkspaceLinks["excluded"][number], m: { key: string; url: string | null }) => e.key === m.key && mayBeSame({ key: e.key, url: e.url ?? null }, m);
 export type UpsertResult = { ok: true; item: LinkedItem; created: boolean } | { ok: false; reason: "excluded" | "cap" };
 
 /**
@@ -169,24 +169,33 @@ export function upsertItem(ws: WorkspaceLinks, input: ItemInput, now: number): U
   return { ok: true, item, created: true };
 }
 
-/** Removes an item (developer or agent) and remembers it, so no origin brings it back. Returns the removed item. */
-export function excludeItem(ws: WorkspaceLinks, key: string, by: string, reason: string | null, now: number): LinkedItem | null {
+/**
+ * Removes an item (developer or agent) and remembers it, so no origin brings it back. Returns the removed item. `url`:
+ * the link it was removed by; another organization's item with the key stays, and only the link's own is kept out.
+ */
+export function excludeItem(ws: WorkspaceLinks, key: string, by: string, reason: string | null, now: number, url: string | null = null): LinkedItem | null {
   const at = new Date(now).toISOString();
-  const i = ws.items.findIndex(x => x.key === key);
+  const i = ws.items.findIndex(x => x.key === key && mayBeSame(x, { key, url }));
   const removed = i >= 0 ? ws.items.splice(i, 1)[0] : null;
-  ws.candidates = ws.candidates.filter(c => c.key !== key);
+  url ??= removed && stated(removed).url;
+  ws.candidates = ws.candidates.filter(c => !(c.key === key && mayBeSame({ key, url: c.url ?? null }, { key, url })));
   // Kept once, unless what is removed now is an issue the earlier removals of this key don't keep out.
-  const org = removed && issueOrg(stated(removed).url);
-  if (!ws.excluded.some(e => e.key === key && (!removed || [null, org].includes(e.item && issueOrg(stated(e.item).url))))) ws.excluded.push({ key, at, by, reason: reason?.slice(0, 200) ?? null, item: removed });
+  const org = issueOrg(url);
+  if (!ws.excluded.some(e => e.key === key && (!removed && !org || [null, org].includes(issueOrg(e.url))))) ws.excluded.push({ key, at, by, reason: reason?.slice(0, 200) ?? null, item: removed, ...(url ? { url } : {}) });
   if (ws.excluded.length > LIMITS.excluded) ws.excluded.splice(0, ws.excluded.length - LIMITS.excluded);
   return removed;
 }
-/** Undo: the key's latest exclusion goes, and the removed item (when given) comes back as it was. */
-export function unexcludeItem(ws: WorkspaceLinks, key: string, restore?: LinkedItem | null): void {
+/**
+ * Undo: the key's latest exclusion goes, and the removed item (when given) comes back as it was. False, and nothing
+ * changes, when there is none or another organization's issue took the item's place since.
+ */
+export function unexcludeItem(ws: WorkspaceLinks, key: string, restore?: LinkedItem | null): boolean {
   const last = ws.excluded.filter(e => e.key === key).at(-1);
   restore ??= last?.item;
+  if (!last || restore && ws.items.some(i => i.key === key)) return false;
   ws.excluded = ws.excluded.filter(e => e !== last);
-  if (restore && !ws.items.some(i => i.key === key)) ws.items.push(restore);
+  if (restore) ws.items.push(restore);
+  return true;
 }
 
 // ---------- Linear candidates and the check queue ----------
@@ -209,7 +218,8 @@ function reject(file: LinkedFile, id: string, at: string): void {
  * and keys whose team prefix isn't a known Linear team, are dropped on the spot. So is one a full list has no room for:
  * its read couldn't be kept, and the next sighting would only repeat it. A link settles whose issue an item known by its
  * key alone is; when that is another organization's than its URL, the link is checked first and the item stands until
- * then (one the developer or an agent linked is never replaced this way). Returns whether it is (now) a candidate.
+ * then (one the developer or an agent linked is never replaced this way). A link only mentioned in prose (weak) never
+ * says whose a key seen in the work is. Returns whether it is (now) a candidate.
  */
 export function noteCandidate(file: LinkedFile, workspaceId: string, raw: string, now: number, strong = true, url: string | null = null): boolean {
   const key = linearKey(raw);
@@ -225,7 +235,11 @@ export function noteCandidate(file: LinkedFile, workspaceId: string, raw: string
   } else if (ws.items.length >= LIMITS.items && !ws.items.some(i => i.origin === "extracted" && cacheAge(now, Date.parse(i.lastSeen)) >= RETRY_MS[0])) return false;
   if (!url && file.teams && !file.teams.keys.includes(teamOf(key))) return false;
   const c = ws.candidates.find(c => c.key === key);
-  if (c) { c.seen++; c.strong ||= strong; if (url) c.url ??= url; return true; }
+  if (c) {
+    if (strong && !c.strong) { if (url) c.url = url; else delete c.url; }
+    else if (url && strong === c.strong) c.url ??= url;
+    c.seen++; c.strong ||= strong; return true;
+  }
   ws.candidates.push({ key, seen: 1, firstSeen: new Date(now).toISOString(), retryAt: null, failures: 0, strong, ...(url ? { url } : {}) });
   if (ws.candidates.length > LIMITS.candidates) ws.candidates.splice(0, ws.candidates.length - LIMITS.candidates);
   return true;
@@ -284,12 +298,13 @@ export function applyCheck(file: LinkedFile, key: string, result: { found: Linea
     if (!c || !answers.has(outcomeId(key, c.url))) continue;
     if ("error" in result) {
       c.failures++;
-      if (c.failures > RETRY_MS.length) ws.candidates = ws.candidates.filter(x => x !== c);
+      // By key: a write copies the item, and `c` is no longer the object its list holds.
+      if (c.failures > RETRY_MS.length) ws.candidates = ws.candidates.filter(x => x.key !== key);
       else c.retryAt = new Date(now + RETRY_MS[c.failures - 1]).toISOString();
       continue;
     }
-    ws.candidates = ws.candidates.filter(x => x !== c);
-    if (found && mayBeSame({ key, url: c.url ?? null }, { key, url: found.url })) upsertItem(ws, { key, kind: "linear", url: found.url ?? c.url ?? null, title: found.title, status: found.state, statusTone: toneOf(found.state), origin: "extracted", checkedAt: at, byLink: !!c.url }, now);
+    ws.candidates = ws.candidates.filter(x => x.key !== key);
+    if (found && mayBeSame({ key, url: c.url ?? null }, { key, url: found.url })) upsertItem(ws, { key, kind: "linear", url: found.url ?? c.url ?? null, title: found.title, status: found.state, statusTone: toneOf(found.state), origin: "extracted", checkedAt: at, byLink: !!c.url && c.strong }, now);
   }
 }
 
