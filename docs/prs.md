@@ -850,8 +850,9 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
     narrow later keeps the panel inside, 16 px narrower than itself, so it keeps its state. A view that is hidden but
     kept mounted (another tab in front) hides the panel inside it; one in a `Layer` or a sheet, which would stay over
     what is shown next, closes, also when the chat row it came from was scrolled off first. Paseo 0.22 suspends a
-    workspace that is left: React lets go of what it drew but never touches a `Layer`, so `PanelBox` hides its own. Known
-    limit: a panel inside such a workspace's view closes too, and isn't there on the way back. `tests/pr-beside-web.test.ts` has the whole table: how it opened, by what happens next.
+    chat that is left: React lets go of what it drew but never touches a `Layer`, so `PanelBox` hides its own. It closes
+    the sheets of a workspace that is left itself, before the router enters the new address, so `closePanel` calls no Back
+    under a hidden surface. `tests/pr-beside-web.test.ts` has the whole table: how it opened, by what happens next.
     A chat's panel is beside the chat and not one row, because Paseo drops a long chat's rows (over 100 items, all but the
     newest 20 to 60 and the ones near what is read). `withPrPanel` gives each chat row a host, and also what outlives the
     rows: the composer's item (Paseo 0.20+) and Follow-up's sidebar rows. `openPanel` takes the nearest of those to draw
@@ -894,7 +895,8 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
 
   Its reads and writes (description, threads, replies, review, patches, images) go to the host whose workspace tracks
   the PR, else to the Assistant's host (`prOwnerRpc`, `client/prs-fleet.tsx`; the Pull requests page's own owner comes
-  first there). On the Pull requests page a link in a PR's description opens in the page's own pane, whose Close returns
+  first there). A host Paseo can't reach is skipped: a PR only it tracks goes to the Assistant's host, or to the first
+  one up. On the Pull requests page a link in a PR's description opens in the page's own pane, whose Close returns
   to the PR it was read from; picking another PR (a row, a key, a stack's switch) starts over, so Close then closes the
   pane (`usePaneTrail`). A surface with no host at all falls back to the page.
 - **Reviews on the description** (invariants 384, 385; `shared/pr-review.ts`, `server/pr-review.ts`,

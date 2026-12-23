@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
+import * as sdk from "@getpaseo/plugin/client";
+import { createContext, useCallback, useContext, useMemo, useRef, type ReactNode } from "react";
 import { useRoutedRpc } from "./fleet";
 import { assistantChoice, assistantRpc } from "./assistant-host";
 import { settingsCopies } from "./settings-copies";
@@ -6,6 +7,7 @@ import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { prBatchRpc, prInboxRpc, prSeenRpc, setPrSectionsRpc } from "../shared/contracts";
 import { mergeInboxViews, mergedBoot, splitByOwner } from "../shared/prs-fleet";
 import { prKey } from "../shared/pr-inbox";
+import type { SidebarHost } from "../shared/sidebar-hosts";
 import type { PrInboxView } from "../shared/pr-inbox";
 
 /**
@@ -29,7 +31,7 @@ export type PrsFleet = {
   seen(input: { key: string; updatedAt: number }): Promise<{ ok: boolean }>;
   saveSections(input: unknown): Promise<unknown>;
   /** The client of the host a PR's actions and pane reads go to. */
-  rpcForKey(key: string): PluginClientContext["rpc"];
+  rpcForKey(key: string, down?: Down): PluginClientContext["rpc"];
   /** The host whose workspace tracks a PR, by that workspace's id (Open workspace opens it there); null when unknown. */
   hostOfWorkspace(workspaceId: string): string | null;
 };
@@ -76,7 +78,7 @@ export function createPrsFleet(copies: readonly PrsCopy[], lead: () => string | 
     // The page's sections are the Assistant's host's (one-host since invariant 481's table).
     saveSections: input => call(copyOf(leadId()))(setPrSectionsRpc, input),
     // A PR the lists don't hold (a merged one, a link to one) still goes to the host whose workspace tracks it.
-    rpcForKey: key => owners[key] ? copyOf(owners[key]).rpc : prOwnerRpc(key) ?? copyOf(leadId()).rpc,
+    rpcForKey: (key, down) => owners[key] ? copyOf(owners[key]).rpc : prOwnerRpc(key, down) ?? copyOf(leadId()).rpc,
     hostOfWorkspace: id => workspaceHosts.get(id) ?? null,
   };
 }
@@ -102,15 +104,25 @@ export function PrsFleetRouter({ fleet, children }: { fleet: PrsFleet | null; ch
 /**
  * The page's owner rule for a PR read away from the page (a link's preview, the panel beside a view, a workspace's
  * sheet): the host whose workspace tracks it, the Assistant's host's first, else the Assistant's host. Read from what
- * each copy already holds, never by asking. Null with one host: this copy's own call.
+ * each copy already holds, never by asking. Null with one host: this copy's own call. A host that is `down` keeps what
+ * its copy last held, but answers nothing: a PR only it tracks is read and answered like one nobody tracks, on the
+ * Assistant's host, or with that one down too on the first that is up (any host's GitHub sign-in reads any PR).
  */
-export function prOwnerRpc(key: string): PluginClientContext["rpc"] | null {
+export function prOwnerRpc(key: string, down: Down = NONE_DOWN): PluginClientContext["rpc"] | null {
   const copies = settingsCopies();
   if (copies.length < 2) return null;
   const lead = assistantChoice()?.hostId;
-  const tracking = copies.filter(c => c.rpc && c.tracksPr?.(key));
-  return (tracking.find(c => !!lead && c.knownHost() === lead) ?? tracking[0])?.rpc ?? assistantRpc();
+  const up = copies.filter(c => c.rpc && !down.has(c.knownHost() ?? "")), tracking = up.filter(c => c.tracksPr?.(key));
+  return (tracking.find(c => !!lead && c.knownHost() === lead) ?? tracking[0])?.rpc ?? (lead && down.has(lead) ? up[0]?.rpc ?? null : assistantRpc());
 }
+/** The hosts Paseo says it can't reach now. */
+type Down = ReadonlySet<string>;
+const NONE_DOWN: Down = new Set();
+const useDownHosts = (): { current: Down } => {
+  const hosts = (sdk as unknown as { useHosts?(): readonly SidebarHost[] }).useHosts?.() ?? [], down = useRef(NONE_DOWN);
+  down.current = new Set(hosts.filter(h => h.status !== "online").map(h => h.serverId));
+  return down;
+};
 
 /**
  * The fleet's routed `useRpc` (fleet-sources-route-to-the-owner), sent to the PR's owner over several hosts: inputs that
@@ -118,12 +130,12 @@ export function prOwnerRpc(key: string): PluginClientContext["rpc"] | null {
  */
 export function usePrRpc<C extends Parameters<typeof useRoutedRpc>[0]>(contract: C, forKey?: string): ReturnType<typeof useRoutedRpc<RpcIn<C>, RpcOut<C>>> {
   const plain = useRoutedRpc(contract) as unknown as (input: unknown) => Promise<unknown>;
-  const fleet = useContext(RouterContext);
+  const fleet = useContext(RouterContext), down = useDownHosts();
   return useCallback((input: unknown) => {
     const key = forKey ?? (input as { key?: unknown } | null)?.key;
-    const rpc = typeof key !== "string" ? null : fleet ? fleet.rpcForKey(key) : prOwnerRpc(key);
+    const rpc = typeof key !== "string" ? null : fleet ? fleet.rpcForKey(key, down.current) : prOwnerRpc(key, down.current);
     return rpc ? (rpc as unknown as Call)(contract, input) : plain(input);
-  }, [fleet, plain, contract, forKey]) as never;
+  }, [fleet, plain, contract, forKey, down]) as never;
 }
 type RpcIn<C> = C extends { input: infer I } ? I extends import("zod").ZodType ? I : never : never;
 type RpcOut<C> = C extends { output: infer O } ? O extends import("zod").ZodType ? O : never : never;

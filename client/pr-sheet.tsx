@@ -1,6 +1,7 @@
 import { checksState } from "../shared/pr-status";
 import { prGlyph } from "../shared/pr-glyph";
-import { openLinkQuietly } from "./open-link";
+import { LinkWorkspaceProvider, openLinkQuietly } from "./open-link";
+import { PrLinksProvider } from "./rich-text";
 import { View, useWindowDimensions } from "react-native";
 import { Text } from "./text";
 import { useText } from "./i18n";
@@ -9,7 +10,7 @@ import type { Pr, Workspace } from "../shared/model";
 import { useRoutedRpc as useRpc } from "./fleet";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { browserStatusRpc, controlRpc } from "../shared/contracts";
-import { compactPrStatus, graphitePrUrl, prLink, staleHint } from "../shared/presentation";
+import { compactPrStatus, graphitePrUrl, prLink, prLinksByNumber, staleHint } from "../shared/presentation";
 import { viaGraphite } from "../shared/pr-actions";
 import { changeNoun, forgeOf, refOf } from "../shared/forge";
 import { ago, stackOrder } from "../shared/attention";
@@ -33,6 +34,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { openPrPage } from "./pr-link";
 import { DetailFacts, Disc, PrDetailBody, useDescription } from "./pr-detail";
 import { sheetReviewers, type PrDetail as PrDetailRead } from "../shared/pr-inbox";
+import { linkablePrs } from "../shared/lite-list";
 import { sheetEdit, sheetReads, subjectOfWorkspacePr } from "../shared/pr-subject";
 
 function Fact({ icon, color, children, theme }: { icon: string; color?: string; children: React.ReactNode; theme: Theme }) {
@@ -142,7 +144,7 @@ function PrLinks({ workspace: w, pr, theme, compact, onLeave }: { workspace: Wor
 export function PrSheet({ workspace: w, prKey, intent, press, theme, compact, browserReady, onClose }: { workspace: Workspace; prKey: string | null; intent: "merge" | "reviewers" | null; /** The owner's state, new for each press on the PR. */ press?: unknown; theme: Theme; compact: boolean; browserReady: boolean; onClose: () => void }) {
   const pr = w.prs.find(p => p.key === prKey) ?? null;
   const view = { workspace: w, pr, title: titleOf(pr), intent, theme, browserReady };
-  const slot = usePanelSlot(usePrsBeside() ? pr?.key ?? null : null, press, view.title, ({ onClose: close }) => pr && <BesideView {...view} of={pr} onClose={close} />, onClose);
+  const slot = usePanelSlot(usePrsBeside() ? pr?.key ?? null : null, press, view.title, ({ onClose: close }) => pr && <LinkWorkspaceProvider workspaceId={w.id}><BesideView {...view} of={pr} onClose={close} /></LinkWorkspaceProvider>, onClose);
   // A large screen draws the sheet wider than the host's dialog, so its facts stand beside the reading (prSheetWidth).
   const win = useWindowDimensions();
   if (slot.beside) return null;
@@ -221,14 +223,17 @@ function WorkspacePr({ workspaceId, pr: of, intent, live, title, sheet, onClose 
     let here = true;
     void refetch().then(({ error, data }) => {
       const now = error ? null : data?.workspace ?? null;
-      if (here) setGone(detailFailure({ enabled: true, workspace: now, error, reply: data }) ?? (now?.prs.some(p => p.key === of.key) ? null : tr("prs.beside.gone", { ref: refOf(of.repo, of.number) })));
+      if (here) setGone(detailFailure({ enabled: true, workspace: now, error, reply: data }) ?? (now?.prs.some(p => p.key === of.key) ? null : tr("prs.beside.gone")));
     });
     return () => { here = false; };
   }, [!pr, listed]); // eslint-disable-line react-hooks/exhaustive-deps
-  useDetailGate(gone, true, onClose);
+  useDetailGate(gone, true, onClose, tr("prs.beside.cant", { ref: refOf(of.repo, of.number) }));
   if (!theme) return null;
   const view = { workspace, pr, title, intent, theme, browserReady: browser.data?.ready ?? false, onClose };
-  return sheet ? <SheetDialog {...view} open compact onLeave={onClose} /> : <BesideView {...view} of={of} />;
+  // The panel is drawn outside the brief, whose links open in its workspace and whose "#43" is a PR it tracks.
+  return <LinkWorkspaceProvider workspaceId={workspaceId}><PrLinksProvider prs={workspace ? prLinksByNumber(linkablePrs(workspace)) : undefined}>
+    {sheet ? <SheetDialog {...view} open compact onLeave={onClose} /> : <BesideView {...view} of={of} />}
+  </PrLinksProvider></LinkWorkspaceProvider>;
 }
 
 /** The open sheet's body: mounted only while the sheet shows a PR, so its read happens only then (invariant 328). */

@@ -30,7 +30,7 @@ class Page {
   found: unknown[] = [];
   /** What the page draws, by the selector that finds it. */
   drawn: (string | { as: string; inPanel: boolean })[] = [];
-  document = { activeElement: null, querySelectorAll: (s: string) => this.drawn.filter(d => s.includes(typeof d === "string" ? d : d.as)) };
+  document = { activeElement: null, addEventListener() {}, removeEventListener() {}, querySelectorAll: (s: string) => this.drawn.filter(d => s.includes(typeof d === "string" ? d : d.as)) };
   /** The event sent last. */
   last: unknown;
   history: { readonly state: Entry["state"]; pushState(s: Entry["state"], t: string, u: string): void; back(): void };
@@ -503,6 +503,31 @@ test("a workspace's PR sheet in a small window: closing takes its history entry 
   });
 });
 
+test("a link to the developer's own machine in the PR's words opens in its workspace, in the sheet and in the panel beside the view", async () => {
+  const [{ PrSheet, openWorkspacePr }, plain, { registerBrowser, LinkWorkspaceProvider }, { QueryClientProvider }, { testQueryClient }, { rpc }, { until }] = await Promise.all([import("../client/pr-sheet"), import("../client/pr-panel"), import("../client/open-link"), import("@tanstack/react-query"), import("./support/query-client"), import("./support/native/plugin-client.mjs" as string), import("./support/until")]);
+  const url = "http://localhost:8787/report", key = "example/app#142", w = await tracked("Retry declined cards"), opened: unknown[] = [], off = registerBrowser({ openBrowser: (i: unknown) => { opened.push(i); } }), was = rpc.reply;
+  rpc.reply = (name: string) => name === "follow.pr-detail" ? { key, body: `The [report](${url}) follows #215.`, images: {}, threads: [], threadsTotal: 0, threadsCursor: null, files: [], filesTotal: 0, filesCursor: null, assignees: [], linked: [], checks: [], checksTotal: 0, mine: true }
+    : name === "follow.get" ? Promise.resolve({ workspace: w, revision: 1, error: null }) : new Promise(() => undefined);
+  const live = { get: () => w, subscribe: () => () => undefined, revisionOf: () => 1 } as never, sheet = createElement(PrSheet, { workspace: w, prKey: key, intent: null, theme, compact: false, browserReady: false, onClose() {} });
+  try {
+    for (const how of ["the sheet", "beside the view", "from a brief"]) await onPage(async () => {
+      publishDisplay({ ...displayValues(), enable_pr_beside: how !== "the sheet" } as never); opened.length = 0;
+      // The panel is drawn at the surface's root, outside what gives the view's own links their workspace.
+      function Room() { const room = plain.usePrRoom(useRef(rootOf([])), theme); return createElement("View", null, room.panel as never, how === "from a brief" ? null : createElement(LinkWorkspaceProvider, { workspaceId: w.id, children: sheet })); }
+      const client = testQueryClient(); let r!: Rendered; await act(async () => { r = create(createElement(QueryClientProvider, { client }, createElement(Room, null))); });
+      try {
+        if (how === "from a brief") await act(async () => { openWorkspacePr({ workspaceId: w.id, pr: w.prs[0]!, intent: "merge", live }); });
+        const link = (label: RegExp) => r.root.findAll(n => typeof n.props.onPress === "function" && n.props.accessibilityRole === "link" && label.test(JSON.stringify([n.props.children, n.props.accessibilityLabel])))[0];
+        await act(async () => { await until(() => !!link(/report/), `${how}: the description`); });
+        assert.equal(plain.prOpen(), how !== "the sheet", how);
+        await act(async () => { link(/report/)!.props.onPress({ preventDefault() {}, stopPropagation() {}, nativeEvent: { button: 0 } }); });
+        assert.deepEqual(opened, [{ url, workspaceId: w.id }], how);
+        if (how === "from a brief") assert.ok(link(/#215/), "a PR its workspace tracks is a link, as in the brief");
+      } finally { await act(async () => { plain.closePanel(); }); await tick(); await act(async () => { r.unmount(); }); client.clear(); }
+    });
+  } finally { off(); rpc.reply = was; publishDisplay({ ...displayValues(), enable_pr_beside: true } as never); }
+});
+
 test("a view that goes away with no other screen opening takes the panel's history entry with it", async () => {
   await onPage(async (page, copy) => {
     const { panel, view } = await copy();
@@ -577,7 +602,7 @@ test("the composer's item and Follow-up's sidebar rows draw a chat's panel, and 
   });
 });
 
-test("a PR over the page goes with its chat when Paseo suspends the workspace that was left, and isn't there on the way back", async () => {
+test("a PR over the page goes with its chat when Paseo suspends the chat that was left, and isn't there on the way back", async () => {
   await onPage(async (page, copy) => {
     const { panel } = await copy([], { left: 0, width: 10, hidden: true });
     // Paseo 0.22: React hides a suspended tree and ends its layout effects, but neither updates nor unmounts it.
@@ -588,7 +613,7 @@ test("a PR over the page goes with its chat when Paseo suspends the workspace th
     page.fire("pointerdown", { target: card.link }); await open(panel); await card.unmount();
     assert.deepEqual([panel.prOpen(), boxStyle.display], [true, ""]);
     await act(async () => { back(true); at.hidden = true; page.layout(); });
-    assert.deepEqual([panel.prOpen(), boxStyle.display], [false, "none"], "the workspace was left");
+    assert.deepEqual([panel.prOpen(), boxStyle.display], [false, "none"], "the chat was left");
     await act(async () => { at.hidden = false; back(false); });
     assert.equal(composer!.root().findAll(n => n.props.testID === "follow-up-pr-panel").length, 0, "it stays closed on the way back");
     await composer!.unmount(); delete (globalThis as { getComputedStyle?: unknown }).getComputedStyle;
@@ -675,12 +700,12 @@ test("a brief's PR newer than the copy another surface kept opens, and one that 
     await has(await tracked("Retry declined cards")); const row = await card(215); await press(row); await tick();
     assert.deepEqual([says("Retry declined cards 215"), told()], [1, []], "read once more before it counts as gone");
     await has(await tracked("Retry declined cards", [142])); await tick();
-    assert.deepEqual([plain.prOpen(), told()], [false, ["Couldn't open it: This workspace no longer has #215."]], "taken out of the workspace");
+    assert.deepEqual([plain.prOpen(), told()], [false, ["Couldn't show #215: This workspace no longer has it."]], "taken out of the workspace");
     await has(await tracked("Retry declined cards")); await press(row); assert.equal(plain.prOpen(), true);
     await has(); await tick();
-    assert.deepEqual([plain.prOpen(), told()], [false, ["Couldn't open it: Follow-up has no record of this workspace."]], "the workspace itself is gone");
+    assert.deepEqual([plain.prOpen(), told()], [false, ["Couldn't show #215: Follow-up has no record of this workspace."]], "the workspace itself is gone");
     await has(await tracked("Retry declined cards")); fails(new Error("The host is offline")); await press(row); await tick();
-    assert.deepEqual([plain.prOpen(), told()], [false, ["Couldn't open it: The host is offline"]], "a read that fails says why");
+    assert.deepEqual([plain.prOpen(), told()], [false, ["Couldn't show #215: The host is offline"]], "a read that fails says why");
     fails(null); await row.unmount(); await end();
   });
 });
@@ -732,6 +757,21 @@ test("a PR that replaced another on the next screen leaves no Back that does not
     await open(panel); page.navigate("https://app/chat"); await open(panel, "Pull request #215");
     await act(async () => { panel.closePanel(); }); await tick(); assert.equal(page.location.href, "https://app/chat");
     page.history.back(); await tick(40); assert.deepEqual([page.at, page.location.href], [0, "https://app/home"]);
+  });
+});
+
+test("a sheet Paseo closes as another screen opens never goes back from that screen", async () => {
+  await onPage(async (page, copy) => {
+    const at: At = { left: 0, width: 700 }; (globalThis as { innerWidth?: number }).innerWidth = 700;
+    const { panel, shown } = await copy([], at); let onClose!: () => void;
+    await act(async () => { panel.openPanel({ label: "Pull request #142", draw: p => { onClose = p.onClose; return createElement("View", null); } }); });
+    assert.equal(panel.prOpen(), true);
+    // Paseo 0.22: the workspace is hidden, its sheets close themselves, and only then the router enters the new address.
+    at.hidden = true; await act(async () => { onClose(); }); page.navigate("/next"); await tick(500);
+    assert.deepEqual([panel.prOpen(), shown(), page.location.href, page.entries.length, page.at], [false, 0, "/next", 3, 2]);
+    // The entry it left is gone once the page is back on it.
+    page.history.back(); await tick(60);
+    assert.deepEqual([page.at, page.history.state?.followUpPrPanel], [0, undefined]);
   });
 });
 

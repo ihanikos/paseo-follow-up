@@ -125,11 +125,12 @@ export function useWorkspace(live: WorkspaceSource | undefined, workspaceId: str
 
 /**
  * A sheet that waits for the full read (PR sheet, question sheet): opened while reading, it appears when the read
- * answers; if the read fails, Follow-up's error toast says so and the request closes, instead of a click doing nothing.
+ * answers; if the read fails, Follow-up's error toast says so and the request closes, instead of a click doing nothing. `what`: the
+ * words before the reason.
  */
-export function useDetailGate(failure: string | null, open: boolean, close: () => void): void {
+export function useDetailGate(failure: string | null, open: boolean, close: () => void, what = "Couldn't open it"): void {
   const toast = useToast();
   useEffect(() => {
-    if (open && failure) { toast.error(`Couldn't open it: ${failure}`); close(); }
+    if (open && failure) { toast.error(`${what}: ${failure}`); close(); }
   }, [open, failure]); // eslint-disable-line react-hooks/exhaustive-deps
 }

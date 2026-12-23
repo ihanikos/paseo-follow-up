@@ -206,6 +206,17 @@ test("a PR's details and comments go to the host whose workspace tracks it, else
     calls.length = 0;
     for (const [i, c] of about.entries()) void sends[i]!(c === prImageRpc ? { url: "https://example.com/a.png" } : { key: "example/app#142" });
     assert.deepEqual(calls.map(c => c.split(":").slice(0, 2).join(":")), about.map(c => `kiln:${c.name}`));
+    // Its host out of reach: the Assistant's host answers, or with that one out too the first that is up. The merged page's too.
+    const { createPrsFleet, PrsFleetRouter } = await import("../client/prs-fleet"), { refHost } = await import("./support/native/plugin-client.mjs" as string);
+    const slate = copy("slate", []); registered.push(registerSettingsCopy(slate as never));
+    const fleet = createPrsFleet([{ hostId: "harbor", rpc: harbor.rpc as never }, { hostId: "slate", rpc: slate.rpc as never }], () => "harbor");
+    for (const [down, to] of [[["kiln"], "harbor"], [["kiln", "harbor"], "slate"], [[], "kiln"]] as const) for (const merged of [false, true]) {
+      refHost.set({ hosts: ["harbor", "kiln", "slate"].map(serverId => ({ serverId, label: serverId, status: (down as readonly string[]).includes(serverId) ? "offline" : "online" })), workspaces: [], titles: {} });
+      await act(async () => { create(createElement(PrsFleetRouter, { fleet: merged ? fleet : null, children: createElement(Calls, null) })); });
+      calls.length = 0; void sends[0]!({ key: "example/app#142" });
+      assert.deepEqual(calls, [`${to}:${prThreadRpc.name}:example/app#142`], `${down.join(" and ") || "none"} down${merged ? ", on the merged page" : ""}`);
+    }
+    refHost.set({ hosts: [], workspaces: [], titles: {} });
   } finally { registered.forEach(r => r.remove()); resetAssistantHost(); }
 });
 
