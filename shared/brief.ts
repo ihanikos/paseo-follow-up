@@ -508,7 +508,9 @@ export type BriefEvent =
   /** The PR facts a Follow-up card reported no longer hold (shared/inbox.ts FACT_REASONS): its card of these kinds closes. */
   | { type: "fact_ended"; kinds: BriefKind[]; /** PRs a review request went out for: an Add reviewers card on one ends "Reviewers requested". */ requested?: string[] }
   /** Every PR the agent's open Review or Action links has ended (askExpired): that ask closes. */
-  | { type: "ask_ended"; briefId: string };
+  | { type: "ask_ended"; briefId: string }
+  /** A delegated child's later turn left its ask behind (shared/inbox.ts `moved`), with no newer card to replace it. */
+  | { type: "moved_on" };
 
 
 /**
@@ -604,6 +606,9 @@ export function briefStep(prev: Brief | null, event: BriefEvent, now: string): {
         const asked = prev.kind === "reviewers" && prev.moves.some(m => m.kind === "add_reviewers" && !!m.prKey && !!event.requested?.includes(m.prKey));
         const b = collapse(prev, "superseded", asked ? RESOLVED.reviewersRequested : RESOLVED.factEnded); return { brief: b, appends: [b] };
       }
+    case "moved_on":
+      if (prev?.state !== "open") return keep;
+      { const b = collapse(prev, "superseded", "The agent kept going"); return { brief: b, appends: [b] }; }
     case "ask_ended": {
       if (prev?.state !== "open" || prev.id !== event.briefId || prev.questionIds.length) return keep;
       const b = collapse(prev, "superseded", RESOLVED.factEnded);

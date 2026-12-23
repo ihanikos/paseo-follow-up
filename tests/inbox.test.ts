@@ -910,6 +910,91 @@ test("D3: a delegated child's ask gives way to its later turns exactly as a plai
     } finally { await done(); }
   });
 });
+test("D3: a delegated child that moved on drops only the finish of its older ask", () => {
+  const finish = (patch: object): InboxEvent => ({ type: "turn_end", outcome: "completed", detail: "", delegated: true, ...patch });
+  for (const other of [{ type: "permission", requestId: "p", detail: "Push?" }, PR_FLAGS.ci!] as InboxEvent[]) {
+    const flagged = reduce(newEntry("child"), other, at(1)), reason = needs(flagged)[0]!;
+    assert.deepEqual(needs(reduce(flagged, finish({ moved: true }), at(3))), [reason], `${reason} alone`);
+    const both = reduce(flagged, finish({ hasAsk: true }), at(2));
+    assert.deepEqual(needs(reduce(both, finish({}), at(3))), ["finished", reason].sort(), "a turn that changed nothing keeps both");
+    assert.deepEqual(reduce(both, finish({ moved: true }), at(3)).needs, { reasons: flagged.needs!.reasons, since: at(1) }, `${reason} beside the ask`);
+  }
+});
+test("D3: a delegated child that moved on leaves no finish and closes its card", async t => {
+  const edit = [{ type: "tool_call", name: "Edit", status: "completed", detail: { type: "edit", filePath: "a.ts" } }];
+  for (const parent of ["local", "remote"]) for (const questionIds of [[], ["Q1"]]) await t.test(`${parent}, ${questionIds.length} questions`, async () => {
+    let now = Date.parse(at(1));
+    const child = agent({ ...childEvent, parentServerId: "host-a" });
+    const briefs: BriefHost = { sink: async () => {}, pr: async () => null, call: async () => ({ at: Date.parse(at(1)), turnId: "t1", call: { kind: "action", ask: "Confirm the staging deployment" }, questionIds }) };
+    const { inbox, done } = await service([child, ...parent === "local" ? [agent({ id: "parent" })] : []], { briefs, now: () => now, directory: { serverId: async () => "host-b", turnItems: async () => edit } });
+    try {
+      await mark(inbox);
+      for (const turn of ["t1", "t2", "t3"]) { await inbox.turnEnded(child, { kind: "completed" }, turn); now += 60_000; }
+      const e = (await inbox.store.snapshot()).entries.child;
+      assert.deepEqual([needs(e), e.brief!.state, e.brief!.outcome], [[], "superseded", "The agent kept going"]);
+    } finally { await done(); }
+  });
+});
+test("D3: a delegated child's offline ask settles with its stored question", async () => {
+  const child = agent({ ...childEvent, requiresAttention: true, attentionReason: "finished", attentionTimestamp: at(2) });
+  const briefs: BriefHost = { sink: async () => {}, pr: async () => null, workspaceId: async () => childEvent.workspaceId, call: async () => ({ at: Date.parse(at(1)), turnId: "t1", call: { kind: "action", ask: "Confirm the staging deployment" }, questionIds: ["Q1"] }) };
+  const { inbox, done } = await service([agent({ id: "parent" }), child], { briefs, now: () => Date.parse(at(3)) });
+  try {
+    await mark(inbox);
+    await inbox.start();
+    const { brief } = (await inbox.store.snapshot()).entries.child;
+    assert.deepEqual([brief!.questionIds, brief!.workspaceId], [["Q1"], childEvent.workspaceId]);
+    await inbox.questionsChanged([{ id: childEvent.workspaceId, questions: [{ id: "Q1", closed: { at: at(3) } } as never] }]);
+    const e = (await inbox.store.snapshot()).entries.child;
+    assert.deepEqual([e.brief!.state, needs(e)], ["superseded", []]);
+  } finally { await done(); }
+});
+test("D3: a subagent's outlived failure or pause card closes at its next turn, even when its flag is gone", async t => {
+  for (const reason of ["error", "paused"] as const) await t.test(reason, async () => {
+    const sub = agent({ id: "sub", parentAgentId: "main" });
+    const { inbox, done } = await unlisted([agent({ id: "main" }), sub], { briefs: { sink: async () => {}, pr: async () => null, call: async () => null } });
+    try {
+      const content = pickBrief(reason === "error" ? { error: { message: "Compile failed" } } : { paused: { note: null, resetsAt: null } });
+      await inbox.apply([{ agentId: "sub", event: { type: "crash", detail: "Failed" }, brief: (_prev, next) => ({ type: "create", id: "b", turnId: null, content, flagged: true, seq: next.seq, questionIds: [], workspaceId: "w1" }) }]);
+      await inbox.store.mutate(s => { s.entries.sub.needs = null; });
+      await inbox.turnStarted(sub, "t1");
+      const once = (await inbox.store.snapshot()).entries.sub;
+      assert.equal(once.brief!.state, "superseded");
+      await inbox.turnStarted(sub, "t2");
+      assert.equal((await inbox.store.snapshot()).entries.sub, once, "a later turn writes nothing");
+    } finally { await done(); }
+  });
+});
+test("R2: a prompt whose answer never arrived stops counting once Paseo no longer shows it", async t => {
+  for (const how of ["the developer's message", "a sign-off"]) await t.test(how, async () => {
+    const main = agent({ id: "main", pendingPermissionIds: ["p"] });
+    const { inbox, done } = await service([main]);
+    try {
+      await mark(inbox);
+      await inbox.permissionRequested(main, { id: "p", title: "Push?" });
+      if (how === "a sign-off") await inbox.act({ action: "sign_off", agentIds: ["main"] });
+      else await inbox.apply([{ agentId: "main", event: { type: "message", from: "tom" } }]);
+      await inbox.reconcilePermissions();
+      assert.deepEqual(inbox.pendingPermissions(), ["main"], "the prompt still shows");
+      main.pendingPermissionIds = [];
+      await inbox.reconcilePermissions();
+      assert.deepEqual(inbox.pendingPermissions(), []);
+    } finally { await done(); }
+  });
+});
+test("D3: a parent archived after its lookup reports for nobody once the agent list is read again", async () => {
+  const child = { ...launched("child", "parent"), workspaceId: "shared" }, parent = raw("parent", "shared");
+  const client = { fetchAgents: async () => ({ entries: [{ agent: child }], pageInfo: { hasMore: false } }), fetchWorkspaces: async () => ({ entries: [], pageInfo: { hasMore: false } }), listProjects: async () => ({ projects: [] }),
+    fetchAgent: async () => ({ agent: { ...parent } }) } as unknown as Daemon;
+  const connect: typeof withDaemon = async work => work(client);
+  const shared = new DaemonDirectory(connect), directory = daemonDirectory(shared, connect);
+  await directory.agents();
+  assert.equal((await directory.agent("parent", "parent"))?.archivedAt ?? null, null);
+  parent.archivedAt = at(2);
+  shared.agentArchived("parent", at(2));
+  await shared.read({ fresh: "agents" });
+  assert.equal((await directory.agent("parent", "parent"))?.archivedAt, at(2));
+});
 test("D3: an ask from before a delegated child's last brief stays settled when the worker starts", async () => {
   const child = agent({ ...childEvent, requiresAttention: true, attentionReason: "finished", attentionTimestamp: at(5) });
   const briefs: BriefHost = { sink: async () => {}, pr: async () => null, call: async () => ({ at: Date.parse(at(1)), turnId: "t1", call: { kind: "action", ask: "Confirm the staging deployment" } }) };

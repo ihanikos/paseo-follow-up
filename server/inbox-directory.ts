@@ -35,7 +35,8 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
   const turnReads = new Map<string, Promise<unknown[]>>();
   // A parent missing from the list might be archived or a helper here. Share the local metadata lookup until the
   // next full read, so refreshing the inbox doesn't fetch every remote parent on every poll. Keyed on the rows, never
-  // on `rows.agents`: looking up a helper replaces that array, so its own answer would be forgotten.
+  // on `rows.agents`: looking up a helper replaces that array, so its own answer would be forgotten. An agent the rows
+  // can carry (live, no helper) is kept there alone, where an archive reaches it.
   const parents = new WeakMap<object, Map<string, Promise<AgentInfo | null>>>();
   const all = async () => {
     const rows = await shared.read();
@@ -57,7 +58,7 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
     const read = fetch();
     const answer = inTime(read);
     reads.set(id, answer);
-    read.then(() => reads.set(id, read), () => reads.delete(id));
+    read.then(a => a && !a.background && !a.archivedAt ? reads.delete(id) : reads.set(id, read), () => reads.delete(id));
     return answer;
   };
   return {

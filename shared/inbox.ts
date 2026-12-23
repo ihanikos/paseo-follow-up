@@ -156,7 +156,9 @@ export type InboxEvent =
        * news-is-not-an-ask (invariant 281): the developer's own message started this turn, so its declared Done is news
        * for them: it flags `finished` (an update, uncounted), where an agent's own follow-up turn stays quiet.
        */
-      asked?: boolean }
+      asked?: boolean;
+      /** The turn changed something and stated nothing, so a delegated child's older ask is over (newest-brief-decides). */
+      moved?: boolean }
   | { type: "turn_end"; outcome: "failed"; detail: string }
   | { type: "turn_end"; outcome: "canceled"; guard: "attention" | "waiting" | null; detail: string;
       /** Invariant 494: a failed turn the provider's usage limit stopped, on Session Guard's waiting path (no flag). */
@@ -409,9 +411,12 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
           break;
         }
         if (!e.enable_finish_flags) break;
-        // A delegated child's finish is its parent's to read, unless a finish of its own already stands: a newer turn
-        // supersedes that one, and the ask in its brief, as a plain agent's does (newest-brief-decides).
-        if (event.delegated && !event.hasAsk && !e.lastTomMessageAt && !e.needs?.reasons.some(r => r.reason === "finished")) break;
+        // A delegated child's finish is its parent's to read, and one that moved on takes the finish of its older ask
+        // along. A stored question the ask named stays open on its own.
+        if (event.delegated && !event.hasAsk && !e.lastTomMessageAt) {
+          if (event.moved) { e.needs = withoutReasons(e.needs, ["finished"]); if (!e.needs) e.snooze = null; }
+          break;
+        }
         flag("finished", event.detail, "finished");
       } else if (event.outcome === "failed") flag("error", event.detail, "error"); // #2
       else if (event.guard === "attention") flag("paused", event.detail, "paused"); // #3b -> #7

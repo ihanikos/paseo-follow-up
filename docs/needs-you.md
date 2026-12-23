@@ -128,7 +128,8 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
     With no answer about the parent the child stands on its own: a finish may show for a while, and an alert goes to the
     child. An alert it raised that way (a permission, a failure, a pause or its own open ask) stays the child's (`delegatedFrom`
     its parent) when the parent turns out to share its workspace: until it is handled, the child is its own root for
-    turns, permissions and pauses (`holdsOwnAlert`, `shared/inbox.ts`), so its next turn or answer clears it. Then its
+    turns, permissions and pauses (`holdsOwnAlert`, `shared/inbox.ts`), so what ends the alert reaches it: its next turn
+    for a failure or a pause, the answer for a permission, and for an ask the answer or a later turn as below. Then its
     parent reports for it again. An answered permission leaves the entry it was recorded on, and a pause is
     flagged once whichever entry it was on. Reconciliation never clears a permission on a guess: while the list lacks a
     parent in between (`reportsTo`), an agent whose prompts are unknown holds the row back.
@@ -141,7 +142,7 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
     child's asks, failures and permissions show on the child, and its routine finishes stay quiet: they are the helper's
     to read.
   - **An old ask gives way** as a plain agent's does: the child's next turn that changed something and called no
-    `needs_you` ends it, and nothing shows in its place (the parent reads that finish). A turn that changed nothing, or
+    `needs_you` ends it ("The agent kept going"), and no finish is flagged in its place: the parent reads that one. A turn that changed nothing, or
     one that ends in `done`, keeps an ask the developer hasn't answered (F7).
   - **A turn that ended while the worker was down** follows the same rule on start: a delegated child's ask shows, its
     routine finish doesn't.

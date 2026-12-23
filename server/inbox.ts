@@ -611,8 +611,9 @@ export class Inbox {
     const root = await this.root(current);
     if (root.subagent) {
       // A finish left on its own entry (its parent resolved late, or its ask was answered since) is over: the parent
-      // reports from here on. An outlived failure's card closes with it, as on any turn start.
-      if ((await this.store.snapshot()).entries[agent.id]?.needs?.reasons.some(r => r.reason === "finished")) {
+      // reports from here on. An outlived failure's card closes, as on any turn start, even when its flag went before.
+      const own = (await this.store.snapshot()).entries[agent.id];
+      if (own?.needs?.reasons.some(r => r.reason === "finished") || own?.brief?.state === "open" && ["error", "paused"].includes(own.brief.kind)) {
         await this.apply([{ agentId: agent.id, event: { type: "message", from: "automation" }, brief: () => ({ type: "turn_start" }) }]);
         await this.store.mutate(s => {
           const e = s.entries[agent.id]; const needs = withoutReasons(e.needs, ["finished"]);
@@ -708,9 +709,11 @@ export class Inbox {
       const status = await this.settledStatus(agent.id);
       const quiet = finishIsQuiet(stated.agent?.kind ?? null, status);
       // The ask replaces the reply's last line as the reason's detail (§4); the fallback keeps the old detail.
-      const standing = !stated.agent && !changingTurn(items);
-      const brief = await this.creator(root.rootId, turnId, "", "finished", stated, !quiet || stated.agent?.kind === "done", quiet, standing);
-      await this.apply([{ agentId: root.rootId, event: { type: "turn_end", outcome: "completed", detail: reply?.text ? lastLine(reply.text) : "", delegated: root.delegated, hasAsk: !!stated.agent && !quiet, quiet, ...(stated.agent?.kind === "done" ? { done: true, ...(asked ? { asked: true } : {}) } : {}) }, brief }]);
+      const moved = !stated.agent && changingTurn(items);
+      const create = await this.creator(root.rootId, turnId, "", "finished", stated, !quiet || stated.agent?.kind === "done", quiet, !stated.agent && !moved);
+      const finished = (e: Entry) => !!e.needs?.reasons.some(r => r.reason === "finished");
+      const brief: BriefDecider = (prev, next, at) => create(prev, next, at) ?? (finished(prev) && !finished(next) && briefAsks(prev.brief, prev) && prev.brief.source === "agent" ? { type: "moved_on" } : null);
+      await this.apply([{ agentId: root.rootId, event: { type: "turn_end", outcome: "completed", detail: reply?.text ? lastLine(reply.text) : "", delegated: root.delegated, hasAsk: !!stated.agent && !quiet, quiet, moved, ...(stated.agent?.kind === "done" ? { done: true, ...(asked ? { asked: true } : {}) } : {}) }, brief }]);
     } else if (outcome.kind === "failed" && quotaStop(outcome.error.message, (agent as { provider?: string }).provider)) {
       // Invariant 494 (a-quota-stop-waits): the provider's usage limit stopped the turn. Session Guard's waiting path: no
       // flag and no error brief, so Needs you and Catch up skip it; the row waits under Waiting on others.
@@ -778,9 +781,17 @@ export class Inbox {
     const open = Object.entries(state.entries).flatMap(([rootId, e]) => (e.needs?.reasons ?? [])
       .filter(r => r.reason === "permission" && now - Date.parse(r.at) >= settle)
       .map(r => ({ rootId, requestId: r.dedupeKey.replace(/^permission:/, "") })));
-    if (!open.length) return;
+    // A flag cleared another way (the developer's message, a sign-off) leaves its prompt remembered: forgotten here once
+    // Paseo no longer shows it.
+    const unflagged = [...this.pending].map(([key, on]) => ({ key, on, agentId: key.slice(0, key.indexOf(":")), requestId: key.slice(key.indexOf(":") + 1) }))
+      .filter(({ on, requestId }) => !state.entries[on]?.needs?.reasons.some(r => r.dedupeKey === `permission:${requestId}`));
+    if (!open.length && !unflagged.length) return;
     const agents = await this.o.directory.agents();
     const byId = new Map(agents.map(a => [a.id, a]));
+    for (const { key, agentId, requestId } of unflagged) {
+      const a = byId.get(agentId);
+      if (!a || a.pendingPermissionIds && !a.pendingPermissionIds.includes(requestId)) this.pending.delete(key);
+    }
     const answered: { agentId: string; requestId: string }[] = [];
     for (const { rootId, requestId } of open) {
       if (!byId.has(rootId)) continue;
@@ -1237,8 +1248,9 @@ export class Inbox {
     if (this.o.briefs) for (const agentId of offline) {
       const stated = asks.get(agentId) ?? await this.sources(agentId, null, null);
       const content = pickBrief(stated);
+      const workspaceId = await this.o.briefs.workspaceId?.(agentId).catch(() => null) ?? null;
       const appends: { agentId: string; brief: Brief }[] = [];
-      await this.store.mutate(s => { const e = s.entries[agentId]; if (e?.needs) this.step(s, agentId, { type: "create", id: `brief:offline:${e.lastEventAt ?? at}`, turnId: null, content, flagged: true, seq: e.seq, questionIds: stated.questionIds ?? [] }, at, appends); });
+      await this.store.mutate(s => { const e = s.entries[agentId]; if (e?.needs) this.step(s, agentId, { type: "create", id: `brief:offline:${e.lastEventAt ?? at}`, turnId: null, content, flagged: true, seq: e.seq, questionIds: stated.questionIds ?? [], workspaceId }, at, appends); });
       await this.flush(appends);
     }
   }
