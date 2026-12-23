@@ -11,13 +11,13 @@ import type { MorningBriefStore } from "./morning-brief";
 import { artifactLinks, parseChatRefs } from "../shared/morning-brief";
 import { isWorkday, issueId, issueOrg, priorityName, zoned, type Clock, type QueueIssue } from "../shared/linear-queue";
 import { chatSearchArgs, parseEvents, rangeArgs } from "../shared/brief-sources";
-import { compassSince, digestLines, noteIssueUrl, suggestions, type CompassSince, type Suggestion } from "../shared/nobody";
+import { compassSince, digestLines, suggestions, type CompassSince, type Suggestion } from "../shared/nobody";
 import {
   COMPASS, EXTRACT_SYSTEM, ROLE_INFO, applyCompassChange, batchItems, compassFileSchema, emptyCompassFile, extractPrompt, extractReplySchema, guardedProvider,
   HAND_LABEL, HAND_SOURCE, applyNoteAction, cadenceMs, noteLines, noteWho, tellText, type NoteAction,
   noteRole, parseConversation, placeKey, placeNote, presetsView, rankNotes, settleNotes, unguardedWhy, validateExtraction, whoFilter,
   DOC_FILE, READER_MISSING, docBlocks, fileDocId, priorityStrength, ruleUntil, shortHash, syncRuleNotes, trackerRef, type Readers, type Role, type RuleItem,
-  type CompassChange, type CompassFile, type CompassItem, type CompassNote, type CompassSettings, type CompassSource, type Place, type PlaceIndex, type RankCompassNote, type RefuseCode,
+  type CompassChange, type CompassFile, type CompassItem, type CompassNote, type CompassSettings, type CompassSource, type Place, type PlaceIndex, type RankCompassNote, type RefuseCode, noteIssueUrl,
 } from "../shared/compass";
 import { githubRepoQuery, prKeyOf } from "../shared/forge";
 import type { UsageTrigger } from "../shared/usage-record";

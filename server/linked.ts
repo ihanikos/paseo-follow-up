@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { JsonFileStore } from "./json-file-store";
 import { liveSources } from "./about";
 import { sourceDirectory, type SourceDirectory } from "./source-tools";
-import { mayBeSame } from "../shared/issue-workspace";
-import { LINKED_FULL, TEAMS_TTL_MS, applyCheck, classifyLink, emptyWorkspaceLinks, excludeItem, linkedView, noteCandidate, noteRefs, setTeams, dueChecks, emptyLinkedFile, linkedFileSchema, workspaceLinksSchema, linkedSearchIndex, migrateAboutLinks, takeBudget, teamOf, toneOf, unexcludeItem, upsertItem, type LinearIssueFacts, type LinkedFile, type LinkedItem, type LinkRef, type LinkedView } from "../shared/linked";
+import { issueOrg, mayBeSame } from "../shared/issue-workspace";
+import { LINKED_FULL, TEAMS_TTL_MS, applyCheck, classifyLink, emptyWorkspaceLinks, excludeItem, keepsOut, linkedView, noteCandidate, noteRefs, setTeams, dueChecks, emptyLinkedFile, linkedFileSchema, workspaceLinksSchema, linkedSearchIndex, migrateAboutLinks, takeBudget, teamOf, toneOf, unexcludeItem, upsertItem, type LinearIssueFacts, type LinkedFile, type LinkedItem, type LinkRef, type LinkedView } from "../shared/linked";
 
 /**
  * linked.json beside state.json (see shared/linked.ts). Read from disk on each use and never held whole in the worker:
@@ -83,7 +83,7 @@ export class LinkedService {
       if (!await this.deps.store.mutate(f => takeBudget(f, this.now()))) return { checked, skipped: "daily-cap" };
       const link = await this.linkRead(key, url);
       const result = await this.deps.sources.issue(key, link).then(found => ({ found }), (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }));
-      await this.deps.store.mutate(f => applyCheck(f, key, result, this.now(), link));
+      await this.deps.store.mutate(f => applyCheck(f, key, result, this.now(), link, url ?? null));
       checked++;
     }
     return { checked, skipped: null };
@@ -108,7 +108,8 @@ export class LinkedService {
    * An explicit link: an agent's link_item (origin registered, by its id) or the developer's Add link (manual). A Linear
    * key is confirmed with Linear first: unknown keys and non-team prefixes are refused, not stored. When Linear can't be
    * read the key waits as a candidate and the drain adds it later. A PR is refused: it has register_pr. A link names its
-   * issue's organization: it is read on a server that lists it, and another organization's answer isn't about it.
+   * issue's organization: it is read on a server that lists it, and another organization's answer isn't about it. It is
+   * always read: what an earlier check of its key, or a passing sighting of it, came to doesn't refuse it.
    */
   async link(workspaceId: string, raw: string, opts: { origin: "registered" | "manual"; by: string; why?: string | null; title?: string | null }): Promise<LinkResult> {
     const c = classifyLink(raw, true);
@@ -118,18 +119,20 @@ export class LinkedService {
     let facts: LinearIssueFacts | null = null;
     if (c.kind === "linear") {
       const file = await this.deps.store.read(), link = await this.linkRead(c.key, c.url);
-      if (!link && file.rejected[c.key]) return { ok: false, reason: `Linear has no issue ${c.key}.` };
-      if (!link && file.teams && !file.teams.keys.includes(teamOf(c.key))) return { ok: false, reason: `${teamOf(c.key)} isn't a Linear team here (teams: ${file.teams.keys.join(", ") || "none"}).` };
+      if (!c.url && file.rejected[c.key]) return { ok: false, reason: `Linear has no issue ${c.key}.` };
+      if (!c.url && file.teams && !file.teams.keys.includes(teamOf(c.key))) return { ok: false, reason: `${teamOf(c.key)} isn't a Linear team here (teams: ${file.teams.keys.join(", ") || "none"}).` };
       const known = file.workspaces[workspaceId]?.items.some(i => i.key === c.key && mayBeSame(i, c));
       if (!known) {
         const result = await this.deps.sources.issue(c.key, link).then(found => ({ found }), (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }));
-        if ("found" in result && !result.found) { await this.deps.store.mutate(f => applyCheck(f, c.key, result, now, link)); return { ok: false, reason: `Linear has no issue ${c.key}.` }; }
+        if ("found" in result && !result.found) { await this.deps.store.mutate(f => applyCheck(f, c.key, result, now, link, c.url)); return { ok: false, reason: `Linear has no issue ${c.key}.` }; }
         if ("error" in result) {
-          const excluded = await this.deps.store.mutate(f => {
-            if (opts.origin === "manual") { const ws = f.workspaces[workspaceId] ??= emptyWorkspaceLinks(); ws.excluded = ws.excluded.filter(e => e.key !== c.key); }
-            return !noteCandidate(f, workspaceId, c.key, now, true, c.url) && !!f.workspaces[workspaceId]?.excluded.some(e => e.key === c.key);
+          const queued = await this.deps.store.mutate(f => {
+            const ws = f.workspaces[workspaceId] ??= emptyWorkspaceLinks();
+            if (opts.origin === "manual") ws.excluded = ws.excluded.filter(e => !keepsOut(e, c));
+            if (c.url) delete f.rejected[`${issueOrg(c.url)}/${c.key}`];
+            return noteCandidate(f, workspaceId, c.key, now, true, c.url) ? null : ws.excluded.some(e => keepsOut(e, c)) ? excludedReason(c.key) : `Linear couldn't be read just now, and ${c.key} couldn't be queued. Try again later.`;
           });
-          if (excluded) return { ok: false, reason: excludedReason(c.key) };
+          if (queued) return { ok: false, reason: queued };
           return { ok: true, pending: true, key: c.key, message: `Linear couldn't be read just now. ${c.key} is queued and shows once Linear confirms it.` };
         }
         facts = result.found && mayBeSame({ key: c.key, url: result.found.url }, c) ? result.found : null;
@@ -139,7 +142,7 @@ export class LinkedService {
     const result = await this.deps.store.mutate(f => {
       const ws = f.workspaces[workspaceId] ??= emptyWorkspaceLinks();
       const r = upsertItem(ws, {
-        key: c.key, kind: c.kind, url: facts?.url ?? c.url, title: facts?.title ?? opts.title ?? ws.items.find(i => i.key === c.key && mayBeSame(i, c))?.title ?? titles.get(titleKey(c.url ?? c.key))?.title ?? null, origin: opts.origin, by: opts.by, why: opts.why ?? null, ...(c.kind === "linear" && !c.url ? { keyed: true } : {}),
+        key: c.key, kind: c.kind, url: facts?.url ?? c.url, title: facts?.title ?? opts.title ?? ws.items.find(i => i.key === c.key && mayBeSame(i, c))?.title ?? titles.get(titleKey(c.url ?? c.key))?.title ?? null, origin: opts.origin, by: opts.by, why: opts.why ?? null, byLink: c.kind === "linear" && !!c.url,
         ...(facts ? { status: facts.state, statusTone: toneOf(facts.state), checkedAt: new Date(now).toISOString() } : {}),
       }, now);
       if (!r.ok) return { ok: false as const, reason: r.reason === "excluded" ? excludedReason(c.key) : LINKED_FULL };
