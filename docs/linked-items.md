@@ -67,7 +67,8 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
   own check, and the item stands until then. A link an agent only mentions in prose (a weak sighting) never says whose a
   key seen in the work is. One linked on purpose is changed only by linking it again (the Linked sheet
   offers Add for the link). A workspace has one item a key: an issue that takes another organization's place starts
-  over (its own title, who and why), and a spec that is another organization's issue shows in the stored one's place.
+  over (its own title, who and why). A spec that is another organization's issue than the item with its key is a row of
+  its own, so both show; a row is told apart by its `itemRef`.
 - **Exclusions stick.** A removed key stays out against every origin; a removed link keeps out only its own
   organization's issue, and removing by a link never takes another organization's item (`unlink_item` says when one
   stays). The Linked sheet's Remove and Unpin send the row's own link when it has one (`itemRef`), so a derived row
