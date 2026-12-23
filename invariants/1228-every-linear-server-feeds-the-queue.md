@@ -22,7 +22,9 @@
    link vouches for: `byLink` absent, as on every item saved before it) counts for every organization with that key,
    because nothing says whose it is and a missed suggestion costs less than work started twice; linking the issue there
    settles it. What a check came to is remembered for what was asked: a key's "not found" says nothing about a link, and
-   a link nobody here can confirm is read at most once a day (`isRejected`, `shared/linked.ts`), so it never uses up the
-   other checks' budget. The removal of a link keeps out only its own organization's issue, a Compass ask supersedes only
-   an ask on the same organization's issue, and a PR's branch key opens an issue only when one organization can be meant. 2026-12, issue #1228: with two organizations behind one MCPProxy, the
-   order it listed them in decided whose urgent issues reached the brief. Guarded by `tests/linear-sources.test.ts`.
+   a link nobody here can confirm is read at most once a day (`isRejected`, `shared/linked.ts`), and a check that fails
+   waits 1, 6 and 24 h and is then dropped, so neither uses up the other checks' budget. A link an agent only mentions
+   never says whose a branch's key is. A link removes and keeps out only its own organization's issue, a Compass ask
+   supersedes only an ask on the same organization's issue, and a PR's branch key opens an issue only when one
+   organization can be meant. 2026-12, issue #1228: with two organizations behind one MCPProxy, the order it listed
+   them in decided whose urgent issues reached the brief. Guarded by `tests/linear-sources.test.ts`.

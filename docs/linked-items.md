@@ -43,8 +43,9 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
 - **Not found** is remembered in `rejected`: a key is never checked again. A link that isn't found, or whose key got
   another organization's issue, is remembered under its own organization and key (`acme-b/ENG-42`) and is checked again
   at its first sighting after 24 h (`LINK_RETRY_MS`), when its server may list it, so one link costs at most one answered
-  read a day. A link the developer or an agent gives is always read. A key a full list has no room for isn't read. A read error is retried after 1 h, 6 h and 24 h,
-  then dropped. There is never a "couldn't be read" row.
+  read a day. A link the developer or an agent gives is always read. A key a full list has no
+  room for isn't read. A read error is retried after 1 h, 6 h and 24 h, then dropped (a later sighting starts again).
+  There is never a "couldn't be read" row.
 - **Budget:** at most 6 checks per drain and 120 a day. There are no checks while the resource governor says the VM is
   short of room. An empty queue (the steady state) costs one small file read and no MCP call.
 - **Trust order** when one key arrives from several origins: manual > registered > spec/published > extracted. A
@@ -55,11 +56,13 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
   alone, read on the first server, and every item saved before `byLink`) the URL is only that server's answer, so it
   doesn't say whose issue the workspace has, and the item counts for every organization with that key
   (`issueWorkspaces`, invariant 1228). A later link settles it: at once when it is the URL's organization, else after its
-  own check, and the item stands until then. One linked on purpose is changed only by linking it again (the Linked sheet
+  own check, and the item stands until then. A link an agent only mentions in prose (a weak sighting) never says whose a
+  key seen in the work is. One linked on purpose is changed only by linking it again (the Linked sheet
   offers Add for the link). A workspace has one item a key.
 - **Exclusions stick.** A removed key stays out against every origin; a removed link keeps out only its own
-  organization's issue. Only the developer adding it back clears it,
-  and Undo restores the removed item as it was.
+  organization's issue, and removing by a link never takes another organization's item. Only the developer adding it
+  back clears it, and Undo restores the removed item as it was, unless another organization's issue has its place now
+  (then the removal stands).
 - **Cap:** 50 items per workspace. The oldest extracted item makes room. Registered and manual items are never
   evicted silently: adding past the cap with nothing extracted to evict is refused.
 - **Migration (`about-links-1`):** runs once. Summary links Linear had confirmed (with a title), Slack threads with a

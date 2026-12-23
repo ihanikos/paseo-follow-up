@@ -152,19 +152,17 @@ export class LinkedService {
     return result;
   }
 
-  /** Removes an item and remembers it, so nothing adds it back (only the developer re-adding it, or Undo). */
+  /** Removes an item and remembers it, so nothing adds it back (only the developer re-adding it, or Undo). A Linear link removes its own organization's issue only. */
   unlink(workspaceId: string, raw: string, by: string, reason: string | null): Promise<{ removed: LinkedItem | null; key: string }> {
-    const key = classifyLink(raw, true)?.key ?? raw.trim();
-    return this.deps.store.mutate(f => ({ removed: excludeItem(f.workspaces[workspaceId] ??= emptyWorkspaceLinks(), key, by, reason, this.now()), key }));
+    const c = classifyLink(raw, true), key = c?.key ?? raw.trim();
+    return this.deps.store.mutate(f => ({ removed: excludeItem(f.workspaces[workspaceId] ??= emptyWorkspaceLinks(), key, by, reason, this.now(), c?.kind === "linear" ? c.url : null), key }));
   }
 
-  /** Undo a removal: the exclusion goes and the item comes back as it was. */
+  /** Undo a removal: the exclusion goes and the item comes back as it was. False when it can't (`unexcludeItem`). */
   undo(workspaceId: string, key: string): Promise<boolean> {
     return this.deps.store.mutate(f => {
       const ws = f.workspaces[workspaceId];
-      if (!ws?.excluded.some(e => e.key === key)) return false;
-      unexcludeItem(ws, key);
-      return true;
+      return !!ws && unexcludeItem(ws, key);
     });
   }
 

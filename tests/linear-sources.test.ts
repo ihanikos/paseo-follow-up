@@ -22,9 +22,9 @@ import * as queueWords from "../shared/linear-queue";
 import * as dispatchWords from "../shared/dispatch";
 import { newRows, rowSource } from "../shared/new-view";
 import { buildDailyMessage } from "../shared/daily-message";
-import { holderOf, issueWorkspaces, sourceHolder, type IssueWorkspaceInput } from "../shared/issue-workspace";
+import { holderOf, issueOrg, issueWorkspaces, sourceHolder, type IssueWorkspaceInput } from "../shared/issue-workspace";
 import { placeNote, settleNotes } from "../shared/compass";
-import { applyCheck, emptyLinkedFile, excludeItem, linkedFileSchema, noteCandidate, noteRefs, prIssueLinks, setTeams, upsertItem } from "../shared/linked";
+import { applyCheck, dueChecks, emptyLinkedFile, excludeItem, linkedFileSchema, noteCandidate, noteRefs, prIssueLinks, setTeams, upsertItem } from "../shared/linked";
 import { pasteToAdd } from "../shared/linked-display";
 import { learnedTeams } from "../shared/dispatch";
 import { notStartedFrom, rankPrompt, reasonInputs, workspaceInputs, type RankInputs, type RankWorkstream } from "../shared/ranker";
@@ -915,4 +915,64 @@ test("every-linear-server-feeds-the-queue: a link that can't be read just now is
   up = false;
   const other = await add("acme-a");
   assert.match(other.ok ? "" : other.reason, /couldn't be queued/, "the workspace has acme-b's: nothing waits behind its back");
+});
+
+test("every-linear-server-feeds-the-queue: a check that keeps failing is tried four times and dropped, and the other checks have their budget", async t => {
+  const store = testStore(LinkedStore, await tempDir(t, "linear-sources-failing-"));
+  let now = TUE;
+  const reads: string[] = [];
+  const linked = new LinkedService({ store, now: () => now, sources: { teams: async () => ["ENG"], reads: async (_, url) => url.includes("acme-b"), issue: async (key, url) => { reads.push(url ? `b/${key}` : key); if (url || key === "ENG-1") throw new Error("sign in again"); return { title: key, state: "Todo", url: link("acme-a", key) }; } } });
+  await store.mutate(f => { setTeams(f, ["ENG"], now); noteCandidate(f, "ws-1", "ENG-1", now); noteCandidate(f, "ws-1", "ENG-2", now, true, link("acme-b", "ENG-2")); });
+  for (let i = 0; i < 48 * 6; i++) { await linked.drain(); now += 10 * 60_000; }
+  assert.deepEqual([reads.filter(r => r === "ENG-1").length, reads.filter(r => r === "b/ENG-2").length], [4, 4], "at once, then after 1, 6 and 24 h");
+  assert.deepEqual((await store.read()).workspaces["ws-1"]!.candidates, []);
+  await linked.note(new Map([["ws-2", [{ raw: "ENG-3", strong: true }]]])); await linked.drain();
+  assert.deepEqual((await store.read()).workspaces["ws-2"]!.items.map(i => i.key), ["ENG-3"]);
+});
+
+test("every-linear-server-feeds-the-queue: Undo brings an issue back, or keeps its removal while another organization's has its place", async t => {
+  const store = testStore(LinkedStore, await tempDir(t, "linear-sources-undo-"));
+  const linked = new LinkedService({ store, now: () => TUE, sources: { teams: async () => ["ENG"], reads: async () => true, issue: async (key, url) => ({ title: `${key} read`, state: "Todo", url: url ?? null }) } });
+  const add = (org: string) => linked.link("ws-1", link(org), { origin: "registered", by: "agent-1" });
+  const urls = async () => (await store.read()).workspaces["ws-1"]!.items.map(i => i.url);
+  await add("acme-a"); await linked.unlink("ws-1", "ENG-42", "developer", null); await add("acme-b");
+  assert.equal(await linked.undo("ws-1", "ENG-42"), false);
+  assert.deepEqual(await urls(), [link("acme-b")]);
+  assert.equal((await add("acme-a")).ok, false, "acme-a's stays removed");
+  await linked.unlink("ws-1", link("acme-b"), "developer", null);
+  assert.equal(await linked.undo("ws-1", "ENG-42"), true);
+  assert.deepEqual(await urls(), [link("acme-b")]);
+});
+
+test("every-linear-server-feeds-the-queue: a link removes only its own organization's issue, and a removed URL is kept out as it is spelled", async t => {
+  const store = testStore(LinkedStore, await tempDir(t, "linear-sources-unlink-"));
+  const linked = new LinkedService({ store, now: () => TUE, sources: { teams: async () => ["ENG"], reads: async () => true, issue: async (key, url) => ({ title: `${key} read`, state: "Todo", url: url ?? link("acme-a", key) }) } });
+  const add = (ws: string, ref: string) => linked.link(ws, ref, { origin: "registered", by: "agent-1" }).then(r => r.ok);
+  await add("ws-1", link("acme-b"));
+  assert.equal((await linked.unlink("ws-1", link("acme-c"), "agent-1", null)).removed, null);
+  assert.deepEqual((await store.read()).workspaces["ws-1"]!.items.map(i => i.url), [link("acme-b")]);
+  assert.deepEqual([await add("ws-1", link("acme-c")), await add("ws-1", link("acme-b"))], [false, true], "the one it names is kept out");
+  assert.equal((await linked.unlink("ws-1", link("acme-b"), "agent-1", null)).removed?.url, link("acme-b"));
+  // Known by the key alone: the link of the issue it shows removes it, and another organization's is still welcome.
+  await add("ws-2", "ENG-42");
+  assert.equal((await linked.unlink("ws-2", link("acme-b"), "agent-1", null)).removed, null);
+  assert.equal((await linked.unlink("ws-2", link("acme-a"), "agent-1", null)).removed?.key, "ENG-42");
+  assert.equal(await add("ws-2", "ENG-42"), false);
+  await add("ws-3", "https://example.com/Report"); await linked.unlink("ws-3", "https://example.com/Report", "developer", null);
+  assert.deepEqual([await add("ws-3", "https://example.com/Report"), await add("ws-3", "https://example.com/report")], [false, true]);
+});
+
+test("every-linear-server-feeds-the-queue: a link an agent only mentions doesn't say whose issue a branch's key is, in either order", () => {
+  const found = (org: string) => ({ found: { title: `${org} ENG-42`, state: "Todo", url: link(org) } });
+  const run = (notes: [strong: boolean, org: string | null][]) => {
+    const f = emptyLinkedFile(); setTeams(f, ["ENG"], TUE);
+    for (const [strong, org] of notes) noteCandidate(f, "ws-1", "ENG-42", TUE, strong, org && link(org));
+    for (const due of dueChecks(f, TUE)) applyCheck(f, due.key, found(due.url ? issueOrg(due.url)! : "acme-a"), TUE, due.url ?? null);
+    return f.workspaces["ws-1"]!.items.map(i => [issueOrg(i.url), !!i.byLink]);
+  };
+  assert.deepEqual(run([[true, null], [false, "acme-b"]]), [["acme-a", false]]);
+  assert.deepEqual(run([[false, "acme-b"], [true, null]]), [["acme-a", false]]);
+  assert.deepEqual(run([[false, "acme-b"], [true, "acme-a"]]), [["acme-a", true]], "a link that counts says it, whatever was mentioned before");
+  assert.deepEqual(run([[true, "acme-b"], [true, null]]), [["acme-b", true]]);
+  assert.deepEqual(run([[false, "acme-b"], [false, "acme-b"]]), [["acme-b", false]], "mentioned twice: read by its link, and it still doesn't say whose");
 });
