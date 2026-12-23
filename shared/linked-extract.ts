@@ -1,6 +1,6 @@
 import { extractLinks, keysFromBranch } from "./about";
 import type { LinkRef } from "./linked";
-import { forwardNote, isAgentNote, messageSender } from "./message-sender";
+import { forwardNote, isAgentNote, messageSender, wordsIn } from "./message-sender";
 
 /**
  * Linked items' passive ingress (1.4.0-beta.30): references in text Follow-up already reads. Pure.
@@ -48,9 +48,10 @@ function entryRefs(item: Item): LinkRef[] {
   if (!item || typeof item !== "object") return [];
   if (item.type === "user_message" && typeof item.text === "string") {
     // Only the developer's words vouch for a reference. Another agent's message is prose (as its 0.15 tool-call form
-    // below); Follow-up's own messages, Overseer forwards and system text are never evidence.
+    // below); Follow-up's own messages, Overseer forwards and system text are never evidence. What the developer
+    // only forwarded is someone else's words, so prose too (invariant 1282).
     const s = messageSender(item.text);
-    return s.kind === "developer" ? refsIn(s.text, true) : s.kind === "agent" ? refsIn(s.text, false) : [];
+    return s.kind === "developer" ? [...refsIn(wordsIn(item.text), true), ...refsIn(s.text, false)] : s.kind === "agent" ? refsIn(s.text, false) : [];
   }
   if (item.type === "assistant_message" && typeof item.text === "string") return refsIn(item.text, false);
   if (item.type === "tool_call" && typeof item.name === "string") {

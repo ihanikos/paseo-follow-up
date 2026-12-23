@@ -7,7 +7,6 @@ import type { ChannelTarget } from "../shared/channel";
 import type { SlackMessage } from "../server/slack";
 import { slackApi } from "../server/slack-api";
 import { SlackInbound, messageBlocks } from "../server/slack-inbound";
-import { slackText } from "../server/slack-text";
 import { FAKE_DEVELOPER, fakeSlack, type FakeSlack } from "./support/fake-slack";
 import { tempDir } from "./support/store-temp-dir";
 import { until } from "./support/until";
@@ -16,7 +15,7 @@ const DM = "D0ACMEDM01";
 let n = 0;
 const msg = (text: string, o: Partial<SlackMessage> = {}): SlackMessage => {
   const ts = o.ts ?? `1700000${String(++n).padStart(3, "0")}.000100`;
-  return { channel: "slack", key: `ev:Ev${ts}`, dm: DM, ts, threadTs: null, user: FAKE_DEVELOPER, text, at: Date.now(), files: false, ...o };
+  return { channel: "slack", key: `ev:Ev${ts}`, dm: DM, ts, threadTs: null, user: FAKE_DEVELOPER, text, at: Date.now(), ...o };
 };
 
 async function rig(t: { after(fn: () => unknown): void }, fake: FakeSlack, o: { app?: string; fail?: () => boolean; quietMs?: number; firstMs?: number; member?: () => string | null; write?: (path: string, text: string) => Promise<void> } = {}) {
@@ -117,14 +116,14 @@ test("slack inbound: the filter can drop an answer, and nothing is sent before t
   assert.equal(fake.posts().length, 0);
 });
 
-test("slack inbound: a file with no words gets one text-only note and goes nowhere", async t => {
+test("slack inbound: a file with no words gets one note that names it and goes nowhere", async t => {
   const fake = await fakeSlack(); t.after(() => fake.close());
   const r = await rig(t, fake);
-  const clip = msg("", { files: true });
+  const clip = msg("", { undelivered: ["an image (plan.png)"] });
   await r.inbound.message(clip);
   await r.inbound.message(clip);
   await until(() => fake.posts().length === 1, "the note");
-  assert.equal(fake.posts()[0].body.text, slackText.textOnly);
+  assert.equal(fake.posts()[0].body.text, "An image (plan.png) didn't arrive: only text and one voice clip of your own per message reach Follow-up from Slack.");
   assert.equal(fake.posts()[0].body.thread_ts, clip.ts);
   assert.equal(r.delivered.length, 0);
 });

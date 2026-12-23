@@ -3,6 +3,7 @@ import type { State, Workspace } from "../shared/model";
 import { holdOnTurnEnd, holdSuperseded, liftHold } from "../shared/status";
 import { applyHistory, extractHistory } from "./discovery";
 import { turnPrompt } from "./inbox-classifier";
+import { messageSender, wordsIn } from "../shared/message-sender";
 import { conversationGone } from "./agent-load";
 import { answeredInChat, anyAnsweredInChat } from "../shared/questions";
 
@@ -76,12 +77,15 @@ export async function settleFromChat(store: Store, workspaceId: string, agentId:
   await store.mutateWorkspace(workspaceId, current => { if (tracksAgent(current, agentId)) answeredInChat(current.questions, agentId, texts, new Date().toISOString()); });
 }
 
-/** The text of every user message in a timeline tail: the developer's own words (an agent's message is a tool call). */
+/** The developer's own words in every message of theirs in a timeline tail, an answer Follow-up sent for them included; never an agent's, nor a message they forwarded (invariant 1282). */
 export function userTexts(items: unknown[]): string[] {
   const texts: string[] = [];
   for (const item of items) {
     const i = item as { type?: string; text?: unknown } | null;
-    if (i && i.type === "user_message" && typeof i.text === "string") texts.push(i.text);
+    if (i && i.type === "user_message" && typeof i.text === "string") {
+      const s = messageSender(i.text), words = s.kind === "developer" || s.kind === "overseer-forward" || s.kind === "follow-up" && s.what === "answer" ? wordsIn(i.text) : "";
+      if (words) texts.push(words);
+    }
   }
   return texts;
 }

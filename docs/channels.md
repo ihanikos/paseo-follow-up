@@ -153,6 +153,10 @@ message and button press from the poller's journal.
   batch key (`telegram:<bot>:<chat>:<first update>-<last update>`), whatever agent it's for. The Assistant gets it as a message from the developer, and so
   does an agent; when the Assistant isn't running, `overseer.ask` starts it. A failed delivery goes again with the
   same key, from 5 s doubling to a minute, without another quiet wait.
+- **Forwards and other parts** (invariant 1282, `server/telegram-content.ts`). A forward (`forward_origin`) is marked line
+  by line as someone else's words, a forwarded voice note's transcript too, and is never a command or a decision's
+  answer. A photo, file, sticker or any other part that can't be delivered is named in one line under the message (an
+  album once), saved in `notes` and sent until Telegram takes it; its caption still goes, and so does a voice note's.
 - **Nothing lost or twice.** Everything is saved to `telegram/inbound.json` before the update leaves the poller's
   journal, and an update counts as handled only once that save landed (a failed save leaves nothing in memory, so
   the poller's retry runs it again). A command (`/send`, `/to`, `/start`) or a button is saved as handled before it
@@ -488,12 +492,24 @@ or at start when `slack/inbound.json` is there; with the switch off it never loa
   routes. What the bot says lives in `server/slack-text.ts` (worker-only).
 - **Off means off.** Turning the switch off stops the line, the inbound side, the relay and its timer, and a build
   still loading never starts; decision messages settled meanwhile are updated once it is on again.
-- **Text and voice clips.** A clip is transcribed ([Slack voice](#slack-voice)); a message with only another kind of
-  file gets one line saying so and goes nowhere.
+- **Forwards.** A message the developer forwards arrives with who wrote it, where and when, beside their own comment;
+  several in one message all arrive (`server/slack-content.ts`). Slack's docs don't describe the event: recorded ones
+  leave `text` empty and carry the forward in `attachments` with `is_share`. A pasted link's preview (`is_msg_unfurl`
+  alone, with text) is no forward. Only an attachment whose address is in the text is a preview; any other is a forward, or named.
+  A voice clip someone else recorded (`files[].user`) goes as a forwarded one, and words found only in the blocks beside a
+  forward are marked too. Each forwarded line starts with `fwd> `, so nothing in it reads as the developer's
+  words (below). At most 20,000 characters of forwarded text a message, the cut said in it and in the thread.
+- **Nothing disappears without a word** (invariant 1282). Text and voice clips are delivered ([Slack voice](#slack-voice)).
+  Anything else (an image, a file, an unknown kind) is named in one line in the thread, and to the agent after
+  `[undelivered] `. The line is saved with the message (`notes` in `slack/inbound.json`) and sent again until Slack takes
+  it (`server/line-notes.ts`), across restarts too.
+- **Someone else's words.** The checks that ask what the developer asked, approved or answered read one function (`ownWords`,
+  `shared/agent-text.mjs`: `startApproval`, `asksForWork`, `developerNote`, the open card, the hook's turn start, a pick in the chat); it skips the marked
+  lines and Paseo's envelope, and a message with a forward never answers a decision.
 
 ### Slack voice
 
-A DM with a voice clip and no words becomes a voice item in its batch (`SlackInbound`, like a Telegram note: the batch
+A DM with a voice clip becomes a voice item in its batch, after its words if it has any (`SlackInbound`, like a Telegram note: the batch
 waits while it transcribes). The clip goes to text through the same dictation engine as Telegram's voice notes
 (`server/slack-voice.ts`):
 

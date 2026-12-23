@@ -1,4 +1,5 @@
 import type { TextRun } from "../shared/links";
+import { partsList } from "./line-notes";
 /**
  * What the Slack app says in the developer's DM. Only the worker sends these, so they live here, beside the line, and
  * never in `shared/text/` (every area there ships in the client bundle), as Telegram's do (server/telegram-text.ts).
@@ -15,8 +16,13 @@ const quote = (t: string) => t.split("\n").map(l => `>${l}`).join("\n");
 export const slackText = {
   /** The first answer: whoever sent the one-time code is the one person the app talks to. */
   hello: "Hi, I'm your Paseo Assistant. This is our DM now: I answer only you, and I ignore everyone else.\n\nWrite or record a clip whenever you like. For example: _What needs me today?_",
-  /** A message with only a file or a clip: what reaches Follow-up on Slack for now. */
-  textOnly: "Only text and voice clips reach your Assistant from Slack: type it, or record it as a clip.",
+  /** When redaction refuses such a line: that something is missing, without its name. */
+  undeliveredPlain: "Part of that message didn't arrive.",
+  /** The parts of a message that couldn't be delivered, by name, and forwarded text past the cap (invariant 1282). */
+  undelivered: (parts: readonly string[], cut = 0) => [
+    ...(parts.length ? [`${esc(partsList(parts))} didn't arrive: only text and one voice clip of your own per message reach Follow-up from Slack.`] : []),
+    ...(cut ? [`What you forwarded was too long, so it was cut: its last ${cut.toLocaleString("en-US")} characters didn't arrive.`] : []),
+  ].join("\n"),
   clipUnreadable: (why: string) => `Couldn't read that clip (${esc(why)}). Send it again, or type it.`,
   clipNeedsFfmpeg: "Couldn't transcribe that clip: AAC clips need ffmpeg on the host. Type it, or ask for ffmpeg to be installed there.",
   clipNeedsScope: "Couldn't fetch that clip: voice needs the app's files:read scope. Add it under OAuth & Permissions in your Slack app, reinstall it, then send the clip again.",

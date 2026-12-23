@@ -4,6 +4,7 @@ import { lstat, readFile, realpath, rm } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { writeFileAtomic } from "./atomic-write";
 import { appKey, SlackSocket, type Envelope, type SocketLike } from "./slack-socket";
+import { slackContent, type SlackContent } from "./slack-content";
 import { redactAll, SlackError, slackApi, worthRetry, SLACK_API, type SlackApi, type SlackAuth } from "./slack-api";
 import { UnreadableVoice } from "./slack-voice";
 import { TRANSPORT_OFF, type SlackPaste, type SlackStatus } from "../shared/channel";
@@ -61,16 +62,19 @@ type Line = {
 const EMPTY: Line = { version: 1, team: null, bot: null, app: null, user: null, name: null, code: null, used: null, dropped: { count: 0, lastAt: null } };
 
 /** A DM from the developer, as the rest of Follow-up sees it. */
-export type SlackMessage = { channel: "slack"; key: string; dm: string; ts: string; threadTs: string | null; user: string; text: string; at: number; files: boolean; clip?: SlackClip | null };
+export type SlackMessage = { channel: "slack"; key: string; dm: string; ts: string; threadTs: string | null; user: string; text: string; at: number; clip?: SlackClip | null } & Partial<Omit<SlackContent, "text">>;
 /** A voice clip attached to the developer's DM: where Slack serves it (with the bot token) and its declared size. */
-export type SlackClip = { id: string; url: string; size: number; mimetype: string };
-/** The clip of a message's files: the first audio file (Slack's recorder marks its clips slack_audio). */
-export function clipOf(files: unknown): SlackClip | null {
+export type SlackClip = { id: string; url: string; size: number; mimetype: string; /** Someone else recorded it: its words are theirs, a forwarded message's. */ theirs?: true };
+/**
+ * The clip of a message's files: the first audio file (Slack's recorder marks its clips slack_audio). `sender`: who sent
+ * the message. A file Slack doesn't say they uploaded is someone else's voice (a clip shared from another chat).
+ */
+export function clipOf(files: unknown, sender: string): SlackClip | null {
   if (!Array.isArray(files)) return null;
   for (const f of files as Record<string, unknown>[]) {
     const mimetype = String(f?.mimetype ?? ""), url = f?.url_private_download ?? f?.url_private;
     if ((mimetype.startsWith("audio/") || f?.subtype === "slack_audio") && typeof url === "string" && typeof f?.id === "string")
-      return { id: f.id, url, size: Number(f.size) || 0, mimetype };
+      return { id: f.id, url, size: Number(f.size) || 0, mimetype, ...(f.user === sender ? {} : { theirs: true as const }) };
   }
   return null;
 }
@@ -475,7 +479,7 @@ export class SlackChannel {
       if (e.type !== "message") return; // not a message (the app subscribes to message.im only): nothing to count
       // The app's own messages echo back as events: never the developer's and never counted.
       if (e.user && e.user === l.bot?.userId) return;
-      const edit = typeof e.subtype === "string" && e.subtype !== "file_share" && e.subtype !== "thread_broadcast";
+      const edit = typeof e.subtype === "string" && e.subtype !== "file_share" && e.subtype !== "thread_broadcast" && e.subtype !== "me_message";
       const sender = { user: e.user, team: e.team ?? p.team_id, im: e.channel_type === "im", bot: !!e.bot_id || e.subtype === "bot_message" };
       // The one-time code: a DM from a real member of the bot's own workspace (never an app's message, never someone from another workspace in a shared channel).
       const code = edit || !sender.im || sender.bot || e.app_id || e.bot_profile ? null : codeIn(e.text);
@@ -487,7 +491,7 @@ export class SlackChannel {
       }
       if (edit || slackSenderIs(sender, line) !== "developer") return this.drop();
       await this.o.onMessage?.({ channel: "slack", key: String(p.event_id ?? e.ts), dm: String(e.channel), ts: String(e.ts), threadTs: e.thread_ts ? String(e.thread_ts) : null,
-        user: String(e.user), text: String(e.text ?? ""), at: Math.round(Number(e.ts) * 1000) || this.now(), files: Array.isArray(e.files) && e.files.length > 0, clip: clipOf(e.files) });
+        user: String(e.user), ...slackContent(e), at: Math.round(Number(e.ts) * 1000) || this.now(), clip: clipOf(e.files, String(e.user)) });
       return;
     }
     if (envelope.type === "interactive" && p.type === "block_actions") {

@@ -1,4 +1,5 @@
 import { onBehalfOf } from "./actor";
+import { ownWords } from "./agent-text.mjs";
 import { BATCH_PREFIXES, RECOVERY_TITLES, LEGACY_HOOK_TEXT_PREFIXES } from "./legacy";
 /**
  * Who wrote a user-role message, from its text alone. Pure and shared by every surface that reads a conversation.
@@ -238,12 +239,17 @@ export function messageSender(raw: string): MessageSender {
 
 /**
  * The developer's words in a message, for goals and Summary inputs: their own message, or what the Overseer
- * forwarded for them (prefix stripped). Null for agents, Follow-up and system text.
+ * forwarded for them (prefix stripped), without a chat message they forwarded. Null for agents, Follow-up and system text.
  */
 export function developerWords(raw: string): string | null {
   const s = messageSender(raw);
-  return s.kind === "developer" || s.kind === "overseer-forward" ? s.text || null : null;
+  return s.kind === "developer" || s.kind === "overseer-forward" ? ownWords(s.text) || null : null;
 }
+/**
+ * The developer's words in a raw prompt already known to be theirs (`classify`): Paseo's envelope opened, then `ownWords`.
+ * "" when it holds none, only a forwarded message (invariant 1282).
+ */
+export const wordsIn = (raw: string): string => ownWords(messageSender(raw).text);
 
 /** "From Reviewer", "Reviewer finished", "Follow-up batch", "You, via Overseer": the label a non-developer message shows. */
 export function senderLabel(s: MessageSender): string | null {

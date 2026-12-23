@@ -13,7 +13,15 @@ export const TELEGRAM_API = "https://api.telegram.org";
 export type TgUser = { id: number; is_bot: boolean; first_name: string; last_name?: string; username?: string; language_code?: string };
 export type TgChat = { id: number; type: "private" | "group" | "supergroup" | "channel"; title?: string; username?: string; first_name?: string };
 export type TgVoice = { file_id: string; file_unique_id: string; duration: number; mime_type?: string; file_size?: number };
-export type TgMessage = { message_id: number; date: number; chat: TgChat; from?: TgUser; text?: string; caption?: string; photo?: TgPhotoSize[]; voice?: TgVoice; audio?: TgVoice; message_thread_id?: number; reply_to_message?: TgMessage };
+/** A file a message holds; Follow-up names it. */
+export type TgFileInfo = { file_id?: string; file_name?: string; title?: string };
+/** Who wrote a forwarded message, and where, as far as their privacy settings let Telegram say. */
+export type TgOrigin = { date: number } & (
+  { type: "user"; sender_user: TgUser } | { type: "hidden_user"; sender_user_name: string }
+  | { type: "chat"; sender_chat: TgChat; author_signature?: string } | { type: "channel"; chat: TgChat; author_signature?: string });
+/** What a message can hold that Follow-up names but doesn't read. */
+export type TgOtherParts = { document?: TgFileInfo; video?: TgFileInfo; animation?: TgFileInfo; video_note?: object; sticker?: { emoji?: string }; location?: object; venue?: object; contact?: object; poll?: object; dice?: object; story?: object; paid_media?: object; checklist?: object; external_reply?: object };
+export type TgMessage = TgOtherParts & { forward_origin?: TgOrigin; media_group_id?: string;  message_id: number; date: number; chat: TgChat; from?: TgUser; text?: string; caption?: string; photo?: TgPhotoSize[]; voice?: TgVoice; audio?: TgFileInfo; message_thread_id?: number; reply_to_message?: TgMessage };
 export type TgFile = { file_id: string; file_unique_id: string; file_size?: number; file_path?: string };
 export type TgCallbackQuery = { id: string; from: TgUser; message?: TgMessage; data?: string };
 export type TgUpdate = { update_id: number; message?: TgMessage; edited_message?: TgMessage; callback_query?: TgCallbackQuery };

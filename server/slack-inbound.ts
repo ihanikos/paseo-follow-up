@@ -1,11 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic-write";
-import { backoffMs, channelInput, type ChannelTarget } from "../shared/channel";
-import { MissingFilesScope, type SlackClip, type SlackMessage, type SlackPress } from "./slack";
+import { backoffMs, channelInput, type ChannelTarget, type Forward } from "../shared/channel";
+import { LineNotes } from "./line-notes";
+import { MemberChanged, MissingFilesScope, type SlackClip, type SlackMessage, type SlackPress } from "./slack";
 import { NeedsFfmpeg } from "./slack-voice";
 import { UnreadableVoice, type VoiceResult } from "./telegram-voice";
-import type { SlackApi, SlackBlock } from "./slack-api";
+import { worthRetry, type SlackApi, type SlackBlock } from "./slack-api";
 import { slackText } from "./slack-text";
 
 /**
@@ -19,7 +20,9 @@ import { slackText } from "./slack-text";
  * - **Nothing lost or twice.** Everything is saved to `slack/inbound.json` before the envelope leaves the socket's
  *   journal. A batch is frozen before its first try and goes again unchanged under the same key
  *   (`slack:<app>:<dm>:<first ts>-<last ts>`); the receiver's queue takes each key once. The state is per app.
- * - **Text only for now.** A message with only a file or a clip gets one line saying so and goes nowhere.
+ * - **Nothing disappears without a word (invariant 1282).** A forwarded message goes whole, marked as someone else's
+ *   words, and never answers a decision. A part that can't be delivered (an image, a file, an unknown kind) gets one line
+ *   in the thread naming it, saved with the message and sent until Slack takes it.
  */
 
 export type SlackInboundOptions = {
@@ -46,7 +49,7 @@ export type SlackInboundOptions = {
     typed: (dm: string, threadTs: string | null, text: string) => Promise<string | null>;
   };
   /**
-   * A voice clip to text (download + server/slack-voice.ts); absent, a clip gets the text-only line. `signal` aborts when
+   * A voice clip to text (download + server/slack-voice.ts); absent, a clip is named as not delivered. `signal` aborts when
    * the clip runs past `transcribeMs` (the download stops; the clip has failed by then).
    */
   transcribe?: (clip: SlackClip, signal: AbortSignal) => Promise<VoiceResult>;
@@ -61,7 +64,9 @@ export type SlackInboundOptions = {
 };
 
 /** `app` and `dm`: the conversation it came from, so a batch never mixes two apps' messages. */
-type Item = { key: string; ts: string; root: string; text: string; at: number; target: ChannelTarget; kind?: "text" | "voice"; seconds?: number; transcribing?: SlackClip; app?: string | null; dm?: string };
+type Item = { key: string; ts: string; root: string; text: string; at: number; target: ChannelTarget; kind?: "text" | "voice"; seconds?: number; transcribing?: SlackClip; app?: string | null; dm?: string; forwards?: Forward[]; undelivered?: string[] };
+/** A line to the developer that must not get lost: for this member, in this DM, on this app only. */
+type Note = { key: string; dm: string; root: string; text: string; member: string | null; app: string | null };
 type Batch = { key: string; target: ChannelTarget; items: Item[] };
 type Thread = { root: string; target: ChannelTarget };
 type Sent = { key: string; ts: string };
@@ -73,7 +78,7 @@ type State = {
   acting?: string[];
   /** The developer's newest message: its ts, and the thread an answer to it goes in. */
   last: { ts: string; root: string } | null;
-  seen: string[]; delivered: string[]; threads: Thread[]; sent: Sent[];
+  seen: string[]; delivered: string[]; threads: Thread[]; sent: Sent[]; notes?: Note[];
 };
 export type SlackReplyResult = { sent: boolean; ts: string | null; duplicate?: true; filtered?: true };
 export type SlackButton = { text: string; data: string };
@@ -132,6 +137,7 @@ export class SlackInbound {
   private failures = 0;
   private flushing: Promise<unknown> = Promise.resolve();
   private stopped = false;
+  private readonly notes: LineNotes<Note>;
   private readonly now: () => number;
   private readonly quietMs: number;
   private readonly firstMs: number;
@@ -143,6 +149,19 @@ export class SlackInbound {
     this.firstMs = Math.min(o.firstMs ?? FIRST_MS, this.quietMs);
     this.retryMs = o.retryMs ?? 5_000;
     this.transcribeMs = o.transcribeMs ?? TRANSCRIBE_MAX_MS;
+    this.notes = new LineNotes<Note>({
+      list: async () => (await this.read()).notes ?? [], retryMs: this.retryMs, log: line => o.log?.(`slack: ${line}`),
+      // A member who changed while it was on its way gets nothing: that refusal is final too.
+      worthRetry: error => !(error instanceof MemberChanged) && worthRetry(error),
+      drop: key => this.locked(async () => { const s = await this.read(); s.notes = (s.notes ?? []).filter(x => x.key !== key); await this.save(); }),
+      send: async note => {
+        const s = await this.locked(() => this.current());
+        if ((s.app ?? null) !== note.app || s.dm !== note.dm) { o.log?.("slack: the line's app or member changed: a note meant for the one before wasn't sent"); return true; }
+        const kept = (this.o.filter ? await this.o.filter(note.text) : note.text) ?? slackText.undeliveredPlain;
+        if (!await this.stillMember(note.member)) return true;
+        return await this.o.withApi(api => api.postMessage({ channel: note.dm, text: kept, thread_ts: note.root }), this.sendFor(note.member)) !== null;
+      },
+    });
   }
 
   /** Resume after a start: frozen batches go again, collected ones wait out their quiet. */
@@ -150,6 +169,7 @@ export class SlackInbound {
     const s = await this.read();
     for (const item of s.items) if (item.transcribing) this.clip(item.key);
     if (s.batches.length) void this.flush(false); else this.schedule();
+    if (s.notes?.length) this.notes.kick();
   }
 
   stop(): void {
@@ -157,13 +177,20 @@ export class SlackInbound {
     if (this.timer) clearTimeout(this.timer);
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.timer = this.retryTimer = null;
+    this.notes.stop();
   }
 
   /** The developer's DM (the socket's journal: a throw retries it, so everything is saved first). */
   async message(m: SlackMessage): Promise<void> {
     if (!await this.isMember(m.user)) return;
     const text = m.text.trim();
-    const decides = !!text && !!this.o.decide && await this.o.decide.claims(m.dm, m.threadTs, text);
+    const forwards = m.forwards ?? [], clip = m.clip && this.o.transcribe ? m.clip : null;
+    const undelivered = [...(m.undelivered ?? []), ...(m.clip && !clip ? ["a voice clip"] : [])];
+    const missing = slackText.undelivered(undelivered, m.cut);
+    const root = m.threadTs ?? m.ts;
+    // Words with a forward or a clip beside them go on whole: only words on their own are an answer to a decision.
+    const decides = !!text && !forwards.length && !clip && !!this.o.decide && await this.o.decide.claims(m.dm, m.threadTs, text);
+    const clipKey = `${m.key}:clip`;
     const fresh = await this.locked(async () => {
       const s = await this.current();
       const resumed = this.unfinished(s, m.key);
@@ -175,26 +202,36 @@ export class SlackInbound {
       s.seen = [...s.seen, m.key].slice(-SEEN_KEPT);
       s.dm = m.dm;
       if (decides) { this.begin(s, m.key); await this.save(); return { kind: "letter" as const }; }
-      const root = m.threadTs ?? m.ts;
-      const clip = !text && m.clip && this.o.transcribe ? m.clip : null;
-      if (!text && !clip) { await this.save(); return { kind: "unsupported" as const, root }; }
+      if (missing) this.note(s, m.key, m.dm, root, missing);
+      if (!text && !clip && !forwards.length) { await this.save(); return { kind: "nothing" as const }; }
       const target = (m.threadTs ? s.threads.find(t => t.root === m.threadTs)?.target : null) ?? ASSISTANT;
-      s.items.push({ key: m.key, ts: m.ts, root, text, at: m.at, target, app: s.app ?? null, dm: m.dm, ...(clip ? { kind: "voice" as const, transcribing: clip } : {}) });
+      const item = { ts: m.ts, root, at: m.at, target, app: s.app ?? null, dm: m.dm };
+      const extra = { ...(forwards.length ? { forwards } : {}), ...(undelivered.length ? { undelivered } : {}) };
+      const words = !!text || forwards.length > 0;
+      if (words) s.items.push({ ...item, key: m.key, text, ...extra });
+      if (clip) s.items.push({ ...item, key: clipKey, text: "", kind: "voice", transcribing: clip, ...(words ? {} : extra) });
       s.prevAt = s.lastAt;
       s.lastAt = this.now();
       s.last = { ts: m.ts, root };
       await this.save();
-      return { kind: clip ? "clip" as const : "item" as const };
+      return { kind: "item" as const };
     });
     if (!fresh) return;
     if (fresh.kind === "letter") {
       // Handled once (as Telegram's commands, invariant 1021): a throw unmarks it so the socket's retry runs it again.
-      await this.once(m.key, async () => { const say = await this.o.decide!.typed(m.dm, m.threadTs, text); if (say) await this.post(m.dm, say, m.threadTs ?? m.ts, m.user); });
+      await this.once(m.key, async () => { const say = await this.o.decide!.typed(m.dm, m.threadTs, text); if (say) await this.post(m.dm, say, root, m.user);
+        if (missing) { await this.locked(async () => { this.note(await this.current(), m.key, m.dm, root, missing); await this.save(); }); this.notes.kick(); } });
       return;
     }
-    if (fresh.kind === "unsupported") { if (m.files) await this.post(m.dm, slackText.textOnly, fresh.root, m.user); return; }
-    if (fresh.kind === "clip") this.clip(m.key);
+    this.notes.kick();
+    if (fresh.kind === "nothing") return;
+    if (clip) this.clip(clipKey);
     this.schedule();
+  }
+
+  /** A line for the developer, kept until it's sent (`notes`): saved by the caller, under the lock, with what it is about. */
+  private note(s: State, key: string, dm: string, root: string, text: string): void {
+    s.notes = [...(s.notes ?? []).filter(x => x.key !== key), { key, dm, root, text, member: s.member ?? null, app: s.app ?? null }];
   }
 
   /** The one-time code named the member: this DM is where answers go from now on, and it gets its first one at once. */
@@ -329,19 +366,20 @@ export class SlackInbound {
     } finally { clearTimeout(timer); } // the signal aborts only at the deadline: a finished clip's recording stays
     for (let attempt = 1; !this.stopped; attempt++) {
       try {
-        const notice = await this.locked(async () => {
+        await this.locked(async () => {
           const s = await this.current();
           const at = s.items.findIndex(i => i.key === key);
-          if (at < 0) return null;
+          if (at < 0) return;
           const mine = s.items[at];
-          if (result && result.text) { s.items[at] = { ...mine, text: result.text, seconds: result.seconds, transcribing: undefined }; }
+          if (result?.text && mine.transcribing?.theirs) s.items[at] = { ...mine, kind: "text", transcribing: undefined, forwards: [{ by: null, where: null, at: null, text: result.text, seconds: result.seconds }] };
+          else if (result && result.text) { s.items[at] = { ...mine, text: result.text, seconds: result.seconds, transcribing: undefined }; }
           else { s.items.splice(at, 1); why ??= slackText.clipUnreadable("no words in it"); }
-          await this.save();
           // Only to the member the clip came from, in its own DM and thread, while they're still the line's member on this
           // app: after a change of member (current() forgets the DM) or of app, the notice goes nowhere.
-          return why && mine.dm && s.dm === mine.dm && (mine.app ?? null) === (s.app ?? null) ? { dm: mine.dm, root: mine.root, member: s.member ?? null } : null;
+          if (why && mine.dm && s.dm === mine.dm && (mine.app ?? null) === (s.app ?? null)) this.note(s, key, mine.dm, mine.root, why);
+          await this.save();
         });
-        if (notice) await this.post(notice.dm, why!, notice.root, notice.member);
+        this.notes.kick();
         break;
       } catch (error) {
         // Not saved: the result is kept here and saving goes again, so the saved clip never waits on nothing.
@@ -380,7 +418,7 @@ export class SlackInbound {
   private transcribing(s: State): boolean { return s.items.some(i => i.transcribing); }
 
   private waitFor(s: State): number {
-    const lone = s.items.length <= 1 && s.lastAt - (s.prevAt ?? 0) >= this.quietMs;
+    const lone = s.items.every(i => i.ts === s.items[0].ts) && /* words with a clip are one message */ s.lastAt - (s.prevAt ?? 0) >= this.quietMs;
     return lone ? this.firstMs : this.quietMs;
   }
 
@@ -413,7 +451,7 @@ export class SlackInbound {
     for (const batch of plan.batches) {
       if (!(await this.read()).delivered.includes(batch.key)) {
         try {
-          await this.o.deliver(batch.target, channelInput({ channel: "slack", name: "", items: batch.items.map(i => ({ kind: i.kind ?? "text", text: i.text, at: i.at, ...(i.seconds !== undefined ? { seconds: i.seconds } : {}) })) }), batch.key);
+          await this.o.deliver(batch.target, channelInput({ channel: "slack", name: "", items: batch.items.map(i => ({ kind: i.kind ?? "text", text: i.text, at: i.at, ...(i.seconds !== undefined ? { seconds: i.seconds } : {}), ...(i.forwards ? { forwards: i.forwards } : {}), ...(i.undelivered ? { undelivered: i.undelivered } : {}) })) }), batch.key);
         } catch (error) {
           this.o.log?.(`slack: delivering a batch failed: ${String((error as Error)?.message ?? error)}`);
           this.retry();
@@ -441,7 +479,7 @@ export class SlackInbound {
   }
 
   /**
-   * The line's own short note (text only, a refusal): through the filter, never twice for the same words in a thread.
+   * The line's own short note (a decision's answer, a refusal): through the filter, never twice for the same words in a thread.
    * `member` is who it's for: checked again just before it goes (invariant 1110.2), so a member changed meanwhile gets
    * nothing meant for the one before.
    */
