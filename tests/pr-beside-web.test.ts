@@ -9,6 +9,7 @@ const { Platform } = await import("./support/native/react-native.mjs" as string)
 Platform.OS = "web";
 const { useEffect, useRef } = await import("react");
 const { displayValues, publishDisplay } = await import("../client/display-store");
+const { dockPlace } = await import("../shared/pr-panel");
 publishDisplay({ ...displayValues(), enable_pr_beside: true } as never);
 
 type Entry = { state: Record<string, unknown> | null; href: string };
@@ -37,11 +38,11 @@ const tick = (ms = 20) => act(async () => { await new Promise(r => setTimeout(r,
 
 /** A scroller in the view, and the view's root holding it. */
 const scroller = (top: number) => ({ scrollTop: top, scrollLeft: 0 });
-const rootOf = (scrollers: unknown[]) => ({ isConnected: true, getClientRects: () => [1], getBoundingClientRect: () => ({ left: 0, right: 1160, top: 0, width: 1160 }), contains: () => false, querySelectorAll: () => scrollers, compareDocumentPosition: () => 0, focus() {}, addEventListener() {}, removeEventListener() {} });
+const rootOf = (scrollers: unknown[], at = { left: 0, width: 1160 }) => ({ at, isConnected: true, getClientRects: () => [1], getBoundingClientRect: () => ({ left: at.left, right: at.left + at.width, top: 0, width: at.width }), contains: () => false, querySelectorAll: () => scrollers, compareDocumentPosition: () => 0, focus() {}, addEventListener() {}, removeEventListener() {} });
 
 /** Runs `body` on a fresh page; each `copy()` is one host's Follow-up, its own module, with a view on screen. */
 let copies = 0;
-async function onPage(body: (page: Page, copy: (scrollers?: unknown[]) => Promise<{ panel: typeof import("../client/pr-panel"); shown(): number; view: Rendered; also(scrollers: unknown[]): Promise<void>; resize(width: number): Promise<void> }>) => Promise<void>) {
+async function onPage(body: (page: Page, copy: (scrollers?: unknown[], at?: { left: number; width: number }) => Promise<{ panel: typeof import("../client/pr-panel"); shown(): number; view: Rendered; also(scrollers: unknown[]): Promise<void>; resize(width: number): Promise<void> }>) => Promise<void>) {
   const page = new Page(); const g = globalThis as Record<string | symbol, unknown>;
   const put = ["addEventListener", "removeEventListener", "innerWidth", "document", "history", "location"] as const;
   const was = put.map(k => Object.getOwnPropertyDescriptor(g, k));
@@ -49,14 +50,14 @@ async function onPage(body: (page: Page, copy: (scrollers?: unknown[]) => Promis
   delete g[Symbol.for("paseo-follow-up.pr-panel")];
   const views: Rendered[] = [];
   try {
-    await body(page, async (scrollers = []) => {
+    await body(page, async (scrollers = [], at = { left: 0, width: 1160 }) => {
       const panel = await import(`../client/pr-panel?copy=${++copies}` as string) as typeof import("../client/pr-panel");
       let laid!: (width: number) => void;
       function Surface({ root }: { root: ReturnType<typeof rootOf> }) { const frame = useRef(root); const room = panel.usePrRoom(frame, theme); laid = room.onLayout!; return createElement("View", { testID: "surface", content: room.content }, room.panel as never); }
-      const mount = async (within: unknown[]) => { let view!: Rendered; await act(async () => { view = create(createElement(Surface, { root: rootOf(within) })); }); views.push(view); return view; };
+      const mount = async (within: unknown[]) => { let view!: Rendered; await act(async () => { view = create(createElement(Surface, { root: rootOf(within, within === scrollers ? at : undefined) })); }); views.push(view); return view; };
       const view = await mount(scrollers);
       // `also`: another view of the same copy, on screen beside the first. `resize`: the first view gets another width.
-      return { panel, view, also: async within => { const first = laid; await mount(within); laid = first; }, resize: width => act(async () => { laid(width); }), shown: () => view.root.findAll(n => n.type === "View" && n.props.testID === "follow-up-pr-panel").length };
+      return { panel, view, also: async within => { const first = laid; await mount(within); laid = first; }, resize: width => act(async () => { at.width = width; laid(width); }), shown: () => view.root.findAll(n => n.type === "View" && n.props.testID === "follow-up-pr-panel").length };
     });
   } finally {
     await act(async () => { for (const v of views) v.unmount(); }); await tick(450);
@@ -124,13 +125,32 @@ test("a resize keeps the open PR as it is: its tab, scroll and focus", async () 
   await onPage(async (_page, copy) => {
     let mounts = 0, unmounts = 0;
     function Body() { useEffect(() => { mounts++; return () => { unmounts++; }; }, []); return null; }
-    const { panel, view, resize, shown } = await copy();
+    // Opened docked, then opened in a view too narrow to dock in: each way across, and with its tab hidden meanwhile.
+    for (const [from, ...to] of [[1160, 1100, 700, 980, 0, 1160], [700, 640, 1160, 700]] as const) {
+      mounts = unmounts = 0;
+      const { panel, view, resize, shown } = await copy([], { left: 0, width: from });
+      const laid = () => (view.root.findAll(n => n.props.testID === "surface")[0]!.props.content as { width: number } | undefined)?.width;
+      await act(async () => { panel.openPanel({ label: "Pull request #142", draw: () => createElement(Body, null) }); });
+      let was: number | undefined = dockPlace(from, null)?.content; assert.equal(laid(), was);
+      for (const width of to) {
+        await resize(width); if (width) was = dockPlace(width, null)?.content;
+        assert.deepEqual([mounts, unmounts, shown()], [1, 0, 1], `${width}`);
+        assert.equal(laid(), was, `${width}: the view beside it is placed again, docked where it has the room`);
+      }
+      await act(async () => { panel.closePanel(); }); await tick();
+    }
+  });
+});
+
+test("a panel opened beside a narrow surface stays beside it, whatever width that surface gets", async () => {
+  await onPage(async (_page, copy) => {
+    let mounts = 0, unmounts = 0;
+    function Body() { useEffect(() => { mounts++; return () => { unmounts++; }; }, []); return null; }
+    const { panel, view, resize, shown } = await copy([], { left: 500, width: 400 });
     await act(async () => { panel.openPanel({ label: "Pull request #142", draw: () => createElement(Body, null) }); });
-    const laid = () => (view.root.findAll(n => n.props.testID === "surface")[0]!.props.content as { width: number } | undefined)?.width;
-    const docked = laid(); assert.ok(docked);
-    await resize(1100); await resize(980);
+    await resize(1160);
     assert.deepEqual([mounts, unmounts, shown()], [1, 0, 1]);
-    assert.equal(laid(), docked, "and the view beside it is placed again");
+    assert.equal(view.root.findAll(n => n.props.testID === "surface")[0]!.props.content, undefined, "the surface keeps its own width");
   });
 });
 
