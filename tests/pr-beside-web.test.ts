@@ -74,7 +74,7 @@ const control = (column?: { left: number; right: number }, marks: string[] = [],
 
 /** Runs `body` on a fresh page; each `copy()` is one host's Follow-up, its own module, with a view on screen. */
 let copies = 0;
-async function onPage(body: (page: Page, copy: (scrollers?: unknown[], at?: At, as?: Surface) => Promise<{ panel: typeof import("../client/pr-panel"); shown(): number; view: Rendered; also(scrollers: unknown[]): Promise<void>; resize(width: number): Promise<void>; hide(on: boolean): Promise<void>; scrollOff(): Promise<void>; dialog(content: PanelContent | null): Promise<void>; dropOwner(): Promise<void>; closeDialog(): Promise<void>; redraw(): Promise<void> }>) => Promise<void>) {
+async function onPage(body: (page: Page, copy: (scrollers?: unknown[], at?: At, as?: Surface) => Promise<{ panel: typeof import("../client/pr-panel"); shown(): number; view: Rendered; also(scrollers: unknown[]): Promise<void>; resize(width: number): Promise<void>; hide(on: boolean): Promise<void>; scrollOff(): Promise<void>; dialog(content: PanelContent | null): Promise<void>; dropOwner(): Promise<void>; closeDialog(gone: boolean): Promise<void>; redraw(): Promise<void> }>) => Promise<void>) {
   const page = new Page(); const g = globalThis as Record<string | symbol, unknown>;
   const put = ["addEventListener", "removeEventListener", "innerWidth", "document", "history", "location", "IntersectionObserver", "ResizeObserver"] as const;
   const was = put.map(k => Object.getOwnPropertyDescriptor(g, k));
@@ -100,7 +100,7 @@ async function onPage(body: (page: Page, copy: (scrollers?: unknown[], at?: At, 
       const mount = async (within: unknown[]) => { let view!: Rendered; await act(async () => { const root = rootOf(within, within === scrollers ? at : undefined); view = create(as === "beside" ? createElement(Beside, null) : createElement(Surface, { root }), { createNodeMock: (el: { props: { testID?: string; style?: { display?: string } } }) => el.props.style?.display === "none" ? { parentElement: root } : el.props.testID === "follow-up-pr-panel" ? page.boxes++ >= 0 && { getClientRects: () => at.hidden ? [] : [1], contains: (n: { inPanel?: boolean } | null) => !!n?.inPanel, compareDocumentPosition: () => 0, focus() { page.focused++; } } : null }); }); views.push(view); return view; };
       const view = await mount(scrollers);
       // `also`: another view of the same copy, on screen beside the first. `resize`: the first view gets another width.
-      return { panel, view, also: async within => { const first = laid; await mount(within); laid = first; }, resize: width => act(async () => { at.width = width; laid(width); page.layout(); }), dialog: c => act(async () => { setDialog(c); }), dropOwner: () => act(async () => { dropOwner(); }), closeDialog: () => act(async () => { closeDialog(); }), redraw: () => act(async () => { redraw(); }),
+      return { panel, view, also: async within => { const first = laid; await mount(within); laid = first; }, resize: width => act(async () => { at.width = width; laid(width); page.layout(); }), dialog: c => act(async () => { setDialog(c); }), dropOwner: () => act(async () => { dropOwner(); }), closeDialog: gone => act(async () => { closeDialog(); if (gone) dropOwner(); }), redraw: () => act(async () => { redraw(); }),
         hide: on => act(async () => { at.hidden = on; laid(on ? 0 : at.width); page.layout(); }), scrollOff: () => act(async () => { at.scrolledOff = true; page.layout(); }), shown: () => view.root.findAll(n => n.type === "View" && n.props.testID === "follow-up-pr-panel").length };
     });
   } finally {
@@ -323,9 +323,9 @@ test("a PR's own dialog, closed, takes its history entry with it at once", async
 test("a PR's own dialog whose owner goes as it closes takes its history entry with it at once", async () => {
   await onPage(async (page, copy) => {
     (globalThis as { innerWidth?: number }).innerWidth = 700;
-    const { dialog, dropOwner, closeDialog } = await copy([], { left: 0, width: 700 });
+    const { dialog, closeDialog } = await copy([], { left: 0, width: 700 });
     await dialog({ ...content("Pull request #142") });
-    await closeDialog(); await dropOwner(); await tick();
+    await closeDialog(true); await tick();
     assert.deepEqual([page.at, page.routed], [0, []]);
   });
 });

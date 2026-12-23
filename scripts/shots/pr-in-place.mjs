@@ -174,7 +174,20 @@ async function prInPlaceShots({ shoot, call, seeded, out }) {
     await page.keyboard.press("c");
     await visible(panelOf(page).getByRole("textbox", { name: "Your comment" })).waitFor({ timeout: 10_000 });
     check(await questionOpen(), "a key in the panel answered the question behind it");
-    results.push({ shot: "keys", ok: true });
+    // Esc in the comment's field is the field's: the panel stays, and the page behind hears neither its press nor its release.
+    await page.evaluate(() => { window.__heard = []; for (const t of ["keydown", "keyup"]) document.addEventListener(t, e => { if (e.key === "Escape") window.__heard.push(t); }); });
+    await page.keyboard.press("Escape");
+    await panelOf(page).getByRole("textbox", { name: "Your comment" }).waitFor({ state: "hidden" });
+    check(await panelOf(page).isVisible(), "Esc in the panel's field closed the panel");
+    const heard = await page.evaluate(() => window.__heard); check(!heard.length, `the page behind the panel heard Esc's ${heard.join(" and ")}`);
+    // Another screen opened over it, then Back: the panel's history entry is there only with its panel.
+    const from = (await place(page)).path;
+    await visible(page.getByText("Pull requests", { exact: true })).click();
+    await page.waitForFunction(p => location.pathname !== p, from, { timeout: 20_000 }); await page.waitForTimeout(900);
+    await page.goBack(); await about(page).waitFor({ timeout: 30_000 }); await page.waitForTimeout(900);
+    const back = { path: (await place(page)).path, entry: await page.evaluate(() => !!history.state?.followUpPrPanel), panel: await panelOf(page).isVisible() };
+    check(back.path === from && back.entry === back.panel, `Back to the screen left with its panel open: ${JSON.stringify(back)}`);
+    results.push({ shot: "keys", ok: true, back });
   }, { noWide: true });
 
   // Reading on beside the PR: a scroll made with the wheel while it is open is the developer's, and every way out keeps it.
