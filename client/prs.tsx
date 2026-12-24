@@ -151,8 +151,8 @@ const PR_LIST_MIN_PX = 380;
 const SPLIT_ID = "follow-up-prs-split";
 
 /** The page, merged over every host with two or more (one-pull-requests-page-over-every-host, the PrsFleetRouter around it); its pane reads route by PR. */
-export function PrsPage({ theme, compact, params, deps, stats }: PrsPageProps) {
-  const fleet = usePageFleet();
+export function PrsPage(props: PrsPageProps) { return <PrsPageBody {...props} fleet={usePageFleet()} />; }
+function PrsPageBody({ theme, compact, params, deps, stats, fleet }: PrsPageProps & { fleet: PrsFleet | null }) {
   const c = theme.colors;
   const on = useFeatureOn("prs");
   // Issue triage starts off (invariant 1012): no Issues tab, and a saved or linked "issues" opens the list.
