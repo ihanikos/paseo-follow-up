@@ -203,17 +203,20 @@ export class LinkedService {
     let facts: LinearIssueFacts | null = null, note: string | undefined;
     // One kept with no link doesn't say the link is right: that is checked, and kept unchecked only when it can't be.
     if (!mine || c.url && !issueOrg(mine.url)) {
-      const link = await this.linkRead(c.key, c.url), result = await read(c.key, link);
+      const link = await this.linkRead(c.key, c.url);
+      // One kept unchecked never takes the place of another issue that is here or waits before it.
+      const others = waiting.slice(0, at).filter((a, i) => a.url ? !mayBeSame(a, c) : !waitsOn(waiting.slice(0, i), a));
+      // No server lists its organization and another issue was given before it: that one goes first, and no check is spent
+      // until it has (unless all that is before it waits for this one).
+      if (c.url && !link && queued && !others.every(a => waitsOn([queued], a, []))) return "waits";
+      const result = await read(c.key, link);
       if (!result) return "waits";
       const about = "found" in result && result.found && answersLink(result.found, c.url, !!link) ? result.found : null;
       // Nothing is known of it yet, whichever servers are: it waits and is tried again.
       if ("error" in result) return "failed";
-      // One kept unchecked never takes the place of another issue that is here or waits before it.
-      const others = waiting.slice(0, at).filter((a, i) => a.url ? !mayBeSame(a, c) : !waitsOn(waiting.slice(0, i), a));
       if (!about && c.url && !link) {
         if (items.length && !mine) return { ok: false, reason: `This link couldn't be checked, and ${otherStays(c.key)}` };
-        // One that waits for this one to go has nothing else in its way.
-        if (others.length) return queued && !others.every(a => waitsOn([queued], a, [])) ? "waits" : { ok: false, reason: `This link couldn't be checked, and another ${c.key} linked here before it waits for Linear, so that one stays. Once it shows, the developer can remove it in the Linked items list and add this link there.` };
+        if (others.length) return { ok: false, reason: `This link couldn't be checked, and another ${c.key} linked here before it waits for Linear, so that one stays. Once it shows, the developer can remove it in the Linked items list and add this link there.` };
         note = "It couldn't be checked: no Linear connection here is known to have its organization.";
       } else if (!about) { await this.deps.store.mutate(f => applyCheck(f, c.key, result, now, link, c.url)); return { ok: false, reason: `Linear has no issue ${c.key}.` }; }
       facts = about;

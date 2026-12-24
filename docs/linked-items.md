@@ -44,7 +44,7 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
     A slow read holds up its own key only: a drain passes over a key a call has. A removal made while a link is read is the
     later word.
   - A link no server here can check, once Linear answered, is refused when another issue with its key is linked here or
-    waits. One that waits already waits on for what was given before it. A read that failed says nothing of a link, also
+    waits. One that waits already waits on for what was given before it. No check is spent on it till then. A read that failed says nothing of a link, also
     when no server is known to have its organization (before the first sweep none is): it waits and is tried again.
   - An answer with no link of its own is a given link's issue only from a server that lists its organization
     (`answersLink`; Dispatch and sightings too).

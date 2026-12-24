@@ -2064,6 +2064,27 @@ test("every-linear-server-feeds-the-queue: a link put on an issue answered with 
   assert.deepEqual(view.items.map(i => [i.title, i.status, i.url]), [["The plan", null, link("acme-z")]]);
 });
 
+test("every-linear-server-feeds-the-queue: what waits for Linear is read as often as its tries say, not on every drain", async t => {
+  // An earlier link whose server is down is between tries; no server lists the later one's organization.
+  for (const cap of [false, true]) {
+    let now = TUE; const store = testStore(LinkedStore, await tempDir(t, "linear-sources-budget-")), reads: string[] = []; let down = true;
+    const service = new LinkedService({ store, now: () => now, sources: { teams: async () => ["ENG"], reads: async (_, url) => url.includes("acme-b"), issue: async (key, url) => { reads.push(url ? "b" : "first"); if (down) throw new Error("down"); return { title: "read", state: "Todo", url: url ?? link("acme-a", key) }; } } });
+    const day = async (hours: number) => { for (let i = 0; i < hours * 6; i++) { now += 600_000; await service.drain(); } };
+    for (const org of ["acme-b", "acme-c"]) assert.ok((await service.link("ws-1", link(org), { origin: "manual", by: "developer" })).ok);
+    down = false; reads.length = 0;
+    // Only acme-b's server stays down.
+    const issue = service["deps"].sources.issue; service["deps"].sources.issue = async (key, url) => { if (url) { reads.push("b"); throw new Error("down"); } return issue(key, url); };
+    if (cap) await store.mutate(f => { f.daily = { date: new Date(now).toISOString().slice(0, 10), count: 120 }; });
+    if (cap) { await day(12); assert.deepEqual(reads, [], "no room today: nothing is read"); await day(6); assert.ok(reads.length > 0, "the next day it goes on"); continue; }
+    await day(24);
+    assert.deepEqual(reads, ["b", "b", "b"], "tried at once, after 1 h and after 6 h");
+    const ws = async () => (await store.read()).workspaces["ws-1"]!;
+    assert.deepEqual((await ws()).asked!.map(a => [issueOrg(a.url), a.failures]), [[issueOrg(link("acme-b")), 3], [issueOrg(link("acme-c")), 0]]);
+    await day(24);
+    assert.deepEqual([(await ws()).asked ?? [], (await ws()).items.map(i => issueOrg(i.url))], [[], [issueOrg(link("acme-c"))]], "the first given up, the next has its turn");
+  }
+});
+
 test("every-linear-server-feeds-the-queue: a host that names a server starts its silent days again, also when what is set up can't be told", async t => {
   const servers: Record<string, Server> = { "linear-a": { issues: [{ key: "ENG-1", org: "acme-a" }] }, "linear-b": { issues: [{ key: "OPS-1", org: "acme-b" }] } };
   const { linear, store, time } = await setup(t, proxy(servers)); let names = ["linear-a", "linear-b"], broken = false;
