@@ -46,6 +46,7 @@ export class LinearIssues {
 
   /** Every Linear server the host has, by name: each is one signed-in account, and the sweep reads them all. */
   servers(): Promise<string[]> { return this.tools.servers("linear"); }
+  found(): string[] { return (this.tools.cached()?.matched ?? []).filter(m => m.recipe === "linear").map(m => m.server); }
   /** Which of these servers are still set up on the host, connected or not. */
   configured(names: readonly string[]): Promise<string[]> { return this.tools.configured(names); }
 

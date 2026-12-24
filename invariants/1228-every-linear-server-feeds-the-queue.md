@@ -7,7 +7,8 @@
    whatever starts or retries an issue sends its link when it has one (`startOf`), and only a key typed into Dispatch
    reads the first server, as before. A name never depends on what else shares the key: a row's `ref` and a tracker
    note's are always the organization and key, so Remove, Undo and a re-read touch only their own issue. One server
-   that fails, is cut off or stops being listed while still set up keeps its last whole part while the others refresh:
+   that fails, is cut off or stops being listed while still set up (or while
+   the MCP endpoint that has it is down) keeps its last whole part while the others refresh:
    its issues never read as left, the sweep says it is partial and names it, its row in Settings shows its own
    failure, the snapshot stays marked partial until a whole sweep, and opening the brief reads again once that
    server's own last whole read is old, at most once in `QUEUE.retryMs` while it can't be read whole (with no snapshot yet, every open tries). A server turned

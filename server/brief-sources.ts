@@ -148,10 +148,13 @@ export class BriefSources {
     const discovery = opts.cachedOnly ? this.d.tools.cached() : await this.d.tools.discover().catch(() => null);
     // The agent reader: a source is on only when the developer turned it on (nothing-runs-unset).
     const defaultOn = discovery?.host !== "agent" && recipe(id).defaultOn;
-    const allowed = (server: string) => on[sourceId(server)] ?? defaultOn;
+    const isOn = (server: string) => on[sourceId(server)] ?? defaultOn;
+    // An endpoint that is down turned nothing off: its servers keep its default while the agent reader serves in its
+    // place (which itself still reads only what was turned on).
+    const allowed = this.d.tools.fellBack() ? (server: string) => on[sourceId(server)] ?? recipe(id).defaultOn : isOn;
     // No server has it: "on" (the read itself reports there's nothing to read). One that's off everywhere: off.
     const servers = (discovery?.matched ?? []).filter(m => m.recipe === id);
-    return { on: !servers.length ? defaultOn : servers.some(m => allowed(m.server)), allowed };
+    return { on: !servers.length ? defaultOn : servers.some(m => isOn(m.server)), allowed };
   }
 
   /** Turn sources on or off, Retry one, or check again. Unknown ids, Paseo and sources with no recipe are refused. */

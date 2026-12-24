@@ -21,6 +21,8 @@ export class LinearQueueStore extends JsonFileStore<QueueFile> {
 export type QueueReader = {
   /** Every Linear server the host has, by name. Absent: one, unnamed. */
   servers?(): Promise<string[]>;
+  /** The same as last found, asking the host nothing; empty before the first look. */
+  found?(): string[];
   /** Which of these are still set up on the host, connected or not. */
   configured?(servers: readonly string[]): Promise<string[]>;
   queuePage(state: string, cursor: string | null, limit?: number, server?: string | null): Promise<{ issues: LinearIssue[]; next: string | null; readable: boolean; whole: boolean }>;
@@ -108,7 +110,8 @@ export class LinearQueue {
    */
   private async shown(): Promise<QueueFile> {
     const [file, allowed] = await Promise.all([this.read(), this.d.allowed?.()]);
-    const known = Object.keys(file.sources);
+    // One from before servers were kept names none: whether any is on is then the host's to say, as far as it was asked.
+    const kept = Object.keys(file.sources), known = kept.length ? kept : this.d.linear.found?.() ?? [];
     if (!allowed || known.every(allowed)) return file;
     if (!known.some(allowed)) return { ...file, sweeps: [], log: [] };
     const sweeps = file.sweeps.map(s => ({ ...s, issues: Object.fromEntries(Object.entries(s.issues).flatMap(([name, i]) => {
@@ -202,8 +205,10 @@ export class LinearQueue {
       gone = absent.filter(s => !down.includes(s));
       // No server is left to answer for any issue: the queue empties, never yesterday's snapshot of what was turned off.
       unread = !servers.length && !down.length;
-      none = unread && (!!named!.length || !!absent.length);
-      if (unread) throw new Error(named!.length || off.length ? "Linear is turned off in Sources." : "Linear tools not found.");
+      // With none named, a snapshot from before servers were kept is off when each one the host found is.
+      const found = Object.keys(file.sources).length ? [] : this.d.linear.found?.() ?? [], allOff = found.length > 0 && !found.some(allowed);
+      none = unread && (!!named!.length || !!absent.length || allOff);
+      if (unread) throw new Error(named!.length || off.length || allOff ? "Linear is turned off in Sources." : "Linear tools not found.");
       walks = await Promise.all(servers.map(s => this.walk(s, settings.states)));
     } catch (e) { error = whyFailed(e); }
     let reads = walks.reduce((n, w) => n + w.reads, 0);
@@ -465,10 +470,10 @@ export class LinearQueue {
   async snapshotIssues(): Promise<QueueIssue[]> { return queueIssues(current(await this.shown())); }
 
   async forRanker(): Promise<(QueueIssue & { change: string | null })[]> {
+    // A snapshot from before servers were kept can't say whose it is: the host is asked first (`shown`).
+    if (!Object.keys((await this.read()).sources).length) await this.d.linear.servers?.().catch(() => []);
     let file = await this.shown();
-    // A snapshot from before servers were kept can't say whose it is: the host's Linear servers tell whether any is on.
-    const [named, allowed] = current(file) && !Object.keys(file.sources).length ? await Promise.all([this.d.linear.servers?.().catch(() => []), this.d.allowed?.()]) : [];
-    if (!current(file) || named?.length && allowed && !named.some(allowed)) { if ((await this.sweep("ranker")).off) throw new SourceOffError("Linear"); file = await this.shown(); }
+    if (!current(file)) { if ((await this.sweep("ranker")).off) throw new SourceOffError("Linear"); file = await this.shown(); }
     const snap = current(file);
     if (!snap) throw new Error(file.last?.error ?? "Linear couldn't be read.");
     const changes = changesSince(file.log, workdaySince(file, this.now(), await this.d.clock())).filter(c => !c.kinds.includes("left"));

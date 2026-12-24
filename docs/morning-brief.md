@@ -36,7 +36,8 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
     tracker place's note is named by organization and key too, so it stays one note whatever else is in scope.
   - **One server fails:** the others refresh, and its issues stay as they were last read whole, never as "left". The
     sweep says it is partial and names the server; Settings → Sources shows each server's own read. A server the host
-    stops listing is treated the same while it is still set up there (`SourceDirectory.configured`), for at most
+    stops listing is treated the same while it is still set up there (`SourceDirectory.configured`), also while a set MCP endpoint is down and
+    another host serves in its place (`fellBack`: that is an outage, never a switch turned off), for at most
     `QUEUE.logDays` (one never read whole: from its first try, `since`). Turned off or removed, its issues go without a line each, and so do their changes and raises (one on an
     issue another server lists stays, also when that one can't be read just now: the snapshot keeps who else lists it, `also`), in the first sweep that knows it is gone, also when the others fail or are cut off; with every server off, the queue is empty
     and AI priority reads Linear as off (`SourceOffError`), not failed. One turned off in Sources is out of every reader's

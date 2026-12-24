@@ -674,11 +674,13 @@ export class Compass {
   async why(input: { workspace?: string; issue?: string; note?: string }): Promise<{ notes: unknown[]; needsYou: { suggested: boolean; urgent: boolean; why: string } }> {
     const [settings, file] = await Promise.all([this.settings(), this.d.store.read()]);
     const label = new Map([...settings.sources.map(s => [s.id, s.label] as const), [HAND_SOURCE, HAND_LABEL] as const]);
-    const key = input.issue && keyOfRef(input.issue).toUpperCase();
+    const key = input.issue && keyOfRef(input.issue).toUpperCase(), prefix = input.issue?.includes("/") ? input.issue.slice(0, input.issue.lastIndexOf("/")).toLowerCase() : null;
+    // A ref is one organization's issue: another one's asks aren't about it; one that names only the key is.
+    const fits = (url: string | null) => prefix === null || [null, prefix].includes(issueOrg(url));
     const notes = (file.notes as CompassNote[]).filter(n => n.state === "live" && (input.note ? n.id === input.note
-      : input.workspace ? n.match.workspace === input.workspace : key ? n.keys.some(k => k.toUpperCase() === key) || n.match.issue?.toUpperCase() === key : true));
+      : input.workspace ? n.match.workspace === input.workspace : key ? (n.keys.some(k => k.toUpperCase() === key) || n.match.issue?.toUpperCase() === key) && fits(noteIssueUrl(n)) : true));
     const all = await this.suggestions();
-    const s = all.find(x => (key && x.key === key) || notes.some(n => n.id === x.note)) ?? null;
+    const s = all.find(x => fits(x.url) && ((key && x.key === key) || notes.some(n => n.id === x.note))) ?? null;
     const routing = settings.routing;
     const why = s ? (s.urgent ? `In Needs you as "Nobody's on it": ${s.reason} (${s.source}), strong enough and due within ${routing.urgentWithinWorkdays} workdays.` : `First in New's My issues: ${s.reason} (${s.source}). Not urgent enough for Needs you (it needs strength ${routing.urgentStrength}, a date within ${routing.urgentWithinWorkdays} workdays and the source's Needs-you switch on).`)
       : input.workspace ? "It has a workspace, so it's no suggestion: its notes reorder AI priority."
