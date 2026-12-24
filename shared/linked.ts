@@ -59,7 +59,7 @@ const exclusionSchema = lazySchema(() => z.object({ key: short(300), at: z.strin
  * `strong`: seen in a tool receipt, the developer's words, the goal or a PR. A key only an agent's prose mentions is
  * weak and waits for a second sighting (`seen` ≥ 2) before Linear is asked.
  */
-const candidateSchema = lazySchema(() => z.object({ key: short(40), seen: z.number().int().min(1), firstSeen: z.string(), retryAt: z.string().nullable().default(null), failures: z.number().int().min(0).default(0), strong: z.boolean().default(true), /** The link it was seen as, which names its organization: a strong one, unless the candidate is weak. */ url: short(2000).optional() }));
+const candidateSchema = lazySchema(() => z.object({ key: short(40), seen: z.number().int().min(1), firstSeen: z.string(), retryAt: z.string().nullable().default(null), failures: z.number().int().min(0).default(0), strong: z.boolean().default(true), /** The link it was seen as, which names its organization: a strong one, unless the candidate is weak. */ url: short(2000).optional(), /** Linked on purpose while Linear couldn't be read, and by whom: no sighting. */ asked: z.object({ origin: z.enum(["registered", "manual"]), by: short(200), why: short(140).nullable() }).optional() }));
 export const workspaceLinksSchema = lazySchema(() => z.object({
   items: z.array(linkedItemSchema).default([]),
   excluded: z.array(exclusionSchema).default([]),
@@ -120,23 +120,25 @@ export function classifyLink(raw: string, explicit = false): Classified | null {
 // ---------- upsert, exclusion, the cap ----------
 
 export type ItemInput = Pick<LinkedItem, "key" | "kind" | "url"> & Partial<Pick<LinkedItem, "title" | "status" | "statusTone" | "by" | "why" | "checkedAt" | "byLink">> & { origin: LinkedOrigin };
-/** A mention as its link states it: an item's URL counts only when a link gave it. */
 /**
  * The one rule for a Linear link seen in passing (`c`) and the item with its key: what a link may still do to it.
  * An item someone gave a link to (`byLink`) is that organization's, whatever else is seen: only a link given on purpose
  * changes it. Without one, a strong link says whose it is: at once when Linear's own answer (the item's URL) names that
  * organization, else once Linear confirmed the link. Confirmed as another organization's issue than that answer, it takes
  * the place of an item only found, never of one linked on purpose. A key alone, or a link only mentioned, changes nothing.
+ * A link asked for on purpose while Linear couldn't be read (`asked`) is no sighting: it waits, whatever is seen or linked
+ * by its key meanwhile, and comes in as the link it is. Only a link given on purpose since, as trusted, takes its place.
  */
 const canSettle = (item: Pick<LinkedItem, "url" | "byLink" | "origin">, c: { url?: string | null; strong: boolean }) =>
   c.strong && !!issueOrg(c.url) && !item.byLink && (!issueOrg(item.url) || issueOrg(item.url) === issueOrg(c.url) || item.origin === "extracted");
-/** After an item is added, changed or put back: the link waiting with its key settles it now, waits on, or has nothing left to say and goes. */
-export function settleItem(ws: WorkspaceLinks, key: string): void {
+/** After an item is added, changed (`input`) or put back: the link waiting with its key settles it now, waits on, or has nothing left to say and goes. */
+export function settleItem(ws: WorkspaceLinks, key: string, input?: ItemInput): void {
   const item = ws.items.find(i => i.key === key), c = ws.candidates.find(c => c.key === key);
-  if (!item || !c) return;
-  if (canSettle(item, c) && issueOrg(item.url) === issueOrg(c.url)) item.byLink = true;
-  if (!canSettle(item, c)) ws.candidates = ws.candidates.filter(c => c.key !== key);
+  if (!item || !c || c.asked && !(input && (input.byLink || !c.url) && TRUST[input.origin] >= TRUST[c.asked.origin])) return;
+  if (!c.asked && canSettle(item, c) && issueOrg(item.url) === issueOrg(c.url)) item.byLink = true;
+  if (c.asked || !canSettle(item, c)) ws.candidates = ws.candidates.filter(c => c.key !== key);
 }
+/** A mention as its link states it: an item's URL counts only when a link gave it. */
 const stated = (i: { key: string; url: string | null; byLink?: boolean }) => ({ key: i.key, url: i.byLink ? i.url : null });
 /** Whether a removal keeps a mention out: the same key, and not another organization's issue than the one removed. */
 export const keepsOut = (e: WorkspaceLinks["excluded"][number], m: { key: string; url: string | null }) => e.key === m.key && mayBeSame({ key: e.key, url: e.url ?? null }, m);
@@ -174,7 +176,7 @@ export function upsertItem(ws: WorkspaceLinks, input: ItemInput, now: number): U
     if (upgrade) { prior.origin = input.origin; prior.by = input.by ?? prior.by; prior.why = input.why ?? prior.why; }
     else { prior.why ??= input.why ?? null; prior.by ??= input.by ?? null; }
     prior.lastSeen = at;
-    settleItem(ws, input.key);
+    settleItem(ws, input.key, input);
     return { ok: true, item: prior, created: other };
   }
   if (ws.items.length >= LIMITS.items) {
@@ -187,7 +189,7 @@ export function upsertItem(ws: WorkspaceLinks, input: ItemInput, now: number): U
     origin: input.origin, by: input.by ?? null, why: input.why?.slice(0, 140) ?? null, firstSeen: at, lastSeen: at, checkedAt: input.checkedAt ?? null, ...(input.url && input.byLink ? { byLink: true } : {}),
   });
   ws.items.push(item);
-  settleItem(ws, input.key);
+  settleItem(ws, input.key, input);
   return { ok: true, item, created: true };
 }
 
@@ -215,7 +217,8 @@ export function unexcludeItem(ws: WorkspaceLinks, key: string, restore?: LinkedI
   const last = (url ? own.filter(e => issueOrg(e.url) === issueOrg(url)).at(-1) : null) ?? own.at(-1);
   restore ??= last?.item;
   if (!last || restore && ws.items.some(i => i.key === key)) return false;
-  ws.excluded = ws.excluded.filter(e => e !== last);
+  // What comes back is no longer kept out by a removal of the key alone either.
+  ws.excluded = ws.excluded.filter(e => e !== last && !(restore && keepsOut(e, restore)));
   if (restore) { ws.items.push(restore); settleItem(ws, key); }
   return true;
 }
@@ -242,29 +245,32 @@ function reject(file: LinkedFile, id: string, at: string): void {
  * `canSettle`'s to say; one Linear must confirm first waits, and the item stands until then. `asked`: linked on purpose, so its link takes a waiting one's place and it is
  * tried at once. Returns whether it is (now) a candidate.
  */
-export function noteCandidate(file: LinkedFile, workspaceId: string, raw: string, now: number, strong = true, url: string | null = null, asked = false): boolean {
+export function noteCandidate(file: LinkedFile, workspaceId: string, raw: string, now: number, strong = true, url: string | null = null, asked?: WorkspaceLinks["candidates"][number]["asked"]): boolean {
   const key = linearKey(raw);
   if (!key || isRejected(file.rejected, key, url, now)) return false;
   const ws = file.workspaces[workspaceId] ??= emptyWorkspaceLinks();
   if (ws.excluded.some(e => keepsOut(e, { key, url }))) return false;
-  const item = ws.items.find(i => i.key === key);
+  const item = ws.items.find(i => i.key === key), c = ws.candidates.find(c => c.key === key);
+  if (item) item.lastSeen = new Date(now).toISOString();
+  // One asked for on purpose stands until Linear answers: over a sighting, and the developer's over an agent's of another organization.
+  if (c?.asked && !asked) { c.seen++; return true; }
+  if (c?.asked && asked && TRUST[asked.origin] < TRUST[c.asked.origin] && !mayBeSame({ key, url: c.url ?? null }, { key, url })) return false;
   if (item) {
-    item.lastSeen = new Date(now).toISOString();
     if (!canSettle(item, { url, strong })) return false;
     if (issueOrg(item.url) === issueOrg(url)) { item.byLink = true; settleItem(ws, key); return false; }
   } else if (ws.items.length >= LIMITS.items && !ws.items.some(i => i.origin === "extracted" && cacheAge(now, Date.parse(i.lastSeen)) >= RETRY_MS[0])) return false;
   if (!url && file.teams && !file.teams.keys.includes(teamOf(key))) return false;
-  const c = ws.candidates.find(c => c.key === key);
   if (c) {
     const was = issueOrg(c.url);
     if (url && asked || strong && !c.strong) { if (url) c.url = url; else delete c.url; }
     else if (url && strong === c.strong) c.url ??= url;
     // Another issue, or one asked for now, waits for nothing the last one came to.
     if (asked || issueOrg(c.url) !== was) { c.failures = 0; c.retryAt = null; }
+    if (asked && !(c.asked && TRUST[asked.origin] < TRUST[c.asked.origin])) c.asked = asked;
     c.seen++; c.strong ||= strong; return true;
   }
-  ws.candidates.push({ key, seen: 1, firstSeen: new Date(now).toISOString(), retryAt: null, failures: 0, strong, ...(url ? { url } : {}) });
-  if (ws.candidates.length > LIMITS.candidates) ws.candidates.splice(0, ws.candidates.length - LIMITS.candidates);
+  ws.candidates.push({ key, seen: 1, firstSeen: new Date(now).toISOString(), retryAt: null, failures: 0, strong, ...(url ? { url } : {}), ...(asked ? { asked } : {}) });
+  if (ws.candidates.length > LIMITS.candidates) ws.candidates.splice(Math.max(0, ws.candidates.findIndex(c => !c.asked)), 1);
   return true;
 }
 
@@ -326,7 +332,7 @@ export function applyCheck(file: LinkedFile, key: string, result: { found: Linea
       continue;
     }
     ws.candidates = ws.candidates.filter(x => x.key !== key);
-    if (found && mayBeSame({ key, url: c.url ?? null }, { key, url: found.url })) upsertItem(ws, { key, kind: "linear", url: found.url ?? c.url ?? null, title: found.title, status: found.state, statusTone: toneOf(found.state), origin: "extracted", checkedAt: at, byLink: !!c.url && c.strong }, now);
+    if (found && mayBeSame({ key, url: c.url ?? null }, { key, url: found.url })) upsertItem(ws, { key, kind: "linear", url: found.url ?? c.url ?? null, title: found.title, status: found.state, statusTone: toneOf(found.state), origin: "extracted", ...c.asked, checkedAt: at, byLink: !!c.url && c.strong }, now);
   }
 }
 
