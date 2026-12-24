@@ -16,7 +16,7 @@ import { deepFreeze } from "./store";
 import { copyOnAccess, detach, peek, type Changes } from "./cow";
 import { z } from "zod";
 import { countStates } from "../shared/agent-tree";
-import { AGENT_TREE_MAX, besideAlert, holdsOwnAlert, inboxParent, ownAlert, reportsTo, type InboxAgent, type AgentTreeNode, type SubagentCounts } from "../shared/inbox";
+import { AGENT_TREE_MAX, besideAlert, holdsOwnAlert, inboxParent, ownAlert, reportsTo, resolvedBy, type InboxAgent, type AgentTreeNode, type SubagentCounts } from "../shared/inbox";
 import { finishedAgent } from "../shared/finished";
 import { BRIEF_ORIGINS_MAX, briefOriginSchema, emptyInbox, entrySchema, expired, inboxStateSchema, newEntry, reduce, StaleSignOff, type Entry, type InboxEvent, type InboxRow, type InboxState, type Reason, liveFlag, withoutReasons, withoutRunState, FACT_REASONS, endedPrs, prEndEvent, reviewersBriefPr, markNotified, notifiedBefore, prNotice, pruneNotified } from "../shared/inbox";
 import type { State as FollowState, Workspace as FollowWorkspace } from "../shared/model";
@@ -354,7 +354,7 @@ export function autoBrief(event: InboxEvent, prev?: Entry): BriefEvent | null {
   if (event.type === "sign_off") return { type: "sign_off", ...(event.dismissed ? { dismissed: true } : {}) };
   // Undoing a Later only moves the snooze back: the brief was never collapsed, so nothing reopens.
   if (event.type === "undo") return prev?.undo?.kind === "snooze" ? null : { type: "undo" };
-  if (event.type === "permission_resolved") return { type: "permission_resolved" };
+  if (event.type === "permission_resolved") return event.at && !prev?.needs?.reasons.some(resolvedBy(event)) ? null : { type: "permission_resolved" };
   // A Follow-up PR card closes with its fact: reviewers on its own, a review card once neither CI nor threads hold.
   if (event.type === "facts_live") {
     const kinds: BriefKind[] = [];
@@ -690,9 +690,8 @@ export class Inbox {
     const current = await this.turnAgent(agent);
     if (!current) return;
     // A turn whose start this worker missed (a reload) still reopens the row, once Paseo shows the agent unarchived:
-    // a turn the archive itself ended leaves it archived. This turn outlived a failure or pause from before the archive.
-    const reopened = await this.reopening(agent.id, false);
-    if (reopened.length) await this.apply([...reopened, { agentId: agent.id, event: { type: "message", from: "automation" }, brief: () => ({ type: "turn_start" }) }]);
+    // a turn the archive itself ended leaves it archived.
+    await this.apply(await this.reopening(agent.id, false, true));
     const root = await this.root(current);
     if (root.subagent) {
       this.turns.delete(agent.id); // its start may have been its own row's
@@ -780,9 +779,12 @@ export class Inbox {
     // is the best guess (an agent that holds its own prompt is its own root); reconcilePermissions clears any other.
     await this.clearPermissions([{ agentId: this.pending.get(key) ?? (await this.root(agent)).rootId, requestId }]);
   }
-  private async clearPermissions(answered: { agentId: string; requestId: string }[]): Promise<void> {
-    await this.apply(answered.map(({ agentId, requestId }) => ({ agentId, event: { type: "permission_resolved", requestId } })));
-    for (const { agentId, requestId } of answered) for (const [key, on] of this.pending) if (on === agentId && key.slice(key.indexOf(":") + 1) === requestId) this.pending.delete(key);
+  private async clearPermissions(answered: { agentId: string; requestId: string; at?: string }[]): Promise<void> {
+    await this.apply(answered.map(({ agentId, requestId, at }) => ({ agentId, event: { type: "permission_resolved", requestId, ...(at ? { at } : {}) } })));
+    const { entries } = await this.store.snapshot();
+    // Asked again since: the new prompt is still open.
+    const over = answered.filter(({ agentId, requestId }) => !entries[agentId]?.needs?.reasons.some(resolvedBy({ requestId })));
+    for (const { agentId, requestId } of over) for (const [key, on] of this.pending) if (on === agentId && key.slice(key.indexOf(":") + 1) === requestId) this.pending.delete(key);
   }
 
   /**
@@ -796,7 +798,7 @@ export class Inbox {
     const state = await this.store.snapshot();
     const open = Object.entries(state.entries).flatMap(([rootId, e]) => (e.needs?.reasons ?? [])
       .filter(r => r.reason === "permission" && now - Date.parse(r.at) >= settle)
-      .map(r => ({ rootId, requestId: r.dedupeKey.replace(/^permission:/, "") })));
+      .map(r => ({ rootId, requestId: r.dedupeKey.replace(/^permission:/, ""), at: r.at })));
     // A flag cleared another way (the developer's message, a sign-off) leaves its prompt remembered: forgotten here once
     // Paseo no longer shows it.
     const unflagged = [...this.pending].map(([key, on]) => ({ key, on, agentId: key.slice(0, key.indexOf(":")), requestId: key.slice(key.indexOf(":") + 1) }))
@@ -808,8 +810,8 @@ export class Inbox {
       const a = byId.get(agentId);
       if (!a || a.pendingPermissionIds && !a.pendingPermissionIds.includes(requestId)) this.pending.delete(key);
     }
-    const answered: { agentId: string; requestId: string }[] = [];
-    for (const { rootId, requestId } of open) {
+    const answered: { agentId: string; requestId: string; at: string }[] = [];
+    for (const { rootId, requestId, at } of open) {
       if (!byId.has(rootId)) continue;
       const here = agents.filter(a => a.workspaceId === byId.get(rootId)!.workspaceId);
       // A chain that ends in a parent the list lacks (a helper) may lead to this root, so it holds the row back too.
@@ -823,7 +825,7 @@ export class Inbox {
       let held = false;
       if (requestId === "import") await eachAtOnce(family.filter(a => a.pendingPermissionIds!.length), async a => { if (await this.mayReportTo(a, rootId)) held = true; });
       if (held) continue;
-      answered.push({ agentId: rootId, requestId });
+      answered.push({ agentId: rootId, requestId, at });
     }
     if (answered.length) await this.clearPermissions(answered);
   }
@@ -848,19 +850,20 @@ export class Inbox {
   /**
    * The reopen event for an archived (gone) row whose agent is live again; nothing for a row that isn't gone. `live`:
    * the caller knows the agent runs (a turn start, its own tool call), else Paseo's snapshot decides. Invariant 111.
+   * `outlived`: a turn runs whose start this worker missed, so a failure or pause from before the archive is over.
    */
-  private async reopening(agentId: string, live: boolean): Promise<{ agentId: string; event: InboxEvent }[]> {
+  private async reopening(agentId: string, live: boolean, outlived = false): Promise<{ agentId: string; event: InboxEvent; brief?: BriefDecider }[]> {
     if (!(await this.store.snapshot()).entries[agentId]?.goneAt) return [];
     if (!live) {
       const agent = await this.o.directory.agent(agentId).catch(() => null);
       if (!agent || agent.archivedAt) return [];
     }
-    return [{ agentId, event: { type: "reopen" } }];
+    return [{ agentId, event: { type: "reopen" } }, ...(outlived ? [{ agentId, event: { type: "message", from: "automation" } as const, brief: () => ({ type: "turn_start" }) as const }] : [])];
   }
 
-  /** The agent asked something (needs_you): it is running, so its archived row reopens and the ask shows. */
-  async reopen(agentId: string): Promise<boolean> {
-    const events = await this.reopening(agentId, true);
+  /** An unarchived agent's archived row reopens. `runs`: it called a tool (needs_you), so a turn of its own runs. */
+  async reopen(agentId: string, runs = false): Promise<boolean> {
+    const events = await this.reopening(agentId, true, runs);
     await this.apply(events);
     return events.length > 0;
   }

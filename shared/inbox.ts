@@ -165,7 +165,8 @@ export type InboxEvent =
       quota?: { provider: "claude" | "codex"; resetsAt: string | null } }
   | { type: "message"; from: "tom" | "automation" }
   | { type: "permission"; requestId: string; detail: string }
-  | { type: "permission_resolved"; requestId: string }
+  /** `at`: only the flag raised then, so a prompt asked again under the same id keeps its own. */
+  | { type: "permission_resolved"; requestId: string; at?: string }
   | { type: "crash"; detail: string }
   | { type: "paused"; pauseId: string; detail: string }
   | { type: "ci"; dedupeKey: string; detail: string; suppressed?: boolean }
@@ -341,6 +342,9 @@ export function withoutReasons(needs: Needs | null, drop: readonly Reason[]): Ne
   if (reasons.length === needs.reasons.length) return needs;
   return reasons.length ? { reasons, since: reasons.map(r => r.at).sort()[0] } : null;
 }
+/** The permission flag an answer clears. */
+export const resolvedBy = (event: { requestId: string; at?: string }) => (r: Pick<ReasonEntry, "dedupeKey" | "at">): boolean =>
+  r.dedupeKey === `permission:${event.requestId}` && (!event.at || r.at === event.at);
 /** Drop the run-state flags a newer turn has outlived (all of them without `before`); null when nothing is left. */
 /**
  * Follow-up's own inference that steps aside for another plugin's word (invariant 262): `paused`, read from a guard's
@@ -434,7 +438,7 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
     case "permission": flag("permission", event.detail, `permission:${event.requestId}`); break; // #4
     case "permission_resolved": // #5, D1: answering is attending.
       if (e.needs) {
-        const reasons = e.needs.reasons.filter(r => r.dedupeKey !== `permission:${event.requestId}`);
+        const reasons = e.needs.reasons.filter(r => !resolvedBy(event)(r));
         e.needs = reasons.length ? { ...e.needs, reasons } : null;
         if (!e.needs) e.snooze = null;
       }
