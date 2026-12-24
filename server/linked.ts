@@ -163,14 +163,16 @@ export class LinkedService {
     if ((await this.waiting(workspaceId, c.key)).length) await this.settle(workspaceId, c.key);
     const result = await this.attempt(workspaceId, c, ask);
     if (typeof result === "object") return result;
+    let behind = false;
     const no = await this.deps.store.mutate(f => {
       const ws = f.workspaces[workspaceId] ??= emptyWorkspaceLinks();
       const why = removedSince(ws, c, ask) ? "excluded" : noteAsked(ws, { key: c.key, url: c.url, ...ask });
       if (!why && c.url) delete f.rejected[outcomeId(c.key, c.url)];
+      behind = waitingFor(ws, c.key).length > 1;
       return !why ? null : why === "full" ? `Linear couldn't be read just now, and ${c.key} couldn't be queued. Try again later.` : refusal(why, c.key, ws);
     });
     if (no) return { ok: false, reason: no };
-    return { ok: true, pending: true, key: c.key, message: `Linear couldn't be read just now. ${c.key} is queued and shows once Linear confirms it. It is tried for about a day and a half: if it doesn't show by then, link it again, and the reply says why.` };
+    return { ok: true, pending: true, key: c.key, message: `Linear couldn't be read just now. ${c.key} is queued and shows once Linear confirms it. ${behind ? `What was linked here before it with that key goes first, up to a day and a half each; then it is tried as long itself` : "It is tried for about a day and a half"}: if it doesn't show by then, link it again, and the reply says why.` };
   }
 
   /** Everything given on purpose that waits with this key, in the order it was given, again while one goes: it may have held up an earlier one. `due`: the drain's turn, so only what is due and a failure counts. */
@@ -225,7 +227,8 @@ export class LinkedService {
   }
 
   private async add(workspaceId: string, c: { kind: LinkedItem["kind"] | "pr"; key: string; url: string | null }, ask: Ask, facts: LinearIssueFacts | null, note: string | undefined, queued: Asked | null): Promise<LinkResult> {
-    const titles = localTitles(await this.deps.workspaces?.() ?? [], await this.deps.store.read());
+    // A title is a nicety: without the workspaces it is linked all the same, or what Linear said would be read again.
+    const titles = localTitles(await this.deps.workspaces?.().catch(() => []) ?? [], await this.deps.store.read());
     const result = await this.deps.store.mutate(f => {
       const ws = f.workspaces[workspaceId] ??= emptyWorkspaceLinks();
       if (queued && !ws.asked?.some(a => sameAsked(a, queued)) || removedSince(ws, c, ask)) return { ok: false as const, reason: excludedReason(c.key) };

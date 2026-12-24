@@ -2085,6 +2085,26 @@ test("every-linear-server-feeds-the-queue: what waits for Linear is read as ofte
   }
 });
 
+test("every-linear-server-feeds-the-queue: links that wait with one key go one after another, and the reply says so", async t => {
+  const { linked, store, state } = await linkedOn(t); state.down = true;
+  let now = TUE; (linked as unknown as { deps: { now: () => number } }).deps.now = () => now;
+  const replies: string[] = [];
+  for (const org of ["acme-c", "acme-d", "acme-e"]) { const r = await linked.link("ws-1", link(org), { origin: "manual", by: "developer" }); assert.ok(r.ok && r.pending); replies.push(r.message); }
+  assert.deepEqual(replies.map(m => /goes first, up to a day and a half each/.test(m)), [false, true, true]);
+  const left: number[] = [];
+  for (let day = 0; day < 3; day++) { for (let i = 0; i < 32 * 6; i++) { now += 600_000; await linked.drain(); } left.push((await store.read()).workspaces["ws-1"]!.asked?.length ?? 0); }
+  assert.deepEqual(left, [2, 1, 0]);
+});
+
+test("every-linear-server-feeds-the-queue: a link Linear confirmed is linked also when the workspaces can't be read for a title", async t => {
+  const { linked, store, state, reads, ws } = await linkedOn(t); state.down = true;
+  assert.ok((await linked.link("ws-1", link("acme-b"), { origin: "manual", by: "developer" })).ok);
+  state.down = false; reads.length = 0;
+  (linked as unknown as { deps: object }).deps = { ...(linked as unknown as { deps: object }).deps, workspaces: async () => { throw new Error("state is busy"); } };
+  await linked.drain().catch(() => null); await linked.drain().catch(() => null);
+  assert.deepEqual([reads, (await ws()).items.map(i => i.title), (await store.read()).workspaces["ws-1"]!.asked], [["b/ENG-42"], ["ENG-42 read"], undefined]);
+});
+
 test("every-linear-server-feeds-the-queue: a host that names a server starts its silent days again, also when what is set up can't be told", async t => {
   const servers: Record<string, Server> = { "linear-a": { issues: [{ key: "ENG-1", org: "acme-a" }] }, "linear-b": { issues: [{ key: "OPS-1", org: "acme-b" }] } };
   const { linear, store, time } = await setup(t, proxy(servers)); let names = ["linear-a", "linear-b"], broken = false;
