@@ -411,9 +411,8 @@ export class Inbox {
     const byId = new Map(agents.map(a => [a.id, a]));
     const parents = new Map<string, ReturnType<typeof inboxParent>>();
     const until = performance.now() + this.parentsMs;
-    await eachAtOnce(agents, async a => {
-      if (!a.parentAgentId || a.archivedAt) return;
-      const parent = byId.get(a.parentAgentId);
+    await eachAtOnce(agents.filter(a => a.parentAgentId && !a.archivedAt), async a => {
+      const parent = byId.get(a.parentAgentId!);
       parents.set(a.id, parent && !parent.background ? inboxParent(a, parent)
         : performance.now() < until ? (await this.lookupParent(a)).kind : this.cache?.parents.get(a.id) ?? "independent");
     });

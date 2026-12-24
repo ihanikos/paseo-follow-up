@@ -1,6 +1,7 @@
 import { testStore, rm, tempDir, fileTempDir } from "./support/store-temp-dir";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHook } from "node:async_hooks";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { briefStep, pickBrief } from "../shared/brief";
@@ -421,6 +422,20 @@ test("D3: many hung parents are asked a few at a time, and every child keeps its
     assert.equal(slow.reads.length, 20);
     assert.ok(slow.running.most > 1 && slow.running.most <= 8, `${slow.running.most} at once`);
   } finally { await slow.done(); }
+});
+test("D3: a refresh starts no parent work for agents without a parent", async () => {
+  const started = async (count: number) => {
+    const { inbox, reads, done } = await slowParents(Array.from({ length: count }, (_, i) => raw(`agent-${i}`, `ws-${i}`)), never);
+    let promises = 0;
+    const hook = createHook({ init: (_id, type) => { if (type === "PROMISE") promises++; } });
+    try {
+      await inbox.refreshDirectory(); // the first one also warms what later ones reuse
+      hook.enable(); await inbox.refreshDirectory(); hook.disable();
+      assert.equal(reads.length, 0, "no parent is looked up");
+      return promises;
+    } finally { hook.disable(); await done(); }
+  };
+  assert.equal(await started(200), await started(2), "the number of agents without a parent adds nothing");
 });
 test("D3: a refresh stops asking about parents that hang, keeps what it knew, and the next one asks about the rest", async () => {
   let hangs = false, directory: DaemonDirectory | null = null;

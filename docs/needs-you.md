@@ -161,7 +161,7 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
     itself writes in a turn (a background job's end, another agent's message, a schedule) changes nothing
     (`paseoWrote`, `server/turn-end.ts`), for a plain agent too. All this is with finish flags on, the default. With
     them off ("Don't flag finishes"), a new ask raises no flag, on start either, and a turn without `needs_you` ends no
-    ask. A turn that ends in `done` then replaces an ask that raised no flag, and keeps one flagged before.
+    ask. A turn that ends in `done` can then replace an ask.
   - **A turn that ended while the worker was down** shows a delegated child's ask on start, never its routine finish.
     It never closes an older ask without a new one to replace it: the older ask stays until the child's next live turn
     that changes something, or until the developer acts.
