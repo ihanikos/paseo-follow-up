@@ -133,7 +133,10 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
     for a failure or a pause, the answer for a permission, and for an ask the answer or a later turn as below. Then its
     parent reports for it again. An answered permission leaves the entry it was recorded on, and a pause is
     flagged once whichever entry it was on. Reconciliation never clears a permission on a guess: while the list lacks a
-    parent in between (`reportsTo`), an agent whose prompts are unknown holds the row back.
+    parent in between (`reportsTo`), an agent whose prompts are unknown holds the row back. A prompt from before
+    Follow-up started ("import") waits for every agent that may report to the row's agent, and only Paseo's answer about
+    each parent rules one out (`mayReportTo`). When the worker saw the prompt asked, an unrelated agent whose prompt has
+    the same request id doesn't hold the row.
   - **A subagent has a row only for an alert it holds** (`holdsOwnAlert`), and the row shows that alert alone
     (`ownAlert`). A flag about its PR (red CI, threads, reviewers, merged or closed) draws no row, and never moves its
     turns: its parent still reports its failures, permissions and pauses. A finish left on the subagent's entry draws
