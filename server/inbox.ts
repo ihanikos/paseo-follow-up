@@ -347,9 +347,9 @@ export type InboxOptions = {
   /** Whether Session Guard protects this agent (Smart Session's `smart-session.guard.agent`): the quota row's hint line. */
   quotaHint?: (agentId: string) => Promise<QuotaHint>;
 };
-/** Decides the brief step for one event from the entry before and after it. */
-/** A brief to append to its chat; `sealed`: only its close is news (Inbox.step). */
+/** A brief to append to its chat; `sealed`: only that it closed or reopened is news (Inbox.step). */
 type Append = { agentId: string; brief: Brief; sealed?: true };
+/** Decides the brief step for one event from the entry before and after it. */
 export type BriefDecider = (prev: Entry, next: Entry, at: string) => BriefEvent | null;
 /** Brief steps every inbox event implies: sign-off collapses, undo reopens, an answered prompt retires its slim brief. */
 export function autoBrief(event: InboxEvent, prev?: Entry): BriefEvent | null {
@@ -481,8 +481,9 @@ export class Inbox {
       const beside = this.o.briefs.beside?.(agentId, result.brief) ?? [];
       if (beside.length) { const kept = { ...result.brief, beside }; result.appends = result.appends.map(b => b.id === kept.id ? kept : b); result.brief = kept; }
     }
-    // A sealed card's chat row stays in its turn, but its close still ends the hooks' notes about it.
-    if (e.brief?.state === "open" && result.brief && result.brief.state !== "open" && !result.appends.length) appends.push({ agentId, brief: result.brief, sealed: true });
+    // A sealed card's chat row stays in its turn, but its close still ends the hooks' notes about it, and Undo brings
+    // its open ask back to them.
+    if (result.brief && !result.appends.length && (e.brief?.state === "open") !== (result.brief.state === "open")) appends.push({ agentId, brief: result.brief, sealed: true });
     e.brief = result.brief;
     for (const b of result.appends) appends.push({ agentId, brief: b });
     if (event.type === "create" && event.flagged) state.briefOrigins = [...state.briefOrigins, { at, origin: briefOrigin(event.content.source) }].slice(-BRIEF_ORIGINS_MAX);
@@ -566,8 +567,9 @@ export class Inbox {
     return { parent: undefined, kind: "delegated" as const };
   }
 
-  /** Same-workspace children roll up to their live parent. Other workspaces and other hosts delegate. */
-  async root(agent: InboxAgent): Promise<Root> {
+  /** Same-workspace children roll up to their live parent. Other workspaces and other hosts delegate. `alerts`: false
+   * when the caller raises nothing on the root, so its archived row stays archived with what it held. */
+  async root(agent: InboxAgent, alerts = true): Promise<Root> {
     let current = agent;
     let subagent: AgentInfo | null = null;
     for (let depth = 0; depth < 8 && current.parentAgentId; depth++) {
@@ -577,7 +579,7 @@ export class Inbox {
       if (!subagent) subagent = await this.o.directory.agent(agent.id, "parent").catch(() => null) ?? stub(agent);
       current = parent;
       // Unarchived without a prompt, so no turn start reopened its row, and an archived row takes no flag.
-      await this.apply(await this.reopening(parent.id, true));
+      if (alerts) await this.apply(await this.reopening(parent.id, true));
     }
     return { rootId: current.id, subagent, delegated: false };
   }
@@ -781,7 +783,7 @@ export class Inbox {
     if (pending) { clearTimeout(pending.timer); this.grace.delete(key); pending.done(); return; }
     // The root now may not be the entry it was recorded on, which only this worker remembers. After a restart the root
     // is the best guess (an agent that holds its own prompt is its own root); reconcilePermissions clears any other.
-    await this.clearPermissions([{ agentId: this.pending.get(key)?.on ?? (await this.root(agent)).rootId, requestId }]);
+    await this.clearPermissions([{ agentId: this.pending.get(key)?.on ?? (await this.root(agent, false)).rootId, requestId }]);
   }
   private async clearPermissions(answered: { agentId: string; requestId: string; at?: string }[]): Promise<void> {
     await this.apply(answered.map(({ agentId, requestId, at }) => ({ agentId, event: { type: "permission_resolved", requestId, ...(at ? { at } : {}) } })));
@@ -1219,7 +1221,7 @@ export class Inbox {
     // §2.5: archived agents are gone and closed ones without a flag stay hidden, so neither is imported.
     const open = agents.filter(a => !a.archivedAt && a.status !== "closed");
     const found = new Map<string, Root>();
-    await eachAtOnce(open, async agent => { found.set(agent.id, await this.root(agent)); });
+    await eachAtOnce(open, async agent => { found.set(agent.id, await this.root(agent, false)); });
     const roots = open.map(agent => ({ agent, root: found.get(agent.id)! })).filter(({ agent, root }) => !root.subagent && root.rootId === agent.id);
     const now = this.now();
     const at = this.iso();

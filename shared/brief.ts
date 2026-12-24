@@ -925,8 +925,9 @@ export function decisionQuestion<Q extends { id: string }>(b: Pick<Brief, "quest
 }
 
 /**
- * Invariant 392 (a-brief-row-never-spans-turns): `briefStep` plus the seal. Once a later turn starts (`turn_start`, or
- * the developer's `message`) the brief then stored is sealed and its row is never re-appended. Paseo replaces a
+ * Invariant 392 (a-brief-row-never-spans-turns): `briefStep` plus the seal. Once a later turn starts (`turn_start`, the
+ * developer's `message`, or `moved_on`, which only a later turn sends) the brief then stored is sealed and its row is
+ * never re-appended. Paseo replaces a
  * re-appended id in place but keeps the row's first position, so the row would cover the later turn; covered turns join
  * into one span, and every whole-turn page Paseo reads (its agent tab, `<AgentChat>`) then holds the whole history.
  * `sealed` is the id a later turn sealed, kept by the caller in memory (the Inbox), never in the brief: the stored brief
@@ -934,7 +935,7 @@ export function decisionQuestion<Q extends { id: string }>(b: Pick<Brief, "quest
  * from the live brief (`shownBrief`), never from its row.
  */
 export function sealedStep(prev: Brief | null, event: BriefEvent, now: string, sealed: string | null): { brief: Brief | null; appends: Brief[]; sealed: string | null } {
-  const seal = (event.type === "turn_start" || event.type === "message") && prev ? prev.id : sealed;
+  const seal = ["turn_start", "message", "moved_on"].includes(event.type) && prev ? prev.id : sealed;
   const result = briefStep(prev, event, now);
   return { ...result, appends: result.appends.filter(b => b.id !== seal), sealed: seal };
 }
