@@ -1711,3 +1711,34 @@ for (const [fallback, lists] of [["the agent reader", []], ["the agent reader, w
   endpoint = null; await sweep();
   assert.equal((await queue.view({})).counts.all, 0);
 });
+
+for (const [how, error] of [["doesn't answer", { killed: true, signal: "SIGTERM" }], ["is down", { code: 1, stderr: "dial unix /run/mcpproxy.sock: connect: no such file or directory (ENOENT)" }]] as const) test(`every-linear-server-feeds-the-queue: an mcpproxy that ${how} keeps the queue, and nothing else serves in its place, also after a restart`, async t => {
+  const servers: Record<string, Server> = { "linear-a": { issues: [{ key: "ENG-1", org: "acme-a", priority: 4 }] }, "linear-b": { issues: [{ key: "OPS-1", org: "acme-b", priority: 4 }] } };
+  const host = proxy(servers), { store, time } = await setup(t, host), settings = testStore(MorningBriefStore, await tempDir(t, "linear-sources-proxy-"));
+  let down = false, agent = 0;
+  // A worker of its own: what it found before is not there after a restart.
+  const worker = () => {
+    const tools = new SourceDirectory(async (c, args) => { if (down) throw Object.assign(new Error(`Command failed: ${c} ${args.join(" ")}`), error); return host.run(c, args); }, () => time.now);
+    const never = async () => { agent++; return []; };
+    tools.useAgent({ tools: never, upstreams: never, read: never, wantedNow: async () => new Set() } as never);
+    const sources = new BriefSources({ store: settings, tools, deviceZone: () => "UTC", now: () => time.now, ranker: async () => ({ lastRunAt: null, health: {}, errors: {} }), sweep: async () => null, githubAccounts: async () => [], probe: async () => {} });
+    return { tools, queue: new LinearQueue({ store, linear: new LinearIssues(tools, () => time.now), clock, now: () => time.now, allowed: async () => (await sources.gate("linear", { cachedOnly: true })).allowed }) };
+  };
+  let { tools, queue } = worker();
+  await queue.sweep("morning");
+  for (const s of Object.values(servers)) s.issues[0]!.priority = 1;
+  time.now += H; await queue.sweep("manual");
+  const shown = async () => [(await queue.view({ since: null })).changes.map(c => [c.key, c.kinds]), (await queue.needs()).raised.length, urls(await queue.forRanker())];
+  const full = await shown();
+  assert.deepEqual([full[1], full[2]], [2, ["acme-a/ENG-1", "acme-b/OPS-1"]]);
+  down = true;
+  for (const restart of [false, true]) {
+    if (restart) ({ tools, queue } = worker());
+    time.now += H; await tools.discover("always").catch(() => null);
+    const r = await queue.sweep("manual");
+    assert.deepEqual([r.ok, r.off ?? false, await shown(), agent], [false, false, full, 0], `restart: ${restart}`);
+  }
+  down = false; time.now += H; await tools.discover("always");
+  assert.equal((await queue.sweep("manual")).complete, true);
+  assert.deepEqual(await shown(), full);
+});
