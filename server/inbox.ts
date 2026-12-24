@@ -255,7 +255,7 @@ export type AgentInfo = InboxAgent & {
 export interface Directory {
   agents(): Promise<AgentInfo[]>;
   workspaces(): Promise<{ id: string; name: string }[]>;
-  /** Local daemon only. Null means absent. An unanswered lookup must reject. */
+  /** Local daemon only. Null means absent. An unanswered lookup must reject. "parent": the bounded lookup `root` uses. */
   agent(id: string, purpose?: "parent"): Promise<AgentInfo | null>;
   serverId?(): Promise<string | null>;
   /**
@@ -569,7 +569,7 @@ export class Inbox {
       const { parent, kind } = await this.lookupParent(current);
       if (!parent || kind !== "subagent") return { rootId: current.id, subagent, delegated: kind === "delegated" };
       if (holdsOwnAlert((await this.store.snapshot()).entries[current.id])) return { rootId: current.id, subagent, delegated: true };
-      if (!subagent) subagent = await this.o.directory.agent(agent.id).catch(() => null) ?? stub(agent);
+      if (!subagent) subagent = await this.o.directory.agent(agent.id, "parent").catch(() => null) ?? stub(agent);
       current = parent;
       // Unarchived without a prompt, so no turn start reopened its row, and an archived row takes no flag.
       await this.apply(await this.reopening(parent.id, true));
@@ -613,9 +613,10 @@ export class Inbox {
       // A finish left on its own entry (its parent resolved late, or its ask was answered since) is over: the parent
       // reports from here on. An outlived failure's card closes, as on any turn start, even when its flag went before.
       const own = (await this.store.snapshot()).entries[agent.id];
-      if (own?.needs?.reasons.some(r => r.reason === "finished") || own?.brief?.state === "open" && ["error", "paused"].includes(own.brief.kind)) {
+      const finished = own?.needs?.reasons.some(r => r.reason === "finished");
+      if (finished || own?.brief?.state === "open" && ["error", "paused"].includes(own.brief.kind)) {
         await this.apply([{ agentId: agent.id, event: { type: "message", from: "automation" }, brief: () => ({ type: "turn_start" }) }]);
-        await this.store.mutate(s => {
+        if (finished) await this.store.mutate(s => {
           const e = s.entries[agent.id]; const needs = withoutReasons(e.needs, ["finished"]);
           s.entries[agent.id] = { ...e, needs, snooze: needs ? e.snooze : null, seq: e.seq + 1 };
         });
@@ -766,7 +767,7 @@ export class Inbox {
   }
   private async clearPermissions(answered: { agentId: string; requestId: string }[]): Promise<void> {
     await this.apply(answered.map(({ agentId, requestId }) => ({ agentId, event: { type: "permission_resolved", requestId } })));
-    for (const { agentId, requestId } of answered) for (const [key, on] of this.pending) if (on === agentId && key.endsWith(`:${requestId}`)) this.pending.delete(key);
+    for (const { agentId, requestId } of answered) for (const [key, on] of this.pending) if (on === agentId && key.slice(key.indexOf(":") + 1) === requestId) this.pending.delete(key);
   }
 
   /**

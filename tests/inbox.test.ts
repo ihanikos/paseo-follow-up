@@ -682,6 +682,25 @@ test("D3: a listed parent takes its subagent's permission while Paseo's agent li
   shared.agentArchived("parent", at(1));
   assert.equal((await directory.agent("parent", "parent"))?.archivedAt, at(1), "an archive is known without the list");
 });
+test("D3: a subagent's permission and crash reach its parent while Paseo's agent list hangs", async () => {
+  let hangs = false;
+  const agents = [raw("parent", "shared"), raw("child", "shared", { "paseo.parent-agent-id": "parent" })];
+  const client = { fetchAgents: () => hangs ? never() : Promise.resolve({ entries: agents.map(agent => ({ agent })), pageInfo: { hasMore: false } }), fetchWorkspaces: async () => ({ entries: [], pageInfo: { hasMore: false } }), listProjects: async () => ({ projects: [] }), fetchAgent: never } as unknown as Daemon;
+  const connect: typeof withDaemon = async work => work(client);
+  const shared = new DaemonDirectory(connect);
+  const directory = daemonDirectory(shared, connect, undefined, 40);
+  const { inbox, done } = await service(await directory.agents(), { directory: { ...directory, serverId: async () => "host-b", tail: async () => [], turnItems: async () => [], turnStart: async () => [] } });
+  try {
+    await mark(inbox);
+    const child = { id: "child", workspaceId: "shared", parentAgentId: "parent" };
+    await inbox.turnStarted(child, "t1");
+    hangs = true; void shared.read({ fresh: true }).catch(() => undefined);
+    const late = new Promise(resolve => setTimeout(resolve, 1_000, "late"));
+    assert.notEqual(await Promise.race([inbox.permissionRequested(child, { id: "p", title: "Push?" }), late]), "late");
+    assert.notEqual(await Promise.race([inbox.closed(child), late]), "late");
+    assert.deepEqual(needs((await inbox.store.snapshot()).entries.parent), ["error", "permission"]);
+  } finally { await done(); }
+});
 test("D3: a parent the last list had answers from the new list when that is in time", async () => {
   const parent = raw("parent", "shared");
   const client = { fetchAgents: async () => ({ entries: [{ agent: { ...parent } }], pageInfo: { hasMore: false } }), fetchWorkspaces: async () => ({ entries: [], pageInfo: { hasMore: false } }), listProjects: async () => ({ projects: [] }), fetchAgent: never } as unknown as Daemon;
@@ -1035,13 +1054,26 @@ test("D3: a subagent's outlived failure or pause card closes at its next turn, e
       const content = pickBrief(reason === "error" ? { error: { message: "Compile failed" } } : { paused: { note: null, resetsAt: null } });
       await inbox.apply([{ agentId: "sub", event: { type: "crash", detail: "Failed" }, brief: (_prev, next) => ({ type: "create", id: "b", turnId: null, content, flagged: true, seq: next.seq, questionIds: [], workspaceId: "w1" }) }]);
       await inbox.store.mutate(s => { s.entries.sub.needs = null; });
+      const { seq } = (await inbox.store.snapshot()).entries.sub;
       await inbox.turnStarted(sub, "t1");
       const once = (await inbox.store.snapshot()).entries.sub;
-      assert.equal(once.brief!.state, "superseded");
+      assert.deepEqual([once.brief!.state, once.seq], ["superseded", seq], "no flag changed");
       await inbox.turnStarted(sub, "t2");
       assert.equal((await inbox.store.snapshot()).entries.sub, once, "a later turn writes nothing");
     } finally { await done(); }
   });
+});
+test("R2: an answer forgets only its own prompt, not one whose request id ends the same way", async () => {
+  const main = agent({ id: "main" });
+  const { inbox, done } = await service([main]);
+  try {
+    await mark(inbox);
+    for (const id of ["1", "tool:1"]) await inbox.permissionRequested(main, { id, title: "Push?" });
+    await inbox.permissionResolved(main, "1");
+    assert.deepEqual(inbox.pendingPermissions(), ["main"], "the other prompt still shows");
+    await inbox.permissionResolved(main, "tool:1");
+    assert.deepEqual(inbox.pendingPermissions(), []);
+  } finally { await done(); }
 });
 test("R2: a prompt whose answer never arrived stops counting once Paseo no longer shows it", async t => {
   for (const how of ["the developer's message", "a sign-off"]) await t.test(how, async () => {

@@ -124,7 +124,8 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
     children of one hung parent wait together. A parent the last list had answers from that list once time is up. The
     bound is the parent lookup's only: a turn event first reads the agent itself, which has no limit of its own. The
     list looks parents up the same way, so it and the turns agree.
-    While the whole list hangs, an alert can wait for that read and is recorded only after it.
+    While the whole list hangs, a failed turn's alert can wait for that read and is recorded only after it. A
+    permission request and a crash wait for the bounded lookup only.
     With no answer about the parent the child stands on its own: a finish may show for a while, and an alert goes to the
     child. An alert it raised that way (a permission, a failure, a pause or its own open ask) stays the child's (`delegatedFrom`
     its parent) when the parent turns out to share its workspace: until it is handled, the child is its own root for
