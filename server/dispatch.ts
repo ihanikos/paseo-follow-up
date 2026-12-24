@@ -11,7 +11,7 @@ import type { Actor } from "../shared/actor";
 import { actorBy } from "../shared/actor";
 import {
   ACTIONS_MAX, KIND_WORD, LIST_SHOWN, RECORDS_MAX, UNDO_WINDOW_MS, actionsFor, baseReason, branchFor, dispatchFileSchema, dispatchRecordSchema,
-  effectiveActions, emptyDispatchFile, linearSource, parseSource, recentRecords, renderAction, resolveWhere, retryDelay, noteTeamOrg, textHash, titleFor,
+  effectiveActions, emptyDispatchFile, linearSource, parseSource, recentRecords, renderAction, resolveWhere, retryDelay, teamOrgs, textHash, titleFor,
   undoable, usesBody, validateAction, builtinAction,
   type ActionAgent, type TeamOrgs, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type WhereProject,
 } from "../shared/dispatch";
@@ -70,8 +70,8 @@ export type DispatchDeps = {
   projects(): Promise<DispatchProject[]>;
   /** Team key -> project id -> tracked workspaces (archived included) with that team's issue linked. */
   learned(): Promise<Record<string, Record<string, number>>>;
-  /** Which Linear organizations have each team key, and where their work is (`teamOrgs`). Absent: nothing known. */
-  teamOrgs?(): Promise<TeamOrgs>;
+  /** Which Linear organizations have each team key, and where their work is (`teamOrgs`), the dispatches' own included. Absent: only those. */
+  teamOrgs?(started: DispatchRecord[]): Promise<TeamOrgs>;
   /** An unarchived workspace that already has this source (its linked key, or for a PR its owner). */
   existing(source: DispatchSource): Promise<ExistingWorkspace | null>;
   /**
@@ -155,11 +155,9 @@ export class DispatchService {
       projects: projects.map(p => ({ id: p.id, name: p.name, repo: p.repo, worktree: p.worktree })),
     };
   }
-  /** `teamOrgs`, and the organizations whose issues were dispatched: the pick that made a rule was one of them. */
   private async orgs(file: DispatchFile): Promise<TeamOrgs> {
-    const out = await this.d.teamOrgs?.().catch(() => null) ?? {};
-    for (const { source } of Object.values(file.records)) if (source.kind === "linear") noteTeamOrg(out, source);
-    return out;
+    const started = Object.values(file.records);
+    return await this.d.teamOrgs?.(started).catch(() => null) ?? teamOrgs({ linked: [], started, projectOf: () => null });
   }
   /** What New lists when it opens: the developer's Linear issues (one shared read a minute) and the latest dispatches. */
   async sources(o: { fresh?: boolean; query?: string } = {}) {

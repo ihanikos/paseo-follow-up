@@ -65,10 +65,12 @@ link or sentence is written once and then reads "it". Branch names end on a word
    (`a-source-names-its-own-repo-and-holder`, invariant 158).
 4. The team's rule (Linear team key → project). A rule naming a project that is gone asks again and says so.
    Two Linear organizations can both have a team with that key, and a rule doesn't say whose it is. Once links show both
-   (the queue, linked items, earlier dispatches; `teamOrgs`), the rule is for the organization whose work is in its
-   project: a workspace given that organization's link. Another one's issue goes on to step 5 with its own
-   organization's workspaces only, and when nobody's work is there, Dispatch asks. It says the pick isn't saved: the rule
-   stays as it is. With one organization nothing changes.
+   (the queue, linked items, earlier dispatches; `teamOrgs`), the rule is for an organization that has work in its
+   project: a dispatch of its issue there (its record counts after the workspace is archived), or a workspace whose first
+   linked issue is that organization's by a given link. Its own history (step 5) goes first when that points to another
+   project and another organization has as much work in the rule's. Another organization's issue goes on to step 5 with
+   its own organization's work only, and when nobody's work is there, Dispatch asks. It says the pick isn't saved: the
+   rule stays as it is. With one organization nothing changes.
 5. Learned: at least `LEARN_MIN` (2) of the team's workspaces, `LEARN_SHARE` (70 %) of them in one project. A workspace
    is the team's when it links one of its issues or its own record names one (goal, title, a PR's title or branch;
    `learnedTeams`), so it counts from the start, not once the linked loop has confirmed the key with Linear.

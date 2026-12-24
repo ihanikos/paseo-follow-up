@@ -32,7 +32,7 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
     listed, no sweep yet, Linear off) each server on, and the first whatever its switch, is asked for any one issue
     (`LinearIssues.organization`), whose link says it. The answer is kept in `orgs`, a day, or an hour where the read
     failed (what was known of that server stands), and for this run also when the file can't be written. A link whose server
-    is known never waits for another server's answer. So a server is asked at most once a day while it answers and once an
+    is known and fresh never waits for another server's answer. So a server is asked at most once a day while it answers and once an
     hour while it doesn't, only when a link needs it, beside the linked items' own daily budget. A server with no
     issue, or that was never read, stays unknown.
   - **Compass's asks:** a note that links its issue (its source or its quote) is about that organization's, so it shows

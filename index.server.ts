@@ -3278,10 +3278,10 @@ export default function contribute(host: PluginServerContext) {
       });
     },
     // Two organizations can have one team key: which do, from the linked items and the queue, and where each one's work is.
-    teamOrgs: async () => {
+    teamOrgs: async started => {
       const [rows, linked, issues] = await Promise.all([gateway.directory.read().catch(() => null), linkedOf(), linearQueue?.snapshotIssues().catch(() => []) ?? []]);
       const projectOf = new Map((rows?.workspaces ?? []).map(w => [w.id, (w as { projectId?: string | null }).projectId ?? null]));
-      return teamOrgs({ linked: linked.map(([id, l]) => [id, l.items.filter(i => i.kind === "linear")] as const), issues, projectOf: id => projectOf.get(id) });
+      return teamOrgs({ linked: linked.map(([id, l]) => [id, l.items.filter(i => i.kind === "linear")] as const), issues, started, projectOf: id => projectOf.get(id) });
     },
     existing: async source => {
       const state = await store.snapshot();

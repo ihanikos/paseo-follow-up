@@ -350,13 +350,13 @@ export function keyTarget(t: FocusLike): { editing: boolean; control: boolean; l
 
 /**
  * The "which project" note: a heading, then the reason without the heading's question (resolveWhere's reasons start
- * with it, for agents reading a dry run), then where a team's pick is saved, said once.
+ * with it, for agents reading a dry run), then that a team's pick is saved, when it is (`Where.saved`), said once.
  */
-export function ambiguousNote(team: string | null | undefined, reason: string | null | undefined): { ask: string; note: string } {
+export function ambiguousNote(team: string | null | undefined, reason: string | null | undefined, saved = false): { ask: string; note: string } {
   const ask = team ? `Which project for ${team}?` : "Which project?";
   let said = (reason ?? "").trim();
   for (const q of [ask, "Which project?"]) if (said.startsWith(q)) said = said.slice(q.length).trim();
   if (!team) return { ask, note: said };
   const where = `Change it in Settings → ${NEW_WORK}.`;
-  return { ask, note: /saved for /.test(said) ? `${said} ${where}` : [said, `Your pick is saved for ${team}.`, where].filter(Boolean).join(" ") };
+  return { ask, note: /saved for /.test(said) ? `${said} ${where}` : [said, saved && `Your pick is saved for ${team}.`, where].filter(Boolean).join(" ") };
 }
