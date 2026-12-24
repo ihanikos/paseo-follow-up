@@ -36,7 +36,7 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
     tracker place's note is named by organization and key too, so it stays one note whatever else is in scope.
   - **One server fails:** the others refresh, and its issues stay as they were last read whole, never as "left". The
     sweep says it is partial and names the server; Settings → Sources shows each server's own read. A server that stops
-    being listed is one of three things (`sources[s].host`: what served it, `SourceDirectory.configured`):
+    being listed is one of three things (`sources[s].host`: what last served a read of it, `SourceDirectory.configured`):
     - *off*: its switch in Settings → Sources, and nothing else, says so;
     - *removed*: what served it says so. That is mcpproxy, whose own list answers without it (or has it disabled), or the
       MCP endpoint taken out of Settings (unless mcpproxy has it);
@@ -48,7 +48,8 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
     Turned off or removed, its issues go without a line each, and so do their changes and raises (one on an
     issue another server lists stays, also when that one can't be read just now: the snapshot keeps who else lists it, `also`), in the first sweep that knows it is gone, also when the others fail or are cut off; with every server off, the queue is empty
     and AI priority reads Linear as off (`SourceOffError`), not failed. A snapshot from before servers were kept is then
-    shown to nobody but stays in the file: it can't say there was no other server. One turned off in Sources is out of every reader's
+    shown to nobody but stays in the file: it can't say there was no other server. A read of
+    one asks the host which servers it has when nothing has yet (after a restart), only when some source is turned off. One turned off in Sources is out of every reader's
     queue at once, before that sweep (`LinearQueue.shown`), and turned on again before it, it is back as it was. A server's first whole read is where its changes start, so its issues aren't
     all "new", and until then an issue its cut-off pages stop showing isn't "left".
   - **Renamed:** the developer's user id on a server says which account it is. A server that is gone and one that is

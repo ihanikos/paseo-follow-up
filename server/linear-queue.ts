@@ -21,8 +21,8 @@ export class LinearQueueStore extends JsonFileStore<QueueFile> {
 export type QueueReader = {
   /** Every Linear server the host has, by name. Absent: one, unnamed. */
   servers?(): Promise<string[]>;
-  /** The same as last found, asking the host nothing; empty before the first look. */
-  found?(): string[];
+  /** The same, turned on or not, as last found (the host is asked when nothing was yet); empty when it can't say. */
+  found?(): Promise<string[]>;
   /** What serves them now. */
   host?(): SourceHost | null;
   /** Which of these nothing says were removed; `from`: what served each. */
@@ -113,9 +113,10 @@ export class LinearQueue {
    */
   private async shown(): Promise<QueueFile> {
     const [file, allowed] = await Promise.all([this.read(), this.d.allowed?.()]);
-    // One from before servers were kept names none: whether any is on is then the host's to say, as far as it was asked.
-    const kept = Object.keys(file.sources), known = kept.length ? kept : this.d.linear.found?.() ?? [];
-    if (!allowed || known.every(allowed)) return file;
+    if (!allowed) return file;
+    // One from before servers were kept names none: whether any is on is then the host's to say.
+    const kept = Object.keys(file.sources), known = kept.length || !file.sweeps.length ? kept : await this.d.linear.found?.() ?? [];
+    if (known.every(allowed)) return file;
     if (!known.some(allowed)) return { ...file, sweeps: [], log: [] };
     const sweeps = file.sweeps.map(s => ({ ...s, issues: Object.fromEntries(Object.entries(s.issues).flatMap(([name, i]) => {
       const source = i.source && [i.source, ...i.also ?? []].find(allowed);
@@ -211,10 +212,12 @@ export class LinearQueue {
       unread = !servers.length && !down.length;
       // A snapshot from before servers were kept is shown to nobody while each one the host found is off (`shown`), but
       // it stays: nothing says there was no other.
-      const found = Object.keys(file.sources).length ? [] : this.d.linear.found?.() ?? [], allOff = found.length > 0 && !found.some(allowed);
+      const found = Object.keys(file.sources).length ? [] : await this.d.linear.found?.() ?? [], allOff = found.length > 0 && !found.some(allowed);
       none = unread && !!absent.length;
       if (unread) throw new Error(named!.length || off.length || allOff ? "Linear is turned off in Sources." : "Linear tools not found.");
       walks = await Promise.all(servers.map(s => this.walk(s, settings.states)));
+      // Another host took over part way: which one served a read isn't known, so each server keeps what it had.
+      if (this.d.linear.host?.() !== host) host = undefined;
     } catch (e) { error = whyFailed(e); }
     let reads = walks.reduce((n, w) => n + w.reads, 0);
     // The developer's Linear id on each server, read once and cached: lookups compare it with an issue's assignee, and the
@@ -280,7 +283,7 @@ export class LinearQueue {
         else {
           leave(f);
           // Not in a file from before servers were kept: its first whole read tells that by there being none.
-          if (Object.keys(file.sources).length) for (const w of walks) if (w.server) { const { away: _, ...was } = f.sources[w.server] ?? { at: null, viewer: null, since: at }; f.sources[w.server] = { ...was, host }; }
+          if (Object.keys(file.sources).length) for (const w of walks) if (w.server) { f.sources[w.server] ??= { at: null, viewer: null, since: at }; delete f.sources[w.server].away; }
         }
         f.last = { at, trigger, ok: false, complete: false, pages, reads, durationMs: this.now() - started, error, total: 0, sources };
       });
@@ -352,7 +355,7 @@ export class LinearQueue {
       for (const w of walks) {
         const viewer = viewers.get(w.server) ?? null;
         const read = w.whole ? at : readAt(w.server);
-        if (w.server) f.sources[w.server] = { at: read, viewer, host, ...(read ? {} : { since: file.sources[w.server]?.since ?? at }) }; else f.viewer = viewer;
+        if (w.server) f.sources[w.server] = { at: read, viewer, host: !w.failed && host || file.sources[w.server]?.host, ...(read ? {} : { since: file.sources[w.server]?.since ?? at }) }; else f.viewer = viewer;
       }
       if (entries.length || f.log.some(e => started - Date.parse(e.at) > QUEUE.logDays * 86_400_000)) f.log = [...pruneLog(f.log, started), ...entries];
       f.dismissed = f.dismissed.filter(d => started - Date.parse(d.at) <= QUEUE.logDays * 86_400_000);

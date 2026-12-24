@@ -104,7 +104,8 @@ export class BriefSources {
     const accounts = this.accounts;
     const [file, rank, sweep] = await Promise.all([this.d.store.read(), this.d.ranker().catch(() => null), this.d.sweep().catch(() => null)]);
     const discovery = this.d.tools.cached();
-    // A Linear server whose issues the sweep still keeps though nothing lists it now has its row too: it can be turned off.
+    // A Linear server whose issues the sweep still keeps though nothing lists it now has its row too: it can be turned
+    // off. With no switch set it reads on, as its issues show (`gate`'s `allowed`).
     const unlisted = discovery ? Object.keys(sweep?.sources ?? {}).filter(s => !discovery.matched.some(m => m.server === s)) : [];
     const matched: Matched[] = [...discovery?.matched ?? [], ...unlisted.map(server => ({ server, recipe: "linear" as const, roles: {}, readTools: 0 }))];
     const reads: Record<string, SourceRead | undefined> = {};
@@ -130,7 +131,7 @@ export class BriefSources {
     for (const [id, r] of Object.entries(file.sources.reads)) newer(id, r);
     // The MCP endpoint's servers are the ones its discovery named, so its list is never older than what it matched.
     const upstreams = discovery?.host === "http" ? endpointUpstreams(discovery.tools) : this.upstreamList ?? [];
-    return briefSources({ upstreams, listedAt: discovery?.host === "http" ? null : this.listedAt, matched, on: file.sources.on, reads, github: { accounts, off: this.githubOff }, asked: file.sources.asked, now: this.now(), defaultsOff });
+    return briefSources({ upstreams, listedAt: discovery?.host === "http" ? null : this.listedAt, matched, on: { ...Object.fromEntries(unlisted.map(s => [sourceId(s), recipe("linear").defaultOn])), ...file.sources.on }, reads, github: { accounts, off: this.githubOff }, asked: file.sources.asked, now: this.now(), defaultsOff });
   }
 
   /** The card's rows. `check` (Settings opening) asks the host again after replying; so does a first read. Viewing never spends: neither runs a listing turn. */
@@ -153,7 +154,8 @@ export class BriefSources {
     const isOn = (server: string) => on[sourceId(server)] ?? defaultOn;
     // A server is turned off only by its own switch, never by the agent reader serving in the place of an endpoint or an
     // mcpproxy that is down (it still reads only what was turned on, `SourceDirectory.readable`).
-    const allowed = (server: string) => on[sourceId(server)] ?? recipe(id).defaultOn;
+    // Nothing turned off: no server needs asking about.
+    const allowed = recipe(id).defaultOn && !Object.values(on).includes(false) ? undefined : (server: string) => on[sourceId(server)] ?? recipe(id).defaultOn;
     // No server has it: "on" (the read itself reports there's nothing to read). One that's off everywhere: off.
     const servers = (discovery?.matched ?? []).filter(m => m.recipe === id);
     return { on: !servers.length ? defaultOn : servers.some(m => isOn(m.server)), allowed };

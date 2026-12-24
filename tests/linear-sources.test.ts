@@ -1648,7 +1648,9 @@ test("every-linear-server-feeds-the-queue: a Linear link kept as a plain link is
 });
 
 test("every-linear-server-feeds-the-queue: Linear turned off empties a queue kept from before servers were at once, and an unknown host doesn't", async t => {
-  const { linear, store, tools, time } = await setup(t, proxy({ "linear-a": { issues: [] } }));
+  const host = proxy({ "linear-a": { issues: [] } }), { store, time } = await setup(t, host);
+  let down = true;
+  const tools = new SourceDirectory(async (c, args) => { if (down) throw new Error("mcpproxy is down"); return host.run(c, args); }, () => time.now), linear = new LinearIssues(tools, () => time.now);
   const issue = (priority: number) => ({ "ENG-1": toQueueIssue(toLinearIssue(raw({ key: "ENG-1", org: "acme-a", priority }), true)!) });
   await store.mutate(f => {
     f.sweeps = [{ at: "2026-11-10T07:00:00.000Z", complete: true, pages: 1, issues: issue(1) }];
@@ -1660,8 +1662,8 @@ test("every-linear-server-feeds-the-queue: Linear turned off empties a queue kep
   const full = await count();
   assert.equal(full[0], 1);
   on = false;
-  assert.deepEqual(await count(), full, "no Linear server found yet: unknown is not off");
-  await tools.discover();
+  assert.deepEqual(await count(), full, "the host can't be asked: unknown is not off");
+  down = false; await tools.discover("always");
   assert.deepEqual(await count(), [0, 0, 0]);
   on = true;
   assert.deepEqual(await count(), full);
@@ -1748,7 +1750,7 @@ for (const [how, error] of [["doesn't answer", { killed: true, signal: "SIGTERM"
 // ---------- off, removed, or no telling ----------
 
 /** Two servers raised to Urgent, with the real gate, directory and agent reader; each host answers as `is` says. */
-async function hosts(t: TestContext, is: { proxy: string[] | "missing"; claude: string[] | "missing"; endpoint?: "up" | "dead" }, on: Record<string, boolean> = {}) {
+async function hosts(t: TestContext, is: { proxy: string[] | "missing"; claude: string[] | "missing"; endpoint?: "up" | "dead"; upstream?: string; fails?: string[] }, on: Record<string, boolean> = {}) {
   const servers: Record<string, Server> = { "linear-a": { issues: [{ key: "ENG-1", org: "acme-a", priority: 4 }] }, "linear-b": { issues: [{ key: "OPS-1", org: "acme-b", priority: 4 }] } };
   const host = proxy(servers), { store, time } = await setup(t, host), settings = testStore(MorningBriefStore, await tempDir(t, "linear-sources-hosts-"));
   const missing = () => Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" });
@@ -1758,18 +1760,23 @@ async function hosts(t: TestContext, is: { proxy: string[] | "missing"; claude: 
     const names = c === "claude" ? is.claude : c === "mcpproxy" ? is.proxy : "missing";
     if (names === "missing") throw missing();
     if (c === "claude") return names.map(n => `${n}: https://mcp.example/mcp - \u2714 Connected`).join("\n") || "No MCP servers configured. Use `claude mcp add` to add a server.";
-    if (args[0] === "upstream") return JSON.stringify(names.map(name => ({ name, enabled: true, connected: true, authenticated: true })));
+    if (args[0] === "upstream") return is.upstream ?? JSON.stringify(names.map(name => ({ name, enabled: true, connected: true, authenticated: true })));
+    if (is.fails?.some(s => args.includes(`--tool-name=${s}:list_issues`))) throw new Error("401 unauthorized");
     const all = await host.run(c, args);
     return args[0] === "tools" ? JSON.stringify((JSON.parse(all) as { server_name: string }[]).filter(x => names.includes(x.server_name))) : all;
   };
-  const tools = new SourceDirectory(run, () => time.now);
+  let tools: SourceDirectory, queue: LinearQueue, sources: BriefSources;
+  // A worker of its own: what it found before is not there after a restart.
+  const worker = () => {
+  tools = new SourceDirectory(run, () => time.now);
   const agent = new AgentReader({ run, now: () => time.now, harnesses: async () => new Set(["claude"]), store: { read: async () => ({ servers: {} }) }, wanted: async () => new Set(Object.entries((await settings.read()).sources.on).filter(([, v]) => v).map(([id]) => id.slice(4))) } as never);
   Object.assign(agent, { tools: async () => listed((await agent.servers(true)).map(s => s.name)), read });
   tools.useAgent(agent);
   tools.useHttp({ endpoint: async () => is.endpoint ? { url: "http://127.0.0.1:1/mcp" } : null, tools: async () => { if (is.endpoint === "dead") throw new Error("connect ECONNREFUSED"); return listed(Object.keys(servers)); }, call: read } as never);
-  let queue: LinearQueue;
-  const sources = new BriefSources({ store: settings, tools, deviceZone: () => "UTC", now: () => time.now, ranker: async () => ({ lastRunAt: null, health: {}, errors: {} }), sweep: () => queue.lastSweep(), githubAccounts: async () => [], probe: async () => {} });
+  sources = new BriefSources({ store: settings, tools, deviceZone: () => "UTC", now: () => time.now, ranker: async () => ({ lastRunAt: null, health: {}, errors: {} }), sweep: () => queue.lastSweep(), githubAccounts: async () => [], probe: async () => {} });
   queue = new LinearQueue({ store, linear: new LinearIssues(tools, () => time.now), clock, now: () => time.now, allowed: async () => (await sources.gate("linear", { cachedOnly: true })).allowed });
+  };
+  worker();
   const turn = (to: Record<string, boolean>) => settings.mutate(f => { for (const [s, v] of Object.entries(to)) f.sources.on[`mcp:${s}`] = v; });
   const sweep = async () => { time.now += H; await tools.discover("always").catch(() => null); return queue.sweep("manual"); };
   await turn(on);
@@ -1779,7 +1786,8 @@ async function hosts(t: TestContext, is: { proxy: string[] | "missing"; claude: 
   /** Issues, changes and raises, as everyone reads them. */
   const kept = async () => { const v = await queue.view({ since: null }); return [v.counts.all, v.changes.length, (await queue.needs()).raised.length]; };
   assert.deepEqual(await kept(), [2, 2, 2]);
-  return { is, time, store, sources, queue, turn, sweep, kept };
+  const reads = () => tools.discoveries;
+  return { is, time, store, turn, sweep, kept, reads, restart: worker, get sources() { return sources; }, get queue() { return queue; } };
 }
 const BOTH = ["linear-a", "linear-b"], ON = { "linear-a": true, "linear-b": true };
 
@@ -1846,4 +1854,45 @@ test("every-linear-server-feeds-the-queue: a queue from before servers were kept
   assert.deepEqual([Object.keys(f.sweeps[0]!.issues).length, f.log.length], [2, 2], "but nothing says the other one is off too");
   w.is.proxy = BOTH; await w.sweep();
   assert.ok((await w.queue.needs()).raised.some(r => r.key === "OPS-1"));
+});
+
+test("every-linear-server-feeds-the-queue: a queue from before servers were kept stays hidden after a restart while Linear is off, and asks no host when nothing is", async t => {
+  const w = await hosts(t, { proxy: BOTH, claude: [] });
+  await w.store.mutate(f => { f.sources = {}; for (const i of [...f.sweeps.flatMap(s => Object.values(s.issues)), ...f.log]) delete (i as { source?: unknown }).source; });
+  w.restart();
+  assert.deepEqual([await w.kept(), w.reads()], [[2, 2, 2], 0], "nothing is off: no host is asked to show it");
+  await w.turn({ "linear-a": false, "linear-b": false });
+  assert.deepEqual(await w.kept(), [0, 0, 0], "before any sweep");
+  await w.sweep(); w.restart();
+  assert.deepEqual(await w.kept(), [0, 0, 0], "after a restart, before any discovery");
+  assert.equal((await w.queue.needs()).raised.length, 0);
+});
+
+test("every-linear-server-feeds-the-queue: with no switch set, a server nothing lists reads on in Sources, as its issues show, and one switch removes it", async t => {
+  const w = await hosts(t, { proxy: BOTH, claude: [] });
+  w.is.proxy = "missing"; await w.sweep();
+  assert.deepEqual(await w.kept(), [2, 2, 2]);
+  const row = (await w.sources.view()).sources.find(s => s.server === "linear-b");
+  assert.deepEqual([row?.on, row?.health, row?.detail], [true, "failed", "Your MCP servers no longer list it."]);
+  await w.sources.set({ on: { "mcp:linear-b": false } });
+  assert.deepEqual(await w.kept(), [1, 1, 1]);
+});
+
+test("every-linear-server-feeds-the-queue: a host that only failed to read a server never says it was removed; the one that served it still does", async t => {
+  const http = await hosts(t, { proxy: BOTH, claude: [], endpoint: "up" });
+  Object.assign(http.is, { endpoint: "dead", fails: ["linear-b"] }); await http.sweep();
+  http.is.proxy = ["linear-a"]; await http.sweep();
+  assert.deepEqual(await http.kept(), [2, 2, 2], "the endpoint served it, and is still set");
+  const own = await hosts(t, { proxy: BOTH, claude: [] });
+  own.is.fails = BOTH; await own.sweep();
+  Object.assign(own.is, { proxy: ["linear-a"], fails: [] }); await own.sweep();
+  assert.deepEqual(await own.kept(), [1, 1, 1], "mcpproxy served it, whatever failed since");
+});
+
+test("every-linear-server-feeds-the-queue: an mcpproxy reply with no list in it says nothing was removed", async t => {
+  const w = await hosts(t, { proxy: BOTH, claude: [] });
+  w.is.proxy = ["linear-a"];
+  for (const upstream of ['{"error":"daemon not ready"}', "null", "", "not ready"]) { w.is.upstream = upstream; await w.sweep(); assert.deepEqual(await w.kept(), [2, 2, 2], upstream); }
+  w.is.upstream = undefined; await w.sweep();
+  assert.deepEqual(await w.kept(), [1, 1, 1]);
 });

@@ -46,7 +46,8 @@ export class LinearIssues {
 
   /** Every Linear server the host has, by name: each is one signed-in account, and the sweep reads them all. */
   servers(): Promise<string[]> { return this.tools.servers("linear"); }
-  found(): string[] { return (this.tools.cached()?.matched ?? []).filter(m => m.recipe === "linear").map(m => m.server); }
+  /** The same, turned on or not, as last found: asks the host only when nothing has yet, and never spends a listing turn. */
+  async found(): Promise<string[]> { return ((await this.tools.discover(false, { list: "none" }).catch(() => null))?.matched ?? []).filter(m => m.recipe === "linear").map(m => m.server); }
   /** What serves them now. */
   host() { return this.tools.host(); }
   /** Which of these servers nothing says were removed (`SourceDirectory.configured`). */
