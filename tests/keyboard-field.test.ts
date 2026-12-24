@@ -38,8 +38,9 @@ test("the-keyboard-never-covers-a-field: every text field in the client is Field
 
 test("the-keyboard-never-covers-a-field: every screen, panel and settings screen draws inside a KeyboardRoom", async () => {
   const s = await read("index.client.tsx");
+  // The Pull requests page's hosts go around its room, which draws the panel a PR opens in (a-pr-opens-beside-its-context).
   for (const name of ["Settings", "Overview", "Panel", "ViewTab", "Large", "Prs", "AssistantPanel"]) {
-    const m = s.match(new RegExp(`const ${name} = \\(props: [^)]*\\) => (<[A-Za-z]+)`));
+    const m = s.match(new RegExp(`const ${name} = \\(props: [^)]*\\) => ${name === "Prs" ? "<PrsHosts [^>]*>" : ""}(<[A-Za-z]+)`));
     assert.ok(m, `${name} is defined`);
     assert.equal(m![1], "<KeyboardRoom", `${name}'s surface draws inside a KeyboardRoom`);
   }

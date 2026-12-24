@@ -108,7 +108,10 @@ export function usePrsFleet(copies: readonly PrsCopy[], lead: string | null): Pr
 export const prsPageKey = (base: readonly unknown[], fleet: PrsFleet | null): readonly unknown[] => fleet ? [...base, "fleet", fleet.hosts] : base;
 
 const RouterContext = createContext<{ fleet: PrsFleet | null; alone?: string | undefined }>({ fleet: null });
-/** `alone`: the host the page calls while no other is online. */
+/** The merged page's fleet, on the page and in a panel opened from it; null elsewhere and with one host. */
+export const usePageFleet = () => useContext(RouterContext).fleet;
+/** Goes around the page's KeyboardRoom: that draws the panel a PR opens in, whose calls go where the page's own do.
+ * `alone`: the host the page calls while no other is online. */
 export function PrsFleetRouter({ fleet, alone, children }: { fleet: PrsFleet | null; alone?: string | undefined; children: ReactNode }) {
   const route = useMemo(() => ({ fleet, alone }), [fleet, alone]);
   return <RouterContext.Provider value={route}>{children}</RouterContext.Provider>;
@@ -171,7 +174,7 @@ const useDownHosts = (): { current: Down } => {
 
 /**
  * The fleet's routed `useRpc` (fleet-sources-route-to-the-owner), sent to the PR's owner while the page is merged
- * over several hosts (inputs that name a PR: `key`, or a check added to repairs). `at`: only that host, whoever owns the
+ * over several hosts, in a panel opened from it too (inputs that name a PR: `key`, or a check added to repairs). `at`: only that host, whoever owns the
  * PR by the newest read of the list, which may have missed a host or been made without it (a-review-stays-on-its-computer).
  * Outside the page (a workspace's PR sheet, a PR link's preview, the panel beside a view) no router says which hosts there
  * are: a call goes to the PR's owner (`prOwner`), a review's to this copy's own host, one for another host to the copy
@@ -194,7 +197,7 @@ export function usePrRpc<C extends Parameters<typeof useRoutedRpc>[0]>(contract:
     if (!rpc) throw new HostAway(textNow()("prs.session.away"));
     const from = (r: unknown, h: string | null | undefined) => !h ? r : contract as unknown === prReviewRpc ? { ...r as object, host: h } : withHost(r, h);
     try { return from(await rpc(contract, input), host); }
-    catch (error) { if (stays || !owner && !fleet || !notSent(error)) throw error; return from(await plain(input), own); }
+    catch (error) { if (stays || !owner && !fleet || !notSent(error)) throw error; return from(await plain(input), notedHost()); }
   }, [fleet, alone, plain, contract, forKey, down]) as never;
 }
 type RpcIn<C> = C extends { input: infer I } ? I extends import("zod").ZodType ? I : never : never;
