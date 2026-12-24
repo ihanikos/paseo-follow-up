@@ -172,7 +172,7 @@ export class LinkedService {
       return !why ? null : why === "full" ? `Linear couldn't be read just now, and ${c.key} couldn't be queued. Try again later.` : refusal(why, c.key, ws);
     });
     if (no) return { ok: false, reason: no };
-    return { ok: true, pending: true, key: c.key, message: `Linear couldn't be read just now. ${c.key} is queued and shows once Linear confirms it. ${behind ? `What was linked here before it with that key goes first, up to a day and a half each; then it is tried as long itself` : "It is tried for about a day and a half"}: if it doesn't show by then, link it again, and the reply says why.` };
+    return { ok: true, pending: true, key: c.key, message: `Linear couldn't be read just now. ${c.key} is queued and shows once Linear confirms it. ${behind ? `What was linked here before it with that key may go first, up to a day and a half each; it is tried as long itself` : "It is tried for about a day and a half"}: if it doesn't show by then, link it again, and the reply says why.` };
   }
 
   /** Everything given on purpose that waits with this key, in the order it was given, again while one goes: it may have held up an earlier one. `due`: the drain's turn, so only what is due and a failure counts. */
@@ -240,7 +240,7 @@ export class LinkedService {
       if (c.kind === "linear") dropAsked(ws, queued, { key: c.key, origin: ask.origin });
       return { ok: true as const, pending: false as const, key: c.key, item: r.item, created: r.created, ...(note ? { note } : {}) };
     });
-    await this.backfill();
+    await this.backfill().catch(() => 0);
     return result;
   }
 
