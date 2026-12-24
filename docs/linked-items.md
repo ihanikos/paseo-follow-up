@@ -32,7 +32,7 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
     organization's issue the developer linked either, by a link or by its key alone, linked or still waiting for Linear,
     and the reply says so (`staysOver`).
   - When Linear can't be read, the link or key waits (`asked`), with who gave it and why. The reply says it is tried for
-    about a day and a half (at once, then after 1, 6 and 24 h), after what already waits with its key, up to as long for each,
+    about a day and a half (at once, then after 1, 6 and 24 h), where what already waits with its key may go first, up to as long for each,
     and must be linked again if it doesn't show by then.
   - A PR is refused and pointed to `register_pr`.
 - **Given on purpose** has one way in (`LinkedService.attempt`), at once or after it waited, so Linear being down makes no

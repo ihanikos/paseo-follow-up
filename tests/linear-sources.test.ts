@@ -2090,7 +2090,7 @@ test("every-linear-server-feeds-the-queue: links that wait with one key go one a
   let now = TUE; (linked as unknown as { deps: { now: () => number } }).deps.now = () => now;
   const replies: string[] = [];
   for (const org of ["acme-c", "acme-d", "acme-e"]) { const r = await linked.link("ws-1", link(org), { origin: "manual", by: "developer" }); assert.ok(r.ok && r.pending); replies.push(r.message); }
-  assert.deepEqual(replies.map(m => /goes first, up to a day and a half each/.test(m)), [false, true, true]);
+  assert.deepEqual(replies.map(m => /may go first, up to a day and a half each/.test(m)), [false, true, true]);
   const left: number[] = [];
   for (let day = 0; day < 3; day++) { for (let i = 0; i < 32 * 6; i++) { now += 600_000; await linked.drain(); } left.push((await store.read()).workspaces["ws-1"]!.asked?.length ?? 0); }
   assert.deepEqual(left, [2, 1, 0]);
@@ -2098,11 +2098,13 @@ test("every-linear-server-feeds-the-queue: links that wait with one key go one a
 
 test("every-linear-server-feeds-the-queue: a link Linear confirmed is linked also when the workspaces can't be read for a title", async t => {
   const { linked, store, state, reads, ws } = await linkedOn(t); state.down = true;
-  assert.ok((await linked.link("ws-1", link("acme-b"), { origin: "manual", by: "developer" })).ok);
+  for (const key of ["ENG-42", "ENG-43"]) assert.ok((await linked.link("ws-1", link("acme-b", key), { origin: "manual", by: "developer" })).ok);
   state.down = false; reads.length = 0;
   (linked as unknown as { deps: object }).deps = { ...(linked as unknown as { deps: object }).deps, workspaces: async () => { throw new Error("state is busy"); } };
-  await linked.drain().catch(() => null); await linked.drain().catch(() => null);
-  assert.deepEqual([reads, (await ws()).items.map(i => i.title), (await store.read()).workspaces["ws-1"]!.asked], [["b/ENG-42"], ["ENG-42 read"], undefined]);
+  await linked.drain();
+  assert.deepEqual([reads, (await ws()).items.map(i => i.title), (await store.read()).workspaces["ws-1"]!.asked], [["b/ENG-42", "b/ENG-43"], ["ENG-42 read", "ENG-43 read"], undefined]);
+  const r = await linked.link("ws-1", link("acme-b", "ENG-44"), { origin: "manual", by: "developer" });
+  assert.ok(r.ok && !r.pending, "a link call says it is linked");
 });
 
 test("every-linear-server-feeds-the-queue: a host that names a server starts its silent days again, also when what is set up can't be told", async t => {
