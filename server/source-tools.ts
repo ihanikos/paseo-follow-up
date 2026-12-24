@@ -226,7 +226,11 @@ export class SourceDirectory {
     const kept = names.filter(n => !byProxy(n) || proxy);
     if (!told.length) return kept;
     const up = await this.run("mcpproxy", ["upstream", "list", "-o", "json", "--log-level=error"], 30_000)
-      .then(text => { JSON.parse(text.slice(Math.max(0, text.search(/[[{]/)))); return parseUpstreams(text); })
+      .then(text => {
+        const j = JSON.parse(text.slice(Math.max(0, text.search(/[[{]/)))) as object;
+        if (!Array.isArray(j) && !Object.values(j).some(Array.isArray)) throw new Error("mcpproxy's reply has no list.");
+        return parseUpstreams(text);
+      })
       .catch(e => missingCommand(e) ? "missing" as const : null);
     return kept.filter(n => !told.includes(n) || !up || (up === "missing" ? from(n) === "mcpproxy" : up.some(u => u.name === n && u.enabled)));
   }
