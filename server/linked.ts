@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { JsonFileStore } from "./json-file-store";
 import { liveSources } from "./about";
 import { sourceDirectory, type SourceDirectory } from "./source-tools";
-import { issueOrg, mayBeSame } from "../shared/issue-workspace";
+import { answersLink, issueOrg, mayBeSame } from "../shared/issue-workspace";
 import { LIMITS, LINKED_FULL, TEAMS_TTL_MS, applyCheck, classifyLink, emptyWorkspaceLinks, excludeItem, keepsOut, linkedView, noteAsked, noteRefs, askedFailed, dropAsked, sameAsked, waitsOn, waitingFor, outcomeId, type Asked, setTeams, dueChecks, emptyLinkedFile, linkedFileSchema, workspaceLinksSchema, linkedSearchIndex, migrateAboutLinks, takeBudget, teamOf, toneOf, unexcludeItem, upsertItem, type LinearIssueFacts, type LinkedFile, type LinkedItem, type LinkRef, type LinkedView, type WorkspaceLinks } from "../shared/linked";
 
 /**
@@ -160,7 +160,7 @@ export class LinkedService {
 
   private async linkIssue(workspaceId: string, c: { key: string; url: string | null }, ask: Ask): Promise<LinkResult> {
     // What waits with its key was given first, so it goes first.
-    if (waitingFor((await this.deps.store.read()).workspaces[workspaceId], c.key).length) await this.settle(workspaceId, c.key);
+    if ((await this.waiting(workspaceId, c.key)).length) await this.settle(workspaceId, c.key);
     const result = await this.attempt(workspaceId, c, ask);
     if (typeof result === "object") return result;
     const no = await this.deps.store.mutate(f => {
@@ -173,9 +173,11 @@ export class LinkedService {
     return { ok: true, pending: true, key: c.key, message: `Linear couldn't be read just now. ${c.key} is queued and shows once Linear confirms it. It is tried for about a day and a half: if it doesn't show by then, link it again, and the reply says why.` };
   }
 
-  /** Everything given on purpose that waits with this key, in the order it was given. `due`: the drain's turn, so only what is due and a failure counts. */
-  private async settle(workspaceId: string, key: string, read: Read = (k, l) => this.check(k, l), due = false): Promise<void> {
-    for (const q of waitingFor((await this.deps.store.read()).workspaces[workspaceId], key)) {
+  /** Everything given on purpose that waits with this key, in the order it was given, again while one goes: it may have held up an earlier one. `due`: the drain's turn, so only what is due and a failure counts. */
+  private async settle(workspaceId: string, key: string, read?: Read, due = false): Promise<void> {
+    const had = new Map<string | null, CheckResult>();
+    read ??= async (k, l) => had.get(l) ?? had.set(l, await this.check(k, l)).get(l)!;
+    for (let left = Infinity, waiting = await this.waiting(workspaceId, key); waiting.length < left; left = waiting.length, waiting = await this.waiting(workspaceId, key)) for (const q of waiting) {
       if (due && q.retryAt && Date.parse(q.retryAt) > this.now()) continue;
       const result = await this.attempt(workspaceId, q, q, q, read);
       // Linked: `add` took it off. Refused: it goes, and linking it again says why.
@@ -183,6 +185,8 @@ export class LinkedService {
       else if (result === "failed" && due) await this.deps.store.mutate(f => { const ws = f.workspaces[workspaceId]; if (ws) askedFailed(ws, q, this.now()); });
     }
   }
+
+  private async waiting(workspaceId: string, key: string): Promise<Asked[]> { return waitingFor((await this.deps.store.read()).workspaces[workspaceId], key); }
 
   /**
    * One Linear link or key given on purpose, linked or refused: the same way at once and when it waited (`queued`). Else
@@ -201,16 +205,17 @@ export class LinkedService {
     if (!mine || c.url && !issueOrg(mine.url)) {
       const link = await this.linkRead(c.key, c.url), result = await read(c.key, link);
       if (!result) return "waits";
-      const about = "found" in result && result.found && mayBeSame({ key: c.key, url: result.found.url }, c) ? result.found : null;
-      // No server here can say it, now or later: it never takes the place of another issue that is here or waits before it.
-      if (!about && c.url && !link) {
-        if (items.length && !mine) return { ok: false, reason: `This link couldn't be checked, and ${otherStays(c.key)}` };
-        if (waiting.slice(0, at).some((a, i) => a.url ? !mayBeSame(a, c) : !waitsOn(waiting.slice(0, i), a))) return queued ? "waits" : { ok: false, reason: `This link couldn't be checked, and another ${c.key} linked here before it waits for Linear, so that one stays. Once it shows, the developer can remove it in the Linked items list and add this link there.` };
-      }
+      const about = "found" in result && result.found && answersLink(result.found, c.url, !!link) ? result.found : null;
+      // One kept unchecked never takes the place of another issue that is here or waits before it.
+      const others = waiting.slice(0, at).filter((a, i) => a.url ? !mayBeSame(a, c) : !waitsOn(waiting.slice(0, i), a));
       if ("error" in result) {
-        if (!mine) return "failed";
+        // Nothing is known of it yet, whichever servers are: it waits and is tried again.
+        if (!mine || others.length) return "failed";
         note = "It couldn't be checked: Linear couldn't be read just now.";
       } else if (!about && c.url && !link) {
+        if (items.length && !mine) return { ok: false, reason: `This link couldn't be checked, and ${otherStays(c.key)}` };
+        // One that waits for this one to go has nothing else in its way.
+        if (others.length) return queued && !others.every(a => waitsOn([queued], a, [])) ? "waits" : { ok: false, reason: `This link couldn't be checked, and another ${c.key} linked here before it waits for Linear, so that one stays. Once it shows, the developer can remove it in the Linked items list and add this link there.` };
         note = "It couldn't be checked: no Linear connection here is known to have its organization.";
       } else if (!about) { await this.deps.store.mutate(f => applyCheck(f, c.key, result, now, link, c.url)); return { ok: false, reason: `Linear has no issue ${c.key}.` }; }
       facts = about;
