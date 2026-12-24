@@ -2331,24 +2331,31 @@ test("every-linear-server-feeds-the-queue: what an item becomes, for every item 
 });
 
 /**
- * Every two things in a row that are done to one key, from every start, each with Linear up or down (then up), against the
+ * Every two things in a row that are done to one key, from every start (`A*`: the developer linked acme-a's), each with Linear up or down (then up), against the
  * same with Linear up all the time. `dA`: the developer links acme-a's issue, `aB`: an agent links acme-b's, `K`: the key
  * alone, `Z`: an organization no server here has. The rules are the ones in docs/linked-items.md, "Given on purpose".
  */
 test("every-linear-server-feeds-the-queue: whatever two things are done with a key, Linear down makes no difference and the developer's last word stands", async () => {
-  const ACTS = ["dK", "dA", "dB", "dZ", "aK", "aA", "aB", "aZ", "see", "rm", "undo", "drain"], u = (o: string) => link(`acme-${o.toLowerCase()}`);
+  const ACTS = ["dK", "dA", "dB", "dZ", "aK", "aA", "aB", "aZ", "see", "rm", "undo", "back", "drain"], u = (o: string) => link(`acme-${o.toLowerCase()}`);
   const run = async (start: string, acts: readonly string[], down: readonly boolean[]) => {
-    let f = emptyLinkedFile(), off = false; const replies: string[] = [];
+    let f = emptyLinkedFile(), off = false, now = TUE; const replies: string[] = [];
     const store = { read: async () => f, mutate: async <T>(fn: (d: typeof f) => T) => { const c = structuredClone(f), r = fn(c); f = c; return r; } };
-    const s = new LinkedService({ store: store as never, now: () => TUE, sources: { teams: async () => ["ENG"], reads: async (_, url) => !url.includes("acme-z"), issue: async (_, url) => { if (off) throw new Error("down"); const org = !url || url.includes("acme-z") ? "acme-a" : issueOrg(url)!; return { title: org, state: "Todo", url: link(org) }; } } });
+    const s = new LinkedService({ store: store as never, now: () => now++, sources: { teams: async () => ["ENG"], reads: async (_, url) => !url.includes("acme-z"), issue: async (_, url) => { if (off) throw new Error("down"); const org = !url || url.includes("acme-z") ? "acme-a" : issueOrg(url)!; return { title: org, state: "Todo", url: link(org) }; } } });
     setTeams(f, ["ENG"], TUE); const ws = f.workspaces["ws-1"] = { items: [], excluded: [], candidates: [] };
-    if (start !== "none") upsertItem(ws, { key: "ENG-42", kind: "linear", url: u(start), origin: "extracted" }, TUE);
+    if (start !== "none") upsertItem(ws, { key: "ENG-42", kind: "linear", url: u(start[0]!), ...(start[1] ? { origin: "manual", by: "developer", why: "d", byLink: true } : { origin: "extracted" }) }, TUE);
     for (const [i, a] of acts.entries()) {
       off = down[i]!;
       if (a === "see") await store.mutate(d => { noteCandidate(d, "ws-1", "ENG-42", TUE, true, u("B")); });
       else if (a === "drain") await s.drain();
       else if (a === "rm") await s.unlink("ws-1", "ENG-42", "developer", null);
       else if (a === "undo") await s.undo("ws-1", "ENG-42");
+      // Removed on its row, or by its key when none shows, and undone: as it was, whatever waits.
+      else if (a === "back") {
+        const was = f.workspaces["ws-1"]!, ref = was.items[0] ? itemRef(was.items[0]) : "ENG-42"; await s.unlink("ws-1", ref, "developer", null);
+        if (!was.items.length && !was.asked) { await s.undo("ws-1", ref); continue; }
+        assert.equal(await s.undo("ws-1", ref), true, `${start}: ${acts} ${down}`);
+        assert.deepEqual([f.workspaces["ws-1"]!.items, f.workspaces["ws-1"]!.asked], [was.items, was.asked], `${start}: ${acts} ${down}`);
+      }
       else { const r = await s.link("ws-1", a[1] === "K" ? "ENG-42" : u(a[1]!), { origin: a[0] === "d" ? "manual" : "registered", by: a[0] === "d" ? "developer" : "agent", why: a }); replies[i] = !r.ok ? "no" : r.pending ? "waits" : "ok"; }
     }
     // Back up, with every wait over.
@@ -2357,15 +2364,15 @@ test("every-linear-server-feeds-the-queue: whatever two things are done with a k
     return { item, end: item ? `${item.origin} ${issueOrg(item.url)} ${item.by}` : "none", replies, waiting: end.candidates.length + (end.asked?.length ?? 0) };
   };
   const given = (a: string) => /^[da][KABZ]$/.test(a), wrong: string[] = [], differs: string[] = [];
-  for (const start of ["none", "A", "B"]) for (const x of ACTS) for (const y of ACTS) {
+  for (const start of ["none", "A", "B", "A*"]) for (const x of ACTS) for (const y of ACTS) {
     const up = await run(start, [x, y], [false, false]);
     for (const down of [[false, false], [true, false], [false, true], [true, true]]) {
       const got = await run(start, [x, y], down), say = (what: string) => `${start}: ${x}${down[0] ? "↓" : ""} ${y}${down[1] ? "↓" : ""} -> ${got.end}, up ${up.end}: ${what}`;
-      const is = (a: string) => !!got.item && got.item.origin === (a[0] === "d" ? "manual" : "registered") && (a[1] === "K" || issueOrg(got.item.url) === issueOrg(u(a[1]!)));
+      const is = (a: string) => !!got.item && (got.item.origin === "manual" || a[0] === "a" && got.item.origin === "registered") && (a[1] === "K" || issueOrg(got.item.url) === issueOrg(u(a[1]!)));
       if (got.waiting) wrong.push(say("something still waits"));
       if (given(y) && got.replies[1] !== "no" && y[0] === "d" && !is(y)) wrong.push(say("the developer's last word is lost"));
       if (given(x) && x[0] === "d" && got.replies[0] !== "no" && y[0] === "a" && !is(x)) wrong.push(say("an agent changed what the developer linked"));
-      if (given(x) && got.replies[0] !== "no" && ["see", "undo", "drain"].includes(y) && !is(x)) wrong.push(say("it went in silence"));
+      if (given(x) && got.replies[0] !== "no" && ["see", "undo", "back", "drain"].includes(y) && !is(x)) wrong.push(say("it went in silence"));
       if (got.item?.by === "developer" && !got.item.why?.startsWith("d")) wrong.push(say("an agent's link in the developer's name"));
       if (got.end !== up.end) differs.push(`${start}: ${x} ${y}`);
     }
@@ -2373,4 +2380,20 @@ test("every-linear-server-feeds-the-queue: whatever two things are done with a k
   assert.deepEqual(wrong, []);
   // The one documented difference: a key the developer gives isn't about an agent's link that never showed.
   assert.deepEqual([...new Set(differs)], ["none: aB dK", "none: aZ dK", "A: aB dK", "B: aA dK"]);
+});
+
+test("every-linear-server-feeds-the-queue: Undo brings an issue back while another organization's link waits, unless that was given after the removal", async t => {
+  for (const after of [false, true]) {
+    const store = testStore(LinkedStore, await tempDir(t, "linear-sources-undo-")); let now = TUE, down = false;
+    const s = new LinkedService({ store, now: () => now++, sources: { teams: async () => ["ENG"], reads: async () => true, issue: async (_key, url) => { if (down) throw new Error("down"); return { title: issueOrg(url)!, state: "Todo", url: url! }; } } });
+    const add = (org: string) => s.link("ws-1", link(org), { origin: "manual", by: "developer" }), ws = async () => (await store.read()).workspaces["ws-1"]!;
+    await add("acme-a"); down = true;
+    if (!after) await add("acme-b");
+    await s.unlink("ws-1", link("acme-a"), "developer", null);
+    if (after) await add("acme-b");
+    assert.equal(await s.undo("ws-1", link("acme-a")), !after);
+    assert.deepEqual([(await ws()).items.map(i => i.title), (await ws()).asked?.map(a => issueOrg(a.url))], [after ? [] : ["acme-a"], ["acme-b"]]);
+    down = false; await s.drain();
+    assert.deepEqual((await ws()).items.map(i => i.title), ["acme-b"], "as with Linear up: the later link stands");
+  }
 });

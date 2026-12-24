@@ -1900,7 +1900,7 @@ export default function contribute(host: PluginServerContext) {
     } else if (input.action === "remove") {
       // The spec and published artifacts are derived: removing one records the exclusion, and the view leaves it out.
       await linked.unlink(w.id, input.ref, by, null);
-    } else if (!await linked.undo(w.id, input.ref)) message = "Nothing to undo, or another issue with this key is linked now.";
+    } else if (!await linked.undo(w.id, input.ref)) message = "Nothing to undo, or this key was linked again since.";
     return { ...await linked.view(w.id, linkedDerived(w)), message };
   });
   handle(rpc.workspaceSpecRpc, async (input, context) => {
