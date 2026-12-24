@@ -108,12 +108,16 @@ export { issueOrg, mayBeSame };
  */
 export const issueId = (i: Identified): string => `${issueOrg(i.url) ?? i.source ?? ""}/${i.key.toUpperCase()}`;
 /** The key in an `issueId` (a server's name can hold spaces and slashes), or the key itself. */
-export const keyOfRef = (ref: string): string => ref.slice(ref.lastIndexOf("/") + 1);
+export const keyOfRef = (ref: string): string => ofRepo(ref) ? ref.replace(/^\//, "") : ref.slice(ref.lastIndexOf("/") + 1);
+/** What names the organization in a ref (lower case; "" when nothing does), or null for a bare key. */
+export const orgOfRef = (ref: string): string | null => ofRepo(ref) || !ref.includes("/") ? null : ref.slice(0, ref.lastIndexOf("/")).toLowerCase();
+/** A repository's issue (`owner/repo#42`): the slash is its key's own, and names no Linear organization. */
+const ofRepo = (ref: string) => /[#!]\d+$/.test(ref);
 /** Whether two names (`issueId`s, or bare keys) are one: what someone typed or sent back is the same name in any case. */
 export const sameRef = (a: string | null | undefined, b: string): boolean => a?.toUpperCase() === b.toUpperCase();
 /** The link to the issue with this key in a text, if it has one: which organization's it is. */
 export const issueUrlIn = (text: string, key: string): string | null =>
-  text.match(/https?:\/\/[^/\s]+\/[^/\s]+\/issue\/[A-Za-z0-9]+-\d+/g)?.find(u => u.toUpperCase().endsWith(`/${key.toUpperCase()}`)) ?? null;
+  text.match(/https?:\/\/[^/\s]+\/[^/\s]+\/issue\/[A-Za-z0-9]+-\d+/gi)?.find(u => u.toUpperCase().endsWith(`/${key.toUpperCase()}`)) ?? null;
 /**
  * What Dispatch takes to start it: its own link, which names its organization. A bare key is read from the first Linear
  * server, so it stands only for an issue with no link.

@@ -43,7 +43,7 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
     - *no telling*: everything else. An endpoint that is down or names only what answers, a missing command, another host
       serving in its place, and `claude mcp list`, which drops every claude.ai connector when it is offline or signed out.
       It is treated as failed, for at most `QUEUE.logDays` (one never read whole: from its first try, `since`), and it
-      keeps its row in Settings → Sources, so it can be turned off.
+      keeps its row in Settings → Sources, so it can be turned off, also when no host can be asked at all.
 
     Turned off or removed, its issues go without a line each, and so do their changes and raises (one on an
     issue another server lists stays, also when that one can't be read just now: the snapshot keeps who else lists it, `also`), in the first sweep that knows it is gone, also when the others fail or are cut off; with every server off, the queue is empty
@@ -52,9 +52,10 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
     sweep that finds every server off names them (`last.off`), so it stays hidden after a restart, also when no host lists
     them any more: a read of the queue never waits on a host. Until a discovery or a sweep has seen them listed, it shows;
     when they were already gone before the first one, no host can name them, so it goes on showing after sweeps and
-    restarts. A change logged before servers were kept names only its organization, so one of a server that was off from
-    the start can't be told from one of a server that is only missing now: it stays until the log drops it
-    (`QUEUE.logDays`). One turned off in Sources is out of every reader's
+    restarts. A change logged before servers were kept names only its organization: it goes with the server a sweep has read that
+    organization's issues from (`logAfter`, for a read as for a sweep). A server off since before its first sweep was never
+    read, so no snapshot says which organization is its: such a change can't be told from one of a server that is only
+    missing now, and stays until the log drops it (`QUEUE.logDays`). One turned off in Sources is out of every reader's
     queue at once, before that sweep (`LinearQueue.shown`), and turned on again before it, it is back as it was. A server's first whole read is where its changes start, so its issues aren't
     all "new", and until then an issue its cut-off pages stop showing isn't "left".
   - **Renamed:** the developer's user id on a server says which account it is. A server that is gone and one that is
@@ -139,8 +140,8 @@ today). An agent's read (`linear_queue`) never moves it.
 - once each workday at the sweep time (07:00 in the developer's zone by default), from the worker's existing 15 s loop
   (`LinearQueue.tick`, no timer of its own), while the governor allows background work. A host that was off at 07:00
   sweeps at its first tick after; a tight governor makes it wait, still due;
-- when the developer opens the brief and any server's last whole read is older than `QUEUE.staleMs` (6 h), in the
-  background, so the reply doesn't wait on Linear. With a snapshot to show, at most once in `QUEUE.retryMs` (30 min)
+- when the developer opens the brief and any server's last whole read is older than `QUEUE.staleMs` (6 h), or a server
+  turned on since the last sweep has no read yet, in the background, so the reply doesn't wait on Linear. With a snapshot to show, at most once in `QUEUE.retryMs` (30 min)
   after any sweep, so a server that can't be read whole doesn't cost a full sweep on every open (with no snapshot yet, each open tries);
 - on Sweep now (the queue screen's button, `follow.sweep-queue`), which waits up to 45 s and then answers `running`,
   and on Regenerate (`regenerate_day`), which sweeps beside its other reads;

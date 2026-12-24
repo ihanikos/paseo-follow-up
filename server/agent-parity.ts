@@ -352,7 +352,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   // A note by hand: pin, edit, unpin, or Tell the agent (compass-reaches-an-agent-only-by-a-click: a tell is planned, so
   // an agent's tell needs the developer's confirm, like the click). why_suggested reads the notes behind a ranking.
   { name: "compass_note", rpc: "follow.compass-note", kind: "planned", before: { rpc: "follow.compass", input: (a: { workspace?: string }) => (a.workspace ? { workspace: a.workspace } : {}) }, input: noteActionBase.extend(confirm) },
-  { name: "why_suggested", rpc: "follow.why-suggested", kind: "read", input: z.strictObject({ workspace: z.string().min(1).max(200).optional(), issue: z.string().min(1).max(60).optional(), note: z.string().min(1).max(80).optional() }) },
+  { name: "why_suggested", rpc: "follow.why-suggested", kind: "read", input: z.strictObject({ workspace: z.string().min(1).max(200).optional(), issue: z.string().min(1).max(2000).optional(), note: z.string().min(1).max(80).optional() }) },
   { name: "read_compass", rpc: "follow.read-compass", kind: "planned", before: { rpc: "follow.compass", input: () => ({}) }, input: z.strictObject({ ...confirm }), toRpc: () => ({}) },
   { name: "sweep_queue", rpc: "follow.regenerate-day", kind: "planned", before: { rpc: "follow.daily-message" }, input: z.strictObject({ ...confirm }), toRpc: () => ({}) }, // regenerate_day's old name (one minor)
 ];

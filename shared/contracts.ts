@@ -843,7 +843,7 @@ export const readCompassRpc = defineRpc({ name: "follow.read-compass", input: la
 /** Why it matters' menu and compass_note: pin, edit, unpin a note, or tell its workspace's main agent. */
 export const compassNoteRpc = defineRpc({ name: "follow.compass-note", input: noteActionSchema, output: lazySchema(() => z.unknown()) });
 /** why_suggested: the notes behind a workspace, an issue or a note, and how each was matched. */
-export const whySuggestedRpc = defineRpc({ name: "follow.why-suggested", input: lazySchema(() => z.strictObject({ workspace: z.string().min(1).max(200).optional(), issue: z.string().min(1).max(60).optional(), note: z.string().min(1).max(80).optional() })), output: lazySchema(() => z.unknown()) });
+export const whySuggestedRpc = defineRpc({ name: "follow.why-suggested", input: lazySchema(() => z.strictObject({ workspace: z.string().min(1).max(200).optional(), issue: z.string().min(1).max(2000).optional(), note: z.string().min(1).max(80).optional() })), output: lazySchema(() => z.unknown()) });
 export const createdItemsRpc = defineRpc({ name: "follow.created-items",
   input: lazySchema(() => z.strictObject({ agentIds: z.array(idSchema).max(40), workspaceIds: z.array(idSchema).max(40) })),
   output: lazySchema(() => z.object({

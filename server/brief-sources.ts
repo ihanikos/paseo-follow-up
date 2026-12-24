@@ -106,7 +106,7 @@ export class BriefSources {
     const discovery = this.d.tools.cached();
     // A Linear server whose issues the sweep still keeps though nothing lists it now has its row too: it can be turned
     // off. With no switch set it reads on, as its issues show (`gate`'s `allowed`).
-    const unlisted = discovery ? Object.keys(sweep?.sources ?? {}).filter(s => !discovery.matched.some(m => m.server === s)) : [];
+    const unlisted = Object.keys(sweep?.sources ?? {}).filter(s => !discovery?.matched.some(m => m.server === s));
     const matched: Matched[] = [...discovery?.matched ?? [], ...unlisted.map(server => ({ server, recipe: "linear" as const, roles: {}, readTools: 0 }))];
     const reads: Record<string, SourceRead | undefined> = {};
     const newer = (id: string, r: SourceRead | null | undefined) => { if (r && (!reads[id] || reads[id]!.at < r.at)) reads[id] = r; };
@@ -130,7 +130,9 @@ export class BriefSources {
     }
     for (const [id, r] of Object.entries(file.sources.reads)) newer(id, r);
     // The MCP endpoint's servers are the ones its discovery named, so its list is never older than what it matched.
-    const upstreams = discovery?.host === "http" ? endpointUpstreams(discovery.tools) : this.upstreamList ?? [];
+    const upstreams = discovery?.host === "http" ? endpointUpstreams(discovery.tools) : this.upstreamList
+      // No host has answered since the worker started: a kept server's state is its last read's, not "no longer listed".
+      ?? (discovery ? [] : unlisted.map(name => ({ name, enabled: true, connected: true, authenticated: true, oauth: false, quarantined: false, action: null, summary: null, tools: 0 })));
     return briefSources({ upstreams, listedAt: discovery?.host === "http" ? null : this.listedAt, matched, on: { ...Object.fromEntries(unlisted.map(s => [sourceId(s), recipe("linear").defaultOn])), ...file.sources.on }, reads, github: { accounts, off: this.githubOff }, asked: file.sources.asked, now: this.now(), defaultsOff });
   }
 

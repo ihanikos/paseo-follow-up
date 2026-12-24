@@ -149,7 +149,8 @@ export function LinkedItemsRow({ workspace: w, theme, compact }: { workspace: Wo
   </CardRow>;
 }
 
-type Removed = { key: string; label: string };
+/** `ref`: the item as its Remove named it (`itemRef`), so Undo takes that one back and not another organization's. */
+type Removed = { ref: string; label: string };
 
 /** The list: one field (filter, or paste a link or key to add), groups by kind, row menus, and Undo for a removal. */
 export function LinkedSheet({ workspace: w, theme, compact, open, onClose, onEditSpec }: { workspace: Workspace; theme: Theme; compact: boolean; open: boolean; onClose: () => void; onEditSpec: () => void }) {
@@ -177,12 +178,12 @@ export function LinkedSheet({ workspace: w, theme, compact, open, onClose, onEdi
     void cache.invalidateQueries({ queryKey: linkedIndexKey });
   };
   const run = useMutation({
-    mutationFn: (input: { action: "add" | "remove" | "undo"; ref: string; key?: string; label?: string }) => write({ workspaceId: w.id, action: input.action, ref: input.ref }),
+    mutationFn: (input: { action: "add" | "remove" | "undo"; ref: string; label?: string }) => write({ workspaceId: w.id, action: input.action, ref: input.ref }),
     onMutate: () => { setError(null); setNote(null); },
     onSuccess: ({ message, ...view }, input) => {
       settle(view as LinkedView);
       if (input.action === "add") { setFilter(""); if (message) setNote(message); else toast.show(`Linked ${input.label ?? input.ref}`, { variant: "success" }); }
-      if (input.action === "remove") setRemoved({ key: input.key ?? input.ref, label: input.label ?? input.ref });
+      if (input.action === "remove") setRemoved({ ref: input.ref, label: input.label ?? input.ref });
       if (input.action === "undo") { setRemoved(null); if (message) setNote(message); }
     },
     onError: (e, input) => { if (input.action === "add") setError(errorText(e)); else toast.error(errorText(e)); },
@@ -221,7 +222,7 @@ export function LinkedSheet({ workspace: w, theme, compact, open, onClose, onEdi
         borderRadius: 8, backgroundColor: c.surface2 }}>
         <Text numberOfLines={1} style={[t.meta, { flex: 1, color: c.foreground }]}>Removed <RichText plain markdown={c} style={[t.meta, { color: c.foreground }]}>{removed.label}</RichText></Text>
         <Button theme={theme} compact={compact} kind="ghost" icon="Undo2" title="Undo" accessibilityLabel={`Undo: link ${removed.label} again`} disabled={run.isPending}
-          onPress={() => run.mutate({ action: "undo", ref: removed.key, label: removed.label })} />
+          onPress={() => run.mutate({ action: "undo", ref: removed.ref, label: removed.label })} />
       </View>}
       {paste?.action === "add" && <Pressable accessibilityRole="button" accessibilityLabel={`Add ${paste.label}`} accessibilityHint="Adds it to this workspace's linked items" disabled={run.isPending} onPress={add}
         style={state => ({ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: gutter, paddingVertical: sp.rowV, minHeight: sp.row, borderTopWidth: 1, borderBottomWidth: 1, borderColor: c.border,
@@ -251,13 +252,13 @@ export function LinkedSheet({ workspace: w, theme, compact, open, onClose, onEdi
         <Text accessibilityRole="header" style={[t.section, { paddingHorizontal: gutter, paddingBottom: 4 }]}>{g.head} · {g.count}</Text>
         {g.rows.map(i => <LinkedRow key={itemRef(i)} item={i} mainAgentId={w.mainAgentId} theme={theme} compact={compact} gutter={gutter} menuOpen={menu === itemRef(i)}
           onMenu={() => setMenu(m => m === itemRef(i) ? null : itemRef(i))} onEditSpec={() => { setMenu(null); onEditSpec(); }}
-          onRemove={label => { setMenu(null); run.mutate({ action: "remove", ref: itemRef(i), key: i.key, label }); }} />)}
+          onRemove={label => { setMenu(null); run.mutate({ action: "remove", ref: itemRef(i), label }); }} />)}
         {g.moreOpen > 0 && <FoldLine theme={theme} compact={compact} gutter={gutter} open={false} label={`Show ${g.moreOpen} more`} onPress={() => setExpanded(s => toggle(s, g.kind))} />}
         {g.done.length > 0 && <>
           <FoldLine theme={theme} compact={compact} gutter={gutter} open={doneOpen.has(g.kind)} label={`${g.done.length} done`} onPress={() => setDoneOpen(s => toggle(s, g.kind))} />
           {doneOpen.has(g.kind) && g.done.map(i => <LinkedRow key={itemRef(i)} item={i} mainAgentId={w.mainAgentId} theme={theme} compact={compact} gutter={gutter} menuOpen={menu === itemRef(i)}
             onMenu={() => setMenu(m => m === itemRef(i) ? null : itemRef(i))} onEditSpec={() => { setMenu(null); onEditSpec(); }}
-            onRemove={label => { setMenu(null); run.mutate({ action: "remove", ref: itemRef(i), key: i.key, label }); }} />)}
+            onRemove={label => { setMenu(null); run.mutate({ action: "remove", ref: itemRef(i), label }); }} />)}
         </>}
       </View>)}</>}
 

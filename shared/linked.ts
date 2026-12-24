@@ -124,6 +124,8 @@ export type ItemInput = Pick<LinkedItem, "key" | "kind" | "url"> & Partial<Pick<
 const stated = (i: { key: string; url: string | null; byLink?: boolean }) => ({ key: i.key, url: i.byLink ? i.url : null });
 /** Whether a removal keeps a mention out: the same key, and not another organization's issue than the one removed. */
 export const keepsOut = (e: WorkspaceLinks["excluded"][number], m: { key: string; url: string | null }) => e.key === m.key && mayBeSame({ key: e.key, url: e.url ?? null }, m);
+/** Whether the removals of this key already keep this issue out (`url`: whose it is): one of its own, or of the key alone. */
+export const isExcluded = (excluded: WorkspaceLinks["excluded"], key: string, url: string | null | undefined): boolean => excluded.some(e => e.key === key && [null, issueOrg(url)].includes(issueOrg(e.url)));
 export type UpsertResult = { ok: true; item: LinkedItem; created: boolean } | { ok: false; reason: "excluded" | "cap" | /** Another organization's issue has its key here and stays. */ "other" };
 
 /**
@@ -182,7 +184,7 @@ export function excludeItem(ws: WorkspaceLinks, key: string, by: string, reason:
   url ??= removed && stated(removed).url;
   ws.candidates = ws.candidates.filter(c => !(c.key === key && mayBeSame({ key, url: c.url ?? null }, { key, url })));
   // Kept once, unless what is removed now is an issue the earlier removals of this key don't keep out.
-  if (!ws.excluded.some(e => e.key === key && [null, issueOrg(url)].includes(issueOrg(e.url)))) ws.excluded.push({ key, at, by, reason: reason?.slice(0, 200) ?? null, item: removed, ...(url ? { url } : {}) });
+  if (!isExcluded(ws.excluded, key, url)) ws.excluded.push({ key, at, by, reason: reason?.slice(0, 200) ?? null, item: removed, ...(url ? { url } : {}) });
   if (ws.excluded.length > LIMITS.excluded) ws.excluded.splice(0, ws.excluded.length - LIMITS.excluded);
   return removed;
 }
@@ -450,7 +452,7 @@ export function knownTeams(file: LinkedFile | null): string[] {
  * its team's items, else any. Null when they are more than one organization's: a guess would open the wrong issue.
  */
 function linearBase(items: readonly LinkedItem[], key: string): string | null {
-  const bases = (of: readonly LinkedItem[]) => [...new Set(of.flatMap(i => (i.kind === "linear" && /^(https:\/\/linear\.app\/[^/]+)\/issue\//.exec(i.url ?? "")?.[1]?.toLowerCase()) || []))];
+  const bases = (of: readonly LinkedItem[]) => [...new Set(of.flatMap(i => (i.kind === "linear" && /^(https:\/\/linear\.app\/[^/]+)\/issue\//i.exec(i.url ?? "")?.[1]?.toLowerCase()) || []))];
   const team = bases(items.filter(i => teamOf(i.key) === teamOf(key)));
   const all = team.length ? team : bases(items);
   return all.length === 1 ? all[0]! : null;

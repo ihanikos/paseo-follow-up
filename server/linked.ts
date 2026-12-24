@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { JsonFileStore } from "./json-file-store";
 import { liveSources } from "./about";
 import { sourceDirectory, type SourceDirectory } from "./source-tools";
-import { mayBeSame } from "../shared/issue-workspace";
+import { issueOrg, mayBeSame } from "../shared/issue-workspace";
 import { LINKED_FULL, TEAMS_TTL_MS, applyCheck, classifyLink, emptyWorkspaceLinks, excludeItem, keepsOut, linkedView, noteCandidate, noteRefs, outcomeId, setTeams, dueChecks, emptyLinkedFile, linkedFileSchema, workspaceLinksSchema, linkedSearchIndex, migrateAboutLinks, takeBudget, teamOf, toneOf, unexcludeItem, upsertItem, type LinearIssueFacts, type LinkedFile, type LinkedItem, type LinkRef, type LinkedView } from "../shared/linked";
 
 /**
@@ -132,15 +132,17 @@ export class LinkedService {
       const file = await this.deps.store.read(), link = await this.linkRead(c.key, c.url);
       if (!c.url && file.rejected[c.key]) return { ok: false, reason: `Linear has no issue ${c.key}.` };
       if (!c.url && file.teams && !file.teams.keys.includes(teamOf(c.key))) return { ok: false, reason: `${teamOf(c.key)} isn't a Linear team here (teams: ${file.teams.keys.join(", ") || "none"}).` };
-      const known = file.workspaces[workspaceId]?.items.some(i => i.key === c.key && mayBeSame(i, c));
-      if (!known) {
+      const items = file.workspaces[workspaceId]?.items.filter(i => i.key === c.key) ?? [], mine = items.find(i => mayBeSame(i, c));
+      // One kept with no link doesn't say the link is right: that is checked, and kept unchecked only when it can't be.
+      if (!mine || c.url && !issueOrg(mine.url)) {
         const result = await this.check(c.key, link);
         const about = "found" in result && result.found && mayBeSame({ key: c.key, url: result.found.url }, c) ? result.found : null;
         if ("found" in result && !about && c.url && !link) {
-          if (file.workspaces[workspaceId]?.items.some(i => i.key === c.key)) return { ok: false, reason: `This link couldn't be checked, and ${otherStays(c.key)}` };
+          if (items.length && !mine) return { ok: false, reason: `This link couldn't be checked, and ${otherStays(c.key)}` };
           note = "It couldn't be checked: no Linear connection here is known to have its organization.";
         } else if ("found" in result && !about) { await this.deps.store.mutate(f => applyCheck(f, c.key, result, now, link, c.url)); return { ok: false, reason: `Linear has no issue ${c.key}.` }; }
-        if ("error" in result) {
+        if ("error" in result && mine) note = "It couldn't be checked: Linear couldn't be read just now.";
+        else if ("error" in result) {
           const queued = await this.deps.store.mutate(f => {
             const ws = f.workspaces[workspaceId] ??= emptyWorkspaceLinks();
             if (opts.origin === "manual") ws.excluded = ws.excluded.filter(e => !keepsOut(e, c));

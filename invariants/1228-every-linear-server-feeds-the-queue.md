@@ -10,7 +10,7 @@
    that fails, is cut off or stops being listed with nothing to say why keeps its last whole part while the others refresh:
    its issues never read as left, the sweep says it is partial and names it, its row in Settings shows its own
    failure, the snapshot stays marked partial until a whole sweep, and opening the brief reads again once that
-   server's own last whole read is old, at most once in `QUEUE.retryMs` while it can't be read whole (with no snapshot yet, every open tries). Three things are told
+   server's own last whole read is old, or a server turned on since has none, at most once in `QUEUE.retryMs` while it can't be read whole (with no snapshot yet, every open tries). Three things are told
    apart. *Off* is its switch in Sources, nothing else. *Removed* is said by what served it: mcpproxy's own list answers
    without it, or the MCP endpoint was taken out of Settings. Everything else is *no telling* (a missing command, an
    endpoint that is down, another host serving in its place, `claude mcp list`, which drops every connector when offline

@@ -166,11 +166,14 @@ export class SourceDirectory {
    * on it would split the morning's one turn (a-morning-is-one-read).
    */
   async servers(id: RecipeId): Promise<string[]> {
-    const has = (x: Discovery) => x.matched.filter(m => m.recipe === id).map(m => m.server);
-    let d = await this.discover();
-    if (cacheAge(this.now(), d.at) >= MISS_REDISCOVER_MS && (d.host !== "agent" || !has(d).length)) d = await this.discover(true).catch(() => d);
-    const allowed = await this.readable(d);
-    return has(d).filter(s => !allowed || allowed(s)).sort();
+    const d = await this.discover();
+    if (cacheAge(this.now(), d.at) >= MISS_REDISCOVER_MS && (d.host !== "agent" || !d.matched.some(m => m.recipe === id))) await this.discover(true).catch(() => d);
+    return this.lastServers(id);
+  }
+  /** What `servers` last found, asking no host; none before the first discovery. */
+  async lastServers(id: RecipeId): Promise<string[]> {
+    const d = this.found, allowed = d && await this.readable(d);
+    return (d?.matched ?? []).filter(m => m.recipe === id && (!allowed || allowed(m.server))).map(m => m.server).sort();
   }
   /**
    * Which of these servers nothing says were removed. Only two things say so: mcpproxy's own list, of a server it served

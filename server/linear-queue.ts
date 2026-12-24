@@ -23,6 +23,8 @@ export type QueueReader = {
   servers?(): Promise<string[]>;
   /** The same, turned on or not, as last found, asking the host nothing; empty before the first look. */
   found?(): string[];
+  /** What `servers` last answered, asking the host nothing. */
+  lastServers?(): Promise<string[]>;
   /** What serves them now. */
   host?(): SourceHost | null;
   /** Which of these nothing says were removed; `from`: what served each. */
@@ -122,8 +124,9 @@ export class LinearQueue {
       const source = i.source && [i.source, ...i.also ?? []].find(allowed);
       return !i.source ? [[name, i]] : source ? [[name, { ...i, source }]] : [];
     })) }));
-    const here = new Set(Object.values(current({ ...file, sweeps })?.issues ?? {}).map(issueId));
-    return { ...file, sweeps, log: file.log.filter(e => !e.source || allowed(e.source) || here.has(issueId(e))) };
+    // The changes a sweep would leave.
+    const log = logAfter(file.log, Object.values(current(file)?.issues ?? {}), Object.values(current({ ...file, sweeps })?.issues ?? {}), s => !allowed(s));
+    return { ...file, sweeps, log };
   }
 
   /** The worker's loop: the morning sweep once a workday after the sweep time, the governor permitting. Cheap when not due. */
@@ -280,12 +283,14 @@ export class LinearQueue {
     const outcomes = [...walks.map(w => ({ server: w.server, why: w.why, ok: !w.failed })), ...down.map(server => ({ server: server as string | null, why: "Linear isn't connected." as string | null, ok: false }))];
     const partial = outcomes.filter(o => o.why).map(o => outcomes.length > 1 && o.server ? `${o.server}: ${o.why}` : o.why).join(" · ") || null;
     const sources = Object.fromEntries(outcomes.flatMap(o => o.server ? [[o.server, { ok: o.ok, error: o.why }]] : []));
+    // The host couldn't be asked: each server kept failed with it (its row in Sources is where it is turned off).
+    if (error && !none) for (const s of Object.keys(file.sources)) if (!gone.includes(s)) sources[s] ??= { ok: false, error };
     if (!error && outcomes.every(o => !o.ok)) error = partial;
     if (error) {
       // A failed sweep keeps the last complete snapshot; the status says which one is showing.
       await this.d.store.mutate(f => {
         // Off is remembered (a host that lists only what's on can't say so), its reads aren't.
-        if (none) { f.sweeps = []; f.log = []; f.sources = Object.fromEntries(gone.filter(s => !allowed(s)).map(s => [s, { at: null, viewer: f.sources[s]?.viewer ?? null, since: at }])); }
+        if (none) { f.sweeps = []; f.log = []; f.sources = Object.fromEntries(gone.filter(s => !allowed(s)).map(s => [s, { at: null, viewer: f.sources[s]?.viewer ?? null, since: at, host: f.sources[s]?.host }])); }
         else {
           leave(f);
           // Not in a file from before servers were kept: its first whole read tells that by there being none.
@@ -388,7 +393,8 @@ export class LinearQueue {
   }
 
   /**
-   * The developer opened the brief: sweep in the background when any server's last whole read is older than 6 h, and mark
+   * The developer opened the brief: sweep in the background when any server's last whole read is older than 6 h, or one
+   * was turned on since the last sweep, and mark
    * the read (a-change-is-against-what-you-last-saw). Returns the view against the read before this session.
    */
   async open(): Promise<QueueView> {
@@ -400,7 +406,10 @@ export class LinearQueue {
     const oldest = last && [last.at, ...reads].sort()[0]!;
     // One it can't read whole stays that old: the last try counts too, or every open would sweep.
     const tried = !!current(file) && !!file.last && cacheAge(now, Date.parse(file.last.at)) < QUEUE.retryMs;
-    if (!this.running && !tried && (!oldest || now - Date.parse(oldest) >= QUEUE.staleMs)) void this.sweep("open").catch(() => undefined);
+    // One turned on since then is in no file yet; a failed sweep may not have reached it, so that one's try counts.
+    const [on, allowed] = await Promise.all([this.d.linear.lastServers?.() ?? [], this.d.allowed?.()]);
+    const added = reads.length > 0 && on.some(s => !file.sources[s] && (!allowed || allowed(s))) && (!tried || !!file.last?.ok);
+    if (!this.running && (added || !tried && (!oldest || now - Date.parse(oldest) >= QUEUE.staleMs))) void this.sweep("open").catch(() => undefined);
     await this.d.store.mutate(f => { f.seen = markSeen(f.seen, now); });
     return this.view({});
   }
