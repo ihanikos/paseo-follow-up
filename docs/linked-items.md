@@ -30,11 +30,23 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
     developer can remove that one and add the link in the Linked sheet. An agent's link never replaces another
     organization's issue the developer linked either, by a link or by its key alone, linked or still waiting for Linear,
     and the reply says so (`staysOver`).
-  - When Linear can't be read, the key waits as a candidate. The reply says it is tried for about a day and a half (at
-    once, then after 1, 6 and 24 h) and must be linked again if it doesn't show by then. It remembers who asked and why
-    (`asked`) and comes in as that link: nothing seen in passing, linked by its key alone or linked by an agent over the
-    developer's takes its place meanwhile. Only a later link on purpose, as trusted, or a removal does.
+  - When Linear can't be read, the link or key waits (`asked`), with who gave it and why. The reply says it is tried for
+    about a day and a half (at once, then after 1, 6 and 24 h) and must be linked again if it doesn't show by then.
   - A PR is refused and pointed to `register_pr`.
+- **Given on purpose** has one way in (`LinkedService.attempt`), at once or after it waited, so Linear being down makes no
+  difference to what is linked in the end:
+  - What waits with a key is tried in the order it was given, before anything new with that key. The later one stands,
+    unless the earlier one is more trusted. A key alone is the issue linked before it.
+  - An agent's link is refused, with the reason, while the developer's key or another organization's link waits: until
+    Linear answers, nothing says it is the same issue. The developer's never waits for an agent's.
+  - A link no server here can check is refused at once when another issue with its key is linked here or waits.
+  - One that waited and is refused in the end goes: the reply it got says to link it again, which then says why.
+  - A removal by key takes the shown issue and all that waits with the key, and keeps the key out for every organization
+    unless they all agree on one. Undo brings all of it back, unless the key was linked again since.
+  - What differs from Linear being up: the developer's key isn't about an agent's link that waited and so never showed;
+    a link that fits the issue shown is linked at once, before what waits; and a sighting while a link waits, or before
+    one, isn't kept (it is no one's word, and is seen again).
+  - `tests/linear-sources.test.ts` runs every two actions in a row, each with Linear up and down.
 - **Extraction** (origin `extracted`) rides discovery's own timeline batch (`PaseoGateway.linkRefs`). Only loaded
   agents are read, so a dormant agent is never woken for this.
   - Strong: Linear tool receipts, Slack threads the agent read, URLs in completed tool calls, the developer's own
@@ -55,8 +67,7 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
   at its first sighting after 24 h (`LINK_RETRY_MS`), when its server may list it, so one link costs at most one answered
   read a day. A link the developer or an agent gives is always read. A key a full list has no
   room for isn't read. A read error is retried after 1 h, 6 h and 24 h, then dropped (a later sighting starts again).
-  There is never a "couldn't be read" row. A link given on purpose takes the place of one that waits with its key, and is
-  tried at once; so is a waiting key once a link says whose it is.
+  There is never a "couldn't be read" row. A sighted key that waits is tried at once when a link says whose it is.
 - **Budget:** at most 6 checks per drain and 120 a day. There are no checks while the resource governor says the VM is
   short of room. The first server is asked for a key once per drain, also when a key alone and a link it answers for
   both wait on it. An empty queue (the steady state) costs one small file read and no MCP call.
