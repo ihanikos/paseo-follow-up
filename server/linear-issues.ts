@@ -59,8 +59,8 @@ export class LinearIssues {
   servers(): Promise<string[]> { return this.tools.servers("linear"); }
   /** The connected servers that are (`known`: read before) or look like Linear, but whose tools Follow-up doesn't recognize. */
   unrecognized(known: readonly string[]): Promise<string[]> { return this.tools.unrecognized("linear", known); }
-  /** The Linear servers, turned on or not, as last found: asks the host only when nothing has yet, and never spends a listing turn. */
-  async found(): Promise<string[]> { return ((await this.tools.discover(false, { list: "none" }).catch(() => null))?.matched ?? []).filter(m => m.recipe === "linear").map(m => m.server); }
+  /** The Linear servers, turned on or not, as last found, asking the host nothing: a read of the queue never waits on one. */
+  found(): string[] { return (this.tools.cached()?.matched ?? []).filter(m => m.recipe === "linear").map(m => m.server); }
   /** What serves them now. */
   host() { return this.tools.host(); }
   /** Which of these servers nothing says were removed (`SourceDirectory.configured`). */
