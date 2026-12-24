@@ -2033,14 +2033,47 @@ test("every-linear-server-feeds-the-queue: a link to an issue kept with no link 
   const has = await linkedOn(t); await bare(has.store);
   const r = await has.add(link("acme-b"));
   assert.ok(r.ok && !r.pending && !r.note); assert.deepEqual([has.reads, (await has.ws()).items[0]!.title], [["b/ENG-42"], "ENG-42 read"]);
-  // No server here lists the organization, or Linear can't be read: the link says whose it is, and the reply that it wasn't checked.
+  // No server here lists the organization: the link says whose it is, and the reply that it wasn't checked.
   const away = await linkedOn(t); await bare(away.store);
   const u = await away.add(link("acme-c"));
   assert.ok(u.ok && !u.pending); assert.match(u.note ?? "", /couldn't be checked/);
   const down = await linkedOn(t); await bare(down.store); down.state.down = true;
+  // A read that failed says nothing: the link waits, as any other.
   const d = await down.add(link("acme-b"));
-  assert.ok(d.ok && !d.pending); assert.match(d.note ?? "", /couldn't be checked/);
-  assert.equal((await down.ws()).items.length, 1);
+  assert.ok(d.ok && d.pending); assert.deepEqual((await down.ws()).items.map(i => i.url), [null]);
+});
+
+test("every-linear-server-feeds-the-queue: a link put on an issue answered with no link shows its own issue's title, or none until it is checked", async () => {
+  const known = link("acme-b"), first = { title: "the first server's issue", state: "Todo", url: null };
+  const start = async () => {
+    let f = emptyLinkedFile();
+    const store = { read: async () => f, mutate: async (fn: (d: typeof f) => unknown) => { const c = structuredClone(f), r = fn(c); f = c; return r; } };
+    const service = new LinkedService({ store, now: () => TUE, sources: { teams: async () => ["ENG"], reads: async (_: string, url: string) => url === known, issue: async (_: string, url: string | null) => url ? { title: "B's issue", state: "Done", url: known } : first } } as never);
+    setTeams(f, ["ENG"], TUE); noteCandidate(f, "ws-1", "ENG-42", TUE, true); await service.drain();
+    const items = () => f.workspaces["ws-1"]!.items.map(i => [i.title, i.status, i.url]);
+    assert.deepEqual(items(), [[first.title, "Todo", null]]);
+    return { service, items, see: () => noteCandidate(f, "ws-1", "ENG-42", TUE + 1, true, known), ws: () => f.workspaces["ws-1"] };
+  };
+  const seen = await start(); seen.see(); await seen.service.drain();
+  assert.deepEqual(seen.items(), [["B's issue", "Done", known]]);
+  const given = await start(); await given.service.link("ws-1", link("acme-z"), { origin: "manual", by: "developer" });
+  assert.deepEqual(given.items(), [[null, null, link("acme-z")]], "nobody here can check it");
+  const named = await start(); await named.service.link("ws-1", link("acme-z"), { origin: "manual", by: "developer", title: "Mine" });
+  assert.deepEqual(named.items(), [["Mine", null, link("acme-z")]], "a title given with it stays");
+  const spec = await start(), view = linkedView("ws-1", spec.ws(), { spec: { url: link("acme-z"), title: "The plan" }, artifacts: [] });
+  assert.deepEqual(view.items.map(i => [i.title, i.status, i.url]), [["The plan", null, link("acme-z")]]);
+});
+
+test("every-linear-server-feeds-the-queue: a host that names a server starts its silent days again, also when what is set up can't be told", async t => {
+  const servers: Record<string, Server> = { "linear-a": { issues: [{ key: "ENG-1", org: "acme-a" }] }, "linear-b": { issues: [{ key: "OPS-1", org: "acme-b" }] } };
+  const { linear, store, time } = await setup(t, proxy(servers)); let names = ["linear-a", "linear-b"], broken = false;
+  const queue = new LinearQueue({ store, linear: Object.assign(Object.create(linear), { servers: async () => names, configured: async (l: string[]) => { if (broken) throw new Error("mcpproxy is down"); return l; } }) as LinearIssues, clock, now: () => time.now });
+  const silent = async () => Object.entries((await store.read()).sources).map(([s, x]) => [s, x.silent ?? 0]);
+  await queue.sweep("morning");
+  names = ["linear-a"]; await daily(time, 3, () => queue.sweep("manual"));
+  assert.deepEqual(await silent(), [["linear-a", 0], ["linear-b", 3]]);
+  names = ["linear-b"]; broken = true; await daily(time, 1, () => queue.sweep("manual"));
+  assert.deepEqual(await silent(), [["linear-a", 1], ["linear-b", 0]]);
 });
 
 test("every-linear-server-feeds-the-queue: a link counts in any case for a note's organization and for the address of a key", () => {

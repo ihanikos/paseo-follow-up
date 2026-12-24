@@ -199,7 +199,7 @@ export class LinearQueue {
     // The days a sweep ran and no host named it, this one too. Time in which nobody asked (asleep, off, a clock jump) is none.
     const silent = (s: string) => { const n = file.sources[s].silent; return n ? n + Number(file.last?.at.slice(0, 10) !== at.slice(0, 10)) : 1; };
     const heard = (s: string) => silent(s) <= QUEUE.logDays;
-    let walks: Walk[] = [], down: string[] = [], gone: string[] = [], absent: string[] = [], unnamed: string[] = [], host: SourceHost, none = false, unread = false, error: string | null = null, lost: { why: unknown } | null = null, foundOff = file.last?.off, allowed: (server: string) => boolean = () => true;
+    let walks: Walk[] = [], down: string[] = [], gone: string[] = [], absent: string[] = [], unnamed: string[] | null = null, host: SourceHost, none = false, unread = false, error: string | null = null, lost: { why: unknown } | null = null, foundOff = file.last?.off, allowed: (server: string) => boolean = () => true;
     try {
       allowed = await this.d.allowed?.() ?? allowed;
       // A host that can't say what it has leaves what was known and its switches: a server turned off is off all the same.
@@ -283,7 +283,7 @@ export class LinearQueue {
     const here = (i: QueueIssue) => !i.source || !gone.includes(i.source);
     const prune = (s: Sweep): Sweep => ({ ...s, issues: Object.fromEntries(Object.entries(s.issues).map(([name, i]) => [name, rehomed(i)] as const).filter(([, i]) => here(i))) });
     const leave = (f: QueueFile) => {
-      for (const s of unnamed) if (f.sources[s]) f.sources[s].silent = silent(s);
+      if (unnamed) for (const [s, x] of Object.entries(f.sources)) x.silent = unnamed.includes(s) ? silent(s) : undefined;
       if (!absent.length) return;
       f.sweeps = f.sweeps.map(prune);
       f.log = logAfter(f.log.map(rehome), Object.values(before?.issues ?? {}), Object.values(current(f)?.issues ?? {}), s => gone.includes(s));
