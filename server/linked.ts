@@ -147,7 +147,7 @@ export class LinkedService {
             const ws = f.workspaces[workspaceId] ??= emptyWorkspaceLinks();
             if (opts.origin === "manual") ws.excluded = ws.excluded.filter(e => !keepsOut(e, c));
             if (c.url) delete f.rejected[outcomeId(c.key, c.url)];
-            return noteCandidate(f, workspaceId, c.key, now, true, c.url, true) ? null : ws.excluded.some(e => keepsOut(e, c)) ? excludedReason(c.key) : `Linear couldn't be read just now, and ${c.key} couldn't be queued. Try again later.`;
+            return noteCandidate(f, workspaceId, c.key, now, true, c.url, { origin: opts.origin, by: opts.by, why: opts.why?.slice(0, 140) ?? null }) ? null : ws.excluded.some(e => keepsOut(e, c)) ? excludedReason(c.key) : `Linear couldn't be read just now, and ${c.key} couldn't be queued. Try again later.`;
           });
           if (queued) return { ok: false, reason: queued };
           return { ok: true, pending: true, key: c.key, message: `Linear couldn't be read just now. ${c.key} is queued and shows once Linear confirms it. It is tried for about a day and a half: if it doesn't show by then, link it again.` };
