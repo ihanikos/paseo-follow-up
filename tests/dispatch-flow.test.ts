@@ -528,18 +528,18 @@ test("every-linear-server-feeds-the-queue: a workspace is one organization's wor
   assert.deepEqual([work([i("a"), i("b", true, "ACME-2")], ["w", "a"]), work([i("b", true, "ACME-2")], ["gone", "a"])], [{ a: { web: 1 }, b: {} }, { a: { web: 1 }, b: { web: 1 } }], "counted once, and also when archived");
 });
 
-test("every-linear-server-feeds-the-queue: over every split of two organizations' work, a rule goes to who works in its project, own history first where the other works there as much", () => {
+test("every-linear-server-feeds-the-queue: over every split of two organizations' work, a rule goes to who works in its project, and where that can't be told Dispatch asks", () => {
   const P = (id: string) => ({ id, name: id, repo: null, worktree: true }), n = [0, 1, 2, 3, 7];
   for (const aw of n) for (const aa of n) for (const bw of n) for (const ba of n) {
     const learned = { ACME: { web: aw + bw, app: aa + ba } }, at = (orgs: TeamOrgs, rules: Record<string, string>, projects = [P("web"), P("app")]) => resolveWhere({ source: { kind: "linear", team: "ACME", repo: null, url: "https://linear.app/a/issue/ACME-1" }, projects, rules, learned, orgs, lastProjectId: null, noTeam: "last" });
     const both: TeamOrgs = { ACME: { a: { web: aw, app: aa }, b: { web: bw, app: ba } } }, says = `a ${aw}/${aa}, b ${bw}/${ba}`;
     const own = aw + aa >= 2 && aw / (aw + aa) >= 0.7 ? "web" : aw + aa >= 2 && aa / (aw + aa) >= 0.7 ? "app" : null;
-    const w = at(both, { ACME: "web" }), expect = !aw && !bw ? null : aw && !(own === "app" && bw >= aw) ? "web" : own;
+    const w = at(both, { ACME: "web" }), unsure = aw > 0 && own === "app" && bw >= aw, expect = (!aw && !bw) || unsure ? null : aw ? "web" : own;
     assert.deepEqual([w.projectId, w.saved], [expect, undefined], says);
-    if (!expect) assert.match(w.reason, /Another Linear organization has a team ACME too/, says);
+    if (!expect) assert.match(w.reason, unsure ? /^Which project for ACME\? Your rule for ACME says web, but most of this Linear organization's ACME work is in app\. Your pick isn't saved for ACME\.$/ : /Another Linear organization has a team ACME too/, says);
     assert.deepEqual([at(both, {}).projectId, at(both, {}).how === "ambiguous" ? at(both, {}).saved : undefined], [own, own ? undefined : true], says);
-    // The rule's project is gone: it says so, unless the issue's own history sends it on.
-    const gone = at(both, { ACME: "web" }, [P("app"), P("ops")]); if (gone.how === "ambiguous") assert.match(gone.reason, /^The project saved for ACME isn't in Paseo any more\. Pick one for this start\.$/, says);
+    // The rule's project is gone: it says so, whatever the history.
+    const gone = at(both, { ACME: "web" }, [P("app"), P("ops")]); assert.equal(gone.projectId, null, says); assert.match(gone.reason, /^The project saved for ACME isn't in Paseo any more\. Pick one for this start\.$/, says);
     // One organization: its rule, whatever its work, and without one everything counts.
     const one = { ACME: { a: { web: aw } } };
     assert.deepEqual([at(one, { ACME: "web" }).how, at(one, {}).projectId, at({}, {}).projectId], ["rule", at({}, {}).projectId, resolveWhere({ source: { kind: "linear", team: "ACME", repo: null }, projects: [P("web"), P("app")], rules: {}, learned, lastProjectId: null, noTeam: "last" }).projectId], says);

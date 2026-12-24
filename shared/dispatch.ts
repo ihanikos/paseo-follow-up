@@ -411,8 +411,8 @@ export type WhereInput = {
  * project that is gone makes it ambiguous and says so; nothing ever switches silently.
  *
  * A rule names a team by its key alone, and two Linear organizations can both have an ENG. Then learned counts only this
- * issue's organization's work, and the rule is its own when its work is in the rule's project, unless its history points
- * elsewhere and another organization has as much work there. With nobody's work there, nothing tells whose it is: ask.
+ * issue's organization's work, and the rule is its own when its work is in the rule's project. Ask where that can't be
+ * told: nobody's work is there, or another organization has as much there and this one's history points elsewhere.
  */
 export function resolveWhere(input: WhereInput): Where {
   const byId = new Map(input.projects.map(p => [p.id, p]));
@@ -455,9 +455,10 @@ export function resolveWhere(input: WhereInput): Where {
     const learned = topId && top >= LEARN_MIN && top / total >= LEARN_SHARE ? topId : null;
     const here = (rule && mine[rule]) || 0, theirs = Math.max(0, ...others.map(o => (rule && orgs[o]![rule]) || 0));
     const p = rule ? byId.get(rule) : undefined;
-    if (p && (!shared || (here && !(learned && learned !== rule && theirs >= here)))) return at(p, "rule", `Your rule for ${team}`);
-    if (learned && (!rule || (shared && (here || theirs)))) return at(byId.get(learned)!, "learned", `${top} ${team} workspace${top === 1 ? "" : "s"} started here`);
     if (rule && !p) return ambiguous(`The project saved for ${team} isn't in Paseo any more. Pick one for this start.`);
+    if (p && shared && here && learned && learned !== rule && theirs >= here) return ambiguous(`Which project for ${team}? Your rule for ${team} says ${p.name}, but most of this Linear organization's ${team} work is in ${byId.get(learned)!.name}. Your pick isn't saved for ${team}.`);
+    if (p && (!shared || here)) return at(p, "rule", `Your rule for ${team}`);
+    if (learned && (!rule || theirs)) return at(byId.get(learned)!, "learned", `${top} ${team} workspace${top === 1 ? "" : "s"} started here`);
   } else if (named.length > 1) {
     return ambiguous(`Which project? Your words name ${listNames(named.map(m => m.alias))}.`);
   } else if (named.length === 1 && input.noTeam === "last") {

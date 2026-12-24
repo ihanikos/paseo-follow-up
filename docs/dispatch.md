@@ -67,8 +67,8 @@ link or sentence is written once and then reads "it". Branch names end on a word
    Two Linear organizations can both have a team with that key, and a rule doesn't say whose it is. Once links show both
    (the queue, linked items, earlier dispatches; `teamOrgs`), the rule is for an organization that has work in its
    project: a dispatch of its issue there (its record counts after the workspace is archived), or a workspace whose first
-   linked issue is that organization's by a given link. Its own history (step 5) goes first when that points to another
-   project and another organization has as much work in the rule's. Another organization's issue goes on to step 5 with
+   linked issue is that organization's by a given link. When its history (step 5) points to another project and another
+   organization has as much work in the rule's, Dispatch asks and says both. Another organization's issue goes on to step 5 with
    its own organization's work only, and when nobody's work is there, Dispatch asks. It says the pick isn't saved: the
    rule stays as it is. With one organization nothing changes.
 5. Learned: at least `LEARN_MIN` (2) of the team's workspaces, `LEARN_SHARE` (70 %) of them in one project. A workspace
