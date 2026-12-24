@@ -121,7 +121,8 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   A local parent decides by workspace, even with a stale host label. The launch counts as remote only when the local
   daemon confirms the parent is absent and the two known host IDs differ.
   - **Looking the parent up** (`agent(id, "parent")`, `server/inbox-directory.ts`): a parent the agent list lacks (a
-    helper, an archived one, one on another host) is asked for once per full directory read, eight at a time. Each
+    helper, an archived one, one on another host) is asked for once per full directory read (an
+    archived one again once it runs), eight at a time. Each
     lookup takes `PARENT_LOOKUP_MS` (2 s) at most, its wait for the agent list included, counted from the request, so
     children of one hung parent wait together. A parent the last list had answers from that list once time is up. `root`
     reads the child itself with the same limit. A turn event first reads its agent, and that read has no limit. The list

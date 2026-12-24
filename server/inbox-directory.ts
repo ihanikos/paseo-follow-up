@@ -52,7 +52,13 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
     let reads = parents.get(rows);
     if (!reads) parents.set(rows, reads = new Map());
     const asked = reads.get(id);
-    if (asked) return asked;
+    if (asked) {
+      const agent = await asked;
+      // An archived parent that ran since is live again: the directory forgets its archive at the turn's start.
+      if (!agent?.archivedAt || agent.background || shared.withArchived([id], []).length) return agent;
+      if (reads.get(id) === asked) reads.delete(id);
+      return find(id, purpose);
+    }
     // Counted from the request, not from each caller: a hung parent holds its children up once, together. The late
     // answer replaces the timeout, and a failed request is asked again.
     const read = fetch();

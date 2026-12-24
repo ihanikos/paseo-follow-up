@@ -642,7 +642,8 @@ export class Inbox {
     if (!current) return;
     this.live.add(agent.id);
     // A turn runs only once Paseo has unarchived the agent, so its start reopens an archived row (shared/reopen.ts).
-    await this.apply(await this.reopening(agent.id, true));
+    // A failure or pause from before the archive is over: left on, it would make a subagent its own root for this start.
+    await this.apply(await this.reopening(agent.id, true, true));
     const root = await this.root(current);
     if (root.subagent) return this.clearLeftover(agent.id);
     const at = this.now();
@@ -1099,15 +1100,13 @@ export class Inbox {
     const pauses = await this.o.guard().catch(() => null);
     this.waiting = new Map((pauses ?? []).filter(p => p.phase === "waiting" && p.anchorResetsAt).map(p => [p.agentId, p.anchorResetsAt!]));
     if (!pauses || !await this.on()) return;
-    const events: { agentId: string; event: InboxEvent; brief?: BriefDecider }[] = [];
     // Flagged once, on whichever entry was its root then: a parent that resolves later never raises it again.
     const flagged = Object.values((await this.store.snapshot()).entries);
     for (const p of pauses.filter(p => p.phase === "attention" && !p.dismissed && !flagged.some(e => e.seenKeys.includes(`paused:${p.id}`)))) {
       const root = await this.root((await this.o.directory.agent(p.agentId).catch(() => null)) ?? { id: p.agentId, workspaceId: null });
       const brief = await this.creator(root.rootId, p.turnId ?? null, `:paused:${p.id}`, "paused", { paused: pauseSource(p) });
-      events.push(...await this.forAlert(root), { agentId: root.rootId, event: { type: "paused", pauseId: p.id, detail: one(p.note ?? "Paused at the usage limit") }, brief });
+      await this.apply([...await this.forAlert(root), { agentId: root.rootId, event: { type: "paused", pauseId: p.id, detail: one(p.note ?? "Paused at the usage limit") }, brief }]);
     }
-    await this.apply(events);
   }
 
   /** `pr-linked-asks-expire`: an agent's open Review or Action whose linked PRs have all merged or closed stops asking. */
