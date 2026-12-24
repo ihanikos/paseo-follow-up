@@ -24,6 +24,7 @@ const QUEUE_FIELDS = ["id", "uuid", "title", "url", "status", "statusType", "tea
 const LEFT_FIELDS = [...QUEUE_FIELDS, "assignee", "assigneeId"] as const;
 
 import type { LinearList } from "../shared/linear-issues";
+import { issueOrg } from "../shared/issue-workspace";
 import { NEW_NAME } from "../shared/new-name";
 import { cacheAge } from "../shared/cache-age";
 export type { LinearList };
@@ -86,6 +87,16 @@ export class LinearIssues {
   /** The developer's Linear user id (`get_user {query: "me"}`, read-only); the sweep caches it in linear-queue.json. */
   async viewerId(server?: string | null): Promise<string | null> {
     return parseViewerId(await this.call("get_user", { query: "me" }, "who you are in Linear, to tell your issues from others'", SWEEP_CALL_TIMEOUT_MS, server));
+  }
+
+  /**
+   * Which organization a server is signed in to, from the link of any one issue it has: no Linear tool names it. Null: it
+   * has no issue with a link. Throws when it couldn't be read.
+   */
+  async organization(server: string): Promise<string | null> {
+    const page = parseIssuePage(await this.call("list_issues", { limit: 1, orderBy: "updatedAt", fields: LIST_FIELDS }, "which Linear organization a server is signed in to", CALL_TIMEOUT_MS, server));
+    if (!page.readable) throw new Error("Linear's reply couldn't be read.");
+    return issueOrg(page.issues[0]?.url);
   }
 
   /** The developer's open issues, newest update first. `fresh` skips the cache (Retry). */
