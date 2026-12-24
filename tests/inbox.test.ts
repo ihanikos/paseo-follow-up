@@ -701,6 +701,17 @@ test("D3: a subagent's permission and crash reach its parent while Paseo's agent
     assert.deepEqual(needs((await inbox.store.snapshot()).entries.parent), ["error", "permission"]);
   } finally { await done(); }
 });
+test("D3: a subagent Paseo can't describe still raises its alert on its parent", async t => {
+  for (const answer of ["an error", "nothing"]) await t.test(answer, async () => {
+    const { inbox, done } = await service([], { directory: { agent: async id => { if (id === "main") return agent({ id }); if (answer === "an error") throw new Error("Unavailable"); return null; } } });
+    try {
+      await mark(inbox);
+      await inbox.permissionRequested({ id: "sub", workspaceId: "w1", parentAgentId: "main" }, { id: "p", title: "Push?" });
+      const { entries } = await inbox.store.snapshot();
+      assert.deepEqual([entries.main?.needs?.reasons.map(r => r.detail), entries.sub], [["Subagent asks · Push?"], undefined]);
+    } finally { await done(); }
+  });
+});
 test("D3: a parent the last list had answers from the new list when that is in time", async () => {
   const parent = raw("parent", "shared");
   const client = { fetchAgents: async () => ({ entries: [{ agent: { ...parent } }], pageInfo: { hasMore: false } }), fetchWorkspaces: async () => ({ entries: [], pageInfo: { hasMore: false } }), listProjects: async () => ({ projects: [] }), fetchAgent: never } as unknown as Daemon;
