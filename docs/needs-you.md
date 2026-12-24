@@ -121,9 +121,9 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   - **Looking the parent up** (`agent(id, "parent")`, `server/inbox-directory.ts`): a parent the agent list lacks (a
     helper, an archived one, one on another host) is asked for once per full directory read, eight at a time. Each
     lookup takes `PARENT_LOOKUP_MS` (2 s) at most, its wait for the agent list included, counted from the request, so
-    children of one hung parent wait together. A parent the last list had answers from that list once time is up. The
-    bound is the parent lookup's only: a turn event first reads the agent itself, which has no limit of its own. The
-    list looks parents up the same way, so it and the turns agree.
+    children of one hung parent wait together. A parent the last list had answers from that list once time is up. `root`
+    reads the child itself with the same limit. A turn event first reads its agent, and that read has no limit. The list
+    looks parents up the same way, so it and the turns agree.
     While the whole list hangs, a failed turn's alert can wait for that read and is recorded only after it. A
     permission request and a crash wait for the bounded lookup only.
     With no answer about the parent the child stands on its own: a finish may show for a while, and an alert goes to the
