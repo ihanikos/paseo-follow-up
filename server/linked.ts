@@ -114,7 +114,7 @@ export class LinkedService {
       const result = had ?? await this.check(key, link);
       if (!link) byKey.set(key, result);
       // An answer used again is about this link only: it already counted for the key and what else waits on it.
-      await this.deps.store.mutate(f => applyCheck(f, key, result, this.now(), !link && told.has(key) ? url : link, url ?? null));
+      await this.deps.store.mutate(f => applyCheck(f, key, result, this.now(), !link && told.has(key) ? url : link, url ?? null, !!link));
       if (!link) told.add(key);
       checked++;
     }
