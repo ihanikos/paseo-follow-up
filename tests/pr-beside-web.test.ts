@@ -49,11 +49,14 @@ class Page {
     this.ResizeObserver = observer(at => at.hidden ? 0 : at.width);
     this.location = { get href() { return self.entries[self.at]!.href; } };
   }
-  addEventListener(t: string, f: Listener) { (this.listeners.get(t) ?? this.listeners.set(t, new Set()).get(t)!).add(f); }
+  captured = new Set<Listener>();
+  addEventListener(t: string, f: Listener, capture?: unknown) { if (capture) this.captured.add(f); (this.listeners.get(t) ?? this.listeners.set(t, new Set()).get(t)!).add(f); }
   removeEventListener(t: string, f: Listener) { this.listeners.get(t)?.delete(f); }
   fire(type: string, more: object = {}) { let stopped = false; const e = { ...more, type, stopImmediatePropagation() { stopped = true; } }; this.last = e; for (const f of [...this.listeners.get(type) ?? []]) { f(e); if (stopped) return false; } if (type === "popstate") this.routed.push(this.location.href); return true; }
   /** The page laid out again: every observer whose view changed hears it. */
   layout() { for (const w of [...this.watched]) { const now = w.of(); if (now !== w.last) { w.last = now; w.tell(); } } }
+  /** A field losing the focus: that blur doesn't bubble, so the window hears it only while capturing. */
+  blurInside() { for (const f of [...this.listeners.get("blur") ?? []]) if (this.captured.has(f)) f({ type: "blur", stopImmediatePropagation() {} }); }
   /** Esc as the keyboard sends it: whether its keydown and its keyup got past the panel. */
   esc(more: object = {}) { const e = { key: "Escape", target: null, preventDefault() {}, ...more }; return { down: this.fire("keydown", e), up: () => this.fire("keyup", e) }; }
   navigate(href: string) { this.history.pushState({ id: href }, "", href); }
@@ -404,13 +407,30 @@ test("an Esc held down does one thing: what the keyboard repeats of it goes nowh
     const { panel, shown } = await copy(); const heard = () => ["keydown", "keyup", "blur"].map(t => page.listeners.get(t)?.size ?? 0);
     const idle = heard(); await open(panel);
     // Used by a field in the panel, which then goes: the panel stays open.
-    await act(async () => { assert.ok(page.esc({ target: { inPanel: true, tagName: "INPUT" } }).down, "the field has it"); });
+    await act(async () => { assert.ok(page.esc({ target: { inPanel: true, tagName: "INPUT" } }).down, "the field has it"); }); page.blurInside();
     for (let i = 0; i < 3; i++) await act(async () => { assert.equal(page.esc({ repeat: true }).down, false); }); assert.equal(shown(), 1);
     page.fire("keyup", { key: "Escape", preventDefault() {} }); assert.deepEqual(heard(), idle, "released");
     // The window loses the focus with the key down: its keyup goes elsewhere.
     await act(async () => { page.esc(); }); assert.equal(shown(), 0); assert.equal(page.esc({ repeat: true }).down, false);
     page.fire("blur"); assert.deepEqual(heard(), idle, "the window left");
     const e = page.esc(); assert.ok(e.down && e.up(), "the next Esc is the page's");
+    // Behind the panel, a window listener that came after the panel's own (Catch up's) hears none of it.
+    let behind = 0; await open(panel); const view = (k: { key?: string }) => { if (k.key === "Escape") behind++; }; page.addEventListener("keydown", view as never, true);
+    await act(async () => { page.esc(); }); page.esc({ repeat: true }); assert.equal(behind, 0); page.fire("keyup", { key: "Escape", preventDefault() {} });
+    assert.ok(page.esc().down); assert.equal(behind, 1); page.removeEventListener("keydown", view as never);
+  });
+});
+
+test("an Esc something else took first leaves the PR open however long it is held, and its repeats go on to the view", async () => {
+  await onPage(async (page, copy) => {
+    const { panel, shown } = await copy(); await open(panel);
+    // What took it is gone after the first keydown; the repeats are aimed at the page.
+    for (const [what, first] of [["a field in the view", { target: { tagName: "INPUT" } }], ["an input method in the view", { target: { tagName: "INPUT" }, isComposing: true }]] as const) {
+      await act(async () => { assert.ok(page.esc(first).down, what); });
+      for (let i = 0; i < 3; i++) await act(async () => { assert.ok(page.esc({ repeat: true }).down, `${what}: as without a panel`); });
+      assert.equal(shown(), 1, what); assert.ok(page.fire("keyup", { key: "Escape", preventDefault() {} }));
+    }
+    await act(async () => { assert.equal(page.esc().down, false, "a new press is the panel's"); }); assert.equal(shown(), 0);
   });
 });
 
