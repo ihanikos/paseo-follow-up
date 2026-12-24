@@ -129,7 +129,8 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   while the worker was down still shows at startup, the first run included, on a card linked to its questions, unless
   all of them were settled since. The flag and its card are one write.
   - **Looking the parent up** (`agent(id, "parent")`, `server/inbox-directory.ts`): a parent the agent list lacks (a
-    helper, an archived one, one on another host) is asked for once, eight at a time, and its answer is kept 10 minutes.
+    helper, an archived one, one on another host) is asked for once, eight at a time, and its answer is kept 10 minutes
+    (an archived one is asked for again once it runs).
     Each lookup takes `PARENT_LOOKUP_MS` (2 s) at most, its wait for the agent list included, counted from the request,
     so children of one hung parent wait together (`parentMs` in `server/inbox.ts`, 5 s, bounds any other directory). A
     parent the last list had answers from that list once time is up. `root` reads the child itself with the same limit.

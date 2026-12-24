@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { pickBrief } from "../shared/brief";
+import { briefStep, pickBrief } from "../shared/brief";
 import { briefViolations } from "../shared/status-invariants";
 import { wakeLabel, compareNeeds, displayReason, newEntry, nextAfter, quietFinish, reduce, replay, rowTitle, sectionRows, StaleSignOff, stateOf, type Entry, type InboxEvent, type InboxRow } from "../shared/inbox";
 import { classify, fileSources, latestPrompt, type Sources } from "../server/inbox-classifier";
@@ -707,6 +707,7 @@ test("D3: a subagent's permission and crash reach its parent while Paseo's agent
       assert.notEqual(await Promise.race([inbox.closed(child), late]), "late");
       const { parent } = (await inbox.store.snapshot()).entries;
       assert.deepEqual([needs(parent), !!parent.goneAt], [["error", "permission"], false]);
+      assert.match(JSON.stringify(parent), /Subagent closed during a turn/);
     } finally { await done(); }
   });
 });
@@ -989,6 +990,14 @@ test("D3: a delegated child that moved on drops only the finish of its older ask
     assert.deepEqual(reduce(both, finish({ moved: true }), at(3)).needs, { reasons: flagged.needs!.reasons, since: at(1) }, `${reason} beside the ask`);
   }
 });
+test("D3: only an open card that links a question holds its place when a delegated child moves on", () => {
+  const card = (questionIds: string[]) => briefStep(null, { type: "create", id: "b", turnId: "t1", content: pickBrief({ agent: { kind: "action", ask: "Confirm the staging deployment" } }), flagged: true, seq: 1, questionIds }, at(1)).brief!;
+  const moved = (questionIds: string[]) => briefStep(card(questionIds), { type: "moved_on" }, at(2)).brief!.state;
+  assert.deepEqual([moved([]), moved(["Q1"])], ["superseded", "open"]);
+  const asked = reduce(newEntry("child"), { type: "turn_end", outcome: "completed", detail: "", delegated: true, hasAsk: true }, at(1));
+  const left = (state: "open" | "answered") => needs(reduce({ ...asked, brief: { ...card(["Q1"]), state } }, { type: "turn_end", outcome: "completed", detail: "", delegated: true, moved: true }, at(2)));
+  assert.deepEqual([left("open"), left("answered")], [["finished"], []]);
+});
 test("D3: a delegated child that moved on leaves no finish and closes its card, unless the card links an open question", async t => {
   const edit = [{ type: "tool_call", name: "Edit", status: "completed", detail: { type: "edit", filePath: "a.ts" } }];
   for (const parent of ["local", "remote"]) for (const questionIds of [[], ["Q1"]]) await t.test(`${parent}, ${questionIds.length} questions`, async () => {
@@ -1257,6 +1266,59 @@ test("D3: a subagent's outlived failure or pause card closes at its next turn, e
       assert.equal((await inbox.store.snapshot()).entries.sub, once, "a later turn writes nothing");
     } finally { await done(); }
   });
+});
+test("D3: an archived subagent's turn is its parent's from the start, and what the developer must still answer stays", async t => {
+  const ask = { agent: { kind: "action", ask: "Confirm the staging deployment" } } as const, failed = { error: { message: "Compile failed" } };
+  const cases: Record<string, [InboxEvent[], Parameters<typeof pickBrief>[0], string[], string[], boolean]> = {
+    "an old failure": [[{ type: "crash", detail: "Failed" }], failed, [], [], true],
+    "an old pause": [[{ type: "paused", pauseId: "x", detail: "Paused" }], { paused: { note: null, resetsAt: null } }, [], [], true],
+    "an open prompt beside a failure": [[{ type: "permission", requestId: "p", detail: "Push?" }, { type: "crash", detail: "Failed" }], failed, [], ["permission"], false],
+    "an open ask beside a failure": [[{ type: "reconcile", detail: "Finished" }, { type: "crash", detail: "Failed" }], ask, [], ["finished"], false],
+    "an open question beside a failure": [[{ type: "reconcile", detail: "Finished" }, { type: "crash", detail: "Failed" }], ask, ["Q1"], ["finished"], false],
+  };
+  for (const [name, [events, sources, questionIds, left, parents]] of Object.entries(cases)) await t.test(name, async () => {
+    const sub = agent({ id: "sub", parentAgentId: "main" }); let own = 0;
+    const { inbox, done } = await unlisted([agent({ id: "main" }), sub], { briefs: { sink: async () => {}, pr: async () => null, call: async () => null }, directory: { turnStart: async () => { own++; return []; } } });
+    try {
+      await inbox.apply(events.map(event => ({ agentId: "sub", event })));
+      await inbox.apply([{ agentId: "sub", event: events.at(-1)!, brief: (_prev, next) => ({ type: "create", id: "b", turnId: null, content: pickBrief(sources), flagged: true, seq: next.seq, questionIds, workspaceId: "w1" }) }]);
+      await inbox.archived(["sub"]);
+      await inbox.turnStarted(sub, "t2");
+      const e = (await inbox.store.snapshot()).entries.sub;
+      assert.deepEqual([own, !!e.goneAt, needs(e), e.brief!.state], [parents ? 0 : 1, false, left, "agent" in sources ? "open" : "superseded"]);
+    } finally { await done(); }
+  });
+});
+test("D3: a parent looked up as archived reads live once it runs, and an archived helper is still asked about once", async () => {
+  const child = raw("child", "shared", { "paseo.parent-agent-id": "parent" }), parent = { ...raw("parent", "shared"), archivedAt: at(1) }, helper = { ...raw("helper", "helpers"), background: true, archivedAt: at(1) };
+  const reads: string[] = [];
+  const client = { fetchAgents: async () => ({ entries: [{ agent: { ...child } }], pageInfo: { hasMore: false } }), fetchWorkspaces: async () => ({ entries: [], pageInfo: { hasMore: false } }), listProjects: async () => ({ projects: [] }),
+    fetchAgent: async (id: string) => { reads.push(id); return { agent: { ...id === "parent" ? parent : helper } }; } } as unknown as Daemon;
+  const connect: typeof withDaemon = async work => work(client);
+  const shared = new DaemonDirectory(connect), directory = daemonDirectory(shared, connect);
+  const archivedAt = async (id: string) => (await directory.agent(id, "parent"))!.archivedAt;
+  await directory.agents();
+  assert.deepEqual([await archivedAt("parent"), await archivedAt("helper")], [at(1), at(1)]);
+  await shared.read({ fresh: "agents" }); // the new list leaves archived agents out
+  assert.deepEqual([await archivedAt("parent"), await archivedAt("helper"), reads], [at(1), at(1), ["parent", "helper"]]);
+  Object.assign(parent, { archivedAt: null, status: "running" });
+  shared.turnStarted({ id: "parent" } as Parameters<typeof shared.turnStarted>[0], "t1");
+  assert.deepEqual(await Promise.all([archivedAt("parent"), archivedAt("parent")]), [null, null]);
+  assert.deepEqual(reads, ["parent", "helper", "parent"]);
+});
+test("D3: a parent archived while the next pause is looked up keeps its archived row", async () => {
+  const agents = ["a", "b"].flatMap(x => [agent({ id: `main-${x}` }), agent({ id: `sub-${x}`, parentAgentId: `main-${x}` })]);
+  const pauses = ["a", "b"].map(x => ({ id: x, agentId: `sub-${x}`, turnId: "t1", phase: "attention", dismissed: false }) as unknown as GuardPause);
+  let archives = false;
+  const { inbox, archive, done } = await unlisted(agents, { pauses, directory: { agent: async id => { if (archives && id === "sub-b") { archives = false; await archive("main-a"); } return agents.find(a => a.id === id) ?? null; } } });
+  try {
+    await inbox.apply(["main-a", "main-b"].map(agentId => ({ agentId, event: { type: "reconcile", detail: "Finished" } as const })));
+    await inbox.archived(["main-a", "main-b"]); // Paseo has unarchived both since
+    archives = true;
+    await inbox.observeGuard();
+    const { entries } = await inbox.store.snapshot();
+    assert.deepEqual([archives, !!entries["main-a"].goneAt, !!entries["main-b"].goneAt, needs(entries["main-b"]).includes("paused")], [false, true, false, true]);
+  } finally { await done(); }
 });
 test("R2: an answer forgets only its own prompt, not one whose request id ends the same way", async () => {
   const main = agent({ id: "main" });
