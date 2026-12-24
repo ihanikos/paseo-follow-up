@@ -367,13 +367,14 @@ export function toneOf(state: string | null): LinkedItem["statusTone"] {
  * `url`: the link it was read by, on the server that lists that organization: only about candidates seen with a link to
  * it, and not found there is no word on the key elsewhere. `asked`: the link the check was for, also when no server lists
  * its organization and the first one answered its key. A link that isn't found, or whose key got another organization's
- * issue, is remembered as such, so its next sighting isn't read again at once.
+ * issue, is remembered as such, so its next sighting isn't read again at once. `listed`: whether the server that answered
+ * lists the link's organization (false for an answer to the key that is used again for one link only).
  */
-export function applyCheck(file: LinkedFile, key: string, result: { found: LinearIssueFacts | null } | { error: string }, now: number, url: string | null = null, asked: string | null = url): void {
+export function applyCheck(file: LinkedFile, key: string, result: { found: LinearIssueFacts | null } | { error: string }, now: number, url: string | null = null, asked: string | null = url, listed = !!url): void {
   const at = new Date(now).toISOString();
   const found = "found" in result ? result.found : null;
   if ("found" in result && !found && !url) reject(file, key, at);
-  if ("found" in result && asked && !(found && answersLink(found, asked, !!url))) reject(file, outcomeId(key, asked), at);
+  if ("found" in result && asked && !(found && answersLink(found, asked, listed))) reject(file, outcomeId(key, asked), at);
   // What this answers: the link it was for and, read by its key, the key alone and any link to the organization that answered.
   const answers = new Set([outcomeId(key, asked), ...(url ? [] : [key, outcomeId(key, found?.url)])]);
   for (const ws of Object.values(file.workspaces)) {
@@ -387,7 +388,7 @@ export function applyCheck(file: LinkedFile, key: string, result: { found: Linea
       continue;
     }
     ws.candidates = ws.candidates.filter(x => x.key !== key);
-    if (found && answersLink(found, c.url, !!url)) upsertItem(ws, { key, kind: "linear", url: found.url ?? c.url ?? null, title: found.title, status: found.state, statusTone: toneOf(found.state), origin: "extracted", checkedAt: at, byLink: !!c.url && c.strong }, now);
+    if (found && answersLink(found, c.url, listed)) upsertItem(ws, { key, kind: "linear", url: found.url ?? c.url ?? null, title: found.title, status: found.state, statusTone: toneOf(found.state), origin: "extracted", checkedAt: at, byLink: !!c.url && c.strong }, now);
   }
 }
 
