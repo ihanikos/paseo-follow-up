@@ -59,6 +59,7 @@ export class LinearIssues {
   servers(): Promise<string[]> { return this.tools.servers("linear"); }
   /** The connected servers that are (`known`: read before) or look like Linear, but whose tools Follow-up doesn't recognize. */
   unrecognized(known: readonly string[]): Promise<string[]> { return this.tools.unrecognized("linear", known); }
+  found(): string[] { return (this.tools.cached()?.matched ?? []).filter(m => m.recipe === "linear").map(m => m.server); }
   /** Which of these servers are still set up on the host, connected or not. */
   configured(names: readonly string[]): Promise<string[]> { return this.tools.configured(names); }
 

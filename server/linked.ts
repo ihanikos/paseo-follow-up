@@ -169,9 +169,10 @@ export class LinkedService {
 
   /** Removes an item and remembers it, so nothing adds it back (only the developer re-adding it, or Undo). A Linear link removes its own organization's issue only. `other`: another organization's issue with the key stays. */
   unlink(workspaceId: string, raw: string, by: string, reason: string | null): Promise<{ removed: LinkedItem | null; key: string; other: boolean }> {
-    const c = classifyLink(raw, true), key = c?.key ?? raw.trim();
     return this.deps.store.mutate(f => {
       const ws = f.workspaces[workspaceId] ??= emptyWorkspaceLinks();
+      // An item kept under the link itself (a plain link, whatever the link reads as now) goes by that.
+      const c = ws.items.some(i => i.key === raw.trim()) ? null : classifyLink(raw, true), key = c?.key ?? raw.trim();
       const removed = excludeItem(ws, key, by, reason, this.now(), c?.kind === "linear" ? c.url : null);
       return { removed, key, other: ws.items.some(i => i.key === key) };
     });
@@ -179,9 +180,8 @@ export class LinkedService {
 
   /** Undo a removal, named as `unlink` takes it: the exclusion goes and the item comes back as it was. False when it can't (`unexcludeItem`). */
   undo(workspaceId: string, raw: string): Promise<boolean> {
-    const c = classifyLink(raw, true);
     return this.deps.store.mutate(f => {
-      const ws = f.workspaces[workspaceId];
+      const ws = f.workspaces[workspaceId], c = ws?.excluded.some(e => e.key === raw.trim()) ? null : classifyLink(raw, true);
       return !!ws && unexcludeItem(ws, c?.key ?? raw.trim(), null, c?.kind === "linear" ? c.url : null);
     });
   }
