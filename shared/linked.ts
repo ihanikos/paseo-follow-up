@@ -131,6 +131,17 @@ export type ItemInput = Pick<LinkedItem, "key" | "kind" | "url"> & Partial<Pick<
  */
 const canSettle = (item: Pick<LinkedItem, "url" | "byLink" | "origin">, c: { url?: string | null; strong: boolean }) =>
   c.strong && !!issueOrg(c.url) && !item.byLink && (!issueOrg(item.url) || issueOrg(item.url) === issueOrg(c.url) || item.origin === "extracted");
+/**
+ * What a link or key given on purpose may not displace: another organization's issue with its key that is linked here by
+ * someone more trusted (manual > registered), or by a link when this is a key alone; or that waits for Linear, asked for
+ * by someone more trusted (`waiting`). Null: nothing is in its way. The one trust rule, given a link or not.
+ */
+export function staysOver(ws: Pick<WorkspaceLinks, "items" | "candidates">, input: Pick<ItemInput, "key" | "url" | "byLink" | "origin">): "linked" | "waiting" | null {
+  const item = ws.items.find(i => i.key === input.key), c = ws.candidates.find(c => c.key === input.key);
+  if (item && !mayBeSame(item, input) && (TRUST[input.origin] < TRUST[item.origin] || item.byLink && !input.byLink)) return "linked";
+  if (c?.asked && !mayBeSame({ key: c.key, url: c.url ?? null }, stated(input)) && TRUST[input.origin] < TRUST[c.asked.origin]) return "waiting";
+  return null;
+}
 /** After an item is added, changed (`input`) or put back: the link waiting with its key settles it now, waits on, or has nothing left to say and goes. */
 export function settleItem(ws: WorkspaceLinks, key: string, input?: ItemInput): void {
   const item = ws.items.find(i => i.key === key), c = ws.candidates.find(c => c.key === key);
@@ -144,26 +155,27 @@ const stated = (i: { key: string; url: string | null; byLink?: boolean }) => ({ 
 export const keepsOut = (e: WorkspaceLinks["excluded"][number], m: { key: string; url: string | null }) => e.key === m.key && mayBeSame({ key: e.key, url: e.url ?? null }, m);
 /** Whether the removals of this key already keep this issue out (`url`: whose it is): one of its own, or of the key alone. */
 export const isExcluded = (excluded: WorkspaceLinks["excluded"], key: string, url: string | null | undefined): boolean => excluded.some(e => e.key === key && [null, issueOrg(url)].includes(issueOrg(e.url)));
-export type UpsertResult = { ok: true; item: LinkedItem; created: boolean } | { ok: false; reason: "excluded" | "cap" | /** Another organization's issue has its key here and stays. */ "other" };
+export type UpsertResult = { ok: true; item: LinkedItem; created: boolean } | { ok: false; reason: "excluded" | "cap" | /** Another organization's issue has its key here, or waits for Linear (`staysOver`), and stays. */ "linked" | "waiting" };
 
 /**
  * Adds or refreshes one item. The same key from another origin merges into one record: fields fill in, and a more
  * trusted origin (manual > registered > spec/published > extracted) takes over. An excluded key is refused unless the
  * developer adds it by hand, which clears the exclusion; a removed link keeps out only its own organization's issue.
  * Past the cap the oldest extracted item makes room; registered, manual and derived items are never evicted silently,
- * so adding past the cap with none to evict is refused. One item a key: of two organizations' issues with it, a link
- * beats what a key alone found, then the more trusted or later one stands: the other is refused, or replaced whole. One
+ * so adding past the cap with none to evict is refused. One item a key: of two organizations' issues with it, the more
+ * trusted one stands, then a link over a key alone, then the later (`staysOver`): the other is refused, or replaced whole. One
  * only seen in passing replaces none that was linked or given a link (`canSettle`).
  */
 export function upsertItem(ws: WorkspaceLinks, input: ItemInput, now: number): UpsertResult {
   const at = new Date(now).toISOString();
   if (input.origin === "manual") ws.excluded = ws.excluded.filter(e => !keepsOut(e, stated(input)));
   else if (ws.excluded.some(e => keepsOut(e, stated(input)))) return { ok: false, reason: "excluded" };
-  const prior = ws.items.find(i => i.key === input.key);
+  const prior = ws.items.find(i => i.key === input.key), stays = input.origin === "extracted" ? null : staysOver(ws, input);
+  if (stays) return { ok: false, reason: stays };
   if (prior) {
     const other = !mayBeSame(prior, input);
     if (other) {
-      if (input.origin === "extracted" ? !canSettle(prior, { url: input.url, strong: !!input.byLink }) : prior.byLink && (!input.byLink || TRUST[input.origin] < TRUST[prior.origin])) return { ok: false, reason: "other" };
+      if (input.origin === "extracted" && !canSettle(prior, { url: input.url, strong: !!input.byLink })) return { ok: false, reason: "linked" };
       prior.title = prior.status = prior.statusTone = prior.checkedAt = prior.by = prior.why = null;
       prior.origin = input.origin; prior.firstSeen = at;
     }
@@ -252,10 +264,10 @@ export function noteCandidate(file: LinkedFile, workspaceId: string, raw: string
   if (ws.excluded.some(e => keepsOut(e, { key, url }))) return false;
   const item = ws.items.find(i => i.key === key), c = ws.candidates.find(c => c.key === key);
   if (item) item.lastSeen = new Date(now).toISOString();
-  // One asked for on purpose stands until Linear answers: over a sighting, and the developer's over an agent's of another organization.
+  // One asked for on purpose stands until Linear answers, whatever is seen.
   if (c?.asked && !asked) { c.seen++; return true; }
-  if (c?.asked && asked && TRUST[asked.origin] < TRUST[c.asked.origin] && !mayBeSame({ key, url: c.url ?? null }, { key, url })) return false;
-  if (item) {
+  if (asked && staysOver(ws, { key, url, byLink: !!url, origin: asked.origin })) return false;
+  if (item && !asked) {
     if (!canSettle(item, { url, strong })) return false;
     if (issueOrg(item.url) === issueOrg(url)) { item.byLink = true; settleItem(ws, key); return false; }
   } else if (ws.items.length >= LIMITS.items && !ws.items.some(i => i.origin === "extracted" && cacheAge(now, Date.parse(i.lastSeen)) >= RETRY_MS[0])) return false;

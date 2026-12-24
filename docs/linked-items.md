@@ -27,8 +27,9 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
     server here is known to have the organization, the first server's answer counts only if it is that organization's
     issue. Anything else says nothing about the link: it is kept as given, without a title, and the reply says it
     couldn't be checked. The same check runs when the item already here has that key and no link of its own. It never takes the place of an issue already linked with that key: the add is refused, and the
-    developer can remove that one and add the link in the Linked sheet. An agent's link never replaces one the developer
-    gave for another organization's issue either, and the reply says so.
+    developer can remove that one and add the link in the Linked sheet. An agent's link never replaces another
+    organization's issue the developer linked either, by a link or by its key alone, linked or still waiting for Linear,
+    and the reply says so (`staysOver`).
   - When Linear can't be read, the key waits as a candidate. The reply says it is tried for about a day and a half (at
     once, then after 1, 6 and 24 h) and must be linked again if it doesn't show by then. It remembers who asked and why
     (`asked`) and comes in as that link: nothing seen in passing, linked by its key alone or linked by an agent over the
@@ -60,7 +61,9 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
   short of room. The first server is asked for a key once per drain, also when a key alone and a link it answers for
   both wait on it. An empty queue (the steady state) costs one small file read and no MCP call.
 - **Trust order** when one key arrives from several origins: manual > registered > spec/published > extracted. A
-  more trusted origin takes the record over; a less trusted one only fills in missing fields.
+  more trusted origin takes the record over; a less trusted one only fills in missing fields. The order also holds
+  between two organizations' issues with one key; at the same trust a link beats a key alone, then the later one stands.
+  Every case (item × way in) is a table in `tests/linear-sources.test.ts`.
 - **Whose Linear issue it is:** two organizations can use one key. A link names its organization, so it is read on a
   Linear server that lists it (`LinkedSources.reads`; the first server's teams and its "not found" say nothing about it),
   and another organization's answer is never used. An item someone gave a link to says so (`byLink`). Without it (a key

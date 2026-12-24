@@ -1,7 +1,7 @@
 import type { CompassPick } from "./dispatch";
 import { UNDO_WINDOW_MS, parseSource, undoable, type DispatchPlan, type DispatchRecord, type DispatchSources, type SourceKind, type SourceRoute } from "./dispatch";
 import type { LinearIssue } from "./linear-issues";
-import { issueId, startOf } from "./linear-queue";
+import { issueId, mayBeSame, refsOf, startOf } from "./linear-queue";
 import { NEW_WORK } from "./new-name";
 
 /**
@@ -70,20 +70,20 @@ function issueRow(issue: LinearIssue, routes: Record<string, SourceRoute>, now: 
 /**
  * Compass's suggestions first in My issues, each with its reason line (design §7: no section of its own). A suggestion
  * already listed moves up and gains its reason; one not assigned to the developer joins while its note is live, with
- * the compass glyph. Urgent ones first (they're in Needs you too), then the rest in the server's order.
+ * the compass glyph. A listed issue of another organization with its key isn't it, taken or not: the suggestion is then a
+ * row of its own. Urgent ones first (they're in Needs you too), then the rest in the server's order.
  */
-function withSuggestions(rows: NewRow[], picks: readonly CompassPick[], routes: Record<string, SourceRoute>): NewRow[] {
+function withSuggestions(rows: NewRow[], issues: readonly LinearIssue[], picks: readonly CompassPick[], routes: Record<string, SourceRoute>): NewRow[] {
   if (!picks.length) return rows;
-  const byKey = new Map(rows.flatMap(r => r.kind === "issue" ? [[r.key.toUpperCase(), r] as const] : []));
-  const first: NewRow[] = [];
+  const refOf = refsOf([...issues, ...picks]), first: NewRow[] = [], moved = new Set<string>();
   for (const p of picks) {
-    const k = p.key.toUpperCase();
-    if (routes[p.key]?.existing) continue;
-    const listed = byKey.get(k);
-    first.push(listed && listed.kind === "issue" ? { ...listed, reason: p.reason }
-      : { kind: "issue", id: p.key, key: p.key, title: p.title, icon: "MessagesSquare", state: "", age: "", route: routeText(routes[p.key]), tag: null, taken: false, reason: p.reason, source: startOf(p) });
+    const issue = issues.find(i => mayBeSame(i, p) && !moved.has(i.key)), listed = issue && rows.find(r => r.id === issue.key);
+    if (issue) { moved.add(issue.key); if (listed?.kind === "issue") first.push({ ...listed, reason: p.reason }); continue; }
+    // A listed issue's route is its own, never another organization's issue's.
+    const route = issues.some(i => i.key === p.key) ? undefined : routes[p.key];
+    if (route?.existing) continue;
+    first.push({ kind: "issue", id: refOf(p), key: p.key, title: p.title, icon: "MessagesSquare", state: "", age: "", route: routeText(route), tag: null, taken: false, reason: p.reason, source: startOf(p) });
   }
-  const moved = new Set(first.map(r => r.id));
   return [...first, ...rows.filter(r => !moved.has(r.id))];
 }
 
@@ -122,7 +122,7 @@ export function newRows(sources: Pick<DispatchSources, "linear" | "routes" | "co
   const q = query.trim();
   if (!q) {
     const { free: mine, taken } = split(issues);
-    const free = withSuggestions(mine, sources?.compass ?? [], routes);
+    const free = withSuggestions(mine, issues, sources?.compass ?? [], routes);
     // All taken: the fold is selected, so ↵ opens it.
     return { rows: withFold(free, taken, foldOpen), selected: free[0]?.id ?? (taken.length ? "taken" : null), empty: !free.length && taken.length ? "Nothing new to start." : null };
   }

@@ -5,7 +5,7 @@ import { JsonFileStore } from "./json-file-store";
 import { liveSources } from "./about";
 import { sourceDirectory, type SourceDirectory } from "./source-tools";
 import { issueOrg, mayBeSame } from "../shared/issue-workspace";
-import { LINKED_FULL, TEAMS_TTL_MS, applyCheck, classifyLink, emptyWorkspaceLinks, excludeItem, keepsOut, linkedView, noteCandidate, noteRefs, outcomeId, setTeams, dueChecks, emptyLinkedFile, linkedFileSchema, workspaceLinksSchema, linkedSearchIndex, migrateAboutLinks, takeBudget, teamOf, toneOf, unexcludeItem, upsertItem, type LinearIssueFacts, type LinkedFile, type LinkedItem, type LinkRef, type LinkedView } from "../shared/linked";
+import { LINKED_FULL, TEAMS_TTL_MS, applyCheck, classifyLink, emptyWorkspaceLinks, excludeItem, keepsOut, linkedView, noteCandidate, noteRefs, staysOver, outcomeId, setTeams, dueChecks, emptyLinkedFile, linkedFileSchema, workspaceLinksSchema, linkedSearchIndex, migrateAboutLinks, takeBudget, teamOf, toneOf, unexcludeItem, upsertItem, type LinearIssueFacts, type LinkedFile, type LinkedItem, type LinkRef, type LinkedView } from "../shared/linked";
 
 /**
  * linked.json beside state.json (see shared/linked.ts). Read from disk on each use and never held whole in the worker:
@@ -138,13 +138,14 @@ export class LinkedService {
         const result = await this.check(c.key, link);
         const about = "found" in result && result.found && mayBeSame({ key: c.key, url: result.found.url }, c) ? result.found : null;
         if ("found" in result && !about && c.url && !link) {
-          if (items.length && !mine) return { ok: false, reason: `This link couldn't be checked, and ${otherStays(c.key)}` };
+          if (items.length && !mine) return { ok: false, reason: `This link couldn't be checked, and ${OTHER_STAYS.linked(c.key)}` };
           note = "It couldn't be checked: no Linear connection here is known to have its organization.";
         } else if ("found" in result && !about) { await this.deps.store.mutate(f => applyCheck(f, c.key, result, now, link, c.url)); return { ok: false, reason: `Linear has no issue ${c.key}.` }; }
         if ("error" in result && mine) note = "It couldn't be checked: Linear couldn't be read just now.";
         else if ("error" in result) {
           const queued = await this.deps.store.mutate(f => {
-            const ws = f.workspaces[workspaceId] ??= emptyWorkspaceLinks();
+            const ws = f.workspaces[workspaceId] ??= emptyWorkspaceLinks(), stays = staysOver(ws, { key: c.key, url: c.url, byLink: !!c.url, origin: opts.origin });
+            if (stays) return `Not linked: ${OTHER_STAYS[stays](c.key)}`;
             if (opts.origin === "manual") ws.excluded = ws.excluded.filter(e => !keepsOut(e, c));
             if (c.url) delete f.rejected[outcomeId(c.key, c.url)];
             return noteCandidate(f, workspaceId, c.key, now, true, c.url, { origin: opts.origin, by: opts.by, why: opts.why?.slice(0, 140) ?? null }) ? null : ws.excluded.some(e => keepsOut(e, c)) ? excludedReason(c.key) : `Linear couldn't be read just now, and ${c.key} couldn't be queued. Try again later.`;
@@ -162,7 +163,7 @@ export class LinkedService {
         key: c.key, kind: c.kind, url: facts?.url ?? c.url, title: facts?.title ?? opts.title ?? ws.items.find(i => i.key === c.key && mayBeSame(i, c))?.title ?? titles.get(titleKey(c.url ?? c.key))?.title ?? null, origin: opts.origin, by: opts.by, why: opts.why ?? null, byLink: c.kind === "linear" && !!c.url,
         ...(facts ? { status: facts.state, statusTone: toneOf(facts.state), checkedAt: new Date(now).toISOString() } : {}),
       }, now);
-      if (!r.ok) return { ok: false as const, reason: r.reason === "excluded" ? excludedReason(c.key) : r.reason === "other" ? `Not linked: ${otherStays(c.key)}` : LINKED_FULL };
+      if (!r.ok) return { ok: false as const, reason: r.reason === "excluded" ? excludedReason(c.key) : r.reason === "cap" ? LINKED_FULL : `Not linked: ${OTHER_STAYS[r.reason](c.key)}` };
       return { ok: true as const, pending: false as const, key: c.key, item: r.item, created: r.created, ...(note ? { note } : {}) };
     });
     await this.backfill();
@@ -224,7 +225,10 @@ export class LinkedService {
 
 export type LinkResult = { ok: false; reason: string } | { ok: true; pending: true; key: string; message: string } | { ok: true; pending: false; key: string; item: LinkedItem; created: boolean; /** What the developer or agent should know about it. */ note?: string };
 type CheckResult = { found: LinearIssueFacts | null } | { error: string };
-const otherStays = (key: string) => `another organization's ${key} is linked here, so that one stays. The developer can remove it in the Linked items list and add this link there.`;
+const OTHER_STAYS = {
+  linked: (key: string) => `another organization's ${key} is linked here, so that one stays. The developer can remove it in the Linked items list and add this link there.`,
+  waiting: (key: string) => `the developer linked another organization's ${key} here, and it shows once Linear confirms it, so that one stays. The developer can add this link in the Linked items list instead.`,
+};
 const excludedReason = (key: string) => `${key} was removed from this workspace's linked items, so it stays out. The developer can add it back in the Linked items list.`;
 
 /** The live reads, through mcpproxy like the Summary: Linear's get_issue and list_teams. */

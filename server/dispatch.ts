@@ -171,8 +171,8 @@ export class DispatchService {
       routes[issue.key] = { project: where.projectName, guess: where.guess, existing: existing ? { workspaceId: existing.workspaceId, title: existing.title, state: existing.state } : null };
     }));
     // Compass's suggestions: never on a search (a search is the developer's own words), and only issues nobody has.
-    // New's rows are by key alone: one pick a key, and never another organization's reason on a listed issue.
-    const compass = o.query ? [] : (await this.d.compass?.().catch(() => []) ?? []).filter(x => linear.issues.every(i => i.key.toUpperCase() !== x.key || mayBeSame(i, x))).filter((x, n, all) => all.findIndex(y => y.key === x.key) === n).map(x => ({ key: x.key, title: x.title, url: x.url, reason: x.reason, source: x.source, note: x.note, urgent: x.urgent }));
+    // Every one goes along, also when a listed issue of another organization has its key: New tells them apart (`withSuggestions`).
+    const compass = o.query ? [] : (await this.d.compass?.().catch(() => []) ?? []).map(x => ({ key: x.key, title: x.title, url: x.url, reason: x.reason, source: x.source, note: x.note, urgent: x.urgent }));
     return { linear, routes, taken: linear.issues.filter(i => routes[i.key]?.existing).map(i => i.key), recent: recentRecords(file.records, 3).map(r => this.view(r)), compass };
   }
   records(): Promise<DispatchRecord[]> { return this.d.store.read().then(f => recentRecords(f.records, RECORDS_MAX).map(r => this.view(r))); }
