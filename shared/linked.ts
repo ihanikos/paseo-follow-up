@@ -54,7 +54,7 @@ export const linkedItemSchema = lazySchema(() => z.object({
 }));
 export type LinkedItem = z.infer<typeof linkedItemSchema>;
 /** A link or key given on purpose while Linear couldn't be read: it waits, in order, to be linked the way it would have been then (`LinkedService.attempt`). */
-const askedSchema = lazySchema(() => z.object({ key: short(40), url: short(2000).nullable(), origin: z.enum(["registered", "manual"]), by: short(200), why: short(140).nullable(), title: short(200).nullable(), retryAt: z.string().nullable(), failures: z.number().int().min(0) }));
+const askedSchema = lazySchema(() => z.object({ key: short(40), url: short(2000).nullable(), origin: z.enum(["registered", "manual"]), by: short(200), why: short(140).nullable(), title: short(200).nullable(), at: z.string().default(""), retryAt: z.string().nullable(), failures: z.number().int().min(0) }));
 export type Asked = z.infer<typeof askedSchema>;
 /** `item`: what was removed, so Undo brings it back as it was. `url`: the link that says whose issue was removed; absent, every organization's with that key. */
 const exclusionSchema = lazySchema(() => z.object({ key: short(300), at: z.string(), by: short(120), reason: short(200).nullable().default(null), item: linkedItemSchema.nullable().default(null), url: short(2000).optional(), /** What waited for Linear and went with it: Undo brings it back too. */ asked: z.array(askedSchema).optional() }));
@@ -232,16 +232,16 @@ export function excludeItem(ws: WorkspaceLinks, key: string, by: string, reason:
 }
 /**
  * Undo: the key's latest exclusion (`url`: that link's own) goes, and the removed item (when given) comes back as it was, with
- * what waited for Linear. False, and nothing changes, when there is none or the key was linked again since.
+ * what waited for Linear. False, and nothing changes, when there is none or the key was linked again since (what waited already doesn't count).
  */
 export function unexcludeItem(ws: WorkspaceLinks, key: string, restore?: LinkedItem | null, url: string | null = null): boolean {
   const own = ws.excluded.filter(e => keepsOut(e, { key, url }) && (!e.item || mayBeSame(e.item, { key, url })));
   const last = (url ? own.filter(e => issueOrg(e.url) === issueOrg(url)).at(-1) : null) ?? own.at(-1);
   restore ??= last?.item;
-  if (!last || (restore || last.asked) && [...ws.items, ...ws.asked ?? []].some(i => i.key === key)) return false;
+  if (!last || (restore || last.asked) && (ws.items.some(i => i.key === key) || waitingFor(ws, key).some(a => a.at > last.at))) return false;
   // What comes back is no longer kept out by a removal of the key alone either.
   ws.excluded = ws.excluded.filter(e => e !== last && !(restore && keepsOut(e, restore)));
-  if (last.asked) ws.asked = [...ws.asked ?? [], ...last.asked];
+  if (last.asked) ws.asked = [...last.asked, ...ws.asked ?? []].sort((a, b) => a.at.localeCompare(b.at));
   if (restore) { ws.items.push(restore); settleItem(ws, key); }
   return true;
 }
@@ -314,7 +314,7 @@ export function noteAsked(ws: WorkspaceLinks, q: Omit<Asked, "retryAt" | "failur
 /** What waits with this key, in the order it was given. */
 export const waitingFor = (ws: WorkspaceLinks | undefined, key: string): Asked[] => ws?.asked?.filter(a => a.key === key) ?? [];
 /** The same one waiting, whatever its tries came to. */
-export const sameAsked = (a: Asked, b: Asked) => a.key === b.key && a.url === b.url && a.origin === b.origin && a.by === b.by && a.why === b.why;
+export const sameAsked = (a: Asked, b: Asked) => a.key === b.key && a.url === b.url && a.origin === b.origin && a.by === b.by && a.why === b.why && a.at === b.at;
 /** Once it is linked, what waited with its key before it, no more trusted, is overtaken; `q` itself is done. */
 export function dropAsked(ws: WorkspaceLinks, q: Asked | null, over?: Pick<Asked, "key" | "origin">): void {
   const at = q ? ws.asked?.findIndex(a => sameAsked(a, q)) ?? -1 : ws.asked?.length ?? 0;

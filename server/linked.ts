@@ -144,7 +144,7 @@ export class LinkedService {
     const result = await this.attempt(workspaceId, c, ask);
     if (typeof result === "object") return result;
     const no = await this.deps.store.mutate(f => {
-      const why = noteAsked(f.workspaces[workspaceId] ??= emptyWorkspaceLinks(), { key: c.key, url: c.url, ...ask });
+      const why = noteAsked(f.workspaces[workspaceId] ??= emptyWorkspaceLinks(), { key: c.key, url: c.url, ...ask, at: new Date(this.now()).toISOString() });
       if (!why && c.url) delete f.rejected[outcomeId(c.key, c.url)];
       return why;
     });
