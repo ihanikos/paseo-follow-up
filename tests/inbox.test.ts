@@ -1068,25 +1068,60 @@ test("R2: a card that closes after a later turn began ends the hooks' notes abou
     } finally { await done(); }
   });
 });
+test("R2: Undo after Read or Dismiss brings an open ask back to the hooks' note, also when a later turn began", async t => {
+  for (const dismissed of [false, true]) for (const later of [false, true]) await t.test(`${dismissed ? "Dismiss" : "Read"}${later ? " after a later turn began" : ""}`, async () => {
+    const notes: Record<string, string[]> = {}, chat: string[] = [];
+    const a = agent({ id: "a" });
+    const { inbox, done } = await service([a], { briefs: { sink: async (_id, b) => { chat.push(b.state); }, pr: async () => null, asks: async (id, ids) => { notes[id] = [...ids]; },
+      call: async () => ({ at: Date.parse(at(1)), turnId: "t1", call: { kind: "action", ask: "Confirm the staging deployment" } }) } });
+    try {
+      await mark(inbox);
+      await inbox.turnStarted(a, "t1");
+      await inbox.turnEnded(a, { kind: "completed" }, "t1");
+      if (later) await inbox.turnStarted(a, "t2");
+      await inbox.act({ action: "sign_off", agentIds: ["a"], ...(dismissed ? { dismissed: true } : {}) });
+      assert.deepEqual([(await inbox.store.snapshot()).entries.a.brief!.state, notes.a], ["signed", []]);
+      await inbox.act({ action: "undo", agentIds: ["a"] });
+      const e = (await inbox.store.snapshot()).entries.a;
+      assert.deepEqual([e.brief!.state, needs(e), notes.a, chat], ["open", ["finished"], ["card"], later ? ["open"] : ["open", "signed", "open"]]);
+    } finally { await done(); }
+  });
+});
+test("D3: a worker start or an answered prompt leaves a parent's archived row archived, and a child's failure still reopens it", async t => {
+  for (const path of ["start", "answer"]) await t.test(path, async () => {
+    const main = agent({ id: "main" }), child = agent({ id: "child", parentAgentId: "main" });
+    const { inbox, rows, done } = await unlisted([main, child]);
+    try {
+      await inbox.apply([{ agentId: "main", event: { type: "reconcile", detail: "Finished" } }, { agentId: "main", event: { type: "permission", requestId: "p", detail: "Push?" } }]);
+      await inbox.workspaceArchived("w1");
+      if (path === "start") await inbox.start(); else await inbox.permissionResolved(child, "p");
+      const e = (await inbox.store.snapshot()).entries.main;
+      assert.deepEqual([!!e.goneAt, needs(e)], [true, path === "start" ? ["finished", "permission"] : ["finished"]]);
+      await inbox.turnEnded(child, failure, "t1");
+      assert.equal((await rows())[0]?.includes("error"), true);
+    } finally { await done(); }
+  });
+});
 test("D3: a finish that stated no ask leaves no open card once its child reports elsewhere, and an ask stays", async t => {
   const edit = [{ type: "tool_call", name: "Edit", status: "completed", detail: { type: "edit", filePath: "a.ts" } }];
-  for (const workspaceId of ["w1", "w2"]) for (const asks of [false, true]) await t.test(`${workspaceId === "w1" ? "a subagent" : "a delegated child"}, ${asks ? "an ask" : "no ask"}`, async () => {
+  for (const [workspaceId, asks, restarted] of [["w1", false, false], ["w1", true, false], ["w2", false, false], ["w2", true, false], ["w2", false, true]] as const) await t.test(`${workspaceId === "w1" ? "a subagent" : "a delegated child"}, ${asks ? "an ask" : "no ask"}${restarted ? ", its turn start missed" : ""}`, async () => {
     let now = Date.parse(at(1)), stated = asks, known = false;
+    const chat: string[] = [];
     const parent = agent({ id: "main", workspaceId }), child = agent({ id: "child", parentAgentId: "main" });
     const { inbox, done } = await unlisted([parent, child], { now: () => now,
-      briefs: { sink: async () => {}, pr: async () => null, call: async () => stated ? { at: now, turnId: "t1", call: { kind: "action", ask: "Confirm the staging deployment" } } : null },
+      briefs: { sink: async (_id, b) => { chat.push(b.state); }, pr: async () => null, call: async () => stated ? { at: now, turnId: "t1", call: { kind: "action", ask: "Confirm the staging deployment" } } : null },
       directory: { turnItems: async () => edit, agent: async id => { if (id === "child") return child; if (!known) throw new Error("Timed out"); return parent; } } });
     try {
       await inbox.turnEnded(child, { kind: "completed" }, "t1");
       const first = (await inbox.store.snapshot()).entries.child;
       assert.deepEqual([needs(first), first.brief?.source, first.brief?.state], [["finished"], asks ? "agent" : "none", "open"]);
       known = true; stated = false; now += 60_000;
-      await inbox.turnStarted(child, "t2");
+      if (!restarted) await inbox.turnStarted(child, "t2");
       if (asks) assert.equal((await inbox.store.snapshot()).entries.child.brief!.state, "open", "its ask is still the developer's");
       else {
         await inbox.turnEnded(child, { kind: "completed" }, "t2");
         const e = (await inbox.store.snapshot()).entries.child;
-        assert.deepEqual([needs(e), e.brief!.state], [[], "superseded"]);
+        assert.deepEqual([needs(e), e.brief!.state, chat], [[], "superseded", ["open"]], "its chat row stays in its own turn");
       }
     } finally { await done(); }
   });
