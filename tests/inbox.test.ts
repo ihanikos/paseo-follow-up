@@ -1087,18 +1087,20 @@ test("R2: an answer forgets only its own prompt, not one whose request id ends t
   } finally { await done(); }
 });
 test("D3: a prompt from before Follow-up started clears once answered, whatever a child that reports elsewhere shows", async t => {
-  const parents: Record<string, { parent: AgentInfo | null; host?: string; fails?: boolean; stays: boolean }> = {
+  const parents: Record<string, { parent: AgentInfo | null; above?: AgentInfo[]; host?: string; fails?: boolean; stays: boolean }> = {
     "its parent is on another host": { parent: null, host: "host-a", stays: false },
     "its parent is archived": { parent: agent({ id: "parent", parentAgentId: "main", archivedAt: at(0) }), stays: false },
     "its parent is a helper that reports to nobody": { parent: agent({ id: "parent", background: true }), stays: false },
     "its parent is a helper of the main agent": { parent: agent({ id: "parent", parentAgentId: "main", background: true }), stays: true },
     "its parent can't be looked up": { parent: null, fails: true, stays: true },
+    "it is ten levels below the main agent": { parent: agent({ id: "parent", parentAgentId: "up-1", pendingPermissionIds: [] }), stays: true,
+      above: Array.from({ length: 8 }, (_, i) => agent({ id: `up-${i + 1}`, parentAgentId: i === 7 ? "main" : `up-${i + 2}`, pendingPermissionIds: [] })) },
     "a helper's own parent can't be looked up": { parent: agent({ id: "parent", parentAgentId: "gone", background: true }), stays: true },
   };
-  for (const [name, { parent, host, fails, stays }] of Object.entries(parents)) await t.test(name, async () => {
+  for (const [name, { parent, above = [], host, fails, stays }] of Object.entries(parents)) await t.test(name, async () => {
     let now = Date.parse(at(1));
     const main = agent({ id: "main", pendingPermissionIds: ["own"] }), child = agent({ id: "child", parentAgentId: "parent", parentServerId: host ?? null, pendingPermissionIds: ["p"] });
-    const agents = [main, child, ...parent ? [parent] : []];
+    const agents = [main, child, ...parent ? [parent] : [], ...above];
     const { inbox, rows, done } = await unlisted(agents, { now: () => now, directory: { serverId: async () => "host-b",
       agent: async id => { if (id === "gone" || fails && id === "parent") throw new Error("Unavailable"); return agents.find(a => a.id === id) ?? null; } } });
     try {
@@ -1138,18 +1140,46 @@ test("D3: an answered permission clears though an unrelated agent's prompt has t
     } finally { await done(); }
   });
 });
+test("D3: a prompt asked again under the same id while Follow-up checks for its answer stays", async () => {
+  let now = Date.parse(at(1)), release!: () => void, looking!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; }), waits = new Promise<void>(resolve => { looking = resolve; });
+  const main = agent({ id: "main", pendingPermissionIds: [] }), asks = agent({ id: "asks", workspaceId: "w2", pendingPermissionIds: [] });
+  const agents = [asks, main, agent({ id: "child", parentAgentId: "far", pendingPermissionIds: ["q"] })];
+  const { inbox, rows, done } = await unlisted(agents, { now: () => now, briefs: { sink: async () => {}, pr: async () => null, call: async () => null },
+    directory: { agent: async id => { if (id !== "far") return agents.find(a => a.id === id) ?? null; looking(); await gate; return null; } } });
+  try {
+    await inbox.permissionRequested(asks, { id: "p", title: "Push?" });
+    await inbox.apply([{ agentId: "main", event: { type: "permission", requestId: "import", detail: "Waiting for your answer" } }]);
+    now += 31_000;
+    const check = inbox.reconcilePermissions();
+    await waits;
+    asks.pendingPermissionIds = ["p"];
+    await inbox.permissionRequested(asks, { id: "p", title: "Push again?" });
+    release();
+    await check;
+    const { entries } = await inbox.store.snapshot();
+    assert.deepEqual([needs(entries.asks), entries.asks.brief?.state, needs(entries.main), inbox.pendingPermissions()], [["permission"], "open", [], ["asks"]]);
+    asks.pendingPermissionIds = []; now += 31_000;
+    await inbox.reconcilePermissions();
+    assert.deepEqual([await rows(), inbox.pendingPermissions()], [[], []], "answered now");
+  } finally { await done(); }
+});
 test("D3: a subagent brought back unseen reports to its parent, and only what still needs the developer is its own", async t => {
-  for (const [before, outcome] of [["error", "completed"], ["paused", "completed"], ["error", "failed"], ["permission", "completed"]] as const) await t.test(`${before}, then ${outcome}`, async () => {
+  const content = pickBrief({ error: { message: "Failed" } });
+  for (const asked of [false, true]) for (const [before, outcome] of [["error", "completed"], ["paused", "completed"], ["error", "failed"], ["permission", "completed"]] as const) await t.test(`${before}, then ${outcome}${asked ? " after a needs_you" : ""}`, async () => {
     const sub = agent({ id: "sub", parentAgentId: "main", pendingPermissionIds: ["p"] });
-    const { inbox, rows, archive, done } = await unlisted([agent({ id: "main" }), sub]);
+    const { inbox, rows, archive, done } = await unlisted([agent({ id: "main" }), sub], { briefs: { sink: async () => {}, pr: async () => null, call: async () => null } });
     try {
-      await inbox.apply([{ agentId: "sub", event: before === "error" ? { type: "crash", detail: "Failed" } : before === "paused" ? { type: "paused", pauseId: "x", detail: "Limit" } : { type: "permission", requestId: "p", detail: "Push?" } }]);
+      await inbox.apply([{ agentId: "sub", event: before === "error" ? { type: "crash", detail: "Failed" } : before === "paused" ? { type: "paused", pauseId: "x", detail: "Limit" } : { type: "permission", requestId: "p", detail: "Push?" },
+        ...before === "error" ? { brief: (_prev, next) => ({ type: "create", id: "b", turnId: null, content, flagged: true, seq: next.seq, questionIds: [], workspaceId: "w1" }) } : {} }]);
       await archive("sub");
       sub.archivedAt = null; // its turn started while no worker ran
+      if (asked) await inbox.reopen("sub", true);
       await inbox.turnEnded(sub, outcome === "failed" ? failure : { kind: "completed" }, "t1");
       const shown = await rows();
       if (before === "permission") assert.deepEqual(shown.map(r => [r[0], r.includes("permission")]), [["sub", true]]);
       else assert.deepEqual(shown, outcome === "failed" ? [["main", "error"]] : []);
+      if (before === "error") assert.equal((await inbox.store.snapshot()).entries.sub.brief?.state, "superseded", "its old card closes");
     } finally { await done(); }
   });
 });
