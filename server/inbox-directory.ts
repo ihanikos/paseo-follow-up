@@ -55,7 +55,13 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
     if (purpose !== "parent" || !rows) return fetch();
     forgetParents();
     const kept = parents.get(id);
-    if (kept) return kept.read;
+    if (kept) {
+      const agent = await kept.read;
+      // An archived parent that ran since is live again: the directory forgets its archive at the turn's start.
+      if (!agent?.archivedAt || agent.background || shared.withArchived([id], []).length) return agent;
+      if (parents.get(id) === kept) parents.delete(id);
+      return find(id, purpose);
+    }
     // Counted from the request, not from each caller: a hung parent holds its children up once, together. The late
     // answer replaces the timeout, and a failed request is asked again: it says nothing about where the parent is.
     const read = fetch();
