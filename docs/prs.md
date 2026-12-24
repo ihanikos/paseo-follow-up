@@ -895,12 +895,12 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
 
   Its reads and writes (description, threads, replies, review, patches, images) go to the host whose workspace tracks
   the PR, else to the Assistant's host (`prOwnerRpc`, `client/prs-fleet.tsx`; the Pull requests page's own owner comes
-  first there). Paseo keeps an offline host's copy loaded, so the owner may be out of reach. Then only the plain reads
-  (`PLAIN_READS`: details, a patch, an image) are answered by another host: at once when Paseo's host list names the owner
-  as down, else after the failed call shows it (a copy that doesn't know its host yet, `copyHost`). Every other call, a new
-  one too, stays with the owner, also from the Pull requests page's pane, and fails with "This pull request's host is
-  offline": unsent review comments are kept on that host alone, and a review sent from another would go out without
-  them. On the Pull requests page a link in a PR's description opens in the page's own pane, whose Close returns
+  first there). They store nothing on a host, so one that is down is passed over for one that is up: at once when Paseo's
+  host list says it is down, else when the call fails unsent (Paseo keeps an offline host's copy loaded, and a copy may
+  not know its host yet, `copyHost`). A call that was sent and lost its answer is never made twice. An unsent review is
+  the exception (`ON_DRAFTS`): it is kept on one host alone, so once shown it is read, changed and sent there only
+  (`holders`), and with that host offline it fails with "Your unsent review is on a host that's offline". Submit also names
+  the comments the box shows (`shown`), and a host that lacks one refuses it. On the Pull requests page a link in a PR's description opens in the page's own pane, whose Close returns
   to the PR it was read from; picking another PR (a row, a key, a stack's switch) starts over, so Close then closes the
   pane (`usePaneTrail`). A surface with no host at all falls back to the page.
 - **Reviews on the description** (invariants 384, 385; `shared/pr-review.ts`, `server/pr-review.ts`,
