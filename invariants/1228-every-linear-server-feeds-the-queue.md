@@ -44,7 +44,8 @@
    on purpose, and it writes no URL Linear hasn't confirmed. A link or key given on
    purpose is linked the same way at once or after it waited for Linear (`LinkedService.attempt`): never dropped for one seen
    in passing, the developer's last word stands, and an agent's link never replaces, renames or borrows the name of what
-   the developer linked, by link or by key, linked or waiting (`staysOver`, `waitsOn`). A link removes and keeps out only its own organization's issue (on a PR's page too), a Compass ask
+   the developer linked, by link or by key, linked or waiting (`staysOver`, `waitsOn`),
+   and calls that overlap on one workspace's key take turns. A link removes and keeps out only its own organization's issue (on a PR's page too), a Compass ask
    supersedes only an ask on the same organization's issue, and a PR's branch key opens an issue only when one
    organization can be meant. "Can be the same" (`mayBeSame`) is said of two mentions, never carried from one to a third:
    a mention with no link fits every organization, so a list is one organization's only when its links say so. A name or

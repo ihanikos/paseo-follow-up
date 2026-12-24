@@ -2510,3 +2510,57 @@ test("every-linear-server-feeds-the-queue: a link that is refused leaves everyth
     assert.deepEqual([ws.items.length, ws.excluded, ws.asked], missing ? [0, excluded, undefined] : [1, [], undefined]);
   }
 });
+
+/** `twoUp`, with acme-a's reads of ENG-42 held until `go`. `others`: whatever doesn't wait for them has had its time. */
+async function heldReads(t: TestContext) {
+  const w = await twoUp(t), held: (() => void)[] = [], { sources } = (w.s as unknown as { deps: { sources: { issue(key: string, url: string | null): Promise<unknown> } } }).deps, read = sources.issue; let holds = true;
+  sources.issue = async (key, url) => { if (holds && key === "ENG-42" && issueOrg(url) !== "acme-b") await new Promise<void>(r => held.push(r)); return read(key, url); };
+  const others = async () => { for (const n of [1, 2, 3]) await w.s.link(`ws-${n + 1}`, `ENG-${n}`, { origin: "manual", by: "developer" }); };
+  return { ...w, others, reading: () => until(() => held.length > 0), go: () => { holds = false; held.splice(0).forEach(r => r()); } };
+}
+test("every-linear-server-feeds-the-queue: link calls that overlap on one key end as one after the other", async t => {
+  // The first can't be checked and its read is slow; acme-b's comes meanwhile.
+  for (const [first, second, down, asked, linked, replies] of [
+    [true, true, true, ["manual acme-b"], ["manual acme-z"], [true, true]],
+    [false, true, true, ["manual acme-b"], ["registered acme-z"], [true, true]],
+    [true, true, false, undefined, ["manual acme-b"], [true, true]],
+    [true, false, false, undefined, ["manual acme-z"], [true, false]],
+  ] as const) {
+    const w = await heldReads(t); if (down) w.down.add("acme-b");
+    const a = w.add("acme-z", first); await w.reading();
+    const b = w.add("acme-b", second); await w.others(); w.go();
+    assert.deepEqual([(await a).ok, (await b).ok], replies);
+    const say = (i: { origin: string; url: string | null }) => `${i.origin} ${issueOrg(i.url)}`, ws = await w.ws();
+    assert.deepEqual([ws.asked?.map(say), ws.items.map(say)], [asked, linked]);
+    w.down.clear(); await w.s.drain();
+    assert.deepEqual((await w.ws()).items.map(say), [second ? "manual acme-b" : "manual acme-z"], "the developer's last word stands");
+  }
+  // One given while the drain reads what waited before it.
+  const slow = await heldReads(t); await slow.store.mutate(f => { f.workspaces["ws-1"] = { ...f.workspaces["ws-1"]!, asked: [{ key: "ENG-42", url: link("acme-z"), origin: "manual", by: "developer", why: null, title: null, at: "1", retryAt: null, failures: 0 }] }; });
+  slow.down.add("acme-b"); const drain = slow.s.drain(); await slow.reading();
+  const b = slow.add("acme-b"); await slow.others(); slow.go(); await drain;
+  assert.equal((await b as { pending?: boolean }).pending, true);
+  assert.deepEqual((await slow.ws()).asked?.map(a => issueOrg(a.url)), ["acme-b"], "it waits");
+});
+test("every-linear-server-feeds-the-queue: an issue removed while its link is read stays out", async t => {
+  const gone = await heldReads(t), late = gone.add("acme-a"); await gone.reading();
+  await gone.s.unlink("ws-1", "ENG-42", "developer", null); gone.go();
+  assert.deepEqual([(await late).ok, (await gone.ws()).items], [false, []]);
+});
+
+test("every-linear-server-feeds-the-queue: a slow read holds up its own key only, in the drain too", async t => {
+  const w = await heldReads(t), slow = w.add("acme-a"); await w.reading();
+  await w.store.mutate(f => { const asked = { url: null, origin: "manual" as const, by: "developer", why: null, title: null, at: "1", retryAt: null, failures: 0 }; f.workspaces["ws-1"]!.asked = [{ ...asked, key: "ENG-42" }, { ...asked, key: "ENG-7" }]; });
+  await w.s.drain();
+  assert.equal((await w.s.link("ws-1", "ENG-8", { origin: "manual", by: "developer" })).ok, true);
+  assert.equal((await w.s.link("ws-2", "ENG-9", { origin: "manual", by: "developer" })).ok, true);
+  assert.deepEqual((await w.ws()).items.map(i => i.key), ["ENG-7", "ENG-8"]);
+  w.go(); assert.equal((await slow).ok, true);
+});
+
+test("every-linear-server-feeds-the-queue: an agent is told that a removed issue the developer added back waits for Linear", async t => {
+  const w = await twoUp(t); await w.add("acme-a"); await w.s.unlink("ws-1", link("acme-a"), "developer", null);
+  const out = await w.add("acme-a", false); assert.ok(!out.ok && /was removed from this workspace/.test(out.reason));
+  w.down.add("acme-a"); await w.add("acme-a");
+  for (const ref of ["acme-a", "ENG-42"]) { const r = await w.add(ref, false); assert.ok(!r.ok && /the developer linked ENG-42 here, and it waits for Linear/.test(r.reason), ref); }
+});
