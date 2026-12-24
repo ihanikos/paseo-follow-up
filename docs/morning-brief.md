@@ -35,12 +35,20 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
     (`shared/nobody.ts`) settles that once for Needs you, New, Dispatch's `{why}` and the Since block. Undo brings back what that row's own Remove took (`compass.json` `removed`'s `by`). A
     tracker place's note is named by organization and key too, so it stays one note whatever else is in scope.
   - **One server fails:** the others refresh, and its issues stay as they were last read whole, never as "left". The
-    sweep says it is partial and names the server; Settings → Sources shows each server's own read. A server the host
-    stops listing is treated the same while it is still set up there (`SourceDirectory.configured`), also while a set MCP endpoint is down and
-    another host serves in its place (`fellBack`: that is an outage, never a switch turned off), for at most
-    `QUEUE.logDays` (one never read whole: from its first try, `since`). Turned off or removed, its issues go without a line each, and so do their changes and raises (one on an
+    sweep says it is partial and names the server; Settings → Sources shows each server's own read. A server that stops
+    being listed is one of three things (`sources[s].host`: what served it, `SourceDirectory.configured`):
+    - *off*: its switch in Settings → Sources, and nothing else, says so;
+    - *removed*: what served it says so. That is mcpproxy, whose own list answers without it (or has it disabled), or the
+      MCP endpoint taken out of Settings (unless mcpproxy has it);
+    - *no telling*: everything else. An endpoint that is down or names only what answers, a missing command, another host
+      serving in its place, and `claude mcp list`, which drops every claude.ai connector when it is offline or signed out.
+      It is treated as failed, for at most `QUEUE.logDays` (one never read whole: from its first try, `since`), and it
+      keeps its row in Settings → Sources, so it can be turned off.
+
+    Turned off or removed, its issues go without a line each, and so do their changes and raises (one on an
     issue another server lists stays, also when that one can't be read just now: the snapshot keeps who else lists it, `also`), in the first sweep that knows it is gone, also when the others fail or are cut off; with every server off, the queue is empty
-    and AI priority reads Linear as off (`SourceOffError`), not failed. One turned off in Sources is out of every reader's
+    and AI priority reads Linear as off (`SourceOffError`), not failed. A snapshot from before servers were kept is then
+    shown to nobody but stays in the file: it can't say there was no other server. One turned off in Sources is out of every reader's
     queue at once, before that sweep (`LinearQueue.shown`), and turned on again before it, it is back as it was. A server's first whole read is where its changes start, so its issues aren't
     all "new", and until then an issue its cut-off pages stop showing isn't "left".
   - **Renamed:** the developer's user id on a server says which account it is. A server that is gone and one that is

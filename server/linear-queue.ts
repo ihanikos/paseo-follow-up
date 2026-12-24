@@ -23,8 +23,10 @@ export type QueueReader = {
   servers?(): Promise<string[]>;
   /** The same as last found, asking the host nothing; empty before the first look. */
   found?(): string[];
-  /** Which of these are still set up on the host, connected or not. */
-  configured?(servers: readonly string[]): Promise<string[]>;
+  /** What serves them now. */
+  host?(): SourceHost | null;
+  /** Which of these nothing says were removed; `from`: what served each. */
+  configured?(servers: readonly string[], from: (server: string) => SourceHost): Promise<string[]>;
   queuePage(state: string, cursor: string | null, limit?: number, server?: string | null): Promise<{ issues: LinearIssue[]; next: string | null; readable: boolean; whole: boolean }>;
   leftIssue(key: string, server?: string | null): Promise<LinearIssue | null>;
   /** The developer's Linear user id on that server; read once, cached in the store. */
@@ -52,6 +54,7 @@ const RETRY_LIMITS = [10, 5] as const;
 /** How long `sweep_queue` and Sweep now wait for a sweep before answering "still sweeping". */
 export const SWEEP_WAIT_MS = 45_000;
 
+type SourceHost = QueueFile["sources"][string]["host"];
 /** One server's part of a sweep: what its pages held, and whether they were all read (`why` not). */
 type Walk = { server: string | null; issues: QueueIssue[]; whole: boolean; failed: boolean; why: string | null; pages: number; reads: number };
 const orgsOf = (list: readonly { url: string | null }[]) => new Set(list.flatMap(i => issueOrg(i.url) ?? []));
@@ -191,23 +194,25 @@ export class LinearQueue {
     const [settings, file] = await Promise.all([this.settings(), this.read()]);
     // One never read whole is counted from when it was first tried.
     const heard = (s: string) => started - Date.parse(file.sources[s].at ?? file.sources[s].since ?? "1970") <= QUEUE.logDays * 86_400_000;
-    let walks: Walk[] = [], down: string[] = [], gone: string[] = [], absent: string[] = [], none = false, unread = false, error: string | null = null, allowed: (server: string) => boolean = () => true;
+    let walks: Walk[] = [], down: string[] = [], gone: string[] = [], absent: string[] = [], host: SourceHost, none = false, unread = false, error: string | null = null, allowed: (server: string) => boolean = () => true;
     try {
       const named = await this.d.linear.servers?.();
+      host = this.d.linear.host?.() ?? undefined;
       allowed = await this.d.allowed?.() ?? allowed;
       const servers: (string | null)[] = named ? named.filter(allowed) : [null];
-      // A server read before that the host doesn't list now is down (its issues stay), unless it was turned off, removed
-      // from the host, or not heard from for as long as the log is kept.
+      // A server read before that isn't listed now is off (its switch), removed (what served it says so, `configured`) or,
+      // when nothing can tell, down: its issues stay until it is heard from, at most for as long as the log is kept.
       absent = Object.keys(file.sources).filter(s => !servers.includes(s));
       const off = gone = absent.filter(s => !allowed(s));
       const recent = absent.filter(s => !off.includes(s) && heard(s));
-      down = recent.length ? await this.d.linear.configured?.(recent) ?? recent : [];
+      down = recent.length ? await this.d.linear.configured?.(recent, s => file.sources[s].host) ?? recent : [];
       gone = absent.filter(s => !down.includes(s));
       // No server is left to answer for any issue: the queue empties, never yesterday's snapshot of what was turned off.
       unread = !servers.length && !down.length;
-      // With none named, a snapshot from before servers were kept is off when each one the host found is.
+      // A snapshot from before servers were kept is shown to nobody while each one the host found is off (`shown`), but
+      // it stays: nothing says there was no other.
       const found = Object.keys(file.sources).length ? [] : this.d.linear.found?.() ?? [], allOff = found.length > 0 && !found.some(allowed);
-      none = unread && (!!named!.length || !!absent.length || allOff);
+      none = unread && !!absent.length;
       if (unread) throw new Error(named!.length || off.length || allOff ? "Linear is turned off in Sources." : "Linear tools not found.");
       walks = await Promise.all(servers.map(s => this.walk(s, settings.states)));
     } catch (e) { error = whyFailed(e); }
@@ -275,7 +280,7 @@ export class LinearQueue {
         else {
           leave(f);
           // Not in a file from before servers were kept: its first whole read tells that by there being none.
-          if (Object.keys(file.sources).length) for (const w of walks) if (w.server) { f.sources[w.server] ??= { at: null, viewer: null, since: at }; delete f.sources[w.server].away; }
+          if (Object.keys(file.sources).length) for (const w of walks) if (w.server) { const { away: _, ...was } = f.sources[w.server] ?? { at: null, viewer: null, since: at }; f.sources[w.server] = { ...was, host }; }
         }
         f.last = { at, trigger, ok: false, complete: false, pages, reads, durationMs: this.now() - started, error, total: 0, sources };
       });
@@ -347,7 +352,7 @@ export class LinearQueue {
       for (const w of walks) {
         const viewer = viewers.get(w.server) ?? null;
         const read = w.whole ? at : readAt(w.server);
-        if (w.server) f.sources[w.server] = { at: read, viewer, ...(read ? {} : { since: file.sources[w.server]?.since ?? at }) }; else f.viewer = viewer;
+        if (w.server) f.sources[w.server] = { at: read, viewer, host, ...(read ? {} : { since: file.sources[w.server]?.since ?? at }) }; else f.viewer = viewer;
       }
       if (entries.length || f.log.some(e => started - Date.parse(e.at) > QUEUE.logDays * 86_400_000)) f.log = [...pruneLog(f.log, started), ...entries];
       f.dismissed = f.dismissed.filter(d => started - Date.parse(d.at) <= QUEUE.logDays * 86_400_000);

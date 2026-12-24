@@ -7,14 +7,18 @@
    whatever starts or retries an issue sends its link when it has one (`startOf`), and only a key typed into Dispatch
    reads the first server, as before. A name never depends on what else shares the key: a row's `ref` and a tracker
    note's are always the organization and key, so Remove, Undo and a re-read touch only their own issue. One server
-   that fails, is cut off or stops being listed while still set up (or while
-   the MCP endpoint that has it is down) keeps its last whole part while the others refresh:
+   that fails, is cut off or stops being listed with nothing to say why keeps its last whole part while the others refresh:
    its issues never read as left, the sweep says it is partial and names it, its row in Settings shows its own
    failure, the snapshot stays marked partial until a whole sweep, and opening the brief reads again once that
-   server's own last whole read is old, at most once in `QUEUE.retryMs` while it can't be read whole (with no snapshot yet, every open tries). A server turned
+   server's own last whole read is old, at most once in `QUEUE.retryMs` while it can't be read whole (with no snapshot yet, every open tries). Three things are told
+   apart. *Off* is its switch in Sources, nothing else. *Removed* is said by what served it: mcpproxy's own list answers
+   without it, or the MCP endpoint was taken out of Settings. Everything else is *no telling* (a missing command, an
+   endpoint that is down, another host serving in its place, `claude mcp list`, which drops every connector when offline
+   or signed out): the issues stay, for at most `QUEUE.logDays`, and the server keeps a row in Sources to turn it off. A server turned
    off or removed takes its issues along without a line each, and their changes and raises, whatever the other
    servers' reads came to, so turned on
-   again it brings back no old raise (every one off: an empty queue, never the old snapshot, and AI priority says off;
+   again it brings back no old raise (every one off: an empty queue, never the old snapshot, and AI priority says off; a snapshot from before servers were
+   kept is hidden then, not erased;
    a server turned off is out of every reader's queue at once, not at the next sweep),
    a server's first whole read is never news, and an issue leaves only when its own server was read to the end. A
    server under a new name on the same account (the developer's user id there) carries its issues on, also when its first read there fails;

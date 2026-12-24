@@ -674,7 +674,8 @@ export class Compass {
   async why(input: { workspace?: string; issue?: string; note?: string }): Promise<{ notes: unknown[]; needsYou: { suggested: boolean; urgent: boolean; why: string } }> {
     const [settings, file] = await Promise.all([this.settings(), this.d.store.read()]);
     const label = new Map([...settings.sources.map(s => [s.id, s.label] as const), [HAND_SOURCE, HAND_LABEL] as const]);
-    const key = input.issue && keyOfRef(input.issue).toUpperCase(), prefix = input.issue?.includes("/") ? input.issue.slice(0, input.issue.lastIndexOf("/")).toLowerCase() : null;
+    const ref = input.issue?.replace(/^https?:\/\/[^/]+\/([^/]+)\/issue\/([^/?#]+).*$/i, "$1/$2");
+    const key = ref && keyOfRef(ref).toUpperCase(), prefix = ref?.includes("/") ? ref.slice(0, ref.lastIndexOf("/")).toLowerCase() : null;
     // A ref is one organization's issue: another one's asks aren't about it; one that names only the key is.
     const fits = (url: string | null) => prefix === null || [null, prefix].includes(issueOrg(url));
     const notes = (file.notes as CompassNote[]).filter(n => n.state === "live" && (input.note ? n.id === input.note

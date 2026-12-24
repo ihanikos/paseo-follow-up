@@ -1,4 +1,4 @@
-import { applySourcesChange, briefSources, GITHUB_SOURCE, recipe, sourceId, sourcesLine, upstreamHealth, type BriefSource, type RecipeId, type SourceRead, type SourcesChange, type SourcesView, type Upstream } from "../shared/brief-sources";
+import { applySourcesChange, briefSources, GITHUB_SOURCE, recipe, sourceId, sourcesLine, upstreamHealth, type BriefSource, type RecipeId, type SourceRead, type SourcesChange, type Matched, type SourcesView, type Upstream } from "../shared/brief-sources";
 import { isGithubOff, type GithubOff } from "../shared/github-setup";
 import type { AskItem } from "../shared/ask";
 import type { AskPlan, AskResult } from "./ask";
@@ -104,7 +104,9 @@ export class BriefSources {
     const accounts = this.accounts;
     const [file, rank, sweep] = await Promise.all([this.d.store.read(), this.d.ranker().catch(() => null), this.d.sweep().catch(() => null)]);
     const discovery = this.d.tools.cached();
-    const matched = discovery?.matched ?? [];
+    // A Linear server whose issues the sweep still keeps though nothing lists it now has its row too: it can be turned off.
+    const unlisted = discovery ? Object.keys(sweep?.sources ?? {}).filter(s => !discovery.matched.some(m => m.server === s)) : [];
+    const matched: Matched[] = [...discovery?.matched ?? [], ...unlisted.map(server => ({ server, recipe: "linear" as const, roles: {}, readTools: 0 }))];
     const reads: Record<string, SourceRead | undefined> = {};
     const newer = (id: string, r: SourceRead | null | undefined) => { if (r && (!reads[id] || reads[id]!.at < r.at)) reads[id] = r; };
     // Each recipe's reads land on the server that served it: the first one that's on (Linear's sweep reads every one).
@@ -149,9 +151,9 @@ export class BriefSources {
     // The agent reader: a source is on only when the developer turned it on (nothing-runs-unset).
     const defaultOn = discovery?.host !== "agent" && recipe(id).defaultOn;
     const isOn = (server: string) => on[sourceId(server)] ?? defaultOn;
-    // An endpoint that is down turned nothing off: its servers keep its default while the agent reader serves in its
-    // place (which itself still reads only what was turned on).
-    const allowed = this.d.tools.fellBack() ? (server: string) => on[sourceId(server)] ?? recipe(id).defaultOn : isOn;
+    // A server is turned off only by its own switch, never by the agent reader serving in the place of an endpoint or an
+    // mcpproxy that is down (it still reads only what was turned on, `SourceDirectory.readable`).
+    const allowed = (server: string) => on[sourceId(server)] ?? recipe(id).defaultOn;
     // No server has it: "on" (the read itself reports there's nothing to read). One that's off everywhere: off.
     const servers = (discovery?.matched ?? []).filter(m => m.recipe === id);
     return { on: !servers.length ? defaultOn : servers.some(m => isOn(m.server)), allowed };

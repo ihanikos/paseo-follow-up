@@ -6,6 +6,7 @@ import { until } from "./support/until";
 import { LinearIssues } from "../server/linear-issues";
 import { LinearQueue, LinearQueueStore } from "../server/linear-queue";
 import { SourceDirectory, SourceOffError } from "../server/source-tools";
+import { AgentReader } from "../server/source-hosts";
 import { DispatchService } from "../server/dispatch";
 import { BriefSources } from "../server/brief-sources";
 import { MorningBriefStore } from "../server/morning-brief";
@@ -1670,6 +1671,7 @@ test("every-linear-server-feeds-the-queue: why an issue is suggested is told fro
   const { compass } = await compassOn(t, [ask("n-b", "acme-b")]);
   const why = async (issue: string) => { const r = await compass.why({ issue }); return [r.notes.length, r.needsYou.suggested]; };
   assert.deepEqual([await why("acme-a/ENG-42"), await why("ACME-B/eng-42"), await why("ENG-42")], [[0, false], [1, true], [1, true]]);
+  assert.deepEqual([await why("https://linear.app/acme-b/issue/ENG-42"), await why("https://linear.app/Acme-B/issue/eng-42/a-title?x=1"), await why("https://linear.app/acme-a/issue/ENG-42")], [[1, true], [1, true], [0, false]], "a link is its organization's issue");
   const { compass: bare } = await compassOn(t, [ask("n-chat", null)]);
   assert.equal((await bare.why({ issue: "acme-a/ENG-42" })).notes.length, 1, "one that names only a key is on each");
 });
@@ -1741,4 +1743,107 @@ for (const [how, error] of [["doesn't answer", { killed: true, signal: "SIGTERM"
   down = false; time.now += H; await tools.discover("always");
   assert.equal((await queue.sweep("manual")).complete, true);
   assert.deepEqual(await shown(), full);
+});
+
+// ---------- off, removed, or no telling ----------
+
+/** Two servers raised to Urgent, with the real gate, directory and agent reader; each host answers as `is` says. */
+async function hosts(t: TestContext, is: { proxy: string[] | "missing"; claude: string[] | "missing"; endpoint?: "up" | "dead" }, on: Record<string, boolean> = {}) {
+  const servers: Record<string, Server> = { "linear-a": { issues: [{ key: "ENG-1", org: "acme-a", priority: 4 }] }, "linear-b": { issues: [{ key: "OPS-1", org: "acme-b", priority: 4 }] } };
+  const host = proxy(servers), { store, time } = await setup(t, host), settings = testStore(MorningBriefStore, await tempDir(t, "linear-sources-hosts-"));
+  const missing = () => Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" });
+  const read = async (server: string, tool: string, args: object) => mcpproxyText(await host.run("mcpproxy", [`--tool-name=${server}:${tool}`, `--json_args=${JSON.stringify(args)}`]));
+  const listed = async (names: readonly string[]) => parseReadTools(await host.run("mcpproxy", ["tools"])).filter(x => names.includes(x.server));
+  const run = async (c: string, args: string[]) => {
+    const names = c === "claude" ? is.claude : c === "mcpproxy" ? is.proxy : "missing";
+    if (names === "missing") throw missing();
+    if (c === "claude") return names.map(n => `${n}: https://mcp.example/mcp - \u2714 Connected`).join("\n") || "No MCP servers configured. Use `claude mcp add` to add a server.";
+    if (args[0] === "upstream") return JSON.stringify(names.map(name => ({ name, enabled: true, connected: true, authenticated: true })));
+    const all = await host.run(c, args);
+    return args[0] === "tools" ? JSON.stringify((JSON.parse(all) as { server_name: string }[]).filter(x => names.includes(x.server_name))) : all;
+  };
+  const tools = new SourceDirectory(run, () => time.now);
+  const agent = new AgentReader({ run, now: () => time.now, harnesses: async () => new Set(["claude"]), store: { read: async () => ({ servers: {} }) }, wanted: async () => new Set(Object.entries((await settings.read()).sources.on).filter(([, v]) => v).map(([id]) => id.slice(4))) } as never);
+  Object.assign(agent, { tools: async () => listed((await agent.servers(true)).map(s => s.name)), read });
+  tools.useAgent(agent);
+  tools.useHttp({ endpoint: async () => is.endpoint ? { url: "http://127.0.0.1:1/mcp" } : null, tools: async () => { if (is.endpoint === "dead") throw new Error("connect ECONNREFUSED"); return listed(Object.keys(servers)); }, call: read } as never);
+  let queue: LinearQueue;
+  const sources = new BriefSources({ store: settings, tools, deviceZone: () => "UTC", now: () => time.now, ranker: async () => ({ lastRunAt: null, health: {}, errors: {} }), sweep: () => queue.lastSweep(), githubAccounts: async () => [], probe: async () => {} });
+  queue = new LinearQueue({ store, linear: new LinearIssues(tools, () => time.now), clock, now: () => time.now, allowed: async () => (await sources.gate("linear", { cachedOnly: true })).allowed });
+  const turn = (to: Record<string, boolean>) => settings.mutate(f => { for (const [s, v] of Object.entries(to)) f.sources.on[`mcp:${s}`] = v; });
+  const sweep = async () => { time.now += H; await tools.discover("always").catch(() => null); return queue.sweep("manual"); };
+  await turn(on);
+  await sweep();
+  for (const s of Object.values(servers)) s.issues[0]!.priority = 1;
+  await sweep();
+  /** Issues, changes and raises, as everyone reads them. */
+  const kept = async () => { const v = await queue.view({ since: null }); return [v.counts.all, v.changes.length, (await queue.needs()).raised.length]; };
+  assert.deepEqual(await kept(), [2, 2, 2]);
+  return { is, time, store, sources, queue, turn, sweep, kept };
+}
+const BOTH = ["linear-a", "linear-b"], ON = { "linear-a": true, "linear-b": true };
+
+for (const [what, is, on, away] of [
+  ["mcpproxy's command is missing, both switched on", { proxy: BOTH, claude: ["mcpproxy"] }, ON, { proxy: "missing" }],
+  ["mcpproxy's command is missing, no switch set", { proxy: BOTH, claude: ["mcpproxy"] }, {}, { proxy: "missing" }],
+  ["Claude Code's command is missing", { proxy: "missing", claude: BOTH }, ON, { claude: "missing" }],
+  ["Claude Code lists no connector (offline or signed out)", { proxy: "missing", claude: BOTH }, ON, { claude: [] }],
+  ["Claude Code lists one of two", { proxy: "missing", claude: BOTH }, ON, { claude: ["linear-a"] }],
+] as const) test(`every-linear-server-feeds-the-queue: ${what}: nothing says a server was removed, so the queue stays, for as long as the log is kept`, async t => {
+  const w = await hosts(t, is as never, on), before = { ...w.is };
+  Object.assign(w.is, away);
+  const r = await w.sweep();
+  assert.deepEqual([r.complete, r.off ?? false, await w.kept()], [false, false, [2, 2, 2]]);
+  Object.assign(w.is, before);
+  assert.equal((await w.sweep()).complete, true);
+  assert.deepEqual(await w.kept(), [2, 2, 2], "back as it was");
+  Object.assign(w.is, away); w.time.now += 15 * 24 * H; await w.sweep();
+  const left = Object.keys((await w.store.read()).sources);
+  assert.ok(!left.includes("linear-b"), "not heard from for longer than the log is kept");
+});
+
+test("every-linear-server-feeds-the-queue: a server no host lists keeps its row in Sources, and turned off there it leaves", async t => {
+  const w = await hosts(t, { proxy: "missing", claude: BOTH }, ON);
+  w.is.claude = ["linear-a"]; await w.sweep();
+  const row = (await w.sources.view()).sources.find(s => s.server === "linear-b");
+  assert.deepEqual([row?.recipe, row?.on, row?.canToggle, row?.health, row?.detail], ["linear", true, true, "failed", "Your MCP servers no longer list it."]);
+  await w.sources.set({ on: { "mcp:linear-b": false } });
+  assert.deepEqual(await w.kept(), [1, 1, 1], "at once");
+  await w.sweep(); await w.turn({ "linear-b": true });
+  assert.deepEqual(await w.kept(), [1, 1, 1], "gone, not hidden");
+  assert.ok(!(await w.sources.view()).sources.some(s => s.server === "linear-b"));
+});
+
+test("every-linear-server-feeds-the-queue: a server removed from the mcpproxy that served it leaves at the next sweep, also with a dead MCP endpoint set", async t => {
+  for (const endpoint of [undefined, "dead"] as const) {
+    const w = await hosts(t, { proxy: BOTH, claude: [], endpoint });
+    w.is.proxy = ["linear-a"];
+    assert.equal((await w.sweep()).complete, true);
+    assert.deepEqual(await w.kept(), [1, 1, 1], `endpoint: ${endpoint}`);
+  }
+});
+
+test("every-linear-server-feeds-the-queue: a server the MCP endpoint served is removed when the endpoint is, unless mcpproxy has it", async t => {
+  for (const [proxies, left] of [[[], 0], ["missing", 0], [["linear-a"], 1]] as const) {
+    const w = await hosts(t, { proxy: proxies as never, claude: [], endpoint: "up" });
+    w.is.endpoint = "dead"; await w.sweep();
+    assert.deepEqual(await w.kept(), [2, 2, 2], "down");
+    w.is.endpoint = undefined; await w.sweep();
+    assert.deepEqual(await w.kept(), [left, left, left], `mcpproxy: ${proxies}`);
+  }
+});
+
+test("every-linear-server-feeds-the-queue: a queue from before servers were kept stays while its one listed server is off, and shows again with the other", async t => {
+  const w = await hosts(t, { proxy: BOTH, claude: [] });
+  await w.store.mutate(f => { f.sources = {}; for (const i of [...f.sweeps.flatMap(s => Object.values(s.issues)), ...f.log]) delete (i as { source?: unknown }).source; });
+  await w.turn({ "linear-a": false }); w.is.proxy = ["linear-a"];
+  for (let n = 0; n < 2; n++) {
+    assert.equal((await w.sweep()).off, true);
+    assert.deepEqual(await w.kept(), [0, 0, 0], "off: shown to nobody");
+    await assert.rejects(w.queue.forRanker(), SourceOffError);
+  }
+  const f = await w.store.read();
+  assert.deepEqual([Object.keys(f.sweeps[0]!.issues).length, f.log.length], [2, 2], "but nothing says the other one is off too");
+  w.is.proxy = BOTH; await w.sweep();
+  assert.ok((await w.queue.needs()).raised.some(r => r.key === "OPS-1"));
 });
