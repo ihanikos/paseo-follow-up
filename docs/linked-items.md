@@ -64,10 +64,17 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
   and another organization's answer is never used. An item someone gave a link to says so (`byLink`). Without it (a key
   alone, read on the first server, and every item saved before `byLink`) the URL is only that server's answer, so it
   doesn't say whose issue the workspace has, and the item counts for every organization with that key
-  (`issueWorkspaces`, invariant 1228). A later link settles it: at once when it is the URL's organization, else after its
-  own check, and the item stands until then. A link an agent only mentions in prose (a weak sighting) never says whose a
-  key seen in the work is. One linked on purpose is changed only by linking it again (the Linked sheet
-  offers Add for the link). A workspace has one item a key: an issue that takes another organization's place starts
+  (`issueWorkspaces`, invariant 1228). One rule (`canSettle`) says what a link seen in passing may do to the
+  item with its key, on every path (a sighting, a check's answer, an update, Undo, a move from another host):
+  - an item someone gave a link to is that organization's: only a link given on purpose changes it;
+  - without one, a link settles it at once when it is the organization of the item's URL (Linear's own answer);
+  - when the item has no URL, or another organization's, Linear confirms the link first and the item stands until then.
+    Another organization's issue then takes the place of an item only found (`extracted`), never of one the developer or
+    an agent linked;
+  - a key alone, or a link an agent only mentions in prose (a weak sighting), says nothing.
+
+  A waiting link that has nothing left to say goes as soon as the item changes. An item linked on purpose is changed
+  only by linking it again (the Linked sheet offers Add for the link). A workspace has one item a key: an issue that takes another organization's place starts
   over (its own title, who and why). A spec that is another organization's issue than the item with its key is a row of
   its own, so both show; a row is told apart by its `itemRef`.
 - **Exclusions stick.** A removed key stays out against every origin; a removed link keeps out only its own
