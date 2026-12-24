@@ -683,24 +683,32 @@ test("D3: a listed parent takes its subagent's permission while Paseo's agent li
   shared.agentArchived("parent", at(1));
   assert.equal((await directory.agent("parent", "parent"))?.archivedAt, at(1), "an archive is known without the list");
 });
-test("D3: a subagent's permission and crash reach its parent while Paseo's agent list hangs", async () => {
-  let hangs = false;
-  const agents = [raw("parent", "shared"), raw("child", "shared", { "paseo.parent-agent-id": "parent" })];
-  const client = { fetchAgents: () => hangs ? never() : Promise.resolve({ entries: agents.map(agent => ({ agent })), pageInfo: { hasMore: false } }), fetchWorkspaces: async () => ({ entries: [], pageInfo: { hasMore: false } }), listProjects: async () => ({ projects: [] }), fetchAgent: never } as unknown as Daemon;
-  const connect: typeof withDaemon = async work => work(client);
-  const shared = new DaemonDirectory(connect);
-  const directory = daemonDirectory(shared, connect, undefined, 40);
-  const { inbox, done } = await service(await directory.agents(), { directory: { ...directory, serverId: async () => "host-b", tail: async () => [], turnItems: async () => [], turnStart: async () => [] } });
-  try {
-    await mark(inbox);
-    const child = { id: "child", workspaceId: "shared", parentAgentId: "parent" };
-    await inbox.turnStarted(child, "t1");
-    hangs = true; void shared.read({ fresh: true }).catch(() => undefined);
-    const late = new Promise(resolve => setTimeout(resolve, 1_000, "late"));
-    assert.notEqual(await Promise.race([inbox.permissionRequested(child, { id: "p", title: "Push?" }), late]), "late");
-    assert.notEqual(await Promise.race([inbox.closed(child), late]), "late");
-    assert.deepEqual(needs((await inbox.store.snapshot()).entries.parent), ["error", "permission"]);
-  } finally { await done(); }
+test("D3: a subagent's permission and crash reach its parent while Paseo's agent list hangs", async t => {
+  for (const row of ["open", "archived"]) await t.test(`the parent's row is ${row}`, async () => {
+    let hangs = false;
+    const agents = [raw("parent", "shared"), raw("child", "shared", { "paseo.parent-agent-id": "parent" })];
+    const client = { fetchAgents: () => hangs ? never() : Promise.resolve({ entries: agents.map(agent => ({ agent })), pageInfo: { hasMore: false } }), fetchWorkspaces: async () => ({ entries: [], pageInfo: { hasMore: false } }), listProjects: async () => ({ projects: [] }), fetchAgent: never } as unknown as Daemon;
+    const connect: typeof withDaemon = async work => work(client);
+    const shared = new DaemonDirectory(connect);
+    const directory = daemonDirectory(shared, connect, undefined, 40);
+    const { inbox, done } = await service(await directory.agents(), { directory: { ...directory, serverId: async () => "host-b", tail: async () => [], turnItems: async () => [], turnStart: async () => [] } });
+    try {
+      await mark(inbox);
+      const child = { id: "child", workspaceId: "shared", parentAgentId: "parent" };
+      await inbox.turnStarted(child, "t1");
+      if (row === "archived") { // Paseo has unarchived it since
+        await inbox.apply([{ agentId: "parent", event: { type: "crash", detail: "Failed" } }]);
+        await inbox.archived(["parent"]);
+        assert.equal(!!(await inbox.store.snapshot()).entries.parent.goneAt, true);
+      }
+      hangs = true; void shared.read({ fresh: true }).catch(() => undefined);
+      const late = new Promise(resolve => setTimeout(resolve, 1_000, "late"));
+      assert.notEqual(await Promise.race([inbox.permissionRequested(child, { id: "p", title: "Push?" }), late]), "late");
+      assert.notEqual(await Promise.race([inbox.closed(child), late]), "late");
+      const { parent } = (await inbox.store.snapshot()).entries;
+      assert.deepEqual([needs(parent), !!parent.goneAt], [["error", "permission"], false]);
+    } finally { await done(); }
+  });
 });
 test("D3: a subagent Paseo can't describe still raises its alert on its parent", async t => {
   for (const answer of ["an error", "nothing"]) await t.test(answer, async () => {
@@ -1163,6 +1171,21 @@ test("D3: a parent's archived row stays archived when its child's prompt was ans
       assert.deepEqual([during, !!e.goneAt, needs(e)], [null, true, ["finished"]]);
     } finally { await done(); }
   });
+});
+test("D3: a parent archived while its child's crash is raised keeps its archived row", async () => {
+  const main = agent({ id: "main" }), child = agent({ id: "child", parentAgentId: "main" });
+  let built = false, during: (() => Promise<void>) | null = null;
+  const now = async () => { const run = during; during = null; await run?.(); };
+  const { inbox, archive, done } = await unlisted([main, child], { briefs: { sink: async () => {}, pr: async () => null, call: async () => null, workspaceId: async () => { built = true; return "w1"; } },
+    directory: { agent: async id => { const read = { ...id === "main" ? main : child }; if (built && id === "main") await now(); return read; } } });
+  try {
+    await inbox.turnStarted(child, "t1");
+    built = false; during = () => archive("main");
+    await inbox.closed(child);
+    assert.equal(built, true);
+    await now(); // no read of the parent after its card was built: archived right after the alert
+    assert.equal(!!(await inbox.store.snapshot()).entries.main.goneAt, true);
+  } finally { await done(); }
 });
 test("D3: a subagent's end clears what its missed start would have, and keeps an open ask", async t => {
   const cards = { "an error card without its flag": [{ error: { message: "Failed" } }, false, "superseded"], "a pause card without its flag": [{ paused: { note: null, resetsAt: null } }, false, "superseded"],
