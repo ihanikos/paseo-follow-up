@@ -14,7 +14,7 @@
    apart. *Off* is its switch in Sources, nothing else. *Removed* is said by what served it: mcpproxy's own list answers
    without it, or the MCP endpoint was taken out of Settings. Everything else is *no telling* (a missing command, an
    endpoint that is down, another host serving in its place, `claude mcp list`, which drops every connector when offline
-   or signed out): the issues stay, for at most `QUEUE.logDays`, and the server keeps a row in Sources to turn it off. A server turned
+   or signed out): the issues stay, for at most `QUEUE.logDays` days with a sweep (a pause doesn't count), and the server keeps a row in Sources to turn it off. A server turned
    off or removed takes its issues along without a line each, and their changes and raises, whatever the other
    servers' reads came to, so turned on
    again it brings back no old raise (every one off: an empty queue, never the old snapshot, and AI priority says off; a snapshot from before servers were

@@ -1260,6 +1260,9 @@ test("every-linear-server-feeds-the-queue: an issue two connections list stays w
   }
 });
 
+/** A sweep on each of the next days. */
+const daily = async (time: { now: number }, days: number, sweep: () => Promise<unknown>) => { for (let d = 0; d < days; d++) { time.now += 24 * H; await sweep(); } };
+
 test("every-linear-server-feeds-the-queue: a server still set up but not heard from for as long as the log is kept leaves, also while the other fails", async t => {
   for (const fail of [false, true]) {
     const servers: Record<string, Server> = { "linear-a": { issues: [{ key: "ENG-1", org: "acme-a" }] }, "linear-b": { issues: [{ key: "OPS-1", org: "acme-b" }] } };
@@ -1269,9 +1272,9 @@ test("every-linear-server-feeds-the-queue: a server still set up but not heard f
     const keys = async () => (await queue.view({})).groups.flatMap(g => g.issues.map(i => i.key)).sort();
     await queue.sweep("morning");
     names = ["linear-b"]; servers["linear-b"]!.fail = fail;
-    time.now += (queueWords.QUEUE.logDays * 24 - 1) * H; await queue.sweep("manual");
+    await daily(time, queueWords.QUEUE.logDays, () => queue.sweep("manual"));
     assert.deepEqual(await keys(), ["ENG-1", "OPS-1"]);
-    time.now += 2 * H; await queue.sweep("manual");
+    await daily(time, 1, () => queue.sweep("manual"));
     assert.deepEqual(await keys(), ["OPS-1"]);
   }
 });
@@ -1313,8 +1316,8 @@ test("every-linear-server-feeds-the-queue: a server that was never read whole st
   assert.deepEqual([r.complete, r.error, "linear-b" in (await store.read()).sources], [false, "linear-b: Linear isn't connected.", true]);
   names = []; time.now += H;
   assert.deepEqual([(await queue.sweep("manual")).off, (await queue.view({})).counts.all], [false, 1], "set up but not answering is not off");
-  // Never read, it is counted from the first try, for as long as the log is kept.
-  names = ["linear-a"]; time.now += queueWords.QUEUE.logDays * 24 * H;
+  names = ["linear-a"]; await daily(time, queueWords.QUEUE.logDays - 1, () => queue.sweep("manual"));
+  assert.ok("linear-b" in (await store.read()).sources); time.now += 24 * H;
   assert.deepEqual([(await queue.sweep("manual")).complete, Object.keys((await store.read()).sources)], [true, ["linear-a"]]);
 });
 
@@ -1825,7 +1828,7 @@ for (const [what, is, on, away] of [
   Object.assign(w.is, before);
   assert.equal((await w.sweep()).complete, true);
   assert.deepEqual(await w.kept(), [2, 2, 2], "back as it was");
-  Object.assign(w.is, away); w.time.now += 15 * 24 * H; await w.sweep();
+  Object.assign(w.is, away); await daily(w.time, 15, w.sweep);
   const left = Object.keys((await w.store.read()).sources);
   assert.ok(!left.includes("linear-b"), "not heard from for longer than the log is kept");
 });
@@ -2592,12 +2595,29 @@ test("every-linear-server-feeds-the-queue: with no host to ask, a server not hea
   const reader = Object.assign(Object.create(linear), { servers: async () => { if (down) throw new Error("mcpproxy is down"); return linear.servers(); } }) as LinearIssues;
   const queue = new LinearQueue({ store, linear: reader, clock, now: () => time.now, allowed: async () => () => true });
   await queue.sweep("morning");
-  time.now += 10 * 24 * H; servers["linear-b"]!.fail = true; await queue.sweep("manual");
-  down = true; time.now += 5 * 24 * H;
-  const r = await queue.sweep("manual");
-  assert.deepEqual([r.off, r.error, (await queue.view({})).groups.flatMap(g => g.issues.map(i => i.key))], [false, "mcpproxy is down", ["ENG-1"]]);
-  time.now += 10 * 24 * H; await queue.sweep("manual");
+  // Named by the host, a server that fails is not silent.
+  servers["linear-b"]!.fail = true; await daily(time, 20, () => queue.sweep("manual"));
+  down = true; await daily(time, queueWords.QUEUE.logDays - 1, () => queue.sweep("manual"));
+  time.now += 24 * H; const r = await queue.sweep("manual");
+  assert.deepEqual([r.off, r.error, (await queue.view({})).counts.all], [false, "mcpproxy is down", 2]);
+  await daily(time, 1, () => queue.sweep("manual"));
   assert.deepEqual([(await queue.view({})).counts.all, Object.keys((await store.read()).sources)], [0, []]);
+  // Back, it starts afresh: nothing is news.
+  down = false; servers["linear-b"]!.fail = false; await daily(time, 1, () => queue.sweep("manual"));
+  assert.deepEqual([(await queue.view({})).counts.all, await seen(queue)], [2, []]);
+});
+
+for (const names of [["linear-a"], ["linear-a", "linear-b"]]) for (const how of ["no host answers", "the host doesn't list it"]) test(`${"every-linear-server-feeds-the-queue"}: after a long pause a first sweep in which ${how} loses nothing (${names.length} on)`, async t => {
+  const a: Raw = { key: "ENG-1", org: "acme-a", priority: 4 }, issues = [a, { key: "ENG-2", org: "acme-a" }], servers: Record<string, Server> = { "linear-a": { issues } };
+  if (names[1]) servers["linear-b"] = { issues: [{ key: "OPS-1", org: "acme-b" }] };
+  const { linear, store, time } = await setup(t, proxy(servers)); let away = false;
+  const reader = Object.assign(Object.create(linear), { servers: async () => { if (away && how.startsWith("no host")) throw new Error("mcpproxy is down"); return away ? names.slice(1) : names; }, configured: async (l: string[]) => l }) as LinearIssues;
+  const queue = new LinearQueue({ store, linear: reader, clock, now: () => time.now, allowed: async () => () => true }), all = names.length + 1;
+  await queue.sweep("morning");
+  // Asleep, only on now and then, or a clock that jumped: the days nobody asked don't count.
+  for (const days of [15, 40, 0]) { away = true; time.now += days * 24 * H; await queue.sweep("manual"); assert.equal((await queue.view({})).counts.all, all, `${days} days`); }
+  away = false; a.priority = 1; issues.push({ key: "ENG-3", org: "acme-a" }); time.now += H; await queue.sweep("manual");
+  assert.deepEqual([(await seen(queue)).map(([k, what]) => `${k} ${what}`).sort(), (await queue.needs()).raised.map(r => r.key)], [["ENG-1 raised", "ENG-3 new"], ["ENG-1"]]);
 });
 
 test("every-linear-server-feeds-the-queue: a new issue on a server read before is news, also when a new connection lists it first", async t => {
@@ -2620,6 +2640,16 @@ test("every-linear-server-feeds-the-queue: Remove on a raise of a server just tu
   await assert.rejects(queue.dismissRaise("acme-a/ENG-42", false), /already gone/);
   off = ""; assert.deepEqual((await queue.needs()).raised.map(r => r.key), ["ENG-42"]);
   await queue.dismissRaise("ENG-42", false); assert.deepEqual((await queue.needs()).raised, []);
+});
+
+test("every-linear-server-feeds-the-queue: an answer with no link is nobody's whose organization no server lists, also in a second workspace", async () => {
+  let f = emptyLinkedFile();
+  const store = { read: async () => f, mutate: async (fn: (d: ReturnType<typeof emptyLinkedFile>) => unknown) => { const c = structuredClone(f), r = fn(c); f = c; return r; } };
+  const service = new LinkedService({ store, now: () => TUE, sources: { teams: async () => ["ENG"], reads: async () => false, issue: async () => ({ title: "Another one", state: "Todo", url: null }) } } as never);
+  setTeams(f, ["ENG"], TUE);
+  ["acme-b", "acme-c", "acme-d"].forEach((org, i) => noteCandidate(f, `ws-${i}`, "ENG-42", TUE + i, true, link(org)));
+  await service.drain();
+  assert.deepEqual(Object.values(f.workspaces).map(w => [w.items.length, w.candidates.length]), [[0, 0], [0, 0], [0, 0]]);
 });
 
 test("every-linear-server-feeds-the-queue: one that waited behind a link Linear refuses is linked in the same try", async t => {

@@ -42,8 +42,8 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
       MCP endpoint taken out of Settings (unless mcpproxy has it);
     - *no telling*: everything else. An endpoint that is down or names only what answers, a missing command, another host
       serving in its place, and `claude mcp list`, which drops every claude.ai connector when it is offline or signed out.
-      It is treated as failed, for at most `QUEUE.logDays` (one never read whole: from its first try, `since`), and it
-      keeps its row in Settings → Sources, so it can be turned off, also when no host can be asked at all: the sweep then goes by the servers it knew and their switches, so one turned off leaves and every one off is off, not failed; one not heard from for `QUEUE.logDays` leaves then too.
+      It is treated as failed, for at most `QUEUE.logDays` days on which a sweep ran and no host named it (`silent`; a day nobody asked, asleep or off, doesn't count, and a host that names it starts the count again), and it
+      keeps its row in Settings → Sources, so it can be turned off, also when no host can be asked at all: the sweep then goes by the servers it knew and their switches, so one turned off leaves and every one off is off, not failed; the count goes on then too. Once every server has left, the next one starts afresh, with nothing called new.
 
     Turned off or removed, its issues go without a line each, and so do their changes and raises (one on an
     issue another server lists stays, also when that one can't be read just now: the snapshot keeps who else lists it, `also`), in the first sweep that knows it is gone, also when the others fail or are cut off; with every server off, the queue is empty

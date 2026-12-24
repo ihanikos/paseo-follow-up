@@ -196,19 +196,21 @@ export class LinearQueue {
     const started = this.now();
     const at = new Date(started).toISOString();
     const [settings, file] = await Promise.all([this.settings(), this.read()]);
-    // One never read whole is counted from when it was first tried.
-    const heard = (s: string) => started - Date.parse(file.sources[s].at ?? file.sources[s].since ?? "1970") <= QUEUE.logDays * 86_400_000;
-    let walks: Walk[] = [], down: string[] = [], gone: string[] = [], absent: string[] = [], host: SourceHost, none = false, unread = false, error: string | null = null, lost: { why: unknown } | null = null, foundOff = file.last?.off, allowed: (server: string) => boolean = () => true;
+    // The days a sweep ran and no host named it, this one too. Time in which nobody asked (asleep, off, a clock jump) is none.
+    const silent = (s: string) => { const n = file.sources[s].silent; return n ? n + Number(file.last?.at.slice(0, 10) !== at.slice(0, 10)) : 1; };
+    const heard = (s: string) => silent(s) <= QUEUE.logDays;
+    let walks: Walk[] = [], down: string[] = [], gone: string[] = [], absent: string[] = [], unnamed: string[] = [], host: SourceHost, none = false, unread = false, error: string | null = null, lost: { why: unknown } | null = null, foundOff = file.last?.off, allowed: (server: string) => boolean = () => true;
     try {
       allowed = await this.d.allowed?.() ?? allowed;
       // A host that can't say what it has leaves what was known and its switches: a server turned off is off all the same.
       let named: string[] | undefined;
       try { named = await this.d.linear.servers?.(); } catch (why) { lost = { why }; named = [...Object.keys(file.sources), ...this.d.linear.found?.() ?? [], ...file.last?.off ?? []]; }
+      unnamed = Object.keys(file.sources).filter(s => lost || !named?.includes(s));
       host = this.d.linear.host?.() ?? undefined;
       const servers: (string | null)[] = named ? named.filter(allowed) : [null];
       // A server read before that isn't listed now is off (its switch), removed (what served it says so, `configured`) or,
-      // when nothing can tell, down: its issues stay until it is heard from, at most for as long as the log is kept
-      // (also while no host can be asked).
+      // when nothing can tell, down: its issues stay until a host names it again, at most for `QUEUE.logDays` days with a
+      // sweep (also while no host can be asked).
       absent = Object.keys(file.sources).filter(s => !servers.includes(s) || lost && !heard(s));
       const off = gone = absent.filter(s => !allowed(s));
       const recent = absent.filter(s => !off.includes(s) && heard(s));
@@ -248,10 +250,10 @@ export class LinearQueue {
     const before = file.sweeps.find(s => s.complete) ?? current(file);
     const moved = new Map<string, string>();
     for (const s of absent) {
-      const me = file.sources[s].viewer, had = orgsOf(Object.values(before?.issues ?? {}).filter(i => i.source === s));
+      const { viewer: me, away } = file.sources[s], had = orgsOf(Object.values(before?.issues ?? {}).filter(i => i.source === s));
       const maybe = !allowed(s) ? [] : walks.filter(w => {
         const was = w.server ? file.sources[w.server] : null;
-        return w.server && !was?.at && (was?.since ?? at) >= (file.sources[s].away ?? at) && !(me && viewers.get(w.server));
+        return w.server && !was?.at && (!was || !!away && !!was.since && was.since >= away) && !(me && viewers.get(w.server));
       });
       const lists = (w: Walk) => [...orgsOf(w.issues)].some(o => had.has(o));
       const to = walks.find(w => w.server && me && viewers.get(w.server) === me)
@@ -281,6 +283,7 @@ export class LinearQueue {
     const here = (i: QueueIssue) => !i.source || !gone.includes(i.source);
     const prune = (s: Sweep): Sweep => ({ ...s, issues: Object.fromEntries(Object.entries(s.issues).map(([name, i]) => [name, rehomed(i)] as const).filter(([, i]) => here(i))) });
     const leave = (f: QueueFile) => {
+      for (const s of unnamed) if (f.sources[s]) f.sources[s].silent = silent(s);
       if (!absent.length) return;
       f.sweeps = f.sweeps.map(prune);
       f.log = logAfter(f.log.map(rehome), Object.values(before?.issues ?? {}), Object.values(current(f)?.issues ?? {}), s => gone.includes(s));
@@ -312,6 +315,8 @@ export class LinearQueue {
           leave(f);
           // Not in a file from before servers were kept: its first whole read tells that by there being none.
           if (Object.keys(file.sources).length) for (const w of walks) if (w.server) f.sources[w.server] = record(w);
+          // Every server left: the next one starts afresh, with nothing to call new.
+          if (gone.length && !Object.keys(f.sources).length) { f.sweeps = []; f.log = []; }
         }
         f.last = { at, trigger, ok: false, complete: false, pages, reads, durationMs: this.now() - started, error, total: 0, sources, ...(foundOff ? { off: foundOff } : {}) };
       });
