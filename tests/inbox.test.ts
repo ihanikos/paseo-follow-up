@@ -437,6 +437,13 @@ test("D3: a refresh starts no parent work for agents without a parent", async ()
   };
   assert.equal(await started(200), await started(2), "the number of agents without a parent adds nothing");
 });
+test("D3: a refresh looks up no parent for an archived child", async () => {
+  const { inbox, reads, done } = await slowParents([{ ...launched("old", "gone"), archivedAt: at(0) }, launched("child", "away")], async () => null);
+  try {
+    await inbox.refreshDirectory();
+    assert.deepEqual(reads, ["away"], "only the live child's parent is looked up");
+  } finally { await done(); }
+});
 test("D3: a refresh stops asking about parents that hang, keeps what it knew, and the next one asks about the rest", async () => {
   let hangs = false, directory: DaemonDirectory | null = null;
   const children = Array.from({ length: 40 }, (_, i) => launched(`child-${i}`, `parent-${i}`));
