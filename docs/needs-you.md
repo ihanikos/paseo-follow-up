@@ -73,7 +73,8 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   workspace sets the row's `goneAt`, which hides it and every later flag. Paseo unarchives an agent when it is prompted
   and sends no event, so the agent's own activity reopens the row (the `reopen` event, whatever the archive's age; a
   flag from before a 7-day keep that ran out goes): a turn start, a turn end once Paseo shows the agent unarchived (a
-  turn the archive itself ended leaves it archived), a `needs_you` call, and the engine reopening the workspace.
+  turn the archive itself ended leaves it archived), a `needs_you` call, and the engine reopening the workspace. A
+  subagent that raises an alert on it (a failure, a pause, a crash, a permission) reopens its parent's row too.
   `needs_you` from a workspace Paseo still has archived records the ask, reopens the row so the brief reaches Needs
   you, and says so in its `note` (`ARCHIVED_NEEDS_YOU_NOTE`).
 - **Briefs from closed agents** (`flagFate`, invariant `briefs-from-closed-agents`). Home decides at render, from facts
