@@ -61,6 +61,8 @@ export class LinearIssues {
   unrecognized(known: readonly string[]): Promise<string[]> { return this.tools.unrecognized("linear", known); }
   /** The Linear servers, turned on or not, as last found, asking the host nothing: a read of the queue never waits on one. */
   found(): string[] { return (this.tools.cached()?.matched ?? []).filter(m => m.recipe === "linear").map(m => m.server); }
+  /** The ones a sweep would read, as last found, asking the host nothing. */
+  lastServers(): Promise<string[]> { return this.tools.lastServers("linear"); }
   /** What serves them now. */
   host() { return this.tools.host(); }
   /** Which of these servers nothing says were removed (`SourceDirectory.configured`). */

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { finishedTask } from "./finished";
 import { obligationSchema, prObjectSchema, idSchema, textSchema, type Obligation, type State, type Workspace } from "./model";
-import { workspaceLinksSchema, type LinkedFile, type WorkspaceLinks } from "./linked";
+import { isExcluded, workspaceLinksSchema, type LinkedFile, type WorkspaceLinks } from "./linked";
 import { specSchema } from "./spec";
 import { lazySchema } from "./lazy-schema";
 
@@ -123,9 +123,9 @@ export function importWorkspace(state: State, input: ImportInput): Omit<ImportRe
 /** Adds the bundle's linked items (and removals the developer made) to the destination's linked file (a draft), skipping keys it has. */
 export function importLinks(linked: LinkedFile, workspaceId: string, bundle: WorkspaceBundle): number {
   const here = linked.workspaces[workspaceId] ?? { items: [], excluded: [], candidates: [] };
-  const known = new Set(here.items.map(i => i.key)), excludedKeys = new Set(here.excluded.map(e => e.key));
+  const known = new Set(here.items.map(i => i.key));
   const items = bundle.links.items.filter(i => !known.has(i.key));
-  const excluded = bundle.links.excluded.filter(e => !excludedKeys.has(e.key));
+  const excluded = bundle.links.excluded.filter(e => !isExcluded(here.excluded, e.key, e.url));
   if (items.length || excluded.length) linked.workspaces[workspaceId] = { ...here, items: [...here.items, ...items], excluded: [...here.excluded, ...excluded] };
   return items.length;
 }
