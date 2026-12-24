@@ -7,6 +7,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { testQueryClient } from "./support/query-client";
 import { act, create, createElement, theme, type Rendered, type TestNode } from "./support/render";
 import { pr, snapshot, workspace } from "./fixtures";
+import { until } from "./support/until";
 
 const { useState } = await import("react");
 const { KeyboardRoom } = await import("../client/keyboard");
@@ -210,7 +211,7 @@ test("a PR's details and comments go to the host whose workspace tracks it, else
 });
 
 /** Three hosts' copies: harbor is the Assistant's, kiln's workspace tracks #142 while `tracked`, slate is where the developer looks. */
-async function threeHosts(run: (t: { calls: string[]; down: Set<string>; known: Set<string>; drafts: Record<string, string[]>; tracked: { on: boolean }; error: { of: (host: string) => Error }; mount(merged: boolean): Promise<void>; send(c: { name: string }, input?: object): Promise<unknown> }) => Promise<void>) {
+async function threeHosts(run: (t: { calls: string[]; down: Set<string>; known: Set<string>; drafts: Record<string, string[]>; tracked: { on: boolean }; error: { of: (host: string) => Error }; mount(merged: boolean): Promise<import("../client/prs-fleet").PrsFleet | null>; send(c: { name: string }, input?: object): Promise<unknown> }) => Promise<void>) {
   const { registerSettingsCopy } = await import("../client/settings-host"), { usePrRpc, createPrsFleet, PrsFleetRouter } = await import("../client/prs-fleet");
   const { refHost } = await import("./support/native/plugin-client.mjs" as string);
   const calls: string[] = [], down = new Set<string>(), known = new Set(["harbor", "kiln", "slate"]), drafts: Record<string, string[]> = { harbor: [], kiln: [], slate: [] }, tracked = { on: true };
@@ -221,7 +222,7 @@ async function threeHosts(run: (t: { calls: string[]; down: Set<string>; known: 
     calls.push(`${host}:${contract.name}`);
     if (contract.name === prReviewActRpc.name && input.op === "submit") drafts[host] = [];
     const review = { key: "", summary: "", head: "", onGithub: 0, comments: drafts[host]!.map(id => ({ id })) };
-    return contract.name === prReviewRpc.name ? review : contract.name === prReviewActRpc.name ? { review } : { from: host };
+    return contract.name === prReviewRpc.name ? review : contract.name === prReviewActRpc.name ? { review } : contract.name === prDetailRpc.name ? { key: "example/app#142", body: "Retries each delivery.", images: {}, threads: [], threadsTotal: 0, threadsCursor: null, files: [], filesTotal: 0, filesCursor: null, assignees: [], linked: [], checks: [], checksTotal: 0, mine: false } : { from: host };
   };
   const copies = ["harbor", "kiln", "slate"].map(host => ({ host, workspaceIds: () => [], subscribe: () => () => undefined, knownHost: () => known.has(host) ? host : null, open: () => undefined, tracksPr: (k: string) => host === "kiln" && tracked.on && k === "example/app#142", rpc: answer(host) }));
   const registered = copies.map(c => registerSettingsCopy(c as never)), reply = rpc.reply;
@@ -236,6 +237,7 @@ async function threeHosts(run: (t: { calls: string[]; down: Set<string>; known: 
     const fleet = merged ? createPrsFleet(["harbor", "kiln", "slate"].filter(h => !down.has(h)).map(h => ({ hostId: h, rpc: copies.find(c => c.knownHost() === h || c.host === h)!.rpc as never })), () => "harbor") : null;
     await fleet?.read({});
     await act(async () => { create(createElement(PrsFleetRouter, { fleet, children: createElement(Calls, null) })); });
+    return fleet;
   };
   try { await run({ calls, down, known, drafts, tracked, error, mount, send: (c, input = {}) => sends.get(c.name)!(c === prImageRpc ? { url: "https://example.com/a.png" } : { key: "example/app#142", ...input }) }); }
   finally { rpc.reply = reply; registered.forEach(r => r.remove()); resetAssistantHost(); refHost.set({ hosts: [], workspaces: [], titles: {} }); choose(true); }
@@ -255,9 +257,10 @@ test("every call about a PR is answered while any host is up, and an unsent revi
       await t.mount(merged);
       const preferred = tracked && ownerUp ? "kiln" : leadUp ? "harbor" : null;
       const at = async (c: { name: string }, input?: object) => { t.calls.length = 0; await t.send(c, input); assert.equal(t.calls.length, 1, `${row}: once`); return t.calls[0]!.split(":")[0]!; };
-      for (const c of free) { const host = await at(c, { action: "reply" }); if (placed && preferred) assert.equal(host, preferred, `${row}: ${c.name}`); else assert.ok(!t.down.has(host), `${row}: ${c.name}`); }
+      for (const c of free) { const host = await at(c, { action: "reply" }); if (merged) continue; if (placed && preferred) assert.equal(host, preferred, `${row}: ${c.name}`); else assert.ok(!t.down.has(host), `${row}: ${c.name}`); }
       // Main: the merged page's owner (the tracking host it lists, else the Assistant's, else the first), elsewhere the view's own host.
       const main = !merged ? "slate" : preferred ?? (ownerUp ? "kiln" : "slate");
+      if (merged) for (const c of free) assert.equal(await at(c, { action: "reply" }), main, `${row}: ${c.name}, as the review`);
       assert.equal(await at(prReviewRpc), main, row);
       for (const op of ["add", "summary", "submit"]) assert.equal(await at(prReviewActRpc, { op, event: "approve" }), main, `${row}: ${op}`);
     });
@@ -275,6 +278,31 @@ test("comments written in a view stay in its box and go with its review, whichev
     assert.deepEqual(await shown(), ["c1", "c2"]);
     t.calls.length = 0; await t.send(prReviewActRpc, { op: "submit", event: "approve", shown: ["c1", "c2"] });
     assert.deepEqual(t.calls, [`slate:${prReviewActRpc.name}`]); assert.deepEqual(t.drafts.slate, []);
+  });
+});
+
+test("on the merged page, and in a panel opened from it, a PR's words and its review are asked of the page's one owner", async () => {
+  const { PrsFleetRouter } = await import("../client/prs-fleet");
+  await threeHosts(async t => {
+    // The page's list said kiln tracks the PR; kiln's own copy no longer does, so away from the page it is harbor's.
+    const fleet = await t.mount(true); t.tracked.on = false;
+    for (const c of [prDetailRpc, prPatchRpc, prImageRpc, prThreadRpc, prReviewRpc, prReviewActRpc]) { t.calls.length = 0; await t.send(c, { action: "reply", op: "add" }); assert.deepEqual(t.calls, [`kiln:${c.name}`]); }
+    // As index.client.tsx draws the page: the router around its room, whose panel a link on the page opens.
+    const page = createElement("Pressable", { accessibilityLabel: "a row in Stats", onPress: () => link.pressLink(URL_OF(142), () => undefined) });
+    let r!: Rendered; choose(true); t.calls.length = 0;
+    await act(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(PrsFleetRouter, { fleet, children: createElement(KeyboardRoom, { compact: false, theme } as never, page) }))); });
+    await press(named(r.root, /a row in Stats/), "a PR link on the page");
+    assert.equal(panels(r).length, 1);
+    const asked = (name: string) => t.calls.filter(c => c.endsWith(`:${name}`));
+    await act(() => until(() => asked(prReviewRpc.name).length > 0 && asked(prDetailRpc.name).length > 0));
+    assert.deepEqual([...new Set(t.calls)].sort(), [`kiln:${prDetailRpc.name}`, `kiln:${prReviewRpc.name}`].sort());
+    await act(async () => { r.unmount(); });
+  });
+  // A listed host that never got a call that stores nothing passes it to the page's own; a review waits for its host.
+  await threeHosts(async t => {
+    await t.mount(true); t.down.add("kiln"); t.calls.length = 0;
+    await t.send(prThreadRpc, { action: "reply" }); assert.deepEqual(t.calls, [`slate:${prThreadRpc.name}`]);
+    await assert.rejects(t.send(prReviewRpc)); assert.equal(t.calls.length, 1);
   });
 });
 
