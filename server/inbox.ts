@@ -614,8 +614,9 @@ export class Inbox {
     return { parent: undefined, kind: "delegated" as const };
   }
 
-  /** Same-workspace children roll up to their live parent. Other workspaces and other hosts delegate. `alerts`: false
-   * when the caller raises nothing on the root, so its archived row stays archived with what it held. */
+  /** Same-workspace children roll up to their live parent. Other workspaces and other hosts delegate. `alerts`: whether
+   * the caller is about to raise something on the root (a failure, a pause, a crash, a permission), which reopens its
+   * archived row. Without that (a start, a routine finish, a cancel, an answer) the row stays archived with what it held. */
   async root(agent: InboxAgent, alerts = true): Promise<Root> {
     let current = agent;
     let subagent: AgentInfo | null = null;
@@ -675,7 +676,7 @@ export class Inbox {
     this.live.add(agent.id);
     // A turn runs only once Paseo has unarchived the agent, so its start reopens an archived row (shared/reopen.ts).
     await this.apply(await this.reopening(agent.id, true));
-    const root = await this.root(current);
+    const root = await this.root(current, false);
     if (root.subagent) {
       // A finish left on its own entry (its parent resolved late, or its ask was answered since) is over: the parent
       // reports from here on. An outlived failure's card closes, as on any turn start, even when its flag went before.
@@ -759,7 +760,7 @@ export class Inbox {
     // A turn whose start this worker missed (a reload) still reopens the row, once Paseo shows the agent unarchived:
     // a turn the archive itself ended leaves it archived.
     await this.apply(await this.reopening(agent.id, false, true));
-    const root = await this.root(current);
+    const root = await this.root(current, outcome.kind === "failed" && !endsOnStoppedPrompt(outcome));
     // a-stopped-prompt-is-not-a-failed-turn: the error is about an earlier message, and this agent's turn goes on. No
     // flag, no card and no "Earlier ask" line; a message that never ran has its own row (server/stopped-prompts.ts).
     if (endsOnStoppedPrompt(outcome)) {
