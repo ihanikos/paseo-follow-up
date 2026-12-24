@@ -185,6 +185,8 @@ export const queueFileSchema = lazySchema(() => z.object({
     durationMs: z.number(), error: z.string().nullable(), total: z.number().int(),
     /** Each Linear server's own outcome (a server cut off part way is ok, as a partial sweep is). */
     sources: z.record(z.string(), z.object({ ok: z.boolean(), error: z.string().nullable() })).optional(),
+    /** Every Linear server found, when each was off and the file names none (one from before servers were kept). */
+    off: z.array(z.string()).optional(),
   }).nullable(),
   /**
    * a-change-is-against-what-you-last-saw: when the developer last opened the brief (`at`), and the open before this
@@ -195,7 +197,7 @@ export const queueFileSchema = lazySchema(() => z.object({
   morningDay: z.string().nullable(),
   /** The developer's Linear user id in a file from before several servers were read; `sources` has each one's now. */
   viewer: z.string().nullable().default(null),
-  /** Each Linear server read: when it was last read whole (`since`: when it was first tried, until then; `away`: the first sweep the host didn't list it in, until it does again; `host`: what last served a read of it, whose word it takes to say it was removed), and the developer's user id there (`get_user me`, read once). */
+  /** Each Linear server read: when it was last read whole (`since`: when it was first tried, until then; `away`: the first sweep the host didn't list it in, until it does again; `host`: what last served a read of it, or lists it until one is, whose word it takes to say it was removed), and the developer's user id there (`get_user me`, read once). */
   sources: z.record(z.string(), z.object({ at: z.string().nullable(), viewer: z.string().nullable(), since: z.string().optional(), away: z.string().optional(), host: z.enum(["http", "mcpproxy", "agent"]).optional() })).default({}),
   /**
    * Raised-issue Needs-you items the developer dismissed (decision Q8): the issue's key and the raise's sweep time, so

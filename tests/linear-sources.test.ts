@@ -1856,16 +1856,27 @@ test("every-linear-server-feeds-the-queue: a queue from before servers were kept
   assert.ok((await w.queue.needs()).raised.some(r => r.key === "OPS-1"));
 });
 
-test("every-linear-server-feeds-the-queue: a queue from before servers were kept stays hidden after a restart while Linear is off, and asks no host when nothing is", async t => {
+test("every-linear-server-feeds-the-queue: a queue from before servers were kept stays hidden after a restart while Linear is off, also when no host lists it any more, and no read waits on a host", async t => {
   const w = await hosts(t, { proxy: BOTH, claude: [] });
   await w.store.mutate(f => { f.sources = {}; for (const i of [...f.sweeps.flatMap(s => Object.values(s.issues)), ...f.log]) delete (i as { source?: unknown }).source; });
-  w.restart();
-  assert.deepEqual([await w.kept(), w.reads()], [[2, 2, 2], 0], "nothing is off: no host is asked to show it");
   await w.turn({ "linear-a": false, "linear-b": false });
-  assert.deepEqual(await w.kept(), [0, 0, 0], "before any sweep");
   await w.sweep(); w.restart();
-  assert.deepEqual(await w.kept(), [0, 0, 0], "after a restart, before any discovery");
-  assert.equal((await w.queue.needs()).raised.length, 0);
+  assert.deepEqual([await w.kept(), w.reads()], [[0, 0, 0], 0], "after a restart, asking no host");
+  w.is.proxy = [];
+  for (let n = 0; n < 2; n++) { await w.sweep(); assert.deepEqual(await w.kept(), [0, 0, 0], "the host lists neither"); w.restart(); assert.deepEqual(await w.kept(), [0, 0, 0]); }
+  await w.turn({ "linear-a": true });
+  assert.deepEqual(await w.kept(), [2, 2, 2], "on again");
+});
+
+test("every-linear-server-feeds-the-queue: a server that never answered leaves with the mcpproxy that listed it", async t => {
+  const w = await hosts(t, { proxy: BOTH, claude: [] });
+  w.is.proxy = ["linear-a"]; await w.sweep();
+  for (const fails of [["linear-b"], BOTH]) {
+    Object.assign(w.is, { proxy: BOTH, fails }); await w.sweep(); await w.sweep();
+    Object.assign(w.is, { proxy: ["linear-a"], fails: [] });
+    assert.equal((await w.sweep()).complete, true);
+    assert.deepEqual(await w.kept(), [1, 1, 1]);
+  }
 });
 
 test("every-linear-server-feeds-the-queue: with no switch set, a server nothing lists reads on in Sources, as its issues show, and one switch removes it", async t => {

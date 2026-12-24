@@ -48,8 +48,9 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
     Turned off or removed, its issues go without a line each, and so do their changes and raises (one on an
     issue another server lists stays, also when that one can't be read just now: the snapshot keeps who else lists it, `also`), in the first sweep that knows it is gone, also when the others fail or are cut off; with every server off, the queue is empty
     and AI priority reads Linear as off (`SourceOffError`), not failed. A snapshot from before servers were kept is then
-    shown to nobody but stays in the file: it can't say there was no other server. A read of
-    one asks the host which servers it has when nothing has yet (after a restart), only when some source is turned off. One turned off in Sources is out of every reader's
+    shown to nobody but stays in the file: it can't say there was no other server. The
+    sweep that finds every server off names them (`last.off`), so it stays hidden after a restart, also when no host lists
+    them any more: a read of the queue never waits on a host. One turned off in Sources is out of every reader's
     queue at once, before that sweep (`LinearQueue.shown`), and turned on again before it, it is back as it was. A server's first whole read is where its changes start, so its issues aren't
     all "new", and until then an issue its cut-off pages stop showing isn't "left".
   - **Renamed:** the developer's user id on a server says which account it is. A server that is gone and one that is

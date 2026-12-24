@@ -21,8 +21,8 @@ export class LinearQueueStore extends JsonFileStore<QueueFile> {
 export type QueueReader = {
   /** Every Linear server the host has, by name. Absent: one, unnamed. */
   servers?(): Promise<string[]>;
-  /** The same, turned on or not, as last found (the host is asked when nothing was yet); empty when it can't say. */
-  found?(): Promise<string[]>;
+  /** The same, turned on or not, as last found, asking the host nothing; empty before the first look. */
+  found?(): string[];
   /** What serves them now. */
   host?(): SourceHost | null;
   /** Which of these nothing says were removed; `from`: what served each. */
@@ -113,10 +113,10 @@ export class LinearQueue {
    */
   private async shown(): Promise<QueueFile> {
     const [file, allowed] = await Promise.all([this.read(), this.d.allowed?.()]);
-    if (!allowed) return file;
-    // One from before servers were kept names none: whether any is on is then the host's to say.
-    const kept = Object.keys(file.sources), known = kept.length || !file.sweeps.length ? kept : await this.d.linear.found?.() ?? [];
-    if (known.every(allowed)) return file;
+    // One from before servers were kept names none: whether any is on is said by what was found, else by the last sweep
+    // that found every one off. No host is asked: Home reads this.
+    const known = [Object.keys(file.sources), this.d.linear.found?.() ?? [], file.last?.off ?? []].find(names => names.length) ?? [];
+    if (!allowed || known.every(allowed)) return file;
     if (!known.some(allowed)) return { ...file, sweeps: [], log: [] };
     const sweeps = file.sweeps.map(s => ({ ...s, issues: Object.fromEntries(Object.entries(s.issues).flatMap(([name, i]) => {
       const source = i.source && [i.source, ...i.also ?? []].find(allowed);
@@ -195,7 +195,7 @@ export class LinearQueue {
     const [settings, file] = await Promise.all([this.settings(), this.read()]);
     // One never read whole is counted from when it was first tried.
     const heard = (s: string) => started - Date.parse(file.sources[s].at ?? file.sources[s].since ?? "1970") <= QUEUE.logDays * 86_400_000;
-    let walks: Walk[] = [], down: string[] = [], gone: string[] = [], absent: string[] = [], host: SourceHost, none = false, unread = false, error: string | null = null, allowed: (server: string) => boolean = () => true;
+    let walks: Walk[] = [], down: string[] = [], gone: string[] = [], absent: string[] = [], host: SourceHost, none = false, unread = false, error: string | null = null, foundOff = file.last?.off, allowed: (server: string) => boolean = () => true;
     try {
       const named = await this.d.linear.servers?.();
       host = this.d.linear.host?.() ?? undefined;
@@ -212,13 +212,19 @@ export class LinearQueue {
       unread = !servers.length && !down.length;
       // A snapshot from before servers were kept is shown to nobody while each one the host found is off (`shown`), but
       // it stays: nothing says there was no other.
-      const found = Object.keys(file.sources).length ? [] : await this.d.linear.found?.() ?? [], allOff = found.length > 0 && !found.some(allowed);
+      const found = Object.keys(file.sources).length ? [] : this.d.linear.found?.() ?? [], allOff = found.length > 0 && !found.some(allowed);
+      if (found.length) foundOff = allOff ? found : undefined;
       none = unread && !!absent.length;
       if (unread) throw new Error(named!.length || off.length || allOff ? "Linear is turned off in Sources." : "Linear tools not found.");
       walks = await Promise.all(servers.map(s => this.walk(s, settings.states)));
       // Another host took over part way: which one served a read isn't known, so each server keeps what it had.
       if (this.d.linear.host?.() !== host) host = undefined;
     } catch (e) { error = whyFailed(e); }
+    // What served a server is what last read it; one with nothing read yet is only its lister's to call removed.
+    const servedBy = (w: Walk): SourceHost => {
+      const was = file.sources[w.server!];
+      return (!w.failed || !was?.at && !Object.values(current(file)?.issues ?? {}).some(i => i.source === w.server)) && host || was?.host;
+    };
     let reads = walks.reduce((n, w) => n + w.reads, 0);
     // The developer's Linear id on each server, read once and cached: lookups compare it with an issue's assignee, and the
     // queue screen with each issue's creator ("opened by you"). It is also which account a connection is.
@@ -283,9 +289,9 @@ export class LinearQueue {
         else {
           leave(f);
           // Not in a file from before servers were kept: its first whole read tells that by there being none.
-          if (Object.keys(file.sources).length) for (const w of walks) if (w.server) { f.sources[w.server] ??= { at: null, viewer: null, since: at }; delete f.sources[w.server].away; }
+          if (Object.keys(file.sources).length) for (const w of walks) if (w.server) { const { away: _, ...was } = f.sources[w.server] ?? { at: null, viewer: null, since: at }; f.sources[w.server] = { ...was, host: servedBy(w) }; }
         }
-        f.last = { at, trigger, ok: false, complete: false, pages, reads, durationMs: this.now() - started, error, total: 0, sources };
+        f.last = { at, trigger, ok: false, complete: false, pages, reads, durationMs: this.now() - started, error, total: 0, sources, ...(foundOff ? { off: foundOff } : {}) };
       });
       this.d.log?.(`[follow-up] linear queue: sweep failed: ${error}`);
       return { ok: false, complete: false, total: 0, pages, reads, changes: 0, error, durationMs: this.now() - started, trigger, off: unread, sources };
@@ -355,7 +361,7 @@ export class LinearQueue {
       for (const w of walks) {
         const viewer = viewers.get(w.server) ?? null;
         const read = w.whole ? at : readAt(w.server);
-        if (w.server) f.sources[w.server] = { at: read, viewer, host: !w.failed && host || file.sources[w.server]?.host, ...(read ? {} : { since: file.sources[w.server]?.since ?? at }) }; else f.viewer = viewer;
+        if (w.server) f.sources[w.server] = { at: read, viewer, host: servedBy(w), ...(read ? {} : { since: file.sources[w.server]?.since ?? at }) }; else f.viewer = viewer;
       }
       if (entries.length || f.log.some(e => started - Date.parse(e.at) > QUEUE.logDays * 86_400_000)) f.log = [...pruneLog(f.log, started), ...entries];
       f.dismissed = f.dismissed.filter(d => started - Date.parse(d.at) <= QUEUE.logDays * 86_400_000);

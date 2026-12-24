@@ -154,8 +154,7 @@ export class BriefSources {
     const isOn = (server: string) => on[sourceId(server)] ?? defaultOn;
     // A server is turned off only by its own switch, never by the agent reader serving in the place of an endpoint or an
     // mcpproxy that is down (it still reads only what was turned on, `SourceDirectory.readable`).
-    // Nothing turned off: no server needs asking about.
-    const allowed = recipe(id).defaultOn && !Object.values(on).includes(false) ? undefined : (server: string) => on[sourceId(server)] ?? recipe(id).defaultOn;
+    const allowed = (server: string) => on[sourceId(server)] ?? recipe(id).defaultOn;
     // No server has it: "on" (the read itself reports there's nothing to read). One that's off everywhere: off.
     const servers = (discovery?.matched ?? []).filter(m => m.recipe === id);
     return { on: !servers.length ? defaultOn : servers.some(m => isOn(m.server)), allowed };
