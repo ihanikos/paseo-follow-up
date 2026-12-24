@@ -2,6 +2,7 @@ import { z } from "zod";
 import { PRIORITY_NAMES, type LinearIssue } from "./linear-issues";
 import { WEEKDAYS, defaultWorkdays, type Weekday } from "./workweek";
 import { lazySchema } from "./lazy-schema";
+import { answersLink, issueOrg, mayBeSame } from "./issue-workspace";
 
 export { WEEKDAYS, defaultWorkdays, type Weekday };
 
@@ -87,18 +88,64 @@ export const queueIssueSchema = lazySchema(() => z.object({
   createdAt: z.string().max(40).nullable().default(null),
   creator: z.string().max(200).nullable().default(null),
   creatorId: z.string().max(100).nullable().default(null),
+  /** The Linear server that listed it: where its lookups go. Absent in a snapshot from before several were read. */
+  source: z.string().max(200).nullable().optional(),
+  /** The other servers that list it (two connections to one organization): it stays while one of them does. */
+  also: z.array(z.string().max(200)).optional(),
 }));
 export type QueueIssue = z.infer<typeof queueIssueSchema>;
 
-export function toQueueIssue(i: LinearIssue): QueueIssue {
+export function toQueueIssue(i: LinearIssue, source: string | null = null): QueueIssue {
   return { key: i.key, title: i.title, priority: i.priority?.value ?? 0, state: i.state, stateType: i.stateType, due: i.due, team: i.team, project: i.project, milestone: i.milestone, url: i.url, updatedAt: i.updatedAt,
-    createdAt: i.createdAt, creator: i.creator, creatorId: i.creatorId };
+    createdAt: i.createdAt, creator: i.creator, creatorId: i.creatorId, ...(source ? { source } : {}) };
 }
 
-/** One sweep: when, whether it read every page (`complete`), and the issues by key. */
+type Identified = { key: string; url: string | null; source?: string | null };
+export { answersLink, issueOrg, mayBeSame };
+/**
+ * Which issue it is, whichever server listed it: `<organization>/<key>`. Two connections to one organization give one
+ * issue; two organizations' ENG-42 are two. An issue with no link is told apart by its server.
+ */
+export const issueId = (i: Identified): string => `${issueOrg(i.url) ?? i.source ?? ""}/${i.key.toUpperCase()}`;
+/** The key in an `issueId` (a server's name can hold spaces and slashes), or the key itself. */
+export const keyOfRef = (ref: string): string => ofRepo(ref) ? ref.replace(/^\//, "") : ref.slice(ref.lastIndexOf("/") + 1);
+/** What names the organization in a ref (lower case; "" when nothing does), or null for a bare key. */
+export const orgOfRef = (ref: string): string | null => ofRepo(ref) || !ref.includes("/") ? null : ref.slice(0, ref.lastIndexOf("/")).toLowerCase();
+/** A repository's issue (`owner/repo#42`): the slash is its key's own, and names no Linear organization. */
+const ofRepo = (ref: string) => /[#!]\d+$/.test(ref);
+/** Whether two names (`issueId`s, or bare keys) are one: what someone typed or sent back is the same name in any case. */
+export const sameRef = (a: string | null | undefined, b: string): boolean => a?.toUpperCase() === b.toUpperCase();
+/** The link to the issue with this key in a text, if it has one: which organization's it is. */
+export const issueUrlIn = (text: string, key: string): string | null =>
+  text.match(/https?:\/\/[^/\s]+\/[^/\s]+\/issue\/[A-Za-z0-9]+-\d+/gi)?.find(u => u.toUpperCase().endsWith(`/${key.toUpperCase()}`)) ?? null;
+/**
+ * What Dispatch takes to start it: its own link, which names its organization. A bare key is read from the first Linear
+ * server, so it stands only for an issue with no link.
+ */
+export const startOf = (i: { key: string; url: string | null }): string => issueOrg(i.url) ? i.url! : i.key;
+/** How to name each of these where a key alone must do: the key, or its `issueId` when another issue here has the same key. */
+export function refsOf(items: readonly Identified[]): (i: Identified) => string {
+  const ids = new Map<string, Set<string>>();
+  for (const i of items) { const k = i.key.toUpperCase(); ids.set(k, (ids.get(k) ?? new Set()).add(issueId(i))); }
+  return i => (ids.get(i.key.toUpperCase())?.size ?? 0) > 1 ? issueId(i) : i.key;
+}
+/** A sweep's `issues`: one entry per issue (the first listing wins), under its key, or its `issueId` when the key is taken. */
+export function snapshotIssues(list: readonly QueueIssue[]): Record<string, QueueIssue> {
+  const seen = new Set<string>(); const out: Record<string, QueueIssue> = {};
+  for (const i of list) { const id = issueId(i); if (seen.has(id)) continue; seen.add(id); out[out[i.key] ? id : i.key] = i; }
+  return out;
+}
+const idsIn = (sweep: Sweep) => new Map(Object.values(sweep.issues).map(i => [issueId(i), i]));
+
+/**
+ * One sweep: when, whether it can be compared with the next (`complete`: every issue is from a server read to its last
+ * page, in this sweep or, for a server that failed in it, in an earlier one), and the issues by key (`snapshotIssues`).
+ */
 export const sweepSchema = lazySchema(() => z.object({
   at: z.string(),
   complete: z.boolean(),
+  /** Some server wasn't read whole in this sweep: its part is from an earlier one, or not all of it. */
+  partial: z.boolean().optional(),
   pages: z.number().int().min(0),
   issues: z.record(z.string(), queueIssueSchema),
 }));
@@ -118,6 +165,7 @@ export const logEntrySchema = lazySchema(() => z.object({
   key: z.string().min(1).max(30),
   title: z.string().max(500),
   url: z.string().max(2000).nullable(),
+  source: z.string().max(200).nullable().optional(),
   before: factsSchema.nullable(),
   after: factsSchema.nullable(),
   /** For an issue that left: why, and who has it now when it was reassigned. */
@@ -139,6 +187,10 @@ export const queueFileSchema = lazySchema(() => z.object({
   last: z.object({
     at: z.string(), trigger: z.enum(SWEEP_TRIGGERS), ok: z.boolean(), complete: z.boolean(), pages: z.number().int(), reads: z.number().int(),
     durationMs: z.number(), error: z.string().nullable(), total: z.number().int(),
+    /** Each Linear server's own outcome (a server cut off part way is ok, as a partial sweep is). */
+    sources: z.record(z.string(), z.object({ ok: z.boolean(), error: z.string().nullable() })).optional(),
+    /** Every Linear server found, when each was off and the file names none (one from before servers were kept). */
+    off: z.array(z.string()).optional(),
   }).nullable(),
   /**
    * a-change-is-against-what-you-last-saw: when the developer last opened the brief (`at`), and the open before this
@@ -147,26 +199,35 @@ export const queueFileSchema = lazySchema(() => z.object({
   seen: z.object({ at: z.string(), prior: z.string().nullable() }).nullable(),
   /** The workday whose morning sweep already ran (or was tried), in the brief's zone. */
   morningDay: z.string().nullable(),
-  /** The developer's Linear user id (`get_user me`), read once when a sweep first has issues to look up. */
+  /** The developer's Linear user id in a file from before several servers were read; `sources` has each one's now. */
   viewer: z.string().nullable().default(null),
+  /** Each Linear server read: when it was last read whole (`since`: when it was first tried, until then; `away`: the first sweep the host didn't list it in, until it does again; `silent`: on how many days a sweep ran and no host named it, until one does; `host`: what last served a read of it, or lists it until one is, whose word it takes to say it was removed), and the developer's user id there (`get_user me`, read once). */
+  sources: z.record(z.string(), z.object({ at: z.string().nullable(), viewer: z.string().nullable(), since: z.string().optional(), away: z.string().optional(), silent: z.number().int().optional(), host: z.enum(["http", "mcpproxy", "agent"]).optional() })).default({}),
+  /** Which organization each Linear server is signed in to, once a link asked (null: nothing on it says), and when it was asked; `failed`: that last read failed. */
+  orgs: z.record(z.string(), z.object({ org: z.string().nullable(), at: z.string(), failed: z.boolean().optional() })).default({}),
   /**
    * Raised-issue Needs-you items the developer dismissed (decision Q8): the issue's key and the raise's sweep time, so
    * a later raise of the same issue comes back. Pruned with the log.
    */
-  dismissed: z.array(z.object({ key: z.string().min(1).max(30), at: z.string() })).max(QUEUE_DISMISSED_MAX).default([]),
+  dismissed: z.array(z.object({ key: z.string().min(1).max(30), at: z.string(), /** Its `issueId` (absent before several servers were read). */ id: z.string().optional() })).max(QUEUE_DISMISSED_MAX).default([]),
 }));
 export type QueueFile = z.infer<typeof queueFileSchema>;
-export const emptyQueueFile = (): QueueFile => ({ version: 1, sweeps: [], log: [], last: null, seen: null, morningDay: null, viewer: null, dismissed: [] });
+export const emptyQueueFile = (): QueueFile => ({ version: 1, sweeps: [], log: [], last: null, seen: null, morningDay: null, viewer: null, sources: {}, orgs: {}, dismissed: [] });
 
-/** Bounds. PAGES_MAX x PAGE_SIZE issues is the most a sweep reads before it says "partial". */
+/** Bounds. PAGES_MAX x PAGE_SIZE issues is the most a sweep reads from one server before it says "partial". */
 export const QUEUE = {
-  /** Pages one sweep may read across every state (a runaway cursor, or a queue past 1000 issues). */
+  /** Pages one sweep may read from one server across every state (a runaway cursor, or a queue past 1000 issues). */
   pagesMax: 40,
   /** Issues that left the queue looked up per sweep (one get_issue each); the rest read "left your queue". */
   lookupsMax: 20,
   logDays: 14,
   /** Opening the brief sweeps again when the last complete sweep is older than this. */
   staleMs: 6 * 3_600_000,
+  /** Opening the brief tries again for a server it couldn't read whole at most this often. */
+  retryMs: 30 * 60_000,
+  /** A server is asked which organization it is signed in to again at most this often, or after `orgRetryMs` when that failed. */
+  orgMs: 24 * 3_600_000,
+  orgRetryMs: 3_600_000,
   /** Opens closer together than this are one viewing session: "since" stays put while the developer reads. */
   sessionGapMs: 4 * 3_600_000,
   /** The ranker's view: the queue's top issues by priority, plus every changed one. */
@@ -180,19 +241,22 @@ const sameFacts = (a: Facts, b: Facts) => a.priority === b.priority && a.due ===
 
 /**
  * What changed between two complete sweeps, one entry per issue that is new, left, or whose priority, due date or
- * state moved. Pure. `left` says why for the keys the sweep looked up; the rest read "unknown".
+ * state moved. Pure, by `issueId`. `left` says why for the ones the sweep looked up (by their name in `prev.issues`);
+ * the rest read "unknown".
  */
 export function diffSweeps(prev: Sweep, next: Sweep, left: Readonly<Record<string, LogEntry["left"]>> = {}): LogEntry[] {
   if (!prev.complete || !next.complete) return [];
   const out: LogEntry[] = [];
-  for (const [key, now] of Object.entries(next.issues)) {
-    const was = prev.issues[key];
-    if (!was) out.push({ at: next.at, key, title: now.title, url: now.url, before: null, after: facts(now), left: null });
-    else if (!sameFacts(facts(was), facts(now))) out.push({ at: next.at, key, title: now.title, url: now.url, before: facts(was), after: facts(now), left: null });
+  const before = idsIn(prev), after = idsIn(next);
+  const which = (i: QueueIssue) => ({ at: next.at, key: i.key, title: i.title, url: i.url, ...(i.source ? { source: i.source } : {}) });
+  for (const [id, now] of after) {
+    const was = before.get(id);
+    if (!was) out.push({ ...which(now), before: null, after: facts(now), left: null });
+    else if (!sameFacts(facts(was), facts(now))) out.push({ ...which(now), before: facts(was), after: facts(now), left: null });
   }
-  for (const [key, was] of Object.entries(prev.issues)) {
-    if (next.issues[key]) continue;
-    out.push({ at: next.at, key, title: was.title, url: was.url, before: facts(was), after: null, left: left[key] ?? { cause: "unknown", state: null, to: null } });
+  for (const [name, was] of Object.entries(prev.issues)) {
+    if (after.has(issueId(was))) continue;
+    out.push({ ...which(was), before: facts(was), after: null, left: left[name] ?? { cause: "unknown", state: null, to: null } });
   }
   return out;
 }
@@ -200,16 +264,17 @@ export function diffSweeps(prev: Sweep, next: Sweep, left: Readonly<Record<strin
 /** The log without entries older than LOG_DAYS before `now`. */
 export const pruneLog = (log: readonly LogEntry[], now: number) => log.filter(e => now - Date.parse(e.at) <= QUEUE.logDays * 86_400_000);
 
-/** Keys that left the queue between two sweeps: the ones a sweep looks up (at most LOOKUPS_MAX, most urgent first). */
-export function leftKeys(prev: Sweep, next: Sweep): string[] {
-  return Object.values(prev.issues).filter(i => !next.issues[i.key]).sort(byUrgency).slice(0, QUEUE.lookupsMax).map(i => i.key);
+/** Issues that left the queue between two sweeps, by their name in `prev.issues`: the ones a sweep looks up (at most LOOKUPS_MAX, most urgent first). */
+export function leftKeys(prev: Sweep, next: Sweep, can: (i: QueueIssue) => boolean = () => true): string[] {
+  const now = idsIn(next);
+  return Object.entries(prev.issues).filter(([, i]) => !now.has(issueId(i)) && can(i)).sort(([, a], [, b]) => byUrgency(a, b)).slice(0, QUEUE.lookupsMax).map(([name]) => name);
 }
 
 export const CHANGE_KINDS = ["new", "raised", "lowered", "due", "state", "left"] as const;
 export type ChangeKind = typeof CHANGE_KINDS[number];
 /** One issue's change since a point, folded over every sweep since then. */
 export type QueueChange = {
-  key: string; title: string; url: string | null;
+  key: string; title: string; url: string | null; source?: string | null;
   kinds: ChangeKind[];
   /** Priority now (or when it left), and before. */
   priority: number; priorityBefore: number | null;
@@ -223,9 +288,10 @@ export type QueueChange = {
 /** Linear's priority as an urgency rank: Urgent 1 ... Low 4, No priority 5. */
 export const urgency = (priority: number) => priority === 0 ? 5 : priority;
 export const priorityName = (priority: number) => PRIORITY_NAMES[priority] ?? "No priority";
-/** Most urgent first: priority, then the nearest due date (none last), then the key. */
-export function byUrgency(a: { priority: number; due: string | null; key: string }, b: { priority: number; due: string | null; key: string }): number {
-  return urgency(a.priority) - urgency(b.priority) || (a.due ?? "9999").localeCompare(b.due ?? "9999") || a.key.localeCompare(b.key, undefined, { numeric: true });
+/** Most urgent first: priority, then the nearest due date (none last), then the key, then the link (two organizations' same key). */
+type Ordered = { priority: number; due: string | null; key: string; url?: string | null };
+export function byUrgency(a: Ordered, b: Ordered): number {
+  return urgency(a.priority) - urgency(b.priority) || (a.due ?? "9999").localeCompare(b.due ?? "9999") || a.key.localeCompare(b.key, undefined, { numeric: true }) || (a.url ?? "").localeCompare(b.url ?? "");
 }
 
 /**
@@ -237,7 +303,7 @@ export function byUrgency(a: { priority: number; due: string | null; key: string
 export function changesSince(log: readonly LogEntry[], since: string | null): QueueChange[] {
   const t = since ? Date.parse(since) : -Infinity;
   const by = new Map<string, LogEntry[]>();
-  for (const e of log) if (Date.parse(e.at) > t) (by.get(e.key) ?? by.set(e.key, []).get(e.key)!).push(e);
+  for (const e of log) if (Date.parse(e.at) > t) { const id = issueId(e); (by.get(id) ?? by.set(id, []).get(id)!).push(e); }
   const out: QueueChange[] = [];
   for (const entries of by.values()) {
     entries.sort((a, b) => a.at.localeCompare(b.at));
@@ -255,7 +321,7 @@ export function changesSince(log: readonly LogEntry[], since: string | null): Qu
       if (!kinds.length) continue;
     }
     const now = after ?? before!;
-    out.push({ key: last.key, title: last.title, url: last.url, kinds, priority: now.priority, priorityBefore: before?.priority ?? null, due: now.due, dueBefore: before?.due ?? null,
+    out.push({ key: last.key, title: last.title, url: last.url, ...(last.source ? { source: last.source } : {}), kinds, priority: now.priority, priorityBefore: before?.priority ?? null, due: now.due, dueBefore: before?.due ?? null,
       state: now.state, stateBefore: before?.state ?? null, left: after ? null : last.left, at: last.at });
   }
   return out.sort((a, b) => Number(a.kinds.includes("left")) - Number(b.kinds.includes("left")) || byUrgency(a, b));
@@ -338,18 +404,19 @@ export function leftCause(issue: (Pick<LinearIssue, "stateType" | "state"> & { a
 }
 
 /** A raise that needs the developer (decision Q8): to Urgent or High, on an issue still in the queue with no workspace. */
-export type RaisedNeed = Pick<QueueChange, "key" | "title" | "url" | "priority" | "priorityBefore" | "due" | "at">;
+export type RaisedNeed = Pick<QueueChange, "key" | "title" | "url" | "priority" | "priorityBefore" | "due" | "at" | "source"> & { /** Its `issueId`: what dismisses this one and no other issue with its key. */ ref?: string };
 /**
  * Decision Q8: every raise to Urgent or High in the log window, on an issue still in the snapshot with no workspace,
  * that the developer hasn't dismissed since it was raised. A raise taken back, a workspace, or the issue leaving ends it.
  */
-export function raisedNeeds(file: Pick<QueueFile, "log" | "sweeps" | "dismissed">, hasWorkspace: (key: string) => boolean): RaisedNeed[] {
+export function raisedNeeds(file: Pick<QueueFile, "log" | "sweeps" | "dismissed">, hasWorkspace: (key: string, url: string | null) => boolean): RaisedNeed[] {
   const snap = current(file);
   if (!snap) return [];
+  const here = idsIn(snap);
   return changesSince(file.log, null)
-    .filter(c => c.kinds.includes("raised") && (c.priority === 1 || c.priority === 2) && !!snap.issues[c.key] && !hasWorkspace(c.key))
-    .filter(c => !file.dismissed.some(d => d.key === c.key && d.at >= c.at))
-    .map(c => ({ key: c.key, title: c.title, url: c.url, priority: c.priority, priorityBefore: c.priorityBefore, due: c.due, at: c.at }));
+    .filter(c => c.kinds.includes("raised") && (c.priority === 1 || c.priority === 2) && here.has(issueId(c)) && !hasWorkspace(c.key, c.url))
+    .filter(c => !file.dismissed.some(d => (d.id ? d.id === issueId(c) : d.key === c.key) && d.at >= c.at))
+    .map(c => ({ key: c.key, ref: issueId(c), title: c.title, url: c.url, ...(c.source ? { source: c.source } : {}), priority: c.priority, priorityBefore: c.priorityBefore, due: c.due, at: c.at }));
 }
 
 /**

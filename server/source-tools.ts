@@ -52,6 +52,9 @@ export class NoSourceError extends Error {
   constructor(id: RecipeId, role: string) { super(`${recipe(id).label} tools not found (no connected read-only server has ${role}).`); this.name = "NoSourceError"; }
 }
 
+/** A source the developer turned off in Settings -> Morning brief: the ranker reads it as "off", not failed. */
+export class SourceOffError extends Error { constructor(label: string) { super(`${label} is off in the brief.`); this.name = "SourceOffError"; } }
+
 /** The host that served a discovery. */
 export type HostKind = "http" | "mcpproxy" | "agent";
 /** Which host served the last discovery, the reads each host served since the worker started (counts, no data), and the endpoint's last error. */
@@ -149,11 +152,53 @@ export class SourceDirectory {
     catch (e) { if (!this.agent || !missingCommand(e)) throw e; return this.agent.upstreams(fresh); }
   }
 
+  /** `allowed`, narrowed to what the host may read: the agent reader reads only servers the developer turned on, whoever asks (nothing-runs-unset). */
+  private async readable(d: Discovery, allowed?: (server: string) => boolean): Promise<((server: string) => boolean) | undefined> {
+    if (d.host !== "agent" || !this.agent) return allowed;
+    const on = await this.agent.wantedNow();
+    return s => on.has(s) && (!allowed || allowed(s));
+  }
+
+  /**
+   * Every server a recipe matches, by name, so the host's listing order never matters (every-linear-server-feeds-the-queue).
+   * A discovery older than MISS_REDISCOVER_MS is asked again first: one server found says nothing about another that was
+   * down then. Not on the agent reader, unless it found none: its morning check lists again beside the sweep, and waiting
+   * on it would split the morning's one turn (a-morning-is-one-read).
+   */
+  async servers(id: RecipeId): Promise<string[]> {
+    const d = await this.discover();
+    if (cacheAge(this.now(), d.at) >= MISS_REDISCOVER_MS && (d.host !== "agent" || !d.matched.some(m => m.recipe === id))) await this.discover(true).catch(() => d);
+    return this.lastServers(id);
+  }
+  /** What `servers` last found, asking no host; none before the first discovery. */
+  async lastServers(id: RecipeId): Promise<string[]> {
+    const d = this.found, allowed = d && await this.readable(d);
+    return (d?.matched ?? []).filter(m => m.recipe === id && (!allowed || allowed(m.server))).map(m => m.server).sort();
+  }
+  /**
+   * Which of these servers nothing says were removed. Only two things say so: mcpproxy's own list, of a server it served
+   * (`from`), and the MCP endpoint being taken out of Settings, of one it served that mcpproxy doesn't have. No other
+   * list can tell: the endpoint names only what answers, `claude mcp list` drops every claude.ai connector when it is
+   * offline or signed out (and exits 0), and a missing command or a host serving in another's place knows nothing of it.
+   */
+  async configured(names: readonly string[], from: (server: string) => HostKind | undefined): Promise<string[]> {
+    const endpoint = !!await this.http?.endpoint();
+    const told = names.filter(n => from(n) === "mcpproxy" || from(n) === "http" && !endpoint);
+    if (!told.length) return [...names];
+    const up = await this.run("mcpproxy", ["upstream", "list", "-o", "json", "--log-level=error"], 30_000)
+      .then(text => {
+        const j = JSON.parse(text.slice(Math.max(0, text.search(/[[{]/)))) as object;
+        if (!Array.isArray(j) && !Object.values(j).some(Array.isArray)) throw new Error("mcpproxy's reply has no list.");
+        return parseUpstreams(text);
+      })
+      .catch(e => missingCommand(e) ? "missing" as const : null);
+    return names.filter(n => !told.includes(n) || !up || (up === "missing" ? from(n) === "mcpproxy" : up.some(u => u.name === n && u.enabled)));
+  }
+
   /** `server:tool` for a recipe's role, or null when no server has it. `allowed` narrows the servers (the brief's switches). */
   async tool(id: RecipeId, role: string, allowed?: (server: string) => boolean): Promise<string | null> {
     let d = await this.discover();
-    // The agent reader reads only servers the developer turned on, whoever asks (nothing-runs-unset).
-    if (d.host === "agent" && this.agent) { const on = await this.agent.wantedNow(); const outer = allowed; allowed = s => on.has(s) && (!outer || outer(s)); }
+    allowed = await this.readable(d, allowed);
     // No server has it at all (not merely switched off): the first discovery may have run while its upstream was
     // down, so ask again, at most once per MISS_REDISCOVER_MS.
     if (!toolFor(d.matched, id, role) && cacheAge(this.now(), d.at) >= MISS_REDISCOVER_MS) d = await this.discover(true).catch(() => d);
@@ -169,7 +214,7 @@ export class SourceDirectory {
   /** The developer's own chat id, from the chat server's tool descriptions. */
   async selfId(allowed?: (server: string) => boolean): Promise<string | null> {
     const d = await this.discover();
-    if (d.host === "agent" && this.agent) { const on = await this.agent.wantedNow(); const outer = allowed; allowed = s => on.has(s) && (!outer || outer(s)); }
+    allowed = await this.readable(d, allowed);
     const servers = new Set(d.matched.filter(m => m.recipe === "chat" && (!allowed || allowed(m.server))).map(m => m.server));
     return selfIdFrom(d.tools.filter(t => servers.has(t.server)));
   }

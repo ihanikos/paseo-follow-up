@@ -1,6 +1,6 @@
 import { clipText } from "./clip-text";
 import { z } from "zod";
-import { WEEKDAYS, zoned, type Clock, type Weekday } from "./linear-queue";
+import { WEEKDAYS, issueUrlIn, mayBeSame, zoned, type Clock, type Weekday } from "./linear-queue";
 import { issueKey, keysIn } from "./issue-workspace";
 import { guardedProvider } from "./agent-settings";
 import { GUARDED_PHRASE } from "./provider-support";
@@ -397,7 +397,8 @@ export const compassFileSchema = lazySchema(() => z.object({
   /** Rule codes of refused notes from the last reads (never their text). */
   refused: z.array(z.object({ at: z.string(), code: z.string() })).max(50).default([]),
   /** Suggestions the developer removed (Needs you's Remove, New's, `dismiss_item {compass}`), by note id. */
-  removed: z.array(z.object({ note: z.string(), at: z.string() })).max(COMPASS.removed).default([]),
+  /** `by`: the "Nobody's on it" row whose Remove took it (its `ref`, or a bare key), so that row's Undo brings back only its own. */
+  removed: z.array(z.object({ note: z.string(), at: z.string(), by: z.string().optional() })).max(COMPASS.removed).default([]),
   /** The last daytime read (the app open, every `cadence`): when it ran, in the brief's zone. */
   dayReadAt: z.string().nullable().default(null),
 }));
@@ -605,8 +606,8 @@ function validDate(until: string | null, at: number): string | null {
 
 export type PlaceIndex = {
   workspaces: readonly { id: string; title: string; summary?: string | null; branch?: string | null; linked?: readonly string[]; prs?: readonly string[] }[];
-  /** Issue key → the workspace that has it (issueWorkspaces: invariant 95's one predicate). */
-  issueWorkspace: (key: string) => string | null;
+  /** An issue's key and link (null: unknown) → the workspace that has it (issueWorkspaces: invariant 95's one predicate). */
+  issueWorkspace: (key: string, url?: string | null) => string | null;
   glossary: readonly GlossaryEntry[];
 };
 
@@ -620,17 +621,18 @@ const overlap = (a: Set<string>, b: Set<string>) => { if (!a.size || !b.size) re
  * branch 0.2), chosen at ≥ 0.5 and ≥ 0.15 above the next. A key with no workspace makes the note about that issue. A
  * hand placement is never re-scored.
  */
-export function placeNote(note: Pick<CompassNote, "what" | "quote" | "keys" | "match">, index: PlaceIndex): CompassNote["match"] {
+export function placeNote(note: Pick<CompassNote, "what" | "quote" | "keys" | "match"> & Partial<Pick<CompassNote, "link">>, index: PlaceIndex): CompassNote["match"] {
   if (note.match.how === "hand") return note.match;
   const words = `${note.what} ${note.quote ?? ""}`.toLowerCase();
+  const holder = (key: string) => index.issueWorkspace(key, issueUrlIn(`${note.link ?? ""} ${note.quote ?? ""}`, key));
   for (const g of index.glossary) {
     if (!new RegExp(`(^|[^\\p{L}\\p{N}])${g.words.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}\\p{N}])`, "u").test(words)) continue;
     if ("workspace" in g.means) return { workspace: g.means.workspace, score: 1, how: "glossary" };
-    if ("issue" in g.means) { const w = index.issueWorkspace(g.means.issue); return w ? { workspace: w, issue: g.means.issue, score: 1, how: "glossary" } : { issue: g.means.issue, score: 1, how: "glossary" }; }
+    if ("issue" in g.means) { const w = holder(g.means.issue); return w ? { workspace: w, issue: g.means.issue, score: 1, how: "glossary" } : { issue: g.means.issue, score: 1, how: "glossary" }; }
     return { account: g.means.account, score: 1, how: "glossary" };
   }
   for (const k of note.keys) {
-    const w = index.issueWorkspace(k);
+    const w = holder(k);
     if (w) return { workspace: w, issue: k, score: 1, how: "key" };
   }
   if (note.keys.length) return { issue: note.keys[0], score: 1, how: "key" };
@@ -676,7 +678,12 @@ export function settleNotes(notes: readonly CompassNote[], input: { now: number;
   const over = new Set(live.slice(COMPASS.liveNotes).map(n => n.id));
   return over.size ? out.map(n => over.has(n.id) ? end(n, "expired") : n) : out;
 }
-const sameTarget = (a: CompassNote, b: CompassNote) => (a.match.workspace ?? a.match.issue ?? null) === (b.match.workspace ?? b.match.issue ?? null);
+/** One workspace, or one issue: two organizations' issues with one key are two. */
+const sameTarget = (a: CompassNote, b: CompassNote) => (a.match.workspace ?? a.match.issue ?? null) === (b.match.workspace ?? b.match.issue ?? null)
+  && (!!a.match.workspace || !a.match.issue || mayBeSame({ key: a.match.issue, url: noteIssueUrl(a) }, { key: a.match.issue, url: noteIssueUrl(b) }));
+/** The link to the note's own issue, when its source or quote gives one: which organization's it is. */
+export const noteIssueUrl = (n: Pick<CompassNote, "link" | "quote" | "match">): string | null =>
+  n.match.issue ? issueUrlIn(`${n.link ?? ""} ${n.quote ?? ""}`, n.match.issue) : null;
 
 /** The effective strength after age (decay): an undated note not restated for `decayWorkdays` drops one level. Follow-up computes it; the model never does. */
 export function effectiveStrength(n: Pick<CompassNote, "strength" | "until" | "restatedAt">, now: number, expiry: CompassSettings["expiry"]): Strength {
@@ -888,16 +895,18 @@ export function syncRuleNotes(notes: readonly CompassNote[], input: {
   const at = new Date(input.now).toISOString();
   const mine = (n: CompassNote) => n.state === "live" && n.source === input.source.id && n.place === input.place && !!n.ref;
   const live = new Map(notes.filter(mine).map(n => [n.ref!, n]));
+  // A Linear issue's note from before several servers were read is named by the key alone: its own issue takes it over, once.
+  const before = (it: RuleItem) => { const n = it.key && it.ref !== it.key ? live.get(it.key) : undefined; return n && mayBeSame({ key: it.key!, url: n.link }, { key: it.key!, url: it.link }) && live.delete(it.key!) ? n : undefined; };
   const keep = new Map<string, CompassNote>();
   let made = 0;
   for (const it of input.items) {
     if (keep.size >= input.cap) break;
     if (keep.has(it.ref)) continue;
     const fields = { what: it.title.replace(/\s+/g, " ").trim().slice(0, COMPASS.whatChars), quote: it.quote.slice(0, COMPASS.quoteChars), keys: it.key ? [it.key] : [], kind: it.kind, strength: it.strength, until: it.until, untilWords: null, link: it.link };
-    const was = live.get(it.ref);
+    const was = live.get(it.ref) ?? before(it);
     if (was) {
       // Still in scope is said again: an undated note lives while its item stays (its undatedDays count from here).
-      keep.set(it.ref, { ...was, ...fields, restatedAt: at, match: placeNote({ ...fields, match: was.match }, input.index) });
+      keep.set(it.ref, { ...was, ...fields, ref: it.ref, restatedAt: at, match: placeNote({ ...fields, match: was.match }, input.index) });
       continue;
     }
     const draft = { ...fields, match: { score: 0, how: "none" as const } };
@@ -908,10 +917,11 @@ export function syncRuleNotes(notes: readonly CompassNote[], input: {
     made++;
   }
   let ended = 0;
+  const kept = new Map([...keep.values()].map(k => [k.id, k]));
   const out = notes.map(n => {
     if (!mine(n)) return n;
-    const k = keep.get(n.ref!);
-    if (k && k.id === n.id) { keep.delete(n.ref!); return k; }
+    const k = kept.get(n.id);
+    if (k) { keep.delete(k.ref!); return k; }
     ended++;
     return { ...n, state: "retracted" as const, endedAt: at };
   });

@@ -8,6 +8,22 @@ import { prKeyOf } from "./forge";
  * in hand: no read of its own, no per-issue scan of every PR.
  */
 
+type Identified = { key: string; url: string | null; source?: string | null };
+/** The Linear organization in an issue's link (`linear.app/<organization>/issue/<key>`), or null. */
+export const issueOrg = (url: string | null | undefined): string | null => /^https?:\/\/[^/]+\/([^/]+)\/issue\//i.exec(url ?? "")?.[1]?.toLowerCase() ?? null;
+/** Whether two mentions can be one issue: the same key, and not two different organizations (a mention with no link names none). */
+export function mayBeSame(a: Identified, b: Identified): boolean {
+  const x = issueOrg(a.url), y = issueOrg(b.url);
+  return a.key.toUpperCase() === b.key.toUpperCase() && (!x || !y || x === y);
+}
+
+/**
+ * Whether the issue a Linear server answered with is the one a link names (its key may have moved). An answer with no link
+ * of its own says so only from a server that lists the link's organization (`listed`); no link: any answer is.
+ */
+export const answersLink = (found: { url: string | null }, link: string | null | undefined, listed: boolean): boolean =>
+  !issueOrg(link) || (issueOrg(found.url) ? issueOrg(found.url) === issueOrg(link) : listed);
+
 export type IssueHolder = {
   workspaceId: string;
   title: string;
@@ -15,6 +31,8 @@ export type IssueHolder = {
   state: "tracked" | "untracked";
   /** How it has the issue: a tracked PR names it (where the work is), or only a link. */
   via: "pr" | "link";
+  /** Whose issue it is, when the workspace's own link says so (`issueOrg`). Absent: known by its key alone. */
+  org?: string;
 };
 
 export type IssueWorkspaceInput = {
@@ -24,8 +42,11 @@ export type IssueWorkspaceInput = {
     activityAt?: string | null;
     prs: readonly { repo?: string; snapshot?: { title?: string; headBranch?: string } | null }[];
   }[];
-  /** Workspace id → the keys of every item it links (`follow_link_item`): Linear keys, `owner/name#12` GitHub issues, URLs. */
-  links: Iterable<readonly [string, readonly string[]]>;
+  /**
+   * Workspace id → every item it links (`follow_link_item`) by its key: Linear keys, `owner/name#12` GitHub issues, URLs.
+   * A Linear issue's `url` says which organization's it is; null (or the key alone) when nothing does.
+   */
+  links: Iterable<readonly [string, readonly (string | { key: string; url: string | null })[]]>;
 };
 
 /** An issue key's one spelling: Linear keys are case-insensitive (`acme-12` in a branch is ACME-12). */
@@ -44,29 +65,54 @@ export function keysIn(text: string | null | undefined): string[] {
 /**
  * Key → the workspace that has it. Several have it: one tracking a PR that names it (that's where the work is) over one
  * that only links it, then the most recently active, then the first listed.
+ *
+ * Two Linear organizations can use one key (every-linear-server-feeds-the-queue). A workspace whose link names the
+ * organization has that organization's issue only, its PRs on that key included. One known by the key alone (a branch, a
+ * PR title, a link nothing names an organization for) has it for every organization: better one issue too few to start
+ * than work started twice. The map has the best holder of a key under the key, of one organization's issue under
+ * `<ORGANIZATION>/<KEY>`, and the best one known by the key alone under `/<KEY>`; read it with `holderOf`.
  */
 export function issueWorkspaces(input: IssueWorkspaceInput): Map<string, IssueHolder> {
   const live = new Map(input.workspaces.filter(w => !w.archived).map(w => [w.id, w]));
   const best = new Map<string, { holder: IssueHolder; at: string }>();
+  const put = (name: string, next: { holder: IssueHolder; at: string }) => {
+    const was = best.get(name);
+    if (was && (was.holder.via === "pr" && next.holder.via === "link" || was.holder.via === next.holder.via && was.at >= next.at)) return;
+    best.set(name, next);
+  };
+  const links = [...input.links].map(([id, items]) => [id, items.map(i => typeof i === "string" ? { key: issueKey(i), org: null } : { key: issueKey(i.key), org: issueOrg(i.url) })] as const);
+  const orgs = new Map(links.flatMap(([id, items]) => items.flatMap(i => i.org ? [[`${id} ${i.key}`, i.org] as const] : [])));
   const offer = (key: string, w: IssueWorkspaceInput["workspaces"][number], via: IssueHolder["via"]) => {
-    const at = w.activityAt ?? "";
-    const was = best.get(key);
-    if (was && (was.holder.via === "pr" && via === "link" || was.holder.via === via && was.at >= at)) return;
-    best.set(key, { holder: { workspaceId: w.id, title: w.title, state: w.enable_tracking ? "tracked" : "untracked", via }, at });
+    const org = orgs.get(`${w.id} ${key}`);
+    const next = { holder: { workspaceId: w.id, title: w.title, state: w.enable_tracking ? "tracked" as const : "untracked" as const, via, ...(org ? { org } : {}) }, at: w.activityAt ?? "" };
+    put(key, next);
+    put(issueKey(`${org ?? ""}/${key}`), next);
   };
   for (const w of live.values()) for (const pr of w.prs) {
     const keys = [...keysIn(pr.snapshot?.headBranch), ...keysIn(pr.snapshot?.title), ...githubIssueKeysIn(pr.repo, pr.snapshot?.headBranch)];
     for (const key of new Set(keys)) offer(key, w, "pr");
   }
-  for (const [id, keys] of input.links) {
+  for (const [id, items] of links) {
     const w = live.get(id);
-    if (w) for (const key of keys) offer(issueKey(key), w, "link");
+    if (w) for (const { key } of items) offer(key, w, "link");
+  }
+  for (const { holder: { org }, key } of [...best].map(([key, v]) => ({ key, holder: v.holder }))) {
+    const any = org && key.startsWith(issueKey(`${org}/`)) ? best.get(key.slice(org.length)) : undefined;
+    if (any) put(key, any);
   }
   return new Map([...best].map(([key, v]) => [key, v.holder]));
 }
 
-/** The holder of one key, from a map `issueWorkspaces` built. */
-export const holderOf = <T>(map: ReadonlyMap<string, T>, key: string | null | undefined): T | null => key ? map.get(issueKey(key)) ?? null : null;
+/**
+ * The holder of one issue, from a map `issueWorkspaces` built. `url`: the issue's link; when it names an organization, a
+ * workspace on another one's issue with the same key isn't it. Without one, any holder of the key is.
+ */
+export function holderOf<T>(map: ReadonlyMap<string, T>, key: string | null | undefined, url?: string | null): T | null {
+  if (!key) return null;
+  const k = issueKey(key), org = issueOrg(url), any = map.get(k) ?? null;
+  if (!org) return any;
+  return map.get(issueKey(`${org}/${k}`)) ?? (any && !(any as { org?: string }).org ? any : map.get(`/${k}`) ?? null);
+}
 
 /**
  * The GitHub issue a tracked PR's branch names, as `owner/name#12`: Dispatch names a GitHub issue's branch
@@ -82,7 +128,7 @@ export function githubIssueKeysIn(repo: string | null | undefined, branch: strin
  * else whoever holds the source's own key in the map `issueWorkspaces` built, for every kind with a key (a Linear
  * issue, a GitHub issue, a link). The same keys `follow_link_item` and tracked PRs use; a typed sentence has none.
  */
-export function sourceHolder<T>(source: { kind: string; key: string | null }, holders: ReadonlyMap<string, T>, prHolder?: () => T | null): T | null {
+export function sourceHolder<T>(source: { kind: string; key: string | null; url?: string | null }, holders: ReadonlyMap<string, T>, prHolder?: () => T | null): T | null {
   if (source.kind === "pr") { const own = prHolder?.() ?? null; if (own) return own; }
-  return source.kind === "text" ? null : holderOf(holders, source.key);
+  return source.kind === "text" ? null : holderOf(holders, source.key, source.url);
 }

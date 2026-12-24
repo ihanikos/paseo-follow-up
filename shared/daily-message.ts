@@ -9,7 +9,7 @@ import { clipText } from "./clip-text";
 import { z } from "zod";
 import { changeNoun, prKeyOf, prUrl, refOf } from "./forge";
 import { dayLine, type BriefMeetingInput, type DayLine } from "./daily-brief";
-import { zoned } from "./linear-queue";
+import { keyOfRef, startOf, zoned } from "./linear-queue";
 import type { SinceLine } from "./brief-since";
 import type { Workstream } from "./home";
 import type { NobodyNeed } from "./nobody";
@@ -18,7 +18,7 @@ import { lazySchema } from "./lazy-schema";
 import { english, type Tr } from "./i18n";
 
 /** Where a line goes when tapped: a Home row, an issue (Dispatch, Start…), or a link. */
-export type MessageOpen = { kind: "row"; key: string } | { kind: "issue"; key: string; url: string | null } | { kind: "url"; url: string };
+export type MessageOpen = { kind: "row"; key: string } | { kind: "issue"; key: string; url: string | null; } | { kind: "url"; url: string };
 export type MessageLine = { id: string; icon: string; warn: boolean; title: string; meta: string | null; open: MessageOpen | null; evidence?: Evidence[] };
 export type MainTask = { id: string; title: string; why: string; open: MessageOpen; evidence?: Evidence[] };
 /**
@@ -120,7 +120,7 @@ const prEvidence = (p: { repo: string; number: number; url: string | null }, at:
 const linked = (e: Evidence[]): Evidence[] => e.filter(x => !!x.url);
 
 const issueLine = (l: SinceLine): MessageLine => ({ id: `linear:${l.id}`, icon: l.icon, warn: l.warn, title: [l.head, l.sub].filter(Boolean).join(" · "), meta: l.meta, open: l.source ? { kind: "issue", key: l.source, url: l.url } : l.workspace ? { kind: "row", key: `ws:${l.workspace.workspaceId}` } : l.url ? { kind: "url", url: l.url } : null,
-  evidence: linked([{ source: LINEAR, label: l.source ?? l.id, url: l.url, at: null }]) });
+  evidence: linked([{ source: LINEAR, label: l.source ?? keyOfRef(l.id), url: l.url, at: null }]) });
 
 /** Since yesterday: Linear's changes, merges, workspaces that finished (reviews asked are main tasks). */
 export function sinceLines(input: Pick<MessageInput, "linear" | "merged" | "reviews" | "cleared">): MessageLine[] {
@@ -142,7 +142,7 @@ export function sinceLines(input: Pick<MessageInput, "linear" | "merged" | "revi
  */
 export function mainTasks(needs: readonly Workstream[], others: readonly Workstream[], nobody: readonly NobodyNeed[], reviews: readonly ReviewAsk[]): MainTask[] {
   const out: MainTask[] = [];
-  for (const n of nobody) out.push({ id: `issue:${n.key}`, title: `${n.key} ${n.title}`, why: n.raisedTo === 1 ? "Urgent · nobody's on it" : n.raisedTo === 2 ? "High · nobody's on it" : "Nobody's on it", open: { kind: "issue", key: n.key, url: n.url }, evidence: linked([{ source: LINEAR, label: n.key, url: n.url, at: n.at ?? null }]) });
+  for (const n of nobody) out.push({ id: `issue:${n.ref ?? n.key}`, title: `${n.key} ${n.title}`, why: n.raisedTo === 1 ? "Urgent · nobody's on it" : n.raisedTo === 2 ? "High · nobody's on it" : "Nobody's on it", open: { kind: "issue", key: n.key, url: n.url }, evidence: linked([{ source: LINEAR, label: n.key, url: n.url, at: n.at ?? null }]) });
   for (const r of reviews) out.push({ id: `review:${prKeyOf(r.repo, r.number)}`, title: `Review ${refOf(r.repo, r.number)} ${r.title}`, why: [r.author ? `${r.author} asked you` : "Asked of you", r.repo].join(" · "), open: { kind: "url", url: r.url ?? prUrl(r.repo, r.number) }, evidence: [prEvidence(r)] });
   const seen = new Set(needs.map(w => w.workspaceId ?? w.key));
   for (const w of others) {
@@ -217,7 +217,7 @@ export function quoteSaysMore(title: string, quote: string | null): boolean {
 
 /** Issues nobody's on, as action items (no model: the rule that picked each says why). */
 export function issueActions(nobody: readonly NobodyNeed[]): ActionItem[] {
-  return nobody.map(n => ({ id: `issue:${n.key}`, kind: "issue" as const, title: `${n.key} ${n.title}`, who: issueWhy(n), quote: null, url: n.url, source: n.key, workspace: null,
+  return nobody.map(n => ({ id: `issue:${n.ref ?? n.key}`, kind: "issue" as const, title: `${n.key} ${n.title}`, who: issueWhy(n), quote: null, url: n.url, source: startOf(n), workspace: null,
     evidence: linked([{ source: LINEAR, label: n.key, url: n.url, at: n.at ?? null }]) }));
 }
 
@@ -269,7 +269,7 @@ export function buildDailyMessage(input: MessageInput): DailyMessage {
   const headline = messageHeadline({ ...input, chatAsks: chat.length });
   // An issue that is an action item isn't a main task too, and a main task's workspace isn't an action item's.
   const acted = new Set((actions ?? []).map(a => a.id));
-  const tasks = mainTasks(input.needs, input.others, input.nobody.filter(n => !acted.has(`issue:${n.key}`)), input.reviews);
+  const tasks = mainTasks(input.needs, input.others, input.nobody.filter(n => !acted.has(`issue:${n.ref ?? n.key}`)), input.reviews);
   return {
     day: z.day, date, headline, title: `${date} · ${headline}`,
     since: sinceLines(input), tasks, actions,

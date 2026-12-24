@@ -1,10 +1,11 @@
 import { NAME_FROM_MAX } from "./workspace-name";
 import { z } from "zod";
 import { imageRefSchema, imageUploadsSchema, MAX_IMAGES } from "./images";
-import { classifyLink, linearKey, teamOf } from "./linked";
+import { classifyLink, isRejected, linearKey, teamOf } from "./linked";
 import type { LinearIssue, LinearList } from "./linear-issues";
 import { forgeOf, githubRepoOf, parsePrKey, prRef, bareRef } from "./forge";
 import { lazySchema } from "./lazy-schema";
+import { issueOrg } from "./issue-workspace";
 
 /**
  * New (internally "dispatch"): start a workspace from a Linear issue, a link or a sentence (docs/dispatch.md).
@@ -324,6 +325,9 @@ export function linearSource(issue: LinearIssue): DispatchSource {
   return { kind: "linear", key: issue.key, title: issue.title, url: issue.url, body: issue.description ?? "", team: issue.team, repo: null, number: null, branchHint: issue.branchName, state: issue.state, read: true };
 }
 
+/** What starts a dispatch's source again: its own link (`startOf`'s rule), else its key, else the developer's words. */
+export const againSource = (s: { key: string | null; url: string | null; title: string }): string => s.url ?? s.key ?? s.title;
+
 // ---------- title and branch ----------
 
 /** `<KEY> <title>` (a typed source has no key), at most TITLE_MAX characters cut at a word: Home and the sidebar read the same. */
@@ -379,9 +383,11 @@ export type Where = {
   /** For "which project?": the candidates, last used first. */
   /** `named`: the typed task names it (the-words-name-the-project); listed first. */
   candidates: { id: string; name: string; lastUsed: boolean; named?: true }[];
+  /** The pick made, or asked for, is saved as the team's rule: the team has none yet. */
+  saved?: true;
 };
 export type WhereInput = {
-  source: Pick<DispatchSource, "kind" | "team" | "repo"> & { body?: string };
+  source: Pick<DispatchSource, "kind" | "team" | "repo"> & { body?: string; url?: string | null };
   projects: readonly WhereProject[];
   /** The developer's or an agent's explicit choice for this dispatch. */
   picked?: string | null;
@@ -389,6 +395,8 @@ export type WhereInput = {
   rules: Readonly<Record<string, string>>;
   /** Team key -> project id -> workspaces with that team's issue linked. */
   learned: Readonly<Record<string, Readonly<Record<string, number>>>>;
+  /** Which Linear organizations have a team with that key, and where each one's issues are worked on (`teamOrgs`). */
+  orgs?: Readonly<TeamOrgs>;
   lastProjectId: string | null;
   /** The project the source's live workspace is in: a source already being worked on goes where that work is. */
   workspaceProjectId?: string | null;
@@ -401,6 +409,10 @@ export type WhereInput = {
  * project its live workspace is in; for a source that names a repository no project has, ambiguous; the team's rule; what the team's past workspaces learned (LEARN_MIN and LEARN_SHARE); for a source with no team, the
  * last used project as a guess; the only project; otherwise ambiguous, with the candidates. A rule or pick naming a
  * project that is gone makes it ambiguous and says so; nothing ever switches silently.
+ *
+ * A rule names a team by its key alone, and two Linear organizations can both have an ENG. Then learned counts only this
+ * issue's organization's work, and the rule is its own when its work is in the rule's project. Ask where that can't be
+ * told: nobody's work is there, or another organization has as much there and this one's history points elsewhere.
  */
 export function resolveWhere(input: WhereInput): Where {
   const byId = new Map(input.projects.map(p => [p.id, p]));
@@ -413,13 +425,14 @@ export function resolveWhere(input: WhereInput): Where {
     const rest = list.filter(c => !named.some(m => m.id === c.id));
     return [...first, ...rest.filter(c => c.lastUsed), ...rest.filter(c => !c.lastUsed)];
   };
+  const team = input.source.team, rule = team ? input.rules[team] : undefined, saves = team && !rule ? { saved: true as const } : {};
   const at = (p: WhereProject, how: WhereHow, reason: string, guess = false): Where => ({ projectId: p.id, projectName: p.name, how, reason, guess, candidates: [] });
-  const ambiguous = (reason: string): Where => ({ projectId: null, projectName: null, how: "ambiguous", reason, guess: false, candidates: candidates() });
+  const ambiguous = (reason: string): Where => ({ projectId: null, projectName: null, how: "ambiguous", reason, guess: false, candidates: candidates(), ...saves });
   if (input.picked) {
     // A pick names a project by id; a dispatch queued on another host (invariant 505) can only know its name.
     const want = input.picked.toLowerCase();
     const p = byId.get(input.picked) ?? input.projects.find(x => x.name.toLowerCase() === want);
-    return p ? at(p, "picked", "Your pick") : ambiguous("That project isn't in Paseo any more. Pick another.");
+    return p ? { ...at(p, "picked", "Your pick"), ...saves } : ambiguous("That project isn't in Paseo any more. Pick another.");
   }
   const { source } = input;
   if (source.repo) {
@@ -433,18 +446,19 @@ export function resolveWhere(input: WhereInput): Where {
   // a-source-names-its-own-repo-and-holder: a source that names its repository goes only to a project whose checkout's
   // origin is that repository. No such project asks (pick one, or clone it first); never the last used or the only one.
   if (source.repo) return ambiguous(`No Paseo project has ${source.repo} as its origin. Pick a project, or clone ${source.repo} and add it to Paseo first.`);
-  const team = source.team;
+  const org = issueOrg(source.url), orgs = (team && input.orgs?.[team]) || {}, mine = (org && orgs[org]) || {};
+  const others = Object.keys(orgs).filter(o => o !== org), shared = others.length > (org ? 0 : 1);
   if (team) {
-    const rule = input.rules[team];
-    if (rule) {
-      const p = byId.get(rule);
-      if (p) return at(p, "rule", `Your rule for ${team}`);
-      return ambiguous(`The project saved for ${team} isn't in Paseo any more. Pick one; it's saved for ${team}.`);
-    }
-    const counts = Object.entries(input.learned[team] ?? {}).filter(([id]) => byId.has(id));
+    const counts = Object.entries(shared ? mine : input.learned[team] ?? {}).filter(([id]) => byId.has(id));
     const total = counts.reduce((n, [, c]) => n + c, 0);
     const [topId, top] = counts.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0] ?? [null, 0];
-    if (topId && top >= LEARN_MIN && top / total >= LEARN_SHARE) return at(byId.get(topId)!, "learned", `${top} ${team} workspace${top === 1 ? "" : "s"} started here`);
+    const learned = topId && top >= LEARN_MIN && top / total >= LEARN_SHARE ? topId : null;
+    const here = (rule && mine[rule]) || 0, theirs = Math.max(0, ...others.map(o => (rule && orgs[o]![rule]) || 0));
+    const p = rule ? byId.get(rule) : undefined;
+    if (rule && !p) return ambiguous(`The project saved for ${team} isn't in Paseo any more. Pick one for this start.`);
+    if (p && shared && here && learned && learned !== rule && theirs >= here) return ambiguous(`Which project for ${team}? Your rule for ${team} says ${p.name}, but most of this Linear organization's ${team} work is in ${byId.get(learned)!.name}. Your pick isn't saved for ${team}.`);
+    if (p && (!shared || here)) return at(p, "rule", `Your rule for ${team}`);
+    if (learned && (!rule || theirs)) return at(byId.get(learned)!, "learned", `${top} ${team} workspace${top === 1 ? "" : "s"} started here`);
   } else if (named.length > 1) {
     return ambiguous(`Which project? Your words name ${listNames(named.map(m => m.alias))}.`);
   } else if (named.length === 1 && input.noTeam === "last") {
@@ -457,6 +471,7 @@ export function resolveWhere(input: WhereInput): Where {
   const worktrees = input.projects.filter(p => p.worktree);
   if (worktrees.length === 1) return at(worktrees[0], "only", "Your only project");
   if (!input.projects.length) return ambiguous("No Paseo project yet. Add one in Paseo first.");
+  if (rule) return ambiguous(`Which project for ${team}? Another Linear organization has a team ${team} too, and your rule may be for that one, so your pick isn't saved for ${team}.`);
   return ambiguous(team ? `Which project for ${team}? Your pick is saved for ${team}.` : "Which project?");
 }
 
@@ -513,23 +528,56 @@ export function projectsNamed(text: string, projects: readonly WhereProject[]): 
  * once per team, from its linked Linear items and from the keys its own record names (goal, title, PR titles and
  * branches, `workspaceRefs`), so it counts from the moment it names an issue. D-P3-4 (2026-11-29): counting only the
  * linked items, which the linked loop confirms 90 s after start and every 10 min after, flipped a row from "which
- * project?" to "-> app" mid-session with nothing on screen changed. A key Linear rejected never counts.
+ * project?" to "-> app" mid-session with nothing on screen changed. A key or
+ * link in the record that Linear couldn't confirm never counts (`isRejected`); a linked item was confirmed.
  */
 export function learnedTeams(input: {
   /** Workspace id -> its linked Linear keys. */ linked: Iterable<readonly [string, readonly string[]]>;
   /** Workspace id -> the raw references its record names (`workspaceRefs(w).map(r => r.raw)`). */ records: Iterable<readonly [string, readonly string[]]>;
   projectOf: (workspaceId: string) => string | null | undefined;
-  rejected?: Readonly<Record<string, unknown>>;
+  rejected?: Readonly<Record<string, string>>; now?: number;
 }): Record<string, Record<string, number>> {
   const keys = new Map<string, Set<string>>();
-  const add = (id: string, key: string) => { if (!input.rejected?.[key]) (keys.get(id) ?? keys.set(id, new Set()).get(id)!).add(key); };
+  const add = (id: string, key: string) => { (keys.get(id) ?? keys.set(id, new Set()).get(id)!).add(key); };
   for (const [id, linked] of input.linked) for (const key of linked) add(id, key);
-  for (const [id, refs] of input.records) for (const raw of refs) { const c = classifyLink(raw, false); if (c?.kind === "linear") add(id, c.key); }
+  for (const [id, refs] of input.records) for (const raw of refs) { const c = classifyLink(raw, false); if (c?.kind === "linear" && !isRejected(input.rejected ?? {}, c.key, c.url, input.now ?? Date.now())) add(id, c.key); }
   const out: Record<string, Record<string, number>> = {};
   for (const [id, set] of keys) {
     const projectId = input.projectOf(id);
     if (!projectId) continue;
     for (const team of new Set([...set].map(teamOf))) { const t = out[team] ??= {}; t[projectId] = (t[projectId] ?? 0) + 1; }
+  }
+  return out;
+}
+
+/** Linear team key -> organization known to have a team with that key -> project -> its workspaces given a link to that organization's issue. */
+export type TeamOrgs = Record<string, Record<string, Record<string, number>>>;
+/** That this issue's organization has a team with its key. */
+function noteTeamOrg(out: TeamOrgs, i: { key: string | null; url?: string | null }): Record<string, number> | null {
+  const org = i.key ? issueOrg(i.url) : null;
+  return org ? (out[teamOf(i.key!.toUpperCase())] ??= {})[org] ??= {} : null;
+}
+/**
+ * Whose a team key is (`resolveWhere`): any issue's link shows its organization has the team. A workspace is one
+ * organization's work: the one whose issue it was dispatched for (its record stays when it's archived), else its first
+ * linked issue's, once someone gave it a link of that one's (`byLink`). An issue linked later doesn't change whose it is.
+ */
+export function teamOrgs(input: { linked: Iterable<readonly [string, readonly { key: string; url: string | null; byLink?: boolean; firstSeen?: string }[]]>; /** Any other issues known, with their links. */ issues?: Iterable<{ key: string | null; url?: string | null }>; started?: Iterable<Pick<DispatchRecord, "state" | "workspaceId" | "projectId" | "source">>; projectOf: (workspaceId: string) => string | null | undefined }): TeamOrgs {
+  const out: TeamOrgs = {};
+  for (const i of input.issues ?? []) noteTeamOrg(out, i);
+  const dispatched = new Set<string>(), count = (counts: Record<string, number>, projectId: string) => { counts[projectId] = (counts[projectId] ?? 0) + 1; };
+  for (const r of input.started ?? []) {
+    const counts = r.source.kind === "linear" ? noteTeamOrg(out, r.source) : null;
+    if (counts && r.state === "created" && r.workspaceId) { count(counts, r.projectId); dispatched.add(`${r.workspaceId} ${teamOf(r.source.key!.toUpperCase())}`); }
+  }
+  for (const [id, items] of input.linked) {
+    const projectId = input.projectOf(id), first = new Map<string, Record<string, number> | null>(), given = new Set<Record<string, number>>();
+    for (const i of [...items].sort((a, b) => (a.firstSeen ?? "").localeCompare(b.firstSeen ?? ""))) {
+      const counts = noteTeamOrg(out, i), team = teamOf(i.key.toUpperCase());
+      if (!first.has(team)) first.set(team, counts);
+      if (counts && i.byLink) given.add(counts);
+    }
+    for (const [team, counts] of first) if (projectId && counts && given.has(counts) && !dispatched.has(`${id} ${team}`)) count(counts, projectId);
   }
   return out;
 }

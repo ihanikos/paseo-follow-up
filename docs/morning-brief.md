@@ -16,7 +16,73 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
 
 ## The sweep
 
-- **What it reads:** for each state type that counts as the queue (Triage, Backlog, Todo, In Progress by default),
+- **Every Linear server** (`every-linear-server-feeds-the-queue`, invariant 1228): the sweep reads every server that
+  matches the Linear recipe and isn't turned off in Settings → Sources, side by side and in name order, so the order the
+  host lists them in never matters. Their issues are one queue, which AI priority, Compass and the brief read as before.
+  - **One issue, once:** an issue is its organization (from its link) and key (`issueId`). Two connections to one
+    organization count it once; two organizations' ENG-42 are two issues. A "Nobody's on it" row is always named
+    that way (`ref`), also when no other row shares its key, so its Remove and its Undo touch only its own issue. A name counts in any case (`sameRef`).
+  - **Its own server:** each issue keeps the server that listed it (`source`). Its pages' cursors, the lookup when it
+    leaves and the developer's user id are that server's. Start…, a suggestion in Dispatch and Try again send
+    Dispatch the issue's link whenever it has one (`startOf`, `againSource`), which is read on the server that listed it,
+    else on one that lists its organization, else on the one signed in to it (`serverOf`); a typed key still goes to the first server. An answer from
+    another organization than the link's or the issue's is not used (`mayBeSame`), and a pasted link stays the one
+    started, never a listed issue with no link.
+  - **Signed in to:** no Linear tool names a server's organization, so when a link's isn't in the queue (nothing of it
+    listed, no sweep yet, Linear off) each server on, and the first whatever its switch, is asked for any one issue
+    (`LinearIssues.organization`), whose link says it. The answer is kept in `orgs`, a day, or an hour where the read
+    failed (what was known of that server stands), and for this run also when the file can't be written. A link whose server
+    is known and fresh never waits for another server's answer. So a server is asked at most once a day while it answers and once an
+    hour while it doesn't, only when a link needs it, beside the linked items' own daily budget. A server with no
+    issue, or that was never read, stays unknown.
+  - **Compass's asks:** a note that links its issue (its source or its quote) is about that organization's, so it shows
+    on that row and only that row's Remove clears it (on a row with no link, only while its own organization has no row). One that names only a key shows on each row with that key, and
+    goes with the last of them. Beside asks that link their issue it is an ask on each of those issues, never an entry
+    of its own. One ask stands per issue, urgent first, then the soonest, then the strongest: `suggestions`
+    (`shared/nobody.ts`) settles that once for Needs you, New, Dispatch's `{why}` and the Since block. Undo brings back what that row's own Remove took (`compass.json` `removed`'s `by`). A
+    tracker place's note is named by organization and key too, so it stays one note whatever else is in scope.
+  - **One server fails:** the others refresh, and its issues stay as they were last read whole (or, before that, as the last cut-off read gave them), never as "left". The
+    sweep says it is partial and names the server; Settings → Sources shows each server's own read. A server that stops
+    being listed is one of three things (`sources[s].host`: what last served a read of it, `SourceDirectory.configured`):
+    - *off*: its switch in Settings → Sources, and nothing else, says so;
+    - *removed*: what served it says so. That is mcpproxy, whose own list answers without it (or has it disabled), or the
+      MCP endpoint taken out of Settings (unless mcpproxy has it);
+    - *no telling*: everything else. An endpoint that is down or names only what answers, a missing command, another host
+      serving in its place, and `claude mcp list`, which drops every claude.ai connector when it is offline or signed out.
+      It is treated as failed, for at most `QUEUE.logDays` days on which a sweep ran and no host named it (`silent`; a day nobody asked, asleep or off, doesn't count, and a host that names it starts the count again), and it
+      keeps its row in Settings → Sources, so it can be turned off, also when no host can be asked at all: the sweep then goes by the servers it knew and their switches, so one turned off leaves and every one off is off, not failed; the count goes on then too. Once every server has left, the next one starts afresh, with nothing called new.
+
+    Turned off or removed, its issues go without a line each, and so do their changes and raises (one on an
+    issue another server lists stays, also when that one can't be read just now: the snapshot keeps who else lists it, `also`), in the first sweep that knows it is gone, also when the others fail or are cut off; with every server off, the queue is empty
+    and AI priority reads Linear as off (`SourceOffError`), not failed. A snapshot from before servers were kept is then
+    shown to nobody but stays in the file: it can't say there was no other server. The
+    sweep that finds every server off names them (`last.off`), so it stays hidden after a restart, also when no host lists
+    them any more: a read of the queue never waits on a host. Until a discovery or a sweep has seen them listed, it shows;
+    when they were already gone before the first one, no host can name them, so it goes on showing after sweeps and
+    restarts. A change logged before servers were kept names only its organization: it goes with the server a sweep has read that
+    organization's issues from (`logAfter`, for a read as for a sweep). A server off since before its first sweep was never
+    read, so no snapshot says which organization is its: such a change can't be told from one of a server that is only
+    missing now, and stays until the log drops it (`QUEUE.logDays`). One turned off in Sources is out of every reader's
+    queue at once, before that sweep (`LinearQueue.shown`), and turned on again before it, it is back as it was. A server's first whole read is where its changes start, so its issues aren't
+    all "new", and until then an issue its cut-off pages stop showing isn't "left".
+  - **Renamed:** the developer's user id on a server says which account it is. A server that is gone and one that is
+    listed on the same account are one connection, so its issues and their history go on under the new name (the MCP
+    endpoint can't say a name was removed, only which ones answer). With no user id known, a server read whole for the
+    first time that lists the same organization is taken for it. Until a new name's first read says so, the old name
+    counts as down, not removed, so a failed first read loses nothing (for at most `QUEUE.logDays`, or until the new one's
+    first issues are another organization's). Only a server first tried when the old one was no longer listed (`away`)
+    is a new name: one that never could be read beside it keeps nothing.
+  - **Retry** in Settings → Sources starts a new sweep, after any that is running, and shows that server's own result
+    (`LinearQueue.retry`).
+  - **Finding them:** a discovery older than `MISS_REDISCOVER_MS` is asked again before a sweep (not on the agent
+    reader, whose morning check does it), so a server that connected later is read.
+  - **Has a workspace:** a workspace whose link names the organization has that organization's ENG-42 only, its PRs on
+    that key included, so the other's raise still reaches Needs you, Dispatch, Compass's suggestions (`holderOf`) and AI
+    priority's Not started. One known by the key alone (a branch, a PR title, a key Linear found, an item from before
+    links were told apart: [linked-items.md](linked-items.md#rules)) counts
+    for every organization with that key: nothing says whose it is, and a missed suggestion costs less than starting
+    work twice. Link the issue in that workspace to say whose. Dispatch links a new workspace by the issue's link.
+- **What it reads:** on each server, for each state type that counts as the queue (Triage, Backlog, Todo, In Progress by default),
   `linear:list_issues {assignee: "me", state, orderBy: "createdAt", limit: 25, fields: QUEUE_FIELDS}`, following the
   cursor until Linear says there is no next page. Pages stay at 25 because mcpproxy cuts replies near 20 k characters.
   A queue of 150 costs about 7 reads. **By creation time, never update time:** an issue updated while the sweep walks
@@ -24,7 +90,7 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
   doesn't move. (Dispatch's list keeps `updatedAt`: it reads one page, not a walk.)
 - **A cut-off page** (`parseIssuePage(...).whole` false: the JSON didn't parse and only whole issues were salvaged) is
   read again with 10, then 5 issues. Still cut off, the sweep is partial: its end can't be trusted.
-- **Bounded:** at most `QUEUE.pagesMax` (40) pages across every state. Past that the sweep is partial ("1000+ issues").
+- **Bounded:** at most `QUEUE.pagesMax` (40) pages across every state on one server. Past that the sweep is partial ("1000+ issues").
 - **Issues that left:** an issue in the last complete sweep that is missing now gets one `get_issue` (the most urgent
   `QUEUE.lookupsMax`, 20, a sweep) to say why: done, canceled, reassigned (to whom), moved to a state that isn't the
   queue, or gone. The rest read "left your queue".
@@ -32,12 +98,13 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
   means the walk missed it (a page that moved under it). It goes back into this sweep with the lookup's facts, and
   nothing is logged for it beyond what really changed. "Assigned to the developer" is exact, not a name match: the
   lookup asks for `assigneeId`, compared with the developer's Linear user id from `linear:get_user {query: "me"}`
-  (read-only; one call, only in a sweep that has issues to look up, then cached in `linear-queue.json` as `viewer`).
+  (read-only; one call a server, only in a sweep that has issues to look up, then cached in `linear-queue.json` under
+  `sources`).
   With no viewer id (the read failed) the issue reads as left, as before.
 - **Who opened it and when:** QUEUE_FIELDS asks for `createdAt`, `createdBy` and `createdById`; the snapshot keeps them
   as `createdAt`, `creator` and `creatorId` (null in a snapshot from before). They are display only: the diff compares
   priority, due and state as before, so the first sweep that reads them logs nothing. The queue screen says "opened by
-  you" when `creatorId` is the cached `viewer` (a sweep reads `get_user` once when it has creators and no viewer yet),
+  you" when `creatorId` is the cached viewer id on the issue's own server (a sweep reads `get_user` once when it has creators and no viewer yet),
   the creator's name otherwise, and only the age with no creator known. Ages are relative under two weeks ("today",
   "yesterday", "5 days ago"), else a date ("Oct 14", with the year when it isn't this year); the exact date and time are
   the desktop tooltip and part of the row's accessibility label. `linear_queue` returns the same fields per issue, plus
@@ -55,7 +122,8 @@ it left. The log is what answers "since Friday" on a Monday.
 
 **`the-queue-is-whole`** (invariant 76): the sweep reads every page or says it is partial, and a partial sweep never
 replaces a complete one (it is kept only while there is no complete sweep at all). A failed sweep keeps the last
-complete snapshot; the status says which one is showing (`stale`). A missed read is never a change: an issue the walk
+complete snapshot; the status says which one is showing (`stale`), and that a server's part of it wasn't read whole
+(`partial` on the sweep) until a whole sweep replaces it. A missed read is never a change: an issue the walk
 missed but a lookup finds still the developer's, in a queue state, is neither "left" nor, next sweep, "new".
 
 ## What changed, and since when
@@ -79,8 +147,9 @@ today). An agent's read (`linear_queue`) never moves it.
 - once each workday at the sweep time (07:00 in the developer's zone by default), from the worker's existing 15 s loop
   (`LinearQueue.tick`, no timer of its own), while the governor allows background work. A host that was off at 07:00
   sweeps at its first tick after; a tight governor makes it wait, still due;
-- when the developer opens the brief and the last complete sweep is older than `QUEUE.staleMs` (6 h), in the
-  background, so the reply doesn't wait on Linear;
+- when the developer opens the brief and any server's last whole read is older than `QUEUE.staleMs` (6 h), or a server
+  turned on since the last sweep has no read yet, in the background, so the reply doesn't wait on Linear. With a snapshot to show, at most once in `QUEUE.retryMs` (30 min)
+  after any sweep, so a server that can't be read whole doesn't cost a full sweep on every open (with no snapshot yet, each open tries);
 - on Sweep now (the queue screen's button, `follow.sweep-queue`), which waits up to 45 s and then answers `running`,
   and on Regenerate (`regenerate_day`), which sweeps beside its other reads;
 - once, when the ranker runs with no snapshot at all (a fresh install).
@@ -148,7 +217,7 @@ draws them for the queue screen).
   open brief pane re-reads its Since block when the feed's queue revision moves. It has Start… and the same two-click
   Remove as every Needs-you item (`follow.dismiss` with `issue`; agents: `dismiss_item {issue}`).
   Dismissing records the key and the raise's sweep time (`linear-queue.json` `dismissed`), so a later raise brings it
-  back; a workspace for it, a raise taken back, or the issue leaving ends it without one. `linear_queue` returns them
+  back; a dismissal from before servers were kept has the key alone, and only the key alone undoes it; a workspace for it, a raise taken back, or the issue leaving ends it without one. `linear_queue` returns them
   as `raised`.
 
 ## The daily message
@@ -423,7 +492,8 @@ error.
 
 **Discovery:** the host's tool list (every read-only tool: its server, name, description and input schema) and its
 server list (each server's own state). The tool list is read the first time any reader
-needs a tool, and again only when Settings → Morning brief opens, on Check sources again and once on a workday morning
+needs a tool, and again only when Settings → Morning brief opens, on Check sources again, before a sweep when it is over 10 minutes
+old (another Linear server may have connected since) and once on a workday morning
 after the sweep time (`BriefSources.tick`, from the worker's loop: `the-brief-has-one-timer`). The RPCs answer at once
 from what is known; a check or a Retry runs after the reply and the card polls every 1.5 s until it's done.
 
@@ -522,7 +592,7 @@ the model does with them, a call still has to pass validation and a link still h
 
 | | Reads | Model calls |
 | --- | --- | --- |
-| A morning sweep of 150 issues | about 7, plus up to 20 for issues that left (and one `get_user`, once ever) | 0 |
+| A morning sweep of 150 issues (per Linear server) | about 7, plus up to 20 for issues that left (and one `get_user`, once ever) | 0 |
 | The ranker | none of its own (it reads the snapshot) | unchanged |
 | This week's plan | none of its own: it arrives with Compass's read | 0; a new link's title is the ranker's daily plan read |
 | Chat, calendar, mail (in the ranker's run) | 2 chat, 1 calendar, 1 mail (off by default) | 0 |

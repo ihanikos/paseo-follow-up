@@ -23,8 +23,44 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
 - **`link_item` / `unlink_item`** (an agent, origin `registered`) and **`set_linked_items`** / `follow.set-linked-items`
   (the developer or an agent for them, origin `manual`).
   - A Linear key is confirmed with Linear on the spot. An unknown key or a non-team prefix is refused, not stored.
-  - When Linear can't be read, the key waits as a candidate.
+  - A link is read on the Linear server that lists its organization or is signed in to it ([morning-brief.md](morning-brief.md), *Signed in to*), and that server's "not found" refuses it. When no
+    server here is known to have the organization, the first server's answer counts only if it is that organization's
+    issue. Anything else says nothing about the link: it is kept as given, without a title, and the reply says it
+    couldn't be checked. The same check runs when the item already here has that key and no link of its own; Linear's
+    words on that one go when a link is put on it (`linkOver`), as nothing says they are the link's issue's. It never takes the place of an issue already linked with that key: the add is refused, and the
+    developer can remove that one and add the link in the Linked sheet. An agent's link never replaces another
+    organization's issue the developer linked either, by a link or by its key alone, linked or still waiting for Linear,
+    and the reply says so (`staysOver`).
+  - When Linear can't be read, the link or key waits (`asked`), with who gave it and why. The reply says it is tried for
+    about a day and a half (at once, then after 1, 6 and 24 h), where what already waits with its key may go first, up to as long for each,
+    and must be linked again if it doesn't show by then.
   - A PR is refused and pointed to `register_pr`.
+- **Given on purpose** has one way in (`LinkedService.attempt`), at once or after it waited, so Linear being down makes no
+  difference to what is linked in the end:
+  - What waits with a key is tried in the order it was given, before anything new with that key. The later one stands,
+    unless the earlier one is more trusted. A key alone is the issue linked before it.
+  - An agent's link is refused, with the reason, while the developer's key or another organization's link waits: until
+    Linear answers, nothing says it is the same issue. The developer's never waits for an agent's.
+  - Calls and the drain take turns on one workspace's key (`inTurn`), so two calls that overlap end as one after the other.
+    A slow read holds up its own key only: a drain passes over a key a call has. A removal made while a link is read is the
+    later word.
+  - A link no server here can check, once Linear answered, is refused when another issue with its key is linked here or
+    waits. One that waits already waits on for what was given before it. No check is spent on it till then. A read that failed says nothing of a link, also
+    when no server is known to have its organization: it waits and is tried again.
+  - An answer with no link of its own is a given link's issue only from a server known to have its organization
+    (`answersLink`; Dispatch and sightings too).
+  - What waits with a key is tried again while one of them goes, so nothing Linear could decide is left. A workspace that
+    moves or is copied to another host takes what waits along.
+  - What is refused changes nothing that is kept, at once or after it waited: only what Linear said is remembered. So a
+    removal the developer takes back stands until the issue is linked, and an agent's link is told that it waits.
+  - One that waited and is refused in the end goes: the reply it got says to link it again, which then says why.
+  - A removal by key takes the shown issue and all that waits with the key, and keeps the key out for every organization
+    unless they all agree on one. Undo brings all of it back as it was, also while another link with the key waits, unless the key was linked again
+    since the removal. A removal by a link leaves what waits for another organization's issue.
+  - What differs from Linear being up: the developer's key isn't about an agent's link that waited and so never showed;
+    a link that fits the issue shown is linked at once, before what waits; and a sighting while a link waits, or before
+    one, isn't kept (it is no one's word, and is seen again).
+  - `tests/linear-sources.test.ts` runs every two actions in a row, each with Linear up and down.
 - **Extraction** (origin `extracted`) rides discovery's own timeline batch (`PaseoGateway.linkRefs`). Only loaded
   agents are read, so a dormant agent is never woken for this.
   - Strong: Linear tool receipts, Slack threads the agent read, URLs in completed tool calls, the developer's own
@@ -39,15 +75,44 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
 
 - **Precision over recall.** An extracted Linear key is a *candidate* and never renders until Linear confirms it.
   It also needs a team prefix that is a known Linear team (`list_teams`, read at most once a day), so lookalikes like
-  STATUS-1025 or REVISION-2026 never show.
-- **Not found** is remembered in `rejected` and never checked again. A read error is retried after 1 h, 6 h and 24 h,
-  then dropped. There is never a "couldn't be read" row.
+  STATUS-1025 or REVISION-2026 never show. A link is held to neither that list nor its being read.
+- **Not found** is remembered in `rejected`: a key is never checked again. A link that isn't found, or whose key got
+  another organization's issue, is remembered under its own organization and key (`acme-b/ENG-42`) and is checked again
+  at its first sighting after 24 h (`LINK_RETRY_MS`), when its server may list it, so one link costs at most one answered
+  read a day. A link the developer or an agent gives is always read. A key a full list has no
+  room for isn't read. A read error is retried after 1 h, 6 h and 24 h, then dropped (a later sighting starts again).
+  There is never a "couldn't be read" row. A sighted key that waits is tried at once when a link says whose it is.
 - **Budget:** at most 6 checks per drain and 120 a day. There are no checks while the resource governor says the VM is
-  short of room. An empty queue (the steady state) costs one small file read and no MCP call.
+  short of room. The first server is asked for a key once per drain, also when a key alone and a link it answers for
+  both wait on it. An empty queue (the steady state) costs one small file read and no MCP call.
 - **Trust order** when one key arrives from several origins: manual > registered > spec/published > extracted. A
-  more trusted origin takes the record over; a less trusted one only fills in missing fields.
-- **Exclusions stick.** A removed key stays out against every origin. Only the developer adding it back clears it,
-  and Undo restores the removed item as it was.
+  more trusted origin takes the record over; a less trusted one only fills in missing fields. The order also holds
+  between two organizations' issues with one key; at the same trust a link beats a key alone, then the later one stands.
+  Every case (item × way in) is a table in `tests/linear-sources.test.ts`.
+- **Whose Linear issue it is:** two organizations can use one key. A link names its organization, so it is read on a
+  Linear server known to have it (`LinkedSources.reads`; the first server's teams and its "not found" say nothing about it),
+  and another organization's answer is never used. An item someone gave a link to says so (`byLink`). Without it (a key
+  alone, read on the first server, and every item saved before `byLink`) the URL is only that server's answer, so it
+  doesn't say whose issue the workspace has, and the item counts for every organization with that key
+  (`issueWorkspaces`, invariant 1228). One rule (`canSettle`) says what a link seen in passing may do to the
+  item with its key, on every path (a sighting, a check's answer, an update, Undo, a move from another host):
+  - an item someone gave a link to is that organization's: only a link given on purpose changes it;
+  - without one, a link settles it at once when it is the organization of the item's URL (Linear's own answer);
+  - when the item has no URL, or another organization's, Linear confirms the link first and the item stands until then.
+    Another organization's issue then takes the place of an item only found (`extracted`), never of one the developer or
+    an agent linked;
+  - a key alone, or a link an agent only mentions in prose (a weak sighting), says nothing.
+
+  A waiting link that was only seen goes as soon as the item changes and it has nothing left to say. An item linked on purpose is changed
+  only by linking it again (the Linked sheet offers Add for the link). A workspace has one item a key: an issue that takes another organization's place starts
+  over (its own title, who and why). A spec that is another organization's issue than the item with its key is a row of
+  its own, so both show; a row is told apart by its `itemRef`.
+- **Exclusions stick.** A removed key stays out against every origin; a removed link keeps out only its own
+  organization's issue, and removing by a link never takes another organization's item (`unlink_item` says when one
+  stays). The Linked sheet's Remove and Unpin send the row's own link when it has one (`itemRef`), so a derived row
+  keeps out only its own issue; an issue that moved to another team goes by the key it was linked by. A key alone, with nothing of it linked, is kept out for every organization. Only the developer adding it
+  back clears it, and Undo (`undo`, named by the key or link it was removed by; a key alone: the last removal) restores the removed item as it was, unless another organization's issue has its place now
+  (then the removal stands). A removal of its key alone goes with it; another organization's stays.
 - **Cap:** 50 items per workspace. The oldest extracted item makes room. Registered and manual items are never
   evicted silently: adding past the cap with nothing extracted to evict is refused.
 - **Migration (`about-links-1`):** runs once. Summary links Linear had confirmed (with a title), Slack threads with a
@@ -99,6 +164,7 @@ limited to the first 8 KB and harmless when a file has disappeared. A completed 
 or explicitly labelled page title without counting as a publish. Unknown-tool timeline projection preserves input
 and output, including MCP text blocks. Failed calls, assets, list and quickstart receipts contribute nothing.
 
+A Linear link's title is kept by its organization and key (`titleKey`), so another organization's issue never gets it.
 The index includes every tracked workspace's `artifacts`, specs and locally titled linked artifacts/docs. A title
 known in one workspace fills an unnamed item in another, including existing items at worker start. The backfill is
 idempotent and runs without timeline or network reads. New sightings repeat the same fill operation, so a title

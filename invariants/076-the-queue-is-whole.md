@@ -1,6 +1,7 @@
 76. **The queue is whole** (`the-queue-is-whole`). The Morning brief's sweep reads every page of the developer's Linear
    queue in every queue state, or says it is partial: a page mcpproxy cut off (`parseIssuePage(...).whole` false) is
-   re-read smaller, then marks the sweep partial, and past `QUEUE.pagesMax` pages it is partial too. A partial sweep
+   re-read smaller, then marks the sweep partial, and past `QUEUE.pagesMax` pages it is partial too. With
+   several Linear servers this holds for each one's part of the queue (invariant 1228). A partial sweep
    never replaces a complete one and is diffed against nothing; a failed sweep keeps the last complete snapshot and
    says which one shows. A missed read is never a change: the walk pages by `createdAt` (an update mid-walk can't move
    an issue onto a page already read), and an issue missing from the walk that a lookup finds still assigned to the

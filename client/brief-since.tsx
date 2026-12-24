@@ -2,7 +2,7 @@ import { useText } from "./i18n";
 import { english, type Tr } from "../shared/i18n";
 import { useFeatureOn } from "./features";
 import { useRoutedRpc } from "./fleet";
-import { queueMoved } from "../shared/linear-queue";
+import { issueId, queueMoved, startOf } from "../shared/linear-queue";
 import { RichText } from "./rich-text";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PagedRows } from "./paged-list";
@@ -36,7 +36,7 @@ import { hoverTitle } from "./hover-title";
  */
 
 type Workspace = { workspaceId: string; title: string } | null;
-type QueueIssueRow = { key: string; title: string; priority: number; state: string | null; stateType: string | null; due: string | null; url: string | null; workspace: Workspace; change: string | null;
+type QueueIssueRow = { key: string; title: string; priority: number; state: string | null; stateType: string | null; due: string | null; url: string | null; workspace: Workspace; change: string | null; source?: string | null;
   createdAt?: string | null; creator?: string | null; openedByYou?: boolean | null };
 type QueueViewData = {
   status: { sweptAt: string | null; complete: boolean | null; running: boolean; total: number; stale: boolean; timeZone: string; sweepAt: string; last: { ok: boolean; error: string | null } | null };
@@ -84,7 +84,7 @@ function useActions() {
 const ICON_TONE = (l: SinceLine, c: Colors) => l.warn ? c.statusWarning : c.foregroundMuted;
 
 /** A Since line's actions (Q9): New's first two, bordered (Catch up stays the one filled button), and ⋯ for New itself. */
-function LineActions({ source, actions, c, compact, onStarted }: { source: string; actions: DispatchAction[]; c: Colors; compact: boolean; onStarted: () => void }) {
+function LineActions({ source, from, actions, c, compact, onStarted }: { source: string; /** What Dispatch takes: the key, or the link. */ from: string; actions: DispatchAction[]; c: Colors; compact: boolean; onStarted: () => void }) {
   const tr = useText();
   const send = useRoutedRpc(dispatchRpc);
   const toast = useToast();
@@ -92,9 +92,9 @@ function LineActions({ source, actions, c, compact, onStarted }: { source: strin
   const start = async (a: DispatchAction) => {
     if (busy) return;
     setBusy(a.id);
-    try { await send({ source, actionId: a.id }); toast.show(tr("home.lineActions.startedForUndoIsOnHome", { action: a.name, source: source }), { variant: "success" }); onStarted(); }
+    try { await send({ source: from, actionId: a.id }); toast.show(tr("home.lineActions.startedForUndoIsOnHome", { action: a.name, source: source }), { variant: "success" }); onStarted(); }
     // A source New can't place on its own (two projects fit) opens New on it, where the developer picks.
-    catch (e) { toast.error(errorText(e)); openNew({ source }); }
+    catch (e) { toast.error(errorText(e)); openNew({ source: from }); }
     finally { setBusy(null); }
   };
   // Each button keeps its whole label (never squeezed to "Plan as ar…"): a row that doesn't fit wraps instead. ⋯ wraps
@@ -105,7 +105,7 @@ function LineActions({ source, actions, c, compact, onStarted }: { source: strin
     {shown.slice(0, -1).map(button)}
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       {shown.slice(-1).map(button)}
-      <Pressable {...hoverTitle(tr("home.iconLabel.moreWays", { source, new: NEW_NAME }))} accessibilityRole="button" accessibilityLabel={tr("home.iconLabel.moreWays", { source, new: NEW_NAME })} onPress={() => openNew({ source })}
+      <Pressable {...hoverTitle(tr("home.iconLabel.moreWays", { source, new: NEW_NAME }))} accessibilityRole="button" accessibilityLabel={tr("home.iconLabel.moreWays", { source, new: NEW_NAME })} onPress={() => openNew({ source: from })}
         style={(s: Hover) => ({ minHeight: compact ? 44 : 32, minWidth: compact ? 44 : 32, alignItems: "center", justifyContent: "center", borderRadius: 8, backgroundColor: s.pressed ? c.surface2 : s.hovered ? c.surface1 : "transparent", ...focusRing(c, s.focused) })}>
         <Icon name="Ellipsis" size={16} color={c.foreground} />
       </Pressable>
@@ -127,13 +127,13 @@ function Line({ l, c, compact, actions, onStarted, navigation }: { l: SinceLine;
           <Text numberOfLines={2} style={t.meta}>{l.sub}</Text>
         </Pressable>
         : <Text numberOfLines={2} style={t.meta}>{l.sub}</Text>)}
-      {!!l.source && actions.length > 0 && <LineActions source={l.source} actions={actions} c={c} compact={compact} onStarted={onStarted} />}
+      {!!l.source && actions.length > 0 && <LineActions source={l.source} from={startOf({ key: l.source, url: l.url })} actions={actions} c={c} compact={compact} onStarted={onStarted} />}
     </View>
   </View>;
 }
 
 /** The brief pane's "Since Friday · your Linear queue" block. Opening it is the developer's read (follow.linear-queue open). */
-export function SinceBlock({ theme, compact, openQueue, onStarted, navigation, raised, revision }: { theme: Theme; compact: boolean; openQueue: () => void; onStarted: () => void; navigation: Nav; raised: ReadonlySet<string>; revision: string }) {
+export function SinceBlock({ theme, compact, openQueue, onStarted, navigation, raised, revision }: { theme: Theme; compact: boolean; openQueue: () => void; onStarted: () => void; navigation: Nav; raised: readonly { key: string; url: string | null }[]; revision: string }) {
   const tr = useText();
   const c = theme.colors; const t = text(c, compact);
   const { view, error, reload } = useQueueView({ open: true });
@@ -208,7 +208,7 @@ function QueueRow({ i, change, c, compact, timeZone, navigation }: { i: QueueIss
   const ws = i.workspace;
   // Dispatch off (invariant 242): an issue without a workspace has no Start…, and its row opens nothing.
   const dispatchOn = useFeatureOn("dispatch");
-  const open = ws ? () => navigation?.openWorkspace({ workspaceId: ws.workspaceId }) : () => openNew({ source: i.key });
+  const open = ws ? () => navigation?.openWorkspace({ workspaceId: ws.workspaceId }) : () => openNew({ source: startOf(i) });
   const label = `${i.key} ${i.title}. ${meta}${opened ? `. ${opened.label}` : ""}${chip ? `. ${chip.text}` : ""}${ws ? tr("home.queueRow.in", { title: ws.title }) : tr("home.queueRow.noWorkspace")}`;
   const body = <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 10, flex: 1, minWidth: 0 }}>
     <View style={{ paddingTop: 2 }}><Icon name={stateIcon(i.stateType)} size={15} color={c.foregroundMuted} /></View>
@@ -276,7 +276,7 @@ export function QueueScreen({ theme, compact, onHome, navigation }: { theme: The
     } catch (e) { toast.error(errorText(e)); } finally { setSweeping(false); }
   };
   const tz = view?.status.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const changes = new Map((view?.changes ?? []).map(ch => [ch.key, ch]));
+  const changes = new Map((view?.changes ?? []).map(ch => [issueId(ch), ch]));
   const swept = view?.status.sweptAt ? tr("home.queueScreen.swept", { time: hhmm(view.status.sweptAt, tz), partial: view.status.complete === false ? tr("home.queueScreen.partial") : "" }) : tr("home.queueScreen.notSweptYet");
   return <ScrollView style={[STABLE_GUTTER, { flex: 1, backgroundColor: c.surface0 }]} contentContainerStyle={{ padding: compact ? 16 : 28, gap: 12, maxWidth: 880, width: "100%", alignSelf: "center" }}>
     <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
@@ -301,7 +301,7 @@ export function QueueScreen({ theme, compact, onHome, navigation }: { theme: The
     {view && !view.groups.length && <Text style={t.meta}>{filter === "all" ? tr("home.queueScreen.nothingIsAssignedToYouInTheQueue") : filter === "changed" ? tr("home.queueScreen.nothingChangedSinceYouLastReadTheBrief") : tr("home.queueScreen.everyIssueInYourQueueHasAWorkspace")}</Text>}
     {view?.groups.map(g => <View key={g.priority} style={{ gap: 0 }}>
       <Text accessibilityRole="header" style={[t.section, { marginTop: 8 }]}>{g.name} · {g.count}</Text>
-      <PagedRows items={g.issues} resetKey={filter} theme={theme} compact={compact} noun="issues" row={i => <QueueRow key={i.key} i={i} change={changes.get(i.key)} c={c} compact={compact} timeZone={tz} navigation={navigation} />} />
+      <PagedRows items={g.issues} resetKey={filter} theme={theme} compact={compact} noun="issues" row={i => <QueueRow key={issueId(i)} i={i} change={changes.get(issueId(i))} c={c} compact={compact} timeZone={tz} navigation={navigation} />} />
     </View>)}
   </ScrollView>;
 }
@@ -328,10 +328,10 @@ export function NobodyRows({ theme, compact, data, onDismissed }: { theme: Theme
     const first = r.reasons[0]!;
     const reason = <PriorityLine reason={first.line} source={first.from === "compass" ? { kind: "compass", label: first.source } : { kind: "linear", label: first.source }} c={c} size={compact ? 12 : 11} lines={compact ? 2 : 1} />;
     const when = age(r.at, now);
-    const start = dispatchOn ? <BarBtn c={c} compact={compact} small primary={false} disabled={false} b={{ name: "Start…", icon: "Play", key: null }} onPress={() => openNew({ source: r.key })} /> : null;
-    const x = <DismissX theme={theme} compact={compact} label={tr("home.nobodyRows.remove", { key: r.key })} onPress={() => dismiss({ issue: r.key }, { restore: { need: r, index: data.needs.indexOf(r) } })} />;
+    const start = dispatchOn ? <BarBtn c={c} compact={compact} small primary={false} disabled={false} b={{ name: "Start…", icon: "Play", key: null }} onPress={() => openNew({ source: startOf(r) })} /> : null;
+    const x = <DismissX theme={theme} compact={compact} label={tr("home.nobodyRows.remove", { key: r.key })} onPress={() => dismiss({ issue: r.ref ?? r.key }, { restore: { need: r, index: data.needs.indexOf(r) } })} />;
     const glyph = <View style={{ width: compact ? 18 : 16, alignItems: "center", paddingTop: compact ? 2 : 0 }}><Icon name={row.compass ? "MessagesSquare" : "ArrowUp"} size={compact ? 17 : 15} color={c.statusWarning} /></View>;
-    return <RevealScope key={r.key} accessibilityLabel={tr("home.nobodyRows.needsYou", { label: row.label })}
+    return <RevealScope key={r.ref ?? r.key} accessibilityLabel={tr("home.nobodyRows.needsYou", { label: row.label })}
       style={{ flexDirection: "row", alignItems: compact ? "flex-start" : "center", gap: 10, minHeight: compact ? 56 : 46, paddingLeft: compact ? 14 : 16, paddingRight: compact ? 16 : 16, paddingVertical: compact ? 12 : 5,
         borderLeftWidth: 2, borderLeftColor: withAlpha(c.statusWarning, 0.9), ...(compact ? { borderBottomWidth: 1, borderBottomColor: withAlpha(c.border, 0.6) } : {}) }}>
       {glyph}

@@ -8,8 +8,8 @@
    mcpproxy and are reads too: a local file a Compass source names (decision R2: Markdown or text, at most 64 KB, opened
    in process only when its modified time or size moved, its path never in a log or an error), and a Compass GitHub
    tracker place's issues (one in-process REST GET, `server/github-api.ts`). Discovery is one call, made
-   when a reader first needs a tool and again only when Settings → Morning brief opens, on Check sources again and on
-   the morning run (the-brief-has-one-timer); never on its own timer. **Discovery heals itself**
+   when a reader first needs a tool and again only when Settings → Morning brief opens, on Check sources again, on
+   the morning run, and before a sweep when the last is over 10 minutes old (invariant 1228; the-brief-has-one-timer); never on its own timer. **Discovery heals itself**
    (`discovery-heals-itself`): a reader whose recipe no server has asks again first, at most once per
    `MISS_REDISCOVER_MS` (10 min), so an upstream down or still connecting at the first discovery (an mcpproxy restart,
    an OAuth refresh, a worker started right after an install) is found once it's back, never a day later; a source

@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { rm, testStore, tempDir } from "./support/store-temp-dir";
 import { DispatchService, DispatchStore, type DispatchDeps, type DispatchPaseo, type DispatchProject } from "../server/dispatch";
-import { RETRY_MS, UNDO_WINDOW_MS, builtinAction } from "../shared/dispatch";
+import { RETRY_MS, UNDO_WINDOW_MS, builtinAction, learnedTeams, resolveWhere, teamOrgs, type TeamOrgs } from "../shared/dispatch";
+import { ambiguousNote } from "../shared/new-view";
 import { isEdited } from "../shared/new-settings";
 import type { LinearIssue } from "../shared/linear-issues";
 import { AgentActions } from "../server/agent-actions";
@@ -467,4 +468,87 @@ test("invariant 369: a partial pick keeps the configured agent's rest, on the pr
   assert.deepEqual(asked.at(-1), { provider: "codex", model: "lumen-9-mini", mode: "full-access" }, "mode kept; thinking the model lacks dropped");
   const { record } = await service.dispatch({ source: "ACME-142", projectId: "web", agent: { thinking: "Extra high" } });
   assert.deepEqual(record.agent, { ...configured, thinking: "xhigh" });
+});
+
+test("every-linear-server-feeds-the-queue: a team's rule and history are its own organization's, and an issue of another one's team with that key asks which project", async t => {
+  const of = (org: string, key: string) => `https://linear.app/${org}/issue/${key}`;
+  const items: Record<string, { key: string; url: string | null; byLink?: boolean }[]> = {}, where: Record<string, string> = {};
+  const { service } = await setup(t, {
+    linear: { list: async () => ({ status: "ok", issues: [], at: T0, more: false }), get: async (key, url) => ({ ...issue, id: `${url}`, key, team: "ACME", url: url ?? of("acme", key) }), search: async () => ({ status: "ok", issues: [], at: T0, more: false }) },
+    learned: async () => learnedTeams({ linked: Object.entries(items).map(([id, l]) => [id, l.map(i => i.key)] as const), records: [], projectOf: id => where[id] }),
+    teamOrgs: async started => teamOrgs({ linked: Object.entries(items), started, projectOf: id => where[id] }),
+  });
+  let n = 0;
+  const start = async (org: string, key: string, projectId?: string) => { const r = await service.dispatch({ source: of(org, key), ...(projectId ? { projectId } : {}) }); const id = `ws-${++n}`; items[id] = [{ key, url: of(org, key), byLink: true }]; where[id] = r.record.projectId; await service.settle(); return r; };
+  const plan = async (org: string, key: string) => (await service.preview({ source: of(org, key) })).where;
+  assert.equal((await start("acme", "ACME-1", "web")).plan.where.saved, true);
+  assert.deepEqual([(await plan("acme", "ACME-2")).how, (await plan("acme", "ACME-2")).reason], ["rule", "Your rule for ACME"], "one organization: its rule, as before");
+  const asks = await plan("other", "ACME-1");
+  assert.deepEqual([asks.how, asks.projectId], ["ambiguous", null]);
+  assert.match(ambiguousNote("ACME", asks.reason).note, /^Another Linear organization has a team ACME too, .* so your pick isn't saved for ACME\. Change it in/);
+  await assert.rejects(service.dispatch({ source: of("other", "ACME-1") }), /Which project for ACME\?/);
+  assert.equal((await start("other", "ACME-1", "app")).plan.where.saved, undefined);
+  assert.deepEqual([(await plan("acme", "ACME-2")).how, (await plan("acme", "ACME-2")).projectId], ["rule", "web"], "the rule stays the first organization's");
+  await start("other", "ACME-2", "app");
+  assert.deepEqual([(await plan("other", "ACME-3")).how, (await plan("other", "ACME-3")).projectId, (await plan("other", "ACME-3")).reason], ["learned", "app", "2 ACME workspaces started here"], "its own history sends it on");
+  assert.deepEqual((await service.settings()).rules, [{ team: "ACME", projectId: "web", project: "web" }]);
+  // Without the rule each goes by its own history: one workspace isn't enough, another organization's never count.
+  await service.setSettings({ rules: { ACME: null } });
+  assert.deepEqual([(await plan("acme", "ACME-2")).how, (await plan("other", "ACME-3")).projectId], ["ambiguous", "app"]);
+});
+
+test("every-linear-server-feeds-the-queue: a rule nobody's work shows the owner of asks only once two organizations have that team", () => {
+  const url = (org: string) => `https://linear.app/${org}/issue/ACME-1`, web = { id: "web", name: "web", repo: null, worktree: true }, app = { ...web, id: "app", name: "app" };
+  const at = (org: string | null, orgs: TeamOrgs, over: object = {}) => { const w = resolveWhere({ source: { kind: "linear", team: "ACME", repo: null, url: org && url(org) }, projects: [web, app], rules: { ACME: "web" }, learned: { ACME: { app: 3 } }, orgs, lastProjectId: null, noTeam: "last", ...over }); return `${w.how} ${w.projectId}`; };
+  // Known with one organization, or none: as before, also for a key with no link.
+  for (const orgs of [{}, { ACME: { a: {} } }, { ACME: { a: { app: 3 } } }, { OPS: { b: { web: 1 } } }] as TeamOrgs[]) assert.deepEqual([at("a", orgs), at(null, orgs)], ["rule web", "rule web"]);
+  const two = teamOrgs({ issues: [{ key: "ACME-9", url: url("a").replace("-1", "-9") }], linked: [["w1", [{ key: "ACME-1", url: url("b") }]]], projectOf: () => "web" });
+  assert.deepEqual(two, { ACME: { a: {}, b: {} } }, "an item found by its key alone says who has the team, not whose the work is");
+  assert.deepEqual([at("a", two), at("b", two), at("c", { ACME: { a: {} } }), at(null, two)], ["ambiguous null", "ambiguous null", "ambiguous null", "ambiguous null"]);
+  assert.equal(at("a", two, { projects: [web] }), "only web", "one project never asks");
+  assert.deepEqual([at("a", { ACME: { a: { web: 1 }, b: {} } }), at("b", { ACME: { a: { web: 1 }, b: { app: 2 } } }), at("b", { ACME: { a: { web: 1 }, b: { web: 1 } } })], ["rule web", "learned app", "rule web"]);
+  assert.equal(at("b", { ACME: { a: { app: 3 }, b: {} } }, { rules: {} }), "ambiguous null", "another organization's history teaches it nothing");
+});
+
+test("every-linear-server-feeds-the-queue: a dispatch counts as its organization's work after its workspace is archived, also when Linear's address changed", async t => {
+  const of = (org: string, key: string) => `https://linear.app/${org}/issue/${key}`, items = [{ key: "ACME-1", url: of("old", "ACME-1"), byLink: true }], projectOf = (id: string) => id === "w" ? "web" : null;
+  const { service } = await setup(t, { linear: { list: async () => ({ status: "ok", issues: [], at: T0, more: false }), get: async (key, url) => ({ ...issue, key, url: url! }), search: async () => ({ status: "ok", issues: [], at: T0, more: false }) }, teamOrgs: async started => teamOrgs({ linked: [["w", items]], started, projectOf }) });
+  await service.setSettings({ rules: { ACME: "web" } });
+  const plan = async () => (await service.preview({ source: of("new", "ACME-2") })).where;
+  assert.equal((await plan()).how, "ambiguous");
+  await service.dispatch({ source: of("new", "ACME-3"), projectId: "web" }); await service.settle();
+  // Paseo lists no archived workspace, so only the dispatch's record says where it was.
+  assert.deepEqual([(await plan()).how, (await plan()).projectId], ["rule", "web"]);
+});
+
+test("every-linear-server-feeds-the-queue: a workspace is one organization's work: its dispatch's, else its first issue's by a given link", () => {
+  const i = (org: string, byLink = true, key = "ACME-1") => ({ key, url: `https://linear.app/${org}/issue/${key}`, byLink });
+  const work = (items: ReturnType<typeof i>[], started: [string, string] | null = null) => teamOrgs({ linked: [["w", items]], projectOf: () => "web", started: started ? [{ state: "created", workspaceId: started[0], projectId: "web", source: { kind: "linear", key: "ACME-1", title: "", url: i(started[1]).url } }] : [] }).ACME;
+  assert.deepEqual([work([i("a")]), work([i("a", false)]), work([i("a"), i("b", true, "ACME-2")]), work([i("a", false), i("b", true, "ACME-2")]), work([i("a", false), i("a", true, "ACME-2")])], [{ a: { web: 1 } }, { a: {} }, { a: { web: 1 }, b: {} }, { a: {}, b: {} }, { a: { web: 1 } }]);
+  assert.deepEqual([work([i("a"), i("b", true, "ACME-2")], ["w", "a"]), work([i("b", true, "ACME-2")], ["gone", "a"])], [{ a: { web: 1 }, b: {} }, { a: { web: 1 }, b: { web: 1 } }], "counted once, and also when archived");
+});
+
+test("every-linear-server-feeds-the-queue: over every split of two organizations' work, a rule goes to who works in its project, and where that can't be told Dispatch asks", () => {
+  const P = (id: string) => ({ id, name: id, repo: null, worktree: true }), n = [0, 1, 2, 3, 7];
+  for (const aw of n) for (const aa of n) for (const bw of n) for (const ba of n) {
+    const learned = { ACME: { web: aw + bw, app: aa + ba } }, at = (orgs: TeamOrgs, rules: Record<string, string>, projects = [P("web"), P("app")]) => resolveWhere({ source: { kind: "linear", team: "ACME", repo: null, url: "https://linear.app/a/issue/ACME-1" }, projects, rules, learned, orgs, lastProjectId: null, noTeam: "last" });
+    const both: TeamOrgs = { ACME: { a: { web: aw, app: aa }, b: { web: bw, app: ba } } }, says = `a ${aw}/${aa}, b ${bw}/${ba}`;
+    const own = aw + aa >= 2 && aw / (aw + aa) >= 0.7 ? "web" : aw + aa >= 2 && aa / (aw + aa) >= 0.7 ? "app" : null;
+    const w = at(both, { ACME: "web" }), unsure = aw > 0 && own === "app" && bw >= aw, expect = (!aw && !bw) || unsure ? null : aw ? "web" : own;
+    assert.deepEqual([w.projectId, w.saved], [expect, undefined], says);
+    if (!expect) assert.match(w.reason, unsure ? /^Which project for ACME\? Your rule for ACME says web, but most of this Linear organization's ACME work is in app\. Your pick isn't saved for ACME\.$/ : /Another Linear organization has a team ACME too/, says);
+    assert.deepEqual([at(both, {}).projectId, at(both, {}).how === "ambiguous" ? at(both, {}).saved : undefined], [own, own ? undefined : true], says);
+    // The rule's project is gone: it says so, whatever the history.
+    const gone = at(both, { ACME: "web" }, [P("app"), P("ops")]); assert.equal(gone.projectId, null, says); assert.match(gone.reason, /^The project saved for ACME isn't in Paseo any more\. Pick one for this start\.$/, says);
+    // One organization: its rule, whatever its work, and without one everything counts.
+    const one = { ACME: { a: { web: aw } } };
+    assert.deepEqual([at(one, { ACME: "web" }).how, at(one, {}).projectId, at({}, {}).projectId], ["rule", at({}, {}).projectId, resolveWhere({ source: { kind: "linear", team: "ACME", repo: null }, projects: [P("web"), P("app")], rules: {}, learned, lastProjectId: null, noTeam: "last" }).projectId], says);
+  }
+});
+
+test("a pick is said to be saved only when the team has no rule", () => {
+  const P = (id: string) => ({ id, name: id, repo: null, worktree: true }), note = (rules: Record<string, string>, picked?: string) => { const w = resolveWhere({ source: { kind: "linear", team: "ACME", repo: null }, projects: [P("web"), P("app")], picked, rules, learned: {}, lastProjectId: null, noTeam: "last" }); return [!!w.saved, ambiguousNote("ACME", w.reason, w.saved).note]; };
+  assert.deepEqual([note({}), note({ ACME: "old" }), note({ ACME: "web" }, "old"), note({}, "old")], [
+    [true, "Your pick is saved for ACME. Change it in Settings → Dispatch."], [false, "The project saved for ACME isn't in Paseo any more. Pick one for this start. Change it in Settings → Dispatch."],
+    [false, "That project isn't in Paseo any more. Pick another. Change it in Settings → Dispatch."], [true, "That project isn't in Paseo any more. Pick another. Your pick is saved for ACME. Change it in Settings → Dispatch."]]);
 });

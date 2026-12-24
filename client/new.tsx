@@ -17,7 +17,7 @@ import { Field as TextField } from "./field";
 import { AttachImageButton, ImageField, useImageAttachments, type ImageAttachments } from "./image-attach";
 import { imagesWord } from "../shared/images";
 import { agentSettingsRpc, dispatchPreviewRpc, dispatchRecordsRpc, dispatchRpc, dispatchSettingsRpc, dispatchSourcesRpc, dispatchUndoRpc, setDispatchSettingsRpc } from "../shared/contracts";
-import type { ActionAgent, DispatchPlan, DispatchRecord, DispatchSources } from "../shared/dispatch";
+import { againSource, type ActionAgent, type DispatchPlan, type DispatchRecord, type DispatchSources } from "../shared/dispatch";
 import type { Catalog } from "../shared/agent-settings";
 import { isMac } from "../shared/search-key";
 import {
@@ -136,7 +136,7 @@ function ProjectChips({ plan, c, compact, onPick, other, hostId }: { plan: Dispa
  * the list screen. "Other…" opens the preview, where the full list is.
  */
 function ProjectAsk({ plan, c, compact, onPick, onOther, hostId }: { plan: DispatchPlan; c: Colors; compact: boolean; onPick: (projectId: string) => void; onOther: () => void; hostId: string | null }) {
-  const { ask } = ambiguousNote(plan.source.team, plan.where.reason);
+  const { ask } = ambiguousNote(plan.source.team, plan.where.reason, plan.where.saved);
   return <View style={{ gap: 8 }}>
     <Text accessibilityRole="header" style={{ color: c.foreground, fontSize: 14, lineHeight: 20, fontWeight: "600" }}>{ask}</Text>
     <ProjectChips plan={plan} c={c} compact={compact} onPick={onPick} other={{ open: false, onPress: onOther }} hostId={hostId} />
@@ -216,7 +216,7 @@ function Preview({ plan, overrides, setOverrides, c, compact, busy, catalog, loa
   const set = (o: Overrides) => setOverrides({ ...overrides, ...o });
   const pr = plan.source.kind === "pr";
   const ambiguous = plan.where.how === "ambiguous";
-  const { ask: askLine, note: noteLine } = ambiguousNote(plan.source.team, plan.where.reason);
+  const { ask: askLine, note: noteLine } = ambiguousNote(plan.source.team, plan.where.reason, plan.where.saved);
   const candidates = (projects ?? plan.where.candidates.map(x => ({ id: x.id, name: x.name }))).map(p => ({ id: p.id, label: p.name, on: p.id === plan.where.projectId, hint: (p as { hint?: string }).hint ?? (plan.where.candidates.find(x => x.id === p.id)?.lastUsed ? "last used" : undefined),
     // Another host's project (a Host row's "other:N") wears that host's icon.
     lead: <ProjectLead projectId={(p as { projectId?: string }).projectId ?? p.id} name={p.name} hostId={(p as { hostId?: string }).hostId ?? projectHost} c={c} /> }));
@@ -236,7 +236,7 @@ function Preview({ plan, overrides, setOverrides, c, compact, busy, catalog, loa
       {!!noteLine && <Text style={{ color: c.foreground, fontSize: 12 }}>{noteLine}</Text>}
       <ProjectChips plan={plan} c={c} compact={compact} onPick={projectId => set({ projectId })} other={{ open: open === "project", onPress: () => { loadProjects(); toggle("project"); } }} hostId={projectHost} />
     </View>
-      : <Field c={c} compact={compact} label="Project" reason={<Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{plan.where.how === "words" ? plan.where.reason : plan.where.guess ? "Guess: last used project" : plan.where.how === "picked" && plan.source.team ? `Saved for ${plan.source.team} · change it in Settings → ${NEW_WORK}` : plan.where.reason}</Text>}>
+      : <Field c={c} compact={compact} label="Project" reason={<Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{plan.where.how === "words" ? plan.where.reason : plan.where.guess ? "Guess: last used project" : plan.where.saved && plan.source.team ? `Saved for ${plan.source.team} · change it in Settings → ${NEW_WORK}` : plan.where.reason}</Text>}>
         <Chip c={c} compact={compact} lead={<ProjectLead projectId={plan.where.projectId} name={plan.where.projectName ?? ""} hostId={projectHost} c={c} />} label={plan.where.projectName ?? "Pick"} dashed={plan.where.guess} open={open === "project"} accessibilityLabel={`Project: ${plan.where.projectName}. Change`} onPress={() => { loadProjects(); toggle("project"); }} />
       </Field>}
     {open === "project" && <Choices c={c} compact={compact} items={candidates} onPick={id => { if (pickProject) pickProject(id); else set({ projectId: id }); setOpen(null); }} onClose={() => setOpen(null)} />}
@@ -637,7 +637,7 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
         read: () => via(dispatchRecordsRpc, rpcs.current.readRecords, sentVia)({}) as Promise<{ records: DispatchRecord[] }>,
         undo: dispatchId => via(dispatchUndoRpc, rpcs.current.undoRpc, sentVia)({ dispatchId }) as Promise<DispatchRecord>,
         openWorkspace: navigation ? workspaceId => navigation.openWorkspace({ workspaceId, ...(sentHost ? { serverId: sentHost } : {}) }) : undefined,
-        retry: (r, field) => openNew({ source: r.source.key ?? r.source.url ?? r.source.title, reopen: field, ...(host ? { hostId: host.hostId } : {}) }),
+        retry: (r, field) => openNew({ source: againSource(r.source), reopen: field, ...(host ? { hostId: host.hostId } : {}) }),
       });
       onClose();
     } catch (e) { setPhase({ kind: "edit" }); setPlanError(errorText(e)); }
@@ -843,7 +843,7 @@ export function DispatchRows({ records, theme, compact, navigation }: { records:
       const l = recordLine(r, now);
       const color = l.tone === "failed" ? c.statusWarning : l.tone === "done" ? c.statusSuccess : c.foregroundMuted;
       // A failed one reopens New on its source (the reason is the second line); a started one opens its workspace.
-      const again = l.tone === "failed" ? r.source.key ?? r.source.url ?? r.source.title : null;
+      const again = l.tone === "failed" ? againSource(r.source) : null;
       const onRow = again ? () => openNew({ source: again }) : r.workspaceId && navigation ? () => navigation.openWorkspace({ workspaceId: r.workspaceId! }) : undefined;
       return <View key={r.id} style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 56 : 40 }}>
         {l.tone === "busy" ? <Spinner color={c.foregroundMuted} size={13} label="Starting" /> : <Icon name={l.tone === "failed" ? "TriangleAlert" : "CircleCheck"} size={15} color={color} />}

@@ -1,6 +1,7 @@
 import type { CompassPick } from "./dispatch";
 import { UNDO_WINDOW_MS, parseSource, undoable, type DispatchPlan, type DispatchRecord, type DispatchSources, type SourceKind, type SourceRoute } from "./dispatch";
 import type { LinearIssue } from "./linear-issues";
+import { issueId, mayBeSame, refsOf, startOf } from "./linear-queue";
 import { NEW_WORK } from "./new-name";
 
 /**
@@ -15,7 +16,9 @@ export type RowTone = "plain" | "open";
 export type NewRow =
   | { kind: "issue"; id: string; key: string; title: string; icon: string; state: string; age: string; route: { text: string; tone: RowTone }; tag: string | null; taken: boolean;
     /** A Compass suggestion's reason line ("Dana: renewal call Thu"): it sorts first in My issues and says why. */
-    reason?: string | null }
+    reason?: string | null;
+    /** What starts it, when it isn't in the list the key is read from: a suggestion's own link. */
+    source?: string }
   /** The last row while some listed issues already have a workspace: "N issues already have a workspace", opens in place. */
   | { kind: "fold"; id: "taken"; count: number; open: boolean; title: string }
   | { kind: "pasted"; id: "pasted"; key: string; title: string; icon: string; sourceKind: SourceKind; raw: string }
@@ -61,26 +64,26 @@ export function routeText(route: SourceRoute | undefined): { text: string; tone:
 }
 
 function issueRow(issue: LinearIssue, routes: Record<string, SourceRoute>, now: number, tag: string | null = null): NewRow {
-  return { kind: "issue", id: issue.key, key: issue.key, title: issue.title, icon: stateIcon(issue.stateType), state: issue.state ?? "", age: shortAge(issue.updatedAt, now), route: routeText(routes[issue.key]), tag, taken: !!routes[issue.key]?.existing };
+  return { kind: "issue", id: issue.key, key: issue.key, title: issue.title, icon: stateIcon(issue.stateType), state: issue.state ?? "", age: shortAge(issue.updatedAt, now), route: routeText(routes[issue.key]), tag, taken: !!routes[issue.key]?.existing, source: startOf(issue) };
 }
 
 /**
  * Compass's suggestions first in My issues, each with its reason line (design §7: no section of its own). A suggestion
  * already listed moves up and gains its reason; one not assigned to the developer joins while its note is live, with
- * the compass glyph. Urgent ones first (they're in Needs you too), then the rest in the server's order.
+ * the compass glyph. A listed issue of another organization with its key isn't it, taken or not: the suggestion is then a
+ * row of its own. Urgent ones first (they're in Needs you too), then the rest in the server's order.
  */
-function withSuggestions(rows: NewRow[], picks: readonly CompassPick[], routes: Record<string, SourceRoute>): NewRow[] {
+function withSuggestions(rows: NewRow[], issues: readonly LinearIssue[], picks: readonly CompassPick[], routes: Record<string, SourceRoute>): NewRow[] {
   if (!picks.length) return rows;
-  const byKey = new Map(rows.flatMap(r => r.kind === "issue" ? [[r.key.toUpperCase(), r] as const] : []));
-  const first: NewRow[] = [];
+  const refOf = refsOf([...issues, ...picks]), first: NewRow[] = [], moved = new Set<string>();
   for (const p of picks) {
-    const k = p.key.toUpperCase();
-    if (routes[p.key]?.existing) continue;
-    const listed = byKey.get(k);
-    first.push(listed && listed.kind === "issue" ? { ...listed, reason: p.reason }
-      : { kind: "issue", id: p.key, key: p.key, title: p.title, icon: "MessagesSquare", state: "", age: "", route: routeText(routes[p.key]), tag: null, taken: false, reason: p.reason });
+    const issue = issues.find(i => mayBeSame(i, p) && !moved.has(i.key)), listed = issue && rows.find(r => r.id === issue.key);
+    if (issue) { moved.add(issue.key); if (listed?.kind === "issue") first.push({ ...listed, reason: p.reason }); continue; }
+    // A listed issue's route is its own, never another organization's issue's.
+    const route = issues.some(i => i.key === p.key) ? undefined : routes[p.key];
+    if (route?.existing) continue;
+    first.push({ kind: "issue", id: refOf(p), key: p.key, title: p.title, icon: "MessagesSquare", state: "", age: "", route: routeText(route), tag: null, taken: false, reason: p.reason, source: startOf(p) });
   }
-  const moved = new Set(first.map(r => r.id));
   return [...first, ...rows.filter(r => !moved.has(r.id))];
 }
 
@@ -119,14 +122,15 @@ export function newRows(sources: Pick<DispatchSources, "linear" | "routes" | "co
   const q = query.trim();
   if (!q) {
     const { free: mine, taken } = split(issues);
-    const free = withSuggestions(mine, sources?.compass ?? [], routes);
+    const free = withSuggestions(mine, issues, sources?.compass ?? [], routes);
     // All taken: the fold is selected, so ↵ opens it.
     return { rows: withFold(free, taken, foldOpen), selected: free[0]?.id ?? (taken.length ? "taken" : null), empty: !free.length && taken.length ? "Nothing new to start." : null };
   }
   const parsed = parseSource(q);
   if (parsed.kind !== "text") {
+    // A listed issue with no link isn't known to be the link's.
     // A pasted link is never a suggestion: its row comes first and selected, taken or not (Open is then ↵).
-    const listed = parsed.kind === "linear" ? issues.find(i => i.key === parsed.key) : undefined;
+    const listed = parsed.kind === "linear" ? issues.find(i => parsed.url ? issueId(i) === issueId({ key: parsed.key!, url: parsed.url }) : i.key.toUpperCase() === parsed.key!.toUpperCase()) : undefined;
     const { free, taken } = split(issues.filter(i => i !== listed));
     if (listed) return { rows: [issueRow(listed, routes, now, "From your link"), ...withFold(free, taken, foldOpen)], selected: listed.key, empty: null };
     const pasted: NewRow = { kind: "pasted", id: "pasted", key: parsed.key ?? q, title: parsed.kind === "link" ? q : parsed.key ?? q, icon: kindIcon(parsed.kind), sourceKind: parsed.kind, raw: q };
@@ -144,7 +148,7 @@ export function newRows(sources: Pick<DispatchSources, "linear" | "routes" | "co
 export function rowSource(row: NewRow | null | undefined): string | null {
   if (!row) return null;
   switch (row.kind) {
-    case "issue": return row.key;
+    case "issue": return row.source ?? row.key;
     case "pasted": case "words": return row.raw;
     default: return null;
   }
@@ -346,13 +350,13 @@ export function keyTarget(t: FocusLike): { editing: boolean; control: boolean; l
 
 /**
  * The "which project" note: a heading, then the reason without the heading's question (resolveWhere's reasons start
- * with it, for agents reading a dry run), then where a team's pick is saved, said once.
+ * with it, for agents reading a dry run), then that a team's pick is saved, when it is (`Where.saved`), said once.
  */
-export function ambiguousNote(team: string | null | undefined, reason: string | null | undefined): { ask: string; note: string } {
+export function ambiguousNote(team: string | null | undefined, reason: string | null | undefined, saved = false): { ask: string; note: string } {
   const ask = team ? `Which project for ${team}?` : "Which project?";
   let said = (reason ?? "").trim();
   for (const q of [ask, "Which project?"]) if (said.startsWith(q)) said = said.slice(q.length).trim();
   if (!team) return { ask, note: said };
   const where = `Change it in Settings → ${NEW_WORK}.`;
-  return { ask, note: /saved for /.test(said) ? `${said} ${where}` : [said, `Your pick is saved for ${team}.`, where].filter(Boolean).join(" ") };
+  return { ask, note: /saved for /.test(said) ? `${said} ${where}` : [said, saved && `Your pick is saved for ${team}.`, where].filter(Boolean).join(" ") };
 }

@@ -125,8 +125,8 @@ export function classifyUrl(raw: string): AboutLink | null {
   try { u = new URL(url); } catch { return null; }
   const host = u.hostname.toLowerCase();
   const base = { url, title: null, state: null, priority: null, due: null, who: null, excerpt: null };
-  const linear = host === "linear.app" ? /^\/[^/]+\/issue\/([A-Z][A-Z0-9]{1,9}-\d{1,6})\b/.exec(u.pathname) : null;
-  if (linear) return { ...base, kind: "linear", key: linear[1] };
+  const linear = host === "linear.app" ? /^\/[^/]+\/issue\/([A-Z][A-Z0-9]{1,9}-\d{1,6})\b/i.exec(u.pathname) : null;
+  if (linear) return { ...base, kind: "linear", key: linear[1]!.toUpperCase() };
   const pr = prOfUrl(url);
   if (pr) return { ...base, kind: "pr", key: prKeyOf(pr.repo, pr.number), url: prUrl(pr.repo, pr.number) };
   if (/(^|\.)slack\.com$/.test(host)) {

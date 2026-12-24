@@ -11,7 +11,8 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { dailyMessageRpc, dailyMessageSeenRpc, dispatchActionsRpc, dispatchRecordsRpc, dispatchRpc, dispatchUndoRpc, regenerateDayRpc } from "../shared/contracts";
 import { clock, type DayLine } from "../shared/daily-brief";
 import { DAY_CARD_KIND, DAY_CARD_VERSION, dayCardSchema, dispatchFor, META_LINES, quoteSaysMore, withNeeds, type ActionItem, type DailyMessage, type DayCard, type MessageLine, type MessageOpen } from "../shared/daily-message";
-import type { DispatchRecord } from "../shared/dispatch";
+import { againSource, type DispatchRecord } from "../shared/dispatch";
+import { startOf } from "../shared/linear-queue";
 import { errorText } from "../shared/errors";
 import { Button, IconButton, text, type Theme } from "./kit";
 import { Pressable, Text } from "./text";
@@ -126,7 +127,7 @@ function ActionRow({ theme, compact, a, first, navigation, onRow, evidence }: { 
         read: () => readRecords({}) as Promise<{ records: DispatchRecord[] }>,
         undo: dispatchId => undo({ dispatchId }) as Promise<DispatchRecord>,
         openWorkspace: navigation ? workspaceId => navigation.openWorkspace({ workspaceId }) : undefined,
-        retry: (r, field) => openNew({ source: r.source.key ?? r.source.url ?? r.source.title, reopen: field }),
+        retry: (r, field) => openNew({ source: againSource(r.source), reopen: field }),
       });
     // Dispatch can't start it as it is (which project?): its dialog opens on the item and asks there, so no error toast
     // says the same thing first (the renders: "Which project? Projects: app (prj_…)" above the dialog asking it).
@@ -166,7 +167,7 @@ const faceOf = (e: Evidence) => sourceFace(e.source);
 
 /** Where a line goes: its Home row, Dispatch on its issue, or its link. */
 const opener = (open: MessageOpen | null, onRow: (key: string) => void, dispatchOn: boolean): (() => void) | undefined =>
-  !open ? undefined : open.kind === "row" ? () => onRow(open.key) : open.kind === "issue" ? (dispatchOn ? () => openNew({ source: open.key }) : open.url ? () => openLinkQuietly(open.url!) : undefined) : () => openLinkQuietly(open.url);
+  !open ? undefined : open.kind === "row" ? () => onRow(open.key) : open.kind === "issue" ? (dispatchOn ? () => openNew({ source: startOf(open) }) : open.url ? () => openLinkQuietly(open.url!) : undefined) : () => openLinkQuietly(open.url);
 
 /** The "Updated 09:02 · Linear, Slack" words for the date line; no reads: where it came from instead. */
 export function readWords(m: Pick<DailyMessage, "readAt" | "sources">, timeZone: string, tr: Tr = english): string {

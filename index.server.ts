@@ -157,7 +157,7 @@ import { BriefTimeline } from "./server/brief-timeline";
 import { DailyMessages, DailyMessageStore, DayTimeline, type MessageGround } from "./server/daily-message";
 import { ASK_CANDIDATES_MAX, DAY_CARD_KIND, DAY_CARD_VERSION, askReplySchema, chatLabel, daySignal, liveDay, sourceErrorLine, withNeeds } from "./shared/daily-message";
 import { sinceBlock } from "./shared/brief-since";
-import { zoned } from "./shared/linear-queue";
+import { keyOfRef, startOf, zoned } from "./shared/linear-queue";
 import { daemonDirectory, guardPath } from "./server/inbox-directory";
 import { fileSources } from "./server/inbox-classifier";
 import { daemonReopenGap, onBeforeSend, onDaemonReconnect, REOPEN_GAP_MS } from "./server/daemon";
@@ -192,10 +192,10 @@ import { RenameService, RenameStore, renameDaemon } from "./server/rename";
 import { DispatchService, DispatchStore, type ActionChange, type DispatchPaseo, type DispatchProject } from "./server/dispatch";
 import { LinearIssues } from "./server/linear-issues";
 import { LinearQueue, LinearQueueStore } from "./server/linear-queue";
-import { HANDOFF_ACTION, learnedTeams } from "./shared/dispatch";
+import { HANDOFF_ACTION, learnedTeams, teamOrgs } from "./shared/dispatch";
 import { Handoffs } from "./server/handoffs";
 import { workspaceLink } from "./shared/handoff";
-import { issueWorkspaces, sourceHolder } from "./shared/issue-workspace";
+import { holderOf as issueHolderOf, issueWorkspaces, sourceHolder } from "./shared/issue-workspace";
 import { currentSummary, usageAllows } from "./shared/about";
 import { RpcTiming } from "./server/rpc-timing";
 import { hostAtLeast, hostFeature, ROW_BADGES_SINCE, type ServerInfo } from "./server/host-features";
@@ -220,7 +220,7 @@ import { AiJobs } from "./server/ai-jobs";
 import { USAGE_FILE, readUsage } from "./server/usage-record";
 import { HOUR_MS } from "./shared/usage-record";
 import { runningCost, turnCause, turnRow } from "./server/turn-usage";
-import { liveRankSources, Ranker, RANKER_ROLE_DEFAULT, SourceOffError } from "./server/ranker";
+import { liveRankSources, Ranker, RANKER_ROLE_DEFAULT } from "./server/ranker";
 import { MorningBrief, MorningBriefStore, mcpproxyChat } from "./server/morning-brief";
 import { matchPlan } from "./shared/morning-brief";
 import { askSource } from "./server/ask";
@@ -232,7 +232,7 @@ import { briefReads } from "./shared/source-display";
 import { featureOffMessage } from "./shared/features.mjs";
 import { heardWords, nobodyNeeds } from "./shared/nobody";
 import { COMPASS } from "./shared/compass";
-import { liveRun, NoSourceError, sourceDirectory } from "./server/source-tools";
+import { liveRun, NoSourceError, SourceOffError, sourceDirectory } from "./server/source-tools";
 import { AgentReader, SourceToolsStore } from "./server/source-hosts";
 import { HttpMcpHost } from "./server/http-mcp";
 import { anySourceOn, SourceSetup, SourceSetupStore } from "./server/source-setup";
@@ -585,7 +585,7 @@ export default function contribute(host: PluginServerContext) {
   const governor = new Governor();
   const linkedStore = new LinkedStore(directory);
   const cards = new Cards(new CardsStore(directory), directory);
-  const linked = new LinkedService({ store: linkedStore, sources: liveLinkedSources(), roomForBackground: async () => governor.allowsBackground(),
+  const linked = new LinkedService({ store: linkedStore, sources: liveLinkedSources(undefined, { serverOf: async (key, url) => await linearQueue?.serverOf(key, url) ?? null, get: (key, server) => linearIssues.get(key, server) }), roomForBackground: async () => governor.allowsBackground(),
     workspaces: async () => (await store.snapshot()).workspaces,
     titlesChanged: async (titles: TitleIndex) => {
       for (const w of (await store.snapshot()).workspaces) {
@@ -1864,7 +1864,7 @@ export default function contribute(host: PluginServerContext) {
   });
   // Linked items: the agent's own workspace (main or a contributor), and the developer's list for any workspace.
   const linkReceipt = (workspaceId: string, r: LinkResult) => r.ok
-    ? { workspaceId, ok: true, key: r.key, pending: r.pending, message: r.pending ? r.message : `${r.created ? "Linked" : "Already linked"}: ${r.item.title ? `${r.key} · ${r.item.title}` : r.key}.` }
+    ? { workspaceId, ok: true, key: r.key, pending: r.pending, message: r.pending ? r.message : `${r.created ? "Linked" : "Already linked"}: ${r.item.title ? `${r.key} · ${r.item.title}` : r.key}.${r.note ? ` ${r.note}` : ""}` }
     : { workspaceId, ok: false, key: null, pending: false, message: r.reason };
   const linkedDerived = (w: Workspace) => ({ spec: w.spec?.url ? { url: w.spec.url, title: w.spec.title ?? null } : null, artifacts: w.artifacts ?? [] });
   handle(rpc.linkItemRpc, async ({ agentId, ref, why, title }, { paseo }) => {
@@ -1875,8 +1875,8 @@ export default function contribute(host: PluginServerContext) {
   handle(rpc.unlinkItemRpc, async ({ agentId, ref, reason }, { paseo }) => {
     await requireReady();
     const w = agentWorkspace(await store.snapshot(), agentId, "write", await callerWorkspaceId(agentId, paseo), "pr");
-    const { removed, key } = await linked.unlink(w.id, ref, agentId, reason);
-    return { workspaceId: w.id, ok: true, key, pending: false, message: removed ? `Unlinked ${key}. It stays out unless the developer adds it back.` : `${key} wasn't linked; it is now kept out.` };
+    const { removed, key, other } = await linked.unlink(w.id, ref, agentId, reason);
+    return { workspaceId: w.id, ok: true, key, pending: false, message: removed ? `Unlinked ${key}. It stays out unless the developer adds it back.` : other ? `The ${key} at that link wasn't linked; it is now kept out. Another organization's ${key} is linked here and stays.` : `${key} wasn't linked; it is now kept out.` };
   });
   handle(rpc.linkedItemsRpc, async ({ workspaceId }) => {
     await requireReady();
@@ -1896,11 +1896,11 @@ export default function contribute(host: PluginServerContext) {
     if (input.action === "add") {
       const r = await linked.link(w.id, input.ref, { origin: "manual", by, title: input.title });
       if (!r.ok) throw new Error(r.reason);
-      if (r.pending) message = r.message;
+      message = r.pending ? r.message : r.note ?? null;
     } else if (input.action === "remove") {
       // The spec and published artifacts are derived: removing one records the exclusion, and the view leaves it out.
       await linked.unlink(w.id, input.ref, by, null);
-    } else if (!await linked.undo(w.id, input.ref)) message = "Nothing to undo.";
+    } else if (!await linked.undo(w.id, input.ref)) message = "Nothing to undo, or this key was linked again since.";
     return { ...await linked.view(w.id, linkedDerived(w)), message };
   });
   handle(rpc.workspaceSpecRpc, async (input, context) => {
@@ -1932,9 +1932,9 @@ export default function contribute(host: PluginServerContext) {
     }
     // "Nobody's on it" is one row per issue: its Remove takes the queue's raise and every Compass ask on it.
     if (issue) {
-      const asks = await compass?.removeIssue(issue, !!undo).catch(() => 0) ?? 0;
+      const asks = await compass?.removeIssue(issue, !!undo, undo || !issue.includes("/") ? [] : (await nobodyOnIt())?.needs).catch(() => 0) ?? 0;
       try { return await linearQueue!.dismissRaise(issue, !!undo); }
-      catch (error) { if (asks) return { name: issue.toUpperCase() }; throw error; }
+      catch (error) { if (asks) return { name: keyOfRef(issue).toUpperCase() }; throw error; }
     }
     const out = await store.mutateWorkspace(workspaceId!, w => {
       const r = undo ? undoDismissItem(w, key!, actor) : dismissItem(w, key!, actor, Date.now());
@@ -3241,7 +3241,8 @@ export default function contribute(host: PluginServerContext) {
     return issueWorkspaces({
       workspaces: state.workspaces.map(w => ({ id: w.id, title: w.title, archived: w.archived, enable_tracking: w.enable_tracking, activityAt: latest(w), prs: w.prs })),
       // Every linked item's key (a-source-names-its-own-repo-and-holder): a GitHub issue or a link is held like a Linear key.
-      links: linked.map(([id, l]) => [id, l.items.flatMap(i => i.key ? [i.key] : [])] as const),
+      // Its link says which organization's, when someone gave one (`byLink`); one found by its key alone doesn't.
+      links: linked.map(([id, l]) => [id, l.items.filter(i => i.key).map(i => ({ key: i.key, url: i.byLink ? i.url : null }))] as const),
     });
   };
   // New's view of it: each holder with the project it's in (Paseo's directory, cached), for resolveWhere.
@@ -3257,7 +3258,8 @@ export default function contribute(host: PluginServerContext) {
     // Compass's suggestions for New's My issues and `{why}` (compass is set before New is ever opened).
     compass: async () => compass && await gate("compass:show") ? compass.suggestions() : [],
     images: imageStore,
-    linear: linearIssues,
+    // An issue started from the queue is read on the server that listed it (its link says which); a typed key as before.
+    linear: { list: o => linearIssues.list(o), search: q => linearIssues.search(q), get: async (key, url) => linearIssues.get(key, url ? await linearQueue?.serverOf(key, url) : null), reads: async (key, url) => !!await linearQueue?.serverOf(key, url) },
     github: async (kind, repo, number) => {
       const j = await withGithub({ path: "linked" }, () => githubApi().rest(repo, `repos/${repo}/${kind === "pr" ? "pulls" : "issues"}/${number}`)) as { title?: unknown; body?: unknown; state?: unknown; merged_at?: unknown } | null;
       if (!j || typeof j.title !== "string") return null;
@@ -3272,8 +3274,14 @@ export default function contribute(host: PluginServerContext) {
       return learnedTeams({
         linked: Object.entries(file.workspaces).map(([id, l]) => [id, l.items.filter(i => i.kind === "linear").map(i => i.key)] as const),
         records: state.workspaces.map(w => [w.id, workspaceRefs(w).map(r => r.raw)] as const),
-        projectOf: id => projectOf.get(id), rejected: file.rejected,
+        projectOf: id => projectOf.get(id), rejected: file.rejected, now: Date.now(),
       });
+    },
+    // Two organizations can have one team key: which do, from the linked items and the queue, and where each one's work is.
+    teamOrgs: async started => {
+      const [rows, linked, issues] = await Promise.all([gateway.directory.read().catch(() => null), linkedOf(), linearQueue?.snapshotIssues().catch(() => []) ?? []]);
+      const projectOf = new Map((rows?.workspaces ?? []).map(w => [w.id, (w as { projectId?: string | null }).projectId ?? null]));
+      return teamOrgs({ linked: linked.map(([id, l]) => [id, l.items.filter(i => i.kind === "linear")] as const), issues, started, projectOf: id => projectOf.get(id) });
     },
     existing: async source => {
       const state = await store.snapshot();
@@ -3332,7 +3340,8 @@ export default function contribute(host: PluginServerContext) {
     },
     afterCreate: async (record, source) => {
       if (!record.workspaceId) return;
-      const ref = source.kind === "linear" ? source.key : source.url;
+      // Its link, so the workspace holds that organization's issue and no other one's with the same key.
+      const ref = source.kind === "linear" && source.key ? startOf({ key: source.key, url: source.url }) : source.url;
       if (ref) await linked.link(record.workspaceId, ref, { origin: "manual", by: record.by, title: source.title || null }).catch(() => undefined);
       if (record.actionId === HANDOFF_ACTION) await handoffs?.created({ dispatchId: record.id, workspaceId: record.workspaceId, agentId: record.agentId }).catch(() => undefined);
     },
@@ -3386,6 +3395,7 @@ export default function contribute(host: PluginServerContext) {
   linearQueue = new LinearQueue({
     store: new LinearQueueStore(directory),
     linear: linearIssues,
+    allowed: async () => (await briefSources?.gate("linear", { cachedOnly: true }))?.allowed,
     settings: () => morningBrief!.settings(),
     clock: briefClock,
     // "Has a workspace" in the queue: the one predicate New and dispatch read (a-taken-issue-is-not-a-suggestion).
@@ -3448,7 +3458,12 @@ export default function contribute(host: PluginServerContext) {
   // the page does (invariant 328), and with the feature off it reads GitHub alone, so there is one search, never two.
   const rankSources = liveRankSources(aiJobs, { reviews: async o => (await (await prInbox()).reviewRequests(o)).map(p => ({ repo: p.repo, number: p.number, title: p.title, url: p.url, author: p.author.login })), queue: linearQueue, gate: async id => await gate("compass:inputs") ? briefSources!.gate(id) : { on: false }, model: async () => { const r = await rankerRole(); return r.provider === "claude" ? r.model : null; } });
   ranker = new Ranker({ directory, jobs: aiJobs, priorities: priorityStore, role: rankerRole, enabled: rankerOn, tight: async () => !governor.allowsBackground(),
-    workstreams: () => overseer!.workstreams(), planningUrl: () => morningBrief!.planUrl(), clock: briefClock,
+    workstreams: async () => {
+      const [rows, linked] = await Promise.all([overseer!.workstreams(), linkedOf()]);
+      const links = new Map(linked.map(([id, l]) => [id, l.items.filter(i => i.byLink).map(i => ({ key: i.key, url: i.url }))]));
+      return rows.map(w => ({ ...w, links: links.get(w.workspaceId) ?? [] }));
+    },
+    planningUrl: () => morningBrief!.planUrl(), clock: briefClock,
     windows: async () => { const q = await morningBrief!.settings(); return { chatHours: q.chatHours, calendarDays: q.calendarDays }; },
     sources: { ...rankSources, asks: async () => await gate("compass:inputs") ? briefSources!.askedItems() : [], compass: async () => compass && await gate("compass:show") ? compass.forRanker() : [] } });
   // sources-need-no-proxy (server/source-hosts.ts): without mcpproxy, the servers the developer's own Claude Code
@@ -3469,9 +3484,9 @@ export default function contribute(host: PluginServerContext) {
     ranker: async () => { const s = await ranker!.state(); return { lastRunAt: s.lastRunAt, health: s.health, errors: s.errors }; },
     sweep: () => linearQueue!.lastSweep(),
     githubAccounts: () => githubApi().accounts(),
-    probe: async id => {
+    probe: async (id, server) => {
       if (!await gate("compass:read")) throw new Error(featureOffMessage("compass"));
-      if (id === "linear") { const r = await linearQueue!.sweepNow("manual"); if ("ok" in r && !r.ok) throw new Error(r.error ?? "The sweep failed."); return; }
+      if (id === "linear") return linearQueue!.retry(server);
       if (id === "github") { await rankSources.github({ fresh: true }); return; }
       if (id === "chat") { await rankSources.slack(Date.now() - 3_600_000); return; }
       if (id === "mail") { const now = Date.now(); await rankSources.mail!(now - 86_400_000, now); return; }
@@ -3507,7 +3522,7 @@ export default function contribute(host: PluginServerContext) {
       const titles = new Map(linked.map(([id, l]) => [id, l.items.flatMap(i => i.title ? [i.title] : [])]));
       return {
         workspaces: rows.map(w => ({ id: w.workspaceId, title: w.title, summary: aboutFile.entries[w.workspaceId]?.gist ?? null, branch: w.branch, linked: titles.get(w.workspaceId) ?? [], prs: [] })),
-        issueWorkspace: key => holders.get(key.toUpperCase())?.workspaceId ?? null,
+        issueWorkspace: (key, url) => issueHolderOf(holders, key, url)?.workspaceId ?? null,
       };
     },
     // Each reader honours its input's switch in Settings -> Compass (a chat, docs or calendar server turned off isn't read).
@@ -3554,7 +3569,7 @@ export default function contribute(host: PluginServerContext) {
       const view = await linearQueue.view({});
       if (view.status.sweptAt) {
         const heard = compass ? await compass.since(view.since).catch(() => null) : null;
-        linear = sinceBlock({ since: view.since, changes: view.changes, counts: view.counts, compass: heard }, now, clock.timeZone, new Set((queue?.needs ?? []).map(n => n.key))).lines;
+        linear = sinceBlock({ since: view.since, changes: view.changes, counts: view.counts, compass: heard }, now, clock.timeZone, queue?.needs ?? []).lines;
         if (view.status.last?.ok && zoned(Date.parse(view.status.sweptAt), clock.timeZone).day === zoned(now, clock.timeZone).day) sources.push("Linear");
       }
     }
@@ -3652,6 +3667,7 @@ export default function contribute(host: PluginServerContext) {
   const setInputs = async (input: SourcesChange) => {
     if ((input.retry || input.check || input.preview) && !await gate("compass:read")) throw new Error(featureOffMessage("compass"));
     const view = await briefSources!.set(input);
+    if (input.on) feeds.home(); // a Linear server's issues leave or come back at once
     // A source turned on: the invite never shows again, and Sources (enable_compass) comes on if nobody ever set it.
     if (input.on && anySourceOn(input.on)) { await sourceSetup?.noteOn(); if (await sourceSetup?.heldOff()) await features.set("compass", true); }
     return view;

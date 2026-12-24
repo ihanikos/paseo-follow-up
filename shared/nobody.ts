@@ -1,7 +1,7 @@
 import { clipText } from "./clip-text";
-import { HAND_LABEL, HAND_SOURCE, effectiveStrength, noteWho, type CompassNote, type CompassSettings, type CompassSource } from "./compass";
+import { HAND_LABEL, HAND_SOURCE, effectiveStrength, noteIssueUrl, noteWho, type CompassNote, type CompassSettings, type CompassSource } from "./compass";
 import { dueWords } from "./brief-since";
-import { isWorkday, priorityName, zoned, type Clock, type RaisedNeed } from "./linear-queue";
+import { isWorkday, priorityName, zoned, issueId, issueOrg, mayBeSame, refsOf, type Clock, type RaisedNeed } from "./linear-queue";
 
 /**
  * "Nobody's on it" (invariant nobody-s-on-it-is-needs-you, amended 86): a raised Linear issue and an urgent Compass ask
@@ -67,34 +67,48 @@ export function whyText(n: Pick<CompassNote, "by" | "what" | "quote" | "until" |
 
 /**
  * Compass's suggestions: live notes about an issue (`match.issue`) that has no workspace (`taken`, invariant 95's one
- * predicate), not removed by the developer, one per issue (its soonest, then strongest note). Urgent when routing sends
+ * predicate), not removed by the developer, one per issue (an urgent note first, then its soonest, then strongest). An ask
+ * that names only a key says nothing about whose issue it is: beside asks that link their issue it is an ask on each of
+ * those, and only with none of them is it an entry of its own, with no link. Every surface takes this list as it is, so
+ * which of them stands is settled here. Urgent when routing sends
  * suggestions to Needs you, the source has its Needs-you switch on, the effective strength reaches
  * `routing.urgentStrength`, and the note's date is within `routing.urgentWithinWorkdays` workdays. `off`: none at all.
  */
 export function suggestions(notes: readonly CompassNote[], settings: Pick<CompassSettings, "sources" | "routing" | "expiry">, ctx: {
-  now: number; clock: Clock; taken: (key: string) => boolean; removed: ReadonlySet<string>;
+  now: number; clock: Clock; taken: (key: string, url: string | null) => boolean; removed: ReadonlySet<string>;
   issue?: (key: string) => { title: string; url: string | null } | null;
 }): Suggestion[] {
   if (settings.routing.suggestions === "off") return [];
   const sources = new Map<string, Pick<CompassSource, "label" | "enable_needs_you" | "enabled">>(settings.sources.map(s => [s.id, s]));
   const strong = (n: CompassNote) => { const s = effectiveStrength(n, ctx.now, settings.expiry); return settings.routing.urgentStrength === "high" ? s === "high" : s !== "low"; };
-  const best = new Map<string, CompassNote>();
-  for (const n of notes) {
-    const key = n.match.issue?.toUpperCase();
-    if (n.state !== "live" || !key || n.match.workspace || ctx.removed.has(n.id) || ctx.taken(key)) continue;
-    if (n.source !== HAND_SOURCE && !sources.get(n.source)?.enabled) continue;
-    const was = best.get(key);
-    const order = (x: CompassNote) => [x.until ?? "9999", RANK[effectiveStrength(x, ctx.now, settings.expiry)]] as const;
-    if (!was || order(n)[0] < order(was)[0] || (order(n)[0] === order(was)[0] && order(n)[1] < order(was)[1])) best.set(key, n);
+  // A key can be two organizations' issues: notes that link different ones are asks on different issues.
+  const urlOf = (n: CompassNote) => noteIssueUrl(n) ?? ctx.issue?.(n.match.issue!.toUpperCase())?.url ?? null;
+  const isUrgent = (n: CompassNote) => settings.routing.suggestions === "needs-you-and-new" && !!sources.get(n.source)?.enable_needs_you && strong(n) && !!n.until && workdaysUntil(n.until, ctx.now, ctx.clock) <= settings.routing.urgentWithinWorkdays;
+  const asks = notes.flatMap(n => {
+    const key = n.match.issue?.toUpperCase(), url = key ? urlOf(n) : null;
+    if (n.state !== "live" || !key || n.match.workspace || ctx.removed.has(n.id) || issueOrg(url) && ctx.taken(key, url)) return [];
+    return n.source === HAND_SOURCE || sources.get(n.source)?.enabled ? [{ n, key, url, urgent: isUrgent(n) }] : [];
+  });
+  type Ask = typeof asks[number];
+  const linked = asks.filter(a => issueOrg(a.url)), best = new Map<string, Ask>();
+  const order = ({ n, urgent }: Ask) => [urgent ? 0 : 1, n.until ?? "9999", RANK[effectiveStrength(n, ctx.now, settings.expiry)]] as const;
+  const offer = (a: Ask) => {
+    const id = issueId({ key: a.key, url: a.url }), was = best.get(id);
+    const x = order(a), y = was && order(was), at = y ? x.findIndex((v, i) => v !== y[i]) : 0;
+    if (!y || at >= 0 && x[at]! < y[at]!) best.set(id, a);
+  };
+  for (const a of linked) offer(a);
+  for (const a of asks.filter(a => !issueOrg(a.url))) {
+    const on = linked.filter(l => l.key === a.key);
+    // On its own, any workspace with the key has it.
+    for (const { url } of on.length ? on : ctx.taken(a.key, a.url) ? [] : [a]) offer({ ...a, url });
   }
   const out: Suggestion[] = [];
-  for (const [key, n] of best) {
-    const src = sources.get(n.source);
-    const label = n.source === HAND_SOURCE ? HAND_LABEL : src!.label;
-    const soon = !!n.until && workdaysUntil(n.until, ctx.now, ctx.clock) <= settings.routing.urgentWithinWorkdays;
-    const urgent = settings.routing.suggestions === "needs-you-and-new" && !!src?.enable_needs_you && strong(n) && soon;
-    const known = ctx.issue?.(key) ?? null;
-    out.push({ note: n.id, key, title: known?.title ?? n.what, titled: !!known, url: known?.url ?? null, reason: suggestionReason(n, ctx.now, ctx.clock), source: label, until: n.until, urgent, at: n.at, why: whyText(n, label) });
+  for (const { n, key, url, urgent } of best.values()) {
+    const label = n.source === HAND_SOURCE ? HAND_LABEL : sources.get(n.source)!.label;
+    const listed = ctx.issue?.(key) ?? null;
+    const known = listed && mayBeSame({ key, url: listed.url }, { key, url }) ? listed : null;
+    out.push({ note: n.id, key, title: known?.title ?? n.what, titled: !!known, url, reason: suggestionReason(n, ctx.now, ctx.clock), source: label, until: n.until, urgent, at: n.at, why: whyText(n, label) });
   }
   return out.sort((a, b) => Number(b.urgent) - Number(a.urgent) || (a.until ?? "9999").localeCompare(b.until ?? "9999") || b.at.localeCompare(a.at));
 }
@@ -105,6 +119,8 @@ export type NobodyReason = { from: "queue" | "compass"; line: string; source: st
 /** One "Nobody's on it" row: an issue with no workspace that matters now, and every reason it does. */
 export type NobodyNeed = {
   key: string; title: string; url: string | null;
+  /** Which issue it is (`issueId`), the same whatever else shares its key: its Remove and Undo take this one. Absent from an older host. */
+  ref?: string;
   /** The issue's due date (the queue's), or the Compass note's date: "due Thu". */
   due: string | null;
   /** A raise to Urgent or High: "raised to Urgent" (with the queue's reason line "Raised Low → Urgent"). */
@@ -119,17 +135,22 @@ export const QUEUE_SOURCE = "Linear queue";
 /** The queue's raises and Compass's urgent asks as one list, one row per issue: raised first (newest first), then Compass's by date. */
 export function nobodyNeeds(raised: readonly RaisedNeed[], urgent: readonly Suggestion[]): NobodyNeed[] {
   const out = new Map<string, NobodyNeed>();
+  // An ask that links its issue is that organization's; one with no link (`suggestions`) is any raised row's with that key.
+  const asks = urgent.filter(s => s.urgent).sort((a, b) => Number(!issueOrg(a.url)) - Number(!issueOrg(b.url)));
   for (const r of [...raised].sort((a, b) => b.at.localeCompare(a.at))) {
-    out.set(r.key.toUpperCase(), { key: r.key, title: r.title, url: r.url, due: r.due, raisedTo: r.priority, at: r.at,
+    out.set(issueId(r), { key: r.key, title: r.title, url: r.url, ref: issueId(r), due: r.due, raisedTo: r.priority, at: r.at,
       reasons: [{ from: "queue", line: `Raised ${priorityName(r.priorityBefore ?? 0)} → ${priorityName(r.priority)}`, source: QUEUE_SOURCE, note: null }] });
   }
-  for (const s of urgent.filter(s => s.urgent)) {
+  for (const s of asks) {
     const reason: NobodyReason = { from: "compass", line: s.reason, source: s.source, note: s.note };
-    const was = out.get(s.key);
-    if (was) { was.reasons.push(reason); was.due ??= s.until; continue; }
-    out.set(s.key, { key: s.key, title: s.title, url: s.url, due: s.until, raisedTo: null, at: s.at, reasons: [reason] });
+    const was = [...out.values()].filter(n => mayBeSame(n, s));
+    if (was.length) { for (const n of was) { n.reasons.push(reason); n.due ??= s.until; } continue; }
+    // Never the ask itself: its `source` is a label, not a server.
+    const ref = issueId({ key: s.key, url: s.url });
+    out.set(ref, { key: s.key, title: s.title, url: s.url, ref, due: s.until, raisedTo: null, at: s.at, reasons: [reason] });
   }
-  return [...out.values()];
+  const place = (n: NobodyNeed) => n.raisedTo === null ? urgent.findIndex(s => s.note === n.reasons[0]!.note) : -1;
+  return [...out.values()].sort((a, b) => place(a) - place(b));
 }
 
 /**
@@ -201,9 +222,10 @@ export function compassSince(notes: readonly CompassNote[], input: {
     out.push({ id: `c:heard:${ws}`, kind: "heard", head: `${noteWho(n)} on ${title}`, meta: [when(n.until), list.length > 1 ? `+${list.length - 1} more` : null].filter(Boolean).join(" · ") || null,
       sub: clip(n.quote ? `“${n.quote}”` : n.what, 140), source: null, workspace: { workspaceId: ws, title }, url: n.link });
   }
+  const issueOf = ({ key, url }: Suggestion) => ({ key, url }), refs = refsOf(input.suggestions.map(issueOf)), ref = (s: Suggestion) => refs(issueOf(s));
   const freshSuggest = input.suggestions.filter(s => after(s.at));
-  for (const s of freshSuggest.filter(s => s.urgent)) out.push({ id: `c:needs:${s.key}`, kind: "needs", head: `${s.key} · in Needs you`, meta: null, sub: s.titled ? `${s.title} · ${s.reason}` : s.reason, source: null, workspace: null, url: s.url });
-  for (const s of freshSuggest.filter(s => !s.urgent).slice(0, SUGGEST_MAX)) out.push({ id: `c:suggest:${s.key}`, kind: "suggestion", head: `${s.key} · nobody's on it`, meta: when(s.until), sub: s.titled ? `${s.title} · ${s.reason}` : s.reason, source: s.key, workspace: null, url: s.url });
+  for (const s of freshSuggest.filter(s => s.urgent)) out.push({ id: `c:needs:${ref(s)}`, kind: "needs", head: `${s.key} · in Needs you`, meta: null, sub: s.titled ? `${s.title} · ${s.reason}` : s.reason, source: null, workspace: null, url: s.url });
+  for (const s of freshSuggest.filter(s => !s.urgent).slice(0, SUGGEST_MAX)) out.push({ id: `c:suggest:${ref(s)}`, kind: "suggestion", head: `${s.key} · nobody's on it`, meta: when(s.until), sub: s.titled ? `${s.title} · ${s.reason}` : s.reason, source: s.key, workspace: null, url: s.url });
   for (const n of notes.filter(n => n.state === "retracted" && after(n.endedAt))) out.push({ id: `c:dropped:${n.id}`, kind: "dropped", head: `${noteWho(n)} dropped ${n.what}`, meta: null, sub: null, source: null, workspace: null, url: n.link });
   const unplaced = notes.filter(n => n.state === "live" && !n.match.workspace && !n.match.issue).length;
   if (unplaced) out.push({ id: "c:unplaced", kind: "unplaced", head: unplaced === 1 ? "1 note isn't on any workspace" : `${unplaced} notes aren't on any workspace`, meta: null, sub: "Pin it to a workspace in Settings → Sources, or start one from its words.", source: null, workspace: null, url: null });

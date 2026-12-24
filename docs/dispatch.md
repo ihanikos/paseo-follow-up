@@ -64,6 +64,13 @@ link or sentence is written once and then reads "it". Branch names end on a word
    origin…"): pick a project or clone it first. It never falls to a rule, the last used or the only project
    (`a-source-names-its-own-repo-and-holder`, invariant 158).
 4. The team's rule (Linear team key → project). A rule naming a project that is gone asks again and says so.
+   Two Linear organizations can both have a team with that key, and a rule doesn't say whose it is. Once links show both
+   (the queue, linked items, earlier dispatches; `teamOrgs`), the rule is for an organization that has work in its
+   project: a dispatch of its issue there (its record counts after the workspace is archived), or a workspace whose first
+   linked issue is that organization's by a given link. When its history (step 5) points to another project and another
+   organization has as much work in the rule's, Dispatch asks and says both. Another organization's issue goes on to step 5 with
+   its own organization's work only, and when nobody's work is there, Dispatch asks. It says the pick isn't saved: the
+   rule stays as it is. With one organization nothing changes.
 5. Learned: at least `LEARN_MIN` (2) of the team's workspaces, `LEARN_SHARE` (70 %) of them in one project. A workspace
    is the team's when it links one of its issues or its own record names one (goal, title, a PR's title or branch;
    `learnedTeams`), so it counts from the start, not once the linked loop has confirmed the key with Linear.
@@ -181,7 +188,8 @@ opening on a Home mounted later.
   ACME-12 never matches ACME-123). Every linked key counts, so a pasted GitHub issue (`owner/name#12`) or link is held
   by the workspace that linked it, and a GitHub issue by one tracking a PR on Dispatch's `issue-12-…` branch in its
   repository; `sourceHolder` reads it for every source kind, after a PR's own tracking workspace. Several: the PR's workspace over one that only links it, then the most recently
-  active. The worker builds it once per read from state it holds (`issueHolders`, `takenIssues` in `index.server.ts`)
+  active. Two Linear organizations' issues with one key are two issues: a workspace whose link names the organization has
+  only that one's, and one known by the key alone has it for each (`holderOf`, invariant 1228). Compass's suggestion about the other one is a row of its own, also when the listed one is taken. A row in My issues sends its issue's link. A pasted link reads "Not found in Linear" only when a server known to have its organization says so. The worker builds it once per read from state it holds (`issueHolders`, `takenIssues` in `index.server.ts`)
   for Dispatch's list (`taken` in `follow.dispatch-sources` and `dispatch_sources`, with each one's `routes[key].existing`),
   dispatch's `existing` (paste, preview and the `dispatch` dry run) and the Morning brief's queue.
 - **Failures:** the toast's button is the remedy: Change agent when the agent didn't start (the workspace was archived

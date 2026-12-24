@@ -80,6 +80,8 @@ export type WorkstreamRow = {
   priority: { score: number; reason: string } | null;
   /** Linear-style keys seen in the title, branch or PR titles (ACME-1312). */
   keys: string[];
+  /** The Linear issues someone linked it to by a link, which says whose each is. Only AI priority's read has them. */
+  links?: { key: string; url: string | null }[];
   /**
    * Resting: Follow-up's dormant flag, or untracked with nothing running, no open PR and no activity in the active
    * window. Listed compactly at the end; its agent is likely unloaded, so sending to it wakes it.

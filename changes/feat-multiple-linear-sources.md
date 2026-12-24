@@ -1,0 +1,1 @@
+- The Morning brief and AI priority now include your issues from every Linear server you have connected, not only the first. If one can't be read, its issues stay and the others still refresh. Turn one off and its issues and changes leave.
