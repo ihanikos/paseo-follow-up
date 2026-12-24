@@ -894,14 +894,16 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   panel any more, and skipping the second each time would also block Forward to the screen after it.
 
   Its reads and writes (description, threads, replies, review, patches, images) go to the host whose workspace tracks
-  the PR, else to the Assistant's host (`prOwnerRpc`, `client/prs-fleet.tsx`; the Pull requests page's own owner comes
-  first there). They store nothing on a host, so one that is down is passed over for one that is up: at once when Paseo's
+  the PR, else to the Assistant's host (`prOwnerRpc`, `client/prs-fleet.tsx`). On the merged Pull requests page, and in a
+  panel opened from it, they go to the page's own owner first (`usePageFleet`; the router is around the page's
+  KeyboardRoom, which draws the panel). They store nothing on a host, so one that is down is passed over for one that is up: at once when Paseo's
   host list says it is down, else when the call fails unsent (Paseo keeps an offline host's copy loaded, and a copy may
   not know its host yet, `copyHost`). A call that was sent and lost its answer is never made twice. An unsent review is
   the exception (`ON_DRAFTS`): it is kept on the host it was written on, so its calls don't follow the PR's owner. They go
-  to the merged Pull requests page's owner there, and to the view's own host everywhere else, as they did before. With
-  several hosts a review started in a view on one host therefore isn't in the merged page's box when another host's
-  workspace tracks the PR. Submit names the comments the box shows (`shown`), and a host that lacks one refuses it. On the Pull requests page a link in a PR's description opens in the page's own pane, whose Close returns
+  to that same page's owner there, and to the view's own host everywhere else, as they did before. So with several hosts
+  the merged page's box holds only its owner's review: one started in a view on another host isn't in it, and one
+  started on the page leaves it when the owner changes (another host's workspace tracks the PR, or none does and
+  another host becomes the Assistant's). It stays on its host. Submit names the comments the box shows (`shown`), and a host that lacks one refuses it. On the Pull requests page a link in a PR's description opens in the page's own pane, whose Close returns
   to the PR it was read from; picking another PR (a row, a key, a stack's switch) starts over, so Close then closes the
   pane (`usePaneTrail`). A surface with no host at all falls back to the page.
 - **Reviews on the description** (invariants 384, 385; `shared/pr-review.ts`, `server/pr-review.ts`,

@@ -22,6 +22,7 @@ import { findPr } from "./shared/forge";
 import { linkablePrs } from "./shared/lite-list";
 import { contributePrsRow, prsEntryShown, prsNoun, PRS_SCREEN, subscribePrsNoun, subscribePrsOffered } from "./client/prs-entry";
 import { PrsPage } from "./client/prs";
+import { PrsFleetRouter, usePrsFleet } from "./client/prs-fleet";
 import { useViewChoice } from "./client/view-choice";
 import { openSettingAt } from "./client/settings-reveal";
 import { openFold } from "./client/fold";
@@ -287,9 +288,6 @@ export default function contribute(host: PluginClientContext) {
   const PrsScreen = (props: PluginScreenProps) => {
     // Home's model (shared across its readers): a PR's workspace that waits on the developer names its item in the pane.
     const home = useHomeModel(sources);
-    // one-pull-requests-page-over-every-host: every host's copy, merged by the page; one host, this copy only.
-    const copies = useHostCopies({ key: settingsCopy.key, hostId: props.host?.id ?? "" });
-    const lead = useAssistantHostId();
     const params = (props.params ?? {}) as Record<string, string | undefined>;
     const compact = props.layout.compact;
     // The tab it opens on (invariant 500): a link's own view (a PR link is the list) for its visit, else the saved one.
@@ -300,11 +298,12 @@ export default function contribute(host: PluginClientContext) {
       deps={{ openPr: key => openPrs({ item: key }), openSettings: () => openSettingAt(view === "stats" ? PRS_SETTINGS.stats : PRS_SETTINGS.list, openSettings, openFold), onView: v => { setView(v); if (v === "stats") openStats(); else openPrs({ view: v }); },
         // A workspace another host tracks opens there (Paseo's navigation to its host); this host's opens its view.
         openWorkspace: (id, hostId) => { if (hostId && props.host?.id && hostId !== props.host.id && props.navigation) props.navigation.openWorkspace({ workspaceId: id, serverId: hostId }); else openPanel(id); },
-        copies, lead,
         waitingFor: (id, prKey) => { const w = waitingFor(home, id, prKey); return w ? { word: w.word, line: w.line, open: () => openItem(w.key) } : null; },
         waitingForPr: key => waitingForPr(home, key) }} />;
   };
-  const Prs = (props: PluginScreenProps) => <KeyboardRoom compact={props.layout.compact} theme={props.theme}><PrsScreen {...props} />{reportHost(props)}</KeyboardRoom>;
+  // one-pull-requests-page-over-every-host: every host's copy, merged by the page; one host, this copy only.
+  const PrsHosts = ({ hostId, children }: { hostId: string; children: import("react").ReactNode }) => <PrsFleetRouter fleet={usePrsFleet(useHostCopies({ key: settingsCopy.key, hostId }), useAssistantHostId())}>{children}</PrsFleetRouter>;
+  const Prs = (props: PluginScreenProps) => <PrsHosts hostId={props.host?.id ?? ""}><KeyboardRoom compact={props.layout.compact} theme={props.theme}><PrsScreen {...props} />{reportHost(props)}</KeyboardRoom></PrsHosts>;
   const Overview = (props: PluginScreenProps) => <KeyboardRoom compact={props.layout.compact} theme={props.theme}><FollowHome {...props} deps={homeDeps} />{reportHost(props)}</KeyboardRoom>;
   const Panel = (props: PluginWorkspacePanelProps) => <KeyboardRoom compact={props.layout.compact} theme={props.theme}><FollowPanel {...props} place="panel" openSettings={openSettings} openOverview={openOverview} openView={openPanel} dockSide={dockSide} inbox={inbox} live={store} briefDeps={briefDeps} sources={sources} />{reportHost(props)}</KeyboardRoom>;
   const ViewTab = (props: PluginWorkspacePanelProps) => <KeyboardRoom compact={props.layout.compact} theme={props.theme}><FollowPanel {...props} place="tab" openSettings={openSettings} openOverview={openOverview} dockSide={dockSide} inbox={inbox} live={store} briefDeps={briefDeps} sources={sources} />{reportHost(props)}</KeyboardRoom>;

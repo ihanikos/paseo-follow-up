@@ -75,7 +75,7 @@ import {
 } from "../shared/pr-inbox";
 import { STABLE_GUTTER } from "./scroll-gutter";
 import { IssuesView } from "./issue-triage";
-import { PrsFleetRouter, prsPageKey, usePrsFleet, type PrsCopy, type PrsFleet } from "./prs-fleet";
+import { prsPageKey, usePageFleet, type PrsFleet } from "./prs-fleet";
 import { isKeptPrs, keptPrs, notePrsRead, onKeptPrs } from "./prs-kept";
 import { hoverTitle } from "./hover-title";
 
@@ -92,12 +92,6 @@ export type PrsDeps = {
   openPr?: (key: string) => void; openSettings?: () => void; onView?: (view: PrsView) => void;
   /** Opens a workspace's view; `hostId`: the host it is on, when another host's copy tracks it (several hosts). */
   openWorkspace?: (workspaceId: string, hostId?: string | null) => void;
-  /**
-   * Every host's copy and the Assistant's host (one-pull-requests-page-over-every-host): with two or more the page
-   * merges every host's read and sends each PR's actions to its owner. Absent or one: this copy only, as before.
-   */
-  copies?: readonly PrsCopy[];
-  lead?: string | null;
   /** The owning workspace's waiting Needs-you item (Home's word and line), opening it on Home: the pane's line beside Open workspace. */
   waitingFor?: (workspaceId: string, prKey?: string) => Waiting | null;
   /** Whether a workspace tracking this PR waits on the developer (Home's Needs you), before the PR is read (invariant 874). */
@@ -107,7 +101,6 @@ export type PrsDeps = {
 export type PrsView = "list" | "stats" | "issues";
 export type Waiting = { word: string | null; line: string; open: () => void };
 
-const NO_COPIES: readonly PrsCopy[] = [];
 const WIDE_LIST = 900;
 const WIDE_PANE = 720;
 const COLUMN_W = 200;
@@ -151,18 +144,15 @@ function useInboxRead(on: boolean, fleet: PrsFleet | null = null) {
 
 type PrsPageProps = { theme: Theme; compact: boolean; params: PrsParams; deps: PrsDeps;
   /** The Stats view's body (StatsPage, embedded, given the page's one repository), drawn under the page header when `params.view` is "stats". */ stats?: (link: StatsRepoLink) => ReactNode };
-/** The page, merged over every host with two or more (one-pull-requests-page-over-every-host); its pane reads route by PR. */
 /** The Pull requests pane's narrowest width, and the list's beside it (px). */
 const PR_PANE_MIN_PX = 360;
 const PR_LIST_MIN_PX = 380;
 /** The list | PR split; its side is where ⌘F stays the browser's find (findOwner). */
 const SPLIT_ID = "follow-up-prs-split";
 
-export function PrsPage(props: PrsPageProps) {
-  const fleet = usePrsFleet(props.deps.copies ?? NO_COPIES, props.deps.lead ?? null);
-  return <PrsFleetRouter fleet={fleet}><PrsPageBody {...props} fleet={fleet} /></PrsFleetRouter>;
-}
-function PrsPageBody({ theme, compact, params, deps, stats, fleet }: PrsPageProps & { fleet: PrsFleet | null }) {
+/** The page, merged over every host with two or more (one-pull-requests-page-over-every-host, the PrsFleetRouter around it); its pane reads route by PR. */
+export function PrsPage({ theme, compact, params, deps, stats }: PrsPageProps) {
+  const fleet = usePageFleet();
   const c = theme.colors;
   const on = useFeatureOn("prs");
   // Issue triage starts off (invariant 1012): no Issues tab, and a saved or linked "issues" opens the list.
