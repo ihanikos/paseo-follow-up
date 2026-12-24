@@ -1086,6 +1086,73 @@ test("R2: an answer forgets only its own prompt, not one whose request id ends t
     assert.deepEqual(inbox.pendingPermissions(), []);
   } finally { await done(); }
 });
+test("D3: a prompt from before Follow-up started clears once answered, whatever a child that reports elsewhere shows", async t => {
+  const parents: Record<string, { parent: AgentInfo | null; host?: string; fails?: boolean; stays: boolean }> = {
+    "its parent is on another host": { parent: null, host: "host-a", stays: false },
+    "its parent is archived": { parent: agent({ id: "parent", parentAgentId: "main", archivedAt: at(0) }), stays: false },
+    "its parent is a helper that reports to nobody": { parent: agent({ id: "parent", background: true }), stays: false },
+    "its parent is a helper of the main agent": { parent: agent({ id: "parent", parentAgentId: "main", background: true }), stays: true },
+    "its parent can't be looked up": { parent: null, fails: true, stays: true },
+    "a helper's own parent can't be looked up": { parent: agent({ id: "parent", parentAgentId: "gone", background: true }), stays: true },
+  };
+  for (const [name, { parent, host, fails, stays }] of Object.entries(parents)) await t.test(name, async () => {
+    let now = Date.parse(at(1));
+    const main = agent({ id: "main", pendingPermissionIds: ["own"] }), child = agent({ id: "child", parentAgentId: "parent", parentServerId: host ?? null, pendingPermissionIds: ["p"] });
+    const agents = [main, child, ...parent ? [parent] : []];
+    const { inbox, rows, done } = await unlisted(agents, { now: () => now, directory: { serverId: async () => "host-b",
+      agent: async id => { if (id === "gone" || fails && id === "parent") throw new Error("Unavailable"); return agents.find(a => a.id === id) ?? null; } } });
+    try {
+      await inbox.apply([{ agentId: "main", event: { type: "permission", requestId: "import", detail: "Waiting for your answer" } }]);
+      now += 31_000;
+      await inbox.reconcilePermissions();
+      assert.deepEqual(await rows(), [["main", "permission"]], "still open in Paseo");
+      main.pendingPermissionIds = [];
+      await inbox.reconcilePermissions();
+      assert.deepEqual(await rows(), stays ? [["main", "permission"]] : []);
+      child.pendingPermissionIds = [];
+      await inbox.reconcilePermissions();
+      assert.deepEqual(await rows(), []);
+    } finally { await done(); }
+  });
+});
+test("D3: an answered permission clears though an unrelated agent's prompt has the same id", async t => {
+  // `restarted`: this worker never saw the request, so it can't tell whose prompt the row holds.
+  for (const holder of ["an unrelated agent", "the agent that asked", "another subagent", "an agent that left the family since", "anyone, after a restart"]) await t.test(holder, async () => {
+    let now = Date.parse(at(1));
+    const main = agent({ id: "main", pendingPermissionIds: [] }), other = agent({ id: "other", pendingPermissionIds: [] });
+    const mid = agent({ id: "mid", parentAgentId: "main", pendingPermissionIds: [] });
+    const sub = agent({ id: "sub", parentAgentId: "mid", pendingPermissionIds: ["p"] }), second = agent({ id: "second", parentAgentId: "main", pendingPermissionIds: [] });
+    const { inbox, rows, done } = await unlisted([main, other, mid, sub, second], { now: () => now });
+    try {
+      if (holder === "anyone, after a restart") await inbox.apply([{ agentId: "main", event: { type: "permission", requestId: "p", detail: "Push?" } }]);
+      else await inbox.permissionRequested(sub, { id: "p", title: "Push?" });
+      const shows = { "an unrelated agent": other, "the agent that asked": sub, "another subagent": second, "an agent that left the family since": sub, "anyone, after a restart": other }[holder]!;
+      if (holder === "an agent that left the family since") mid.workspaceId = "w2";
+      sub.pendingPermissionIds = []; shows.pendingPermissionIds = ["p"];
+      now += 31_000;
+      await inbox.reconcilePermissions();
+      assert.deepEqual(await rows(), holder === "an unrelated agent" ? [] : [["main", "permission"]]);
+      shows.pendingPermissionIds = [];
+      await inbox.reconcilePermissions();
+      assert.deepEqual(await rows(), []);
+    } finally { await done(); }
+  });
+});
+test("D3: a subagent brought back unseen reports to its parent, and only what still needs the developer is its own", async t => {
+  for (const [before, outcome] of [["error", "completed"], ["paused", "completed"], ["error", "failed"], ["permission", "completed"]] as const) await t.test(`${before}, then ${outcome}`, async () => {
+    const sub = agent({ id: "sub", parentAgentId: "main", pendingPermissionIds: ["p"] });
+    const { inbox, rows, archive, done } = await unlisted([agent({ id: "main" }), sub]);
+    try {
+      await inbox.apply([{ agentId: "sub", event: before === "error" ? { type: "crash", detail: "Failed" } : before === "paused" ? { type: "paused", pauseId: "x", detail: "Limit" } : { type: "permission", requestId: "p", detail: "Push?" } }]);
+      await archive("sub");
+      sub.archivedAt = null; // its turn started while no worker ran
+      await inbox.turnEnded(sub, outcome === "failed" ? failure : { kind: "completed" }, "t1");
+      const shown = await rows();
+      if (before === "permission") assert.deepEqual(shown.map(r => [r[0], r.includes("permission")]), [["sub", true]]);
+      else assert.deepEqual(shown, outcome === "failed" ? [["main", "error"]] : []);
+    } finally { await done(); }
+  });
+});
 test("R2: a prompt whose answer never arrived stops counting once Paseo no longer shows it", async t => {
   for (const how of ["the developer's message", "a sign-off"]) await t.test(how, async () => {
     const main = agent({ id: "main", pendingPermissionIds: ["p"] });

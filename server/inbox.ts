@@ -585,12 +585,13 @@ export class Inbox {
   /** How long one parent lookup may take. An unanswered one never says "delegated", so it silences nothing. */
   parentMs = 5_000;
   /** Whom an agent reports to. A helper never has a row, so its child reports to the first agent above it that can have
-   * one in this workspace. With none, the child's alerts are its own and its routine finishes stay the helper's to read. */
+   * one in this workspace. With none, the child's alerts are its own and its routine finishes stay the helper's to read.
+   * `parent` is undefined when Paseo gave no answer, null when there is none on this host. */
   private async lookupParent(agent: InboxAgent) {
     let at = agent;
     for (let depth = 0; depth < 8; depth++) {
       const parent = at.parentAgentId && at.parentAgentId !== at.id
-        ? await withDeadline(this.o.directory.agent(at.parentAgentId, "parent"), this.parentMs, "Paseo didn't answer about the parent in time").catch(() => undefined) : undefined;
+        ? await withDeadline(this.o.directory.agent(at.parentAgentId, "parent"), this.parentMs, "Paseo didn't answer about the parent in time").catch(() => undefined) : null;
       const local = parent === null && at.parentServerId ? await this.o.directory.serverId?.().catch(() => null) : null;
       const kind = inboxParent(at, parent, local);
       if (kind !== "subagent" || !parent?.background) return { parent, kind: at !== agent && kind === "independent" ? "delegated" as const : kind };
@@ -613,6 +614,19 @@ export class Inbox {
       await this.apply(await this.reopening(parent.id, true));
     }
     return { rootId: current.id, subagent, delegated: false };
+  }
+
+  /** Whether an agent's prompts may be `rootId`'s to show. Only an answer from Paseo about every parent says no. */
+  private async mayReportTo(agent: InboxAgent, rootId: string): Promise<boolean> {
+    let at = agent;
+    for (let depth = 0; depth < 8; depth++) {
+      if (at.id === rootId) return true;
+      const { parent, kind } = await this.lookupParent(at);
+      if (parent === undefined) return true;
+      if (!parent || kind !== "subagent") return false;
+      at = parent;
+    }
+    return true;
   }
 
   /** Paseo 0.16 background agents are another plugin's helpers: their turns never raise rows (background-agents.ts). */
@@ -721,8 +735,9 @@ export class Inbox {
     const current = await this.turnAgent(agent);
     if (!current) return;
     // A turn whose start this worker missed (a reload) still reopens the row, once Paseo shows the agent unarchived:
-    // a turn the archive itself ended leaves it archived.
-    await this.apply(await this.reopening(agent.id, false));
+    // a turn the archive itself ended leaves it archived. This turn outlived a failure or pause from before the archive.
+    const reopened = await this.reopening(agent.id, false);
+    if (reopened.length) await this.apply([...reopened, { agentId: agent.id, event: { type: "message", from: "automation" }, brief: () => ({ type: "turn_start" }) }]);
     const root = await this.root(current);
     // a-stopped-prompt-is-not-a-failed-turn: the error is about an earlier message, and this agent's turn goes on. No
     // flag, no card and no "Earlier ask" line; a message that never ran has its own row (server/stopped-prompts.ts).
@@ -861,11 +876,17 @@ export class Inbox {
     for (const { rootId, requestId } of open) {
       if (!byId.has(rootId)) continue;
       const here = agents.filter(a => a.workspaceId === byId.get(rootId)!.workspaceId);
-      if (here.some(a => a.pendingPermissionIds?.includes(requestId))) continue;
       // A chain that ends in a parent the list lacks (a helper) may lead to this root, so it holds the row back too.
       const family = here.filter(a => [...reportsTo(a, byId)].some(id => id === rootId || !byId.has(id)));
+      // Whose prompt the row holds, when this worker saw it asked. Then an agent outside the family with the same request
+      // id holds nothing back.
+      const askers = [...this.pending].filter(([key, on]) => on === rootId && key.slice(key.indexOf(":") + 1) === requestId).map(([key]) => key.slice(0, key.indexOf(":")));
+      if (here.some(a => a.pendingPermissionIds?.includes(requestId) && (!askers.length || askers.includes(a.id) || family.includes(a)))) continue;
+      if (family.some(a => !a.pendingPermissionIds)) continue;
       // "import" stands for whatever prompt was up when the worker started; it clears once none is.
-      if (family.some(a => !a.pendingPermissionIds || requestId === "import" && a.pendingPermissionIds.length)) continue;
+      let held = false;
+      if (requestId === "import") await eachAtOnce(family.filter(a => a.pendingPermissionIds!.length), async a => { if (await this.mayReportTo(a, rootId)) held = true; });
+      if (held) continue;
       answered.push({ agentId: rootId, requestId });
     }
     if (answered.length) await this.clearPermissions(answered);
