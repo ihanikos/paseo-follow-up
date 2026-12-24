@@ -539,7 +539,7 @@ export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; 
     const had = mine.seen.includes(there); if (had ? there === mine.words : there.includes(mine.words.trim())) setMine(null); else if (!had) setMine({ words: `${there}\n\n${mine.words}`, seen: alsoTold(mine.seen, there) });
   }, [there]); // eslint-disable-line react-hooks/exhaustive-deps
   /** Saves or sends them; only the words that went are cleared. */
-  const say = async (a: Pick<ReviewAct, "op" | "event">) => {
+  const say = async (a: Pick<ReviewAct, "op" | "event" | "shown">) => {
     const seen = alsoTold(mine?.seen ?? [there], summary); if (mine) setMine({ words: summary, seen });
     const out = await act({ ...a, summary, seen }); if (!out.unseen && readKept(at, mine)?.words === summary) setMine(null); return out;
   };
@@ -552,7 +552,7 @@ export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; 
     if (unadded(pr.key, comments, tr)) { saveSummary(); onClose(); return; }
     setBusy(true);
     try {
-      const out = await say({ op: "submit", event });
+      const out = await say({ op: "submit", event, shown: comments.map(cm => cm.id) });
       onClose();
       const open = [{ label: `Open on ${changeNoun([pr.repo]).site}`, onPress: () => ctx.openLink(out.sent?.url ?? pr.url) }];
       // GitLab: the comments went but the approval didn't (a push since): say both, never "Approved" (invariant 410).

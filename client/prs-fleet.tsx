@@ -144,9 +144,8 @@ export const withHost = <T,>(reply: T, host: string): T => {
 /**
  * The page's owner rule for a PR read away from the page (a link's preview, the panel beside a view, a workspace's
  * sheet): the host whose workspace tracks it, the Assistant's host's first, else the Assistant's host. Read from what
- * each copy already holds, never by asking. Null with one host: this copy's own call. Plain reads pass the hosts that are
- * `down` (a down host's copy stays loaded, but answers nothing): a PR only they track is read on the Assistant's host, or
- * with that one down too on the first that is up. Everything else leaves `down` out, so it gets the owner, up or not.
+ * each copy already holds, never by asking. Null with one host: this copy's own call. A `down` host's copy stays loaded
+ * but answers nothing, so it is passed over: then the Assistant's host, or with that one down too the first that is up.
  */
 function prOwner(key: string, down: Down): { rpc: PluginClientContext["rpc"]; host: string | null } | null {
   const copies = settingsCopies();
