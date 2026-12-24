@@ -162,6 +162,8 @@ const stated = (i: { key: string; url: string | null; byLink?: boolean }) => ({ 
 export const keepsOut = (e: WorkspaceLinks["excluded"][number], m: { key: string; url: string | null }) => e.key === m.key && mayBeSame({ key: e.key, url: e.url ?? null }, m);
 /** Whether the removals of this key already keep this issue out (`url`: whose it is): one of its own, or of the key alone. */
 export const isExcluded = (excluded: WorkspaceLinks["excluded"], key: string, url: string | null | undefined): boolean => excluded.some(e => e.key === key && [null, issueOrg(url)].includes(issueOrg(e.url)));
+/** A link put on an issue Linear answered for with no link: whose words those are isn't known, so they go. One never read keeps the title it was given. */
+const linkOver = (i: LinkedItem) => { if (i.kind === "linear" && !i.url && i.checkedAt) i.title = i.status = i.statusTone = i.checkedAt = null; };
 export type UpsertResult = { ok: true; item: LinkedItem; created: boolean } | { ok: false; reason: "excluded" | "cap" | /** Another organization's issue has its key here and stays. */ "other" };
 
 /**
@@ -188,7 +190,7 @@ export function upsertItem(ws: WorkspaceLinks, input: ItemInput, now: number): U
     }
     ws.excluded = excluded;
     const upgrade = TRUST[input.origin] > TRUST[prior.origin];
-    if (input.url && input.byLink) prior.byLink = true;
+    if (input.url && input.byLink) { linkOver(prior); prior.byLink = true; }
     prior.url = input.url ?? prior.url;
     prior.title = (input.origin === "extracted" ? prior.title ?? input.title : input.title ?? prior.title) ?? null;
     if (input.status !== undefined) { prior.status = input.status; prior.statusTone = input.statusTone ?? null; }
@@ -482,7 +484,7 @@ export function linkedView(workspaceId: string, ws: WorkspaceLinks | undefined, 
     if (!c || c.kind === "pr" || stored.excluded.some(e => keepsOut(e, c))) return;
     // Another organization's Linear issue with the key is a row of its own.
     const prior = items.find(i => i.key === c.key && (c.kind !== "linear" || mayBeSame(i, c)));
-    if (prior) { prior.title ??= title; if (origin === "spec") prior.spec = true; if (c.kind === "linear" && !prior.url) { prior.url = c.url; prior.byLink = true; } return; }
+    if (prior) { if (c.kind === "linear" && !prior.url) { linkOver(prior); prior.url = c.url; prior.byLink = true; } prior.title ??= title; if (origin === "spec") prior.spec = true; return; }
     // Beside it the stored one goes by its own link too, so its Remove leaves this row.
     for (const i of items) if (c.kind === "linear" && i.key === c.key && i.url) i.byLink = true;
     const when = at ?? new Date(0).toISOString();

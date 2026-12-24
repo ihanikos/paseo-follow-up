@@ -26,7 +26,8 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
   - A link is read on the Linear server that lists its organization, and that server's "not found" refuses it. When no
     server here is known to have the organization, the first server's answer counts only if it is that organization's
     issue. Anything else says nothing about the link: it is kept as given, without a title, and the reply says it
-    couldn't be checked. The same check runs when the item already here has that key and no link of its own. It never takes the place of an issue already linked with that key: the add is refused, and the
+    couldn't be checked. The same check runs when the item already here has that key and no link of its own; Linear's
+    words on that one go when a link is put on it (`linkOver`), as nothing says they are the link's issue's. It never takes the place of an issue already linked with that key: the add is refused, and the
     developer can remove that one and add the link in the Linked sheet. An agent's link never replaces another
     organization's issue the developer linked either, by a link or by its key alone, linked or still waiting for Linear,
     and the reply says so (`staysOver`).
