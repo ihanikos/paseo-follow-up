@@ -302,27 +302,30 @@ function covered(d: NonNullable<Win["document"]>): boolean {
 }
 /** The Esc that something in the panel uses: it gets there, and no further. */
 let kept: unknown = null;
+/** An Esc of the panel's is still down: what the keyboard repeats of it does nothing more, here or behind. */
+let held = false;
 /**
  * An Esc goes to what is being typed or recorded, else it closes the panel. One pressed in the panel, or that closed it,
  * is the panel's whole, its keydown and its keyup: nothing behind it hears it. One typed in a field behind it is that field's.
  */
 // A popover of Paseo's own (the composer pill's) is the exception: the app's key handler is on the window before any
 // plugin loads and closes its top popover on Esc, so there Esc ends both. Close and Back return to the popover.
-function escape(e: { key: string; isComposing?: boolean; target: unknown; defaultPrevented: boolean; preventDefault(): void; stopImmediatePropagation(): void }) {
+function escape(e: { key: string; repeat?: boolean; isComposing?: boolean; target: unknown; defaultPrevented: boolean; preventDefault(): void; stopImmediatePropagation(): void }) {
   const d = win()?.document;
-  if (e.key !== "Escape" || !d || !shown(node) || previewing || covered(d)) return;
+  if (e.key !== "Escape" || (held && e.repeat) || !d || !shown(node) || previewing || covered(d)) return;
   // A recording's (client/dictation.tsx, whichever copy's) first, then an input method's or a field's, in the panel or behind it.
   const box = d.querySelectorAll("[data-dictating]")[0], inside = node!.contains(box ?? e.target);
   const on = e.target as El | null, used = !!box || !!e.isComposing || !!on?.isContentEditable || /^(INPUT|TEXTAREA)$/.test(on?.tagName ?? "");
   if (used && !inside) return;
   if (used) kept = e; else { e.preventDefault(); e.stopImmediatePropagation(); }
   // React Native Web's Modal (a question's dialog) closes on Esc's keyup: this Esc was the panel's.
-  // Another press of Esc means that keyup went to another window.
+  // Another press of Esc, or the window losing focus, means that keyup went to another window.
   const w = win()!;
-  const done = () => { w.removeEventListener("keyup", up, true); w.removeEventListener("keydown", next, true); };
-  const up = (u: typeof e) => { if (u.key !== "Escape") return; done(); u.preventDefault(); u.stopImmediatePropagation(); };
-  const next = (u: { key: string; repeat?: boolean }) => { if (u.key === "Escape" && !u.repeat) done(); };
-  w.addEventListener("keyup", up, true); w.addEventListener("keydown", next, true);
+  const done = () => { held = false; w.removeEventListener("keyup", up, true); w.removeEventListener("keydown", next, true); w.removeEventListener("blur", done); };
+  const eat = (u: typeof e) => { u.preventDefault(); u.stopImmediatePropagation(); };
+  const up = (u: typeof e) => { if (u.key === "Escape") { done(); eat(u); } };
+  const next = (u: typeof e) => { if (u.key === "Escape") { if (u.repeat) eat(u); else done(); } };
+  held = true; w.addEventListener("keyup", up, true); w.addEventListener("keydown", next, true); w.addEventListener("blur", done);
   if (!used) closePanel();
 }
 

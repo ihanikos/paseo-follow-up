@@ -880,8 +880,8 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   takes the focus, and closing gives it back to the last thing pressed outside the panel. A key pressed in the panel never reaches
   the view's own keys behind it; `C` on selected description text works there as in the pane. Esc goes to
   what is being typed or recorded, in the panel or behind it, so someone who writes in the reply box beside the PR keeps
-  both; anywhere else it closes the panel. One pressed in the panel, or that closed it, is the panel's whole, keydown and
-  keyup, and nothing behind it hears it. A menu, a link's preview or a picture over the panel has it first. From the composer pill, Esc also closes the pill's popover: Paseo's app takes that
+  both; anywhere else it closes the panel. One pressed in the panel, or that closed it, is the panel's whole, keydown, what the
+  keyboard repeats while it is held, and keyup, and nothing behind it hears it. A menu, a link's preview or a picture over the panel has it first. From the composer pill, Esc also closes the pill's popover: Paseo's app takes that
   key before a plugin can.
 
   The panel is one history entry, a copy of the current one, and the page has one panel: every host's copy of Follow-up
