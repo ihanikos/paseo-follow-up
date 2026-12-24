@@ -153,8 +153,8 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   - **An old ask gives way** as a plain agent's does: the child's next turn that changed something and called no
     `needs_you` ends it ("The agent kept going"), an ask put off with Later too. Such a turn never ends a
     card that links a stored question (`brief-follows-questions`), also after the developer has written to the child:
-    it stays until that question is answered or closed, the developer closes the card, or a newer card of the child (a
-    new ask, a failure, a pause, a permission) replaces it. No finish is flagged in its place: the parent reads that one.
+    it stays until that question is answered or closed, the developer closes the card, or a newer card of the child
+    replaces it. No finish is flagged in its place: the parent reads that one.
     Without such a card, a child the developer has written to gets a finish flag: Home leaves it out of Needs you
     (`quietFinish`) but shows it in Later when it is put off, and the child's pill and its workspace's update show it. A
     turn that changed nothing, or one that ends in `done`, keeps an ask the developer hasn't answered (F7). What Paseo
