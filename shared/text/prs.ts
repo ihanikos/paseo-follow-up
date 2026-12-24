@@ -12,7 +12,6 @@ export default texts(() => ({
       close: ["Close {{noun}} {{ref}}", "Screen-reader label and tooltip of the X on a pull request's panel, which opens beside the view a PR link was pressed in. Closes the panel; the pull request itself stays open. {{noun}} is \"pull request\" or \"merge request\", {{ref}} its number, e.g. #142."],
       cant: ["Couldn't show {{ref}}", "Start of an error toast when a pull request's panel can't open or closes; a colon and the reason follow. {{ref}} is the pull request's number, e.g. #142."],
       gone: ["This workspace no longer has it.", "The reason after prs.beside.cant: the workspace dropped the pull request, or is gone itself."],
-      offline: ["Your unsent review is on a host that's offline. Try again when it's back.", "Why a change to a review the developer started, or its Submit, failed: the computer (host) that holds its unsent comments can't be reached."],
     },
     files: {
       all: ["All", "Third choice beside List and Tree over a pull request's files: every file's diff, one under the other."],
