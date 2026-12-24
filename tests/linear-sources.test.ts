@@ -2160,9 +2160,9 @@ test("every-linear-server-feeds-the-queue: a link whose server is known is read 
   const queue = new LinearQueue({ store, linear: Object.assign(Object.create(linear), { organization }) as LinearIssues, clock, now: () => time.now }), of = (org: string) => queue.serverOf("ENG-7", link(org, "ENG-7"));
   const a = await of("acme-a"); assert.equal(a, "linear-a");
   time.now += 2 * H; slow = true; const b = of("acme-b"); await asked;
-  let waits = true; const known = of("acme-a").finally(() => { waits = false; });
-  await Promise.race([known, new Promise(r => setTimeout(r, 1000))]); const waited = waits;
-  answer(); assert.deepEqual([waited, await known, (await b) !== null], [false, "linear-a", true]);
+  // Its answer comes while linear-b's is still out.
+  assert.equal(await of("acme-a"), "linear-a");
+  answer(); assert.notEqual(await b, null);
 });
 
 test("every-linear-server-feeds-the-queue: what a server answered holds while the queue's file can't be written, and is kept once it can", async t => {
