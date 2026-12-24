@@ -1087,18 +1087,36 @@ test("R2: Undo after Read or Dismiss brings an open ask back to the hooks' note,
     } finally { await done(); }
   });
 });
-test("D3: a worker start or an answered prompt leaves a parent's archived row archived, and a child's failure still reopens it", async t => {
-  for (const path of ["start", "answer"]) await t.test(path, async () => {
-    const main = agent({ id: "main" }), child = agent({ id: "child", parentAgentId: "main" });
-    const { inbox, rows, done } = await unlisted([main, child]);
+test("D3: a parent's archived row opens again only when its child raises something on it", async t => {
+  const quiet: Record<string, (inbox: Inbox, child: AgentInfo) => Promise<unknown>> = {
+    "a worker start": inbox => inbox.start(), "an answered prompt": (inbox, c) => inbox.permissionResolved(c, "p"), "a turn's start": (inbox, c) => inbox.turnStarted(c, "t1"),
+    "a routine finish": (inbox, c) => inbox.turnEnded(c, { kind: "completed" }, "t1"), "a cancel": (inbox, c) => inbox.turnEnded(c, { kind: "canceled", reason: "Stopped" }, "t1") };
+  const raised: Record<string, [string, (inbox: Inbox, child: AgentInfo, pauses: GuardPause[]) => Promise<unknown>]> = {
+    "a failed turn": ["error", (inbox, c) => inbox.turnEnded(c, failure, "t1")], "a quota stop": ["error", (inbox, c) => inbox.turnEnded(c, { kind: "failed", error: { message: "You've hit your usage limit" } }, "t1")],
+    "a crash": ["error", (inbox, c) => inbox.closed(c)], "a permission": ["permission", (inbox, c) => inbox.permissionRequested(c, { id: "q", title: "Push?" })],
+    "a pause": ["paused", (inbox, _c, pauses) => { pauses.push({ id: "x", agentId: "child", turnId: "t1", phase: "attention", dismissed: false } as unknown as GuardPause); return inbox.observeGuard(); }] };
+  const parent = async () => {
+    const child = agent({ id: "child", parentAgentId: "main" }), pauses: GuardPause[] = [];
+    const result = await unlisted([agent({ id: "main" }), child], { pauses });
+    await result.inbox.apply([{ agentId: "main", event: { type: "reconcile", detail: "Finished" } }, { agentId: "main", event: { type: "permission", requestId: "p", detail: "Push?" } }]);
+    await result.inbox.workspaceArchived("w1");
+    return { ...result, child, pauses };
+  };
+  for (const [name, run] of Object.entries(quiet)) await t.test(`${name} leaves it archived`, async () => {
+    const { inbox, child, done } = await parent();
     try {
-      await inbox.apply([{ agentId: "main", event: { type: "reconcile", detail: "Finished" } }, { agentId: "main", event: { type: "permission", requestId: "p", detail: "Push?" } }]);
-      await inbox.workspaceArchived("w1");
-      if (path === "start") await inbox.start(); else await inbox.permissionResolved(child, "p");
+      await run(inbox, child);
       const e = (await inbox.store.snapshot()).entries.main;
-      assert.deepEqual([!!e.goneAt, needs(e)], [true, path === "start" ? ["finished", "permission"] : ["finished"]]);
-      await inbox.turnEnded(child, failure, "t1");
-      assert.equal((await rows())[0]?.includes("error"), true);
+      assert.deepEqual([!!e.goneAt, needs(e)], [true, name === "an answered prompt" ? ["finished"] : ["finished", "permission"]]);
+    } finally { await done(); }
+  });
+  for (const [name, [reason, run]] of Object.entries(raised)) await t.test(`${name} opens it, after a start that did not`, async () => {
+    const { inbox, child, pauses, rows, done } = await parent();
+    try {
+      await inbox.turnStarted(child, "t1");
+      await run(inbox, child, pauses);
+      const shown = await rows();
+      assert.deepEqual([shown.length, shown[0]![0], shown[0]!.includes(reason)], [1, "main", true]);
     } finally { await done(); }
   });
 });
