@@ -1,3 +1,3 @@
 - Needs you stays quiet when an agent started from another host finishes routine work for its parent.
-- An agent working for another workspace's agent now shows its own question or request in Needs you, even if you never wrote to it.
-- An agent you bring back after its parent was archived, or one started by a plugin's helper, shows its failures and permission requests in Needs you.
+- Needs you now shows questions and requests from an agent that works for an agent in another workspace. It also shows failures and permission requests from an agent whose parent was archived or is a plugin's helper.
+- An agent's open question now stays in Needs you after a turn in which the agent did nothing itself, for example when a background job ended.
