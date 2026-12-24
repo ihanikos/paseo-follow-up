@@ -60,8 +60,10 @@ export class LinearIssues {
   /** The connected servers that are (`known`: read before) or look like Linear, but whose tools Follow-up doesn't recognize. */
   unrecognized(known: readonly string[]): Promise<string[]> { return this.tools.unrecognized("linear", known); }
   found(): string[] { return (this.tools.cached()?.matched ?? []).filter(m => m.recipe === "linear").map(m => m.server); }
-  /** Which of these servers are still set up on the host, connected or not. */
-  configured(names: readonly string[]): Promise<string[]> { return this.tools.configured(names); }
+  /** What serves them now. */
+  host() { return this.tools.host(); }
+  /** Which of these servers nothing says were removed (`SourceDirectory.configured`). */
+  configured(...args: Parameters<SourceDirectory["configured"]>): Promise<string[]> { return this.tools.configured(...args); }
 
   /**
    * One page of the Morning brief's sweep: the developer's issues in one state type, with the brief's fields. `whole`

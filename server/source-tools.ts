@@ -212,12 +212,23 @@ export class SourceDirectory {
   }
   /** The connected servers that are (`known`) or look like this recipe's, but whose tools don't match it. */
   async unrecognized(id: RecipeId, known: readonly string[] = []): Promise<string[]> { return unrecognized((await this.discover()).matched, id, known); }
-  /** Whether the endpoint is set but another host serves because it failed: what only it had is down, not gone. */
-  fellBack(): boolean { return !!this.endpointError && this.host() !== "http"; }
-  /** Which of these servers the host still has set up, connected or not. A host that can't tell (the endpoint lists only what answers, one serving in its place doesn't know its servers): all of them. */
-  async configured(names: readonly string[]): Promise<string[]> {
-    const up = this.host() === "http" || this.fellBack() ? null : await this.upstreams().catch(() => null);
-    return up ? names.filter(n => up.some(u => u.name === n && u.enabled)) : [...names];
+  /**
+   * Which of these servers nothing says were removed. Only two things say so: mcpproxy's own list, of a server it served
+   * (`from`), and an MCP endpoint being taken out of Settings, of one it served (that mcpproxy doesn't have): the
+   * developer's own, or MCP Proxy's for the ones it serves beside the usual host. No other
+   * list can tell: the endpoint names only what answers, `claude mcp list` drops every claude.ai connector when it is
+   * offline or signed out (and exits 0), and a missing command or a host serving in another's place knows nothing of it.
+   */
+  async configured(names: readonly string[], from: (server: string) => HostKind | undefined): Promise<string[]> {
+    const [endpoint, proxy] = await Promise.all([this.http?.endpoint(), this.linked?.endpoint()]);
+    const byProxy = (n: string) => linkedName(n) !== null && from(n) !== "http";
+    const told = names.filter(n => !byProxy(n) && (from(n) === "mcpproxy" || from(n) === "http" && !endpoint));
+    const kept = names.filter(n => !byProxy(n) || proxy);
+    if (!told.length) return kept;
+    const up = await this.run("mcpproxy", ["upstream", "list", "-o", "json", "--log-level=error"], 30_000)
+      .then(text => { JSON.parse(text.slice(Math.max(0, text.search(/[[{]/)))); return parseUpstreams(text); })
+      .catch(e => missingCommand(e) ? "missing" as const : null);
+    return kept.filter(n => !told.includes(n) || !up || (up === "missing" ? from(n) === "mcpproxy" : up.some(u => u.name === n && u.enabled)));
   }
 
   /** `server:tool` for a recipe's role, or null when no server has it. `allowed` narrows the servers (the brief's switches). */
