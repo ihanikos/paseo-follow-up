@@ -3,7 +3,7 @@
    per host. When two hosts or more on the page have Follow-up, every settings screen (each of Paseo's tabs, 0.15's
    own tabs and the phone's category list) starts with "Settings for <host>", says each host keeps its own, and links
    to every other host's settings on the same category ("Open settings for laptop"), opened by that host's own copy
-   (`registerSettingsCopy`, `SettingsHostBar`, `client/settings-host.tsx`). Which hosts have Follow-up is every copy
+   (`registerSettingsCopy`, `client/settings-copies.ts`; `SettingsHostBar`, `client/settings-host.tsx`). Which hosts have Follow-up is every copy
    registered on the page placed on its host (`followUpHosts`, `shared/settings-hosts.ts`, over
    `assignHostSections`), this copy always on the host its screen was given; a host without a copy gets no link. With
    one host nothing is drawn. 2026-12-14, the developer: a teammate with Follow-up on a laptop and a VM couldn't tell

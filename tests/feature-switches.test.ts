@@ -106,8 +106,18 @@ test("cards off draws no card and no link to one", async () => {
   assert.match(await src("client/linked.tsx"), /useCardsOn\(\) && !!w\.shownCards/);
 });
 
+test("opening pull requests beside the view is the developer's to turn on: unset is off, and it follows them to every host", async () => {
+  const { prBesideOn } = await import("../shared/display");
+  const { SETTING_SCOPE } = await import("../shared/settings-sync");
+  assert.equal(prBesideOn({}), false); assert.equal(prBesideOn({ enable_pr_beside: false }), false); assert.equal(prBesideOn({ enable_pr_beside: true }), true);
+  assert.equal("enable_pr_beside" in displayPreferences.schema.parse({}), false, "no save writes a choice nobody made");
+  assert.ok(DISPLAY_KEYS.includes("enable_pr_beside"), "set_display takes it");
+  assert.equal(SETTING_SCOPE.display.enable_pr_beside, "yours");
+});
+
 test("the switches are in Settings with plain labels", async () => {
   const display = await src("client/display.tsx");
+  assert.match(display, /label=\{tr\("settings\.display\.openPullRequestsBesideTheView"\)\}[^\n]*enable_pr_beside/);
   assert.match(display, /label=\{tr\("settings\.display\.showFollowUpBesideTheChat"\)\}[^\n]*enable_dock_beside_chat/);
   assert.match(display, /label=\{tr\("settings\.display\.screenshotsAndReportsFromAgents"\)\}[^\n]*enable_cards/);
   assert.match(display, /label=\{tr\("settings\.display\.questionsYouAskInChat"\)\}[^\n]*enable_chat_questions/);

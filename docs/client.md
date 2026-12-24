@@ -161,7 +161,8 @@ still controls focus. `tests/move-testids.test.ts` pins the strings, every rende
 | `client/stacks.tsx` | Stacks drawn top to base; merged and closed PRs always behind a fold (`foldedPr`, invariant `finished-prs-fold`). |
 | `client/section-search.tsx`, `shared/section-search.ts` | Section search in the panel's Pull requests and Activity. See [Section search](#section-search). |
 | `client/paged-list.tsx`, `shared/paged.ts`, `shared/history.ts` | Every long list in pages, and a workspace's history bounded on the wire. See [Paged lists](#paged-lists). |
-| `client/pr-sheet.tsx`, `client/pr-controls.tsx` | One PR's sheet, with merge and reviewer controls. |
+| `client/pr-sheet.tsx`, `client/pr-controls.tsx` | One PR's sheet, with merge and reviewer controls; with `enable_pr_beside` on it draws in the panel below. |
+| `client/pr-panel.tsx`, `shared/pr-panel.ts` | The one panel a PR opens in beside what named it, once Display `enable_pr_beside` is on: docked, floating or a sheet. See [A PR beside its context](prs.md#a-pr-beside-its-context). |
 | `client/reviewers.tsx` | Reviewer lists and the picker. |
 | `client/assistant-asks.ts` | The Assistant's open asks (its status's `asks`) as a record `NeedsYouBlock` draws, for its panel and its chat card. |
 | `client/needs-you.tsx` | The workspace's one Needs you block: the asks (question cards, the brief), then the decision rows (Send repairs, Merge, Resume, Retry, Check). |

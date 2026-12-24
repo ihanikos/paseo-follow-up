@@ -193,6 +193,7 @@ export class PrReviews {
     if (a.box && a.op === "add" && !a.image) return "A box goes with an image.";
     if (a.op === "add" && (d?.comments.length ?? 0) >= REVIEW_COMMENTS_MAX) return `A review here holds at most ${REVIEW_COMMENTS_MAX} comments; submit it first.`;
     if ((a.op === "edit" || a.op === "remove") && !d?.comments.some(c => c.id === a.id)) return "That comment isn't in this review any more.";
+    if (a.op === "submit" && a.shown?.some(id => !d?.comments.some(c => c.id === id))) return "The review changed since you looked, so nothing was sent. Check its comments, then submit again.";
     if (a.op === "discard" && !d) return "Nothing to discard.";
     return null;
   }

@@ -901,7 +901,7 @@ function DetailPane({ s, model, theme, compact, deps, openFull, signOffNext, ask
       {steps}
     </DockedPane>
     {laterModal}
-    {full && sheet && <PrSheet workspace={full} prKey={sheet.key} intent={sheet.intent} theme={theme} compact={compact} browserReady={browser.data?.ready ?? false} onClose={() => setSheet(null)} />}
+    {full && sheet && <PrSheet workspace={full} prKey={sheet.key} intent={sheet.intent} press={sheet} theme={theme} compact={compact} browserReady={browser.data?.ready ?? false} onClose={() => setSheet(null)} />}
     {full && <QuestionSheet workspace={full} questionId={question} theme={theme} compact={compact} onClose={() => setQuestion(null)} />}
   </DismissReveal.Provider>;
 }

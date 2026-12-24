@@ -89,6 +89,8 @@ export const reviewActSchema = lazySchema(() => z.object({
   /** edit, remove: which comment. */ id: z.string().min(1).max(64).optional(),
   /** submit: the verdict; summary: the review's top text (submit may carry it too). */
   event: z.enum(REVIEW_EVENTS).optional(), summary: z.string().max(SUMMARY_MAX).optional(),
+  /** submit: the comments the caller shows; one that isn't here refuses it, so a review never goes without what was seen. */
+  shown: z.array(z.string().max(64)).max(REVIEW_COMMENTS_MAX).optional(),
   /** The head the caller shows (the pane's row): Approve and Request changes are pinned to it. */
   head: z.string().max(200).optional(),
 }));

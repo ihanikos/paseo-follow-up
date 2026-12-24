@@ -53,7 +53,7 @@ import { askPrs } from "../shared/presentation";
 import { clearDraft, getDraft, setDraft, useDraft, useDrafts } from "./question-draft";
 import { keptImages, setImages as setDraftImages } from "./reply-draft";
 import { cardReplyKey, decisionDraftKey, draftsToDrop, questionDraftKey } from "../shared/question-draft";
-import { PrSheet } from "./pr-sheet";
+import { PrSheet, openWorkspacePr } from "./pr-sheet";
 import { disabledPrimary, isLight, withAlpha, type Colors } from "./theme";
 import { dismissToast, notice, runAction, runUndoable } from "./toasts";
 import { DismissX, RevealScope, useDismiss } from "./dismiss";
@@ -79,7 +79,7 @@ export type BriefDeps = {
    * The store `workspace` reads, so the card draws again when its workspace changes (an-answered-question-leaves-the-card):
    * a question answered elsewhere leaves the card even on a page that shows only the chat.
    */
-  live?: { subscribe(listener: () => void): () => void; version(): number };
+  live?: { subscribe(listener: () => void): () => void; version(): number; revisionOf(id: string): number | undefined };
   /** The agent's Needs-you inbox row, so a card knows whether its brief is an ask (briefAsks). */
   row?(agentId: string): { needs?: unknown; status?: string; turnStartedAt?: string | null } | null;
   /** Opens Follow-up's panel for a workspace whose record this client hasn't loaded yet. */
@@ -682,13 +682,17 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
   const moveIcon = (m: BriefMove) => moveDone(m) ? "Check" : MOVE_ICON[m.kind];
   const moveOff = (m: BriefMove) => !!busy || !!oneClick(m)?.running || moveDone(m);
   const mergeWhy = b.moves.map(m => oneClick(m)?.why).find(Boolean) ?? null;
-  const press = (m: BriefMove) => {
+  const press = (m: BriefMove, e?: unknown) => {
     // Merge is one click (a-click-on-merge-merges); the sheet's confirm only for a PR whose scope can't be known.
     // Add reviewers is one click too when there is someone to ask; the sheet's picker only when nobody is set.
     const one = oneClick(m);
     if (one) one.run();
-    else if ((m.kind === "merge" || m.kind === "add_reviewers") && m.prKey) { if (workspace?.prs.some(p => p.key === m.prKey)) setSheet({ key: m.prKey, intent: m.kind === "merge" ? "merge" : "reviewers" }); else if (b.workspaceId) deps.openPanel(b.workspaceId); }
-    else if (m.kind === "open_pr" && m.url) pressLink(m.url, () => openLinkQuietly(m.url!, { workspaceId: b.workspaceId }));
+    else if ((m.kind === "merge" || m.kind === "add_reviewers") && m.prKey) {
+      const pr = workspace?.prs.find(p => p.key === m.prKey), intent = m.kind === "merge" ? "merge" : "reviewers";
+      // Beside this card, the open PR is the panel's own: this row may be gone while it is read.
+      if (workspace && pr) { if (!deps.live || !openWorkspacePr({ workspaceId: workspace.id, pr, intent, live: { ...deps.live, get: deps.workspace } })) setSheet({ key: pr.key, intent }); } else if (b.workspaceId) deps.openPanel(b.workspaceId);
+    }
+    else if (m.kind === "open_pr" && m.url) pressLink(m.url, () => openLinkQuietly(m.url!, { workspaceId: b.workspaceId }), e);
     else if (m.kind === "sign_off_next") { deps.signOff(agentId); deps.openNext(agentId); }
     else if (m.kind === "retry") void run("retry", answerId => act({ agentId, briefId: b.id, move: "retry", answerId }), tr("home.briefCardBody.retryDidnTStart"));
     else if (m.kind === "done") markDone();
@@ -718,7 +722,7 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 10, rowGap: 8 }}>
         <RichText numberOfLines={3} tooltip={askText}
           style={{ flexGrow: 1, flexShrink: 1, flexBasis: 200, minWidth: 0, color: acts ? c.foreground : c.foregroundMuted, fontSize: 14, lineHeight: 20, fontWeight: acts ? "600" : "400" }}>{askText}</RichText>
-        {moves.map(m => <Btn key={m.kind} label={moveLabel(m)} icon={moveIcon(m)} disabled={moveOff(m)} onPress={() => press(m)} c={c} compact={compact} hint={moveHints(tr)[m.kind]} />)}
+        {moves.map(m => <Btn key={m.kind} label={moveLabel(m)} icon={moveIcon(m)} disabled={moveOff(m)} onPress={(e?: unknown) => press(m, e)} c={c} compact={compact} hint={moveHints(tr)[m.kind]} />)}
         {rerun && <Btn label={rerun.label} icon={rerun.icon} disabled={rerun.busy || rerun.done} onPress={rerun.run} c={c} compact={compact} hint={rerun.a11y} />}
       </View>
       {!!error && <Text accessibilityRole="alert" style={{ color: c.statusDanger, fontSize: 13, lineHeight: 18 }}>{error}</Text>}
@@ -833,7 +837,7 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
       {multi && <SendBar b={open} picks={sendable} noted={notedCount(sendable, openNotes)} busy={busy} error={error} onSend={sendAll} c={c} compact={compact} />}
 
       {(moves.length > 0 || !!rerun) && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, columnGap: 14 }}>
-        {moves.map((m, i) => <Btn key={m.kind} shortcut={m === doneMove} label={moveLabel(m)} icon={moveIcon(m)} primary={i === 0 && !multi} disabled={moveOff(m)} onPress={() => press(m)} c={c} compact={compact} hint={moveHints(tr)[m.kind]} />)}
+        {moves.map((m, i) => <Btn key={m.kind} shortcut={m === doneMove} label={moveLabel(m)} icon={moveIcon(m)} primary={i === 0 && !multi} disabled={moveOff(m)} onPress={(e?: unknown) => press(m, e)} c={c} compact={compact} hint={moveHints(tr)[m.kind]} />)}
         {rerun && <Btn label={rerun.label} icon={rerun.icon} disabled={rerun.busy || rerun.done} onPress={rerun.run} c={c} compact={compact} hint={rerun.a11y} />}
         {/* one-done-button: Reply sits beside Done, never above the context, away from it. */}
         {doneQ && !isOther(picks[doneQ.id]) && <NoteLink icon="Reply" label={tr("home.briefCardBody.reply")} a11y={tr("home.briefCardBody.replyToThisCard")} disabled={!!busy} onPress={() => setCardDraft(doneQ.id, { choice: OTHER, noteOpen: false })} c={c} compact={compact} />}
@@ -856,7 +860,7 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
     </SubmitScope>
     {/* Desktop: the card's source line is its footer, always shown when the card has one. */}
     {!compact && !!b.sourceLine && <View style={{ borderTopWidth: 1, borderTopColor: c.border, paddingHorizontal: pad, paddingVertical: 8 }}><SourceLine b={{ sourceLine: b.sourceLine }} c={c} /></View>}
-    {detail.workspace && sheet && <PrSheet workspace={detail.workspace} prKey={sheet.key} intent={sheet.intent} theme={theme} compact={compact} browserReady={browser.data?.ready ?? false} onClose={() => setSheet(null)} />}
+    {detail.workspace && sheet && <PrSheet workspace={detail.workspace} prKey={sheet.key} intent={sheet.intent} press={sheet} theme={theme} compact={compact} browserReady={browser.data?.ready ?? false} onClose={() => setSheet(null)} />}
   </RevealScope>;
 }
 

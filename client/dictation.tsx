@@ -284,7 +284,8 @@ function EngineBar({ view, theme, compact, session }: { view: EngineView; theme:
   // A narrow box (the side panel, a phone) wraps the actions under the words, never squeezes the words to nothing:
   // the words ask for BAR_WORDS_MIN before the actions may share their line.
   const inView = useBarInView();
-  return <View ref={inView.ref} onLayout={inView.onLayout} accessibilityLiveRegion="polite" style={{ flexShrink: 0, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8, rowGap: 2, minHeight: compact ? 44 : 32, paddingLeft: 8, paddingRight: 2, paddingVertical: 2, borderRadius: 8,
+  // `dictating`: Esc is this recording's, before the PR open beside it (client/pr-panel.tsx).
+  return <View ref={inView.ref} {...(view.phase === "recording" || view.phase === "starting" ? { dataSet: { dictating: "1" } } as object : {})} onLayout={inView.onLayout} accessibilityLiveRegion="polite" style={{ flexShrink: 0, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8, rowGap: 2, minHeight: compact ? 44 : 32, paddingLeft: 8, paddingRight: 2, paddingVertical: 2, borderRadius: 8,
     backgroundColor: tone ? withAlpha(tone, 0.08) : c.surface1, borderWidth: 1, borderColor: tone ? withAlpha(tone, 0.28) : c.border }}>
     {bar.tone === "live" ? <RecordingDot theme={theme} level={view.level} />
       : bar.tone === "muted" ? <Spinner color={c.foregroundMuted} size={12} label={tr("app.dictation.transcribing")} />

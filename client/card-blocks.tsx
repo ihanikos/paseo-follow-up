@@ -1,6 +1,8 @@
 import { createElement as h, useEffect, useRef, useState } from "react";
-import { prLinkText, usePrLinkSeam } from "./pr-link-seam";
+import { pressBesideSeam as pressBeside, usePrHint, prLinkText, usePrLinkSeam } from "./pr-link-seam";
 import { prLinkOf } from "../shared/pr-link";
+import { usePrsBeside } from "./display-store";
+import { useText } from "./i18n";
 import { Image, Platform, View, type ViewStyle } from "react-native";
 import { Icon, ScrollView, copyText } from "@getpaseo/plugin/client/ui";
 import { useRoutedRpc as useRpc } from "./fleet";
@@ -13,7 +15,6 @@ import { isLight, readable, runningColor, tint, withAlpha, type Colors } from ".
 import { notice } from "./toast-store";
 import { FileRun } from "./rich-text";
 import { CopyButton } from "./copy-text";
-import { useText } from "./i18n";
 import { cardMediaRpc } from "../shared/contracts";
 import { SecretBlockView } from "./secret-block";
 import { isVideo, type Block, type Cell, type ItemState, type MediaSource, type Tone } from "../shared/cards";
@@ -413,8 +414,8 @@ function Ref({ value, ctx }: { value: string; ctx: BlockCtx }) {
   const url = /^https?:\/\//.test(value) ? value : null;
   const shown = url ? shownAddress(url) : value;
   const node = useRef<unknown>(null);
-  const pr = usePrLinkSeam(url, node, () => url && open(url, ctx));
-  return <><Pressable ref={node as never} hintTitle={false} accessibilityRole={url ? "link" : "button"} accessibilityLabel={url ? `Open ${shown}` : `Copy ${value}`} accessibilityHint={pr ? "Opens it in Pull requests; hover to preview" : url ? "Opens in your browser" : "Copies it, to open in your editor"} hitSlop={ctx.compact ? 6 : 3}
+  const pr = usePrLinkSeam(url, node, () => url && open(url, ctx)), hint = usePrHint();
+  return <><Pressable ref={node as never} hintTitle={false} accessibilityRole={url ? "link" : "button"} accessibilityLabel={url ? `Open ${shown}` : `Copy ${value}`} accessibilityHint={pr ? hint : url ? "Opens in your browser" : "Copies it, to open in your editor"} hitSlop={ctx.compact ? 6 : 3}
     onLongPress={pr?.onLongPress}
     onPress={e => { if (pr) pr.onPress(e); else if (url) open(url, ctx); else void copyText(value).then(() => notice(`Copied ${value}`), () => undefined); }}
     style={s => ({ paddingHorizontal: 5, paddingVertical: ctx.compact ? 4 : 1, borderRadius: 4, backgroundColor: s.pressed ? c.surface2 : (s as { hovered?: boolean }).hovered ? withAlpha(c.foreground, 0.12) : c.surface2, maxWidth: "100%" })}>
@@ -534,22 +535,23 @@ const FILE_ICONS: Record<FileKind, string> = { image: "Image", video: "Film", ma
 
 type FileItem = { path?: string; url?: string; label?: string; note?: string; bytes?: number; gone?: boolean; media?: Extract<MediaSource, { hash: string }> };
 function FilesBlock({ block, ctx }: { block: Extract<Block, { type: "files" }>; ctx: BlockCtx }) {
-  const c = ctx.theme.colors; const t = text(c, ctx.compact);
+  const c = ctx.theme.colors; const t = text(c, ctx.compact); const tr = useText();
   const [viewing, setViewing] = useState<Viewed | null>(null);
   const [playing, setPlaying] = useState<FileItem | null>(null);
-  const items = block.items as FileItem[];
+  const items = block.items as FileItem[], beside = usePrsBeside();
   return <View>
     {items.map((f, i) => {
       const kind = fileKind(f);
       const name = f.label ?? (f.url ? shownAddress(f.url) : baseName(f.path ?? ""));
       // A link's icon already says it opens outside; a narrow card keeps its width for the name and address.
-      const right = f.gone ? "moved or deleted" : f.url ? (cardMode(ctx.width, ctx.compact).freshInSubtitle ? null : "opens in your browser") : bytesLabel(f.bytes);
+      const isPr = beside && !!prLinkOf(f.url);
+      const right = f.gone ? "moved or deleted" : f.url ? (isPr || cardMode(ctx.width, ctx.compact).freshInSubtitle ? null : "opens in your browser") : bytesLabel(f.bytes);
       const note = f.gone ? `Not found: ${f.path}. Ask the agent to show it again.` : f.url ? [f.note, shownAddress(f.url)].filter(Boolean).join(" · ") : f.note ?? f.path;
-      const act = f.gone ? null : f.url ? () => open(f.url!, ctx)
+      const act = f.gone ? null : f.url ? (e?: unknown) => pressBeside(f.url!, () => open(f.url!, ctx), e)
         : f.media && kind === "image" ? () => setViewing({ items: [{ src: f.media!, label: name, caption: f.note }], index: 0 })
         : f.media && kind === "video" ? () => setPlaying(playing === f ? null : f)
         : () => { void copyText(f.path!).then(() => notice(`Copied ${f.path}`), () => undefined); };
-      const hint = f.url ? `Opens ${shownAddress(f.url)} in your browser` : f.media ? "Opens it here" : "Copies its path, to open in your editor";
+      const hint = isPr ? tr("app.kit.opensItBesideThisView") : f.url ? `Opens ${shownAddress(f.url)} in your browser` : f.media ? "Opens it here" : "Copies its path, to open in your editor";
       const row = <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: ctx.compact ? 10 : 7 }}>
         <View style={{ width: 28, height: 28, borderRadius: 7, backgroundColor: c.surface2, alignItems: "center", justifyContent: "center" }}><Icon name={f.gone ? "FileX" : FILE_ICONS[kind]} size={14} color={f.gone ? readable(c.statusWarning, c) : c.foregroundMuted} /></View>
         <View style={{ flex: 1, minWidth: 0 }}>

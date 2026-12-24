@@ -15,10 +15,14 @@ import { actionsHost, installAnywhereActions, SEARCH_KEYWORDS } from "./client/a
 import { requestSearch } from "./client/search-focus";
 import { contributeNewRow } from "./client/new-entry";
 import { contributeCatchUpRow } from "./client/sidebar-rows";
-import { bindOpenPrPage } from "./client/pr-link";
+import { bindOpenPrPage, pressBeside } from "./client/pr-link";
+import { withPrPanel } from "./client/pr-panel";
 import { linkParams } from "./shared/pr-link";
+import { findPr } from "./shared/forge";
+import { linkablePrs } from "./shared/lite-list";
 import { contributePrsRow, prsEntryShown, prsNoun, PRS_SCREEN, subscribePrsNoun, subscribePrsOffered } from "./client/prs-entry";
 import { PrsPage } from "./client/prs";
+import { PrsFleetRouter, usePrsFleet } from "./client/prs-fleet";
 import { useViewChoice } from "./client/view-choice";
 import { openSettingAt } from "./client/settings-reveal";
 import { openFold } from "./client/fold";
@@ -37,9 +41,8 @@ import { MODE } from "./shared/catch-up";
 import { ROW_ICONS } from "./shared/sidebar-rows";
 import { FollowPanel } from "./client/panel";
 import { AssistantSide } from "./client/assistant-side";
-import { assistantAsksWorkspace } from "./client/assistant-asks";
+import { chatSource } from "./client/assistant-asks";
 import { assistantOpen } from "./shared/overseer";
-import { ASSISTANT_KEY } from "./shared/model";
 import { Dimensions } from "react-native";
 import { createPaseoWorkspaces, useHomeModel, HostWorkspaces, type PaseoWorkspaces } from "./client/home-data";
 import { waitingFor, waitingForPr } from "./shared/home";
@@ -58,7 +61,7 @@ import { withTypeScale } from "./client/type-scale";
 import { LargeRedirect, LARGE_SCREEN } from "./client/large";
 import { bindDismissInbox } from "./client/dismiss";
 import { createInboxStore } from "./client/inbox-store";
-import { keepLastKnown, needsFleetHost, noteFleetHost, noteLastKnownHost, notedHost, startLastKnownClient } from "./client/last-known";
+import { copyHost, keepLastKnown, needsFleetHost, noteFleetHost, noteLastKnownHost, notedHost, startLastKnownClient } from "./client/last-known";
 import { appVisible, onVisibilityChange } from "./client/visibility";
 // Before any store recalls: on the phone the last-known records live in the device document (invariant 873).
 import "./client/last-known-device";
@@ -127,7 +130,7 @@ export default function contribute(host: PluginClientContext) {
   // The phone app's own recorder, when Paseo gives plugins one (proposed in getpaseo/paseo#13375): boxes get a mic there.
   detectHostRecorder(scaled);
   const visibility = withButtonVisibility(scaled);
-  const client = visibility.client;
+  const client = withPrPanel(visibility.client);
   const openPanel = (workspaceId: string) => client.openPanel(VIEW, { workspaceId, location: "workspace" });
   // Beside a chat the view docks in the side panel instead (invariant 135, rowOpenSteps).
   const dockSide = (workspaceId: string) => client.openPanel(PANEL, { workspaceId, location: "explorer" });
@@ -219,7 +222,7 @@ export default function contribute(host: PluginClientContext) {
   const sources = { inbox, live: store, paseo: paseoWorkspaces, extras };
   // settings-name-their-host (invariant 453): with two hosts or more, each settings screen names its host and links
   // to the others' settings, which each host's own copy opens (client/settings-host.tsx).
-  const settingsCopy = registerSettingsCopy({ workspaceIds: () => sources.paseo.all().map(w => w.id), subscribe: sources.paseo.subscribe, knownHost: notedHost, open: category => openSettings(category), rpc: client.rpc.bind(client) as typeof client.rpc, client });
+  const settingsCopy = registerSettingsCopy({ workspaceIds: () => sources.paseo.all().map(w => w.id), subscribe: sources.paseo.subscribe, knownHost: copyHost, tracksPr: key => sources.live.all().some(w => !!findPr(linkablePrs(w), key)), open: category => openSettings(category), rpc: client.rpc.bind(client) as typeof client.rpc, client });
   const offActivity = extras.onActivity(() => { inbox.nudge(); store.nudge(); });
   // "Sign off & next" from a pill or ⌘K: the screen relays it to the host's navigation.
   const openNext = (from: string | null) => client.openScreen({ screenId: OVERVIEW, params: { next: newOneShot(), ...(from ? { from } : {}) } });
@@ -231,13 +234,7 @@ export default function contribute(host: PluginClientContext) {
   setAppLocaleSource(() => i18n?.locale, typeof i18n?.subscribe === "function" ? listener => i18n.subscribe!.call(i18n, listener) : undefined);
   const removeDisplay = contributeDisplay(client, { id: "follow-up-overview", title: textNow()("app.index.followUp"), Component: sidebarItem(sources, OVERVIEW, { openSettings: category => openSettings(category as SettingsCategory), openDispatch: enterNew, openCatchUp: () => openCatchUp(), openPrs: openScreen => openScreen({ screenId: PRS_SCREEN }) }) });
   const removeCatchUpRow = contributeCatchUpRow(client, sources, OVERVIEW, () => openCatchUp());
-  // What a chat card reads its workspace from, and the one source it subscribes to: the workspace store, plus the
-  // Assistant's own asks (invariant 1153), which ride its status, so an answer from Telegram or Slack redraws its card.
-  const briefLive = {
-    get: (id: string) => id === ASSISTANT_KEY ? assistantAsksWorkspace(sources.extras.overseer()) ?? undefined : store.get(id),
-    subscribe(listener: () => void) { const a = store.subscribe(listener), b = extras.subscribe(listener); return () => { a(); b(); }; },
-    version: () => store.version() + extras.version(),
-  };
+  const briefLive = chatSource(store, extras);
   const briefDeps: BriefDeps = {
     signOff: agentId => void inbox.signOff([agentId]), openNext,
     openAgent: agentId => client.openScreen({ screenId: OVERVIEW, params: { next: newOneShot(), open: agentId } }),
@@ -291,9 +288,6 @@ export default function contribute(host: PluginClientContext) {
   const PrsScreen = (props: PluginScreenProps) => {
     // Home's model (shared across its readers): a PR's workspace that waits on the developer names its item in the pane.
     const home = useHomeModel(sources);
-    // one-pull-requests-page-over-every-host: every host's copy, merged by the page; one host, this copy only.
-    const copies = useHostCopies({ key: settingsCopy.key, hostId: props.host?.id ?? "" });
-    const lead = useAssistantHostId();
     const params = (props.params ?? {}) as Record<string, string | undefined>;
     const compact = props.layout.compact;
     // The tab it opens on (invariant 500): a link's own view (a PR link is the list) for its visit, else the saved one.
@@ -304,11 +298,12 @@ export default function contribute(host: PluginClientContext) {
       deps={{ openPr: key => openPrs({ item: key }), openSettings: () => openSettingAt(view === "stats" ? PRS_SETTINGS.stats : PRS_SETTINGS.list, openSettings, openFold), onView: v => { setView(v); if (v === "stats") openStats(); else openPrs({ view: v }); },
         // A workspace another host tracks opens there (Paseo's navigation to its host); this host's opens its view.
         openWorkspace: (id, hostId) => { if (hostId && props.host?.id && hostId !== props.host.id && props.navigation) props.navigation.openWorkspace({ workspaceId: id, serverId: hostId }); else openPanel(id); },
-        copies, lead,
         waitingFor: (id, prKey) => { const w = waitingFor(home, id, prKey); return w ? { word: w.word, line: w.line, open: () => openItem(w.key) } : null; },
         waitingForPr: key => waitingForPr(home, key) }} />;
   };
-  const Prs = (props: PluginScreenProps) => <KeyboardRoom compact={props.layout.compact} theme={props.theme}><PrsScreen {...props} />{reportHost(props)}</KeyboardRoom>;
+  // one-pull-requests-page-over-every-host: every host's copy, merged by the page; one host, this copy only.
+  const PrsHosts = ({ hostId, children }: { hostId: string; children: import("react").ReactNode }) => <PrsFleetRouter fleet={usePrsFleet(useHostCopies({ key: settingsCopy.key, hostId }), useAssistantHostId())}>{children}</PrsFleetRouter>;
+  const Prs = (props: PluginScreenProps) => <PrsHosts hostId={props.host?.id ?? ""}><KeyboardRoom compact={props.layout.compact} theme={props.theme}><PrsScreen {...props} />{reportHost(props)}</KeyboardRoom></PrsHosts>;
   const Overview = (props: PluginScreenProps) => <KeyboardRoom compact={props.layout.compact} theme={props.theme}><FollowHome {...props} deps={homeDeps} />{reportHost(props)}</KeyboardRoom>;
   const Panel = (props: PluginWorkspacePanelProps) => <KeyboardRoom compact={props.layout.compact} theme={props.theme}><FollowPanel {...props} place="panel" openSettings={openSettings} openOverview={openOverview} openView={openPanel} dockSide={dockSide} inbox={inbox} live={store} briefDeps={briefDeps} sources={sources} />{reportHost(props)}</KeyboardRoom>;
   const ViewTab = (props: PluginWorkspacePanelProps) => <KeyboardRoom compact={props.layout.compact} theme={props.theme}><FollowPanel {...props} place="tab" openSettings={openSettings} openOverview={openOverview} dockSide={dockSide} inbox={inbox} live={store} briefDeps={briefDeps} sources={sources} />{reportHost(props)}</KeyboardRoom>;
@@ -338,7 +333,7 @@ export default function contribute(host: PluginClientContext) {
     client.addCommandCenterItem({ id: "open-follow-up-spec", title: textNow()("app.index.followUpOpenTheSpec"), icon: "FileText", keywords: ["spec", "artifact", "plan", "doc", "design"], context: "workspace", onSelect({ workspace, openPanel }) {
       const url = store.get(workspace.id)?.spec?.url;
       // Without a link yet, open the panel, where the spec link can be added.
-      if (url) openLinkQuietly(url, { workspaceId: workspace.id }); else openPanel(VIEW, { location: "workspace" });
+      if (url) pressBeside(url, () => openLinkQuietly(url, { workspaceId: workspace.id })); else openPanel(VIEW, { location: "workspace" });
     } }),
     client.addCommandCenterItem({ id: "follow-up-rename", title: textNow()("app.index.followUpRenameTitleWithAI"), icon: "Sparkles", keywords: ["rename", "name", "title", "AI", "suggest"], context: "workspace", onSelect({ workspace, openPanel }) {
       // The dialog lives in Follow-up's surfaces: open the panel, which mounts a host, then ask.

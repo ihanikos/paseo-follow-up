@@ -61,7 +61,9 @@ export function useAnswerRead(): (workspaceId: string) => Promise<Workspace | nu
   return useCallback(async (workspaceId: string) => (await readWorkspace(read, workspaceId)).workspace, [read]);
 }
 
-export function useWorkspace(live: LiveStore | undefined, workspaceId: string, options: { enabled?: boolean } = {}) {
+/** What a read of one workspace follows: a live store, or a card's view of one. */
+export type WorkspaceSource = Pick<LiveStore, "subscribe" | "get" | "revisionOf"> & Partial<Pick<LiveStore, "refresh">>;
+export function useWorkspace(live: WorkspaceSource | undefined, workspaceId: string, options: { enabled?: boolean } = {}) {
   const enabled = (options.enabled ?? true) && !!workspaceId;
   const read = useRpc(getRpc);
   // The list copy only says when to read again: a change listed after this read re-reads once. By list revision
@@ -117,17 +119,18 @@ export function useWorkspace(live: LiveStore | undefined, workspaceId: string, o
     error: query.error,
     loadError: query.data?.error ?? null,
     refetching: query.isRefetching,
-    refetch: () => { live?.refresh(); return query.refetch(); },
+    refetch: () => { live?.refresh?.(); return query.refetch(); },
   };
 }
 
 /**
  * A sheet that waits for the full read (PR sheet, question sheet): opened while reading, it appears when the read
- * answers; if the read fails, Follow-up's error toast says so and the request closes, instead of a click doing nothing.
+ * answers; if the read fails, Follow-up's error toast says so and the request closes, instead of a click doing nothing. `what`: the
+ * words before the reason.
  */
-export function useDetailGate(failure: string | null, open: boolean, close: () => void): void {
+export function useDetailGate(failure: string | null, open: boolean, close: () => void, what = "Couldn't open it"): void {
   const toast = useToast();
   useEffect(() => {
-    if (open && failure) { toast.error(`Couldn't open it: ${failure}`); close(); }
+    if (open && failure) { toast.error(`${what}: ${failure}`); close(); }
   }, [open, failure]); // eslint-disable-line react-hooks/exhaustive-deps
 }

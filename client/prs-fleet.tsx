@@ -1,9 +1,14 @@
-import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
+import * as sdk from "@getpaseo/plugin/client";
+import { createContext, useCallback, useContext, useMemo, useRef, type ReactNode } from "react";
 import { useRoutedRpc } from "./fleet";
+import { assistantChoice, assistantRpc } from "./assistant-host";
+import { settingsCopies } from "./settings-copies";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
-import { prBatchRpc, prInboxRpc, prSeenRpc, setPrSectionsRpc } from "../shared/contracts";
+import { prBatchRpc, prInboxRpc, prReviewActRpc, prReviewRpc, prSeenRpc, setPrSectionsRpc } from "../shared/contracts";
+import { errorText } from "../shared/errors";
 import { mergeInboxViews, mergedBoot, splitByOwner } from "../shared/prs-fleet";
 import { prKey } from "../shared/pr-inbox";
+import type { SidebarHost } from "../shared/sidebar-hosts";
 import type { PrInboxView } from "../shared/pr-inbox";
 
 /**
@@ -92,22 +97,58 @@ export function usePrsFleet(copies: readonly PrsCopy[], lead: string | null): Pr
 export const prsPageKey = (base: readonly unknown[], fleet: PrsFleet | null): readonly unknown[] => fleet ? [...base, "fleet", fleet.hosts] : base;
 
 const RouterContext = createContext<PrsFleet | null>(null);
+/** The merged page's fleet, on the page and in a panel opened from it; null elsewhere and with one host. */
+export const usePageFleet = () => useContext(RouterContext);
+/** Goes around the page's KeyboardRoom: that draws the panel a PR opens in, whose calls go where the page's own do. */
 export function PrsFleetRouter({ fleet, children }: { fleet: PrsFleet | null; children: ReactNode }) {
   return <RouterContext.Provider value={fleet}>{children}</RouterContext.Provider>;
 }
 
 /**
- * The fleet's routed `useRpc` (fleet-sources-route-to-the-owner), sent to the PR's owner while the page is merged
- * over several hosts (inputs that name a PR `key`).
+ * The page's owner rule for a PR read away from the page (a link's preview, the panel beside a view, a workspace's
+ * sheet): the host whose workspace tracks it, the Assistant's host's first, else the Assistant's host. Read from what
+ * each copy already holds, never by asking. Null with one host: this copy's own call. A `down` host's copy stays loaded
+ * but answers nothing, so it is passed over: then the Assistant's host, or with that one down too the first that is up.
  */
-export function usePrRpc<C extends Parameters<typeof useRoutedRpc>[0]>(contract: C): ReturnType<typeof useRoutedRpc<RpcIn<C>, RpcOut<C>>> {
+export function prOwnerRpc(key: string, down: Down = NONE_DOWN): PluginClientContext["rpc"] | null {
+  const copies = settingsCopies();
+  if (copies.length < 2) return null;
+  const lead = assistantChoice()?.hostId;
+  const up = copies.filter(c => c.rpc && !down.has(c.knownHost() ?? "")), tracking = up.filter(c => c.tracksPr?.(key));
+  return (tracking.find(c => !!lead && c.knownHost() === lead) ?? tracking[0])?.rpc ?? (lead && down.has(lead) ? up[0]?.rpc ?? null : assistantRpc());
+}
+/** The calls about a review not sent yet. It is kept on the host it was written on, so these go where they always went: the
+ * merged page's owner, else this copy's own host. Moving a view's with the PR's owner would lose sight of written comments. */
+const ON_DRAFTS: ReadonlySet<string> = new Set([prReviewRpc.name, prReviewActRpc.name]);
+type Rpc = PluginClientContext["rpc"];
+/** Paseo's own errors for a call its host never got. One that was sent and lost its answer may have been done: not this. */
+const notSent = (error: unknown) => { const e = error as { code?: unknown; outcome?: unknown } | null; return e?.outcome !== "unknown" && (e?.code === "DAEMON_CONNECTION_LOST" || /^(Paseo host is disconnected|Transport not connected)/.test(errorText(error))); };
+/** The hosts Paseo says it can't reach now. */
+type Down = ReadonlySet<string>;
+const NONE_DOWN: Down = new Set();
+const useDownHosts = (): { current: Down } => {
+  const hosts = (sdk as unknown as { useHosts?(): readonly SidebarHost[] }).useHosts?.() ?? [], down = useRef(NONE_DOWN);
+  down.current = new Set(hosts.filter(h => h.status !== "online").map(h => h.serverId));
+  return down;
+};
+
+/**
+ * The fleet's routed `useRpc` (fleet-sources-route-to-the-owner), sent to the PR's owner over several hosts (the merged
+ * page's own when there, so its reads and its review are one host's; else `prOwnerRpc`): inputs that
+ * name a PR `key`, or every input when the caller says which PR it is about (`forKey`: an image in its words). A host that
+ * never got the call is replaced by this copy's own.
+ */
+export function usePrRpc<C extends Parameters<typeof useRoutedRpc>[0]>(contract: C, forKey?: string): ReturnType<typeof useRoutedRpc<RpcIn<C>, RpcOut<C>>> {
   const plain = useRoutedRpc(contract) as unknown as (input: unknown) => Promise<unknown>;
-  const fleet = useContext(RouterContext);
-  return useCallback((input: unknown) => {
-    const key = (input as { key?: unknown } | null)?.key;
-    if (!fleet || typeof key !== "string") return plain(input);
-    return (fleet.rpcForKey(key) as unknown as Call)(contract, input);
-  }, [fleet, plain, contract]) as never;
+  const fleet = useContext(RouterContext), down = useDownHosts();
+  return useCallback(async (input: unknown) => {
+    const key = forKey ?? (input as { key?: unknown } | null)?.key;
+    if (typeof key !== "string") return plain(input);
+    const ask = (rpc: Rpc) => (rpc as unknown as Call)<unknown, unknown>(contract, input);
+    if (ON_DRAFTS.has((contract as { name: string }).name)) return fleet ? ask(fleet.rpcForKey(key)) : plain(input);
+    const at = fleet?.rpcForKey(key) ?? prOwnerRpc(key, down.current);
+    return at ? ask(at).catch(error => { if (notSent(error)) return plain(input); throw error; }) : plain(input);
+  }, [fleet, plain, contract, forKey, down]) as never;
 }
 type RpcIn<C> = C extends { input: infer I } ? I extends import("zod").ZodType ? I : never : never;
 type RpcOut<C> = C extends { output: infer O } ? O extends import("zod").ZodType ? O : never : never;

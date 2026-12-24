@@ -18,6 +18,9 @@ import { buildInbox, inboxInputOf, type Outcome, type PrInboxView } from "../sha
 import { UNDO_MS, UNDO_WAIT_MS, batchResults, queuedOutcomes, undoFlow, type BatchResult } from "../shared/pr-undo";
 import { askedMessage, prsView, removedToast, type PrsRowView, type PrsView } from "../shared/card-prs";
 import type { PrsBlock } from "../shared/cards";
+import { prKeyUrl } from "../shared/forge";
+import { openLinkQuietly } from "./open-link";
+import { pressBeside } from "./pr-link";
 
 /**
  * A `prs` block, live, wherever a card is drawn (the chat's card, docs/assistant-cards.md). It reads the Pull requests
@@ -121,6 +124,8 @@ export function PrsCard({ title: prsTitle, blocks, theme, compact, deps, card }:
   };
   const views = blocks.map(b => prsView(b, inbox, outcomes));
   const count = views.reduce((n, x) => n + x.count, 0);
+  // A row's PR opens on the page, or beside the chat when chosen (`a-pr-opens-beside-its-context`); Open all is the page, and so is Pick reviewers, whose picker is there.
+  const openRow = (r: PrsRowView, e?: unknown) => { const url = r.url ?? prKeyUrl(r.key), page = () => deps.openPrs({ item: r.key, n: String(Date.now()) }); if (url) pressBeside(url, page, e, () => openLinkQuietly(url)); else page(); };
   const openAll = () => deps.openPrs({ n: String(Date.now()) });
   const label = (size: number) => ({ color: c.foregroundMuted, fontSize: size, lineHeight: size + 5 });
   const t = text(c, compact);
@@ -151,7 +156,7 @@ export function PrsCard({ title: prsTitle, blocks, theme, compact, deps, card }:
       {view.groups.map(g => <View key={g.repo}>
         {/* Phones: the kit's section head (13/18 semibold, sentence case); desktop keeps small caps (DESIGN.md, Phones). */}
         <Text style={{ ...t.section, paddingHorizontal: compact ? 14 : 12, paddingTop: 8, paddingBottom: 2 }}>{`${g.repo} · ${g.rows.length}`}</Text>
-        {g.rows.map(r => <PrsRow key={r.key} row={r} theme={theme} compact={compact} onOpen={() => deps.openPrs({ item: r.key, n: String(Date.now()) })} onPress={() => r.state === "pick" || r.state === "check" ? deps.openPrs({ item: r.key, n: String(Date.now()) }) : act([r.key])} />)}
+        {g.rows.map(r => <PrsRow key={r.key} row={r} theme={theme} compact={compact} onOpen={e => openRow(r, e)} onPress={e => r.state === "pick" ? deps.openPrs({ item: r.key, n: String(Date.now()) }) : r.state === "check" ? openRow(r, e) : act([r.key])} />)}
       </View>)}
       {!!view.more && <Text style={{ ...label(12), paddingHorizontal: compact ? 14 : 12, paddingTop: 8 }}>{view.more}</Text>}
       {!compact && view.all && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12, paddingHorizontal: 12, paddingTop: 10 }}>{bulk(view.all)}</View>}
@@ -162,7 +167,7 @@ export function PrsCard({ title: prsTitle, blocks, theme, compact, deps, card }:
   </View>;
 }
 
-function PrsRow({ row, theme, compact, onOpen, onPress }: { row: PrsRowView; theme: Theme; compact: boolean; onOpen: () => void; onPress: () => void }) {
+function PrsRow({ row, theme, compact, onOpen, onPress }: { row: PrsRowView; theme: Theme; compact: boolean; onOpen: (e?: unknown) => void; onPress: (e?: unknown) => void }) {
   const c = theme.colors;
   const tr = useText();
   const ink = row.tone === "success" ? c.statusSuccess : row.tone === "warning" ? c.statusWarning : row.tone === "danger" ? c.statusDanger : row.tone === "merged" ? mergedColor(c) : c.foregroundMuted;

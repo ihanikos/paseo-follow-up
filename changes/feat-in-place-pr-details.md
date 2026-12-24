@@ -1,0 +1,2 @@
+- New setting: Open pull requests beside the view, off until you turn it on in Settings → Chats & display. A pull request you press then opens next to what you were reading, with its description, review conversation, checks and files.
+- Close it, press Esc or go Back, and your list, your place and your unsent reply are as you left them. Open full page still takes it to Pull requests.

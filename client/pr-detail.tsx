@@ -124,7 +124,7 @@ export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, 
  * the body draws it in place. An image that doesn't load stays a link chip (invariant 185).
  */
 export function useDescription(s: PrSubject, enabled = true): Description {
-  const read = usePrRpc(prDetailRpc); const image = useRpc(prImageRpc);
+  const read = usePrRpc(prDetailRpc); const image = usePrRpc(prImageRpc, s.key);
   const client = useQueryClient();
   const queryKey = ["follow-up", "pr-detail", s.key, s.headSha, s.updatedAt] as const;
   // Invariant 807: the PR's newest kept read under any head (the hover preview's, a link's, the list's older one)
@@ -257,6 +257,54 @@ export const ANCHOR_GAP = 8;
 /** Scrolls `root` so `target` sits `gap` px under its top: both measured in the window, from how far it has scrolled. */
 export const scrollToView = (root: Measured & { scrollTo(o: { y: number; animated?: boolean }): void }, target: Measured, from: number, gap: number) =>
   root.measureInWindow((_x, top) => target.measureInWindow((_tx, y) => root.scrollTo({ y: Math.max(0, from + y - top - gap), animated: true })));
+
+type Scroller = Measured & { scrollTo(o: { y: number; animated?: boolean }): void };
+type ScrollEvent = { nativeEvent: { contentOffset: { y: number }; contentSize?: { height: number }; layoutMeasurement?: { height: number } } };
+/**
+ * The section tabs' two ways (invariant 447), for whatever scrolls a detail (the pane, the panel beside a view): a
+ * press jumps to its section, and scrolling picks the one in view. `key`: the PR; another one starts at Description.
+ */
+export function useSections(key: string) {
+  // The anchor line's jumps: each section's place in the window against the scroller's, plus how far it has scrolled.
+  const scroll = useRef<Scroller>(null);
+  const scrollY = useRef(0);
+  const anchors: DetailAnchors = { description: useRef<View>(null), conversation: useRef<View>(null), files: useRef<View>(null) };
+  // The held line's drawn height (taller on a phone, where its links are 44 px, or when it wraps), so a jump lands
+  // with the section's heading below it, never under it.
+  const anchorH = useRef(ANCHOR_H);
+  // The section in view is the picked tab (invariant 447): the last whose heading has reached the held line.
+  const [active, setActive] = useState<Anchor>("description");
+  // A pressed tab holds while its jump scrolls (a short last section can't reach the line, so the spy would pick the next).
+  const held = useRef(0);
+  useEffect(() => { setActive("description"); held.current = 0; }, [key]);
+  const spy = (atEnd: boolean) => {
+    const root = scroll.current; if (!root || Date.now() < held.current) return;
+    const order: Anchor[] = ["description", "conversation", "files"];
+    if (atEnd) { const last = [...order].reverse().find(a => anchors[a].current); if (last) setActive(last); return; }
+    root.measureInWindow((_x, top) => {
+      let seen = 0; let pick: Anchor = "description";
+      for (const a of order) {
+        const el = anchors[a].current;
+        if (!el) { seen++; continue; }
+        el.measureInWindow((_ax, y) => { if (y - top <= anchorH.current + ANCHOR_GAP + 4) pick = a; if (++seen === order.length) setActive(pick); });
+      }
+      if (seen === order.length) setActive(pick);
+    });
+  };
+  const jump = (to: Anchor) => {
+    const target = anchors[to].current, root = scroll.current;
+    if (!target || !root) return;
+    setActive(to); held.current = Date.now() + 900;
+    scrollToView(root, target, scrollY.current, anchorH.current + ANCHOR_GAP);
+  };
+  // A landed comment on a phone (no DOM): its block scrolls under the held line, a little lower than a section jump.
+  const reveal = (v: View) => { if (scroll.current) scrollToView(scroll.current, v as never, scrollY.current, anchorH.current + ANCHOR_GAP + 16); };
+  const onScroll = (e: ScrollEvent) => {
+    const n = e.nativeEvent; scrollY.current = n.contentOffset.y;
+    spy(!!n.contentSize && !!n.layoutMeasurement && n.contentOffset.y + n.layoutMeasurement.height >= n.contentSize.height - 4);
+  };
+  return { scroll, anchors, active, jump, reveal, onScroll, onHeight: (h: number) => { anchorH.current = h; } };
+}
 
 /**
  * The pane's section tabs, held at its top while it scrolls (invariant 447): Description, Conversation and Files as one

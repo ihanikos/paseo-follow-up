@@ -128,7 +128,7 @@ export type HomeListProps = {
   /** The selected row's fill. Paseo's sidebar view passes its own selected-item colour (sidebarSelected); Home: surface2. */
   selectedBg?: string;
   /** Needs-you rows' one-click chips (client/row-chips.tsx useRowChipActions). Absent: no chip line. */
-  onChip?: (s: ChipRow, chip: RowChip) => void;
+  onChip?: (s: ChipRow, chip: RowChip, e?: unknown) => void;
   /** Ready to archive's Archive N (client/archive-all.tsx): archives these rows after its one confirm. Absent: no button. */
   onArchiveAll?: (rows: readonly Workstream[]) => Promise<void>;
 };
@@ -548,7 +548,7 @@ const lineText = (s: Workstream, hit: RowHit | null): string => hit?.via ? `${FI
 /** Needs-you and Updates rows lead with their word (Permission, Merged, Done) and carry a chip line. */
 const leads = (g: Workstream["group"]): boolean => itemRow({ group: g });
 
-type RowProps = { s: Workstream; sig: string; detail?: RowDetail; detailSig?: string; theme: Theme; dense: boolean; touch: boolean; selected: boolean; onSelect: (key: string) => void; onOpen?: (key: string) => void; onMenu: OpenRowMenu; menuOpen?: boolean; hit?: RowHit | null; onSendNow?: (s: Workstream) => Promise<void>; selectedBg?: string; onChip?: (s: ChipRow, chip: RowChip) => void };
+type RowProps = { s: Workstream; sig: string; detail?: RowDetail; detailSig?: string; theme: Theme; dense: boolean; touch: boolean; selected: boolean; onSelect: (key: string) => void; onOpen?: (key: string) => void; onMenu: OpenRowMenu; menuOpen?: boolean; hit?: RowHit | null; onSendNow?: (s: Workstream) => Promise<void>; selectedBg?: string; onChip?: (s: ChipRow, chip: RowChip, e?: unknown) => void };
 const Row = memo(function Row({ s: raw, theme, dense, touch, selected, onSelect, onOpen, onMenu, menuOpen = false, hit = null, onSendNow, selectedBg, detail, onChip }: RowProps) {
   const tr = useText();
   rowDraws++;

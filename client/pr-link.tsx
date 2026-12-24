@@ -5,14 +5,17 @@ import { Platform, View, useWindowDimensions } from "react-native";
 import { AfterDelay, Skeleton, skeletonColor } from "./motion";
 import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { Layer } from "./layer";
+import { Layer, LAYER_PROPS } from "./layer";
 import { Text } from "./text";
+import { useText } from "./i18n";
 import { Button, IconButton, text, useNow, type Theme } from "./kit";
 import { isLight, raised } from "./theme";
 import { featureOnNow, useFeatureOn } from "./features";
+import { prsBesideNow } from "./display-store";
 import { openLinkQuietly } from "./open-link";
 import { PRS_KEY } from "./prs-entry";
-import { Facts, PrDetailBody, PrHeadline, toneInk, useDescription, type FactsCtx } from "./pr-detail";
+import { AnchorLine, Facts, PrDetailBody, PrHeadline, toneInk, useDescription, useSections, type FactsCtx } from "./pr-detail";
+import { RevealContext } from "./pr-review";
 import { PEEK_CLOSED, peekStep, peekWait } from "../shared/peek";
 import { browserTarget, linkPressGoes, prLinkOf, previewPlace, type LinkPress, type PrLinkTarget } from "../shared/pr-link";
 import { linkedRow, mergeState, type PrInboxView } from "../shared/pr-inbox";
@@ -31,8 +34,9 @@ import { changeNoun, refOf } from "../shared/forge";
  *   leave, Esc or a click outside. One preview at a time app-wide. Its read is the page's (`useDescription`: the same
  *   `follow.pr-detail`, cache and budget, invariants 328/329/331), made only once it opens: a pointer passing over costs
  *   nothing. Off with the Pull requests feature (nothing reads for it then).
- * - Press: with the feature on, a plain press opens the PR's page in the Pull requests tab; Cmd/Ctrl/Shift and the
- *   middle button open the browser, as off does (`linkPressGoes`).
+ * - Press: with the feature on, a plain press opens the PR's page in the Pull requests tab, or, with Display
+ *   `enable_pr_beside` on, the PR beside the view it was pressed in (client/pr-panel.tsx, `a-pr-opens-beside-its-context`);
+ *   Cmd/Ctrl/Shift and the middle button open the browser, as off does (`linkPressGoes`).
  * - Touch: a tap is the press; a long-press opens the same preview as a sheet.
  *
  * The popover draws in a Follow-up Layer (the only portal above a card's stacking context) whose page-wide shield lets
@@ -40,8 +44,9 @@ import { changeNoun, refOf } from "../shared/forge";
  * (react-native-web's Modal focuses itself on open; focus goes back where it was).
  */
 
-import { bindPrLinkSeam, usePreviewTheme, type PrLinkProps } from "./pr-link-seam";
+import { bindPrLinkSeam, usePrHint, usePreviewTheme, type PrLinkProps } from "./pr-link-seam";
 import { STABLE_GUTTER } from "./scroll-gutter";
+import { closePanel, focusReturning, fontOf, openPanel, passThrough, setPreviewing, takenByPane, usePrRoom, withFont } from "./pr-panel";
 export { PrLinkTheme } from "./pr-link-seam";
 export type { PrLinkProps };
 
@@ -58,11 +63,24 @@ export function pressOf(e: unknown): LinkPress | null {
   return n && typeof n === "object" ? { button: n.button, metaKey: n.metaKey, ctrlKey: n.ctrlKey, shiftKey: n.shiftKey } : null;
 }
 
-/** A press on a PR link: its page in the Pull requests tab, or `browser()` (what the link did before). */
+/** A press on a PR link: its page in the Pull requests tab, the PR beside this view when the developer chose that, or `browser()`. */
 export function pressPrLink(target: PrLinkTarget, e: unknown, browser: () => void) {
+  const page = linkPressGoes(pressOf(e), featureOnNow("prs")) === "page";
+  if (page && openPrBeside(target)) { closeOpen?.(); return; }
   closeOpen?.();
-  if (openPage && linkPressGoes(pressOf(e), featureOnNow("prs")) === "page") { noteLinkPush(); openPage(target); }
-  else browser();
+  if (page && openPage) { noteLinkPush(); openPage(target); } else browser();
+}
+
+/**
+ * One PR beside the view, which stays as it is (`a-pr-opens-beside-its-context`). A link in the Pull requests page's own
+ * pane opens in that pane. False while the developer hasn't chosen it, or with no surface to draw it: the caller opens
+ * the page.
+ */
+export function openPrBeside(target: PrLinkTarget): boolean {
+  if (!prsBesideNow()) return false;
+  if (takenByPane(target.key)) return true;
+  const label = `${changeNoun([target.repo]).One} ${refOf(target.repo, target.number)}`;
+  return openPanel({ label, draw: p => <PrPanel key={target.key} target={target} {...p} /> });
 }
 
 // ---------- the hover (invariant 461) ----------
@@ -101,7 +119,7 @@ export function usePrLink(url: string | null | undefined, node: { current: unkno
     if (touch) return;
     const enter = () => dispatch({ type: "enter", id, t: clock() });
     const leave = () => dispatch({ type: "leave", t: clock() });
-    const focus = () => { opener.current = "focus"; dispatch({ type: "focus", id, t: clock() }); };
+    const focus = () => { if (focusReturning()) return; opener.current = "focus"; dispatch({ type: "focus", id, t: clock() }); };
     const blur = (e: unknown) => { if (!pop.current?.contains?.((e as { relatedTarget?: unknown }).relatedTarget)) dispatch({ type: "blur", t: clock() }); };
     n.addEventListener("mouseenter", enter); n.addEventListener("mouseleave", leave); n.addEventListener("focusin", focus); n.addEventListener("focusout", blur);
     return () => { n.removeEventListener?.("mouseenter", enter); n.removeEventListener?.("mouseleave", leave); n.removeEventListener?.("focusin", focus); n.removeEventListener?.("focusout", blur); };
@@ -124,8 +142,8 @@ export function usePrLink(url: string | null | undefined, node: { current: unkno
     if (!r) { close(); return; }
     setBox(r);
     if (closeOpen && closeOpen !== close) closeOpen();
-    closeOpen = close;
-    return () => { if (closeOpen === close) closeOpen = null; };
+    closeOpen = close; setPreviewing(node.current);
+    return () => { if (closeOpen === close) { closeOpen = null; setPreviewing(null); } };
   }, [open, node, close]);
   // While open: Esc, a click outside, and the pointer read from the document (an open preview never waits on one leave
   // event; invariant 151's rule): away from the link and the popover, it starts the grace close.
@@ -188,11 +206,12 @@ export function usePrLink(url: string | null | undefined, node: { current: unkno
  * browser natively), the press and the preview from `usePrLink`.
  */
 export function PrLinkText({ url, label, linkColor, open, children }: { url: string; label?: string; linkColor?: string; open: (url: string) => void; children: ReactNode }) {
+  const hint = usePrHint();
   const node = useRef<unknown>(null);
   const link = usePrLink(url, node, () => open(url));
   return <>
     <Text ref={node as never} accessibilityRole="link" accessibilityLabel={label ?? `Open ${typeof children === "string" ? children : url}`}
-      accessibilityHint={link && featureOnNow("prs") ? "Opens it in Pull requests; hover to preview" : "Opens in your browser"} hintTitle={false}
+      accessibilityHint={link && featureOnNow("prs") ? hint : "Opens in your browser"} hintTitle={false}
       {...(Platform.OS === "web" ? { href: url, hrefAttrs: { target: "_blank", rel: "noopener noreferrer" } } : {})}
       onPress={(e: { preventDefault?: () => void; stopPropagation?: () => void }) => { e?.preventDefault?.(); e?.stopPropagation?.(); if (link) link.onPress(e); else open(url); }}
       onLongPress={link?.onLongPress}
@@ -203,41 +222,8 @@ export function PrLinkText({ url, label, linkColor, open, children }: { url: str
 
 // ---------- the preview ----------
 
-/** The pointer passes through the Layer's page-wide shield to the page; only the popover takes it. */
-function passThrough(node: unknown) {
-  type N = { parentNode?: N | null; nodeName?: string; style?: Record<string, string> };
-  let n = (node as N | null)?.parentNode ?? null;
-  while (n && n.nodeName !== "BODY") { if (n.style) n.style.pointerEvents = "none"; n = n.parentNode ?? null; }
-  const self = node as N | null; if (self?.style) self.style.pointerEvents = "auto";
-}
-
-/** The link's own font: the preview portals outside the app's root, where text would fall back to the browser's serif. */
-const fontOf = (n: unknown): string => Platform.OS === "web" ? (globalThis as { getComputedStyle?(n: unknown): { fontFamily?: string } }).getComputedStyle?.(n)?.fontFamily ?? "" : "";
-/**
- * A ref that puts the app's inherited text styles on the element (web): `font`, and a start alignment, since the portal
- * otherwise inherits the modal's centred text (a fact's value drew in the middle of its row).
- */
-const withFont = (font: string) => (n: unknown) => {
-  const style = (n as { style?: { fontFamily?: string; textAlign?: string } } | null)?.style;
-  if (!style) return;
-  if (font) style.fontFamily = font;
-  style.textAlign = "start";
-  resetButtons();
-};
-/**
- * react-native-web draws a Pressable with a button role as a <button>, whose browser default centres its text; the app
- * resets that inside its root, which the portal is outside of (a fact's label and value drew centred in their row).
- * One rule, added once, scoped to the preview and the sheet's body.
- */
-let buttonsReset = false;
-function resetButtons() {
-  const d = doc() as unknown as { createElement?(t: string): { textContent: string; setAttribute(k: string, v: string): void }; head?: { appendChild(n: unknown): void } } | undefined;
-  if (buttonsReset || !d?.createElement || !d.head) return;
-  buttonsReset = true;
-  const el = d.createElement("style"); el.setAttribute("data-follow-pr-preview-reset", "");
-  el.textContent = "[data-follow-pr-preview] button, [data-follow-pr-sheet] button { text-align: inherit; font: inherit; color: inherit; }";
-  d.head.appendChild(el);
-}
+/** A preview's own way out: it closes, then the next thing opens. */
+const leaveBy = (onClose: () => void) => (then?: () => void) => { onClose(); then?.(); };
 
 function PreviewPopover({ theme, target, link, font, popRef, keepFocus, onClose, onPointer }: { theme: Theme; target: PrLinkTarget; link: Rect; font: string; popRef: { current: El | null }; keepFocus: boolean; onClose: () => void; onPointer: (inside: boolean) => void }) {
   const c = theme.colors;
@@ -263,7 +249,7 @@ function PreviewPopover({ theme, target, link, font, popRef, keepFocus, onClose,
         backgroundColor: isLight(c) ? c.surface0 : c.surface1, borderRadius: 10, overflow: "hidden", ...raised(c),
         ...(Platform.OS === "web" ? { boxShadow: `${(raised(c) as { boxShadow?: string }).boxShadow ?? "none"}, 0px 12px 32px rgba(0, 0, 0, ${isLight(c) ? 0.14 : 0.45})` } as object : {}) }}>
       <ScrollView style={[STABLE_GUTTER, { flexShrink: 1, minHeight: 0, ...(Platform.OS === "web" ? { overscrollBehavior: "contain" } as object : {}) }]} contentContainerStyle={{ padding: 16, gap: 12 }}>
-        <PreviewBody theme={theme} compact={false} target={target} onLeave={onClose} />
+        <PreviewBody theme={theme} compact={false} target={target} onLeave={leaveBy(onClose)} />
       </ScrollView>
     </View>
   </Layer>;
@@ -272,7 +258,7 @@ function PreviewPopover({ theme, target, link, font, popRef, keepFocus, onClose,
 function PreviewSheet({ theme, target, font, onClose }: { theme: Theme; target: PrLinkTarget; font: string; onClose: () => void }) {
   return <Modal title={`${changeNoun([target.repo]).One} ${refOf(target.repo, target.number)}`} open onOpenChange={o => { if (!o) onClose(); }}>
     <Modal.Content contentContainerStyle={{ padding: 16, gap: 12 }}>
-      <View ref={withFont(font) as never} {...({ dataSet: { followPrSheet: target.key } } as object)} style={{ gap: 12 }}><PreviewBody theme={theme} compact target={target} onLeave={onClose} /></View>
+      <View ref={withFont(font) as never} {...({ dataSet: { followPrSheet: target.key } } as object)} style={{ gap: 12 }}><PreviewBody theme={theme} compact target={target} onLeave={leaveBy(onClose)} /></View>
     </Modal.Content>
   </Modal>;
 }
@@ -286,12 +272,14 @@ function useKnown(target: PrLinkTarget) {
 }
 
 /**
- * The preview's body: the PR's head (repository and number, Open full page and its forge's page), its title and line,
- * then the Pull requests page's PR detail (invariant 377: the same `PrDetailBody` and facts, read-only here).
+ * The body of a PR read away from its page, the preview's and the panel's: the PR's head (repository and number, Open
+ * full page and its forge's page), its title and line, then the Pull requests page's PR detail (invariant 377: the same
+ * `PrDetailBody` and facts, read-only here). `panel`: the head stays put over its own scroll, with the page's section
+ * tabs and Close.
  */
-function PreviewBody({ theme, compact, target, onLeave }: { theme: Theme; compact: boolean; target: PrLinkTarget; onLeave: () => void }) {
+function PreviewBody({ theme, compact, target, onLeave, panel }: { theme: Theme; compact: boolean; target: PrLinkTarget; onLeave: (then?: () => void) => void; panel?: { width: number; onClose?: () => void } }) {
   const c = theme.colors; const t = text(c, compact);
-  const now = useNow(30_000);
+  const now = useNow(30_000); const tr = useText();
   const known = useKnown(target);
   const subject: PrSubject = known.pr ? subjectOfInbox(known.pr, known.logins) : { key: target.key, repo: target.repo, number: target.number, url: target.url, headSha: "", updatedAt: 0 };
   const description = useDescription(subject);
@@ -303,15 +291,17 @@ function PreviewBody({ theme, compact, target, onLeave }: { theme: Theme; compac
   const draftSaid = isOpenDraft(p) && state?.text === "Draft";
   const openLink = (url: string) => openLinkQuietly(url);
   const ctx: FactsCtx = { theme, compact, now, openLink, outcomes: {}, act: () => undefined, picking: null, setPicking: () => undefined, pickReviewers: () => undefined, refresh: () => undefined, refreshing: false, readOnly: true };
-  return <>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+  const { scroll, anchors, active, jump, reveal, onScroll, onHeight } = useSections(target.key);
+  const head = <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
       <Icon name={prGlyph(p ?? description.detail)} size={13} color={c.foregroundMuted} />
       <Text selectable numberOfLines={1} style={[t.meta, { flexShrink: 1, minWidth: 0 }]}>{`${target.repo} ${refOf(target.repo, target.number)}`}</Text>
       {isOpenDraft(p) && <DraftMark muted={c.foregroundMuted} fontSize={t.meta.fontSize} />}
       <View style={{ flex: 1 }} />
-      {openPage && <View style={{ flexShrink: 0 }}><Button theme={theme} compact={compact} kind="ghost" icon="PanelRightOpen" title="Open full page" onPress={() => { onLeave(); noteLinkPush(); openPage?.(target); }} /></View>}
-      <IconButton theme={theme} compact={compact} icon="ExternalLink" label={`Open on ${site.site}`} onPress={() => { onLeave(); openLink(site.url); }} />
-    </View>
+      {openPage && <View style={{ flexShrink: 0 }}><Button theme={theme} compact={compact} kind="ghost" icon="PanelRightOpen" title="Open full page" onPress={() => onLeave(() => { noteLinkPush(); openPage?.(target); })} /></View>}
+      <IconButton theme={theme} compact={compact} icon="ExternalLink" label={`Open on ${site.site}`} onPress={() => { if (!panel) onLeave(); openLink(site.url); }} />
+      {panel?.onClose && <IconButton theme={theme} icon="X" label={tr("prs.beside.close", { noun: changeNoun([target.repo]).one, ref: refOf(target.repo, target.number) })} onPress={panel.onClose} />}
+    </View>;
+  const title = <>
     {/* Invariant 819: an unread title is its line in skeleton (the headline's height), never "Reading #N…". */}
     {p || description.detail?.title || !description.loading ? <PrHeadline theme={theme} compact={compact} p={p} title={description.detail?.title ?? refOf(target.repo, target.number)} now={now} />
       : <View accessible accessibilityLabel={`Reading ${refOf(target.repo, target.number)}`} style={{ height: compact ? 23 : 29, justifyContent: "center" }}><AfterDelay><Skeleton width="62%" height={compact ? 14 : 16} color={skeletonColor(c)} /></AfterDelay></View>}
@@ -319,11 +309,37 @@ function PreviewBody({ theme, compact, target, onLeave }: { theme: Theme; compac
       <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: toneInk(c, state.tone) }} />
       <Text style={{ color: toneInk(c, state.tone), fontSize: compact ? 13 : 12, fontWeight: "600" }}>{state.text}</Text>
     </View>}
-    <View style={{ borderTopWidth: 1, borderTopColor: c.border, paddingTop: 12 }}>
-      <PrDetailBody ctx={ctx} s={subject} description={description} initialWidth={compact ? 358 : 608}
-        facts={wide => row ? <Facts ctx={ctx} row={row} state={state ?? { text: "", tone: "muted" }} compact={compact} folded={!wide} detail={description.detail} /> : null} />
-    </View>
   </>;
+  const detail = <PrDetailBody ctx={ctx} s={subject} description={description} anchors={panel ? anchors : undefined} initialWidth={panel ? panel.width - 2 * PANEL_PAD : compact ? 358 : 608}
+        facts={wide => row ? <Facts ctx={ctx} row={row} state={state ?? { text: "", tone: "muted" }} compact={compact} folded={!wide} detail={description.detail} /> : null} />;
+  if (!panel) return <>
+    {head}{title}
+    <View style={{ borderTopWidth: 1, borderTopColor: c.border, paddingTop: 12 }}>{detail}</View>
+  </>;
+  const d = description.detail;
+  const tabs = d && (d.threads.length > 0 || d.files.length > 0) ? <AnchorLine ctx={ctx} detail={d} active={active} onJump={jump} onHeight={onHeight} /> : null;
+  return <View style={{ flex: 1, minHeight: 0 }}>
+    <View style={{ paddingHorizontal: PANEL_PAD, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: c.border }}>{head}</View>
+    <ScrollView ref={scroll as never} testID="follow-up-pr-panel-body" style={[STABLE_GUTTER, { flex: 1, minHeight: 0 }]} contentContainerStyle={{ paddingBottom: 32 }} stickyHeaderIndices={tabs ? [1] : undefined} scrollEventThrottle={32} onScroll={onScroll}>
+      <View style={{ paddingHorizontal: PANEL_PAD, paddingTop: 14, paddingBottom: 12, gap: 8 }}>{title}</View>
+      {tabs}
+      <View style={{ paddingHorizontal: PANEL_PAD, paddingTop: 14 }}><RevealContext.Provider value={reveal}>{detail}</RevealContext.Provider></View>
+    </ScrollView>
+  </View>;
+}
+const PANEL_PAD = 16;
+
+/** A PR's details in the panel beside a view, or as a sheet where nothing fits beside it (client/pr-panel.tsx). */
+function PrPanel({ target, width, sheet, onClose }: { target: PrLinkTarget; width: number; sheet: boolean; onClose: () => void }) {
+  const theme = usePreviewTheme();
+  if (!theme) return null;
+  const leave = (then?: () => void) => closePanel(undefined, then);
+  if (!sheet) return <PreviewBody theme={theme} compact={false} target={target} onLeave={leave} panel={{ width, onClose }} />;
+  return <Modal title={`${changeNoun([target.repo]).One} ${refOf(target.repo, target.number)}`} open onOpenChange={o => { if (!o) onClose(); }}>
+    <Modal.Content scrollable={false} contentContainerStyle={{ padding: 0, gap: 0 }} style={{ flex: 1 }}>
+      <View testID="follow-up-pr-panel" {...LAYER_PROPS} style={{ flex: 1, minHeight: 0 }}><PreviewBody theme={theme} compact target={target} onLeave={leave} panel={{ width }} /></View>
+    </Modal.Content>
+  </Modal>;
 }
 
 // ---------- Back (invariant 462) ----------
@@ -359,5 +375,13 @@ export function pressLink(url: string, browser: () => void, e?: unknown) {
   if (target) pressPrLink(target, e ?? null, browser); else browser();
 }
 
+/**
+ * A press whose own way was the browser or the page (a file row, a spec, a PR card's row): that way, unless PRs open
+ * beside the view (`a-pr-opens-beside-its-context`). `browser`: what a Cmd-click does then, when `was` isn't it.
+ */
+export function pressBeside(url: string, was: () => void, e?: unknown, browser: () => void = was) {
+  if (prsBesideNow()) pressLink(url, browser, e); else was();
+}
+
 const LONG_PRESS_MS = 500;
-bindPrLinkSeam(usePrLink, PrLinkText);
+bindPrLinkSeam(usePrLink, PrLinkText, usePrRoom, pressBeside);

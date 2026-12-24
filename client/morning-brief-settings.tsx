@@ -1,4 +1,5 @@
 import { SettingsSkeleton } from "./settings-skeleton";
+import { pressBeside } from "./pr-link";
 import { AfterDelay, SkeletonRows, Spinner, skeletonColor } from "./motion";
 import { FeatureBody, FeatureSwitch, useFeatureOn } from "./features";
 import { useRoutedRpc } from "./fleet";
@@ -288,7 +289,7 @@ function AskPreview({ row, previewing, fresh, sweepAt, onPreview, onToggle, busy
               {!!second && <Text style={t.meta} numberOfLines={2}>{second}</Text>}
             </>;
             return it.url
-              ? <Pressable key={i} accessibilityRole="link" accessibilityLabel={`Open ${it.title} in ${row.label}`} onPress={() => openLinkQuietly(it.url!)} style={{ gap: 1, minHeight: compact ? 44 : undefined, justifyContent: "center" }}>{body}</Pressable>
+              ? <Pressable key={i} accessibilityRole="link" accessibilityLabel={`Open ${it.title} in ${row.label}`} onPress={e => pressBeside(it.url!, () => openLinkQuietly(it.url!), e)} style={{ gap: 1, minHeight: compact ? 44 : undefined, justifyContent: "center" }}>{body}</Pressable>
               : <View key={i} style={{ gap: 1 }}>{body}</View>;
           })}
           <Text style={t.meta}>{a.tools.length ? <>Read with <Text style={[t.meta, MONO]}>{a.tools.slice(0, 3).join(", ")}</Text>{` · read-only · previewed ${clock(a.at)}`}</> : `No lookups fit · previewed ${clock(a.at)}`}</Text>

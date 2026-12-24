@@ -832,6 +832,82 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   no long-press, and the click after it is swallowed). The popover takes the link's font (it portals outside the app's
   root) and hands focus back after a hover open without scrolling. `client/pr-link-seam.tsx` is how kit, RichText and
   KeyboardRoom reach it without an import cycle (invariant 357). Feature off: links open the browser as before and nothing previews.
+- <a id="a-pr-beside-its-context"></a>**A PR beside its context** (`a-pr-opens-beside-its-context`; `client/pr-panel.tsx`, placement pure in
+  `shared/pr-panel.ts`) is opt-in: the Display field `enable_pr_beside`, off by default (`prBesideOn`; it also needs the
+  Pull requests feature). Off, everything above is unchanged: a PR link opens this page, a workspace's PR its sheet, and
+  a card's row, an evidence link or a spec its own way. On, all of them open the one PR in one panel, so a second PR
+  takes the first one's place. A site that upstream sends elsewhere passes that way to `pressBeside`
+  (`client/pr-link.tsx`, or `pressBesideSeam` where an import would cycle), which uses it while the switch is off. No
+  code navigates to the page for one PR then except Open full page, Open in Pull requests and the reviewer picker's
+  button. The panel has three shapes:
+  - **Docked**: a `KeyboardRoom` with room (Home, a workspace's tab) keeps the column the PR was opened from at its own
+    width, slides left when it must, and draws the panel at its right (`dockPlace`).
+  - **Floating**: a surface with no room of its own (the side panel, a chat card, the pill's popover, the sidebar)
+    mounts `PrPanelHost`, which draws the panel in a `Layer` beside what
+    was pressed (`floatPlace`), with no dim: the view under it stays live. A `KeyboardRoom` too narrow to dock in floats
+    it inside itself; in a `Layer` instead, beside itself when the window has the room there, or over the page when the
+    view is under 416 px: the panel's least width (`PANEL_MIN`, 400) and an 8 px gap on each side. A view that gets that
+    narrow later keeps the panel inside, 16 px narrower than itself, so it keeps its state. A view that is hidden but
+    kept mounted (another tab in front) hides the panel inside it; one in a `Layer` or a sheet, which would stay over
+    what is shown next, closes, also when the chat row it came from was scrolled off first. Paseo 0.22 suspends a
+    chat that is left: React lets go of what it drew but never touches a `Layer`, so `PanelBox` hides its own. It closes
+    the sheets of a workspace that is left itself, before the router enters the new address, so `closePanel` calls no Back
+    under a hidden surface. `tests/pr-beside-web.test.ts` has the whole table: how it opened, by what happens next.
+    A chat's panel is beside the chat and not one row, because Paseo drops a long chat's rows (over 100 items, all but the
+    newest 20 to 60 and the ones near what is read). `withPrPanel` gives each chat row a host, and also what outlives the
+    rows: the composer's item (Paseo 0.20+) and Follow-up's sidebar rows. `openPanel` takes the nearest of those to draw
+    it (`drawerFor`), so nothing in it starts over; when what draws it goes while the chat is still on screen, `handOn`
+    gives it to another, else it closes. `Open.beside` is the chat's scroller: once that is hidden or gone, so is the panel.
+    A workspace's PR that a brief opens is such a panel too (`openWorkspacePr`): the panel alone knows it is open, and it
+    reads its workspace itself, again each time the list's copy changes (`chatSource`'s `revisionOf`, invariant 290), so it
+    says what is true now while the brief's row is gone, and a row that comes back neither opens it again nor takes another
+    PR's place. A PR or a workspace that isn't there any more is read once more, and then the panel closes and says why. The brief keeps its own sheet only with the setting off.
+  - **Sheet**: under 760 px, and on a phone, the host's modal over the view.
+
+  The view under it never unmounts. Close, Esc and the browser's Back each put back the scrolls the panel's own layout
+  moved, leave a scroll the developer made while it was open (also when a PR opened from another surface takes the panel),
+  and give focus back to what was pressed. A resize places the panel again without mounting it again, so its tab, scroll
+  and focus stay: docked and floating inside the view are one element, both ways. A panel in a `Layer` is elsewhere in the
+  document, where a move would start it over, so it floats until it closes, also when its surface gets room to dock
+  (`arrange`). A PR followed from the open one takes its place where it stands; one pressed anywhere else is placed anew,
+  beside what it was pressed in, in the same box. The open one pressed again in the same view keeps its tab, scroll and
+  draft, and closing then returns to that press (`press` of `PrSheet`: its owner's state, new for each press). Pressed in
+  another view (a second chat card, whose panel is elsewhere in the document) it starts over there; only its unsent words
+  are kept. Beside the view or a sheet is settled at the press and holds whatever width the window gets. Across 768 px
+  Paseo builds the view anew: a workspace's PR sheet is kept with the view (`useKept`, invariant 184) and opens again in
+  the new one, from its start, so a surface that is unmounted tells the sheet's owner only once it had the time to go with
+  it (`dropPanel`'s `gone`). A PR opened from a link or a brief in a workspace view has no such owner and closes; in a chat, which Paseo keeps, it stays. One followed in a sheet whose window has room by then opens beside the view. Each
+  takes the focus, and closing gives it back to the last thing pressed outside the panel. A key pressed in the panel never reaches
+  the view's own keys behind it; `C` on selected description text works there as in the pane. Esc goes to
+  what is being typed or recorded, in the panel or behind it, so someone who writes in the reply box beside the PR keeps
+  both; anywhere else it closes the panel. One pressed in the panel, or that closed it, is the panel's whole, keydown, what the
+  keyboard repeats while it is held, and keyup, and nothing behind it hears it. A menu, a link's preview or a picture over the panel has it first. Only a
+  new press closes the panel: the repeats of an Esc that one of those or a field behind the panel took leave it open and
+  reach the view behind, as without a panel. From the composer pill, Esc also closes the pill's popover: Paseo's app takes that
+  key before a plugin can.
+
+  The panel is one history entry, a copy of the current one, and the page has one panel: every host's copy of Follow-up
+  shares that state (`Symbol.for("paseo-follow-up.pr-panel")`), so another copy's panel ends when one opens. Closing
+  goes back over it at once. One that outlived its panel (its view went away, or it was closed on another screen) goes when
+  the page next stands on it (`leaveStale`): a moment later when no other screen opened, else on the Back to it. So leaving
+  never undoes a navigation, and coming back takes one Back. A PR that replaced one from the screen before notes that
+  one's address too (`enterHistory`). Two rare cases still cost one Back that shows nothing new: a
+  page reloaded with a PR open, and a second browser Forward onto a closed one's entry. The first knows nothing of the
+  panel any more, and skipping the second each time would also block Forward to the screen after it.
+
+  Its reads and writes (description, threads, replies, review, patches, images) go to the host whose workspace tracks
+  the PR, else to the Assistant's host (`prOwnerRpc`, `client/prs-fleet.tsx`). On the merged Pull requests page, and in a
+  panel opened from it, they go to the page's own owner first (`usePageFleet`; the router is around the page's
+  KeyboardRoom, which draws the panel). They store nothing on a host, so one that is down is passed over for one that is up: at once when Paseo's
+  host list says it is down, else when the call fails unsent (Paseo keeps an offline host's copy loaded, and a copy may
+  not know its host yet, `copyHost`). A call that was sent and lost its answer is never made twice. An unsent review is
+  the exception (`ON_DRAFTS`): it is kept on the host it was written on, so its calls don't follow the PR's owner. They go
+  to that same page's owner there, and to the view's own host everywhere else, as they did before. So with several hosts
+  the merged page's box holds only its owner's review: one started in a view on another host isn't in it, and one
+  started on the page leaves it when the owner changes (another host's workspace tracks the PR, or none does and
+  another host becomes the Assistant's). It stays on its host. Submit names the comments the box shows (`shown`), and a host that lacks one refuses it. On the Pull requests page a link in a PR's description opens in the page's own pane, whose Close returns
+  to the PR it was read from; picking another PR (a row, a key, a stack's switch) starts over, so Close then closes the
+  pane (`usePaneTrail`). A surface with no host at all falls back to the page.
 - **Reviews on the description** (invariants 384, 385; `shared/pr-review.ts`, `server/pr-review.ts`,
   `client/pr-review.tsx`): on a GitHub PR, select text in the description (the pane and the workspace PR sheet, one
   `PrDetailBody`) and a **Comment** button shows at the end of the selection; `C` does the same. The composer opens under

@@ -5,6 +5,7 @@ import type { PluginClientContext, PluginHostProps } from "@getpaseo/plugin/clie
 import { Component, useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { assignHostSections, frameFloor, newestCopy, phoneEnd, type SidebarHost } from "../shared/sidebar-hosts";
 import { FleetCore, FleetFoot, useSections, withVanished, type SidebarSection } from "./fleet-view";
+import { PrPanelHost } from "./pr-panel";
 export { forgetFleetMemory, registerSidebarSection, withVanished, type SidebarSection } from "./fleet-view";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { ROW_GONE, rowTarget } from "../shared/row-target";
@@ -217,6 +218,7 @@ export function inboxSidebarView(own: HomeSources, openOverseer: () => void, own
       {foot}
       <View style={{ position: "absolute", left: 8, right: 8, bottom: touch ? end.undo : 8 }}><UndoBar store={sources.inbox} theme={view.theme} touch={touch} /></View>
       <RenameHost theme={view.theme} compact={touch} />
+      <PrPanelHost theme={view.theme} />
       </PeekHost>
     </FrameGuard>;
   }

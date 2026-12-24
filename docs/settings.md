@@ -100,6 +100,10 @@
   opens (a sidebar row on the chat setting, Home's Enter and Open, Open chat in the workspace view's More and its tab)
   docks the workspace view in the side panel beside it; off opens the chat alone (`rowOpenSteps`' `dock`,
   `dockBesideChat` in `client/open-steps.ts`). Settings → Chats & display → Opening from the sidebar and Home, under the select.
+- **Open pull requests beside the view** is the Display field `enable_pr_beside` (off when absent, `prBesideOn`): a PR
+  you press opens in a panel beside the view it was named in ([prs](prs.md#a-pr-beside-its-context)); off, it opens the
+  Pull requests page or its sheet as before. Same place in Settings; it can't be turned on while the Pull requests
+  feature is off. `set_display` sets it.
 - **Agent cards and Questions you ask in chat** (Settings → Chats & display → In your chats; until 2.7 a card under Agents → Questions) are the switches that take a 2.6 feature away from agents
   (`settings-turn-features-off-for-agents`, invariant 193): `enable_cards` (cards in the workspace view, `show_card`)
   and `enable_chat_questions` (a question asked in an agent's chat lands in Your questions, `note_question`), both on by
@@ -168,7 +172,7 @@
   Follow-up keeps its own, and Paseo opens them under Settings → Hosts → <host> → Plugins. When two hosts or more on
   the page have Follow-up, every settings screen starts with "Settings for <host>" and a link per other host ("Open
   settings for laptop", "(offline)" when Paseo can't reach it) that opens that host's settings on the same category,
-  through that host's own copy (`client/settings-host.tsx`: every copy registers on `globalThis` with its workspace
+  through that host's own copy (`client/settings-host.tsx`, `client/settings-copies.ts`: every copy registers on `globalThis` with its workspace
   ids and its `open`; `followUpHosts` in `shared/settings-hosts.ts` places them). One host draws nothing. Once two
   copies or more keep settings the same, the line says so instead ([below](#the-same-on-every-host)).
 - **The settings screen.** `client/settings.tsx` (categories), `client/settings-shell.tsx` (collapsible blocks) and

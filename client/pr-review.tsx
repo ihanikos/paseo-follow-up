@@ -45,6 +45,8 @@ const hovered = (s: unknown) => !!(s as { hovered?: boolean }).hovered;
 const focused = (s: unknown) => (s as { focused?: boolean }).focused;
 export const reviewKey = (key: string) => ["follow-up", "pr-review", key] as const;
 
+/** Summaries that couldn't be saved (their host was out of reach): the box shows them again until one is. */
+const unsavedSummary = new Map<string, string>();
 /** One PR's review: the pending comments and summary (no GitHub read), and one change at a time. */
 export function useReview(s: Pick<PrSubject, "key" | "repo" | "headSha">, enabled = true) {
   const read = usePrRpc(prReviewRpc); const write = usePrRpc(prReviewActRpc);
@@ -53,7 +55,8 @@ export function useReview(s: Pick<PrSubject, "key" | "repo" | "headSha">, enable
   const on = enabled && (forgeOf(s.repo) === "github" || forgeOf(s.repo) === "gitlab");
   const q = useQuery({ queryKey: reviewKey(s.key), queryFn: () => read({ key: s.key }), enabled: on, staleTime: 30_000 });
   const act = async (a: Omit<ReviewAct, "key">) => {
-    const out = await write({ key: s.key, ...(s.headSha ? { head: s.headSha } : {}), ...a });
+    const out = await write({ key: s.key, ...(s.headSha ? { head: s.headSha } : {}), ...a }).catch(error => { void queryClient.invalidateQueries({ queryKey: reviewKey(s.key) }); throw error; });
+    if (a.op === "submit" || a.op === "discard" || a.op === "summary") unsavedSummary.delete(s.key);
     queryClient.setQueryData(reviewKey(s.key), out.review);
     // The list's Submit review · N and Approve's refusal follow (invariant 385).
     void queryClient.invalidateQueries({ queryKey: PRS_KEY });
@@ -212,8 +215,9 @@ export function ReviewDescription({ ctx, s, body, raw = body, shown = {}, style,
       const a = d.activeElement; const typing = !!a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || !!a.isContentEditable);
       if (commentKey(e, typing)) { e.preventDefault(); compose(selection); }
     };
-    d.addEventListener("keydown", key as never);
-    return () => d.removeEventListener("keydown", key as never);
+    // In the capture phase: the panel beside a view keeps its keys from the page behind it (client/pr-panel.tsx).
+    d.addEventListener("keydown", key as never, true);
+    return () => d.removeEventListener("keydown", key as never, true);
   }, [selection]);
   // The floating Comment button draws past this section (over Conversation's header): its section rises meanwhile.
   useRaiseWhile(!!selection && !composing);
@@ -413,22 +417,26 @@ export function ReviewButton({ ctx, pr, approve, dock = false, open, setOpen, bu
 export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; pr: ReviewTarget; review: ReviewView | undefined; act: ReturnType<typeof useReview>["act"]; start: ReviewEvent; onClose: () => void }) {
   const { theme, compact } = ctx; const c = theme.colors; const t = text(c, compact);
   const [event, setEvent] = useState<ReviewEvent>(start);
-  const [summary, setSummary] = useState(review?.summary ?? "");
+  const [summary, setSummary] = useState(unsavedSummary.get(pr.key) ?? review?.summary ?? "");
   const [busy, setBusy] = useState(false); const [discarding, setDiscarding] = useState(false);
   const comments = review?.comments ?? []; const onGithub = review?.onGithub ?? 0;
   const why = (e: ReviewEvent) => reviewRefusal({ key: pr.key, event: e, mine: pr.mine, open: pr.open, pinned: "", head: "", comments: comments.length, onGithub, summary });
-  const saveSummary = () => { if (summary !== (review?.summary ?? "")) void act({ op: "summary", summary }).catch(() => undefined); };
+  const saveSummary = () => { if (summary !== (review?.summary ?? "")) void act({ op: "summary", summary }).catch(() => { unsavedSummary.set(pr.key, summary); }); else unsavedSummary.delete(pr.key); };
   const submit = async () => {
     if (busy || why(event)) return;
     setBusy(true);
     try {
-      const out = await act({ op: "submit", event, summary });
+      const out = await act({ op: "submit", event, summary, shown: comments.map(cm => cm.id) });
       onClose();
       const open = [{ label: `Open on ${changeNoun([pr.repo]).site}`, onPress: () => ctx.openLink(out.sent?.url ?? pr.url) }];
       // GitLab: the comments went but the approval didn't (a push since): say both, never "Approved" (invariant 410).
       if (out.sent?.warning) pushToast("error", out.sent.warning, open);
       else pushToast("success", sentWords(pr.key, out.sent?.event ?? event, out.sent?.comments ?? comments.length), open);
-    } catch (e) { pushToast("error", errorText(e)); }
+    } catch (e) {
+      // Sent by the keyboard, the field never lost focus, so nothing saved it.
+      if (summary !== (review?.summary ?? "")) unsavedSummary.set(pr.key, summary);
+      pushToast("error", errorText(e));
+    }
     finally { setBusy(false); }
   };
   const jump = (id: string) => { onClose(); landOn({ key: pr.key, id }); };

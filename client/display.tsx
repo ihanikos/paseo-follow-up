@@ -15,7 +15,8 @@ import { useEffect, type ReactElement, type ReactNode } from "react";
 import { Platform, View } from "react-native";
 import { Text } from "./text";
 import { sharedRead } from "./shared-read";
-import { followUpRowOn, trustBypassEnabled, DEFAULT_OPEN_WORKSPACE_ON, headerButtonOpens, type HeaderButtonOpens, displayPreferences, displayRpc, trustCountText, type OpenWorkspaceOn } from "../shared/display";
+import { useFeatureOn } from "./features";
+import { followUpRowOn, prBesideOn, trustBypassEnabled, DEFAULT_OPEN_WORKSPACE_ON, headerButtonOpens, type HeaderButtonOpens, displayPreferences, displayRpc, trustCountText, type OpenWorkspaceOn } from "../shared/display";
 import { sidebarVisibility } from "./sidebar-visibility";
 import { SidebarSetup } from "./sidebar-rows";
 import { AgentsPillSetup } from "./agent-tree";
@@ -108,7 +109,7 @@ export function LanguageSection({ theme }: Pick<PluginSurfaceProps, "theme">) {
 
 /** The Chats & display tab: In your chats, Where it shows, Opening and Keyboard (what each switch touches). */
 export function DisplaySections({ theme, compact = false }: Pick<PluginSurfaceProps, "theme"> & { compact?: boolean }) {
-  const tr = useText();
+  const tr = useText(); const prsOn = useFeatureOn("prs");
   const settings = useSettings(displayPreferences);
   const list = useRpc(inboxListRpc);
   const share = useQuery({ queryKey: ["follow-up", "brief-share"], queryFn: () => list({}), refetchInterval: 60_000 });
@@ -170,6 +171,7 @@ export function DisplaySections({ theme, compact = false }: Pick<PluginSurfacePr
           value={settings.values.open_workspace_on ?? DEFAULT_OPEN_WORKSPACE_ON} options={[{ value: "view", label: tr("settings.display.workspaceView") }, { value: "chat", label: tr("settings.display.mainAgentSChat") }]} disabled={settings.saving}
           onValueChange={(open_workspace_on: OpenWorkspaceOn) => save({ open_workspace_on })} />
         <SettingsSwitch label={tr("settings.display.showFollowUpBesideTheChat")} hint={tr("settings.display.openingAChatFromFollowUpAlso")} value={settings.values.enable_dock_beside_chat} disabled={settings.saving} onValueChange={(enable_dock_beside_chat) => save({ enable_dock_beside_chat })} />
+        <SettingsSwitch label={tr("settings.display.openPullRequestsBesideTheView")} hint={tr("settings.display.aPullRequestYouPressOpensNextTo")} value={prBesideOn(settings.values)} disabled={settings.saving || !prsOn} onValueChange={(enable_pr_beside) => save({ enable_pr_beside })} />
       </SettingsCard>
       {settings.saveError && <Text accessibilityRole="alert" style={{ color: theme.colors.statusDanger }}>{settings.saveError}</Text>}
     </SettingsSection>
