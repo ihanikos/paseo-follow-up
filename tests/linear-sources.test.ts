@@ -1907,3 +1907,13 @@ test("every-linear-server-feeds-the-queue: an mcpproxy reply with no list in it 
   w.is.upstream = undefined; await w.sweep();
   assert.deepEqual(await w.kept(), [1, 1, 1]);
 });
+
+test("every-linear-server-feeds-the-queue: a server only ever read in part keeps its issues when another host lists it, fails to read it and drops it", async t => {
+  const w = await hosts(t, { proxy: BOTH, claude: [], endpoint: "up" });
+  // Every page the endpoint gave of it was cut off: issues, and no whole read.
+  await w.store.mutate(f => { const { at, ...b } = f.sources["linear-b"]!; f.sources["linear-b"] = { ...b, at: null, since: at! }; });
+  Object.assign(w.is, { endpoint: "dead", fails: ["linear-b"] }); await w.sweep();
+  assert.equal((await w.store.read()).sources["linear-b"]?.host, "http", "what gave those issues");
+  w.is.proxy = ["linear-a"]; await w.sweep();
+  assert.deepEqual(await w.kept(), [2, 2, 2]);
+});

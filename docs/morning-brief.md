@@ -50,7 +50,11 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
     and AI priority reads Linear as off (`SourceOffError`), not failed. A snapshot from before servers were kept is then
     shown to nobody but stays in the file: it can't say there was no other server. The
     sweep that finds every server off names them (`last.off`), so it stays hidden after a restart, also when no host lists
-    them any more: a read of the queue never waits on a host. One turned off in Sources is out of every reader's
+    them any more: a read of the queue never waits on a host. Until a discovery or a sweep has seen them listed, it shows;
+    when they were already gone before the first one, no host can name them, so it goes on showing after sweeps and
+    restarts. A change logged before servers were kept names only its organization, so one of a server that was off from
+    the start can't be told from one of a server that is only missing now: it stays until the log drops it
+    (`QUEUE.logDays`). One turned off in Sources is out of every reader's
     queue at once, before that sweep (`LinearQueue.shown`), and turned on again before it, it is back as it was. A server's first whole read is where its changes start, so its issues aren't
     all "new", and until then an issue its cut-off pages stop showing isn't "left".
   - **Renamed:** the developer's user id on a server says which account it is. A server that is gone and one that is
