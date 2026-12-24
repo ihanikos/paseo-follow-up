@@ -1561,22 +1561,21 @@ test("every-linear-server-feeds-the-queue: a Linear link in any case is its issu
   assert.equal(prIssueLinks({ file: f, workspace: null, branch: "eng-9-x" })[0]!.url, "https://linear.app/acme-b/issue/ENG-9");
 });
 
-test("every-linear-server-feeds-the-queue: a link given on purpose is the one that waits, from the start", async t => {
-  const { store, state, add, ws, linked, reads } = await linkedOn(t);
+test("every-linear-server-feeds-the-queue: links given on purpose while Linear is down are each tried in turn, and the last one stands", async t => {
+  const { store, state, add, ws, linked, reads } = await linkedOn(t), waiting = async () => (await ws()).asked?.map(a => [issueOrg(a.url), a.failures, a.retryAt]);
   state.down = true;
-  await add(link("acme-a"));
-  await store.mutate(f => { Object.assign(f.workspaces["ws-1"]!.candidates[0]!, { failures: 3, retryAt: new Date(TUE + 24 * H).toISOString() }); });
-  // Only seen in passing: the first one stays, and so does its wait.
-  await store.mutate(f => { noteCandidate(f, "ws-1", "ENG-42", TUE, true, link("acme-b")); });
-  assert.deepEqual((await ws()).candidates.map(c => [issueOrg(c.url), c.failures]), [["acme-a", 3]]);
-  const r = await add(link("acme-b"));
-  assert.ok(r.ok && r.pending);
-  assert.deepEqual((await ws()).candidates.map(c => [issueOrg(c.url), c.failures, c.retryAt]), [["acme-b", 0, null]]);
-  await store.mutate(f => { Object.assign(f.workspaces["ws-1"]!.candidates[0]!, { failures: 3, retryAt: new Date(TUE + 24 * H).toISOString() }); });
-  await add("ENG-42");
-  assert.deepEqual((await ws()).candidates.map(c => [issueOrg(c.url), c.failures, c.retryAt]), [["acme-b", 0, null]], "its key again: the link still says whose, and it is tried now");
-  state.down = false; reads.length = 0; await linked.drain();
-  assert.deepEqual([reads, (await ws()).items.map(i => issueOrg(i.url))], [["b/ENG-42"], ["acme-b"]]);
+  await store.mutate(f => { noteCandidate(f, "ws-1", "ENG-42", TUE, true, link("acme-a")); });
+  await add(link("acme-b")); await add("ENG-42"); await add("ENG-42");
+  assert.deepEqual([await waiting(), (await ws()).candidates], [[["acme-b", 0, null], [null, 0, null]], []], "the same one again waits once, and one only seen has nothing to say");
+  await store.mutate(f => { noteCandidate(f, "ws-1", "ENG-42", TUE, true, link("acme-a")); });
+  assert.deepEqual((await ws()).candidates, []);
+  // The drain's failures count, and it waits 1 h; a key alone waits for the link before it, and costs no read.
+  reads.length = 0; await linked.drain(); await linked.drain();
+  assert.deepEqual([reads, await waiting()], [["b/ENG-42"], [["acme-b", 1, new Date(TUE + H).toISOString()], [null, 0, null]]]);
+  // Another link with its key goes after them, and tries them too: now, whatever they wait for.
+  state.down = false; reads.length = 0;
+  assert.equal((await add("ENG-42")).ok, true);
+  assert.deepEqual([reads, (await ws()).items.map(i => issueOrg(i.url)), await waiting()], [["b/ENG-42"], ["acme-b"], undefined]);
 });
 
 test("every-linear-server-feeds-the-queue: a link that says whose a waiting key is starts its own wait", () => {
@@ -2236,7 +2235,7 @@ test("every-linear-server-feeds-the-queue: a link given on purpose while Linear 
   await seen.store.mutate(f => { noteCandidate(f, "ws-1", "ENG-42", TUE, true, link("acme-a")); noteCandidate(f, "ws-1", "ENG-42", TUE, true, link("acme-c")); });
   for (const down of [true, false]) {
     seen.at.down = down; const r = await seen.add(link("acme-c"), "registered");
-    assert.match(r.ok ? "" : r.reason, /the developer linked another organization's ENG-42 here, and it shows once Linear confirms it/, "told why");
+    assert.match(r.ok ? "" : r.reason, down ? /the developer linked ENG-42 here, and it waits for Linear/ : /another organization's ENG-42 is linked here/, "told why");
   }
   assert.deepEqual(await seen.up(), mine);
   // The developer's own later link takes its place, and so does a removal.
@@ -2247,7 +2246,15 @@ test("every-linear-server-feeds-the-queue: a link given on purpose while Linear 
   // A full list of waiting keys drops a sighting, never it.
   const full = await start(); await full.add(link("acme-b"), "manual");
   await full.store.mutate(f => { for (let n = 100; n < 160; n++) noteCandidate(f, "ws-1", `ENG-${n}`, TUE + n); });
-  assert.ok((await full.store.read()).workspaces["ws-1"]!.candidates.some(c => c.key === "ENG-42"));
+  assert.ok((await full.store.read()).workspaces["ws-1"]!.candidates.some(c => c.key === "ENG-42") === false && (await full.store.read()).workspaces["ws-1"]!.asked!.length === 1);
+  // A full list of items has no room for a new one, and says so; one with its key is replaced in its place, down or up.
+  for (const down of [true, false]) {
+    const cap = await start(); cap.at.down = down;
+    await cap.store.mutate(f => { for (let n = 100; n < 149; n++) upsertItem(f.workspaces["ws-1"]!, { key: `ENG-${n}`, kind: "linear", url: null, origin: "manual" }, TUE); f.workspaces["ws-1"]!.items[0]!.origin = "manual"; });
+    assert.match(await cap.add("ENG-7", "manual").then(r => r.ok ? "" : r.reason), /50/, `down=${down}`);
+    assert.equal((await cap.add(link("acme-b"), "manual")).ok, true);
+    assert.deepEqual((await cap.up())[0], mine[0]);
+  }
 });
 
 test("every-linear-server-feeds-the-queue: Undo brings an issue back in full, also after its key alone was removed", () => {
@@ -2321,4 +2328,49 @@ test("every-linear-server-feeds-the-queue: what an item becomes, for every item 
     got.push([row, ...cells.slice(0, 8)].map(c => c.padEnd(11)).join("").trimEnd());
   }
   assert.equal(got.join("\n"), TABLE.trim().split("\n").slice(1).join("\n"));
+});
+
+/**
+ * Every two things in a row that are done to one key, from every start, each with Linear up or down (then up), against the
+ * same with Linear up all the time. `dA`: the developer links acme-a's issue, `aB`: an agent links acme-b's, `K`: the key
+ * alone, `Z`: an organization no server here has. The rules are the ones in docs/linked-items.md, "Given on purpose".
+ */
+test("every-linear-server-feeds-the-queue: whatever two things are done with a key, Linear down makes no difference and the developer's last word stands", async () => {
+  const ACTS = ["dK", "dA", "dB", "dZ", "aK", "aA", "aB", "aZ", "see", "rm", "undo", "drain"], u = (o: string) => link(`acme-${o.toLowerCase()}`);
+  const run = async (start: string, acts: readonly string[], down: readonly boolean[]) => {
+    let f = emptyLinkedFile(), off = false; const replies: string[] = [];
+    const store = { read: async () => f, mutate: async <T>(fn: (d: typeof f) => T) => { const c = structuredClone(f), r = fn(c); f = c; return r; } };
+    const s = new LinkedService({ store: store as never, now: () => TUE, sources: { teams: async () => ["ENG"], reads: async (_, url) => !url.includes("acme-z"), issue: async (_, url) => { if (off) throw new Error("down"); const org = !url || url.includes("acme-z") ? "acme-a" : issueOrg(url)!; return { title: org, state: "Todo", url: link(org) }; } } });
+    setTeams(f, ["ENG"], TUE); const ws = f.workspaces["ws-1"] = { items: [], excluded: [], candidates: [] };
+    if (start !== "none") upsertItem(ws, { key: "ENG-42", kind: "linear", url: u(start), origin: "extracted" }, TUE);
+    for (const [i, a] of acts.entries()) {
+      off = down[i]!;
+      if (a === "see") await store.mutate(d => { noteCandidate(d, "ws-1", "ENG-42", TUE, true, u("B")); });
+      else if (a === "drain") await s.drain();
+      else if (a === "rm") await s.unlink("ws-1", "ENG-42", "developer", null);
+      else if (a === "undo") await s.undo("ws-1", "ENG-42");
+      else { const r = await s.link("ws-1", a[1] === "K" ? "ENG-42" : u(a[1]!), { origin: a[0] === "d" ? "manual" : "registered", by: a[0] === "d" ? "developer" : "agent", why: a }); replies[i] = !r.ok ? "no" : r.pending ? "waits" : "ok"; }
+    }
+    // Back up, with every wait over.
+    off = false; await store.mutate(d => { for (const w of [...d.workspaces["ws-1"]!.asked ?? [], ...d.workspaces["ws-1"]!.candidates]) w.retryAt = null; }); await s.drain();
+    const end = f.workspaces["ws-1"]!, item = end.items[0];
+    return { item, end: item ? `${item.origin} ${issueOrg(item.url)} ${item.by}` : "none", replies, waiting: end.candidates.length + (end.asked?.length ?? 0) };
+  };
+  const given = (a: string) => /^[da][KABZ]$/.test(a), wrong: string[] = [], differs: string[] = [];
+  for (const start of ["none", "A", "B"]) for (const x of ACTS) for (const y of ACTS) {
+    const up = await run(start, [x, y], [false, false]);
+    for (const down of [[false, false], [true, false], [false, true], [true, true]]) {
+      const got = await run(start, [x, y], down), say = (what: string) => `${start}: ${x}${down[0] ? "↓" : ""} ${y}${down[1] ? "↓" : ""} -> ${got.end}, up ${up.end}: ${what}`;
+      const is = (a: string) => !!got.item && got.item.origin === (a[0] === "d" ? "manual" : "registered") && (a[1] === "K" || issueOrg(got.item.url) === issueOrg(u(a[1]!)));
+      if (got.waiting) wrong.push(say("something still waits"));
+      if (given(y) && got.replies[1] !== "no" && y[0] === "d" && !is(y)) wrong.push(say("the developer's last word is lost"));
+      if (given(x) && x[0] === "d" && got.replies[0] !== "no" && y[0] === "a" && !is(x)) wrong.push(say("an agent changed what the developer linked"));
+      if (given(x) && got.replies[0] !== "no" && ["see", "undo", "drain"].includes(y) && !is(x)) wrong.push(say("it went in silence"));
+      if (got.item?.by === "developer" && !got.item.why?.startsWith("d")) wrong.push(say("an agent's link in the developer's name"));
+      if (got.end !== up.end) differs.push(`${start}: ${x} ${y}`);
+    }
+  }
+  assert.deepEqual(wrong, []);
+  // The one documented difference: a key the developer gives isn't about an agent's link that never showed.
+  assert.deepEqual([...new Set(differs)], ["none: aB dK", "none: aZ dK", "A: aB dK", "B: aA dK"]);
 });

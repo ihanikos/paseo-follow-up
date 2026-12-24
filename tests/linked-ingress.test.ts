@@ -89,7 +89,7 @@ test("link_item: Linear confirms the key first; unknown keys, other teams and PR
   assert.deepEqual((await store.read()).workspaces.w1.items.map(i => i.key), ["ACME-1312", "https://example.com/rfc"]);
 });
 
-test("Linear unreachable: the linked key waits as a candidate instead of a 'couldn't be read' row", async t => {
+test("Linear unreachable: the linked key waits instead of a 'couldn't be read' row", async t => {
   const dir = await temp(t);
   const store = testStore(LinkedStore, dir);
   const svc = new LinkedService({ store, sources: fakeLinear({}, true).sources, now: () => NOW });
@@ -97,7 +97,7 @@ test("Linear unreachable: the linked key waits as a candidate instead of a 'coul
   assert.ok(r.ok && r.pending);
   const f = await store.read();
   assert.deepEqual(f.workspaces.w1.items, []);
-  assert.deepEqual(f.workspaces.w1.candidates.map(c => [c.key, c.strong]), [["ACME-7", true]]);
+  assert.deepEqual(f.workspaces.w1.asked?.map(a => [a.key, a.origin, a.by]), [["ACME-7", "registered", "agent-1"]]);
 });
 
 test("unlink sticks against every agent origin; the developer can re-add, and Undo restores the item as it was", async t => {

@@ -5,7 +5,7 @@ import { JsonFileStore } from "./json-file-store";
 import { liveSources } from "./about";
 import { sourceDirectory, type SourceDirectory } from "./source-tools";
 import { issueOrg, mayBeSame } from "../shared/issue-workspace";
-import { LINKED_FULL, TEAMS_TTL_MS, applyCheck, classifyLink, emptyWorkspaceLinks, excludeItem, keepsOut, linkedView, noteCandidate, noteRefs, staysOver, outcomeId, setTeams, dueChecks, emptyLinkedFile, linkedFileSchema, workspaceLinksSchema, linkedSearchIndex, migrateAboutLinks, takeBudget, teamOf, toneOf, unexcludeItem, upsertItem, type LinearIssueFacts, type LinkedFile, type LinkedItem, type LinkRef, type LinkedView } from "../shared/linked";
+import { LIMITS, LINKED_FULL, TEAMS_TTL_MS, applyCheck, classifyLink, emptyWorkspaceLinks, excludeItem, keepsOut, linkedView, noteAsked, noteRefs, askedFailed, dropAsked, sameAsked, waitsOn, waitingFor, outcomeId, type Asked, setTeams, dueChecks, emptyLinkedFile, linkedFileSchema, workspaceLinksSchema, linkedSearchIndex, migrateAboutLinks, takeBudget, teamOf, toneOf, unexcludeItem, upsertItem, type LinearIssueFacts, type LinkedFile, type LinkedItem, type LinkRef, type LinkedView } from "../shared/linked";
 
 /**
  * linked.json beside state.json (see shared/linked.ts). Read from disk on each use and never held whole in the worker:
@@ -68,7 +68,7 @@ export class LinkedService {
 
   private async run(): Promise<{ checked: number; skipped: string | null }> {
     const file = await this.deps.store.read();
-    const pending = Object.values(file.workspaces).some(w => w.candidates.length);
+    const pending = Object.values(file.workspaces).some(w => w.candidates.length || w.asked?.length);
     if (!pending) return { checked: 0, skipped: null };
     if (this.deps.roomForBackground && !await this.deps.roomForBackground().catch(() => true)) return { checked: 0, skipped: "memory" };
     const now = this.now();
@@ -77,18 +77,29 @@ export class LinkedService {
       // An unreadable team list keeps the old one; without any, candidates wait (they never render meanwhile).
       if (keys?.length) await this.deps.store.mutate(f => setTeams(f, keys, now));
     }
-    const due = dueChecks(await this.deps.store.read(), now);
-    let checked = 0;
+    let checked = 0, capped = false;
     // The first server is asked for a key once, also when a link it answers for has the same one.
-    const byKey = new Map<string, CheckResult>();
+    const byKey = new Map<string, CheckResult>(), byLink = new Map<string, CheckResult>(), told = new Set<string>();
+    // Given on purpose first. Null: no room for another check now, so it waits on.
+    const read: Read = async (key, link) => {
+      const [seen, id] = link ? [byLink, outcomeId(key, link)] as const : [byKey, key] as const, had = seen.get(id);
+      if (had) return had;
+      if (checked >= LIMITS.checksPerDrain || (capped ||= !await this.deps.store.mutate(f => takeBudget(f, this.now())))) return null;
+      checked++;
+      const result = await this.check(key, link); seen.set(id, result); return result;
+    };
+    for (const [workspaceId, ws] of Object.entries((await this.deps.store.read()).workspaces)) for (const key of new Set(ws.asked?.map(a => a.key))) await this.settle(workspaceId, key, read, true);
+    if (capped) return { checked, skipped: "daily-cap" };
+    const due = checked < LIMITS.checksPerDrain ? dueChecks(await this.deps.store.read(), now, LIMITS.checksPerDrain - checked) : [];
     for (const { key, url } of due) {
       const link = await this.linkRead(key, url), had = link ? undefined : byKey.get(key);
-      if (had && !url) continue; // That answer settled the key too.
+      if (told.has(key) && !link && !url) continue; // That answer settled the key too.
       if (!had && !await this.deps.store.mutate(f => takeBudget(f, this.now()))) return { checked, skipped: "daily-cap" };
       const result = had ?? await this.check(key, link);
       if (!link) byKey.set(key, result);
       // An answer used again is about this link only: it already counted for the key and what else waits on it.
-      await this.deps.store.mutate(f => applyCheck(f, key, result, this.now(), had ? url : link, url ?? null));
+      await this.deps.store.mutate(f => applyCheck(f, key, result, this.now(), !link && told.has(key) ? url : link, url ?? null));
+      if (!link) told.add(key);
       checked++;
     }
     return { checked, skipped: null };
@@ -126,44 +137,77 @@ export class LinkedService {
     const c = classifyLink(raw, true);
     if (!c) return { ok: false, reason: "Not a link or a Linear key. Give an http(s) URL or a key like ACME-1312." };
     if (c.kind === "pr") return { ok: false, reason: `${c.key} is a pull request, not a linked item. Register it with register_pr.` };
-    const now = this.now();
-    let facts: LinearIssueFacts | null = null, note: string | undefined;
-    if (c.kind === "linear") {
-      const file = await this.deps.store.read(), link = await this.linkRead(c.key, c.url);
-      if (!c.url && file.rejected[c.key]) return { ok: false, reason: `Linear has no issue ${c.key}.` };
-      if (!c.url && file.teams && !file.teams.keys.includes(teamOf(c.key))) return { ok: false, reason: `${teamOf(c.key)} isn't a Linear team here (teams: ${file.teams.keys.join(", ") || "none"}).` };
-      const items = file.workspaces[workspaceId]?.items.filter(i => i.key === c.key) ?? [], mine = items.find(i => mayBeSame(i, c));
-      // One kept with no link doesn't say the link is right: that is checked, and kept unchecked only when it can't be.
-      if (!mine || c.url && !issueOrg(mine.url)) {
-        const result = await this.check(c.key, link);
-        const about = "found" in result && result.found && mayBeSame({ key: c.key, url: result.found.url }, c) ? result.found : null;
-        if ("found" in result && !about && c.url && !link) {
-          if (items.length && !mine) return { ok: false, reason: `This link couldn't be checked, and ${OTHER_STAYS.linked(c.key)}` };
-          note = "It couldn't be checked: no Linear connection here is known to have its organization.";
-        } else if ("found" in result && !about) { await this.deps.store.mutate(f => applyCheck(f, c.key, result, now, link, c.url)); return { ok: false, reason: `Linear has no issue ${c.key}.` }; }
-        if ("error" in result && mine) note = "It couldn't be checked: Linear couldn't be read just now.";
-        else if ("error" in result) {
-          const queued = await this.deps.store.mutate(f => {
-            const ws = f.workspaces[workspaceId] ??= emptyWorkspaceLinks(), stays = staysOver(ws, { key: c.key, url: c.url, byLink: !!c.url, origin: opts.origin });
-            if (stays) return `Not linked: ${OTHER_STAYS[stays](c.key)}`;
-            if (opts.origin === "manual") ws.excluded = ws.excluded.filter(e => !keepsOut(e, c));
-            if (c.url) delete f.rejected[outcomeId(c.key, c.url)];
-            return noteCandidate(f, workspaceId, c.key, now, true, c.url, { origin: opts.origin, by: opts.by, why: opts.why?.slice(0, 140) ?? null }) ? null : ws.excluded.some(e => keepsOut(e, c)) ? excludedReason(c.key) : `Linear couldn't be read just now, and ${c.key} couldn't be queued. Try again later.`;
-          });
-          if (queued) return { ok: false, reason: queued };
-          return { ok: true, pending: true, key: c.key, message: `Linear couldn't be read just now. ${c.key} is queued and shows once Linear confirms it. It is tried for about a day and a half: if it doesn't show by then, link it again.` };
-        }
-        facts = about;
-      }
+    const ask = { origin: opts.origin, by: opts.by, why: opts.why?.slice(0, 140) ?? null, title: opts.title?.slice(0, 200) ?? null };
+    if (c.kind !== "linear") return this.add(workspaceId, c, ask, null, undefined, null);
+    // What waits with its key was given first, so it goes first.
+    if (waitingFor((await this.deps.store.read()).workspaces[workspaceId], c.key).length) await this.settle(workspaceId, c.key);
+    const result = await this.attempt(workspaceId, c, ask);
+    if (typeof result === "object") return result;
+    const no = await this.deps.store.mutate(f => {
+      const why = noteAsked(f.workspaces[workspaceId] ??= emptyWorkspaceLinks(), { key: c.key, url: c.url, ...ask });
+      if (!why && c.url) delete f.rejected[outcomeId(c.key, c.url)];
+      return why;
+    });
+    if (no) return { ok: false, reason: no === "full" ? `Linear couldn't be read just now, and ${c.key} couldn't be queued. Try again later.` : refusal(no, c.key) };
+    return { ok: true, pending: true, key: c.key, message: `Linear couldn't be read just now. ${c.key} is queued and shows once Linear confirms it. It is tried for about a day and a half: if it doesn't show by then, link it again, and the reply says why.` };
+  }
+
+  /** Everything given on purpose that waits with this key, in the order it was given. `due`: the drain's turn, so only what is due and a failure counts. */
+  private async settle(workspaceId: string, key: string, read: Read = (k, l) => this.check(k, l), due = false): Promise<void> {
+    for (const q of waitingFor((await this.deps.store.read()).workspaces[workspaceId], key)) {
+      if (due && q.retryAt && Date.parse(q.retryAt) > this.now()) continue;
+      const result = await this.attempt(workspaceId, q, q, q, read);
+      // Linked: `add` took it off. Refused: it goes, and linking it again says why.
+      if (typeof result === "object" && !result.ok) await this.deps.store.mutate(f => { const ws = f.workspaces[workspaceId]; if (ws) dropAsked(ws, q); });
+      else if (result === "failed" && due) await this.deps.store.mutate(f => { const ws = f.workspaces[workspaceId]; if (ws) askedFailed(ws, q, this.now()); });
     }
+  }
+
+  /**
+   * One Linear link or key given on purpose, linked or refused: the same way at once and when it waited (`queued`). Else
+   * "failed" when Linear couldn't be read, or "waits" when something that waits with its key is in its way (`waitsOn`).
+   */
+  private async attempt(workspaceId: string, c: { key: string; url: string | null }, ask: Ask, queued: Asked | null = null, read: Read = (k, l) => this.check(k, l)): Promise<LinkResult | "failed" | "waits"> {
+    const now = this.now(), file = await this.deps.store.read(), ws = file.workspaces[workspaceId], waiting = waitingFor(ws, c.key);
+    const at = queued ? waiting.findIndex(a => sameAsked(a, queued)) : waiting.length;
+    if (at < 0) return "waits"; // Removed, or overtaken, since.
+    if (waitsOn(waiting.filter((_, i) => i !== at), { ...c, origin: ask.origin }, waiting.slice(0, at))) return "waits";
+    if (!c.url && file.rejected[c.key]) return { ok: false, reason: `Linear has no issue ${c.key}.` };
+    if (!c.url && file.teams && !file.teams.keys.includes(teamOf(c.key))) return { ok: false, reason: `${teamOf(c.key)} isn't a Linear team here (teams: ${file.teams.keys.join(", ") || "none"}).` };
+    const items = ws?.items.filter(i => i.key === c.key) ?? [], mine = items.find(i => mayBeSame(i, c));
+    let facts: LinearIssueFacts | null = null, note: string | undefined;
+    // One kept with no link doesn't say the link is right: that is checked, and kept unchecked only when it can't be.
+    if (!mine || c.url && !issueOrg(mine.url)) {
+      const link = await this.linkRead(c.key, c.url), result = await read(c.key, link);
+      if (!result) return "waits";
+      const about = "found" in result && result.found && mayBeSame({ key: c.key, url: result.found.url }, c) ? result.found : null;
+      if ("error" in result) {
+        // No server here can say it later either: it is refused now, as it would be then.
+        if (!mine && c.url && !link && items.length) return { ok: false, reason: `This link couldn't be checked, and ${otherStays(c.key)}` };
+        if (!mine && c.url && !link && !queued && waiting.some((a, i) => a.url ? !mayBeSame(a, c) : !waitsOn(waiting.slice(0, i), a))) return { ok: false, reason: `This link couldn't be checked, and another ${c.key} linked here before it waits for Linear, so that one stays. Once it shows, the developer can remove it in the Linked items list and add this link there.` };
+        if (!mine) return "failed";
+        note = "It couldn't be checked: Linear couldn't be read just now.";
+      } else if (!about && c.url && !link) {
+        if (items.length && !mine) return { ok: false, reason: `This link couldn't be checked, and ${otherStays(c.key)}` };
+        note = "It couldn't be checked: no Linear connection here is known to have its organization.";
+      } else if (!about) { await this.deps.store.mutate(f => applyCheck(f, c.key, result, now, link, c.url)); return { ok: false, reason: `Linear has no issue ${c.key}.` }; }
+      facts = about;
+    }
+    return this.add(workspaceId, { ...c, kind: "linear" }, ask, facts, note, queued);
+  }
+
+  private async add(workspaceId: string, c: { kind: LinkedItem["kind"] | "pr"; key: string; url: string | null }, ask: Ask, facts: LinearIssueFacts | null, note: string | undefined, queued: Asked | null): Promise<LinkResult> {
     const titles = localTitles(await this.deps.workspaces?.() ?? [], await this.deps.store.read());
     const result = await this.deps.store.mutate(f => {
       const ws = f.workspaces[workspaceId] ??= emptyWorkspaceLinks();
+      // Removed while Linear was read.
+      if (queued && !ws.asked?.some(a => sameAsked(a, queued))) return { ok: false as const, reason: excludedReason(c.key) };
       const r = upsertItem(ws, {
-        key: c.key, kind: c.kind, url: facts?.url ?? c.url, title: facts?.title ?? opts.title ?? ws.items.find(i => i.key === c.key && mayBeSame(i, c))?.title ?? titles.get(titleKey(c.url ?? c.key))?.title ?? null, origin: opts.origin, by: opts.by, why: opts.why ?? null, byLink: c.kind === "linear" && !!c.url,
-        ...(facts ? { status: facts.state, statusTone: toneOf(facts.state), checkedAt: new Date(now).toISOString() } : {}),
-      }, now);
-      if (!r.ok) return { ok: false as const, reason: r.reason === "excluded" ? excludedReason(c.key) : r.reason === "cap" ? LINKED_FULL : `Not linked: ${OTHER_STAYS[r.reason](c.key)}` };
+        key: c.key, kind: c.kind as LinkedItem["kind"], url: facts?.url ?? c.url, title: facts?.title ?? ask.title ?? ws.items.find(i => i.key === c.key && mayBeSame(i, c))?.title ?? titles.get(titleKey(c.url ?? c.key))?.title ?? null, origin: ask.origin, by: ask.by, why: ask.why, byLink: c.kind === "linear" && !!c.url,
+        ...(facts ? { status: facts.state, statusTone: toneOf(facts.state), checkedAt: new Date(this.now()).toISOString() } : {}),
+      }, this.now());
+      if (!r.ok) return { ok: false as const, reason: refusal(r.reason, c.key) };
+      if (c.kind === "linear") dropAsked(ws, queued, { key: c.key, origin: ask.origin });
       return { ok: true as const, pending: false as const, key: c.key, item: r.item, created: r.created, ...(note ? { note } : {}) };
     });
     await this.backfill();
@@ -224,12 +268,13 @@ export class LinkedService {
 }
 
 export type LinkResult = { ok: false; reason: string } | { ok: true; pending: true; key: string; message: string } | { ok: true; pending: false; key: string; item: LinkedItem; created: boolean; /** What the developer or agent should know about it. */ note?: string };
+type Ask = Pick<Asked, "origin" | "by" | "why" | "title">;
+type Read = (key: string, link: string | null) => Promise<CheckResult | null>;
 type CheckResult = { found: LinearIssueFacts | null } | { error: string };
-const OTHER_STAYS = {
-  linked: (key: string) => `another organization's ${key} is linked here, so that one stays. The developer can remove it in the Linked items list and add this link there.`,
-  waiting: (key: string) => `the developer linked another organization's ${key} here, and it shows once Linear confirms it, so that one stays. The developer can add this link in the Linked items list instead.`,
-};
+const otherStays = (key: string) => `another organization's ${key} is linked here, so that one stays. The developer can remove it in the Linked items list and add this link there.`;
 const excludedReason = (key: string) => `${key} was removed from this workspace's linked items, so it stays out. The developer can add it back in the Linked items list.`;
+const refusal = (why: "excluded" | "cap" | "other" | "waiting", key: string): string => why === "excluded" ? excludedReason(key) : why === "cap" ? LINKED_FULL : why === "other" ? `Not linked: ${otherStays(key)}`
+  : `Not linked: the developer linked ${key} here, and it waits for Linear, so that one stands. The developer can add this link in the Linked items list instead.`;
 
 /** The live reads, through mcpproxy like the Summary: Linear's get_issue and list_teams. */
 export function liveLinkedSources(tools: SourceDirectory = sourceDirectory(), byLink?: { /** The server that lists the link's organization, or null. */ serverOf(key: string, url: string): Promise<string | null>; get(key: string, server: string): Promise<LinearIssueFacts | null> }): LinkedSources {
