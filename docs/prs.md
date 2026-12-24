@@ -898,9 +898,10 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   first there). They store nothing on a host, so one that is down is passed over for one that is up: at once when Paseo's
   host list says it is down, else when the call fails unsent (Paseo keeps an offline host's copy loaded, and a copy may
   not know its host yet, `copyHost`). A call that was sent and lost its answer is never made twice. An unsent review is
-  the exception (`ON_DRAFTS`): it is kept on one host alone, so once shown it is read, changed and sent there only
-  (`holders`), and with that host offline it fails with "Your unsent review is on a host that's offline". Submit also names
-  the comments the box shows (`shown`), and a host that lacks one refuses it. On the Pull requests page a link in a PR's description opens in the page's own pane, whose Close returns
+  the exception (`ON_DRAFTS`): it is kept on the host it was written on, so its calls don't follow the PR's owner. They go
+  to the merged Pull requests page's owner there, and to the view's own host everywhere else, as they did before. With
+  several hosts a review started in a view on one host therefore isn't in the merged page's box when another host's
+  workspace tracks the PR. Submit names the comments the box shows (`shown`), and a host that lacks one refuses it. On the Pull requests page a link in a PR's description opens in the page's own pane, whose Close returns
   to the PR it was read from; picking another PR (a row, a key, a stack's switch) starts over, so Close then closes the
   pane (`usePaneTrail`). A surface with no host at all falls back to the page.
 - **Reviews on the description** (invariants 384, 385; `shared/pr-review.ts`, `server/pr-review.ts`,

@@ -45,7 +45,7 @@ const hovered = (s: unknown) => !!(s as { hovered?: boolean }).hovered;
 const focused = (s: unknown) => (s as { focused?: boolean }).focused;
 export const reviewKey = (key: string) => ["follow-up", "pr-review", key] as const;
 
-/** Summaries that couldn't be saved (their host is offline): the box shows them again until one is. */
+/** Summaries that couldn't be saved (their host was out of reach): the box shows them again until one is. */
 const unsavedSummary = new Map<string, string>();
 /** One PR's review: the pending comments and summary (no GitHub read), and one change at a time. */
 export function useReview(s: Pick<PrSubject, "key" | "repo" | "headSha">, enabled = true) {
@@ -432,7 +432,11 @@ export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; 
       // GitLab: the comments went but the approval didn't (a push since): say both, never "Approved" (invariant 410).
       if (out.sent?.warning) pushToast("error", out.sent.warning, open);
       else pushToast("success", sentWords(pr.key, out.sent?.event ?? event, out.sent?.comments ?? comments.length), open);
-    } catch (e) { pushToast("error", errorText(e)); }
+    } catch (e) {
+      // Sent by the keyboard, the field never lost focus, so nothing saved it.
+      if (summary !== (review?.summary ?? "")) unsavedSummary.set(pr.key, summary);
+      pushToast("error", errorText(e));
+    }
     finally { setBusy(false); }
   };
   const jump = (id: string) => { onClose(); landOn({ key: pr.key, id }); };

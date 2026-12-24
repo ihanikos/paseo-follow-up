@@ -59,3 +59,33 @@ test("the review box sends the comments it shows, and keeps a summary its host c
   assert.deepEqual(acts.at(-1), { op: "submit", event: "approve", summary: "Two questions.", shown: ["c1"] });
   await act(async () => { r.unmount(); });
 });
+
+test("a refused Submit reads the review again and keeps the summary, and a sent one leaves none", async () => {
+  const { ReviewBox, useReview } = await import("../client/pr-review");
+  const pr = { key: "acme/app#4419", repo: "acme/app", headSha: "abc123", url: "https://github.com/acme/app/pull/4419", mine: false, review: true, open: true };
+  const comment = { id: "c1", quote: { exact: "retry", prefix: "", suffix: "" }, body: "Why?", at: 1, by: "developer", found: true };
+  let comments = [comment], refuse = true, reads = 0; const was = rpc.reply;
+  const view = () => ({ key: pr.key, summary: "", head: "abc123", onGithub: 0, comments });
+  rpc.reply = name => {
+    if (name === "follow.pr-review") { reads++; return view(); }
+    if (name !== "follow.pr-review-act") return null;
+    if (refuse) { comments = []; throw new Error("The review changed since you looked"); }
+    return { review: view(), sent: { event: "approve", comments: 0, url: null } };
+  };
+  function Box() { const { review, act: send } = useReview(pr); return review ? createElement(ReviewBox, { ctx: { theme: { colors }, compact: false, openLink() {} }, pr, review, act: send, start: "approve", onClose() {} } as never) : null; }
+  const settle = () => act(async () => { await new Promise(res => setTimeout(res, 0)); });
+  const open = async () => { let r!: Rendered; await act(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(Box, null))); }); await settle(); return r; };
+  const field = (r: Rendered) => r.root.findAll(n => n.type === "TextInput" && n.props.accessibilityLabel === "Summary")[0]!;
+  const rows = (r: Rendered) => r.root.findAll(n => n.type === "Pressable" && /^Comment 1: /.test(String(n.props.accessibilityLabel))).length;
+  const submit = async (r: Rendered) => { await act(async () => { r.root.findAll(n => typeof n.props.onPress === "function" && n.props.title === "Submit")[0]!.props.onPress({}); }); await settle(); };
+  try {
+    let r = await open(); assert.deepEqual([rows(r), reads], [1, 1]);
+    // Submit by the keyboard: the field keeps the focus, so it never blurs.
+    await act(async () => { field(r).props.onChangeText("Two questions."); });
+    await submit(r); assert.deepEqual([rows(r), reads], [0, 2], "the box shows the review as it is now");
+    await act(async () => { r.unmount(); });
+    r = await open(); assert.equal(field(r).props.value, "Two questions.");
+    refuse = false; await submit(r); await act(async () => { r.unmount(); });
+    r = await open(); assert.equal(field(r).props.value, "", "sent, so it doesn't come back"); await act(async () => { r.unmount(); });
+  } finally { rpc.reply = was; }
+});

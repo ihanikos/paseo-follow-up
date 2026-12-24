@@ -4,14 +4,12 @@ import { useRoutedRpc } from "./fleet";
 import { assistantChoice, assistantRpc } from "./assistant-host";
 import { settingsCopies } from "./settings-copies";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
-import { textNow } from "./i18n";
 import { prBatchRpc, prInboxRpc, prReviewActRpc, prReviewRpc, prSeenRpc, setPrSectionsRpc } from "../shared/contracts";
 import { errorText } from "../shared/errors";
 import { mergeInboxViews, mergedBoot, splitByOwner } from "../shared/prs-fleet";
 import { prKey } from "../shared/pr-inbox";
 import type { SidebarHost } from "../shared/sidebar-hosts";
 import type { PrInboxView } from "../shared/pr-inbox";
-import type { ReviewView } from "../shared/pr-review";
 
 /**
  * one-pull-requests-page-over-every-host. With Follow-up on two hosts or more the Pull requests page reads every host's
@@ -34,7 +32,7 @@ export type PrsFleet = {
   seen(input: { key: string; updatedAt: number }): Promise<{ ok: boolean }>;
   saveSections(input: unknown): Promise<unknown>;
   /** The client of the host a PR's actions and pane reads go to. */
-  rpcForKey(key: string, down?: Down): PluginClientContext["rpc"];
+  rpcForKey(key: string): PluginClientContext["rpc"];
   /** The host whose workspace tracks a PR, by that workspace's id (Open workspace opens it there); null when unknown. */
   hostOfWorkspace(workspaceId: string): string | null;
 };
@@ -80,8 +78,7 @@ export function createPrsFleet(copies: readonly PrsCopy[], lead: () => string | 
     },
     // The page's sections are the Assistant's host's (one-host since invariant 481's table).
     saveSections: input => call(copyOf(leadId()))(setPrSectionsRpc, input),
-    // A PR the lists don't hold (a merged one, a link to one) still goes to the host whose workspace tracks it.
-    rpcForKey: (key, down) => owners[key] ? copyOf(owners[key]).rpc : prOwnerRpc(key, down) ?? copyOf(leadId()).rpc,
+    rpcForKey: key => copyOf(owners[key] ?? leadId()).rpc,
     hostOfWorkspace: id => workspaceHosts.get(id) ?? null,
   };
 }
@@ -117,12 +114,10 @@ export function prOwnerRpc(key: string, down: Down = NONE_DOWN): PluginClientCon
   const up = copies.filter(c => c.rpc && !down.has(c.knownHost() ?? "")), tracking = up.filter(c => c.tracksPr?.(key));
   return (tracking.find(c => !!lead && c.knownHost() === lead) ?? tracking[0])?.rpc ?? (lead && down.has(lead) ? up[0]?.rpc ?? null : assistantRpc());
 }
-/** The calls about a review not sent yet, which only the host it was written on has. Every other call about a PR stores
- * nothing on a host, so any host that is up can take it. */
+/** The calls about a review not sent yet. It is kept on the host it was written on, so these go where they always went: the
+ * merged page's owner, else this copy's own host. Moving them with the PR's owner would lose sight of written comments. */
 const ON_DRAFTS: ReadonlySet<string> = new Set([prReviewRpc.name, prReviewActRpc.name]);
 type Rpc = PluginClientContext["rpc"];
-/** The host whose unsent review this client last showed for a PR (null: this copy's own). Its review calls stay there. */
-const holders = new Map<string, Rpc | null>();
 /** Paseo's own errors for a call its host never got. One that was sent and lost its answer may have been done: not this. */
 const notSent = (error: unknown) => { const e = error as { code?: unknown; outcome?: unknown } | null; return e?.outcome !== "unknown" && (e?.code === "DAEMON_CONNECTION_LOST" || /^(Paseo host is disconnected|Transport not connected)/.test(errorText(error))); };
 /** The hosts Paseo says it can't reach now. */
@@ -137,7 +132,7 @@ const useDownHosts = (): { current: Down } => {
 /**
  * The fleet's routed `useRpc` (fleet-sources-route-to-the-owner), sent to the PR's owner over several hosts: inputs that
  * name a PR `key`, or every input when the caller says which PR it is about (`forKey`: an image in its words). A host that
- * never got the call is replaced by this copy's own, except for a review it holds: that one fails and says why.
+ * never got the call is replaced by this copy's own.
  */
 export function usePrRpc<C extends Parameters<typeof useRoutedRpc>[0]>(contract: C, forKey?: string): ReturnType<typeof useRoutedRpc<RpcIn<C>, RpcOut<C>>> {
   const plain = useRoutedRpc(contract) as unknown as (input: unknown) => Promise<unknown>;
@@ -145,24 +140,11 @@ export function usePrRpc<C extends Parameters<typeof useRoutedRpc>[0]>(contract:
   return useCallback(async (input: unknown) => {
     const key = forKey ?? (input as { key?: unknown } | null)?.key;
     if (typeof key !== "string") return plain(input);
-    const ask = (rpc: Rpc | null) => rpc ? (rpc as unknown as Call)<unknown, unknown>(contract, input) : plain(input);
-    const drafts = ON_DRAFTS.has((contract as { name: string }).name);
-    let held = drafts && holders.has(key), at = held ? holders.get(key)! : null, out: unknown;
-    if (held) try { out = await ask(at); } catch (error) {
-      if (notSent(error)) throw new Error(textNow()("prs.beside.offline"));
-      // Its copy was updated since: the new one is found as any PR's host is.
-      if (!/^Plugin has stopped/.test(errorText(error))) throw error;
-      held = false;
-    }
-    if (!held) {
-      at = fleet ? fleet.rpcForKey(key, down.current) : prOwnerRpc(key, down.current);
-      try { out = await ask(at); } catch (error) { if (!at || !notSent(error)) throw error; out = await ask(at = null); }
-    }
-    if (drafts) {
-      const review = ((out as { review?: ReviewView } | null)?.review ?? out) as ReviewView | null;
-      if (review?.comments?.length || review?.summary) holders.set(key, at); else holders.delete(key);
-    }
-    return out;
+    const ask = (rpc: Rpc) => (rpc as unknown as Call)<unknown, unknown>(contract, input);
+    if (ON_DRAFTS.has((contract as { name: string }).name)) return fleet ? ask(fleet.rpcForKey(key)) : plain(input);
+    // The merged page's lists don't hold every PR (a merged one, a link to one), so the workspace that tracks it goes first.
+    const at = prOwnerRpc(key, down.current) ?? fleet?.rpcForKey(key);
+    return at ? ask(at).catch(error => { if (notSent(error)) return plain(input); throw error; }) : plain(input);
   }, [fleet, plain, contract, forKey, down]) as never;
 }
 type RpcIn<C> = C extends { input: infer I } ? I extends import("zod").ZodType ? I : never : never;

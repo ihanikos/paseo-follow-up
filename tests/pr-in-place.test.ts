@@ -197,9 +197,9 @@ test("a PR's details and comments go to the host whose workspace tracks it, else
       await press(named(r.root, /The limit on the usage page/), "the link row");
       assert.ok(calls.includes(`harbor:${prDetailRpc.name}:example/app#215`), `one nobody tracks goes to the Assistant's host: ${calls.join()}`);
     });
-    // Every read and write about a PR, comments and reviews among them, takes the same way from any surface.
+    // Every read and write that stores nothing on a host takes the same way from any surface.
     const { usePrRpc } = await import("../client/prs-fleet");
-    const about = [prThreadRpc, prReviewRpc, prReviewActRpc, prPatchRpc, prImageRpc];
+    const about = [prThreadRpc, prPatchRpc, prImageRpc];
     const sends: ((i: unknown) => unknown)[] = [];
     function Calls() { for (const [i, c] of about.entries()) sends[i] = usePrRpc(c as never, c === prImageRpc ? "example/app#142" : undefined) as never; return null; }
     await act(async () => { create(createElement(Calls, null)); });
@@ -223,7 +223,7 @@ async function threeHosts(run: (t: { calls: string[]; down: Set<string>; known: 
     const review = { key: "", summary: "", head: "", onGithub: 0, comments: drafts[host]!.map(id => ({ id })) };
     return contract.name === prReviewRpc.name ? review : contract.name === prReviewActRpc.name ? { review } : { from: host };
   };
-  const copies = ["harbor", "kiln", "slate"].map(host => ({ workspaceIds: () => [], subscribe: () => () => undefined, knownHost: () => known.has(host) ? host : null, open: () => undefined, tracksPr: (k: string) => host === "kiln" && tracked.on && k === "example/app#142", rpc: answer(host) }));
+  const copies = ["harbor", "kiln", "slate"].map(host => ({ host, workspaceIds: () => [], subscribe: () => () => undefined, knownHost: () => known.has(host) ? host : null, open: () => undefined, tracksPr: (k: string) => host === "kiln" && tracked.on && k === "example/app#142", rpc: answer(host) }));
   const registered = copies.map(c => registerSettingsCopy(c as never)), reply = rpc.reply;
   const here = answer("slate"); rpc.reply = (name: string, input: object) => here({ name }, input);
   assistantRpc();
@@ -233,16 +233,15 @@ async function threeHosts(run: (t: { calls: string[]; down: Set<string>; known: 
   const mount = async (merged: boolean) => {
     refHost.set({ hosts: ["harbor", "kiln", "slate"].map(serverId => ({ serverId, label: serverId, status: down.has(serverId) ? "offline" : "online" })), workspaces: [], titles: {} });
     // The merged page lists only hosts that are up.
-    const fleet = merged ? createPrsFleet(["harbor", "kiln", "slate"].filter(h => !down.has(h)).map(h => ({ hostId: h, rpc: answer(h) as never })), () => "harbor") : null;
+    const fleet = merged ? createPrsFleet(["harbor", "kiln", "slate"].filter(h => !down.has(h)).map(h => ({ hostId: h, rpc: copies.find(c => c.knownHost() === h || c.host === h)!.rpc as never })), () => "harbor") : null;
     await fleet?.read({});
     await act(async () => { create(createElement(PrsFleetRouter, { fleet, children: createElement(Calls, null) })); });
   };
   try { await run({ calls, down, known, drafts, tracked, error, mount, send: (c, input = {}) => sends.get(c.name)!(c === prImageRpc ? { url: "https://example.com/a.png" } : { key: "example/app#142", ...input }) }); }
   finally { rpc.reply = reply; registered.forEach(r => r.remove()); resetAssistantHost(); refHost.set({ hosts: [], workspaces: [], titles: {} }); choose(true); }
 }
-const OFFLINE = { message: "Your unsent review is on a host that's offline. Try again when it's back." };
 
-test("every call about a PR is answered while any host is up, and only an unsent review waits for the host it is on", async () => {
+test("every call about a PR is answered while any host is up, and an unsent review is where main has it", async () => {
   // On main the panel, a sheet and a preview ask the host the developer looks at (slate, up in every row), and the merged
   // page a host it lists (all up): each of these calls works there in every row, so each has to work here.
   const free = [prDetailRpc, prPatchRpc, prImageRpc, prThreadRpc];
@@ -257,30 +256,25 @@ test("every call about a PR is answered while any host is up, and only an unsent
       const preferred = tracked && ownerUp ? "kiln" : leadUp ? "harbor" : null;
       const at = async (c: { name: string }, input?: object) => { t.calls.length = 0; await t.send(c, input); assert.equal(t.calls.length, 1, `${row}: once`); return t.calls[0]!.split(":")[0]!; };
       for (const c of free) { const host = await at(c, { action: "reply" }); if (placed && preferred) assert.equal(host, preferred, `${row}: ${c.name}`); else assert.ok(!t.down.has(host), `${row}: ${c.name}`); }
-      // A review with nothing kept anywhere: any host that is up takes it, the same for its read and its Submit.
-      const first = await at(prReviewRpc); assert.ok(!t.down.has(first), row);
-      assert.equal(await at(prReviewActRpc, { op: "submit", event: "approve" }), first, row);
-      // Its comments are on the host that took it. That one goes: nothing about the review goes to another host, until it is back.
-      t.drafts[first] = ["c1"]; await t.send(prReviewRpc); t.down.add(first); await t.mount(merged);
-      t.calls.length = 0;
-      for (const [c, input] of [[prReviewRpc, {}], [prReviewActRpc, { op: "add" }], [prReviewActRpc, { op: "submit", event: "approve" }]] as const) await assert.rejects(t.send(c, input), OFFLINE, row);
-      assert.deepEqual(t.calls, [], row);
-      if (first !== "slate") { const host = await at(prThreadRpc, { action: "resolve" }); assert.ok(!t.down.has(host), `${row}: a reply stores nothing, so it goes`); }
-      t.down.delete(first); await t.mount(merged);
-      assert.equal(await at(prReviewActRpc, { op: "submit", event: "approve" }), first, row);
-      assert.deepEqual(t.drafts[first], [], row);
+      // Main: the merged page's owner (the tracking host it lists, else the Assistant's, else the first), elsewhere the view's own host.
+      const main = !merged ? "slate" : preferred ?? (ownerUp ? "kiln" : "slate");
+      assert.equal(await at(prReviewRpc), main, row);
+      for (const op of ["add", "summary", "submit"]) assert.equal(await at(prReviewActRpc, { op, event: "approve" }), main, `${row}: ${op}`);
     });
   assert.equal(rows, 64);
 });
 
-test("a review is sent from the host its comments are on, also once another host's workspace tracks the PR", async () => {
-  await threeHosts(async t => {
-    t.tracked.on = false; t.drafts.harbor = ["c1"]; await t.mount(false);
-    await t.send(prReviewRpc);
-    t.tracked.on = true; t.calls.length = 0;
-    await t.send(prReviewActRpc, { op: "submit", event: "approve" });
-    assert.deepEqual(t.calls, [`harbor:${prReviewActRpc.name}`]);
-    await t.send(prReviewRpc); assert.equal(t.calls.at(-1), `kiln:${prReviewRpc.name}`, "sent, nothing holds it there");
+test("comments written in a view stay in its box and go with its review, whichever host tracks the PR and after a reload", async () => {
+  for (const setting of [true, false]) for (const before of [true, false]) for (const down of [[], ["kiln"], ["harbor", "kiln"]]) await threeHosts(async t => {
+    // Written before this version, or before the change below: they are on the view's own host.
+    choose(setting); t.drafts.slate = ["c1", "c2"]; t.tracked.on = before; await t.mount(false);
+    const shown = async () => ((await t.send(prReviewRpc)) as { comments: { id: string }[] }).comments.map(c => c.id);
+    assert.deepEqual(await shown(), ["c1", "c2"]);
+    // Another workspace tracks the PR, hosts come and go, the app loads anew.
+    t.tracked.on = !before; for (const h of down) t.down.add(h); await t.mount(false);
+    assert.deepEqual(await shown(), ["c1", "c2"]);
+    t.calls.length = 0; await t.send(prReviewActRpc, { op: "submit", event: "approve", shown: ["c1", "c2"] });
+    assert.deepEqual(t.calls, [`slate:${prReviewActRpc.name}`]); assert.deepEqual(t.drafts.slate, []);
   });
 });
 
@@ -293,12 +287,6 @@ test("a call that may have been done is not made twice, and a host's own answer 
       if (again) await t.send(prThreadRpc, { action: "reply" }); else await assert.rejects(t.send(prThreadRpc, { action: "reply" }), { message: of().message });
       assert.equal(t.calls.length, again ? 1 : 0, of().message);
     }
-    // A host's Follow-up was updated: its old copy is gone, and the review is read through the new one.
-    t.down.clear(); t.drafts.kiln = ["c1"]; await t.send(prReviewRpc);
-    let old = true; const host = t.error.of; t.error.of = () => { if (old) { old = false; t.down.clear(); return new Error("Plugin has stopped"); } return host("kiln"); };
-    t.down.add("kiln"); t.calls.length = 0; await t.send(prReviewRpc);
-    assert.deepEqual(t.calls, [`kiln:${prReviewRpc.name}`]);
-    t.drafts.kiln = []; await t.send(prReviewRpc);
   });
 });
 
