@@ -135,10 +135,10 @@ const canSettle = (item: Pick<LinkedItem, "url" | "byLink" | "origin">, c: { url
   c.strong && !!issueOrg(c.url) && !item.byLink && (!issueOrg(item.url) || issueOrg(item.url) === issueOrg(c.url) || item.origin === "extracted");
 /**
  * The trust rule for a link or key given on purpose: another organization's issue with its key that someone more trusted
- * (manual > registered) linked here stays, and so does one given a link when this is a key alone.
+ * (manual > registered) linked here stays, and as trusted so does one given a link when this is a key alone.
  */
 export const staysOver = (item: Pick<LinkedItem, "key" | "url" | "byLink" | "origin">, input: Pick<ItemInput, "key" | "url" | "byLink" | "origin">): boolean =>
-  !mayBeSame(item, input) && (TRUST[input.origin] < TRUST[item.origin] || !!item.byLink && !input.byLink);
+  !mayBeSame(item, input) && (TRUST[input.origin] < TRUST[item.origin] || TRUST[input.origin] === TRUST[item.origin] && !!item.byLink && !input.byLink);
 /**
  * What waits for Linear with this key and is in its way. "outranked": someone more trusted linked the key, or another
  * organization's issue, and until Linear answers nothing says this link is about theirs. "behind": a key alone is the
@@ -175,16 +175,18 @@ export type UpsertResult = { ok: true; item: LinkedItem; created: boolean } | { 
  */
 export function upsertItem(ws: WorkspaceLinks, input: ItemInput, now: number): UpsertResult {
   const at = new Date(now).toISOString();
-  if (input.origin === "manual") ws.excluded = ws.excluded.filter(e => !keepsOut(e, stated(input)));
-  else if (ws.excluded.some(e => keepsOut(e, stated(input)))) return { ok: false, reason: "excluded" };
+  // The developer's takes a removal back, once nothing refuses it: what is refused changes nothing.
+  const excluded = ws.excluded.filter(e => !keepsOut(e, stated(input)));
+  if (input.origin !== "manual" && excluded.length < ws.excluded.length) return { ok: false, reason: "excluded" };
   const prior = ws.items.find(i => i.key === input.key);
   if (prior) {
     const other = !mayBeSame(prior, input);
     if (other) {
       if (input.origin === "extracted" ? !canSettle(prior, { url: input.url, strong: !!input.byLink }) : staysOver(prior, input)) return { ok: false, reason: "other" };
       prior.title = prior.status = prior.statusTone = prior.checkedAt = prior.by = prior.why = null;
-      prior.origin = input.origin; prior.firstSeen = at;
+      prior.origin = input.origin; prior.firstSeen = at; delete prior.byLink;
     }
+    ws.excluded = excluded;
     const upgrade = TRUST[input.origin] > TRUST[prior.origin];
     if (input.url && input.byLink) prior.byLink = true;
     prior.url = input.url ?? prior.url;
@@ -206,7 +208,7 @@ export function upsertItem(ws: WorkspaceLinks, input: ItemInput, now: number): U
     key: input.key, kind: input.kind, url: input.url, title: input.title?.slice(0, 200) ?? null, status: input.status ?? null, statusTone: input.statusTone ?? null,
     origin: input.origin, by: input.by ?? null, why: input.why?.slice(0, 140) ?? null, firstSeen: at, lastSeen: at, checkedAt: input.checkedAt ?? null, ...(input.url && input.byLink ? { byLink: true } : {}),
   });
-  ws.items.push(item);
+  ws.items.push(item); ws.excluded = excluded;
   settleItem(ws, input.key);
   return { ok: true, item, created: true };
 }
@@ -225,8 +227,8 @@ export function excludeItem(ws: WorkspaceLinks, key: string, by: string, reason:
   // Named by its key: whose issue goes is what the links on it say, when they agree.
   const gone = [...removed ? [stated(removed)] : [], ...asked];
   if (!url && gone.every(g => issueOrg(g.url) === issueOrg(gone[0]!.url))) url = gone[0]?.url ?? null;
-  // Kept once, unless what is removed now is an issue the earlier removals of this key don't keep out.
-  if (!isExcluded(ws.excluded, key, url)) ws.excluded.push({ key, at, by, reason: reason?.slice(0, 200) ?? null, item: removed, ...(url ? { url } : {}), ...(asked.length ? { asked } : {}) });
+  // Kept once, unless what is removed now is an issue the earlier removals of this key don't keep out, or waited (Undo brings that back).
+  if (asked.length || !isExcluded(ws.excluded, key, url)) ws.excluded.push({ key, at, by, reason: reason?.slice(0, 200) ?? null, item: removed, ...(url ? { url } : {}), ...(asked.length ? { asked } : {}) });
   if (ws.excluded.length > LIMITS.excluded) ws.excluded.splice(0, ws.excluded.length - LIMITS.excluded);
   return removed;
 }
@@ -296,14 +298,13 @@ export function noteCandidate(file: LinkedFile, workspaceId: string, raw: string
 
 /**
  * A link or key given on purpose that Linear couldn't confirm just now waits its turn, over anything only seen. Null when
- * it does, else why not. The developer's takes a removal back at once, as adding it would.
+ * it does, else why not. A removal the developer's takes back stands until it is linked: Linear may still refuse it.
  */
 export function noteAsked(ws: WorkspaceLinks, q: Omit<Asked, "retryAt" | "failures">): "excluded" | "cap" | "other" | "waiting" | "full" | null {
   const waiting = ws.asked ?? [], item = ws.items.find(i => i.key === q.key);
   if (item && staysOver(item, { ...q, byLink: !!q.url })) return "other";
   if (waitsOn(waiting, q) === "outranked") return "waiting";
-  if (q.origin === "manual") ws.excluded = ws.excluded.filter(e => !keepsOut(e, q));
-  else if (ws.excluded.some(e => keepsOut(e, q))) return "excluded";
+  if (q.origin !== "manual" && ws.excluded.some(e => keepsOut(e, q))) return "excluded";
   if (!item && ws.items.length >= LIMITS.items && !ws.items.some(i => i.origin === "extracted")) return "cap";
   const last = waiting.findLast(a => a.key === q.key), rest = last && last.origin === q.origin && last.url === q.url ? waiting.filter(a => a !== last) : waiting;
   if (rest.length >= LIMITS.candidates) return "full";
