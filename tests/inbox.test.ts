@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pickBrief } from "../shared/brief";
+import { briefViolations } from "../shared/status-invariants";
 import { wakeLabel, compareNeeds, displayReason, newEntry, nextAfter, quietFinish, reduce, replay, rowTitle, sectionRows, StaleSignOff, stateOf, type Entry, type InboxEvent, type InboxRow } from "../shared/inbox";
 import { classify, fileSources, latestPrompt, type Sources } from "../server/inbox-classifier";
 import { followUpEvents, Inbox, REVISION, type AgentInfo, type BriefHost, type Directory, type GuardPause } from "../server/inbox";
@@ -980,7 +981,7 @@ test("D3: a delegated child that moved on drops only the finish of its older ask
     assert.deepEqual(reduce(both, finish({ moved: true }), at(3)).needs, { reasons: flagged.needs!.reasons, since: at(1) }, `${reason} beside the ask`);
   }
 });
-test("D3: a delegated child that moved on leaves no finish and closes its card", async t => {
+test("D3: a delegated child that moved on leaves no finish and closes its card, unless the card links an open question", async t => {
   const edit = [{ type: "tool_call", name: "Edit", status: "completed", detail: { type: "edit", filePath: "a.ts" } }];
   for (const parent of ["local", "remote"]) for (const questionIds of [[], ["Q1"]]) await t.test(`${parent}, ${questionIds.length} questions`, async () => {
     let now = Date.parse(at(1));
@@ -991,7 +992,8 @@ test("D3: a delegated child that moved on leaves no finish and closes its card",
       await mark(inbox);
       for (const turn of ["t1", "t2", "t3"]) { await inbox.turnEnded(child, { kind: "completed" }, turn); now += 60_000; }
       const e = (await inbox.store.snapshot()).entries.child;
-      assert.deepEqual([needs(e), e.brief!.state, e.brief!.outcome], [[], "superseded", "The agent kept going"]);
+      assert.deepEqual([needs(e), e.brief!.state, e.brief!.outcome], questionIds.length ? [["finished"], "open", null] : [[], "superseded", "The agent kept going"]);
+      assert.deepEqual(briefViolations(e.brief!, new Set(questionIds)), []);
     } finally { await done(); }
   });
 });
@@ -1045,11 +1047,11 @@ test("D3: a delegated child that moved on closes only its own standing ask, and 
 });
 test("R2: a card that closes after a later turn began ends the hooks' notes about it, and an open card keeps them", async t => {
   const edit = [{ type: "tool_call", name: "Edit", status: "completed", detail: { type: "edit", filePath: "a.ts" } }];
-  for (const [name, delegated, questionIds] of [["a child moved on", true, []], ["a child with a stored question moved on", true, ["Q1"]], ["an answer recorded", false, []]] as const) await t.test(name, async () => {
+  for (const [name, delegated, questionIds] of [["a child moved on", true, []], ["a child's stored question answered", true, ["Q1"]], ["an answer recorded", false, []]] as const) await t.test(name, async () => {
     const notes: Record<string, string[]> = {}, chat: string[] = [], settled: string[] = [];
     let now = Date.parse(at(1)), stated = true;
     const child = agent({ ...childEvent, ...delegated ? {} : { parentAgentId: null } });
-    const briefs: BriefHost = { sink: async (_id, b) => { chat.push(b.state); }, pr: async () => null, asks: async (id, ids) => { notes[id] = [...ids]; }, settled: async (_id, b) => { settled.push(b.id); },
+    const briefs: BriefHost = { sink: async (_id, b) => { chat.push(b.state); }, pr: async () => null, workspaceId: async () => childEvent.workspaceId, asks: async (id, ids) => { notes[id] = [...ids]; }, settled: async (_id, b) => { settled.push(b.id); },
       call: async () => stated ? { at: now, turnId: "t1", call: { kind: "action", ask: "Confirm the staging deployment" }, questionIds: [...questionIds] } : null };
     const { inbox, done } = await service([agent({ id: "parent" }), child], { briefs, now: () => now, directory: { turnItems: async () => edit } });
     try {
@@ -1061,7 +1063,12 @@ test("R2: a card that closes after a later turn began ends the hooks' notes abou
       const asks = questionIds.length ? ["Q1"] : ["card"];
       assert.deepEqual([notes.child, chat], [asks, ["open"]], "its ask is still open");
       if (delegated) await inbox.turnEnded(child, { kind: "completed" }, "t2");
-      else await inbox.recordReply("child");
+      if (questionIds.length) {
+        assert.deepEqual(notes.child, asks, "its question is still open");
+        await inbox.questionsChanged([{ id: childEvent.workspaceId, questions: [{ id: "Q1", answer: { choice: "A", at: at(2) } } as never] }]);
+        assert.deepEqual(needs((await inbox.store.snapshot()).entries.child), []);
+      }
+      if (!delegated) await inbox.recordReply("child");
       const { brief } = (await inbox.store.snapshot()).entries.child;
       assert.notEqual(brief!.state, "open");
       assert.deepEqual([notes.child, chat, settled], [[], ["open"], []], "no chat row after the later turn, and its questions stay");
@@ -1117,6 +1124,59 @@ test("D3: a parent's archived row opens again only when its child raises somethi
       await run(inbox, child, pauses);
       const shown = await rows();
       assert.deepEqual([shown.length, shown[0]![0], shown[0]!.includes(reason)], [1, "main", true]);
+    } finally { await done(); }
+  });
+});
+test("D3: a subagent's alert goes past an archived row between it and its root, and opens only the root's", async t => {
+  const reasons = { failure: "error", crash: "error", permission: "permission", pause: "paused" } as const;
+  for (const [kind, reason] of Object.entries(reasons)) await t.test(kind, async () => {
+    const agents = [agent({ id: "main" }), agent({ id: "mid", parentAgentId: "main" }), agent({ id: "leaf", parentAgentId: "mid" })], leaf = agents[2], pauses: GuardPause[] = [];
+    const { inbox, rows, done } = await unlisted(agents, { pauses });
+    try {
+      await inbox.apply(["main", "mid"].map(agentId => ({ agentId, event: { type: "crash", detail: "Old failure" } as const })));
+      await inbox.workspaceArchived("w1");
+      await inbox.turnStarted(leaf, "t1");
+      if (kind === "failure") await inbox.turnEnded(leaf, failure, "t1");
+      else if (kind === "crash") await inbox.closed(leaf);
+      else if (kind === "permission") await inbox.permissionRequested(leaf, { id: "q", title: "Push?" });
+      else { pauses.push({ id: "x", agentId: "leaf", turnId: "t1", phase: "attention", dismissed: false } as unknown as GuardPause); await inbox.observeGuard(); }
+      const { entries } = await inbox.store.snapshot();
+      assert.deepEqual([!!entries.main.goneAt, needs(entries.main).includes(reason), !!entries.mid.goneAt], [false, true, true]);
+      assert.deepEqual((await rows()).map(r => r[0]), ["main"]);
+    } finally { await done(); }
+  });
+});
+test("D3: a parent's archived row stays archived when its child's prompt was answered while its card was built, or Paseo archives the parent meanwhile", async t => {
+  for (const [name, archives] of [["answered", false], ["archived during a crash", true], ["archived while a crash looks up the child", true]] as const) await t.test(name, async () => {
+    const main = agent({ id: "main" }), child = agent({ id: "child", parentAgentId: "main" });
+    let during: (() => Promise<void>) | null = null;
+    const now = async () => { const run = during; during = null; await run?.(); };
+    const { inbox, archive, done } = await unlisted([main, child], { briefs: { sink: async () => {}, pr: async () => null, call: async () => null, workspaceId: async () => { await now(); return "w1"; } },
+      directory: { agent: async (id, purpose) => { if (name.endsWith("the child") && id === "child" && purpose === "parent") await now(); return [main, child].find(a => a.id === id) ?? null; } } });
+    try {
+      await inbox.apply([{ agentId: "main", event: { type: "reconcile", detail: "Finished" } }]);
+      if (!archives) await inbox.workspaceArchived("w1");
+      await inbox.turnStarted(child, "t1");
+      during = archives ? () => archive("main") : () => inbox.permissionResolved(child, "p");
+      if (archives) await inbox.closed(child); else await inbox.permissionRequested(child, { id: "p", title: "Push?" });
+      const e = (await inbox.store.snapshot()).entries.main;
+      assert.deepEqual([during, !!e.goneAt, needs(e)], [null, true, ["finished"]]);
+    } finally { await done(); }
+  });
+});
+test("D3: a subagent's end clears what its missed start would have, and keeps an open ask", async t => {
+  const cards = { "an error card without its flag": [{ error: { message: "Failed" } }, false, "superseded"], "a pause card without its flag": [{ paused: { note: null, resetsAt: null } }, false, "superseded"],
+    "a finish that stated no ask": [{}, true, "superseded"], "an open ask": [{ agent: { kind: "action", ask: "Confirm the staging deployment" } }, true, "open"] } as const;
+  for (const [name, [sources, flagged, state]] of Object.entries(cards)) for (const outcome of [{ kind: "completed" } as const, failure]) await t.test(`${name}, ${outcome.kind}`, async () => {
+    const sub = agent({ id: "sub", parentAgentId: "main" });
+    const { inbox, done } = await unlisted([agent({ id: "main" }), sub], { briefs: { sink: async () => {}, pr: async () => null, call: async () => null } });
+    try {
+      await inbox.apply([{ agentId: "sub", event: { type: "reconcile", detail: "Finished" }, brief: (_prev, next) => ({ type: "create", id: "b", turnId: null, content: pickBrief(sources as never), flagged: true, seq: next.seq, questionIds: [], workspaceId: "w1" }) }]);
+      if (!flagged) await inbox.store.mutate(s => { s.entries.sub.needs = null; });
+      await inbox.turnEnded(sub, outcome, "t1");
+      const { sub: e, main } = (await inbox.store.snapshot()).entries;
+      if (state === "open") { assert.equal(needs(e).includes("finished"), true); if (outcome.kind === "completed") assert.deepEqual([e.brief!.id, e.brief!.state], ["b", "open"]); }
+      else assert.deepEqual([needs(e), e.brief!.state, main ? needs(main) : []], [[], state, outcome.kind === "failed" ? ["error"] : []]);
     } finally { await done(); }
   });
 });
@@ -1263,6 +1323,30 @@ test("D3: a prompt asked again under the same id while Follow-up checks for its 
     asks.pendingPermissionIds = []; now += 31_000;
     await inbox.reconcilePermissions();
     assert.deepEqual([await rows(), inbox.pendingPermissions()], [[], []], "answered now");
+  } finally { await done(); }
+});
+test("D3: a prompt asked again while its earlier answer is cleared is still remembered", async () => {
+  const sub = agent({ id: "sub", parentAgentId: "main", pendingPermissionIds: [] });
+  const { inbox, done } = await unlisted([agent({ id: "main" }), sub]);
+  try {
+    await inbox.permissionRequested(sub, { id: "p", title: "Push?" });
+    const snapshot = inbox.store.snapshot.bind(inbox.store);
+    let cleared = false;
+    inbox.store.snapshot = async () => {
+      const state = await snapshot();
+      if (!cleared && !state.entries.main?.needs) { cleared = true; await inbox.permissionRequested(sub, { id: "p", title: "Push again?" }); }
+      return state;
+    };
+    await inbox.permissionResolved(sub, "p");
+    inbox.store.snapshot = snapshot;
+    assert.deepEqual([cleared, needs((await snapshot()).entries.main), inbox.pendingPermissions()], [true, ["permission"], ["main"]]);
+  } finally { await done(); }
+});
+test("D3: the list rolls a helper's child up as its turns do, also when Paseo's list has the helper", async () => {
+  const { inbox, done } = await service([agent({ id: "helper", background: true }), agent({ id: "leaf", parentAgentId: "helper", status: "running" })]);
+  try {
+    await mark(inbox); await inbox.refreshDirectory();
+    assert.deepEqual([(await inbox.list()).rows.some(r => r.agentId === "leaf"), (await inbox.root({ id: "leaf", workspaceId: "w1", parentAgentId: "helper" })).rootId], [true, "leaf"]);
   } finally { await done(); }
 });
 test("D3: a prompt asked again while Follow-up reads Paseo's list is still remembered", async () => {

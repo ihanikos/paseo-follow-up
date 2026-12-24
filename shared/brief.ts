@@ -607,7 +607,7 @@ export function briefStep(prev: Brief | null, event: BriefEvent, now: string): {
         const b = collapse(prev, "superseded", asked ? RESOLVED.reviewersRequested : RESOLVED.factEnded); return { brief: b, appends: [b] };
       }
     case "moved_on":
-      if (prev?.state !== "open") return keep;
+      if (prev?.state !== "open" || prev.questionIds.length) return keep;
       { const b = collapse(prev, "superseded", "The agent kept going"); return { brief: b, appends: [b] }; }
     case "ask_ended": {
       if (prev?.state !== "open" || prev.id !== event.briefId || prev.questionIds.length) return keep;

@@ -416,9 +416,9 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
         }
         if (!e.enable_finish_flags) break;
         // A delegated child's finish is its parent's to read, and one that moved on takes the finish of its older ask
-        // along. A stored question the ask named stays open on its own.
+        // along, unless that ask still waits on a stored question: only its answer closes such a card (brief-follows-questions).
         if (event.delegated && !event.hasAsk && !e.lastTomMessageAt) {
-          if (event.moved) { e.needs = withoutReasons(e.needs, ["finished"]); if (!e.needs) e.snooze = null; }
+          if (event.moved && !(e.brief?.state === "open" && e.brief.questionIds.length)) { e.needs = withoutReasons(e.needs, ["finished"]); if (!e.needs) e.snooze = null; }
           break;
         }
         flag("finished", event.detail, "finished");

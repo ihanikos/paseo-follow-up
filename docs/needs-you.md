@@ -74,7 +74,8 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   and sends no event, so the agent's own activity reopens the row (the `reopen` event, whatever the archive's age; a
   flag from before a 7-day keep that ran out goes): a turn start, a turn end once Paseo shows the agent unarchived (a
   turn the archive itself ended leaves it archived), a `needs_you` call, and the engine reopening the workspace. A
-  subagent that raises an alert on it (a failure, a pause, a crash, a permission) reopens its parent's row too.
+  subagent's alert on its parent (a failure, a pause, a crash, a permission) reopens the parent's row too, unless Paseo
+  has the parent archived.
   `needs_you` from a workspace Paseo still has archived records the ask, reopens the row so the brief reaches Needs
   you, and says so in its `note` (`ARCHIVED_NEEDS_YOU_NOTE`).
 - **Briefs from closed agents** (`flagFate`, invariant `briefs-from-closed-agents`). Home decides at render, from facts
@@ -148,8 +149,9 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
     child's asks, failures and permissions show on the child, and its routine finishes stay quiet: they are the helper's
     to read.
   - **An old ask gives way** as a plain agent's does: the child's next turn that changed something and called no
-    `needs_you` ends it ("The agent kept going"), an ask put off with Later too. No finish is flagged in its place: the
-    parent reads that one. Only a child the developer has written to gets a finish flag: Home leaves it out of Needs you
+    `needs_you` ends it ("The agent kept going"), an ask put off with Later too. A card that links a stored question
+    stays until that question is answered or closed, or the developer closes the card (`brief-follows-questions`). No
+    finish is flagged in its place: the parent reads that one. Only a child the developer has written to gets a finish flag: Home leaves it out of Needs you
     (`quietFinish`) but shows it in Later when it is put off, and the child's pill and its workspace's update show it. A
     turn that changed nothing, or one that ends in `done`, keeps an ask the developer hasn't answered (F7). What Paseo
     itself writes in a turn (a background job's end, another agent's message, a schedule) changes nothing
