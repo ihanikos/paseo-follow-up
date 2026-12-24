@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { finishedTask } from "./finished";
 import { obligationSchema, prObjectSchema, idSchema, textSchema, type Obligation, type State, type Workspace } from "./model";
-import { isExcluded, workspaceLinksSchema, type LinkedFile, type WorkspaceLinks } from "./linked";
+import { isExcluded, settleItem, workspaceLinksSchema, type LinkedFile, type WorkspaceLinks } from "./linked";
 import { specSchema } from "./spec";
 import { lazySchema } from "./lazy-schema";
 
@@ -127,6 +127,7 @@ export function importLinks(linked: LinkedFile, workspaceId: string, bundle: Wor
   const items = bundle.links.items.filter(i => !known.has(i.key));
   const excluded = bundle.links.excluded.filter(e => !isExcluded(here.excluded, e.key, e.url));
   if (items.length || excluded.length) linked.workspaces[workspaceId] = { ...here, items: [...here.items, ...items], excluded: [...here.excluded, ...excluded] };
+  for (const i of items) settleItem(linked.workspaces[workspaceId]!, i.key);
   return items.length;
 }
 

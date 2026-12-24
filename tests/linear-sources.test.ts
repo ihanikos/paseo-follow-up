@@ -30,7 +30,7 @@ import { newRows, rowSource } from "../shared/new-view";
 import { buildDailyMessage, sinceLines } from "../shared/daily-message";
 import { holderOf, issueOrg, issueWorkspaces, sourceHolder, type IssueWorkspaceInput } from "../shared/issue-workspace";
 import { placeNote, settleNotes } from "../shared/compass";
-import { applyCheck, classifyLink, dueChecks, emptyLinkedFile, excludeItem, linkedFileSchema, linkedView, noteCandidate, noteRefs, prIssueLinks, setTeams, upsertItem } from "../shared/linked";
+import { applyCheck, classifyLink, dueChecks, emptyLinkedFile, excludeItem, linkedFileSchema, linkedView, noteCandidate, noteRefs, prIssueLinks, setTeams, unexcludeItem, upsertItem } from "../shared/linked";
 import { itemRef, pasteToAdd } from "../shared/linked-display";
 import { learnedTeams } from "../shared/dispatch";
 import { notStartedFrom, rankPrompt, reasonInputs, stableInputs, workspaceInputs, type RankInputs, type RankWorkstream } from "../shared/ranker";
@@ -2053,4 +2053,149 @@ test("every-linear-server-feeds-the-queue: the Linked sheet's Undo names the ite
   await linked.unlink("ws-1", link("acme-a"), "developer", null); await linked.unlink("ws-1", link("acme-b"), "developer", null);
   assert.equal(await linked.undo("ws-1", link("acme-a")), true);
   assert.deepEqual([(await ws()).items.map(i => i.url), (await ws()).excluded.map(e => issueOrg(e.url))], [[link("acme-a")], ["acme-b"]]);
+});
+
+test("every-linear-server-feeds-the-queue: a kept server the agent reader lists too has its row on, with its own failure, as its issues still show", async t => {
+  const w = await hosts(t, { proxy: BOTH, claude: BOTH });
+  const rows = async () => (await w.sources.view()).sources.filter(s => s.server && BOTH.includes(s.server)).map(s => [s.server, s.on, s.health]);
+  w.is.proxy = "missing"; await w.sources.check(); await w.sweep();
+  assert.deepEqual(await w.kept(), [2, 2, 2]);
+  assert.deepEqual(await rows(), BOTH.map(s => [s, true, "failed"]));
+  await w.sources.set({ on: { "mcp:linear-b": false } }); await w.sources.settled();
+  assert.deepEqual([await w.kept(), (await rows()).map(r => r[1])], [[1, 1, 1], [true, false]]);
+});
+
+test("every-linear-server-feeds-the-queue: one of two connections to an account that is removed while the other can't be read leaves no trace of its own", async t => {
+  const mine = (): Server => ({ viewer: "alice", issues: [{ key: "ENG-1", org: "acme-a", creatorId: "alice" }] });
+  const servers: Record<string, Server> = { "linear-a": mine(), "linear-b": mine() };
+  const host = proxy(servers), { linear, store, time } = await setup(t, host);
+  let off = "", down = false;
+  const reader = Object.assign(Object.create(linear), { servers: async () => { if (down) throw new Error("down"); return linear.servers(); } }) as LinearIssues;
+  const queue = new LinearQueue({ store, linear: reader, clock, now: () => time.now, allowed: async () => s => s !== off });
+  await queue.sweep("morning");
+  const { at } = (await store.read()).sources["linear-a"]!;
+  // linear-a was never read whole under its own name: the removed connection's read of the account is its own now.
+  await store.mutate(f => { f.sources["linear-a"] = { ...f.sources["linear-a"]!, at: null, since: at! }; });
+  host.order = ["linear-a"]; servers["linear-a"]!.fail = true; time.now += H;
+  assert.equal((await queue.sweep("manual")).ok, false);
+  const kept = (await store.read()).sources;
+  assert.deepEqual([Object.keys(kept), kept["linear-a"]!.at], [["linear-a"], at]);
+  down = true; time.now += H; await queue.sweep("manual");
+  assert.deepEqual(Object.keys((await queue.lastSweep())!.sources!), ["linear-a"]);
+  assert.deepEqual(urls(await queue.forRanker()), ["acme-a/ENG-1"]);
+  off = "linear-a"; down = false; servers["linear-a"]!.fail = false;
+  await assert.rejects(queue.forRanker(), SourceOffError, "the last connection off is Linear off");
+});
+
+test("every-linear-server-feeds-the-queue: the only server there is answers for an old snapshot's issues of its own organization alone", async t => {
+  const servers: Record<string, Server> = { "linear-a": { issues: [{ key: "ENG-1", org: "acme-a" }] } };
+  const host = proxy(servers), old = (key: string, org: string) => toQueueIssue(toLinearIssue(raw({ key, org }), true)!);
+  for (const [org, looked, changes] of [["acme-b", [], []], ["acme-a", ["OPS-1"], [["ENG-1", "new", null], ["OPS-1", "left", "gone"]]]] as const) {
+    const { queue, store } = await setup(t, host); host.calls.length = 0;
+    await store.mutate(f => { f.sweeps = [{ at: new Date(TUE - 24 * H).toISOString(), complete: true, pages: 4, issues: { "OPS-1": old("OPS-1", org) } }]; });
+    await queue.sweep("morning");
+    assert.deepEqual(host.calls.filter(c => c.tool === "get_issue").map(c => c.args.id), looked, org);
+    assert.deepEqual(await seen(queue), changes, org);
+    assert.deepEqual(urls(await queue.forRanker()), ["acme-a/ENG-1"]);
+  }
+});
+
+test("every-linear-server-feeds-the-queue: every ref a Nobody's-on-it row can have is one its Remove takes", async () => {
+  const s = (key: string, url: string | null) => ({ note: "n", key, title: "t", titled: true, url, urgent: true, reason: "r", source: "s", until: "2026-12-30", at: "2026-12-01T00:00:00Z", why: "w" });
+  const rows = nobodyNeeds([], [s("ENG-42", link("acme-b")), s("OPS-1", null), s("ACME/APP#42", "https://github.com/acme/app/issues/42"), s("GROUP/SUB/REPO!7", null)]);
+  for (const issue of rows.flatMap(r => [r.key, r.ref!])) {
+    assert.ok(dismissRpc.input.safeParse({ issue }).success, issue);
+    assert.ok(RPC_TOOLS.find(x => x.name === "dismiss_item")!.input.safeParse({ issue }).success, issue);
+  }
+  for (const issue of ["ENG", "#42", "acme#42", "acme/app", "a\nb/app#42"]) assert.equal(dismissRpc.input.safeParse({ issue }).success, false, issue);
+});
+
+test("every-linear-server-feeds-the-queue: a workspace whose link names the organization never has another one's issue, by its PR or its link, in any order", () => {
+  const kinds = ["a-link", "a-pr", "b-link", "b-pr", "key-link", "key-pr"] as const;
+  const orgOf = (k: string) => k[0] === "a" ? "acme-a" : k[0] === "b" ? "acme-b" : null;
+  for (const x of kinds) for (const y of kinds) for (const z of kinds) for (const at of [["1", "2", "3"], ["3", "2", "1"]]) {
+    const picked = [x, y, z];
+    const map = issueWorkspaces({
+      workspaces: picked.map((k, n) => ({ id: `ws-${n}`, title: k, archived: false, activityAt: at[n], prs: k.endsWith("pr") ? [{ repo: "acme/app", snapshot: { title: "ENG-42 fix" } }] : [] })),
+      links: picked.flatMap((k, n) => k === "key-pr" ? [] : [[`ws-${n}`, [{ key: "ENG-42", url: orgOf(k) && link(orgOf(k)!) }]] as const]),
+    });
+    for (const org of ["acme-a", "acme-b"]) {
+      const can = picked.filter(k => [null, org].includes(orgOf(k))), has = holderOf(map, "ENG-42", link(org));
+      assert.equal(!!has, can.length > 0, `${picked} ${org}`);
+      if (has) assert.ok(can.includes(has.title as never), `${picked} ${org}: ${has.title}`);
+    }
+  }
+});
+
+// The one rule (`canSettle`): what a link seen in passing may do to the item with its key, on every path.
+const wsWith = (item: Partial<Parameters<typeof upsertItem>[1]> | null) => {
+  const f = emptyLinkedFile(), ws = f.workspaces["ws-1"] = { items: [], excluded: [], candidates: [] } as (typeof f.workspaces)[string];
+  if (item) upsertItem(ws, { key: "ENG-42", kind: "linear", url: null, origin: "extracted", ...item }, TUE);
+  return { f, get ws() { return f.workspaces["ws-1"]!; }, get is() { const i = f.workspaces["ws-1"]!.items[0]!; return [issueOrg(i.url), !!i.byLink, i.origin]; } };
+};
+const found = (org: string) => ({ found: { title: `${org} title`, state: "Todo", url: link(org) } });
+
+for (const origin of ["extracted", "registered", "manual"] as const) test(`every-linear-server-feeds-the-queue: a link seen in passing settles an item only as Linear's own answer allows (${origin})`, () => {
+  const sees = (w: ReturnType<typeof wsWith>, org: string, strong = true) => noteCandidate(w.f, "ws-1", "ENG-42", TUE, strong, link(org));
+  // Linear's answer names the link's organization: at once.
+  const same = wsWith({ url: link("acme-a"), origin });
+  assert.equal(sees(same, "acme-a"), false); assert.deepEqual(same.is, ["acme-a", true, origin]);
+  // Nothing says whose the item is: only once Linear confirmed the link.
+  const none = wsWith({ url: null, origin });
+  assert.equal(sees(none, "acme-b"), true); assert.deepEqual(none.is, [null, false, origin]);
+  applyCheck(none.f, "ENG-42", found("acme-b"), TUE, link("acme-b"));
+  assert.deepEqual([none.is, none.ws.candidates], [["acme-b", true, origin], []]);
+  // Another organization's: it takes the place of one only found, never of one linked on purpose.
+  const other = wsWith({ url: link("acme-a"), origin });
+  assert.equal(sees(other, "acme-b"), origin === "extracted");
+  applyCheck(other.f, "ENG-42", found("acme-b"), TUE, link("acme-b"));
+  assert.deepEqual(other.is, origin === "extracted" ? ["acme-b", true, origin] : ["acme-a", false, origin]);
+  // One a link was given for is that organization's, and prose never says whose it is.
+  const linkedTo = wsWith({ url: link("acme-a"), byLink: true, origin });
+  assert.deepEqual([sees(linkedTo, "acme-b"), upsertItem(linkedTo.ws, { key: "ENG-42", kind: "linear", url: link("acme-b"), byLink: true, origin: "extracted" }, TUE).ok, linkedTo.is], [false, false, ["acme-a", true, origin]]);
+  const prose = wsWith({ url: null, origin });
+  assert.deepEqual([sees(prose, "acme-b", false), prose.is], [false, [null, false, origin]]);
+});
+
+test("every-linear-server-feeds-the-queue: a link waiting for Linear goes, or settles the item, the moment the item with its key changes", async t => {
+  const waiting = (org: string) => { const w = wsWith({ url: link("acme-a") }); assert.equal(noteCandidate(w.f, "ws-1", "ENG-42", TUE, true, link(org)), true); return w; };
+  // Linked on purpose by its key: the other organization's link has nothing left to say, now or when Linear answers.
+  const manual = waiting("acme-b");
+  upsertItem(manual.ws, { key: "ENG-42", kind: "linear", url: link("acme-a"), title: "Mine", origin: "manual", by: "developer" }, TUE);
+  assert.deepEqual([manual.ws.candidates, dueChecks(manual.f, TUE)], [[], []]);
+  applyCheck(manual.f, "ENG-42", found("acme-b"), TUE, link("acme-b"));
+  assert.deepEqual([manual.is, manual.ws.items[0]!.title], [["acme-a", false, "manual"], "Mine"]);
+  // Given a link, by its own organization's sighting too.
+  const settled = waiting("acme-b");
+  noteCandidate(settled.f, "ws-1", "ENG-42", TUE, true, link("acme-a"));
+  assert.deepEqual([settled.is, settled.ws.candidates], [["acme-a", true, "extracted"], []]);
+  // Still only found: it waits on.
+  const still = waiting("acme-b");
+  upsertItem(still.ws, { key: "ENG-42", kind: "linear", url: link("acme-a"), title: "Again", origin: "extracted" }, TUE);
+  assert.equal(still.ws.candidates.length, 1);
+  // Put back, or carried in from another host: what waited for its own organization settles it.
+  const back = wsWith({ url: link("acme-a"), origin: "manual" });
+  excludeItem(back.ws, "ENG-42", "developer", null, TUE, link("acme-a"));
+  back.ws.candidates.push({ key: "ENG-42", seen: 1, firstSeen: "2026-11-10T00:00:00.000Z", retryAt: null, failures: 0, strong: true, url: link("acme-b") });
+  assert.equal(unexcludeItem(back.ws, "ENG-42", null, link("acme-a")), true);
+  assert.deepEqual(back.ws.candidates, []);
+  const moved = wsWith(null); noteCandidate(moved.f, "ws-1", "ENG-42", TUE, true, link("acme-a"));
+  importLinks(moved.f, "ws-1", { links: { items: wsWith({ url: link("acme-a"), origin: "registered" }).ws.items, excluded: [], candidates: [] } } as never);
+  assert.deepEqual([moved.is, moved.ws.candidates], [["acme-a", true, "registered"], []]);
+});
+
+test("every-linear-server-feeds-the-queue: a removed issue leaves its own organization's PR links alone, and no other one's", () => {
+  const f = emptyLinkedFile(), item = (org: string) => ({ key: "ENG-42", kind: "linear" as const, url: link(org), title: org, byLink: true, origin: "manual" as const });
+  const ws = (id: string) => f.workspaces[id] ??= { items: [], excluded: [], candidates: [] };
+  const urlsOf = () => prIssueLinks({ file: f, workspace: "ws-1", branch: "eng-42-fix" }).map(i => issueOrg(i.url));
+  upsertItem(ws("ws-1"), item("acme-a"), TUE); excludeItem(ws("ws-1"), "ENG-42", "developer", null, TUE, link("acme-a"));
+  upsertItem(ws("ws-2"), item("acme-a"), TUE);
+  assert.deepEqual(urlsOf(), [], "its own stays out, though another workspace has it");
+  f.workspaces["ws-2"] = { items: [], excluded: [], candidates: [] }; upsertItem(ws("ws-2"), item("acme-b"), TUE);
+  assert.deepEqual(urlsOf(), ["acme-b"], "another workspace's, of the other organization");
+  for (const n of [1, 2, 3]) upsertItem(ws("ws-1"), { ...item("acme-b"), key: `ENG-${n}`, url: link("acme-b", `ENG-${n}`) }, TUE);
+  upsertItem(ws("ws-1"), item("acme-b"), TUE);
+  assert.equal(prIssueLinks({ file: f, workspace: "ws-1", branch: "eng-42-fix" })[0]!.key, "ENG-42", "and it keeps its branch's place");
+  excludeItem(ws("ws-1"), "ENG-42", "developer", null, TUE);
+  assert.deepEqual(prIssueLinks({ file: f, workspace: "ws-1", branch: "eng-42-fix" }).filter(i => i.key === "ENG-42"), []);
 });

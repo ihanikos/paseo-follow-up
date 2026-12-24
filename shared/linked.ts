@@ -121,6 +121,22 @@ export function classifyLink(raw: string, explicit = false): Classified | null {
 
 export type ItemInput = Pick<LinkedItem, "key" | "kind" | "url"> & Partial<Pick<LinkedItem, "title" | "status" | "statusTone" | "by" | "why" | "checkedAt" | "byLink">> & { origin: LinkedOrigin };
 /** A mention as its link states it: an item's URL counts only when a link gave it. */
+/**
+ * The one rule for a Linear link seen in passing (`c`) and the item with its key: what a link may still do to it.
+ * An item someone gave a link to (`byLink`) is that organization's, whatever else is seen: only a link given on purpose
+ * changes it. Without one, a strong link says whose it is: at once when Linear's own answer (the item's URL) names that
+ * organization, else once Linear confirmed the link. Confirmed as another organization's issue than that answer, it takes
+ * the place of an item only found, never of one linked on purpose. A key alone, or a link only mentioned, changes nothing.
+ */
+const canSettle = (item: Pick<LinkedItem, "url" | "byLink" | "origin">, c: { url?: string | null; strong: boolean }) =>
+  c.strong && !!issueOrg(c.url) && !item.byLink && (!issueOrg(item.url) || issueOrg(item.url) === issueOrg(c.url) || item.origin === "extracted");
+/** After an item is added, changed or put back: the link waiting with its key settles it now, waits on, or has nothing left to say and goes. */
+export function settleItem(ws: WorkspaceLinks, key: string): void {
+  const item = ws.items.find(i => i.key === key), c = ws.candidates.find(c => c.key === key);
+  if (!item || !c) return;
+  if (canSettle(item, c) && issueOrg(item.url) === issueOrg(c.url)) item.byLink = true;
+  if (!canSettle(item, c)) ws.candidates = ws.candidates.filter(c => c.key !== key);
+}
 const stated = (i: { key: string; url: string | null; byLink?: boolean }) => ({ key: i.key, url: i.byLink ? i.url : null });
 /** Whether a removal keeps a mention out: the same key, and not another organization's issue than the one removed. */
 export const keepsOut = (e: WorkspaceLinks["excluded"][number], m: { key: string; url: string | null }) => e.key === m.key && mayBeSame({ key: e.key, url: e.url ?? null }, m);
@@ -134,7 +150,8 @@ export type UpsertResult = { ok: true; item: LinkedItem; created: boolean } | { 
  * developer adds it by hand, which clears the exclusion; a removed link keeps out only its own organization's issue.
  * Past the cap the oldest extracted item makes room; registered, manual and derived items are never evicted silently,
  * so adding past the cap with none to evict is refused. One item a key: of two organizations' issues with it, a link
- * beats what a key alone found, then the more trusted or later one stands: the other is refused, or replaced whole.
+ * beats what a key alone found, then the more trusted or later one stands: the other is refused, or replaced whole. One
+ * only seen in passing replaces none that was linked or given a link (`canSettle`).
  */
 export function upsertItem(ws: WorkspaceLinks, input: ItemInput, now: number): UpsertResult {
   const at = new Date(now).toISOString();
@@ -144,7 +161,7 @@ export function upsertItem(ws: WorkspaceLinks, input: ItemInput, now: number): U
   if (prior) {
     const other = !mayBeSame(prior, input);
     if (other) {
-      if (prior.byLink && (!input.byLink || TRUST[input.origin] < TRUST[prior.origin])) return { ok: false, reason: "other" };
+      if (input.origin === "extracted" ? !canSettle(prior, { url: input.url, strong: !!input.byLink }) : prior.byLink && (!input.byLink || TRUST[input.origin] < TRUST[prior.origin])) return { ok: false, reason: "other" };
       prior.title = prior.status = prior.statusTone = prior.checkedAt = prior.by = prior.why = null;
       prior.origin = input.origin; prior.firstSeen = at;
     }
@@ -157,6 +174,7 @@ export function upsertItem(ws: WorkspaceLinks, input: ItemInput, now: number): U
     if (upgrade) { prior.origin = input.origin; prior.by = input.by ?? prior.by; prior.why = input.why ?? prior.why; }
     else { prior.why ??= input.why ?? null; prior.by ??= input.by ?? null; }
     prior.lastSeen = at;
+    settleItem(ws, input.key);
     return { ok: true, item: prior, created: other };
   }
   if (ws.items.length >= LIMITS.items) {
@@ -169,7 +187,7 @@ export function upsertItem(ws: WorkspaceLinks, input: ItemInput, now: number): U
     origin: input.origin, by: input.by ?? null, why: input.why?.slice(0, 140) ?? null, firstSeen: at, lastSeen: at, checkedAt: input.checkedAt ?? null, ...(input.url && input.byLink ? { byLink: true } : {}),
   });
   ws.items.push(item);
-  ws.candidates = ws.candidates.filter(c => c.key !== input.key);
+  settleItem(ws, input.key);
   return { ok: true, item, created: true };
 }
 
@@ -198,7 +216,7 @@ export function unexcludeItem(ws: WorkspaceLinks, key: string, restore?: LinkedI
   restore ??= last?.item;
   if (!last || restore && ws.items.some(i => i.key === key)) return false;
   ws.excluded = ws.excluded.filter(e => e !== last);
-  if (restore) ws.items.push(restore);
+  if (restore) { ws.items.push(restore); settleItem(ws, key); }
   return true;
 }
 
@@ -220,10 +238,8 @@ function reject(file: LinkedFile, id: string, at: string): void {
 /**
  * An extracted Linear-shaped key, or a link (`url`). Known items refresh their lastSeen; excluded and rejected mentions,
  * and keys whose team prefix isn't a known Linear team, are dropped on the spot. So is one a full list has no room for:
- * its read couldn't be kept, and the next sighting would only repeat it. A link settles whose issue an item known by its
- * key alone is; when that is another organization's than its URL, the link is checked first and the item stands until
- * then (one the developer or an agent linked is never replaced this way). A link only mentioned in prose (weak) never
- * says whose a key seen in the work is. `asked`: linked on purpose, so its link takes a waiting one's place and it is
+ * its read couldn't be kept, and the next sighting would only repeat it. What a link may do to an item that is here is
+ * `canSettle`'s to say; one Linear must confirm first waits, and the item stands until then. `asked`: linked on purpose, so its link takes a waiting one's place and it is
  * tried at once. Returns whether it is (now) a candidate.
  */
 export function noteCandidate(file: LinkedFile, workspaceId: string, raw: string, now: number, strong = true, url: string | null = null, asked = false): boolean {
@@ -234,9 +250,8 @@ export function noteCandidate(file: LinkedFile, workspaceId: string, raw: string
   const item = ws.items.find(i => i.key === key);
   if (item) {
     item.lastSeen = new Date(now).toISOString();
-    if (!url || !strong || item.byLink) return false;
-    if (mayBeSame(item, { key, url })) { item.url ??= url; item.byLink = true; return false; }
-    if (TRUST[item.origin] > TRUST.extracted) return false;
+    if (!canSettle(item, { url, strong })) return false;
+    if (issueOrg(item.url) === issueOrg(url)) { item.byLink = true; settleItem(ws, key); return false; }
   } else if (ws.items.length >= LIMITS.items && !ws.items.some(i => i.origin === "extracted" && cacheAge(now, Date.parse(i.lastSeen)) >= RETRY_MS[0])) return false;
   if (!url && file.teams && !file.teams.keys.includes(teamOf(key))) return false;
   const c = ws.candidates.find(c => c.key === key);
@@ -474,15 +489,16 @@ export function prIssueLinks(o: { file: LinkedFile | null; workspace: string | n
     const linked = any.filter(i => issueOrg(i.url));
     return mine ?? (new Set(linked.map(i => issueOrg(i.url))).size > 1 ? undefined : linked[0] ?? any[0]);
   };
-  // A key the developer removed from the owning workspace stays out, even while the branch still names it.
-  const removed = new Set((o.workspace ? o.file?.workspaces[o.workspace]?.excluded ?? [] : []).map(e => e.key));
+  // An issue the developer removed from the owning workspace stays out, even while the branch still names its key.
+  const removed = o.workspace ? o.file?.workspaces[o.workspace]?.excluded ?? [] : [];
   // A branch word is a key only when its team's prefix is on a real Linear item Follow-up holds: "kai/change-2210"
   // looks like CHANGE-2210, but no team CHANGE exists, so it's left out rather than linked to an issue nobody has.
   const teams = new Set(knownTeams(o.file));
   for (const key of keysFromBranch(o.branch)) {
-    if (removed.has(key) || !teams.has(key.split("-")[0]!)) continue;
+    if (!teams.has(key.split("-")[0]!)) continue;
     const item = known(key), base = item ? null : linearBase(all, key);
-    add(item ? asIssue(item) : { kind: "linear", key, title: null, url: base ? `${base}/issue/${key}` : null, status: null, tone: null });
+    const link: PrIssueLink = item ? asIssue(item) : { kind: "linear", key, title: null, url: base ? `${base}/issue/${key}` : null, status: null, tone: null };
+    if (!removed.some(e => keepsOut(e, link))) add(link);
   }
   const own = o.workspace ? o.file?.workspaces[o.workspace]?.items ?? [] : [];
   for (const i of own) if (i.kind === "linear" || i.kind === "issue") add(asIssue(i));

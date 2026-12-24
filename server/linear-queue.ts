@@ -274,7 +274,7 @@ export class LinearQueue {
       if (!absent.length) return;
       f.sweeps = f.sweeps.map(prune);
       f.log = logAfter(f.log.map(rehome), Object.values(before?.issues ?? {}), Object.values(current(f)?.issues ?? {}), s => gone.includes(s));
-      for (const s of gone) delete f.sources[s];
+      for (const s of [...gone, ...moved.keys()]) delete f.sources[s];
       for (const s of absent) if (f.sources[s]) f.sources[s].away ??= at;
     };
     const complete = !error && !down.length && walks.every(w => w.whole);
@@ -284,8 +284,15 @@ export class LinearQueue {
     const partial = outcomes.filter(o => o.why).map(o => outcomes.length > 1 && o.server ? `${o.server}: ${o.why}` : o.why).join(" · ") || null;
     const sources = Object.fromEntries(outcomes.flatMap(o => o.server ? [[o.server, { ok: o.ok, error: o.why }]] : []));
     // The host couldn't be asked: each server kept failed with it (its row in Sources is where it is turned off).
-    if (error && !none) for (const s of Object.keys(file.sources)) if (!gone.includes(s)) sources[s] ??= { ok: false, error };
+    if (error && !none) for (const s of Object.keys(file.sources)) if (!gone.includes(s) && !moved.has(s)) sources[s] ??= { ok: false, error };
     if (!error && outcomes.every(o => !o.ok)) error = partial;
+    // When each server was last read whole, under any name it had or by another connection to its account.
+    const readAt = (server: string | null) => server ? file.sources[server]?.at ?? Object.entries(file.sources).find(([s, x]) => x.at && (moved.get(s) === server || x.viewer && x.viewer === viewers.get(server)))?.[1].at ?? null : null;
+    /** What is kept of a server this sweep asked, whatever its read came to. */
+    const record = (w: Walk): QueueFile["sources"][string] => {
+      const read = w.whole ? at : readAt(w.server);
+      return { at: read, viewer: viewers.get(w.server) ?? null, host: servedBy(w), ...(read ? {} : { since: file.sources[w.server!]?.since ?? at }) };
+    };
     if (error) {
       // A failed sweep keeps the last complete snapshot; the status says which one is showing.
       await this.d.store.mutate(f => {
@@ -294,7 +301,7 @@ export class LinearQueue {
         else {
           leave(f);
           // Not in a file from before servers were kept: its first whole read tells that by there being none.
-          if (Object.keys(file.sources).length) for (const w of walks) if (w.server) { const { away: _, ...was } = f.sources[w.server] ?? { at: null, viewer: null, since: at }; f.sources[w.server] = { ...was, host: servedBy(w) }; }
+          if (Object.keys(file.sources).length) for (const w of walks) if (w.server) f.sources[w.server] = record(w);
         }
         f.last = { at, trigger, ok: false, complete: false, pages, reads, durationMs: this.now() - started, error, total: 0, sources, ...(foundOff ? { off: foundOff } : {}) };
       });
@@ -303,15 +310,13 @@ export class LinearQueue {
     }
     const prev: Sweep | null = before && { ...before, issues: Object.fromEntries(Object.entries(before.issues).map(([name, i]) => [name, rehome(i)])) };
     const whole = walks.filter(w => w.whole);
-    // When each server was last read whole, under any name it had or by another connection to its account.
-    const readAt = (server: string | null) => server ? file.sources[server]?.at ?? Object.entries(file.sources).find(([s, x]) => x.at && (moved.get(s) === server || x.viewer && x.viewer === viewers.get(server)))?.[1].at ?? null : null;
     const known = (server: string | null) => !!readAt(server);
     // The whole walk that answers for an issue of the last snapshot: its own server's. An issue from before servers were
-    // kept is answered for by the server that lists its organization now.
+    // kept is answered for by the server that lists its organization now; the only one there is, while it lists nobody's.
     const answers = (i: QueueIssue): Walk | null => {
       if (i.source) return whole.find(w => w.server === i.source) ?? null;
       const org = issueOrg(i.url);
-      return whole.find(w => !!org && orgsOf(w.issues).has(org)) ?? (walks.length === 1 && !down.length ? whole[0] ?? null : null);
+      return whole.find(w => !!org && orgsOf(w.issues).has(org)) ?? (walks.length === 1 && !down.length && (!org || !orgsOf(walks[0]!.issues).size) ? whole[0] ?? null : null);
     };
     // the-queue-is-whole, server by server: one read to its end replaces its part of the snapshot; one that failed or was
     // cut off keeps its last whole part, so its issues never read as left. One never read whole shows what it gave.
@@ -352,8 +357,8 @@ export class LinearQueue {
     // never read whole just wasn't seen, and one turned off or removed takes its issues along without a line each.
     const last = Object.values(prev?.issues ?? {});
     const was = orgsOf(last.filter(i => !i.source));
-    const tracked = new Set(walks.filter(w => !w.server || known(w.server) || (!Object.keys(file.sources).length && walks.length === 1) || [...orgsOf(w.issues)].some(o => was.has(o))).map(w => w.server));
-    const quiet = new Set(last.filter(i => i.source && !answers(i)).map(issueId));
+    const tracked = new Set(walks.filter(w => !w.server || known(w.server) || (!Object.keys(file.sources).length && walks.length === 1 && (!was.size || !orgsOf(w.issues).size)) || [...orgsOf(w.issues)].some(o => was.has(o))).map(w => w.server));
+    const quiet = new Set(last.filter(i => !answers(i)).map(issueId));
     const entries = prev && base ? diffSweeps(prev, next, left).filter(e => e.before ? !!e.after || !quiet.has(issueId(e)) : tracked.has(e.source ?? null)) : [];
     // Nothing read whole: what shows is still the last whole snapshot.
     const total = Object.keys((base || !before ? next : prune(before)).issues).length;
@@ -362,12 +367,7 @@ export class LinearQueue {
       // the-queue-is-whole: a partial sweep replaces only a partial one (or nothing), never a complete one.
       else if (!f.sweeps.some(s => s.complete)) f.sweeps = [next];
       leave(f);
-      for (const s of moved.keys()) delete f.sources[s];
-      for (const w of walks) {
-        const viewer = viewers.get(w.server) ?? null;
-        const read = w.whole ? at : readAt(w.server);
-        if (w.server) f.sources[w.server] = { at: read, viewer, host: servedBy(w), ...(read ? {} : { since: file.sources[w.server]?.since ?? at }) }; else f.viewer = viewer;
-      }
+      for (const w of walks) if (w.server) f.sources[w.server] = record(w); else f.viewer = viewers.get(null) ?? null;
       if (entries.length || f.log.some(e => started - Date.parse(e.at) > QUEUE.logDays * 86_400_000)) f.log = [...pruneLog(f.log, started), ...entries];
       f.dismissed = f.dismissed.filter(d => started - Date.parse(d.at) <= QUEUE.logDays * 86_400_000);
       f.last = { at, trigger, ok: true, complete, pages, reads, durationMs: this.now() - started, error: partial, total, sources };

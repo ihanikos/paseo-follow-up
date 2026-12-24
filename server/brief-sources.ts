@@ -105,8 +105,8 @@ export class BriefSources {
     const [file, rank, sweep] = await Promise.all([this.d.store.read(), this.d.ranker().catch(() => null), this.d.sweep().catch(() => null)]);
     const discovery = this.d.tools.cached();
     // A Linear server whose issues the sweep still keeps though nothing lists it now has its row too: it can be turned
-    // off. With no switch set it reads on, as its issues show (`gate`'s `allowed`).
-    const unlisted = Object.keys(sweep?.sources ?? {}).filter(s => !discovery?.matched.some(m => m.server === s));
+    // off. Each one the sweep has reads on with no switch set, listed or not, as its issues show (`gate`'s `allowed`).
+    const swept = Object.keys(sweep?.sources ?? {}), unlisted = swept.filter(s => !discovery?.matched.some(m => m.server === s));
     const matched: Matched[] = [...discovery?.matched ?? [], ...unlisted.map(server => ({ server, recipe: "linear" as const, roles: {}, readTools: 0 }))];
     const reads: Record<string, SourceRead | undefined> = {};
     const newer = (id: string, r: SourceRead | null | undefined) => { if (r && (!reads[id] || reads[id]!.at < r.at)) reads[id] = r; };
@@ -133,7 +133,7 @@ export class BriefSources {
     const upstreams = discovery?.host === "http" ? endpointUpstreams(discovery.tools) : this.upstreamList
       // No host has answered since the worker started: a kept server's state is its last read's, not "no longer listed".
       ?? (discovery ? [] : unlisted.map(name => ({ name, enabled: true, connected: true, authenticated: true, oauth: false, quarantined: false, action: null, summary: null, tools: 0 })));
-    return briefSources({ upstreams, listedAt: discovery?.host === "http" ? null : this.listedAt, matched, on: { ...Object.fromEntries(unlisted.map(s => [sourceId(s), recipe("linear").defaultOn])), ...file.sources.on }, reads, github: { accounts, off: this.githubOff }, asked: file.sources.asked, now: this.now(), defaultsOff });
+    return briefSources({ upstreams, listedAt: discovery?.host === "http" ? null : this.listedAt, matched, on: { ...Object.fromEntries(swept.map(s => [sourceId(s), recipe("linear").defaultOn])), ...file.sources.on }, reads, github: { accounts, off: this.githubOff }, asked: file.sources.asked, now: this.now(), defaultsOff });
   }
 
   /** The card's rows. `check` (Settings opening) asks the host again after replying; so does a first read. Viewing never spends: neither runs a listing turn. */
