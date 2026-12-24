@@ -33,6 +33,8 @@ export type QueueReader = {
   leftIssue(key: string, server?: string | null): Promise<LinearIssue | null>;
   /** The developer's Linear user id on that server; read once, cached in the store. */
   viewerId(server?: string | null): Promise<string | null>;
+  /** The organization that server is signed in to (null: nothing on it says). */
+  organization?(server: string): Promise<string | null>;
 };
 
 export type LinearQueueDeps = {
@@ -497,10 +499,32 @@ export class LinearQueue {
     }).finally(() => this.d.onChange?.());
   }
 
-  /** The server to read the issue at this link from: the one that lists it, else one that lists its organization; null: none known. */
+  /** The server to read the issue at this link from: the one that lists it, else one that lists its organization, else one signed in to it; null: none known. */
   async serverOf(key: string, url: string): Promise<string | null> {
     const all = Object.values(current(await this.shown())?.issues ?? {}), org = issueOrg(url);
-    return (all.find(i => issueId(i) === issueId({ key, url })) ?? all.find(i => org && issueOrg(i.url) === org))?.source ?? null;
+    return (all.find(i => issueId(i) === issueId({ key, url })) ?? all.find(i => org && issueOrg(i.url) === org))?.source ?? (org ? this.signedInTo(org) : null);
+  }
+  private asking: Promise<unknown> | null = null;
+  /**
+   * The server signed in to an organization, also with nothing of it in the queue or no sweep at all. Each server is asked
+   * when a link needs it and the answer is kept, a day (it may be signed in anew), or an hour where it failed: what was
+   * known of that one stands. One turned off isn't asked, but the first is: it is read for keys whatever its switch.
+   */
+  private async signedInTo(org: string): Promise<string | null> {
+    const { linear } = this.d;
+    if (!linear.organization || !linear.found) return null;
+    if (!linear.found().length) await linear.servers?.().catch(() => []);
+    const [readable, allowed] = await Promise.all([linear.lastServers?.(), this.d.allowed?.()]);
+    const names = linear.found().filter(s => !readable || readable.includes(s)).filter((s, i) => !i || !allowed || allowed(s));
+    const known = async () => { const { orgs } = await this.read(); return { orgs, server: names.find(s => orgs[s]?.org === org) ?? null }; };
+    if (this.asking) await this.asking;
+    const { orgs, server } = await known(), now = this.now();
+    const due = names.filter(s => !orgs[s] || cacheAge(now, Date.parse(orgs[s].at)) >= (orgs[s].failed ? QUEUE.orgRetryMs : QUEUE.orgMs));
+    if (server ? !due.includes(server) : !due.length) return server;
+    const ask = async (s: string) => [s, await linear.organization!(s).then(org => ({ org, at: new Date(now).toISOString() }), () => ({ org: orgs[s]?.org ?? null, at: new Date(now).toISOString(), failed: true }))] as const;
+    this.asking ??= Promise.all(due.map(ask)).then(got => this.d.store.mutate(f => { f.orgs = Object.fromEntries([...Object.entries(f.orgs).filter(([s]) => linear.found!().includes(s)), ...got]); })).finally(() => { this.asking = null; });
+    await this.asking;
+    return (await known()).server;
   }
 
   /**

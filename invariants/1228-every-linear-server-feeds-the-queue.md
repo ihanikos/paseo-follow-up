@@ -36,7 +36,10 @@
    waits 1, 6 and 24 h and is then dropped, so neither uses up the other checks' budget. A server that doesn't have a
    link's organization says nothing about the link: one linked on purpose is kept unchecked and the reply says so, and
    it never replaces an issue linked with that key, or one that waits. A failed read says nothing about a link, and an
-   answer with no link of its own is the link's issue only from a server that lists its organization (`answersLink`). What is refused, at once or after it waited, changes
+   answer with no link of its own is the link's issue only from a server known to have its organization (`answersLink`). A server's organization
+   is known from its issues in the queue, else from any one issue asked of it when a link needs it (`QueueFile.orgs`: at most
+   once a day, once an hour while that fails), so it needs no sweep and no switch, and that server's "not found" is final;
+   a read that failed, or a server with no issue, is never "not that organization". What is refused, at once or after it waited, changes
    nothing that is kept, a removal it would take back included. A Compass source's label is never an organization. An ask that names
    only the key is, beside asks that link their issue, an ask on each of those issues, settled once in `suggestions`;
    an old dismissal that names only the key never goes with one organization's. A link an agent only mentions

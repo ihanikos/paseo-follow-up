@@ -23,7 +23,7 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
 - **`link_item` / `unlink_item`** (an agent, origin `registered`) and **`set_linked_items`** / `follow.set-linked-items`
   (the developer or an agent for them, origin `manual`).
   - A Linear key is confirmed with Linear on the spot. An unknown key or a non-team prefix is refused, not stored.
-  - A link is read on the Linear server that lists its organization, and that server's "not found" refuses it. When no
+  - A link is read on the Linear server that lists its organization or is signed in to it ([morning-brief.md](morning-brief.md), *Signed in to*), and that server's "not found" refuses it. When no
     server here is known to have the organization, the first server's answer counts only if it is that organization's
     issue. Anything else says nothing about the link: it is kept as given, without a title, and the reply says it
     couldn't be checked. The same check runs when the item already here has that key and no link of its own; Linear's
@@ -46,8 +46,8 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
     later word.
   - A link no server here can check, once Linear answered, is refused when another issue with its key is linked here or
     waits. One that waits already waits on for what was given before it. No check is spent on it till then. A read that failed says nothing of a link, also
-    when no server is known to have its organization (before the first sweep none is): it waits and is tried again.
-  - An answer with no link of its own is a given link's issue only from a server that lists its organization
+    when no server is known to have its organization: it waits and is tried again.
+  - An answer with no link of its own is a given link's issue only from a server known to have its organization
     (`answersLink`; Dispatch and sightings too).
   - What waits with a key is tried again while one of them goes, so nothing Linear could decide is left. A workspace that
     moves or is copied to another host takes what waits along.
@@ -90,7 +90,7 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
   between two organizations' issues with one key; at the same trust a link beats a key alone, then the later one stands.
   Every case (item × way in) is a table in `tests/linear-sources.test.ts`.
 - **Whose Linear issue it is:** two organizations can use one key. A link names its organization, so it is read on a
-  Linear server that lists it (`LinkedSources.reads`; the first server's teams and its "not found" say nothing about it),
+  Linear server known to have it (`LinkedSources.reads`; the first server's teams and its "not found" say nothing about it),
   and another organization's answer is never used. An item someone gave a link to says so (`byLink`). Without it (a key
   alone, read on the first server, and every item saved before `byLink`) the URL is only that server's answer, so it
   doesn't say whose issue the workspace has, and the item counts for every organization with that key

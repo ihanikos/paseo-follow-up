@@ -2107,6 +2107,52 @@ test("every-linear-server-feeds-the-queue: a link Linear confirmed is linked als
   assert.ok(r.ok && !r.pending, "a link call says it is linked");
 });
 
+/** A worker's link and Dispatch readers over real servers. An issue that is done is in no queue. */
+async function signedIn(t: TestContext, servers: Record<string, Server>, off: string[] = []) {
+  const host = proxy(servers), { linear, store, time, tools } = await setup(t, host);
+  const queue = new LinearQueue({ store, linear, clock, now: () => time.now, allowed: async () => s => !off.includes(s) });
+  const serverOf = (key: string, url: string) => queue.serverOf(key, url), get = (key: string, server: string) => linear.get(key, server);
+  const links = testStore(LinkedStore, await tempDir(t, "linear-sources-signed-in-"));
+  const linked = new LinkedService({ store: links, now: () => time.now, sources: { ...liveLinkedSources(tools, { serverOf, get }), teams: async () => ["ENG", "OPS"] } });
+  const dispatch = new DispatchService({ linear: { list: async () => ({ status: "ok", issues: [], at: time.now, more: false }), get: async (key: string, url?: string | null) => linear.get(key, url ? await serverOf(key, url) : null), reads: async (key: string, url: string) => !!await serverOf(key, url) } } as never);
+  const asked = () => host.calls.filter(c => c.args.limit === 1).map(c => c.server);
+  return { host, queue, store, time, serverOf, asked, reads: () => host.calls.filter(c => c.tool === "get_issue").map(c => c.server), dispatch: (ref: string) => dispatch.readSource(ref), add: (ref: string) => linked.link("ws-1", ref, { origin: "manual", by: "developer" }) };
+}
+const done = (key: string, org: string): Raw => ({ key, org, stateType: "completed" });
+
+for (const sweep of [false, true]) test(`every-linear-server-feeds-the-queue: a link is read on the server signed in to its organization, with nothing of it in the queue (${sweep ? "swept" : "never swept"})`, async t => {
+  const w = await signedIn(t, { "linear-a": { issues: [{ key: "ENG-1", org: "acme-a" }] }, "linear-b": { issues: [done("OPS-9", "acme-b")] } });
+  if (sweep) await w.queue.sweep("morning");
+  const r = await w.add(link("acme-b", "OPS-9")), d = await w.dispatch(link("acme-b", "OPS-9"));
+  assert.ok(r.ok && !r.pending && !r.note); assert.deepEqual([issueOrg(r.item.url), d.read, w.reads()], ["acme-b", true, ["linear-b", "linear-b"]]);
+  const no = await w.add(link("acme-b", "OPS-8"));
+  assert.deepEqual([no, (await w.dispatch(link("acme-b", "OPS-8"))).state], [{ ok: false, reason: "Linear has no issue OPS-8." }, "Not found in Linear"], "its own server's word is final");
+  assert.ok(w.asked().length <= 2, "each server is asked once");
+});
+
+test("every-linear-server-feeds-the-queue: with one server, what it doesn't have is refused, and another organization's link is not said to be missing", async t => {
+  for (const sweep of [false, true]) {
+    const w = await signedIn(t, { linear: { issues: [done("ENG-1", "acme-a")] } }, ["linear"]);
+    if (sweep) await w.queue.sweep("morning");
+    assert.deepEqual([await w.add(link("acme-a", "ENG-9")), (await w.dispatch(link("acme-a", "ENG-9"))).state], [{ ok: false, reason: "Linear has no issue ENG-9." }, "Not found in Linear"]);
+    const other = await w.add(link("acme-z", "ENG-1"));
+    assert.ok(other.ok && !other.pending && /no Linear connection here is known/.test(other.note ?? "")); assert.notEqual((await w.dispatch(link("acme-z", "ENG-1"))).state, "Not found in Linear");
+    assert.deepEqual(w.asked(), ["linear"]);
+  }
+});
+
+test("every-linear-server-feeds-the-queue: a server is asked which organization it is signed in to once a day, an hour after that failed, and never when it is off", async t => {
+  const servers: Record<string, Server> = { "linear-a": { issues: [done("ENG-1", "acme-a")] }, "linear-b": { fail: true, issues: [done("OPS-9", "acme-b")] }, "linear-c": { issues: [done("X-1", "acme-c")] } };
+  const w = await signedIn(t, servers, ["linear-c"]), of = (org: string) => w.serverOf("ENG-7", link(org, "ENG-7")), asks = () => { const n = w.asked(); w.host.calls.length = 0; return n.sort(); };
+  assert.deepEqual([await Promise.all([of("acme-b"), of("acme-a"), of("acme-c")]), asks()], [[null, "linear-a", null], ["linear-a", "linear-b"]], "links at once share one ask");
+  w.time.now += 0.9 * H; assert.deepEqual([await of("acme-b"), asks()], [null, []]);
+  servers["linear-b"]!.fail = false; w.time.now += 0.2 * H; assert.deepEqual([await of("acme-b"), asks()], ["linear-b", ["linear-b"]]);
+  // Known, a read that fails takes nothing back; signed in anew, it is the new organization's.
+  servers["linear-b"]!.fail = true; w.time.now += 25 * H; assert.deepEqual([await of("acme-b"), asks()], ["linear-b", ["linear-a", "linear-b"]]);
+  servers["linear-b"] = { issues: [done("NEW-1", "acme-n")] }; w.time.now += 2 * H; assert.deepEqual([await of("acme-b"), await of("acme-n"), asks()], [null, "linear-b", ["linear-b"]]);
+  assert.deepEqual(Object.keys((await w.store.read()).orgs).sort(), ["linear-a", "linear-b"]);
+});
+
 test("every-linear-server-feeds-the-queue: a host that names a server starts its silent days again, also when what is set up can't be told", async t => {
   const servers: Record<string, Server> = { "linear-a": { issues: [{ key: "ENG-1", org: "acme-a" }] }, "linear-b": { issues: [{ key: "OPS-1", org: "acme-b" }] } };
   const { linear, store, time } = await setup(t, proxy(servers)); let names = ["linear-a", "linear-b"], broken = false;

@@ -25,9 +25,15 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
   - **Its own server:** each issue keeps the server that listed it (`source`). Its pages' cursors, the lookup when it
     leaves and the developer's user id are that server's. Start…, a suggestion in Dispatch and Try again send
     Dispatch the issue's link whenever it has one (`startOf`, `againSource`), which is read on the server that listed it,
-    else on one that lists its organization (`serverOf`); a typed key still goes to the first server. An answer from
+    else on one that lists its organization, else on the one signed in to it (`serverOf`); a typed key still goes to the first server. An answer from
     another organization than the link's or the issue's is not used (`mayBeSame`), and a pasted link stays the one
     started, never a listed issue with no link.
+  - **Signed in to:** no Linear tool names a server's organization, so when a link's isn't in the queue (nothing of it
+    listed, no sweep yet, Linear off) each server on, and the first whatever its switch, is asked for any one issue
+    (`LinearIssues.organization`), whose link says it. The answer is kept in `orgs`, a day, or an hour where the read
+    failed (what was known of that server stands). So a server is asked at most once a day while it answers and once an
+    hour while it doesn't, only when a link needs it, beside the linked items' own daily budget. A server with no
+    issue, or that was never read, stays unknown.
   - **Compass's asks:** a note that links its issue (its source or its quote) is about that organization's, so it shows
     on that row and only that row's Remove clears it (on a row with no link, only while its own organization has no row). One that names only a key shows on each row with that key, and
     goes with the last of them. Beside asks that link their issue it is an ask on each of those issues, never an entry

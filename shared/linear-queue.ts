@@ -203,6 +203,8 @@ export const queueFileSchema = lazySchema(() => z.object({
   viewer: z.string().nullable().default(null),
   /** Each Linear server read: when it was last read whole (`since`: when it was first tried, until then; `away`: the first sweep the host didn't list it in, until it does again; `silent`: on how many days a sweep ran and no host named it, until one does; `host`: what last served a read of it, or lists it until one is, whose word it takes to say it was removed), and the developer's user id there (`get_user me`, read once). */
   sources: z.record(z.string(), z.object({ at: z.string().nullable(), viewer: z.string().nullable(), since: z.string().optional(), away: z.string().optional(), silent: z.number().int().optional(), host: z.enum(["http", "mcpproxy", "agent"]).optional() })).default({}),
+  /** Which organization each Linear server is signed in to, once a link asked (null: nothing on it says), and when it was asked; `failed`: that last read failed. */
+  orgs: z.record(z.string(), z.object({ org: z.string().nullable(), at: z.string(), failed: z.boolean().optional() })).default({}),
   /**
    * Raised-issue Needs-you items the developer dismissed (decision Q8): the issue's key and the raise's sweep time, so
    * a later raise of the same issue comes back. Pruned with the log.
@@ -210,7 +212,7 @@ export const queueFileSchema = lazySchema(() => z.object({
   dismissed: z.array(z.object({ key: z.string().min(1).max(30), at: z.string(), /** Its `issueId` (absent before several servers were read). */ id: z.string().optional() })).max(QUEUE_DISMISSED_MAX).default([]),
 }));
 export type QueueFile = z.infer<typeof queueFileSchema>;
-export const emptyQueueFile = (): QueueFile => ({ version: 1, sweeps: [], log: [], last: null, seen: null, morningDay: null, viewer: null, sources: {}, dismissed: [] });
+export const emptyQueueFile = (): QueueFile => ({ version: 1, sweeps: [], log: [], last: null, seen: null, morningDay: null, viewer: null, sources: {}, orgs: {}, dismissed: [] });
 
 /** Bounds. PAGES_MAX x PAGE_SIZE issues is the most a sweep reads from one server before it says "partial". */
 export const QUEUE = {
@@ -223,6 +225,9 @@ export const QUEUE = {
   staleMs: 6 * 3_600_000,
   /** Opening the brief tries again for a server it couldn't read whole at most this often. */
   retryMs: 30 * 60_000,
+  /** A server is asked which organization it is signed in to again at most this often, or after `orgRetryMs` when that failed. */
+  orgMs: 24 * 3_600_000,
+  orgRetryMs: 3_600_000,
   /** Opens closer together than this are one viewing session: "since" stays put while the developer reads. */
   sessionGapMs: 4 * 3_600_000,
   /** The ranker's view: the queue's top issues by priority, plus every changed one. */
