@@ -963,7 +963,7 @@ through three server RPCs (invariant 267, `shared/workspace-transfer.ts`):
 
 1. `follow.workspace-export { workspaceId, mode }` on the source returns a versioned bundle and its counts (open tasks,
    timed ones, PRs, linked items), which the mover shows in its preview. Move: goal, tracking and Auto-send, the Important mark, every task
-   not already moved, the PRs (without their GitHub snapshot), the spec and the linked items. Copy: the linked items
+   not already moved, the PRs (without their GitHub snapshot), the spec and the linked items (with the links that wait for Linear). Copy: the linked items
    only. Questions, batches, cards and the inbox stay behind: they are conversations with this host's agents.
 2. `follow.workspace-import { workspaceId, bundle, agentMap }` on the destination, once the workspace and its agents
    exist there. Agent ids are remapped through `agentMap` (source → destination); the main agent must be in it, other

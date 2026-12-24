@@ -42,8 +42,13 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
   - Calls and the drain take turns on one workspace's key (`inTurn`), so two calls that overlap end as one after the other.
     A slow read holds up its own key only: a drain passes over a key a call has. A removal made while a link is read is the
     later word.
-  - A link no server here can check is refused at once when another issue with its key is linked here or waits. One that
-    waits already waits on for what was given before it.
+  - A link no server here can check, once Linear answered, is refused when another issue with its key is linked here or
+    waits. One that waits already waits on for what was given before it. A read that failed says nothing of a link, also
+    when no server is known to have its organization (before the first sweep none is): it waits and is tried again.
+  - An answer with no link of its own is a given link's issue only from a server that lists its organization
+    (`answersLink`; Dispatch and sightings too).
+  - What waits with a key is tried again while one of them goes, so nothing Linear could decide is left. A workspace that
+    moves or is copied to another host takes what waits along.
   - What is refused changes nothing that is kept, at once or after it waited: only what Linear said is remembered. So a
     removal the developer takes back stands until the issue is linked, and an agent's link is told that it waits.
   - One that waited and is refused in the end goes: the reply it got says to link it again, which then says why.

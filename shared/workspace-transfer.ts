@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { finishedTask } from "./finished";
 import { obligationSchema, prObjectSchema, idSchema, textSchema, type Obligation, type State, type Workspace } from "./model";
-import { isExcluded, settleItem, workspaceLinksSchema, type LinkedFile, type WorkspaceLinks } from "./linked";
+import { isExcluded, noteAsked, settleItem, workspaceLinksSchema, type LinkedFile, type WorkspaceLinks } from "./linked";
 import { specSchema } from "./spec";
 import { lazySchema } from "./lazy-schema";
 
@@ -37,7 +37,7 @@ export const workspaceBundleSchema = lazySchema(() => z.object({
   tasks: z.array(obligationSchema),
   prs: z.array(exportedPrSchema),
   spec: specSchema.nullable(),
-  links: workspaceLinksSchema.pick({ items: true, excluded: true }),
+  links: workspaceLinksSchema.pick({ items: true, excluded: true, /** What waits for Linear, and is tried on the destination. Absent from a bundle an older Follow-up wrote. */ asked: true }),
 }));
 export type WorkspaceBundle = z.infer<typeof workspaceBundleSchema>;
 /** A bundle from another host: a version this Follow-up doesn't read is refused in words, never half-applied. */
@@ -51,7 +51,7 @@ export type BundleCounts = { tasks: number; timed: number; prs: number; links: n
 export const bundleCounts = (b: WorkspaceBundle): BundleCounts => ({
   tasks: b.tasks.filter(o => !finishedTask(o)).length,
   timed: b.tasks.filter(o => !finishedTask(o) && o.trigger?.event === "at" && !o.trigger.sentAt && !o.trigger.notSent).length,
-  prs: b.prs.length, links: b.links.items.length,
+  prs: b.prs.length, links: b.links.items.length + (b.links.asked?.length ?? 0),
 });
 
 /** The bundle for one workspace record (or none: an untracked workspace still carries its links). */
@@ -67,7 +67,7 @@ export function exportBundle(w: Workspace | undefined, links: WorkspaceLinks | u
     tasks: move ? w!.obligations.filter(o => !o.movedTo) : [],
     prs: move ? w!.prs.map(({ snapshot: _s, error: _e, ...pr }) => pr) : [],
     spec: move ? w!.spec ?? null : null,
-    links: { items: links?.items ?? [], excluded: links?.excluded ?? [] },
+    links: { items: links?.items ?? [], excluded: links?.excluded ?? [], ...(links?.asked ? { asked: links.asked } : {}) },
   });
 }
 
@@ -120,7 +120,7 @@ export function importWorkspace(state: State, input: ImportInput): Omit<ImportRe
   return { tasks: w.obligations.length, prs: w.prs.length, tracked: w.enable_tracking };
 }
 
-/** Adds the bundle's linked items (and removals the developer made) to the destination's linked file (a draft), skipping keys it has. */
+/** Adds the bundle's linked items (and removals the developer made) to the destination's linked file (a draft), skipping keys it has. What waits for Linear waits here, by the rules of one given here. */
 export function importLinks(linked: LinkedFile, workspaceId: string, bundle: WorkspaceBundle): number {
   const here = linked.workspaces[workspaceId] ?? { items: [], excluded: [], candidates: [] };
   const known = new Set(here.items.map(i => i.key));
@@ -128,7 +128,9 @@ export function importLinks(linked: LinkedFile, workspaceId: string, bundle: Wor
   const excluded = bundle.links.excluded.filter(e => !isExcluded(here.excluded, e.key, e.url));
   if (items.length || excluded.length) linked.workspaces[workspaceId] = { ...here, items: [...here.items, ...items], excluded: [...here.excluded, ...excluded] };
   for (const i of items) settleItem(linked.workspaces[workspaceId]!, i.key);
-  return items.length;
+  const asked = bundle.links.asked ?? [];
+  if (asked.length) linked.workspaces[workspaceId] ??= here;
+  return items.length + asked.filter(({ retryAt: _r, failures: _f, ...q }) => !noteAsked(linked.workspaces[workspaceId]!, q)).length;
 }
 
 /** On the source, after the destination imported a move: every open task says where it went and stops here. */

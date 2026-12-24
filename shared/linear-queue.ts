@@ -2,7 +2,7 @@ import { z } from "zod";
 import { PRIORITY_NAMES, type LinearIssue } from "./linear-issues";
 import { WEEKDAYS, defaultWorkdays, type Weekday } from "./workweek";
 import { lazySchema } from "./lazy-schema";
-import { issueOrg, mayBeSame } from "./issue-workspace";
+import { answersLink, issueOrg, mayBeSame } from "./issue-workspace";
 
 export { WEEKDAYS, defaultWorkdays, type Weekday };
 
@@ -101,7 +101,7 @@ export function toQueueIssue(i: LinearIssue, source: string | null = null): Queu
 }
 
 type Identified = { key: string; url: string | null; source?: string | null };
-export { issueOrg, mayBeSame };
+export { answersLink, issueOrg, mayBeSame };
 /**
  * Which issue it is, whichever server listed it: `<organization>/<key>`. Two connections to one organization give one
  * issue; two organizations' ENG-42 are two. An issue with no link is told apart by its server.

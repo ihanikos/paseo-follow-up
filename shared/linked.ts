@@ -3,7 +3,7 @@ import { classifyUrl, keysFromBranch } from "./about";
 import { cacheAge } from "./cache-age";
 import { githubIssueOfUrl, githubIssueUrl, prKeyOf } from "./forge";
 import { lazySchema } from "./lazy-schema";
-import { issueOrg, mayBeSame } from "./issue-workspace";
+import { answersLink, issueOrg, mayBeSame } from "./issue-workspace";
 
 /**
  * Linked items (1.4.0-beta.28): the verified things a workspace's work is about (Linear issues, Slack threads, Claude
@@ -373,7 +373,7 @@ export function applyCheck(file: LinkedFile, key: string, result: { found: Linea
   const at = new Date(now).toISOString();
   const found = "found" in result ? result.found : null;
   if ("found" in result && !found && !url) reject(file, key, at);
-  if ("found" in result && asked && !(found && mayBeSame({ key, url: asked }, { key, url: found.url }))) reject(file, outcomeId(key, asked), at);
+  if ("found" in result && asked && !(found && answersLink(found, asked, !!url))) reject(file, outcomeId(key, asked), at);
   // What this answers: the link it was for and, read by its key, the key alone and any link to the organization that answered.
   const answers = new Set([outcomeId(key, asked), ...(url ? [] : [key, outcomeId(key, found?.url)])]);
   for (const ws of Object.values(file.workspaces)) {
@@ -387,7 +387,7 @@ export function applyCheck(file: LinkedFile, key: string, result: { found: Linea
       continue;
     }
     ws.candidates = ws.candidates.filter(x => x.key !== key);
-    if (found && mayBeSame({ key, url: c.url ?? null }, { key, url: found.url })) upsertItem(ws, { key, kind: "linear", url: found.url ?? c.url ?? null, title: found.title, status: found.state, statusTone: toneOf(found.state), origin: "extracted", checkedAt: at, byLink: !!c.url && c.strong }, now);
+    if (found && answersLink(found, c.url, !!url)) upsertItem(ws, { key, kind: "linear", url: found.url ?? c.url ?? null, title: found.title, status: found.state, statusTone: toneOf(found.state), origin: "extracted", checkedAt: at, byLink: !!c.url && c.strong }, now);
   }
 }
 

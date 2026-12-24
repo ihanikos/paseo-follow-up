@@ -113,8 +113,8 @@ export class LinearQueue {
    * The file as everyone but a sweep reads it: a server turned off since the last sweep is out of it at once, its issues
    * and changes with it, and on again before the next one it is back as it was. Every server off: no snapshot.
    */
-  private async shown(): Promise<QueueFile> {
-    const [file, allowed] = await Promise.all([this.read(), this.d.allowed?.()]);
+  private async shown(): Promise<QueueFile> { const [file, allowed] = await Promise.all([this.read(), this.d.allowed?.()]); return this.without(file, allowed); }
+  private without(file: QueueFile, allowed: ((server: string) => boolean) | undefined): QueueFile {
     // One from before servers were kept names none: whether any is on is said by what was found, else by the last sweep
     // that found every one off. No host is asked: Home reads this.
     const known = [Object.keys(file.sources), this.d.linear.found?.() ?? [], file.last?.off ?? []].find(names => names.length) ?? [];
@@ -207,8 +207,9 @@ export class LinearQueue {
       host = this.d.linear.host?.() ?? undefined;
       const servers: (string | null)[] = named ? named.filter(allowed) : [null];
       // A server read before that isn't listed now is off (its switch), removed (what served it says so, `configured`) or,
-      // when nothing can tell, down: its issues stay until it is heard from, at most for as long as the log is kept.
-      absent = Object.keys(file.sources).filter(s => !servers.includes(s));
+      // when nothing can tell, down: its issues stay until it is heard from, at most for as long as the log is kept
+      // (also while no host can be asked).
+      absent = Object.keys(file.sources).filter(s => !servers.includes(s) || lost && !heard(s));
       const off = gone = absent.filter(s => !allowed(s));
       const recent = absent.filter(s => !off.includes(s) && heard(s));
       down = recent.length ? await this.d.linear.configured?.(recent, s => file.sources[s].host) ?? recent : [];
@@ -371,7 +372,7 @@ export class LinearQueue {
     const was = orgsOf(last.filter(i => !i.source));
     const tracked = new Set(walks.filter(w => !w.server || known(w.server) || (!Object.keys(file.sources).length && walks.length === 1 && (!was.size || !orgsOf(w.issues).size)) || [...orgsOf(w.issues)].some(o => was.has(o))).map(w => w.server));
     const quiet = new Set(last.filter(i => !answers(i)).map(issueId));
-    const entries = prev && base ? diffSweeps(prev, next, left).filter(e => e.before ? !!e.after || !quiet.has(issueId(e)) : tracked.has(e.source ?? null)) : [];
+    const entries = prev && base ? diffSweeps(prev, next, left).filter(e => e.before ? !!e.after || !quiet.has(issueId(e)) : [e.source ?? null, ...by.get(issueId(e)) ?? []].some(s => tracked.has(s))) : [];
     // Nothing read whole: what shows is still the last whole snapshot.
     const total = Object.keys((base || !before?.complete ? next : prune(before)).issues).length;
     await this.d.store.mutate(f => {
@@ -472,7 +473,7 @@ export class LinearQueue {
    * key (every raised issue with it), or its `issueId` (that one, whichever others share the key).
    */
   async dismissRaise(key: string, undo: boolean): Promise<{ name: string }> {
-    const workspaces = await (this.d.workspaces?.().catch(() => new Map()) ?? Promise.resolve(new Map()));
+    const [workspaces, allowed] = await Promise.all([this.d.workspaces?.().catch(() => new Map()) ?? new Map(), this.d.allowed?.()]);
     const name = keyOfRef(key).toUpperCase();
     return this.d.store.mutate(f => {
       if (undo) {
@@ -482,7 +483,7 @@ export class LinearQueue {
         f.dismissed = f.dismissed.filter(d => !it(d));
         return { name };
       }
-      const needs = raisedNeeds(f, (k, url) => !!holderOf(workspaces, k, url)).filter(n => sameRef(n.key, key) || sameRef(issueId(n), key));
+      const needs = raisedNeeds(this.without(f, allowed), (k, url) => !!holderOf(workspaces, k, url)).filter(n => sameRef(n.key, key) || sameRef(issueId(n), key));
       // Moot, not failed: it left Needs you by itself (a workspace, lowered again, out of the queue) before the click.
       if (!needs.length) throw new Error(`${name} is already gone from Needs you.`);
       const ids = new Set(needs.map(issueId));

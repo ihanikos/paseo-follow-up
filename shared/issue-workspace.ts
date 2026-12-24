@@ -17,6 +17,13 @@ export function mayBeSame(a: Identified, b: Identified): boolean {
   return a.key.toUpperCase() === b.key.toUpperCase() && (!x || !y || x === y);
 }
 
+/**
+ * Whether the issue a Linear server answered with is the one a link names (its key may have moved). An answer with no link
+ * of its own says so only from a server that lists the link's organization (`listed`); no link: any answer is.
+ */
+export const answersLink = (found: { url: string | null }, link: string | null | undefined, listed: boolean): boolean =>
+  !issueOrg(link) || (issueOrg(found.url) ? issueOrg(found.url) === issueOrg(link) : listed);
+
 export type IssueHolder = {
   workspaceId: string;
   title: string;

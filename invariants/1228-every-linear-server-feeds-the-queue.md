@@ -35,7 +35,8 @@
    a link nobody here can confirm is read at most once a day (`isRejected`, `shared/linked.ts`), and a check that fails
    waits 1, 6 and 24 h and is then dropped, so neither uses up the other checks' budget. A server that doesn't have a
    link's organization says nothing about the link: one linked on purpose is kept unchecked and the reply says so, and
-   it never replaces an issue linked with that key, or one that waits. What is refused, at once or after it waited, changes
+   it never replaces an issue linked with that key, or one that waits. A failed read says nothing about a link, and an
+   answer with no link of its own is the link's issue only from a server that lists its organization (`answersLink`). What is refused, at once or after it waited, changes
    nothing that is kept, a removal it would take back included. A Compass source's label is never an organization. An ask that names
    only the key is, beside asks that link their issue, an ask on each of those issues, settled once in `suggestions`;
    an old dismissal that names only the key never goes with one organization's. A link an agent only mentions

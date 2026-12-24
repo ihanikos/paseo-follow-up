@@ -16,7 +16,7 @@ import {
   type ActionAgent, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type WhereProject,
 } from "../shared/dispatch";
 import type { LinearIssue } from "../shared/linear-issues";
-import { issueOrg, mayBeSame } from "../shared/linear-queue";
+import { answersLink, issueOrg, mayBeSame } from "../shared/linear-queue";
 import { resolveAgentPick, type Catalog } from "../shared/agent-settings";
 import { holderOf } from "../shared/issue-workspace";
 export type { DispatchPlan, ExistingWorkspace, SourceRoute } from "../shared/dispatch";
@@ -194,13 +194,13 @@ export class DispatchService {
       }
       // The list carries no description: a pasted key is read once (one get_issue), with it.
       const issue = await this.d.linear.get(source.key, source.url).catch(() => undefined);
-      // Its key may be new (moved to another team); its organization is the link's.
-      if (issue && same({ ...issue, key: source.key })) return linearSource(issue);
       // Another organization's server says nothing about a link: only one that lists the link's own can.
-      if (issue === null && (!source.url || await (this.d.linear.reads?.(source.key, source.url).catch(() => false) ?? true))) return { ...source, read: false, state: "Not found in Linear" };
+      const listed = !source.url || await (this.d.linear.reads?.(source.key, source.url).catch(() => false) ?? true);
+      if (issue && answersLink(issue, source.url, listed)) return linearSource({ ...issue, url: issue.url ?? source.url });
+      if (issue === null && listed) return { ...source, read: false, state: "Not found in Linear" };
       // Linear couldn't be read: the open list's row (already cached by the dialog) still gives the title.
-      const listed = (await this.d.linear.list({ limit: LIST_SHOWN }).catch(() => null))?.issues.find(inList);
-      return listed ? { ...linearSource(listed), read: false } : source;
+      const row = (await this.d.linear.list({ limit: LIST_SHOWN }).catch(() => null))?.issues.find(inList);
+      return row ? { ...linearSource(row), read: false } : source;
     }
     if ((source.kind === "issue" || source.kind === "pr") && source.repo && source.number && this.d.github) {
       const item = await this.d.github(source.kind, source.repo, source.number).catch(() => null);

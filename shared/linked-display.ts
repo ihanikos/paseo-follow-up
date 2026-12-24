@@ -126,7 +126,7 @@ export const itemRef = (i: Pick<LinkedViewItem, "key" | "url" | "byLink">): stri
  * The field's "+ Add …" row: what's typed is a Linear key or a link (explicit, so any http(s) URL counts) that isn't in
  * the list yet. A Linear link is offered until a link says the key in the list is that organization's. A PR is refused
  * on the spot: it has its own card. At the cap (the spec doesn't count, as on the server)
- * a new one is refused with the reason, so there's never an Add row that can only fail. Anything else is a filter (null).
+ * a new one (not a link for a key in the list: it takes that place) is refused with the reason, so there's never an Add row that can only fail. Anything else is a filter (null).
  */
 export function pasteToAdd(query: string, items: readonly (Pick<LinkedViewItem, "key" | "spec"> & Partial<Pick<LinkedViewItem, "url" | "byLink">>)[]): PasteAdd | null {
   const ref = query.trim();
@@ -135,7 +135,7 @@ export function pasteToAdd(query: string, items: readonly (Pick<LinkedViewItem, 
   if (!c) return null;
   if (c.kind === "pr") return { action: "refuse", key: c.key, message: "Pull requests live in the Pull requests card, not here." };
   if (items.some(i => i.key === c.key && (c.kind !== "linear" || !c.url || i.byLink && mayBeSame({ key: i.key, url: i.url ?? null }, c)))) return null;
-  if (items.filter(i => !i.spec).length >= LIMITS.items) return { action: "refuse", key: c.key, message: LINKED_FULL };
+  if (items.filter(i => !i.spec).length >= LIMITS.items && !items.some(i => !i.spec && i.key === c.key)) return { action: "refuse", key: c.key, message: LINKED_FULL };
   const label = c.kind === "linear" || c.kind === "issue" ? c.key : readableUrl(c.url ?? ref);
   const hint = { linear: "Linear issue · checked with Linear", slack: "Slack thread", artifact: "Claude artifact", doc: "Doc", issue: "GitHub issue", link: "Link" }[c.kind];
   return { action: "add", ref, key: c.key, kind: c.kind, label, hint };

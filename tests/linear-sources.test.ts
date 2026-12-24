@@ -32,6 +32,7 @@ import { holderOf, issueOrg, issueWorkspaces, sourceHolder, type IssueWorkspaceI
 import { placeNote, settleNotes } from "../shared/compass";
 import { applyCheck, classifyLink, dueChecks, emptyLinkedFile, excludeItem, linkedFileSchema, linkedView, noteCandidate, noteRefs, prIssueLinks, setTeams, unexcludeItem, upsertItem } from "../shared/linked";
 import { itemRef, pasteToAdd } from "../shared/linked-display";
+import { bundleCounts, exportBundle } from "../shared/workspace-transfer";
 import { learnedTeams } from "../shared/dispatch";
 import { notStartedFrom, rankPrompt, reasonInputs, stableInputs, workspaceInputs, type RankInputs, type RankWorkstream } from "../shared/ranker";
 import { workspaceRefs } from "../shared/linked-extract";
@@ -2371,17 +2372,21 @@ test("every-linear-server-feeds-the-queue: whatever two things are done with a k
       const got = await run(start, [x, y], down), say = (what: string) => `${start}: ${x}${down[0] || ""} ${y}${down[1] || ""} -> ${got.end}, up ${up.end}: ${what}`;
       const is = (a: string) => !!got.item && (got.item.origin === "manual" || a[0] === "a" && got.item.origin === "registered") && (a[1] === "K" || issueOrg(got.item.url) === issueOrg(u(a[1]!)));
       if (got.waiting) wrong.push(say("something still waits"));
-      if (given(y) && got.replies[1] !== "no" && y[0] === "d" && !is(y)) wrong.push(say("the developer's last word is lost"));
-      if (given(x) && x[0] === "d" && got.replies[0] !== "no" && y[0] === "a" && !is(x)) wrong.push(say("an agent changed what the developer linked"));
+      // One Linear up refuses is refused in the end, after it waited.
+      const no = (i: number) => got.replies[i] === "no" || up.replies[i] === "no" && got.replies[i] === "waits";
+      if (given(y) && !no(1) && y[0] === "d" && !is(y)) wrong.push(say("the developer's last word is lost"));
+      if (given(x) && x[0] === "d" && !no(0) && y[0] === "a" && !is(x)) wrong.push(say("an agent changed what the developer linked"));
       if (got.replies[0] === "waits" && down[1] && issueOrg(got.item?.url) === "acme-z" && x[1] !== "Z" && x[1] !== "K") wrong.push(say("a link nothing checked took a waiting one's place"));
-      if (given(x) && got.replies[0] !== "no" && ["see", "undo", "back", "drain"].includes(y) && !is(x)) wrong.push(say("it went in silence"));
+      if (given(x) && !no(0) && ["see", "undo", "back", "drain"].includes(y) && !is(x)) wrong.push(say("it went in silence"));
       if (got.item?.by === "developer" && !got.item.why?.startsWith("d")) wrong.push(say("an agent's link in the developer's name"));
       if (got.end !== up.end) differs.push(`${start}: ${x} ${y}`);
     }
   }
   assert.deepEqual(wrong, []);
-  // The one documented difference: a key the developer gives isn't about an agent's link that never showed.
-  assert.deepEqual([...new Set(differs)], ["none: aB dK", "none: aZ dK", "A: aB dK", "B: aA dK"]);
+  // The documented differences. A key the developer gives isn't about an agent's link that never showed.
+  assert.deepEqual([...new Set(differs)].sort(), ["none: aB dK", "none: aZ dK", "A: aB dK", "B: aA dK",
+    // A link that is refused once Linear answers has waited till then: an agent's was refused meanwhile, and a sighting isn't kept.
+    ...["dZ aA", "dZ aB", "dZ see", "aZ see", "see dZ", "see aZ"].map(x => `A: ${x}`), "B: dZ aA", "B: dZ aB"].sort());
 });
 
 test("every-linear-server-feeds-the-queue: Undo brings an issue back while another organization's link waits, unless that was given after the removal", async t => {
@@ -2563,4 +2568,104 @@ test("every-linear-server-feeds-the-queue: an agent is told that a removed issue
   const out = await w.add("acme-a", false); assert.ok(!out.ok && /was removed from this workspace/.test(out.reason));
   w.down.add("acme-a"); await w.add("acme-a");
   for (const ref of ["acme-a", "ENG-42"]) { const r = await w.add(ref, false); assert.ok(!r.ok && /the developer linked ENG-42 here, and it waits for Linear/.test(r.reason), ref); }
+});
+
+test("every-linear-server-feeds-the-queue: an answer with no link is a given link's issue only from a server that lists its organization", async t => {
+  const issue = { ...toLinearIssue(raw({ key: "ENG-42", org: "acme-a", title: "Another one" }))!, url: null };
+  const read = (reads: boolean) => dispatchOn({ linear: { ...issuesOnly([]), get: async () => issue, reads: async () => reads } }).readSource(link("acme-b"));
+  assert.deepEqual([(await read(false)).url, (await read(false)).read, (await read(false)).title === "Another one"], [link("acme-b"), false, false]);
+  assert.deepEqual([(await read(true)).url, (await read(true)).title], [link("acme-b"), "Another one"], "and the link stays");
+  for (const listed of [false, true]) {
+    const store = testStore(LinkedStore, await tempDir(t, "linear-sources-nolink-"));
+    const s = new LinkedService({ store, now: () => TUE, sources: { teams: async () => ["ENG"], reads: async () => listed, issue: async () => ({ title: "Another one", state: "Todo", url: null }) } });
+    await store.mutate(f => { setTeams(f, ["ENG"], TUE); noteCandidate(f, "ws-1", "ENG-42", TUE, true, link("acme-b")); });
+    await s.drain();
+    assert.deepEqual((await store.read()).workspaces["ws-1"]!.items.map(i => [i.title, i.url]), listed ? [["Another one", link("acme-b")]] : [], "seen in passing");
+    const r = await s.link("ws-2", link("acme-b"), { origin: "manual", by: "developer" });
+    assert.ok(r.ok && !r.pending); assert.deepEqual([r.item.title, r.item.url, !!r.note], listed ? ["Another one", link("acme-b"), false] : [null, link("acme-b"), true]);
+  }
+});
+
+test("every-linear-server-feeds-the-queue: with no host to ask, a server not heard from for as long as the log is kept leaves", async t => {
+  const servers: Record<string, Server> = { "linear-a": { issues: [{ key: "ENG-1", org: "acme-a", priority: 4 }] }, "linear-b": { issues: [{ key: "OPS-1", org: "acme-b" }] } };
+  const { linear, store, time } = await setup(t, proxy(servers)); let down = false;
+  const reader = Object.assign(Object.create(linear), { servers: async () => { if (down) throw new Error("mcpproxy is down"); return linear.servers(); } }) as LinearIssues;
+  const queue = new LinearQueue({ store, linear: reader, clock, now: () => time.now, allowed: async () => () => true });
+  await queue.sweep("morning");
+  time.now += 10 * 24 * H; servers["linear-b"]!.fail = true; await queue.sweep("manual");
+  down = true; time.now += 5 * 24 * H;
+  const r = await queue.sweep("manual");
+  assert.deepEqual([r.off, r.error, (await queue.view({})).groups.flatMap(g => g.issues.map(i => i.key))], [false, "mcpproxy is down", ["ENG-1"]]);
+  time.now += 10 * 24 * H; await queue.sweep("manual");
+  assert.deepEqual([(await queue.view({})).counts.all, Object.keys((await store.read()).sources)], [0, []]);
+});
+
+test("every-linear-server-feeds-the-queue: a new issue on a server read before is news, also when a new connection lists it first", async t => {
+  for (const fresh of ["linear-a", "linear-z"]) {
+    const issues = [{ key: "ENG-1", org: "acme-a" }], servers: Record<string, Server> = { "linear-m": { issues }, [fresh]: { issues } };
+    const { linear, store, time } = await setup(t, proxy(servers)); let names = ["linear-m"];
+    const reader = Object.assign(Object.create(linear), { servers: async () => names, viewerId: async () => { throw new Error("no account"); } }) as LinearIssues;
+    const queue = new LinearQueue({ store, linear: reader, clock, now: () => time.now });
+    await queue.sweep("morning");
+    names = ["linear-m", fresh].sort(); issues.push({ key: "ENG-2", org: "acme-a" }); time.now += H; await queue.sweep("manual");
+    assert.deepEqual(await seen(queue), [["ENG-2", "new", null]], fresh);
+  }
+});
+
+test("every-linear-server-feeds-the-queue: Remove on a raise of a server just turned off says it is gone, and on again the raise is back", async t => {
+  const a: Raw = { key: "ENG-42", org: "acme-a", priority: 4 }, { linear, store, time } = await setup(t, proxy({ "linear-a": { issues: [a] }, "linear-b": { issues: [{ key: "OPS-1", org: "acme-b" }] } }));
+  let off = ""; const queue = new LinearQueue({ store, linear, clock, now: () => time.now, allowed: async () => s => s !== off });
+  await queue.sweep("morning"); a.priority = 1; time.now += H; await queue.sweep("manual");
+  off = "linear-a";
+  await assert.rejects(queue.dismissRaise("acme-a/ENG-42", false), /already gone/);
+  off = ""; assert.deepEqual((await queue.needs()).raised.map(r => r.key), ["ENG-42"]);
+  await queue.dismissRaise("ENG-42", false); assert.deepEqual((await queue.needs()).raised, []);
+});
+
+test("every-linear-server-feeds-the-queue: one that waited behind a link Linear refuses is linked in the same try", async t => {
+  for (const by of ["drain", "link"] as const) {
+    const w = await twoUp(t); w.down.add("acme-a").add("acme-b"); await w.add("acme-a", false); await w.add("acme-b");
+    w.down.clear(); w.missing.add("acme-b");
+    if (by === "drain") await w.s.drain(); else assert.deepEqual([(await w.add("ENG-42", false) as { pending?: boolean }).pending], [false]);
+    assert.deepEqual([(await w.ws()).items.map(i => i.title), (await w.ws()).asked], [["acme-a"], undefined], by);
+  }
+});
+
+test("every-linear-server-feeds-the-queue: a link whose organization isn't known yet waits while Linear can't be read, as another issue with its key is linked", async t => {
+  const store = testStore(LinkedStore, await tempDir(t, "linear-sources-unknown-")); let down = false, now = TUE;
+  // No sweep yet: no organization is known. The first server is acme-b's.
+  const s = new LinkedService({ store, now: () => now, sources: { teams: async () => ["ENG"], reads: async () => false, issue: async () => { if (down) throw new Error("down"); return { title: "acme-b", state: "Todo", url: link("acme-b") }; } } });
+  await store.mutate(f => { setTeams(f, ["ENG"], TUE); const ws = f.workspaces["ws-1"] = { items: [], excluded: [], candidates: [] }; upsertItem(ws, { key: "ENG-42", kind: "linear", url: link("acme-a"), origin: "extracted", title: "acme-a" }, TUE); });
+  const titles = async () => (await store.read()).workspaces["ws-1"]!.items.map(i => i.title), add = (org: string) => s.link("ws-1", link(org), { origin: "manual", by: "developer" });
+  down = true; assert.equal((await add("acme-b") as { pending?: boolean }).pending, true);
+  await s.drain(); now += 2 * H; await s.drain();
+  assert.deepEqual([await titles(), (await store.read()).workspaces["ws-1"]!.asked?.map(a => a.failures)], [["acme-a"], [2]], "failed reads say nothing of it");
+  down = false; now += 7 * H; await s.drain(); assert.deepEqual(await titles(), ["acme-b"]);
+  // Linear answers, and nobody has it: refused, as at once.
+  const no = await add("acme-z"); assert.ok(!no.ok && /couldn't be checked/.test(no.reason));
+  down = true; assert.equal((await add("acme-z")).ok, true); down = false; await s.drain();
+  assert.deepEqual([await titles(), (await store.read()).workspaces["ws-1"]!.asked], [["acme-b"], undefined]);
+});
+
+test("every-linear-server-feeds-the-queue: an agent's link and the developer's that nobody can check never hold each other up", async t => {
+  const w = await twoUp(t); w.down.add("acme-a").add("acme-b"); await w.add("acme-b", false); await w.add("acme-z");
+  w.down.clear(); await w.s.drain();
+  assert.deepEqual([(await w.ws()).items.map(i => [i.title, i.origin]), (await w.ws()).asked], [[["acme-b", "registered"]], undefined], "as with Linear up: the one that was there stays");
+});
+
+test("every-linear-server-feeds-the-queue: at the cap a link that takes a listed key's place is offered, a new one isn't", () => {
+  const full = Array.from({ length: 50 }, (_, i) => ({ key: `ENG-${i + 1}`, url: link("acme-a", `ENG-${i + 1}`), byLink: true, spec: false }));
+  assert.equal(pasteToAdd(link("acme-b"), full)?.action, "add");
+  assert.equal(pasteToAdd(link("acme-b", "ENG-99"), full)?.action, "refuse");
+  assert.equal(pasteToAdd(link("acme-b"), [...full.filter(i => i.key !== "ENG-42"), { ...full[0]!, key: "ENG-51" }, { ...full[41]!, spec: true }])?.action, "refuse", "the spec is no place to take");
+});
+
+test("every-linear-server-feeds-the-queue: a link that waits for Linear moves with its workspace and is linked there", async t => {
+  const from = await twoUp(t), to = await twoUp(t); from.down.add("acme-b"); await from.add("acme-b");
+  const bundle = JSON.parse(JSON.stringify(exportBundle(undefined, await from.ws(), "copy", "Work")));
+  assert.equal(bundleCounts(bundle).links, 1);
+  assert.equal(await to.store.mutate(f => importLinks(f, "ws-1", bundle)), 1);
+  await to.s.drain(); assert.deepEqual((await to.ws()).items.map(i => i.title), ["acme-b"]);
+  // An older host's bundle has none.
+  assert.equal(await to.store.mutate(f => importLinks(f, "ws-1", { ...bundle, links: { items: [], excluded: [] } })), 0);
 });
