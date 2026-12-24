@@ -73,7 +73,9 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   workspace sets the row's `goneAt`, which hides it and every later flag. Paseo unarchives an agent when it is prompted
   and sends no event, so the agent's own activity reopens the row (the `reopen` event, whatever the archive's age; a
   flag from before a 7-day keep that ran out goes): a turn start, a turn end once Paseo shows the agent unarchived (a
-  turn the archive itself ended leaves it archived), a `needs_you` call, and the engine reopening the workspace.
+  turn the archive itself ended leaves it archived), a `needs_you` call, and the engine reopening the workspace. A
+  subagent's alert on its parent (a failure, a pause, a crash, a permission) reopens the parent's row too, unless Paseo
+  has the parent archived.
   `needs_you` from a workspace Paseo still has archived records the ask, reopens the row so the brief reaches Needs
   you, and says so in its `note` (`ARCHIVED_NEEDS_YOU_NOTE`).
 - **Briefs from closed agents** (`flagFate`, invariant `briefs-from-closed-agents`). Home decides at render, from facts
@@ -112,6 +114,65 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
 - **Storage and loop.** `server/inbox.ts` stores `inbox.json` (`InboxStore`). `Inbox` turns lifecycle events into
   reducer events (`turnStarted`, `turnEnded`, `permissionRequested`…). `tick()` runs every 15 s from `inboxLoop`
   in `index.server.ts`.
+- **Delegated agents.** A child launched into another workspace, on this host or from another one, reports routine
+  finishes to its parent. Its own ask (`needs_you` or an open question of that turn), permission or failure still
+  shows in Needs you on the child's host, before the developer ever wrote to it. Turn events get the parent host from
+  the local agent snapshot; `inboxParent` in `shared/inbox.ts` is the one rule for turns, startup and the list.
+  A local parent decides by workspace, even with a stale host label. The launch counts as remote only when the local
+  daemon confirms the parent is absent and the two known host IDs differ.
+  - **Looking the parent up** (`agent(id, "parent")`, `server/inbox-directory.ts`): a parent the agent list lacks (a
+    helper, an archived one, one on another host) is asked for once per full directory read (an
+    archived one again once it runs), eight at a time. One refresh of the list starts lookups for `PARENTS_MS` (5 s) at
+    most: the rest keep what the last refresh knew, or stand on their own, and the next refresh asks about them. Each
+    lookup takes `PARENT_LOOKUP_MS` (2 s) at most, its wait for the agent list included, counted from the request, so
+    children of one hung parent wait together. A parent the last list had answers from that list once time is up. `root`
+    reads the child itself with the same limit. A turn event first reads its agent, and that read has no limit. The list
+    looks parents up the same way, so it and the turns agree.
+    While the whole list hangs, a failed turn's alert can wait for that read and is recorded only after it. A
+    permission request and a crash wait for the bounded lookup only.
+    With no answer about the parent the child stands on its own: a finish may show for a while, and an alert goes to the
+    child. An alert it raised that way (a permission, a failure, a pause or its own open ask) stays the child's (`delegatedFrom`
+    its parent) when the parent turns out to share its workspace: until it is handled, the child is its own root for
+    turns, permissions and pauses (`holdsOwnAlert`, `shared/inbox.ts`), so what ends the alert reaches it: its next turn
+    for a failure or a pause, the answer for a permission, and for an ask the answer or a later turn as below. Then its
+    parent reports for it again. An answered permission leaves the entry it was recorded on, and a pause is
+    flagged once whichever entry it was on. Reconciliation never clears a permission on a guess: while the list lacks a
+    parent in between (`reportsTo`), an agent whose prompts are unknown holds the row back. A prompt from before
+    Follow-up started ("import") waits for every agent that may report to the row's agent, and only Paseo's answer about
+    each parent rules one out (`mayReportTo`). When the worker saw the prompt asked, another agent whose prompt has the
+    same request id holds the row only if the list can't rule out that it reports to the row's agent: a child whose
+    parent the list lacks still holds it. A check clears only the flag it read, never one raised since.
+  - **A subagent has a row only for an alert it holds** (`holdsOwnAlert`), and the row shows that alert alone
+    (`ownAlert`). A flag about its PR (red CI, threads, reviewers, merged or closed) draws no row, and never moves its
+    turns: its parent still reports its failures, permissions and pauses. A finish left on the subagent's entry draws
+    nothing either. On Home the row stands for its workspace like any other agent's own alert.
+  - **A helper parent** (`background`, or a `<plugin>.helper` label) never has a row, so its child reports to the first
+    agent above the helper that can have one in this workspace (`lookupParent`, `server/inbox.ts`). With none, the
+    child's asks, failures and permissions show on the child, and its routine finishes stay quiet: they are the helper's
+    to read.
+  - **An old ask gives way** as a plain agent's does: the child's next turn that changed something and called no
+    `needs_you` ends it ("The agent kept going"), an ask put off with Later too. Such a turn never ends a
+    card that links a stored question (`brief-follows-questions`), also after the developer has written to the child:
+    it stays until that question is answered or closed, the developer closes the card, or a newer card of the child
+    replaces it. No finish is flagged in its place: the parent reads that one.
+    Without such a card, a child the developer has written to gets a finish flag: Home leaves it out of Needs you
+    (`quietFinish`) but shows it in Later when it is put off, and the child's pill and its workspace's update show it. A
+    turn that changed nothing, or one that ends in `done`, keeps an ask the developer hasn't answered (F7). What Paseo
+    itself writes in a turn (a background job's end, another agent's message, a schedule) changes nothing
+    (`paseoWrote`, `server/turn-end.ts`), for a plain agent too. All this is with finish flags on, the default. With
+    them off ("Don't flag finishes"), a new ask raises no flag, on start either, and a turn without `needs_you` ends no
+    ask. A turn that ends in `done` can then replace an ask.
+  - **A turn that ended while the worker was down** shows a delegated child's ask on start, never its routine finish.
+    It never closes an older ask without a new one to replace it: the older ask stays until the child's next live turn
+    that changes something, or until the developer acts.
+  - **An archived parent on this host** reports for nobody (`inboxParent`). Paseo archives an agent's children with it,
+    but a prompt brings back only the child it is sent to. That child then stands on its own, like an agent the developer
+    started, even with a live agent above the archived one.
+  - **What it can't know:** the inbox never contacts the parent's host. A parent archived or deleted there, or a host
+    that is off, looks the same as a working one: the child's routine finishes stay quiet although nobody reads them.
+    Asks, permissions and failures still show. A message from the developer to the child doesn't change that: a
+    delegated finish with no ask is never a Needs-you row (`quietFinish`, invariant 249), so read it in the child's
+    own workspace, where the Agents section shows it idle.
 - **Who wrote a message** (`shared/message-sender.ts`): the one classifier for user-role text. Paseo delivers more
   than the developer's words as user messages, so nothing may treat "user role" as "the developer" without it.
   `messageSender(text)` returns:

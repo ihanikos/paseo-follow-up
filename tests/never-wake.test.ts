@@ -319,6 +319,12 @@ test("an agent that closes while the agent list is in flight stays closed; the l
   const back = await listThenConfirm(directory => { directory.agentClosed("b"); directory.turnStarted({ id: "b", workspaceId: "w", provider: "claude", cwd: "/fixture", title: null }, "t"); });
   assert.deepEqual(back.live, ["a", "b", "c"], "closed and running again: loaded");
 });
+test("an agent archived while the agent list is in flight stays archived, until it runs again", async () => {
+  const r = await listThenConfirm(directory => { directory.agentArchived("b", iso(clock)); });
+  assert.deepEqual(["a", "b"].map(id => r.directory.cached(id)?.archivedAt ?? null), [null, iso(clock)]);
+  const back = await listThenConfirm(directory => { directory.agentArchived("b", iso(clock)); directory.turnStarted({ id: "b", workspaceId: "w", provider: "claude", cwd: "/fixture", title: null }, "t"); });
+  assert.equal(back.directory.cached("b")?.archivedAt ?? null, null);
+});
 test("an agent list answers for the tick it started in: once another starts, each agent is asked about", async () => {
   const r = await listThenConfirm((directory, at) => { for (const id of ["a", "b", "c"]) at.unload(id); directory.tickStarted(); });
   assert.deepEqual(r.live, []); assert.deepEqual(r.asked, ["a", "b", "c"]);

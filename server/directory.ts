@@ -99,8 +99,10 @@ export class DaemonDirectory {
    */
   private agentList = { order: 0, tick: -1, at: -Infinity, size: 0 };
   private lists = 0;
-  /** Reads of agents in flight, each with the agents that closed since it started: its answer may predate the close. */
+  /** Reads of agents in flight, each with the agents that closed or were archived (`archivedDuring`: when, or
+   * null for one whose turn started since, which unarchived it) since it started: its answer may predate that. */
   private closedDuring = new Set<Set<string>>();
+  private archivedDuring = new Set<Map<string, string | null>>();
   private subagents = new Map<string, { tick: number; running: boolean }>();
   tickStarted(): void { this.tick++; this.subagents.clear(); }
   /** Whether the agent rows were listed during this engine tick. */
@@ -120,13 +122,14 @@ export class DaemonDirectory {
   }
 
   /**
-   * One read of agents, from its request to its rows landing here. An agent that closed in between stays closed, whatever
-   * the answer says: `settle` marks it, called on the answer's agents just before they land.
+   * One read of agents, from its request to its rows landing here. An agent that closed, was archived or ran in between stays so,
+   * whatever the answer says: `settle` marks it, called on the answer's agents just before they land.
    */
   private async reading<T>(work: (settle: (agents: readonly { agent: Agent }[]) => void) => Promise<T>): Promise<T> {
     const closed = new Set<string>(); this.closedDuring.add(closed);
-    try { return await work(agents => { for (const { agent } of agents) if (closed.has(agent.id)) markClosed(agent); }); }
-    finally { this.closedDuring.delete(closed); }
+    const archived = new Map<string, string | null>(); this.archivedDuring.add(archived);
+    try { return await work(agents => { for (const { agent } of agents) { if (closed.has(agent.id)) markClosed(agent); const at = archived.get(agent.id); if (at !== undefined) agent.archivedAt = at && (agent.archivedAt ?? at); } }); }
+    finally { this.closedDuring.delete(closed); this.archivedDuring.delete(archived); }
   }
   /** Every page of Paseo's agent list, with where it stands among the others. */
   private async listed(client: Daemon) {
@@ -358,6 +361,7 @@ export class DaemonDirectory {
     // A turn runs only on an agent Paseo unarchived (a prompt unarchives it, with no event of its own).
     this.archived.delete(agent.id);
     for (const closed of this.closedDuring) closed.delete(agent.id); // closed, and loaded again since
+    for (const archived of this.archivedDuring) archived.set(agent.id, null);
     this.patch(agent.id, a => { a.status = "running"; a.activeTurn = { id: turnId }; a.archivedAt = null; if (agent.title) a.title = agent.title; });
     this.dirty = true;
   }
@@ -372,7 +376,10 @@ export class DaemonDirectory {
   permissionResolved(agentId: string, requestId: string): void {
     this.patch(agentId, a => { a.pendingPermissions = a.pendingPermissions.filter(p => (p as { id?: string })?.id !== requestId); });
   }
-  agentArchived(agentId: string, at: string): void { this.patch(agentId, a => { a.archivedAt = at; this.remember(a); }); }
+  agentArchived(agentId: string, at: string): void {
+    for (const archived of this.archivedDuring) archived.set(agentId, at);
+    this.patch(agentId, a => { a.archivedAt = at; this.remember(a); });
+  }
   agentClosed(agentId: string): void {
     for (const closed of this.closedDuring) closed.add(agentId);
     this.patch(agentId, markClosed);

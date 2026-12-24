@@ -19,6 +19,23 @@ export type Reason = typeof REASONS[number];
 /** Most urgent first. The displayed reason is the first unresolved one in this order. */
 export const reasonRank = (reason: Reason) => REASONS.indexOf(reason);
 
+export type InboxAgent = { id: string; workspaceId: string | null; parentAgentId?: string | null; parentServerId?: string | null; archivedAt?: string | null };
+
+/** A local parent wins over a stale host label. Only an explicit miss (null), never a failed read
+ * (undefined), can establish that the parent is on another host. An archived parent reports for nobody: a prompt can
+ * bring back an archived child alone, and that child then stands on its own. */
+export function inboxParent(child: InboxAgent, parent: InboxAgent | null | undefined, localServerId?: string | null): "subagent" | "delegated" | "independent" {
+  if (!child.parentAgentId?.trim() || child.parentAgentId === child.id) return "independent";
+  if (parent?.id === child.parentAgentId) {
+    if (parent.archivedAt) return "independent";
+    if (parent.workspaceId === child.workspaceId) return "subagent";
+    return parent.workspaceId ? "delegated" : "independent";
+  }
+  const host = child.parentServerId?.trim();
+  const local = localServerId?.trim();
+  return parent === null && child.workspaceId && host && local && host !== local ? "delegated" : "independent";
+}
+
 const isoSchema = lazySchema(() => z.string());
 export const reasonEntrySchema = lazySchema(() => z.object({ reason: z.enum(REASONS), at: isoSchema, detail: z.string(), dedupeKey: z.string(),
   /** "reviewers" only: the PR it asks about, so the client can withdraw it the moment that PR's repository goes No review. */
@@ -129,6 +146,8 @@ export const emptyInbox = (): InboxState => inboxStateSchema.parse({ version: 1 
 
 export type InboxEvent =
   | { type: "turn_end"; outcome: "completed"; detail: string; delegated?: boolean;
+      /** An explicit ask (including the turn's open questions) needs a row even on a delegated agent. */
+      hasAsk?: boolean;
       /** F7: the agent said there is nothing for the developer (needs_you kind=done), or Paseo still shows it running. No finish flag. */
       quiet?: boolean;
       /** newest-brief-decides: the agent said so itself (needs_you kind=done), not only a still-running turn. */
@@ -137,14 +156,17 @@ export type InboxEvent =
        * news-is-not-an-ask (invariant 281): the developer's own message started this turn, so its declared Done is news
        * for them: it flags `finished` (an update, uncounted), where an agent's own follow-up turn stays quiet.
        */
-      asked?: boolean }
+      asked?: boolean;
+      /** The turn changed something and stated nothing, so a delegated child's older ask is over (newest-brief-decides). */
+      moved?: boolean }
   | { type: "turn_end"; outcome: "failed"; detail: string }
   | { type: "turn_end"; outcome: "canceled"; guard: "attention" | "waiting" | null; detail: string;
       /** Invariant 494: a failed turn the provider's usage limit stopped, on Session Guard's waiting path (no flag). */
       quota?: { provider: "claude" | "codex"; resetsAt: string | null } }
   | { type: "message"; from: "tom" | "automation" }
   | { type: "permission"; requestId: string; detail: string }
-  | { type: "permission_resolved"; requestId: string }
+  /** `at`: only the flag raised then, so a prompt asked again under the same id keeps its own. */
+  | { type: "permission_resolved"; requestId: string; at?: string }
   | { type: "crash"; detail: string }
   | { type: "paused"; pauseId: string; detail: string }
   | { type: "ci"; dedupeKey: string; detail: string; suppressed?: boolean }
@@ -320,6 +342,9 @@ export function withoutReasons(needs: Needs | null, drop: readonly Reason[]): Ne
   if (reasons.length === needs.reasons.length) return needs;
   return reasons.length ? { reasons, since: reasons.map(r => r.at).sort()[0] } : null;
 }
+/** The permission flag an answer clears. */
+export const resolvedBy = (event: { requestId: string; at?: string }) => (r: Pick<ReasonEntry, "dedupeKey" | "at">): boolean =>
+  r.dedupeKey === `permission:${event.requestId}` && (!event.at || r.at === event.at);
 /** Drop the run-state flags a newer turn has outlived (all of them without `before`); null when nothing is left. */
 /**
  * Follow-up's own inference that steps aside for another plugin's word (invariant 262): `paused`, read from a guard's
@@ -390,7 +415,16 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
           break;
         }
         if (!e.enable_finish_flags) break;
-        if (event.delegated && !e.lastTomMessageAt) break;
+        if (event.delegated && !event.hasAsk) {
+          // Its open card still waits on a stored question, and only the answer closes that (brief-follows-questions): a
+          // finish flagged now would bring a card that asks nothing, which no surface draws (quietFinish).
+          if (e.brief?.state === "open" && e.brief.questionIds.length) break;
+          // A delegated child's finish is its parent's to read, and one that moved on takes the finish of its older ask along.
+          if (!e.lastTomMessageAt) {
+            if (event.moved) { e.needs = withoutReasons(e.needs, ["finished"]); if (!e.needs) e.snooze = null; }
+            break;
+          }
+        }
         flag("finished", event.detail, "finished");
       } else if (event.outcome === "failed") flag("error", event.detail, "error"); // #2
       else if (event.guard === "attention") flag("paused", event.detail, "paused"); // #3b -> #7
@@ -408,7 +442,7 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
     case "permission": flag("permission", event.detail, `permission:${event.requestId}`); break; // #4
     case "permission_resolved": // #5, D1: answering is attending.
       if (e.needs) {
-        const reasons = e.needs.reasons.filter(r => r.dedupeKey !== `permission:${event.requestId}`);
+        const reasons = e.needs.reasons.filter(r => !resolvedBy(event)(r));
         e.needs = reasons.length ? { ...e.needs, reasons } : null;
         if (!e.needs) e.snooze = null;
       }
@@ -690,6 +724,35 @@ export function quietFinish(row: Pick<InboxRow, "agentId" | "needs" | "brief" | 
   if (!row.needs?.reasons.length || row.needs.reasons.some(r => r.reason !== "finished")) return false;
   if (row.brief && row.brief.state === "open" && briefAsks(row.brief, row)) return false;
   return !!row.delegatedFrom || (!!mainAgentId && row.agentId !== mainAgentId);
+}
+
+/** Reasons an agent's own turn raises. The others but "finished" are about its PRs, and its next turn settles none of them. */
+const TURN_REASONS: readonly Reason[] = ["permission", ...RUN_STATE_REASONS];
+/**
+ * A same-workspace child whose own entry holds an alert from its turns nobody handled yet (a permission, a failure, a
+ * pause or its own open ask), recorded while no parent could take it. Until it is handled the child is its own root for
+ * turns, permissions and pauses, so the events that would clear the alert reach the entry that holds it. A finish alone
+ * is the parent's to report, and a flag about the child's PR neither draws a row nor moves the child's turns off its
+ * parent. An archived entry takes no flag, so it holds nothing.
+ */
+export const holdsOwnAlert = (e: Pick<Entry, "needs" | "brief" | "goneAt"> | undefined): boolean =>
+  !!e?.needs && !e.goneAt && (e.needs.reasons.some(r => TURN_REASONS.includes(r.reason))
+    || e.needs.reasons.some(r => r.reason === "finished") && e.brief?.source === "agent" && briefAsks(e.brief, e));
+/** What a subagent's row shows: the alert it holds, never a flag or Follow-up's card about its PR. */
+export const ownAlert = (e: Entry): Entry => ({ ...e, brief: e.brief?.source === "followup" ? null : e.brief,
+  needs: withoutReasons(e.needs, REASONS.filter(r => r !== "finished" && !TURN_REASONS.includes(r))) });
+/** The agents one's permission may be recorded on, as far as the list knows: its own and every agent it reports to in its
+ * workspace. A parent the list lacks ends the chain and is included, so a caller can tell the chain is incomplete. */
+export function reportsTo(agent: InboxAgent, byId: ReadonlyMap<string, InboxAgent>): Set<string> {
+  const ids = new Set([agent.id]);
+  for (let at = agent; at.parentAgentId && !ids.has(at.parentAgentId);) {
+    const parent = byId.get(at.parentAgentId);
+    if (parent && inboxParent(at, parent) !== "subagent") break;
+    ids.add(at.parentAgentId);
+    if (!parent) break;
+    at = parent;
+  }
+  return ids;
 }
 
 /** An inbox row's agent is at work (invariant 240): the one rule Home's running count and the view's "N working" read. */

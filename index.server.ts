@@ -1338,7 +1338,7 @@ export default function contribute(host: PluginServerContext) {
     const rows = await gateway.directory.read().catch(() => null);
     if (!paseoShowsLive(record.id, rows?.workspaces.find(row => row.id === record.id), agent)) return false;
     await store.mutateWorkspace(record.id, w => { if (w.archived) { w.archived = false; w.updatedAt = new Date().toISOString(); } });
-    await inbox.reopen(agent.id).catch(() => false);
+    await inbox.reopen(agent.id, true).catch(() => false);
     feeds.inbox();
     void engine.nudge(record.id);
     return true;
@@ -4518,7 +4518,7 @@ export default function contribute(host: PluginServerContext) {
     await mkdir(join(directory, "hook-state"), { recursive: true, mode: 0o700 });
     await writeFileAtomic(needsYouPath(agentId), JSON.stringify(record));
     // The caller is running, so its Needs-you row is live: an archived (gone) row would hide the brief this turn makes.
-    if (!restated && call.kind !== "done") { await inbox.reopen(agentId).catch(() => false); feeds.inbox(); }
+    if (!restated && call.kind !== "done") { await inbox.reopen(agentId, true).catch(() => false); feeds.inbox(); }
     const due = tracked && !assistant ? await agentHooks.dueFor(tracked, agentId, Date.now(), listOf(tracked) === null) : undefined;
     return { ok: true as const, briefId: `brief:${turn?.turnId ?? record.at}`, ...(due ? { due } : {}),
       ...(restated ? { note: DISMISSED_ASK_NOTE }

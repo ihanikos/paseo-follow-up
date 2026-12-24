@@ -18,7 +18,7 @@ import { decodeLastKnown, encodeLastKnown } from "./last-known";
 import { answerMessage, chatPick, duplicateOpenQuestions, findTaskCover, isOpen, isOther, pointedQuestions, TASK_DONE, taskCardsFor, taskNeed, turnQuestions, parseAnswerMessage, parseAnswersMessage } from "./questions";
 import { BRIEF_KINDS, BRIEF_STATES, askExpired, briefAnswer, briefAnswers, briefAsks, briefStep, pickBrief, quietDone, reviewersBriefPr, shouldReopen, shownBrief, stillAsked, selectsFirst, pickedCount, sendBar, type Brief } from "./brief";
 import { workspaceHeadline, sayNew, repeatsRow, flagHeadline, HEADLINE_WORD, FYI_KEYS, isAsk } from "./headline";
-import { endedPrs, finishOutlived, flagFate, inboxRowSchema, newEntry, prEndEvent, REASONS, reduce, subagentsOf, type InboxRow } from "./inbox";
+import { endedPrs, finishOutlived, flagFate, holdsOwnAlert, inboxParent, ownAlert, reportsTo, inboxRowSchema, newEntry, prEndEvent, REASONS, reduce, subagentsOf, type InboxEvent, type InboxRow } from "./inbox";
 import { blockedOnDeveloper, completionCheck, liveWorkingTask, summary, type Pr } from "./model";
 import { isDismissedNeed, liveLine, liveNeedItems, needsYou, needsYouShown, reviewersAskStands, type NeedItem } from "./attention";
 import { alertLive, alertNeedKey } from "./alerts";
@@ -95,6 +95,49 @@ const keptList = lazySchema(() => z.array(listEntrySchema));
 export const CHANGE_SAMPLE = 3;
 
 export const INVARIANTS: Invariant[] = [
+  {
+    id: "delegated-finishes-stay-quiet-across-hosts",
+    why: "A child whose parent ran on another host raised a second finish because its inbox could not find the parent locally. A delegated root reports routine work to its parent and still flags its own asks.",
+    check() {
+      const child = { id: "child", workspaceId: "work", parentAgentId: "parent", parentServerId: "host-a" };
+      const parent = { id: "parent", workspaceId: "other" };
+      if (inboxParent(child, undefined, "host-b") !== "independent") return "a failed lookup hid a finish";
+      if (inboxParent(child, { ...parent, workspaceId: child.workspaceId }, "host-b") !== "subagent") return "a stale host label overruled a local parent";
+      for (const workspaceId of ["work", "other"]) if (inboxParent(child, { ...parent, workspaceId, archivedAt: "2026-12-22T00:00:00Z" }, "host-b") !== "independent") return "an archived parent was left to report for its child";
+      for (const local of [parent, null]) {
+        const delegated = inboxParent(child, local, "host-b") === "delegated";
+        const event = { type: "turn_end", outcome: "completed", detail: "", delegated } as const;
+        const at = "2026-12-22T00:00:00Z";
+        if (reduce(newEntry(child.id), event, at).needs) return "a routine delegated finish flagged";
+        if (!reduce(newEntry(child.id), { ...event, hasAsk: true }, at).needs) return "a delegated ask disappeared";
+      }
+      return null;
+    },
+  },
+  {
+    id: "an-alert-stays-with-the-entry-that-holds-it",
+    why: "2026-12-23, review of the cross-host fix: a child's alert recorded while its parent's lookup hung stayed on the child, but once the parent resolved as local, turns and permissions went to the parent. An open permission was cleared, and a failure stayed after the child recovered. The first fix counted a PR flag as such an alert, so a subagent with red CI kept its failures from its parent, and an archived parent swallowed those of a child brought back without it.",
+    check() {
+      const at = "2026-12-23T00:00:00Z";
+      const child = { id: "child", workspaceId: "work", parentAgentId: "parent" };
+      const byId = new Map<string, { id: string; workspaceId: string; parentAgentId?: string }>([["child", child], ["parent", { id: "parent", workspaceId: "work" }]]);
+      const failed = reduce(newEntry("child"), { type: "crash", detail: "" }, at);
+      if (!holdsOwnAlert(failed) || !holdsOwnAlert(reduce(newEntry("child"), { type: "permission", requestId: "p", detail: "" }, at))) return "a child's unhandled alert went to its parent";
+      if (holdsOwnAlert(reduce(failed, { type: "message", from: "automation" }, at))) return "a handled alert kept the child apart from its parent";
+      if (holdsOwnAlert(reduce(newEntry("child"), { type: "reconcile", detail: "" }, at))) return "a finish alone kept the child apart from its parent";
+      for (const pr of [{ type: "ci", detail: "", dedupeKey: "acme/app#1:checks:a" }, { type: "review", detail: "", dedupeKey: "acme/app#1:threads:a" }, { type: "reviewers", detail: "", dedupeKey: "acme/app#1:reviewers", prKey: "acme/app#1", url: null, names: [] }, { type: "pr_closed", detail: "", dedupeKey: "acme/app#1:merged", prKey: "acme/app#1", merged: true }] satisfies InboxEvent[]) {
+        if (holdsOwnAlert(reduce(newEntry("child"), pr, at))) return `a PR flag (${pr.type}) took a subagent's turns from its parent`;
+        const both = reduce(failed, pr, at);
+        if (!holdsOwnAlert(both)) return `a PR flag (${pr.type}) hid that the child holds its own failure`;
+        if (ownAlert(both).needs?.reasons.map(r => r.reason).join() !== "error") return `a subagent's row showed a flag about its PR (${pr.type})`;
+      }
+      if (holdsOwnAlert(reduce(failed, { type: "archive" }, at))) return "an archived entry, which takes no flag, kept its agent's alerts from the parent";
+      const holders = reportsTo(child, byId);
+      if (!holders.has("child") || !holders.has("parent")) return "a permission's holder was not looked at";
+      if (reportsTo(child, new Map([["parent", { id: "parent", workspaceId: "other" }]])).has("parent")) return "a permission went to a parent in another workspace";
+      return null;
+    },
+  },
   {
     id: "no-task-waits-on-an-excluded-pr",
     why: "2026-12-21, exclude_stack: a waived task that waited only on two PRs refused their exclusion, and a retry wrote the exclusion then crashed building its reply. An excluded PR never comes back, so a task still naming one waits forever: every task, open or finished, leaves an excluded PR's ref behind with it.",

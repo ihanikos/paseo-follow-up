@@ -30,10 +30,18 @@
      the pane has its own reply box. Home's pane passed it since its Overview days and dropped them.
    - **"From" once.** A message from another agent reads its sender label as given (`messageHead`, `shared/turn.ts`).
    - **A helper's quiet finish is no row.** A flag that is only "finished" with no ask (`quietFinish`, `shared/inbox.ts`)
-     from a child started in another workspace (`delegatedFrom`: its parent reports for it) or a contributor (a root
+     from a child started in another workspace, including one on another host (`delegatedFrom`, guarded by
+     `tests/inbox.test.ts` and `delegated-finishes-stay-quiet-across-hosts`), or a contributor (a root
      agent beside the main agent: the workspace's row reports for it) is no Needs-you row on Home, the sidebar view or
      `inbox_list`, and counts nowhere, even when the workspace has no other row; the Agents section shows it idle. An
-     ask, an error, a pause or a permission keeps its own row. An agent the developer started alone keeps its row.
+     ask, an error, a pause or a permission keeps its own row, also when the lookup of its parent hangs or fails and
+     on either host: a delegated child's own ask flags it before the developer ever wrote to it. An agent the developer
+     started alone keeps its row. A permission, failure, pause or open ask recorded on a child before its parent was
+     known to share its workspace stays the child's until it is handled, and what handles it reaches it there
+     (`holdsOwnAlert`, `shared/inbox.ts`; `an-alert-stays-with-the-entry-that-holds-it`). A flag about a subagent's own
+     PR draws no row, and its parent still reports its failures, permissions and pauses. An archived parent
+     on this host reports for nobody: a child brought back without it stands on its own. A helper has no row, so its
+     child reports to the first agent above it that can have one, or keeps its own alerts.
    - **The agent's ask leads.** The agent's own asking brief (a Review included) is the row's headline over Send, as it
      leads the workspace's list in the new view and the panel; only Follow-up's PR news yields to its repair.
    - **Catch up counts what Needs you counts.** Its deck is one card per Needs-you row of the arranged model (Display's

@@ -76,6 +76,16 @@ export type TurnEndInput = {
 export const INSTRUCTIONS_LEAD = "Follow-up's instructions for this session, which its hooks couldn't give you: keep to them from now on.";
 
 /**
+ * An item Paseo wrote as a tool call although the agent called nothing: a background job's end, a reconnect or an
+ * extension's note (`synthetic`), another agent's message or finish, a schedule, a PR update (`paseo-…` call ids).
+ * The Stop hook never sees one, since no tool ran.
+ */
+const paseoWrote = (i: unknown): boolean => {
+  const item = i as { callId?: unknown; metadata?: { synthetic?: unknown } | null };
+  return item.metadata?.synthetic === true || typeof item.callId === "string" && item.callId.startsWith("paseo-");
+};
+
+/**
  * A tool call that isn't Follow-up's own (a shell, an edit, a write…): the turn changed something worth syncing. One
  * copy per call (`turnCalls`), so an unfinished copy of a finished ask never counts (a-turn-end-check-reads-only-its-turn).
  */
@@ -87,7 +97,7 @@ function changedSomething(items: readonly unknown[] | null): boolean {
     // A read, a schema load or a shell call that only reads changes nothing (sync-only-after-a-changing-turn, invariant
     // 420; the Stop hook's rule too): Paseo's shell item carries the command it ran.
     const input = item.detail?.type === "shell" ? { command: item.detail.command } : item.detail?.input;
-    return !isFollowUpCall(item) && !readOnlyCall(item.name, input) && !askedElsewhere([i]);
+    return !paseoWrote(i) && !isFollowUpCall(item) && !readOnlyCall(item.name, input) && !askedElsewhere([i]);
   });
 }
 

@@ -1,0 +1,3 @@
+- Needs you stays quiet when an agent started from another host finishes routine work for its parent.
+- Needs you now shows questions and requests from an agent that works for an agent in another workspace. It also shows failures and permission requests from an agent whose parent was archived or is a plugin's helper.
+- An agent's open question now stays in Needs you after a turn in which the agent did nothing itself, for example when a background job ended.

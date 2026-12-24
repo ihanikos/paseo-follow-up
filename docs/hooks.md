@@ -210,8 +210,10 @@ The decision takes facts, never a provider: a tracked agent (main or contributor
 sync is reminded to; a root agent that isn't a contributor (a tracked main, or a root agent outside any tracked
 workspace), with the inbox and its nudge on and no permission prompt, that didn't call `needs_you` or ask through
 another tool, is nudged; a tracked agent's due tasks are named. Both count only a turn that changed
-something (below); the nudge also counts a turn that changed only the developer's report (`reportChanged`). The Stop
-hook acts in the turn, and the turn-end event nudges only a turn the developer started, since its message costs a turn.
+something (below); the nudge also counts a turn that changed only the developer's report (`reportChanged`). Items Paseo
+writes itself (job ends, messages from other agents, schedules, PR updates) do not count as a change (`paseoWrote`,
+`server/turn-end.ts`). The Stop hook acts in the turn, and the turn-end event nudges only a turn the developer started,
+since its message costs a turn.
 
 ### A check asks only for tools the session has
 
