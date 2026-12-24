@@ -11,9 +11,9 @@ import type { Actor } from "../shared/actor";
 import { actorBy } from "../shared/actor";
 import {
   ACTIONS_MAX, KIND_WORD, LIST_SHOWN, RECORDS_MAX, UNDO_WINDOW_MS, actionsFor, baseReason, branchFor, dispatchFileSchema, dispatchRecordSchema,
-  effectiveActions, emptyDispatchFile, linearSource, parseSource, recentRecords, renderAction, resolveWhere, retryDelay, textHash, titleFor,
+  effectiveActions, emptyDispatchFile, linearSource, parseSource, recentRecords, renderAction, resolveWhere, retryDelay, noteTeamOrg, textHash, titleFor,
   undoable, usesBody, validateAction, builtinAction,
-  type ActionAgent, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type WhereProject,
+  type ActionAgent, type TeamOrgs, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type WhereProject,
 } from "../shared/dispatch";
 import type { LinearIssue } from "../shared/linear-issues";
 import { answersLink, issueOrg, mayBeSame } from "../shared/linear-queue";
@@ -70,6 +70,8 @@ export type DispatchDeps = {
   projects(): Promise<DispatchProject[]>;
   /** Team key -> project id -> tracked workspaces (archived included) with that team's issue linked. */
   learned(): Promise<Record<string, Record<string, number>>>;
+  /** Which Linear organizations have each team key, and where their work is (`teamOrgs`). Absent: nothing known. */
+  teamOrgs?(): Promise<TeamOrgs>;
   /** An unarchived workspace that already has this source (its linked key, or for a PR its owner). */
   existing(source: DispatchSource): Promise<ExistingWorkspace | null>;
   /**
@@ -153,6 +155,12 @@ export class DispatchService {
       projects: projects.map(p => ({ id: p.id, name: p.name, repo: p.repo, worktree: p.worktree })),
     };
   }
+  /** `teamOrgs`, and the organizations whose issues were dispatched: the pick that made a rule was one of them. */
+  private async orgs(file: DispatchFile): Promise<TeamOrgs> {
+    const out = await this.d.teamOrgs?.().catch(() => null) ?? {};
+    for (const { source } of Object.values(file.records)) if (source.kind === "linear") noteTeamOrg(out, source);
+    return out;
+  }
   /** What New lists when it opens: the developer's Linear issues (one shared read a minute) and the latest dispatches. */
   async sources(o: { fresh?: boolean; query?: string } = {}) {
     await this.requireOn();
@@ -163,11 +171,12 @@ export class DispatchService {
     // Each row's "-> project" (or "-> which project?") and its live workspace, so the list says where Enter would go.
     // a-taken-issue-is-not-a-suggestion: an issue a live workspace has is listed in `taken`, never offered as new work.
     const routes: Record<string, SourceRoute> = {};
+    const orgs = await this.orgs(file);
     const taken = this.d.taken ? await this.d.taken().catch(() => null) : null;
     await Promise.all(linear.issues.map(async issue => {
       const source = linearSource(issue);
       const existing = taken ? holderOf(taken, issue.key, issue.url) : await this.d.existing(source).catch(() => null);
-      const where = resolveWhere({ source, projects, picked: null, rules: file.rules, learned, lastProjectId: file.lastProjectId, workspaceProjectId: existing?.projectId ?? null, noTeam: file.noTeam });
+      const where = resolveWhere({ source, projects, picked: null, rules: file.rules, learned, orgs, lastProjectId: file.lastProjectId, workspaceProjectId: existing?.projectId ?? null, noTeam: file.noTeam });
       routes[issue.key] = { project: where.projectName, guess: where.guess, existing: existing ? { workspaceId: existing.workspaceId, title: existing.title, state: existing.state } : null };
     }));
     // Compass's suggestions: never on a search (a search is the developer's own words), and only issues nobody has.
@@ -223,7 +232,7 @@ export class DispatchService {
     else if (action && !action.appliesTo.includes(source.kind === "pr" ? "pr" : "issue")) blockers.push(`${action.name} isn't offered for a ${KIND_WORD[source.kind]}.`);
     else if (!action) blockers.push(`No action is shown. Turn one on in Settings → ${NEW_WORK}.`);
     const existing = await this.d.existing(source).catch(() => null);
-    const where = resolveWhere({ source, projects, picked: input.projectId ?? null, rules: file.rules, learned: await this.d.learned().catch(() => ({})), lastProjectId: file.lastProjectId, workspaceProjectId: existing?.projectId ?? null, noTeam: file.noTeam });
+    const where = resolveWhere({ source, projects, picked: input.projectId ?? null, rules: file.rules, learned: await this.d.learned().catch(() => ({})), orgs: await this.orgs(file), lastProjectId: file.lastProjectId, workspaceProjectId: existing?.projectId ?? null, noTeam: file.noTeam });
     if (!where.projectId) blockers.push(`${where.reason}${where.candidates.length ? ` Projects: ${where.candidates.slice(0, 8).map(c => `${c.name} (${c.id})`).join(", ")}.` : ""}`);
     const project = where.projectId ? projects.find(p => p.id === where.projectId) ?? null : null;
     const pr = source.kind === "pr";

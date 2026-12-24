@@ -505,6 +505,8 @@ export class LinearQueue {
     return (all.find(i => issueId(i) === issueId({ key, url })) ?? all.find(i => org && issueOrg(i.url) === org))?.source ?? (org ? this.signedInTo(org) : null);
   }
   private asking: Promise<unknown> | null = null;
+  /** What this run was answered, over the file's `orgs`. */
+  private orgs: QueueFile["orgs"] = {};
   /**
    * The server signed in to an organization, also with nothing of it in the queue or no sweep at all. Each server is asked
    * when a link needs it and the answer is kept, a day (it may be signed in anew), or an hour where it failed: what was
@@ -516,13 +518,23 @@ export class LinearQueue {
     if (!linear.found().length) await linear.servers?.().catch(() => []);
     const [readable, allowed] = await Promise.all([linear.lastServers?.(), this.d.allowed?.()]);
     const names = linear.found().filter(s => !readable || readable.includes(s)).filter((s, i) => !i || !allowed || allowed(s));
-    const known = async () => { const { orgs } = await this.read(); return { orgs, server: names.find(s => orgs[s]?.org === org) ?? null }; };
-    if (this.asking) await this.asking;
-    const { orgs, server } = await known(), now = this.now();
-    const due = names.filter(s => !orgs[s] || cacheAge(now, Date.parse(orgs[s].at)) >= (orgs[s].failed ? QUEUE.orgRetryMs : QUEUE.orgMs));
-    if (server ? !due.includes(server) : !due.length) return server;
-    const ask = async (s: string) => [s, await linear.organization!(s).then(org => ({ org, at: new Date(now).toISOString() }), () => ({ org: orgs[s]?.org ?? null, at: new Date(now).toISOString(), failed: true }))] as const;
-    this.asking ??= Promise.all(due.map(ask)).then(got => this.d.store.mutate(f => { f.orgs = Object.fromEntries([...Object.entries(f.orgs).filter(([s]) => linear.found!().includes(s)), ...got]); })).finally(() => { this.asking = null; });
+    const now = this.now();
+    const known = async () => {
+      const orgs = { ...(await this.read()).orgs, ...this.orgs }, server = names.find(s => orgs[s]?.org === org) ?? null;
+      const due = names.filter(s => !orgs[s] || cacheAge(now, Date.parse(orgs[s].at)) >= (orgs[s].failed ? QUEUE.orgRetryMs : QUEUE.orgMs));
+      return { orgs, server, due, settled: server ? !due.includes(server) : !due.length };
+    };
+    // Known already: another link's ask, of a server that may not answer, is nothing to wait for.
+    let k = await known();
+    if (!k.settled && this.asking) { await this.asking; k = await known(); }
+    if (k.settled) return k.server;
+    const { orgs } = k, at = new Date(now).toISOString();
+    const ask = async (s: string) => [s, await linear.organization!(s).then(org => ({ org, at }), () => ({ org: orgs[s]?.org ?? null, at, failed: true }))] as const;
+    this.asking ??= Promise.all(k.due.map(ask)).then(async got => {
+      this.orgs = Object.fromEntries([...Object.entries({ ...orgs, ...this.orgs }).filter(([s]) => linear.found!().includes(s)), ...got]);
+      // What was answered holds for this run also when the file can't be written; the next ask writes it all.
+      await this.d.store.mutate(f => { f.orgs = this.orgs; }).catch(() => {});
+    }).finally(() => { this.asking = null; });
     await this.asking;
     return (await known()).server;
   }

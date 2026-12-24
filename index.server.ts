@@ -192,7 +192,7 @@ import { RenameService, RenameStore, renameDaemon } from "./server/rename";
 import { DispatchService, DispatchStore, type ActionChange, type DispatchPaseo, type DispatchProject } from "./server/dispatch";
 import { LinearIssues } from "./server/linear-issues";
 import { LinearQueue, LinearQueueStore } from "./server/linear-queue";
-import { HANDOFF_ACTION, learnedTeams } from "./shared/dispatch";
+import { HANDOFF_ACTION, learnedTeams, teamOrgs } from "./shared/dispatch";
 import { Handoffs } from "./server/handoffs";
 import { workspaceLink } from "./shared/handoff";
 import { holderOf as issueHolderOf, issueWorkspaces, sourceHolder } from "./shared/issue-workspace";
@@ -3276,6 +3276,12 @@ export default function contribute(host: PluginServerContext) {
         records: state.workspaces.map(w => [w.id, workspaceRefs(w).map(r => r.raw)] as const),
         projectOf: id => projectOf.get(id), rejected: file.rejected, now: Date.now(),
       });
+    },
+    // Two organizations can have one team key: which do, from the linked items and the queue, and where each one's work is.
+    teamOrgs: async () => {
+      const [rows, linked, issues] = await Promise.all([gateway.directory.read().catch(() => null), linkedOf(), linearQueue?.snapshotIssues().catch(() => []) ?? []]);
+      const projectOf = new Map((rows?.workspaces ?? []).map(w => [w.id, (w as { projectId?: string | null }).projectId ?? null]));
+      return teamOrgs({ linked: linked.map(([id, l]) => [id, l.items.filter(i => i.kind === "linear")] as const), issues, projectOf: id => projectOf.get(id) });
     },
     existing: async source => {
       const state = await store.snapshot();

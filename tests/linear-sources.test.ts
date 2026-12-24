@@ -2153,6 +2153,28 @@ test("every-linear-server-feeds-the-queue: a server is asked which organization 
   assert.deepEqual(Object.keys((await w.store.read()).orgs).sort(), ["linear-a", "linear-b"]);
 });
 
+test("every-linear-server-feeds-the-queue: a link whose server is known is read at once, also while another server is asked", { timeout: 10_000 }, async t => {
+  const { linear, store, time } = await setup(t, proxy({ "linear-a": { issues: [done("ENG-1", "acme-a")] }, "linear-b": { fail: true, issues: [done("OPS-9", "acme-b")] } }));
+  let answer = () => {}, started = () => {}; const hung = new Promise<void>(r => { answer = r; }), asked = new Promise<void>(r => { started = r; }); let slow = false;
+  const organization = async (server: string) => { if (slow) { started(); await hung; return "acme-b"; } return linear.organization(server); };
+  const queue = new LinearQueue({ store, linear: Object.assign(Object.create(linear), { organization }) as LinearIssues, clock, now: () => time.now }), of = (org: string) => queue.serverOf("ENG-7", link(org, "ENG-7"));
+  const a = await of("acme-a"); assert.equal(a, "linear-a");
+  time.now += 2 * H; slow = true; const b = of("acme-b"); await asked;
+  let waits = true; const known = of("acme-a").finally(() => { waits = false; });
+  await Promise.race([known, new Promise(r => setTimeout(r, 1000))]); const waited = waits;
+  answer(); assert.deepEqual([waited, await known, (await b) !== null], [false, "linear-a", true]);
+});
+
+test("every-linear-server-feeds-the-queue: what a server answered holds while the queue's file can't be written, and is kept once it can", async t => {
+  const w = await signedIn(t, { "linear-a": { issues: [done("ENG-1", "acme-a")] }, "linear-b": { issues: [done("OPS-9", "acme-b")] } }), write = w.store.mutate;
+  w.store.mutate = async () => { throw new Error("ENOSPC"); };
+  const of = (org: string) => w.serverOf("ENG-7", link(org, "ENG-7"));
+  assert.deepEqual(await Promise.all([of("acme-b"), of("acme-a")]), ["linear-b", "linear-a"]); assert.equal(await of("acme-b"), "linear-b");
+  assert.deepEqual([await w.add(link("acme-b", "OPS-8")), w.asked().sort()], [{ ok: false, reason: "Linear has no issue OPS-8." }, ["linear-a", "linear-b"]], "asked once");
+  w.store.mutate = write; w.time.now += 25 * H; assert.equal(await of("acme-b"), "linear-b");
+  assert.deepEqual(Object.values((await w.store.read()).orgs).map(o => o.org), ["acme-a", "acme-b"].map(o => issueOrg(link(o, "ENG-1"))));
+});
+
 test("every-linear-server-feeds-the-queue: a host that names a server starts its silent days again, also when what is set up can't be told", async t => {
   const servers: Record<string, Server> = { "linear-a": { issues: [{ key: "ENG-1", org: "acme-a" }] }, "linear-b": { issues: [{ key: "OPS-1", org: "acme-b" }] } };
   const { linear, store, time } = await setup(t, proxy(servers)); let names = ["linear-a", "linear-b"], broken = false;

@@ -40,7 +40,9 @@
    is known from its issues in the queue, else from any one issue asked of it when a link needs it (`QueueFile.orgs`: at most
    once a day, once an hour while that fails), so it needs no sweep and no switch, and that server's "not found" is final;
    a read that failed, or a server with no issue, is never "not that organization". What is refused, at once or after it waited, changes
-   nothing that is kept, a removal it would take back included. A Compass source's label is never an organization. An ask that names
+   nothing that is kept, a removal it would take back included. A Compass source's label is never an organization.
+   Dispatch's rule and history for a team key are not another organization's team's: once two have the key, a rule is for
+   the one whose work is in its project, and where that can't be told Dispatch asks (`teamOrgs`, `resolveWhere`). An ask that names
    only the key is, beside asks that link their issue, an ask on each of those issues, settled once in `suggestions`;
    an old dismissal that names only the key never goes with one organization's. A link an agent only mentions
    never says whose a branch's key is. What a link seen in passing may do to a linked item is one rule on every path
