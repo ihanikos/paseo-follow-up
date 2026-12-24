@@ -122,7 +122,8 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   daemon confirms the parent is absent and the two known host IDs differ.
   - **Looking the parent up** (`agent(id, "parent")`, `server/inbox-directory.ts`): a parent the agent list lacks (a
     helper, an archived one, one on another host) is asked for once per full directory read (an
-    archived one again once it runs), eight at a time. Each
+    archived one again once it runs), eight at a time. One refresh of the list starts lookups for `PARENTS_MS` (5 s) at
+    most: the rest keep what the last refresh knew, or stand on their own, and the next refresh asks about them. Each
     lookup takes `PARENT_LOOKUP_MS` (2 s) at most, its wait for the agent list included, counted from the request, so
     children of one hung parent wait together. A parent the last list had answers from that list once time is up. `root`
     reads the child itself with the same limit. A turn event first reads its agent, and that read has no limit. The list
@@ -151,8 +152,9 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
     to read.
   - **An old ask gives way** as a plain agent's does: the child's next turn that changed something and called no
     `needs_you` ends it ("The agent kept going"), an ask put off with Later too. A card that links a stored question
-    stays until that question is answered or closed, or the developer closes the card (`brief-follows-questions`). No
-    finish is flagged in its place: the parent reads that one. Only a child the developer has written to gets a finish flag: Home leaves it out of Needs you
+    stays until that question is answered or closed, or the developer closes the card (`brief-follows-questions`),
+    also after the developer has written to the child. No finish is flagged in its place: the parent reads that one.
+    Without such a card, a child the developer has written to gets a finish flag: Home leaves it out of Needs you
     (`quietFinish`) but shows it in Later when it is put off, and the child's pill and its workspace's update show it. A
     turn that changed nothing, or one that ends in `done`, keeps an ask the developer hasn't answered (F7). What Paseo
     itself writes in a turn (a background job's end, another agent's message, a schedule) changes nothing

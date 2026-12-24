@@ -415,11 +415,15 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
           break;
         }
         if (!e.enable_finish_flags) break;
-        // A delegated child's finish is its parent's to read, and one that moved on takes the finish of its older ask
-        // along, unless that ask still waits on a stored question: only its answer closes such a card (brief-follows-questions).
-        if (event.delegated && !event.hasAsk && !e.lastTomMessageAt) {
-          if (event.moved && !(e.brief?.state === "open" && e.brief.questionIds.length)) { e.needs = withoutReasons(e.needs, ["finished"]); if (!e.needs) e.snooze = null; }
-          break;
+        if (event.delegated && !event.hasAsk) {
+          // Its open card still waits on a stored question, and only the answer closes that (brief-follows-questions): a
+          // finish flagged now would bring a card that asks nothing, which no surface draws (quietFinish).
+          if (e.brief?.state === "open" && e.brief.questionIds.length) break;
+          // A delegated child's finish is its parent's to read, and one that moved on takes the finish of its older ask along.
+          if (!e.lastTomMessageAt) {
+            if (event.moved) { e.needs = withoutReasons(e.needs, ["finished"]); if (!e.needs) e.snooze = null; }
+            break;
+          }
         }
         flag("finished", event.detail, "finished");
       } else if (event.outcome === "failed") flag("error", event.detail, "error"); // #2

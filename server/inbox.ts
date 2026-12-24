@@ -381,6 +381,9 @@ const LIST_FRESH_MS = 3_000;
 const DIRECTORY_MS = 20_000;
 /** How many agents' parents are looked up at once. */
 const PARENTS_AT_ONCE = 8;
+/** How long one directory refresh starts parent lookups. The rest keep what the last refresh knew and are asked by the
+ * next one, so many parents that hang never use up DIRECTORY_MS on their own. */
+const PARENTS_MS = 5_000;
 async function eachAtOnce<T>(items: readonly T[], work: (item: T) => Promise<void>): Promise<void> {
   const queue = items.values();
   await Promise.all(Array.from({ length: PARENTS_AT_ONCE }, async () => { for (const item of queue) await work(item); }));
@@ -400,16 +403,19 @@ export class Inbox {
   private directoryRefresh: Promise<void> | null = null;
   /** How long the first list (no snapshot yet) waits for Paseo's directory before answering "still loading". */
   firstListMs = 300;
+  parentsMs = PARENTS_MS;
   /** The list alone can omit a local parent. Look it up as `root` does, during refresh, never on the path that draws
    * the rows. A local row always takes precedence over the host label. */
   private async directorySnapshot() {
     const [agents, workspaces] = await Promise.all([this.o.directory.agents(), this.o.directory.workspaces()]);
     const byId = new Map(agents.map(a => [a.id, a]));
     const parents = new Map<string, ReturnType<typeof inboxParent>>();
+    const until = performance.now() + this.parentsMs;
     await eachAtOnce(agents, async a => {
       if (!a.parentAgentId || a.archivedAt) return;
       const parent = byId.get(a.parentAgentId);
-      parents.set(a.id, parent && !parent.background ? inboxParent(a, parent) : (await this.lookupParent(a)).kind);
+      parents.set(a.id, parent && !parent.background ? inboxParent(a, parent)
+        : performance.now() < until ? (await this.lookupParent(a)).kind : this.cache?.parents.get(a.id) ?? "independent");
     });
     return { agents, workspaces, parents };
   }

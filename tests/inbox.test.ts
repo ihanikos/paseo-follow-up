@@ -357,7 +357,7 @@ test("D3: an unlisted local parent beats a stale foreign label on turns and in t
   } finally { await done(); }
 });
 // Paseo answers a parent lookup only when the test says so. The held timer stands in for the worker's own sockets.
-async function slowParents(children: Agent[], answer: (id: string) => Promise<Agent | null>, parentMs = 40, options: { pauses?: GuardPause[]; now?: () => number; briefs?: BriefHost } = {}) {
+async function slowParents(children: Agent[], answer: (id: string) => Promise<Agent | null>, parentMs = 40, options: { pauses?: GuardPause[]; now?: () => number; briefs?: BriefHost; shared?: (directory: DaemonDirectory) => void } = {}) {
   const reads: string[] = []; const running = { now: 0, most: 0 };
   const client = {
     fetchAgents: async () => ({ entries: children.map(agent => ({ agent })), pageInfo: { hasMore: false } }),
@@ -368,7 +368,8 @@ async function slowParents(children: Agent[], answer: (id: string) => Promise<Ag
     },
   } as unknown as Daemon;
   const connect: typeof withDaemon = async work => work(client);
-  const directory = daemonDirectory(new DaemonDirectory(connect), connect, undefined, parentMs);
+  const shared = new DaemonDirectory(connect), directory = daemonDirectory(shared, connect, undefined, parentMs);
+  options.shared?.(shared);
   const result = await service(await directory.agents(), { ...options, directory: { ...directory, serverId: async () => "host-b", tail: async () => [], turnItems: async () => [], turnStart: async () => [] } });
   await mark(result.inbox);
   const held = setInterval(() => {}, 1_000);
@@ -420,6 +421,22 @@ test("D3: many hung parents are asked a few at a time, and every child keeps its
     assert.equal(slow.reads.length, 20);
     assert.ok(slow.running.most > 1 && slow.running.most <= 8, `${slow.running.most} at once`);
   } finally { await slow.done(); }
+});
+test("D3: a refresh stops asking about parents that hang, keeps what it knew, and the next one asks about the rest", async () => {
+  let hangs = false, directory: DaemonDirectory | null = null;
+  const children = Array.from({ length: 40 }, (_, i) => launched(`child-${i}`, `parent-${i}`));
+  const { inbox, reads, done } = await slowParents(children, () => hangs ? never() : Promise.resolve(null), 200, { shared: d => { directory = d; } });
+  try {
+    await inbox.store.mutate(s => { for (const { id } of children) s.entries[id] = reduce(newEntry(id), { type: "crash", detail: "Failed" }, at(1)); });
+    const from = async () => { await inbox.refreshDirectory(); return (await inbox.list()).rows.filter(r => r.delegatedFrom).length; };
+    assert.equal(await from(), 40, "every parent answered: all on another host");
+    hangs = true; reads.length = 0; inbox.parentsMs = 150;
+    await directory!.read({ fresh: true }); // a new full read forgets the answers
+    assert.equal(await from(), 32, "the eight it asked about stand on their own, the rest keep what the last refresh knew");
+    assert.equal(reads.length, 8);
+    await from();
+    assert.deepEqual([reads.length, new Set(reads).size], [16, 16], "a hung parent is not asked again, and the next eight are");
+  } finally { await done(); }
 });
 test("D3: an alert raised before its parent answered stays when the parent turns out to be local", async () => {
   const child = { ...launched("child", "parent"), workspaceId: "shared" };
@@ -1000,14 +1017,17 @@ test("D3: only an open card that links a question holds its place when a delegat
 });
 test("D3: a delegated child that moved on leaves no finish and closes its card, unless the card links an open question", async t => {
   const edit = [{ type: "tool_call", name: "Edit", status: "completed", detail: { type: "edit", filePath: "a.ts" } }];
-  for (const parent of ["local", "remote"]) for (const questionIds of [[], ["Q1"]]) await t.test(`${parent}, ${questionIds.length} questions`, async () => {
+  for (const parent of ["local", "remote"]) for (const [questionIds, wrote] of [[[], false], [["Q1"], false], [["Q1"], true]] as [string[], boolean][]) await t.test(`${parent}, ${questionIds.length} questions${wrote ? ", the developer wrote to it" : ""}`, async () => {
     let now = Date.parse(at(1));
     const child = agent({ ...childEvent, parentServerId: "host-a" });
     const briefs: BriefHost = { sink: async () => {}, pr: async () => null, call: async () => ({ at: Date.parse(at(1)), turnId: "t1", call: { kind: "action", ask: "Confirm the staging deployment" }, questionIds }) };
     const { inbox, done } = await service([child, ...parent === "local" ? [agent({ id: "parent" })] : []], { briefs, now: () => now, directory: { serverId: async () => "host-b", turnItems: async () => edit } });
     try {
       await mark(inbox);
-      for (const turn of ["t1", "t2", "t3"]) { await inbox.turnEnded(child, { kind: "completed" }, turn); now += 60_000; }
+      for (const turn of ["t1", "t2", "t3"]) {
+        await inbox.turnEnded(child, { kind: "completed" }, turn); now += 60_000;
+        if (wrote) await inbox.apply([{ agentId: "child", event: { type: "message", from: "tom" }, brief: () => ({ type: "message", text: "How far along is it?" }) }]);
+      }
       const e = (await inbox.store.snapshot()).entries.child;
       assert.deepEqual([needs(e), e.brief!.state, e.brief!.outcome], questionIds.length ? [["finished"], "open", null] : [[], "superseded", "The agent kept going"]);
       assert.deepEqual(briefViolations(e.brief!, new Set(questionIds)), []);
@@ -1305,6 +1325,23 @@ test("D3: a parent looked up as archived reads live once it runs, and an archive
   shared.turnStarted({ id: "parent" } as Parameters<typeof shared.turnStarted>[0], "t1");
   assert.deepEqual(await Promise.all([archivedAt("parent"), archivedAt("parent")]), [null, null]);
   assert.deepEqual(reads, ["parent", "helper", "parent"]);
+});
+test("D3: a parent that runs while its lookup is in flight reads live, and one archived after that reads archived", async t => {
+  for (const archivedAgain of [false, true]) await t.test(archivedAgain ? "archived again" : "running", async () => {
+    let answer = () => {}, reads = 0;
+    const client = { fetchAgents: async () => ({ entries: [], pageInfo: { hasMore: false } }), fetchWorkspaces: async () => ({ entries: [], pageInfo: { hasMore: false } }), listProjects: async () => ({ projects: [] }),
+      fetchAgent: async () => { reads++; await new Promise<void>(resolve => { answer = resolve; }); return { agent: { ...raw("parent", "shared"), archivedAt: at(1) } }; } } as unknown as Daemon;
+    const connect: typeof withDaemon = async work => work(client);
+    const shared = new DaemonDirectory(connect), directory = daemonDirectory(shared, connect);
+    await directory.agents();
+    const asked = directory.agent("parent", "parent");
+    while (!reads) await new Promise(resolve => setImmediate(resolve));
+    shared.turnStarted({ id: "parent" } as Parameters<typeof shared.turnStarted>[0], "t1");
+    if (archivedAgain) shared.agentArchived("parent", at(2));
+    answer();
+    const { archivedAt } = (await asked)!;
+    assert.deepEqual([!!archivedAt, !!(await directory.agent("parent", "parent"))!.archivedAt, !!shared.withArchived(["parent"], []).length, reads], [archivedAgain, archivedAgain, archivedAgain, 1]);
+  });
 });
 test("D3: a parent archived while the next pause is looked up keeps its archived row", async () => {
   const agents = ["a", "b"].flatMap(x => [agent({ id: `main-${x}` }), agent({ id: `sub-${x}`, parentAgentId: `main-${x}` })]);
