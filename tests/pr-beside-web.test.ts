@@ -392,10 +392,25 @@ test("the panel takes its own Esc whole, and the next one is the page's", async 
     const { panel } = await copy();
     for (const released of [true, false]) {
       await open(panel);
-      await act(async () => { const own = page.esc(); assert.equal(own.down, false); page.esc({ repeat: true }); if (released) assert.equal(own.up(), false, "its keyup never closes a dialog under it"); });
+      await act(async () => { const own = page.esc(); assert.equal(own.down, false); for (let i = 0; i < 3; i++) assert.equal(page.esc({ repeat: true }).down, false, "held down, it is still the panel's"); if (released) assert.equal(own.up(), false, "its keyup never closes a dialog under it"); });
       await tick();
       const next = page.esc(); assert.ok(next.down && next.up(), `${released}: a dialog hears it`);
     }
+  });
+});
+
+test("an Esc held down does one thing: what the keyboard repeats of it goes nowhere, and nothing is left of it", async () => {
+  await onPage(async (page, copy) => {
+    const { panel, shown } = await copy(); const heard = () => ["keydown", "keyup", "blur"].map(t => page.listeners.get(t)?.size ?? 0);
+    const idle = heard(); await open(panel);
+    // Used by a field in the panel, which then goes: the panel stays open.
+    await act(async () => { assert.ok(page.esc({ target: { inPanel: true, tagName: "INPUT" } }).down, "the field has it"); });
+    for (let i = 0; i < 3; i++) await act(async () => { assert.equal(page.esc({ repeat: true }).down, false); }); assert.equal(shown(), 1);
+    page.fire("keyup", { key: "Escape", preventDefault() {} }); assert.deepEqual(heard(), idle, "released");
+    // The window loses the focus with the key down: its keyup goes elsewhere.
+    await act(async () => { page.esc(); }); assert.equal(shown(), 0); assert.equal(page.esc({ repeat: true }).down, false);
+    page.fire("blur"); assert.deepEqual(heard(), idle, "the window left");
+    const e = page.esc(); assert.ok(e.down && e.up(), "the next Esc is the page's");
   });
 });
 
