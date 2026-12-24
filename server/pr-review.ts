@@ -404,6 +404,7 @@ export class PrReviews {
     if (a.op === "add" && (d?.comments.length ?? 0) >= REVIEW_COMMENTS_MAX) return `A review here holds at most ${REVIEW_COMMENTS_MAX} comments; submit it first.`;
     if (goesAlone(a) && !isGithubRepo(parsePrKey(a.key)?.repo ?? "")) return ONLY_GITHUB;
     if ((a.op === "edit" || a.op === "remove" || a.op === "send") && !d?.comments.some(c => c.id === a.id)) return "That comment isn't in this review any more.";
+    if (a.op === "submit" && a.shown?.some(id => !d?.comments.some(c => c.id === id))) return "The review changed since you looked, so nothing was sent. Check its comments, then submit again.";
     if (a.op === "discard" && !d) return "Nothing to discard.";
     if (a.op === "hold" && !isGithubRepo(parsePrKey(a.key)?.repo ?? "")) return "Only a review on GitHub can wait for Undo; submit this one.";
     if (a.op === "hold" && !a.head) return "Name the commit you looked at (head).";

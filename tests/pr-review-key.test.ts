@@ -40,3 +40,22 @@ test("C comments on the selected text in the panel beside a view, where a key st
     if (was) Object.defineProperty(globalThis, "document", was); else delete (globalThis as { document?: unknown }).document;
   }
 });
+
+test("the review box sends the comments it shows, and keeps a summary its host couldn't take", async () => {
+  const { ReviewBox } = await import("../client/pr-review");
+  const pr = { key: "acme/app#4418", repo: "acme/app", headSha: "abc123", url: "https://github.com/acme/app/pull/4418", mine: false, review: true, open: true };
+  const review = { key: pr.key, summary: "", head: "abc123", onGithub: 0, comments: [{ id: "c1", quote: { exact: "retry", prefix: "", suffix: "" }, body: "Why?", at: 1, by: "developer", found: true }] };
+  const acts: { op: string; shown?: string[]; summary?: string }[] = []; let up = false;
+  const send = async (a: { op: string }) => { acts.push(a); if (!up) throw new Error("offline"); return { review, sent: { event: "approve", comments: 1, url: null } }; };
+  const open = async () => { let r!: Rendered; await act(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(ReviewBox, { ctx: { theme: { colors }, compact: false, openLink() {} }, pr, review, act: send, start: "approve", onClose() {} } as never))); }); return r; };
+  const field = (r: Rendered) => r.root.findAll(n => n.type === "TextInput" && n.props.accessibilityLabel === "Summary")[0]!;
+  let r = await open();
+  await act(async () => { field(r).props.onChangeText("Two questions."); });
+  await act(async () => { field(r).props.onBlur({}); });
+  await act(async () => { r.unmount(); });
+  r = await open(); assert.equal(field(r).props.value, "Two questions.");
+  up = true;
+  await act(async () => { r.root.findAll(n => typeof n.props.onPress === "function" && n.props.title === "Submit")[0]!.props.onPress({}); });
+  assert.deepEqual(acts.at(-1), { op: "submit", event: "approve", summary: "Two questions.", shown: ["c1"] });
+  await act(async () => { r.unmount(); });
+});
