@@ -34,7 +34,7 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
     of its own. One ask stands per issue, urgent first, then the soonest, then the strongest: `suggestions`
     (`shared/nobody.ts`) settles that once for Needs you, New, Dispatch's `{why}` and the Since block. Undo brings back what that row's own Remove took (`compass.json` `removed`'s `by`). A
     tracker place's note is named by organization and key too, so it stays one note whatever else is in scope.
-  - **One server fails:** the others refresh, and its issues stay as they were last read whole, never as "left". The
+  - **One server fails:** the others refresh, and its issues stay as they were last read whole (or, before that, as the last cut-off read gave them), never as "left". The
     sweep says it is partial and names the server; Settings → Sources shows each server's own read. A server that stops
     being listed is one of three things (`sources[s].host`: what last served a read of it, `SourceDirectory.configured`):
     - *off*: its switch in Settings → Sources, and nothing else, says so;
@@ -43,7 +43,7 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
     - *no telling*: everything else. An endpoint that is down or names only what answers, a missing command, another host
       serving in its place, and `claude mcp list`, which drops every claude.ai connector when it is offline or signed out.
       It is treated as failed, for at most `QUEUE.logDays` (one never read whole: from its first try, `since`), and it
-      keeps its row in Settings → Sources, so it can be turned off, also when no host can be asked at all.
+      keeps its row in Settings → Sources, so it can be turned off, also when no host can be asked at all: the sweep then goes by the servers it knew and their switches, so one turned off leaves and every one off is off, not failed.
 
     Turned off or removed, its issues go without a line each, and so do their changes and raises (one on an
     issue another server lists stays, also when that one can't be read just now: the snapshot keeps who else lists it, `also`), in the first sweep that knows it is gone, also when the others fail or are cut off; with every server off, the queue is empty

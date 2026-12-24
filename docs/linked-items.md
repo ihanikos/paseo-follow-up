@@ -39,7 +39,10 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
     unless the earlier one is more trusted. A key alone is the issue linked before it.
   - An agent's link is refused, with the reason, while the developer's key or another organization's link waits: until
     Linear answers, nothing says it is the same issue. The developer's never waits for an agent's.
-  - A link no server here can check is refused at once when another issue with its key is linked here or waits.
+  - A link no server here can check is refused at once when another issue with its key is linked here or waits. One that
+    waits already waits on for what was given before it.
+  - What is refused changes nothing that is kept, at once or after it waited: only what Linear said is remembered. So a
+    removal the developer takes back stands until the issue is linked.
   - One that waited and is refused in the end goes: the reply it got says to link it again, which then says why.
   - A removal by key takes the shown issue and all that waits with the key, and keeps the key out for every organization
     unless they all agree on one. Undo brings all of it back as it was, also while another link with the key waits, unless the key was linked again

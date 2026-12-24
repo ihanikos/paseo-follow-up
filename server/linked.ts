@@ -181,14 +181,15 @@ export class LinkedService {
       const link = await this.linkRead(c.key, c.url), result = await read(c.key, link);
       if (!result) return "waits";
       const about = "found" in result && result.found && mayBeSame({ key: c.key, url: result.found.url }, c) ? result.found : null;
+      // No server here can say it, now or later: it never takes the place of another issue that is here or waits before it.
+      if (!about && c.url && !link) {
+        if (items.length && !mine) return { ok: false, reason: `This link couldn't be checked, and ${otherStays(c.key)}` };
+        if (waiting.slice(0, at).some((a, i) => a.url ? !mayBeSame(a, c) : !waitsOn(waiting.slice(0, i), a))) return queued ? "waits" : { ok: false, reason: `This link couldn't be checked, and another ${c.key} linked here before it waits for Linear, so that one stays. Once it shows, the developer can remove it in the Linked items list and add this link there.` };
+      }
       if ("error" in result) {
-        // No server here can say it later either: it is refused now, as it would be then.
-        if (!mine && c.url && !link && items.length) return { ok: false, reason: `This link couldn't be checked, and ${otherStays(c.key)}` };
-        if (!mine && c.url && !link && !queued && waiting.some((a, i) => a.url ? !mayBeSame(a, c) : !waitsOn(waiting.slice(0, i), a))) return { ok: false, reason: `This link couldn't be checked, and another ${c.key} linked here before it waits for Linear, so that one stays. Once it shows, the developer can remove it in the Linked items list and add this link there.` };
         if (!mine) return "failed";
         note = "It couldn't be checked: Linear couldn't be read just now.";
       } else if (!about && c.url && !link) {
-        if (items.length && !mine) return { ok: false, reason: `This link couldn't be checked, and ${otherStays(c.key)}` };
         note = "It couldn't be checked: no Linear connection here is known to have its organization.";
       } else if (!about) { await this.deps.store.mutate(f => applyCheck(f, c.key, result, now, link, c.url)); return { ok: false, reason: `Linear has no issue ${c.key}.` }; }
       facts = about;

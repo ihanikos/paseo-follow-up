@@ -7,7 +7,7 @@
    whatever starts or retries an issue sends its link when it has one (`startOf`), and only a key typed into Dispatch
    reads the first server, as before. A name never depends on what else shares the key: a row's `ref` and a tracker
    note's are always the organization and key, so Remove, Undo and a re-read touch only their own issue. One server
-   that fails, is cut off or stops being listed with nothing to say why keeps its last whole part while the others refresh:
+   that fails, is cut off or stops being listed with nothing to say why keeps its last whole part (before any, what its last cut-off read gave) while the others refresh:
    its issues never read as left, the sweep says it is partial and names it, its row in Settings shows its own
    failure, the snapshot stays marked partial until a whole sweep, and opening the brief reads again once that
    server's own last whole read is old, or a server turned on since has none, at most once in `QUEUE.retryMs` while it can't be read whole (with no snapshot yet, every open tries). Three things are told
@@ -19,7 +19,8 @@
    servers' reads came to, so turned on
    again it brings back no old raise (every one off: an empty queue, never the old snapshot, and AI priority says off; a snapshot from before servers were
    kept is hidden then, not erased;
-   a server turned off is out of every reader's queue at once, not at the next sweep),
+   a server turned off is out of every reader's queue at once, not at the next sweep, and is off also when no host can be asked; one that
+   left is named by nothing kept, `also` included),
    a server's first whole read is never news, and an issue leaves only when its own server was read to the end. A
    server under a new name on the same account (the developer's user id there) carries its issues on, also when its first read there fails;
    one that was already there and never read whole keeps no removed server's issues. Retry shows its
@@ -34,7 +35,8 @@
    a link nobody here can confirm is read at most once a day (`isRejected`, `shared/linked.ts`), and a check that fails
    waits 1, 6 and 24 h and is then dropped, so neither uses up the other checks' budget. A server that doesn't have a
    link's organization says nothing about the link: one linked on purpose is kept unchecked and the reply says so, and
-   it never replaces an issue linked with that key. A Compass source's label is never an organization. An ask that names
+   it never replaces an issue linked with that key, or one that waits. What is refused, at once or after it waited, changes
+   nothing that is kept, a removal it would take back included. A Compass source's label is never an organization. An ask that names
    only the key is, beside asks that link their issue, an ask on each of those issues, settled once in `suggestions`;
    an old dismissal that names only the key never goes with one organization's. A link an agent only mentions
    never says whose a branch's key is. What a link seen in passing may do to a linked item is one rule on every path
