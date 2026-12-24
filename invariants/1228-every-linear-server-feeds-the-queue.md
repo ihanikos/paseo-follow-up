@@ -39,7 +39,8 @@
    an old dismissal that names only the key never goes with one organization's. A link an agent only mentions
    never says whose a branch's key is. What a link seen in passing may do to a linked item is one rule on every path
    (`canSettle`): it never changes an item given a link or puts another organization's issue in the place of one linked
-   on purpose, and it writes no URL Linear hasn't confirmed. A link removes and keeps out only its own organization's issue (on a PR's page too), a Compass ask
+   on purpose, and it writes no URL Linear hasn't confirmed. A link given on purpose while Linear can't be read is never
+   dropped for one seen in passing or a key linked meanwhile (`asked`). A link removes and keeps out only its own organization's issue (on a PR's page too), a Compass ask
    supersedes only an ask on the same organization's issue, and a PR's branch key opens an issue only when one
    organization can be meant. "Can be the same" (`mayBeSame`) is said of two mentions, never carried from one to a third:
    a mention with no link fits every organization, so a list is one organization's only when its links say so. A name or

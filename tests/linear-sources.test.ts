@@ -2199,3 +2199,45 @@ test("every-linear-server-feeds-the-queue: a removed issue leaves its own organi
   excludeItem(ws("ws-1"), "ENG-42", "developer", null, TUE);
   assert.deepEqual(prIssueLinks({ file: f, workspace: "ws-1", branch: "eng-42-fix" }).filter(i => i.key === "ENG-42"), []);
 });
+
+test("every-linear-server-feeds-the-queue: a link given on purpose while Linear is down comes in as that link, whatever is linked or seen by its key meanwhile", async t => {
+  const start = async () => {
+    const store = testStore(LinkedStore, await tempDir(t, "linear-sources-asked-"));
+    const at = { down: true }, s = new LinkedService({ store, now: () => TUE, sources: { teams: async () => ["ENG"], reads: async () => true, issue: async (_key, url) => { if (at.down) throw new Error("down"); const org = issueOrg(url) ?? "acme-a"; return { title: org, state: "Todo", url: link(org) }; } } });
+    await store.mutate(f => { setTeams(f, ["ENG"], TUE); upsertItem(f.workspaces["ws-1"] = { items: [], excluded: [], candidates: [] }, { key: "ENG-42", kind: "linear", url: link("acme-a"), title: "acme-a", origin: "extracted" }, TUE); });
+    const add = (raw: string, origin: "manual" | "registered") => s.link("ws-1", raw, { origin, by: origin === "manual" ? "developer" : "agent-1", why: "Asked" });
+    const up = async () => { at.down = false; await s.drain(); const ws = (await store.read()).workspaces["ws-1"]!; assert.deepEqual(ws.candidates, []); return ws.items.map(i => [i.title, !!i.byLink, i.origin, i.by, i.why]); };
+    return { store, at, add, up };
+  };
+  const mine = [["acme-b", true, "manual", "developer", "Asked"]];
+  for (const then of ["registered", "manual"] as const) {
+    const w = await start();
+    assert.equal((await w.add(link("acme-b"), "manual") as { pending?: boolean }).pending, true);
+    assert.equal((await w.add("ENG-42", then)).ok, true);
+    assert.deepEqual(await w.up(), mine, `then its key, ${then}`);
+  }
+  // Seen in passing, or an agent's link to another organization's issue: the developer's stands.
+  const seen = await start(); await seen.add(link("acme-b"), "manual");
+  await seen.store.mutate(f => { noteCandidate(f, "ws-1", "ENG-42", TUE, true, link("acme-a")); noteCandidate(f, "ws-1", "ENG-42", TUE, true, link("acme-c")); });
+  assert.equal((await seen.add(link("acme-c"), "registered")).ok, false, "told, not queued");
+  assert.deepEqual(await seen.up(), mine);
+  // The developer's own later link takes its place, and so does a removal.
+  const later = await start(); await later.add(link("acme-b"), "manual"); later.at.down = false; await later.add(link("acme-c"), "manual");
+  assert.deepEqual((await later.up()).map(i => i[0]), ["acme-c"]);
+  const gone = await start(); await gone.add(link("acme-b"), "manual"); await gone.store.mutate(f => { excludeItem(f.workspaces["ws-1"]!, "ENG-42", "developer", null, TUE); });
+  assert.deepEqual(await gone.up(), []);
+  // A full list of waiting keys drops a sighting, never it.
+  const full = await start(); await full.add(link("acme-b"), "manual");
+  await full.store.mutate(f => { for (let n = 100; n < 160; n++) noteCandidate(f, "ws-1", `ENG-${n}`, TUE + n); });
+  assert.ok((await full.store.read()).workspaces["ws-1"]!.candidates.some(c => c.key === "ENG-42"));
+});
+
+test("every-linear-server-feeds-the-queue: Undo brings an issue back in full, also after its key alone was removed", () => {
+  const w = wsWith({ url: link("acme-a"), byLink: true, origin: "manual" });
+  excludeItem(w.ws, "ENG-42", "developer", null, TUE, link("acme-b"));
+  excludeItem(w.ws, "ENG-42", "developer", null, TUE, link("acme-a"));
+  excludeItem(w.ws, "ENG-42", "developer", null, TUE);
+  assert.equal(unexcludeItem(w.ws, "ENG-42", null, link("acme-a")), true);
+  assert.equal(w.ws.items.length, 1);
+  assert.deepEqual(w.ws.excluded.map(e => issueOrg(e.url)), ["acme-b"], "another organization's removal stays");
+});

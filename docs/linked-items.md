@@ -30,7 +30,9 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
     developer can remove that one and add the link in the Linked sheet. An agent's link never replaces one the developer
     gave for another organization's issue either, and the reply says so.
   - When Linear can't be read, the key waits as a candidate. The reply says it is tried for about a day and a half (at
-    once, then after 1, 6 and 24 h) and must be linked again if it doesn't show by then.
+    once, then after 1, 6 and 24 h) and must be linked again if it doesn't show by then. It remembers who asked and why
+    (`asked`) and comes in as that link: nothing seen in passing, linked by its key alone or linked by an agent over the
+    developer's takes its place meanwhile. Only a later link on purpose, as trusted, or a removal does.
   - A PR is refused and pointed to `register_pr`.
 - **Extraction** (origin `extracted`) rides discovery's own timeline batch (`PaseoGateway.linkRefs`). Only loaded
   agents are read, so a dormant agent is never woken for this.
@@ -73,7 +75,7 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
     an agent linked;
   - a key alone, or a link an agent only mentions in prose (a weak sighting), says nothing.
 
-  A waiting link that has nothing left to say goes as soon as the item changes. An item linked on purpose is changed
+  A waiting link that was only seen goes as soon as the item changes and it has nothing left to say. An item linked on purpose is changed
   only by linking it again (the Linked sheet offers Add for the link). A workspace has one item a key: an issue that takes another organization's place starts
   over (its own title, who and why). A spec that is another organization's issue than the item with its key is a row of
   its own, so both show; a row is told apart by its `itemRef`.
@@ -82,7 +84,7 @@ and, when someone links one on purpose, any other URL. PRs are not linked items,
   stays). The Linked sheet's Remove and Unpin send the row's own link when it has one (`itemRef`), so a derived row
   keeps out only its own issue; an issue that moved to another team goes by the key it was linked by. A key alone, with nothing of it linked, is kept out for every organization. Only the developer adding it
   back clears it, and Undo (`undo`, named by the key or link it was removed by; a key alone: the last removal) restores the removed item as it was, unless another organization's issue has its place now
-  (then the removal stands).
+  (then the removal stands). A removal of its key alone goes with it; another organization's stays.
 - **Cap:** 50 items per workspace. The oldest extracted item makes room. Registered and manual items are never
   evicted silently: adding past the cap with nothing extracted to evict is refused.
 - **Migration (`about-links-1`):** runs once. Summary links Linear had confirmed (with a title), Slack threads with a
