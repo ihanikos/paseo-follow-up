@@ -917,7 +917,7 @@ test("D3: a finish left on a subagent goes at its next turn, whatever else its e
       if (beside === "a mute") await inbox.store.mutate(s => { s.entries.sub.muteTurn = true; s.entries.sub.brief = null; });
       await inbox.turnStarted(sub, "t1");
       const once = (await inbox.store.snapshot()).entries.sub;
-      assert.deepEqual([needs(once), once.muteTurn], [["ci"], beside === "a mute"]);
+      assert.deepEqual([needs(once), once.muteTurn, once.brief?.state], [["ci"], beside === "a mute", beside === "a mute" ? undefined : "open"]);
       await inbox.turnStarted(sub, "t2");
       assert.equal((await inbox.store.snapshot()).entries.sub, once, "a later turn writes nothing");
     } finally { await done(); }
@@ -1043,6 +1043,54 @@ test("D3: a delegated child that moved on closes only its own standing ask, and 
     } finally { await done(); }
   });
 });
+test("R2: a card that closes after a later turn began ends the hooks' notes about it, and an open card keeps them", async t => {
+  const edit = [{ type: "tool_call", name: "Edit", status: "completed", detail: { type: "edit", filePath: "a.ts" } }];
+  for (const [name, delegated, questionIds] of [["a child moved on", true, []], ["a child with a stored question moved on", true, ["Q1"]], ["an answer recorded", false, []]] as const) await t.test(name, async () => {
+    const notes: Record<string, string[]> = {}, chat: string[] = [], settled: string[] = [];
+    let now = Date.parse(at(1)), stated = true;
+    const child = agent({ ...childEvent, ...delegated ? {} : { parentAgentId: null } });
+    const briefs: BriefHost = { sink: async (_id, b) => { chat.push(b.state); }, pr: async () => null, asks: async (id, ids) => { notes[id] = [...ids]; }, settled: async (_id, b) => { settled.push(b.id); },
+      call: async () => stated ? { at: now, turnId: "t1", call: { kind: "action", ask: "Confirm the staging deployment" }, questionIds: [...questionIds] } : null };
+    const { inbox, done } = await service([agent({ id: "parent" }), child], { briefs, now: () => now, directory: { turnItems: async () => edit } });
+    try {
+      await mark(inbox);
+      await inbox.turnStarted(child, "t1");
+      await inbox.turnEnded(child, { kind: "completed" }, "t1");
+      now += 60_000; stated = false;
+      await inbox.turnStarted(child, "t2");
+      const asks = questionIds.length ? ["Q1"] : ["card"];
+      assert.deepEqual([notes.child, chat], [asks, ["open"]], "its ask is still open");
+      if (delegated) await inbox.turnEnded(child, { kind: "completed" }, "t2");
+      else await inbox.recordReply("child");
+      const { brief } = (await inbox.store.snapshot()).entries.child;
+      assert.notEqual(brief!.state, "open");
+      assert.deepEqual([notes.child, chat, settled], [[], ["open"], []], "no chat row after the later turn, and its questions stay");
+    } finally { await done(); }
+  });
+});
+test("D3: a finish that stated no ask leaves no open card once its child reports elsewhere, and an ask stays", async t => {
+  const edit = [{ type: "tool_call", name: "Edit", status: "completed", detail: { type: "edit", filePath: "a.ts" } }];
+  for (const workspaceId of ["w1", "w2"]) for (const asks of [false, true]) await t.test(`${workspaceId === "w1" ? "a subagent" : "a delegated child"}, ${asks ? "an ask" : "no ask"}`, async () => {
+    let now = Date.parse(at(1)), stated = asks, known = false;
+    const parent = agent({ id: "main", workspaceId }), child = agent({ id: "child", parentAgentId: "main" });
+    const { inbox, done } = await unlisted([parent, child], { now: () => now,
+      briefs: { sink: async () => {}, pr: async () => null, call: async () => stated ? { at: now, turnId: "t1", call: { kind: "action", ask: "Confirm the staging deployment" } } : null },
+      directory: { turnItems: async () => edit, agent: async id => { if (id === "child") return child; if (!known) throw new Error("Timed out"); return parent; } } });
+    try {
+      await inbox.turnEnded(child, { kind: "completed" }, "t1");
+      const first = (await inbox.store.snapshot()).entries.child;
+      assert.deepEqual([needs(first), first.brief?.source, first.brief?.state], [["finished"], asks ? "agent" : "none", "open"]);
+      known = true; stated = false; now += 60_000;
+      await inbox.turnStarted(child, "t2");
+      if (asks) assert.equal((await inbox.store.snapshot()).entries.child.brief!.state, "open", "its ask is still the developer's");
+      else {
+        await inbox.turnEnded(child, { kind: "completed" }, "t2");
+        const e = (await inbox.store.snapshot()).entries.child;
+        assert.deepEqual([needs(e), e.brief!.state], [[], "superseded"]);
+      }
+    } finally { await done(); }
+  });
+});
 test("D3: a delegated child's offline ask settles with its stored question", async () => {
   const child = agent({ ...childEvent, requiresAttention: true, attentionReason: "finished", attentionTimestamp: at(2) });
   const briefs: BriefHost = { sink: async () => {}, pr: async () => null, workspaceId: async () => childEvent.workspaceId, call: async () => ({ at: Date.parse(at(1)), turnId: "t1", call: { kind: "action", ask: "Confirm the staging deployment" }, questionIds: ["Q1"] }) };
@@ -1162,6 +1210,26 @@ test("D3: a prompt asked again under the same id while Follow-up checks for its 
     asks.pendingPermissionIds = []; now += 31_000;
     await inbox.reconcilePermissions();
     assert.deepEqual([await rows(), inbox.pendingPermissions()], [[], []], "answered now");
+  } finally { await done(); }
+});
+test("D3: a prompt asked again while Follow-up reads Paseo's list is still remembered", async () => {
+  let release!: () => void, reading: (() => void) | null = null;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const main = agent({ id: "main" }), sub = agent({ id: "sub", parentAgentId: "main", pendingPermissionIds: [] as string[] });
+  const { inbox, done } = await unlisted([main, sub], { directory: { agents: async () => { const list = structuredClone([main, sub]); if (reading) { reading(); await gate; } return list; } } });
+  try {
+    await inbox.permissionRequested(sub, { id: "p", title: "Push?" });
+    await inbox.store.mutate(s => { s.entries.main.needs = null; });
+    const read = new Promise<void>(resolve => { reading = resolve; });
+    const check = inbox.reconcilePermissions();
+    await read;
+    await inbox.permissionRequested(sub, { id: "p", title: "Push again?" });
+    release();
+    await check;
+    assert.deepEqual([needs((await inbox.store.snapshot()).entries.main), inbox.pendingPermissions()], [["permission"], ["main"]]);
+    await inbox.store.mutate(s => { s.entries.main.needs = null; });
+    await inbox.reconcilePermissions();
+    assert.deepEqual(inbox.pendingPermissions(), [], "forgotten once Paseo no longer shows it");
   } finally { await done(); }
 });
 test("D3: a subagent brought back unseen reports to its parent, and only what still needs the developer is its own", async t => {

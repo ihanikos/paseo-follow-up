@@ -348,6 +348,8 @@ export type InboxOptions = {
   quotaHint?: (agentId: string) => Promise<QuotaHint>;
 };
 /** Decides the brief step for one event from the entry before and after it. */
+/** A brief to append to its chat; `sealed`: only its close is news (Inbox.step). */
+type Append = { agentId: string; brief: Brief; sealed?: true };
 export type BriefDecider = (prev: Entry, next: Entry, at: string) => BriefEvent | null;
 /** Brief steps every inbox event implies: sign-off collapses, undo reopens, an answered prompt retires its slim brief. */
 export function autoBrief(event: InboxEvent, prev?: Entry): BriefEvent | null {
@@ -445,7 +447,7 @@ export class Inbox {
   async apply(events: { agentId: string; event: InboxEvent; brief?: BriefDecider }[]): Promise<void> {
     if (!events.length) return;
     const at = this.iso();
-    const appends: { agentId: string; brief: Brief }[] = [];
+    const appends: Append[] = [];
     await this.store.mutate(state => {
       for (const { agentId, event, brief } of events) {
         const prev = peek(state.entries[agentId]) ?? newEntry(agentId);
@@ -459,7 +461,7 @@ export class Inbox {
   }
 
   /** One brief step on a stored entry, recording what to append and, for a new flagged brief, where it came from. */
-  private step(state: InboxState, agentId: string, event: BriefEvent, at: string, appends: { agentId: string; brief: Brief }[]): void {
+  private step(state: InboxState, agentId: string, event: BriefEvent, at: string, appends: Append[]): void {
     const e = state.entries[agentId];
     if (!e || !this.o.briefs) return;
     if (event.type === "create" && e.goneAt) return;
@@ -479,18 +481,20 @@ export class Inbox {
       const beside = this.o.briefs.beside?.(agentId, result.brief) ?? [];
       if (beside.length) { const kept = { ...result.brief, beside }; result.appends = result.appends.map(b => b.id === kept.id ? kept : b); result.brief = kept; }
     }
+    // A sealed card's chat row stays in its turn, but its close still ends the hooks' notes about it.
+    if (e.brief?.state === "open" && result.brief && result.brief.state !== "open" && !result.appends.length) appends.push({ agentId, brief: result.brief, sealed: true });
     e.brief = result.brief;
     for (const b of result.appends) appends.push({ agentId, brief: b });
     if (event.type === "create" && event.flagged) state.briefOrigins = [...state.briefOrigins, { at, origin: briefOrigin(event.content.source) }].slice(-BRIEF_ORIGINS_MAX);
   }
 
-  private async flush(appends: { agentId: string; brief: Brief }[]): Promise<void> {
-    for (const { agentId, brief } of appends) {
-      await this.o.briefs?.sink(agentId, brief).catch(() => undefined);
+  private async flush(appends: Append[]): Promise<void> {
+    for (const { agentId, brief, sealed } of appends) {
+      if (!sealed) await this.o.briefs?.sink(agentId, brief).catch(() => undefined);
       // Invariant 280: a settled card leaves the turn-end note (a no-op unless one is kept for this agent).
       if (brief.state !== "open") await this.o.briefs?.replied?.(agentId, []).catch(() => undefined);
       await this.o.briefs?.asks?.(agentId, brief.state === "open" && cardHoldsRow(brief) ? brief.questionIds.length ? brief.questionIds : ["card"] : []).catch(() => undefined);
-      if (brief.state !== "open" && brief.questionIds.length) await this.o.briefs?.settled?.(agentId, brief).catch(() => undefined);
+      if (!sealed && brief.state !== "open" && brief.questionIds.length) await this.o.briefs?.settled?.(agentId, brief).catch(() => undefined);
     }
   }
 
@@ -629,7 +633,7 @@ export class Inbox {
       const own = (await this.store.snapshot()).entries[agent.id];
       const finished = own?.needs?.reasons.some(r => r.reason === "finished");
       if (finished || own?.brief?.state === "open" && ["error", "paused"].includes(own.brief.kind)) {
-        await this.apply([{ agentId: agent.id, event: { type: "message", from: "automation" }, brief: () => ({ type: "turn_start" }) }]);
+        await this.apply([{ agentId: agent.id, event: { type: "message", from: "automation" }, brief: () => ({ type: own?.brief?.source === "none" ? "moved_on" : "turn_start" }) }]);
         if (finished) await this.store.mutate(s => {
           const e = s.entries[agent.id]; const needs = withoutReasons(e.needs, ["finished"]);
           s.entries[agent.id] = { ...e, needs, snooze: needs ? e.snooze : null, seq: e.seq + 1 };
@@ -727,7 +731,7 @@ export class Inbox {
       const moved = !stated.agent && changingTurn(items);
       const create = await this.creator(root.rootId, turnId, "", "finished", stated, !quiet || stated.agent?.kind === "done", quiet, !stated.agent && !moved);
       const finished = (e: Entry) => !!e.needs?.reasons.some(r => r.reason === "finished");
-      const brief: BriefDecider = (prev, next, at) => create(prev, next, at) ?? (finished(prev) && !finished(next) && briefAsks(prev.brief, prev) && prev.brief.source === "agent" ? { type: "moved_on" } : null);
+      const brief: BriefDecider = (prev, next, at) => create(prev, next, at) ?? (finished(prev) && !finished(next) && (prev.brief?.source === "none" || briefAsks(prev.brief, prev) && prev.brief.source === "agent") ? { type: "moved_on" } : null);
       await this.apply([{ agentId: root.rootId, event: { type: "turn_end", outcome: "completed", detail: reply?.text ? lastLine(reply.text) : "", delegated: root.delegated, hasAsk: !!stated.agent && !quiet, quiet, moved, ...(stated.agent?.kind === "done" ? { done: true, ...(asked ? { asked: true } : {}) } : {}) }, brief }]);
     } else if (outcome.kind === "failed" && quotaStop(outcome.error.message, (agent as { provider?: string }).provider)) {
       // Invariant 494 (a-quota-stop-waits): the provider's usage limit stopped the turn. Session Guard's waiting path: no
@@ -763,7 +767,7 @@ export class Inbox {
           const brief = await this.creator(root.rootId, turn?.turnId ?? null, `:permission:${request.id}`, "permission", { ...stated, permission: { title: question, subagent: root.subagent ? { id: agent.id, title: root.subagent.title } : null } });
           // Answered while the brief was being built: its resolve already ran against an unflagged entry, so flagging now would stick.
           if (this.resolved.has(key)) return;
-          this.pending.set(key, root.rootId);
+          this.pending.set(key, { on: root.rootId });
           await this.apply([{ agentId: root.rootId, event: { type: "permission", requestId: request.id, detail: root.subagent ? `Subagent asks · ${question}` : question }, brief }]);
         })().catch(() => undefined).finally(resolve);
       }, this.o.graceMs ?? 3_000) });
@@ -777,14 +781,14 @@ export class Inbox {
     if (pending) { clearTimeout(pending.timer); this.grace.delete(key); pending.done(); return; }
     // The root now may not be the entry it was recorded on, which only this worker remembers. After a restart the root
     // is the best guess (an agent that holds its own prompt is its own root); reconcilePermissions clears any other.
-    await this.clearPermissions([{ agentId: this.pending.get(key) ?? (await this.root(agent)).rootId, requestId }]);
+    await this.clearPermissions([{ agentId: this.pending.get(key)?.on ?? (await this.root(agent)).rootId, requestId }]);
   }
   private async clearPermissions(answered: { agentId: string; requestId: string; at?: string }[]): Promise<void> {
     await this.apply(answered.map(({ agentId, requestId, at }) => ({ agentId, event: { type: "permission_resolved", requestId, ...(at ? { at } : {}) } })));
     const { entries } = await this.store.snapshot();
     // Asked again since: the new prompt is still open.
     const over = answered.filter(({ agentId, requestId }) => !entries[agentId]?.needs?.reasons.some(resolvedBy({ requestId })));
-    for (const { agentId, requestId } of over) for (const [key, on] of this.pending) if (on === agentId && key.slice(key.indexOf(":") + 1) === requestId) this.pending.delete(key);
+    for (const { agentId, requestId } of over) for (const [key, { on }] of this.pending) if (on === agentId && key.slice(key.indexOf(":") + 1) === requestId) this.pending.delete(key);
   }
 
   /**
@@ -801,12 +805,13 @@ export class Inbox {
       .map(r => ({ rootId, requestId: r.dedupeKey.replace(/^permission:/, ""), at: r.at })));
     // A flag cleared another way (the developer's message, a sign-off) leaves its prompt remembered: forgotten here once
     // Paseo no longer shows it.
-    const unflagged = [...this.pending].map(([key, on]) => ({ key, on, agentId: key.slice(0, key.indexOf(":")), requestId: key.slice(key.indexOf(":") + 1) }))
-      .filter(({ on, requestId }) => !state.entries[on]?.needs?.reasons.some(r => r.dedupeKey === `permission:${requestId}`));
+    const unflagged = [...this.pending].map(([key, asked]) => ({ key, asked, agentId: key.slice(0, key.indexOf(":")), requestId: key.slice(key.indexOf(":") + 1) }))
+      .filter(({ asked, requestId }) => !state.entries[asked.on]?.needs?.reasons.some(r => r.dedupeKey === `permission:${requestId}`));
     if (!open.length && !unflagged.length) return;
     const agents = await this.o.directory.agents();
     const byId = new Map(agents.map(a => [a.id, a]));
-    for (const { key, agentId, requestId } of unflagged) {
+    for (const { key, asked, agentId, requestId } of unflagged) {
+      if (this.pending.get(key) !== asked) continue; // asked again since
       const a = byId.get(agentId);
       if (!a || a.pendingPermissionIds && !a.pendingPermissionIds.includes(requestId)) this.pending.delete(key);
     }
@@ -818,7 +823,7 @@ export class Inbox {
       const family = here.filter(a => [...reportsTo(a, byId)].some(id => id === rootId || !byId.has(id)));
       // Whose prompt the row holds, when this worker saw it asked. Then an agent outside the family with the same request
       // id holds nothing back.
-      const askers = [...this.pending].filter(([key, on]) => on === rootId && key.slice(key.indexOf(":") + 1) === requestId).map(([key]) => key.slice(0, key.indexOf(":")));
+      const askers = [...this.pending].filter(([key, { on }]) => on === rootId && key.slice(key.indexOf(":") + 1) === requestId).map(([key]) => key.slice(0, key.indexOf(":")));
       if (here.some(a => a.pendingPermissionIds?.includes(requestId) && (!askers.length || askers.includes(a.id) || family.includes(a)))) continue;
       if (family.some(a => !a.pendingPermissionIds)) continue;
       // "import" stands for whatever prompt was up when the worker started; it clears once none is.
@@ -830,10 +835,11 @@ export class Inbox {
     if (answered.length) await this.clearPermissions(answered);
   }
 
-  /** Each open prompt (`agent:request`) and the entry it was recorded on. Request ids can repeat across agents. */
-  private pending = new Map<string, string>();
+  /** Each open prompt (`agent:request`) and the entry it was recorded on: a new object each time it is asked. Request ids
+   * can repeat across agents. */
+  private pending = new Map<string, { on: string }>();
   /** Root agents with a permission prompt showing, for the Stop-hook nudge to skip (R2). */
-  pendingPermissions(): string[] { return [...new Set(this.pending.values())]; }
+  pendingPermissions(): string[] { return [...new Set([...this.pending.values()].map(p => p.on))]; }
 
   /** Stop pending grace timers when the worker stops. Answers in flight belong to the message queue, which stops itself. */
   stop(): void { this.stopped = true; for (const { timer, done } of this.grace.values()) { clearTimeout(timer); done(); } this.grace.clear(); }
@@ -888,7 +894,7 @@ export class Inbox {
     // moved (2026-11-14: half the turns called this, and every call changed nothing).
     const due = Object.entries(snap.entries).filter(([, e]) => e?.brief?.state === "open" && e.brief.questionIds.length && e.brief.workspaceId && eventFor(e.brief));
     if (!due.length) return;
-    const appends: { agentId: string; brief: Brief }[] = [];
+    const appends: Append[] = [];
     await this.store.mutate(state => {
       for (const [agentId] of due) {
         const event = eventFor(state.entries[agentId]?.brief);
@@ -990,7 +996,7 @@ export class Inbox {
     if (byline) text = `${text}\n${byline}`;
     // The click is the developer's (or that agent's) message from now on, whatever the send's timing.
     await this.noteDelivery(agentId, messageId, ledgerBy(actor));
-    const appends: { agentId: string; brief: Brief }[] = [];
+    const appends: Append[] = [];
     const at = this.iso();
     const result = await this.store.mutate(s => {
       const current = s.entries[agentId]?.brief;
@@ -1274,7 +1280,7 @@ export class Inbox {
       const stated = asks.get(agentId) ?? await this.sources(agentId, null, null);
       const content = pickBrief(stated);
       const workspaceId = await this.o.briefs.workspaceId?.(agentId).catch(() => null) ?? null;
-      const appends: { agentId: string; brief: Brief }[] = [];
+      const appends: Append[] = [];
       await this.store.mutate(s => { const e = s.entries[agentId]; if (e?.needs) this.step(s, agentId, { type: "create", id: `brief:offline:${e.lastEventAt ?? at}`, turnId: null, content, flagged: true, seq: e.seq, questionIds: stated.questionIds ?? [], workspaceId }, at, appends); });
       await this.flush(appends);
     }
@@ -1286,7 +1292,7 @@ export class Inbox {
     const at = this.iso(); const now = this.now();
     const results: { agentId: string; ok: boolean; cameBack: boolean }[] = [];
     const cleared: string[] = [];
-    const appends: { agentId: string; brief: Brief }[] = [];
+    const appends: Append[] = [];
     await this.store.mutate(state => {
       const each = (event: (id: string) => InboxEvent) => {
         for (const agentId of input.agentIds ?? []) {
@@ -1360,7 +1366,7 @@ export class Inbox {
     const b = (await this.store.snapshot()).entries[agentId]?.brief;
     if (!b || !cardHoldsRow(b)) throw new Error("You have no open card to record an answer on. record_answer with id \"card\" settles your own open needs_you card after the developer answered it in chat.");
     if (b.questionIds.length) throw new Error(`Your card asks ${b.questionIds.join(", ")}: call record_answer with that question's id instead.`);
-    const appends: { agentId: string; brief: Brief }[] = [];
+    const appends: Append[] = [];
     const at = this.iso();
     await this.store.mutate(s => {
       this.step(s, agentId, { type: "reply" }, at, appends);
@@ -1386,7 +1392,7 @@ export class Inbox {
       if (!b || b.state === "open" || !b.questionIds.length || !b.outcomeAt || this.now() - Date.parse(b.outcomeAt) > 7 * 86_400_000) continue;
       if (shouldReopen(b, await openQuestions(agentId, b.questionIds).catch(() => new Set<string>()))) due.push(agentId);
     }
-    const appends: { agentId: string; brief: Brief }[] = [];
+    const appends: Append[] = [];
     if (due.length) await this.store.mutate(s => {
       for (const agentId of due) {
         const b = s.entries[agentId]?.brief;
@@ -1411,7 +1417,7 @@ export class Inbox {
     const fold = (agentId: string, b: Brief | null | undefined) => { const qs = b ? questionsOf(agentId, b.workspaceId ?? null) : undefined; return b && qs ? foldPointerBrief(wholeBrief(b), qs) : null; };
     const due = Object.entries(snap.entries).filter(([agentId, e]) => fold(agentId, e?.brief));
     if (!due.length) return [];
-    const appends: { agentId: string; brief: Brief }[] = [];
+    const appends: Append[] = [];
     await this.store.mutate(s => {
       for (const [agentId] of due) {
         const folded = fold(agentId, s.entries[agentId]?.brief);
