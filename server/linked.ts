@@ -206,13 +206,11 @@ export class LinkedService {
       const link = await this.linkRead(c.key, c.url), result = await read(c.key, link);
       if (!result) return "waits";
       const about = "found" in result && result.found && answersLink(result.found, c.url, !!link) ? result.found : null;
+      // Nothing is known of it yet, whichever servers are: it waits and is tried again.
+      if ("error" in result) return "failed";
       // One kept unchecked never takes the place of another issue that is here or waits before it.
       const others = waiting.slice(0, at).filter((a, i) => a.url ? !mayBeSame(a, c) : !waitsOn(waiting.slice(0, i), a));
-      if ("error" in result) {
-        // Nothing is known of it yet, whichever servers are: it waits and is tried again.
-        if (!mine || others.length) return "failed";
-        note = "It couldn't be checked: Linear couldn't be read just now.";
-      } else if (!about && c.url && !link) {
+      if (!about && c.url && !link) {
         if (items.length && !mine) return { ok: false, reason: `This link couldn't be checked, and ${otherStays(c.key)}` };
         // One that waits for this one to go has nothing else in its way.
         if (others.length) return queued && !others.every(a => waitsOn([queued], a, [])) ? "waits" : { ok: false, reason: `This link couldn't be checked, and another ${c.key} linked here before it waits for Linear, so that one stays. Once it shows, the developer can remove it in the Linked items list and add this link there.` };
@@ -229,7 +227,7 @@ export class LinkedService {
       const ws = f.workspaces[workspaceId] ??= emptyWorkspaceLinks();
       if (queued && !ws.asked?.some(a => sameAsked(a, queued)) || removedSince(ws, c, ask)) return { ok: false as const, reason: excludedReason(c.key) };
       const r = upsertItem(ws, {
-        key: c.key, kind: c.kind as LinkedItem["kind"], url: facts?.url ?? c.url, title: facts?.title ?? ask.title ?? ws.items.find(i => i.key === c.key && mayBeSame(i, c))?.title ?? titles.get(titleKey(c.url ?? c.key))?.title ?? null, origin: ask.origin, by: ask.by, why: ask.why, byLink: c.kind === "linear" && !!c.url,
+        key: c.key, kind: c.kind as LinkedItem["kind"], url: facts?.url ?? c.url, title: facts?.title ?? ask.title ?? (ws.items.some(i => i.key === c.key && mayBeSame(i, c) && i.title) ? null : titles.get(titleKey(c.url ?? c.key))?.title) ?? null, origin: ask.origin, by: ask.by, why: ask.why, byLink: c.kind === "linear" && !!c.url,
         ...(facts ? { status: facts.state, statusTone: toneOf(facts.state), checkedAt: new Date(this.now()).toISOString() } : {}),
       }, this.now());
       if (!r.ok) return { ok: false as const, reason: refusal(r.reason, c.key, ws) };
