@@ -7,25 +7,48 @@ import type { Store } from "./store";
 export type Submission = { repo: string; number: number; agentId: string; branch: string | null };
 const reference = SUBMITTED_PR_URL;
 
-/** Ignore command-like text inside quoted arguments and comments; never execute shell text. */
-function unquoted(command: string): string {
-  let quote = "", result = "";
+/**
+ * The shell text that runs: quoted text, comments and here-document bodies are blanked, and a `$( )` inside double quotes
+ * stays, since the shell runs it. Quoted text becomes dots, so `T="a b"` stays one word. Nothing is ever executed.
+ */
+function running(command: string): string {
+  let out = "", quoted = false;
+  /** One entry per open parenthesis: whether it stands inside double quotes. */
+  const open: boolean[] = [];
+  /** Here-documents whose bodies start at the next line. */
+  let bodies: { end: string; tabs: boolean }[] = [];
   for (let i = 0; i < command.length; i++) {
-    const c = command[i];
-    if (c === "\\" && quote !== "'") { result += "  "; i++; continue; }
-    if (quote) { if (c === quote) quote = ""; result += " "; continue; }
-    if (["'", '\"', "`"].includes(c)) { quote = c; result += " "; continue; }
-    if (c === "#" && (i === 0 || /\s/.test(command[i - 1]))) {
-      while (i < command.length && command[i] !== "\n") { result += " "; i++; }
-      result += "\n"; continue;
+    const c = command[i]!;
+    if (c === "\\") { out += quoted ? ".." : "  "; i++; continue; }
+    if (c === "$" && command[i + 1] === "(") { out += "$("; open.push(quoted); quoted = false; i++; continue; }
+    if (c === '\"') { quoted = !quoted; continue; }
+    if (quoted) { out += "."; continue; }
+    if (c === "'" || c === "`") { const end = command.indexOf(c, i + 1); if (end < 0) return out; out += ".".repeat(end - i - 1); i = end; continue; }
+    if (c === "(") open.push(false);
+    if (c === ")" && open.length) quoted = open.pop()!;
+    if (c === "#" && (i === 0 || /\s/.test(command[i - 1]!))) { while (i + 1 < command.length && command[i + 1] !== "\n") i++; continue; }
+    if (c === "<" && command.startsWith("<<<", i)) { out += "   "; i += 2; continue; }
+    if (c === "<" && command[i + 1] === "<") {
+      const word = /^<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([A-Za-z_]\w*))/.exec(command.slice(i, i + 200));
+      if (word) { bodies.push({ tabs: !!word[1], end: (word[2] ?? word[3] ?? word[4])! }); out += " "; i += word[0].length - 1; continue; }
     }
-    result += c;
+    out += c;
+    if (c === "\n" && bodies.length) {
+      for (const { end, tabs } of bodies) for (;;) {
+        if (i + 1 >= command.length) return out;
+        const stop = command.indexOf("\n", i + 1), line = command.slice(i + 1, stop < 0 ? undefined : stop);
+        const last = (tabs ? line.replace(/^\t+/, "") : line) === end;
+        i = stop < 0 ? command.length : stop;
+        if (last) break;
+      }
+      bodies = [];
+    }
   }
-  return result;
+  return out;
 }
 
 /** What may stand before the command: `timeout 60`, and variables for it alone (`GH_TOKEN=$(gh auth token) gh pr create`). */
-const BEFORE = String.raw`(?:^|[;&|\n])\s*(?:[A-Za-z_]\w*=(?:\$\([^)]*\)|[^\s$]|\$(?!\())*\s+)*(?:timeout\s+\d+\s+)?`;
+const BEFORE = String.raw`(?:^|[;&|\n(])\s*(?:(?:if|then|else|do|!)\s+)*(?:[A-Za-z_]\w*=(?:\$\([^)]*\)|[^\s$]|\$(?!\())*\s+)*(?:timeout\s+\d+\s+)?`;
 const GH = new RegExp(`${BEFORE}gh\\s+pr\\s+create\\b`), GT = new RegExp(`${BEFORE}gt\\s+(?:submit|ss)\\b`), GLAB = new RegExp(`${BEFORE}glab\\s+mr\\s+(?:create|new)\\b`);
 /** A finished shell call that submitted PRs: which command, and what it printed. */
 function submit(item: unknown): { gh: boolean; gt: boolean; glab: boolean; lines: string[] } | null {
@@ -33,9 +56,8 @@ function submit(item: unknown): { gh: boolean; gt: boolean; glab: boolean; lines
   const v = item as { type?: string; status?: string; error?: unknown; detail?: { type?: string; command?: string; output?: unknown } };
   const d = v.detail;
   if (v.type !== "tool_call" || v.status !== "completed" || v.error || d?.type !== "shell" || typeof d.command !== "string" || typeof d.output !== "string") return null;
-  const command = unquoted(d.command);
-  // Do not interpret arbitrary scripts or quoted documentation as commands.
-  if (/<</.test(command) || /--(?:help|dry-run)\b/.test(command)) return null;
+  const command = running(d.command);
+  if (/--(?:help|dry-run)\b/.test(command)) return null;
   const gh = GH.test(command), gt = GT.test(command), glab = GLAB.test(command);
   return gh || gt || glab ? { gh, gt, glab, lines: d.output.replace(/\x1b\[[0-9;]*m/g, "").split(/\r?\n/) } : null;
 }

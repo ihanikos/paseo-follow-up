@@ -737,7 +737,9 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     the main agent registered it or nobody did; a task that only lists the PR in `afterPrs` may just wait for it. Who
     opened it comes from the turn's end (`server/submissions.ts` `noteOpened`): only for an agent of an open handed-off
     task, its ended turn is read once, and the PRs its own finished `gh pr create`, `gt submit` (those it created) or
-    `glab mr create` printed are kept on the task (`Obligation.opened`, the newest 50). A PR opened another way, or whose
+    `glab mr create` printed are kept on the task (`Obligation.opened`, the newest 50). The command is found as the shell
+    would run it (`running`): a here-document's body, quoted text and comments don't count, a `$( )` does, also inside
+    double quotes, so `--body "$(cat <<'EOF' …)"` and `U=$(gh pr create …)` are seen. A PR opened another way, or whose
     checks fail before that turn ends, goes by who registered it. What Auto-send would send the main agent about that PR goes to that agent
     instead, in whatever workspace it runs, once it is free by the main agent's own rule (Q96 = A: its turn, its own job
     while Wait for background jobs is on, a permission prompt, a Guard pause; never agents it awaits): `planOwnerRepairs` keeps it on
