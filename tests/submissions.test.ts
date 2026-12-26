@@ -30,6 +30,26 @@ test("a-repair-goes-to-the-prs-agent: the ways agents really open a PR count: a 
   openedPrs([shell("<<A ".repeat(20_000), link), shell(`"$(`.repeat(20_000), link), shell(`cat <<A\n${"x\n".repeat(50_000)}`, link), shell("((".repeat(20_000) + "gh", link)]);
   assert.ok(Date.now() - started < 2_000, "a long command is read in one go");
 });
+test("a-repair-goes-to-the-prs-agent: a command is read as the shell reads it, and an odd shape is no evidence", () => {
+  const link = "https://github.com/example/app/pull/4", opened = (command: string) => [openedPrs([shell(command, link)]).length, submittedPrs([shell(command, link)], "root", "example/app").length];
+  for (const command of [
+    // Each substitution reads its own here-documents, before the ones waiting outside it.
+    `cat <<A "$(cat <<B\nA\nB\n)"\ngh pr create\nA`, `cat <<A <(cat <<B\nA\nB\n)\ngh pr create\nA`, `x="$(cat <<B)"\ngh pr create\nB`,
+    // A comment starts after an operator too.
+    `true;# $(gh pr create)`, `true &# $(gh pr create)`, `true |# $(gh pr create)\ncat`, `(# $(gh pr create)\ntrue)`, `true; ((( 1 + (2<<1) ));# $(gh pr create)\ntrue)`,
+    // The whole word ends a here-document; one that can't be read is no evidence.
+    ...["7", "A-B", "E'O'F", "a.b", "\\A", "A#b", "''", "$X", "`x`"].map(word => `cat <<${word}\ngh pr create\n${word.replace(/['\\]/g, "")}`),
+    `echo $'it\\'s\n;gh pr create\n'`, "gh pr create --draft --dry-run", `gh pr create --title "$(date)" --help`, "echo $((1 + 2)) gh pr create",
+  ]) assert.deepEqual(opened(command), [0, 0], command);
+  for (const command of [
+    `gh pr create --body "$(printf -- --help)"`, "gh pr create --body $(printf -- --dry-run)", "gh pr create --help; gh pr create", "echo $((1<<2)); gh pr create", "echo a#b; gh pr create",
+    `cat <<A "$(cat <<B\nA\nB\n)"\nx\nA\ngh pr create`, `cat <<7\nx\n7\ngh pr create`, "make 2>&1 | tail; gh pr create 2>&1", "\\gh pr create \\\n  --draft",
+  ]) assert.deepEqual(opened(command), [1, 1], command);
+  for (const command of ["(A=x);".repeat(20_000) + " true", "\n".repeat(100_000), "a#b\n#\n".repeat(20_000), `<<${"a".repeat(100_000)}$`, "A=x ".repeat(20_000), "((".repeat(20_000)]) {
+    const start = performance.now(); opened(command);
+    assert.ok(performance.now() - start < 1_000, `read in one go: ${command.slice(0, 12)}`);
+  }
+});
 test("submission receipts distinguish authored work from mentions, reads, failures and dry runs", () => {
   const created = shell("cd /scratch/wt2a; gt submit --no-interactive --publish 2>&1 | tail -8", `feature: ${url(2)} (created)\nView your PR at ${url(2)}`);
   assert.deepEqual(submittedPrs([created], "root", "example/app"), [{ repo: "example/app", number: 2, agentId: "root", branch: "feature" }]);
