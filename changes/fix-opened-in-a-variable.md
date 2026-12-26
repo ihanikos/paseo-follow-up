@@ -1,0 +1,1 @@
+- A PR an agent opens with its description written inside the command, or with the link kept in a variable, is now recognized as that agent's, so its repairs go there.

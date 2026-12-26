@@ -12,6 +12,44 @@ import { rm, tempDir } from "./support/store-temp-dir";
 
 const shell = (command: string, output: string, patch = {}) => ({ type: "tool_call", name: "Bash", status: "completed", error: null, detail: { type: "shell", command, output }, ...patch });
 const url = (n: number, domain = "com") => `https://app.graphite.${domain}/github/pr/example/app/${n}`;
+test("a-repair-goes-to-the-prs-agent: the ways agents really open a PR count: a here-document body, a captured link, a quoted substitution", () => {
+  const link = "https://github.com/example/app/pull/4";
+  for (const command of [
+    `gh pr create --title Change --body "$(cat <<'EOF'\n## What\nIt's "done" (see #3)\nEOF\n)"`,
+    `cat > body.md <<'EOF'\nIt's a fix; run it\nEOF\ngh pr create --draft --body-file body.md`,
+    `U=$(gh pr create --draft --title "A change")\necho "$U"`, `U="$(gh pr create --draft)"; echo "$U"`,
+    `cat <<-A > one; cat << "B" > two\n\tx\n\tA\ny\nB\nexport GH_TOKEN="$(gh auth token)"; U=$(GH_TOKEN="$T" timeout 60 gh pr create); echo $U`,
+    `[ "$(git ls-remote origin x | cut -f1)" = $H ] && gh pr create --draft`, `(cd app && gh pr create)`, `if ! gh pr create; then exit 1; fi`, `grep -c x <<< "$B"; gh pr create`,
+  ]) assert.deepEqual([openedPrs([shell(command, link)]), submittedPrs([shell(command, link)], "root", "example/app").length], [["example/app#4"], 1], command);
+  for (const command of [
+    `cat > run.sh <<'EOF'\ngh pr create --draft\nEOF`, `cat <<EOF\nnever ends\ngh pr create`, `python3 - <<'PY'\nprint("x")\ngh pr create\nPY\ngh pr view 4`,
+    `echo '$(gh pr create)'`, `echo "run gh pr create"; gh pr view 4`, `echo "\\$(gh pr create)"`, `echo "$(gh pr view 4) ; gh pr create"`, `git commit -m "x; gh pr create" # $(gh pr create)`,
+    `cat <<'A' "$(cat <<'B'\n;gh pr create\nB\n)"\n;gh pr create\nA`,
+  ]) assert.deepEqual([openedPrs([shell(command, link)]), submittedPrs([shell(command, link)], "root", "example/app")], [[], []], command);
+  const started = Date.now();
+  openedPrs([shell("<<A ".repeat(20_000), link), shell(`"$(`.repeat(20_000), link), shell(`cat <<A\n${"x\n".repeat(50_000)}`, link), shell("((".repeat(20_000) + "gh", link)]);
+  assert.ok(Date.now() - started < 2_000, "a long command is read in one go");
+});
+test("a-repair-goes-to-the-prs-agent: a command is read as the shell reads it, and an odd shape is no evidence", () => {
+  const link = "https://github.com/example/app/pull/4", opened = (command: string) => [openedPrs([shell(command, link)]).length, submittedPrs([shell(command, link)], "root", "example/app").length];
+  for (const command of [
+    // Each substitution reads its own here-documents, before the ones waiting outside it.
+    `cat <<A "$(cat <<B\nA\nB\n)"\ngh pr create\nA`, `cat <<A <(cat <<B\nA\nB\n)\ngh pr create\nA`, `x="$(cat <<B)"\ngh pr create\nB`,
+    // A comment starts after an operator too.
+    `true;# $(gh pr create)`, `true &# $(gh pr create)`, `true |# $(gh pr create)\ncat`, `(# $(gh pr create)\ntrue)`, `true; ((( 1 + (2<<1) ));# $(gh pr create)\ntrue)`,
+    // The whole word ends a here-document; one that can't be read is no evidence.
+    ...["7", "A-B", "E'O'F", "a.b", "\\A", "A#b", "''", "$X", "`x`"].map(word => `cat <<${word}\ngh pr create\n${word.replace(/['\\]/g, "")}`),
+    `echo $'it\\'s\n;gh pr create\n'`, "gh pr create --draft --dry-run", `gh pr create --title "$(date)" --help`, "echo $((1 + 2)) gh pr create",
+  ]) assert.deepEqual(opened(command), [0, 0], command);
+  for (const command of [
+    `gh pr create --body "$(printf -- --help)"`, "gh pr create --body $(printf -- --dry-run)", "gh pr create --help; gh pr create", "echo $((1<<2)); gh pr create", "echo a#b; gh pr create",
+    `cat <<A "$(cat <<B\nA\nB\n)"\nx\nA\ngh pr create`, `cat <<7\nx\n7\ngh pr create`, "make 2>&1 | tail; gh pr create 2>&1", "\\gh pr create \\\n  --draft",
+  ]) assert.deepEqual(opened(command), [1, 1], command);
+  for (const command of ["(A=x);".repeat(20_000) + " true", "\n".repeat(100_000), "a#b\n#\n".repeat(20_000), `<<${"a".repeat(100_000)}$`, "A=x ".repeat(20_000), "((".repeat(20_000)]) {
+    const start = performance.now(); opened(command);
+    assert.ok(performance.now() - start < 1_000, `read in one go: ${command.slice(0, 12)}`);
+  }
+});
 test("submission receipts distinguish authored work from mentions, reads, failures and dry runs", () => {
   const created = shell("cd /scratch/wt2a; gt submit --no-interactive --publish 2>&1 | tail -8", `feature: ${url(2)} (created)\nView your PR at ${url(2)}`);
   assert.deepEqual(submittedPrs([created], "root", "example/app"), [{ repo: "example/app", number: 2, agentId: "root", branch: "feature" }]);
