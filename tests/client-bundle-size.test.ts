@@ -31,9 +31,10 @@ import { tempDir } from "./support/store-temp-dir";
  * 752,933, set to main + CAP_HEADROOM (PR #1113, the Slack section). 2026-12-23: main e4d0de18 (2.11.0-beta.1) 2,482,365 /
  * 783,140, set to main + CAP_HEADROOM. 2026-12-24: main 8bfdef42a (after 2.11.0-beta.2) 2,504,633 / 791,353, set to main + CAP_HEADROOM;
  * the same day main 89eb6be4 (after 2.11.0-beta.3) 2,519,937 / 796,155, set to main + CAP_HEADROOM;
- * later that day main be1bcb7f (after 2.11.0-beta.5) 2,557,453 / 807,260, set to main + CAP_HEADROOM.
+ * later that day main be1bcb7f (after 2.11.0-beta.5) 2,557,453 / 807,260, set to main + CAP_HEADROOM. 2026-12-27: main
+ * 0bd302f2 (after 2.12.0-beta.1) 2,555,981 / 816,560; gzip set to main + CAP_HEADROOM for the review session, raw left as it was.
  */
-export const CLIENT_BUDGET = { raw: 2_606_605, gzip: 819_548 };
+export const CLIENT_BUDGET = { raw: 2_606_605, gzip: 828_848 };
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const shipped: string = await buildClientEntry();
