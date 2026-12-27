@@ -84,7 +84,9 @@ test("ranker: a dry run reads and ranks but writes nothing", async t => {
   const r = await f.ranker.run({ trigger: "manual", dryRun: true });
   assert.equal(r.ok, true); assert.equal(r.priorities.length, 2);
   await assert.rejects(stat(join(f.dir, "priorities.json")), "no priorities written");
-  await assert.rejects(stat(join(f.dir, "ranker.json")), "no ranker state written");
+  // The plan it read is kept (one-plan-read-at-a-time): the ranking after it doesn't pay for it again.
+  const { planning, ...rest } = await f.ranker.state();
+  assert.equal(planning?.value.title, "Week 46"); assert.deepEqual([rest.lastRunAt, rest.lastHash, rest.last, rest.runsToday], [null, null, null, 0], "nothing of the ranking written");
 });
 
 test("ranker: unchanged inputs skip the model; a change calls it again", async t => {

@@ -1,0 +1,1 @@
+- AI priority no longer reads your weekly plan several times in a row and then waits because the hour's AI budget is used. The plan is read once, and only when there is room left to rank.

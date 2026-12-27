@@ -3820,7 +3820,7 @@ export default function contribute(host: PluginServerContext) {
   };
   morningBrief = new MorningBrief({
     store: morningBriefStore, chat: mcpproxyChat({ allowed: chatAllowed }), env: () => process.env.FOLLOW_UP_PLAN_URL, deviceZone: () => deviceZone.value,
-    readPlan: url => ranker!.readPlan(url),
+    readPlan: (url, by) => ranker!.readPlan(url, by),
     // The plan's items matched to issues and workspaces (the one predicate New reads): "14 items, 3 without an issue".
     lastRead: async () => {
       const p = (await ranker!.state()).planning;
@@ -3863,7 +3863,7 @@ export default function contribute(host: PluginServerContext) {
     await requireReady();
     const { plan: view, newUrl } = await morningBrief!.changePlan(input);
     // A new link: read it now in the background, so Settings shows its title and the next ranking has it.
-    if (newUrl) void ranker!.readPlan(newUrl).then(() => feeds.home(), () => undefined);
+    if (newUrl) void ranker!.readPlan(newUrl, "developer").then(() => feeds.home(), () => undefined);
     return view;
   });
   // An alias of compass_find for one minor release (the plan's pickers moved into Compass's source editor).
@@ -4165,7 +4165,7 @@ export default function contribute(host: PluginServerContext) {
     if (inputs) await setInputs(inputs);
     if (plan) {
       const { newUrl } = await morningBrief!.changePlan(plan);
-      if (newUrl) void ranker!.readPlan(newUrl).then(() => feeds.home(), () => undefined);
+      if (newUrl) void ranker!.readPlan(newUrl, "developer").then(() => feeds.home(), () => undefined);
     }
     return compassAll();
   });
