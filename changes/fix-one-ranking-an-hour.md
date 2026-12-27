@@ -1,0 +1,1 @@
+- AI priority no longer ranks again and again within minutes when Compass finds new notes in several places. New notes within an hour of a ranking now share the next one, so more of the hour's AI budget is left for other work.

@@ -238,6 +238,8 @@ export const rankerStateSchema = z.object({
   planning: z.object({ url: z.string(), at: z.string(), value: z.object({ title: z.string().nullable(), url: z.string().nullable(), items: z.array(z.object({ level: z.string(), title: z.string(), keys: z.array(z.string()) })) }) }).nullable(),
   /** The last plan read that failed or came back empty: the background waits PLAN_AGAIN_MS before it reads that link again. */
   planTried: z.object({ url: z.string(), at: z.string(), why: z.string() }).nullable().default(null),
+  /** Changes marked (`markDue`) that no ranking has taken in yet. */
+  due: z.number().int().nonnegative().catch(0).default(0),
   /**
    * The calendar this run read, kept for the daily brief's day line (the-brief-has-one-timer: the brief never reads a
    * calendar of its own). `day` is the developer's date it was read on; another day's events aren't today's.
@@ -245,7 +247,7 @@ export const rankerStateSchema = z.object({
   calendar: z.object({ day: z.string(), at: z.string(), events: z.array(z.object({ title: z.string(), start: z.string().nullable(), end: z.string().nullable().optional(), url: z.string().nullable(), guests: z.number().nullable().optional() })) }).nullable().default(null),
 });
 export type RankerState = z.infer<typeof rankerStateSchema>;
-const EMPTY: RankerState = { version: 1, lastHash: null, lastRunAt: null, lastModelAt: null, day: null, runsToday: 0, health: {}, notStarted: [], last: null, slackSince: null, errors: {}, planning: null, planTried: null, prev: {}, model: null, calendar: null };
+const EMPTY: RankerState = { version: 1, lastHash: null, lastRunAt: null, lastModelAt: null, day: null, runsToday: 0, health: {}, notStarted: [], last: null, slackSince: null, errors: {}, planning: null, planTried: null, due: 0, prev: {}, model: null, calendar: null };
 
 export type RankTrigger = "schedule" | "manual" | "overseer";
 export type RankResult = {
@@ -281,6 +283,8 @@ const PLAN_EVERY_MS = 24 * 3_600_000;
 export const PLAN_AGAIN_MS = 4 * 3_600_000;
 /** `by`: who asked. `kept`: a plan read within the day will do. `retry`: read even just after a failed try. */
 type PlanAsk = { by: UsageTrigger; kept: boolean; retry: boolean };
+/** Changes that come within this of the last ranking share the next one (changes-share-one-ranking): each ranking costs nearly half of the hour. */
+export const DUE_EVERY_MS = 3_600_000;
 /** Unchanged inputs keep the last ranking; it is re-stamped before Home's 6-hour freshness runs out. */
 const RESTAMP_MS = 4 * 3_600_000;
 
@@ -360,13 +364,29 @@ export class Ranker {
   }
   async state(): Promise<RankerState> { try { return rankerStateSchema.parse(JSON.parse(await readFile(this.path, "utf8"))); } catch { return { ...EMPTY }; } }
 
-  /** New input that should reach today's rank (the morning's Ask items): the next scheduled tick runs once, cadence or not. */
-  private dueNow = false;
-  /** ranker.json's writes, one after the other, each on the state it finds (a run's own on its start's, and it is the newest; the plan is always the file's). */
+  /** ranker.json's writes, one after the other, each on the state it finds (a run's own on its start's, and it is the newest; the plan and the changes due are always the file's). */
   private saving = inTurn();
   /** When a held ranking last asked for room without reading its sources. */
   private askedAt = "";
-  markDue(): void { this.dueNow = true; }
+  /** The last mark being written: a tick or a run right after it counts it. */
+  private marked: Promise<unknown> = Promise.resolve();
+  /**
+   * New input that should reach the ranking (Compass's notes, the morning's Ask items): the next tick runs, cadence or
+   * not, unless something ranked within DUE_EVERY_MS; then every change until the hour is over shares one run. Kept in
+   * ranker.json until a ranking took it in, so a restart, a hold or a failed run loses none (changes-share-one-ranking).
+   */
+  markDue(): void {
+    this.marked = this.saving(async () => {
+      const s = await this.state();
+      await mkdir(this.d.directory, { recursive: true, mode: 0o700 });
+      await atomic(this.path, { ...s, due: s.due + 1 });
+    }).catch(e => (this.d.log ?? console.warn)(`[follow-up] ranker: a change couldn't be kept for the next ranking: ${String((e as Error)?.message ?? e).slice(0, 200)}`));
+  }
+  /** Changes wait and an hour is over since the last ranking, or since a run that was held, capped or failed. */
+  private dueNow(s: RankerState): boolean {
+    const last = Math.max(Date.parse(s.lastModelAt ?? "") || 0, s.last && !s.last.ok ? Date.parse(s.lastRunAt ?? "") || 0 : 0);
+    return s.due > 0 && this.now() - last >= DUE_EVERY_MS;
+  }
 
   /** What holds the ranking now, kept each time it asks (hourly at most). It isn't a run: when it last ran stays. */
   private async stillHeld(hold: HeldWords): Promise<void> {
@@ -379,11 +399,12 @@ export class Ranker {
     this.onRunChange();
   }
 
-  /** The scheduled run: in the window, at the role's cadence (or once after markDue), only with room to spare. */
+  /** The scheduled run: in the window, at the role's cadence (or for changes: markDue), only with room to spare. */
   async tick(): Promise<RankResult | null> {
     if (this.running || !inRankWindow(this.now(), await this.clock()) || !await this.d.enabled()) return null;
+    await this.marked;
     const [s, role] = await Promise.all([this.state(), this.d.role()]);
-    if (!this.dueNow && s.lastRunAt && this.now() - Date.parse(s.lastRunAt) < role.cadenceMinutes * 60_000) {
+    if (!this.dueNow(s) && s.lastRunAt && this.now() - Date.parse(s.lastRunAt) < role.cadenceMinutes * 60_000) {
       // Held: it asks for room before its next turn too, and reads its sources only once there is some.
       const until = s.last?.heldUntil;
       if (!until || askAgainAt(until, [s.lastRunAt, this.askedAt].sort().at(-1)) > this.now()) return null;
@@ -406,9 +427,8 @@ export class Ranker {
     const base = (patch: Partial<RankResult>): RankResult => ({ ok: false, trigger, dryRun, skipped: null, priorities: [], notStarted: [], health: {}, healthLine: "", costUsd: null, durationMs: this.now() - started, error: null, dropped: [], ...patch });
     if (!await this.d.enabled()) return base({ skipped: "off" });
     if (trigger === "schedule" && await this.d.tight?.()) return base({ skipped: "tight" });
-    // The run starts here: only now does it take markDue's mark, so a skip above (off, or the governor turning tight
-    // between tick's check and this one) keeps today's Ask items due for the next tick.
-    this.dueNow = false;
+    // The run starts here, before it reads anything: a change marked from now on may not be in it, so it stays due.
+    await this.marked;
     const s = await this.state();
     const role = await this.d.role();
     const clock = await this.clock();
@@ -470,7 +490,7 @@ export class Ranker {
     const hash = rankKey(inputs, role);
     const inputsMs = this.now() - started;
     const last = (l: Partial<NonNullable<RankerState["last"]>> & { ok: boolean }): NonNullable<RankerState["last"]> => ({ trigger, costUsd: null, durationMs: this.now() - started, skipped: null, error: null, heldUntil: null, provider: role.provider, inputTokens: null, outputTokens: null, top: null, retried: false, timing: null, ...l });
-    const save = async (patch: Partial<RankerState>) => dryRun ? undefined : this.saving(async () => { await mkdir(this.d.directory, { recursive: true, mode: 0o700 }); const { planning, planTried } = await this.state(); await atomic(this.path, { ...s, day, runsToday, health, planning, planTried, calendar: calendarKept, slackSince, errors, lastRunAt: new Date(started).toISOString(), ...patch }); });
+    const save = async (patch: Partial<RankerState>) => dryRun ? undefined : this.saving(async () => { await mkdir(this.d.directory, { recursive: true, mode: 0o700 }); const { planning, planTried, due } = await this.state(); await atomic(this.path, { ...s, day, runsToday, health, planning, planTried, due: patch.last?.ok ? Math.max(0, due - s.due) : due, calendar: calendarKept, slackSince, errors, lastRunAt: new Date(started).toISOString(), ...patch }); });
 
     // Nothing from outside could be read (no logins, mcpproxy down, an isolated test daemon): a ranking would have
     // nothing to go on, so don't spend a model call. The next tick tries again at the cadence.

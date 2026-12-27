@@ -65,7 +65,7 @@ export type CompassDeps = {
   appOpen?: () => boolean;
   /** Issue titles and links the queue's snapshot already holds, so a suggestion names its issue (no read of its own). */
   issues?: () => Promise<ReadonlyMap<string, { title: string; url: string | null }>>;
-  /** Notes changed: AI priority's next tick runs once (Ranker.markDue) and the feeds push. */
+  /** Notes changed: AI priority ranks with them, at most once an hour (Ranker.markDue), and the feeds push. */
   onChange?: () => void;
   now?: () => number;
   newId?: () => string;

@@ -176,7 +176,8 @@ after the note ends.
   went.
 - **AI priority** reads the live notes (`Compass.forRanker`, at most 20, soonest first) as its COMPASS section, with
   rules for how strong each role and strength is. A note's reason line names Compass as its source
-  (`PRIORITY_SOURCES` `compass`). New notes mark the ranker due once (`Ranker.markDue`).
+  (`PRIORITY_SOURCES` `compass`). New notes mark the ranker due (`Ranker.markDue`): those within
+  an hour of the last ranking share the next one (invariant 1308.4, `changes-share-one-ranking`).
 
 ## On screen
 
