@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { lazySchema } from "./lazy-schema";
 import { archiveReviewViewSchema } from "./archive-review";
+import { STILL_NEEDED_MAX } from "./still-needed-setting";
 
 /**
  * What another plugin needs the developer for (`follow.attention-set`, invariant 262
@@ -98,7 +99,7 @@ export const attentionSetOutput = lazySchema(() => z.object({ accepted: z.number
 /** An old ask in the Still needed? row (shared/still-needed.ts), by its id in shared/outdated-closes.ts: a workspace's question or an agent's card. */
 export const stillNeededAskSchema = lazySchema(() => z.object({
   id: z.string(), workspaceId: z.string().nullable(), agentId: z.string().nullable(), questionId: z.string().nullable(), title: z.string(),
-  /** What is under its title, in the worker's words: "Parcels · asked 3 weeks ago", and what is known about it on a line of its own. */
+  /** What is under its title, in the worker's words: "Parcels", a middle dot, "asked 3 weeks ago", and what is known about it on a line of its own. */
   where: z.string(),
 }));
 export type StillNeededAsk = z.infer<typeof stillNeededAskSchema>;
@@ -121,7 +122,7 @@ export const alertSchema = lazySchema(() => z.object({
    */
   tasks: z.array(z.object({ workspaceId: z.string().max(200), workspaceTitle: z.string().max(2000), obligationId: z.string().max(200), revision: z.number().int().nonnegative(), title: z.string().max(2000), quietDays: z.number().int().nonnegative(), repliedAt: z.string().optional(), ask: stillNeededAskSchema.optional() })).max(50).optional(),
   /** The same row's old asks (old-asks-join-still-needed), each drawn whole. */
-  asks: z.array(stillNeededAskSchema).max(50).optional(),
+  asks: z.array(stillNeededAskSchema).max(STILL_NEEDED_MAX).optional(),
   /** Follow-up's own weekly archive review only (shared/archive-review.ts): the card. Never set from another plugin's call. */
   review: archiveReviewViewSchema.optional(),
 }));
