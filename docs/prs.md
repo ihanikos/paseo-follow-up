@@ -1128,7 +1128,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   `FORBIDDEN`) needs no looking. One goes at a time. While one waits, a new verdict replaces it and every other change to that
   review is refused; while it goes, everything is, and batch Approve skips the PR ("your review is being sent"). GitHub
   only: a GitLab review is several writes and can't be looked up as one.
-- **A review session** (`a-review-session-goes-one-by-one`; `client/review-session.tsx`, `shared/review-session.ts`).
+- **A review session** (invariant 1465, `a-review-session-goes-one-by-one`; `client/review-session.tsx`, `shared/review-session.ts`).
   **Review N** at the head of Needs your review, or R, opens every PR there one after another: the queue on the left
   where Paseo's sidebar was (a stack together, its base first, in the section's order), the PR on the right with every
   file's diff open (`FilesRoom.all`), and Approve, Request changes and Comment always in one place. A verdict or Skip

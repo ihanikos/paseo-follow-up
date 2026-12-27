@@ -1,4 +1,4 @@
-// a-review-session-goes-one-by-one (invariant 1460): the queue, what a key means there, and what the worker says about a
+// a-review-session-goes-one-by-one (invariant 1465): the queue, what a key means there, and what the worker says about a
 // held review as the queue shows it. Invented data only.
 import test from "node:test";
 import assert from "node:assert/strict";
