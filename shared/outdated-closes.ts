@@ -122,7 +122,7 @@ export type AskLine = { at: string; event: "close" | "would-close" | "old" | "wo
  * moved in a dry run), and a log line for each verdict that is new. `quietTasks` (`<workspace>/<task>`): the old tasks, so
  * a blocked task's own question moves with its task. A card made of questions moves with all of them or not at all.
  */
-export function planOutdated(asks: readonly FoundAsk[], answered: readonly AnsweredAsk[], prior: OutdatedBook, trackedOpen: ReadonlySet<string>, o: { now: number; quietDays: number | null; dryRun: boolean; quietTasks?: ReadonlySet<string>; cards?: readonly AskCard[] }): { book: OutdatedBook; closes: AskClose[]; marks: AskMark[]; lines: AskLine[] } {
+export function planOutdated(asks: readonly FoundAsk[], answered: readonly AnsweredAsk[], prior: OutdatedBook, trackedOpen: ReadonlySet<string>, o: { now: number; quietDays: number | null; dryRun: boolean; quietTasks?: ReadonlySet<string>; /** The row is hidden for its two weeks: no ask leaves Needs you for it, and those in it stay. */ hidden?: boolean; cards?: readonly AskCard[] }): { book: OutdatedBook; closes: AskClose[]; marks: AskMark[]; lines: AskLine[] } {
   const at = new Date(o.now).toISOString();
   const open = new Set(asks.map(a => a.id));
   const named = new Set(asks.filter(a => !a.mirror).flatMap(a => namedPrs(a).keys));
@@ -141,7 +141,7 @@ export function planOutdated(asks: readonly FoundAsk[], answered: readonly Answe
     closes: prior.closes.filter(c => !open.has(c.id) && o.now - Date.parse(c.at) < CLOSED_LISTED_MS) };
   const closes: AskClose[] = [], marks: AskMark[] = [], lines: AskLine[] = back.map(c => ({ at, event: "undone", id: c.id, rule: "undo", reason: c.reason }));
   const verdicts = new Map(asks.map(a => [a.id, judgeAsk(a, { now: o.now, prs, answered, quietDays: o.quietDays })]));
-  const old = new Set(asks.filter(a => verdicts.get(a.id)!.verdict === "still-needed" && !a.later && o.quietDays !== null && !(o.now - Date.parse(book.kept[a.id] ?? "") < o.quietDays * 86_400_000)
+  const old = new Set(asks.filter(a => verdicts.get(a.id)!.verdict === "still-needed" && !a.later && (!o.hidden || a.quiet) && o.quietDays !== null && !(o.now - Date.parse(book.kept[a.id] ?? "") < o.quietDays * 86_400_000)
     && (!a.mirror || !!o.quietTasks?.has(`${a.workspaceId}/${a.taskId}`))).map(a => a.id));
   // One card's questions move together, or its card would show the moved one a second time.
   const asked = (o.cards ?? []).filter(c => c.brief.state === "open" && c.brief.questionIds.length).map(c => ({ ...c, ids: c.brief.questionIds.map(q => `${c.brief.workspaceId}/${q}`).filter(id => open.has(id)) }));
