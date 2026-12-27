@@ -315,7 +315,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
         const has = allMine()[key];
         if (v.summary && !has?.told?.includes(v.summary)) forget(key, m.words); else if (m.words && has?.text === undefined) keep(key, { ...has, text: m.words });
         if (!gone.current) {
-          setS(x => m.why !== undefined ? settled(x, key, { kind: "failed", verdict: m.verdict, ...words, why: m.why }) : undone(x, key));
+          setS(x => m.undo && m.why === undefined ? undone(x, key) : settled(x, key, { kind: "failed", verdict: m.verdict, ...words, why: m.why ?? tr("prs.session.lost") }));
           // Another window's verdict waits there: that one is left alone, and shown.
           if (going(v)) learn(key, v); else if (m.undo && m.words && atNow.current === key) setBox(m.verdict);
         }

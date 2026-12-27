@@ -439,6 +439,7 @@ test("a save overtaken by its verdict arrives after the review went: its words a
 for (const [what, left] of [["it never arrived", true], ["the worker has forgotten it", false]] as const) test(`a verdict the worker doesn't know (${what}): its PR is free again after one good answer, with its words, and it never goes later`, async t => {
   const m = real(), w = onNet(m), s = await open(t, w); await s.press("Comment"); await s.type("One thing."); if (left) w.net = "lost"; await s.press("Comment"); await s.leave(); const id = holds(s.writes)[0]!.hold;
   delete m.has[A]; m.sum[A] = ""; w.ok(); const n = await open(t, { again: true, ...w }); await n.pass(3000); if (/2 of 2/.test(n.texts())) await n.press("Back (K)"); assert.ok(!n.off("Comment"), n.texts());
+  assert.match(n.texts(), left ? /Not sent: The connection was lost\./ : /Not sent: It never arrived, or was taken back on another device\./, `said, not only back to do: ${n.texts()}`);
   if (left) { await n.press("Comment"); assert.equal(n.field(), "One thing."); await n.press("Close"); assert.equal(m.sum[A], "One thing."); }
   m.act({ key: A, op: "hold", event: "comment", head: "sha41", summary: "One thing.", hold: id }); assert.equal(m.has[A], undefined, "arriving late, it is taken back already");
 });
