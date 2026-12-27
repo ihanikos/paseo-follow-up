@@ -126,7 +126,7 @@ test("a plan read that fails or comes back empty is tried again hours later, not
     assert.equal((await next.readPlan(PLAN, "developer")).title, "Fern"); assert.equal(f.reads.length, 3);
   }
   const f = await world(t, { auto: () => null });
-  await rank(f.ranker); await rank(f.ranker, "manual"); assert.equal(f.reads.length, 2, "Rank now is a press");
+  await rank(f.ranker); await rank(f.ranker, "manual"); assert.equal(f.reads.length, 2, "Re-rank now is a press");
   f.w.now += PLAN_AGAIN_MS - MINUTE; await rank(f.ranker); assert.equal(f.reads.length, 2);
   f.w.auto = url => plan(url, "Fern"); f.w.now += MINUTE; assert.equal((await rank(f.ranker)).health.planning, "ok"); assert.equal(f.reads.length, 3);
   assert.equal((await f.ranker.state()).planTried, null, "a read that works clears it");
