@@ -1,0 +1,75 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Github } from "../server/github";
+import { prRow } from "../server/agent-actions";
+import { heldMerges, mergeReady, needsYou } from "../shared/attention";
+import { landedReview, mergeBlockers } from "../shared/pr-actions";
+import type { Pr, Snapshot } from "../shared/model";
+import { pr, snapshot, workspace } from "./fixtures";
+
+// Invariant 326 on tracked PRs: GitHub gives a PR on another open PR's branch no review decision, and Home, the panel,
+// the agent tools and the merge plan read none as approved. Invented data only.
+const key = (n: number) => `example/app#${n}`;
+const tracked = (n: number, o: Partial<Snapshot> = {}, parent: number | null = null): Pr => pr({ key: key(n), number: n, parent: parent ? key(parent) : null,
+  snapshot: snapshot({ title: `Change ${n}`, prWorkflow: "github", mergeStateStatus: "CLEAN", reviewDecision: "", failedChecks: [], threads: [], checksPending: false, headBranch: `b${n}`, base: parent ? `b${parent}` : "main", ...(parent ? { baseIsPr: true } : {}), ...o }) });
+const merges = (prs: Pr[]) => needsYou(workspace({ prs })).filter(i => i.kind === "merge").map(i => "number" in i ? i.number : 0);
+
+/** One GitHub answer for a stack: #n into main, then each on the one before. */
+const node = (n: number, o: Record<string, unknown> = {}, below?: number) => ({ number: n, title: `Change ${n}`, url: `https://github.com/${"example/app"}/pull/${n}`, state: "OPEN", headRefOid: `head${n}`, headRefName: `b${n}`, baseRefName: below ? `b${below}` : "main",
+  isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: null, author: { login: "kai-dev" }, reviewRequests: { pageInfo: { hasNextPage: false }, nodes: [] }, latestReviews: { pageInfo: { hasNextPage: false }, nodes: [] },
+  reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } }, commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { pageInfo: { hasNextPage: false }, nodes: [] } } } }] },
+  baseRef: { branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false }, nodes: [] }, associatedPullRequests: { nodes: below ? [{ number: below, headRefName: `b${below}`, state: "OPEN", headRepository: { nameWithOwner: "example/app" } }] : [] } }, ...o });
+const review = (login: string, state: string) => ({ state, submittedAt: "2026-03-10T10:00:00Z", commit: { oid: "x" }, author: { __typename: "User", login } });
+const by = (...nodes: unknown[]) => ({ latestReviews: { pageInfo: { hasNextPage: false }, nodes } });
+async function observed(nodes: Record<string, unknown>[]) {
+  const github = new Github(async args => args[1] === "graphql" ? JSON.stringify({ data: { repository: { defaultBranchRef: { name: "main", rules: { pageInfo: { hasNextPage: false }, nodes: [] } }, ...Object.fromEntries(nodes.map((n, i) => [`p${i}`, n])) } } }) : "[]");
+  const got = await github.observe(nodes.map(n => pr({ key: key(n.number as number), number: n.number as number })));
+  return nodes.map(n => { const o = got.get(key(n.number as number))!; assert.equal(o.error, null); return o.snapshot!.stackReview; });
+}
+
+test("a-pr-sits-in-one-section: a tracked read gives a stacked PR the review its stack's branch asks for", async () => {
+  const approved = { reviewDecision: "APPROVED" };
+  assert.deepEqual(await observed([node(4701, approved), node(4702, {}, 4701), node(4703, by(review("dana-l", "APPROVED")), 4702)]), [undefined, "REVIEW_REQUIRED", "APPROVED"]);
+  assert.deepEqual(await observed([node(4701, { reviewDecision: "REVIEW_REQUIRED" }), node(4702, by(review("dana-l", "APPROVED"), review("rin-q", "CHANGES_REQUESTED")), 4701)]), [undefined, "REVIEW_REQUIRED"]);
+  assert.deepEqual(await observed([node(4701), node(4702, {}, 4701)]), [undefined, undefined], "a branch that asks for no review");
+  assert.deepEqual(await observed([node(4702, {}, 4701)]), ["UNKNOWN"], "the PR below was never read");
+  assert.deepEqual(await observed([node(4701, { reviewDecision: "CHANGES_REQUESTED" }), node(4702, {}, 4701)]), [undefined, "UNKNOWN"]);
+});
+
+test("a-pr-sits-in-one-section: Home, the panel, list_prs and the merge plan wait for an approval on a stacked PR nobody approved", () => {
+  const prs = [tracked(4701, { reviewDecision: "APPROVED" }), tracked(4702, { stackReview: "REVIEW_REQUIRED" }, 4701)];
+  assert.deepEqual(mergeBlockers(prs[1]!), ["A missing approval"]);
+  assert.deepEqual(merges(prs), [4701], "the one below still asks for its merge");
+  assert.equal(mergeReady(prs[1]!, workspace({ prs })), false);
+  assert.equal(prRow(workspace({ prs }), prs[1]!).mergeable, false);
+  prs[1] = tracked(4702, { stackReview: "APPROVED" }, 4701);
+  assert.deepEqual(mergeBlockers(prs[1]!), []);
+  assert.deepEqual(merges(prs), [4702], "approved: one Merge for both, as before");
+});
+
+test("a-pr-sits-in-one-section: an unknown review never asks for a merge, and never blocks one that worked", () => {
+  const alone = [tracked(4702, { stackReview: "UNKNOWN" }, null)];
+  assert.deepEqual(merges(alone), []);
+  assert.deepEqual(heldMerges(workspace({ prs: alone })), []);
+  assert.equal(prRow(workspace({ prs: alone }), alone[0]!).mergeable, false);
+  assert.deepEqual(mergeBlockers(alone[0]!), [], "the Pull requests page's merge into the branch below still runs");
+});
+
+test("a-pr-sits-in-one-section: the stack's review only ever adds a wait", () => {
+  // Graphite's own readiness and GitLab's approvals are theirs: nothing that waited may merge because of this field.
+  const graphite = (o: Partial<Snapshot>) => mergeBlockers(tracked(4702, { prWorkflow: "graphite", graphiteMergeStatus: "READY_TO_MERGE", ...o }, 4701));
+  assert.deepEqual(graphite({ stackReview: "APPROVED" }), graphite({}));
+  for (const reviewDecision of ["CHANGES_REQUESTED", "REVIEW_REQUIRED", "APPROVED", ""]) {
+    const before = mergeBlockers(tracked(4702, { reviewDecision }, 4701));
+    for (const stackReview of ["APPROVED", "REVIEW_REQUIRED", "UNKNOWN"] as const) for (const b of before) assert.ok(mergeBlockers(tracked(4702, { reviewDecision, stackReview }, 4701)).includes(b), `${reviewDecision}/${stackReview} keeps "${b}"`);
+  }
+  assert.equal(landedReview("none", false), "none");
+  assert.equal(landedReview(null, true), "approved");
+});
+
+test("a-pr-sits-in-one-section: a label queue still takes a stacked PR before it is approved, and only the ask waits", () => {
+  const queue = { kind: "label" as const, label: "merge", from: "setting" as const };
+  const prs = [tracked(4701, { reviewDecision: "APPROVED", queue }), tracked(4702, { stackReview: "REVIEW_REQUIRED", queue }, 4701)];
+  assert.deepEqual(mergeBlockers(prs[1]!), []);
+  assert.deepEqual(merges(prs), [4701]);
+});

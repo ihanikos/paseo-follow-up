@@ -14,7 +14,7 @@ import { z } from "zod";
 import { realPrError } from "./pr-error";
 import { PAGE } from "./paged";
 import { changeNoun, copyLinks, forgeOf, prKeyOf, type ChangeNoun, type Forge, refOf, prRef } from "./forge";
-import { baseMergedStatus } from "./pr-actions";
+import { baseMergedStatus, landedReview } from "./pr-actions";
 import { waitingOnWords } from "./pr-ownership";
 import { hasReviewers, reviewerConfig, reviewerConfigSchema, type ReviewerConfig } from "./reviewers";
 import { NO_PRESET, lastAskedSchema, presetWords, reviewerPreset, type LastAsked, type ReviewerPreset } from "./reviewer-preset";
@@ -401,12 +401,12 @@ export function landed(prs: readonly InboxPr[], logins: readonly string[]): Inbo
     if (!p.basePr || p.state !== "OPEN" || p.decision !== "none") return p;
     let root: InboxPr | undefined = p; const seen = new Set<InboxPr>();
     while (root?.basePr && !seen.has(root)) { seen.add(root); root = byKey.get(prKey({ repo: p.repo, number: root.basePr })); }
-    if (root?.decision === "none" && !root.basePr) return p;
     // The developer's own approval counts until they are asked again after a push (invariant 399).
     const mine = p.yourReview?.state === "approved" && (!p.requested || p.yourReview.at >= p.pushedAt);
     const approved = (mine || othersApproved(p, logins).length > 0) && !p.reviewers.some(r => r.state === "changes");
-    if (approved) return { ...p, decision: "approved" };
-    if (!root || root.basePr || root.decision !== "approved" && root.decision !== "required") return { ...p, decision: "unknown" };
+    const decision = landedReview(!root || root.basePr || root.decision === "unknown" ? null : root.decision, approved);
+    if (decision === "none") return p;
+    if (decision !== "required") return { ...p, decision };
     // GitHub calls it clean, for the merge into the branch below. It reads as a PR into the stack's branch does: blocked by its review.
     return { ...p, decision: "required", ...(p.mergeable === "clean" ? { mergeable: "blocked" as const, blockedBy: "Needs review" } : {}) };
   });
