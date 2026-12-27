@@ -4393,7 +4393,7 @@ export default function contribute(host: PluginServerContext) {
       return { agentId, agentTitle: gateway.directory.cached(agentId)?.title?.trim() || null, at };
     });
   });
-  handle(rpc.stillNeededRpc, async () => { await requireReady(); return { ...await stillNeededNow(), closed: (await outdatedAsks.closed()).map(({ id, workspaceId, title, reason, at }) => ({ id, workspaceId, title, reason, at })) }; });
+  handle(rpc.stillNeededRpc, async () => { await requireReady(); return { ...await stillNeededNow(), ...await outdatedAsks.listed() }; });
   handle(rpc.hideStillNeededRpc, async ({ hide, after }) => {
     await requireReady();
     // Another setting in the same document saved between the read and the write: once more on the newer copy.

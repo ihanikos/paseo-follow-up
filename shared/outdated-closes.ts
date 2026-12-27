@@ -14,6 +14,8 @@ import { isOpen, type Question } from "./questions";
  */
 /** How long a close is listed, with its Undo. */
 export const CLOSED_LISTED_MS = 7 * 86_400_000;
+/** An ask brought back is remembered this long after it was last seen open: one missing from a pass is still never closed again. */
+export const UNDONE_KEPT_MS = 90 * 86_400_000;
 /** A PR that was open when read is read again after this; a merged or closed one never. */
 export const PR_REREAD_MS = 86_400_000;
 
@@ -30,7 +32,7 @@ export const outdatedBookSchema = lazySchema(() => z.object({
   prs: z.record(z.string(), readSchema),
   /** What Follow-up closed in the last week. */
   closes: z.array(closeSchema),
-  /** Asks the developer brought back, by id: never closed again. */
+  /** Asks the developer brought back, by id: never closed again. When it was, or was last seen open (UNDONE_KEPT_MS). */
   undone: z.record(z.string(), z.string()),
   /** Asks to ask "still needed?" about, by id, with what is known. */
   old: z.record(z.string(), z.string()),
@@ -105,7 +107,11 @@ export function planOutdated(asks: readonly FoundAsk[], answered: readonly Answe
   for (const k of named) { const r = prior.prs[k]; if (trackedOpen.has(k)) prs.set(k, { state: "OPEN", endedAt: null, openedAt: null }); else if (r && r.state !== "MISSING") prs.set(k, { state: r.state, endedAt: r.endedAt, openedAt: r.openedAt }); }
   // One that is open again was brought back, wherever its Undo was pressed.
   const back = prior.closes.filter(c => open.has(c.id));
-  const undone = Object.fromEntries(Object.entries({ ...prior.undone, ...Object.fromEntries(back.map(c => [c.id, at])) }).filter(([id]) => open.has(id)));
+  // Kept whether or not this pass sees the ask: a short list, or a workspace unfollowed for a while, must not close it again.
+  const undone = Object.fromEntries(Object.entries({ ...prior.undone, ...Object.fromEntries(back.map(c => [c.id, at])) }).flatMap(([id, was]) => {
+    const age = o.now - Date.parse(was);
+    return open.has(id) ? [[id, age >= 86_400_000 ? at : was]] : age < UNDONE_KEPT_MS ? [[id, was]] : [];
+  }));
   const book: OutdatedBook = { version: 1, prs: Object.fromEntries(Object.entries(prior.prs).filter(([k]) => named.has(k))), undone, old: {}, said: {},
     closes: prior.closes.filter(c => !open.has(c.id) && o.now - Date.parse(c.at) < CLOSED_LISTED_MS) };
   const closes: AskClose[] = [], lines: AskLine[] = back.map(c => ({ at, event: "undone", id: c.id, rule: "undo", reason: c.reason }));

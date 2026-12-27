@@ -1355,10 +1355,12 @@ ask to Still needed?, and never one marked important or about something running.
   workspace, and a card whose PRs are linked still expires first (`pr-linked-asks-expire`, 210).
 - **Reads.** `OutdatedAsks` (`server/outdated-asks.ts`) runs after an engine pass, at most every 5 minutes. A PR an ask names is read
   once, in one query per GitHub account; one that was open again after a day, and none a workspace already tracks as open.
-  After a failed read it waits an hour. No agent is loaded or told.
+  When an account can't be read, only its PRs wait an hour; what the others answered counts. No agent is loaded or told.
 - **Undo.** The question or card reads "Closed by Follow-up · #12 merged". For a week the close is listed in `still_needed`
   (`closed`), and `keep_or_drop_task` with `answer: "undo"` and its id opens it again as it was. An ask brought back is never closed
-  by Follow-up again. The book is `outdated-asks.json`.
+  by Follow-up again: its id is kept for 90 days after it was last seen open, also while its workspace isn't followed. The book is
+  `outdated-asks.json`. Only a missing file counts as empty; one that can't be read is left alone, the pass is skipped, and
+  `still_needed` (`closedError`) and Undo say so.
 - **Dry run.** `set_agent_setting` `outdated_asks.dry_run`, on by default: nothing closes and nothing moves. Each new verdict is one line
   in `outdated-asks.jsonl` (`would-close`, `would-ask`, `kept`) with the ask's id, the rule and the reason. `agent_settings`
   shows it as `outdatedAsks` with the log's path.

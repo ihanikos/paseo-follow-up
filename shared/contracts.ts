@@ -295,7 +295,9 @@ export const waiveTaskRpc = defineRpc({ name: "follow.waive-task", input: lazySc
 export const stillNeededTaskSchema = lazySchema(() => z.object({ workspaceId: idSchema, workspaceTitle: z.string(), obligationId: idSchema, revision: z.number().int().nonnegative(), title: z.string(), status: z.string(), quietSince: z.string().nullable(), quietDays: z.number().int().nonnegative() }));
 export const stillNeededRpc = defineRpc({ name: "follow.still-needed", input: lazySchema(() => z.object({})), output: lazySchema(() => z.object({ days: z.number().int().positive().nullable(), hiddenUntil: z.string().nullable(), tasks: z.array(stillNeededTaskSchema),
   /** What Follow-up closed on a fact in the last week (shared/outdated-closes.ts), newest first; answer undo with its id brings one back. */
-  closed: z.array(z.object({ id: z.string(), workspaceId: z.string().nullable(), title: z.string(), reason: z.string(), at: z.string() })).optional() })) });
+  closed: z.array(z.object({ id: z.string(), workspaceId: z.string().nullable(), title: z.string(), reason: z.string(), at: z.string() })).optional(),
+  /** Said instead of `closed` when that list can't be read. */
+  closedError: z.string().optional() })) });
 /** The row's x and its Undo (the-still-needed-row-can-be-hidden): hides or shows the row, never touches a task. `was`: the setting before, for Undo. */
 export const hideStillNeededRpc = defineRpc({ name: "follow.hide-still-needed", input: lazySchema(() => z.strictObject({ hide: z.enum(STILL_NEEDED_HIDES), after: z.enum(STILL_NEEDED_CHOICES).optional() })),
   output: lazySchema(() => z.object({ after: z.enum(STILL_NEEDED_CHOICES), hiddenUntil: z.string().nullable(), was: z.enum(STILL_NEEDED_CHOICES) })) });
