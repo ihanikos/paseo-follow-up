@@ -1052,10 +1052,25 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   each other, less the approvals of people who can write. The people asked are named as enough ("you or Dana") only when
   they are: with code owners required, or fewer people asked than approvals needed, the line says who was asked ("2
   approvals needed, asked Dana"). With no number from the forge (GitLab's list has none), or enough approvals and a
-  review still required, the line stays "Review required from you and Dana". A linked Linear issue no workspace holds
+  review still required, the line stays "Review required from you and Dana". GitHub has no number for a PR based on
+  another PR's branch, so `stackRules` takes it from the other PRs of the same read: down the stack to the branch it
+  lands on, or the default branch when a PR below isn't in the read. A linked Linear issue no workspace holds
   takes its title from Linear's own comment on the PR (`linkbacksOf`: only Linear's app is believed; on a public
   repository that comment has no title), else from the developer's kept Linear queue, at the same Linear address. Both
   ride the page's own request, at the same cost (1 point; a list of 20 PRs costs the same too), and nothing new is read.
+- **A + beside Reviewers, Labels and Assignees** (invariant 1468, `tests/pr-add-labels-assignees.test.ts`). One picker
+  (`ReviewerPicker`, `kind`) under the block's head; folded and on a phone, each line's Add opens it, and Assignees and
+  Labels show there even when empty. Reviewers shows it on the developer's own open PR (`canAddReviewers`); Labels and
+  Assignees on any PR of the list in a GitHub repository they can write to. GitLab's have no + yet. The picker offers the
+  repository's first 90 labels and its people, read when its field is used and kept ten minutes, without what the PR
+  has; a label past those can be typed, and one the repository doesn't have is refused, never made. Assignees starts
+  with the developer checked on their own PR.
+  It runs `add_labels`, `add_assignees` and their Undo through `follow.pr-batch`; agents call the same with `pr_batch`
+  (`labels`, `assignees`). Undo takes back only what wasn't there before. GitHub leaves out people it can't assign
+  without an error, so its answer is read and they are named, in a warning on the page (`left`) and in the agent's result.
+  A failed Undo's Retry sends the same names. **A label that joins the merge queue is refused** (`queueLabelIn`),
+  on the page's copy and again on the worker's fresh read: putting it on is a merge, and Merge has the checks and the
+  rule for agents. Review scene: `--only pr-add`.
 - **A PR's text links what it names** (invariant 1447, `server/pr-text-links.ts`). In a PR's title, description and
   conversation, in the pane, the sheet and the hover preview, a bare `#12` is that repository's PR or issue, tracked or not
   (on GitLab `!12` is the merge request and `#12` the issue), and `ACME-12` opens its Linear issue when a linked item gives
@@ -1133,12 +1148,18 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   is pressed again (`landOn`). On a phone (no DOM to mark) the Pull requests pane scrolls the comment's block under its held line, both measured in the window (`RevealContext`, `scrollToView`, the same measure as the section jumps), and the card wears the accent outline; the labelled quote stays the fallback where no pane scroller is given (the workspace PR sheet, a link preview). A quote no longer in the description says so in a toast. Deleting a Pending comment (the card's trash) shows a toast whose **Undo** puts it back with its quote and context or its image and box, and its words, in its place (`restoreAct`). Esc in the composer closes it and keeps the words as a draft for that quote: selecting the same text again brings them back (`composeKey`, per PR and quote); Cancel clears them. Agents: `pr_review` (planned;
   its plan shows the exact review body, each thread's file and body (`threads`) and any refusal; an agent's quote must be in the description as written; refused where Review comments is Fix only or Off,
   like `pr_reply`), and `pr_detail` returns `review`. Image files in Files come later (the design's part 3).
+- **Comments on lines of code and answers in threads go with the review** (invariant 1465.6, `a-comment-on-code-goes-with-the-review`;
+  GitHub only). They are two more kinds of unsent comment (`line`, `reply`), added, changed, moved and deleted by the same
+  ops, and sent through the same pending review. A comment on code goes only for the commit it was written on, which must be
+  the newest. Agents write them with `pr_review`; the page can't yet.
 - **A review held for Undo** (invariant 1442, `a-held-review-goes-once`; `server/held-reviews.ts`). GitHub can't take a
   review back, so op `hold` leaves it with the worker for `UNDO_MS` (8 s) and `undo` until then means it never went.
   Closing the app, leaving the page or a plugin reload changes nothing: `pr-review-held.json` keeps it, and the next
   worker sends it or keeps waiting what was left. Holding asks GitHub nothing. When it goes, it goes by the same path as
   Submit, with one difference: **any** verdict, Comment too, is only for the commit seen (`head`); a push since sends
-  nothing. A review that didn't go (a push, GitHub's no, a closed PR) is `returned` with why, and its words are still the
+  nothing. Nor does it go in an unsent review the developer started on GitHub on an older commit (`STARTED_EARLIER`):
+  GitHub sets a review's commit when it is started, submitting takes no other one, and its docs don't say that it moves.
+  The read before the send asks for that commit, so this costs no request. A review that didn't go (a push, GitHub's no, a closed PR) is `returned` with why, and its words are still the
   PR's unsent review, which it never stopped being. When nobody knows whether GitHub took it (the worker was
   killed, the connection broke, GitHub ran out of time), it stays `sending` for `LANDING_MS` (12 s: GitHub works on a
   request for up to 10), then the worker looks for it there, and again (5 s, 30 s, 2 min, then every 10 min) until GitHub

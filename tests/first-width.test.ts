@@ -39,10 +39,11 @@ test("once the width is known the page is not measured again: onLayout keeps it"
   let r!: ReturnType<typeof create>;
   await act(async () => { r = create(createElement(Box, null), { createNodeMock: () => ({ getBoundingClientRect: () => { reads++; return { width: 700, height: 10 }; } }) }); });
   const w = () => (r.toJSON() as { props: { w: number } }).props.w;
-  assert.equal(w(), 700);
-  await act(async () => { set(320); });
-  assert.equal(w(), 320); assert.equal(reads, 1);
-  r.unmount();
+  try {
+    assert.equal(w(), 700);
+    await act(async () => { set(320); });
+    assert.equal(w(), 320); assert.equal(reads, 1);
+  } finally { r.unmount(); }
 });
 
 for (const [what, system, px] of [["a phone app", "ios", 700], ["a page not shown", "web", 0]] as const) test(`${what} leaves its width to onLayout`, async () => {
@@ -50,8 +51,7 @@ for (const [what, system, px] of [["a phone app", "ios", 700], ["a page not show
   const Box = () => { const [w, setW] = useState(0); return createElement("box", { ref: useFirstWidth(w, setW), w }); };
   let r!: ReturnType<typeof create>;
   await act(async () => { r = create(createElement(Box, null), { createNodeMock: () => ({ getBoundingClientRect: () => ({ width: px, height: px }) }) }); });
-  assert.equal((r.toJSON() as { props: { w: number } }).props.w, 0);
-  r.unmount();
+  try { assert.equal((r.toJSON() as { props: { w: number } }).props.w, 0); } finally { r.unmount(); }
 });
 
 /** Boxes that draw one layout until they are measured and change it only when they turn out too narrow, or only draw a detail from it. */

@@ -14,6 +14,7 @@ import { Button, errorText, IconButton, Segmented, SubmitScope, type Segment, Sw
 import { isLight, mergedColor, readable, withAlpha, type Colors } from "./theme";
 import { usePagedList } from "./paged-list";
 import { ReviewerPicker } from "./reviewers";
+import { titleLinks } from "../shared/links";
 import { FileRun, LinkedText, PrLinksProvider, RichText } from "./rich-text";
 import { scaleSize, useRoleScale } from "./type-scale";
 import { PrImagesContext } from "./text-image";
@@ -30,10 +31,11 @@ import { useAvatar } from "./face";
 import {
   age, ago, bodyMarkdown, conversation, conversationCount, REVIEW_STATE_WORDS, type SubmittedReview, initials, threadRefusal, threadWhere, fileName, patchLines, patchGutter, gutterDigits, PATCH_LINES,
   canAddReviewers, checksInOrder, checksUrl, checksWords, foldedFacts, issueRef, reviewerName, paneFacts, refuseWhy,
-  type BatchKind, type FoldedFact, type Outcome, type PrCheck, type PrIssue, type Row, type Tone,
+  type AddKind, type BatchKind, type FoldedFact, type Outcome, type PrCheck, type PrIssue, type Row, type Tone,
   type InboxPr, type PrDetail, type PrFile, type PatchLine, type Reviewer, type ReviewThread, type ThreadAction,
   issueStateWord, issueTone, limitLine, mergeWhenReadyShown, reviewerStateWord,
 } from "../shared/pr-inbox";
+import { joinLabels, joinsByLabel } from "../shared/merge-queue";
 import { fileTotals, type PrSubject } from "../shared/pr-subject";
 import { DEFAULT_FILES_VIEW, FILTER_FROM, fileTree, filesView, filesViewPatch, filterFiles, type FilesView, type TreeRow } from "../shared/file-tree";
 import { displayRpc, writeDisplay, type DisplayClient } from "../shared/display";
@@ -69,9 +71,9 @@ const IMAGES_AT_ONCE = 4;
 const hovered = (s: unknown) => !!(s as { hovered?: boolean }).hovered;
 const focused = (s: unknown) => (s as { focused?: boolean }).focused;
 
-/** The PR's own words (its title, description, conversation): what they name is a link, in the accent (a-prs-text-links-what-it-names). */
-function PrText({ c, detail, children }: { c: Colors; detail: PrDetail | undefined; children: ReactNode }) {
-  const prs = useMemo(() => Object.assign(new Map(), { words: detail?.links, look: { color: readable(c.accent, c), textDecorationColor: withAlpha(c.accent, 0.5) } }), [detail, c]);
+/** The PR's own words (its title, description, conversation): what they name is a link, in the accent (a-prs-text-links-what-it-names). In the `title` only issue keys: "#10" there is a part's number. */
+function PrText({ c, detail, title, children }: { c: Colors; detail: PrDetail | undefined; title?: boolean; children: ReactNode }) {
+  const prs = useMemo(() => Object.assign(new Map(), { words: title ? titleLinks(detail?.links) : detail?.links, look: { color: readable(c.accent, c), textDecorationColor: withAlpha(c.accent, 0.5) } }), [detail, title, c]);
   return <PrLinksProvider prs={prs}>{children}</PrLinksProvider>;
 }
 
@@ -658,7 +660,8 @@ export function Disc({ theme, name, login, repo, size, mark, team }: { theme: Th
 export type FactsCtx = DetailCtx & {
   outcomes: Record<string, Outcome>; act: (action: BatchKind, keys: string[]) => void;
   picking: string | null; setPicking: (key: string | null) => void;
-  pickReviewers: (key: string, reviewers: { login: string; name: string | null }[], remember: boolean) => void;
+  pickReviewers: (key: string, reviewers: { login: string; name: string | null }[], remember: boolean, kind?: AddKind) => void;
+  /** The list's rows: only a PR on it takes the page's actions, so one opened by its link alone shows no +. */ inbox?: { rows: { has(key: string): boolean } };
   refresh: () => void; refreshing: boolean;
   /** The hover preview (invariant 461): the facts as words, without the switch, the picker or Refresh (those are the page's). */
   readOnly?: boolean;
@@ -669,11 +672,11 @@ export type FactsCtx = DetailCtx & {
  * draws them under its Checks and Reviewers; the workspace sheet draws them under its own status, which already says
  * the checks and reviewers (one place per fact, invariant 377).
  */
-export function DetailFacts({ ctx, detail }: { ctx: DetailCtx; detail: PrDetail | undefined }) {
+export function DetailFacts({ ctx, detail, add, picker }: { ctx: DetailCtx; detail: PrDetail | undefined; /** The + beside Assignees and what it opens (the page's only). */ add?: ReactNode; picker?: ReactNode }) {
   const { theme, compact } = ctx; const t = text(theme.colors, compact);
   return <>
     {!!detail?.linked.length && <Block theme={theme} label="Linked"><LinkedFacts ctx={ctx} detail={detail} compact={compact} /></Block>}
-    {!!detail?.assignees.length && <Block theme={theme} label="Assignees"><People theme={theme} repo={parsePrKey(detail.key)?.repo ?? null} people={detail.assignees} t={t} /></Block>}
+    {detail && (!!detail.assignees.length || add) && <Block theme={theme} label="Assignees" action={add}><People theme={theme} repo={parsePrKey(detail.key)?.repo ?? null} people={detail.assignees} t={t} />{picker}</Block>}
   </>;
 }
 
@@ -721,7 +724,7 @@ export function SmallButton({ theme, compact, title, onPress, kind = "secondary"
 export function PrHeadline({ theme, compact, p, title, now, detail }: { theme: Theme; compact: boolean; p: InboxPr | null; title: string; now: number; detail: PrDetail | undefined }) {
   const c = theme.colors; const t = text(c, compact);
   return <>
-    <Text selectable accessibilityRole="header" style={compact ? t.title : t.headline}><PrText c={c} detail={detail}><LinkedText rest={{ textDecorationColor: c.foregroundMuted }}>{p?.title ?? title}</LinkedText></PrText></Text>
+    <Text selectable accessibilityRole="header" style={compact ? t.title : t.headline}><PrText c={c} detail={detail} title><LinkedText rest={{ textDecorationColor: c.foregroundMuted }}>{p?.title ?? title}</LinkedText></PrText></Text>
     {p && <View style={{ flexDirection: "row", gap: 8 }}>
       <Disc theme={theme} name={p.author.name} login={p.author.login} repo={p.repo} size={20} />
       <Text selectable numberOfLines={2} style={[t.meta, { flex: 1, minWidth: 0, lineHeight: 20 }]}><Text style={{ color: c.foreground }}>{p.author.name}</Text>{" · "}<FileRun file={p.headRef} what="branch" colors={c} codeSize={12}>{p.headRef}</FileRun>{` → ${p.baseRef} · `}{p.files + p.additions + p.deletions > 0 && <>{`${p.files} files · `}<Text style={{ color: c.statusSuccess }}>{`+${p.additions}`}</Text>{"\u00a0"}<Text style={{ color: c.statusDanger }}>{`−${p.deletions}`}</Text>{" · "}</>}{age(p, now)}</Text>
@@ -731,13 +734,22 @@ export function PrHeadline({ theme, compact, p, title, now, detail }: { theme: T
 
 /** The pane's facts (invariant 376). Status reads the row's three glyphs in the same words as their hover tips (paneFacts). */
 export function Facts({ ctx, row, state, compact, folded, detail }: { ctx: FactsCtx; row: Row; state: { text: string; tone: Tone }; compact: boolean; folded: boolean; detail: PrDetail | undefined }) {
-  const { theme } = ctx; const c = theme.colors; const t = text(c, compact);
+  const { theme } = ctx; const c = theme.colors; const t = text(c, compact); const tr = useText();
   const p = row.pr; const ck = p.checks;
   const glyphs = paneFacts(row);
   // Narrow pane and phone: the column folds into lines (invariant 376), each opening its block in place. Pick
   // reviewers… from the row menu opens Reviewers, where the picker is.
   const [opened, setOpened] = useKept<string | null>(`prs:${row.key}:fact`, null);
-  const showing = (id: string) => opened === id || (id === "reviewers" && ctx.picking === row.key);
+  const showing = (id: string) => opened === id || ctx.picking === pickOf(row.key, id);
+  const edit = canTag(ctx, row);
+  const add = (kind: AddKind, taken?: readonly string[]) => <PickHere ctx={ctx} row={row} kind={kind} taken={taken} compact={compact} folded={folded} />;
+  const plus = (kind: AddKind) => <PlusHere ctx={ctx} row={row} kind={kind} compact={compact} />;
+  const assigning = edit && detail && add("assignees", detail.assignees.map(a => a.login));
+  const labels = (!!p.labels?.length || edit) && <>
+    {p.labels?.length ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>{p.labels.map(l => <View key={l} style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10, borderWidth: 1, borderColor: c.border }}><Text style={{ color: c.foreground, fontSize: 12 }}>{l}</Text></View>)}</View>
+      : !folded && <Text style={t.meta}>{tr("prs.add.noLabels")}</Text>}
+    {edit && add("labels", p.labels)}
+  </>;
   const canAuto = !ctx.readOnly && mergeWhenReadyShown(row);
   const statusLines = glyphs.length > 0 && <View style={{ gap: compact ? 4 : 2 }}>
     {glyphs.map(g => <View key={g.what} style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: compact ? 32 : 24 }}>
@@ -749,17 +761,18 @@ export function Facts({ ctx, row, state, compact, folded, detail }: { ctx: Facts
     checks: ck.state !== "none" ? <ChecksFacts ctx={ctx} row={row} detail={detail} compact={compact} /> : null,
     reviewers: <ReviewersFacts ctx={ctx} row={row} detail={detail} compact={compact} folded={folded} />,
     linked: <LinkedFacts ctx={ctx} detail={detail} compact={compact} />,
-    assignees: detail?.assignees.length ? <People theme={theme} repo={p.repo} people={detail.assignees} t={t} /> : null,
+    assignees: <View style={{ gap: 8 }}>{!!detail?.assignees.length && <People theme={theme} repo={p.repo} people={detail.assignees} t={t} />}{assigning}</View>,
+    labels: <View style={{ gap: 8 }}>{labels}</View>,
   };
   // With nothing left for Status to say, the folded lines start right under the head's own divider: no second rule.
   if (folded) return <View style={{ gap: 6 }}>
     {glyphs.length > 0 && statusLines}
     <View style={glyphs.length ? { borderTopWidth: 1, borderTopColor: c.border } : undefined}>
-      {foldedFacts(p, detail, row.me ?? []).map(f => {
+      {foldedFacts(p, detail, row.me ?? [], edit).map(f => {
         const on = showing(f.id);
         return <View key={f.id} style={{ borderBottomWidth: 1, borderBottomColor: c.border }}>
           <Pressable accessibilityRole="button" aria-expanded={on} accessibilityState={{ expanded: on }} accessibilityLabel={`${f.label}: ${f.text}`}
-            onPress={() => { if (on && ctx.picking === row.key && f.id === "reviewers") ctx.setPicking(null); setOpened(on ? null : f.id); }}
+            onPress={() => { if (on && ctx.picking === pickOf(row.key, f.id)) ctx.setPicking(null); setOpened(on ? null : f.id); }}
             style={state => ({ ...focusRing(focused(state), c, true), flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 44 : 32, paddingHorizontal: 2, backgroundColor: hovered(state) ? c.surface1 : "transparent" })}>
             <Icon name={on ? "ChevronDown" : "ChevronRight"} size={13} color={c.foregroundMuted} />
             <Text style={{ width: compact ? 82 : 76, color: c.foregroundMuted, fontSize: 11, fontWeight: "600", letterSpacing: 0.5, textTransform: "uppercase" }}>{f.label}</Text>
@@ -777,16 +790,37 @@ export function Facts({ ctx, row, state, compact, folded, detail }: { ctx: Facts
       {canAuto && <View style={{ alignSelf: "flex-start" }}><Switch theme={theme} label="Merge when ready" value={p.autoMerge} onChange={on => ctx.act(on ? "auto_merge" : "auto_merge_off", [row.key])} hint={`${changeNoun([p.repo]).site} merges it once checks and reviews pass.`} /></View>}
     </Block>
     {blocks.checks && <Block theme={theme} label="Checks">{blocks.checks}</Block>}
-    <Block theme={theme} label="Reviewers" action={ctx.readOnly ? undefined : <IconButton theme={theme} compact={compact} icon="RefreshCw" label={`Read ${changeNoun([p.repo]).site} again`} spinning={ctx.refreshing} disabled={ctx.refreshing} onPress={ctx.refresh} />}>{blocks.reviewers}</Block>
-    <DetailFacts ctx={ctx} detail={detail} />
-    {!!p.labels?.length && <Block theme={theme} label="Labels">
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>{p.labels.map(l => <View key={l} style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10, borderWidth: 1, borderColor: c.border }}><Text style={{ color: c.foreground, fontSize: 12 }}>{l}</Text></View>)}</View>
-    </Block>}
+    <Block theme={theme} label="Reviewers" action={ctx.readOnly ? undefined : <><IconButton theme={theme} compact={compact} icon="RefreshCw" label={`Read ${changeNoun([p.repo]).site} again`} spinning={ctx.refreshing} disabled={ctx.refreshing} onPress={ctx.refresh} />{canAddReviewers(row) && plus("reviewers")}</>}>{blocks.reviewers}</Block>
+    <DetailFacts ctx={ctx} detail={detail} add={edit && plus("assignees")} picker={assigning} />
+    <Block theme={theme} label="Labels" action={edit && plus("labels")}>{labels}</Block>
   </View>;
 }
 
+/** Whether the + shows beside Labels and Assignees: a PR on the list, in a GitHub repository the developer may write to (invariant 1468). */
+const canTag = (ctx: FactsCtx, row: Row) => !ctx.readOnly && !!ctx.inbox?.rows.has(row.key) && refuseWhy("add_labels", row) === null;
+/** The page's one open picker (`picking`): a PR's key for its reviewers, with the kind after it for the others. */
+const pickOf = (key: string, kind: string) => kind === "reviewers" ? key : `${key} ${kind}`;
+const busyOn = (ctx: FactsCtx, row: Row) => ctx.outcomes[row.key]?.phase === "running";
+
+/** The + beside Reviewers, Labels or Assignees: opens and closes that block's picker. */
+function PlusHere({ ctx, row, kind, compact }: { ctx: FactsCtx; row: Row; kind: AddKind; compact: boolean }) {
+  const tr = useText(); const here = pickOf(row.key, kind), on = ctx.picking === here;
+  return <IconButton theme={ctx.theme} compact={compact} icon="Plus" label={tr(`prs.add.${kind}`)} expanded={on} disabled={busyOn(ctx, row)} onPress={() => ctx.setPicking(on ? null : here)} />;
+}
+
+/** The picker in its block once its + is pressed; folded (no block head, so no +), the Add that opens it. */
+function PickHere({ ctx, row, kind, taken, compact, folded }: { ctx: FactsCtx; row: Row; kind: AddKind; taken?: readonly string[]; compact: boolean; folded: boolean }) {
+  const tr = useText(); const { theme } = ctx, p = row.pr, me = p.author.login, people = kind === "reviewers";
+  if (ctx.picking !== pickOf(row.key, kind)) return folded ? <View style={{ alignSelf: "flex-start" }}><SmallButton theme={theme} compact={compact} title={tr("prs.add.add")} icon={kind === "labels" ? "Tag" : "UserPlus"} disabled={busyOn(ctx, row)} onPress={() => ctx.setPicking(pickOf(row.key, kind))} /></View> : null;
+  // Assignees starts from the developer on their own PR: assigning yourself is what it is mostly opened for.
+  return <ReviewerPicker key={`${row.key} ${kind}`} kind={kind} taken={kind === "labels" ? [...taken ?? [], ...joinsByLabel(p.queue) ? joinLabels(p.queue, true) : []] : taken} repo={p.repo} author={people ? me : null}
+    suggested={people ? row.preset?.reviewers : kind === "assignees" && row.mine && !taken?.includes(me) ? [{ login: me, name: null }] : undefined} theme={theme} compact={compact} busy={busyOn(ctx, row)}
+    onCancel={() => ctx.setPicking(null)} onRequest={(picked, remember) => ctx.pickReviewers(row.key, picked, remember, kind)} />;
+}
+
 function People({ theme, repo, people, t }: { theme: Theme; repo: string | null; people: { login: string; name?: string }[]; t: ReturnType<typeof text> }) {
-  return <View style={{ gap: 6 }}>{people.map(a => <View key={a.login} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+  const tr = useText();
+  return <View style={{ gap: 6 }}>{!people.length && <Text style={t.meta}>{tr("prs.add.nobody")}</Text>}{people.map(a => <View key={a.login} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
     <Disc theme={theme} name={a.name ?? a.login} login={a.login} repo={repo} size={20} />
     <Text numberOfLines={1} style={[t.body, { flex: 1 }]}>{a.name ?? a.login}</Text>
   </View>)}</View>;
@@ -850,11 +884,10 @@ function ReviewersFacts({ ctx, row, detail, compact, folded }: { ctx: FactsCtx; 
       {/* The decision's own reviewers show no state word: Status already says it with who (reviewWords). */}
       {reviewerStateWord(r, p) && <Text style={{ flexShrink: 0, color: r.state === "approved" ? c.statusSuccess : r.state === "changes" ? warnInk(c) : c.foregroundMuted, fontSize: 12 }}>{reviewerStateWord(r, p)}</Text>}
     </View>) : folded ? null : <Text style={t.meta}>Nobody asked yet</Text>}
-    {picking && <ReviewerPicker key={row.key} repo={p.repo} author={p.author.login} suggested={row.preset?.reviewers} theme={theme} compact={compact} busy={ctx.outcomes[row.key]?.phase === "running"}
-      onCancel={() => ctx.setPicking(null)} onRequest={(picked, remember) => ctx.pickReviewers(row.key, picked, remember)} />}
-    {!picking && <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      {!ctx.readOnly && canAddReviewers(row) && <SmallButton theme={theme} compact={compact} title="Add" icon="UserPlus" kind="secondary" disabled={ctx.outcomes[row.key]?.phase === "running"} onPress={() => ctx.setPicking(row.key)} />}
-      {folded && !ctx.readOnly && <SmallButton theme={theme} compact={compact} title="Refresh" icon="RefreshCw" kind="secondary" spinning={ctx.refreshing} disabled={ctx.refreshing} onPress={ctx.refresh} />}
+    {picking && <PickHere ctx={ctx} row={row} kind="reviewers" compact={compact} folded={folded} />}
+    {folded && !picking && !ctx.readOnly && <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      {canAddReviewers(row) && <PickHere ctx={ctx} row={row} kind="reviewers" compact={compact} folded />}
+      <SmallButton theme={theme} compact={compact} title="Refresh" icon="RefreshCw" kind="secondary" spinning={ctx.refreshing} disabled={ctx.refreshing} onPress={ctx.refresh} />
     </View>}
   </View>;
 }

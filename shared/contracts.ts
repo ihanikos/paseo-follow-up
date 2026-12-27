@@ -209,8 +209,8 @@ const reviewerSettingsSchema = lazySchema(() => z.object({ config: reviewerConfi
 export const reviewerSettingsRpc = defineRpc({ name: "follow.reviewer-settings", input: lazySchema(() => z.object({})), output: reviewerSettingsSchema });
 /** `repo: null` is the default for all repos. An empty list clears it. */
 export const saveReviewersRpc = defineRpc({ name: "follow.save-reviewers", input: lazySchema(() => z.object({ repo: z.string().regex(REPO).nullable(), reviewers: reviewerListSchema })), output: reviewerSettingsSchema });
-/** Autocomplete from the repository's collaborators and teams. Read on demand and cached; never polled. */
-export const reviewerSuggestionsRpc = defineRpc({ name: "follow.reviewer-suggestions", input: lazySchema(() => z.object({ repo: z.string().regex(GITHUB_REPO) })), output: lazySchema(() => z.object({ suggestions: z.array(z.object({ login: z.string(), name: z.string().nullable(), kind: z.enum(["user", "team"]) })), error: z.string().nullable() })) });
+/** Autocomplete from the repository's collaborators and teams, or with `labels` its labels. Read on demand and cached; never polled. */
+export const reviewerSuggestionsRpc = defineRpc({ name: "follow.reviewer-suggestions", input: lazySchema(() => z.object({ repo: z.string().regex(GITHUB_REPO), labels: z.boolean().optional() })), output: lazySchema(() => z.object({ suggestions: z.array(z.object({ login: z.string(), name: z.string().nullable(), kind: z.enum(["user", "team", "label"]) })), error: z.string().nullable() })) });
 
 export const projectSettingsRpc = defineRpc({ name: "follow.project-settings", input: lazySchema(() => z.object({})), output: lazySchema(() => z.object({ projects: z.array(projectSchema) })) });
 export const setProjectTrackingRpc = defineRpc({ name: "follow.set-project-tracking", input: lazySchema(() => z.object({ projectId: idSchema, enable_default_tracking: z.boolean() })), output: lazySchema(() => z.object({ projects: z.array(projectSchema) })) });
@@ -351,7 +351,9 @@ export const answerQuestionRpc = defineRpc({ name: "follow.answer-question", inp
   /** The ask as the developer's surface showed it: a task card reworded since is refused, not answered (one-request-one-item). An agent's answer_question leaves it out. */
   asked: z.string().max(20000).optional(),
   /** The text to send that surface showed ("": none): replaced since, the answer is refused the same way (an-ask-carries-its-text). */
-  askedText: z.string().max(TEXT_MAX).optional() })), output: lazySchema(() => z.object({ workspace: workspaceSchema, question: questionSchema })) });
+  askedText: z.string().max(TEXT_MAX).optional(),
+  /** What the picked option said it starts (its `starts`): the developer's press on one that starts anything else, or without this, is refused (a-press-runs-its-plan). */
+  starts: z.string().max(2000).optional() })), output: lazySchema(() => z.object({ workspace: workspaceSchema, question: questionSchema })) });
 // Cards an agent shows the developer (shared/cards.ts, docs/cards.md). show is the agent's; the rest the view's, with agent parity.
 const cardOut = lazySchema(() => cardSchema.extend({ freshness: z.object({ kind: z.enum(["live", "updated", "stale", "old"]), label: z.string() }), summary: z.string(), contents: z.string(), question: z.string().nullable() }));
 export const showRpc = defineRpc({ name: "follow.show", input: lazySchema(() => z.object({ agentId: idSchema }).passthrough()), output: lazySchema(() => z.object({ workspaceId: idSchema.nullable(), id: z.string(), shown: z.boolean(), removed: z.boolean().optional(), blocks: z.number(), bytes: z.number(), notes: z.array(z.string()),
@@ -419,7 +421,7 @@ export const inboxActRpc = defineRpc({ name: "follow.inbox-act", input: lazySche
 })), output: lazySchema(() => z.object({ results: z.array(z.object({ agentId: z.string(), ok: z.boolean(), cameBack: z.boolean() })) })) });
 
 // The brief ("what you need to do"). needs_you comes from the agent's bridge; brief-action from the card.
-const needsYouOption = lazySchema(() => z.strictObject({ label: z.string(), consequence: z.string().optional() }));
+const needsYouOption = lazySchema(() => z.strictObject({ label: z.string(), consequence: z.string().optional(), /** The Assistant: plans a press runs (server/held-plans.ts). */ approves: z.array(z.string().max(100)).max(10).optional() }));
 export const needsYouRpc = defineRpc({ name: "follow.needs-you", input: lazySchema(() => z.strictObject({
   agentId: idSchema, ask: z.string(), kind: z.enum(["decision", "action", "review", "done"]),
   decisions: z.array(z.strictObject({ question: z.string(), options: z.array(needsYouOption).optional(), recommend: z.number().int().optional() })).optional(),
@@ -736,10 +738,12 @@ export const prSeenRpc = defineRpc({ name: "follow.pr-seen", input: lazySchema((
 export const prSectionsRpc = defineRpc({ name: "follow.pr-sections", input: lazySchema(() => z.object({})), output: prSectionsSchema });
 export const setPrSectionsRpc = defineRpc({ name: "follow.set-pr-sections", input: prSectionsSchema, output: prSectionsSchema });
 /** Pick reviewers... (invariant 371): add_reviewers asks these logins (or org/team) instead of the saved list. */
-const batchReviewers = lazySchema(() => z.array(reviewerLoginSchema).min(1).max(MAX_REVIEWERS).optional());
-export const prBatchPlanRpc = defineRpc({ name: "follow.pr-batch-plan", input: lazySchema(() => z.object({ action: batchKindSchema, keys: z.array(prKeyInput).min(1).max(BATCH_KEYS_MAX), reviewers: batchReviewers, by: z.literal("agent").optional() })), output: lazySchema(() => z.object({ action: batchKindSchema, runs: z.array(z.object({ key: z.string(), head: z.string(), reviewers: z.array(z.string()).optional() })), refused: z.array(refusalSchema), first: z.array(z.string()) })) });
+/** The names an action takes: logins, or for add_labels and remove_labels the labels (`namesFit`). */
+const batchReviewers = lazySchema(() => z.array(z.string().trim().min(1).max(255)).min(1).max(MAX_REVIEWERS).optional());
+const namesFit = (a: { action: string; reviewers?: string[] }) => a.action.endsWith("_labels") || !a.reviewers?.some(l => !reviewerLoginSchema.safeParse(l).success);
+export const prBatchPlanRpc = defineRpc({ name: "follow.pr-batch-plan", input: lazySchema(() => z.object({ action: batchKindSchema, keys: z.array(prKeyInput).min(1).max(BATCH_KEYS_MAX), reviewers: batchReviewers, by: z.literal("agent").optional() }).refine(namesFit)), output: lazySchema(() => z.object({ action: batchKindSchema, runs: z.array(z.object({ key: z.string(), head: z.string(), reviewers: z.array(z.string()).optional() })), refused: z.array(refusalSchema), first: z.array(z.string()) })) });
 /** ack: reply once queued; the rows and the Undo then follow follow.pr-inbox's outcomes for `batch` (a-page-batch-replies-once-queued). card: the Assistant card pressed (docs/assistant-cards.md). by: an agent's pr_batch, which may not put a label queue's label on a PR a person merges (invariant 1234.3). */
-export const prBatchRpc = defineRpc({ name: "follow.pr-batch", input: lazySchema(() => z.object({ action: batchKindSchema, keys: z.array(prKeyInput).min(1).max(BATCH_KEYS_MAX), reviewers: batchReviewers, ack: z.boolean().optional(), card: cardIdSchema.optional(), by: z.literal("agent").optional() })), output: lazySchema(() => z.object({ results: z.array(z.object({ key: z.string(), state: z.string(), result: z.string(), reviewers: z.array(z.string()).optional(), undo: z.boolean().optional() })), refused: z.array(refusalSchema), batch: z.string().optional(), boot: z.string().optional() })) });
+export const prBatchRpc = defineRpc({ name: "follow.pr-batch", input: lazySchema(() => z.object({ action: batchKindSchema, keys: z.array(prKeyInput).min(1).max(BATCH_KEYS_MAX), reviewers: batchReviewers, ack: z.boolean().optional(), card: cardIdSchema.optional(), by: z.literal("agent").optional() }).refine(namesFit)), output: lazySchema(() => z.object({ results: z.array(z.object({ key: z.string(), state: z.string(), result: z.string(), reviewers: z.array(z.string()).optional(), left: z.array(z.string()).optional(), undo: z.boolean().optional() })), refused: z.array(refusalSchema), batch: z.string().optional(), boot: z.string().optional() })) });
 
 // PR statistics (docs/pr-stats.md): the model the page and pr_stats read, Settings -> Pull requests -> Statistics, and its writes.
 export const prStatsRpc = defineRpc({ name: "follow.pr-stats", input: prStatsInputSchema, output: prStatsOutputSchema });

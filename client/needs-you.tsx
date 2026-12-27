@@ -38,7 +38,7 @@ import { needsYouBlock, type AskCard } from "../shared/needs-block";
 import { cardHolds, cardRows, ownNeed, placeSettled, questionRank, settledQuestions, settledRows, type SettledItem } from "../shared/card-items";
 import { shortPrLinks } from "../shared/links";
 import { age } from "../shared/inbox";
-import { isDoneOnly, questionState } from "../shared/questions";
+import { cameBack, isDoneOnly, questionState } from "../shared/questions";
 import type { Brief } from "../shared/brief";
 import { useRef, useState, type ReactNode } from "react";
 import { usePendingAnswer } from "./pending-answers";
@@ -479,6 +479,7 @@ function QuestionAsk({ workspace: w, questionId, theme, compact, now, open, onTo
     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
       {isDoneOnly(q) || narrow ? <RichText accessibilityRole="header" numberOfLines={open ? undefined : narrow ? 2 : 1} style={open ? t.ask : t.label}>{q.title}</RichText>
         : <QuestionTitle accessibilityRole="header" numberOfLines={open ? undefined : 1} question={q} colors={c} style={open ? t.ask : t.label} />}
+      {!open && !!cameBack(q) && <Text numberOfLines={1} style={[t.meta, { color: c.foregroundMuted }]}>{cameBack(q)}</Text>}
       {narrow && (!!ageText || !isDoneOnly(q)) && <Text style={t.meta}>{[isDoneOnly(q) ? "" : q.id, ageText ? textNow()("needsYou.needsYou.asked2", { subject: ageText === "now" ? textNow()("needsYou.needsYou.justNow") : `${ageText} ago` }) : ""].filter(Boolean).join(" · ")}</Text>}
     </View>
     {!narrow && <Text style={[t.meta, { paddingTop: 1 }]}>{ageText}</Text>}

@@ -1,7 +1,8 @@
 import { DEFAULT_HOME_VIEW } from "../shared/home-arrange";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AgentActions, AGENT_TOOLS, PLANNED_TOOLS, READ_ONLY_TOOLS, SELF_PLANNED_TOOLS, type AgentActionDeps } from "../server/agent-actions";
+import { z } from "zod";
+import { AgentActions, AGENT_TOOLS, PLANNED_TOOLS, READ_ONLY_TOOLS, SELF_PLANNED_TOOLS, TOOL_INPUT, type AgentActionDeps } from "../server/agent-actions";
 import { PARITY, RPC_TOOLS } from "../server/agent-parity";
 import { clientRpcs } from "./support/client-rpcs";
 import { actionTools, toolList } from "../server/mcp.mjs";
@@ -38,6 +39,58 @@ test("parity: the bridge, the server and the annotations agree on every action t
     if (READ_ONLY_TOOLS.includes(t[0] as never)) assert.ok(!planned, `${t[0]}: a read is never planned`);
   }
   for (const t of RPC_TOOLS) assert.ok(t.kind !== "read" || READ_ONLY_TOOLS.includes(t.name as never), `${t.name}: reads are read-only tools`);
+});
+
+type Schema = Record<string, any>;
+/** A schema and every alternative inside it, references followed. */
+const variants = (s: Schema | undefined, root: Schema): Schema[] => {
+  while (s?.$ref) s = (s.$ref as string).split("/").slice(1).reduce((o: any, k) => o?.[k], root);
+  return !s || typeof s !== "object" ? [] : [s, ...[...s.anyOf ?? [], ...s.oneOf ?? [], ...s.allOf ?? []].flatMap((k: Schema) => variants(k, root))];
+};
+const valuesOf = (vs: Schema[]) => { const listed = vs.flatMap(v => v.enum ?? (v.const !== undefined ? [v.const] : [])); return listed.length ? new Set<unknown>([...listed, ...(vs.some(v => v.type === "null") ? [null] : [])]) : null; };
+/**
+ * Where the bridge's schema (what an agent is shown, and refused by before the worker hears of it) and the worker's
+ * disagree: a field or a listed value only one of them has. An object or a string the bridge leaves open is fine: the
+ * worker checks it and its error names the choices.
+ */
+function drift(server: Schema, bridge: Schema, root: Schema, at: string): string[] {
+  const a = variants(server, root), b = variants(bridge, bridge), out: string[] = [];
+  const av = valuesOf(a), bv = valuesOf(b);
+  if (av && bv) { for (const v of av) if (!bv.has(v)) out.push(`${at}: the bridge refuses ${v}`); for (const v of bv) if (!av.has(v)) out.push(`${at}: the worker refuses ${v}`); }
+  const pick = (vs: Schema[], k: string) => ({ anyOf: vs.flatMap(v => v.properties?.[k] ? [v.properties[k]] : []) }), names = (vs: Schema[]) => new Set(vs.flatMap(v => Object.keys(v.properties ?? {})));
+  const an = names(a), bn = names(b);
+  if (an.size && bn.size || at.indexOf(".") < 0) {
+    for (const k of bn) if (!an.has(k)) out.push(`${at}.${k}: only in the bridge`);
+    for (const k of an) out.push(...(bn.has(k) ? drift(pick(a, k), pick(b, k), root, `${at}.${k}`) : [`${at}.${k}: only in the worker`]));
+  }
+  const items = (vs: Schema[]) => ({ anyOf: vs.flatMap(v => v.items ? [v.items] : []) }), ai = items(a), bi = items(b);
+  return ai.anyOf.length && bi.anyOf.length ? [...out, ...drift(ai, bi, root, `${at}[]`)] : out;
+}
+/** Fields only the worker takes, on purpose. */
+const WORKER_ONLY: Record<string, string> = {
+  "dispatch.dry_run": "taken and ignored, for calls written before every dispatch planned first",
+  "pr_inbox.wait": "an agent's read always waits for the search: the default, and the only value",
+  "set_brief_plan.person": "an old name of set_compass plan: who posts the plan is a Compass source now",
+  "set_brief_plan.channels": "an old name of set_compass plan: where it is posted is a Compass source now",
+};
+test("parity: every action tool takes the same fields and values in the bridge and in the worker (invariant 3)", () => {
+  const found = (actionTools as [string, string, string, Schema, string[]][]).flatMap(([name, , , properties]) => {
+    const input = TOOL_INPUT[name as keyof typeof TOOL_INPUT]; assert.ok(input, `${name} has no input in the worker`);
+    const schema = z.toJSONSchema(input, { io: "input", unrepresentable: "any" }) as Schema;
+    return drift(schema, { type: "object", properties }, schema, name);
+  });
+  const known = Object.keys(WORKER_ONLY).map(k => `${k}: only in the worker`);
+  assert.deepEqual(found.filter(f => !known.includes(f)), [], "give server/mcp.mjs and the tool's input in server/agent-parity.ts (or agent-actions.ts) the same fields and values");
+  assert.deepEqual(known.filter(k => !found.includes(k)), [], "no longer different: drop it from WORKER_ONLY");
+  // The check sees what it is for: a field, a value and a nested value left out.
+  const has = z.toJSONSchema(z.strictObject({ op: z.enum(["on", "off"]), who: z.array(z.strictObject({ kind: z.enum(["a", "b"]) })) })) as Schema;
+  assert.deepEqual(drift(has, { properties: { op: { enum: ["on"] }, who: { items: { properties: { kind: { enum: ["a", "b", "c"] } } } } } }, has, "t"), ["t.op: the bridge refuses off", "t.who[].kind: the worker refuses c"]);
+  assert.deepEqual(drift(has, { properties: { op: {} } }, has, "t"), ["t.who: only in the worker"]);
+});
+
+test("the tools that had drifted take what their docs say: Move to npm needs no version", () => {
+  const tool = (actionTools as [string, string, string, Schema, string[]][]).find(t => t[0] === "install_update")!;
+  assert.deepEqual(tool[4], [], "version or npm: the worker says when neither is given");
 });
 
 function rpcFixture(over: Partial<AgentActionDeps> = {}) {

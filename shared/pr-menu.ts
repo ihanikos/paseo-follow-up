@@ -2,6 +2,7 @@ import { changeNoun, refOf } from "./forge";
 import { RERUN_LABEL } from "./rerun-checks";
 import { english } from "./i18n";
 import { copyLinks, graphiteUrl, prUrl } from "./forge";
+import { takesNames } from "./pr-undo";
 import { changesAsk, forgeActs, refuseWhy, type InboxPr, type Row } from "./pr-inbox";
 import type { RowMenuItem } from "./row-menu";
 
@@ -101,9 +102,9 @@ export function prRowMenu({ row, workspace, dispatch, noHover = false }: PrMenuI
 }
 
 /**
- * Retry on a failed Add reviewers asks the same logins the developer picked (Pick reviewers…), never the saved list in
+ * Retry on a failed add, or on its failed Undo, sends the same names the developer picked, never the saved list in
  * their place; a row's own Add reviewers (nothing picked) asks the saved list as before.
  */
 export function retryReviewers(action: string, picked: readonly string[] | undefined): string[] | undefined {
-  return action === "add_reviewers" && picked?.length ? [...picked] : undefined;
+  return takesNames(action) && picked?.length ? [...picked] : undefined;
 }
