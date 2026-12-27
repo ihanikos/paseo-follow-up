@@ -16,12 +16,16 @@ export type NumberedPr = { url: string; label: string; ref?: string };
  * The same map with everything an ask can name (an-ask-shows-its-links): then "acme-sandbox #83" links too, and a number
  * that two of them share links nowhere.
  */
-export type KnownPrs = ReadonlyMap<number, NumberedPr> & { changes?: readonly Change[] };
+export type KnownPrs = ReadonlyMap<number, NumberedPr> & { changes?: readonly Change[];
+  /** A pull request's own words (a-prs-text-links-what-it-names): each ref and issue key they name, and its address (server/pr-text-links.ts). */ words?: Record<string, string>;
+  /** How links look in this text, over the underline. */ look?: object };
 
 // A URL runs to the next whitespace or bracket/quote that can't be part of it; trailing punctuation is trimmed below.
 const URL = /https?:\/\/[^\s<>"'`]+/gi;
 // #123 or !123 on its own: not part of a word, a path, an owner/repo key or a URL fragment, and not followed by more digits.
 const BARE_PR = new RegExp(`(?<![\\w./-])(${REF_SOURCE})(?![\\w#])`, "g");
+// The same, or an issue key in capitals.
+const WORD = new RegExp(`(?<![\\w./-])(?:${REF_SOURCE}|[A-Z]\\w*-\\d+)(?![\\w#-])`, "g");
 const TRAILING = /[.,;:!?\u2026]+$/;
 
 /** Drops sentence punctuation and an unbalanced closing bracket from the end of a matched URL. */
@@ -47,7 +51,11 @@ export function linkify(input: string, prs?: KnownPrs): TextRun[] {
   for (const m of text.matchAll(GITHUB_KEY_IN_TEXT)) {
     const start = m.index!, end = start + m[0].length;
     if (hits.some(h => start < h.end && end > h.start)) continue;
-    hits.push({ start, end, url: prUrl(`${m[1]}/${m[2]}`, m[3]!) });
+    hits.push({ start, end, url: prs?.words?.[m[0]] ?? prUrl(`${m[1]}/${m[2]}`, m[3]!) });
+  }
+  if (prs?.words) for (const m of text.matchAll(WORD)) {
+    const url = prs.words[m[0]]; const start = m.index!, end = start + m[0].length;
+    if (url && !hits.some(h => start < h.end && end > h.start)) hits.push({ start, end, url });
   }
   // A bare "#123" links only when it names a PR this workspace tracks (a-row-that-names-a-pr-opens-it-in-one-click).
   if (prs?.size && !prs.changes) for (const m of text.matchAll(BARE_PR)) {
