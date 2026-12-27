@@ -83,18 +83,17 @@ function AddReviewer({ repo, theme, compact, taken, onAdd, kind = "reviewers" }:
   const suggestions = useQuery({ queryKey: ["follow-up", "reviewer-suggestions", repo, labels], queryFn: () => suggestRead({ repo: repo!, ...(labels ? { labels } : {}) }), enabled: !!repo && isGithubRepo(repo) && focused, staleTime: 600_000, retry: false });
   // A login may be typed with its @; a label's own @ is part of its name.
   const q = labels ? value.trim() : value.trim().replace(/^@/, "");
-  const matches = (suggestions.data?.suggestions ?? []).filter(s => (!tags || s.kind === (labels ? "label" : "user")) && !taken.some(l => sameLogin(l, s.login)) && (!q || s.login.toLowerCase().includes(q.toLowerCase()) || (s.name ?? "").toLowerCase().includes(q.toLowerCase()))).slice(0, labels ? 12 : 6);
-  const add = (r: ReviewerEntry) => { onAdd(r); setValue(""); setOpen(false); };
+  const found = (suggestions.data?.suggestions ?? []).filter(s => (!tags || s.kind === (labels ? "label" : "user")) && !taken.some(l => sameLogin(l, s.login)) && (!q || s.login.toLowerCase().includes(q.toLowerCase()) || (s.name ?? "").toLowerCase().includes(q.toLowerCase())));
   const fits = labels || valid(q, repo) && (!tags || !isTeam(q));
-  const typed = !!q && fits && !taken.some(l => sameLogin(l, q));
+  // What is typed is the first row to pick, as the list spells it when it is there; Enter picks it.
+  const typed = !!q && fits && !taken.some(l => sameLogin(l, q)) ? found.find(s => sameLogin(s.login, q)) ?? { login: q, name: null, kind: labels ? "label" : isTeam(q) ? "team" : "user" } : null;
+  const matches = [...typed ? [typed] : [], ...open ? found.filter(s => s !== typed) : []].slice(0, labels ? 12 : 6);
+  const add = (s: { login: string; name: string | null; kind: string }) => { onAdd({ login: s.login, name: s.kind === "team" ? s.name : null }); setValue(""); setOpen(false); };
   return <View style={{ gap: 6 }}>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      <Field accessibilityLabel={tags || (repo ? `Add a reviewer for ${repo}` : "Add a default reviewer")} value={value} placeholder={tags ? tr("prs.add.name") : "Login or org/team"} autoFocus={!!tags && !compact} placeholderTextColor={c.foregroundMuted}
-        autoCapitalize="none" autoCorrect={false} onFocus={() => { clearTimeout(closing.current); setFocused(true); setOpen(true); }} onBlur={() => { closing.current = setTimeout(() => setOpen(false), 150); }}
-        onKeyPress={e => { if (e.nativeEvent.key === "Escape") setOpen(false); }} onChangeText={v => { setValue(v); setOpen(true); }} onSubmitEditing={() => { if (typed) add({ login: q, name: null }); }}
-        style={{ flex: 1, minWidth: 0, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, color: c.foreground, fontSize: 13, backgroundColor: c.surface0 }} />
-      <Button theme={theme} compact={compact} icon="Plus" title="Add" disabled={!typed} accessibilityLabel={typed ? `Add ${q}` : tags || "Add reviewer"} onPress={() => add({ login: q, name: null })} />
-    </View>
+    <Field accessibilityLabel={tags || (repo ? `Add a reviewer for ${repo}` : "Add a default reviewer")} value={value} placeholder={tags ? tr("prs.add.name") : "Login or org/team"} autoFocus={!!tags && !compact} placeholderTextColor={c.foregroundMuted}
+      autoCapitalize="none" autoCorrect={false} onFocus={() => { clearTimeout(closing.current); setFocused(true); setOpen(true); }} onBlur={() => { closing.current = setTimeout(() => setOpen(false), 150); }}
+      onKeyPress={e => { if (e.nativeEvent.key === "Escape") setOpen(false); }} onChangeText={v => { setValue(v); setOpen(true); }} onSubmitEditing={() => { if (typed) add(typed); }}
+      style={{ minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, color: c.foreground, fontSize: 13, backgroundColor: c.surface0 }} />
     {!!q && !fits && <Text style={[t.small, { color: c.statusWarning }]}>{gitlab ? "Use a GitLab username like jane.doe." : "Use a GitHub login like octocat, or a team as org/team."}</Text>}
     {gitlab && focused && !q && <Text style={t.small}>Suggestions aren't on GitLab yet. Type a username.</Text>}
     {/* Invariant 819: the suggestions' rows in skeleton while they're read, never a static line. */}
@@ -104,8 +103,8 @@ function AddReviewer({ repo, theme, compact, taken, onAdd, kind = "reviewers" }:
       </View>)}
     </View></AfterDelay>}
     {open && suggestions.data?.error && <Text style={t.small}>{suggestions.data.error}</Text>}
-    {open && matches.length > 0 && <View style={{ borderRadius: 6, borderWidth: 1, borderColor: c.border, overflow: "hidden" }}>
-      {matches.map((s, i) => <Pressable key={s.login} accessibilityRole="button" accessibilityLabel={`Add ${s.name ?? s.login}`} onPress={() => add({ login: s.login, name: s.kind === "team" ? s.name : null })}
+    {matches.length > 0 && <View style={{ borderRadius: 6, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, overflow: "hidden" }}>
+      {matches.map((s, i) => <Pressable key={s.login} accessibilityRole="button" accessibilityLabel={`Add ${s.name ?? s.login}`} onPress={() => add(s)}
         style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 44 : 30, paddingHorizontal: 10, borderTopWidth: i ? 1 : 0, borderTopColor: c.border, backgroundColor: pressed ? c.surface2 : hovered ? c.surface1 : "transparent" })}>
         <Icon name={s.kind === "label" ? "Tag" : s.kind === "team" ? "Users" : "User"} size={12} color={c.foregroundMuted} />
         <Text numberOfLines={1} style={[t.body, { flexShrink: 1 }]}>{s.login}</Text>

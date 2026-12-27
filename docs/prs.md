@@ -1053,8 +1053,9 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   repository that comment has no title), else from the developer's kept Linear queue, at the same Linear address. Both
   ride the page's own request, at the same cost (1 point; a list of 20 PRs costs the same too), and nothing new is read.
 - **A + beside Reviewers, Labels and Assignees** (invariant 1468, `tests/pr-add-labels-assignees.test.ts`). One picker
-  (`ReviewerPicker`, `kind`) under the block's head; folded and on a phone, each line's Add opens it, and Assignees and
-  Labels show there even when empty. Reviewers shows it on the developer's own open PR (`canAddReviewers`); Labels and
+  (`ReviewerPicker`, `kind`), floating over the page beside the text so nothing under it moves; folded and on a phone,
+  each line's Add opens it in its line, and Assignees and Labels show there even when empty. A typed name is its first
+  row, spelled as the repository has it; Enter or a press picks it. Reviewers shows it on the developer's own open PR (`canAddReviewers`); Labels and
   Assignees on any PR of the list in a GitHub repository they can write to. GitLab's have no + yet. The picker offers the
   repository's first 90 labels and its people, read when its field is used and kept ten minutes, without what the PR
   has; a label past those can be typed, and one the repository doesn't have is refused, never made. Assignees starts

@@ -6,7 +6,7 @@ import { usePrRpc } from "./prs-fleet";
 import { AfterDelay, SkeletonText, skeletonColor, Spinner } from "./motion";
 import { Pressable, Text } from "./text";
 import { Button, errorText, focusRing, IconButton } from "./kit";
-import { isLight, withAlpha, type Colors } from "./theme";
+import { isLight, readable, withAlpha, type Colors } from "./theme";
 import { useKept } from "./kept";
 import { useText } from "./i18n";
 import { STABLE_GUTTER } from "./scroll-gutter";
@@ -350,7 +350,7 @@ const FileDiff = memo(function FileDiff({ ctx, file: f, drawn: d, body, near, fr
       {Array.from({ length: to - from }, (_, i) => <Chunk key={from + i} c={c} d={d} index={from + i} compact={compact} />)}
       <View style={{ height: sum(d.heights, to) }} />
       {d.cut > 0 && <Pressable accessibilityRole="link" onPress={() => ctx.openLink(`${url}/files`)} style={{ height: 36, justifyContent: "center", paddingHorizontal: 10 }}>
-        <Text style={{ color: c.foregroundMuted, fontSize: 12.5 }}>{`${tr("prs.files.moreLines", { count: d.cut })} · `}<Text style={{ color: c.accent }}>{tr("prs.files.openOn", { site })}</Text></Text>
+        <Text style={{ color: c.foregroundMuted, fontSize: 12.5 }}>{`${tr("prs.files.moreLines", { count: d.cut })} · `}<Text style={{ color: readable(c.accent, c) }}>{tr("prs.files.openOn", { site })}</Text></Text>
       </Pressable>}
     </> : <View style={{ height: body, paddingHorizontal: 10, paddingVertical: 8, overflow: "hidden" }}>
       {error ? <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>

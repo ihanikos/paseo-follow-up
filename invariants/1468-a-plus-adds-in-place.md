@@ -1,5 +1,6 @@
 1468. **A + adds in place** (`a-plus-adds-in-place`). On a pull request's page Reviewers, Labels and Assignees each have
-   a + that opens one picker (`ReviewerPicker`) in its block; folded and on a phone, each line's Add opens the same one.
+   a + that opens one picker (`ReviewerPicker`) over the page, which moves nothing; folded and on a phone, each line's Add
+   opens the same one in its line.
    It shows only where the developer may write, and labels and assignees only on GitHub. What it adds goes through the
    page's batch (`follow.pr-batch`), so it has the page's toast and an Undo that takes back only what was added, and
    agents reach the same with `pr_batch`. A label that joins the merge queue is refused on the page's copy and again on
