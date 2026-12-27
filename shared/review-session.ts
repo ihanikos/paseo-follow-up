@@ -134,5 +134,5 @@ export function sessionPress(e: Parameters<typeof sessionKey>[0], at: { typing: 
 /** The session's keys as its keys window lists them. */
 export const SESSION_KEYS = [
   ["A", "approve"], ["⇧A", "approveWords"], ["C", "comment"], ["R", "changes"], ["Z", "undo"],
-  ["J / →", "skip"], ["K / ←", "back"], ["F / ⇧F", "file"], ["Space", "scroll"], ["S", "keys"], ["Esc", "leave"],
+  ["J / →", "skip"], ["K / ←", "back"], ["F / ⇧F", "file"], ["N / ⇧N", "thread"], ["↵ / E", "answer"], ["Space", "scroll"], ["S", "keys"], ["Esc", "leave"],
 ] as const;

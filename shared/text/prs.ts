@@ -470,6 +470,8 @@ export default texts(() => ({
         skip: ["Skip, or the next one", "A key's meaning in that window."],
         back: ["The one before", "A key's meaning in that window."],
         file: ["Next or previous file", "A key's meaning in that window."],
+        thread: ["Next or previous open thread", "A key's meaning in that window: a comment thread that stands in the code."],
+        answer: ["On a thread: reply or resolve", "The meaning of two keys, Enter / E, in that order."],
         scroll: ["Read on", "A key's meaning in that window: scrolls down a screen."],
         keys: ["Show the keys", "A key's meaning in that window."],
         leave: ["Back to the list", "A key's meaning in that window."],

@@ -38,7 +38,7 @@ test("the keys: one each, none with ⌘ but ⌘Z, and the keys window lists ever
   for (const mod of ["metaKey", "ctrlKey", "altKey"]) for (const key of ["a", "r", "c", "j", "k", "f", "s"]) assert.equal(sessionKey({ key, [mod]: true }), null, `${mod}+${key} isn't the session's`);
   assert.equal(sessionKey({ key: "z", metaKey: true }), "undo");
   const listed = SESSION_KEYS.map(([k]) => k).join(" ");
-  for (const k of ["A", "⇧A", "C", "R", "Z", "J", "K", "F", "⇧F", "S", "Esc"]) assert.ok(listed.includes(k), `${k} is in the window`);
+  for (const k of ["A", "⇧A", "C", "R", "Z", "J", "K", "F", "⇧F", "N", "⇧N", "E", "S", "Esc"]) assert.ok(listed.includes(k), `${k} is in the window`);
   for (const [, what] of SESSION_KEYS) assert.ok(!english(`prs.session.keys.${what}`).startsWith("prs."), what);
 });
 

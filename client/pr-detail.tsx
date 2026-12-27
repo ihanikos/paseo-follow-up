@@ -23,6 +23,7 @@ import { descriptionThread } from "../shared/pr-review";
 import { changeNoun, forgeOf, parsePrKey, refOf } from "../shared/forge";
 import { AddCheckToRepairs } from "./check-actions";
 import { prDetailRpc, prImageRpc, prPatchRpc, prThreadRpc } from "../shared/contracts";
+import { useThreadKeys } from "./thread-keys";
 import { Field } from "./field";
 import { useKept } from "./kept";
 import { useAvatar } from "./face";
@@ -539,6 +540,7 @@ function SentReviewCard({ ctx, s, review: r, description, shown }: { ctx: Detail
 function CodeThread({ ctx, s, thread: t, at, onAct }: { ctx: DetailCtx; s: PrSubject; thread: ReviewThread; at: "line" | "hidden" | "top"; onAct: (t: ReviewThread, action: ThreadAction, body?: string) => Promise<boolean> }) {
   const { theme, compact } = ctx; const c = theme.colors; const tr = useText();
   const [open, setOpen] = useKept(`prs:${s.key}:${t.id}:open`, false);
+  useThreadKeys(t.id, `${t.resolved}${open}`, c.accent, null);
   const on = threadLines(t), first = t.comments[0], gone = t.outdated || t.line === null && !!t.was;
   const one = !!on && on.from === on.to, lines = on ? { from: on.from, to: on.to, line: on.to } : { from: 0, to: 0, line: 0 };
   const head = gone ? tr(!t.was ? "prs.files.codeGone" : one ? "prs.files.wasLine" : "prs.files.wasLines", lines) : !on ? tr("prs.files.onFile") : at === "line" && one ? null : tr(one ? "prs.files.onLine" : "prs.files.onLines", lines);
@@ -571,9 +573,10 @@ function ThreadCard({ ctx, s, thread: t, onAct, about, code }: { ctx: DetailCtx;
   const replyWhy = threadRefusal(t, "reply");
   const flip: ThreadAction = t.resolved ? "unresolve" : "resolve";
   const flipWhy = threadRefusal(t, flip);
+  const keys = useThreadKeys(t.id, `${replying}`, c.accent, code ? { reply: replyWhy ? null : () => setReplying(true), flip: flipWhy ? null : () => void onAct(t, flip) } : null);
   const first = t.comments[0];
   const where = d ? tr("prs.review.onDescription") : threadWhere(t);
-  return <View nativeID={`follow-up-${code ? "line" : "review"}-${t.id}`} accessibilityLabel={`Thread on ${where}${t.resolved ? ", resolved" : ""}`} style={{ borderWidth: 1, borderColor: about?.on ? c.accent : c.border, borderRadius: 8, overflow: "hidden", opacity: t.resolved ? 0.85 : 1, ...(code ? { backgroundColor: c.surface0 } : {}) }}>
+  return <View {...keys} nativeID={`follow-up-${code ? "line" : "review"}-${t.id}`} accessibilityLabel={`Thread on ${where}${t.resolved ? ", resolved" : ""}`} style={{ borderWidth: 1, borderColor: about?.on ? c.accent : c.border, borderRadius: 8, overflow: "hidden", opacity: t.resolved ? 0.85 : 1, ...(code ? { backgroundColor: c.surface0 } : {}) }}>
     {code ? <>{(code.head || code.onFold) && <Pressable disabled={!code.onFold} accessibilityRole={code.onFold ? "button" : undefined} aria-expanded={code.onFold && true} onPress={code.onFold} style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: compact && code.onFold ? 44 : 28, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: c.border }}>
       {t.resolved && <Icon name="Check" size={13} color={c.statusSuccess} />}
       <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: c.foregroundMuted, fontSize: 12 }}>{[t.resolved ? tr("prs.files.resolved") : null, code.head].filter(Boolean).join(" · ")}</Text>

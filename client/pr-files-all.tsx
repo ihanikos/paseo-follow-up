@@ -18,7 +18,8 @@ import type { PrSubject } from "../shared/pr-subject";
 import type { TreeRow } from "../shared/file-tree";
 import { fileName, gutterDigits, hangingIndent, patchLines, PATCHES_PER_READ, type PatchLine, type PrFile, type PrPatch, type ReviewThread } from "../shared/pr-inbox";
 import { ALL_PATCH_LINES, CHUNK_ROWS, chunkHeights, diffRows, GAP_H, guessedHeight, inBand, LINE_H, openMore, type DiffLayout, type DiffRow } from "../shared/diff-rows";
-import { hangThreads, threadHeight, type Hung } from "../shared/line-threads";
+import { hangThreads, stepThread, threadHeight, type Hung, type Spot } from "../shared/line-threads";
+import { landOn, threadOn, useThreadSteps } from "./thread-keys";
 
 /**
  * Files' All view (invariant `all-files-read-in-one-scroll`): every file's diff under the last one, as Graphite's Files
@@ -60,7 +61,7 @@ function columnWidth(): number {
 }
 
 /** The little of the DOM this needs (the client is typed without it). */
-type Dom = { parentElement: Dom | null; children: ArrayLike<Dom>; isConnected: boolean; clientHeight: number; scrollTop: number; getBoundingClientRect(): { top: number }; addEventListener: Listen; removeEventListener: Listen };
+type Dom = { parentElement: Dom | null; children: ArrayLike<Dom>; isConnected: boolean; clientHeight: number; scrollTop: number; getBoundingClientRect(): { top: number; bottom: number }; querySelector(s: string): Dom | null; closest(s: string): Dom | null; addEventListener: Listen; removeEventListener: Listen };
 type Listen = (type: string, hear: () => void, o?: { passive: boolean }) => void;
 type Web = { document: { documentElement: Dom; createElement(tag: "canvas"): { getContext(kind: "2d"): { font: string; measureText(t: string): { width: number } } | null } }; getComputedStyle(el: Dom): { overflowY: string }; addEventListener: Listen; removeEventListener: Listen };
 const web = globalThis as unknown as Web;
@@ -278,6 +279,31 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
     const box = dom(boxes.current.get(path)), sc = scroller.current;
     if (box && sc) { sc.scrollTop += box.getBoundingClientRect().top - edge(sc) - room.held; hear.current(); }
   };
+  // N and Shift N (client/thread-keys.ts): the thread they go to may stand in a file that is folded, not read or not
+  // drawn yet, so every draw on the way brings it nearer. The reader's own scroll or press ends that.
+  const goal = useRef<Spot | null>(null);
+  const boxOf = (id: string) => dom(root.current)?.querySelector(`[id="follow-up-line-${id}"]`) ?? null;
+  const spots = (): Spot[] => {
+    let top = 0; const from = dom(root.current)!.getBoundingClientRect().top;
+    return place().out.flatMap(({ f, d, talk, tall }) => {
+      const y = top + HEAD_H, at = (ts: readonly ReviewThread[], y: number) => ts.map(t => { const el = boxOf(t.id); return { id: t.id, path: f.path, open: !t.resolved, y: el ? el.getBoundingClientRect().top - from : y }; });
+      top += tall + FILE_GAP;
+      if (!talk) return at(byFile.get(f.path) ?? NONE, y);
+      return [...at(talk.top, y), ...[...talk.chunks].sort(([a], [b]) => a - b).flatMap(([k, rows]) => [...rows].sort(([a], [b]) => a - b).flatMap(([, h]) => at([...h.old, ...h.new], y + talk.topH + sum(d!.heights, 0, k))))];
+    });
+  };
+  useThreadSteps(() => dom(root.current)?.closest('[data-testid="follow-up-prs-page"]') ?? scroller.current, by => {
+    const all = spots(), on = goal.current?.id ?? threadOn(), to = stepThread(all, on, band.current.from + room.held + HEAD_H, by); if (!to) return;
+    goal.current = to; const f = files.find(x => x.path === to.path)!; if (shut(f)) setFold(to.path, false); redraw();
+  }, () => { goal.current = null; });
+  useLayoutEffect(() => {
+    const to = goal.current, sc = scroller.current; if (!to || !sc) return;
+    const el = boxOf(to.id), under = edge(sc) + room.held + HEAD_H, box = el?.getBoundingClientRect();
+    const top = box?.top ?? dom(root.current)!.getBoundingClientRect().top + (spots().find(x => x.id === to.id)?.y ?? 0);
+    // Four lines of the code above it stay in view.
+    if (!box || top < under || box.bottom > edge(sc) + sc.clientHeight - 8) { const was = sc.scrollTop; sc.scrollTop += top - under - 4 * lineH; if (sc.scrollTop !== was) hear.current(); }
+    if (el) { goal.current = null; landOn(to.id, c.accent); }
+  });
   // Handlers that keep their identity, so a scroll's draw touches only what came near.
   const actions = useRef({ fold: (_: PrFile) => {}, view: (_: PrFile) => {}, jump: (_: string) => {}, retry: () => {} });
   actions.current.jump = path => { if (files.some(f => f.path === path && shut(f))) setFold(path, false); goTo(path); };
@@ -302,7 +328,7 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
   const [boxRef] = useState(() => (path: string, v: View | null) => { if (v) boxes.current.set(path, v); else boxes.current.delete(path); });
 
   const talkers = useMemo(() => new Map([...byFile].map(([p, ts]) => [p, ts.filter(t => !t.resolved).length])), [byFile]);
-  const diffs = <ThreadContext.Provider value={thread}><View ref={root} testID="follow-up-pr-files-all" style={{ flex: 1, minWidth: 0 }}>
+  const diffs = <ThreadContext.Provider value={thread}><View ref={root} testID="follow-up-pr-files-all" {...(threads.some(t => !t.resolved) ? { dataSet: { threads: "" } } : {}) as object} style={{ flex: 1, minWidth: 0 }}>
     {placed.out.map(({ f, d, talk, tall, body, near, a, b }) => <FileDiff key={f.path} ctx={ctx} file={f} drawn={d} talk={talk} tall={near ? 0 : tall} body={body} near={near} from={a} to={b} folded={shut(f)} viewed={viewedOf(f, marks)} held={room.held}
       why={d ? null : patchOf(f.path)?.why ?? null} error={failed.current.get(f.path) ?? null} url={s.url} site={changeNoun([s.repo]).site} onFold={fold} onView={view} onRetry={retry} boxRef={boxRef} />)}
     {more}

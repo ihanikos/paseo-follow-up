@@ -1004,7 +1004,8 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   **Threads stand under the line they are about** (`threads-stand-on-their-line`, invariant 1465.5; `shared/line-threads.ts`,
   `CodeThread` in `client/pr-detail.tsx`): on their side of the diff, with Reply and Resolve; under the bar when their
   line isn't shown; at the file's top for the whole file or code that is gone. A resolved one folds to a line, and the
-  tree counts the open ones. More than 50 threads are read page by page while All shows. In a review session
+  tree counts the open ones. N and Shift N go to the next and the previous open one, Enter replies there and E resolves
+  (`client/thread-keys.ts`; both keys windows list them). More than 50 threads are read page by page while All shows. In a review session
   Conversation leaves these out. To comment on a line of code, use GitHub for now.
   Only the rows near the screen are drawn (10 at a time, `CHUNK_ROWS`); the rest is boxes of the height those rows will
   have, worked out from the text and the column width, and the view holds the reader's place when a diff above lands.

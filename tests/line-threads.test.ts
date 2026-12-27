@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { diffRows, type DiffLayout } from "../shared/diff-rows";
-import { hangThreads, threadHeight, threadLines } from "../shared/line-threads";
+import { hangThreads, stepThread, threadHeight, threadLines } from "../shared/line-threads";
 import { patchLines, type ReviewThread } from "../shared/pr-inbox";
 import "./support/render";
 
@@ -40,4 +40,12 @@ test("in a session Conversation lists only what doesn't stand in the files, so n
   const d = { files: [{ path: "src/a.ts" }], threads: [thread("1"), thread("2", { path: "src/not-read-yet.ts" })] } as unknown as Parameters<typeof listed>[0];
   assert.deepEqual(listed(d, true).map(t => t.id), ["2"]);
   assert.deepEqual(listed(d, false).map(t => t.id), ["1", "2"]);
+});
+test("N and Shift N go through the open threads, from the one they are on or from the line being read", () => {
+  const spots = [["1", true, 1], ["2", false, 3], ["3", true, 5], ["4", true, 9]].map(([id, open, y]) => ({ id, path: "src/a.ts", open, y })) as Parameters<typeof stepThread>[0];
+  const go = (on: string | null, line: number, step: 1 | -1) => stepThread(spots, on, line, step)?.id ?? null;
+  assert.deepEqual([go(null, 0, 1), go(null, 2, 1), go(null, 6, -1), go(null, 9.5, 1), go(null, 0.5, -1)], ["1", "3", "3", null, null]);
+  assert.deepEqual([go("1", 50, 1), go("3", 0, -1), go("4", 0, 1), go("1", 0, -1)], ["3", "1", null, null], "wherever the page is scrolled to");
+  assert.deepEqual([go("2", 0, 1), go("2", 0, -1)], ["3", "1"], "the one just resolved is still the place");
+  assert.equal(go("gone", 6, 1), "4", "a thread that left the list");
 });

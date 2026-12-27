@@ -394,7 +394,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
       if (k === "box") { e.preventDefault(); e.stopPropagation(); (root.current as unknown as Dom | null)?.querySelector("textarea")?.focus({}); return; }
       if (typing) return;
       // The keys window is read, not acted from: only its own key and Esc, which close it.
-      if (keys && k !== "keys" && k !== "leave") return;
+      if (keys && k !== "keys" && k !== "leave") { if (e.key.length === 1 && e.key !== " ") e.stopPropagation(); return; }
       // Space reads on, wherever focus is: on a verdict's button after a click it would press it again for the next PR.
       const page = e.key === " " ? (e.shiftKey ? -1 : 1) : e.key === "PageDown" ? 1 : e.key === "PageUp" ? -1 : 0;
       if (page && !e.metaKey && !e.ctrlKey && !e.altKey && !(e.key === " " && el?.matches?.(":focus-visible") && el.getAttribute?.("role") === "button")) {
