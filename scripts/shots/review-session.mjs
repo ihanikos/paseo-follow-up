@@ -115,7 +115,11 @@ async function shots({ shoot }) {
     await add(`phone-code-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, /\d+ of \d+ done$/); await goTo(page, "Limit login"); await page.mouse.move(195, 500);
       const line = page.locator('[data-ln]:has-text("+")').filter({ visible: true }); for (let i = 0; i < 20 && !await line.count(); i++) { await page.mouse.wheel(0, 300); await page.waitForTimeout(150); }
       const at = await line.nth(3).boundingBox(); await page.mouse.move(at.x + 120, at.y + 8); await page.mouse.down(); await page.waitForTimeout(600); await page.mouse.up(); await page.waitForTimeout(900);
-      await vis(page.getByRole("button", { name: "One line more" })).click(); await page.waitForTimeout(500); await page.keyboard.type("Who clears this map?"); await page.waitForTimeout(600); page.keepFocus = true; });
+      await vis(page.getByRole("button", { name: "One line more" })).click(); await page.waitForTimeout(500); await page.keyboard.type("Who clears this map?"); await page.waitForTimeout(600);
+      // A small phone with its keyboard up: the box gives way, the code and both buttons stay.
+      const low = join(out, `phone-code-low-${theme}.png`); await page.setViewportSize({ width: PHONE.width, height: 400 }); await vis(page.getByRole("button", { name: /^Suggest a change/ })).click(); await page.waitForTimeout(500); await page.screenshot({ path: low });
+      console.log("[code] low", await page.evaluate(() => { const b = document.querySelector('[data-testid="follow-up-line-box"]').getBoundingClientRect(); return JSON.stringify({ top: b.top, bottom: b.bottom, high: innerHeight }); }));
+      await vis(page.getByRole("button", { name: /^Just a comment/ })).click(); await page.setViewportSize(PHONE); await page.waitForTimeout(500); page.keepFocus = true; });
     await add(`phone-list-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Approve"); await tap(page, "Skip"); await tap(page, /\d+ of \d+ done$/); });
     await add(`phone-writing-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Request changes"); await page.keyboard.type(words); });
   }

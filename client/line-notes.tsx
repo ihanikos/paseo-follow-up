@@ -4,7 +4,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePrRpc } from "./prs-fleet";
 import { Pressable, Text } from "./text";
-import { bottomInset, Button, errorText, focusRing, IconButton, isMac, submitHint, SubmitScope, text } from "./kit";
+import { bottomInset, Button, errorText, focusRing, IconButton, isMac, submitHint, SubmitScope, text, useTopInset } from "./kit";
 import { withAlpha, type Colors } from "./theme";
 import { KeyboardRoom, ScrollView } from "./keyboard";
 import { Layer } from "./layer";
@@ -116,11 +116,16 @@ export function useLineNotes({ ctx, s, review, act, files, open: may }: { ctx: D
     rest: on ? <>
       {strays.length > 0 && <View style={{ gap: 8 }}><Text style={{ color: ctx.theme.colors.foregroundMuted, fontSize: 12.5 }}>{tr("prs.lines.noFile")}</Text>{strays.map(card)}</View>}
       {/* The code stays in view over it; a press there puts the box away with its words. */}
-      {box && compact && <Layer animationType="none" onRequestClose={() => setBox(null)}><KeyboardRoom compact theme={ctx.theme}><Pressable accessibilityRole="button" accessibilityLabel={tr("common.close")} onPress={() => setBox(null)} style={{ flex: 1 }} />{boxed(box)}</KeyboardRoom></Layer>}
+      {box && compact && <Layer animationType="none" onRequestClose={() => setBox(null)}><KeyboardRoom compact theme={ctx.theme}><Above onPress={() => setBox(null)} />{boxed(box)}</KeyboardRoom></Layer>}
     </> : null,
   };
 }
 
+/** Over a phone's box: the code, and a press puts the box away. On a small phone with its keyboard up the box gives way, never this. */
+function Above({ onPress }: { onPress: () => void }) {
+  const inset = useTopInset(), tr = useText();
+  return <Pressable accessibilityRole="button" accessibilityLabel={tr("common.close")} onPress={onPress} style={{ flex: 1, minHeight: inset + 72 }}></Pressable>;
+}
 /** "Lines 8–10", or one. */
 const LinesOf = ({ c, l, size = 12.5 }: { c: Colors; l: Pick<CodeLine, "line" | "from">; size?: number }) => { const tr = useText(); return <Text style={{ color: c.foreground, fontSize: size, fontWeight: "600" }}>{l.from && l.from < l.line ? tr("prs.files.onLines", { from: l.from, to: l.line }) : tr("prs.files.onLine", { line: l.line })}</Text>; };
 /** A few lines of code, without the indent they share. `add`, `del`: as they would be, and as they are. */
@@ -241,8 +246,8 @@ function LineBox({ ctx, k, box, act, note, lost, onClose, grow }: { ctx: DetailC
     <LineField key={d.code === null ? "a" : "b"} autoFocus={d.code === null} ctx={ctx} value={d.words} onChange={words => setD({ ...d, words })} placeholder={tr(d.code === null ? "prs.session.ask.comment" : "prs.lines.why")} onEscape={onClose} />
   </View>;
   const foot = <Foot ctx={ctx} title={tr(box.id ? "prs.lines.save" : "prs.lines.add")} off={off} busy={busy} onCancel={cancel} onGo={go} />;
-  const scope = (inner: ReactNode) => <SubmitScope enabled={!off && !busy} onSubmit={go} compact={compact} style={{ gap: 8 }}>{inner}</SubmitScope>;
-  if (compact) return <View testID="follow-up-line-box" style={{ paddingHorizontal: 16, paddingTop: 8, borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.surface0, ...bottomInset(true) }}>{scope(<><ScrollView style={[STABLE_GUTTER, { maxHeight: 360 }]} contentContainerStyle={{ padding: 3 }} keyboardShouldPersistTaps="handled">{body}</ScrollView>{foot}</>)}</View>;
+  const scope = (inner: ReactNode) => <SubmitScope enabled={!off && !busy} onSubmit={go} compact={compact} style={{ gap: 8, ...(compact ? { flexShrink: 1, minHeight: 0 } : {}) }}>{inner}</SubmitScope>;
+  if (compact) return <View testID="follow-up-line-box" style={{ flexShrink: 1, minHeight: 0, paddingHorizontal: 16, paddingTop: 8, borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.surface0, ...bottomInset(true) }}>{scope(<><ScrollView style={[STABLE_GUTTER, { maxHeight: 360, flexShrink: 1 }]} contentContainerStyle={{ padding: 3 }} keyboardShouldPersistTaps="handled">{body}</ScrollView>{foot}</>)}</View>;
   return <View testID="follow-up-line-box" style={{ padding: 12, borderWidth: 1, borderColor: c.accent, borderRadius: 8, backgroundColor: c.surface0 }}>{scope(<>{body}{foot}</>)}</View>;
 }
 
