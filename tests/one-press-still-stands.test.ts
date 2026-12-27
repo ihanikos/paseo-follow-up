@@ -205,7 +205,7 @@ test("the notice says a press still counts only when the next dry run accepts it
   }
 });
 
-test("a call reads the developer's messages once", async t => {
+test("a call reads the developer's messages once, and its claim once more", async t => {
   const f = await heldFixture(t);
   await press(f); f.typed("what's next?");
   f.reads.length = 0;
@@ -213,7 +213,100 @@ test("a call reads the developer's messages once", async t => {
   assert.deepEqual(f.reads, [...new Set(f.reads)], "a dry run"); assert.ok(f.reads.length);
   f.reads.length = 0;
   await f.confirm(d.planId!);
-  assert.deepEqual(f.reads, [...new Set(f.reads)], "a confirm"); assert.ok(f.reads.length);
+  assert.ok(f.reads.length && f.reads.every(n => f.reads.filter(m => m === n).length <= 2), `a confirm: ${f.reads}`);
   // The next call reads again.
   await f.settle(); f.reads.length = 0; await dry(f, "ACME-12"); assert.ok(f.reads.length);
 });
+
+// ---------- said between the check and the start ----------
+
+/** Runs `before` right before the start is claimed, after the gate let it through. */
+const beforeClaim = (f: F, before: () => unknown) => { const d = (f.parts.dispatch as unknown as { d: Record<string, (...a: unknown[]) => unknown> }).d, was = d.claim!; d.claim = async (...a) => { d.claim = was; await before(); return was(...a); }; };
+const refused = async (f: F, plan: string, quote: RegExp) => { await assert.rejects(f.confirm(plan), quote); await f.settle(); assert.equal(f.made.length, 0); };
+const askedAgain = async (f: F) => (await f.questions()).filter(q => !q.answer && !q.closed).length;
+
+for (const words of ["not now", "ACME-12 can wait"]) test(`typed between the check and the claim: ${words}`, async t => {
+  const f = await heldFixture(t); await press(f);
+  const { planId } = await dry(f, "ACME-12"); beforeClaim(f, () => f.typed(words));
+  await refused(f, planId!, new RegExp(words));
+});
+test("a request in chat, taken back between the check and the claim", async t => {
+  const f = await heldFixture(t); f.typed("start ACME-12 in a new workspace");
+  const { planId } = await dry(f, "ACME-12"); beforeClaim(f, () => f.typed("no, wait"));
+  await refused(f, planId!, /doesn't ask for a workspace for ACME-12/);
+});
+test("Skip on another card between the check and the claim", async t => {
+  const f = await heldFixture(t); await press(f);
+  const { planId } = await dry(f, "ACME-12"); beforeClaim(f, () => card(f, "Start a new workspace for ACME-12 today?", START, "B"));
+  await refused(f, planId!, /they picked "Skip"/);
+});
+test("a plan approved with a note, taken back while it is checked, starts nothing and doesn't come back by itself", async t => {
+  for (const words of ["not now", "ACME-12 can wait"]) for (const when of ["its own check", "the claim"]) {
+    const f = await heldFixture(t), { plan } = await noted(f);
+    if (when === "the claim") beforeClaim(f, () => f.typed(words));
+    else { const d = (f.parts.held as unknown as { d: { dispatch: { preview: (...a: unknown[]) => unknown } } }).d.dispatch, was = d.preview; d.preview = async (...a) => { d.preview = was; f.typed(words); return was.apply(d, a); }; }
+    await refused(f, plan, new RegExp(words));
+    assert.equal(await askedAgain(f), 0, `${words}, ${when}: they said no a moment ago, so no card asks again`);
+  }
+});
+test("a plan approved with a note whose start fails still comes back on a card", async t => {
+  const f = await heldFixture(t), { plan } = await noted(f);
+  beforeClaim(f, () => { throw new Error("no room"); });
+  await refused(f, plan, /no room/); assert.equal(await askedAgain(f), 1);
+});
+
+// ---------- a bare Yes, Start or No ----------
+
+const YN = [{ label: "Yes" }, { label: "No" }];
+for (const [question, choice] of [["Should the new ACME-12 workspace use the small fixture?", "A"], ["Should the new ACME-12 workspace use the small fixture?", "B"], ["Archive the old ACME-12 workspace?", "A"], ["Archive the old ACME-12 workspace?", "B"], ["ACME-12: start the slow tests in its workspace?", "B"]] as const)
+  test(`${choice === "A" ? "Yes" : "No"} to another question about its workspace is neither a press nor a no: ${question}`, async t => {
+    const alone = await heldFixture(t); await card(alone, question, YN, choice);
+    assert.equal((await dry(alone, "ACME-12")).planId, null, "alone");
+    const f = await heldFixture(t); await press(f); await card(f, question, YN, choice); f.typed("what's next?");
+    const d = await dry(f, "ACME-12"); assert.ok(d.planId, `after a press: ${d.blockers.join(" ")}`);
+  });
+for (const question of ["Start ACME-12 from the release branch?", "Should I start a new workspace for ACME-12?", "ACME-12 is free. Start it?", "ACME-12 is free: start it in a new workspace?", "Should ACME-12 get its own workspace?", "ACME-12 is the broken footer link. Put it in a workspace of its own?", "New workspace for ACME-12?"])
+  test(`Yes and No to a question that asks for the start: ${question}`, async t => {
+    const yes = await heldFixture(t); await card(yes, question, YN); yes.typed("what's next?");
+    const d = await dry(yes, "ACME-12"); assert.ok(d.planId, d.blockers.join(" "));
+    const no = await heldFixture(t); await press(no); await card(no, question, YN, "B"); no.typed("what's next?");
+    assert.equal((await dry(no, "ACME-12")).planId, null);
+  });
+
+// ---------- what a label says ----------
+
+test("a label that says what else the workspace is for doesn't take the question's issue", async t => {
+  const f = await heldFixture(t);
+  await card(f, "ACME-12 is merged. What next?", [{ label: "New workspace for the docs cleanup" }, { label: "Nothing" }]);
+  for (const when of ["the newest message", "later"]) { assert.equal((await dry(f, "ACME-12")).planId, null, when); f.typed("what's next?"); }
+  const g = await heldFixture(t); await card(g, "ACME-12 is next.", [{ label: "New workspace for it" }, { label: "Nothing" }]); assert.ok((await dry(g, "ACME-12")).planId);
+});
+test("an issue that a label says no to isn't approved by it", async t => {
+  const f = await heldFixture(t);
+  await card(f, "Which one?", [{ label: "New workspace for ACME-14, not ACME-12" }, { label: "Skip" }]);
+  for (const when of ["the newest message", "later"]) {
+    assert.ok((await dry(f, "ACME-14")).planId, when); assert.equal((await dry(f, "ACME-12")).planId, null, when);
+    f.typed("what's next?");
+  }
+});
+test("a pick that doesn't say which of several issues is refused in words that say so", async t => {
+  const f = await heldFixture(t), id = await card(f, "Start a new workspace for ACME-12? It unblocks ACME-14.", START);
+  for (const when of ["the newest message", "later"]) {
+    const why = (await dry(f, "ACME-12")).blockers.join(" ");
+    assert.match(why, new RegExp(`${id} names several issues.*doesn't say which`), when); assert.match(why, CARD); assert.doesNotMatch(why, /approved ACME-12/);
+    f.typed("what's next?");
+  }
+  f.typed("not now"); assert.doesNotMatch((await dry(f, "ACME-12")).blockers.join(" "), /several issues/);
+});
+
+// ---------- a note that names another issue ----------
+
+for (const [note, other] of [["after ACME-14 is merged", false], ["wait for ACME-14 first", false], ["ACME-14 instead", false], ["I meant ACME-14", false], ["start ACME-14 instead", true]] as const)
+  test(`one picked issue, and a note that names another: ${note}`, t => stand(t, "Start a new workspace for ACME-12?", "New workspace", note, other ? { "ACME-12": false, "ACME-14": true } : { "ACME-12": false }));
+test("a note that only names another issue doesn't approve that one", async t => {
+  for (const note of ["after ACME-14 is merged", "ACME-14 instead", "don't start ACME-14"]) { const f = await heldFixture(t); await press(f, "ACME-12", note); assert.equal((await dry(f, "ACME-14")).planId, null, note); }
+});
+for (const note of ["actually no", "actually, no", "skip it", "ok, skip it for now"])
+  test(`a note that says no without naming it: ${note}`, t => stand(t, "Start a new workspace for ACME-12?", "New workspace", note, { "ACME-12": false }));
+for (const note of ["actually no rush", "skip its slow tests", "no need for tests"])
+  test(`a note that only starts like a no: ${note}`, t => stand(t, "Start a new workspace for ACME-12?", "New workspace", note, { "ACME-12": true }));

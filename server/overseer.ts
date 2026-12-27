@@ -760,7 +760,7 @@ export class Overseer {
     if (handoff && !named.length) return { refusal: asksForWork(turn.message) ? null : HANDOFF_REFUSAL, presses };
     // A press of theirs for it that doesn't count: used by the start it was for, ended since, or older than the record.
     const no = found.find(f => f.no && missing.includes(f.k))?.no;
-    if (no) return { refusal: no.kind === "used" ? usedUp(no.id) : no.kind === "ended" ? endedLine(no.id, no.since) : `The developer's answer to ${no.id} is from before the update that remembers what was started on an answer, so it doesn't count. Nothing started. If it still isn't started, put it on a card.`, presses };
+    if (no) return { refusal: no.kind === "used" ? usedUp(no.id) : no.kind === "ended" ? endedLine(no.id, no.since) : no.kind === "unclear" ? `The question on ${no.id} names several issues, and the developer's pick doesn't say which one, so it starts none of them. Nothing started. If they want this one, put it on a card of its own.` : `The developer's answer to ${no.id} is from before the update that remembers what was started on an answer, so it doesn't count. Nothing started. If it still isn't started, put it on a card.`, presses };
     // Several keys: a declined one is named first, else every one that isn't approved.
     const declined = named.find(k => !!approval && !approvalCovers({ ...approval, keys: null }, k));
     return { refusal: startRefusal(approval, declined ?? (named.length ? named.join(", ") : null)), presses };
@@ -773,7 +773,8 @@ export class Overseer {
   async claimStart(paseo: OverseerPaseo, start: AskedStart): Promise<(() => Promise<void>) | null> {
     const s = await this.known();
     if (!this.held || !s.agentId) return null;
-    const { refusal, presses } = await this.grounds(paseo, s.agentId, start.ask, !!start.handoff);
+    // Read anew: what they said since the gate counts.
+    const { refusal, presses } = await this.call.run(new Map(), () => this.grounds(paseo, s.agentId!, start.ask, !!start.handoff));
     if (refusal) throw new Error(refusal);
     return this.held.claim(start, presses);
   }
@@ -790,7 +791,7 @@ export class Overseer {
     return this.once(`turns:${agentId}`, () => developerTurns(async limit => (await this.chatTail(paseo, agentId, limit)).entries, agentId, this.d.sources ?? NO_SOURCES, this.now(), PRESSES_BACK, () => false));
   }
   private chatTail(paseo: OverseerPaseo, agentId: string, limit: number) { return this.once(`tail:${agentId}:${limit}`, () => paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", limit, projection: "canonical" })); }
-  /** What one start_workspace call read of the chat: the gate, the claim and the note share it, and the next call reads again. */
+  /** What one start_workspace call read of the chat: the gate and the note share it. The claim reads again, and so does the next call. */
   private call = new AsyncLocalStorage<Map<string, Promise<unknown>>>();
   private once<T>(key: string, read: () => Promise<T>): Promise<T> {
     const seen = this.call.getStore();
@@ -962,9 +963,17 @@ export class Overseer {
   private async approvalEnded(paseo: OverseerPaseo, agentId: string, planId: string): Promise<string | null> {
     const noted = await this.held?.approvedOn(planId);
     if (!noted) return null;
+    return this.endedOn(paseo, agentId, noted.questionId, noted.keys);
+  }
+  /** The same for a plan that is starting, read anew right before it does. */
+  async approvalGone(paseo: OverseerPaseo, questionId: string, keys: readonly string[]): Promise<string | null> {
+    const s = await this.known();
+    return s.agentId && this.held ? this.call.exit(() => this.endedOn(paseo, s.agentId!, questionId, keys)) : null;
+  }
+  private async endedOn(paseo: OverseerPaseo, agentId: string, questionId: string, keys: readonly string[]): Promise<string | null> {
     const [turns, teams, cards] = await Promise.all([this.turnsHere(paseo, agentId), this.teams(), this.held!.presses()]);
-    const since = (noted.keys.length ? noted.keys : [null]).map(k => endedSince(turns, noted.questionId, k, cards, teams)).find(Boolean);
-    return !since ? null : since === "lost" ? `The developer's answer to ${noted.questionId} isn't in what can be read of the chat, so nobody can tell whether it still stands. Nothing started. If they still want it, put it on a card.` : endedLine(noted.questionId, since);
+    const since = (keys.length ? keys : [null]).map(k => endedSince(turns, questionId, k, cards, teams)).find(Boolean);
+    return !since ? null : since === "lost" ? `The developer's answer to ${questionId} isn't in what can be read of the chat, so nobody can tell whether it still stands. Nothing started. If they still want it, put it on a card.` : endedLine(questionId, since);
   }
   private async confirm(paseo: OverseerPaseo, planId: string | undefined) {
     if (!planId) throw new Error("start_workspace: confirm needs the planId from the dry run.");

@@ -3787,7 +3787,7 @@ export default function contribute(host: PluginServerContext) {
       return overseer.newWorkspaceGate(api as unknown as OverseerPaseo, key, actionId === HANDOFF_ACTION);
     },
     claim: async (actor, start) => {
-      if (!overseer || !await overseer.isAssistant(actor)) return null;
+      if (!overseer || !await overseer.isAssistant(actor)) return heldPlans.stands(start.id);
       if (!api) throw new Error(NO_CHAT);
       return overseer.claimStart(api as unknown as OverseerPaseo, start);
     },
@@ -3809,6 +3809,7 @@ export default function contribute(host: PluginServerContext) {
     store, dispatch: dispatcher, handoffs: { started: h => handoffs?.started(h) ?? Promise.resolve() },
     send: questionId => engine.sendAnswer(ASSISTANT_KEY, questionId),
     counts: async (questionId, key) => !!api && await overseer!.stillCounts(api as unknown as OverseerPaseo, questionId, key),
+    ended: async (questionId, keys) => api ? overseer!.approvalGone(api as unknown as OverseerPaseo, questionId, keys) : null,
     arrived: async d => arrival({ to: d.to, assistant: (await overseer!.state()).agentId, sentAt: Date.parse(d.at), inChat: d.to && d.messageId ? await gateway.arrivedMessage(d.to, d.messageId, d.at, d.messageId) : null,
       turnStart: turnStartedAt.get(d.to ?? "") ?? null, endedTurn: endedTurnStart.get(d.to ?? "") ?? null, inTurn: d.to && turnsSeen.known(d.to) ? turnsSeen.open(d.to) : null }),
     tell: text => { void overseer?.state().then(s => { if (s.agentId) enqueueMessage(s.agentId, text, randomUUID()); }).catch(() => undefined); },

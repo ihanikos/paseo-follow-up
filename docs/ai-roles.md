@@ -353,10 +353,16 @@ it answers itself, bigger work goes to a new workspace.
     or ended, whatever else the developer says in between: the gate looks through their last 20 messages. It is a
     convenience: when it isn't clear that it stands, it doesn't count, and the start goes on a card.
     - *What it approves:* the issues on the picked option's label; without any there, the question's one issue. A
-      question about several with a label that names none approves none. A pick that names no issue at all stands for one
-      start, only while it is their newest message.
+      question about several with a label that names none approves none, and the refusal says that the pick doesn't say which.
+      A pick that names no issue at all stands for one start, only while it is their newest message. "Not ACME-12" in a label
+      takes that issue out, and "New workspace for the docs cleanup" isn't for the question's issue (`forOther`).
+      A bare Yes or Start is a press only when the question itself asks for the start (`asksStart`): "Archive the old
+      ACME-12 workspace?" doesn't, so a Yes there approves nothing and a No ends nothing.
     - *The note on it* (`noteEnds`): with several issues picked, one that the note names without asking for its start doesn't count, and
-      the others do. With one, a note that names it is a detail, and only a plain no to it ends it.
+      the others do. With one, a note that names it is a detail, and only a plain no ("actually no", "skip it", "not
+      ACME-12") ends it. A note that names an issue they didn't pick ("after ACME-14 is merged", "ACME-14 instead")
+      isn't clear, so the pick doesn't count. It approves the other issue only when it asks for its start in words
+      the gate takes in chat ("start ACME-14 instead").
     - *What ends it:* a plain refusal ("not now", "let's not", "park it"), typed words that name the issue and don't ask for
       its start, or a card that offered the same start where they picked something else or that they dismissed
       (`saysNo`, `noSince`, read from the questions' record). In one message, a no wins over a yes. An answer about a
@@ -366,7 +372,9 @@ it answers itself, bigger work goes to a new workspace.
       here (`unrecorded`): when a restart cuts it off, the press stays used and the Assistant is told to look for it.
       A start that failed gives the press back, and the notice says "still counts" only when the next dry run would accept it (`stillCounts`).
     - The new agent gets that answer's note. A plan approved with a note ends the same way, in the dry run and the
-      confirm alike (`approvalEnded`). One start_workspace call reads the chat once (`Overseer.once`).
+      confirm alike (`approvalEnded`), and once more right before its start is recorded (`HeldPlans.stands`): one taken
+      back while it was checked starts nothing, and no new card asks for it. One start_workspace call reads the chat once
+      (`Overseer.once`), and the claim reads it anew, so a "not now" in between counts.
   - A card that is replaced, withdrawn or removed takes its plans with it (Undo gives them new ids), and a start the
     developer asked for in chat closes the card that offered it.
 - **What it can't do:** merge, archive or post anywhere.

@@ -79,11 +79,11 @@ export async function heldFixture(t: T) {
       existing: async (s: { key?: string | null }) => s.key && world.issues[s.key] ? { workspaceId: `ws-${s.key}`, title: world.issues[s.key]!, state: "tracked", projectId: "p", via: "linear" } : null,
       agent: async (action: { agent?: { model?: string } | null }) => ({ config: { provider: "claude" }, label: [world.agent, action.agent?.model].filter(Boolean).join(" ") }), multiplicity: async () => true, paseo: async () => world.up ? paseo : null, now: () => NOW,
       gate: async (actor: Actor, key: string | readonly string[] | null, actionId?: string | null) => await overseer.isAssistant(actor) ? overseer.newWorkspaceGate(paseo, key, actionId === "task") : null,
-      claim: async (actor: Actor, start: never) => await overseer.isAssistant(actor) ? overseer.claimStart(paseo, start) : null,
+      claim: async (actor: Actor, start: never) => await overseer.isAssistant(actor) ? overseer.claimStart(paseo, start) : held!.stands((start as { id: string }).id),
       onChange: () => held?.changed(),
     } as unknown as DispatchDeps);
     overseer.dispatcher = { preview: (i, a) => dispatch.preview(i as never, a), dispatch: (i, a) => dispatch.dispatch(i as never, a), projects: async () => world.projects };
-    held = new HeldPlans({ store, dispatch, send: id => engine.sendAnswer(ASSISTANT_KEY, id), asked: (qs: readonly Question[], again?: boolean) => { asked.push(...qs); if (again) reopened.push(...qs.map(question => ({ question, again }))); }, tell: text => { noticed.push(text); }, handoffs: { started: async h => { handed.push(h); } }, now: () => NOW, retryMs: 5, get checkMs() { return world.checkMs; }, counts: (id, key) => overseer.stillCounts(paseo, id, key), arrived: async d => world.neverComes ? "never" : tail.some(m => (m as { messageId?: string }).messageId === d.messageId) ? "read" : "waits" });
+    held = new HeldPlans({ store, dispatch, send: id => engine.sendAnswer(ASSISTANT_KEY, id), asked: (qs: readonly Question[], again?: boolean) => { asked.push(...qs); if (again) reopened.push(...qs.map(question => ({ question, again }))); }, tell: text => { noticed.push(text); }, handoffs: { started: async h => { handed.push(h); } }, now: () => NOW, retryMs: 5, get checkMs() { return world.checkMs; }, counts: (id, key) => overseer.stillCounts(paseo, id, key), ended: (id, keys) => overseer.approvalGone(paseo, id, keys), arrived: async d => world.neverComes ? "never" : tail.some(m => (m as { messageId?: string }).messageId === d.messageId) ? "read" : "waits" });
     engine.pressed = id => held!.run(id);
     overseer.held = held;
     // The worker's own order (index.server.ts): the answers left from before, then the dispatcher, then the presses.

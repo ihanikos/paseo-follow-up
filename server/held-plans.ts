@@ -397,6 +397,8 @@ export type HeldPlansDeps = {
   arrived(delivery: Delivery): Promise<Reading>;
   /** Whether the answer to that question would still approve this start (`key` null: work without an issue), so a notice never promises more (a-press-is-remembered). */
   counts(questionId: string, key: string | null): Promise<boolean>;
+  /** Why an approval with a note doesn't stand any more, read anew, or null while it does. */
+  ended(questionId: string, keys: readonly string[]): Promise<string | null>;
   handoffs?: { started(input: { dispatchId: string; title: string; origin: HandoffOrigin }): Promise<void> };
   now?(): number;
   log?(line: string): void;
@@ -572,9 +574,18 @@ export class HeldPlans {
       ended.push({ p, started: r?.state === "created" || r?.state === "undone", why: r?.state === "created" ? null : r?.state === "undone" ? "The developer undid it." : r?.state === "cancelled" ? "The developer cancelled it."
         : r ? failure(r) : sentence(why.get(p.id) ?? "Its record is gone") });
     }
-    await this.finish(id, ended, async p => (await this.d.dispatch.record(p.id))?.state === "cancelled");
+    await this.finish(id, ended, async p => this.gone.delete(p.id) || (await this.d.dispatch.record(p.id))?.state === "cancelled");
   }
 
+  /** Plans that the developer took back as they started: no new card asks for them. */
+  private gone = new Set<string>();
+  /** Dispatch's claim for a plan of a card: one approved with a note goes only while they haven't taken it back, up to the moment it is recorded. */
+  async stands(planId: string): Promise<null> {
+    const at = holding((await this.d.store.snapshot()).assistant?.questions ?? [], planId);
+    const ended = at?.p.noted && at.p.state === "due" ? await this.d.ended(at.q.id, at.p.view.keys) : null;
+    if (ended) { this.gone.add(planId); throw new Error(ended); }
+    return null;
+  }
   /** Why a plan would now do something else than its card says, or null. New commits on its base are no difference. */
   private async differs(p: HeldPlan): Promise<string | null> {
     let now: Preview;
