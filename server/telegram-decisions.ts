@@ -179,7 +179,7 @@ export class TelegramDecisions<C extends number | string = number> {
       const known = askPrs(this.o.prs ? await this.o.prs(workspaceId).catch(() => []) : [], q.links ?? []);
       const links = questionText(q.question, q.links ?? [], false, known.changes).below.flatMap(l => l.url ? [{ url: l.url, label: l.label?.trim() || l.url }] : []);
       const name = await this.o.name(workspaceId);
-      const text = (marked ? `${this.text.straight(name)}\n` : "") + this.text.decision(name, { title: q.title, question: q.question, options, recommend: q.recommend ?? null, cards, asked: [...linkify(q.question, known), ...startLines(q).map(l => ({ text: `\n\n${l}` }))], links });
+      const text = (marked ? `${this.text.straight(name)}\n` : "") + this.text.decision(name, { title: q.title, question: q.question, options, recommend: q.recommend ?? null, cards, asked: [...linkify(q.question, known), ...startLines(q, true).map(l => ({ text: `\n\n${l}` }))], links });
       const buttons = options.map(o => [{ text: this.text.decisionButton(o, q.recommend), data: `qa:${token}:${o.letter}` }]);
       const messageId = await this.withAlbum(album.pictures, with_ => this.o.send(route, text, key, agentId, buttons, with_));
       if (messageId === null) return "refused";

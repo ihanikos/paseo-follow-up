@@ -24,7 +24,9 @@ for (const [channel, text] of LINES) {
     return { f, line, sent, id, route: { chatId: "c1", bot: "bot" } };
   };
   const says = (words: string) => {
-    assert.match(words, /A\. Start 1 workspace in acme\/app: ACME-12, ACME-14\. Named "ACME-12 Title of ACME-12 \+1", on a new branch from main, with Claude\./);
+    assert.equal(words.match(/A\. Start 1 workspace in acme\/app: ACME-12, ACME-14/g)?.length, 1, "what A starts, said once");
+    assert.match(words, /[Nn]amed "ACME-12 Title of ACME-12 \+1", on a new branch from main, with Claude\./);
+    assert.doesNotMatch(words, /not the developer's words|is background/, "the heading is for the new agent, not for the developer");
     assert.match(words, /Footer &lt;first&gt;\./, "the brief too, as text");
   };
 

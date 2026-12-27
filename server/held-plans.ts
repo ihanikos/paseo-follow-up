@@ -58,7 +58,7 @@ export const withoutPlans = <Q extends { plans?: unknown }>(q: Q): Q => { if (q.
 
 const what = (p: Pick<HeldPlan, "view">) => p.view.keys.length ? p.view.keys.join(", ") : `"${clipText(p.view.title, 80)}"`;
 const several = (n: number) => n === 1 ? "1 workspace" : `${n} workspaces`;
-const quote = (text: string) => text.split("\n").map(l => `> ${l}`).join("\n");
+const quote = (text: string) => text.trim().split(/\r\n?|[\n\u2028\u2029]/).map(l => `> ${l}`.trimEnd()).join("\n");
 function startLabel(plans: readonly Pick<HeldPlan, "view">[]): string {
   const projects = new Set(plans.map(p => p.view.project));
   const list = plans.map(p => `${what(p)}${projects.size > 1 ? ` in ${p.view.project}` : ""}`).join(plans.some(p => p.view.keys.length > 1) ? "; " : ", ");
@@ -72,21 +72,23 @@ function startConsequence(plans: readonly Pick<HeldPlan, "view" | "agent" | "tak
 }
 /** What goes to a new agent besides its issues, whole and said whose words they are (a plan's `view.brief`). */
 export const cardBrief = (o: { keys: readonly string[]; brief: string; task: string; note?: string | null }) => [
-  o.keys.length ? o.brief && `The new agent for ${o.keys.join(", ")} also gets:\n${o.brief}` : `The new agent is told, in the Assistant's words:\n${quote(o.task)}`,
+  o.keys.length ? o.brief && `The new agent for ${o.keys.join(", ")} is also told, in the Assistant's words:\n${quote(o.task)}` : `The new agent is told, in the Assistant's words:\n${quote(o.task)}`,
   o.note && `And in the developer's words:\n${quote(o.note)}`].filter(Boolean).join("\n");
 const startBackground = (plans: readonly Pick<HeldPlan, "view">[]) => plans.map(p => p.view.brief).filter(Boolean).join("\n\n");
 
 /**
  * What each option that starts work starts, for a chat line: its buttons are cut short and the message above them can be
- * the Assistant's own. A long brief is cut there, and says that the card has the rest.
+ * the Assistant's own. A long brief is cut there, and says that the card has the rest. `listed`: the message lists the
+ * options themselves, so the line only adds what the option's own words don't say.
  */
-export function startLines(q: { plans?: unknown[]; options: readonly { letter: string }[] }): string[] {
+export function startLines(q: { plans?: unknown[]; options: readonly { letter: string }[] }, listed = false): string[] {
   const plans = plansOf(q).filter(p => p.state === "held");
   return q.options.flatMap(o => {
     const of = plans.filter(p => p.letter === o.letter);
     if (!of.length) return [];
     const more = startBackground(of), cut = clipText(more, 700);
-    return [`${o.letter}. ${startLabel(of)}. ${startConsequence(of)}${more ? `\n${cut}${cut === more ? "" : "\nThe rest is on its card in Paseo."}` : ""}`];
+    const how = startConsequence(of), said = !listed ? `${o.letter}. ${startLabel(of)}. ${how}` : of.length > 1 ? `With ${o.letter}: ${how}` : `With ${o.letter}, the workspace is ${how.replace(/^Named/, "named")}`;
+    return [`${said}${more ? `\n${cut}${cut === more ? "" : "\nThe rest is on its card in Paseo."}` : ""}`];
   });
 }
 
