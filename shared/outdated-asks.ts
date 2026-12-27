@@ -66,7 +66,7 @@ export function namedPrs(a: Pick<OpenAsk, "title" | "body" | "options" | "links"
   // Naming one other repository is enough for a bare number to mean that one.
   const repos = new Set([...a.repos.map(r => r.toLowerCase()), ...keys.map(k => parsePrKey(k)?.repo ?? k)]);
   for (const b of read.bare) {
-    const said = keys.filter(k => k.endsWith(`#${b.number}`));
+    const said = keys.filter(k => parsePrKey(k)?.number === Number(b.number));
     if (new Set(said).size === 1) continue;
     const only = repos.size === 1 ? [...repos][0]! : null;
     if (only && (forgeOf(only) === "gitlab") === (b.sigil === "!")) keys.push(prKeyOf(only, b.number)); else unsure.push(b.text);
