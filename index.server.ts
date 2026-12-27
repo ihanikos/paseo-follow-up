@@ -3146,7 +3146,7 @@ export default function contribute(host: PluginServerContext) {
   });
   handle(rpc.reviewerSettingsRpc, async () => { await requireReady(); return reviewerSettings(); });
   handle(rpc.saveReviewersRpc, async ({ repo, reviewers }) => { await requireReady(); await reviewerStore.save(repo, reviewers); return reviewerSettings(); });
-  handle(rpc.reviewerSuggestionsRpc, async ({ repo }) => { const off = githubOffNow(); if (off) return { suggestions: [], error: `${githubOffText(off, "Suggesting reviewers")} Until then, type a login or org/team.` }; await requireReady(); return reviewerSuggestions.suggest(repo); });
+  handle(rpc.reviewerSuggestionsRpc, async ({ repo, labels }) => { const off = githubOffNow(); if (off) return { suggestions: [], error: labels ? githubOffText(off, "Listing labels") : `${githubOffText(off, "Suggesting reviewers")} Until then, type a login or org/team.` }; await requireReady(); return reviewerSuggestions.suggest(repo, labels); });
 
   const priorityStore = new PriorityStore(directory);
   // Paseo's workspace descriptors for the Overseer (name, project, branch), from the shared directory.

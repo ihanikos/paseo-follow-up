@@ -1047,6 +1047,18 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   takes its title from Linear's own comment on the PR (`linkbacksOf`: only Linear's app is believed; on a public
   repository that comment has no title), else from the developer's kept Linear queue, at the same Linear address. Both
   ride the page's own request, at the same cost (1 point; a list of 20 PRs costs the same too), and nothing new is read.
+- **A + beside Reviewers, Labels and Assignees** (invariant 1470, `tests/pr-add-labels-assignees.test.ts`). One picker
+  (`ReviewerPicker`, `kind`) under the block's head; folded and on a phone, each line's Add opens it, and Assignees and
+  Labels show there even when empty. Reviewers shows it on the developer's own open PR (`canAddReviewers`); Labels and
+  Assignees on any PR of the list in a GitHub repository they can write to. GitLab's have no + yet. The picker offers the
+  repository's first 90 labels and its people, read when its field is used and kept ten minutes, without what the PR
+  has; a label past those can be typed, and one the repository doesn't have is refused, never made. Assignees starts
+  with the developer checked on their own PR.
+  It runs `add_labels`, `add_assignees` and their Undo through `follow.pr-batch`; agents call the same with `pr_batch`
+  (`labels`, `assignees`). Undo takes back only what wasn't there before. GitHub leaves out people it can't assign
+  without an error, so its answer is read and named. **A label that joins the merge queue is refused** (`queueLabelIn`),
+  on the page's copy and again on the worker's fresh read: putting it on is a merge, and Merge has the checks and the
+  rule for agents. Review scene: `--only pr-add`.
 - **A PR's text links what it names** (invariant 1447, `server/pr-text-links.ts`). In a PR's title, description and
   conversation, in the pane, the sheet and the hover preview, a bare `#12` is that repository's PR or issue, tracked or not
   (on GitLab `!12` is the merge request and `#12` the issue), and `ACME-12` opens its Linear issue when a linked item gives

@@ -36,7 +36,7 @@ import { compareVersions } from "../shared/version";
 import { githubRepoSchema, prKeySchema } from "../shared/forge";
 import { DECISIONS } from "../shared/issue-triage";
 import { QUOTE_MAX, REVIEW_EVENTS, REVIEW_IMAGES_MAX, REVIEW_OPS, boxSchema, reviewForAgent } from "../shared/pr-review";
-import { BATCH_ACTIONS, BATCH_KEYS_MAX, REPLY_MAX, inboxForAgent, prSectionsSchema, threadsForAgent, reviewsForAgent, filesForAgent, patchForAgent, factsForAgent } from "../shared/pr-inbox";
+import { BATCH_ACTIONS, tagsPr, BATCH_KEYS_MAX, REPLY_MAX, inboxForAgent, prSectionsSchema, threadsForAgent, reviewsForAgent, filesForAgent, patchForAgent, factsForAgent } from "../shared/pr-inbox";
 
 /** decide_issue's arguments as the RPC and its dry run take them. */
 const issueArgs = (a: Record<string, any>) => ({ repo: a.repo, number: a.number, decision: a.decision,
@@ -103,6 +103,9 @@ const repo = githubRepoSchema();
 const confirm = { planId: id.optional(), confirm: z.boolean().optional() };
 const none = z.strictObject({});
 
+/** pr_batch's names on the wire: one field, whatever the action adds or takes back. */
+const batchNames = (a: { action?: unknown; reviewers?: unknown; labels?: unknown; assignees?: unknown }) => { const names = tagsPr(String(a.action)) ? a.labels ?? a.assignees : a.reviewers; return names ? { reviewers: names } : {}; };
+
 export const RPC_TOOLS: readonly RpcTool[] = [
   // Settings -> Agents
   { name: "follow_settings", rpc: "follow.follow-settings", kind: "read", input: none },
@@ -158,9 +161,11 @@ export const RPC_TOOLS: readonly RpcTool[] = [
     input: z.strictObject({ key: prKeySchema("Use owner/repo#number keys from pr_inbox."), op: z.enum(REVIEW_OPS), quote: z.string().trim().min(1).max(QUOTE_MAX).optional(),
       image: z.number().int().min(1).max(REVIEW_IMAGES_MAX).optional(), box: boxSchema.strict().optional(), body: z.string().trim().min(1).max(REPLY_MAX).optional(),
       id: z.string().min(1).max(64).optional(), event: z.enum(REVIEW_EVENTS).optional(), summary: z.string().max(REPLY_MAX).optional(), ...confirm }), toRpc: a => reviewArgs(a) },
-  { name: "pr_batch", rpc: "follow.pr-batch", kind: "planned", before: { rpc: "follow.pr-batch-plan", input: a => ({ action: a.action, keys: a.keys, ...(a.reviewers ? { reviewers: a.reviewers } : {}), by: "agent" }) },
-    toRpc: a => ({ action: a.action, keys: a.keys, ...(a.reviewers ? { reviewers: a.reviewers } : {}), by: "agent" }),
-    input: z.strictObject({ action: z.enum(BATCH_ACTIONS), keys: z.array(prKeySchema("Use owner/repo#number keys from pr_inbox.")).min(1).max(BATCH_KEYS_MAX), reviewers: z.array(reviewerLoginSchema).min(1).max(MAX_REVIEWERS).optional(), ...confirm })
+  { name: "pr_batch", rpc: "follow.pr-batch", kind: "planned", before: { rpc: "follow.pr-batch-plan", input: a => ({ action: a.action, keys: a.keys, ...batchNames(a), by: "agent" }) },
+    toRpc: a => ({ action: a.action, keys: a.keys, ...batchNames(a), by: "agent" }),
+    input: z.strictObject({ action: z.enum(BATCH_ACTIONS), keys: z.array(prKeySchema("Use owner/repo#number keys from pr_inbox.")).min(1).max(BATCH_KEYS_MAX), reviewers: z.array(reviewerLoginSchema).min(1).max(MAX_REVIEWERS).optional(),
+      labels: z.array(z.string().trim().min(1).max(100)).min(1).max(MAX_REVIEWERS).optional(), assignees: z.array(reviewerLoginSchema).min(1).max(MAX_REVIEWERS).optional(), ...confirm })
+      .refine(a => !!a.labels === a.action.endsWith("_labels") && !!a.assignees === a.action.endsWith("_assignees"), { message: "labels goes with add_labels and remove_labels (and is needed there), assignees with add_assignees and remove_assignees." })
       .refine(a => !a.reviewers || a.action === "add_reviewers" || a.action === "remove_reviewers", { message: "reviewers goes only with add_reviewers (Pick reviewers…) or remove_reviewers." })
       .refine(a => a.action !== "remove_reviewers" || !!a.reviewers?.length, { message: "remove_reviewers needs reviewers: the logins whose review request to take back." }) },
   // Issue triage (docs/prs.md#issues), off by default: the queue as the Issues view reads it, and one decision, planned.

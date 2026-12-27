@@ -30,24 +30,31 @@ export const UNDO_OF: Partial<Record<BatchKind, BatchKind>> = {
   add_reviewers: "remove_reviewers",
   // Back to the branch it left (invariant 1014): the worker kept that branch with its own write.
   retarget: "unretarget",
+  add_labels: "remove_labels", add_assignees: "remove_assignees",
 };
 /** An action's inverse; a merge's counts only where it put a label queue's label on a PR (`BatchResult.undo`, invariant 1234). */
 const inverseOf = (action: BatchKind): BatchKind | undefined => joins(action) ? "dequeue" : UNDO_OF[action];
 /** Actions that may only have put a label queue's labels on: a merge, and the same with its fast-track label. */
 const joins = (action: BatchKind) => action === "merge" || action === "fast_track";
 
-/** One batch's outcome, as `follow.pr-batch` answers it. `reviewers`: who an add_reviewers run asked. */
+/** An action that adds named people or labels: its Undo takes back exactly the ones it added, which only the answer says. */
+export const addsNames = (action: string) => action.startsWith("add_");
+
+/** One batch's outcome, as `follow.pr-batch` answers it. `reviewers`: who an add_reviewers run asked, or the labels or people the + added. */
 export type BatchResult = { key: string; state: string; result: string; reviewers?: string[]; /** A merge that put its label on this PR: the one Undo takes it off. */ undo?: boolean };
-/** One inverse call: the keys it takes, and for remove_reviewers who to take back. */
+/** One inverse call: the keys it takes, and for the inverse of an add (`addsNames`) who or what to take back. */
 export type UndoRun = { action: BatchKind; keys: string[]; reviewers?: string[] };
 export type UndoToast = { message: string; runs: UndoRun[] };
 
+/** Words that read the same over one PR's number and over a count. */
+const same = (say: (what: string) => string) => ({ one: say, many: (n: number, shorts: string) => say(`${n} ${shorts}`) });
 const WORDS: Partial<Record<BatchKind, { one: (ref: string) => string; many: (n: number, shorts: string) => string }>> = {
   auto_merge: { one: r => `Auto-merge on for ${r}`, many: (n, s) => `Auto-merge on for ${n} ${s}` },
   auto_merge_off: { one: r => `Auto-merge off for ${r}`, many: (n, s) => `Auto-merge off for ${n} ${s}` },
   ready: { one: r => `${r} is ready for review`, many: (n, s) => `${n} ${s} ready for review` },
   draft: { one: r => `${r} is a draft again`, many: (n, s) => `${n} ${s} back to draft` },
   add_reviewers: { one: r => `Reviewers asked on ${r}`, many: (n, s) => `Reviewers asked on ${n} ${s}` },
+  add_labels: same(pr => english("prs.add.labelsOn", { pr })), add_assignees: same(pr => english("prs.add.assignedTo", { pr })),
   approve: { one: r => `Approved ${r}`, many: (n, s) => `Approved ${n} ${s}` },
   fast_track: { one: r => english("prs.queue.fastOne", { pr: r }), many: (n, s) => english("prs.queue.fastMany", { count: n, noun: s }) },
   merge: { one: r => english("prs.queue.addedOne", { pr: r }), many: (n, s) => english("prs.queue.addedMany", { count: n, noun: s }) },
@@ -104,12 +111,12 @@ export function doneWords(results: readonly BatchResult[]): string | null {
 export function undoToast(action: BatchKind, results: readonly BatchResult[], say?: (done: readonly BatchResult[]) => string): UndoToast | null {
   const inverse = inverseOf(action); const words = WORDS[action];
   if (!inverse || !words) return null;
-  const done = results.filter(r => r.state === "submitted" && undoable(action, r.key) && (action !== "add_reviewers" || r.reviewers?.length));
+  const done = results.filter(r => r.state === "submitted" && undoable(action, r.key) && (!addsNames(action) || r.reviewers?.length));
   if (!done.length || joins(action) && !done.some(r => r.undo)) return null;
   const repos = done.map(r => parsePrKey(r.key)?.repo ?? "");
   const first = parsePrKey(done[0]!.key);
   const message = say ? say(done) : done.length === 1 && first ? words.one(refOf(first.repo, first.number)) : words.many(done.length, changeNoun(repos).shorts);
-  if (action !== "add_reviewers") return { message, runs: [{ action: inverse, keys: done.filter(r => !joins(action) || r.undo).map(r => r.key) }] };
+  if (!addsNames(action)) return { message, runs: [{ action: inverse, keys: done.filter(r => !joins(action) || r.undo).map(r => r.key) }] };
   const byList = new Map<string, UndoRun>();
   for (const r of done) {
     const list = [...r.reviewers!].sort(); const id = JSON.stringify(list);
@@ -132,6 +139,12 @@ export function afterWrite(p: InboxPr, action: BatchKind, reviewers: readonly st
       return add.length ? { ...p, reviewers: [...p.reviewers, ...add.map(login => ({ login, ...(login.includes("/") ? { team: true } : {}), state: "waiting" as const }))] } : p;
     }
     case "remove_reviewers": return { ...p, reviewers: p.reviewers.filter(x => x.state !== "waiting" || !reviewers.some(l => sameLogin(x.login, l))) };
+    case "add_labels": case "remove_labels": case "add_assignees": case "remove_assignees": {
+      const field = action.endsWith("labels") ? "labels" as const : "assignees" as const;
+      const rest = (p[field] ?? []).filter(x => !reviewers.some(l => sameLogin(x, l)));
+      // Only the pane's read knows a GitHub PR's assignees (the worker keeps that read right): a row without them stays without.
+      return field === "assignees" && !p.assignees ? p : { ...p, [field]: addsNames(action) ? [...rest, ...reviewers] : rest };
+    }
     // Approve's write shows as the developer's approval, so its Undo (unapprove, GitLab) isn't refused as "not approved".
     case "approve": return { ...p, yourReview: { state: "approved", at: Date.now() } };
     case "unapprove": return { ...p, yourReview: null };
@@ -144,8 +157,8 @@ export function afterWrite(p: InboxPr, action: BatchKind, reviewers: readonly st
     default: return p;
   }
 }
-/** Which of a row's writes replace each other: an Undo replaces what it undoes. */
-export const writeSlot = (action: BatchKind) => action === "auto_merge" || action === "auto_merge_off" ? "auto" : action === "ready" || action === "draft" ? "draft" : action === "add_reviewers" || action === "remove_reviewers" ? "reviewers" : action === "approve" || action === "unapprove" ? "approval" : action === "retarget" || action === "unretarget" ? "base" : action === "merge" || action === "fast_track" || action === "dequeue" ? "queue" : null;
+/** Which of a row's writes replace each other: an Undo replaces what it undoes; labels and people added one after another each stay. */
+export const writeSlot = (action: BatchKind, names: readonly string[] = []) => /_(labels|assignees)$/.test(action) ? `${action.replace(/^[a-z]+_/, "")}:${[...names].sort().join()}` : action === "auto_merge" || action === "auto_merge_off" ? "auto" : action === "ready" || action === "draft" ? "draft" : action === "add_reviewers" || action === "remove_reviewers" ? "reviewers" : action === "approve" || action === "unapprove" ? "approval" : action === "retarget" || action === "unretarget" ? "base" : action === "merge" || action === "fast_track" || action === "dequeue" ? "queue" : null;
 
 /** What the page does with the Undo toast: push, narrow, take away, and run an inverse through follow.pr-batch. */
 export type UndoEffects = {
@@ -162,10 +175,11 @@ export type UndoEffects = {
  * `settle` with the forge's answer narrows it to what changed (or takes it away when nothing did), and an Undo pressed
  * before the answer runs once the answer says what to take back. The early toast keeps no clock while the forge
  * hasn't answered; a merge waits for it too (only a queued one has an Undo); the Undo window starts when the answer lands, so a slow write still leaves all of it. Add reviewers waits for the answer as before: its
- * Undo takes back exactly who was asked, which only the answer says. Actions with no inverse get no toast.
+ * Undo takes back exactly who was asked, which only the answer says. Labels and assignees show it at once: the
+ * picker offers only ones the PR doesn't have. Actions with no inverse get no toast.
  */
 export function undoFlow(action: BatchKind, keys: readonly string[], fx: UndoEffects, say?: (done: readonly BatchResult[]) => string): { settle: (results: readonly BatchResult[]) => void; undo: () => void } {
-  const early = action === "add_reviewers" || joins(action) ? null : undoToast(action, keys.map(key => ({ key, state: "submitted", result: "" })));
+  const early = action === "add_reviewers" || joins(action) ? null : undoToast(action, keys.map(key => ({ key, state: "submitted", result: "", reviewers: [""] })));
   let runs: UndoRun[] | null = null; let pressed = false; let done = false;
   const go = () => { if (done || !runs) return; done = true; for (const r of runs) fx.run(r.action, r.keys, r.reviewers); };
   const undo = () => { pressed = true; go(); };

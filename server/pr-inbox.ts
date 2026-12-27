@@ -16,7 +16,7 @@ import { mergedKey, samePrKey, changeNoun, forgeOf, gitlabUpload, gitlabUploadOf
 import type { Pr } from "../shared/model";
 import { checkSections, filtersChanged } from "../shared/pr-sections";
 import {
-  BATCH_ACTIONS, EMPTY_SECTIONS, FILES_PAGE, FILE_CHANGES, REPLY_MAX, THREAD_COMMENTS, THREADS_PAGE, REVIEWS_PAGE, REVIEW_BODY_MAX, batchPlan, buildInbox, inboxInputOf, mineOf, prKey, prSectionsSchema, threadRefusal, threadWhere,
+  BATCH_ACTIONS, tagsPr, EMPTY_SECTIONS, FILES_PAGE, FILE_CHANGES, REPLY_MAX, THREAD_COMMENTS, THREADS_PAGE, REVIEWS_PAGE, REVIEW_BODY_MAX, batchPlan, buildInbox, inboxInputOf, mineOf, prKey, prSectionsSchema, threadRefusal, threadWhere,
   type BatchKind, type BatchPlan, type InboxPr, type PrSections, type Reviewer, type PrInboxView, type PrDetail, type PrFile, type PrPatch, type PrCheck, type ReviewThread, type SubmittedReview, type ThreadAction, type ThreadPlan,
   needsYourReview, patchLines, PATCH_LINES,
 } from "../shared/pr-inbox";
@@ -27,7 +27,7 @@ import { withQueueRead, type QueuedPr, type QueueReads } from "./queue-reads";
 import { inboxQueueState, mergesStack } from "../shared/pr-inbox";
 import type { Actor } from "../shared/actor";
 import { WriteBehind } from "./write-behind";
-import { afterWrite, writeSlot, WRITE_KEEP_MS } from "../shared/pr-undo";
+import { addsNames, afterWrite, writeSlot, WRITE_KEEP_MS } from "../shared/pr-undo";
 import { MERGED_BASE_FIELDS, mergedBase } from "../shared/pr-actions";
 import type { InboxAction } from "./pr-actions";
 import { PR_ISSUES_MAX, linearHome, prIssueLinks, type LinkedFile, type PrIssueLink } from "../shared/linked";
@@ -1078,7 +1078,9 @@ export class PrInbox {
    */
   async batch(action: BatchKind, keys: readonly string[], reviewers?: string[], o: { ack?: boolean; by?: "agent"; onSettled?: (results: { key: string; state: string; result: string }[]) => void } = {}): Promise<{ results: { key: string; state: string; result: string; reviewers?: string[]; undo?: boolean }[]; refused: BatchPlan["refused"]; batch: string; boot: string }> {
     if (!BATCH_ACTIONS.includes(action)) throw new Error(`Unknown action ${action}.`);
-    if (reviewers?.length && action !== "add_reviewers" && action !== "remove_reviewers") throw new Error("Reviewers go only with add_reviewers or remove_reviewers.");
+    const adds = addsNames(action) || tagsPr(action) || action === "remove_reviewers";
+    if (reviewers?.length && !adds) throw new Error("Reviewers go only with add_reviewers or remove_reviewers.");
+    if (tagsPr(action) && !reviewers?.length) throw new Error(`${action} takes names: ${action.endsWith("labels") ? "labels" : "assignees"}.`);
     if (action === "remove_reviewers" && !reviewers?.length) throw new Error("remove_reviewers takes reviewers: the logins whose review request to take back.");
     const v = await this.actingCopy();
     const inbox = buildInbox({ ...inboxInputOf(v, this.now()), prs: this.withWrites(v.prs) });
@@ -1160,7 +1162,7 @@ export class PrInbox {
       }
       const stack = inbox.stacks.get(run.key)?.id ?? run.key;
       // A merge needs the PRs below it. Leaving a queue needs nothing: each PR is tried, and says its own result.
-      if (action !== "dequeue" && failedStacks.has(stack)) {
+      if (action !== "dequeue" && !tagsPr(action) && failedStacks.has(stack)) {
         const result = "Skipped: a PR below it failed.";
         this.put(run.key, batch, { batch, action, state: "failed", result, at: this.now() });
         results.push({ key: run.key, state: "failed", result });
@@ -1172,7 +1174,7 @@ export class PrInbox {
       for (const r of chain) this.put(r.key, batch, { batch, action, state: "running", result: "", at: this.now() });
       const workspace = await this.d.workspaceOf(run.key).catch(() => null);
       // Add reviewers asks the run's own people: the pick, else this PR's preset (invariant 395), never one list for all.
-      const logins = action === "add_reviewers" ? run.reviewers : action === "remove_reviewers" ? reviewers : undefined;
+      const logins = action === "add_reviewers" ? run.reviewers : reviewers;
       const picked = logins?.length ? [logins] as const : [] as const;
       // Retarget's Undo goes back to the branch this worker's own Retarget moved it off; without that record, nothing to undo.
       const back = action === "unretarget" ? (() => { const w = this.writes.get(`${run.key}|base`); return w?.action === "retarget" ? w.from : undefined; })() : undefined;
@@ -1200,9 +1202,14 @@ export class PrInbox {
         // PR where every one needs it (invariant 1243), so each has its own.
         const joined = inbox.rows.get(r.key)?.pr.queue;
         const undo = stacked && out.state === "submitted" && out.merge === "queued" && labelQueue(joined) && (r === chain.at(-1) || !!joined.every);
-        this.put(r.key, batch, { batch, action, state: out.state, result: out.result, at: this.now(), ...(out.state === "submitted" && out.merge === "queued" ? { queued: true } : {}), ...(out.state === "submitted" && out.merge === "requested" ? { requested: true } : {}), ...(undo ? { undo: true } : {}), ...(action === "add_reviewers" && out.state === "submitted" && who.length ? { reviewers: who } : {}) });
-        results.push({ key: r.key, state: out.state, result: out.result, ...(action === "add_reviewers" && out.state === "submitted" && who.length ? { reviewers: who } : {}), ...(undo ? { undo: true } : {}) });
-        const slot = writeSlot(action);
+        this.put(r.key, batch, { batch, action, state: out.state, result: out.result, at: this.now(), ...(out.state === "submitted" && out.merge === "queued" ? { queued: true } : {}), ...(out.state === "submitted" && out.merge === "requested" ? { requested: true } : {}), ...(undo ? { undo: true } : {}), ...(addsNames(action) && out.state === "submitted" && who.length ? { reviewers: who } : {}) });
+        results.push({ key: r.key, state: out.state, result: out.result, ...(addsNames(action) && out.state === "submitted" && who.length ? { reviewers: who } : {}), ...(undo ? { undo: true } : {}) });
+        const slot = writeSlot(action, who);
+        // The pane's kept read is right at once, whatever GitHub's search still says (invariant 1470). The answer has
+        // logins only: the author's name is known, for the most common case, the developer on their own PR.
+        const author = inbox.rows.get(r.key)?.pr.author;
+        const pane = tagsPr(action) && !action.endsWith("_labels") && out.state === "submitted" ? this.details.get(r.key) : undefined;
+        if (pane) { const rest = pane.value.assignees.filter(a => !who.some(l => l.toLowerCase() === a.login.toLowerCase())); pane.value = { ...pane.value, assignees: addsNames(action) ? [...rest, ...who.map(login => ({ login, ...(author?.name && author.login.toLowerCase() === login.toLowerCase() ? { name: author.name } : {}) }))] : rest }; }
         if (slot && (!stacked || undo) && out.state === "submitted") this.writes.set(`${r.key}|${slot}`, { key: r.key, action, reviewers: who, at: this.now(), ...(out.from ? { from: out.from } : {}) });
       }
       if (action === "dequeue" && out.state === "submitted") this.clearJoined(run.key, inbox);

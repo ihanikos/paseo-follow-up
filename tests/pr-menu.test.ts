@@ -175,11 +175,12 @@ test("prs-row-menu: Retry on a picked Add reviewers asks the picked logins again
   assert.deepEqual(retryReviewers("add_reviewers", ["rin-q", "acme/web"]), ["rin-q", "acme/web"]);
   assert.equal(retryReviewers("add_reviewers", undefined), undefined, "the row's own Add reviewers asks the saved list");
   assert.equal(retryReviewers("merge", ["rin-q"]), undefined);
+  assert.deepEqual(retryReviewers("add_labels", ["bug"]), ["bug"], "a refused label is asked again by name");
   const src = await readFile("client/prs.tsx", "utf8");
   assert.match(src, /title="Retry"[^\n]*ctx\.retry\(row, o\.action\)/, "Retry goes through ctx.retry");
   assert.match(src, /retryReviewers\(action, pickedLogins\.current\[row\.key\]\)/);
   // The picker sits in the pane's Reviewers fact, part of the one PR detail (invariant 377).
-  assert.match(await readFile("client/pr-detail.tsx", "utf8"), /<ReviewerPicker key=\{row\.key\}/, "each PR's picker starts from its own choices");
+  assert.match(await readFile("client/pr-detail.tsx", "utf8"), /<ReviewerPicker key=\{`\$\{row\.key\} \$\{kind\}`\}/, "each PR's picker starts from its own choices");
   assert.match(src, /saveReviewers\(\{ repo, reviewers \}\)\.then\(data => \{ cache\.setQueryData\(reviewerSettingsKey, data\); setReviewerConfig\(data\.config\)/, "Remember updates the saved list the next picker reads");
 });
 

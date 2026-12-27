@@ -49,7 +49,7 @@ import { Modal } from "@getpaseo/plugin/client/ui";
 import { DialogFrame } from "./dialog-frame";
 import { dismissToast, pushToast, runAction, updateToast } from "./toast-store";
 import { ToastHost } from "./toasts";
-import { UNDO_MS, UNDO_WAIT_MS, batchResults, doneWords, queuedOutcomes, undoFlow, type BatchResult } from "../shared/pr-undo";
+import { UNDO_MS, UNDO_WAIT_MS, addsNames, batchResults, doneWords, queuedOutcomes, undoFlow, type BatchResult } from "../shared/pr-undo";
 import { openNew } from "./new";
 import { reviewerSettingsKey } from "./reviewers";
 import { setReviewerConfig } from "../shared/reviewers";
@@ -61,7 +61,7 @@ import { useKept } from "./kept";
 import { useViewChoice } from "./view-choice";
 import { GroupToggle, RailMark, StackCaption, StackPlace } from "./prs-stacks";
 import { GROUP_STACK, connectStacks, railLinks, stackCounts, stackElsewhere } from "../shared/pr-stacks";
-import { ANCHOR_GAP, ANCHOR_H, AnchorLine, Disc, Facts, PrHeadline, GLYPH_ICON, MONO, PrDetailBody, PaneRerun, scrollToView, SmallButton, toneInk, warnInk, useDescription, type Anchor, type DetailAnchors, type Measured } from "./pr-detail";
+import { ANCHOR_GAP, ANCHOR_H, AnchorLine, Disc, Facts, PrHeadline, GLYPH_ICON, MONO, PrDetailBody, PaneRerun, scrollToView, SmallButton, toneInk, warnInk, useDescription, type FactsCtx, type Anchor, type DetailAnchors, type Measured } from "./pr-detail";
 import { subjectOfInbox, type PrSubject } from "../shared/pr-subject";
 import { browserTarget, fallbackShown, FALLBACK_MS, keyCopyLinks, PR_FROM_LINK, prLinkOf, type PrLinkTarget } from "../shared/pr-link";
 import { canGoBack, goBack, issues } from "./pr-link";
@@ -74,7 +74,7 @@ import { startEvent, type ReviewEvent } from "../shared/pr-review";
 /** Kept here too for tests that import it from the page (tests/pr-copy-line.test.ts). */
 export { CodeText } from "./pr-detail";
 import {
-  queueMoving, ago, age, batchOf, forgeActs, buildInbox, inboxInputOf, drawnSections, searchInbox, sectionAsks, countLine, mergeState, narrowWord, isUndoAction, outcomeButton, outcomeOver, outcomeWord, pageColumns, pageOffered, prKey, readFailedEmpty, PREVIEW, railItems, railPill, refusedLine,
+  BATCH_ACTIONS, queueMoving, tagsPr, ago, age, batchOf, forgeActs, buildInbox, inboxInputOf, drawnSections, searchInbox, sectionAsks, countLine, mergeState, narrowWord, isUndoAction, outcomeButton, outcomeOver, outcomeWord, pageColumns, pageOffered, prKey, readFailedEmpty, PREVIEW, railItems, railPill, refusedLine,
   editLink,
   rowLabel, CUSTOM_MAX, SORTS, statusGlyphs, threadsTone, threadsWords, type Action, type BatchKind, type Column, type Glyph, type Inbox, type InboxPr,
   type Outcome, type PageNoun, type PrInboxView, type PrSections, type Row, type Section, type SectionPref, type Tone,
@@ -136,7 +136,7 @@ const focused = (s: unknown) => (s as { focused?: boolean }).focused;
 /** The page's outcome words: every action a batch runs, Undo's runs included, reads on its row while it runs and after (a-click-draws-in-its-frame). */
 /** How long a queued batch waits for an outcome that is missing from a same-boot read: past the server's 10-minute keep. */
 const QUEUED_KEEP_MS = 11 * 60_000;
-const OUTCOME_ACTION: Record<string, Action | undefined> = { approve: "approve", merge: "merge", add_reviewers: "add_reviewers", auto_merge: "auto_merge", ready: "ready", send_fix: "send_fix", rerun_checks: "rerun_checks", dequeue: "dequeue", fast_track: "fast_track", retarget: "retarget", draft: "draft", auto_merge_off: "auto_merge_off", remove_reviewers: "remove_reviewers", unretarget: "unretarget", unapprove: "unapprove" };
+const OUTCOME_ACTION: Record<string, Action | undefined> = Object.fromEntries(BATCH_ACTIONS.map(a => [a, a]));
 export function toOutcome(key: string, o: PrInboxView["outcomes"][string]): Outcome | null {
   const action = OUTCOME_ACTION[o.action];
   if (!action) return null;
@@ -327,7 +327,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: Pr
       if (waits) setPending(p => ({ ...p, ...Object.fromEntries(mine.map(k => [k, { action: waits, phase: "running", held: true } as Outcome])) }));
       return;
     }
-    if (action === "add_reviewers") for (const k of keys) { if (reviewers?.length) pickedLogins.current[k] = reviewers; else delete pickedLogins.current[k]; }
+    if (addsNames(action)) for (const k of keys) { if (reviewers?.length) pickedLogins.current[k] = reviewers; else delete pickedLogins.current[k]; }
     const shown = OUTCOME_ACTION[action];
     if (shown) setPending(p => ({ ...p, ...Object.fromEntries(keys.map(k => [k, { action: shown, phase: "running" } as Outcome])) }));
     const clear = () => setPending(p => { const n = { ...p }; for (const k of keys) delete n[k]; return n; });
@@ -347,6 +347,8 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: Pr
         queued.current.set(r.batch, { keys: r.results.map(x => x.key), boot: r.boot, at: Date.now(), done: results => {
           undo?.settle(results);
           if (action === "merge") sayMerged(results);
+          // Assignees come with the pane's own read, which the worker has right by now.
+          if (tagsPr(action)) void cache.invalidateQueries({ queryKey: ["follow-up", "pr-detail"] });
           clear();
           // Unconfirmed stays on its row (warning, Check), never cleared to nothing: the worker's own outcome is gone (a
           // restart, or past its keep). A PR a later batch took over (no reason) shows that batch's own outcome.
@@ -465,18 +467,18 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: Pr
     editFilter: id => setForm({ id, field: "filter" }),
     shownAll, showAll: (id, on) => setShownAll(prev => { const next = new Set(prev); if (on) next.add(id); else next.delete(id); return next; }),
     setQueue: deps.openQueueSetting, openLink, openWorkspace, waitingFor: deps.waitingFor, waitingForPr: deps.waitingForPr, cursor, extendTo,
-    retry: (row, action) => action === "add_reviewers" ? act("add_reviewers", [row.key], retryReviewers(action, pickedLogins.current[row.key])) : runPrimary(ctx, row, action),
+    retry: (row, action) => addsNames(action) ? act(action as BatchKind, [row.key], retryReviewers(action, pickedLogins.current[row.key])) : runPrimary(ctx, row, action),
     dispatchOn, menuKey: menu?.key ?? null,
     reviewing, openReview: (key, event) => { setReviewing(event ? { key, event } : null); if (event && open !== key) openRow(key); },
     openMenu: (key, anchor, returnTo, keyboard) => setMenu({ key, anchor: compact ? null : anchor, returnTo, keyboard }),
     picking, setPicking,
     refresh: () => { refresh(); void cache.invalidateQueries({ queryKey: ["follow-up", "pr-detail"] }); }, refreshing: refreshing || !!v?.reading,
-    pickReviewers: (key, reviewers, remember) => {
+    pickReviewers: (key, reviewers, remember, kind = "reviewers") => {
       setPicking(null);
       const repo = parsePrKey(key)?.repo;
       // Remember's saved list is what the next picker starts from, so the cache takes the reply (as Settings' list does).
       if (remember && repo) saveReviewers({ repo, reviewers }).then(data => { cache.setQueryData(reviewerSettingsKey, data); setReviewerConfig(data.config); }, e => toast.error(errorText(e)));
-      act("add_reviewers", [key], reviewers.map(r => r.login));
+      act(`add_${kind}`, [key], reviewers.map(r => r.login));
     },
   };
   /** The open menu's items and what each runs: the page's own paths (follow.pr-batch, the pane, Dispatch's form). */
@@ -727,7 +729,7 @@ type RowCtx = {
   /** The PR whose pane shows the reviewer picker (Pick reviewers…). */ picking: string | null; setPicking: (key: string | null) => void;
   /** The review box (invariant 384): which PR's is open and its first verdict; null closes it. */
   reviewing: { key: string; event: ReviewEvent } | null; openReview: (key: string, event: ReviewEvent | null) => void;
-  pickReviewers: (key: string, reviewers: { login: string; name: string | null }[], remember: boolean) => void;
+  pickReviewers: FactsCtx["pickReviewers"];
   /** A failed outcome's Retry: the same action, and for Add reviewers the logins Pick reviewers… asked. */
   retry: (row: Row, action: Action) => void;
   /** The pane's Refresh: the page's own fresh read (pr_inbox fresh), and the open PR's pane read again. */

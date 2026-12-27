@@ -1,0 +1,1 @@
+- Pull requests: a + beside Reviewers, Labels and Assignees adds them on the PR's page, with Undo. Agents can do the same. GitHub only for labels and assignees.

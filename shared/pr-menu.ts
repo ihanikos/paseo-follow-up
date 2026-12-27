@@ -105,5 +105,5 @@ export function prRowMenu({ row, workspace, dispatch, noHover = false }: PrMenuI
  * their place; a row's own Add reviewers (nothing picked) asks the saved list as before.
  */
 export function retryReviewers(action: string, picked: readonly string[] | undefined): string[] | undefined {
-  return action === "add_reviewers" && picked?.length ? [...picked] : undefined;
+  return action.startsWith("add_") && picked?.length ? [...picked] : undefined;
 }
