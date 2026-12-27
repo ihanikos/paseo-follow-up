@@ -1349,12 +1349,27 @@ list with `still_needed` and answer with `keep_or_drop_task` (planned); the sett
 
 ## No outdated asks
 
-`judgeAsk` (`shared/outdated-asks.ts`) says whether an open ask is settled: close, move to Still needed?, or keep, always
-with the reason. Pure, and nothing uses it yet. It closes only on a fact that settles the whole ask: every PR it names
-merged, one of them after it was asked; its task done; its workspace archived; the very same question answered
-elsewhere; or it is only news. In doubt it keeps: "Check production after #12 merged", a PR closed without merging, a number two
-repositories could mean, a PR nobody read. Age alone moves an ask to Still needed?, and never one marked important or
-about something running.
+Invariant `an-ask-closes-only-on-a-fact` (1450). Follow-up closes an open ask by itself once what it asked for happened.
+`judgeAsk` (`shared/outdated-asks.ts`) decides, always with the reason: close, move to Still needed?, or keep. It closes only on a fact that
+settles the whole ask: every PR it names merged, one of them after it was asked; its task dropped as not needed; or the
+very same question answered in another workspace. In doubt it keeps: "Check production after #12 merged", a PR closed without
+merging, a number two repositories could mean, a PR nobody read, a question whose task was marked done. Age alone moves an
+ask to Still needed?, and never one marked important or about something running.
+
+- **What it looks at** (`openAsks`, `shared/outdated-closes.ts`): the open questions of followed workspaces and the agents'
+  flagged Action, Review and decision cards. A blocked task's own question goes with its task, an archived workspace's with the
+  workspace, and a card whose PRs are linked still expires first (`pr-linked-asks-expire`, 210).
+- **Reads.** `OutdatedAsks` (`server/outdated-asks.ts`) runs after an engine pass, at most every 5 minutes. A PR an ask names is read
+  once, in one query per GitHub account; one that was open again after a day, and none a workspace already tracks as open.
+  When an account can't be read, only its PRs wait an hour; what the others answered counts. No agent is loaded or told.
+- **Undo.** The question or card reads "Closed by Follow-up · #12 merged". For a week the close is listed in `still_needed`
+  (`closed`), and `keep_or_drop_task` with `answer: "undo"` and its id opens it again as it was. An ask brought back is never closed
+  by Follow-up again: its id is kept for 90 days after it was last seen open, also while its workspace isn't followed. The book is
+  `outdated-asks.json`. Only a missing file counts as empty; one that can't be read is left alone, the pass is skipped, and
+  `still_needed` (`closedError`) and Undo say so.
+- **Dry run.** `set_agent_setting` `outdated_asks.dry_run`, on by default: nothing closes and nothing moves. Each new verdict is one line
+  in `outdated-asks.jsonl` (`would-close`, `would-ask`, `kept`) with the ask's id, the rule and the reason. `agent_settings`
+  shows it as `outdatedAsks` with the log's path.
 
 ## The weekly archive review
 

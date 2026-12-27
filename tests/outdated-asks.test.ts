@@ -4,7 +4,7 @@ import { judgeAsk, namedPrs, type AskFacts, type OpenAsk, type PrFact } from "..
 
 const DAY = 86_400_000, now = Date.parse("2026-01-20T10:00:00Z");
 const ago = (days: number) => new Date(now - days * DAY).toISOString();
-const ask = (patch: Partial<OpenAsk> = {}): OpenAsk => ({ id: "ws/Q1", kind: "question", title: "Merge #12", body: [], options: [], links: [], askedAt: ago(5), agentLoaded: true, held: null, repos: ["acme/app"], archived: false, taskDone: false, ...patch });
+const ask = (patch: Partial<OpenAsk> = {}): OpenAsk => ({ id: "ws/Q1", kind: "question", title: "Merge #12", body: [], options: [], links: [], askedAt: ago(5), agentLoaded: true, held: null, repos: ["acme/app"], archived: false, taskDropped: false, ...patch });
 const merged = (days = 2): PrFact => ({ state: "MERGED", endedAt: ago(days), openedAt: ago(9) });
 const facts = (prs: Record<string, PrFact> = { "acme/app#12": merged() }, patch: Partial<AskFacts> = {}): AskFacts => ({ now, prs: new Map(Object.entries(prs)), answered: [], quietDays: 14, ...patch });
 const verdict = (a: Partial<OpenAsk>, f = facts()) => judgeAsk(ask(a), f);
@@ -64,9 +64,9 @@ test("a bare number counts only where it can mean one repository", () => {
   assert.deepEqual(namedPrs(ask({ title: "Merge Acme/App#12 and #12" })).keys, ["acme/app#12"], "one PR, whatever its case");
 });
 
-test("news, a finished task and an archived workspace ask nothing", () => {
+test("news, a dropped task and an archived workspace ask nothing", () => {
   assert.equal(closes({ kind: "news", title: "#12 merged" }).rule, "news");
-  assert.equal(closes({ title: "Pick a color", taskDone: true }).rule, "task-done");
+  assert.equal(closes({ title: "Pick a color", taskDropped: true }).rule, "task-dropped");
   assert.equal(closes({ title: "Pick a color", archived: true }).rule, "archived");
 });
 

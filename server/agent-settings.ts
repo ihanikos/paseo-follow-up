@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { WriteBehind } from "./write-behind";
 import {
-  AGENT_ROLES, EMPTY_AGENT_SETTINGS, hasSame, isJobRole, parseAgentSettings, resolveRole, turnDispositionSettings, taskUpdateSettings, type TaskUpdateSettingsFile,
+  AGENT_ROLES, EMPTY_AGENT_SETTINGS, hasSame, isJobRole, parseAgentSettings, resolveRole, turnDispositionSettings, taskUpdateSettings, outdatedAskSettings, type TaskUpdateSettingsFile, type OutdatedAskSettingsFile,
   type AgentRole, type AgentSettingsFile, type Catalog, type CatalogProvider, type RoleConfig, type SavedRole, type TurnDispositionSettingsFile,
 } from "../shared/agent-settings";
 import { landedSettings, mergeLandedSettings, type LandedSettings, type LandedSettingsFile } from "../shared/landed-closes";
@@ -228,6 +228,22 @@ export class AgentSettingsStore {
       const copy: AgentSettingsFile = { ...structuredClone(file) };
       const dry = change === null ? undefined : change.dry_run ?? copy.task_updates?.dry_run;
       if (dry === false) copy.task_updates = { dry_run: false }; else delete copy.task_updates;
+      this.cached = { file: copy, invalid };
+      this.persist.set(copy);
+      return copy;
+    });
+    this.tail = next.catch(() => undefined);
+    return next;
+  }
+  /** Outdated asks: its dry run in use (on unless saved off). */
+  async outdatedAskSettings(): Promise<{ dryRun: boolean }> { return outdatedAskSettings((await this.load()).file.outdated_asks); }
+  /** A change saved; dry_run back to its default (or null) leaves the file. */
+  setOutdatedAskSettings(change: OutdatedAskSettingsFile | null): Promise<AgentSettingsFile> {
+    const next = this.tail.then(async () => {
+      const { file, invalid } = await this.load();
+      const copy: AgentSettingsFile = { ...structuredClone(file) };
+      const dry = change === null ? undefined : change.dry_run ?? copy.outdated_asks?.dry_run;
+      if (dry === false) copy.outdated_asks = { dry_run: false }; else delete copy.outdated_asks;
       this.cached = { file: copy, invalid };
       this.persist.set(copy);
       return copy;
