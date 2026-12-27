@@ -176,7 +176,7 @@ export function ReviewDescription({ ctx, s, body, raw = body, shown = {}, style,
   const [composing, setComposing] = useState<{ quote: Quote; block: number } | null>(null);
   const [offer, setOffer] = useState<number | null>(null);
   const [viewing, setViewing] = useState<{ index: number; image: ViewedImage; from: unknown } | null>(null);
-  const placed = useMemo(() => (review?.comments ?? []).map((cm, i) => ({ cm, n: i + 1,
+  const placed = useMemo(() => (review?.comments ?? []).filter(cm => !cm.line && !cm.reply).map((cm, i) => ({ cm, n: i + 1,
     block: !cm.found ? -1 : cm.image ? blockOfImage(blocks, cm.image.src) : cm.quote ? blockOfQuote(blocks, cm.quote) : -1 })), [review, blocks]);
   const sent = useMemo(() => threads.flatMap(t => { const d = descriptionThread(t.comments[0]?.body ?? ""); return d ? [{ t, d, block: blockOfThread(blocks, d) }] : []; }), [threads, blocks]);
   // The comment the developer landed on: its quote in the accent, its image outlined, its block pulsed once.
