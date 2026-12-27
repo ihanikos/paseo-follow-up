@@ -21,9 +21,12 @@ const node = (n: number, o: Record<string, unknown> = {}, below?: number) => ({ 
   baseRef: { branchProtectionRule: null, rules: { pageInfo: { hasNextPage: false }, nodes: [] }, associatedPullRequests: { nodes: below ? [{ number: below, headRefName: `b${below}`, state: "OPEN", headRepository: { nameWithOwner: "example/app" } }] : [] } }, ...o });
 const review = (login: string, state: string) => ({ state, submittedAt: "2026-03-10T10:00:00Z", commit: { oid: "x" }, author: { __typename: "User", login } });
 const by = (...nodes: unknown[]) => ({ latestReviews: { pageInfo: { hasNextPage: false }, nodes } });
-async function observed(nodes: Record<string, unknown>[]) {
-  const github = new Github(async args => args[1] === "graphql" ? JSON.stringify({ data: { repository: { defaultBranchRef: { name: "main", rules: { pageInfo: { hasNextPage: false }, nodes: [] } }, ...Object.fromEntries(nodes.map((n, i) => [`p${i}`, n])) } } }) : "[]");
-  const got = await github.observe(nodes.map(n => pr({ key: key(n.number as number), number: n.number as number })));
+type Row = Record<string, unknown>;
+const answer = (nodes: Row[]) => JSON.stringify({ data: { repository: { defaultBranchRef: { name: "main", rules: { pageInfo: { hasNextPage: false }, nodes: [] } }, ...Object.fromEntries(nodes.map((n, i) => [`p${i}`, n])) } } });
+const asked = (nodes: Row[]) => nodes.map(n => pr({ key: key(n.number as number), number: n.number as number }));
+async function observed(nodes: Row[]) {
+  const github = new Github(async args => args[1] === "graphql" ? answer(nodes) : "[]");
+  const got = await github.observe(asked(nodes));
   return nodes.map(n => { const o = got.get(key(n.number as number))!; assert.equal(o.error, null); return o.snapshot!.stackReview; });
 }
 
@@ -34,6 +37,35 @@ test("a-pr-sits-in-one-section: a tracked read gives a stacked PR the review its
   assert.deepEqual(await observed([node(4701), node(4702, {}, 4701)]), [undefined, undefined], "a branch that asks for no review");
   assert.deepEqual(await observed([node(4702, {}, 4701)]), ["UNKNOWN"], "the PR below was never read");
   assert.deepEqual(await observed([node(4701, { reviewDecision: "CHANGES_REQUESTED" }), node(4702, {}, 4701)]), [undefined, "UNKNOWN"]);
+});
+
+test("a-pr-sits-in-one-section: a fork's PR with the parent's branch name never stands in for the parent", async () => {
+  const parent = node(4701), child = node(4702, {}, 4701), fork = node(4704, { headRefName: "b4701", reviewDecision: "REVIEW_REQUIRED" });
+  assert.deepEqual(await observed([parent, child, fork]), [undefined, undefined, undefined]);
+  assert.deepEqual(await observed([fork, child, parent]), [undefined, undefined, undefined]);
+  assert.deepEqual(await observed([fork, child]), [undefined, "UNKNOWN"], "the parent itself was never read");
+});
+
+test("a-pr-sits-in-one-section: an older read of the bottom PR landing late never decides for the PRs above it", async () => {
+  const at = { now: Date.parse("2026-03-10T10:00:00Z") }; const old = [node(4701), node(4702, {}, 4701)], fresh = [node(4701, { reviewDecision: "APPROVED" })];
+  let land = () => {}, begun = () => {}; const held = new Promise<void>(r => { land = r; }), started = new Promise<void>(r => { begun = r; }); let reads = 0;
+  const github = new Github(async args => { if (args[1] !== "graphql") return "[]"; if (reads++) return answer(fresh); begun(); await held; return answer(old); }, undefined, undefined, undefined, () => at.now);
+  const late = github.observe(asked(old)); await started; at.now += 5_000;
+  await github.observe(asked(fresh)); land();
+  assert.equal(reads, 2); assert.equal((await late).get(key(4702))!.snapshot!.stackReview, "REVIEW_REQUIRED");
+});
+
+test("a-pr-sits-in-one-section: reviews past the first page leave a stacked PR's approval unknown, unless changes are asked for", async () => {
+  const more = (...nodes: unknown[]) => ({ latestReviews: { pageInfo: { hasNextPage: true }, nodes } });
+  const child = async (o: Row) => (await observed([node(4701, { reviewDecision: "APPROVED" }), node(4702, o, 4701)]))[1];
+  assert.equal(await child(more(review("dana-l", "COMMENTED"))), "UNKNOWN");
+  assert.equal(await child(more(review("dana-l", "APPROVED"))), "UNKNOWN", "a later page may ask for changes");
+  assert.equal(await child(more(review("dana-l", "APPROVED"), review("rin-q", "CHANGES_REQUESTED"))), "REVIEW_REQUIRED");
+});
+
+test("a-pr-sits-in-one-section: an approval from somebody asked again doesn't count, as on the page", async () => {
+  const again = { reviewRequests: { pageInfo: { hasNextPage: false }, nodes: [{ requestedReviewer: { __typename: "User", login: "dana-l" } }] } };
+  assert.deepEqual(await observed([node(4701, { reviewDecision: "APPROVED" }), node(4702, { ...by(review("dana-l", "APPROVED")), ...again }, 4701)]), [undefined, "REVIEW_REQUIRED"]);
 });
 
 test("a-pr-sits-in-one-section: Home, the panel, list_prs and the merge plan wait for an approval on a stacked PR nobody approved", () => {

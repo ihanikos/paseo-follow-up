@@ -12,5 +12,5 @@
    the Merge that works (2026-12-27, Tom on the same stack: "It needs my review, so it's weird"). Tracked PRs follow the same rule (`landedReview`): each read works out a stacked
    PR's `stackReview` over every PR known, and Home, the panel, the merge plan, the agent tools and wakes read it through
    `mergeBlockers`. It only adds a wait: Graphite's and GitLab's answers and a label queue's joins stay as they were, and
-   unknown is never offered but refuses nothing. Guarded by `tests/pr-inbox.test.ts`,
+   unknown refuses nothing: the panel may offer Merge on it, while Home and `list_prs` never call it ready. Guarded by `tests/pr-inbox.test.ts`,
    `tests/prs-stacks-in-sections.test.ts`, `tests/pr-stacked-review.test.ts` and `tests/tracked-stacked-review.test.ts`.

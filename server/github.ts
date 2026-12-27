@@ -709,14 +709,16 @@ export class Github {
    */
   private withStackReviews(result: Map<string, Observation>): void {
     if (![...result.values()].some(v => v.snapshot?.baseIsPr || v.snapshot?.stackReview)) return;
-    const byHead = new Map<string, Snapshot>(); const at = (key: string, branch: string) => `${repoOfKey(key).toLowerCase()}:${branch}`;
-    for (const [key, { snapshot: s }] of new Map([...this.last, ...result])) if (s?.headBranch) { const k = at(key, s.headBranch); if (s.state === "OPEN" || !byHead.has(k)) byHead.set(k, s); }
+    // The read on record wins over this tick's: `remember` keeps a newer one when an older read lands late.
+    const known = new Map<string, Snapshot>();
+    for (const [key, { snapshot: s }] of [...result, ...this.last]) if (s) known.set(key.toLowerCase(), s);
+    const below = (key: string, s: Snapshot) => s.basePr ? known.get(prKeyOf(repoOfKey(key), s.basePr).toLowerCase()) : undefined;
     const word: Record<string, Review> = { APPROVED: "approved", CHANGES_REQUESTED: "changes", REVIEW_REQUIRED: "required", "": "none" };
     // Each branch's landing PR once, so a long stack is one pass (invariant a-check-costs-linear-in-its-workspace).
     const roots = new Map<Snapshot, Review | null>();
     const rootOf = (key: string, s: Snapshot): Review | null => {
       const path: Snapshot[] = []; let q: Snapshot | undefined = s;
-      while (q?.baseIsPr && !roots.has(q) && !path.includes(q)) { path.push(q); q = byHead.get(at(key, q.base)); }
+      while (q?.baseIsPr && !roots.has(q) && !path.includes(q)) { path.push(q); q = below(key, q); }
       const root = !q ? null : roots.has(q) ? roots.get(q)! : q.baseIsPr ? null : word[q.reviewDecision] ?? null;
       for (const p of path) roots.set(p, root);
       return root;
@@ -958,8 +960,9 @@ export class Github {
           if (broken.has("defaultBranchRef")) throw new Error("Default branch unavailable");
           const cut = await this.readRest(repo, group.flatMap((p, i) => { const data = repository[`p${i}`]; return data?.state === "OPEN" && !broken.has(`p${i}`) ? [{ p, data }] : []; }));
           const trunk: string = repository.defaultBranchRef.name;
-          const stacked = (data: Node) => data.baseRefName !== trunk &&
-            data.baseRef?.associatedPullRequests?.nodes.some((parent: Node) => parent.state === "OPEN" && parent.number !== data.number && parent.headRefName === data.baseRefName && parent.headRepository?.nameWithOwner?.toLowerCase() === repo.toLowerCase());
+          const parentOf = (data: Node): Node | undefined => data.baseRefName === trunk ? undefined :
+            data.baseRef?.associatedPullRequests?.nodes.find((parent: Node) => parent.state === "OPEN" && parent.number !== data.number && parent.headRefName === data.baseRefName && parent.headRepository?.nameWithOwner?.toLowerCase() === repo.toLowerCase());
+          const stacked = (data: Node) => !!parentOf(data);
           // Ruleset checks: inline from GraphQL's Ref.rules; REST only for a branch whose rules didn't come back whole.
           const trunkRules = rulesBroken.has("defaultBranchRef") ? null : ruleChecks(repository.defaultBranchRef);
           const rules = new Map<string, Promise<string[]>>();
@@ -988,10 +991,15 @@ export class Github {
             snapshot.queue = queue;
             if (!data.files) { const kept = keptFiles(p.snapshot, data); if (kept) snapshot.files = kept; }
             // Whether the base is another open PR's branch: a stack may land on a base no PR owns (invariant 419).
-            if (data.baseRefName !== trunk && data.baseRef?.associatedPullRequests) snapshot.baseIsPr = !!stacked(data);
+            if (data.baseRefName !== trunk && data.baseRef?.associatedPullRequests) snapshot.baseIsPr = stacked(data);
+            if (snapshot.baseIsPr) snapshot.basePr = parentOf(data)!.number;
             if (snapshot.baseIsPr && !snapshot.reviewDecision) {
-              const said = (data.latestReviews?.nodes ?? []).filter((r: Node) => r.author?.login !== data.author?.login).map((r: Node) => r.state);
-              snapshot.approvedByAnyone = said.includes("APPROVED") && !said.includes("CHANGES_REQUESTED");
+              // Somebody asked again counts as waiting, as on the page (invariant 399); GitHub leaves them out of latestReviews too.
+              const again = new Set((data.reviewRequests?.nodes ?? []).flatMap((r: Node) => r.requestedReviewer?.login ?? []));
+              const said = (data.latestReviews?.nodes ?? []).filter((r: Node) => r.author?.login !== data.author?.login && !again.has(r.author?.login)).map((r: Node) => r.state);
+              // With more reviews than one page, only a request for changes settles it: the rest may hold one, or an approval.
+              if (said.includes("CHANGES_REQUESTED")) snapshot.approvedByAnyone = false;
+              else if (!data.latestReviews?.pageInfo?.hasNextPage) snapshot.approvedByAnyone = said.includes("APPROVED");
             }
             // Or a merged PR's branch, which a merge must never land in (invariant 1014).
             if (open && !snapshot.baseIsPr) { const dead = mergedBase(data, trunk); if (dead) snapshot.baseMerged = dead; }
