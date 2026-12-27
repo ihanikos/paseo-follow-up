@@ -134,7 +134,7 @@ export const statusOnly = (q: RepoQueue | null | undefined): boolean => q?.kind 
 export const joinsByLabel = (q: RepoQueue | null | undefined): q is RepoQueue & { label: string } => (q?.kind === "label" || q?.kind === "graphite") && !!q.label;
 /** The labels one click puts on: the queue's, and with `fast` the one that jumps the line. Taking it out takes both off. */
 export const joinLabels = (q: RepoQueue & { label: string }, fast = false): string[] => fast && q.fast ? [q.label, q.fast] : [q.label];
-/** One of these labels joins or jumps this queue, so putting it on is a merge (invariants 1234, 1470). */
+/** One of these labels joins or jumps this queue, so putting it on is a merge (invariants 1234, 1468). */
 export const queueLabelIn = (q: RepoQueue | null | undefined, labels: readonly string[]): boolean => joinsByLabel(q) && joinLabels(q, true).some(l => hasLabel(labels, l));
 /** GitHub calls a PR blocked there whatever its state (only the app may push to main), so blocked says nothing about the PR. */
 export const blockedByDesign = (q: RepoQueue | null | undefined): boolean => q?.kind === "label" || q?.kind === "other";

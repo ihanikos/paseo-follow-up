@@ -164,7 +164,7 @@ export function ReviewerSettings({ theme, compact = false }: { theme: Theme; com
  * The author is listed but can't be picked. The + beside Labels and Assignees opens the same picker (`kind`).
  */
 export function ReviewerPicker({ repo, author, theme, compact, busy, onCancel, onRequest, suggested, kind = "reviewers", taken = [] }: {
-  /** What it picks: labels and assignees have no saved list, so nothing to remember (invariant 1470). */ kind?: AddKind; /** Already on the PR: not offered. */ taken?: readonly string[];
+  /** What it picks: labels and assignees have no saved list, so nothing to remember (invariant 1468). */ kind?: AddKind; /** Already on the PR: not offered. */ taken?: readonly string[];
   repo: string; author: string | null; theme: Theme; compact: boolean; busy: boolean;
   /** Whom Follow-up suggests when the repository has no saved list (`askedFor`, the page's `reviewerPreset`): checked at the start. */
   suggested?: readonly ReviewerEntry[];

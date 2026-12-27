@@ -1205,7 +1205,7 @@ export class PrInbox {
         this.put(r.key, batch, { batch, action, state: out.state, result: out.result, at: this.now(), ...(out.state === "submitted" && out.merge === "queued" ? { queued: true } : {}), ...(out.state === "submitted" && out.merge === "requested" ? { requested: true } : {}), ...(undo ? { undo: true } : {}), ...(addsNames(action) && out.state === "submitted" && who.length ? { reviewers: who } : {}) });
         results.push({ key: r.key, state: out.state, result: out.result, ...(addsNames(action) && out.state === "submitted" && who.length ? { reviewers: who } : {}), ...(undo ? { undo: true } : {}) });
         const slot = writeSlot(action, who);
-        // The pane's kept read is right at once, whatever GitHub's search still says (invariant 1470). The answer has
+        // The pane's kept read is right at once, whatever GitHub's search still says (invariant 1468). The answer has
         // logins only: the author's name is known, for the most common case, the developer on their own PR.
         const author = inbox.rows.get(r.key)?.pr.author;
         const pane = tagsPr(action) && !action.endsWith("_labels") && out.state === "submitted" ? this.details.get(r.key) : undefined;

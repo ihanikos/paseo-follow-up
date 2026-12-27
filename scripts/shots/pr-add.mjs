@@ -1,4 +1,4 @@
-// --only pr-add: the + beside Reviewers, Labels and Assignees on a PR's page (invariant 1470). At 2560 (dark and light) and
+// --only pr-add: the + beside Reviewers, Labels and Assignees on a PR's page (invariant 1468). At 2560 (dark and light) and
 // 1440 the three blocks at rest, each picker open, what a press adds with its Undo, and Undo; on a phone the folded lines
 // with the labels picker open. `--pr-add-before` shoots only the facts at rest (the base's renders) and checks nothing.
 import * as fs from "node:fs/promises";

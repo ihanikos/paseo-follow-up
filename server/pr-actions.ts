@@ -401,7 +401,7 @@ export class PrActions {
           return { state: "submitted" as const, result: `Took back the review request${logins.length > 1 ? "s" : ""} on ${refOf(target.repo, target.number)}.` };
         }
         case "add_labels": case "remove_labels": {
-          // The + beside Labels and its Undo (invariant 1470). A queue's label is a merge, so it is refused here too, read fresh.
+          // The + beside Labels and its Undo (invariant 1468). A queue's label is a merge, so it is refused here too, read fresh.
           if (!gh.setLabels) throw new Error("Labels aren't available here.");
           if (!logins?.length) throw new Error("Name the labels.");
           if (queueLabelIn(prQueue(s), logins)) throw new Error(english("prs.add.queueLabel"));

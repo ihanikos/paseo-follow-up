@@ -739,7 +739,7 @@ export function Facts({ ctx, row, state, compact, folded, detail }: { ctx: Facts
   </View>;
 }
 
-/** Whether the + shows beside Labels and Assignees: a PR on the list, in a GitHub repository the developer may write to (invariant 1470). */
+/** Whether the + shows beside Labels and Assignees: a PR on the list, in a GitHub repository the developer may write to (invariant 1468). */
 const canTag = (ctx: FactsCtx, row: Row) => !ctx.readOnly && !!ctx.inbox?.rows.has(row.key) && refuseWhy("add_labels", row) === null;
 /** The page's one open picker (`picking`): a PR's key for its reviewers, with the kind after it for the others. */
 const pickOf = (key: string, kind: string) => kind === "reviewers" ? key : `${key} ${kind}`;

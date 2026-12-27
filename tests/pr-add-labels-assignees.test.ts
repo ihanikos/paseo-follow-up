@@ -1,4 +1,4 @@
-// The + beside Reviewers, Labels and Assignees (invariant 1470): one picker, one path (follow.pr-batch), an Undo that
+// The + beside Reviewers, Labels and Assignees (invariant 1468): one picker, one path (follow.pr-batch), an Undo that
 // takes back exactly what was added, and the same reach for agents (pr_batch).
 // Invented data only: people, repositories, numbers and labels are made up.
 import { test } from "node:test";

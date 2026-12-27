@@ -153,7 +153,7 @@ export type Action = "approve" | "open" | "merge" | "add_reviewers" | "auto_merg
   | "set_queue"
   /** The Undo runs: each reads as its own pending and done words on the row (a-click-draws-in-its-frame), never nothing. */
   | "draft" | "auto_merge_off" | "remove_reviewers" | "unretarget" | "unapprove"
-  /** The + beside Labels and Assignees (invariant 1470), and its Undo. */
+  /** The + beside Labels and Assignees (invariant 1468), and its Undo. */
   | "add_labels" | "remove_labels" | "add_assignees" | "remove_assignees";
 /**
  * pr_batch's actions; `draft`, `auto_merge_off` and `remove_reviewers` are also the Undo of Ready for review, Auto-merge
@@ -165,7 +165,7 @@ export const isUndoAction = (a: Action) => a === "draft" || a === "auto_merge_of
 export const BATCH_KEYS_MAX = 100;
 export const BATCH_ACTIONS = ["merge", "approve", "auto_merge", "ready", "add_reviewers", "draft", "auto_merge_off", "remove_reviewers", "send_fix", "unapprove", "rerun_checks", "dequeue", "fast_track", "retarget", "unretarget", "add_labels", "remove_labels", "add_assignees", "remove_assignees"] as const;
 export type BatchKind = typeof BATCH_ACTIONS[number];
-/** What the + adds to (invariant 1470): one picker, one path. Their actions take names (`reviewers`): logins, or labels. */
+/** What the + adds to (invariant 1468): one picker, one path. Their actions take names (`reviewers`): logins, or labels. */
 export type AddKind = "reviewers" | "labels" | "assignees";
 /** The actions on a PR's labels and assignees: they need write access, whoever's PR it is. */
 export const tagsPr = (a: string) => /_(labels|assignees)$/.test(a);
@@ -1015,7 +1015,7 @@ export function outcomeWord(o: Outcome): { text: string; tone: Tone; running: bo
 /**
  * Whether a done outcome has nothing left to say (invariant 1234): the PR joined its queue, and the row now reads as
  * queued, so the queue's own line, its link and the row's button show instead of "Added to merge queue". A label or
- * an assignee changes nothing the row asks for, so its own button is back at once (invariant 1470).
+ * an assignee changes nothing the row asks for, so its own button is back at once (invariant 1468).
  */
 export const outcomeOver = (o: Outcome, row: Pick<Row, "section" | "word"> | undefined): boolean =>
   o.phase === "done" && (tagsPr(o.action) || (o.action === "merge" && !!o.queued || o.action === "fast_track") && row?.section === "merging" && !!row.word.queue);

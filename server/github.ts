@@ -445,13 +445,13 @@ export class Github {
       if (add || !/label does not exist/i.test(error instanceof Error ? error.message : "")) throw error;
     } finally { forget(); }
   }
-  /** Labels on or off a PR (the + beside Labels, invariant 1470): the same request as a queue's, each checked to exist first. */
+  /** Labels on or off a PR (the + beside Labels, invariant 1468): the same request as a queue's, each checked to exist first. */
   async setLabels(pr: Pick<Pr, "repo" | "number">, labels: readonly string[], add: boolean): Promise<void> {
     if (add) return this.queueLabel(pr, labels[0]!, true, labels.slice(1), PLAIN_LABEL);
     for (const l of labels) await this.queueLabel(pr, l, false, [], PLAIN_LABEL);
   }
   /**
-   * Assign people, or take them off (invariant 1470). Answers who changed: GitHub leaves out anyone it can't assign
+   * Assign people, or take them off (invariant 1468). Answers who changed: GitHub leaves out anyone it can't assign
    * without an error, so its own answer is read, and someone assigned before isn't Undo's to take off.
    */
   async setAssignees(pr: Pick<Pr, "repo" | "number">, logins: readonly string[], add: boolean): Promise<string[]> {
