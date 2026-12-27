@@ -167,10 +167,12 @@ async function deliver(from: AssistantCopy, items: readonly Queued[], copies: re
     const owner = copies.find(c => c.hostId === item.hostId && c.online && c !== from);
     if (!owner) continue;
     if (item.dispatch) {
+      // Not known whether that host takes the item's id: an older one doesn't, and only its own facts say so. It waits for them.
+      const facts = shared().facts.get(item.hostId)?.facts;
+      if (!facts) continue;
       // Said before it goes: when no answer comes back, the wait for one never counts as "it didn't start".
       if (!await call(from)(fleetOutboxAckRpc, { delivered: [], trying: [item.id] }).then(() => true, () => false)) continue;
-      const once = shared().facts.get(item.hostId)?.facts?.startsOnce;
-      const ok = await call(owner)(dispatchRpc, once ? { ...item.dispatch, handed: item.id } : item.dispatch).then(() => true, (e: unknown) => { failed.push({ id: item.id, error: reason(e) }); return false; });
+      const ok = await call(owner)(dispatchRpc, facts.startsOnce ? { ...item.dispatch, handed: item.id } : item.dispatch).then(() => true, (e: unknown) => { failed.push({ id: item.id, error: reason(e) }); return false; });
       if (ok) await call(from)(fleetOutboxAckRpc, { delivered: [item.id] }).catch(() => undefined);
       continue;
     }

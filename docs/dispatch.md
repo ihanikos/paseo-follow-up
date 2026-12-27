@@ -323,7 +323,7 @@ outbox. The app's courier (`runCourier`, invariant 478) starts it through that h
 time the app is open with both online, acking it at once. The item's own id goes along (`handed`) to a host whose facts say
 it takes one (`startsOnce`), and that host records the start under it: when the ack gets lost, or two devices hand the
 item over at the same moment, the first record stands and nothing more starts, whatever Dispatch would refuse by then.
-An older host takes no id and can still start it twice. This host's own queue rides on `follow.fleet-rows-out`.
+One it refused stays refused (`refused` in `dispatch.json`). While that host's facts can't be read the item waits. An older host takes no id and can still start it twice. This host's own queue rides on `follow.fleet-rows-out`.
 Pasted images never queue. An unknown host is refused with the hosts, and nothing starts.
 
 ## Agent tools

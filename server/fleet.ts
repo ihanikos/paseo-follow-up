@@ -50,7 +50,9 @@ export class FleetStore {
       try { this.rows = rowsSchema.parse(JSON.parse(await readFile(this.rowsPath, "utf8"))).hosts as HostRows[]; } catch { this.rows = []; }
     })();
   }
-  private save() { const value = this.file; this.writing = this.writing.then(() => atomic(this.path, value)).catch(error => console.warn(`[follow-up] fleet.json: ${String((error as Error)?.message ?? error)}`)); }
+  /** The last write of fleet.json failed, so the file is behind. */
+  private behind = false;
+  private save() { const value = this.file; this.writing = this.writing.then(() => atomic(this.path, value)).then(() => { this.behind = false; }, error => { this.behind = true; console.warn(`[follow-up] fleet.json: ${String((error as Error)?.message ?? error)}`); }); }
   private saveRows() { const value = { version: 1 as const, hosts: this.rows }; this.writing = this.writing.then(() => atomic(this.rowsPath, value)).catch(() => undefined); }
   private async ended(items: readonly OutboxItem[], end: (item: OutboxItem) => OutboxEnd): Promise<void> {
     if (!this.onEnd || !items.length) return;
@@ -149,9 +151,10 @@ export class FleetStore {
     if (trying.length) {
       // It ended meanwhile, so what it used up may count again: a device that still holds it must not start it.
       if (!trying.every(id => this.file.outbox.some(i => i.id === id))) throw new Error("This left the queue meanwhile, so it doesn't go out any more.");
-      if (this.file.outbox.some(i => trying.includes(i.id) && !i.tried)) { this.file = { ...this.file, outbox: this.file.outbox.map(i => trying.includes(i.id) ? { ...i, tried: true } : i) }; this.save(); }
+      if (this.behind || this.file.outbox.some(i => trying.includes(i.id) && !i.tried)) { this.file = { ...this.file, outbox: this.file.outbox.map(i => trying.includes(i.id) ? { ...i, tried: true } : i) }; this.save(); }
       // Also when another device said so first: its write may still be on its way.
       await this.flush();
+      if (this.behind) throw new Error("This host couldn't save that it hands this over, so it doesn't go out now.");
     }
     const gone = new Set([...delivered, ...failed.map(f => f.id)]);
     if (!gone.size) return;

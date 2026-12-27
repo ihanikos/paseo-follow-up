@@ -163,8 +163,8 @@ export const paseoUnreachable = (error: unknown) => PASEO_DOWN.test(error instan
 const errorLine = (error: unknown) => (error instanceof Error ? error.message : String(error)).split("\n")[0].slice(0, 300);
 
 type Started = { dispatchId: string; record: DispatchRecord; /** Null for a start that was recorded before. */ plan: DispatchPlan | null };
-/** Hand-overs from another host whose answer is kept for a second one. */
-const HANDED_KEPT = 200;
+/** Refused hand-overs from another host that are remembered; one waits there for a day at most. */
+const REFUSED_KEPT = 200;
 export class DispatchService {
   private running = new Map<string, Promise<void>>();
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -319,13 +319,20 @@ export class DispatchService {
     // answer, hears what became of the first: checked again, it could be refused while the first one starts.
     const before = this.handed.get(id);
     if (before) return before;
-    const answer = this.startOnce(input, actor, checkMs);
+    const answer = (async () => {
+      const no = (await this.record(id)) ? null : (await this.d.store.read()).refused?.[id];
+      if (no) throw new Refused(no);
+      return this.startOnce(input, actor, checkMs).catch(async error => {
+        // Kept before it is said: what it used up is given back on it, so a later hand-over must not start it. Not kept, and
+        // nobody hears that nothing started.
+        if (error instanceof Refused) await this.d.store.mutate(f => { f.refused = Object.fromEntries([...Object.entries(f.refused ?? {}), [id, clipText(error.message, 500)]].slice(-REFUSED_KEPT)); });
+        throw error;
+      });
+    })().finally(() => this.handed.delete(id));
     this.handed.set(id, answer);
-    // Its record answers from here on. A refusal stays: what it used up was given back on it. After any other error nobody knows.
-    answer.then(() => this.handed.delete(id), error => { if (!(error instanceof Refused)) this.handed.delete(id); });
-    if (this.handed.size > HANDED_KEPT) this.handed.delete(this.handed.keys().next().value!);
     return answer;
   }
+  /** The hand-overs being checked now. */
   private handed = new Map<string, Promise<Started>>();
   private async startOnce(input: DispatchInput & { expectHash?: string }, actor: Actor, checkMs?: number): Promise<Started> {
     // First of all: what would refuse it now (Dispatch turned off, its project gone) says nothing about one that started.

@@ -630,6 +630,8 @@ export const dispatchFileSchema = lazySchema(() => z.object({
   noTeam: z.enum(["last", "ask"]),
   lastProjectId: z.string().max(200).nullable(),
   records: z.record(z.string().max(80), dispatchRecordSchema),
+  /** Hand-overs from another host that were refused, by their id, and why (a-queued-start-starts-once). */
+  refused: z.record(z.string().max(80), z.string().max(500)).optional(),
 }));
 export type DispatchFile = z.infer<typeof dispatchFileSchema>;
 export const emptyDispatchFile = (): DispatchFile => ({ version: 1, actions: null, rules: {}, bases: {}, noTeam: "last", lastProjectId: null, records: {} });
