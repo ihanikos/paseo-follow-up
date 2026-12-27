@@ -76,10 +76,23 @@ export type RpcTool = {
   guard?: (args: Record<string, any>, caller: string) => string | null;
   /** A read's answer as the agent gets it, from the RPC's answer and the tool's arguments (bounding a list that grows). */
   view?: (out: any, args: Record<string, any>) => unknown;
+  /** What an agent never gets, taken out of every answer: the read, the dry run's `before` and the confirm's result. */
+  seen?: (out: any) => unknown;
   /** Its RPC does one thing once however often it runs with one input (a reply id): a failed confirm keeps its plan, so the same planId tries again. */
   again?: true;
   /** Arguments that are secrets (a row's field value): the dry run shows them as "(hidden)", never their text. */
   hidden?: readonly string[];
+};
+
+/**
+ * Whom a line answers is set by a person in Settings (a-person-sets-who-a-line-answers): an agent hears that a one-time
+ * code is open and where it shows, never the code or the link with it.
+ */
+const lineSeen = (name: "Telegram" | "Slack") => (out: any) => {
+  if (!out || typeof out !== "object") return out;
+  const { pairing: _pairing, code, ...rest } = out;
+  return { ...rest, code: code ? { state: code.state, left: code.left } : null,
+    ...(code ? { next: `${code.state === "open" ? "A one-time code is open" : "The one-time code no longer works; a new one is a press away"}. Only the developer sees it, in Follow-up's Settings → Connections → ${name}: whoever sends it is the one the line answers.` } : {}) };
 };
 
 /** pr_review's arguments as the pane's request: an agent's quote is the words alone (the server finds their place). */
@@ -294,16 +307,16 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "send_to_paseo_status", rpc: "follow.send-to-paseo", kind: "read", input: z.strictObject({ fresh: z.boolean().optional() }) },
   { name: "set_up_send_to_paseo", rpc: "follow.set-up-send-to-paseo", kind: "planned", before: { rpc: "follow.send-to-paseo", input: () => ({}) },
     input: z.strictObject({ action: z.enum(["install", "turn-on"]).optional(), ...confirm }) },
-  // The Telegram channel (docs/channels.md): the bot from an attached secret's file, pairing, disconnect. Never the token.
-  { name: "telegram_status", rpc: "follow.telegram-status", kind: "read", input: none },
-  { name: "telegram_act", rpc: "follow.telegram-act", kind: "planned", before: { rpc: "follow.telegram-status" },
-    input: z.strictObject({ action: z.enum(["connect", "pair", "unpair", "disconnect", "redaction", "reactions", "questions"]).optional(), secret_file: z.string().trim().min(1).max(4096).optional(), who: z.string().trim().min(1).max(80).optional(), enable_redaction: z.boolean().optional(), enable_reactions: z.boolean().optional(), enable_questions: z.boolean().optional(), rules: z.array(redactionRuleSchema).max(REDACTION_RULES_MAX).optional(), ...confirm }) },
+  // The Telegram channel (docs/channels.md): the bot from an attached secret's file, unpairing, disconnect. Never the token or a code.
+  { name: "telegram_status", rpc: "follow.telegram-status", kind: "read", input: none, seen: lineSeen("Telegram") },
+  { name: "telegram_act", rpc: "follow.telegram-act", kind: "planned", before: { rpc: "follow.telegram-status" }, seen: lineSeen("Telegram"),
+    input: z.strictObject({ action: z.enum(["connect", "unpair", "disconnect", "redaction", "reactions", "questions"]).optional(), secret_file: z.string().trim().min(1).max(4096).optional(), who: z.string().trim().min(1).max(80).optional(), enable_redaction: z.boolean().optional(), enable_reactions: z.boolean().optional(), enable_questions: z.boolean().optional(), rules: z.array(redactionRuleSchema).max(REDACTION_RULES_MAX).optional(), ...confirm }) },
   // An agent's message to the developer, text and images (audited like every write; once per key, so a retry never sends twice).
   { name: "telegram_send", rpc: "follow.telegram-send", kind: "write", input: telegramSendInputSchema },
-  // The Slack channel (docs/channels.md#slack): two tokens from request_secrets' files, the one member, disconnect.
-  { name: "slack_status", rpc: "follow.slack-status", kind: "read", input: none },
-  { name: "slack_act", rpc: "follow.slack-act", kind: "planned", before: { rpc: "follow.slack-status" },
-    input: z.strictObject({ action: z.enum(["connect", "user", "name", "code", "disconnect"]).optional(), app_token_file: z.string().trim().min(1).max(4096).optional(), bot_token_file: z.string().trim().min(1).max(4096).optional(), user: z.string().trim().min(1).max(40).optional(), name: z.string().max(200).optional(), ...confirm }) },
+  // The Slack channel (docs/channels.md#slack): two tokens from request_secrets' files, the name, disconnect. Never a token or a code.
+  { name: "slack_status", rpc: "follow.slack-status", kind: "read", input: none, seen: lineSeen("Slack") },
+  { name: "slack_act", rpc: "follow.slack-act", kind: "planned", before: { rpc: "follow.slack-status" }, seen: lineSeen("Slack"),
+    input: z.strictObject({ action: z.enum(["connect", "name", "disconnect"]).optional(), app_token_file: z.string().trim().min(1).max(4096).optional(), bot_token_file: z.string().trim().min(1).max(4096).optional(), name: z.string().max(200).optional(), ...confirm }) },
   { name: "slack_send", rpc: "follow.slack-send", kind: "write", input: slackSendInputSchema },
   // Works well with: setup's last step and Settings -> Connections (shared/works-well.ts)
   { name: "recommended_plugins", rpc: "follow.works-well", kind: "read", input: z.strictObject({ fresh: z.boolean().optional() }) },
@@ -388,10 +401,10 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.recover": { tools: ["run_recovery"] },
   // Settings -> Connections → Telegram: the card's buttons are the tools the Assistant uses.
   "follow.telegram-status": { tools: ["telegram_status"] },
-  "follow.telegram-act": { tools: ["telegram_act"] },
+  "follow.telegram-act": { tools: ["telegram_act"], note: "Without pair: a person sets whom the line answers, in Settings (a-person-sets-who-a-line-answers)." },
   // Settings -> Connections → Slack: the status line and Connect/member/Disconnect are the same tools the Assistant uses.
   "follow.slack-status": { tools: ["slack_status"] },
-  "follow.slack-act": { tools: ["slack_act"] },
+  "follow.slack-act": { tools: ["slack_act"], note: "Without user, code and connect's user: a person sets whom the line answers, in Settings (a-person-sets-who-a-line-answers)." },
   "follow.refresh": { tools: ["refresh"] },
   "follow.request-reviewers": { tools: ["add_reviewers"] },
   "follow.rerun-checks": { tools: ["rerun_checks"] },

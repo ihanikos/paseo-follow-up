@@ -167,7 +167,6 @@ export const FIELD_PLACE: Record<string, string | string[] | { none: string }> =
   "routing.urgentWithinWorkdays": { none: "how soon counts as urgent: agents tune it" },
   "slack_act.app_token_file": "brief.slack",
   "slack_act.bot_token_file": "brief.slack",
-  "slack_act.user": "brief.slack",
   "slack_act.name": "brief.slack",
   "telegram_act.secret_file": "brief.telegram",
   "telegram_act.who": "brief.telegram",

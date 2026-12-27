@@ -279,6 +279,7 @@ export class TelegramChannel {
     try { me = await this.api(token).getMe(); } catch (error) { throw new Error(`Telegram didn't accept that token: ${redact(String((error as Error)?.message ?? error), token)}`); }
     if (!me.is_bot || !me.username) throw new Error("That token isn't a bot's. Make one with @BotFather and attach its token.");
     if (!await this.keep(token, me, check)) throw new Error(tokenText.overtaken.problem);
+    await this.firstCode(check);
     return this.status();
   }
 
@@ -322,12 +323,15 @@ export class TelegramChannel {
       return worthRetry(error) ? { ok: false, retry: true, ...tokenText.unreachable } : { ok: false, retry: false, ...tokenText.refused };
     }
     if (!me.is_bot || !me.username) return { ok: false, retry: false, ...tokenText.refused };
-    if (await this.keep(token, me, check)) {
-      const p = await this.read();
-      if (!p.paired.length && !(this.shown && this.codeOpen(p))) await this.newCode(check);
-    }
+    if (await this.keep(token, me, check)) await this.firstCode(check);
     if (this.settled !== check) return { ok: false, retry: false, ...tokenText.overtaken };
     return { ok: true, retry: false, problem: null, fix: null };
+  }
+
+  /** With nobody paired yet the one-time code opens by itself, so the card in Settings shows its next step. */
+  private async firstCode(check: number): Promise<void> {
+    const p = await this.read();
+    if (!p.paired.length && !(this.shown && this.codeOpen(p))) await this.newCode(check);
   }
 
   /** Delete the kept token and forget pairing; the poller stops. */
