@@ -6,6 +6,7 @@ import { OTHER, questionText, replacedBy } from "../shared/questions";
 import { clipText } from "../shared/clip-text";
 import { linkify, type TextRun } from "../shared/links";
 import { askPrs } from "../shared/presentation";
+import { startLines } from "./held-plans";
 import { botText } from "./telegram-text";
 import type { OutPicture } from "./telegram-pictures";
 
@@ -33,6 +34,8 @@ export type DecisionQuestion = {
   text?: string;
   /** What it points at; a card's pictures go with it (`pictures`). */
   links?: readonly { card?: string; url?: string; label?: string }[];
+  /** The starts its options run (a-press-runs-its-plan): said in the message. */
+  plans?: unknown[];
 };
 
 /**
@@ -51,6 +54,7 @@ export type DecisionText = {
   decisionSent: (letter: string, label: string) => string;
   decisionAlready: string;
   decisionClosed: string;
+  decisionFailed: string;
   escaped: (text: string) => string;
   /** The line over one that goes here because the Assistant is still out. */
   straight: (name: string) => string;
@@ -175,7 +179,7 @@ export class TelegramDecisions<C extends number | string = number> {
       const known = askPrs(this.o.prs ? await this.o.prs(workspaceId).catch(() => []) : [], q.links ?? []);
       const links = questionText(q.question, q.links ?? [], false, known.changes).below.flatMap(l => l.url ? [{ url: l.url, label: l.label?.trim() || l.url }] : []);
       const name = await this.o.name(workspaceId);
-      const text = (marked ? `${this.text.straight(name)}\n` : "") + this.text.decision(name, { title: q.title, question: q.question, options, recommend: q.recommend ?? null, cards, asked: linkify(q.question, known), links });
+      const text = (marked ? `${this.text.straight(name)}\n` : "") + this.text.decision(name, { title: q.title, question: q.question, options, recommend: q.recommend ?? null, cards, asked: [...linkify(q.question, known), ...startLines(q).map(l => ({ text: `\n\n${l}` }))], links });
       const buttons = options.map(o => [{ text: this.text.decisionButton(o, q.recommend), data: `qa:${token}:${o.letter}` }]);
       const messageId = await this.withAlbum(album.pictures, with_ => this.o.send(route, text, key, agentId, buttons, with_));
       if (messageId === null) return "refused";
@@ -239,6 +243,8 @@ export class TelegramDecisions<C extends number | string = number> {
         : s.open.some(x => !x.put && x.settled === null && x.bot === route.bot && x.workspaceId === workspaceId && x.questionId === questionId) ? [`${questionId} in ${workspaceId} is on this line already, with its buttons.`] : []);
       if (gone.length) throw new Error(`Nothing was sent: ${gone.join(" ")} Send it again without ${gone.length > 1 ? "them" : "it"}.`);
       const asks = items.filter((x, i) => items.findIndex(y => y.workspaceId === x.workspaceId && y.questionId === x.questionId) === i).map(x => ({ ...x, question: x.question! }));
+      // a-press-runs-its-plan: under the Assistant's words, what a press starts, in the worker's.
+      const starts = asks.flatMap(({ question: q }, i) => startLines(q).map(l => this.text.escaped(asks.length > 1 ? `${i + 1}${l}` : l)));
       const missing: string[] = [], pictures: OutPicture[] = [];
       for (const { workspaceId, questionId, question: q } of asks) {
         missing.push(...await this.unsent(workspaceId, q), ...await this.copy(route, q, `${key}:text:${workspaceId}:${questionId}`, by));
@@ -248,7 +254,7 @@ export class TelegramDecisions<C extends number | string = number> {
         pictures.push(...album.pictures);
       }
       const now = this.now();
-      const words = [text.trim(), ...(missing.length ? [missing.map(m => this.text.escaped(`In Paseo: ${m}`)).join("\n")] : []), ""].join("\n\n");
+      const words = [text.trim(), ...starts, ...(missing.length ? [missing.map(m => this.text.escaped(`In Paseo: ${m}`)).join("\n")] : []), ""].join("\n\n");
       const open = asks.map(({ workspaceId, questionId, question: q }): Open<C> => ({
         token: handle(key, workspaceId, questionId),
         chatId: route.chatId, bot: route.bot, messageId: route.chatId, workspaceId, questionId, agentId: by, text: words,
@@ -385,7 +391,8 @@ export class TelegramDecisions<C extends number | string = number> {
       try { await this.o.answer(x.workspaceId, x.questionId, letter, words); } catch (error) {
         // Answered or closed in Paseo a moment ago: the store's change updates the message.
         this.o.log?.(`${this.line}: a decision's answer wasn't taken: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
-        return this.text.decisionAlready;
+        const because = String((error as Error)?.message ?? error);
+        return /already answered/.test(because) ? this.text.decisionAlready : /withdrawn|dismissed|was closed/.test(because) ? this.text.decisionClosed : this.text.decisionFailed;
       }
       // The Assistant may have put it again in a later message: both say it, and neither keeps its buttons.
       const same = s.open.filter(y => y.settled === null && y.put && y.bot === x.bot && y.workspaceId === x.workspaceId && y.questionId === x.questionId);

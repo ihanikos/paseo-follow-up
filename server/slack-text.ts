@@ -79,6 +79,8 @@ export const slackText = {
   decisionSent: (letter: string, label: string) => `Sent: ${letter}. ${label}`.slice(0, 190),
   decisionAlready: "Already answered.",
   decisionClosed: "That question is closed.",
+  /** The answer couldn't be recorded, and nobody else gave one. */
+  decisionFailed: "That didn't go through, so nothing was sent. Try again, or answer it in Paseo.",
   decisionWhich: (open: number) => `${open === 2 ? "Two" : open} decisions are open here. Tap the option you mean on the one you're answering.`,
   decisionChanged: "That question has changed since. Tap the option you mean on the new one.",
   decisionNoSuchOption: (letters: readonly string[]) => `That isn't one of its options (${letters.join(", ")}). Reply with one of them, or with your own answer.`,

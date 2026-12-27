@@ -76,6 +76,20 @@ export const cardBrief = (o: { keys: readonly string[]; brief: string; task: str
   o.note && `And in the developer's words:\n${quote(o.note)}`].filter(Boolean).join("\n");
 const startBackground = (plans: readonly Pick<HeldPlan, "view">[]) => plans.map(p => p.view.brief).filter(Boolean).join("\n\n");
 
+/**
+ * What each option that starts work starts, for a chat line: its buttons are cut short and the message above them can be
+ * the Assistant's own. A long brief is cut there, and says that the card has the rest.
+ */
+export function startLines(q: { plans?: unknown[]; options: readonly { letter: string }[] }): string[] {
+  const plans = plansOf(q).filter(p => p.state === "held");
+  return q.options.flatMap(o => {
+    const of = plans.filter(p => p.letter === o.letter);
+    if (!of.length) return [];
+    const more = startBackground(of), cut = clipText(more, 700);
+    return [`${o.letter}. ${startLabel(of)}. ${startConsequence(of)}${more ? `\n${cut}${cut === more ? "" : "\nThe rest is on its card in Paseo."}` : ""}`];
+  });
+}
+
 type Option = { label: string; consequence?: string; approves?: string[]; plans?: FrozenPlan[] };
 type Decision = { question: string; options?: Option[]; recommend?: number; background?: string };
 /**

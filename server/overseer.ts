@@ -760,7 +760,8 @@ export class Overseer {
     let p = await dispatcher.preview(full, actor), words = note;
     // Only the developer's yes is missing: a card's press gives it. What they last said was about something else.
     if (p.gate && full.note) { words = null; delete full.note; p = await dispatcher.preview(full, actor); }
-    const blockers = [...p.blockers];
+    // The card asks for the go-ahead, so the gate's own advice to ask in words goes.
+    const blockers = p.blockers.map(b => b === p.gate && p.blockers.length === 1 ? b.replace(/ If they (?:haven't asked|want more), ask once.*$/, "").replace(/; otherwise answer them.*$/, ".") : b);
     const origin = args.pr === false ? await this.relayOrigin(paseo, s.agentId!, args.task ?? "") : null;
     if (wanted && !project) blockers.unshift(`No project "${args.project}".`);
     const plan = { title: p.title, branch: p.branch, base: p.base?.name ?? null, project: p.where.projectName, ...(p.agent ? { agent: p.agent } : {}), firstMessage: p.instructions };
