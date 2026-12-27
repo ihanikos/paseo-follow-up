@@ -25,7 +25,7 @@ import { changeNoun, forgeOf } from "../shared/forge";
 import { bodyMarkdown } from "../shared/pr-inbox";
 import { commentKey } from "../shared/prs-keys";
 import {
-  EVENT_LABEL, QUOTE_MAX, composeKey, restoreAct, REVIEW_EVENTS, blockOfImage, blockOfThread, descriptionThread, startedOn, blockOfQuote, boxWhere, commentWhere, descriptionBlocks, descriptionImages, descriptionText, drawnWords, fold, locateQuote, reviewSections, quoteOf, reviewRefusal, sentWords, startEvent, submitLabel, submitShort,
+  EVENT_LABEL, QUOTE_MAX, composeKey, going, restoreAct, REVIEW_EVENTS, blockOfImage, blockOfThread, descriptionThread, startedOn, blockOfQuote, boxWhere, commentWhere, descriptionBlocks, descriptionImages, descriptionText, drawnWords, fold, locateQuote, reviewSections, quoteOf, reviewRefusal, sentWords, startEvent, submitLabel, submitShort,
   type ImageRef, type Quote, type ReviewAct, type ReviewEvent, type ReviewView,
 } from "../shared/pr-review";
 import type { PrSubject } from "../shared/pr-subject";
@@ -46,15 +46,17 @@ const hovered = (s: unknown) => !!(s as { hovered?: boolean }).hovered;
 const focused = (s: unknown) => (s as { focused?: boolean }).focused;
 export const reviewKey = (key: string) => ["follow-up", "pr-review", key] as const;
 
-/** One PR's review: the pending comments and summary (no GitHub read), and one change at a time. */
-export function useReview(s: Pick<PrSubject, "key" | "repo" | "headSha">, enabled = true) {
+/** One PR's review: the pending comments and summary (no GitHub read), and one change at a time. `home`: the computer it is on, when that is known. */
+export function useReview(s: Pick<PrSubject, "key" | "repo" | "headSha">, enabled = true, home?: (key: string) => string | undefined) {
   const read = usePrRpc(prReviewRpc); const write = usePrRpc(prReviewActRpc);
   const queryClient = useQueryClient();
+  // One held or on its way is asked about, and taken back, only where it is (a-review-stays-on-its-computer).
+  const at = () => { const v = queryClient.getQueryData<ReviewView>(reviewKey(s.key)); return home ? home(s.key) : going(v) ? v!.host : undefined; };
   // GitHub and GitLab (invariants 384, 410): one store, one review box; the server sends each its forge's way.
   const on = enabled && (forgeOf(s.repo) === "github" || forgeOf(s.repo) === "gitlab");
-  const q = useQuery({ queryKey: reviewKey(s.key), queryFn: () => read({ key: s.key }), enabled: on, staleTime: 30_000 });
+  const q = useQuery({ queryKey: reviewKey(s.key), queryFn: () => read({ key: s.key }, at()), enabled: on, staleTime: 30_000 });
   const act = async (a: Omit<ReviewAct, "key">) => {
-    const out = await write({ key: s.key, ...(s.headSha ? { head: s.headSha } : {}), ...a });
+    const out = await write({ key: s.key, ...(s.headSha ? { head: s.headSha } : {}), ...a }, at());
     queryClient.setQueryData(reviewKey(s.key), out.review);
     // The list's Submit review · N and Approve's refusal follow (invariant 385).
     void queryClient.invalidateQueries({ queryKey: PRS_KEY });

@@ -2,7 +2,7 @@ import { startTransition, useEffect, useMemo, useRef, useState, useSyncExternalS
 import { Animated, Platform, View, type LayoutChangeEvent } from "react-native";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { usePrRpc } from "./prs-fleet";
+import { HostAway, usePrHost, usePrRpc } from "./prs-fleet";
 import { Pressable, Text } from "./text";
 import { bottomInset, Button, errorText, focusRing, IconButton, SubmitScope, text, type Theme } from "./kit";
 import { floating, isLight, withAlpha, type Colors } from "./theme";
@@ -25,7 +25,7 @@ import { fileTree } from "../shared/file-tree";
 import { refOf } from "../shared/forge";
 import { UNDO_MS } from "../shared/pr-undo";
 import { ago, checksUrl, PATCHES_PER_READ, prKey, SORTS, stackLabel, type InboxPr, type PrDetail, type Row, type SortKey, type Stack } from "../shared/pr-inbox";
-import { NEW_COMMITS, reviewRefusal, type ReviewView } from "../shared/pr-review";
+import { going, NEW_COMMITS, reviewRefusal, type ReviewView } from "../shared/pr-review";
 import { again, ASK_MS, askIn, back, decide, doneCount, forward, go, heard, leftWhy, locked, nextTodo, queueOrder, SESSION_KEYS, sessionPress, settled, showsFirst, startReview, synced, undoing, undone, type Mark, type ReviewSession, type Verdict } from "../shared/review-session";
 
 /**
@@ -48,13 +48,14 @@ const WORDS = "review-session-words", HEADS = "review-session-heads", NONE: Reco
  * `told`: what the worker may have instead: what it had, then every text sent since it last confirmed one. `blind`: typed
  * before the worker's own words were read, so they are put before it, never replaced by it. `way`: a verdict given here is on
  * its way, from before it is sent until the worker said what became of it (`over`): no view saves that PR's words, all ask.
+ * `host`: the computer all of this goes to, whoever owns the PR by a later read of the list: another one's answer proves nothing.
  */
-type Mine = { text?: string; told?: string[]; blind?: boolean; way?: Way };
-/** `id`: its hold, this page's own name for it. `words`: went with it. `undo`: being taken back. `why`: nobody answered it, or no. */
-type Way = { id: string; verdict: Verdict; words: string; at: number; undo?: true; why?: string };
+type Mine = { text?: string; told?: string[]; blind?: boolean; way?: Way; host?: string };
+/** `id`: its hold, this page's own name for it. `words`: went with it. `undo`: being taken back. `why`: nobody answered it, or no. `never`: it was never sent. */
+type Way = { id: string; verdict: Verdict; words: string; at: number; undo?: true; why?: string; never?: true };
 const NO_WORDS: Record<string, Mine> = {}, readers = new Set<() => void>();
 const allMine = () => readKept(WORDS, NO_WORDS);
-const keep = (key: string, m: Mine) => { const { [key]: _, ...rest } = allMine(); writeKept(WORDS, m.text === undefined && !m.told && !m.way ? rest : { ...rest, [key]: m }, NO_WORDS); readers.forEach(f => f()); };
+const keep = (key: string, m: Mine) => { const { [key]: was, ...rest } = allMine(); writeKept(WORDS, m.text === undefined && !m.told && !m.way ? rest : { ...rest, [key]: was?.host ? { ...m, host: was.host } : m }, NO_WORDS); readers.forEach(f => f()); };
 /** What this page sent for a PR and hasn't heard back from, whichever view sent it. */
 const flights = new Map<string, Promise<unknown>>();
 /** The holds of the verdicts given here. */
@@ -66,8 +67,6 @@ const readMine = (f: () => void) => { readers.add(f); return () => { readers.del
  */
 type Turn = { current: () => void };
 const views: Turn[] = []; let active: Turn | null = null;
-/** That review waits or is on its way there, its words with it: the worker takes no others until it went or came back. */
-const going = (v: ReviewView | undefined) => v?.held?.state === "held" || v?.held?.state === "sending";
 const QUEUE_W = 288, BAR_H = 64;
 const ICON: Record<Verdict, string> = { approve: "Check", request_changes: "FileDiff", comment: "MessageSquare" };
 type Tr = ReturnType<typeof useText>;
@@ -118,13 +117,25 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   useEffect(() => { if (!at) return; const x = setTimeout(() => see.current(at), 1e3); return () => clearTimeout(x); }, [at]);
 
   const client = useQueryClient();
-  const readDetail = usePrRpc(prDetailRpc), readPatch = usePrRpc(prPatchRpc), write = usePrRpc(prReviewActRpc);
-  const ask = usePrRpc(prReviewRpc);
+  const readDetail = usePrRpc(prDetailRpc), readPatch = usePrRpc(prPatchRpc), writeAt = usePrRpc(prReviewActRpc);
+  const askAt = usePrRpc(prReviewRpc), owner = usePrHost();
+  // The newest: a retry set off while a computer was offline has to find it once it is back.
+  const calls = useRef({ askAt, writeAt, owner }); calls.current = { askAt, writeAt, owner };
+  /** The computer a PR's review is on: where what is kept here goes, else the one that last said something waits there. */
+  const home = (key: string) => { const v = client.getQueryData<ReviewView>(reviewKey(key)); return allMine()[key]?.host ?? (going(v) || v?.summary || v?.comments.length ? v!.host : undefined); };
+  const ask: typeof askAt = i => calls.current.askAt(i, home(i.key)), write: typeof writeAt = i => calls.current.writeAt(i, home(i.key));
+  /** Kept with its computer: the one whose answer the words were written on. Only those typed before any answer have none yet. */
+  const hosted = (key: string, m: Mine) => { const host = allMine()[key]?.host ?? client.getQueryData<ReviewView>(reviewKey(key))?.host ?? calls.current.owner(key); keep(key, { ...m, ...(host ? { host } : {}) }); };
   // What the worker holds. `turns`: only the answer to the last thing done to a PR counts.
   const turns = useRef(new Map<string, number>()), asks = useRef(new Map<string, { timer: ReturnType<typeof setTimeout>; tries: number }>());
   /** A save is under way. */
   const saving = useRef(new Set<string>());
   const gone = useRef(false), me: Turn = useRef(() => undefined as void);
+  /** What became of a PR's review, in this session or, once it is closed, in the one kept for the next time it opens. */
+  const sign = (f: (x: ReviewSession) => ReviewSession) => {
+    if (!gone.current) { setS(f); return; }
+    const was = readKept<Kept | null>("review-session", null); if (was) writeKept<Kept | null>("review-session", { ...f(was), savedAt: was.savedAt }, null);
+  };
   /** Whether the last thing done to a PR still is, in the newest view: only then its answer counts. */
   const still = (key: string) => { const n = turns.current.get(key); return () => active === me && turns.current.get(key) === n; };
   /** This view is used: it is the one that writes and asks from now on. */
@@ -151,7 +162,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
       // Its 8 seconds are over and others go first: asked less and less often.
       askLater(key, h.left ? Math.max(h.left, 300) : askIn(tries), h.left ? 0 : tries + 1); }
     else { drop(key); if (h?.state === "sending") askLater(key, askIn(tries), tries + 1); }
-    if (!gone.current) setS(x => heard(x, key, h, v.summary));
+    sign(x => heard(x, key, h, v.summary));
     if (h?.state !== "sent" && h?.state !== "returned") return;
     for (const queryKey of [PRS_KEY, BADGE_KEY, ["follow-up", "pr-detail", key]]) void client.invalidateQueries({ queryKey });
   };
@@ -163,13 +174,15 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const over = (key: string, went: boolean) => {
     const { way, ...m } = allMine()[key] ?? {}; if (!way) return;
     if (!went) { keep(key, m); return; }
-    const all = m.text?.trimStart(), rest = way.words && all?.startsWith(way.words) ? all.slice(way.words.length).trim() || undefined : m.text;
+    const all = m.text?.trimStart(), after = way.words && all?.startsWith(way.words) ? all.slice(way.words.length) : null;
+    // Only whole words that went are cut off: "Fix this." after "Fix this" is another text.
+    const rest = after !== null && !/^\S/.test(after) ? after.trim() || undefined : m.text;
     // A save the verdict overtook put its words there again: they are emptied.
     const text = rest ?? (known(key) && m.told?.includes(known(key)) ? "" : undefined);
     keep(key, text === undefined ? {} : { text });
   };
-  const join = (key: string, v: ReviewView) => { const m = allMine()[key]; if (m?.blind && !m.way && !going(v)) keep(key, { text: v.summary === m.text ? m.text : [v.summary, m.text].filter(Boolean).join("\n\n") }); };
-  const tell = (key: string, text: string) => { const m = allMine()[key]; keep(key, { ...m, told: [...new Set([...m?.told ?? [known(key)], text])] }); };
+  const join = (key: string, v: ReviewView) => { const m = allMine()[key]; if (m?.blind && !m.way && !going(v)) hosted(key, { text: v.summary === m.text ? m.text : [v.summary, m.text].filter(Boolean).join("\n\n") }); };
+  const tell = (key: string, text: string) => { const m = allMine()[key]; hosted(key, { ...m, told: [...new Set([...m?.told ?? [known(key)], text])] }); };
   // Back in a session: whatever was on its way when it was left has an answer by now, or is asked about again.
   me.current = () => {
     for (const k of new Set([...s.order, ...Object.keys(allMine())])) {
@@ -209,7 +222,10 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     return () => { stop = true; clearTimeout(later); };
   }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const { review, failed: noRead } = useReview({ key: at ?? "example/none#0", repo: row?.pr.repo ?? "", headSha: row?.pr.headSha ?? "" }, !!row);
+  const { review, failed: noRead } = useReview({ key: at ?? "example/none#0", repo: row?.pr.repo ?? "", headSha: row?.pr.headSha ?? "" }, !!row, home);
+  // Read from a computer that isn't the PR's any more, or wasn't while a read of the list missed one: nothing waits there, so the PR's own is asked.
+  const from = (review as ReviewView | undefined)?.host, away = !!at && review?.key === at && !!from && !home(at) && owner(at) !== from;
+  useEffect(() => { if (away) void client.invalidateQueries({ queryKey: reviewKey(at!) }); }, [away, at]); // eslint-disable-line react-hooks/exhaustive-deps
   // Not known until the worker read this PR from GitHub: comments started there would go with any verdict.
   // Another computer handles this PR and its Follow-up can't hold a review for Undo: read here, reviewed on its own page.
   const older = !!at && review?.key === at && !review.undoById;
@@ -227,7 +243,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     return () => { on = false; clearTimeout(timer); };
   }, [at, unread, !review, box === null, pressed]); // eslint-disable-line react-hooks/exhaustive-deps
   const words = at ? drafts[at]?.text ?? review?.summary ?? "" : "";
-  const setWords = (v: string) => { if (!at) return; take(); const m = allMine()[at]; keep(at, { ...m, text: v, ...(!review && m?.text === undefined ? { blind: true } : {}) }); };
+  const setWords = (v: string) => { if (!at) return; take(); const m = allMine()[at], next = { ...m, text: v, ...(!review && m?.text === undefined ? { blind: true } : {}) }; if (review) hosted(at, next); else keep(at, next); };
   useEffect(() => { if (at && review?.key === at) join(at, review); }, [at, review]); // eslint-disable-line react-hooks/exhaustive-deps
   const mark = at ? s.marks[at] : undefined;
   // No verdict here now; also while one that another view gave is on its way.
@@ -281,11 +297,13 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     move(x => decide(x, verdict, summary, id), true);
     send(key, { key, head, op: "hold", hold: id, event: verdict, summary }).then(out => { if (mine()) { learn(key, out.review); save(key); } },
       // The worker said no, or its answer was lost on the way: then it may hold the review all the same.
-      (e: unknown) => { if (!mine()) return; keep(key, { ...allMine()[key], way: { ...allMine()[key]!.way!, why: errorText(e) } }); void follow(key); });
+      () => { if (mine()) void follow(key); });
   };
   const send = (key: string, input: Parameters<typeof write>[0]) => {
     const it = write(input), end = () => { if (flights.get(key) === it) flights.delete(key); };
-    flights.set(key, it); void it.then(end, end); return it;
+    // Why a verdict got no answer, or a no, is kept with it: the session may be closed by now.
+    const failed = (e: unknown) => { end(); const m = allMine()[key]; if (m?.way && m.way.id === input.hold && !m.way.undo) keep(key, { ...m, way: { ...m.way, why: errorText(e), ...(e instanceof HostAway ? { never: true as const } : {}) } }); };
+    flights.set(key, it); void it.then(end, failed); return it;
   };
   /**
    * Asks what became of a PR's verdict. The worker knows ours by its id. When it doesn't, or an Undo was pressed, the
@@ -295,6 +313,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const follow = async (key: string, tries = 0): Promise<void> => {
     const m = allMine()[key]?.way, mine = still(key), words = m?.words ? { words: m.words } : {};
     drop(key);
+    if (m?.never) { over(key, false); sign(x => settled(x, key, { kind: "failed", verdict: m.verdict, ...words, why: m.why! })); save(key); return; }
     try {
       if (!m?.undo) {
         const v = await ask({ key }); if (!mine()) return;
@@ -308,17 +327,15 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
       if (!never) {
         if (told && (!ours || h.state !== "returned")) pushToast("info", tr("prs.session.tooLate", { ref: refText(seen.current.get(key)) }));
         if (ours) { keep(key, { ...allMine()[key], way: { id: m.id, verdict: m.verdict, words: m.words, at: m.at } }); learn(key, v); }
-        else { over(key, true); if (!gone.current) setS(x => settled(x, key, { kind: "sent", verdict: m.verdict, ...words })); }
+        else { over(key, true); sign(x => settled(x, key, { kind: "sent", verdict: m.verdict, ...words })); }
       } else {
         over(key, false);
         // Its words are the newest unless the worker has others by now, written on the PR's own page or elsewhere.
         const has = allMine()[key];
         if (v.summary && !has?.told?.includes(v.summary)) forget(key, m.words); else if (m.words && has?.text === undefined) keep(key, { ...has, text: m.words });
-        if (!gone.current) {
-          setS(x => m.undo && m.why === undefined ? undone(x, key) : settled(x, key, { kind: "failed", verdict: m.verdict, ...words, why: m.why ?? tr("prs.session.lost") }));
-          // Another window's verdict waits there: that one is left alone, and shown.
-          if (going(v)) learn(key, v); else if (m.undo && m.words && atNow.current === key) setBox(m.verdict);
-        }
+        sign(x => m.undo && m.why === undefined ? undone(x, key) : settled(x, key, { kind: "failed", verdict: m.verdict, ...words, why: m.why ?? tr("prs.session.lost") }));
+        // Another window's verdict waits there: that one is left alone, and shown.
+        if (going(v)) learn(key, v); else if (!gone.current && m.undo && m.words && atNow.current === key) setBox(m.verdict);
       }
       save(key);
     } catch {
@@ -341,7 +358,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     const h = key ? holds.current.get(key) : null; if (!key || !h || gestureNow() - undid.current < GUARD_MS) return;
     undid.current = gestureNow(); take();
     const m = s.marks[key], said = m && "words" in m && m.words || ""; turn(key);
-    keep(key, { ...allMine()[key], way: { id: h.id, verdict: h.verdict, words: said, at: gestureNow(), undo: true } });
+    hosted(key, { ...allMine()[key], way: { id: h.id, verdict: h.verdict, words: said, at: gestureNow(), undo: true } });
     move(x => undoing(x, key, { id: h.id, verdict: h.verdict, ...(said ? { words: said } : {}) })); atNow.current = key; void follow(key);
   };
   // One held, going or come back that this session doesn't know of: finished before the app was closed, or by an agent.
