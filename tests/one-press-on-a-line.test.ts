@@ -4,7 +4,7 @@ import { DEVELOPER } from "../shared/actor";
 import { ASSISTANT_KEY } from "../shared/model";
 import { ChannelDecisions, type DecisionText } from "../server/telegram-decisions";
 import { botText } from "../server/telegram-text";
-import { withoutPlans } from "../server/held-plans";
+import { ownWords, plansOf, relabel, withoutPlans } from "../server/held-plans";
 import { slackText } from "../server/slack-text";
 import { heldFixture } from "./support/held-plans";
 import { fileTempDir } from "./support/store-temp-dir";
@@ -143,4 +143,66 @@ test("above the options stands only what is still to be started, and all of it a
     assert.equal(back.background, before.background);
     assert.deepEqual(back.options, before.options);
   }
+});
+
+/** A task too long for its option's line, so it stands above the options. */
+const LONG = "Move the old settings page.\n" + Array.from({ length: 14 }, (_, i) => `- Step ${i}: keep the old totals of page ${i} and test them first.`).join("\n");
+const GO = "yes, start a new workspace for it";
+
+test("a card that comes back says what the new agent is told once, however often its start failed", async t => {
+  for (const context of [undefined, "Two small ones came in.\n\nWith A or without."]) for (const left of [false, true]) {
+    const f = await heldFixture(t), task = { task: LONG, title: "Export settings page", project: "acme/app" };
+    const x = await f.plan(task), y = left ? await f.plan({ linear_keys: ["ACME-14"], project: "acme/app", task: LONG.replaceAll("totals", "colours") }) : null;
+    const id = await f.card("Move the settings page?", [{ label: "Yes", approves: [x.askPlanId!] }, y ? { label: "The other", approves: [y.askPlanId!] } : { label: "Not now" }], context ? { context } : {});
+    const before = await f.question(id);
+    assert.equal(before.background!.split("Step 3:").length - 1, left ? 2 : 1);
+    for (let n = 0; n < 3; n++) {
+      f.typed(GO);
+      let fail = () => {}; const begun = new Promise<void>(reached => { f.world.creating = () => { f.world.creating = null; reached(); return new Promise((_done, no) => { fail = () => no(new Error("no space left")); }); }; });
+      const plan = await f.plan(task);
+      await f.confirm(plan.planId!); await begun;
+      const during = await f.question(id);
+      assert.equal(!!during.closed, !left);
+      if (left) { assert.doesNotMatch(during.background!, /old totals/); assert.match(during.background!, /old colours/); }
+      else assert.equal(during.background, before.background, "a closed card still says what it said");
+      fail(); await f.settle();
+      const back = await f.question(id);
+      assert.equal(back.closed, null);
+      assert.equal(back.background, before.background, `after failure ${n + 1}`);
+      assert.deepEqual(back.options, before.options);
+    }
+  }
+});
+
+test("a card as full as it can be comes back too", async t => {
+  const f = await heldFixture(t), context = "The old page is slow, and nobody finds the button on it, so the settings get a page of their own.", task = { task: `Move the page.\n${"Keep the old totals. ".repeat(180)}`.slice(0, 3_880), title: "Export settings page", project: "acme/app" };
+  const id = await f.card("Move the settings page?", [{ label: "Yes", approves: [(await f.plan(task)).askPlanId!] }, { label: "Not now" }], { context });
+  const before = await f.question(id);
+  assert.ok(before.background!.length > 3_900 && before.background!.length <= 4_000, String(before.background!.length));
+  for (let n = 0; n < 3; n++) {
+    f.typed(GO); f.world.creating = () => { f.world.creating = null; throw new Error("no space left"); };
+    await f.confirm((await f.plan(task)).planId!); await f.settle();
+    const back = await f.question(id);
+    assert.equal(back.closed, null); assert.equal(back.background, before.background);
+  }
+});
+
+test("a new card whose text didn't fit stays without it, and never gets half of it", async t => {
+  const f = await heldFixture(t);
+  const plans = await Promise.all(["ACME-12", "ACME-14"].map((key, i) => f.plan({ linear_keys: [key], project: "acme/app", task: `Move page ${i}.\n${"Keep the old totals. ".repeat(88)}` })));
+  const q = structuredClone(await f.question(await f.card("Start both?", [{ label: "Yes", approves: plans.map(p => p.askPlanId!) }, { label: "Not now" }])));
+  // As retryCard leaves one whose text is over the limit: the plans on it, nothing above.
+  q.plans = plansOf(q).map(p => ({ ...p, above: 0, view: { ...p.view, brief: p.view.brief.repeat(2) } })); q.background = null;
+  relabel(q);
+  assert.equal(q.background, null);
+});
+
+test("a corrected card keeps the words above the options, not the old plan's", async t => {
+  const f = await heldFixture(t);
+  const ask = async (task: string, context?: string) => f.question(await f.card("Move the settings page?", [{ label: "Yes", approves: [(await f.plan({ task, title: "Export settings page", project: "acme/app" })).askPlanId!] }, { label: "Not now" }], context ? { context } : {}));
+  const first = await ask(LONG, "The old page is slow.");
+  assert.equal(ownWords(first), "The old page is slow.");
+  assert.equal(ownWords({ background: "Only words.", plans: undefined }), "Only words.");
+  const second = await ask("Move it in one go.");
+  assert.doesNotMatch(second.background ?? "", /old totals/);
 });

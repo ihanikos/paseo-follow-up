@@ -48,6 +48,8 @@ export const heldPlanSchema = lazySchema(() => z.object({
   outcome: z.string().optional(),
   /** Used up by this start in chat, which can still fail: the plan then comes back (`giveBackIn`). */
   by: z.string().optional(),
+  /** How much of its card's background is the Assistant's own; the worker's part comes after it (`relabel`). */
+  above: z.number().int().min(0).optional(),
 }));
 export type HeldPlan = z.infer<typeof heldPlanSchema>;
 /** A plan as the dry run froze it, before it is on a card. */
@@ -65,6 +67,9 @@ export const withoutPlans = <Q extends Partial<Pick<Question, "plans" | "options
 };
 
 // ---------- the card's words ----------
+
+/** What a question's background can hold (shared/questions.ts). */
+const BACKGROUND_MAX = 4000;
 
 const what = (p: Pick<HeldPlan, "view">) => p.view.keys.length ? p.view.keys.join(", ") : `"${clipText(p.view.title, 80)}"`;
 const several = (n: number) => n === 1 ? "1 workspace" : `${n} workspaces`;
@@ -129,7 +134,7 @@ export function withPlans<D extends Decision>(decisions: readonly D[], context: 
   const used = new Set<string>();
   return decisions.map(d => {
     if (!d.options?.some(o => o.approves?.length)) return d;
-    const told: string[] = [];
+    const told: string[] = [], above = context?.trim().length ?? 0;
     const options = d.options.map(({ approves, ...o }, i): Option => {
       if (!approves?.length) return o;
       const plans = approves.map(id => {
@@ -143,15 +148,15 @@ export function withPlans<D extends Decision>(decisions: readonly D[], context: 
       const { label, consequence, more } = startOption(plans, String.fromCharCode(65 + i));
       if (more) told.push(more);
       if (label.length > 200 || (consequence?.length ?? 0) > 600) throw new Error("One option starts more than its card can say. Put fewer plans on it.");
-      return { label, ...(consequence ? { consequence } : {}), plans };
+      return { label, ...(consequence ? { consequence } : {}), plans: plans.map(p => ({ ...p, above })) };
     });
     const background = [context?.trim(), ...told].filter(Boolean).join("\n\n");
-    if (background.length > 4000) throw new Error("The card can't show everything the new agents would get. Shorten task, or put fewer plans on the card.");
+    if (background.length > BACKGROUND_MAX) throw new Error("The card can't show everything the new agents would get. Shorten task, or put fewer plans on the card.");
     return { ...d, options, ...(background ? { background } : {}) };
   });
 }
-/** What tells two cards' plans apart: everything but their ids. */
-const sign = (plans: readonly HeldPlan[]) => JSON.stringify(plans.map(plan => { const { id: _id, state: _state, outcome: _outcome, by: _by, ...p } = heldPlanSchema.parse(plan); return p; }));
+/** What tells two cards' plans apart: everything but their ids and the words around them. */
+const sign = (plans: readonly HeldPlan[]) => JSON.stringify(plans.map(plan => { const { id: _id, state: _state, outcome: _outcome, by: _by, above: _above, ...p } = heldPlanSchema.parse(plan); return p; }));
 export const otherPlans = (q: Pick<Question, "plans">, given: readonly HeldPlan[]) => sign(plansOf(q)) !== sign(given);
 /**
  * One plan, one card: refused when an id stands on two cards that are open or answered. One approved with a note is
@@ -198,9 +203,8 @@ function claimIn(w: Workspace, s: StartOf, how: string, at: string, by?: string)
   for (const q of w.questions) {
     const taken = (p: HeldPlan) => (p.state === "held" || p.state === "approved") && covers(s, startOf(p));
     if (!plansOf(q).some(taken)) continue;
-    const was = told(q);
     keep(q, plansOf(q).map(p => taken(p) ? { ...p, state: "spent" as const, outcome: `${what(p)} was started ${how}.`, ...(by ? { by } : {}) } : p));
-    if (plansOf(q).some(p => p.state === "held") || !closeAsk(q, { at, reason: `Started ${how}.`, by: w.mainAgentId })) relabel(q, was);
+    if (plansOf(q).some(p => p.state === "held") || !closeAsk(q, { at, reason: `Started ${how}.`, by: w.mainAgentId })) relabel(q);
   }
 }
 /**
@@ -212,7 +216,7 @@ function giveBackIn(w: Workspace, by: string, why: string | null): { q: Question
   return w.questions.flatMap(q => {
     const back = (p: HeldPlan) => p.by === by;
     if (!plansOf(q).some(back)) return [];
-    const which = plansOf(q).map(back), opened = q.closed?.reason === STARTED_IN_CHAT || q.closed?.reason === CANCELLED, was = told(q);
+    const which = plansOf(q).map(back), opened = q.closed?.reason === STARTED_IN_CHAT || q.closed?.reason === CANCELLED;
     keep(q, plansOf(q).map(p => {
       if (!back(p)) return p;
       const { by: _by, outcome: _was, ...rest } = p;
@@ -220,7 +224,7 @@ function giveBackIn(w: Workspace, by: string, why: string | null): { q: Question
       return { ...rest, id: p.id === by ? randomUUID() : p.id, state: q.answer ? "approved" as const : "held" as const };
     }));
     if (opened) reopenAsk(q);
-    relabel(q, was);
+    relabel(q);
     if (why && !q.answer) q.question = clipText(`${CHAT_FAILED}${why}\n${q.question.startsWith(CHAT_FAILED) ? q.question.slice(q.question.indexOf("\n") + 1) : q.question}`, 2000);
     return [{ q, plans: plansOf(q).filter((_p, i) => which[i]), opened }];
   });
@@ -231,15 +235,27 @@ const cancelled = (p: HeldPlan) => `The developer cancelled the start of ${what(
 function settleIn(w: Workspace, by: string, off: boolean): void {
   for (const q of w.questions) if (plansOf(q).some(p => p.by === by)) {
     keep(q, plansOf(q).map(p => { if (p.by !== by) return p; const { by: _by, ...rest } = p; return off ? { ...rest, outcome: cancelled(p) } : rest; }));
-    if (off && !q.closed) relabel(q, told(q));
+    if (off && !q.closed) relabel(q);
     if (q.closed?.reason === STARTED_IN_CHAT && plansOf(q).every(p => p.outcome === cancelled(p))) closedBecause(q, CANCELLED);
   }
 }
 /** What stands above the options for the starts still on them (`withPlans`): what each new agent is told that isn't on its option. */
 const told = (q: Question) => q.options.flatMap(o => { const left = plansOf(q).filter(p => p.letter === o.letter && p.state === "held"); return left.length ? [startOption(left, o.letter).more] : []; }).filter(Boolean).join("\n\n");
-/** An open card says what it still starts: its options, and the text above them (`was`: that text's end before the change). */
-function relabel(q: Question, was: string): void {
-  if (!q.answer && (q.background ?? "").endsWith(was)) q.background = [(q.background ?? "").slice(0, -was.length || undefined).trimEnd(), told(q)].filter(Boolean).join("\n\n") || null;
+/** What stands above the options without the worker's part: the Assistant's own words. */
+export function ownWords(q: Pick<Question, "plans" | "background">): string {
+  const above = plansOf(q).find(p => p.above !== undefined)?.above;
+  return (q.background ?? "").slice(0, above).trimEnd();
+}
+/**
+ * An open card says what it still starts: its options, and the text above them, made anew from the Assistant's words
+ * and the plans still on it. Text that doesn't fit is left out whole, as on a new card (`retryCard`). A closed card
+ * keeps the text it had.
+ */
+export function relabel(q: Question): void {
+  if (!q.answer && !q.closed && plansOf(q).some(p => p.above !== undefined)) {
+    const own = ownWords(q), all = [own, told(q)].filter(Boolean).join("\n\n");
+    q.background = (all.length <= BACKGROUND_MAX ? all : own) || null;
+  }
   if (!q.answer) for (const o of q.options) {
     const plans = plansOf(q).filter(p => p.letter === o.letter), left = plans.filter(p => p.state === "held"), gone = plans.filter(p => p.state === "spent");
     if (!plans.length) continue;
@@ -657,7 +673,7 @@ function retryCard(w: Workspace, of: Question, failed: readonly { p: HeldPlan; w
   return {
     id: nextQuestionId(w.questions), title: questionTitle(clipText(`${failed.map(e => what(e.p)).join(", ")} didn't start`, QUESTION_ASK_TITLE_MAX)),
     question: clipText(`${failed.map(e => `${what(e.p)} didn't start. ${e.why}`).join("\n")}\nWhat now?`, 2000),
-    options: [{ letter: "A", ...start }, { letter: "B", label: "Leave it" }], recommend: taken ? "B" : "A", big: null, background: background && background.length <= 4000 ? background : null, links: [], prKey: null, taskId: null, taskRevision: null,
-    askedBy: of.askedBy, askedAt: at, mode: of.mode, answer: null, closed: null, via: "needs_you", ...(plans ? { plans } : {}),
+    options: [{ letter: "A", ...start }, { letter: "B", label: "Leave it" }], recommend: taken ? "B" : "A", big: null, background: background && background.length <= BACKGROUND_MAX ? background : null, links: [], prKey: null, taskId: null, taskRevision: null,
+    askedBy: of.askedBy, askedAt: at, mode: of.mode, answer: null, closed: null, via: "needs_you", ...(plans ? { plans: plans.map(p => ({ ...p, above: 0 })) } : {}),
   };
 }
