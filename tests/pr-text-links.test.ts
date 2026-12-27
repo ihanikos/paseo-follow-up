@@ -61,7 +61,10 @@ test("the read says where each word of the title, description, reviews and threa
       { key: "ACME-1", kind: "linear", url: "https://linear.app/acme/issue/ACME-1", title: null, status: null, statusTone: null, origin: "seen", by: null, why: null, firstSeen: "", lastSeen: "", checkedAt: null } as never] } } }),
     repoApi: checkedApi({ graphql: async (_repo: string, query: string) => { calls.push(query);
       if (/\bissue\(number: 90\)/.test(query)) return { data: { repository: { issue: { title: "Ferns dry out", body: "Since #11", url: `${GH}/issues/90` } } } };
-      return { data: { repository: { pullRequest: /number: 4187\)/.test(query) ? pull : null, issue: null } } }; } }) };
+      if (/number: 4187\)/.test(query)) return { data: { repository: { pullRequest: pull } } };
+      // What GitHub answers for a number that isn't one: the field null, and why beside it.
+      const what = /\bissue\(/.test(query) ? "issue" : "pullRequest";
+      return { data: { repository: { [what]: null } }, errors: [{ type: "NOT_FOUND", path: ["repository", what], message: "Could not resolve" }] }; } }) };
   const inbox = trackPersistence(dir, new PrInbox(deps));
   const d = await inbox.detail("acme/garden#4187");
   assert.deepEqual(d.links, { "ACME-5": "https://linear.app/acme/issue/ACME-5", "#11": `${GH}/pull/11`, "#12": `${GH}/pull/12`, "#13": `${GH}/pull/13` });

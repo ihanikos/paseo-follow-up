@@ -74,6 +74,19 @@ async function textLinkShots({ shoot: shootAny, call }) {
       results.push({ shot, text: text.slice(0, 200), ok: text.includes(said) && (what === "pr") === text.includes("Open full page") && !/Couldn't read/.test(text) });
     });
   }
+  // An issue's number pressed before anything read it: our page shows the issue and a way to GitHub, and opens no window.
+  if (!before) for (const [size, vp] of [SIZES[0], SIZES[2]]) {
+    const shot = `prs-text-links-issue-${size}-light`;
+    await shoot(shot, vp, "light", async page => {
+      await open(page, vp);
+      const windows = page.context().pages().length;
+      await pane(page).locator("a", { hasText: "#2188" }).first().click();
+      const linked = page.locator('[data-testid="follow-up-pr-linked"]').filter({ visible: true }).first();
+      await linked.getByText(ISSUE.title).first().waitFor({ timeout: 20_000 }).catch(() => undefined); await page.mouse.move(2, 2); await page.waitForTimeout(900);
+      const text = await linked.innerText().catch(() => "");
+      results.push({ shot, text: text.slice(0, 300), overflow: await scrollsSideways(page), ok: text.includes(ISSUE.title) && text.includes("Open on GitHub") && text.includes("Seen on three endpoints") && !/Conversation/i.test(text) && page.context().pages().length === windows });
+    });
+  }
   PRS_FIXTURE.edit = null; PRS_FIXTURE.words = null;
   await fs.writeFile(join(out, "prs-text-links.json"), JSON.stringify(results, null, 2));
   const bad = results.filter(r => !r.ok || r.overflow);

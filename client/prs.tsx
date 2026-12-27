@@ -1887,35 +1887,35 @@ function LinkedPane({ ctx, room, target, via, logins, width, phone, onSwitch, on
   const { theme, now } = ctx; const c = theme.colors; const t = text(c, phone); const tr = useText();
   const subject: PrSubject = { key: target.key, repo: target.repo, number: target.number, url: target.url, headSha: "", updatedAt: 0 };
   const description = useDescription(subject);
-  const forge = browserTarget(target, via === "graphite" ? "graphite" : via === "github" ? "github" : null);
-  const [waited, setWaited] = useState(false);
+    const [waited, setWaited] = useState(false);
   useEffect(() => { setWaited(false); const id = setTimeout(() => setWaited(true), FALLBACK_MS); return () => clearTimeout(id); }, [target.key]);
   const d = description.detail;
+  const forge = d?.issue ? { url: d.issue, site: "GitHub" } : browserTarget(target, via === "graphite" ? "graphite" : via === "github" ? "github" : null);
   const back = !phone && canGoBack();
-  // The number is an issue's: it opens on the forge, and the page goes back to where the press was.
-  const issue = d?.issue;
-  useEffect(() => { if (issue) { issues.add(target.key); ctx.openLink(issue); if (back) goBack(); } }, [issue]);
-  if (d?.pr) return <PrPane ctx={ctx} room={room} row={linkedRow(d.pr, logins.length ? logins : d.logins ?? [], now)} width={width} phone={phone} onSwitch={onSwitch} onClose={onClose} read={description} forge={forge} back={back} copyPulse={copyPulse} links={keyCopyLinks(target.key, via) ?? undefined} />;
+  // The number is an issue's: its title and words, as its preview shows them, and the way to it on GitHub.
+  if (d?.issue) issues.add(target.key);
+  if (d?.pr) return <PrPane ctx={ctx} room={room} row={linkedRow(d.pr, logins.length ? logins : d.logins ?? [], now)} width={width} phone={phone} onSwitch={onSwitch} onClose={onClose} read={description} forge={forge} back={back} copyPulse={copyPulse} links={(d?.issue ? null : keyCopyLinks(target.key, via)) ?? undefined} />;
   const failed = !!description.error;
   const fallback = fallbackShown({ loaded: !!d, failed, waited: waited ? FALLBACK_MS : 0 });
   const ref = refOf(target.repo, target.number);
-  const openForge = fallback ? <Button theme={theme} compact={phone} kind="secondary" icon="ExternalLink" title={`Open on ${forge.site}`} onPress={() => ctx.openLink(forge.url)} /> : null;
+  const openForge = fallback || d?.issue ? <Button theme={theme} compact={phone} kind="secondary" icon="ExternalLink" title={`Open on ${forge.site}`} onPress={() => ctx.openLink(forge.url)} /> : null;
   // The head as PrPane draws it, from the first frame: its line, the title (a skeleton until read), then the author line
   // and the actions row in skeleton, whose place takes the forge button after FALLBACK_MS (invariant 807).
   return <View testID="follow-up-pr-linked" style={{ flex: 1, minWidth: 0, backgroundColor: c.surface0 }}>
     <View style={{ gap: 8, paddingHorizontal: phone ? 16 : 20, paddingTop: phone ? 12 : 16, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: c.border }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         {back && <BackButton theme={theme} />}
-        <Icon name={prGlyph(d)} size={13} color={c.foregroundMuted} />
+        <Icon name={d?.issue ? "CircleDot" : prGlyph(d)} size={13} color={c.foregroundMuted} />
         <Text style={[t.meta, { flexShrink: 1 }]}>{`${target.repo} ${refOf(target.repo, target.number)}`}</Text>
         <View style={{ flex: 1 }} />
         <IconButton theme={theme} compact={phone} icon="ExternalLink" label={`Open on ${forge.site}`} onPress={() => ctx.openLink(forge.url)} />
-        <PaneCopyLink theme={theme} compact={phone} links={keyCopyLinks(target.key, via) ?? { url: target.url, github: null }} prKey={target.key} pulse={copyPulse} />
+        <PaneCopyLink theme={theme} compact={phone} links={keyCopyLinks(target.key, via) ?? { url: d?.issue ?? target.url, github: null }} prKey={target.key} pulse={copyPulse} />
         {onClose && <IconButton theme={theme} icon="X" label="Close the pane (Esc)" onPress={onClose} />}
       </View>
       {d ? <>
         <PrHeadline theme={theme} compact={phone} p={null} title={d.title ?? `${changeNoun([target.repo]).One} ${ref}`} now={now} detail={d} />
         {d.state === "CLOSED" && <Text style={[t.meta, { fontWeight: "600" }]}>Closed</Text>}
+        {d.issue && <View style={{ alignItems: "flex-start" }}>{openForge}</View>}
       </> : <PaneHeadSkeleton theme={theme} compact={phone} title actions={!phone || fallback} action={openForge} waiting={!phone && !!ctx.waitingForPr?.(target.key)} />}
     </View>
     {d ? <ScrollView style={[STABLE_GUTTER, { flex: 1 }]} contentContainerStyle={{ paddingHorizontal: phone ? 16 : 20, paddingTop: 14, paddingBottom: 48 }}>
