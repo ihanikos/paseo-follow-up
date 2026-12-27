@@ -208,6 +208,8 @@ export function reopenAsk(q: Pick<Question, "closed" | "plans">): void {
   q.closed = null;
   if (q.plans) q.plans = q.plans.map(p => ({ ...p as object, id: crypto.randomUUID() }));
 }
+/** one-close-path: the reason of a closed ask, once what closed it turned out otherwise. */
+export function closedBecause(q: Pick<Question, "closed">, reason: string): void { if (q.closed) q.closed.reason = reason; }
 /** The developer dismissed it (dismissing-a-question-sends-the-agent-nothing): closed, no answer, nothing sent. */
 export const isDismissed = (q: Pick<Question, "answer" | "closed">) => !q.answer && !!q.closed?.dismissed;
 export const DISMISS_REASON = "Dismissed by the developer: it no longer matters.";

@@ -7,7 +7,7 @@ import { prKeyUrl } from "../shared/forge";
 type NeedsYouLink = { label?: string; url?: string; path?: string; pr?: string; card?: string };
 import { DEVELOPER, actorBy, type Actor } from "../shared/actor";
 import { randomUUID } from "node:crypto";
-import { onePlanOneCard, otherPlans, pressPlans, recordedPlans, type FrozenPlan, type HeldPlan } from "./held-plans";
+import { onePlanOneCard, otherPlans, pressPlans, recordedPlans, type Arrived, type FrozenPlan, type HeldPlan } from "./held-plans";
 import { blockedOnDeveloper, type Workspace } from "../shared/model";
 import { followUpObligations } from "../shared/follow-up";
 import { resolveTask } from "../shared/task-dup";
@@ -488,7 +488,7 @@ export function mergedDecisionsNote(merged: readonly MergedDecision[]): string |
 }
 
 export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: string; ask?: string; context?: string; text?: string; decisions?: NeedsYouDecision[]; questions?: string[]; links?: NeedsYouLink[] }, mode: QuestionMode, now: number,
-  previous: { createdIds?: string[]; questionIds?: string[] } | null, turnStartedAt: number | null = null, opts: { actionCard?: boolean; /** False with agent cards off. */ canShow?: boolean } = {}): { questionIds: string[]; createdIds: string[]; decisions: NeedsYouDecision[]; dismissed: string[]; /** Open questions the ask only pointed at (invariant 302): the brief is them. */ pointed: string[]; /** Decisions that made no card of their own, or closed another: the call's reply names each (mergedDecisionsNote). */ merged: MergedDecision[] } {
+  previous: { createdIds?: string[]; questionIds?: string[] } | null, turnStartedAt: number | null = null, opts: { actionCard?: boolean; /** False with agent cards off. */ canShow?: boolean; /** What became of the answers Paseo held (HeldPlans.arrivals). */ arrived?: Arrived } = {}): { questionIds: string[]; createdIds: string[]; decisions: NeedsYouDecision[]; dismissed: string[]; /** Open questions the ask only pointed at (invariant 302): the brief is them. */ pointed: string[]; /** Decisions that made no card of their own, or closed another: the call's reply names each (mergedDecisionsNote). */ merged: MergedDecision[] } {
   const questionIds: string[] = [], createdIds: string[] = [], decisions: NeedsYouDecision[] = [], dismissed: string[] = [], pointed: string[] = [], merged: MergedDecision[] = [];
   const asked: { d: NeedsYouDecision; id: string }[] = [];
   for (const id of call.questions ?? []) {
@@ -574,7 +574,7 @@ export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: 
     const q = w.questions.find(q => q.id === id);
     if (q && !questionIds.includes(id) && q.via !== "ask") closeAsk(q, { at: now, reason: "Replaced by a newer needs_you call.", by: agentId });
   }
-  if ((call.decisions ?? []).some(d => d.options?.some(o => o.plans?.length))) onePlanOneCard(w);
+  if ((call.decisions ?? []).some(d => d.options?.some(o => o.plans?.length))) onePlanOneCard(w, opts.arrived);
   // A near one this call just closed (the last call of a turn wins) is no second card.
   return { questionIds, createdIds, decisions, dismissed, pointed, merged: merged.filter(m => m.how !== "near" || w.questions.some(q => q.id === m.of && isOpen(q))) };
 }

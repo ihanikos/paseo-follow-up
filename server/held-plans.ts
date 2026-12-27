@@ -6,7 +6,7 @@ import { DISPATCH_PENDING, type DispatchRecord } from "../shared/dispatch";
 import type { HandoffOrigin } from "../shared/handoff";
 import { lazySchema } from "../shared/lazy-schema";
 import { ASSISTANT_KEY, type State, type Workspace } from "../shared/model";
-import { QUESTION_ASK_TITLE_MAX, closeAsk, isOpen, nextQuestionId, questionTitle, reopenAsk, type Question } from "../shared/questions";
+import { QUESTION_ASK_TITLE_MAX, closeAsk, closedBecause, isOpen, nextQuestionId, questionTitle, reopenAsk, type Question } from "../shared/questions";
 import { CHECK_MS, CheckTookTooLong, checked, type DispatchInput } from "./dispatch";
 
 /**
@@ -115,13 +115,15 @@ const sign = (plans: readonly HeldPlan[]) => JSON.stringify(plans.map(plan => { 
 export const otherPlans = (q: Pick<Question, "plans">, given: readonly HeldPlan[]) => sign(plansOf(q)) !== sign(given);
 /**
  * One plan, one card: refused when an id stands on two cards that are open or answered. One approved with a note is
- * taken over by the card that asks again: used up there, and a new plan here.
+ * taken over by the card that asks again: used up there, and a new plan here. Not while its note is on its way to the
+ * Assistant (`arrived`): it may say go.
  */
-export function onePlanOneCard(w: Pick<Workspace, "questions">): void {
+export function onePlanOneCard(w: Pick<Workspace, "questions">, arrived: Arrived = new Map()): void {
   const on = new Map<string, string>();
   for (const q of w.questions) if (!q.closed) for (const p of plansOf(q)) {
     const old = p.state === "held" && w.questions.find(x => x !== q && plansOf(x).some(y => y.id === p.id && y.state === "approved"));
     if (old) {
+      if (reading(old, arrived) === "waits") throw new Error(`Nothing asked: the developer answered ${old.id} about this already, with a note that hasn't reached you yet. Read it first; it comes as a message.`);
       keep(old, plansOf(old).map(y => y.id === p.id ? { ...y, state: "spent" as const, outcome: `${what(y)} was asked again on ${q.id}.` } : y));
       keep(q, plansOf(q).map(y => y.id === p.id ? { ...y, id: randomUUID() } : y));
       continue;
@@ -169,7 +171,7 @@ function giveBackIn(w: Workspace, by: string, why: string | null): { q: Question
   return w.questions.flatMap(q => {
     const back = (p: HeldPlan) => p.by === by;
     if (!plansOf(q).some(back)) return [];
-    const which = plansOf(q).map(back), opened = q.closed?.reason === STARTED_IN_CHAT;
+    const which = plansOf(q).map(back), opened = q.closed?.reason === STARTED_IN_CHAT || q.closed?.reason === CANCELLED;
     keep(q, plansOf(q).map(p => {
       if (!back(p)) return p;
       const { by: _by, outcome: _was, ...rest } = p;
@@ -182,13 +184,14 @@ function giveBackIn(w: Workspace, by: string, why: string | null): { q: Question
     return [{ q, plans: plansOf(q).filter((_p, i) => which[i]), opened }];
   });
 }
-const STARTED_IN_CHAT = "Started in chat.", CHAT_FAILED = "The start in chat failed: ";
+const STARTED_IN_CHAT = "Started in chat.", CANCELLED = "The developer cancelled the start.", CHAT_FAILED = "The start in chat failed: ";
 const cancelled = (p: HeldPlan) => `The developer cancelled the start of ${what(p)}.`;
 /** That start in chat is over: what it used up is gone for good, and says so when the developer cancelled it. */
 function settleIn(w: Workspace, by: string, off: boolean): void {
   for (const q of w.questions) if (plansOf(q).some(p => p.by === by)) {
     keep(q, plansOf(q).map(p => { if (p.by !== by) return p; const { by: _by, ...rest } = p; return off ? { ...rest, outcome: cancelled(p) } : rest; }));
     if (off && !q.closed) relabel(q);
+    if (q.closed?.reason === STARTED_IN_CHAT && plansOf(q).every(p => p.outcome === cancelled(p))) closedBecause(q, CANCELLED);
   }
 }
 /** An open card's options say what they still start. */
@@ -251,8 +254,8 @@ export type HeldPlansDeps = {
   asked(questions: readonly Question[]): void;
   /** A message to the Assistant: a start in chat it was told of came to nothing. */
   tell(text: string): void;
-  /** Whether a message Paseo held until the Assistant's turn ended is there: in its chat, or a new turn began since. */
-  arrived(delivery: Delivery): Promise<boolean>;
+  /** What became of a message Paseo held until the Assistant's turn ended (`arrival`). */
+  arrived(delivery: Delivery): Promise<Reading>;
   handoffs?: { started(input: { dispatchId: string; title: string; origin: HandoffOrigin }): Promise<void> };
   now?(): number;
   log?(line: string): void;
@@ -489,7 +492,9 @@ export class HeldPlans {
       const { q: now, p: at } = usable(holding(w.questions, planId)!);
       if (at.state !== "approved") throw new Error(`${now.id} changed meanwhile. Run the dry run again.`);
       // Read first: the note can say no. One of its plans confirmed before means it was.
-      if (reading(now, arrived) !== "read" && !plansOf(now).some(x => x.noted)) throw new Error(`Nothing started: the developer added something to their answer on ${now.id}, and it hasn't reached you yet. Read it first; it comes as a message.`);
+      const has = plansOf(now).some(x => x.noted) ? "read" : reading(now, arrived);
+      if (has === "never") throw new Error(`Nothing started: the developer added something to their answer on ${now.id}, and it never reached you, so nobody read it. Run the dry run again and ask them again on a card.`);
+      if (has === "waits") throw new Error(`Nothing started: the developer added something to their answer on ${now.id}, and it hasn't reached you yet. Read it first; it comes as a message.`);
       const start = startOf(at), going = dueElsewhere(w, start, overlaps);
       if (going) throw new Error(pressed(going));
       const note = now.answer?.words?.trim();
@@ -509,21 +514,25 @@ export class HeldPlans {
 
   /**
    * For a dry run: the card that holds exactly this start, open or approved with a note, so its plan is given back and
-   * never a second one. Work with no issue can be worded anew, so `near` names the cards without one in its project.
+   * never a second one. `near` is what the reply adds about other cards: the note on an approval for this work, which a
+   * plan of its own leaves out, and, since work with no issue can be worded anew, the cards without one in its project.
    */
   async onCard(plan: FrozenPlan): Promise<{ same: { questionId: string; id: string; approved: boolean } | null; near: string }> {
-    const near: string[] = [];
+    const near: string[] = [], notes: string[] = [];
+    let same: { questionId: string; id: string; approved: boolean } | null = null;
     for (const q of (await this.d.store.snapshot()).assistant?.questions ?? []) if (!q.closed) for (const p of plansOf(q)) if (p.state === "held" || p.state === "approved") {
-      if (sign([p]) === sign([{ ...plan, letter: p.letter, state: "held" }])) return { same: { questionId: q.id, id: p.id, approved: p.state === "approved" }, near: "" };
-      if (!plan.view.keys.length && !p.view.keys.length && p.input.projectId === plan.input.projectId) near.push(`${q.id} (${what(p)}, plan ${p.id})`);
+      if (!same && sign([p]) === sign([{ ...plan, letter: p.letter, state: "held" }])) same = { questionId: q.id, id: p.id, approved: p.state === "approved" };
+      else if (!plan.view.keys.length && !p.view.keys.length && p.input.projectId === plan.input.projectId) near.push(`${q.id} (${what(p)}, plan ${p.id})`);
+      if (p.state === "approved" && overlaps(startOf(p), startOf({ ...plan, letter: p.letter, state: "held" }))) notes.push(q.id);
     }
-    return { same: null, near: near.length ? ` ${near.join(" and ")} ${near.length > 1 ? "are" : "is"} on a card for this project already. If it's the same work, use that plan and drop this one.` : "" };
+    const noted = notes.length ? ` The developer added a note on ${[...new Set(notes)].join(" and ")} about this work, and this plan leaves it out: if it still applies, put it in task and run the dry run again.` : "";
+    return { same, near: noted + (!same && near.length ? ` ${near.join(" and ")} ${near.length > 1 ? "are" : "is"} on a card for this project already. If it's the same work, use that plan and drop this one.` : "") };
   }
 
-  /** The answers Paseo held for the end of the Assistant's turn that have arrived. */
-  private async arrivals(): Promise<ReadonlySet<string>> {
+  /** What became of the answers Paseo held for the end of the Assistant's turn. */
+  async arrivals(): Promise<Arrived> {
     const held = ((await this.d.store.snapshot()).assistant?.questions ?? []).flatMap(q => q.plans && q.answer && heldByPaseo(q.answer.delivery) ? [q.answer.delivery] : []);
-    return new Set((await Promise.all(held.map(async d => await this.d.arrived(d).catch(() => false) ? [d.messageId ?? ""] : []))).flat());
+    return new Map(await Promise.all(held.map(async d => [d.messageId ?? "", await this.d.arrived(d).catch((): Reading => "waits")] as const)));
   }
 
   /**
@@ -534,13 +543,18 @@ export class HeldPlans {
   async claim(start: StartOf): Promise<(() => Promise<void>) | null> {
     const records = await this.d.dispatch.records(), busy = this.busy(start, records);
     if (busy) throw new Error(`Nothing started: ${busy}`);
+    // The same plan again at the same moment: the first one's entry is its own to remove.
+    if (this.inChat.has(start.id)) throw new Error("Nothing started: this plan is starting already.");
     // In the same step as the check, so two at the same moment see each other.
     this.inChat.set(start.id, start);
     try {
       const arrived = await this.arrivals();
       if ((await this.d.store.snapshot()).assistant?.questions.some(q => q.plans)) await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => {
         const unread = w.questions.find(q => reading(q, arrived) === "waits" && plansOf(q).some(p => p.id !== start.id && overlaps(startOf(p), start))), own = holding(w.questions, start.id);
-        if (unread) throw new Error(isDue(unread) ? pressed(unread) : `Nothing started: the developer answered ${unread.id}, about the same work, and that hasn't reached you yet: ${pressedLine(unread) ?? "read it first."} It comes as a message.`);
+        // A noted plan that is starting: its answer was read long ago.
+        const going = dueElsewhere(w, start, overlaps);
+        if (going) throw new Error(pressed(going));
+        if (unread) throw new Error(`Nothing started: the developer answered ${unread.id}, about the same work, and that hasn't reached you yet: ${pressedLine(unread) ?? "read it first."} It comes as a message.`);
         if (own) usable(own);
         claimIn(w, start, "in chat", new Date(this.now()).toISOString(), start.id);
       });
@@ -549,12 +563,25 @@ export class HeldPlans {
   }
 }
 
-/** Whether the Assistant has an answer: read, on its way (`waits`), or never to come (failed, or not sent by Follow-up). `arrived`: the held ones that are there. */
-function reading(q: Question, arrived: ReadonlySet<string>): "read" | "waits" | "never" {
+/** Whether the Assistant has an answer: read, on its way (`waits`), or never to come (failed, lost, or not sent by Follow-up). */
+export type Reading = "read" | "waits" | "never";
+/** By message id: what became of the answers Paseo held. */
+export type Arrived = ReadonlyMap<string, Reading>;
+function reading(q: Question, arrived: Arrived): Reading {
   const d = q.answer?.delivery;
   if (!d) return "never";
-  if (d.state === "sent") return !heldByPaseo(d) || arrived.has(d.messageId ?? "") ? "read" : "waits";
+  if (d.state === "sent") return heldByPaseo(d) ? arrived.get(d.messageId ?? "") ?? "waits" : "read";
   return ["queued", "sending", "retrying"].includes(d.state) ? "waits" : "never";
+}
+/**
+ * What became of a message Paseo held for the end of a turn. The chat says it (`inChat`; null: it can't be read). A turn
+ * that began since counts only when the chat can't be read. It never comes once a turn that began after it has ended too
+ * (`endedTurn`: when the last ended turn began), or when it went to a chat that isn't the Assistant's any more.
+ */
+export function arrival(m: { to: string | null; assistant: string | null; sentAt: number; inChat: boolean | null; turnStart: number | null; endedTurn: number | null; /** null: not known. */ inTurn: boolean | null }): Reading {
+  if (!m.to || m.to !== m.assistant) return "never";
+  if (m.inChat !== null) return m.inChat ? "read" : (m.endedTurn ?? 0) > m.sentAt ? "never" : "waits";
+  return (m.turnStart ?? 0) > m.sentAt || m.inTurn === false ? "read" : "waits";
 }
 /** Sent, and Paseo gives it to the Assistant when its turn ends. The receipt is never updated after that. */
 const heldByPaseo = (d: Delivery) => d.state === "sent" && d.receipt?.deliveryStatus === "queued";
