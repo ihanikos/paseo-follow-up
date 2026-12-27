@@ -250,6 +250,10 @@ it answers itself, bigger work goes to a new workspace.
   `assistantAsks` and `assistantAlerts`, the card's own source), written when one changes, when a turn starts, and on the
   10-minute check. It is not part of the digest, because the digest can be skipped or old. A put-off ask is in the file
   with the time it is due, so the hook leaves it out until then without waiting for a write.
+- **It closes its own asks** with the tools any agent has: `record_answer` when the developer's words answered one,
+  `withdraw_question` when one no longer matters, and `needs_you` with `replaces` when a new ask takes an old one's place.
+  The handlers find its record through `onOwnAsks`. `dismiss_question` is for another agent's question; given the
+  Assistant's own workspace, it names the right id (`askWorkspaceRefusal`).
 - **Its tools** come through `follow.overseer-act`: `workstreams`, `agent_digest` (the transcript on disk for an
   unloaded agent, never its timeline), `route_candidates`, `send_to_agent`, `start_workspace` (dry run, then
   confirm; it runs as Dispatch's Create PR, or with `pr: false` as Do the work, [dispatch.md](dispatch.md); `provider`, `model` and `thinking` pick the new

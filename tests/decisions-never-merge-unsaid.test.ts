@@ -118,11 +118,11 @@ test("decisions-never-merge-unsaid: a word swapped never brings back a dismissed
   for (const [first, second] of SWAPPED) for (const [a, b] of [[first, second], [second, first]] as const) {
     const w = workspace(); ask(w, a, YES); dismissQuestion(w, "Q1", DEVELOPER, clock);
     const again = ask(w, b, YES);
-    assert.equal(again.outcome, "dismissed", b); assert.match(again.instruction, /or yours is a different decision, ask with ask_question and supersedes="Q1"/);
+    assert.equal(again.outcome, "dismissed", b); assert.match(again.instruction, /or yours is a different decision, ask with ask_question and replaces=\["Q1"\]/);
     const card = call(w, decision(b, YES));
     assert.deepEqual([card.questionIds, card.dismissed], [[], ["Q1"]], b);
     const note = mergedDecisionsNote(card.merged)!;
-    assert.ok(note.includes(`"${b}" was read as Q1 ("${a}"), which the developer dismissed.`), note); assert.match(note, /ask_question and supersedes="Q1"/);
+    assert.ok(note.includes(`"${b}" was read as Q1 ("${a}"), which the developer dismissed.`), note); assert.match(note, /ask_question and replaces=\["Q1"\]/);
     assert.deepEqual(open(w), []);
     // The way the reply gives works, and what was dismissed stays so.
     const other = askQuestion(w, MAIN, { title: b, question: b, options: YES.map((label, i) => ({ letter: "AB"[i]!, label })), recommend: "A" }, "work-around", clock, { supersedes: "Q1" });
