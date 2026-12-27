@@ -163,7 +163,7 @@ the developer's; it never clears a Needs-you flag and never passes the Assistant
 | `overseer_status`, `overseer_start`, `overseer_restart`, `overseer_ask` | `follow.overseer-status`, `follow.overseer-start`, `follow.overseer-restart`, `follow.overseer-ask` | read / planned |
 | `assistant_host` | `follow.assistant-host` | read: where the one Assistant lives with Follow-up on two hosts or more, what runs there, the rows it reads from other hosts, and its queued sends (invariant 478) |
 | `settings_hosts`, `use_host_settings` | `follow.settings-hosts`, `follow.settings-use-host` | read / planned: whether the developer's settings are the same on every host, each host with Follow-up, what was set differently before they were kept the same; `use_host_settings { host }` is the first-meeting card's choice, carried out by the app the next time it sees every host (invariant 481) |
-| `inbox_list`, `inbox_brief` | `follow.inbox-list`, `follow.inbox-brief` | read (`inbox_list` rows carry `prs`: each PR the row is about, with its url; under Display's filters it returns `filter` and `outsideFilter`, and rows outside carry `outsideFilter: true`) |
+| `inbox_list`, `inbox_brief` | `follow.inbox-list`, `follow.inbox-brief` | read (`inbox_list` rows carry `prs`: each PR the row is about, with its url; `flagged` is Home's Needs you, `group` its Updates or Older, both counted; under Display's filters it returns `filter` and `outsideFilter`, and rows outside carry `outsideFilter: true`) |
 | `read` (`sign_off`: its alias for one release), `snooze`, `set_finish_flags`, `inbox_act` | `follow.inbox-act` | planned; other agents only |
 | `brief_action` | `follow.brief-action` | planned; never your own brief; `reply` is the card's Reply (invariant 280) |
 | `queue_list` | `follow.queue-list` | read: the message queue per workspace or agent (state, why it waits, next try), plus the newest sent |
@@ -281,7 +281,7 @@ summary was ~207k characters in a busy workspace (357 PRs, almost all merged), o
 | --- | --- | --- |
 | `workspace_status` | open PRs, open tasks, live questions and batches, sending PR actions | each finished kind (`history.<kind>`; page one with `history=<kind>`) |
 | `list_prs` | open PRs | merged and closed PRs with `include_closed` (`closed`) |
-| `inbox_list` | flagged, snoozed, running, signed off today, your own row | quiet rows (`quiet`) |
+| `inbox_list` | flagged, updates, older, snoozed, running, signed off today, your own row | quiet rows and flags Home shows nowhere (`quiet`) |
 | `context_requests` | asks still asking | answered, chat and failed asks (`settled`) |
 | `release_notes` | notes since `previous` | older notes (`older`) |
 
