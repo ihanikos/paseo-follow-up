@@ -144,7 +144,7 @@ test("two confirms at once on one press start one workspace, and the other says 
   const [a, b] = [await dry(f, "ACME-12"), await f.plan({ linear_keys: ["ACME-12"], project: "acme/app", title: "Another name" })];
   const both = await Promise.allSettled([f.confirm(a.planId!), f.confirm(b.planId!)]); await f.settle();
   assert.equal(f.made.length, 1);
-  assert.match(String((both.find(r => r.status === "rejected") as PromiseRejectedResult).reason), /used for a start|counts for one start/);
+  assert.match(String((both.find(r => r.status === "rejected") as PromiseRejectedResult).reason), /is starting already|counts for one start/);
 });
 
 test("while the press is the newest message it starts one workspace too", async t => {
@@ -270,4 +270,52 @@ test("it is refused when the chat can't be read, or reads as empty", async t => 
   f.world.chat = "empty"; await refused(f, id);
   f.world.chat = "reads"; await f.confirm(id); await f.settle();
   assert.equal(f.made.length, 1);
+});
+
+// ---------- a start on another host passes the same claim ----------
+
+for (const [what, args] of [["an issue", { linear_keys: ["ACME-12"] }], ["work without an issue", { task: "Give the export a refunds column.", project: "acme/app" }], ["work whose project isn't named", { task: "Give the export a refunds column." }]] as const) test(`started on another host: the open card here closes, or comes back when it couldn't be queued (${what})`, async t => {
+  const f = await heldFixture(t);
+  const here = await f.plan({ project: "acme/app", ...args });
+  const id = await f.card("One is free", [{ label: "Yes", approves: [here.askPlanId!] }, { label: "Skip" }]);
+  f.typed("yes, start a new workspace for ACME-12"); if (what !== "an issue") f.typed("yes, start a new workspace for it");
+  const there = async () => { const d = await f.plan({ ...args, host: "laptop" }); assert.ok(d.planId, d.blockers.join(" ")); return d.planId; };
+  f.world.queueFails = true;
+  await assert.rejects(f.confirm(await there()), /disk full/);
+  assert.equal((await f.question(id)).closed, null);
+  f.world.queueFails = false;
+  await f.confirm(await there());
+  assert.equal((await f.question(id)).closed?.reason, "Started in chat.");
+  await assert.rejects(f.press(id), /withdrawn/);
+  await f.restart(); await f.settle();
+  assert.equal((await f.question(id)).closed?.reason, "Started in chat.", "it has no record here, and it isn't given back");
+  assert.deepEqual([f.queued.length, f.made.length, f.noticed.length], [1, 0, 0]);
+});
+
+test("a start on another host is refused while a press for the same work is on its way", async t => {
+  const f = await heldFixture(t);
+  const here = await dry(f, "ACME-12"), id = await f.card("One is free", [{ label: "Yes", approves: [here.askPlanId!] }, { label: "Skip" }]);
+  f.typed("start ACME-12 in a new workspace");
+  const there = await f.plan({ linear_keys: ["ACME-12"], host: "laptop" });
+  f.world.up = false; await f.press(id); await f.held.settled();
+  f.typed("start ACME-12 in a new workspace");
+  await assert.rejects(f.confirm(there.planId!), /starting already/);
+  f.world.up = true; await f.settle();
+  assert.deepEqual([f.queued.length, f.made.length], [0, 1]);
+});
+
+test("a press whose start was cut off before it was recorded counts again after a restart, and the Assistant hears so", async t => {
+  const f = await heldFixture(t);
+  const id = await press(f, "ACME-12"); f.typed("what's next?");
+  const reached = f.held.stallNext();
+  void f.confirm((await dry(f, "ACME-12")).planId!).catch(() => undefined); await reached;
+  await f.parts.store.flush();
+  (f.parts.dispatch as unknown as { d: { store: { mutate: unknown } } }).d.store.mutate = async () => undefined;
+  await f.restart(); await f.settle();
+  assert.match(f.noticed[0]!, new RegExp(`${id} still counts`));
+  const again = await dry(f, "ACME-12");
+  assert.ok(again.planId, again.blockers.join(" "));
+  await f.confirm(again.planId); await f.settle();
+  assert.equal(f.made.length, 1);
+  assert.equal((await dry(f, "ACME-12")).planId, null);
 });

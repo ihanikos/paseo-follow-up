@@ -751,3 +751,68 @@ test("a noted plan that waits shows why on the card, and its later start is told
     assert.equal((await f.question(id)).answer!.delivery.state, "sent");
   }
 });
+
+/** ACME-12 and ACME-14 on one card, ACME-12 started in chat and still on its way: `fail` ends that start. */
+async function halfStarted(f: F, together = false) {
+  const x = await f.plan({ linear_keys: ["ACME-12"], project: "acme/app" }), y = await f.plan({ linear_keys: ["ACME-14"], project: "acme/app" });
+  const id = await f.card("Which one first?", together ? [{ label: "Both", approves: [x.askPlanId!, y.askPlanId!] }, SKIP] : [{ label: "One", approves: [x.askPlanId!] }, { label: "Other", approves: [y.askPlanId!] }, SKIP]);
+  f.typed("start ACME-12 in a new workspace");
+  let fail = () => {}; const begun = new Promise<void>(reached => { f.world.creating = () => { f.world.creating = null; reached(); return new Promise((_done, no) => { fail = () => no(new Error("no space left")); }); }; });
+  await f.confirm(x.askPlanId!); await begun;
+  return { id, planId: x.askPlanId!, fail: async () => { fail(); await f.settle(); } };
+}
+const answers: [string, (f: F, id: string) => Promise<unknown>][] = [
+  ["the developer pressed the other option", (f, id) => f.press(id, "B")],
+  ["the developer picked Skip", (f, id) => f.press(id, "C")],
+  ["another agent answered with that option", (f, id) => f.press(id, "A", undefined, OTHER)],
+  ["another agent answered with the other option", (f, id) => f.press(id, "B", undefined, OTHER)],
+  ["the Assistant recorded the other option", (f, id) => f.parts.store.mutateWorkspace(ASSISTANT_KEY, w => { recordAnswer(w, f.parts.assistant, id, "B", undefined, NOW); })],
+];
+for (const [how, answer] of answers) test(`a start in chat that fails gives no approval nobody gave: ${how} meanwhile`, async t => {
+  const f = await heldFixture(t);
+  const { id, planId, fail } = await halfStarted(f);
+  await answer(f, id); await fail();
+  const mine = plansOf(await f.question(id)).find(p => p.view.keys.includes("ACME-12"))!;
+  assert.equal(mine.state, "spent"); assert.equal(mine.by, undefined);
+  assert.match(mine.outcome!, /^ACME-12 didn't start in chat: no space left/);
+  assert.equal(f.noticed.length, 1);
+  assert.match(f.noticed[0]!, new RegExp(`ACME-12 didn't start: no space left.*${id} doesn't offer it any more`));
+  assert.doesNotMatch(f.noticed[0]!, /still stands|confirm=true|open again/);
+  for (const p of [planId, mine.id]) await assert.rejects(f.confirm(p));
+  assert.equal(f.made.filter(m => /acme-12/.test(m.branch)).length, 0);
+});
+
+test("a start in chat that fails after the developer pressed that very option: their press stands for it", async t => {
+  const f = await heldFixture(t);
+  const { id, fail } = await halfStarted(f, true);
+  await f.press(id); await fail();
+  const mine = plansOf(await f.question(id)).find(p => p.view.keys.includes("ACME-12"))!;
+  assert.equal(mine.state, "approved");
+  assert.match(f.noticed[0]!, new RegExp(`approval on ${id} still stands.*${mine.id}`));
+  await f.confirm(mine.id); await f.settle();
+  assert.equal(f.made.length, 2);
+});
+
+test("the notice of a start in chat that failed says what became of the card: open all along, or closed meanwhile", async t => {
+  const f = await heldFixture(t);
+  const { id, fail } = await halfStarted(f); await fail();
+  assert.equal((await f.question(id)).closed, null);
+  assert.match(f.noticed[0]!, new RegExp(`${id} is still open and offers it again`));
+  assert.doesNotMatch(f.noticed[0]!, /open again/);
+  assert.deepEqual(f.asked, [], "it never left the developer's line");
+  const g = await heldFixture(t);
+  const cut = await halfStarted(g);
+  await g.parts.store.mutateWorkspace(ASSISTANT_KEY, w => { withdrawQuestion(w, g.parts.assistant, cut.id, "Not needed.", NOW); });
+  await cut.fail();
+  assert.equal((await g.question(cut.id)).closed!.reason, "Not needed.");
+  assert.match(g.noticed[0]!, new RegExp(`${cut.id} is closed: Not needed\\. It can't start from it`));
+  assert.doesNotMatch(g.noticed[0]!, /open again|still open/);
+  await assert.rejects(g.confirm(plansOf(await g.question(cut.id))[0]!.id), /is closed: Not needed\./);
+  const h = await heldFixture(t);
+  const gone = await halfStarted(h);
+  await h.parts.store.mutateWorkspace(ASSISTANT_KEY, w => { dismissQuestion(w, gone.id, { kind: "developer" }, NOW); });
+  await gone.fail();
+  assert.match(h.noticed[0]!, new RegExp(`${gone.id} is closed: Dismissed`));
+  await h.parts.store.mutateWorkspace(ASSISTANT_KEY, w => { undoDismiss(w, gone.id); });
+  assert.deepEqual((await h.states(gone.id)), ["held", "held"], "Undo brings both starts back");
+});

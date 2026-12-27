@@ -27,7 +27,7 @@ import {
   overseerStateSchema, pageRows, type DigestFile, routeDecision, scoreCandidates, workspaceTitleFor, workstreams, type OverseerState, type WorkstreamRow,
 } from "../shared/overseer";
 import { overseerPrompt } from "./overseer-prompt-source";
-import { BRIEF_MAX, HANDOFF_ACTION, HANDOFF_LINE, ISSUES_MAX, alsoLine, briefLines } from "../shared/dispatch";
+import { BRIEF_MAX, HANDOFF_ACTION, HANDOFF_LINE, ISSUES_MAX, alsoLine, briefLines, parseSource, titleFor } from "../shared/dispatch";
 import { HANDOFF_REFUSAL, handoffNote, type HandoffOrigin } from "../shared/handoff";
 import { isLoaded, type LoadSignals } from "../shared/agent-load";
 import { conversationGone } from "./agent-load";
@@ -759,6 +759,9 @@ export class Overseer {
     // Their newest message is the yes itself, and it was used.
     const card = approval && !said && missing.every(k => approvalCovers(approval, k)) ? answeredCards(turn.message)[0] : null;
     if (card) return { refusal: usedUp(card), presses };
+    // An earlier press of theirs, used by the start it was for.
+    const spent = missing.map(k => rememberedPress(turns, k, id => { const r = record(id); return r?.used ? { ...r, used: [] } : r; }, teams)).find(Boolean);
+    if (spent) return { refusal: usedUp(spent.id), presses };
     // Several keys: a declined one is named first, else every one that isn't approved.
     const declined = named.find(k => !!approval && !approvalCovers({ ...approval, keys: null }, k));
     return { refusal: startRefusal(approval, declined ?? (named.length ? named.join(", ") : null)), presses };
@@ -805,7 +808,7 @@ export class Overseer {
     const actor = agentActor(s.agentId!, OVERSEER_TITLE);
     const where = resolveDispatchHost(args.host, this.d.fleet?.record?.() ?? null, "start_workspace");
     if (where.kind === "refused") throw new Error(where.message);
-    if (where.kind === "other") { const { agent, ...rest } = input; return this.planRemote(paseo, where, { ...rest, ...(agent ? { agent } : {}), ...(args.project ? { projectId: project?.name ?? args.project } : {}) }, keys, [alsoLine(also, input.actionId), brief]); }
+    if (where.kind === "other") { const { agent, ...rest } = input; return this.planRemote(paseo, where, { ...rest, ...(agent ? { agent } : {}), ...(args.project ? { projectId: project?.name ?? args.project } : {}) }, keys, [alsoLine(also, input.actionId), brief], project?.id ?? null); }
     const full = { ...input, ...(also.length ? { also } : {}), ...(brief ? { context: brief } : {}) };
     // What it would pick by itself: the card names only what was picked and differs. Unknown, it names each pick.
     const { title: _t, base: _b, agent: _a, ...bare } = full, picked = args.title || args.base || full.agent;
@@ -868,7 +871,7 @@ export class Overseer {
    * start_workspace on another host (invariant 505): the same gate (the developer asked for it), then queued for that
    * host; the app starts it there through its own Dispatch. Its project may be a name (that host's ids aren't known here).
    */
-  private async planRemote(paseo: OverseerPaseo, target: { hostId: string; label: string }, input: NonNullable<OutboxItem["dispatch"]>, keys: readonly string[], more: readonly string[]) {
+  private async planRemote(paseo: OverseerPaseo, target: { hostId: string; label: string }, input: NonNullable<OutboxItem["dispatch"]>, keys: readonly string[], more: readonly string[], projectHere: string | null) {
     const blockers: string[] = [], ask = keys.length ? keys : workRefs([input.source])[0] ?? null;
     const gate = await this.newWorkspaceGate(paseo, ask);
     if (gate) blockers.push(gate);
@@ -880,7 +883,7 @@ export class Overseer {
     const planId = blockers.length ? null : randomUUID();
     if (planId) this.plans.set(planId, { expiresAt: this.now() + 10 * 60_000, run: async () => {
       const title = clipText((input.title ?? (keys.length > 1 ? keys.join(", ") : input.source)).replace(/\s+/g, " ").trim(), 200);
-      const item = await this.claimed(paseo, { id: planId, keys, projectId: input.projectId ?? null, branch: null, title, ask }, () => this.d.fleet!.queueDispatch!(target, input, title));
+      const item = await this.claimed(paseo, { id: planId, keys, projectId: projectHere, branch: null, title: input.title ?? titleFor(parseSource(input.source)), ask }, () => this.d.fleet!.queueDispatch!(target, input, title));
       return { queued: true, id: item.id, host: target.label, note: `Queued for ${target.label}: it starts there the next time the app is open with both hosts online. Tell the developer in one line.` };
     } });
     const plan = { host: target.label, title: input.title ?? null, project: input.projectId ?? null, base: input.base ?? null, note: `Starts on ${target.label}; its own Dispatch picks the project, branch and agent there.` };

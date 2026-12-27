@@ -175,8 +175,8 @@ export type UsedPress = { questionId: string; key: string; once: boolean };
 export const usedUp = (questionId: string) => `The developer's answer to ${questionId} counts for one start, and that start was made. Nothing more started. If they want another one, put it on a card again.`;
 const startOf = (p: HeldPlan): StartOf => ({ id: p.id, keys: p.view.keys, projectId: (p.input.projectId as string | undefined) ?? null, branch: p.view.branch, title: p.view.title });
 const recordOf = (r: DispatchRecord): StartOf => ({ id: r.id, keys: [...r.source.kind === "linear" && r.source.key ? [r.source.key] : [], ...r.also ?? []], projectId: r.projectId, branch: r.branch, title: r.title });
-/** With no issue on either, the same project and the same branch or name. */
-const sameName = (a: StartOf, b: StartOf) => !a.keys.length && !b.keys.length && a.projectId === b.projectId && ((!!a.branch && a.branch === b.branch) || a.title === b.title);
+/** With no issue on either, the same project and the same branch or name. A start on another host may not know its project. */
+const sameName = (a: StartOf, b: StartOf) => !a.keys.length && !b.keys.length && (a.projectId === b.projectId || !a.projectId || !b.projectId) && ((!!a.branch && a.branch === b.branch) || a.title === b.title);
 /** One shared issue is enough to refuse a start. */
 const overlaps = (a: StartOf, b: StartOf) => a.id === b.id || a.keys.some(k => b.keys.includes(k)) || sameName(a, b);
 /** `a` starts everything `b` offers: only then is `b` used up. */
@@ -206,14 +206,23 @@ function usePresses(w: Workspace, start: StartOf, presses: readonly UsedPress[])
     q.used = [...used, { key: p.key, by: start.id, open: true }];
   }
 }
-/** That start in chat came to nothing: what it used up is there again under ids nobody used, on its own card, with the reason. */
+/**
+ * That start in chat came to nothing: what it used up is there again under ids nobody used, on its own card, with the
+ * reason. On an answered card only the developer's own pick of that very option approves it; any other answer leaves
+ * the plan used up.
+ */
 function giveBackIn(w: Workspace, by: string, why: string | null): { q: Question; plans: HeldPlan[]; opened: boolean }[] {
   return w.questions.flatMap(q => {
     const back = (p: HeldPlan) => p.by === by, press = !!q.used?.some(u => u.by === by);
     if (press) { q.used = q.used!.filter(u => u.by !== by); if (!q.used.length) delete q.used; }
     if (!plansOf(q).some(back)) return press ? [{ q, plans: [], opened: false }] : [];
     const which = plansOf(q).map(back), opened = q.closed?.reason === STARTED_IN_CHAT;
-    keep(q, plansOf(q).map(p => { if (!back(p)) return p; const { by: _by, outcome: _was, ...rest } = p; return { ...rest, id: p.id === by ? randomUUID() : p.id, state: q.answer ? "approved" as const : "held" as const }; }));
+    keep(q, plansOf(q).map(p => {
+      if (!back(p)) return p;
+      const { by: _by, outcome: _was, ...rest } = p;
+      if (q.answer && (q.answer.by !== "developer" || q.answer.choice !== p.letter)) return { ...rest, outcome: `${what(p)} didn't start in chat${why ? `: ${why}` : "."} The answer to ${q.id} doesn't start it either.` };
+      return { ...rest, id: p.id === by ? randomUUID() : p.id, state: q.answer ? "approved" as const : "held" as const };
+    }));
     if (opened) reopenAsk(q);
     relabel(q);
     if (why && !q.answer) q.question = clipText(`${CHAT_FAILED}${why}\n${q.question.startsWith(CHAT_FAILED) ? q.question.slice(q.question.indexOf("\n") + 1) : q.question}`, 2000);
@@ -366,9 +375,14 @@ export class HeldPlans {
     if (!why || !back.length) return;
     this.d.asked(back.filter(b => b.opened).map(b => b.q));
     const about = [...new Set(back.flatMap(({ q, plans }) => plans.length ? plans.map(what) : [`what the developer picked on ${q.id}`]))].join(", ");
-    this.d.tell(`Follow-up notice: ${about} didn't start: ${why} ${back.map(({ q, plans }) => !plans.length ? `Their answer to ${q.id} counts again.` : q.answer
-      ? `The developer's approval on ${q.id} still stands: to try again, call start_workspace with confirm=true and planId=${plans.map(p => p.id).join(" or ")}.`
-      : `${q.id} is open again with the reason, so don't ask again.`).join(" ")}`);
+    this.d.tell(`Follow-up notice: ${about} didn't start: ${why} ${back.map(({ q, plans, opened }) => {
+      if (!plans.length) return `Their answer to ${q.id} still counts for it.`;
+      const approved = plans.filter(p => p.state === "approved").map(p => p.id);
+      return approved.length ? `The developer's approval on ${q.id} still stands: to try again, call start_workspace with confirm=true and planId=${approved.join(" or ")}.`
+        : q.answer ? `${q.id} doesn't offer it any more: its answer was something else.`
+        : q.closed ? `${q.id} is closed: ${sentence(q.closed.reason)} It can't start from it.`
+        : `${q.id} is ${opened ? "open again" : "still open and offers it again"}, with the reason, so don't ask again.`;
+    }).join(" ")}`);
   }
   /** Why this work can't start now: another start of it is on its way, or null. */
   private busy(s: StartOf, records: readonly DispatchRecord[]): string | null {
@@ -514,8 +528,8 @@ export class HeldPlans {
     await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => {
       const { q: now, p: at } = usable(holding(w.questions, planId)!);
       if (at.state !== "approved") throw new Error(`${now.id} changed meanwhile. Run the dry run again.`);
-      // Read first: the note can say no. One of its plans confirmed before means it was.
-      if (now.answer!.delivery.state !== "sent" && !plansOf(now).some(x => x.noted)) throw new Error(`Nothing started: the developer added something to their answer on ${now.id}, and it hasn't reached you yet. Read it first; it comes as a message.`);
+      // Read first: the note can say no.
+      if (!noteRead(now)) throw new Error(`Nothing started: the developer added something to their answer on ${now.id}, and it hasn't reached you yet. Read it first; it comes as a message.`);
       const start = startOf(at), going = dueElsewhere(w, start, overlaps);
       if (going) throw new Error(pressed(going));
       const note = now.answer?.words?.trim();
@@ -541,10 +555,10 @@ export class HeldPlans {
       return q ? { about: [q.title, q.question, ...q.options.map(o => o.label)].join("\n"), used: q.answer?.by === "developer" && !q.plans ? (q.used ?? []).map(u => u.key) : null } : null;
     };
   }
-  /** The question a note approved this plan on, with its issues; null for any other plan. */
+  /** The question a note approved this plan on, with its issues; null for any other plan, and while the note is on its way (`confirm` says so). */
   async approvedOn(planId: string): Promise<{ questionId: string; keys: string[] } | null> {
     const at = holding((await this.d.store.snapshot()).assistant?.questions ?? [], planId);
-    return at?.p.state === "approved" ? { questionId: at.q.id, keys: at.p.view.keys } : null;
+    return at?.p.state === "approved" && noteRead(at.q) ? { questionId: at.q.id, keys: at.p.view.keys } : null;
   }
 
   /**
@@ -583,6 +597,8 @@ export class HeldPlans {
   }
 }
 
+/** Whether the Assistant has the developer's note. One of its plans confirmed before means that it was read. */
+const noteRead = (q: Question) => q.answer?.delivery.state === "sent" || plansOf(q).some(p => p.noted);
 type Holding = { q: Question; p: HeldPlan };
 /** The question a plan is on; the one that isn't closed when it was asked again. */
 function holding(questions: readonly Question[], planId: string): Holding | null {
