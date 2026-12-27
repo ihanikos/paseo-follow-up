@@ -466,7 +466,7 @@ test("a start after a note ends as a bare press does: a failure gives a new card
   assert.match(f.told().at(-1)!, /What this press did: .*didn't start: .*no space left/);
   const card = (await f.questions()).at(-1)!;
   assert.notEqual(card.id, id);
-  assert.match(card.background ?? "", /use the small fixture/, "the new card says the note goes along");
+  assert.match(card.options[0]!.consequence!, /in the developer's words: use the small fixture$/, "the new card says the note goes along");
   await assert.rejects(f.confirm(planId), /didn't start/);
   await f.press(card.id); await f.settle();
   assert.equal(f.made.length, 1);

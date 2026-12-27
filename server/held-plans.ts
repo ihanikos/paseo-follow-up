@@ -367,7 +367,7 @@ export class HeldPlans {
       if (!now || at?.state === "due") throw new Error(`The developer pressed ${q.id}, so this plan is starting already. Its answer tells you how it went.`);
       if (at?.state !== "approved") throw new Error(`This plan was used: ${at?.outcome ?? "it ran."}`);
       const note = now.answer?.words?.trim();
-      const said = note ? { instructions: `${at.instructions}\n\nThe developer added:\n${quote(note)}`, view: { ...at.view, brief: [at.view.brief, `And in the developer's words:\n${quote(note)}`].filter(Boolean).join("\n") } } : {};
+      const said = note ? { instructions: `${at.instructions}\n\nThe developer added:\n${quote(note)}`, view: { ...at.view, brief: [at.view.brief, `${at.view.brief ? "And in" : "The new agent is told, in"} the developer's words:${words(note)}`].filter(Boolean).join("\n") } } : {};
       keep(now, plansOf(now).map(x => x.id === planId ? { ...x, ...said, state: "due" as const, noted: true as const } : x));
     });
     await this.run(q.id);
