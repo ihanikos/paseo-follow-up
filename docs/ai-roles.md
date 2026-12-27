@@ -288,8 +288,8 @@ it answers itself, bigger work goes to a new workspace.
   (`needs_you`, `approves: [askPlanId]`, up to ten), and the worker keeps the plan on the question (`question.plans`
   in `state.json`) with everything the card names already picked: project, base, branch, agent, title, the new agent's
   first message. The option's label and consequence are the worker's own words for that plan, the Assistant's are
-  dropped, and what else goes to the new agent stands whole in the card's background (refused over 4,000 characters,
-  never cut).
+  dropped, and what else goes to the new agent stands whole on that option when it is one short line, else in the
+  card's background (refused over 4,000 characters, never cut).
   - **The press.** `developerAnswer` records the answer and marks the picked option's plans `due` in one write; the
     other options' plans go. `HeldPlans.run` then reads Dispatch's preview again. Same agent, nothing that blocks it,
     no issue that got a workspace since: it dispatches with the plan's id as the dispatch's id, so a second try is the

@@ -49,7 +49,12 @@ async function shots({ shoot: shootAny, call, home, out }) {
     ] }] } },
   ], TITLE);
   const boxes = {};
-  const box = async (page, name, what) => { boxes[name] = { what, ...await visible(page.getByTestId("follow-up-assistant-asks")).boundingBox().catch(() => null) }; log(`one-press: ${name}: ${JSON.stringify(boxes[name])}`); };
+  // Every copy of the words on the option that starts it (the chat's card, the panel's), and the answer line later.
+  const box = async (page, name, what) => {
+    const found = await page.getByText(after ? /Start 1 workspace in/ : /Yes, start it/).filter({ visible: true }).all();
+    boxes[name] = { what, words: await Promise.all(found.map(l => l.boundingBox())) };
+    log(`one-press: ${name}: ${JSON.stringify(boxes[name])}`);
+  };
   const open = async (page, vp) => {
     await page.setViewportSize(DESKTOP);
     await page.goto(`${kit.ORIGIN}/settings/sidebar`);
@@ -69,7 +74,8 @@ async function shots({ shoot: shootAny, call, home, out }) {
     const name = `one-press-card-${size}-${theme}`;
     await shootAny(name, vp, theme, async page => {
       await open(page, vp);
-      await visible(page.getByTestId("follow-up-assistant-asks")).waitFor({ timeout: 60_000 });
+      // Desktop: the panel beside the chat. A phone shows the chat alone, with the same card in it.
+      await visible(size === "phone" ? page.getByText("Not now", { exact: true }) : page.getByTestId("follow-up-assistant-asks")).waitFor({ timeout: 60_000 });
       if (await page.evaluate(() => document.documentElement.scrollWidth) > page.viewportSize().width) throw new Error(`${name} scrolls sideways`);
       await box(page, name, "asks");
     }, { noWide: true, init });
