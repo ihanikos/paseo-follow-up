@@ -19,7 +19,7 @@ test("the button says Start it while the picked option starts work, and Send to 
   let r!: { root: { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void };
   const quiet = console.error; console.error = () => {};
   t.after(() => { r.unmount(); client.clear(); console.error = quiet; });
-  await act(async () => { r = create(createElement(QueryClientProvider, { client }, createElement(QuestionBody, { workspace: workspace({ questions: [question] }), question, theme, now: clock, compact: false }))); await new Promise(done => setTimeout(done, 20)); });
+  await act(async () => { r = create(createElement(QueryClientProvider, { client }, createElement(QuestionBody, { workspace: workspace({ questions: [question] }), question, theme, now: clock, compact: false }))); });
   const find = (f: (n: Node) => boolean) => r.root.findAll(f)[0];
   const press = async (label: RegExp) => { const n = find(x => typeof x.props.onPress === "function" && label.test(String(x.props.accessibilityLabel ?? ""))); assert.ok(n, `a control labelled ${label}`); await act(() => { n.props.onPress(); }); };
   const button = () => find(x => /^(Send to agent|Start it)$/.test(String(x.props.title ?? "")))!.props.title;
