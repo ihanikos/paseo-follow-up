@@ -546,6 +546,22 @@ member stay while off.
 - **Tokens never leave the line.** They ride the Authorization header, never a URL; the socket's URL carries a
   ticket and is cut out of errors too. Every error, log line and status goes through `redactAll`.
 
+### Slack: one owner
+
+Slack hands each message to any one open connection of an app, so two plugins connected to one app lose messages to each
+other. The app can move to the Slack plugin (`paseo-slack`), so both read one small record before every connect:
+`plugin-data/slack-line/<app id>.json` (`server/line-owner/index.ts`, `LineOwner`; `server/line-owner/files.ts` writes it).
+
+- **No record, nothing changes.** There is none until somebody moves the app, and then the line connects as it always
+  did. It never writes one by itself.
+- **Not its app, no connection.** The socket is `held`: nothing is asked of Slack, and what was already in the journal is
+  still handled. With a record, it is also read before each ack: an event that arrives after the app changed hands is
+  neither kept nor acked, so Slack sends it to the new owner.
+- **A move is tried first.** The record then names the new owner, the old one and until when. The new one confirms by
+  creating `<app id>.<trial>.decided`, which can be created only once. When the time is up unconfirmed, the old one
+  creates it instead and connects again, also when the new one was removed or crashed.
+- **A record that can't be read connects nobody.** The status says so, and it is read again with backoff.
+
 ### The tokens
 
 The worker takes them two ways and checks them the same: the bot token with `auth.test` (which names the workspace and

@@ -18,6 +18,9 @@ import { redactAll, SlackError, slackApi, type SlackApi } from "./slack-api";
  * - **States.** `connected` once Slack says hello; `backoff` while (re)connecting after a failure, 1 s doubling to
  *   60 s with jitter (Slack's Retry-After wins when longer); `unauthorized` when Slack refuses the token: nothing runs
  *   until it changes. A Socket Mode `disconnect` (Slack refreshing the connection) reconnects at once.
+ * - **One owner.** The Slack plugin can have this app instead (server/line-owner): `may` is asked before every connect,
+ *   and, once there is a record of who has it, before every ack and when a move's time is up. Not allowed is `held`: no
+ *   connection, while the journal still drains. A record that can't be read means no connection either.
  * - **Secrets.** The token is read through `token()` for each connection and never kept here. The socket URL carries
  *   a ticket, so it is cut out of every error and log line too.
  */
@@ -31,8 +34,13 @@ export type SocketLike = {
 
 export type Envelope = { envelope_id?: string; type: string; payload?: Record<string, any>; retry_attempt?: number };
 
+/** `again`: when to ask again (ms), if time alone can change the answer. `recorded`: a record says who has the app. */
+export type MayConnect = { may: boolean; again: number | null; recorded: boolean };
+
 export type SocketOptions = {
   token: () => Promise<string | null>;
+  /** Whether this app is Follow-up's to connect to (left out: yes). A throw means nobody knows, so nothing connects. */
+  may?: () => Promise<MayConnect>;
   /** One envelope; done once it returns. A throw leaves it pending for another try. */
   onEnvelope: (envelope: Envelope) => Promise<void>;
   /** Slack's hello: the app id it carries (the "open this DM" link needs it). */
@@ -70,7 +78,8 @@ export function envelopeKey(e: Envelope): string | null {
   return e.envelope_id ? `en:${e.envelope_id}` : null;
 }
 
-type SlackTransport = SlackStatus["transport"];
+type SlackTransport = SlackStatus["transport"] & { /** Another plugin has the app: nothing connects here. */ held?: true };
+const YES: MayConnect = { may: true, again: null, recorded: false };
 
 export class SlackSocket {
   private status_: SlackTransport = { ...TRANSPORT_OFF, state: "off" };
@@ -82,6 +91,8 @@ export class SlackSocket {
   /** wake() came since the token was last read. Nothing may be waiting just then, so it is remembered, never lost. */
   private woken = false;
   private journal: Journal | null = null;
+  /** Once there is a record, events are asked about and saved one after the other, in the order they came. */
+  private taking: Promise<void> = Promise.resolve();
   private draining: Promise<void> | null = null;
   private drainAgain = false;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -142,6 +153,22 @@ export class SlackSocket {
         if (this.woken) { lastToken = null; continue; }
       }
       if (this.status_.state === "unauthorized") { await this.idle(); lastToken = null; continue; }
+      let may: MayConnect;
+      try { may = await this.may(); } catch (error) {
+        const failures = this.status_.failures + 1, wait = backoffMs(failures, { ...this.backoff, random: this.o.random });
+        const lastError = `Follow-up can't read who has this Slack app: ${String((error as Error)?.message ?? error).slice(0, 200)}`;
+        this.status_ = { ...TRANSPORT_OFF, state: "backoff", failures, lastError, retryInMs: wait };
+        this.o.log?.(`slack: ${lastError}`);
+        if (!this.woken) await this.idle(wait);
+        continue;
+      }
+      if (this.woken) { lastToken = null; continue; }
+      if (!may.may) {
+        this.status_ = { ...TRANSPORT_OFF, state: "off", held: true };
+        await this.idle(may.again === null ? undefined : this.until(may.again));
+        continue;
+      }
+      if (this.status_.held) this.status_ = { ...TRANSPORT_OFF, state: "backoff" };
       const api = (this.o.api ?? (t => slackApi({ token: t })))(token);
       this.abort = new AbortController();
       let url: string | null = null;
@@ -159,7 +186,7 @@ export class SlackSocket {
       if (this.woken) { lastToken = null; continue; }
       let refresh = false;
       if (url) {
-        const ended = await this.session(url, token);
+        const ended = await this.session(url, token, may);
         if (!this.running) break;
         if (ended.woken) continue;
         refresh = ended.refresh && ended.hello;
@@ -182,8 +209,12 @@ export class SlackSocket {
     this.status_ = { ...TRANSPORT_OFF, state: "off" };
   }
 
+  private may(): Promise<MayConnect> { return this.o.may?.() ?? Promise.resolve(YES); }
+  /** How long until `at`, and a moment more, so that it has passed for whoever reads the clock then. */
+  private until(at: number): number { return Math.min(Math.max(20, at - (this.o.now ?? Date.now)() + 20), 2 ** 31 - 1); }
+
   /** One socket from open to close. `hello`: Slack said hello; `refresh`: it asked to reconnect; `woken`: wake() closed it. */
-  private session(url: string, token: string): Promise<{ hello: boolean; refresh: boolean; woken: boolean }> {
+  private session(url: string, token: string, may: MayConnect): Promise<{ hello: boolean; refresh: boolean; woken: boolean }> {
     return new Promise(resolve => {
       let hello = false, refresh = false, settled = false;
       const wakeBefore = this.wakeUp;
@@ -192,9 +223,10 @@ export class SlackSocket {
       catch { resolve({ hello: false, refresh: false, woken: false }); return; }
       this.current = socket;
       const woke = { now: false };
+      let ends: ReturnType<typeof setTimeout> | undefined;
       const done = () => {
         if (settled) return;
-        settled = true; clearTimeout(helloTimer);
+        settled = true; clearTimeout(helloTimer); clearTimeout(ends);
         if (this.current === socket) this.current = null;
         if (this.wakeUp === wake) this.wakeUp = wakeBefore;
         resolve({ hello, refresh, woken: woke.now });
@@ -202,6 +234,9 @@ export class SlackSocket {
       const wake = () => { woke.now = true; try { socket.close(1000); } catch { /* closed */ } done(); };
       this.wakeUp = wake;
       const helloTimer = setTimeout(() => { if (!hello) { try { socket.close(1000); } catch { /* closed */ } done(); } }, this.o.helloMs ?? HELLO_MS);
+      const close = () => { try { socket.close(1000); } catch { /* closed */ } done(); };
+      // Allowed only until then (a move being tried), unless the record says otherwise by that time.
+      if (may.again !== null) ends = setTimeout(() => { void this.may().then(m => { if (!m.may) close(); }, close); }, this.until(may.again));
       socket.addEventListener("message", event => {
         let m: Envelope & { connection_info?: { app_id?: string } };
         try { m = JSON.parse(String(event.data)); } catch { return; }
@@ -212,7 +247,13 @@ export class SlackSocket {
           return;
         }
         if (m.type === "disconnect") { refresh = true; try { socket.close(1000); } catch { /* closed */ } return; }
-        if (m.envelope_id) void this.receive(m, socket, token);
+        if (!m.envelope_id) return;
+        if (!may.recorded) { void this.receive(m, socket, token); return; }
+        this.taking = this.taking.then(async () => {
+          // Not this app's any more: not saved and not acked, so Slack gives it to whoever has the app.
+          if (settled || !(await this.may()).may) return close();
+          await this.receive(m, socket, token);
+        }).catch(error => { this.o.log?.(`slack: an event wasn't taken: ${String((error as Error)?.message ?? error).slice(0, 200)}`); });
       });
       socket.addEventListener("close", () => done());
       socket.addEventListener("error", () => { try { socket.close(1000); } catch { /* closed */ } done(); });

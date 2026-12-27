@@ -4,7 +4,8 @@ import { lstat, readFile, realpath, rm } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { writeFileAtomic } from "./atomic-write";
 import { homeScreen } from "./slack-text";
-import { appKey, SlackSocket, type Envelope, type SocketLike } from "./slack-socket";
+import { appKey, SlackSocket, type Envelope, type MayConnect, type SocketLike } from "./slack-socket";
+import { LineOwner } from "./line-owner";
 import { slackContent, type SlackContent } from "./slack-content";
 import { redactAll, SlackError, slackApi, worthRetry, SLACK_API, type SlackApi, type SlackAuth } from "./slack-api";
 import { UnreadableVoice } from "./slack-voice";
@@ -88,6 +89,8 @@ export type SlackChannelOptions = {
   directory: string;
   /** Paseo's secrets folder: connect reads only files under it. */
   secretsDirectory: string;
+  /** Where the record of who has the app is (`plugin-data/slack-line`), the Slack plugin's too. Left out: always this line. */
+  ownerDirectory?: string;
   /** Whether this worker holds the lock (left out: yes). What is read before that isn't kept: the previous worker may still save. */
   mine?: () => boolean;
   base?: string;
@@ -167,16 +170,26 @@ export class SlackChannel {
   /** The live one-time code. The file keeps only its hash, so a restart needs a new one. */
   private shown: string | null = null;
   private readonly now: () => number;
+  /** Who has the app: this line, or the Slack plugin (server/line-owner). */
+  private readonly owner: LineOwner | null;
   constructor(private readonly o: SlackChannelOptions) {
     this.now = o.now ?? Date.now;
+    this.owner = o.ownerDirectory ? new LineOwner({ directory: o.ownerDirectory, me: "follow-up", now: this.now }) : null;
     this.socket = new SlackSocket({
-      token: () => this.appToken(), journalFile: join(o.directory, JOURNAL_FILE), log: o.log, now: this.now, open: o.open,
+      token: () => this.appToken(), may: () => this.may(), journalFile: join(o.directory, JOURNAL_FILE), log: o.log, now: this.now, open: o.open,
       api: token => this.api(token), onEnvelope: envelope => this.handle(envelope), onHello: app => void this.hello(app), ...o.socket,
     });
   }
 
   start(): void { this.socket.start(); }
   stop(): Promise<void> { return this.socket.stop(); }
+
+  /** Whether this line may connect to its app. With no record it does, as it always did: only the Slack plugin's move writes one. */
+  private async may(): Promise<MayConnect> {
+    const app = this.owner ? lineApp(await this.read(), await this.appToken()) : null;
+    if (!app || (await this.owner!.read(app)).state === "none") return { may: true, again: null, recorded: false };
+    return { ...await this.owner!.mayConnect(app, true), recorded: true };
+  }
 
   /** The Web API for `token`. Only this module and the socket hold a token. */
   api(token: string): SlackApi { return slackApi({ token, base: this.o.base ?? process.env.FOLLOW_UP_SLACK_API ?? SLACK_API, fetch: this.o.fetch }); }
@@ -306,8 +319,8 @@ export class SlackChannel {
   async status(): Promise<SlackStatus> {
     const l = await this.read();
     const app = await this.appToken(), bot = await this.botToken();
-    const connected = !!app && !!bot && !!l.team;
-    const transport = this.socket.status();
+    const { held, ...transport } = this.socket.status();
+    const connected = !!app && !!bot && !!l.team && !held;
     const refused = connected && transport.state === "unauthorized";
     const name = connected && !refused ? null : l.name ?? await (this.suggested ??= this.o.suggestName?.() ?? Promise.resolve(null)) ?? "";
     const appId = lineApp(l, app);
