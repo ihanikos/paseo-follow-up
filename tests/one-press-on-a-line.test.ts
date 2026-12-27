@@ -59,3 +59,17 @@ for (const [channel, text] of LINES) {
     assert.equal(f.made.length, 1);
   });
 }
+
+test("work without an issue: its name is said once, and whole when the option cuts it", async t => {
+  const f = await heldFixture(t);
+  const option = async (title: string) => {
+    const dry = await f.plan({ project: "acme/app", title, task: "Give refunds their own column." });
+    return (await f.question(await f.card(`Start on ${title}?`, [{ label: "Yes", approves: [dry.askPlanId!] }, { label: "Skip" }]))).options[0]!;
+  };
+  const short = await option("Refunds column");
+  assert.match(short.label, /"Refunds column"/);
+  assert.equal(short.consequence, "On a new branch from main, with Claude.");
+  const long = `Refunds column ${"and its totals ".repeat(6)}at the end`;
+  const cut = await option(long);
+  assert.ok(!cut.label.includes(long) && cut.consequence!.includes(`Named "${long}"`), `${cut.label} | ${cut.consequence}`);
+});

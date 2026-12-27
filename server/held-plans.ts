@@ -56,7 +56,9 @@ export const withoutPlans = <Q extends { plans?: unknown }>(q: Q): Q => { if (q.
 
 // ---------- the card's words ----------
 
-const what = (p: Pick<HeldPlan, "view">) => p.view.keys.length ? p.view.keys.join(", ") : `"${clipText(p.view.title, 80)}"`;
+/** How much of a name an option's label shows. */
+const NAME_MAX = 80;
+const what = (p: Pick<HeldPlan, "view">) => p.view.keys.length ? p.view.keys.join(", ") : `"${clipText(p.view.title, NAME_MAX)}"`;
 const several = (n: number) => n === 1 ? "1 workspace" : `${n} workspaces`;
 const quote = (text: string) => text.trim().split(/\r\n?|[\n\u2028\u2029]/).map(l => `> ${l}`.trimEnd()).join("\n");
 function startLabel(plans: readonly Pick<HeldPlan, "view">[]): string {
@@ -67,7 +69,9 @@ function startLabel(plans: readonly Pick<HeldPlan, "view">[]): string {
 function startConsequence(plans: readonly Pick<HeldPlan, "view" | "agent" | "taken" | "input">[]): string {
   return plans.map(p => {
     const where = p.view.base ? `on a new branch from ${p.view.base}` : p.input.workspace === "local" ? "in the project's own folder" : "on the PR's branch";
-    return [`${plans.length > 1 ? `${what(p)}: named` : "Named"} "${p.view.title}", ${where}${p.agent ? `, with ${p.agent}` : ""}.`, ...p.taken.map(t => `${t.key} already has the workspace "${t.title}".`)].join(" ");
+    // Work without an issue is called by its name already, so the name isn't said again unless the option cut it.
+    const how = p.view.keys.length || p.view.title.length > NAME_MAX ? `named "${p.view.title}", ${where}` : where;
+    return [`${plans.length > 1 ? `${what(p)}: ${how}` : how[0]!.toUpperCase() + how.slice(1)}${p.agent ? `, with ${p.agent}` : ""}.`, ...p.taken.map(t => `${t.key} already has the workspace "${t.title}".`)].join(" ");
   }).join(" ");
 }
 /** What goes to a new agent besides its issues, whole and said whose words they are (a plan's `view.brief`). */
@@ -87,7 +91,7 @@ export function startLines(q: { plans?: unknown[]; options: readonly { letter: s
     const of = plans.filter(p => p.letter === o.letter);
     if (!of.length) return [];
     const more = startBackground(of), cut = clipText(more, 700);
-    const how = startConsequence(of), said = !listed ? `${o.letter}. ${startLabel(of)}. ${how}` : of.length > 1 ? `With ${o.letter}: ${how}` : `With ${o.letter}, the workspace is ${how.replace(/^Named/, "named")}`;
+    const how = startConsequence(of), said = !listed ? `${o.letter}. ${startLabel(of)}. ${how}` : of.length > 1 ? `With ${o.letter}: ${how}` : `With ${o.letter}, the workspace is ${how[0]!.toLowerCase()}${how.slice(1)}`;
     return [`${said}${more ? `\n${cut}${cut === more ? "" : "\nThe rest is on its card in Paseo."}` : ""}`];
   });
 }
