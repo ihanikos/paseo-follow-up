@@ -1,5 +1,5 @@
 import { realPrError } from "./pr-error";
-import { completionCheck, type Task, type Batch as StoredBatch } from "./model";
+import { completionCheck, type OwnerRepair, type Task, type Batch as StoredBatch } from "./model";
 import type { ListBatch as Batch, ListPr, ListWorkspace as Workspace } from "./list";
 import { finishedPr, finishedTask, prState } from "./finished";
 import { recoveryBatch } from "./follow-up";
@@ -211,12 +211,14 @@ export const NO_PROGRESS_CAP = 2;
 export const conditionId = (t: Pick<Task, "key" | "fingerprint">) => `${t.key}:${t.fingerprint}`;
 /**
  * Settled sends of this condition since the developer last pressed Retry on it, acknowledged or not. The condition is
- * still open with the same fingerprint wherever this is asked, so each of them left it as it was on GitHub.
+ * still open with the same fingerprint wherever this is asked, so each of them left it as it was on GitHub. What a merge
+ * queue says gets one try whoever has it (invariant 1235), so its PR's own agent's counts too (shared/owner-repairs.ts).
  */
-export function noProgressSends(w: Pick<Workspace, "batches" | "taskRetries">, t: Pick<Task, "key" | "fingerprint">, also?: Batch): number {
+export function noProgressSends(w: Pick<Workspace, "batches" | "taskRetries"> & Owners, t: Pick<Task, "key" | "fingerprint">, also?: Batch): number {
   const id = conditionId(t);
   const sends = w.batches.filter(x => (x === also || x.state === "completed" && !!x.sentAt) && x.tasks.some(y => conditionId(y) === id)).length;
-  return sends - (w.taskRetries?.[id] ?? 0);
+  const own = queueTask(t) ? (w.ownerRepairs ?? []).filter(r => r.sentAt && r.settledAt && r.tasks.some(y => conditionId(y) === id)).length : 0;
+  return sends + own - (w.taskRetries?.[id] ?? 0);
 }
 /** GitHub was read for the task's PR after `at` (an acknowledgment), so what it shows reflects the agent's work. */
 export const readSince = (w: Pick<Workspace, "prs">, t: Pick<Task, "target">, at: string | null | undefined) => {
@@ -230,11 +232,23 @@ export const queueTask = (t: Pick<Task, "key">) => t.key.startsWith(QUEUE_TASK);
 export const sendCap = (t: Pick<Task, "key">) => queueTask(t) ? 1 : NO_PROGRESS_CAP;
 /** How long the queue gets to try again after its PR's fix, before the same label counts as the same problem. */
 export const QUEUE_RETRY_MS = 10 * 60_000;
-/** The newest repair that went out for what this PR's queue says. */
-const queueSent = (w: { batches: readonly Batch[] }, key: string) => w.batches.findLast(b => (b.state === "sending" || !!b.sentAt && b.state !== "cancelled") && b.tasks.some(t => t.key === `${QUEUE_TASK}${key}`));
+type Owners = { ownerRepairs?: readonly OwnerRepair[] };
+type QueueSends = { batches: readonly Batch[] } & Owners;
+/**
+ * The newest repair that went out for what this PR's queue says, to the main agent or to the PR's own (`owner`), and when
+ * it was answered: the PR's own agent acknowledges nothing, so once its try is judged that is the end of its last turn.
+ */
+export function queueSent(w: QueueSends, key: string): { fingerprint: string; answeredAt: string | null; ended: boolean; owner: OwnerRepair | null } | null {
+  const id = `${QUEUE_TASK}${key}`, of = (x: { tasks: readonly Pick<Task, "key" | "fingerprint">[] }) => x.tasks.find(t => t.key === id);
+  const b = w.batches.findLast(b => (b.state === "sending" || !!b.sentAt && b.state !== "cancelled") && !!of(b));
+  const r = w.ownerRepairs?.findLast(r => (r.state === "sending" || !!r.sentAt) && !!of(r));
+  const at = (x: { sentAt: string | null }) => x.sentAt ? Date.parse(x.sentAt) : Infinity;
+  if (r && (!b || at(r) > at(b))) return { fingerprint: of(r)!.fingerprint, answeredAt: r.settledAt && (r.activityAt ?? r.sentAt), ended: !!r.settledAt, owner: r };
+  return b ? { fingerprint: of(b)!.fingerprint, answeredAt: b.settledAt, ended: b.state === "completed", owner: null } : null;
+}
 /** The queue put its needs-a-person label on this PR once more after that repair was answered. */
-export function queueAskedAgain(w: { batches: readonly Batch[]; prs: readonly ListPr[] }, key: string): boolean {
-  const at = Date.parse(queueSent(w, key)?.settledAt ?? ""); const s = w.prs.find(p => p.key === key)?.snapshot; const label = prQueue(s).needsYou;
+export function queueAskedAgain(w: QueueSends & { prs: readonly ListPr[] }, key: string): boolean {
+  const at = Date.parse(queueSent(w, key)?.answeredAt ?? ""); const s = w.prs.find(p => p.key === key)?.snapshot; const label = prQueue(s).needsYou;
   return !!label && (s?.queueEvents ?? []).some(e => e.kind === "labeled" && hasLabel([e.label ?? ""], label) && Date.parse(e.at) > at);
 }
 /**
@@ -242,16 +256,16 @@ export function queueAskedAgain(w: { batches: readonly Batch[]; prs: readonly Li
  * says since (it moves by itself: no check on the new head, "Testing", "Queued"). Null once the queue put its label on
  * again after the answer, or before any repair: then the line says which problem it is.
  */
-export const queueSameProblem = (w: { batches: readonly Batch[]; prs: readonly ListPr[] }, key: string): string | null =>
-  queueAskedAgain(w, key) ? null : queueSent(w, key)?.tasks.find(t => t.key === `${QUEUE_TASK}${key}`)?.fingerprint ?? null;
+export const queueSameProblem = (w: QueueSends & { prs: readonly ListPr[] }, key: string): string | null =>
+  queueAskedAgain(w, key) ? null : queueSent(w, key)?.fingerprint ?? null;
 /** The agent answered and the queue hasn't had its time to try again, nor put its label on once more. */
-export function queueRetrying(w: Pick<Workspace, "batches" | "prs">, t: Pick<Task, "key" | "target">, now: number): boolean {
+export function queueRetrying(w: Pick<Workspace, "batches" | "prs"> & Owners, t: Pick<Task, "key" | "target">, now: number): boolean {
   if (!queueTask(t)) return false;
   const sent = queueSent(w, t.target);
-  return sent?.state === "completed" && now - Date.parse(sent.settledAt ?? "") < QUEUE_RETRY_MS && !queueAskedAgain(w, t.target);
+  return !!sent?.ended && now - Date.parse(sent.answeredAt ?? "") < QUEUE_RETRY_MS && !queueAskedAgain(w, t.target);
 }
 /** The condition went out as often as it may unchanged (`sendCap`): it stops going out on its own, and only it (Q49). */
-export const isCapped = (w: Pick<Workspace, "batches" | "taskRetries">, t: Pick<Task, "key" | "fingerprint">) => noProgressSends(w, t) >= sendCap(t);
+export const isCapped = (w: Pick<Workspace, "batches" | "taskRetries"> & Owners, t: Pick<Task, "key" | "fingerprint">) => noProgressSends(w, t) >= sendCap(t);
 /**
  * A sent batch whose turn ended without an acknowledgment (Q50: no routine retry). `open` is what GitHub and the
  * tasks show now (server/tasks.ts tasksFor). The batch always settles completed + unacknowledged, so it never holds

@@ -703,7 +703,8 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     any repair of an agent that is archived, gone, failed or not in use lately, and of a PR the main agent already has
     a message about. **One agent per PR**: while a condition either agent already tried on a PR is still open, new ones
     there are the main agent's too, and while the PR's agent has a repair the main agent's message carries nothing about
-    that PR. A wait that never clears ends after `IN_PROGRESS_MAX_MS` (2 h), unless the agent's own turn runs: the turn
+    that PR. What the PR's merge queue says goes with its other repairs and gets that one try only: the queue has ten
+    minutes to try the fix, then it is one Needs-you item (invariant 1235), never a message to the main agent. A wait that never clears ends after `IN_PROGRESS_MAX_MS` (2 h), unless the agent's own turn runs: the turn
     is freed and what is open is the main agent's. It counts in Auto-send's turns at once and hourly pace. Every status
     surface reads it like a repair with the main agent (`shared/owner-line.ts`: "1 repair queued for Docs", "Docs is
     working on 1 repair", Home's Sending, a calm stack bar). The Messages to the agent card shows a line
