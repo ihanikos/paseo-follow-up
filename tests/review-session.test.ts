@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { again, askIn, ASK_MS, back, decide, doneCount, forward, go, heard, nextTodo, queueOrder, SESSION_KEYS, sessionKey, sessionPress, startReview, synced, undone, type ReviewSession } from "../shared/review-session";
+import { again, askIn, ASK_MS, back, decide, doneCount, forward, go, heard, leftWhy, locked, nextTodo, queueOrder, SESSION_KEYS, sessionKey, sessionPress, settled, showsFirst, startReview, synced, undone, type ReviewSession } from "../shared/review-session";
 import { buildInbox } from "../shared/pr-inbox";
 import { NEW_COMMITS } from "../shared/pr-review";
 import { english } from "../shared/i18n";
@@ -84,6 +84,38 @@ test("one the session doesn't know of (the app was closed): the PR's unsent word
   assert.deepEqual(heard(s, "c", { state: "returned", event: "comment", why: "No." }, "Kept there").marks.c, { kind: "failed", verdict: "comment", words: "Kept there", why: "No." });
   assert.equal(heard(s, "c", undefined), s);
   assert.equal(heard(decide(s, "approve"), "a", undefined).marks.a, undefined, "taken back elsewhere: to do again");
+});
+test("one nobody answered about isn't to do and isn't done; what the worker says later settles it", () => {
+  const why = "The connection was lost.";
+  const s = settled(decide(four(), "comment", "One thing."), "a", { kind: "unknown", verdict: "comment", words: "One thing.", why, before: "old" });
+  assert.equal(doneCount(s), 0); assert.equal(locked(s.marks.a), true); assert.equal(nextTodo(s, "d"), "b", "never opened for a second verdict");
+  const failed = { kind: "failed", verdict: "comment", words: "One thing.", why };
+  assert.deepEqual(heard(s, "a", undefined).marks.a, failed, "it never arrived");
+  assert.deepEqual(heard(s, "a", { id: "old", state: "sent", event: "approve" }).marks.a, failed, "the worker only knows the review from before");
+  assert.equal(heard(s, "a", { id: "new", state: "sent", event: "comment" }).marks.a?.kind, "sent");
+  const undo = settled(s, "a", { kind: "unknown", verdict: "comment", words: "One thing." });
+  assert.equal(heard(undo, "a", undefined).marks.a, undefined, "an Undo that arrived: to do again");
+  assert.equal(heard(undo, "a", { id: "new", state: "held", event: "comment" }).marks.a?.kind, "sending", "one that didn't");
+  for (const kind of ["failed", "sent", "skipped"]) assert.equal(locked({ kind } as never), false, kind);
+});
+test("a verdict shows first what would go with it unseen", () => {
+  assert.equal(showsFirst("approve", "", 0), false);
+  assert.equal(showsFirst("approve", "Nice.", 0), true); assert.equal(showsFirst("approve", "", 2), true);
+  assert.equal(showsFirst("approve", "", null), true, "not read yet what waits");
+  assert.equal(showsFirst("comment", "", 0), true); assert.equal(showsFirst("request_changes", "", 0), true);
+});
+test("why a PR left says only what is known", () => {
+  const me = ["kai-dev"], asked = { requested: "you" as const, author: { login: "rin-q", name: "Rin Quill" } };
+  const why = (o: object) => leftWhy(pr({ number: 41, ...asked, ...o }), me);
+  assert.equal(why({ state: "MERGED" }), "merged"); assert.equal(why({ state: "CLOSED" }), "closed"); assert.equal(why({ draft: true }), "draft");
+  assert.equal(why({ yourReview: { state: "commented", at: NOW } }), "byYou", "reviewed on github.com");
+  assert.equal(why({ decision: "approved" }), "approved"); assert.equal(why({ requested: null }), "notAsked", "removed as a reviewer");
+  assert.equal(leftWhy(undefined, me), null); assert.equal(why({}), null);
+  for (const k of ["merged", "closed", "draft", "byYou", "approved", "notAsked", "gone"]) assert.ok(!english(`prs.session.left.${k}` as never).startsWith("prs."), k);
+});
+test("the PR drawn ahead loads no image until it is on screen", async () => {
+  assert.match(await src("client/review-session.tsx"), /<OutOfSight\.Provider value=\{r\.key !== lit\}>/);
+  assert.match(await src("client/pr-detail.tsx"), /enabled: enabled && !unseen && !!detail\.data/);
 });
 test("Undo brings the PR back as it was", () => {
   const s = undone(decide(decide(four(), "approve"), "approve"), "a");

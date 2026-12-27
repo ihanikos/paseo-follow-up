@@ -3,13 +3,15 @@
  * is in it, and what became of each PR. The screen (client/review-session.tsx) draws it; the worker holds each review for
  * Undo and sends it (server/held-reviews.ts), and `heard` turns what it says into the queue's marks.
  */
-import { sortRows, type Row, type SortKey, type Stack } from "./pr-inbox";
+import { reviewMet, sortRows, type InboxPr, type Row, type SortKey, type Stack } from "./pr-inbox";
 import type { HeldView } from "./pr-review";
 
 export type Verdict = "approve" | "request_changes" | "comment";
 export type Mark =
   | { kind: "sending" | "sent"; verdict: Verdict; words?: string }
   | { kind: "failed"; verdict: Verdict; words?: string; why: string }
+  /** Nobody answered whether the worker has it. `why`: what holding it said (absent: its Undo); `before`: the review it knew before. */
+  | { kind: "unknown"; verdict: Verdict; words?: string; why?: string; before?: string }
   | { kind: "skipped" } | { kind: "gone"; why: string };
 /** `at`: the PR on screen; null once the end is on screen. */
 export type ReviewSession = { order: string[]; at: string | null; marks: Record<string, Mark> };
@@ -26,6 +28,10 @@ export function queueOrder(rows: readonly Row[], sort: SortKey, stacks: Map<stri
 
 /** Still to do: nothing decided, or a review that didn't go. */
 const todo = (s: ReviewSession, k: string) => { const m = s.marks[k]; return !m || m.kind === "failed"; };
+/** No verdict now: one is on its way, or nobody knows yet whether it is, or the PR left the list. */
+export const locked = (m: Mark | undefined) => m?.kind === "sending" || m?.kind === "unknown" || m?.kind === "gone";
+/** A verdict opens the box first when something would go out with it unseen: words, comments, or it isn't read yet what waits. */
+export const showsFirst = (verdict: Verdict, words: string, comments: number | null) => verdict !== "approve" || !!words.trim() || comments !== 0;
 export const startReview = (keys: readonly string[], at?: string | null): ReviewSession => ({ order: [...keys], at: at && keys.includes(at) ? at : keys[0] ?? null, marks: {} });
 
 /** The next PR to do after `from`, going round once to any passed over by a jump; null: nothing left. */
@@ -57,11 +63,14 @@ export function decide(s: ReviewSession, verdict: Verdict, words = ""): ReviewSe
 export const settled = (s: ReviewSession, key: string, m: Mark): ReviewSession => put(s, key, m);
 /**
  * What the worker says about a PR's review (`ReviewView.held`; absent: none waits, went or came back). One that was
- * taken back elsewhere is to do again; one that came back is too, with why. `words`: the PR's unsent text there.
+ * taken back elsewhere is to do again; one that came back is too, with why. `words`: the PR's unsent text there. One
+ * nobody answered about is settled here too: the worker never got it when all it knows is the review from before.
  */
-export function heard(s: ReviewSession, key: string, held: Pick<HeldView, "state" | "event" | "why"> | undefined, words = ""): ReviewSession {
+export function heard(s: ReviewSession, key: string, held: Pick<HeldView, "state" | "event" | "why"> & { id?: string } | undefined, words = ""): ReviewSession {
   const was = s.marks[key]; const mine = was && "words" in was && was.words || words;
-  if (!held) return was?.kind === "sending" ? put(s, key, null) : s;
+  if (was?.kind === "unknown" && was.why !== undefined && (!held || held.id !== undefined && held.id === was.before))
+    return put(s, key, { kind: "failed", verdict: was.verdict, ...(was.words ? { words: was.words } : {}), why: was.why });
+  if (!held) return was?.kind === "sending" || was?.kind === "unknown" ? put(s, key, null) : s;
   const said = { verdict: held.event, ...(mine ? { words: mine } : {}) };
   return put(s, key, held.state === "returned" ? { kind: "failed", ...said, why: held.why ?? "" } : { kind: held.state === "sent" ? "sent" : "sending", ...said });
 }
@@ -86,7 +95,17 @@ export function synced(s: ReviewSession, live: readonly string[], why: (key: str
   const more = live.filter(k => !s.order.includes(k));
   return changed || more.length ? { ...s, marks, order: [...s.order, ...more] } : s;
 }
-export const doneCount = (s: ReviewSession) => s.order.filter(k => s.marks[k] && s.marks[k]!.kind !== "failed").length;
+export const doneCount = (s: ReviewSession) => s.order.filter(k => s.marks[k] && s.marks[k]!.kind !== "failed" && s.marks[k]!.kind !== "unknown").length;
+
+/** Why a PR that left the list needs no review any more, in what is known of it; null: only that it left. */
+export type LeftWhy = "merged" | "closed" | "draft" | "byYou" | "approved" | "notAsked";
+export function leftWhy(p: InboxPr | undefined, logins: readonly string[]): LeftWhy | null {
+  if (!p) return null;
+  if (p.state !== "OPEN") return p.state === "MERGED" ? "merged" : "closed";
+  if (p.draft) return "draft";
+  if (p.yourReview && p.yourReview.at >= p.pushedAt) return "byYou";
+  return !p.requested ? "notAsked" : reviewMet(p, logins) ? "approved" : null;
+}
 
 export type SessionKey = "skip" | "back" | "approve" | "approve-words" | "request_changes" | "comment" | "undo" | "file" | "file-back" | "leave" | "enter" | "keys";
 /** The session's keys: Catch up's own J, K and arrows, and the page's A. Never while typing, never with ⌘ (but ⌘Z). */

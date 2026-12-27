@@ -3,8 +3,11 @@
    another. A verdict or Skip opens the next at once; each verdict goes through op `hold`, so the worker waits and sends
    it (invariant 1442), and the page only shows what the worker says: Undo while it is held, nothing once it left, back
    to do with its words and why when it didn't go. Verdicts are one key, so while the box for words is open no letter is
-   ever a verdict, wherever focus is, and one within half a second of a move is ignored. The PR on screen never changes
+   ever a verdict, wherever focus is, and one within half a second of a move is ignored. A key counts only while the
+   page is in front with nothing over it, by the lists' own guard (`keyIsMine`). A verdict or Undo nobody answered is
+   not known: it says so, asks until the worker answers, and takes no second verdict. Words and comments that wait are
+   shown before they go, and words typed since are never replaced by older ones. The PR on screen never changes
    by itself: new commits show a line, and until they are shown no verdict can be given. A failed or running check stands
    beside the title and stops nothing. No session for a forge whose files don't show here (GitLab today).
    2026-12-27, Tom: "when submitting a review, it goes straight to the next one". In the prototype's first keyboard run
-   the box lost focus and a typed "a" approved the pull request. Guarded by `tests/review-session.test.ts`.
+   the box lost focus and a typed "a" approved the pull request. Guarded by `tests/review-session.test.ts`, `tests/review-session-screen.test.ts`, `tests/list-keys.test.ts`.

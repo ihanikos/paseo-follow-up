@@ -1137,9 +1137,14 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   shows what it says (`heard`): Undo while it is held, nothing once it left, and a review that came back is **Not sent**
   with why, to do again with its words. After the 8 seconds the page asks `follow.pr-review` (a local read, no GitHub)
   after 1.5 s and then less and less often (`ASK_MS`) until it settles; a session opened again asks about whatever was on
-  its way. Words typed and not sent are the PR's unsent review (op `summary`), saved when the box closes or another PR
+  its way, and one that was left is asked about a few times more, so the list behind loses the PR as soon as its review
+  went. When nobody answers a verdict or its Undo (no connection), the PR reads **Not known yet** and takes no verdict
+  until the worker says what it has: a second review could go otherwise. Words typed and not sent are the PR's unsent review (op `summary`), saved when the box closes or another PR
   opens. The PR on screen never changes by itself: new commits show a line, and until a press shows them no verdict can be
-  given. Checks that failed or run stand beside the title and stop nothing. With the box open a letter is always text
+  given. A PR that left the list says why only as far as it is known (`leftWhy`). A verdict with words or comments waiting
+  shows them in the box first. The PR drawn ahead isn't marked read and loads no image until it is on screen
+  (`OutOfSight`); one on screen for a second is read. The keys are the page's only while it is in front, with no menu or
+  dialog over it (`keyIsMine`, `client/list-keys.ts`, the lists' own guard). Checks that failed or run stand beside the title and stop nothing. With the box open a letter is always text
   (`sessionPress`), never a verdict, wherever focus is; a verdict within half a second of a move is ignored (a finger
   still on the last one). GitHub only, until GitLab's files show here. Leaving and coming back continues while the app is
   open, for 12 hours. Agents: the session is a way through the page, not a state; its queue is `pr_inbox`, a PR `pr_detail`,

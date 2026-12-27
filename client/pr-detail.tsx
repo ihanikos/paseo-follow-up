@@ -1,4 +1,4 @@
-import { Children, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { Children, createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { usePrRpc } from "./prs-fleet";
 import { hoverTitle } from "./hover-title";
 import { Image, Platform, View, type LayoutChangeEvent, type TextInput } from "react-native";
@@ -128,12 +128,15 @@ export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, 
   </View>;
 }
 
+/** True around a PR drawn ahead of its turn (a review session): what only a reader needs, its images, isn't read yet. */
+export const OutOfSight = createContext(false);
 /**
  * The PR's description with its images: GitHub signs an attachment's address only in its rendered HTML
  * (server/pr-inbox.ts `signedImages`), so each image the body names loads through follow.pr-image as a data URL and
  * the body draws it in place. An image that doesn't load stays a link chip (invariant 185).
  */
 export function useDescription(s: PrSubject, enabled = true): Description {
+  const unseen = useContext(OutOfSight);
   const read = usePrRpc(prDetailRpc); const image = useRpc(prImageRpc);
   const client = useQueryClient();
   const queryKey = ["follow-up", "pr-detail", s.key, s.headSha, s.updatedAt] as const;
@@ -144,7 +147,7 @@ export function useDescription(s: PrSubject, enabled = true): Description {
     placeholderData: () => keptDetail(client, s.key) });
   const images = useQuery({
     queryKey: ["follow-up", "pr-images", s.key, detail.data ? Object.values(detail.data.images).join("|") : ""],
-    enabled: enabled && !!detail.data && Object.keys(detail.data.images).length > 0, staleTime: 30 * 60_000,
+    enabled: enabled && !unseen && !!detail.data && Object.keys(detail.data.images).length > 0, staleTime: 30 * 60_000,
     queryFn: async () => {
       const pairs = Object.entries((detail.data as PrDetail).images).slice(0, IMAGES_MAX);
       const loaded: (readonly [string, string])[] = [];
