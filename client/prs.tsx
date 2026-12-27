@@ -79,7 +79,7 @@ import {
   rowLabel, CUSTOM_MAX, SORTS, statusGlyphs, threadsTone, threadsWords, type Action, type BatchKind, type Column, type Glyph, type Inbox, type InboxPr,
   type Outcome, type PageNoun, type PrInboxView, type PrSections, type Row, type Section, type SectionPref, type Tone,
   offerOf, refuseWhy, stackLabel,
-  compactRef, rowSubLine, threadsShort, wideLayout, slackBefore, facesWidth, reviewersWidth, changesWidth, reviewerName, linkedRow,
+  compactRef, rowSubLine, threadsShort, wideLayout, shareRoom, previews, facesWidth, namedReviewers, COLUMNS, changesWidth, reviewerName, linkedRow,
 } from "../shared/pr-inbox";
 import { STABLE_GUTTER } from "./scroll-gutter";
 import { IssuesView } from "./issue-triage";
@@ -238,7 +238,9 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: Pr
   const [shownAll, setShownAll] = useState<ReadonlySet<string>>(() => new Set());
   const [selecting, setSelecting] = useState(false);
   const [focus, setFocus] = useState<string | null>(null);
-  const [width, setWidth] = useState(0);
+  const [width, setWidth] = useState(0); const [height, setHeight] = useState(0);
+  const sized = (w: number, h: number) => { setWidth(w); setHeight(h); };
+  const onSize = (e: LayoutChangeEvent) => sized(e.nativeEvent.layout.width, e.nativeEvent.layout.height);
   const [pending, setPending] = useState<Record<string, Outcome>>({});
   const [refreshing, setRefreshing] = useState(false);
   /** The keyboard's row (invariant 370): J/K move it, X selects it, M and A act on it when nothing is selected. */
@@ -255,7 +257,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: Pr
   /** Where a range select (⇧J/K, ⇧click) started, and what was selected then. */
   const range = useRef<{ anchor: string; base: string[] } | null>(null);
   const rootRef = useRef<View>(null);
-  useFirstWidth(compact ? 1 : width, setWidth, rootRef);
+  useFirstWidth(compact ? 1 : width, sized, rootRef);
   /** Section edits made on the kept list: drawn at once, saved once the server's read lands. */
   const [heldOps, setHeldOps] = useState<readonly SectionOp[]>([]);
   const v = useMemo(() => query.data && heldOps.length ? { ...query.data, sections: heldOps.reduce(tryOp, query.data.sections) } : query.data, [query.data, heldOps]);
@@ -293,7 +295,8 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: Pr
   // page title and the List/Stats tabs (invariant 489).
   const [hint, setHint] = useState<{ text: string } | null>(null);
   useEffect(() => { if (!hint) return; const t = setTimeout(() => setHint(null), HINT_MS); return () => clearTimeout(t); }, [hint]);
-  const { guard, props: moveProps } = useMoveGuard(placedRows(steady.sections, shownAll), () => setHint({ text: tr("prs.steady.movedHint") }));
+  const shownRows = useMemo(() => previews(steady.sections, compact ? 0 : height - LIST_TOP), [steady.sections, compact, height]);
+  const { guard, props: moveProps } = useMoveGuard(placedRows(steady.sections, shownAll, shownRows), () => setHint({ text: tr("prs.steady.movedHint") }));
   // The list kept from the last visit is drawn, never acted on (invariant 489): a press on it is held, drawn as pending,
   // and runs once when the server's read lands, if its PR is as it was pressed (offerOf).
   const kept = query.kept;
@@ -463,7 +466,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: Pr
     openGear: (id, anchor, returnTo) => setGear({ id, anchor: compact ? null : anchor, returnTo }), gearId: gear?.id ?? null,
     addSection: canAddSection(inbox, v?.sections) ? () => setForm({ field: "name" }) : null,
     editFilter: id => setForm({ id, field: "filter" }),
-    shownAll, showAll: (id, on) => setShownAll(prev => { const next = new Set(prev); if (on) next.add(id); else next.delete(id); return next; }),
+    shownAll, shownRows, showAll: (id, on) => setShownAll(prev => { const next = new Set(prev); if (on) next.add(id); else next.delete(id); return next; }),
     setQueue: deps.openQueueSetting, openLink, openWorkspace, waitingFor: deps.waitingFor, waitingForPr: deps.waitingForPr, cursor, extendTo,
     retry: (row, action) => action === "add_reviewers" ? act("add_reviewers", [row.key], retryReviewers(action, pickedLogins.current[row.key])) : runPrimary(ctx, row, action),
     dispatchOn, menuKey: menu?.key ?? null,
@@ -630,7 +633,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: Pr
   const openTarget = !compact && open && !inbox.rows.has(open) ? targetOf(open) : null;
   const openOnly = (open && !compact && (inbox.rows.has(open) || openTarget)) || null;
   if (!openOnly && v && !pageOffered(v)) return <View style={{ flex: 1, backgroundColor: c.surface0 }}>{header}<NothingToList theme={theme} compact={compact} noun={inbox.noun} /></View>;
-  if (!openOnly && listLoading) return <View ref={rootRef} style={{ flex: 1, backgroundColor: c.surface0 }} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}>
+  if (!openOnly && listLoading) return <View ref={rootRef} style={{ flex: 1, backgroundColor: c.surface0 }} onLayout={onSize}>
     {listError ? <>{header}{listError}</> : <ListSkeleton theme={theme} header={header} column wide={width - COLUMN_W - 2 * LIST_PAD >= WIDE_LIST} label={loadingLabel} />}
     {toasts}
   </View>;
@@ -680,7 +683,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: Pr
       back={fromLink(paneRow.key) && canGoBack()} forge={fromLink(paneRow.key) ? browserTarget(paneRow.pr, params.via === "graphite" ? "graphite" : params.via === "github" ? "github" : null) : undefined} />
     : openTarget ? <LinkedPane ctx={ctx} target={openTarget} room={filesOver} copyPulse={copyPulse} via={fromLink(openTarget.key) ? params.via : undefined} logins={v?.logins ?? []} width={paneW} phone={false} onSwitch={k => { markSeen(k); setOpen(k); }} onClose={() => setOpen(null)} />
     : null;
-  return <View ref={rootRef} style={{ flex: 1, backgroundColor: c.surface0 }} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}>
+  return <View ref={rootRef} style={{ flex: 1, backgroundColor: c.surface0 }} onLayout={onSize}>
     {side
       ? <DisplaySplit theme={theme} full={full} main={list(true)} side={side} field="prs_pane_fraction" state={split}
         defaultFraction={prPaneFraction} minSide={PR_PANE_MIN_PX} minMain={PR_LIST_MIN_PX} label={`Resize the ${inbox.noun.one} pane`} testID={SPLIT_ID} />
@@ -736,7 +739,7 @@ type RowCtx = {
   openGear: (id: string, anchor: MenuAnchor, returnTo: DomNode | null) => void; gearId: string | null;
   /** Add section's form, or null at the cap or where custom sections can't search (a GitLab-only page). */ addSection: (() => void) | null;
   /** A refused filter's Edit filter. */ editFilter: (customId: string) => void;
-  /** The cards whose Show all is pressed, and its toggle (invariant 445). */ shownAll: ReadonlySet<string>; showAll: (id: string, on: boolean) => void;
+  /** The cards whose Show all is pressed, and its toggle (invariant 445). */ shownAll: ReadonlySet<string>; /** The rows each folded card shows (`previews`). */ shownRows: ReadonlyMap<string, number>; showAll: (id: string, on: boolean) => void;
 };
 
 /** A press with Shift held (react-native-web hands the DOM event over; native has none). */
@@ -891,8 +894,8 @@ function ListColumn({ ctx, header, bar, empty, counts, sections, focusLine, add,
 }
 
 /** Every row the list draws, in the page's order, with what its button does (invariant 489's press guard). */
-function placedRows(sections: readonly Section[], shownAll: ReadonlySet<string>): Placed[] {
-  return sections.filter(s => !s.folded).flatMap(s => s.rows.slice(0, shownAll.has(s.id) ? PAGE.size : PAGE.preview).map(r => ({ key: r.key, section: s.id, action: r.primary?.label ?? null })));
+function placedRows(sections: readonly Section[], shownAll: ReadonlySet<string>, shownRows: ReadonlyMap<string, number>): Placed[] {
+  return sections.filter(s => !s.folded).flatMap(s => s.rows.slice(0, shownAll.has(s.id) ? PAGE.size : shownRows.get(s.id)).map(r => ({ key: r.key, section: s.id, action: r.primary?.label ?? null })));
 }
 
 /** A section edit drawn over the kept list; one that no longer fits it draws nothing (its save says why). */
@@ -961,31 +964,30 @@ function OffPage({ theme, compact, noun, onSettings }: { theme: Theme; compact: 
 // ---------- a section's card ----------
 
 /** The page's one column template (every section card draws it, so each column sits at the same x down the page). */
-/**
- * `titleMax`, `names`, `repo`: the list's width decides them (`wideLayout`); `slack` is what a roomy list has left once
- * the title reaches its cap, put before the actions (`slackBefore`) so the actions end at the card's right padding
- * (fu-406).
- */
-type Grid = { cols: Column[]; widths: Partial<Record<Column, number>>; hoverAction: boolean; titleMax: number; names: boolean; repo: boolean; slack: number };
+/** `roomy`, `repo`: the list's width decides them (`wideLayout`); the title takes what the columns leave. */
+type Grid = { cols: Column[]; widths: Partial<Record<Column | "repo", number>>; hoverAction: boolean; roomy: boolean; repo: boolean };
 /** The list's side padding, around the cards (px). */
 const LIST_PAD = 20;
+/** What stands over the cards: the page's header, its search and the column heads (px, about). */
+const LIST_TOP = 150;
 function pageGrid(sections: readonly Section[], ctx: RowCtx, listWidth: number): Grid {
   const rows = sections.filter(s => !s.hidden && !s.folded).flatMap(s => s.rows);
-  // The action column is drawn only while some visible row shows its action at rest; otherwise the hover action floats
-  // over the row's right end, and the title and its meta line take that width (never cut beside an empty column).
-  const restAction = rows.some(r => !!ctx.outcomes[r.key] || r.restful && !!r.primary);
-  const layout = wideLayout(listWidth, !ctx.inbox.oneRepo);
-  const cols = pageColumns(sections).filter(k => k !== "action" || restAction);
-  const widths: Partial<Record<Column, number>> = { ...COL, action: actionWidth(rows, ctx), changes: changesWidth(rows.map(r => r.pr)), reviewers: layout.names ? REVIEWERS_NAMED : Math.max(...rows.map(r => facesWidth(r.pr.reviewers.length)), COL.reviewers!) };
-  // A row's fixed parts (the card's border, its padding, the lead, the drawn columns, the ⋯ and the gaps between them);
-  // what is left past the title's cap goes before the actions (Spacer).
-  const drawn = cols.filter(k => widths[k]);
-  const fixed = 2 + ROW_PAD_L + ROW_PAD_R + LEAD_W + drawn.reduce((n, k) => n + widths[k]!, 0) + (layout.repo ? REPO_W : 0) + DOTS_W
-    + CELL_GAP * (drawn.length + (layout.repo ? 1 : 0) + 2);
-  let slack = Math.max(0, Math.floor(listWidth - fixed - layout.titleMax));
-  // Room left over goes to the reviewers' whole names first (a row whose names still don't fit draws faces alone).
-  if (layout.names && widths.reviewers) { const more = Math.min(slack, Math.max(0, ...rows.map(namesWidth)) - REVIEWERS_NAMED); if (more > 0) { widths.reviewers += more; slack -= more; } }
-  return { cols, widths, hoverAction: !restAction, ...layout, slack };
+  // The action column is drawn while some visible row shows its action at rest, and always on a roomy list; otherwise the
+  // hover action floats over the row's right end, and the title and its meta line take that width.
+  const layout = wideLayout(listWidth, ctx.inbox.repos.length > 1);
+  const hoverAction = !layout.roomy && !rows.some(r => !!ctx.outcomes[r.key] || r.restful && !!r.primary);
+  const cols = layout.roomy ? [...COLUMNS] : pageColumns(sections).filter(k => k !== "action" || !hoverAction);
+  const widths: Grid["widths"] = { ...COL, action: actionWidth(rows, ctx), changes: changesWidth(rows.map(r => r.pr)), reviewers: Math.max(...rows.map(r => facesWidth(r.pr.reviewers.length)), COL.reviewers!) };
+  if (layout.roomy) {
+    // From the width alone, never from the rows in view: a filter or a refresh moves no column (`shareRoom`). Only a
+    // count or a button longer than its column widens it.
+    const base = { repo: layout.repo ? REPO_W : 0, reviewers: 92, status: COL.status!, changes: 84, updated: COL.updated!, action: 132 };
+    const all = Object.values(base).filter(Boolean);
+    const share = shareRoom(listWidth - 2 - ROW_PAD_L - ROW_PAD_R - LEAD_W - DOTS_W - all.reduce((n, w) => n + w + CELL_GAP, 2 * CELL_GAP), all.length - 2);
+    Object.assign(widths, { repo: base.repo + share.each, reviewers: base.reviewers + share.reviewers, status: base.status + share.each, updated: base.updated + share.each,
+      changes: Math.max(widths.changes!, base.changes + share.each), action: Math.max(widths.action!, base.action + share.action) });
+  }
+  return { cols, widths, hoverAction, ...layout };
 }
 
 /** A section's count beside its name: the number, or a spinner while its search hasn't run yet (never an empty count). */
@@ -1020,7 +1022,7 @@ function SectionCard({ ctx, section, wide, grid }: { ctx: RowCtx; section: Secti
     </View>
     {!folded && section.custom && !section.count && <CustomState ctx={ctx} section={section} />}
     {!folded && section.count > 0 && <>
-      <PagedRows items={section.rows} open={all} onToggle={() => setAll(!all)} preview={PREVIEW} resetKey={section.id} follow={followed(ctx, section)} theme={theme} compact={false} icon="GitPullRequest" noun={ctx.inbox.noun.many}
+      <PagedRows items={section.rows} open={all} onToggle={() => setAll(!all)} preview={ctx.shownRows.get(section.id)} resetKey={section.id} follow={followed(ctx, section)} theme={theme} compact={false} icon="GitPullRequest" noun={ctx.inbox.noun.many}
         row={(r, i) => <StackedRow key={r.key} ctx={ctx} row={r} first={i === 0} section={section} rail={rails.get(r.key)} left={wide ? ROW_PAD_L + LEAD_W + CELL_GAP : 36}
           draw={(first, rail) => wide ? <WideRow ctx={ctx} row={r} first={first} grid={grid} section={section.id} rail={rail} /> : <NarrowRow ctx={ctx} row={r} first={first} section={section.id} rail={rail} />} />} />
     </>}
@@ -1041,11 +1043,9 @@ function AskAll({ ctx, section }: { ctx: RowCtx; section: Section }) {
 // Wide columns (px). The title takes the free width; a column no visible section fills is left out (pageColumns).
 // action: the cap fits "Add 3 to merge queue" (invariant 829); actionWidth sizes the column to its widest label under it.
 const COL: Partial<Record<Column, number>> = { reviewers: 72, status: 60, changes: 72, updated: 56, action: 180 };
-/** Reviewers with their names beside their faces, and the Repository column, on a roomy list (`wideLayout`). */
-const REVIEWERS_NAMED = 200; const REPO_W = 150;
+/** The Repository column, on a roomy list (`wideLayout`). */
+const REPO_W = 150;
 const firstName = (r: InboxPr["reviewers"][number], row: Row) => reviewerName(r, row.me ?? []).split(" ")[0]!;
-/** What a row's reviewers take with every drawn name whole (px). */
-const namesWidth = (row: Row) => reviewersWidth(row.pr.reviewers.slice(0, 3).map(r => firstName(r, row)), Math.max(0, row.pr.reviewers.length - 3));
 /** A wide row's side padding (its column heads match). */
 const ROW_PAD_L = 12; const ROW_PAD_R = 6;
 /** The gap between the wide row's cells (and its column heads, which must match). */
@@ -1065,11 +1065,6 @@ const HEADS: Partial<Record<Column, { label: string; align: "left" | "right" | "
   status: { label: "Status", align: "center" }, changes: { label: "Changes", align: "right" }, updated: { label: "Updated", align: "right" }, action: { label: "", align: "right" },
 };
 
-/** The roomy row's leftover width, before its actions or its ⋯ (`slackBefore`); the gap after it is the row's own. */
-function Spacer({ grid }: { grid: Grid }) {
-  return grid.slack > CELL_GAP ? <View style={{ width: grid.slack - CELL_GAP }} /> : null;
-}
-
 /**
  * The page's one column header (fu-406): drawn once above the cards and held under the page header while they scroll,
  * on the page's background, its cells at the rows' x (the cards' 1 px border included).
@@ -1080,10 +1075,9 @@ function ColumnHeads({ theme, grid }: { theme: Theme; grid: Grid }) {
   const style = { color: c.foregroundMuted, fontSize: 10, lineHeight: 14, fontWeight: "600" as const, letterSpacing: 0.5, textTransform: "uppercase" as const };
   return <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: "row", alignItems: "center", gap: CELL_GAP, paddingLeft: ROW_PAD_L + 1, paddingRight: ROW_PAD_R + 1, height: 28, marginBottom: -4, backgroundColor: c.surface0, borderBottomWidth: 1, borderBottomColor: c.border }}>
     <View style={{ width: LEAD_W }} />
-    <Text style={[style, { flex: 1, minWidth: 0, maxWidth: grid.titleMax }]}>Title</Text>
-    {grid.repo && <Text style={[style, { width: REPO_W }]}>Repository</Text>}
-    {cols.filter(k => widths[k]).map(k => <Fragment key={k}>{k === "action" && <Spacer grid={grid} />}<Text style={[style, { width: widths[k], textAlign: HEADS[k]!.align }]}>{HEADS[k]!.label}</Text></Fragment>)}
-    {slackBefore(cols) === "end" && <Spacer grid={grid} />}
+    <Text style={[style, { flex: 1, minWidth: 0 }]}>Title</Text>
+    {grid.repo && <Text style={[style, { width: widths.repo }]}>Repository</Text>}
+    {cols.filter(k => widths[k]).map(k => <Text key={k} style={[style, { width: widths[k], textAlign: HEADS[k]!.align }]}>{HEADS[k]!.label}</Text>)}
     <View style={{ width: DOTS_W }} />
   </View>;
 }
@@ -1284,13 +1278,11 @@ function WideRow({ ctx, row, first, grid, section, rail, }: { ctx: RowCtx; row: 
   const failed = o?.phase === "failed";
   const merged = p.state === "MERGED" || o?.action === "merge" && o.phase === "done";
   const draft = isOpenDraft(p);
-  const revs = p.reviewers.slice(0, 3);
-  const named = grid.names && namesWidth(row) <= widths.reviewers!;
+  const named = grid.roomy ? namedReviewers(p.reviewers.map(r => firstName(r, row)), widths.reviewers!) : 0;
+  const revs = p.reviewers.slice(0, named || 3);
   // The hover action floats over the row's end: the cells under it (Changes, Updated) step aside while it shows, so
   // nothing reads half covered. Their words stay in the row's label and the pane.
   const floating = hoverAction && hw.shown && !!row.primary;
-  // It floats over the roomy row's leftover width, so Changes and Updated step aside only when that is too narrow.
-  const covers = floating && grid.slack < actionWidth([row], ctx) + 16;
   const trigger = usePrRowMenu(ctx, row);
   const cell = (k: Column, state: unknown): ReactNode => {
     switch (k) {
@@ -1303,15 +1295,15 @@ function WideRow({ ctx, row, first, grid, section, rail, }: { ctx: RowCtx; row: 
             <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: c.foreground, fontSize: 12 }}>{firstName(r, row)}</Text>
           </View>
           : <Disc key={r.login} theme={theme} name={r.name ?? r.login} login={r.login} repo={p.repo} size={20} mark={r.state} team={r.team} />)}
-        {p.reviewers.length > 3 && <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>{`+${p.reviewers.length - 3}`}</Text>}
+        {p.reviewers.length > revs.length && <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>{`+${p.reviewers.length - revs.length}`}</Text>}
       </View>;
-      case "status": return <View key={k} style={{ width: COL.status, flexDirection: "row", justifyContent: "center", gap: 3 }}>
+      case "status": return <View key={k} style={{ width: widths.status, flexDirection: "row", justifyContent: "center", gap: 3 }}>
         {statusGlyphs(p, row.me).map(g => <GlyphIcon key={g.what} theme={theme} g={g} p={p} me={row.me} />)}
       </View>;
-      case "changes": return <Text key={k} numberOfLines={1} style={{ width: widths.changes, textAlign: "right", fontSize: 12, fontVariant: ["tabular-nums"], opacity: covers ? 0 : 1 }}>
+      case "changes": return <Text key={k} numberOfLines={1} style={{ width: widths.changes, textAlign: "right", fontSize: 12, fontVariant: ["tabular-nums"], opacity: floating ? 0 : 1 }}>
         {p.additions + p.deletions > 0 && <><Text style={{ color: c.statusSuccess }}>{`+${p.additions}`}</Text><Text style={{ color: c.foregroundMuted }}>{" "}</Text><Text style={{ color: c.statusDanger }}>{`−${p.deletions}`}</Text></>}
       </Text>;
-      case "updated": return <Text key={k} style={{ width: COL.updated, textAlign: "right", color: c.foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums"], opacity: covers ? 0 : 1 }}>{age(p, now)}</Text>;
+      case "updated": return <Text key={k} style={{ width: widths.updated, textAlign: "right", color: c.foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums"], opacity: floating ? 0 : 1 }}>{age(p, now)}</Text>;
       case "action": return <View key={k} style={{ width: widths.action, paddingLeft: 4, alignItems: "flex-end" }}><ActionCell ctx={ctx} row={row} show={row.restful || hw.shown} /></View>;
       default: return null;
     }
@@ -1324,7 +1316,7 @@ function WideRow({ ctx, row, first, grid, section, rail, }: { ctx: RowCtx; row: 
       {rail && <RailMark theme={theme} up={rail.up} down={rail.down} />}
       <CursorMark ctx={ctx} row={row} />
       <View style={{ width: LEAD_W }}><Lead ctx={{ ...ctx, selecting: ctx.selecting || hw.shown }} row={row} size={22} /></View>
-      <View style={{ flex: 1, minWidth: 0, maxWidth: grid.titleMax, gap: 1 }}>
+      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
         <Text numberOfLines={1} style={{ color: merged ? c.foregroundMuted : c.foreground, fontSize: 13, lineHeight: 18, fontWeight: row.unread ? "600" : "500" }}>{p.title}</Text>
         <View style={{ flexDirection: "row", alignItems: "center", minWidth: 0, minHeight: 16 }}>
           {/* Invariant 819: an action in flight turns beside its word, never a static "Approving…". */}
@@ -1338,9 +1330,8 @@ function WideRow({ ctx, row, first, grid, section, rail, }: { ctx: RowCtx; row: 
         {!!row.next && <NextLine theme={theme} compact={false} text={row.next} />}
         {failed && <FailLine ctx={ctx} row={row} />}
       </View>
-      {grid.repo && <Text numberOfLines={1} style={{ width: REPO_W, color: c.foregroundMuted, fontSize: 12 }}>{p.repo}</Text>}
-      {cols.map(k => k === "action" ? <Fragment key={k}><Spacer grid={grid} />{cell(k, state)}</Fragment> : cell(k, state))}
-      {slackBefore(cols) === "end" && <Spacer grid={grid} />}
+      {grid.repo && <Text numberOfLines={1} style={{ width: grid.widths.repo, color: c.foregroundMuted, fontSize: 12 }}>{p.repo}</Text>}
+      {cols.map(k => cell(k, state))}
       <MoreButton ctx={ctx} row={row} shown={hw.shown} />
       {floating && <View style={{ position: "absolute", right: DOTS_W + ROW_PAD_R + CELL_GAP, top: 0, bottom: 0, justifyContent: "center", paddingLeft: 16, paddingRight: 4,
         backgroundColor: on ? c.surface1 : open === row.key ? c.surface2 : c.surface1 }}><ActionCell ctx={ctx} row={row} show /></View>}
@@ -1584,13 +1575,19 @@ function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, forge
     const order: Anchor[] = ["description", "conversation", "files"];
     if (atEnd) { const last = [...order].reverse().find(a => anchors[a].current); if (last) setActive(last); return; }
     root.measureInWindow((_x, top) => {
-      let seen = 0; let pick: Anchor = "description";
+      let seen = 0; let pick: Anchor = "description"; let from = NaN, level = false;
+      // On a wide pane the conversation stands beside the description: both are in view, so the one pressed stays picked.
+      const show = () => setActive(was => level && pick === "description" && was === "conversation" ? was : pick);
       for (const a of order) {
         const el = anchors[a].current;
         if (!el) { seen++; continue; }
-        el.measureInWindow((_ax, y) => { if (y - top <= anchorH.current + ANCHOR_GAP + 4) pick = a; if (++seen === order.length && Date.now() >= held.current) setActive(pick); });
+        el.measureInWindow((_ax, y) => {
+          if (a === "description") from = y; else if (a === "conversation") level = y === from;
+          if (y - top <= anchorH.current + ANCHOR_GAP + 4 && !(a === "conversation" && level)) pick = a;
+          if (++seen === order.length && Date.now() >= held.current) show();
+        });
       }
-      if (seen === order.length) setActive(pick);
+      if (seen === order.length) show();
     });
   };
   const jump = (to: Anchor) => {
