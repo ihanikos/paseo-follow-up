@@ -901,6 +901,23 @@ test("a card that can't be given back at first is tried again, without a restart
   assert.equal(f.made.length, 1);
 });
 
+test("neither the start nor its give-back can be written: the card comes back without a restart, and the work can start", async t => {
+  const f = await heldFixture(t);
+  const { id, planId } = await askedWork(f);
+  f.typed(GO);
+  const other = await again(f);
+  type Writes = { mutate: unknown; mutateWorkspace: (...a: unknown[]) => Promise<unknown> };
+  const records = (f.parts.dispatch as unknown as { d: { store: Writes } }).d.store, cards = f.parts.store as unknown as Writes, was = [records.mutate, cards.mutateWorkspace] as const;
+  let failed = 0; const full = async () => { failed++; throw new Error("disk full"); };
+  records.mutate = async () => { records.mutate = was[0]; cards.mutateWorkspace = async () => { cards.mutateWorkspace = was[1]; return full(); }; return full(); };
+  await assert.rejects(f.confirm(planId), /disk full/);
+  assert.equal(failed, 2, "both writes failed");
+  await until(async () => !(await f.question(id)).closed);
+  assert.deepEqual([await f.states(id), f.noticed], [["held"], []], "the tool's reply said why already");
+  await f.confirm(other.planId!); await f.settle();
+  assert.equal(f.made.length, 1);
+});
+
 test("no card at all: two plans for the same work confirmed at once start it once", async t => {
   const f = await heldFixture(t);
   f.typed(GO);
