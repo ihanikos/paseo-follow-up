@@ -47,9 +47,14 @@ async function asksShots({ shoot, call, seeded }) {
   await stepClock(21 * DAY);
   await call("follow.waive-task", { workspaceId: docs.workspaceId, obligationId: id, expectedRevision: (await call("follow.get", { workspaceId: docs.workspaceId })).workspace.obligations.find(o => o.id === id).revision, reason: "English only for now." });
   await call("follow.set-agent-setting", { outdated_asks: { dry_run: false } });
-  let listed = null;
-  await until("the old asks to move", async () => { await stepClock(DAY / 240); listed = await call("follow.still-needed", {}); return listed.asks.length >= 2 && listed.tasks.length >= 1 && listed.closed.length >= 1; }, { tries: 240, every: 250 })
-    .catch(e => { throw new Error(`${e.message}: ${JSON.stringify(listed)}`); });
+  // Six old asks are seeded. An agent whose state isn't read yet after the restart counts as loaded, so its ask moves on a later pass.
+  let listed = null, seen = "";
+  await until("every old ask to move", async () => {
+    await stepClock(DAY / 240); listed = await call("follow.still-needed", {});
+    const left = (await call("follow.inbox-list", {})).rows.filter(r => r.brief?.state === "open" && !r.brief.quiet && r.needs).map(r => `${r.workspaceTitle}: ${r.status}`).join(", ");
+    const now = `${listed.asks.length} asks moved; open cards left: ${left}`; if (now !== seen) log(`still-needed-asks: ${seen = now}`);
+    return listed.asks.length >= 6 && listed.tasks.length >= 1 && listed.closed.length >= 1;
+  }, { tries: 240, every: 250 }).catch(e => { throw new Error(`${e.message}: ${JSON.stringify(listed)}`); });
   log(`still-needed-asks: ${JSON.stringify(listed)}`);
   const said = `${listed.asks.length} asks and ${listed.tasks.length} task${listed.tasks.length === 1 ? "" : "s"}: still needed?`;
   const views = [["home-1440", DESKTOP], ["sidebar", SIDEBAR], ["phone-390", PHONE]];
