@@ -1,4 +1,4 @@
-import { Children, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { Children, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { usePrRpc } from "./prs-fleet";
 import { hoverTitle } from "./hover-title";
 import { Image, Platform, View, type LayoutChangeEvent, type TextInput } from "react-native";
@@ -26,7 +26,7 @@ import { Field } from "./field";
 import { useKept } from "./kept";
 import { useAvatar } from "./face";
 import {
-  age, ago, bodyMarkdown, conversation, conversationCount, REVIEW_STATE_WORDS, type SubmittedReview, initials, threadRefusal, threadWhere, fileName, patchLines, patchGutter, gutterDigits, hangingIndent, PATCH_LINES,
+  age, ago, bodyMarkdown, conversation, conversationCount, REVIEW_STATE_WORDS, type SubmittedReview, initials, threadRefusal, threadWhere, fileName, patchLines, patchGutter, gutterDigits, PATCH_LINES,
   canAddReviewers, checksInOrder, checksUrl, checksWords, foldedFacts, issueRef, reviewerName, paneFacts, refuseWhy,
   type BatchKind, type FoldedFact, type Outcome, type PrCheck, type PrIssue, type Row, type Tone,
   type InboxPr, type PrDetail, type PrFile, type PatchLine, type Reviewer, type ReviewThread, type ThreadAction,
@@ -35,8 +35,12 @@ import {
 import { fileTotals, type PrSubject } from "../shared/pr-subject";
 import { DEFAULT_FILES_VIEW, FILTER_FROM, fileTree, filesView, filterFiles, type FilesView, type TreeRow } from "../shared/file-tree";
 import { displayRpc, writeDisplay, type DisplayClient } from "../shared/display";
-import { displayValues, subscribeDisplay } from "./display-store";
+import { displayValues, publishDisplay, subscribeDisplay } from "./display-store";
 import { QueryField } from "./home-chrome";
+import { FilesAll, FilesRoomContext, SPLIT_FROM, TREE_FROM, TREE_W } from "./pr-files-all";
+import { useViewChoice } from "./view-choice";
+import { CHANGE_ICON, ChangeCounts, changeTone, CodeText, linePainter, MONO, SYNTAX, type DetailCtx } from "./pr-code";
+export { CodeText, MONO, type DetailCtx } from "./pr-code";
 import { DictatedField } from "./dictation";
 
 /**
@@ -46,7 +50,6 @@ import { DictatedField } from "./dictation";
  * it is on screen (invariants 328, 329, 331). Each caller brings its own facts and actions: the page its status glyphs
  * and row actions, the sheet its workspace's checks, repairs and merge controls.
  */
-export type DetailCtx = { theme: Theme; compact: boolean; now: number; openLink: (url: string) => void };
 export type Description = { enabled: boolean; body: string | null; loading: boolean; error: unknown; detail: PrDetail | undefined; queryKey: readonly unknown[];
   /** Reads it again (a failed read's Retry). */ retry?: () => void;
   /** Each loaded image's data URL by the source the body writes (the review's boxes and its read-back draw them). */ shown?: Record<string, string> };
@@ -175,7 +178,6 @@ export function dropOtherReads(queryClient: ReturnType<typeof useQueryClient>, k
 
 // ---------- the pane's conversation (invariants 329, 330) ----------
 
-export const MONO = "ui-monospace, SFMono-Regular, Menlo, monospace";
 
 /**
  * The PR's review threads, from the pane's one read (invariant 329): open ones first, oldest first, each with Reply and
@@ -254,9 +256,17 @@ export type Anchor = "description" | "conversation" | "files";
 export const ANCHOR_H = 49; // desktop; a phone line is taller and reports its own height (onHeight)
 /** Room a jump leaves between the held line and the section's heading, so the heading reads whole under it. */
 export const ANCHOR_GAP = 8;
-/** Scrolls `root` so `target` sits `gap` px under its top: both measured in the window, from how far it has scrolled. */
-export const scrollToView = (root: Measured & { scrollTo(o: { y: number; animated?: boolean }): void }, target: Measured, from: number, gap: number) =>
-  root.measureInWindow((_x, top) => target.measureInWindow((_tx, y) => root.scrollTo({ y: Math.max(0, from + y - top - gap), animated: true })));
+/** Further than this a jump lands at once: a glide would draw every diff on its way, and one that lands there stops it. */
+const GLIDE_PX = 3000;
+/**
+ * Scrolls `root` so `target` sits `gap` px under its top: both measured in the window, from how far it has scrolled.
+ * On the web that is read with them: `from`, the last scroll heard, trails a scroll still under way.
+ */
+export const scrollToView = (root: Measured & { scrollTo(o: { y: number; animated?: boolean }): void; getScrollableNode?: () => unknown }, target: Measured, from: number, gap: number) =>
+  root.measureInWindow((_x, top) => target.measureInWindow((_tx, y) => {
+    const now = (root.getScrollableNode?.() as { scrollTop?: number } | null | undefined)?.scrollTop ?? from;
+    root.scrollTo({ y: Math.max(0, now + y - top - gap), animated: Math.abs(y - top - gap) < GLIDE_PX });
+  }));
 
 /**
  * The pane's section tabs, held at its top while it scrolls (invariant 447): Description, Conversation and Files as one
@@ -280,21 +290,19 @@ export function AnchorLine({ ctx, detail, active = "description", onJump, onHeig
   </View>;
 }
 
-const CHANGE_ICON: Record<PrFile["change"], string> = { added: "FilePlus", removed: "FileMinus", modified: "FileDiff", renamed: "FileDiff", copied: "FileDiff", changed: "FileDiff" };
-const changeTone = (f: PrFile, c: Colors) => f.change === "added" ? c.statusSuccess : f.change === "removed" ? c.statusDanger : c.foregroundMuted;
-
 /**
  * How the pane lists files (invariant 434): Display `prs_files_view`, live from the Display store, list until a read
  * says tree (unknown is the default, invariant 7). Setting it shows at once and saves to the host, so every device and
  * an agent's display_settings read the same choice.
  */
-function useFilesView(): [FilesView, (v: FilesView) => void] {
+export function useFilesView(): [FilesView, (v: FilesView) => void] {
   const stored = useSyncExternalStore(subscribeDisplay, () => filesView(displayValues()?.prs_files_view), () => DEFAULT_FILES_VIEW);
   const [mine, setMine] = useState<FilesView | null>(null);
   const read = useRpc(displayRpc.read); const write = useRpc(displayRpc.write);
   const toast = useToast();
   const set = (v: FilesView) => {
     setMine(v);
+    const now = displayValues(); if (now) publishDisplay({ ...now, prs_files_view: v });
     const client: DisplayClient = { rpc: (contract, input) => (contract as unknown) === displayRpc.read ? read(input as never) : write(input as never) };
     void writeDisplay(client, { prs_files_view: v }).then(ok => { if (!ok) toast.error("Couldn't save the files view. It resets when the pane reopens."); }).catch(e => toast.error(errorText(e)));
   };
@@ -309,7 +317,7 @@ function useFilesView(): [FilesView, (v: FilesView) => void] {
  * next 99 files). Past the first 100, Show more reads the next page on ask. No line comments yet.
  */
 export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubject; detail: PrDetail; queryKey: readonly unknown[] }) {
-  const { theme, compact } = ctx; const c = theme.colors;
+  const { theme, compact } = ctx; const c = theme.colors; const tr = useText();
   const queryClient = useQueryClient(); const toast = useToast();
   const read = usePrRpc(prDetailRpc);
   const [paging, setPaging] = useState(false);
@@ -317,6 +325,9 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
   const [query, setQuery] = useKept(`prs:${s.key}:files-filter`, "");
   const [closed, setClosed] = useKept<readonly string[]>(`prs:${s.key}:folders-closed`, []);
   const inputRef = useRef<TextInput | null>(null);
+  const [width, setWidth] = useState(0);
+  const [diff, setDiff] = useViewChoice<"split" | "one">("prs_diff", "split");
+  const room = useContext(FilesRoomContext);
   const more = async () => {
     if (!detail.filesCursor) return;
     setPaging(true);
@@ -328,31 +339,39 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
   };
   const closedSet = useMemo(() => new Set(closed), [closed]);
   const shown = useMemo(() => filterFiles(detail.files, query), [detail.files, query]);
-  const rows = useMemo(() => view === "tree" ? fileTree(detail.files, closedSet, query) : null, [view, detail.files, closedSet, query]);
+  const rows = useMemo(() => view !== "list" ? fileTree(detail.files, closedSet, query) : null, [view, detail.files, closedSet, query]);
+  // All reads the files in the tree's order, whatever folders are folded.
+  const inOrder = useMemo(() => view === "all" ? fileTree(detail.files, undefined, query).flatMap(r => r.kind === "file" ? [r.file] : []) : [], [view, detail.files, query]);
   if (!detail.files.length) return null;
   const totals = fileTotals(s, detail);
   const total = totals.files;
   const toggleFolder = (path: string) => setClosed(was => was.includes(path) ? was.filter(p => p !== path) : [...was, path]);
   const typed = !!query.trim();
-  return <View accessibilityLabel="Files" testID="follow-up-pr-files" style={{ gap: 8 }}>
+  const filter = detail.files.length >= FILTER_FROM ? <View style={{ flexDirection: "row" }}>
+    <QueryField theme={theme} inputRef={inputRef} slashHint={false} value={query} onChange={setQuery} icon="Search" dense={compact}
+      placeholder={["Filter files", "Filter"]} count={typed ? `${shown.length} of ${detail.files.length}` : undefined} onEscape={() => setQuery("")} />
+  </View> : null;
+  const nothing = typed && !shown.length ? <Text style={{ paddingHorizontal: 10, paddingVertical: 10, color: c.foregroundMuted, fontSize: 12.5 }}>{`No file matches “${query.trim()}”${detail.filesCursor ? " in the files read so far" : ""}.`}</Text> : null;
+  const all = view === "all";
+  const sides = width - (width >= TREE_FROM ? TREE_W + 16 : 0) >= SPLIT_FROM;
+  return <View accessibilityLabel="Files" testID="follow-up-pr-files" style={{ gap: 8 }} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
       <View style={{ flex: 1, minWidth: 120, flexDirection: "row", alignItems: "baseline", gap: 8 }}>
         <Text accessibilityRole="header" style={{ color: c.foregroundMuted, fontSize: 11, lineHeight: 15, fontWeight: "600", letterSpacing: 0.5, textTransform: "uppercase" }}>Files</Text>
         <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{`${total}`}{totals.additions !== undefined && <>{" · "}<Text style={{ color: c.statusSuccess }}>{`+${totals.additions}`}</Text>{" "}<Text style={{ color: c.statusDanger }}>{`−${totals.deletions}`}</Text></>}</Text>
       </View>
+      {all && sides && !compact && <IconButton theme={theme} icon={diff === "one" ? "Columns2" : "Rows2"} label={tr(diff === "one" ? "prs.files.twoSides" : "prs.files.oneColumn")} onPress={() => setDiff(diff === "one" ? "split" : "one")} />}
+      {(all || room.full) && room.setFull && <IconButton theme={theme} icon={room.full ? "Minimize2" : "Maximize2"} label={tr(room.full ? "prs.files.showList" : "prs.files.wholeWidth")} onPress={() => room.setFull!(!room.full)} />}
       <ViewSwitch theme={theme} compact={compact} value={view} onChange={setView} />
     </View>
-    {detail.files.length >= FILTER_FROM && <View style={{ flexDirection: "row" }}>
-      <QueryField theme={theme} inputRef={inputRef} slashHint={false} value={query} onChange={setQuery} icon="Search" dense={compact}
-        placeholder={["Filter files", "Filter"]} count={typed ? `${shown.length} of ${detail.files.length}` : undefined} onEscape={() => setQuery("")} />
-    </View>}
+    {all ? width > 0 && <FilesAll key={s.headSha} ctx={ctx} s={s} files={inOrder} tree={rows!} filter={filter} layout={diff} width={width} closed={closedSet} onFolder={toggleFolder} more={nothing} /> : <>{filter}
     <View testID={view === "tree" ? "follow-up-pr-files-tree" : "follow-up-pr-files-list"} style={{ borderWidth: 1, borderColor: c.border, borderRadius: 8, overflow: "hidden" }}>
       {rows ? rows.map((r, i) => r.kind === "folder"
         ? <FolderRow key={`d:${r.path}`} ctx={ctx} row={r} open={typed || !closedSet.has(r.path)} first={i === 0} onToggle={() => toggleFolder(r.path)} />
         : <FileRow key={r.path} ctx={ctx} s={s} file={r.file} first={i === 0} depth={r.depth} label={r.label} />)
         : shown.map((f, i) => <FileRow key={f.path} ctx={ctx} s={s} file={f} first={i === 0} />)}
-      {typed && !shown.length && <Text style={{ paddingHorizontal: 10, paddingVertical: 10, color: c.foregroundMuted, fontSize: 12.5 }}>{`No file matches “${query.trim()}”${detail.filesCursor ? " in the files read so far" : ""}.`}</Text>}
-    </View>
+      {nothing}
+    </View></>}
     {detail.filesCursor && <View style={{ alignSelf: "flex-start" }}>
       <Button theme={theme} compact={compact} kind="ghost" icon="ChevronsDown" title={`Show more files · ${total - detail.files.length}`} loading={paging} onPress={() => void more()} />
     </View>}
@@ -360,28 +379,17 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
   </View>;
 }
 
-/** List | Tree: two choices, one picked (radio semantics); icons and words on desktop, icons on a phone. */
+/** List | Tree | All: three choices, one picked (radio semantics); icons and words on desktop, icons on a phone. */
 function ViewSwitch({ theme, compact, value, onChange }: { theme: Theme; compact: boolean; value: FilesView; onChange: (v: FilesView) => void }) {
+  const tr = useText();
   return <Segmented theme={theme} compact={compact} value={value} onChange={onChange} role="radiogroup" label="Show files as" testID="follow-up-pr-files-view"
-    options={[{ value: "list", label: "List", icon: "List", iconOnlyCompact: true }, { value: "tree", label: "Tree", icon: "ListTree", iconOnlyCompact: true }]} />;
+    options={[{ value: "list", label: "List", icon: "List", iconOnlyCompact: true }, { value: "tree", label: "Tree", icon: "ListTree", iconOnlyCompact: true }, { value: "all", label: tr("prs.files.all"), icon: "Rows3", iconOnlyCompact: true }]} />;
 }
 
 /** Each depth's indent in the tree; a phone indents less, so deep paths keep room for their names. */
 /** Desktop row heights, dense like a code host's file tree; phones keep 44 for touch. */
 export const ROW_TREE = 28, ROW_LIST = 30;
 const indentOf = (depth: number, compact: boolean) => 10 + depth * (compact ? 12 : 16);
-
-/**
- * A file's +N in green and −N in red; a zero side is left out. A file with no line changes (a pure rename, an image or
- * other binary) says its change instead ("renamed", "added"), so no row is silent about what happened to it.
- */
-function ChangeCounts({ c, f }: { c: Theme["colors"]; f: PrFile }) {
-  const { additions, deletions } = f;
-  if (additions === 0 && deletions === 0) return <Text style={{ fontSize: 12, color: c.foregroundMuted }}>{f.change}</Text>;
-  return <Text style={{ fontSize: 12, fontVariant: ["tabular-nums"] }}>
-    {additions > 0 && <Text style={{ color: c.statusSuccess }}>{`+${additions}`}</Text>}{additions > 0 && deletions > 0 ? " " : ""}{deletions > 0 && <Text style={{ color: c.statusDanger }}>{`−${deletions}`}</Text>}
-  </Text>;
-}
 
 /** A folder row (`a/b/c` when single-child folders fold together): presses fold and unfold what it holds. */
 export function FolderRow({ ctx, row, open, first, onToggle }: { ctx: DetailCtx; row: Extract<TreeRow, { kind: "folder" }>; open: boolean; first: boolean; onToggle: () => void }) {
@@ -418,50 +426,6 @@ export function FileRow({ ctx, s, file: f, first, depth, label }: { ctx: DetailC
     </Pressable>
     {open && <Patch ctx={ctx} s={s} file={f} />}
   </View>;
-}
-
-/**
- * Syntax colours by run kind (shared/highlight.ts), GitHub's for light and dark grounds: each reads at 4.5:1 on the
- * page ground and on an added or removed line's tint. Punctuation and plain text keep the foreground.
- */
-const SYNTAX = {
-  light: { k: "#cf222e", s: "#0a3069", c: "#6e7781", n: "#0550ae", t: "#953800", f: "#8250df", a: "#0550ae", m: "#116329" },
-  dark: { k: "#ff7b72", s: "#a5d6ff", c: "#8b949e", n: "#79c0ff", t: "#ffa657", f: "#d2a8ff", a: "#79c0ff", m: "#7ee787" },
-} as const;
-export type Paint = (from: number, to: number) => ReactNode;
-const CODE_FONT = { fontFamily: MONO, fontSize: 12, lineHeight: 18 };
-
-/**
- * A line's painter: its text from `from` to `to` as runs of colour (the worker's `marks`), each changed range
- * (`changed`) on a stronger tint. Without either it is the plain text.
- */
-export function linePainter(text: string, marks: string | undefined, changed: string | undefined, palette: Record<string, string>, strong: string | null): Paint | undefined {
-  if (!marks && !changed) return undefined;
-  const runs: { end: number; color?: string }[] = [];
-  let at = 0;
-  const re = /([a-z_])(\d+)/g;
-  for (let m = re.exec(marks ?? ""); m; m = re.exec(marks ?? "")) {
-    const len = Number(m[2]); if (!(len > 0)) continue;
-    at += len; runs.push({ end: Math.min(at, text.length), color: palette[m[1]!] });
-  }
-  if (at < text.length) runs.push({ end: text.length });
-  const ranges = strong ? (changed ?? "").split(" ").filter(Boolean).map(x => x.split(",").map(Number) as [number, number]).filter(([a, l]) => l > 0 && a >= 0) : [];
-  return (from, to) => {
-    const cuts = new Set<number>([from, to]);
-    for (const r of runs) if (r.end > from && r.end < to) cuts.add(r.end);
-    for (const [a, l] of ranges) { if (a > from && a < to) cuts.add(a); if (a + l > from && a + l < to) cuts.add(a + l); }
-    const points = [...cuts].sort((x, y) => x - y);
-    const out: ReactNode[] = [];
-    for (let i = 0; i + 1 < points.length; i++) {
-      const p = points[i]!, q = points[i + 1]!;
-      const run = runs.find(r => r.end > p);
-      const hot = ranges.some(([a, l]) => p >= a && p < a + l);
-      // Each span carries the code's own font: the client's Text sets the app's defaults on every node, nested too.
-      const style = { ...CODE_FONT, ...(run?.color ? { color: run.color } : {}), ...(hot && strong ? { backgroundColor: strong, borderRadius: 2 } : {}) };
-      out.push(run?.color || hot ? <Text key={p} style={style}>{text.slice(p, q)}</Text> : <Text key={p} style={CODE_FONT}>{text.slice(p, q)}</Text>);
-    }
-    return out;
-  };
 }
 
 /**
@@ -508,26 +472,6 @@ function Patch({ ctx, s, file: f }: { ctx: DetailCtx; s: PrSubject; file: PrFile
 
 /** Columns a wrapped line may hang by before its rest keeps its own spaces: enough for deep code, and room left on a phone. */
 const HANG_CAP = 40, HANG_CAP_PHONE = 16;
-/**
- * One diff line's code. On the web a wrapped continuation hangs under the line's own indent (`hangingIndent`): the
- * line is one selectable text whose start is padded by the indent's columns, and its real leading whitespace is an
- * inline box as wide as those columns pulled back over the padding, so a copy gives the patch line, tabs and spaces
- * as written. A phone app's text can't size an inline box, so there the line wraps from the code's edge. `paint`
- * colours a range of the line (syntax and changed words); without it the text is plain.
- */
-export function CodeText({ text, code, cap, color, paint }: { text: string; code: boolean; cap: number; color: string; paint?: Paint }) {
-  const style = { fontFamily: MONO, fontSize: 12, lineHeight: 18, color, ...(Platform.OS === "web" ? { tabSize: 4 } as object : {}) };
-  const box = { flex: 1, minWidth: 0, paddingRight: 8 };
-  const hang = code && Platform.OS === "web" ? hangingIndent(text, 4, cap) : { columns: 0, rest: text };
-  if (hang.columns === 0) return <Text selectable style={[style, box]}>{text ? paint ? paint(0, text.length) : text : " "}</Text>;
-  const w = `${hang.columns}ch`;
-  const lead = text.slice(0, text.length - hang.rest.length);
-  return <Text selectable style={[style, box, { paddingLeft: w } as object]}>
-    <Text style={{ display: "inline-block", width: w, marginLeft: `-${w}`, overflow: "hidden", whiteSpace: "pre", tabSize: 4 } as object}>{lead}</Text>
-    {paint ? paint(lead.length, text.length) : hang.rest}
-  </Text>;
-}
-
 /**
  * A review someone sent, with its words (invariant 386): who, the verdict and when, then the body with Follow-up's
  * sections drawn back (ReviewBodyView). Open on GitHub for the rest (replies to a review live there).

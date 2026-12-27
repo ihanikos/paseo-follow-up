@@ -79,11 +79,11 @@
   but not switch to it. Settings → Display → Opening, The button in a workspace's header opens, whose last
   choice is no button; `set_display` sets it with `{ values: { header_button_opens: "side" } }`.
 - **How the Pull requests pane lists files** is the Display field `prs_files_view` (invariant 434): `list` (the default
-  when absent) or `tree`. The pane's List / Tree switch writes it; `set_display` sets it with
+  when absent), `tree` or `all`. The pane's List / Tree / All switch writes it; `set_display` sets it with
   `{ values: { prs_files_view: "tree" } }` ([prs](prs.md#the-pull-requests-page)).
 - **Choices kept on Follow-up's pages** are the Display field `view_choices` (invariant 500, `shared/view-choices.ts`,
   `client/view-choice.ts`): the Pull requests page's repository (`prs_repo`) and its List / Stats tab (`prs_view`), whether it hides
-  Paseo's own sidebar (`prs_sidebar`), PR
+  Paseo's own sidebar (`prs_sidebar`), Files' All view in one column (`prs_diff`) and over the whole page (`prs_files_width`), PR
   stats' period (`stats_period`) and sort (`stats_sort`), and Follow-up activity's period (`usage_period`). Each is
   absent until the developer picks one, saved on the host so a reload, an update or another device opens the page the
   way it was left. A link's own params (a repository, a period, a sort) apply to that visit only and never write here,

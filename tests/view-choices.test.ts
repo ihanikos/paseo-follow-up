@@ -64,7 +64,7 @@ test("every view choice on the Pull requests, PR stats and activity pages is a s
   const local = /use(?:State|Kept)<\s*(?:Period|SortKey|UsagePeriod|"list" \| "stats")\s*>|useKept<string \| null>\("prs:repo"/;
   for (const f of ["client/prs.tsx", "client/pr-stats.tsx", "client/usage-stats.tsx", "client/activity.tsx", "index.client.tsx"]) assert.doesNotMatch(read(f), local, `${f}: a view choice held locally resets on reload`);
   const uses = (f: string) => [...read(f).matchAll(/useViewChoice<[^>]*>\("(\w+)"/g)].map(m => m[1]);
-  const all = new Set(["client/prs.tsx", "client/pr-stats.tsx", "client/usage-stats.tsx", "client/activity.tsx", "index.client.tsx", "client/agent-tree.tsx"].flatMap(uses));
+  const all = new Set(["client/prs.tsx", "client/pr-stats.tsx", "client/usage-stats.tsx", "client/activity.tsx", "index.client.tsx", "client/agent-tree.tsx", "client/pr-detail.tsx"].flatMap(uses));
   assert.deepEqual([...all].sort(), [...VIEW_CHOICE_KEYS].sort(), "every saved choice has a control, and every control a saved choice");
   assert.match(read("client/activity.tsx"), /useViewChoice<UsagePeriod>\("usage_period"/);
 });

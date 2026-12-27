@@ -32,7 +32,7 @@ import { AGENT_ROLES, agentMessagesPerHourSchema, agentSettingsViewSchema, saved
 import { prStatsInputSchema, prStatsOutputSchema, setPrStatsInputSchema, statsRepoName, statsSettingsViewSchema, statsStatusSchema } from "./pr-stats-settings";
 import { defineRpc, type PluginSubscriptionContract } from "@getpaseo/plugin";
 import { reviewActSchema, reviewPlanSchema, reviewResultSchema, reviewViewSchema } from "./pr-review";
-import { BATCH_ACTIONS, BATCH_KEYS_MAX, REPLY_MAX, THREAD_ACTIONS, prDetailSchema, prPatchSchema, prInboxViewSchema, prSectionsSchema, reviewThreadSchema, threadPlanSchema } from "./pr-inbox";
+import { BATCH_ACTIONS, BATCH_KEYS_MAX, REPLY_MAX, THREAD_ACTIONS, prDetailSchema, prPatchesSchema, PATCHES_PER_READ, prInboxViewSchema, prSectionsSchema, reviewThreadSchema, threadPlanSchema } from "./pr-inbox";
 import { CONTEXT_ANSWER_MAX, CONTEXT_TARGETS, NOTE_STATES, contextRequestSchema, sentNoteSchema } from "./catch-up";
 import { HISTORY_FILTERS, QUESTION_ACTIONS } from "./your-questions";
 import { ONBOARDING_ACTIONS, stepSchema, checksSchema, onboardingViewSchema } from "./onboarding";
@@ -710,7 +710,7 @@ export const prInboxBadgeRpc = defineRpc({ name: "follow.pr-inbox-badge", input:
 // `head`: the head the caller knows (invariant 377); a kept read for another head is read again.
 export const prDetailRpc = defineRpc({ name: "follow.pr-detail", input: lazySchema(() => z.object({ key: prKeyInput, after: z.string().min(1).max(500).optional(), filesAfter: z.string().min(1).max(500).optional(), head: z.string().min(1).max(200).optional() })), output: lazySchema(() => prDetailSchema.extend({ review: reviewViewSchema.optional() })) });
 // One changed file's patch, read when the pane opens the file (invariant 331); `filesAfter` above pages the file list.
-export const prPatchRpc = defineRpc({ name: "follow.pr-patch", input: lazySchema(() => z.object({ key: prKeyInput, path: z.string().min(1).max(1000) })), output: prPatchSchema });
+export const prPatchRpc = defineRpc({ name: "follow.pr-patch", input: lazySchema(() => z.object({ key: prKeyInput, path: z.string().min(1).max(1000), also: z.array(z.string().min(1).max(1000)).max(PATCHES_PER_READ - 1).optional() })), output: prPatchesSchema });
 const threadInput = { key: prKeyInput, thread: lazySchema(() => z.string().trim().min(1).max(200)), action: lazySchema(() => z.enum(THREAD_ACTIONS)), body: lazySchema(() => z.string().max(REPLY_MAX).optional()) };
 export const prThreadPlanRpc = defineRpc({ name: "follow.pr-thread-plan", input: lazySchema(() => z.object(threadInput)), output: threadPlanSchema });
 export const prThreadRpc = defineRpc({ name: "follow.pr-thread", input: lazySchema(() => z.object(threadInput)), output: lazySchema(() => z.object({ thread: reviewThreadSchema })) });

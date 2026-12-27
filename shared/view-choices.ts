@@ -23,6 +23,10 @@ export const VIEW_CHOICES = {
   prs_group: (v: unknown): v is "stack" => v === "stack",
   /** Paseo's own sidebar while the Pull requests page is open: `hidden` closes it and opens it again on leaving (client/paseo-sidebar.ts, wide web and desktop only). Absent: left alone. */
   prs_sidebar: (v: unknown): v is "hidden" => v === "hidden",
+  /** Files' All view in one column (`one`) where two sides fit. Absent: side by side when there is room (client/pr-files-all.tsx). */
+  prs_diff: (v: unknown): v is "one" => v === "one",
+  /** Files' All view over the whole page (`page`), the list aside. Absent: beside the list. */
+  prs_files_width: (v: unknown): v is "page" => v === "page",
   /** PR stats' period. Absent: week. */
   stats_period: (v: unknown): v is string => typeof v === "string" && (STATS_PERIODS as readonly string[]).includes(v),
   /** PR stats' sort column. Absent: opened. */

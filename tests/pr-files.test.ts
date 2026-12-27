@@ -107,6 +107,20 @@ test("pr-files-patches-read-on-open: a patch is read when its file opens, a page
   assert.equal(calls.filter(c => c.kind === "rest").length, 2, "a new head reads its patch again");
 });
 
+test("all-files-read-in-one-scroll: a dozen patches at once, asked twice at the same time, cost one REST page", async t => {
+  const dir = await tempDir(t, "pr-files-");
+  const calls: Call[] = [];
+  const many = Array.from({ length: 100 }, (_, i) => fileNode(`src/f${String(i).padStart(3, "0")}.ts`));
+  const inbox = trackPersistence(dir, new PrInbox(deps({ calls, files: many, pages: { 1: many.map(f => restFile(f.path, "@@ -1 +1 @@\n-a\n+b")) } })));
+  await inbox.detail(KEY);
+  const paths = many.map(f => f.path);
+  const [a, b] = await Promise.all([inbox.severalPatches(KEY, paths.slice(0, 12)), inbox.severalPatches(KEY, paths.slice(12, 24))]);
+  assert.deepEqual([a.path, ...a.also!.map(p => p.path)], paths.slice(0, 12));
+  assert.deepEqual([b.path, ...b.also!.map(p => p.path)], paths.slice(12, 24));
+  for (let i = 24; i < 100; i += 12) await inbox.severalPatches(KEY, paths.slice(i, i + 12));
+  assert.equal(calls.filter(c => c.kind === "rest").length, 1, "100 files' patches are one GitHub read");
+});
+
 test("a file past the first hundred reads its own page", async t => {
   const dir = await tempDir(t, "pr-files-");
   const calls: Call[] = [];

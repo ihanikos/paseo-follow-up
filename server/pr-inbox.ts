@@ -17,7 +17,7 @@ import { checkSections, filtersChanged } from "../shared/pr-sections";
 import {
   BATCH_ACTIONS, EMPTY_SECTIONS, FILES_PAGE, FILE_CHANGES, REPLY_MAX, THREAD_COMMENTS, THREADS_PAGE, REVIEWS_PAGE, REVIEW_BODY_MAX, batchPlan, buildInbox, inboxInputOf, mineOf, prKey, prSectionsSchema, threadRefusal, threadWhere,
   type BatchKind, type BatchPlan, type InboxPr, type PrSections, type Reviewer, type PrInboxView, type PrDetail, type PrFile, type PrPatch, type PrCheck, type ReviewThread, type SubmittedReview, type ThreadAction, type ThreadPlan,
-  needsYourReview, patchLines,
+  needsYourReview, patchLines, PATCH_LINES,
 } from "../shared/pr-inbox";
 import { AGENTS_ASK, type ReviewComments } from "../shared/pr-workflow";
 import { blockedByDesign, coveredBelow, hasLabel, inQueue, labelQueue, NO_QUEUE, queueCheckOf, queueEventsOf, queueStuck, resolveQueue, splitQueueCheck, statusOnly, type RepoQueue } from "../shared/merge-queue";
@@ -32,6 +32,7 @@ import type { InboxAction } from "./pr-actions";
 import { PR_ISSUES_MAX, prIssueLinks, type LinkedFile, type PrIssueLink } from "../shared/linked";
 import { changeRequestAnswer } from "../shared/pr-ownership";
 import { pendingOf } from "./pr-review";
+import { ALL_PATCH_LINES } from "../shared/diff-rows";
 import { changedRanges, highlightPatch } from "../shared/highlight";
 import { REVIEW_STATE, type PendingReview, type ReviewEvent } from "../shared/pr-review";
 import { lastAsked as askedNow, mergeAsked, repoKey, reviewerConfig } from "../shared/reviewers";
@@ -448,7 +449,7 @@ export class PrInbox {
   private images = new PrImages();
   private details = new Map<string, { head: string; updatedAt: number; at: number; value: PrDetail; branch: string; closing: PrIssueLink[]; pending: PendingReview | null }>();
   /** Patches read when a file opens, by REST page, kept for the head they were read at (invariant 331). */
-  private patches = new Map<string, { head: string; pages: Map<number, Map<string, string | null>> }>();
+  private patches = new Map<string, { head: string; pages: Map<number, Promise<Map<string, string | null>>> }>();
   private seenStore: WriteBehind<Record<string, number>> | null = null;
   private seenValue: Record<string, number> | null = null;
   private sectionsValue: PrSections | null = null;
@@ -1330,7 +1331,7 @@ export class PrInbox {
    * files page that holds it (100 files a page, the same order as the list), read once for the PR's head and kept, so
    * every other file on that page opens without a read. Only a file the PR's read listed; nothing is read otherwise.
    */
-  async patch(key: string, path: string): Promise<PrPatch> {
+  async patch(key: string, path: string, max = PATCH_LINES): Promise<PrPatch> {
     const ref = this.githubRef(key);
     let d = this.details.get(key)?.value ?? await this.detail(key);
     let index = d.files.findIndex(f => f.path === path);
@@ -1348,19 +1349,27 @@ export class PrInbox {
     const first = Math.floor(index / FILES_PAGE) + 1;
     // The page the list order puts it on first; GitHub's REST order is the same, so the others are a fallback.
     for (const page of [first, ...Array.from({ length: Math.min(last, 30) }, (_, i) => i + 1).filter(p => p !== first)]) {
-      let got = kept.pages.get(page);
-      if (!got) {
-        const rows = await withGithub({ path: "pr-details" }, () => this.d.repoApi.rest!(ref.repo, `repos/${ref.repo}/pulls/${ref.number}/files?per_page=${FILES_PAGE}&page=${page}`));
-        got = new Map((Array.isArray(rows) ? rows : []).filter((r: Node) => r && typeof r.filename === "string").map((r: Node) => [String(r.filename), typeof r.patch === "string" ? r.patch : null] as const));
-        kept.pages.set(page, got);
+      // The read itself is kept, so two asks at once (the All view scrolling fast) share one; a failed one is asked again.
+      let reading = kept.pages.get(page);
+      if (!reading) {
+        reading = (async () => { const rows = await withGithub({ path: "pr-details" }, () => this.d.repoApi.rest!(ref.repo, `repos/${ref.repo}/pulls/${ref.number}/files?per_page=${FILES_PAGE}&page=${page}`));
+          return new Map((Array.isArray(rows) ? rows : []).filter((r: Node) => r && typeof r.filename === "string").map((r: Node) => [String(r.filename), typeof r.patch === "string" ? r.patch : null] as const)); })();
+        const pages = kept.pages, mine = reading;
+        pages.set(page, mine); mine.catch(() => { if (pages.get(page) === mine) pages.delete(page); });
       }
+      const got = await reading;
       if (got.has(path)) {
         const patch = got.get(path) ?? null;
         if (patch === null) return { key, path, patch, why: `${noun.site} shows no patch for this file (binary, or too large to show). Open it on ${noun.site}.` };
-        return { key, path, patch, why: null, ...patchMarks(path, patch) };
+        return { key, path, patch, why: null, ...patchMarks(path, patch, max) };
       }
     }
     throw new Error(`${noun.site} didn't return ${path} for ${refOf(ref.repo, ref.number)}. Read the ${noun.short} again.`);
+  }
+  /** Several files' patches for the All view (`also`), whole up to ALL_PATCH_LINES: the same kept pages, no read of their own. */
+  async severalPatches(key: string, paths: readonly string[]): Promise<PrPatch & { also: PrPatch[] }> {
+    const [first, ...also] = await Promise.all([...new Set(paths)].map(p => this.patch(key, p, ALL_PATCH_LINES)));
+    return { ...first!, also };
   }
   private githubRef(key: string) {
     const ref = parsePrKey(key);
@@ -1569,8 +1578,8 @@ async function readJson<T>(path: string, schema: z.ZodType<T>, fallback: T): Pro
  * A patch's colours and changed words, worked out here so the client ships no grammar (invariant 434): one entry per
  * line the pane draws. A language Follow-up doesn't read still gets its changed words.
  */
-export function patchMarks(path: string, patch: string): { marks?: string[]; changed: string[] } {
-  const lines = patchLines(patch);
+export function patchMarks(path: string, patch: string, max = PATCH_LINES): { marks?: string[]; changed: string[] } {
+  const lines = patchLines(patch, max);
   const marks = highlightPatch(path, patch, lines);
   return { ...(marks ? { marks } : {}), changed: changedRanges(lines) };
 }

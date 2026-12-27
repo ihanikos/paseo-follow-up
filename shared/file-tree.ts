@@ -2,12 +2,12 @@
 import { compareText } from "./kept-intl";
 import type { PrFile } from "./pr-inbox";
 
-/** How the pane lists a PR's changed files: one flat list (the default), or folders that fold. Display `prs_files_view`. */
-export const FILES_VIEWS = ["list", "tree"] as const;
+/** How the pane lists a PR's changed files: one flat list (the default), folders that fold, or every diff under the last with the tree beside them (client/pr-files-all.tsx). Display `prs_files_view`. */
+export const FILES_VIEWS = ["list", "tree", "all"] as const;
 export type FilesView = typeof FILES_VIEWS[number];
 export const DEFAULT_FILES_VIEW: FilesView = "list";
 /** Unset or unreadable reads the list (invariant 7). */
-export const filesView = (v: unknown): FilesView => v === "tree" ? "tree" : "list";
+export const filesView = (v: unknown): FilesView => v === "tree" || v === "all" ? v : "list";
 /** The file filter shows from this many changed files: fewer read at a glance. */
 export const FILTER_FROM = 4;
 
