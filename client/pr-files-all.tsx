@@ -288,7 +288,6 @@ const hangCap = (cols: number) => Math.min(40, Math.floor(cols / 3));
 
 /** The tree beside the diffs: calm rows, the file in view marked and kept in sight, a scroll of its own. */
 const PinnedTree = memo(function PinnedTree({ ctx, rows, marks, closed, current, onFolder, onFile }: { ctx: DetailCtx; rows: readonly TreeRow[]; marks?: Marks; closed: ReadonlySet<string>; current: string | null; onFolder: (p: string) => void; onFile: (p: string) => void }) {
-  const c = ctx.theme.colors; const tr = useText();
   const list = useRef<NativeScrollView>(null); const seen = useRef({ y: 0, h: 0 });
   const index = rows.findIndex(r => r.kind === "file" && r.path === current);
   useEffect(() => {
@@ -296,17 +295,19 @@ const PinnedTree = memo(function PinnedTree({ ctx, rows, marks, closed, current,
     if (index >= 0 && h && (top < y || top + TREE_ROW > y + h)) list.current?.scrollTo({ y: Math.max(0, top - h / 2), animated: false });
   }, [index]);
   return <ScrollView ref={list as never} testID="follow-up-pr-files-pinned" style={[STABLE_GUTTER, { flexShrink: 1 }]} scrollEventThrottle={32} onLayout={(e: LayoutChangeEvent) => { seen.current.h = e.nativeEvent.layout.height; }} onScroll={(e: NativeSyntheticEvent<NativeScrollEvent>) => { seen.current.y = e.nativeEvent.contentOffset.y; }}>
-    {rows.map(r => {
-      const folder = r.kind === "folder", on = !folder && r.path === current, seen = !folder && viewedOf(r.file, marks) === true;
-      return <Pressable key={`${r.kind}:${r.path}`} accessibilityRole="button" accessibilityLabel={tr(folder ? "prs.files.folder" : "prs.files.goTo", { path: r.path }) + (seen ? `, ${tr("prs.files.viewed")}` : "")} {...(folder ? { "aria-expanded": !closed.has(r.path) } : { "aria-current": on ? "true" : undefined })} onPress={() => folder ? onFolder(r.path) : onFile(r.path)}
-        style={state => ({ ...focusRing((state as { focused?: boolean }).focused, c, true), flexDirection: "row", alignItems: "center", gap: 6, height: TREE_ROW, opacity: seen ? 0.55 : 1, paddingLeft: 8 + r.depth * 12, paddingRight: 8, borderRadius: 6,
-          backgroundColor: on ? withAlpha(c.foreground, isLight(c) ? 0.08 : 0.12) : (state as { hovered?: boolean }).hovered ? withAlpha(c.foreground, 0.05) : "transparent" })}>
-        <Icon name={(folder ? closed.has(r.path) ? "Folder" : "FolderOpen" : CHANGE_ICON[r.file.change]) as never} size={13} color={folder ? c.foregroundMuted : changeTone(r.file, c)} />
-        <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: folder ? c.foregroundMuted : c.foreground, fontWeight: on ? "600" : "400" }}>{r.label}</Text>
-        {!folder && <ChangeCounts c={c} f={r.file} />}
-      </Pressable>;
-    })}
+    {rows.map(r => <TreeLine key={`${r.kind}:${r.path}`} ctx={ctx} r={r} open={!closed.has(r.path)} on={r.kind === "file" && r.path === current} seen={r.kind === "file" && viewedOf(r.file, marks) === true} onFolder={onFolder} onFile={onFile} />)}
   </ScrollView>;
+});
+/** One row, drawn again only when it changes: a tick or a scroll into the next file never redraws the whole tree. */
+const TreeLine = memo(function TreeLine({ ctx, r, open, on, seen, onFolder, onFile }: { ctx: DetailCtx; r: TreeRow; open: boolean; on: boolean; seen: boolean; onFolder: (p: string) => void; onFile: (p: string) => void }) {
+  const c = ctx.theme.colors, folder = r.kind === "folder"; const tr = useText();
+  return <Pressable accessibilityRole="button" accessibilityLabel={tr(folder ? "prs.files.folder" : "prs.files.goTo", { path: r.path }) + (seen ? `, ${tr("prs.files.viewed")}` : "")} {...(folder ? { "aria-expanded": open } : { "aria-current": on ? "true" : undefined })} onPress={() => folder ? onFolder(r.path) : onFile(r.path)}
+    style={state => ({ ...focusRing((state as { focused?: boolean }).focused, c, true), flexDirection: "row", alignItems: "center", gap: 6, height: TREE_ROW, opacity: seen ? 0.55 : 1, paddingLeft: 8 + r.depth * 12, paddingRight: 8, borderRadius: 6,
+      backgroundColor: on ? withAlpha(c.foreground, isLight(c) ? 0.08 : 0.12) : (state as { hovered?: boolean }).hovered ? withAlpha(c.foreground, 0.05) : "transparent" })}>
+    <Icon name={(folder ? open ? "FolderOpen" : "Folder" : CHANGE_ICON[r.file.change]) as never} size={13} color={folder ? c.foregroundMuted : changeTone(r.file, c)} />
+    <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: folder ? c.foregroundMuted : c.foreground, fontWeight: on ? "600" : "400" }}>{r.label}</Text>
+    {!folder && <ChangeCounts c={c} f={r.file} />}
+  </Pressable>;
 });
 
 type Marks = Record<string, boolean | "changed">;
