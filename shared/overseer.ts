@@ -496,7 +496,7 @@ const negatedKeys = (parts: string[], teams?: Teams) => parts.filter(c => NEGATI
 /** A card decision's pick that starts a workspace: "New workspace", or yes/start on a question about starting one. */
 const startsWork = (label: string | null, question: string) => !!label && (/\bnew (workspace|worktree|agent)s?\b/i.test(label) || (/^(yes|start|go|do it)\b/i.test(label) && /\b(start|new|workspace|worktree)\b/i.test(question)));
 
-type AnsweredDecision = { question: string; choice: string | null; label: string | null; words: string | null };
+type AnsweredDecision = { id: string; question: string; choice: string | null; label: string | null; words: string | null };
 /**
  * Every decision the developer answered in a Follow-up answer: two picks made within a moment go out as one message
  * (shared/queue.ts), answers first (envelopeRank), so only its leading run of answers is read. The run ends at an
@@ -516,7 +516,7 @@ function answeredDecisions(text: string): AnsweredDecision[] | null {
     if (p.split("\n").some(l => l.startsWith(PRESS_LINE))) { pressed = true; if (p.includes(ENVELOPE_SEPARATOR)) break; continue; }
     const several = parseAnswersMessage(p);
     const one = several ? null : parseAnswerMessage(p);
-    decisions.push(...several?.answers ?? (one ? [{ question: one.title, choice: one.choice, label: one.label, words: one.words }] : []));
+    decisions.push(...several?.answers ?? (one ? [{ id: one.id, question: one.title, choice: one.choice, label: one.label, words: one.words }] : []));
     if (p.includes(ENVELOPE_SEPARATOR)) break;
   }
   return decisions.length || pressed ? decisions : null;
@@ -596,6 +596,46 @@ export function asksForWork(message: string | null | undefined): boolean {
     const c = clause.replace(OPENER, "").trim();
     return c.split(/\s+/).length >= 2 && !WH_QUESTION.test(c) && !NEGATION.test(c);
   });
+}
+
+/** Whether a message of theirs puts this start off, or says no to it: nothing they approved before it stands. */
+function takesBack(message: string, key: string | null, teams?: Teams): boolean {
+  if (putOff(message) || TAKES_BACK.test((clauses(message)[0] ?? "").replace(/^(?:ok(?:ay)?|actually|hmm+|oh|and|but|please)\b[\s,]*/, ""))) return true;
+  return !!key && negatedKeys(clauses(message, true), teams).some(k => sameStart(k, startKeyOf(key)));
+}
+/**
+ * The question on whose card the developer picked this start (`key`; null: work without one), though they said something
+ * else since (a-press-is-remembered), or null. `turns` are their messages, newest first. A later "not now", Skip or "not
+ * ACME-14" takes it back. `used`: the keys already started on a question's press, or null when it is no press of theirs.
+ * A pick that names no issue stands for one start only. `message`: the answer it was, for the note to the new agent.
+ */
+export function rememberedPress(turns: readonly AskTurn[], key: string | null, used: (questionId: string) => readonly string[] | null, teams?: Teams): { id: string; message: string } | null {
+  const k = key ? startKeyOf(key) : null;
+  for (const t of turns) {
+    const message = ownWords(t.message.trim());
+    const answers = answeredDecisions(message);
+    if (!answers) { if (takesBack(message, key, teams)) return null; continue; }
+    for (const d of answers) {
+      const starts = decisionStart(d, teams), own = otherWords(d);
+      if (!starts) {
+        if (own ? takesBack(own, key, teams) : !!k && startKeys([d.question], teams).some(x => sameStart(x, k))) return null;
+        continue;
+      }
+      if (starts.length ? !k || !starts.some(x => sameStart(x, k)) : false) continue;
+      const before = used(d.id);
+      return !before || (starts.length ? before.some(x => !!k && sameStart(x, k)) : before.length) ? null : { id: d.id, message };
+    }
+  }
+  return null;
+}
+/** Whether the developer took this start back since their answer to `questionId` (a plan approved with a note). */
+export function tookBack(turns: readonly AskTurn[], questionId: string, key: string | null, teams?: Teams): boolean {
+  for (const t of turns) {
+    const message = ownWords(t.message.trim());
+    if (envelopeParts(message).some(p => p.trim().startsWith(`${ANSWER_PREFIX} ${questionId} (`))) return false;
+    if (!message.startsWith(ANSWER_PREFIX) && takesBack(message, key, teams)) return true;
+  }
+  return false;
 }
 
 /**

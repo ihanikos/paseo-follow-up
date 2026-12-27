@@ -323,6 +323,19 @@ export class HeldPlans {
     await this.startedInChat([planId], p.view.keys);
     return out;
   }
+  /** a-press-is-remembered: what was started already on the developer's own answer to a question, or null when it isn't one. */
+  async presses(): Promise<(questionId: string) => readonly string[] | null> {
+    const questions = (await this.d.store.snapshot()).assistant?.questions ?? [];
+    return id => { const q = questions.find(q => q.id === id); return q?.answer?.by === "developer" && !q.plans ? q.used ?? [] : null; };
+  }
+  async usePress(questionId: string, key: string): Promise<void> {
+    await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => { const q = w.questions.find(q => q.id === questionId); if (q && !q.used?.includes(key)) q.used = [...q.used ?? [], key]; });
+  }
+  /** The question a note approved this plan on, with its issues; null for any other plan. */
+  async approvedOn(planId: string): Promise<{ questionId: string; keys: string[] } | null> {
+    for (const q of (await this.d.store.snapshot()).assistant?.questions ?? []) { const p = plansOf(q).find(p => p.id === planId && p.state === "approved"); if (p) return { questionId: q.id, keys: p.view.keys }; }
+    return null;
+  }
   /** Started on the developer's word in chat: a card that offers only that has nothing left to ask. */
   async startedInChat(ids: readonly string[], keys: readonly string[]): Promise<void> {
     const over = (q: Question) => { const plans = plansOf(q); return isOpen(q) && plans.length > 0 && (plans.some(p => ids.includes(p.id)) || plans.every(p => p.view.keys.some(k => keys.includes(k)))); };

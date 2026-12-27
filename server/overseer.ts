@@ -23,7 +23,7 @@ import type { ChannelId } from "../shared/channel-id";
 import { answerThere, noticeOrigin, noticeThreads, relayPrompt, type RelayOrigin } from "../shared/relay";
 import { channelOf, threadOf, threadsOf } from "../shared/channel";
 import {
-  EMPTY_OVERSEER, OVERSEER_LABEL, OVERSEER_TITLE, LEGACY_OVERSEER_TITLE, approvalCovers, asksForWork, developerNote, startApproval, workRefs, startRefusal, branchFor, digestFile, forwardText, forwardedSender, linearKeys,
+  EMPTY_OVERSEER, OVERSEER_LABEL, OVERSEER_TITLE, LEGACY_OVERSEER_TITLE, approvalCovers, rememberedPress, tookBack, type AskTurn, asksForWork, developerNote, startApproval, workRefs, startRefusal, branchFor, digestFile, forwardText, forwardedSender, linearKeys,
   overseerStateSchema, pageRows, type DigestFile, routeDecision, scoreCandidates, workspaceTitleFor, workstreams, type OverseerState, type WorkstreamRow,
 } from "../shared/overseer";
 import { overseerPrompt } from "./overseer-prompt-source";
@@ -35,7 +35,8 @@ import { transcriptTail } from "./transcript";
 import { modelName, resolveAgentPick, type AgentPick, type Catalog } from "../shared/agent-settings";
 import { refOf } from "../shared/forge";
 import { linearKey } from "../shared/linked";
-import { cardBrief, type FrozenPlan } from "./held-plans";
+import { developerTurns } from "./start-workspace";
+import { cardBrief, type FrozenPlan, type HeldPlans } from "./held-plans";
 
 type AgentSnapshot = LoadSignals & { id: string; workspaceId?: string | null; archivedAt?: string | null; title?: string | null; labels?: Record<string, string> };
 /** The slice of the plugin's Paseo API the Overseer uses. Typed loosely so tests can pass a fake. */
@@ -64,6 +65,8 @@ type StartArgs = { task?: string; title?: string; project?: string; linear_key?:
 const agentPickOf = (a: StartArgs): AgentPick | null => a.provider || a.model || a.thinking ? { ...(a.provider ? { provider: a.provider } : {}), ...(a.model ? { model: a.model } : {}), ...(a.thinking ? { thinking: a.thinking } : {}) } : null;
 
 const STARTING_NOTE = "Starting in the background; the developer sees it in New's recent list and can Undo for 10 minutes.";
+/** How many of the developer's messages a press on a card is looked for in (a-press-is-remembered). */
+const PRESSES_BACK = 20;
 /** Only the developer's yes is missing (a-press-runs-its-plan). */
 const ASK_NEXT = "Only the developer's go-ahead is missing. Ask with needs_you and put approves: [askPlanId] on the option that starts it: the card then says what a press starts, and their press starts it. Don't start it yourself.";
 /** New's dispatch (server/dispatch.ts), which start_workspace runs through as an alias of `dispatch` with Create PR. */
@@ -549,7 +552,7 @@ export class Overseer {
         return { confident, candidates: top, next: confident ? `Send it with send_to_agent to ${top[0].agentId} (${top[0].title}), then tell the developer in one line.` : "Not sure: ask the developer with needs_you kind=decision, these candidates plus \"New workspace\"." };
       }
       case "send_to_agent": return this.send(paseo, s, args as { agentId: string; text: string; reply_to_ask?: boolean; question?: boolean; thread?: string });
-      case "start_workspace": return args.confirm ? this.confirm(args.planId) : this.dispatcher ? this.planDispatch(paseo, this.dispatcher, s, args) : this.planWorkspace(paseo, s, args);
+      case "start_workspace": return args.confirm ? this.confirm(paseo, args.planId) : this.dispatcher ? this.planDispatch(paseo, this.dispatcher, s, args) : this.planWorkspace(paseo, s, args);
       case "rerank": { if (!this.d.rerank) throw new Error("Re-ranking isn't available on this host."); return this.d.rerank(); }
     }
   }
@@ -708,7 +711,7 @@ export class Overseer {
   /** Set by the worker once New's dispatch exists: start_workspace then runs as `dispatch` with Create PR. */
   dispatcher: OverseerDispatch | null = null;
   /** The starts on its cards (server/held-plans.ts), set by the worker: confirm goes there first. */
-  held: { confirm(planId: string, as: Actor): Promise<{ dispatchId: string; record: { title: string; branch: string | null; projectName: string } } | null>; startedInChat(ids: readonly string[], keys: readonly string[]): Promise<void> } | null = null;
+  held: Pick<HeldPlans, "confirm" | "startedInChat" | "presses" | "usePress" | "approvedOn"> | null = null;
   /** A dry run's plan for a card's option (needs_you `approves`), or a refusal that says what to do. */
   frozenPlan(planId: string): FrozenPlan {
     const plan = this.plans.get(planId);
@@ -729,6 +732,8 @@ export class Overseer {
     const all = keys === null ? [] : typeof keys === "string" ? [keys] : keys;
     const missing = all.filter(k => !approval || !approvalCovers(approval, k));
     if (approval && (all.length ? !missing.length : approvalCovers(approval, null))) return null;
+    // a-press-is-remembered: they pressed it on a card before, and said something else since.
+    if (await this.pressedBefore(paseo, s.agentId, all.length ? missing : [null], teams)) return null;
     // Several keys: a declined one is named first, else every one that isn't approved.
     const declined = missing.find(k => !!approval && !approvalCovers({ ...approval, keys: null }, k));
     const key = declined ?? (missing.length ? missing.join(", ") : null);
@@ -736,6 +741,23 @@ export class Overseer {
     // on that request alone; the Assistant doesn't ask "start a workspace?" for work it was told to do.
     if (handoff && !key && asksForWork(turn.message)) return null;
     return handoff && !key ? HANDOFF_REFUSAL : startRefusal(approval, key);
+  }
+
+  /** The developer's messages in this chat, newest first, as far back as a press is remembered. */
+  private async turnsHere(paseo: OverseerPaseo, agentId: string): Promise<AskTurn[]> {
+    return developerTurns(async limit => (await paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", limit, projection: "canonical" })).entries, agentId, this.d.sources ?? NO_SOURCES, this.now(), PRESSES_BACK, () => false);
+  }
+  private async pressedBefore(paseo: OverseerPaseo, agentId: string, keys: readonly (string | null)[], teams: string[]): Promise<boolean> {
+    if (!this.held) return false;
+    const [turns, used] = await Promise.all([this.turnsHere(paseo, agentId), this.held.presses()]);
+    return keys.every(k => !!rememberedPress(turns, k, used, teams));
+  }
+  /** It started: the press it came from is used for these, so nothing starts on it again. */
+  private async usePress(paseo: OverseerPaseo, keys: readonly string[]): Promise<void> {
+    const s = await this.state();
+    if (!this.held || !s.agentId) return;
+    const [turns, presses, teams] = await Promise.all([this.turnsHere(paseo, s.agentId), this.held.presses(), this.teams()]);
+    for (const k of keys.length ? keys : [null]) { const p = rememberedPress(turns, k, q => presses(q) && [], teams); if (p) await this.held.usePress(p.id, k ?? "work"); }
   }
 
   /**
@@ -775,6 +797,7 @@ export class Overseer {
     if (planId || askPlanId) this.plans.set(id, { expiresAt: this.now() + 10 * 60_000, frozen, run: async () => {
       const out = await dispatcher.dispatch({ ...full, id, expectHash: p.hash }, actor);
       await this.held?.startedInChat([id], keys).catch(() => undefined);
+      await this.usePress(paseo, keys).catch(() => undefined);
       // A handoff is remembered with where the request came from, so the workspace's Done and asks come back there.
       if (args.pr === false) await this.d.handoffs?.started({ dispatchId: out.dispatchId, title: out.record.title, origin }).catch(() => undefined);
       return { started: true, dispatchId: out.dispatchId, title: out.record.title, branch: out.record.branch, project: out.record.projectName, note: args.pr === false ? handoffNote(out.record.title, origin) : STARTING_NOTE };
@@ -795,7 +818,13 @@ export class Overseer {
     const [key = null, ...also] = keys;
     const brief = key ? briefLines(args.task, keys) : "";
     if (brief && args.task!.length > BRIEF_MAX) throw new Error(`start_workspace: with ${keys.join(", ")}, task takes at most ${BRIEF_MAX} characters (this one has ${args.task!.length}). The new agent reads the issues itself: keep only what they don't say.`);
-    const said = await this.lastDeveloperMessage(paseo, s.agentId!);
+    let said = await this.lastDeveloperMessage(paseo, s.agentId!);
+    // Started on an earlier press: the note is that answer's, not whatever they said since.
+    const now = startApproval(said, null, teams);
+    if (this.held && !(now && (keys.length ? keys : [null]).every(k => approvalCovers(now, k)))) {
+      const [turns, used] = await Promise.all([this.turnsHere(paseo, s.agentId!), this.held.presses()]);
+      said = rememberedPress(turns, key, used, teams)?.message ?? said;
+    }
     const note = [...new Set((keys.length ? keys : [null]).map(k => developerNote(said, k, teams)).filter(Boolean))].join("\n") || null;
     return { key, keys, also, brief, note, teams };
   }
@@ -856,6 +885,7 @@ export class Overseer {
       const providerId = own?.pick.provider ?? fallback;
       const selection = own?.pick.model ? `${providerId}/${own.pick.model}` : await providerModel(paseo, providerId);
       const agent = await w.agents.create({ config: { provider: selection, ...await this.launch(providerId, providerId === "claude" ? "bypassPermissions" : picksOwnMode(providerId) ? null : own?.pick.mode), ...(own?.pick.thinking ? { thinkingOptionId: own.pick.thinking } : {}) }, title, prompt: plan.firstMessage });
+      await this.usePress(paseo, keys).catch(() => undefined);
       const origin = args.pr === false ? await this.relayOrigin(paseo, s.agentId!, args.task ?? "") : null;
       if (args.pr === false) await this.d.handoffs?.started({ workspaceId: w.id, agentId: agent.id, title, origin }).catch(() => undefined);
       return { started: true, workspaceId: w.id, agentId: agent.id, title, branch, ...(args.pr === false ? { note: handoffNote(title, origin) } : {}) };
@@ -869,9 +899,14 @@ export class Overseer {
     if (!key) return forwardText(`${note && note !== task.trim() ? `${task}\n\n${note}` : task}${how}`);
     return forwardText([`Work on ${key}. Read the issue and its comments yourself.${how}`, note, alsoLine(also, handoff ? HANDOFF_ACTION : "pr"), brief].filter(Boolean).join("\n\n"));
   }
-  private async confirm(planId: string | undefined) {
+  private async confirm(paseo: OverseerPaseo, planId: string | undefined) {
     if (!planId) throw new Error("start_workspace: confirm needs the planId from the dry run.");
     const s = await this.state();
+    const noted = await this.held?.approvedOn(planId);
+    if (noted) {
+      const [turns, teams] = await Promise.all([this.turnsHere(paseo, s.agentId!), this.teams()]);
+      if ((noted.keys.length ? noted.keys : [null]).some(k => tookBack(turns, noted.questionId, k, teams))) throw new Error(`The developer took this back after they answered ${noted.questionId}. Don't start it; put it on a card again only if they want it after all.`);
+    }
     const onCard = await this.held?.confirm(planId, agentActor(s.agentId!, OVERSEER_TITLE));
     if (onCard) { this.plans.delete(planId); return { started: true, dispatchId: onCard.dispatchId, title: onCard.record.title, branch: onCard.record.branch, project: onCard.record.projectName, note: STARTING_NOTE }; }
     const plan = this.plans.get(planId);

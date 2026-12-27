@@ -151,6 +151,8 @@ export const questionSchema = lazySchema(() => z.object({
   text: z.string().max(TEXT_MAX).optional(),
   /** a-press-runs-its-plan: the starts its options run, the worker's own (server/held-plans.ts); no surface reads them. */
   plans: z.array(z.unknown()).optional(),
+  /** What the Assistant started on the developer's answer to it, by key (a-press-is-remembered). */
+  used: z.array(z.string()).optional(),
   /**
    * Another plugin's ask (shared/outside-run.ts outsideQuestions), built at read and never stored: who owns it, its own
    * id, whether it was answered in that plugin's UI, and whether a sent answer came back as still open there.
