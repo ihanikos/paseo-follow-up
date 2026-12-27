@@ -72,7 +72,7 @@ test("a label is only put on where it is known whether it merges", async t => {
   });
   const add = async (name: string, answer: () => unknown) => {
     const dir = await tempDir(t, "their-word-labels-"), ran: unknown[] = [];
-    const queues = trackPersistence(dir, new LabelQueues(dir, { graphql: async () => ({ data: { repository: answer() } }) } as never));
+    const queues = trackPersistence(dir, new LabelQueues(dir, checkedApi({ graphql: async () => ({ data: { repository: answer() } }) }) as never));
     const f = tools(async (method, input) => { if (method === "follow.pr-batch") ran.push(input); return { runs: [{ key: KEY }], refused: [] }; }, repo => queues.mergeLabels(repo));
     const args = { action: "add_labels", keys: [KEY], labels: [name] };
     const out = await f.confirm("pr_batch", args, await f.dry("pr_batch", args));
