@@ -355,6 +355,8 @@ it answers itself, bigger work goes to a new workspace.
     - *What it approves:* the issues on the picked option's label; without any there, the question's one issue. A
       question about several with a label that names none approves none. A pick that names no issue at all stands for one
       start, only while it is their newest message.
+    - *The note on it* (`noteEnds`): with several issues picked, one that the note names without asking for its start doesn't count, and
+      the others do. With one, a note that names it is a detail, and only a plain no to it ends it.
     - *What ends it:* a plain refusal ("not now", "let's not", "park it"), typed words that name the issue and don't ask for
       its start, or a card that offered the same start where they picked something else or that they dismissed
       (`saysNo`, `noSince`, read from the questions' record). In one message, a no wins over a yes. An answer about a

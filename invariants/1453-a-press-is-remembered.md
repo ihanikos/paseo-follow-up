@@ -2,7 +2,8 @@
    the developer picked a start on a card that holds no plan, the start gate finds that press among their last 20
    messages. It is a convenience: when it isn't clear that it stands, it doesn't count, and the start goes on a card.
    Only the developer's own press counts, never an answer to an option that held a plan (invariant 1449), and never one
-   recorded before use was kept (`used`). It approves the issues on the picked label, else the question's only issue. A
+   recorded before use was kept (`used`). It approves the issues on the picked label, else the question's only issue, without
+   those that the note on the pick says no to or, with several picked, names. A
    plain refusal, typed words that name the issue without asking for its start, or another card that offered the same
    start and got another pick or was dismissed ends it, and a plan they approved with a note ends the same way; the
    refusal quotes what ended it. An answer about a detail ends nothing. What was started on a press is kept on its

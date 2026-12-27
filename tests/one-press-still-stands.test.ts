@@ -96,6 +96,30 @@ test("the dry run says the same of an approval that ended, and a new card with t
   assert.equal(f.made.length, 1);
 });
 
+const stand = async (t: T, question: string, label: string, note: string, want: Record<string, boolean>) => {
+  const f = await heldFixture(t);
+  await card(f, question, [{ label }, { label: "Skip" }], "A", note);
+  for (const when of ["the newest message", "later"]) {
+    for (const [key, stands] of Object.entries(want)) {
+      const d = await dry(f, key), why = d.blockers.join(" ");
+      assert.equal(!!d.planId, stands, `${key}, ${when}: ${why}`);
+      if (!stands) { assert.match(why, /because they added "/); assert.match(why, CARD); assert.ok(d.askPlanId); }
+    }
+    f.typed("what's next?");
+  }
+  // What still stands can go, and only that.
+  for (const key of Object.keys(want).filter(k => want[k])) { await f.confirm((await dry(f, key)).planId!); await f.settle(); }
+  assert.equal(f.made.length, Object.values(want).filter(Boolean).length);
+};
+for (const note of ["but not ACME-14", "skip ACME-14 for now", "ACME-14 can wait", "acme-14 can wait", "ACME-14 is the urgent one", "don\u2019t start ACME-14 yet"])
+  test(`a note that names one of the picked issues: only the others count (${note})`, t => stand(t, "Start these two?", "New workspaces for ACME-12 and ACME-14", note, { "ACME-12": true, "ACME-14": false }));
+for (const note of ["use the small fixture", "don't touch the header", "start ACME-14 first"])
+  test(`a note that takes none of the picked issues away: ${note}`, t => stand(t, "Start these two?", "New workspaces for ACME-12 and ACME-14", note, { "ACME-12": true, "ACME-14": true }));
+for (const note of ["ACME-12 needs the small fixture", "don't use the large fixture for ACME-12", "ACME-12 without the header, please", "not the large fixture, ACME-12 is small", "stop at the first error"])
+  test(`one picked issue, and a note with a detail: ${note}`, t => stand(t, "Start a new workspace for ACME-12?", "New workspace", note, { "ACME-12": true }));
+for (const note of ["not ACME-12", "don't start ACME-12", "skip ACME-12", "on second thought, no", "wait, not yet", "no"])
+  test(`one picked issue, and a note that says no to it: ${note}`, t => stand(t, "Start a new workspace for ACME-12?", "New workspace", note, { "ACME-12": false }));
+
 // ---------- another card ----------
 
 test("an answer about a detail of the same issue leaves the press as it was", async t => {

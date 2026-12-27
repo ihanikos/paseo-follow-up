@@ -626,6 +626,25 @@ function names(typed: string, k: string, teams?: Teams): boolean {
   return !asked?.keys?.some(x => sameStart(x, k)) || asked.declined.some(x => sameStart(x, k));
 }
 
+/** A note on a start they picked that says no to all of it: any other "don't" there is about how to do the work. */
+const NOTE_NO = /^(?:no\b(?! (?:need|problem|rush))|nope\b|nah\b|(?:please )?(?:don'?t|do not|stop|cancel|wait)$)/;
+/** "not", "skip" or "don't start" right before the issue (\u0001; \u0002 is another one), or "can wait" after it. */
+const NO_TO_IT = /(?:\b(?:not|no|skip|drop|forget|cancel|hold(?: off(?: on)?)?|leave(?: out)?)|\b(?:don'?t|do not|never) (?:start|open|create|launch|begin|do|run|spin up|kick off)(?: (?:a|the|new|workspaces?|worktrees?|agents?|for|on|work|with))*) (?:\u0002,? (?:(?:and|or) )?)*\u0001|\u0001 (?:can wait|not (?:now|yet)|later|tomorrow)\b/;
+/**
+ * Whether the note on a pick takes this issue out of it (`k` null: work without one). With several picked, a note that
+ * names one and doesn't ask for its start isn't clear about it, so that one goes on a card. With one, naming it is how
+ * a detail begins, and only a plain no to it ends it.
+ */
+function noteEnds(note: string, k: string | null, several: boolean, teams?: Teams): boolean {
+  const text = note.replace(/\u2019/g, "'"), parts = clauses(text);
+  if (parts.some(c => PLAIN_NO.test(c) || NOT_YET.test(c)) || NOTE_NO.test(parts[0] ?? "")) return true;
+  if (!k || !names(text, k, teams)) return false;
+  return several || clauses(text, true).some(c => NO_TO_IT.test(c.split(/\s+/).map(w => {
+    const keys = [...startKeys([w], teams), ...linearKeysIn([w], { teams, anyCase: true })].map(startKeyOf);
+    return keys.some(x => sameStart(x, k)) ? `\u0001${/,$/.test(w) ? "," : ""}` : keys.length ? `\u0002${/,$/.test(w) ? "," : ""}` : w.toLowerCase();
+  }).join(" ")));
+}
+
 /** One of the Assistant's cards as the worker's record has it, for reading the developer's answers in the chat. */
 export type PressCard = {
   id: string;
@@ -639,8 +658,8 @@ export type PressCard = {
   /** What was started on that answer. null: it can't be remembered (an agent's answer, a card that held a start, or one from before use was kept). */
   used: readonly string[] | null;
 };
-/** What the developer did after a press that says it doesn't stand: words they typed, or another card that offered the same start. */
-type Since = { wrote: string } | { picked: string; on: string } | { dismissed: string };
+/** What says a press doesn't stand: the note on it, words the developer typed later, or another card that offered the same start. */
+type Since = { wrote: string } | { added: string } | { picked: string; on: string } | { dismissed: string };
 export type Remembered = { kind: "press"; id: string; message: string; once: boolean } | { kind: "ended"; id: string; since: Since } | { kind: "used" | "old"; id: string };
 
 const holds = (keys: readonly string[], k: string | null) => k ? keys.some(x => sameStart(startKeyOf(x), k)) : !keys.length;
@@ -673,6 +692,7 @@ function noSince(id: string, k: string | null, cards: readonly PressCard[], team
 /** Why a press no longer counts, quoting what ended it, and what to do. */
 export function endedLine(id: string, since: Since): string {
   const quote = (text: string) => `"${clipText(text.replace(/\s+/g, " ").trim(), 80)}"`;
+  if ("added" in since) return `The developer's answer to ${id} doesn't count for this start, because they added ${quote(since.added)} to it. Nothing started. If they want it, put it on a card.`;
   const did = "wrote" in since ? `they wrote ${quote(since.wrote)} after it` : "picked" in since ? `they picked ${quote(since.picked)} on ${since.on}, which offered the same start` : `they dismissed ${since.dismissed}, which offered the same start`;
   return `The developer's answer to ${id} doesn't count any more, because ${did}. Nothing started. If they still want it, put it on a card.`;
 }
@@ -696,11 +716,11 @@ export function rememberedPress(turns: readonly AskTurn[], key: string | null, c
     // A no in the same message wins, on either side of it.
     for (const d of answers) if (d !== press) since ??= saysNo(d, k, card(d.id), teams);
     if (!press) continue;
-    const c = card(press.id), once = !decisionStart(press, teams, c?.asks)?.length;
+    const c = card(press.id), picked = decisionStart(press, teams, c?.asks) ?? [], once = !picked.length;
     if (!c?.answer || c.plans.length) return null;
     if (!c.used) return { kind: "old", id: c.id };
     if (once ? c.used.length : c.used.some(x => sameStart(startKeyOf(x), k!))) return { kind: "used", id: c.id };
-    if (press.words && !otherWords(press) && takesBack(press.words, null, teams)) since ??= { wrote: press.words };
+    if (press.words && !otherWords(press) && noteEnds(press.words, k, picked.length > 1, teams)) since = { added: press.words };
     since ??= noSince(c.id, k, cards, teams);
     return since ? { kind: "ended", id: c.id, since } : { kind: "press", id: c.id, message, once };
   }
