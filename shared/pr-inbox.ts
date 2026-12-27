@@ -21,6 +21,7 @@ import { NO_PRESET, lastAskedSchema, presetWords, reviewerPreset, type LastAsked
 import { filterItems } from "./search";
 import { blockedByDesign, hasLabel, inQueue, labelQueue, lineMoves, otherWords, queueButton, queueStuck, queueCheckSchema, queueEntrySchema, queueEventSchema, queueState, queueWords, removeButton, repoQueueSchema, statusOnly, type QueueState } from "./merge-queue";
 import { lazySchema } from "./lazy-schema";
+import { stackLabel } from "./stack-name";
 import { dateText } from "./kept-intl";
 
 /** The page's name before any read, and in Settings (the feature's own name; the settings index reads static labels). */
@@ -88,6 +89,8 @@ export const inboxPrSchema = lazySchema(() => z.object({
   host: z.string().optional(),
   /** The stack name its agent registered (register_pr's `stack`): the stack's name on the page (invariant 1003). */
   stackName: z.string().max(120).optional(),
+  /** The issue its branch names and that issue's title, when a workspace links it: a stack of one issue takes that title (`stackLabel`). */
+  issue: z.object({ key: z.string(), title: z.string().max(200) }).optional(),
   /**
    * Its workspace has a repair queued about it (invariant 397): how many of the queued message's repairs are about this
    * PR. Send fix sends that message to the workspace's main agent, as Send now does.
@@ -759,6 +762,12 @@ export function wideLayout(listWidth: number, mixed: boolean): { titleMax: numbe
   const roomy = listWidth >= ROOMY_LIST;
   return { titleMax: TITLE_MAX, names: roomy, repo: roomy && mixed };
 }
+/** A text's widest likely width at 12 px (px): a little over the real one, so what it says fits does. */
+const textWidth = (s: string) => [...s].reduce((n, ch) => n + (/[a-z0-9 .+\-\u2212]/.test(ch) && !/[mw]/.test(ch) ? 7.4 : 12), 0);
+/** The Reviewers cell with every drawn reviewer's first name whole (px): a disc, a gap and the name each, then "+N". */
+export const reviewersWidth = (names: readonly string[], more: number) => Math.ceil(names.reduce((n, x) => n + 24 + textWidth(x), 8 * Math.max(0, names.length - 1)) + (more ? 8 + textWidth(`+${more}`) : 0));
+/** The Changes column: as wide as its longest "+6240 -3170", so it never breaks in two lines. */
+export const changesWidth = (prs: readonly Pick<InboxPr, "additions" | "deletions">[]) => Math.ceil(Math.max(72, ...prs.map(p => textWidth(`+${p.additions} −${p.deletions}`))));
 /**
  * Where a roomy row puts the width left past its title's cap (fu-406): before the action column, so the actions end at
  * the card's right padding and the row reads edge to edge; with no action column, before the row's ....
@@ -1279,7 +1288,7 @@ export function inboxForAgent(v: PrInboxView, now: number, query?: string) {
       prs: s.rows.slice(0, AGENT_ROWS).map(r => ({
         key: r.key, url: r.pr.url, ...(copyLinks(r.pr).github ? { graphiteUrl: copyLinks(r.pr).url } : {}), title: r.pr.title, author: r.pr.author.login, state: r.pr.state,
         word: r.word.text || null, status: statusGlyphs(r.pr, r.me).filter(g => !g.unknown).map(g => g.words),
-        ...(r.stack ? { stack: `${r.stack.at} of ${r.stack.of}` } : {}),
+        ...(r.stack ? { stack: `${r.stack.at} of ${r.stack.of}`, stackName: stackLabel(inbox.stacks.get(r.key)!.prs) } : {}),
         ...(r.pr.threads.total ? { threads: threadsWords(r.pr) } : {}),
         ...(r.pr.workspace ? { workspace: r.pr.workspace } : {}),
         ...(r.pr.workspaceTitle ? { workspaceTitle: r.pr.workspaceTitle } : {}),

@@ -1,0 +1,2 @@
+- Pull requests: a stack whose branches share only an issue key is named by its issue or its pull requests' titles, no longer by the key's letters.
+- Pull requests: on a wide page a row shows each reviewer's whole first name or only their faces, never a name cut to a letter, and a large change count stays on one line.

@@ -232,3 +232,16 @@ test("copy-link: rows of a repository that ships through Graphite carry graphite
   assert.ok((await plain.read({ wait: true })).prs.every(p => p.graphite === undefined), "a GitHub-only repository's rows carry nothing");
   await inbox.close(); await plain.close();
 });
+
+test("prs-group-by-stack: a row carries the title of the issue its branch names, once a workspace links it", async t => {
+  const dir = await tempDir(t, "pr-inbox-issue-");
+  const item = { key: "ACME-120", kind: "linear", url: null, title: "Orchard map on the harvest page", origin: "registered", firstSeen: "", lastSeen: "" };
+  let linked: unknown = { workspaces: { "ws-9": { items: [item, { ...item, key: "ACME-7", title: null }] } } };
+  const nodes = [node({ headRefName: "kai/acme-120-map" }), node({ number: 2141, headRefName: "acme-7-smoke" }), node({ number: 2142, headRefName: "tidy-up" })];
+  const inbox = trackPersistence(dir, new PrInbox(deps({ dir, linkedFile: async () => linked as never,
+    api: checkedApi({ accounts: async () => ["kai-dev"], graphqlAs: async () => ({ data: { viewer: { login: "kai-dev" }, rateLimit: { remaining: 4990, limit: 5000, cost: 1, resetAt: "2026-03-10T13:00:00Z" }, open: { nodes }, merged: { nodes: [] }, requested: { nodes: [] } } }) }) })));
+  const issues = async () => (await inbox.read({ fresh: true, wait: true })).prs.map(p => p.issue);
+  assert.deepEqual(await issues(), [{ key: "ACME-120", title: "Orchard map on the harvest page" }, undefined, undefined]);
+  linked = { workspaces: {} };
+  assert.deepEqual(await issues(), [undefined, undefined, undefined], "unlinked: the title goes with it");
+});

@@ -35,6 +35,7 @@ import { pendingOf } from "./pr-review";
 import { changedRanges, highlightPatch } from "../shared/highlight";
 import { REVIEW_STATE, type PendingReview, type ReviewEvent } from "../shared/pr-review";
 import { lastAsked as askedNow, mergeAsked, repoKey, reviewerConfig } from "../shared/reviewers";
+import { keysFromBranch } from "../shared/about";
 import { ownAsked, type LastAsked } from "../shared/reviewer-preset";
 
 /**
@@ -628,6 +629,7 @@ export class PrInbox {
       : await this.githubSearch(prev, since);
     const read = this.withReviewed([...github.prs, ...gitlab], [...github.logins, ...gitlabLogins]);
     for (const p of gitlab) await this.owner(p);
+    await this.issuesOf(read);
     const held = github.githubFailure !== undefined || !!waiting;
     for (const p of github.prs) if (held || github.reused?.has(prKeyOf(p.repo, p.number))) reuse(p);
     const asked = { ask, ...(reused.size ? { reused } : {}) };
@@ -643,6 +645,15 @@ export class PrInbox {
     void this.prune(prs);
     this.persisting = this.persist(this.cache).catch(() => undefined);
     return this.cache;
+  }
+  /** The issue each PR's branch names, with its title when a workspace links it (linked.json, a file read): what a stack of one issue is called (`stackLabel`). */
+  private async issuesOf(prs: readonly InboxPr[]): Promise<void> {
+    const file = await this.d.linkedFile?.().catch(() => null) ?? null;
+    const titles = new Map(Object.values(file?.workspaces ?? {}).flatMap(w => w.items.flatMap(i => i.kind === "linear" && i.title?.trim() ? [[i.key, i.title.trim()] as const] : [])));
+    for (const p of prs) {
+      const key = keysFromBranch(p.headRef).find(k => titles.has(k));
+      if (key) p.issue = { key, title: titles.get(key)! }; else delete p.issue;
+    }
   }
   /** The tracked workspace a PR belongs to, and its name: the row's Open workspace and the page's search. */
   private async owner(p: InboxPr): Promise<void> {

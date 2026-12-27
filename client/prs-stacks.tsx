@@ -14,7 +14,8 @@ import { isLight, withAlpha } from "./theme";
 import { toneInk } from "./pr-detail";
 import { copyStack } from "./row-actions";
 import type { InboxPr, Row } from "../shared/pr-inbox";
-import { elsewhereCue, elsewhereWords, stackLabel, stackTip } from "../shared/pr-stacks";
+import { elsewhereCue, elsewhereWords, stackTip } from "../shared/pr-stacks";
+import { stackLabel } from "../shared/stack-name";
 
 const hovered = (s: unknown) => !!(s as { hovered?: boolean }).hovered;
 const focused = (s: unknown) => (s as { focused?: boolean }).focused;
