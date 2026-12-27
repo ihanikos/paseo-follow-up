@@ -454,7 +454,7 @@ export default function contribute(host: PluginServerContext) {
   const openAsks = new RepliedOpen(directory, Date.now, "asks");
   // The Assistant's asks ride the home feed (overseer status), so its panel, row and chat card move when one is asked or answered.
   let assistantSeen: Workspace | undefined;
-  store.onChanged = async state => { mergeAsked(lastAskedFromHistory(state)); await writeScopes(state); if (state.assistant !== assistantSeen) { assistantSeen = state.assistant; feeds.home(); } void inbox.questionsChanged(questionHolders(state)).catch(() => undefined); void repliedOpen.prune(state.workspaces).catch(() => undefined); void openAsks.prune(state.workspaces).catch(() => undefined); feeds.workspaces(); };
+  store.onChanged = async state => { mergeAsked(lastAskedFromHistory(state)); await writeScopes(state); if (state.assistant !== assistantSeen) { assistantSeen = state.assistant; feeds.home(); void overseer?.writeAsks().catch(() => undefined); } void inbox.questionsChanged(questionHolders(state)).catch(() => undefined); void repliedOpen.prune(state.workspaces).catch(() => undefined); void openAsks.prune(state.workspaces).catch(() => undefined); feeds.workspaces(); };
   const agentHooks = new AgentHooks(directory, clientEntry());
   // Whether Codex runs Follow-up's hooks (it skips one the developer hasn't reviewed in its /hooks): asked when a Codex
   // agent's turn starts, never at start-up (a-hook-codex-doesnt-run-falls-back).

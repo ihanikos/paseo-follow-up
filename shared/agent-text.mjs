@@ -102,6 +102,19 @@ export const openAskLine = ids => {
   if (qs.length) return `${list} on your card ${qs.length > 1 ? "are" : "is"} still open. If the developer's message answers ${qs.length > 1 ? "them" : "it"}, call record_answer${tail}`;
   return `Your card is still open. If the developer's message answers it, call record_answer with id "card"${tail}`;
 };
+/**
+ * the-assistant-sees-its-open-asks: every turn of the Assistant opens with its asks as the developer sees them under
+ * "Asks you" (`held`: { id, title, at, from?, until? }, `id` null for a row that isn't a question). One put off until
+ * `from`, or past `until`, isn't shown there now and isn't said. Every other one is named, never the first few. Null
+ * without any.
+ */
+export function assistantAsksText(held, now) {
+  const asks = held.filter(a => typeof a?.title === "string" && !(Date.parse(a.from) > now) && !(Date.parse(a.until) <= now));
+  if (!asks.length) return null;
+  const age = at => { const m = Math.max(0, Math.round((now - Date.parse(at)) / 60_000)); return !Number.isFinite(m) ? "" : m < 1 ? " (now)" : m < 60 ? ` (${m}m)` : m < 1440 ? ` (${Math.round(m / 60)}h)` : ` (${Math.round(m / 1440)}d)`; };
+  return [`Your open asks, as the developer sees them now (${asks.length}):`, ...asks.map(a => `- ${a.id ? `${a.id} ` : ""}${a.title}${age(a.at)}`),
+    "If their words answered one, or one no longer matters, close it: dismiss_question with workspaceId \"assistant\"."].join("\n");
+}
 export const syncCall = "Call sync_workspace with a short summary; pass milestone when the milestone you're on changed.";
 /**
  * One Follow-up message can carry several parts (shared/queue.ts ENVELOPE_SEPARATOR, PART_HEADERS): an answer and the
