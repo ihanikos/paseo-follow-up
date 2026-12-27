@@ -545,11 +545,15 @@ function CodeThread({ ctx, s, thread: t, at, onAct }: { ctx: DetailCtx; s: PrSub
   const one = !!on && on.from === on.to, lines = on ? { from: on.from, to: on.to, line: on.to } : { from: 0, to: 0, line: 0 };
   const head = gone ? tr(!t.was ? "prs.files.codeGone" : one ? "prs.files.wasLine" : "prs.files.wasLines", lines) : !on ? tr("prs.files.onFile") : at === "line" && one ? null : tr(one ? "prs.files.onLine" : "prs.files.onLines", lines);
   if (!t.resolved || open) return <ThreadCard ctx={ctx} s={s} thread={t} onAct={onAct} code={{ head, onFold: t.resolved ? () => setOpen(false) : undefined }} />;
-  return <Pressable nativeID={`follow-up-line-${t.id}`} accessibilityRole="button" aria-expanded={false} onPress={() => setOpen(true)} style={state => ({ ...focusRing(focused(state), c, true), flexDirection: "row", alignItems: "center", gap: 7, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderWidth: 1, borderColor: c.border, borderRadius: 8, backgroundColor: hovered(state) ? c.surface2 : c.surface0 })}>
-    <Icon name="Check" size={13} color={c.statusSuccess} />
-    <Text style={{ color: c.foregroundMuted, fontSize: 12.5 }}>{tr("prs.files.resolved")}</Text>
-    {first && <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: c.foregroundMuted, fontSize: 12.5 }}>{`${reviewerName({ login: first.author, name: first.name }, s.me ?? [])}: ${first.body}`}</Text>}
-    <Icon name="ChevronDown" size={13} color={c.foregroundMuted} />
+  return <View nativeID={`follow-up-line-${t.id}`} style={{ borderWidth: 1, borderColor: c.border, borderRadius: 8, overflow: "hidden", backgroundColor: c.surface0 }}><CodeHead ctx={ctx} thread={t} words={first && `${reviewerName({ login: first.author, name: first.name }, s.me ?? [])}: ${first.body}`} onFold={() => setOpen(true)} /></View>;
+}
+/** The line over a thread in the code: what it is on, and for a resolved one the way to open and fold it. `open`: the thread stands under it. */
+function CodeHead({ ctx, thread: t, words, onFold, open }: { ctx: DetailCtx; thread: ReviewThread; words?: string | null; onFold?: () => void; open?: boolean }) {
+  const { theme, compact } = ctx; const c = theme.colors; const tr = useText();
+  return <Pressable disabled={!onFold} accessibilityRole={onFold ? "button" : undefined} aria-expanded={onFold && !!open} onPress={onFold} style={x => ({ ...focusRing(focused(x), c, true), flexDirection: "row", alignItems: "center", gap: 6, minHeight: onFold ? compact ? 44 : 32 : 28, paddingHorizontal: 12, borderBottomWidth: open ? 1 : 0, borderBottomColor: c.border, backgroundColor: onFold && hovered(x) ? c.surface2 : undefined })}>
+    {t.resolved && <Icon name="Check" size={13} color={c.statusSuccess} />}
+    <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: c.foregroundMuted, fontSize: 12 }}>{[t.resolved && tr("prs.files.resolved"), words].filter(Boolean).join(" · ")}</Text>
+    {onFold && <Icon name={open ? "ChevronUp" : "ChevronDown"} size={13} color={c.foregroundMuted} />}
   </Pressable>;
 }
 
@@ -577,11 +581,7 @@ function ThreadCard({ ctx, s, thread: t, onAct, about, code }: { ctx: DetailCtx;
   const first = t.comments[0];
   const where = d ? tr("prs.review.onDescription") : threadWhere(t);
   return <View {...keys} nativeID={`follow-up-${code ? "line" : "review"}-${t.id}`} accessibilityLabel={`Thread on ${where}${t.resolved ? ", resolved" : ""}`} style={{ borderWidth: 1, borderColor: about?.on ? c.accent : c.border, borderRadius: 8, overflow: "hidden", opacity: t.resolved ? 0.85 : 1, ...(code ? { backgroundColor: c.surface0 } : {}) }}>
-    {code ? <>{(code.head || code.onFold) && <Pressable disabled={!code.onFold} accessibilityRole={code.onFold ? "button" : undefined} aria-expanded={code.onFold && true} onPress={code.onFold} style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: compact && code.onFold ? 44 : 28, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: c.border }}>
-      {t.resolved && <Icon name="Check" size={13} color={c.statusSuccess} />}
-      <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: c.foregroundMuted, fontSize: 12 }}>{[t.resolved ? tr("prs.files.resolved") : null, code.head].filter(Boolean).join(" · ")}</Text>
-      {code.onFold && <Icon name="ChevronUp" size={13} color={c.foregroundMuted} />}
-    </Pressable>}
+    {code ? <>{(code.head || code.onFold) && <CodeHead ctx={ctx} thread={t} words={code.head} onFold={code.onFold} open />}
     {t.outdated && t.was && <View style={{ paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: c.border, backgroundColor: withAlpha(c.foregroundMuted, 0.1) }}>{t.was.lines.map((l, i) => <View key={i} style={{ flexDirection: "row", paddingLeft: 12 }}><CodeText text={l} code color={c.foregroundMuted} cap={40} /></View>)}</View>}</>
     : <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: c.surface1, borderBottomWidth: 1, borderBottomColor: c.border }}>
       <Icon name={d ? "FileText" : "FileCode"} size={13} color={c.foregroundMuted} />
