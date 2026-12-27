@@ -63,6 +63,8 @@ export type ReportPluginConfig = {
    * call still files on GitHub. Nothing about workspaces is known here.
    */
   local?: { target: () => Promise<{ label: string } | null>; deliver: (report: LocalReport) => Promise<LocalDelivery> };
+  /** Optional: what a confirm goes through right before it posts: it runs `post`, or answers with why nothing was posted. */
+  gate?: (caller: string, report: { id: string; title: string; body: string; url: string }, post: () => Promise<Record<string, unknown>>) => Promise<Record<string, unknown>>;
   /** Reads a screenshot (tests inject one). */
   readFile?: (path: string) => Promise<Buffer>;
   now?: () => number;
@@ -433,6 +435,15 @@ export class Reporter {
     this.plans.delete(plan.id);
     const login = await whoAmI(this.c.github);
     if (!login) return this.fallback(plan, "No GitHub sign-in was found for this machine (gh auth login).");
+    const post = () => this.post(plan, a, login);
+    if (!this.c.gate) return post();
+    const shown = this.fallback(plan, "");
+    return this.c.gate(caller, { id: plan.fingerprint, title: plan.title, body: renderBody(plan.kind, plan.fields, { plugin: this.c.name, diagnostics: plan.diagnostics, screenshots: plan.screenshots.map(s => ({ description: s.description })), comment: !!plan.comment }), url: shown.url }, post);
+  }
+
+  /** Files the report, or finds it already there. */
+  private async post(plan: Plan, a: ReportInput, login: string): Promise<Record<string, unknown>> {
+    const t = this.c.toolName;
     const key = recordKey(plan);
     const before = await this.seen(plan, login);
     if (before.found) return this.already(plan, before.found);

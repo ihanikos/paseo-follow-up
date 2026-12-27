@@ -42,6 +42,8 @@ export type FollowUpReportDeps = {
   session?: ReportPluginConfig["session"];
   /** Reports to a workspace on this host (Settings → General → Help, server/report-local.ts). */
   local?: ReportLocalDeps;
+  /** The Assistant's confirm goes through the developer's word (server/their-word-gate.ts). */
+  gate?: ReportPluginConfig["gate"];
   now?: () => number;
 };
 
@@ -232,7 +234,7 @@ export function followUpReportConfig(d: FollowUpReportDeps): ReportPluginConfig 
     },
     redaction: () => redaction(d),
     subject: { param: "workspace_id", read: id => workspaceSubject(d, id) },
-    ...(d.session ? { session: d.session } : {}),
+    ...(d.session ? { session: d.session } : {}), ...(d.gate ? { gate: d.gate } : {}),
     // While a workspace is set, reports go there instead of GitHub (invariant 470); read on every call.
     ...(d.local ? { local: { target: async () => reportTarget(await d.local!.snapshot()), deliver: report => deliverLocalReport(d.local!, report) } } : {}),
     now: d.now,

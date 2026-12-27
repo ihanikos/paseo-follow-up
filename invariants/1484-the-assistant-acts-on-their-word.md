@@ -1,0 +1,10 @@
+1484. **The Assistant merges, posts, closes and archives on the developer's own words** (`the-assistant-acts-on-their-word`,
+   `server/their-word.ts`, `server/their-word-gate.ts`, `server/held-acts.ts`). When Follow-up's own tools would merge, approve, review, reply,
+   close an issue, archive or file a report for the Assistant, the worker reads the chat itself right before it: only an instruction
+   from the developer, since the Assistant's last finished answer, with the act's own verb and the name of what it is
+   about counts. A quote, a forwarded message, another agent's words and a picked option don't, and a later no takes it
+   back. Each message allows each act on each target once, saved in one write before anything runs. When one target of a
+   call isn't covered, or the chat can't be read, nothing runs and one card in Needs you opens what it is about and says
+   which and why; it closes by itself once all of it is over, and a second try finds it. Every tool, batch action, review step and issue decision is on
+   the list in `server/held-acts.ts`, so a new one is put there. Other agents' calls run as they are. Guarded by
+   `tests/their-word-rule.test.ts`, `tests/their-word-gate.test.ts` and `tests/their-word-list.test.ts`.

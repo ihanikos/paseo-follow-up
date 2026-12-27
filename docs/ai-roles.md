@@ -383,7 +383,28 @@ it answers itself, bigger work goes to a new workspace.
       it anew, so a "not now" in between counts.
   - A card that is replaced, withdrawn or removed takes its plans with it (Undo gives them new ids), and a start the
     developer asked for in chat closes the card that offered it.
-- **What it can't do:** merge, archive or post anywhere.
+- **What it does only on the developer's word** (invariant 1484, `the-assistant-acts-on-their-word`): Follow-up's own tools
+  merge, turn on merge when ready, fast-track, approve, send a review, reply, close an issue, archive a workspace and
+  file a report for the Assistant only when the developer said so themselves. `server/held-acts.ts` lists which calls those are.
+  - *Where it is asked:* right before the act, by the worker, from the chat (`TheirWord.run` in `server/their-word-gate.ts`).
+    What the Assistant says the developer said is never asked for or read. Other agents' calls run as they are.
+  - *Which messages:* every one of the developer's since the Assistant's last finished answer (`theirMessages`), typed in the
+    app, on Slack or on Telegram. A worker that didn't see the turn begin takes only the chat's newest prompt. Another agent's
+    message, a forwarded one, an answer another agent gave and anything quoted are not their words. An option they
+    picked on a card isn't either, but one that says no takes back what they said before it; what they type under
+    Something else counts, about what the card asked.
+  - *What counts* (`coveredBy` in `server/their-word.ts`): an instruction with the act's own verb and the name of what it is about
+    ("merge #12 and #13", "archive Refunds export"). "It", "them" or a bare yes counts when the Assistant's last message
+    named exactly that and, for a yes, asked one question: whether to do that act. What follows a colon ("Dana: merge #12") is
+    somebody else's words or the text to post, and allows nothing. A stack goes along when they said "and its stack". A question, a condition or
+    a name that fits two things doesn't count. A later "no", "wait" or "not yet" takes it back, for what it names or for all. A
+    text that gets posted is theirs or was shown to them whole.
+  - *Once:* each message allows each act on each target once. It is used up in `assistant-word.json`, in one write for the whole
+    call, before anything runs. A try that changed nothing gives it back; one that may have posted a text doesn't.
+  - *Otherwise a card:* nothing runs, also for the ones in a batch they did ask for, and Needs you gets one card with what the
+    act is, which ones aren't covered and why, the text to post, and a link that opens each. The same call again finds that card. It closes
+    by itself when everything on it is merged, closed or archived, or once it ran on their word (`Question.awaits`). A chat
+    that can't be read, or words that can't be saved as used, end the same way.
 - **Overrides.** `FOLLOW_UP_OVERSEER_PROVIDER` overrides the model, for isolated test daemons only.
 - **UI.** Home's Assistant card (`client/home.tsx`) and the Command Center item "Ask the Assistant"
   (`follow.overseer-ask`).

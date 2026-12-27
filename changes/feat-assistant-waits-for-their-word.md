@@ -1,0 +1,1 @@
+- Follow-up's own tools merge, post, close and archive for the Assistant only when you say so. If it isn't clear that you did, you get a card in Needs you that opens it.
