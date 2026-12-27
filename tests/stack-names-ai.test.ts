@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { tempDir } from "./support/store-temp-dir";
+import { tempDir, testStore } from "./support/store-temp-dir";
 import { AiJobs, type RunInput } from "../server/ai-jobs";
 import { StackNames, StackNamesStore, STACK_NAMES_RETRY_MS } from "../server/stack-names";
 import { readUsage } from "../server/usage-record";
@@ -26,7 +26,7 @@ async function world(t: Parameters<typeof tempDir>[0], o: Over = {}) {
   const jobs = new AiJobs({ logPath: join(dir, "usage.jsonl"), now: () => clock.now, accountHold: async () => o.hold ? { why: "full", until: null } : null,
     runner: async input => { calls.push(input); return { text: (o.answer ?? (() => JSON.stringify({ names: [{ stack: 1, name: "Orchard map" }, { stack: 2, name: "Offline label printing" }] })))(input, calls.length), costUsd: 0, inputTokens: 60, outputTokens: 40 }; } });
   const role = { ...resolveRole(parseAgentSettings({}).file, "about"), ...(o.provider ? { provider: o.provider } : {}) };
-  const make = () => new StackNames({ store: new StackNamesStore(dir), jobs, role: async () => role, enabled: async () => o.on?.() ?? true, now: () => clock.now });
+  const make = () => new StackNames({ store: testStore(StackNamesStore, dir), jobs, role: async () => role, enabled: async () => o.on?.() ?? true, now: () => clock.now });
   return { dir, calls, clock, names: make(), make };
 }
 const labels = async (names: StackNames, ...stacks: InboxPr[][]) => {
