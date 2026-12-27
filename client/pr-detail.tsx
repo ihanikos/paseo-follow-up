@@ -58,6 +58,8 @@ export type DetailAnchors = Record<Anchor, RefObject<View | null>>;
 /** At this inner width and over, the facts stand in a column beside the reading (the pane's 720 less its padding). */
 export const WIDE_DETAIL = 680;
 const FACTS_W = 280;
+/** The least the conversation stands beside the description in, and the gap between the wide detail's columns. */
+const TALK_MIN = 440, COL_GAP = 24;
 /** At most this many images load for one PR (description, reviews and threads), IMAGES_AT_ONCE at a time. */
 const IMAGES_MAX = 40;
 const IMAGES_AT_ONCE = 4;
@@ -95,9 +97,16 @@ export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, 
   // Invariant 443: every image in the PR's words draws from what the daemon read, fitted to the column.
   // Each section is a Raisable (client/raise-over.tsx): what draws past one (the selection's Comment button) takes
   // clicks over the sections after it.
-  const reading = description.enabled ? <PrText c={c} detail={description.detail}><PrImagesContext.Provider value={description.shown ?? {}}><Raisable style={{ flex: 1, minWidth: 0, gap: 18 }}>
-    {description.detail?.limitedUntil && description.detail.limitedUntil > ctx.now ? <Text testID="follow-up-pr-limit" style={[t.body, { color: c.foregroundMuted, maxWidth: READING_MAX }]}>{limitLine(description.detail.limitedUntil)}</Text> : null}
-    <Raisable viewRef={anchors?.description} style={{ maxWidth: READING_MAX }}><Block theme={theme} label="Description" action={edit ? <IconButton theme={theme} compact={compact} icon="Pencil" label={edit.label} onPress={() => ctx.openLink(edit.url)} /> : undefined}>
+  // A pane with room (2560) puts the conversation beside the description, so reading, what people said and the facts are
+  // in view together. One parent either way: a resize turns the row, and a reply being written stays mounted.
+  const beside = wide && description.enabled;
+  // Description's Edit makes its heading's line taller; the headings beside it stand level with it.
+  const level = beside && edit ? { paddingTop: 6 } : undefined;
+  const talk = wide && github && !!description.detail && talks(description.detail) && w >= READING_MAX + TALK_MIN + factsWidth + 2 * COL_GAP;
+  const reading = description.enabled ? <PrText c={c} detail={description.detail}><PrImagesContext.Provider value={description.shown ?? {}}><Raisable style={{ flex: 1, minWidth: 0, ...(talk ? { flexDirection: "row", alignItems: "flex-start", gap: COL_GAP } : { gap: 18 }) }}>
+    <Raisable viewRef={anchors?.description} style={{ maxWidth: READING_MAX, ...(talk ? { width: READING_MAX } : {}), gap: 18 }}>
+      {description.detail?.limitedUntil && description.detail.limitedUntil > ctx.now ? <Text testID="follow-up-pr-limit" style={[t.body, { color: c.foregroundMuted, maxWidth: READING_MAX }]}>{limitLine(description.detail.limitedUntil)}</Text> : null}
+      <Block theme={theme} label="Description" action={edit ? <IconButton theme={theme} compact={compact} icon="Pencil" label={edit.label} onPress={() => ctx.openLink(edit.url)} /> : undefined}>
       {description.body ? reviewable && description.detail ? <ReviewDescription ctx={ctx} s={s} body={description.body} raw={description.detail.body} shown={description.shown ?? {}} style={t.reading}
         threads={description.detail.threads} files={github ? description.detail.filesTotal || description.detail.files.length : undefined} thread={(th, o) => <ThreadCard ctx={ctx} s={s} thread={th} onAct={threadAct} about={o} />} /> : <RichText markdown={c} style={t.reading}>{bodyMarkdown(description.body)}</RichText>
         : description.loading ? <AfterDelay><SkeletonText lines={4} lineHeight={readingLine} color={skeletonColor(c)} widths={["94%", "86%", "90%", "58%"]} label="Reading the description" /></AfterDelay>
@@ -108,21 +117,20 @@ export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, 
         : <Text style={[t.body, { color: c.foregroundMuted }]}>No description.</Text>}
     </Block></Raisable>
     {/* Threads and files are GitHub's only for now: a merge request's detail has its description (absent, not empty). */}
-    {description.detail && github && <Raisable viewRef={anchors?.conversation} style={{ maxWidth: READING_MAX }}><Conversation ctx={ctx} s={s} detail={description.detail} queryKey={description.queryKey} shown={description.shown} /></Raisable>}
+    {description.detail && github && <Raisable viewRef={anchors?.conversation} style={{ maxWidth: READING_MAX, ...(talk ? { flex: 1, minWidth: 0, ...level } : {}) }}><Conversation ctx={ctx} s={s} detail={description.detail} queryKey={description.queryKey} shown={description.shown} /></Raisable>}
   </Raisable></PrImagesContext.Provider></PrText> : null;
   // Files sits under the row, not in the reading column, so beside the facts it still spans the pane's whole width:
   // a patch uses a wide window, the prose keeps its reading width (invariant 434).
   const files = description.enabled && description.detail && github
     ? <View ref={anchors?.files} collapsable={false}><Files ctx={ctx} s={s} detail={description.detail} queryKey={description.queryKey} /></View> : null;
-  const beside = wide && !!reading;
   // The facts keep one parent and key across the breakpoint, so what they hold (the sheet's reviewer picker) stays
   // mounted through a resize: only the row's direction changes (beside: the reading first, the facts on the right).
   return <View testID="follow-up-pr-detail" style={{ gap: 16 }} onLayout={(e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width)}>
     {beside && rail}
-    <View style={beside ? { flexDirection: "row-reverse", gap: 24, alignItems: "flex-start" } : { gap: 16 }}>
-      <View key="facts" style={beside ? { width: factsWidth } : undefined}>{facts(beside || wide)}</View>
+    <View style={beside ? { flexDirection: "row-reverse", justifyContent: "flex-end", gap: COL_GAP, alignItems: "flex-start" } : { gap: 16 }}>
+      <View key="facts" style={beside ? { width: factsWidth, ...level } : undefined}>{facts(beside || wide)}</View>
       {!beside && rail ? <View key="rail">{rail}</View> : null}
-      {reading ? <View key="reading" style={beside ? { flex: 1, minWidth: 0 } : undefined}>{reading}</View> : null}
+      {reading ? <View key="reading" style={beside ? { flex: 1, minWidth: 0, maxWidth: talk ? 2 * READING_MAX + COL_GAP : READING_MAX } : undefined}>{reading}</View> : null}
     </View>
     {files}
   </View>;
@@ -216,6 +224,9 @@ function useThreadAct(s: PrSubject, queryKey: readonly unknown[]) {
   };
   return act;
 }
+
+/** Whether the PR has a conversation to draw: a review, or a thread that isn't the description's own. */
+const talks = (d: PrDetail) => !!d.reviews?.length || d.threads.some(t => !aboutDescription(t));
 
 export function Conversation({ ctx, s, detail, queryKey, shown = {} }: { ctx: DetailCtx; s: PrSubject; detail: PrDetail; queryKey: readonly unknown[]; shown?: Record<string, string> }) {
   const { theme, compact } = ctx; const c = theme.colors;
@@ -359,7 +370,7 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
       placeholder={["Filter files", "Filter"]} count={typed ? `${shown.length} of ${detail.files.length}` : undefined} onEscape={() => setQuery("")} />
   </View> : null;
   const nothing = typed && !shown.length ? <Text style={{ paddingHorizontal: 10, paddingVertical: 10, color: c.foregroundMuted, fontSize: 12.5 }}>{`No file matches “${query.trim()}”${detail.filesCursor ? " in the files read so far" : ""}.`}</Text> : null;
-  const all = view === "all";
+  const all = view === "all", near = width >= COUNTS_BESIDE;
   const sides = width - (width >= TREE_FROM ? TREE_W + 16 : 0) >= SPLIT_FROM;
   return <View accessibilityLabel="Files" testID="follow-up-pr-files" style={{ gap: 8 }} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -374,9 +385,9 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
     {all ? width > 0 && <FilesAll key={s.headSha} ctx={ctx} s={s} files={inOrder} tree={rows!} filter={filter} layout={diff} width={width} closed={closedSet} onFolder={toggleFolder} more={nothing} /> : <>{filter}
     <View testID={view === "tree" ? "follow-up-pr-files-tree" : "follow-up-pr-files-list"} style={{ borderWidth: 1, borderColor: c.border, borderRadius: 8, overflow: "hidden" }}>
       {rows ? rows.map((r, i) => r.kind === "folder"
-        ? <FolderRow key={`d:${r.path}`} ctx={ctx} row={r} open={typed || !closedSet.has(r.path)} first={i === 0} onToggle={() => toggleFolder(r.path)} />
-        : <FileRow key={r.path} ctx={ctx} s={s} file={r.file} first={i === 0} depth={r.depth} label={r.label} />)
-        : shown.map((f, i) => <FileRow key={f.path} ctx={ctx} s={s} file={f} first={i === 0} />)}
+        ? <FolderRow key={`d:${r.path}`} ctx={ctx} row={r} open={typed || !closedSet.has(r.path)} first={i === 0} near={near} onToggle={() => toggleFolder(r.path)} />
+        : <FileRow key={r.path} ctx={ctx} s={s} file={r.file} first={i === 0} near={near} depth={r.depth} label={r.label} />)
+        : shown.map((f, i) => <FileRow key={f.path} ctx={ctx} s={s} file={f} first={i === 0} near={near} />)}
       {nothing}
     </View></>}
     {detail.filesCursor && <View style={{ alignSelf: "flex-start" }}>
@@ -393,27 +404,29 @@ function ViewSwitch({ theme, compact, value, onChange }: { theme: Theme; compact
     options={[{ value: "list", label: "List", icon: "List", iconOnlyCompact: true }, { value: "tree", label: "Tree", icon: "ListTree", iconOnlyCompact: true }, { value: "all", label: tr("prs.files.all"), icon: "Rows3", iconOnlyCompact: true }]} />;
 }
 
+/** From this width (px) a file's counts stand beside its name, not at the row's far end. */
+const COUNTS_BESIDE = 900;
 /** Each depth's indent in the tree; a phone indents less, so deep paths keep room for their names. */
 /** Desktop row heights, dense like a code host's file tree; phones keep 44 for touch. */
 export const ROW_TREE = 28, ROW_LIST = 30;
 const indentOf = (depth: number, compact: boolean) => 10 + depth * (compact ? 12 : 16);
 
 /** A folder row (`a/b/c` when single-child folders fold together): presses fold and unfold what it holds. */
-export function FolderRow({ ctx, row, open, first, onToggle }: { ctx: DetailCtx; row: Extract<TreeRow, { kind: "folder" }>; open: boolean; first: boolean; onToggle: () => void }) {
+export function FolderRow({ ctx, row, open, first, near, onToggle }: { ctx: DetailCtx; row: Extract<TreeRow, { kind: "folder" }>; open: boolean; first: boolean; near?: boolean; onToggle: () => void }) {
   const { theme, compact } = ctx; const c = theme.colors;
   return <View style={first ? undefined : { borderTopWidth: 1, borderTopColor: c.border }}>
     <Pressable accessibilityRole="button" aria-expanded={open} accessibilityLabel={`Folder ${row.path}, ${row.files} ${row.files === 1 ? "file" : "files"}, ${open ? "open" : "folded"}`} onPress={onToggle}
       style={state => ({ ...focusRing(focused(state), c, true), flexDirection: "row", alignItems: "center", gap: 7, minHeight: compact ? 44 : ROW_TREE, paddingLeft: indentOf(row.depth, compact), paddingRight: 10, paddingVertical: compact ? 4 : 2, backgroundColor: hovered(state) ? c.surface1 : "transparent" })}>
       <Icon name={open ? "ChevronDown" : "ChevronRight"} size={12} color={c.foregroundMuted} />
       <Icon name={open ? "FolderOpen" : "Folder"} size={13} color={c.foregroundMuted} />
-      <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: 13, color: c.foregroundMuted }}>{row.label}</Text>
+      <Text numberOfLines={1} style={{ flex: near ? undefined : 1, flexShrink: 1, minWidth: 0, fontSize: 13, color: c.foregroundMuted }}>{row.label}</Text>
       {!open && <Text style={{ fontSize: 12, color: c.foregroundMuted, fontVariant: ["tabular-nums"] }}>{String(row.files)}</Text>}
     </Pressable>
   </View>;
 }
 
 /** A file row: in the list its folder muted before its name, in the tree its name at its depth; +N −N; opens its patch. */
-export function FileRow({ ctx, s, file: f, first, depth, label }: { ctx: DetailCtx; s: PrSubject; file: PrFile; first: boolean; depth?: number; label?: string }) {
+export function FileRow({ ctx, s, file: f, first, near, depth, label }: { ctx: DetailCtx; s: PrSubject; file: PrFile; first: boolean; near?: boolean; depth?: number; label?: string }) {
   const { theme, compact } = ctx; const c = theme.colors;
   const [open, setOpen] = useKept(`prs:${s.key}:file:${f.path}`, false);
   const { dir, name } = fileName(f.path);
@@ -426,7 +439,7 @@ export function FileRow({ ctx, s, file: f, first, depth, label }: { ctx: DetailC
       {open && <View style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 2, backgroundColor: c.accent }} />}
       <Icon name={open ? "ChevronDown" : "ChevronRight"} size={12} color={c.foregroundMuted} />
       <Icon name={CHANGE_ICON[f.change] as never} size={13} color={changeTone(f, c)} />
-      <Text numberOfLines={inTree ? 1 : compact ? 2 : 1} style={{ flex: 1, minWidth: 0, fontSize: 13, color: c.foreground, fontWeight: open ? "600" : "400" }}>
+      <Text numberOfLines={inTree ? 1 : compact ? 2 : 1} style={{ flex: near ? undefined : 1, flexShrink: 1, minWidth: 0, fontSize: 13, color: c.foreground, fontWeight: open ? "600" : "400" }}>
         {inTree ? label ?? name : <><Text style={{ color: c.foregroundMuted, fontWeight: "400" }}>{dir}</Text>{name}</>}
       </Text>
       <ChangeCounts c={c} f={f} />

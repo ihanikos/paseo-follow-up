@@ -12,7 +12,7 @@ import { english } from "./i18n";
 import { RERUN_DONE, RERUN_RUNNING, RERUN_SHORT, rerunBlock } from "./rerun-checks";
 import { z } from "zod";
 import { realPrError } from "./pr-error";
-import { PAGE } from "./paged";
+import { foldHides, PAGE } from "./paged";
 import { changeNoun, copyLinks, forgeOf, prKeyOf, type ChangeNoun, type Forge, refOf, prRef } from "./forge";
 import { baseMergedStatus, landedReview } from "./pr-actions";
 import { waitingOnWords } from "./pr-ownership";
@@ -798,34 +798,45 @@ export const countLine = (sections: readonly Section[]) =>
 // Stack and threads are sparse, so they ride on the row's meta line ("Approved - 1/3 - 2/3 - Kai Doe - #12"), as
 // the phone's row has them, and the title keeps the width.
 export const COLUMNS = ["unread", "author", "title", "reviewers", "status", "changes", "updated", "action"] as const;
-/** The widest a wide row's title grows (px): past it, the columns stay beside the title instead of a long eye jump. */
-export const TITLE_MAX = 840;
+/** A roomy row's title (px): what it keeps before the reviewers' names take any, and what it grows to (about 110 letters). */
+const TITLE_ROOM = 810, TITLE_MAX = 1000;
 /** A list this wide (px) has room past its columns for real ones: reviewer names beside their faces, and the repository. */
 export const ROOMY_LIST = 1600;
 /**
- * A wide row's layout for its list's width (fu-406, view rulings: use the whole width, no sparse 2560 page): the title
- * stops at `TITLE_MAX`, and a roomy list (2560) spends the rest on reviewer names and, when the page mixes
- * repositories, a Repository column (the second line then leaves the repository out).
+ * A wide row's layout for its list's width (view rulings: use the whole width; the developer reviews at 2560). Below
+ * `ROOMY_LIST` the title takes the free room. A roomy list (2560) also names its reviewers, gives a page that mixes
+ * repositories a Repository column (the second line then leaves the repository out), keeps the action's column, so a
+ * hovered row's button covers nothing, and shares its free room between the columns (`shareRoom`).
  */
-export function wideLayout(listWidth: number, mixed: boolean): { titleMax: number; names: boolean; repo: boolean } {
+export function wideLayout(listWidth: number, mixed: boolean): { roomy: boolean; repo: boolean } {
   const roomy = listWidth >= ROOMY_LIST;
-  return { titleMax: TITLE_MAX, names: roomy, repo: roomy && mixed };
+  return { roomy, repo: roomy && mixed };
+}
+/**
+ * How a roomy row shares its `free` room (px: what its columns at their narrowest leave), so no single hole opens in it:
+ * the title first, then three reviewers' names, then the title up to about 110 letters; of the rest Reviewers takes the
+ * largest part (five names) and the other `columns` the same each, once the longest button has its room (`action`). From
+ * the width alone: a filter or a refresh that changes the rows moves no column.
+ */
+export function shareRoom(free: number, columns: number): { reviewers: number; action: number; each: number } {
+  const names = Math.min(130, Math.max(0, free - TITLE_ROOM)), past = Math.max(0, free - names - TITLE_MAX);
+  const action = Math.min(48, past), more = Math.min(180, (past - action) / 2);
+  return { reviewers: Math.floor(names + more), action, each: Math.floor((past - action - more) / columns) };
 }
 /** A text's widest likely width at 12 px (px): a little over the real one, so what it says fits does. */
 const textWidth = (s: string) => [...s].reduce((n, ch) => n + (/[a-z0-9 .+\-\u2212]/.test(ch) && !/[mw]/.test(ch) ? 7.4 : 12), 0);
 /** The Reviewers cell with every drawn reviewer's first name whole (px): a disc, a gap and the name each, then "+N". */
 export const reviewersWidth = (names: readonly string[], more: number) => Math.ceil(names.reduce((n, x) => n + 24 + textWidth(x), 8 * Math.max(0, names.length - 1)) + (more ? 8 + textWidth(`+${more}`) : 0));
+/** How many reviewers a cell this wide names, every name whole and then "+N" (five at most); 0: draw faces alone. */
+export function namedReviewers(names: readonly string[], width: number): number {
+  let n = Math.min(5, names.length);
+  while (n && reviewersWidth(names.slice(0, n), names.length - n) > width) n--;
+  return n < Math.min(3, names.length) ? 0 : n;
+}
 /** What `n` reviewers take drawn as faces alone, three and then a whole "+N" (never less than the column's 72). */
 export const facesWidth = (n: number) => Math.ceil(Math.max(72, 23 * Math.min(3, n) + (n > 3 ? textWidth(`+${n - 3}`) : 0)));
 /** The Changes column: as wide as its longest "+6240 -3170", so it never breaks in two lines. */
 export const changesWidth = (prs: readonly Pick<InboxPr, "additions" | "deletions">[]) => Math.ceil(Math.max(72, ...prs.map(p => textWidth(`+${p.additions} −${p.deletions}`))));
-/**
- * Where a roomy row puts the width left past its title's cap (fu-406): before the action column, so the actions end at
- * the card's right padding and the row reads edge to edge; with no action column, before the row's ....
- */
-export function slackBefore(cols: readonly Column[]): "action" | "end" {
-  return cols.includes("action") ? "action" : "end";
-}
 export type Column = typeof COLUMNS[number];
 /** Columns a row may leave empty; the page drops each one no row of a visible section fills. */
 const FILLS: Partial<Record<Column, (r: Row) => boolean>> = {
@@ -1188,6 +1199,24 @@ export function refusedLine(b: Pick<BatchAction, "action" | "refused">): string 
 
 /** Rows shown before Load more. */
 export const PREVIEW = PAGE.preview;
+/** What a section takes on the desktop list besides its rows, a row, and Show all's line (px, about). */
+const CARD_PX = 52, ROW_PX = 49, FOLD_PX = 36;
+/**
+ * The rows each folded section shows on a desktop list `height` px tall: five, and where the window has room for more
+ * (a 2560 one), the sections from the top take it, so rows aren't behind Show all over an empty half page.
+ */
+export function previews(sections: readonly { id: string; folded: boolean; rows: readonly unknown[] }[], height: number): ReadonlyMap<string, number> {
+  const open = sections.filter(s => !s.folded);
+  const drawn = (n: number, shown: number) => foldHides(n, shown) ? shown * ROW_PX + FOLD_PX : n * ROW_PX;
+  let room = height - sections.length * CARD_PX - open.reduce((sum, s) => sum + drawn(s.rows.length, PREVIEW), 0);
+  return new Map(open.map(s => {
+    const n = s.rows.length;
+    let shown = Math.min(PAGE.size, PREVIEW + (foldHides(n, PREVIEW) ? Math.max(0, Math.floor(room / ROW_PX)) : 0));
+    if (!foldHides(n, shown)) shown = n; // drawn whole, so the rows a press may land on are the ones on screen
+    room -= drawn(n, shown) - drawn(n, PREVIEW);
+    return [s.id, shown];
+  }));
+}
 
 // ---------- the pane ----------
 
