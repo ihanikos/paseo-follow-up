@@ -1005,7 +1005,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   `CodeThread` in `client/pr-detail.tsx`): on their side of the diff, with Reply and Resolve; under the bar when their
   line isn't shown; at the file's top for the whole file or code that is gone. A resolved one folds to a line, and the
   tree counts the open ones. More than 50 threads are read page by page while All shows. In a review session
-  Conversation leaves these out. New comments on a line are written on GitHub for now.
+  Conversation leaves these out. To comment on a line of code, use GitHub for now.
   Only the rows near the screen are drawn (10 at a time, `CHUNK_ROWS`); the rest is boxes of the height those rows will
   have, worked out from the text and the column width, and the view holds the reader's place when a diff above lands.
   On the web a row is plain elements, not react-native-web's. Patches are read a dozen at a time (`also`,
