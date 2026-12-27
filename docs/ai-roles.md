@@ -329,8 +329,9 @@ it answers itself, bigger work goes to a new workspace.
   developer's workdays, 08:00–20:00 in their zone (the brief's clock: Settings → Connections's zone, else the device's, else the host's; the workdays
   are the zone's usual week), within the daily cap, while the governor allows background work.
 - **The plan is read once a day** (invariant 1308.3, `one-plan-read-at-a-time`). One read costs about 55,000 tokens, so
-  two who need the same link share it, the background reads only with room left for the ranking too (`PLAN_KEEPS`), and
-  after a failed or empty read it waits four hours (`PLAN_AGAIN_MS`). Until then the ranking uses the last plan, or none.
+  two who need the same link share it, the background reads only when the ranking after it can still start (`PLAN_KEEPS`),
+  and after a failed or empty read it waits four hours (`PLAN_AGAIN_MS`). A read and a ranking in one hour can pass its
+  120,000 tokens; then other background work waits for the next hour. Until then the ranking uses the last plan, or none.
   A press in Settings or Rank now is never held.
 - **Not started** (`notStartedFrom`): issues that are Urgent, or were raised to High or Urgent since the last workday,
   with no workstream naming their key. Read from the queue, never asked of the model.

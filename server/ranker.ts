@@ -127,8 +127,11 @@ export const planArgs = (input: RunInput) => {
 };
 
 /**
- * What a background plan read leaves of the hour (one-plan-read-at-a-time): its own ~55,000 tokens and
- * a ranking's ~30,000 after it, with its one retry. With less left it waits and the ranking goes first.
+ * What a background plan read needs left of the hour (one-plan-read-at-a-time), so that the ranking after it can still
+ * start: a job starts while the hour is under MODEL_CEILING, and a read (~55,000 tokens) then ends at ~90,000 at most.
+ * It isn't room for both in full. A ranking can cost as much as the read, so the two together can pass the hour's
+ * 120,000, and what comes after them waits for the next hour. Room for both (~110,000) would mean an almost empty hour,
+ * and the plan might never be read.
  */
 export const PLAN_KEEPS = { tokens: 85_000, calls: 3 } as const;
 /** A plan read that never reached the model (Follow-up stopping, Claude Code's guard not proven): it cost nothing, so it isn't a try. */

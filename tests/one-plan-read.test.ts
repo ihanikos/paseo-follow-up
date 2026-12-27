@@ -84,11 +84,10 @@ test("a slow read of last week's link never replaces the plan read after it", as
   assert.equal((await f.ranker.state()).planning!.value.title, "Week 45");
 });
 
-test("a background plan read starts only with room for itself and the ranking after it; a person's press always does", async t => {
+test("a background plan read starts only when the ranking after it can still start; a person's press always does", async t => {
   const row = (tokens: number): UsageRow => ({ v: 1, at: new Date(NOW - MINUTE).toISOString(), kind: "job", name: "about", trigger: "background", provider: "claude", model: "haiku", workspaceId: null, ok: true, reason: null, durationMs: 1, costUsd: null, inputTokens: tokens, cachedInputTokens: null, outputTokens: 0 });
-  const read = 54_000, ranking = 30_000, most = MODEL_CEILING.tokensPerHour - PLAN_KEEPS.tokens;
-  assert.ok(most - 1 + read + ranking <= MODEL_CEILING.tokensPerHour, "the fullest hour it starts in still holds both");
-  assert.ok(most > 30_000, "and an hour with one ranking in it still has room for a plan");
+  const read = 55_000, most = MODEL_CEILING.tokensPerHour - PLAN_KEEPS.tokens;
+  assert.equal(ceilingVerdict([row(most - 1 + read)], NOW).allowed, true, "after a read in the fullest hour it starts in, a ranking may still start");
   assert.equal(ceilingVerdict([row(most)], NOW, MODEL_CEILING, PLAN_KEEPS).allowed, false);
 
   const dir = await tempDir(t, "plan-room-"); let asked = 0;
