@@ -6,5 +6,6 @@
    back. Each message allows each act on each target once, saved in one write before anything runs. When one target of a
    call isn't covered, or the chat can't be read, nothing runs and one card in Needs you opens what it is about and says
    which and why; it closes by itself once all of it is over, and a second try finds it. Every tool, batch action, review step and issue decision is on
-   the list in `server/held-acts.ts`, so a new one is put there. Other agents' calls run as they are. Guarded by
+   the list in `server/held-acts.ts`, so a new one is put there. 2026-12-27, the
+   order: it "merges and archives only when you say so", and "a refusal always comes back as a card". Guarded by
    `tests/their-word-rule.test.ts`, `tests/their-word-gate.test.ts` and `tests/their-word-list.test.ts`.

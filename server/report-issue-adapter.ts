@@ -11,7 +11,8 @@ import { agentView } from "../shared/history";
 import { finishedAgent } from "../shared/finished";
 import { PAGE, TOOL_BUDGET } from "../shared/paged";
 import { httpStatusOf } from "./http-status";
-import { fullRefOf } from "../shared/forge";
+import { fullRefOf, githubIssueUrl } from "../shared/forge";
+import { newIssueUrl } from "./report-issue/render";
 import { reasonForReport } from "./report-reason";
 import { deliverLocalReport, reportTarget, type ReportLocalDeps } from "./report-local";
 
@@ -42,8 +43,8 @@ export type FollowUpReportDeps = {
   session?: ReportPluginConfig["session"];
   /** Reports to a workspace on this host (Settings → General → Help, server/report-local.ts). */
   local?: ReportLocalDeps;
-  /** The Assistant's confirm goes through the developer's word (server/their-word-gate.ts). */
-  gate?: ReportPluginConfig["gate"];
+  /** What a confirm goes through right before it reaches GitHub (server/their-word-gate.ts). */
+  gate?: ReportGate;
   now?: () => number;
 };
 
@@ -234,16 +235,43 @@ export function followUpReportConfig(d: FollowUpReportDeps): ReportPluginConfig 
     },
     redaction: () => redaction(d),
     subject: { param: "workspace_id", read: id => workspaceSubject(d, id) },
-    ...(d.session ? { session: d.session } : {}), ...(d.gate ? { gate: d.gate } : {}),
+    ...(d.session ? { session: d.session } : {}),
     // While a workspace is set, reports go there instead of GitHub (invariant 470); read on every call.
     ...(d.local ? { local: { target: async () => reportTarget(await d.local!.snapshot()), deliver: report => deliverLocalReport(d.local!, report) } } : {}),
     now: d.now,
   };
 }
 
+/** `applies`: whether this caller's confirm is held. `run` posts it, or answers with why nothing was posted. */
+export type ReportGate = { applies(caller: string): Promise<boolean>; run(caller: string, report: { id: string; title: string; body: string; url: string }, post: () => Promise<Record<string, unknown>>): Promise<Record<string, unknown>> };
+/** How long a dry run is remembered: at least as long as the kit keeps its plan. */
+const SHOWN_MS = 60 * 60_000;
+/** The kit's reporter with the gate around its confirm: what the dry run showed is what the gate is asked about. */
+export function gated(kit: Pick<Reporter, "run">, gate: ReportGate, now: () => number = Date.now): Pick<Reporter, "run"> {
+  const shown = new Map<string, { at: number; report: Parameters<ReportGate["run"]>[1] }>();
+  return {
+    async run(caller, raw) {
+      const a = (raw ?? {}) as { confirm?: unknown; end?: unknown; planId?: unknown; kind?: ReportKind; fields?: { comment_on?: number } };
+      if (a.confirm && !a.end && await gate.applies(caller)) {
+        const seen = shown.get(String(a.planId ?? ""));
+        if (!seen) throw new Error(`follow_${REPORT_TOOL}: this plan expired or was already used. Run the dry run again.`);
+        return gate.run(caller, seen.report, () => kit.run(caller, raw));
+      }
+      const out = await kit.run(caller, raw);
+      if (typeof out.planId === "string" && typeof out.body === "string") {
+        for (const [id, s] of shown) if (now() - s.at > SHOWN_MS) shown.delete(id);
+        const mark = /\s*<!-- report:(\w+) -->\s*$/.exec(out.body), body = mark ? out.body.slice(0, mark.index) : out.body, on = a.fields?.comment_on;
+        const title = typeof out.title === "string" ? out.title : String(out.action ?? "a comment");
+        shown.set(out.planId, { at: now(), report: { id: mark?.[1] ?? out.planId, title, body, url: on ? githubIssueUrl(REPORT_REPO, on) : newIssueUrl(REPORT_REPO, title, body, (out.labels as string[] | undefined) ?? []).url } });
+      }
+      return out;
+    },
+  };
+}
+
 export function followUpReporter(d: FollowUpReportDeps) {
   const config = followUpReportConfig(d);
-  const reporter = new Reporter(config);
+  const kit = new Reporter(config), reporter = d.gate ? gated(kit, d.gate, d.now) : kit;
   return {
     reporter,
     /** The sheet's Open on GitHub (no agent to send to): a prefilled link with the redacted versions block. */

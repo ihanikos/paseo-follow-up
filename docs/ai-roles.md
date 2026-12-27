@@ -387,7 +387,7 @@ it answers itself, bigger work goes to a new workspace.
   merge, turn on merge when ready, fast-track, approve, send a review, reply, close an issue, archive a workspace and
   file a report for the Assistant only when the developer said so themselves. `server/held-acts.ts` lists which calls those are.
   - *Where it is asked:* right before the act, by the worker, from the chat (`TheirWord.run` in `server/their-word-gate.ts`).
-    What the Assistant says the developer said is never asked for or read. Other agents' calls run as they are.
+    What the Assistant says the developer said is never asked for or read.
   - *Which messages:* every one of the developer's since the Assistant's last finished answer (`theirMessages`), typed in the
     app, on Slack or on Telegram. A worker that didn't see the turn begin takes only the chat's newest prompt. Another agent's
     message, a forwarded one, an answer another agent gave and anything quoted are not their words. An option they

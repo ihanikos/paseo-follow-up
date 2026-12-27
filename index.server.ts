@@ -4680,7 +4680,7 @@ export default function contribute(host: PluginServerContext) {
     // Reports to a workspace on this host (server/report-local.ts, invariants 470 and 471).
     local: { dir: directory, snapshot: () => store.snapshot(), mutateWorkspace: (id, fn) => store.mutateWorkspace(id, fn), nudge: workspaceId => void engine.nudge(workspaceId) },
     session: { of: caller => reportWorkspaces.sessionOf(caller), end: (caller, outcome) => reportWorkspaces.end(caller, outcome) },
-    gate: async (caller, r, post) => await theirWord.applies(caller) ? await theirWord.run(caller, { verb: "report", targets: [{ kind: "report", key: r.id, name: r.title, url: r.url }], texts: [r.body] }, post) as Record<string, unknown> : post(),
+    gate: { applies: caller => theirWord.applies(caller), run: async (caller, r, post) => await theirWord.run(caller, { verb: "report", targets: [{ kind: "report", key: r.id, name: r.title, url: r.url }], texts: [r.body] }, post) as Record<string, unknown> },
     github: githubApi(), updates: () => updatesView(), call: (method, input) => rpcBridge.call(method, input ?? {}), snapshot: () => store.snapshot(),
     resources: () => governor.current(), serverInfo: () => withDaemon(async client => (client as ServerInfoClient).getLastServerInfoMessage?.() as never), logs: logRing,
     toolTransport: () => toolTransport, startedAt,

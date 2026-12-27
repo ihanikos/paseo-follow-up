@@ -4,6 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AgentActions, type AgentActionDeps } from "../server/agent-actions";
 import { Store } from "../server/store";
+import { gated } from "../server/report-issue-adapter";
 import { TheirWord, WORDS_FILE, theirMessages, type TurnNow } from "../server/their-word-gate";
 import type { Act } from "../server/their-word";
 import { assistantRecord } from "../shared/model";
@@ -204,4 +205,25 @@ test("a long turn is read further back, up to where the last answer ended", asyn
   const entries = chat.map((item, i) => ({ seqStart: i, item, turnId: i ? "t2" : "t1", timestamp: new Date(NOW + i).toISOString() }));
   const said = await theirMessages(async limit => entries.slice(-limit), ME, { ledger: async () => [], defer: async () => false, session: async () => false, schedule: async () => false }, { id: "t2", at: null }, NOW);
   assert.deepEqual(said, [{ id: "m1", text: "merge #12", before: "Done." }]);
+});
+
+test("a report: the Assistant's confirm is a card with the text and a link that has it filled in, until they say so; another agent's files as before", async t => {
+  const f = await world(t), filed: string[] = [], BODY = "### What happened\n\nThe list is empty.";
+  // The kit's reporter, as its two calls look from outside.
+  const kit = { run: async (caller: string, raw: unknown) => { const a = raw as { confirm?: boolean; planId?: string }; if (a.confirm) { filed.push(`${caller} ${a.planId}`); return { filed: true }; } return { planId: "p1", title: "The list is empty", labels: ["bug"], body: `${BODY}\n<!-- report:abc123 -->\n` }; } };
+  const reporter = gated(kit, { applies: c => f.deps.applies(c), run: async (c, r, post) => await f.gate().run(c, { verb: "report", targets: [{ kind: "report", key: r.id, name: r.title, url: r.url }], texts: [r.body] }, post) as Record<string, unknown> }, () => f.w.now);
+  const file = { kind: "bug", fields: { title: "The list is empty" } }, confirm = { confirm: true, planId: "p1" };
+  f.w.chat = [{ user: "report that the list is empty" }];
+  await assert.rejects(reporter.run(ME, confirm), /Run the dry run again/, "nothing was shown");
+  await reporter.run(ME, file);
+  assert.equal((await reporter.run(ME, confirm)).ran, false);
+  const [q] = await f.cards();
+  assert.deepEqual([q!.title, q!.text], ["File The list is empty", BODY]);
+  const url = new URL(q!.links[0]!.url!);
+  assert.deepEqual([url.pathname.endsWith("/issues/new"), url.searchParams.get("title")], [true, "The list is empty"]);
+  await reporter.run("a-7", file); await reporter.run("a-7", confirm);
+  assert.deepEqual(filed, ["a-7 p1"]);
+  f.w.chat = [{ assistant: `Shall I file this?\n\n\`\`\`\n${BODY}\n\`\`\`` }, { user: "yes" }].map((l, i) => i ? l : { ...l, turn: "t1" });
+  await reporter.run(ME, confirm);
+  assert.deepEqual(filed, ["a-7 p1", `${ME} p1`]);
 });
