@@ -244,4 +244,7 @@ test("prs-group-by-stack: a row carries the title of the issue its branch names,
   assert.deepEqual(await issues(), [{ key: "ACME-120", title: "Orchard map on the harvest page" }, undefined, undefined]);
   linked = { workspaces: {} };
   assert.deepEqual(await issues(), [undefined, undefined, undefined], "unlinked: the title goes with it");
+  nodes.splice(1, 2, node({ number: 2143, title: "Smoke test", headRefName: "kai/acme-120-smoke", baseRefName: "kai/acme-120-map" }));
+  linked = { workspaces: { "ws-9": { items: [item] } } };
+  assert.deepEqual((await inbox.read({ fresh: true, wait: true })).prs.map(p => p.stackLabel), Array(2).fill("ACME-120: Orchard map on the harvest page"), "the reply names the stack");
 });

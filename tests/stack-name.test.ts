@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildInbox, changesWidth, facesWidth, inboxForAgent, reviewersWidth, type InboxPr, type PrInboxView } from "../shared/pr-inbox";
 import { stackTip } from "../shared/pr-stacks";
-import { plainTitle, sharedPhrase, sharedPrefix, stackLabel } from "../shared/stack-name";
+import { plainTitle, sharedPhrase, sharedPrefix, nameOfStack, nameStacks } from "../shared/stack-name";
 import { NOW, pr } from "./support/inbox-pr";
 
 // Invented data only: people, repositories, issue keys, numbers and titles are made up.
@@ -19,7 +19,7 @@ test("prs-group-by-stack: the letters of an issue key never name a stack, whatev
   ];
   for (const refs of branches) {
     assert.equal(sharedPrefix(refs), null, refs.join(", "));
-    const label = stackLabel(stack(...refs.map((r, i) => [r, ["Draw the orchard map", "Smoke test", "Write it down"][i]!] as [string, string])));
+    const label = nameOfStack(stack(...refs.map((r, i) => [r, ["Draw the orchard map", "Smoke test", "Write it down"][i]!] as [string, string])));
     assert.equal(label.replace(/^(?:ACME|A2B)-\d+: /, ""), "Draw the orchard map", refs.join(", "));
   }
 });
@@ -38,13 +38,13 @@ test("prs-group-by-stack: what branches share beside the key still names the sta
 test("prs-group-by-stack: the issue's title, then what the titles share, then the bottom PR's title without its key", () => {
   const issue = { key: "ACME-120", title: "Orchard map on the harvest page" };
   const [a, b] = stack(["acme-120-map", "ACME-120: Draw the map"], ["acme-120-smoke", "[ACME-120] Smoke test"]) as [InboxPr, InboxPr];
-  assert.equal(stackLabel([{ ...a, issue }, { ...b, issue }]), `ACME-120: ${issue.title}`);
-  assert.equal(stackLabel([{ ...a, issue }, b]), "ACME-120: Draw the map", "an issue only some of them are about is not the stack's");
-  assert.equal(stackLabel([{ ...a, issue }, { ...b, issue: { key: "ACME-121", title: "Other" } }]), "ACME-120: Draw the map");
-  assert.equal(stackLabel(stack(["s1", "feat(map): Orchard map: tiles"], ["s2", "Orchard map: labels"])), "Orchard map");
-  assert.equal(stackLabel(stack(["acme-120", "ACME-120"], ["acme-121", "ACME-121: Smoke test"])), "Smoke test", "a title that is only a key is passed over");
-  assert.equal(stackLabel(stack(["acme-120", "ACME-120"], ["acme-121", "acme_121"])), "#5101", "nothing but keys: the bottom PR's number");
-  assert.equal(stackLabel([]), "");
+  assert.equal(nameOfStack([{ ...a, issue }, { ...b, issue }]), `ACME-120: ${issue.title}`);
+  assert.equal(nameOfStack([{ ...a, issue }, b]), "ACME-120: Draw the map", "an issue only some of them are about is not the stack's");
+  assert.equal(nameOfStack([{ ...a, issue }, { ...b, issue: { key: "ACME-121", title: "Other" } }]), "ACME-120: Draw the map");
+  assert.equal(nameOfStack(stack(["s1", "feat(map): Orchard map: tiles"], ["s2", "Orchard map: labels"])), "Orchard map");
+  assert.equal(nameOfStack(stack(["acme-120", "ACME-120"], ["acme-121", "ACME-121: Smoke test"])), "Smoke test", "a title that is only a key is passed over");
+  assert.equal(nameOfStack(stack(["acme-120", "ACME-120"], ["acme-121", "acme_121"])), "#5101", "nothing but keys: the bottom PR's number");
+  assert.equal(nameOfStack([]), "");
   assert.equal(plainTitle("Phase 2 of the map"), "Phase 2 of the map");
   assert.equal(sharedPhrase(["Add the map", "Add the smoke test"]), null, "'Add the' is no name");
   assert.equal(sharedPhrase(["Exports: rows", "Exports: columns"]), "Exports");
@@ -52,12 +52,12 @@ test("prs-group-by-stack: the issue's title, then what the titles share, then th
 
 test("prs-group-by-stack: a registered name wins, unless it is only an issue key", () => {
   const prs = stack(["acme-120-map", "Draw the map"], ["acme-120-smoke", "Smoke test"]);
-  assert.equal(stackLabel(prs.map(p => ({ ...p, stackName: "Harvest rework" }))), "ACME-120: Harvest rework");
-  assert.equal(stackLabel(prs.map(p => ({ ...p, stackName: "acme-120" }))), "ACME-120: Draw the map");
+  assert.equal(nameOfStack(prs.map(p => ({ ...p, stackName: "Harvest rework" }))), "ACME-120: Harvest rework");
+  assert.equal(nameOfStack(prs.map(p => ({ ...p, stackName: "acme-120" }))), "ACME-120: Draw the map");
 });
 
 test("prs-group-by-stack: what every PR's title has is in the stack's name, the issue key first", () => {
-  const named = (...titles: string[]) => stackLabel(stack(...titles.map((x, i) => [`s${i}`, x] as [string, string])));
+  const named = (...titles: string[]) => nameOfStack(stack(...titles.map((x, i) => [`s${i}`, x] as [string, string])));
   assert.equal(named("ACME-120: Draw the map", "ACME-120: Smoke test"), "ACME-120: Draw the map");
   assert.equal(named("ACME-120: Brisk orchard 2 #18 - tiles", "ACME-120: Brisk orchard 2 #19 - labels"), "ACME-120: Brisk orchard 2");
   assert.equal(named("[ACME-120] Draw the map", "feat(map): ACME-120 Smoke test"), "ACME-120: Draw the map");
@@ -72,7 +72,7 @@ test("prs-group-by-stack: what every PR's title has is in the stack's name, the 
 
 test("prs-group-by-stack: a key every branch has stands in front when the titles lack it, and never twice", () => {
   const T = ["Draw the map", "Smoke test"] as const;
-  const named = (a: string, b: string, more: Partial<InboxPr> = {}) => stackLabel(stack([a, T[0], more], [b, T[1], more]));
+  const named = (a: string, b: string, more: Partial<InboxPr> = {}) => nameOfStack(stack([a, T[0], more], [b, T[1], more]));
   for (const [a, b] of [["acme-120-map", "acme-120-smoke"], ["kai/ACME_120_map", "kai/acme-120-smoke"], ["feat/acme-120", "fix-acme-120-b"], ["acme-120/map", "acme-120/smoke"], ["03-14-acme-120_map", "03-15-acme-120_smoke"]] as const) assert.equal(named(a, b), "ACME-120: Draw the map", a);
   for (const [a, b] of [["phase-2-map", "phase-2-smoke"], ["kai/120-map", "kai/120-smoke"], ["fix-12-map", "fix-12-smoke"], ["acme-120-map", "acme-121-smoke"], ["acme-120-map", "acme-1201-smoke"]] as const) assert.equal(named(a, b), "Draw the map", a);
   assert.equal(named("acme-120-map", "acme-120-smoke", { stackName: "acme-120-new-map" }), "acme-120-new-map");
@@ -81,7 +81,7 @@ test("prs-group-by-stack: a key every branch has stands in front when the titles
 });
 
 test("prs-group-by-stack: the place's hover and pr_inbox say the same name", () => {
-  const prs = stack(["acme-120-map", "Draw the map"], ["acme-120-smoke", "Smoke test"]).map(p => ({ ...p, decision: "approved" as const }));
+  const prs = nameStacks(stack(["acme-120-map", "Draw the map"], ["acme-120-smoke", "Smoke test"]).map(p => ({ ...p, decision: "approved" as const })));
   const inbox = buildInbox({ prs, logins: ["kai-dev"], now: NOW });
   const row = inbox.rows.get("example/app#5102")!;
   assert.match(stackTip(row, inbox.stacks.get(row.key)!.prs), /^Stack ACME-120: Draw the map · /);

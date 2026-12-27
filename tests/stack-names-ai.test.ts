@@ -8,7 +8,7 @@ import { StackNames, StackNamesStore, STACK_NAMES_RETRY_MS } from "../server/sta
 import { readUsage } from "../server/usage-record";
 import { parseAgentSettings, resolveRole } from "../shared/agent-settings";
 import { STACK_NAMES, checkStackName, stackNamesPrompt } from "../shared/stack-ai-name";
-import { stackLabel } from "../shared/stack-name";
+import { nameOfStack, nameStacks } from "../shared/stack-name";
 import { featureOf } from "../shared/usage-stats";
 import type { InboxPr } from "../shared/pr-inbox";
 import { pr } from "./support/inbox-pr";
@@ -31,7 +31,7 @@ async function world(t: Parameters<typeof tempDir>[0], o: Over = {}) {
 }
 const labels = async (names: StackNames, ...stacks: InboxPr[][]) => {
   const given = await names.of(stacks.flat());
-  return stacks.map(s => stackLabel(s.map(p => ({ ...p, ...(given.get(`${p.repo}#${p.number}`) ? { stackTitle: given.get(`${p.repo}#${p.number}`)! } : {}) }))));
+  return stacks.map(s => nameStacks(s, given)[0]!.stackLabel);
 };
 
 test("a-stack-gets-a-name-in-words: one call names every stack, its names are kept on disk, and only changed titles are asked again", async t => {
@@ -127,7 +127,7 @@ test("a-stack-gets-a-name-in-words: an agent's name in words stays and is never 
   await w.names.run([...worded, ...slug]);
   assert.equal(w.calls[0]!.prompt.match(/"stack":\d+,/g)!.length, 1);
   assert.deepEqual(await labels(w.names, worded, slug), ["ACME-120: Harvest rework", "ACME-340: Orchard map"]);
-  assert.equal(stackLabel(slug), "acme-340-new-map", "no answer yet: the slug");
+  assert.equal(nameOfStack(slug), "acme-340-new-map", "no answer yet: the slug");
   await w.names.run([pr({ number: 1, title: "Alone" })]);
   assert.equal(w.calls.length, 1, "a lone PR is no stack");
 });

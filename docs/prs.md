@@ -1198,7 +1198,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   `sortRows(…, blocks)`; ties fall to that PR's key, never the order the read came in). Off, Updated and Waiting
   longest already keep a stack whole the same way, and Title and Changes sort row by row. A block of two or more rows
   opens with one quiet line (`StackCaption`): the rail starts there and runs down through the block, the line names the
-  stack (`stackLabel` in `shared/stack-name.ts`, below; the same name in the place's hover, `pr_inbox`'s `stackName` and the
+  stack (`nameStacks` in `shared/stack-name.ts`, below: the worker names it once and every PR of it carries `stackLabel`; the same name in the place's hover, `pr_inbox`'s `stackName` and the
   pane's Stack header), says where the stack's other PRs sit when some are in another section ("+1 in Returned to
   you", hover "#12 in Returned to you", `stackElsewhere`, `elsewhereCue`) and offers Copy stack. A stack with one PR
   in a section is a plain row with its place. The row's own Merge N still merges the ready run from the base. Every
@@ -1224,8 +1224,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   share ("kai/web-totals" for kai/web-totals-1 and kai/web-totals-2, `sharedPrefix`); any other words its titles share;
   the bottom open PR's title without its key and commit kind (`plainTitle`). The rows keep their own titles. An issue key's letters never name a stack: a key is taken out whole, whatever its separator.
   **In words** (invariant 1438, `server/stack-names.ts`, `shared/stack-ai-name.ts`): with Summaries on, one background
-  job on Summaries' agent names every stack that has no answer yet, from its PR titles and nothing else (`stackTitle`
-  on the row). It comes right after a name an agent registered in plain words, and before everything else
+  job on Summaries' agent names every stack that has no answer yet, from its PR titles and nothing else. It comes right after a name an agent registered in plain words, and before everything else
   above; a registered slug ("acme-120-new-logo") also gives way to the words the titles share. The shared key goes in
   front of it as of any name: the job gets the titles without their keys and is told so. A stack whose shared words are a
   name by themselves (`sharedName`) isn't asked about. The worker asks after its own 10-minute read, never because the page
