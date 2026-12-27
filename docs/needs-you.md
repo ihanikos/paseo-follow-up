@@ -639,8 +639,9 @@ Catch up deals Needs you one card at a time: act, next, act, next. Design and th
   first turn that had it and ends without a `context_reply` settles it as `chat`
   (`a-turn-answers-only-what-it-had`). A turn already running when the message left counts only if its items show the
   message with the agent's work after it (`workedOn`); a turn that only compacted never counts. When a turn's start isn't
-  known (after a worker restart), its end counts. After a worker restart, an ask still open is re-derived
-  from the queue's record and the cached agent list (delivered to an idle agent: `chat`; a send that failed for good:
+  known (after a worker restart) or the turn can't be read, its end counts, without the answer's text. A recovery batch's
+  turn, and one of an agent whose workspace isn't followed any more, is read only when a question may have joined it.
+  After a worker restart, an ask still open is re-derived from the queue's record and the cached agent list (delivered to an idle agent: `chat`; a send that failed for good:
   `failed`), never by waking anyone. The prompt carries who asked (`by`): the developer, or the agent that called
   `ask_context`.
 

@@ -238,10 +238,15 @@ export class ContextRequests {
    *
    * a-turn-answers-only-what-it-had: a turn that began (`startedAt`) before the question left for the agent is its
    * answer only when the items show the question in it and the agent did something after it. Otherwise the question
-   * waits for the next turn's end. `startedAt` null (not known, after a restart): delivery alone is the test. A question
+   * waits for the next turn's end. `startedAt` null (not known, after a restart) or a turn that couldn't be read (null or
+   * no items): delivery alone is the test, as a question nobody closes is worse than one without its text. A question
    * asked in the agent's own chat was typed in this very turn.
+   *
+   * `turn` as a function reads the turn's items, and is called only when such a question may have joined this turn.
    */
-  async turnEnded(agentId: string, items: readonly unknown[] | null = null, startedAt: number | null = null): Promise<void> {
+  async turnEnded(agentId: string, turn: readonly unknown[] | null | (() => Promise<readonly unknown[] | null>) = null, startedAt: number | null = null): Promise<void> {
+    const mayHaveJoined = (r: ContextRequest) => r.via !== "chat" && startedAt !== null && startedAt < Date.parse(r.deliveredAt!);
+    const items = typeof turn !== "function" ? turn : (await this.owedBy(agentId)).some(mayHaveJoined) ? await turn().catch(() => null) : null;
     // a-compaction-is-not-a-finish: a turn that only compacted, or tried to, answered nothing.
     if (items && (compactionOnly(items) || compactionFailed(items))) return;
     // The developer wrote in this chat again: a chat question's answer settled before this turn was read there (D3).
@@ -251,12 +256,16 @@ export class ContextRequests {
       const read = (await this.list()).filter(r => r.via === "chat" && r.askedOf === agentId && r.state !== "asking" && !r.readAt && r.settledAt && Date.parse(r.settledAt) <= before);
       for (const r of read) await this.read(r.id);
     }
-    const owed = (await this.list()).filter(r => r.state === "asking" && r.askedOf === agentId && r.deliveredAt && Date.parse(r.deliveredAt) <= this.now());
-    for (const r of owed) {
-      if (r.via !== "chat" && startedAt !== null && startedAt < Date.parse(r.deliveredAt!) && !workedOn(items, r.id)) continue;
+    for (const r of await this.owedBy(agentId)) {
+      if (items?.length && mayHaveJoined(r) && !workedOn(items, r.id)) continue;
       const answer = r.via === "chat" ? capturedChatAnswer(items) : capturedAnswer(items, r.id);
       await this.update(r.id, x => x.state !== "asking" ? x : { ...x, state: "chat", answer, settledAt: new Date(this.now()).toISOString() });
     }
+  }
+
+  /** The questions that reached this agent and are still open. */
+  private async owedBy(agentId: string): Promise<ContextRequest[]> {
+    return (await this.list()).filter(r => r.state === "asking" && r.askedOf === agentId && r.deliveredAt && Date.parse(r.deliveredAt) <= this.now());
   }
 
   /**
