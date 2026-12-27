@@ -71,6 +71,12 @@ export function isMoot(error: unknown): boolean {
   return MOOT.some(r => r.test(t));
 }
 
+/**
+ * An answer refused because the card shows something else by now (server/questions.ts, server/held-plans.ts). The same
+ * send is refused every time and a changed one was never seen, so the surface offers Open, never Retry.
+ */
+export const isStale = (error: unknown): boolean => /^Q\d+(?:'s text to send)? changed since you saw it/.test(errorText(error));
+
 /** Which moot refusal it is, so a surface says it in its own words instead of echoing the server's. */
 export function mootKind(error: unknown): "answered" | "withdrawn" | "replaced" | "dismissed" | "archived" | null {
   const t = errorText(error);

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { agentActor } from "../shared/actor";
 import { ASSISTANT_KEY } from "../shared/model";
 import type { Question } from "../shared/questions";
+import { afterRefusal } from "../shared/row-chips";
 import { plansOf, withoutPlans } from "../server/held-plans";
 import { ChannelDecisions, type DecisionText } from "../server/telegram-decisions";
 import { botText } from "../server/telegram-text";
@@ -158,6 +159,35 @@ for (const [channel, text] of LINES) {
     }
   });
 }
+
+for (const [channel, text] of LINES) test(`${channel}: the card in two places: one gets it as it is now, the other says it is in Paseo`, async t => {
+  const f = await heldFixture(t), l = lineOf(f, channel, text), { id, back } = await halfStarted(f);
+  const places = channel === "slack" ? [{ chatId: "c1", bot: "bot", replyTo: "r1" }, { chatId: "c1", bot: "bot", replyTo: "r2" }] : [{ chatId: "c1", bot: "bot" }, { chatId: "c2", bot: "bot" }];
+  for (const [i, to] of places.entries()) await l.line.put(to, "a1", `Place ${i}?`, `k${i}`, [{ workspaceId: ASSISTANT_KEY, questionId: id, question: await f.question(id) }]);
+  await back();
+  assert.match(await l.press(0) ?? "", STALE);
+  const other = () => l.line.press(places[1]!.chatId, l.sent[1]!.buttons[0]!.data);
+  for (let n = 0; n < 2; n++) assert.equal(await other(), "That card has changed since, so nothing started. Open it in Paseo.");
+  await f.settle();
+  assert.deepEqual([l.sent.length, f.made.length], [3, 0]); if (channel === "slack") assert.equal(l.sent[2]!.to, "r1");
+  const ends = (id: string) => l.edits.findLast(e => e.id === id)!.words.split("\n").at(-1);
+  assert.equal(ends("m1"), "This card has changed since, so nothing starts from here. It was sent again as it is now.");
+  assert.equal(ends("m2"), "This card has changed since, so nothing starts from here. It is in Paseo as it is now.");
+});
+
+test("the app: a press refused because the card changed offers Open, never the same press again", async t => {
+  const f = await heldFixture(t), { id, back } = await halfStarted(f), drawn = withoutPlans(await f.question(id)).options[0]!.starts; await back();
+  const refused = await f.press(id, "A", undefined, undefined, [], { starts: drawn }).then(() => null, (e: Error) => e), lost = new Error("Timed out");
+  assert.ok(refused);
+  const toasts = await import("../client/toast-store"); toasts.hosts.push(99);
+  try {
+    for (const [error, offers] of [[refused, ["Open"]], [lost, ["Retry", "Open"]]] as const) {
+      await toasts.runAction({ label: "Answer to Q1", run: () => Promise.reject(error), success: null, failure: "Q1 not sent", open: () => undefined });
+      assert.deepEqual(toasts.toastsNow().at(-1)!.actions!.map(a => a.label), offers);
+    }
+  } finally { toasts.hosts.splice(toasts.hosts.indexOf(99), 1); for (const x of toasts.toastsNow()) toasts.dismissToast(x.id); }
+  assert.deepEqual([afterRefusal(refused, { retry: 1, open: 2 }), afterRefusal(lost, { retry: 1, open: 2 })], [{ open: 2 }, { retry: 1 }], "a row's chips too");
+});
 
 test("nothing goes back to a line it never went to", async t => {
   const f = await heldFixture(t), l = lineOf(f, "slack", slackText as DecisionText);

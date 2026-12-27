@@ -303,7 +303,8 @@ it answers itself, bigger work goes to a new workspace.
   with no note, the card's button says "Start it" instead of "Send to agent".
   - **At most what was shown.** A press gives `starts` back, from the app and from a message on a chat line
     ([channels.md](channels.md)). When the option holds a plan that wasn't there, or the press doesn't say (an older
-    app), nothing is recorded and nothing starts (`onlyWhatItShowed`): the card is shown as it is now.
+    app), nothing is recorded and nothing starts (`onlyWhatItShowed`): the card is shown as it is now,
+    and the toast and a row's chips offer Open, never Retry (`isStale`): the same press would be refused again.
   - **The press.** `developerAnswer` records the answer and marks the picked option's plans `due` in one write; the
     other options' plans are used up. `HeldPlans.run` then reads Dispatch's preview again. Same agent, nothing that blocks it,
     no issue that got a workspace since: it dispatches with the plan's id as the dispatch's id, so a second try is the
