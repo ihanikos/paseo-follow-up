@@ -26,7 +26,7 @@ import { fillLinkedTitles, fillWorkspaceTitles, localTitles, workspaceNeedsTitle
 import { settleWithin, stopWorker } from "./server/teardown";
 import { Alerts } from "./server/alerts";
 import { AgentApprovals } from "./server/approvals";
-import { hideStillNeeded, stillNeededDays, stillNeededList, stillNeededRow, stillNeededValues } from "./shared/still-needed";
+import { askSays, hideStillNeeded, quietTasks, stillNeededDays, stillNeededList, stillNeededRow, stillNeededValues } from "./shared/still-needed";
 import { rpcBridge as makeRpcBridge } from "./server/rpc-bridge";
 import { realpathNearest } from "./server/write-through";
 import { pluginCaller } from "./server/call-plugin/index";
@@ -45,7 +45,7 @@ import { moveData, dataDirs, writeLegacyHeartbeat, type DataMove } from "./serve
 import { isRecovery, withRuntimePrelude, invokeSelf, PLUGIN_ID } from "./shared/legacy";
 import { displayPreferences, followUpRowMigration, rankerEnabled, trustBypassEnabled } from "./shared/display";
 import { closeAsk, deferredNow, DEFAULT_QUESTION_MODE, QUESTION_DEDUPE_MIGRATION, anyAnsweredInChat, dropUnsentAnswers, collapseDuplicateQuestions, questionPreferences, isOpen as questionOpen, type Question, type QuestionMode } from "./shared/questions";
-import { askQuestion, coverNote, mergedDecisionsNote, needsYouLinks, needsYouQuestions, recordAnswer, settleAsks, syncTaskQuestions, turnQuestionsRecord, withdrawQuestion } from "./server/questions";
+import { askQuestion, coverNote, mergedDecisionsNote, needsYouLinks, needsYouQuestions, recordAnswer, settleAsks, syncTaskQuestions, turnQuestionsRecord, undoDismiss, withdrawQuestion } from "./server/questions";
 import { dismissItem, dismissedNeeds, undoDismissItem } from "./server/dismiss";
 import { developerSetSpec } from "./server/spec";
 import { Cards, CardsStore, cardMedia } from "./server/cards";
@@ -65,11 +65,11 @@ import { assistantAlerts, liveNeedItems, needsYou, queueFixing } from "./shared/
 import { homeReplies, issueRef, repliedAt, replyKey } from "./shared/item-reply";
 import { replyReader, sendReply, type ItemReplyDeps } from "./server/item-reply";
 import { stableMessageId } from "./server/delivery";
-import { alertId, type Alert } from "./shared/alerts";
+import { alertId, type Alert, type StillNeededAsk } from "./shared/alerts";
 import type { SortMode } from "./shared/sort";
 import type { ZodType, output as zOutput } from "zod";
 import { mkdir, writeFile } from "node:fs/promises";
-import { DISMISSED_ASK_NOTE, sameAsk } from "./shared/inbox";
+import { agentRunning, DISMISSED_ASK_NOTE, sameAsk } from "./shared/inbox";
 import { DeviceZoneStore } from "./server/device-zone";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -172,6 +172,7 @@ import { RepliedOpen, stillOpenAfterReply } from "./server/replied-open";
 import { turnIdOf, ourSendCanceled } from "./shared/status";
 import { answerStillNeeded, reopenTask, updateObligation, waiveTask } from "./server/obligations";
 import { LandedCloses, releaseReader } from "./server/landed-closes";
+import { askPrReader, OutdatedAsks } from "./server/outdated-asks";
 import { FinishGitReader, restoreMcpConfig } from "./server/finish-git";
 import { archiveFinished, type ArchiveResult } from "./server/finish-archive";
 import { archiveAllConfirm, archiveResultLine, finished, FINISHED_WORD } from "./shared/finish";
@@ -308,7 +309,7 @@ import { busyAgents, type Busy } from "./shared/update-policy";
 import { VersionsStore, demoOverride, describeSelf, readPackage, type SelfInstall } from "./server/release-notes";
 import { updatesViewSchema, type UpdatesView } from "./shared/updates";
 import { PLUGIN_NAME, releaseNotesViewSchema, versionsOnly, type ReleaseNote, type ReleaseNotesView } from "./shared/changelog";
-import { BRIEF_KIND, BRIEF_VERSION, cardHoldsRow, prState, prStates, validateNeedsYou, type NeedsYouRecord } from "./shared/brief";
+import { BRIEF_KIND, BRIEF_VERSION, cardHoldsRow, closedByFollowUp, prState, prStates, validateNeedsYou, type NeedsYouRecord } from "./shared/brief";
 import { POINTER_FOLD_MIGRATION, foldedAsk } from "./shared/needs-block";
 import { cardItemKeys } from "./shared/card-items";
 import { ARCHIVED_NEEDS_YOU_NOTE, paseoShowsLive } from "./shared/reopen";
@@ -3469,7 +3470,7 @@ export default function contribute(host: PluginServerContext) {
     // Providers whose last session got none of Follow-up's tools, with why: Home's notice, and agents (agent parity).
     // Turn on: which of each row's switches are still off in Paseo's config (tools-turn-on-waits-for-a-person).
     const toolsOff = await toolsOffRows();
-    return { notes, toolsOff, roles: Object.values(roles).map(r => ({ ...r, summary: roleSummary(r, labelsFor(r, cat)) })), invalid, catalog: shown, wait: await currentWait(), outsideRuns: await outsideRuns.status(), agentMessagesPerHour: await agentSettings.agentMessagesPerHour(), landedCloses: { ...await agentSettings.landedCloseSettings(), log: landedCloses.logPath }, turnDispositions: { ...await agentSettings.turnDispositionSettings(), log: join(directory, "turn-dispositions.jsonl") }, taskUpdates: { ...await agentSettings.taskUpdateSettings(), log: taskUpdates.logPath } };
+    return { notes, toolsOff, roles: Object.values(roles).map(r => ({ ...r, summary: roleSummary(r, labelsFor(r, cat)) })), invalid, catalog: shown, wait: await currentWait(), outsideRuns: await outsideRuns.status(), agentMessagesPerHour: await agentSettings.agentMessagesPerHour(), landedCloses: { ...await agentSettings.landedCloseSettings(), log: landedCloses.logPath }, turnDispositions: { ...await agentSettings.turnDispositionSettings(), log: join(directory, "turn-dispositions.jsonl") }, taskUpdates: { ...await agentSettings.taskUpdateSettings(), log: taskUpdates.logPath }, outdatedAsks: { ...await agentSettings.outdatedAskSettings(), log: outdatedAsks.logPath } };
   };
   // What's new and Settings -> General. Follow-up's own install comes from Paseo's plugin list, read once per worker.
   const versions = new VersionsStore(directory);
@@ -3602,11 +3603,12 @@ export default function contribute(host: PluginServerContext) {
   handle(rpc.retryMoveRpc, async () => { await pluginMove.retry(); return updatesView(); });
   handle(rpc.dismissUpdateNoticeRpc, async ({ id }) => { await updater.dismiss(id); return updatesView(); });
   handle(rpc.agentSettingsRpc, async ({ catalog, fresh }, { paseo }) => { await requireReady(); seen(paseo); return agentSettingsView(!!catalog, !!fresh); });
-  handle(rpc.setAgentSettingRpc, async ({ role, entry, agent_messages_per_hour: perHour, landed_closes: landedChange, turn_dispositions: dispositionChange, task_updates: updateChange }, { paseo }) => {
+  handle(rpc.setAgentSettingRpc, async ({ role, entry, agent_messages_per_hour: perHour, landed_closes: landedChange, turn_dispositions: dispositionChange, task_updates: updateChange, outdated_asks: outdatedChange }, { paseo }) => {
     await requireReady(); seen(paseo);
     if (role && entry !== undefined) await agentSettings.save(role, entry);
     if (perHour !== undefined) await agentSettings.setAgentMessagesPerHour(perHour);
     if (landedChange !== undefined) await agentSettings.setLandedCloseSettings(landedChange);
+    if (outdatedChange !== undefined) await agentSettings.setOutdatedAskSettings(outdatedChange);
     if (dispositionChange !== undefined) { await agentSettings.setTurnDispositionSettings(dispositionChange); dispositionsDry = (await agentSettings.turnDispositionSettings()).dryRun; void store.snapshot().then(writeScopes).catch(() => undefined); }
     if (updateChange !== undefined) { await agentSettings.setTaskUpdateSettings(updateChange); updatesDry = (await agentSettings.taskUpdateSettings()).dryRun; void store.snapshot().then(writeScopes).catch(() => undefined); }
     return agentSettingsView(true);
@@ -4314,11 +4316,61 @@ export default function contribute(host: PluginServerContext) {
   const stillNeededSaved = async (now = Date.now()) => { try { const s = await questionSettings.read(); return stillNeededValues(s.status === "ready" ? s.values as Record<string, unknown> : null, now); } catch { return stillNeededValues(null, now); } };
   const stillNeededSetting = async () => stillNeededDays((await stillNeededSaved()).still_needed_after);
   // "Never" reads no task at all (stillNeededList): no row, and tasks are left alone as before the setting.
+  // While old asks move there (not their dry run), the closed agents' cards marked old join it; an agent that runs again has its card back in Needs you.
   const stillNeededTasks = async () => {
-    const [snapshot, landed, landedOn] = await Promise.all([store.snapshot(), agentSettings.landedCloseSettings().catch(() => null), gate("landed-closes:close").catch(() => false)]);
-    return { workspaces: snapshot.workspaces, landedLive: !!landedOn && !!landed && !landed.dryRun };
+    const [asksLive, snapshot, landed, landedOn] = await Promise.all([agentSettings.outdatedAskSettings().then(s => !s.dryRun, () => false), store.snapshot(), agentSettings.landedCloseSettings().catch(() => null), gate("landed-closes:close").catch(() => false)]);
+    const cards = async () => {
+      const [{ rows }, { entries }] = await Promise.all([inbox.list(), inbox.store.snapshot()]), off = new Set(snapshot.workspaces.filter(w => w.archived).map(w => w.id));
+      return rows.flatMap(r => { const b = r.brief?.quiet && r.status === "closed" && r.needs && !r.snooze ? entries[r.agentId]?.brief : null; return b && !off.has(r.workspaceId ?? "") ? [{ agentId: r.agentId, title: r.workspaceTitle ?? r.title, brief: b }] : []; });
+    };
+    return { workspaces: snapshot.workspaces, landedLive: !!landedOn && !!landed && !landed.dryRun, asksLive, cards: asksLive ? await cards() : [] };
   };
   const stillNeededNow = async (now = Date.now()) => { const v = await stillNeededSaved(now); return { hiddenUntil: v.still_needed_hidden_until, ...await stillNeededList(stillNeededDays(v.still_needed_after), now, stillNeededTasks) }; };
+  const stillNeededLeft = async () => { const n = await stillNeededNow(); return n.tasks.length + n.asks.length; };
+  // Asks a fact settled (server/outdated-asks.ts, an-ask-closes-only-on-a-fact): planned after each pass, at most every
+  // 5 min; while its dry run is on (it ships on) what it would do is only logged to outdated-asks.jsonl. No agent hears of it.
+  const outdatedAsks = new OutdatedAsks(directory, {
+    snapshot: () => store.snapshot(), settings: () => agentSettings.outdatedAskSettings(),
+    quiet: async () => {
+      // A setting that can't be read counts as hidden: nothing leaves Needs you for a row that may not be there.
+      const saved = await questionSettings.read().catch(() => null), v = stillNeededValues(saved?.status === "ready" ? saved.values as Record<string, unknown> : null, Date.now());
+      const days = stillNeededDays(v.still_needed_after), hidden = saved?.status !== "ready" || !!v.still_needed_hidden_until;
+      if (days === null) return { days, tasks: new Set<string>(), hidden };
+      const { workspaces, landedLive } = await stillNeededTasks();
+      return { days, tasks: new Set(quietTasks(workspaces, { days, now: Date.now(), landedLive }).map(t => `${t.workspaceId}/${t.obligationId}`)), hidden };
+    },
+    cards: async () => {
+      const [{ rows }, { entries }] = await Promise.all([inbox.list(), inbox.store.snapshot()]);
+      const up = (status: string | undefined) => status === "idle" || status === "running" || status === "initializing";
+      const status = new Map(rows.map(r => [r.agentId, r.status]));
+      return {
+        // An agent Paseo hasn't said is gone counts as loaded: an ask moves on what is known.
+        loaded: id => status.has(id) ? up(status.get(id)) : gateway.directory.cached(id) ? up(gateway.directory.cached(id)!.status) : !gateway.directory.isGone(id),
+        later: new Set(rows.flatMap(r => r.snooze ? [r.agentId] : [])),
+        running: new Set(rows.flatMap(r => r.workspaceId && agentRunning(r) ? [r.workspaceId] : [])),
+        cards: rows.flatMap(r => { const e = entries[r.agentId]; return e?.brief && e.needs && !e.goneAt ? [{ agentId: r.agentId, loaded: up(r.status), brief: e.brief }] : []; }),
+      };
+    },
+    readPrs: askPrReader(() => githubApi()),
+    close: async c => {
+      if (!c.questionId) { await inbox.apply([{ agentId: c.agentId!, event: { type: "ask_ended", briefId: c.briefId!, why: c.reason } }]); return closedByFollowUp((await inbox.store.snapshot()).entries[c.agentId!]?.brief, c.briefId!); }
+      let closed = false;
+      await store.mutateWorkspace(c.workspaceId!, w => { const q = w.questions.find(x => x.id === c.questionId); if (q) closed = closeAsk(q, { at: c.at, reason: c.reason, by: null, auto: c.rule }); });
+      return closed;
+    },
+    reopen: async c => {
+      if (c.questionId) { await store.mutateWorkspace(c.workspaceId!, w => { undoDismiss(w, c.questionId!); }); return; }
+      await inbox.apply([{ agentId: c.agentId!, event: { type: "ask_back", briefId: c.briefId! } }]);
+      const now = (await inbox.store.snapshot()).entries[c.agentId!]?.brief;
+      if (now?.id !== c.briefId || now?.state !== "open") throw new Error("The agent has said something newer since, so its old ask can't come back.");
+    },
+    mark: async m => {
+      if (m.briefId) { await inbox.apply([{ agentId: m.agentId!, event: { type: "ask_quiet", briefId: m.briefId, quiet: m.quiet } }]); return; }
+      await store.mutateWorkspace(m.workspaceId!, w => { const q = w.questions.find(x => x.id === m.questionId); if (q) { if (m.quiet) q.quiet = m.quiet; else delete q.quiet; } });
+    },
+    changed: () => feeds.home(),
+  });
+  engine.outdatedAsks = outdatedAsks;
   // Its x hides it for two weeks (the-still-needed-row-can-be-hidden); still_needed keeps listing the tasks meanwhile.
   const stillNeededRows = async () => { const now = Date.now(); const row = await stillNeededRow(await stillNeededSaved(now), now, stillNeededTasks); return row ? [row] : []; };
   // The invite goes last: a suggestion, after every row that needs the developer, and no count includes it (countedAlerts).
@@ -4369,7 +4421,12 @@ export default function contribute(host: PluginServerContext) {
       return { agentId, agentTitle: gateway.directory.cached(agentId)?.title?.trim() || null, at };
     });
   });
-  handle(rpc.stillNeededRpc, async () => { await requireReady(); return stillNeededNow(); });
+  handle(rpc.stillNeededRpc, async () => {
+    await requireReady();
+    const [now, { workspaces, cards }] = await Promise.all([stillNeededNow(), stillNeededTasks()]);
+    const said = <A extends StillNeededAsk>(a: A) => ({ ...a, text: askSays(a, workspaces, cards) });
+    return { ...now, asks: now.asks.map(said), tasks: now.tasks.map(({ ask, ...t }) => ask ? { ...t, ask: said(ask) } : t), ...await outdatedAsks.listed() };
+  });
   handle(rpc.hideStillNeededRpc, async ({ hide, after }) => {
     await requireReady();
     // Another setting in the same document saved between the read and the write: once more on the newer copy.
@@ -4381,22 +4438,37 @@ export default function contribute(host: PluginServerContext) {
     }
   });
   // The row's Keep and Drop, and keep_or_drop_task: the only way a quiet task is dropped (tasks-are-never-dropped-silently).
-  handle(rpc.answerStillNeededRpc, async ({ workspaceId, obligationId, expectedRevision, answer, note }, context) => {
+  handle(rpc.answerStillNeededRpc, async ({ workspaceId, obligationId, ask, expectedRevision, answer, note }, context) => {
     await requireReady();
+    if (answer === "undo") { const { title } = await outdatedAsks.undo(ask!); return { ok: true, answer, title, left: await stillNeededLeft(), text: `“${title}” is open again. Follow-up won't close it by itself.` }; }
     const by = actorBy(actorOf(context));
-    const days = await stillNeededSetting();
+    const { days, tasks, asks } = await stillNeededNow();
+    /** Keep: back in Needs you. Drop: dismissed as with its x, so its agent hears nothing. */
+    const settle = async (a: StillNeededAsk) => {
+      if (answer === "keep") return outdatedAsks.keep(a.id);
+      if (a.questionId) await store.mutateWorkspace(a.workspaceId!, w => { dismissItem(w, `question:${a.questionId}`, actorOf(context), Date.now()); w.updatedAt = new Date().toISOString(); });
+      else await inbox.dismiss(a.agentId!, false, actorOf(context));
+    };
+    if (ask) {
+      const a = asks.find(x => x.id === ask); if (!a) throw new Error("That ask is already answered or gone from the still needed? row. Refresh Needs you.");
+      await settle(a); feeds.home();
+      return { ok: true, answer, title: a.title, left: await stillNeededLeft(), text: answer === "keep" ? `Kept “${a.title}”. It's back in Needs you.` : `Dropped “${a.title}”. Its agent wasn't told.` };
+    }
+    const about = tasks.find(t => t.workspaceId === workspaceId && t.obligationId === obligationId)?.ask;
     let title = "";
     const result = await store.mutate(state => {
-      const w = findWorkspace(state, workspaceId);
+      const w = findWorkspace(state, workspaceId!);
       if (!w.enable_tracking || w.archived) throw new Error("Follow-up isn't following this workspace. Turn it back on in Follow-up settings, under Workspace exceptions.");
-      const task = answerStillNeeded(w, { obligationId, expectedRevision, answer, note, days, by });
+      const task = answerStillNeeded(w, { obligationId: obligationId!, expectedRevision, answer, note, days, by });
       title = task.title;
       if (answer === "drop") syncTaskQuestions(w, Date.now());
       changed(w); return w;
     });
+    // The task's own question closed with it; another ask about it goes the same way.
+    if (about && (answer === "keep" || result.questions.some(q => q.id === about.questionId && questionOpen(q)))) await settle(about);
     if (answer === "drop") void engine.nudge(result.id);
     feeds.home();
-    const left = (await stillNeededNow()).tasks.length;
+    const left = await stillNeededLeft();
     return { ok: true, answer, title, left, text: answer === "keep" ? (days === null ? `Kept “${title}”.` : `Kept “${title}”. It asks again after ${days} more quiet days.`) : `Dropped “${title}”. It's waived with your note in Activity.` };
   });
   handle(rpc.approvalActRpc, async ({ id, decision }, context) => { await requireReady(); return agentApprovals.act(id, decision, actorOf(context)); });

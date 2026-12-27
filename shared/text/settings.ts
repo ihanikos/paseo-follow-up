@@ -126,6 +126,7 @@ export default texts(() => ({
           enable_task_nudges: ["Tell the main agent about tasks nobody works on", "Name of the Agents setting, as listed on the settings-sync card's list of what differs."],
           enable_task_updates: ["Tell the main agent about task updates together", "Name of the Agents setting, as listed on the settings-sync card's list of what differs."],
           task_updates: ["Tell the main agent about task updates together: dry run", "Name of the Agents setting, as listed on the settings-sync card's list of what differs."],
+          outdated_asks: ["Close asks that are already settled: dry run", "Name of the Agents setting, as listed on the settings-sync card's list of what differs."],
           enable_landed_closes: ["Close a task once its pull requests are merged", "Name of the Agents setting, as listed on the settings-sync card's list of what differs."],
           landed_closes: ["Close a task once its pull requests are merged: dry run, settle time and releases", "Name of the Agents setting, as listed on the settings-sync card's list of what differs."],
           enable_turn_dispositions: ["Turn a request into a task when an agent forgot", "Name of the Agents setting, as listed on the settings-sync card's list of what differs."],
