@@ -832,7 +832,7 @@ export const dispatchSourcesRpc = defineRpc({ name: "follow.dispatch-sources", i
 export const dispatchPreviewRpc = defineRpc({ name: "follow.dispatch-preview", input: dispatchInputSchema, output: lazySchema(() => z.unknown()) });
 export const dispatchRpc = defineRpc({ name: "follow.dispatch", input: lazySchema(() => dispatchInputSchema.extend({ expectHash: z.string().max(40).optional() })), output: lazySchema(() => z.unknown()) });
 export const dispatchRecordsRpc = defineRpc({ name: "follow.dispatch-records", input: lazySchema(() => z.strictObject({})), output: lazySchema(() => z.object({ records: z.array(dispatchRecordSchema) })) });
-export const dispatchUndoRpc = defineRpc({ name: "follow.dispatch-undo", input: dispatchIdInput, output: dispatchRecordSchema });
+export const dispatchUndoRpc = defineRpc({ name: "follow.dispatch-undo", input: lazySchema(() => z.strictObject({ dispatchId: idSchema, /** Only cancel it, while it still waits to start. */ queued: z.literal(true).optional() })), output: dispatchRecordSchema });
 export const dispatchActionsRpc = defineRpc({ name: "follow.dispatch-actions", input: lazySchema(() => z.strictObject({})), output: lazySchema(() => z.object({ actions: z.array(dispatchActionSchema), edited: z.boolean() })) });
 export const setDispatchActionsRpc = defineRpc({ name: "follow.set-dispatch-actions", input: lazySchema(() => z.strictObject({ change: actionChangeSchema })), output: lazySchema(() => z.object({ actions: z.array(dispatchActionSchema) })) });
 export const dispatchSettingsRpc = defineRpc({ name: "follow.dispatch-settings", input: lazySchema(() => z.strictObject({})), output: lazySchema(() => z.unknown()) });

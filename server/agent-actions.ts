@@ -471,7 +471,9 @@ export class AgentActions {
     const gate = this.d.theirWord, build = HELD[tool];
     if (!gate || !build || !await gate.applies(caller)) return work();
     const actor = agentActor(caller, await this.d.agentTitle?.(caller).catch(() => null));
-    const { act, input } = await build(args, { call: (method, i) => this.d.rpc!.call(method, i, actor), workspace: id => gate.workspace(id) });
+    const held = await build(args, { call: (method, i) => this.d.rpc!.call(method, i, actor), workspace: id => gate.workspace(id) });
+    if ("stop" in held) return { ran: false, why: held.stop };
+    const { act, input } = held;
     return act ? gate.run(caller, act, saw => work(input, saw)) : work(input);
   }
 

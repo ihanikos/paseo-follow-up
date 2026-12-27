@@ -14,8 +14,11 @@ export type ActContext = {
   /** The RPC of a button, as the acting agent. */ call(method: string, input: unknown): Promise<unknown>;
   /** A workspace's title and link. */ workspace(id: string): Promise<{ title: string; url: string | null }>;
 };
-/** `input`: what runs instead of the call's own input, when that left open what it is about. */
-type Held = { act: Act | null; input?: unknown };
+/**
+ * What a call does: an act that waits for their word, or `null` for one that by its own arguments does none of these.
+ * When that depends on what was read, `input` pins the run to it, or nothing runs and `stop` says why.
+ */
+type Held = { act: Act | null; /** Runs instead of the call's own input, when that left open what it is about. */ input?: unknown } | { stop: string };
 type Build = (args: any, at: ActContext) => Promise<Held>;
 
 const prTarget = (key: string): Target => ({ kind: "pr", key, name: key, ...(prKeyUrl(key) ? { url: prKeyUrl(key)! } : {}) });
@@ -53,9 +56,9 @@ export const HELD: Partial<Record<AgentTool, Build>> = {
   },
   pr_review: async (a: { key: string; op: ReviewOp; event?: string }, at) => {
     if (!REVIEW_SENDS[a.op]) return { act: null };
-    const plan = await at.call("follow.pr-review-plan", { ...a, op: "submit" }) as { refused?: string | null; event?: string; body?: string; threads?: { body: string }[]; onGithub?: number };
-    // Refused: it says why itself, and sends nothing.
-    if (plan.refused) return { act: null };
+    const plan = await at.call("follow.pr-review-plan", a) as { refused?: string | null; event?: string; body?: string; threads?: { body: string }[]; onGithub?: number };
+    // It can be refused only because GitHub didn't answer just now, so it never runs on that.
+    if (plan.refused) return { stop: plan.refused };
     const texts = [plan.body, ...(plan.threads ?? []).map(t => t.body)].flatMap(t => t?.trim() ? [t] : []);
     const event = plan.event ?? a.event, waiting = plan.onGithub ?? 0;
     return { act: { verb: event === "approve" ? "approve" : event === "request_changes" ? "request-changes" : "review", targets: [prTarget(a.key)], ...(texts.length ? { texts } : {}),
@@ -72,13 +75,15 @@ export const HELD: Partial<Record<AgentTool, Build>> = {
   archive_finished: async (a: { workspaceIds?: string[] }, at) => {
     // Without ids it takes every one that is ready: exactly the ones ready now, so none joins after the check.
     const ids = a.workspaceIds ?? (await at.call("follow.finish-status", {}) as { workspaces: { workspaceId: string; readyToArchive: boolean }[] }).workspaces.filter(w => w.readyToArchive).map(w => w.workspaceId);
-    return ids.length ? { act: { verb: "archive", targets: await Promise.all(ids.map(id => workspaceTarget(id, at))) }, input: { workspaceIds: ids } } : { act: null };
+    return ids.length ? { act: { verb: "archive", targets: await Promise.all(ids.map(id => workspaceTarget(id, at))) }, input: { workspaceIds: ids } } : { stop: "No workspace is ready to archive." };
   },
   dispatch_undo: async (a: { dispatchId: string }, at) => {
     const { records } = await at.call("follow.dispatch-records", {}) as { records: { id: string; state: string; workspaceId?: string | null }[] };
     const r = records.find(r => r.id === a.dispatchId);
-    // One still waiting to start is only cancelled: there is no workspace to archive.
-    return { act: r?.workspaceId && r.state !== "queued" ? { verb: "archive", targets: [await workspaceTarget(r.workspaceId, at)] } : null };
+    // One still waiting to start is only cancelled, and only while it waits: there is no workspace to archive.
+    if (r?.state === "queued") return { act: null, input: { ...a, queued: true } };
+    if (r?.state === "created" && r.workspaceId) return { act: { verb: "archive", targets: [await workspaceTarget(r.workspaceId, at)] } };
+    return { stop: r ? "Only a created workspace can be undone. Read dispatch_records again." : "No such dispatch. It may be older than the last 50." };
   },
 };
 /** Held in a confirm of their own (server/report-issue/). */
