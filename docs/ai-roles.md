@@ -350,12 +350,21 @@ it answers itself, bigger work goes to a new workspace.
   - **What isn't a press:** another agent's `answer_question`, `record_answer`, an answer quoted in chat, a brief's
     copy of the question (refused). The start gate never reads such an answer as approval for another start.
   - **A press on a card without a plan** (invariant 1453, `a-press-is-remembered`, `rememberedPress`) approves its issues until it is used
-    or taken back, whatever the developer says in between: the gate looks through their last 20 messages, and a "not
-    now", a Skip or a "not ACME-14" ends it. What was started on it is kept on the question (`used`), so it never starts
-    the same issue twice. A start on another host has no record here (`unrecorded`): when a restart cuts it off,
-    the press stays used and the Assistant is told to look for it. A pick that named no issue stands for one start, and once they said something else since,
-    only for work without an issue. The new agent gets that answer's note. A plan approved with a note is refused the
-    same way once they took it back.
+    or ended, whatever else the developer says in between: the gate looks through their last 20 messages. It is a
+    convenience: when it isn't clear that it stands, it doesn't count, and the start goes on a card.
+    - *What it approves:* the issues on the picked option's label; without any there, the question's one issue. A
+      question about several with a label that names none approves none. A pick that names no issue at all stands for one
+      start, only while it is their newest message.
+    - *What ends it:* a plain refusal ("not now", "let's not", "park it"), typed words that name the issue and don't ask for
+      its start, or a card that offered the same start where they picked something else or that they dismissed
+      (`saysNo`, `noSince`, read from the questions' record). In one message, a no wins over a yes. An answer about a
+      detail of the issue ends nothing. The refusal quotes what ended it (`endedLine`).
+    - *Used:* what was started on it is kept on the question (`used`), so it never starts the same issue twice. The list is
+      written with the answer: one from before that has none, and never counts. A start on another host has no record
+      here (`unrecorded`): when a restart cuts it off, the press stays used and the Assistant is told to look for it.
+      A start that failed gives the press back, and the notice says "still counts" only when the next dry run would accept it (`stillCounts`).
+    - The new agent gets that answer's note. A plan approved with a note ends the same way, in the dry run and the
+      confirm alike (`approvalEnded`). One start_workspace call reads the chat once (`Overseer.once`).
   - A card that is replaced, withdrawn or removed takes its plans with it (Undo gives them new ids), and a start the
     developer asked for in chat closes the card that offered it.
 - **What it can't do:** merge, archive or post anywhere.

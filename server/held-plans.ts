@@ -4,10 +4,10 @@ import { DEVELOPER, type Actor } from "../shared/actor";
 import { clipText } from "../shared/clip-text";
 import { DISPATCH_PENDING, type DispatchRecord } from "../shared/dispatch";
 import type { HandoffOrigin } from "../shared/handoff";
-import type { PressRecord } from "../shared/overseer";
+import type { PressCard } from "../shared/overseer";
 import { lazySchema } from "../shared/lazy-schema";
 import { ASSISTANT_KEY, type State, type Workspace } from "../shared/model";
-import { CHAT_FAILED, QUESTION_ASK_TITLE_MAX, withoutReason, closeAsk, closedBecause, isOpen, nextQuestionId, questionTitle, reopenAsk, type Question } from "../shared/questions";
+import { CHAT_FAILED, QUESTION_ASK_TITLE_MAX, withoutReason, closeAsk, closedBecause, isDismissed, isOpen, nextQuestionId, questionTitle, reopenAsk, type Question } from "../shared/questions";
 import { CHECK_MS, CheckTookTooLong, checked, type DispatchInput } from "./dispatch";
 
 /**
@@ -255,11 +255,12 @@ function usePresses(w: Workspace, start: StartOf, presses: readonly UsedPress[])
  * reason. On an answered card only the developer's own pick of that very option approves it; any other answer leaves
  * the plan used up.
  */
-function giveBackIn(w: Workspace, by: string, why: string | null): { q: Question; plans: HeldPlan[]; opened: boolean }[] {
+function giveBackIn(w: Workspace, by: string, why: string | null): { q: Question; plans: HeldPlan[]; opened: boolean; /** The issues whose press counts again. */ keys: string[] }[] {
   return w.questions.flatMap(q => {
     const back = (p: HeldPlan) => p.by === by, press = !!q.used?.some(u => u.by === by);
-    if (press) { q.used = q.used!.filter(u => u.by !== by); if (!q.used.length) delete q.used; }
-    if (!plansOf(q).some(back)) return press ? [{ q, plans: [], opened: false }] : [];
+    let keys: string[] = [];
+    if (press) { keys = q.used!.filter(u => u.by === by).map(u => u.key); q.used = q.used!.filter(u => u.by !== by); }
+    if (!plansOf(q).some(back)) return press ? [{ q, plans: [], opened: false, keys }] : [];
     const which = plansOf(q).map(back), opened = q.closed?.reason === STARTED_IN_CHAT || q.closed?.reason === CANCELLED;
     keep(q, plansOf(q).map(p => {
       if (!back(p)) return p;
@@ -269,7 +270,7 @@ function giveBackIn(w: Workspace, by: string, why: string | null): { q: Question
     }));
     if (opened) reopenAsk(q);
     if (why && !q.answer) sayWhy(q, why); else relabel(q);
-    return [{ q, plans: plansOf(q).filter((_p, i) => which[i]), opened }];
+    return [{ q, plans: plansOf(q).filter((_p, i) => which[i]), opened, keys }];
   });
 }
 /**
@@ -394,6 +395,8 @@ export type HeldPlansDeps = {
   tell(text: string): void;
   /** What became of a message Paseo held until the Assistant's turn ended (`arrival`). */
   arrived(delivery: Delivery): Promise<Reading>;
+  /** Whether the answer to that question would still approve this start (`key` null: work without an issue), so a notice never promises more (a-press-is-remembered). */
+  counts(questionId: string, key: string | null): Promise<boolean>;
   handoffs?: { started(input: { dispatchId: string; title: string; origin: HandoffOrigin }): Promise<void> };
   now?(): number;
   log?(line: string): void;
@@ -487,9 +490,11 @@ export class HeldPlans {
     const opened = back.filter(b => b.opened).map(b => b.q);
     if (opened.length) this.d.asked(opened, true);
     if (!why || !back.length) return;
+    const counts = new Map(await Promise.all(back.filter(b => !b.plans.length).map(async ({ q, keys }) =>
+      [q.id, (await Promise.all(keys.map(k => this.d.counts(q.id, k || null).catch(() => false)))).every(Boolean)] as const)));
     const about = [...new Set(back.flatMap(({ q, plans }) => plans.length ? plans.map(what) : [`what the developer picked on ${q.id}`]))].join(", ");
     this.d.tell(`Follow-up notice: ${about} didn't start: ${why} ${back.map(({ q, plans, opened }) => {
-      if (!plans.length) return `Their answer to ${q.id} still counts for it.`;
+      if (!plans.length) return counts.get(q.id) ? `Their answer to ${q.id} still counts for it.` : `Their answer to ${q.id} doesn't count any more: if they still want it, put it on a card.`;
       const approved = plans.filter(p => p.state === "approved").map(p => p.id);
       return approved.length ? `The developer's approval on ${q.id} still stands: to try again, call start_workspace with confirm=true and planId=${approved.join(" or ")}.`
         : q.answer ? `${q.id} doesn't offer it any more: its answer was something else.`
@@ -670,13 +675,14 @@ export class HeldPlans {
     return record ? { dispatchId: planId, record } : { waits: after?.answer?.delivery.reason ?? PASEO_AWAY };
   }
 
-  /** a-press-is-remembered: what the record says of each question, for reading the developer's answers in the chat. */
-  async presses(): Promise<PressRecord> {
-    const questions = (await this.d.store.snapshot()).assistant?.questions ?? [];
-    return id => {
-      const q = questions.find(q => q.id === id);
-      return q ? { about: [q.title, q.question, ...q.options.map(o => o.label)].join("\n"), used: q.answer?.by === "developer" && !q.plans ? (q.used ?? []).map(u => u.key) : null } : null;
-    };
+  /** a-press-is-remembered: the Assistant's cards, for reading the developer's answers in the chat. */
+  async presses(): Promise<PressCard[]> {
+    const time = (at: string | undefined) => Date.parse(at ?? "") || 0;
+    return ((await this.d.store.snapshot()).assistant?.questions ?? []).map(q => {
+      const a = q.answer?.by === "developer" ? q.answer : null;
+      return { id: q.id, title: q.title, asks: `${q.title}\n${q.question}`, options: q.options, plans: plansOf(q).map(p => ({ letter: p.letter, keys: p.view.keys })),
+        answer: a && { choice: a.choice, words: a.words ?? null, at: time(a.at) }, dismissedAt: isDismissed(q) ? time(q.closed!.at) : null, used: a && !q.plans && q.used ? q.used.map(u => u.key) : null };
+    });
   }
   /** The question a note approved this plan on, with its issues; null for any other plan, and while the note is on its way (`confirm` says so). */
   async approvedOn(planId: string): Promise<{ questionId: string; keys: string[] } | null> {

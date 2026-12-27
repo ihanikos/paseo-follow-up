@@ -8,7 +8,7 @@ type NeedsYouLink = { label?: string; url?: string; path?: string; pr?: string; 
 import { DEVELOPER, actorBy, type Actor } from "../shared/actor";
 import { randomUUID } from "node:crypto";
 import { onePlanOneCard, keepOwnWords, onlyWhatItShowed, otherPlans, ownWords, pressPlans, recordedPlans, type Arrived, type FrozenPlan, type HeldPlan, type Shown } from "./held-plans";
-import { blockedOnDeveloper, type Workspace } from "../shared/model";
+import { ASSISTANT_KEY, blockedOnDeveloper, type Workspace } from "../shared/model";
 import { followUpObligations } from "../shared/follow-up";
 import { resolveTask } from "../shared/task-dup";
 import { clipText } from "../shared/clip-text";
@@ -276,6 +276,8 @@ export function developerAnswer(w: Workspace, id: string, choice: string, words:
   q.answer = { choice, ...(words?.trim() ? { words: words.trim() } : {}), at, ...(actor.kind === "agent" ? { by: "agent" as const, agentId: actor.agentId, agentTitle: actor.title } : { by: "developer" as const }),
     delivery: { state: "sending", to: null, messageId: randomUUID(), at, reason: null } };
   // a-press-runs-its-plan: in the same write as the answer, so a press is never recorded without its start.
+  // a-press-is-remembered: from here on, what is started on this answer is kept; one without it can't be remembered.
+  if (w.id === ASSISTANT_KEY && actor.kind === "developer") q.used = [];
   if (q.plans) pressPlans(w, q, actor, !words?.trim() && !opts.images);
   return q;
 }

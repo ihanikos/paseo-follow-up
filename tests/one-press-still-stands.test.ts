@@ -1,0 +1,195 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { ENVELOPE_SEPARATOR } from "../shared/queue";
+import { ASSISTANT_KEY } from "../shared/model";
+import { heldFixture } from "./support/held-plans";
+
+// a-press-is-remembered: when it isn't clear that a press still stands, it doesn't count, and one press on a new card
+// starts it. Invented data only.
+
+type F = Awaited<ReturnType<typeof heldFixture>>;
+type T = { after(fn: () => unknown): void };
+const START = [{ label: "New workspace" }, { label: "Skip" }];
+const card = async (f: F, question: string, options: { label: string }[], choice = "A", words?: string) => { const id = await f.card(question, options); await f.press(id, choice, words); await f.settle(); return id; };
+const press = (f: F, key = "ACME-12", words?: string) => card(f, `Start a new workspace for ${key}?`, START, "A", words);
+const dry = (f: F, ...keys: string[]) => f.plan({ linear_keys: keys, project: "acme/app" });
+const noted = async (f: F, args: Record<string, unknown> = { linear_keys: ["ACME-12"] }, note = "use the small fixture") => {
+  const p = await f.plan({ project: "acme/app", ...args }), plan = (p.askPlanId ?? p.planId)!;
+  const id = await f.card("One is free", [{ label: "Yes", approves: [plan] }, { label: "Skip" }]); await f.press(id, "A", note); await f.settle();
+  return { id, plan };
+};
+const DOESNT_COUNT = /answer to Q\d+ doesn't count any more/, CARD = /put it on a card/;
+/** The same thing said after a press on a card without a plan, and after a plan approved with a note. */
+async function both(t: T, stands: boolean, then: (f: F) => Promise<unknown> | unknown, quote?: RegExp) {
+  const a = await heldFixture(t); await press(a); await then(a);
+  const d = await dry(a, "ACME-12"), why = d.blockers.join(" ");
+  assert.equal(!!d.planId, stands, `an older press: ${why}`);
+  const b = await heldFixture(t), { plan } = await noted(b); await then(b);
+  const error = await b.confirm(plan).then(() => null, (e: Error) => e.message); await b.settle();
+  assert.equal(b.made.length, stands ? 1 : 0, `a plan approved with a note: ${error}`);
+  if (stands) return;
+  assert.ok(d.askPlanId, "a card with the plan is the way to ask again");
+  for (const said of [why, error!]) { assert.match(said, DOESNT_COUNT); assert.match(said, CARD); assert.doesNotMatch(said, /took (?:this|it) back/); if (quote) assert.match(said, quote); }
+}
+
+// ---------- which issue a pick approves ----------
+
+test("a pick whose label names an issue approves that one only, now and later", async t => {
+  const f = await heldFixture(t);
+  await card(f, "Which one should I start, ACME-12 or ACME-14?", [{ label: "New workspace for ACME-12" }, { label: "New workspace for ACME-14" }]);
+  for (const when of ["the newest message", "later"]) {
+    assert.ok((await dry(f, "ACME-12")).planId, when);
+    assert.equal((await dry(f, "ACME-14")).planId, null, when);
+    f.typed("what's next?");
+  }
+});
+
+test("a pick that names no issue, on a question about several, approves none of them", async t => {
+  const f = await heldFixture(t);
+  await card(f, "Start a new workspace for ACME-12 or ACME-14?", START);
+  for (const when of ["the newest message", "later"]) {
+    for (const key of ["ACME-12", "ACME-14", "ACME-20"]) { const d = await dry(f, key); assert.equal(d.planId, null, `${key}, ${when}`); assert.ok(d.askPlanId); }
+    f.typed("what's next?");
+  }
+});
+
+test("picking the other issue on a later card is a no to this one", async t => {
+  const f = await heldFixture(t);
+  await press(f, "ACME-14");
+  await card(f, "Which one first?", [{ label: "Start ACME-12 in a new workspace" }, { label: "New workspace for ACME-14" }]); f.typed("what's next?");
+  const d = await dry(f, "ACME-14");
+  assert.equal(d.planId, null); assert.match(d.blockers.join(" "), DOESNT_COUNT);
+});
+
+// ---------- taken back in chat ----------
+
+for (const words of ["ACME-12 can wait", "hold ACME-12", "leave acme-12 for next week", "drop ACME-12", "I changed my mind about ACME-12", "forget ACME-12", "I'll do ACME-12 myself", "what is ACME-12 about?",
+  "on second thought, no", "On second thought, let\u2019s not", "let's not do that one", "let\u2019s not", "please don't", "park it", "changed my mind", "thanks, I\u2019ve changed my mind", "I'll do it myself", "ok, not now", "thanks. not now though"])
+  test(`taken back in chat: ${words}`, t => both(t, false, f => { f.typed(words); f.typed("what's next?"); }, new RegExp(words.slice(0, 12).replace(/[.?]/g, "\\$&"))));
+
+for (const words of ["what else is waiting on me?", "skip ACME-14", "ACME-14 can wait", "thanks, looks good", "the park page looks odd", "I'll do the dishes myself", "start ACME-12 in a new workspace"])
+  test(`still stands after: ${words}`, t => both(t, true, f => { f.typed(words); f.typed("what's next?"); }));
+
+test("what they typed on another card counts as typed, its question doesn't", async t => {
+  await both(t, false, f => card(f, "Which one first?", [{ label: "The footer" }, { label: "The header" }], "A", "ACME-12 can wait"), /ACME-12 can wait/);
+  await both(t, false, f => card(f, "Archive the old previews?", [{ label: "Archive them" }, { label: "Keep them" }], "other", "No, keep them"), /No, keep them/);
+});
+
+test("a long message is quoted short", async t => {
+  await both(t, false, f => { f.typed(`not now, ${"because the export has to be right first and ".repeat(12)}END`); }, /"not now, because[^"]{20,110}"/);
+});
+
+test("a note that says no on the press itself starts nothing", async t => {
+  const f = await heldFixture(t);
+  await press(f, "ACME-12", "not now"); f.typed("what's next?");
+  assert.equal((await dry(f, "ACME-12")).planId, null);
+});
+
+test("the dry run says the same of an approval that ended, and a new card with that plan starts it", async t => {
+  const f = await heldFixture(t), { plan } = await noted(f);
+  assert.equal((await dry(f, "ACME-12")).planId, plan, "approved, so it can go");
+  f.typed("not now"); f.typed("what's next?");
+  const d = await dry(f, "ACME-12");
+  assert.equal(d.planId, null); assert.match(d.blockers.join(" "), DOESNT_COUNT); assert.match(d.blockers.join(" "), /"not now"/);
+  assert.doesNotMatch(d.next, /approved this|waiting for the developer/);
+  await f.press(await f.card("ACME-12 after all?", [{ label: "Yes", approves: [d.askPlanId!] }, { label: "Skip" }])); await f.settle();
+  assert.equal(f.made.length, 1);
+});
+
+// ---------- another card ----------
+
+test("an answer about a detail of the same issue leaves the press as it was", async t => {
+  await both(t, true, f => card(f, "Which database should ACME-12 use?", [{ label: "Postgres" }, { label: "SQLite" }]));
+  await both(t, true, f => card(f, "Merge the fix ACME-12 waits for?", [{ label: "Merge it" }, { label: "Later" }]));
+  await both(t, true, f => card(f, "Which database should ACME-12 use?", [{ label: "Postgres" }, { label: "SQLite" }], "other", "the one we use everywhere"));
+});
+
+test("a card that offered this start, with something else picked, ends it", async t => {
+  await both(t, false, f => card(f, "Start a new workspace for ACME-12?", START, "B"), /picked "Skip" on Q\d+/);
+  await both(t, false, async f => { const p = await f.plan({ linear_keys: ["ACME-12"], project: "acme/app", title: "Another name" }); const id = await f.card("Shall I go on?", [{ label: "Yes", approves: [(p.askPlanId ?? p.planId)!] }, { label: "Skip" }]); await f.press(id, "B"); await f.settle(); }, /picked "Skip" on Q\d+/);
+});
+
+test("Skip that hasn't reached the Assistant yet counts too", async t => {
+  const f = await heldFixture(t);
+  await press(f); f.world.midTurn = true;
+  await f.press(await f.card("Start a new workspace for ACME-12 today?", START), "B");
+  assert.equal((await dry(f, "ACME-12")).planId, null);
+});
+
+test("dismissing a later card that offered this start takes it back; any other card's doesn't", async t => {
+  const dismiss = async (f: F, question: string) => { const id = await f.card(question, START); await f.parts.engine.dismiss(ASSISTANT_KEY, id, false); await f.settle(); return id; };
+  await both(t, false, f => dismiss(f, "Start a new workspace for ACME-12 today?"), /dismissed Q\d+/);
+  await both(t, true, f => dismiss(f, "Start a new workspace for ACME-14?"));
+});
+
+test("Undo of that dismissal brings the press back", async t => {
+  const f = await heldFixture(t);
+  await press(f);
+  const id = await f.card("Start a new workspace for ACME-12 today?", START);
+  await f.parts.engine.dismiss(ASSISTANT_KEY, id, false);
+  assert.equal((await dry(f, "ACME-12")).planId, null);
+  await f.parts.engine.dismiss(ASSISTANT_KEY, id, true);
+  assert.ok((await dry(f, "ACME-12")).planId);
+});
+
+test("work without an issue: Skip or a dismissal on a later card that offers it ends the approval", async t => {
+  for (const how of ["skip", "dismiss"]) {
+    const f = await heldFixture(t), { plan } = await noted(f, { task: "Give the export a refunds column.", title: "Refunds column" });
+    const id = await f.card("Start the refunds column after all?", [{ label: "Start it" }, { label: "Skip" }]);
+    if (how === "skip") await f.press(id, "B"); else await f.parts.engine.dismiss(ASSISTANT_KEY, id, false);
+    await f.settle();
+    await assert.rejects(f.confirm(plan), DOESNT_COUNT); await f.settle();
+    assert.equal(f.made.length, 0, how);
+  }
+});
+
+for (const order of ["yes first", "no first"]) test(`two answers about one issue in one message: the no wins (${order})`, async t => {
+  const f = await heldFixture(t);
+  const yes = "Start a new workspace for ACME-12?", no = "Should the importer work, ACME-12, get a new workspace today?";
+  for (const q of order === "yes first" ? [yes, no] : [no, yes]) await card(f, q, START, q === yes ? "A" : "B");
+  const two = f.tail.splice(0) as { text: string }[];
+  f.tail.push({ ...two[0]!, text: two.map(m => m.text).join(ENVELOPE_SEPARATOR) });
+  for (const when of ["the newest message", "later"]) { assert.equal((await dry(f, "ACME-12")).planId, null, when); f.typed("what's next?"); }
+});
+
+// ---------- an answer from before the update, the notice, and what it reads ----------
+
+test("an answer recorded before the plugin kept track of use never counts", async t => {
+  const f = await heldFixture(t);
+  await press(f); await f.confirm((await dry(f, "ACME-12")).planId!); await f.settle();
+  await f.parts.store.mutateWorkspace(ASSISTANT_KEY, w => { for (const q of w.questions) delete q.used; });
+  for (const when of ["the newest message", "later"]) {
+    const d = await dry(f, "ACME-12");
+    assert.equal(d.planId, null, when); assert.match(d.blockers.join(" "), /before the update.*card/); assert.ok(d.askPlanId);
+    f.typed("what's next?");
+  }
+  assert.equal(f.made.length, 1);
+});
+
+test("the notice says a press still counts only when the next dry run accepts it", async t => {
+  for (const [question, then, counts] of [["Start a new workspace for ACME-12?", "what's next?", true], ["Start a new workspace for ACME-12?", "ACME-12 can wait", false], ["Put the docs cleanup in a workspace?", "what's next?", false]] as const) {
+    const f = await heldFixture(t);
+    await card(f, question, [{ label: "Yes, start it" }, { label: "Skip" }]);
+    const plan = () => question.includes("ACME") ? dry(f, "ACME-12") : f.plan({ task: "Clean up the docs folder.", title: "Docs cleanup", project: "acme/app" });
+    const p = await plan();
+    f.world.creating = () => { f.typed(then); throw new Error("no room"); };
+    await f.confirm(p.planId!); await f.settle(); f.world.creating = null;
+    assert.equal(f.noticed.length, 1);
+    assert.equal(/still counts/.test(f.noticed[0]!), counts, f.noticed[0]);
+    if (!counts) assert.match(f.noticed[0]!, /doesn't count any more.*card/);
+    assert.equal(!!(await plan()).planId, counts);
+  }
+});
+
+test("a call reads the developer's messages once", async t => {
+  const f = await heldFixture(t);
+  await press(f); f.typed("what's next?");
+  f.reads.length = 0;
+  const d = await dry(f, "ACME-12");
+  assert.deepEqual(f.reads, [...new Set(f.reads)], "a dry run"); assert.ok(f.reads.length);
+  f.reads.length = 0;
+  await f.confirm(d.planId!);
+  assert.deepEqual(f.reads, [...new Set(f.reads)], "a confirm"); assert.ok(f.reads.length);
+  // The next call reads again.
+  await f.settle(); f.reads.length = 0; await dry(f, "ACME-12"); assert.ok(f.reads.length);
+});

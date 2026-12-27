@@ -133,7 +133,7 @@ test("a plan approved with a note is refused once the developer took it back", a
   const id = await f.card("ACME-12 is free", [{ label: "Yes", approves: [plan.askPlanId!] }, { label: "Skip" }]);
   await f.press(id, "A", "use the small fixture"); await f.settle();
   f.typed("not now"); f.typed("what's next?");
-  await assert.rejects(f.confirm(plan.askPlanId!), /took this back/);
+  await assert.rejects(f.confirm(plan.askPlanId!), /doesn.t count any more/);
   assert.equal(f.made.length, 0);
 });
 
@@ -232,7 +232,7 @@ test("a later press on a card that holds the start replaces the older press for 
 
 /** A plan for ACME-12 the developer approved with a note, so the Assistant still has to start it. */
 const noted = async (f: F) => { const plan = await dry(f, "ACME-12"); await f.press(await f.card("One is free", [{ label: "Yes", approves: [plan.askPlanId!] }, { label: "Skip" }]), "A", "use the small fixture"); await f.settle(); return plan.askPlanId!; };
-const refused = async (f: F, id: string) => { await assert.rejects(f.confirm(id), /[Pp]ut it on a card again/); await f.settle(); assert.equal(f.made.length, 0); };
+const refused = async (f: F, id: string) => { await assert.rejects(f.confirm(id), /put it on a card/); await f.settle(); assert.equal(f.made.length, 0); };
 
 test("a plan approved with a note starts while the answer stands, whatever else they said", async t => {
   const f = await heldFixture(t);

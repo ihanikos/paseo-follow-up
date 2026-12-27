@@ -1,9 +1,12 @@
-1453. **A press on the Assistant's card counts until it is used or taken back** (`a-press-is-remembered`, `rememberedPress`). When
+1453. **A press on the Assistant's card counts until it is used or ended** (`a-press-is-remembered`, `rememberedPress`). When
    the developer picked a start on a card that holds no plan, the start gate finds that press among their last 20
-   messages, whatever they said in between. It approves only the issues that card named, and only the developer's own
-   press counts; an answer to an option that held a plan never does (invariant 1449). A later "not now", Skip or "not
-   ACME-14" takes it back, and a plan they approved with a note is taken back the same way. What was started on a press
-   is kept on its question, so it starts an issue once. A start that has no record here (on another host) and was cut off by a
-   restart counts as made: the Assistant hears that nobody knows, and looks before it asks again. A pick that named no issue stands for one start, and once they
-   said something else since, only for work without an issue: for an issue it never named, the Assistant asks again.
-   Guarded by `tests/one-press-remembered.test.ts`.
+   messages. It is a convenience: when it isn't clear that it stands, it doesn't count, and the start goes on a card.
+   Only the developer's own press counts, never an answer to an option that held a plan (invariant 1449), and never one
+   recorded before use was kept (`used`). It approves the issues on the picked label, else the question's only issue. A
+   plain refusal, typed words that name the issue without asking for its start, or another card that offered the same
+   start and got another pick or was dismissed ends it, and a plan they approved with a note ends the same way; the
+   refusal quotes what ended it. An answer about a detail ends nothing. What was started on a press is kept on its
+   question, so it starts an issue once. A start that has no record here (on another host) and was cut off by a restart
+   counts as made: the Assistant hears that nobody knows, and looks before it asks again. A pick that named no issue
+   stands for one start, only while it is their newest message. Guarded by `tests/one-press-remembered.test.ts` and
+   `tests/one-press-still-stands.test.ts`.

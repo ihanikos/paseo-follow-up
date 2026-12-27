@@ -4,6 +4,7 @@ import { picksOwnMode, withoutFacts, type HelperLaunch } from "../shared/launch-
 import { workspaceName } from "../shared/workspace-name";
 import { writeFileAtomic } from "./atomic-write";
 import { CARD_CLICKS_MAX, clickLine, type CardClick } from "../shared/card-prs";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -23,7 +24,7 @@ import type { ChannelId } from "../shared/channel-id";
 import { answerThere, noticeOrigin, noticeThreads, relayPrompt, type RelayOrigin } from "../shared/relay";
 import { channelOf, threadOf, threadsOf } from "../shared/channel";
 import {
-  EMPTY_OVERSEER, OVERSEER_LABEL, OVERSEER_TITLE, LEGACY_OVERSEER_TITLE, answeredCards, approvalCovers, rememberedPress, startKeyOf, tookBack, type AskTurn, asksForWork, developerNote, startApproval, workRefs, startRefusal, branchFor, digestFile, forwardText, forwardedSender, linearKeys,
+  EMPTY_OVERSEER, OVERSEER_LABEL, OVERSEER_TITLE, LEGACY_OVERSEER_TITLE, approvalCovers, endedLine, endedSince, rememberedPress, startKeyOf, type AskTurn, asksForWork, developerNote, startApproval, workRefs, startRefusal, branchFor, digestFile, forwardText, forwardedSender, linearKeys,
   overseerStateSchema, pageRows, type DigestFile, routeDecision, scoreCandidates, workspaceTitleFor, workstreams, type OverseerState, type WorkstreamRow,
 } from "../shared/overseer";
 import { overseerPrompt } from "./overseer-prompt-source";
@@ -563,7 +564,7 @@ export class Overseer {
         return { confident, candidates: top, next: confident ? `Send it with send_to_agent to ${top[0].agentId} (${top[0].title}), then tell the developer in one line.` : "Not sure: ask the developer with needs_you kind=decision, these candidates plus \"New workspace\"." };
       }
       case "send_to_agent": return this.send(paseo, s, args as { agentId: string; text: string; reply_to_ask?: boolean; question?: boolean; thread?: string });
-      case "start_workspace": return args.confirm ? this.confirm(paseo, args.planId) : this.dispatcher ? this.planDispatch(paseo, this.dispatcher, s, args) : this.planWorkspace(paseo, s, args);
+      case "start_workspace": return this.call.run(new Map(), async () => args.confirm ? this.confirm(paseo, args.planId) : this.dispatcher ? this.planDispatch(paseo, this.dispatcher, s, args) : this.planWorkspace(paseo, s, args));
       case "rerank": { if (!this.d.rerank) throw new Error("Re-ranking isn't available on this host."); return this.d.rerank(); }
     }
   }
@@ -694,10 +695,11 @@ export class Overseer {
    * The developer's latest message (see lastDeveloperMessage) and what the Overseer said since their previous one:
    * its reply text and its tool calls (a needs_you card), which a bare "yes" approves.
    */
-  private async developerTurn(paseo: OverseerPaseo, agentId: string): Promise<{ message: string | null; proposal: string }> {
+  private developerTurn(paseo: OverseerPaseo, agentId: string): Promise<{ message: string | null; proposal: string }> { return this.once(`turn:${agentId}`, () => this.readTurn(paseo, agentId)); }
+  private async readTurn(paseo: OverseerPaseo, agentId: string): Promise<{ message: string | null; proposal: string }> {
     const agent = (await paseo.agents.ref(agentId).refresh().catch(() => null))?.agent ?? null;
     if (agent && isLoaded(agent)) {
-      const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 40, projection: "canonical" }).catch(() => null);
+      const page = await this.chatTail(paseo, agentId, 40).catch(() => null);
       const items = page ? [...page.entries].sort((a, b) => a.seqStart - b.seqStart).map(e => e.item) : [];
       const prompt = page ? latestPrompt(items) : null;
       if (!prompt?.message || typeof prompt.sender === "string") return { message: null, proposal: "" };
@@ -747,8 +749,8 @@ export class Overseer {
     const [turn, teams] = await Promise.all([this.developerTurn(paseo, agentId), this.teams()]);
     const approval = startApproval(turn.message, turn.proposal, teams), said = approval?.via === "card" && this.held ? null : approval;
     const all: (string | null)[] = keys === null || typeof keys === "string" ? [keys] : keys.length ? [...keys] : [null];
-    const [turns, record] = this.held ? await Promise.all([this.turnsHere(paseo, agentId), this.held.presses()]) : [[], () => null];
-    const found = all.map(k => ({ k, press: rememberedPress(turns, k, record, teams) }));
+    const [turns, cards] = this.held ? await Promise.all([this.turnsHere(paseo, agentId), this.held.presses()]) : [[], []];
+    const found = all.map(k => { const r = rememberedPress(turns, k, cards, teams); return { k, press: r?.kind === "press" ? r : null, no: r && r.kind !== "press" ? r : null }; });
     const missing = found.filter(f => !f.press && !(said && approvalCovers(said, f.k))).map(f => f.k);
     const presses = found.flatMap(f => f.press ? [{ questionId: f.press.id, key: f.k ? startKeyOf(f.k) : "", once: f.press.once }] : []);
     if (!missing.length) return { refusal: null, presses };
@@ -756,12 +758,9 @@ export class Overseer {
     // assistant-hands-big-work-to-a-workspace: a job the developer just asked for (no issue key) moves to a workspace
     // on that request alone; the Assistant doesn't ask "start a workspace?" for work it was told to do.
     if (handoff && !named.length) return { refusal: asksForWork(turn.message) ? null : HANDOFF_REFUSAL, presses };
-    // Their newest message is the yes itself, and it was used.
-    const card = approval && !said && missing.every(k => approvalCovers(approval, k)) ? answeredCards(turn.message)[0] : null;
-    if (card) return { refusal: usedUp(card), presses };
-    // An earlier press of theirs, used by the start it was for.
-    const spent = missing.map(k => rememberedPress(turns, k, id => { const r = record(id); return r?.used ? { ...r, used: [] } : r; }, teams)).find(Boolean);
-    if (spent) return { refusal: usedUp(spent.id), presses };
+    // A press of theirs for it that doesn't count: used by the start it was for, ended since, or older than the record.
+    const no = found.find(f => f.no && missing.includes(f.k))?.no;
+    if (no) return { refusal: no.kind === "used" ? usedUp(no.id) : no.kind === "ended" ? endedLine(no.id, no.since) : `The developer's answer to ${no.id} is from before the update that remembers what was started on an answer, so it doesn't count. Nothing started. If it still isn't started, put it on a card.`, presses };
     // Several keys: a declined one is named first, else every one that isn't approved.
     const declined = named.find(k => !!approval && !approvalCovers({ ...approval, keys: null }, k));
     return { refusal: startRefusal(approval, declined ?? (named.length ? named.join(", ") : null)), presses };
@@ -787,8 +786,25 @@ export class Overseer {
   }
 
   /** The developer's messages in this chat, newest first, as far back as a press is remembered. */
-  private async turnsHere(paseo: OverseerPaseo, agentId: string): Promise<AskTurn[]> {
-    return developerTurns(async limit => (await paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", limit, projection: "canonical" })).entries, agentId, this.d.sources ?? NO_SOURCES, this.now(), PRESSES_BACK, () => false);
+  private turnsHere(paseo: OverseerPaseo, agentId: string): Promise<AskTurn[]> {
+    return this.once(`turns:${agentId}`, () => developerTurns(async limit => (await this.chatTail(paseo, agentId, limit)).entries, agentId, this.d.sources ?? NO_SOURCES, this.now(), PRESSES_BACK, () => false));
+  }
+  private chatTail(paseo: OverseerPaseo, agentId: string, limit: number) { return this.once(`tail:${agentId}:${limit}`, () => paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", limit, projection: "canonical" })); }
+  /** What one start_workspace call read of the chat: the gate, the claim and the note share it, and the next call reads again. */
+  private call = new AsyncLocalStorage<Map<string, Promise<unknown>>>();
+  private once<T>(key: string, read: () => Promise<T>): Promise<T> {
+    const seen = this.call.getStore();
+    if (!seen) return read();
+    if (!seen.has(key)) seen.set(key, read());
+    return seen.get(key) as Promise<T>;
+  }
+  /** Whether the developer's answer to that question still stands for this start, read anew: what a notice says has to hold for the next dry run. */
+  async stillCounts(paseo: OverseerPaseo, questionId: string, key: string | null): Promise<boolean> {
+    const s = await this.known();
+    if (!s.agentId || !this.held) return false;
+    const [turns, teams, cards] = await this.call.exit(() => Promise.all([this.turnsHere(paseo, s.agentId!), this.teams(), this.held!.presses()]));
+    const press = rememberedPress(turns, key, cards, teams);
+    return press?.kind === "press" && press.id === questionId;
   }
 
   /**
@@ -831,10 +847,11 @@ export class Overseer {
     // Planned again just as it stands on an open card: that plan, so there is never a second one for the same work.
     const { same = null, near = "" } = await this.held?.onCard(fresh) ?? {};
     // Asked for in chat since a note: this start stands on that, so it doesn't take the note along. The claim uses the approval up.
-    const onCard = same?.approved && !p.gate ? null : same;
+    const ended = same?.approved && p.gate ? await this.approvalEnded(paseo, s.agentId!, same.id) : null;
+    const onCard = same?.approved && !p.gate ? null : ended ? { ...same!, approved: false } : same;
     const frozen = onCard ? { ...fresh, id: onCard.id } : fresh, id = frozen.id;
     // Approved with a note already: only reading that note is missing, which confirm sees to.
-    if (onCard?.approved && p.gate) blockers.splice(blockers.indexOf(p.gate), 1);
+    if (p.gate && (ended || onCard?.approved)) blockers.splice(blockers.indexOf(p.gate), 1, ...ended ? [ended] : []);
     // An approved one can go on a card again instead, when its note says no.
     const planId = blockers.length ? null : id, askPlanId = p.gate && blockers.length <= 1 && (blockers.length || onCard?.approved) ? id : null;
     if (planId || askPlanId) this.plans.set(id, { expiresAt: this.now() + 10 * 60_000, frozen, run: async () => {
@@ -843,7 +860,7 @@ export class Overseer {
       if (args.pr === false) await this.d.handoffs?.started({ dispatchId: out.dispatchId, title: out.record.title, origin }).catch(() => undefined);
       return { started: true, dispatchId: out.dispatchId, title: out.record.title, branch: out.record.branch, project: out.record.projectName, note: args.pr === false ? handoffNote(out.record.title, origin) : STARTING_NOTE };
     } });
-    return { dryRun: true, planId, plan, ...(p.taken?.length ? { existing: p.taken } : {}), blockers, ...(askPlanId ? { askPlanId } : {}), next: planId && onCard?.approved ? `The developer approved this on ${onCard.questionId} already, with a note: read it first. If the note says go, call start_workspace with confirm=true and planId=${planId}, then tell the developer in one line. If it says no and they should be asked again, ask with needs_you and approves: [askPlanId].` : askPlanId ? onCard ? `This plan is on ${onCard.questionId}'s card already, waiting for the developer's press. Don't ask again.` : ASK_NEXT + near : planId ? `Call start_workspace with confirm=true and planId=${planId}. Then tell the developer in one line.${near}` : "Blocked; resolve the blockers first." };
+    return { dryRun: true, planId, plan, ...(p.taken?.length ? { existing: p.taken } : {}), blockers, ...(askPlanId ? { askPlanId } : {}), next: planId && onCard?.approved ? `The developer approved this on ${onCard.questionId} already, with a note: read it first. If the note says go, call start_workspace with confirm=true and planId=${planId}, then tell the developer in one line. If it says no and they should be asked again, ask with needs_you and approves: [askPlanId].` : askPlanId ? onCard && !ended ? `This plan is on ${onCard.questionId}'s card already, waiting for the developer's press. Don't ask again.` : ASK_NEXT + near : planId ? `Call start_workspace with confirm=true and planId=${planId}. Then tell the developer in one line.${near}` : "Blocked; resolve the blockers first." };
   }
 
   /** What a start works from: its issues (the first is the source), the Assistant's brief and the developer's words. */
@@ -863,8 +880,8 @@ export class Overseer {
     // Started on an earlier press: the note is that answer's, not whatever they said since.
     const now = startApproval(said, null, teams);
     if (this.held && !(now && (keys.length ? keys : [null]).every(k => approvalCovers(now, k)))) {
-      const [turns, used] = await Promise.all([this.turnsHere(paseo, s.agentId!), this.held.presses()]);
-      said = rememberedPress(turns, key, used, teams)?.message ?? said;
+      const [turns, cards] = await Promise.all([this.turnsHere(paseo, s.agentId!), this.held.presses()]), press = rememberedPress(turns, key, cards, teams);
+      if (press?.kind === "press") said = press.message;
     }
     const note = [...new Set((keys.length ? keys : [null]).map(k => developerNote(said, k, teams)).filter(Boolean))].join("\n") || null;
     return { key, keys, also, brief, note, teams };
@@ -941,16 +958,19 @@ export class Overseer {
     if (!key) return forwardText(`${note && note !== task.trim() ? `${task}\n\n${note}` : task}${how}`);
     return forwardText([`Work on ${key}. Read the issue and its comments yourself.${how}`, note, alsoLine(also, handoff ? HANDOFF_ACTION : "pr"), brief].filter(Boolean).join("\n\n"));
   }
+  /** Why a plan the developer approved with a note doesn't stand any more, for the dry run and the confirm alike; null while it does, and for any other plan. */
+  private async approvalEnded(paseo: OverseerPaseo, agentId: string, planId: string): Promise<string | null> {
+    const noted = await this.held?.approvedOn(planId);
+    if (!noted) return null;
+    const [turns, teams, cards] = await Promise.all([this.turnsHere(paseo, agentId), this.teams(), this.held!.presses()]);
+    const since = (noted.keys.length ? noted.keys : [null]).map(k => endedSince(turns, noted.questionId, k, cards, teams)).find(Boolean);
+    return !since ? null : since === "lost" ? `The developer's answer to ${noted.questionId} isn't in what can be read of the chat, so nobody can tell whether it still stands. Nothing started. If they still want it, put it on a card.` : endedLine(noted.questionId, since);
+  }
   private async confirm(paseo: OverseerPaseo, planId: string | undefined) {
     if (!planId) throw new Error("start_workspace: confirm needs the planId from the dry run.");
     const s = await this.state();
-    const noted = await this.held?.approvedOn(planId);
-    if (noted) {
-      const [turns, teams, record] = await Promise.all([this.turnsHere(paseo, s.agentId!), this.teams(), this.held!.presses()]);
-      const since = (noted.keys.length ? noted.keys : [null]).map(k => tookBack(turns, noted.questionId, k, record, teams)).find(Boolean);
-      if (since) throw new Error(since === "back" ? `The developer took this back after they answered ${noted.questionId}. Nothing started. If they want it after all, put it on a card again.`
-        : `The developer's answer to ${noted.questionId} isn't in what can be read of the chat, so nobody can tell whether it still stands. Nothing started. Put it on a card again.`);
-    }
+    const ended = await this.approvalEnded(paseo, s.agentId!, planId);
+    if (ended) throw new Error(ended);
     const onCard = await this.held?.confirm(planId, agentActor(s.agentId!, OVERSEER_TITLE));
     if (onCard && "waits" in onCard) return { started: false, note: `Approved, and on its way: ${onCard.waits} Don't start it again.` };
     if (onCard) { this.plans.delete(planId); return { started: true, dispatchId: onCard.dispatchId, title: onCard.record.title, branch: onCard.record.branch, project: onCard.record.projectName, note: STARTING_NOTE }; }
