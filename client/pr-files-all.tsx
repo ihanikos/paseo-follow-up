@@ -258,7 +258,7 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
     const was = viewedOf(f, marks), to = was !== true;
     const put = (v: typeof was) => client.setQueryData<{ viewed: Marks }>(marksKey, m => ({ viewed: { ...m?.viewed, [f.path]: v! } }));
     void client.cancelQueries({ queryKey: marksKey }); // a read on its way knows nothing of this press
-    put(to); setFold(f.path, null); if (to) stay(f.path);
+    put(to); setFold(f.path, null); redraw(); if (to) stay(f.path); // drawn by this press: the cache tells its readers a frame later
     mark({ key: s.key, path: f.path, viewed: to }).catch(e => { put(was); toast.error(tr("prs.files.notMarked", { error: errorText(e) })); });
   };
   const [fold] = useState(() => (f: PrFile) => actions.current.fold(f));

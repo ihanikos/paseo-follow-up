@@ -44,7 +44,7 @@ async function filesAllShots({ shoot }) {
     const t0 = Date.now();
     if (await all.getAttribute("aria-checked") !== "true") await all.click();
     await visible(page.getByTestId("follow-up-pr-file")).waitFor({ timeout: 60_000 });
-    await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="follow-up-pr-file"]')].some(e => e.innerText.includes("dropped")), null, { timeout: 60_000 });
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="follow-up-pr-file"]')].some(e => e.innerText.includes("dropped") || e.querySelector('[aria-checked="true"]')), null, { timeout: 60_000 });
     const openMs = Date.now() - t0;
     if (vp !== PHONE) await wide(page, false);
     return openMs;
@@ -253,23 +253,27 @@ async function filesAllShots({ shoot }) {
   const PUSHED = "src/audit/queue.ts", tick = (page, path) => file(page, path).getByRole("checkbox");
   const markOf = async (page, path) => ({ box: await tick(page, path).getAttribute("aria-checked"), open: await file(page, path).locator('[role="button"][aria-expanded]').first().getAttribute("aria-expanded"), top: await headTop(page, path) });
   /** Presses a file's box and says how long the page took to show it (from the press's own frame) and where the file stands. */
+  const paints = (l, attr) => l.evaluate(async (e, attr) => { const v = e.getAttribute(attr), t = performance.now(); e.click(); await null; await null; if (e.getAttribute(attr) === v) return "not drawn by the press"; while (e.getAttribute(attr) === v && performance.now() - t < 5000) await new Promise(r => requestAnimationFrame(r)); return Math.round(performance.now() - t); }, attr);
   const tickIt = async (page, path) => {
     const was = await markOf(page, path);
-    const ms = await tick(page, path).evaluate(async e => { const v = e.getAttribute("aria-checked"), t = performance.now(); e.click(); while (e.getAttribute("aria-checked") === v && performance.now() - t < 5000) await new Promise(r => requestAnimationFrame(r)); return Math.round(performance.now() - t); });
+    const ms = await paints(tick(page, path), "aria-checked");
     await page.waitForTimeout(400);
     return { was, ms, now: await markOf(page, path) };
   };
   const unticked = async (page, paths) => { for (const p of paths) if ((await markOf(page, p)).box === "true") await tickIt(page, p); };
   await shoot("prs-files-all-viewed-1440-light", W1440, "light", async page => {
     await open(page, W1440); await wide(page, true); await at(page, SMALL); await unticked(page, [SMALL]);
-    const seen = { pushed: null };
+    const seen = { pushed: null, folds: [], ticks: [] };
+    // The same file folded and opened by its header, then by its box: what a press costs, and what the box adds.
+    const head = file(page, SMALL).locator('[role="button"][aria-expanded]').first();
+    for (let i = 0; i < 6; i++) { seen.folds.push(await paints(head, "aria-expanded")); await page.waitForTimeout(300); }
+    for (let i = 0; i < 6; i++) { seen.ticks.push(await paints(tick(page, SMALL), "aria-checked")); await page.waitForTimeout(300); }
     // Ticked from the middle of its diff: the header stays under the tabs and the next file follows.
     await page.mouse.move(900, 600); await page.mouse.wheel(0, 260); await page.waitForTimeout(400);
     seen.ticked = await tickIt(page, SMALL);
     await jump(page, PUSHED); seen.pushed = await markOf(page, PUSHED);
     await at(page, SMALL); seen.opened = await markOf(page, SMALL); // a press in the tree opens a viewed file
-    await file(page, SMALL).locator('[role="button"][aria-expanded]').first().click(); await filesTop(page);
-    await jump(page, PUSHED); await page.mouse.wheel(0, -120); await page.waitForTimeout(500);
+    await file(page, SMALL).locator('[role="button"][aria-expanded]').first().click(); await filesTop(page); await page.waitForTimeout(500);
     results.push({ shot: "viewed-1440-light", ...seen, ...await facts(page) });
   }, { noWide: true });
   await shoot("prs-files-all-viewed-2560-dark", W2560, "dark", async page => {
@@ -279,17 +283,27 @@ async function filesAllShots({ shoot }) {
     results.push({ shot: "viewed-2560-dark", ...seen, ...await facts(page) });
   }, { noWide: true });
   await shoot("prs-files-all-viewed-refused-1440-light", W1440, "light", async page => {
-    await open(page, W1440); await wide(page, true); await at(page, UNREAD);
-    const seen = await tickIt(page, UNREAD); await page.getByText("Couldn't save it on GitHub").first().waitFor({ timeout: 10_000 });
-    results.push({ shot: "viewed-refused", ...seen, after: await markOf(page, UNREAD), ...await facts(page) });
+    await open(page, W1440); await wide(page, true); await filesTop(page); const landed = await jump(page, UNREAD); await bars(page, UNREAD).first().waitFor(); await page.waitForTimeout(300);
+    // Every change on the way: the tick, GitHub's no, the box and the file back where they were, the toast.
+    const log = await file(page, UNREAD).evaluate(async (el, path) => {
+      const box = el.querySelector('[role="checkbox"]'), log = [], t0 = performance.now(); let last = "";
+      const look = () => { const now = { box: box.getAttribute("aria-checked"), top: Math.round(el.getBoundingClientRect().top), toast: document.body.innerText.includes("Couldn't save it on GitHub") }, k = JSON.stringify(now); if (k !== last) { log.push({ ms: Math.round(performance.now() - t0), ...now }); last = k; } };
+      look(); box.click(); await null; await null; look();
+      while (performance.now() - t0 < 4000) { await new Promise(r => requestAnimationFrame(r)); look(); }
+      return log;
+    });
+    console.log(`[prs-files-all] refused ${JSON.stringify({ landed, log })}`);
+    if (log[1]?.box !== "true" || log[1].ms > 60 || landed.drift > 1 || log.at(-1).box !== "false" || !log.some(x => x.toast)) throw new Error(`a refused tick: ${JSON.stringify(log)}`);
+    results.push({ shot: "viewed-refused", log, ...await facts(page) });
   }, { noWide: true });
   await shoot("prs-files-all-viewed-phone-dark", PHONE, "dark", async page => {
     await open(page, PHONE); await filesTop(page);
-    await file(page, PUSHED).scrollIntoViewIfNeeded().catch(() => {}); await page.waitForTimeout(500);
+    if ((await markOf(page, SMALL)).box !== "true") await tickIt(page, SMALL);
+    await filesTop(page); await page.waitForTimeout(300);
     results.push({ shot: "viewed-phone-dark", ...await facts(page) });
   }, { noWide: true });
   await shoot("prs-files-all-timing", W2560, "dark", async page => {
-    await open(page, W2560);
+    await open(page, W2560); await unticked(page, [SMALL]);
     await wide(page, true); await filesTop(page);
     const cdp = await page.context().newCDPSession(page);
     const metrics = async () => Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map(m => [m.name, m.value]));
