@@ -3772,6 +3772,8 @@ export default function contribute(host: PluginServerContext) {
   const heldPlans: HeldPlans = new HeldPlans({
     store, dispatch: dispatcher, handoffs: { started: h => handoffs?.started(h) ?? Promise.resolve() },
     send: questionId => engine.sendAnswer(ASSISTANT_KEY, questionId),
+    // A turn that began since took what Paseo held for the end of the one before.
+    arrived: async d => !!d.to && ((turnStartedAt.get(d.to) ?? 0) > Date.parse(d.at) || turnsSeen.known(d.to) && !turnsSeen.open(d.to) || !!d.messageId && !!await gateway.arrivedMessage(d.to, d.messageId, d.at, d.messageId)),
     tell: text => { void overseer?.state().then(s => { if (s.agentId) enqueueMessage(s.agentId, text, randomUUID()); }).catch(() => undefined); },
     asked: questions => { void overseer?.state().then(s => s.agentId ? decisionsOpened(s.agentId, ASSISTANT_KEY, questions) : undefined).catch(() => undefined); },
     log: line => console.warn(`[follow-up] ${line}`),
