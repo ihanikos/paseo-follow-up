@@ -23,7 +23,8 @@ import { copyLinkKey, extendSelection, keyBatch, keyTargets, nextSectionKey, prs
 import { isLight, withAlpha } from "./theme";
 import { DisplaySplit, useSplitFraction } from "./display-split";
 import { displayValues, subscribeDisplay } from "./display-store";
-import { useSidebarHidden } from "./paseo-sidebar";
+import { useSidebarClosed, useSidebarHidden } from "./paseo-sidebar";
+import { LeavePrs, type LeaveDeps } from "./prs-leave";
 import { hidesSidebar } from "../shared/sidebar-hold";
 import { PrsDisplayMenu, type SidebarChoice } from "./prs-display";
 import { prPaneFraction, sideWidth } from "../shared/split";
@@ -94,6 +95,7 @@ export type PrsParams = { item?: string; view?: string; repo?: string;
   /** Opened from a PR link (invariant 462): "link", the press's time (a new press reopens it) and how the link's PR ships. */
   from?: string; n?: string; via?: string };
 export type PrsDeps = {
+  /** Back out of the page, shown while Paseo's sidebar is closed (client/prs-leave.tsx). */ leave?: LeaveDeps;
   openPr?: (key: string) => void; openSettings?: () => void; openQueueSetting?: () => void; onView?: (view: PrsView) => void;
   /** Opens a workspace's view; `hostId`: the host it is on, when another host's copy tracks it (several hosts). */
   openWorkspace?: (workspaceId: string, hostId?: string | null) => void;
@@ -174,8 +176,10 @@ export function PrsPage(props: PrsPageProps) {
   const known = useSyncExternalStore(subscribeDisplay, () => displayValues() !== null, () => false);
   const box = useRef<View>(null);
   const can = Platform.OS === "web" && !props.compact;
-  useSidebarHidden(box, hidesSidebar({ can, known, choice: sidebar }));
-  return <PrsFleetRouter fleet={fleet}><View ref={box} style={{ flex: 1 }}><PrsPageBody {...props} fleet={fleet} sidebar={can ? { hidden: sidebar !== "shown", set: on => setSidebar(on ? "hidden" : "shown") } : null} /></View></PrsFleetRouter>;
+  const hides = hidesSidebar({ can, known, choice: sidebar });
+  useSidebarHidden(box, hides);
+  const closed = useSidebarClosed(can, hides === true);
+  return <PrsFleetRouter fleet={fleet}><View ref={box} style={{ flex: 1 }}><PrsPageBody {...props} deps={closed ? props.deps : { ...props.deps, leave: undefined }} fleet={fleet} sidebar={can ? { hidden: sidebar !== "shown", set: on => setSidebar(on ? "hidden" : "shown") } : null} /></View></PrsFleetRouter>;
 }
 function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: PrsPageProps & { fleet: PrsFleet | null; sidebar: SidebarChoice | null }) {
   const c = theme.colors;
@@ -786,6 +790,7 @@ function PageHeader({ ctx, sidebar, group, view, meta, warn, repo, onRepo, deps,
   </View>;
   return <View style={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 10, gap: 8 }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+      {deps.leave && <LeavePrs theme={theme} to={deps.leave} />}
       <Text accessibilityRole="header" numberOfLines={1} style={[t.headline, { flex: 1, minWidth: 0 }]}>{view === "stats" ? `${noun} · Stats` : view === "issues" ? tr("issues.title") : noun}</Text>
       {view === "list" && inbox.rows.size > 0 && <IconButton theme={theme} icon="Search" label={`Search (${keyLabel("⌘F", isMac())} or /)`} onPress={onSearch} />}
       {view === "list" && onKeys && <IconButton theme={theme} icon="Keyboard" label="Keys (S)" onPress={onKeys} />}
