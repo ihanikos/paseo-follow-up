@@ -361,7 +361,7 @@ test("what can't be held says so at once, for people and agents, and an agent he
   await assert.rejects(w.r.act({ ...HOLD, head: undefined }, DEVELOPER), /commit you looked at/);
   await assert.rejects(w.r.act({ ...HOLD, key: "gitlab.example.com/acme/app!5" }, DEVELOPER), /Only a review on GitHub/);
   const agent = agentActor("agent-7", "Reviewer");
-  assert.match((await w.r.plan({ ...HOLD, head: "0000000" }, agent)).refused!, /New commits arrived/);
+  assert.match((await w.r.plan({ ...HOLD, head: "0000000" }, agent)).refused!, /Commits were pushed/);
   const plan = await w.r.plan(HOLD, agent);
   assert.equal(plan.refused, null); assert.equal(plan.body, "Please cap the wait."); assert.equal(g.hub.reviews.length, 0);
   assert.equal((await w.r.plan({ key: KEY, op: "undo" }, agent)).refused, "No review is waiting to be sent on this PR.");

@@ -17,6 +17,7 @@ import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { realTimers, type Timers } from "./delivery";
 import { WriteBehind } from "./write-behind";
+import { cacheAge } from "../shared/cache-age";
 import { UNDO_MS } from "../shared/pr-undo";
 import { heldReviewSchema, heldView, type HeldFile, type HeldReview, type HeldView, type ReviewEvent } from "../shared/pr-review";
 
@@ -89,7 +90,7 @@ export class HeldReviews {
     const next = { ...this.value };
     if (h) next[key] = h; else delete next[key];
     const settled = Object.values(next).filter(x => x.state === "sent").sort((a, b) => b.at - a.at);
-    settled.forEach((x, i) => { if (i >= SETTLED_KEEP || this.d.now() - x.at > SETTLED_KEEP_MS) delete next[x.key]; });
+    settled.forEach((x, i) => { if (i >= SETTLED_KEEP || cacheAge(this.d.now(), x.at) > SETTLED_KEEP_MS) delete next[x.key]; });
     this.value = next; this.store.set(next);
   }
 

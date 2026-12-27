@@ -469,7 +469,7 @@ export type ReviewFacts = {
   comments: number; onGithub: number; summary: string;
   /** Any verdict only on the commit seen (a held review, sent while the developer already reads the next PR). */ exact?: boolean;
 };
-export const NEW_COMMITS = "New commits arrived since you looked, so your review wasn't sent.";
+export const NEW_COMMITS = "Commits were pushed since you looked, so your review wasn't sent.";
 /** Why a review can't be sent like this, in plain words; null when it can. */
 export function reviewRefusal(f: ReviewFacts): string | null {
   const repo = parsePrKey(f.key)?.repo ?? "";
