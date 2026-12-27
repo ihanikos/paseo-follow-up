@@ -7584,7 +7584,7 @@ function prsThreadList(number) {
     }
     if (RS_ON && number === 6126) { PRS_THREADS.set(6126, [t("PRRT_r1", { path: "src/billing/totals.ts", line: 9, comments: [
       c("c91", "kai-dev", "Kai Doe", "Adding floats drifts by a cent or two over many invoices. Can we add whole cents?", 50),
-      c("c92", "dana-l", "Dana Lee", "Whole cents now, as bigint, and a test with a thousand invoices.", 9)] })]); return PRS_THREADS.get(2226); }
+      c("c92", "dana-l", "Dana Lee", "Whole cents now, as bigint, and a test with a thousand invoices.", 9)] })]); return PRS_THREADS.get(6126); }
     PRS_THREADS.set(number, number !== 2201 ? [] : [
       t("PRRT_a1", { path: "src/audit/writer.ts", line: 58, comments: [
         c("c11", "dana-l", "Dana Lee", "If the queue is full this drops the entry silently. Can we count drops and log once a minute?", 4.2),

@@ -113,6 +113,13 @@ test("why a PR left says only what is known", () => {
   assert.equal(leftWhy(undefined, me), null); assert.equal(why({}), null);
   for (const k of ["merged", "closed", "draft", "byYou", "approved", "notAsked", "gone"]) assert.ok(!english(`prs.session.left.${k}` as never).startsWith("prs."), k);
 });
+test("marking a PR read never draws the session again; the list hears of it on leaving", async () => {
+  // 2026-12-27: it did, a second after each PR opened, and the verdict given right then took 600 ms and more to show the next.
+  const code = await src("client/prs.tsx");
+  assert.match(code, /onSeen=\{seenInSession\}/); assert.match(code, /onExit=\{leaveSession\}/);
+  const body = code.slice(code.indexOf("const seenInSession ="), code.indexOf("const leaveSession ="));
+  assert.ok(/seenRpc\(/.test(body) && !/setView|markRead|markSeen/.test(body));
+});
 test("the PR drawn ahead loads no image until it is on screen", async () => {
   assert.match(await src("client/review-session.tsx"), /<OutOfSight\.Provider value=\{r\.key !== lit\}>/);
   assert.match(await src("client/pr-detail.tsx"), /enabled: enabled && !unseen && !!detail\.data/);
