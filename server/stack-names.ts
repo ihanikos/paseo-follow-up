@@ -4,7 +4,7 @@ import { z } from "zod";
 import { dailyBudget } from "../shared/about";
 import type { RoleConfig } from "../shared/agent-settings";
 import { prKey, stacksOf, type InboxPr } from "../shared/pr-inbox";
-import { isSlug, registeredName } from "../shared/stack-name";
+import { isSlug, plainTitle, registeredName, sharedName } from "../shared/stack-name";
 import { checkStackName, STACK_NAMES, STACK_NAMES_SYSTEM, stackNamesPrompt, stackNamesReply } from "../shared/stack-ai-name";
 import { heldBy, type AiJobs } from "./ai-jobs";
 import { JsonFileStore } from "./json-file-store";
@@ -70,7 +70,8 @@ export class StackNames {
   /** One background pass: a single call for every stack without an answer yet. */
   run(prs: readonly InboxPr[]): Promise<void> { return this.running ??= this.pass(prs).finally(() => { this.running = null; }); }
   private async pass(prs: readonly InboxPr[]): Promise<void> {
-    const stacks = stacksToName(prs);
+    // Titles that already share a name, or are nothing but keys, leave a model nothing to word.
+    const stacks = stacksToName(prs).filter(s => !sharedName(s.prs) && s.titles.some(plainTitle));
     if (!stacks.length || this.now() < this.retryAt || !await this.d.enabled()) return;
     const { names } = await this.d.store.read();
     const need = [...new Map(stacks.filter(s => !answerId(names, s)).map(s => [s.id, s])).values()];

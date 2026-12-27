@@ -1213,16 +1213,22 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   Returned to you or the lowest is a colleague's. A colleague's PR sits in its own section whatever its stack does: the ones that ask the
   developer's review under Needs your review, the ones they reviewed under Waiting for author, each part of the stack
   with its own line and where the rest is.
-- <a id="a-stacks-name"></a>**A stack's name** (invariant 1003, `shared/stack-name.ts`), the first of these that says something: the name its
-  agent registered with register_pr; the title of the issue every open PR's branch names, when a workspace links that
-  issue (`issue` on the row, from linked.json, no read of Linear); the words its branches share ("kai/web-totals" for
-  kai/web-totals-1 and kai/web-totals-2, `sharedPrefix`); the words its titles start with ("Exports" for "Exports:
-  rows" and "Exports: columns", `sharedPhrase`); the bottom open PR's title without its key and commit kind
-  (`plainTitle`). An issue key's letters never name a stack: a key is taken out whole, whatever its separator.
+- <a id="a-stacks-name"></a>**A stack's name** (invariant 1003, `shared/stack-name.ts`): what all its PRs have in common. The
+  issue key goes first ("ACME-120: Orchard map", `sharedKeys`): each key every title has, in the first title's order and
+  spelling (only the first when they are long together); titles without one take the issue every PR is linked to, else
+  the key every branch has ("kai/acme-120-map" gives ACME-120). A key only some PRs have is left out, and one the name
+  already says isn't added again. After it comes the first of these that says something: the name its agent registered
+  with register_pr; the words its titles share, when they are a name by themselves ("Brisk orchard 2" for "Brisk orchard
+  2 #18 - tiles" and "Brisk orchard 2 #19 - labels", `sharedName`); the title of the issue every open PR's branch names,
+  when a workspace links that issue (`issue` on the row, from linked.json, no read of Linear); the words its branches
+  share ("kai/web-totals" for kai/web-totals-1 and kai/web-totals-2, `sharedPrefix`); any other words its titles share;
+  the bottom open PR's title without its key and commit kind (`plainTitle`). The rows keep their own titles. An issue key's letters never name a stack: a key is taken out whole, whatever its separator.
   **In words** (invariant 1438, `server/stack-names.ts`, `shared/stack-ai-name.ts`): with Summaries on, one background
   job on Summaries' agent names every stack that has no answer yet, from its PR titles and nothing else (`stackTitle`
-  on the row). It comes right after a name an agent registered in plain words, and before a registered slug
-  ("acme-120-new-logo") and everything else above. The worker asks after its own 10-minute read, never because the page
+  on the row). It comes right after a name an agent registered in plain words, and before everything else
+  above; a registered slug ("acme-120-new-logo") also gives way to the words the titles share. The shared key goes in
+  front of it as of any name: the job gets the titles without their keys and is told so. A stack whose shared words are a
+  name by themselves (`sharedName`) isn't asked about. The worker asks after its own 10-minute read, never because the page
   opened: the page shows the name it works out, and the model's takes its place on a later read. Kept in
   stack-names.json until the stack gets a new title (PRs merged from the bottom keep it); at most 40 calls a day, inside the hourly budget, and an hour's
   wait after a failed call. `checkStackName` refuses a name that is too long, quoted, a branch, a copied title, holds a

@@ -36,15 +36,15 @@ const labels = async (names: StackNames, ...stacks: InboxPr[][]) => {
 
 test("a-stack-gets-a-name-in-words: one call names every stack, its names are kept on disk, and only changed titles are asked again", async t => {
   const w = await world(t); const map = stack("acme-120", MAP), print = stack("acme-305", PRINT);
-  assert.deepEqual(await labels(w.names, map, print), [MAP[0], PRINT[0]], "before the job: the name the page works out");
+  assert.deepEqual(await labels(w.names, map, print), [`ACME-120: ${MAP[0]}`, `ACME-305: ${PRINT[0]}`], "before the job: the name the page works out");
   assert.equal(w.calls.length, 0, "reading names calls no model");
   await w.names.run([...map, ...print]);
   assert.equal(w.calls.length, 1, "one call for both");
-  assert.deepEqual(await labels(w.names, map, print), ["Orchard map", "Offline label printing"]);
+  assert.deepEqual(await labels(w.names, map, print), ["ACME-120: Orchard map", "ACME-305: Offline label printing"]);
   const again = w.make();
   await again.run([...map, ...print]);
   assert.equal(w.calls.length, 1, "kept across a restart");
-  assert.deepEqual(await labels(again, map, print), ["Orchard map", "Offline label printing"]);
+  assert.deepEqual(await labels(again, map, print), ["ACME-120: Orchard map", "ACME-305: Offline label printing"]);
   const changed = map.map((p, i) => i ? { ...p, title: "Label each orchard row and gate" } : p);
   await again.run([...changed, ...print]);
   assert.equal(w.calls.length, 2);
@@ -59,7 +59,7 @@ test("a-stack-gets-a-name-in-words: a stack keeps its name while it lands, with 
   await w.names.run([bottom, middle, top]);
   for (const left of [[merged(bottom), middle, top], [{ ...middle, baseRef: "main" }, top], [merged({ ...middle, baseRef: "main" }), top]]) {
     await w.names.run(left);
-    assert.deepEqual(await labels(w.names, left), ["Orchard map"]);
+    assert.deepEqual(await labels(w.names, left), ["ACME-120: Orchard map"]);
   }
   assert.equal(w.calls.length, 1);
   await w.names.run([{ ...middle, baseRef: "main" }, top, pr({ number: next++, title: "Fold the printed map", headRef: "acme-120-3x", baseRef: top.headRef })]);
@@ -68,10 +68,21 @@ test("a-stack-gets-a-name-in-words: a stack keeps its name while it lands, with 
   assert.equal(w.calls.length, 3, "another repository's stack takes no name from it");
 });
 
+test("a-stack-gets-a-name-in-words: titles that share a name need no call, and the job reads titles without their keys", async t => {
+  const w = await world(t, { answer: () => JSON.stringify({ names: [{ stack: 1, name: "Orchard map" }] }) });
+  const shared = stack("s", ["ACME-120: Brisk orchard 2 #18 - tiles", "ACME-120: Brisk orchard 2 #19 - labels"]);
+  await w.names.run([...shared, ...stack("k", ["ACME-7", "ACME-8"])]);
+  assert.equal(w.calls.length, 0); assert.deepEqual(await labels(w.names, shared), ["ACME-120: Brisk orchard 2"]);
+  const keyed = stack("m", MAP.map(x => `ACME-120: ${x}`));
+  await w.names.run([...shared, ...keyed]);
+  assert.equal(w.calls.length, 1); assert.ok(w.calls[0]!.prompt.includes(MAP[0]!) && !/ACME-120|Brisk/.test(w.calls[0]!.prompt));
+  assert.deepEqual(await labels(w.names, keyed), ["ACME-120: Orchard map"]);
+});
+
 test("a-stack-gets-a-name-in-words: Summaries off makes no call and shows no name of the model's", async t => {
   let on = true; const w = await world(t, { on: () => on }); const map = stack("acme-120", MAP);
   await w.names.run(map); on = false;
-  assert.deepEqual(await labels(w.names, map), [MAP[0]]);
+  assert.deepEqual(await labels(w.names, map), [`ACME-120: ${MAP[0]}`]);
   await w.names.run(stack("acme-9", PRINT));
   assert.equal(w.calls.length, 1);
 });
@@ -80,13 +91,13 @@ test("a-stack-gets-a-name-in-words: a bad answer keeps the page's name and isn't
   const map = stack("acme-120", MAP);
   const bad = await world(t, { answer: () => JSON.stringify({ names: [{ stack: 1, name: "ACME-999 map" }] }) });
   await bad.names.run(map); await bad.names.run(map);
-  assert.equal(bad.calls.length, 1); assert.deepEqual(await labels(bad.names, map), [MAP[0]]);
+  assert.equal(bad.calls.length, 1); assert.deepEqual(await labels(bad.names, map), [`ACME-120: ${MAP[0]}`]);
   const down = await world(t, { answer: (_i, call) => call === 1 ? "sorry" : JSON.stringify({ names: [{ stack: 1, name: "Orchard map" }] }) });
   await down.names.run(map); await down.names.run(map);
   assert.equal(down.calls.length, 1);
   down.clock.now += STACK_NAMES_RETRY_MS;
   await down.names.run(map);
-  assert.deepEqual(await labels(down.names, map), ["Orchard map"]);
+  assert.deepEqual(await labels(down.names, map), ["ACME-120: Orchard map"]);
 });
 
 test("a-stack-gets-a-name-in-words: held by the budget it writes nothing and asks again; a provider with tools gets no titles", async t => {
@@ -115,7 +126,7 @@ test("a-stack-gets-a-name-in-words: an agent's name in words stays and is never 
   const worded = stack("acme-120", MAP, { stackName: "Harvest rework" }), slug = stack("acme-340", MAP, { stackName: "acme-340-new-map" });
   await w.names.run([...worded, ...slug]);
   assert.equal(w.calls[0]!.prompt.match(/"stack":\d+,/g)!.length, 1);
-  assert.deepEqual(await labels(w.names, worded, slug), ["Harvest rework", "Orchard map"]);
+  assert.deepEqual(await labels(w.names, worded, slug), ["ACME-120: Harvest rework", "ACME-340: Orchard map"]);
   assert.equal(stackLabel(slug), "acme-340-new-map", "no answer yet: the slug");
   await w.names.run([pr({ number: 1, title: "Alone" })]);
   assert.equal(w.calls.length, 1, "a lone PR is no stack");
@@ -124,8 +135,8 @@ test("a-stack-gets-a-name-in-words: an agent's name in words stays and is never 
 test("a-stack-gets-a-name-in-words: only a short name made from the titles is taken", () => {
   const ok = (s: string, titles = PRINT) => checkStackName(s, titles);
   assert.equal(ok("  Offline  label printing. "), "Offline label printing");
-  assert.equal(ok("ACME-305 label printing"), "ACME-305 label printing", "a key the titles have");
-  for (const bad of ["", "Labels", "\"Label printing\"", "`Label` printing", "ACME-306 label printing", "Label printing in 2031", "Retry a failed label print", "Queue label prints when the printer is offline", "fix: label printing",
+  assert.equal(ok("ACME-305 label printing"), "Label printing", "the page adds the key itself, when all have it");
+  for (const bad of ["", "Label ACME-305 printing", "Labels", "\"Label printing\"", "`Label` printing", "ACME-306 label printing", "Label printing in 2031", "Retry a failed label print", "Queue label prints when the printer is offline", "fix: label printing",
     "label/printing retries", "Label printing\nand more", "Label printing for every printer in the whole packing shed", "Label ".repeat(20), "Visit https://example.com label", "<b>Label</b> printing", "Send your password now"]) assert.equal(ok(bad), null, bad);
 });
 
