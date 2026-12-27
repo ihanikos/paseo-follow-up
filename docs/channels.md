@@ -269,7 +269,7 @@ Your-questions request (`via: "assistant"`), and its message follows one contrac
   request keeps it as `origin` (`{ channel: "slack", thread }`, or null for Paseo). Only with several Slack threads
   open does the Assistant name one (`send_to_agent`'s `thread`), and it must be one a recent message came from.
 - **How it settles.** Like any question: `context_reply`, `note_question` (it matches the open request), or the
-  turn's end (the agent's last message). Your questions lists it too, with where it was asked.
+  turn's end (the agent's last message; `a-turn-answers-only-what-it-had`). Your questions lists it too, with where it was asked.
 - **Not a request.** The Assistant's own task forwards from Paseo and `reply_to_ask` (the developer answering that
   agent's own ask) stay plain forwards: no request, no Your-questions row. An agent
   that can't answer with `context_reply` (no tracked workspace's main agent or contributor) gets a plain forward,

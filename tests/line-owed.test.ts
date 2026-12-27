@@ -42,7 +42,7 @@ async function fixture(t: any, over: Partial<LineOwedOptions> = {}, directory?: 
     take: async (m: OwedMessage) => { await owed.took(m); if (!f.away) f.items.set(m.key, { state: "waiting", reason: null, leftAt: null, behind: false, to: null }); },
     /** The queue says it reached the chat; an idle Assistant starts its turn. */
     reach: async (key: string, o: Partial<OwedItem> = {}) => { f.items.set(key, { state: "sent", reason: null, leftAt: f.now, behind: false, to: f.agent, ...o }); f.turn ??= { at: f.now }; await look(); },
-    end: async (kind: OwedTurnEnd["kind"], why: string | null = null) => { const startedAt = f.turn?.at ?? null; f.turn = null; await owed.turnEnded({ agent: f.agent!, startedAt, endedAt: f.now, kind, why, provider: "claude" }); },
+    end: async (kind: OwedTurnEnd["kind"], why: string | null = null, compacted = false) => { const startedAt = f.turn?.at ?? null; f.turn = null; await owed.turnEnded({ agent: f.agent!, startedAt, endedAt: f.now, kind, why, provider: "claude", ...(compacted ? { compacted } : {}) }); },
     /** An earlier turn is told ended while another one runs. */
     stoppedForIt: (startedAt: number) => owed.turnEnded({ agent: f.agent!, startedAt, endedAt: f.now, kind: "canceled", why: null, provider: "claude", forSend: true }),
     spoke: (thread: string | null, line: "slack" | "telegram" = "slack", chat = "D1") => owed.spoke(line, chat, thread),
@@ -221,6 +221,15 @@ test("busy with something else: once per turn that the message is next; its own 
   await end("completed"); assert.deepEqual(await kept(), []);
   const c = message(3); await take(c); await reach(c.key); await pass(40 * MIN);
   assert.equal(f.said.length, 1);
+});
+
+test("a message that joined a turn that only compacted still waits for its answer", async t => {
+  const { f, message, take, reach, end, kept, pass } = await fixture(t);
+  f.turn = { at: START - MIN };
+  const m = message(1); await take(m); await reach(m.key); await pass(1_000);
+  await end("completed", null, true); assert.deepEqual(await kept(), [m.key]);
+  f.turn = { at: f.now + 5 }; await pass(1_000); await end("completed");
+  assert.deepEqual(await kept(), []);
 });
 
 test("a message Paseo queued behind the running turn isn't answered by that turn's end", async t => {

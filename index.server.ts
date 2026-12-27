@@ -181,13 +181,13 @@ import { BriefTimeline } from "./server/brief-timeline";
 import { DailyMessages, DailyMessageStore, DayTimeline, type MessageGround } from "./server/daily-message";
 import { ASK_CANDIDATES_MAX, DAY_CARD_KIND, DAY_CARD_VERSION, askReplySchema, chatLabel, daySignal, liveDay, sourceErrorLine, withNeeds } from "./shared/daily-message";
 import { sinceBlock } from "./shared/brief-since";
-import { zoned } from "./shared/linear-queue";
+import { current as currentSweep, queueIssues, zoned } from "./shared/linear-queue";
 import { daemonDirectory, guardPath } from "./server/inbox-directory";
-import { fileSources } from "./server/inbox-classifier";
+import { compactionOnly, fileSources } from "./server/inbox-classifier";
 import { daemonReopenGap, onBeforeSend, onDaemonConnect, onDaemonReconnect, openConnection, REOPEN_GAP_MS, sharedConnect, type OpeningAgent } from "./server/daemon";
 import { MissedOpens } from "./server/missed-opens";
 import { MessageQueue, undeliveredEntry } from "./server/message-queue";
-import { queueView } from "./shared/queue";
+import { leftAt, queueView } from "./shared/queue";
 import { copyFile, readFile, rename, stat } from "node:fs/promises";
 import { HistoryCache } from "./server/history-cache";
 import { Governor } from "./server/governor";
@@ -1090,7 +1090,7 @@ export default function contribute(host: PluginServerContext) {
       // A More context ask rides the queue under its request id: the send's settle is its delivery, a send that can't
       // happen fails it (context-never-blocks-the-deck: the card comes back either way).
       if (item.messageId?.startsWith("ctx-")) {
-        if (item.state === "sent") await contextRequests.delivered(item.messageId, item.settledAt ?? new Date().toISOString());
+        if (item.state === "sent") await contextRequests.delivered(item.messageId, leftAt(item) ?? new Date().toISOString());
         else if (item.state === "cancelled" || item.state === "failed" && item.gone) await contextRequests.fail(item.messageId, item.reason ?? "The ask couldn't reach the agent.");
       }
       // A note from Catch up rides the queue the same way (catch-up-says-what-it-sent): sent, or failed for good.
@@ -1456,7 +1456,7 @@ export default function contribute(host: PluginServerContext) {
       await answersChanged().catch(() => undefined); // first: what is open now is known before any of it settles
       await contextRequests.reconcile(r => {
         const item = queue.get(`message:${r.askedOf}:${r.id}`);
-        return { sent: item?.state === "sent" ? item.settledAt ?? null : null, failed: item?.state === "cancelled" || item?.state === "failed" && item.gone ? item.reason ?? "The ask couldn't reach the agent." : null,
+        return { sent: item?.state === "sent" ? leftAt(item) : null, failed: item?.state === "cancelled" || item?.state === "failed" && item.gone ? item.reason ?? "The ask couldn't reach the agent." : null,
           idle: rows ? status.get(r.askedOf!) !== "running" : false };
       });
     })().catch(error => console.warn(`[follow-up] couldn't re-check open context asks: ${error instanceof Error ? error.message : String(error)}`));
@@ -2939,7 +2939,7 @@ export default function contribute(host: PluginServerContext) {
   let prInboxMade: Promise<import("./server/pr-inbox").PrInbox> | null = null;
   let avatarsMade: Promise<import("./server/avatars").Avatars> | null = null;
   // The page's read marks and sections land their last write at stop (made only once the page was used).
-  const prInboxFile = { flush: async () => { await (await prInboxMade)?.flush(); await (await prReviewsMade)?.flush(); } };
+  const prInboxFile = { flush: async () => { await (await prInboxMade)?.flush(); await (await prReviewsMade)?.close(); } };
   // The screenshot harness's fake GitHub (FOLLOW_UP_GITHUB_API on loopback only) serves the signed description images
   // too, at /_signed/<host>/<path>, so the pane's thumbnails and the review's boxes render (docs/testing.md); a real host
   // fetches GitHub's signed link as always.
@@ -2955,13 +2955,14 @@ export default function contribute(host: PluginServerContext) {
   const prInbox = () => prInboxMade ??= import("./server/pr-inbox").then(({ PrInbox }) => prInboxKept = new PrInbox({
     dir: directory, api: githubApi(), repoApi: githubApi(), on: () => gate("prs:read"), fetchImage: harnessImages(),
     // Unsent review comments (invariant 385): read only once the page reads, from the drafts file.
-    reviews: { counts: async () => (await prReviews()).counts(), prune: async closed => (await prReviews()).prune(closed) },
+    reviews: { counts: async () => (await prReviews()).counts(), prune: async closed => (await prReviews()).prune(closed), pending: async () => (await prReviews()).held.pending() },
     // GitHub is listed while signed in. Never waits on gh (an-ack-never-waits-on-the-disk): the last-known answer,
     // unknown reads listable (invariant 7), and a first check starts in the background. A host with neither GitHub nor
     // a GitLab host isn't offered the page.
     reviewComments: repo => prWorkflow.reviewComments(repo),
     // The pane's Linked reads linked.json as it is (invariant 376): no Linear read of its own.
     linkedFile: () => linkedStore.read(),
+    linearQueue: async () => linearQueue ? queueIssues(currentSweep(await linearQueue.read())) : [],
     listable: () => { githubSetup().current().catch(() => undefined); return githubSetup().off() === null; },
     // Invariant 347: the GitLab hosts the developer works on are those of the repositories Follow-up follows (tracked
     // PRs and workspaces). The reader loads on the first list (invariant 335), so a GitHub-only host never loads it.
@@ -3073,6 +3074,13 @@ export default function contribute(host: PluginServerContext) {
       // host), loaded on the first GitLab review only (invariant 335).
       gitlab: () => gitlabReviewMade ??= Promise.all([import("./server/gitlab-review"), github.gitlabWriter()]).then(([m, lab]) => new m.GitlabReview(lab)) });
   });
+  // Reviews held for Undo by the worker before this one (`a-held-review-goes-once`): sent, or asked GitHub about, without
+  // the page being opened. Nothing loads while none is waiting.
+  void ready.then(async () => {
+    if (stopped || loadError) return;
+    const held = await readFile(join(directory, "pr-review-held.json"), "utf8").catch(() => "");
+    if (/"state":"(held|sending)"/.test(held) && !stopped) { await prInbox(); await (await prReviews()).held.start(); }
+  }).catch(() => undefined);
   let gitlabReviewMade: Promise<import("./server/gitlab-review").GitlabReview> | null = null;
   let prInboxKept: import("./server/pr-inbox").PrInbox | null = null;
   let issueTriageMade: Promise<import("./server/issue-triage").IssueTriage> | null = null;
@@ -5459,18 +5467,21 @@ export default function contribute(host: PluginServerContext) {
       // This turn goes on, so nothing failed: no hold, no stopped recovery, and an ask still waits for its answer.
       if (endsOnStoppedPrompt(event.outcome)) { gateway.markDirty(event.agent.id); return; }
       if (owedKept && event.agent.id === (await overseer?.state().catch(() => null))?.agentId)
-        void owedKept.turnEnded({ agent: event.agent.id, startedAt, endedAt, kind: event.outcome.kind, why: event.outcome.kind === "failed" ? event.outcome.error.message : null, provider: event.agent.provider ?? null,
-          forSend: event.outcome.kind === "canceled" && ourSendCanceled(queue.lastSendTo(event.agent.id), endedAt, startedAt) });
+        void (async kept => kept.turnEnded({ agent: event.agent.id, startedAt, endedAt, kind: event.outcome.kind, why: event.outcome.kind === "failed" ? event.outcome.error.message : null, provider: event.agent.provider ?? null,
+          forSend: event.outcome.kind === "canceled" && ourSendCanceled(queue.lastSendTo(event.agent.id), endedAt, startedAt),
+          // Last, so everything above is as it was when the turn ended. The read is the one the handlers below share.
+          compacted: event.outcome.kind === "completed" && await inboxDirectory.turnItems!(event.agent.id, event.turnId ?? null).then(compactionOnly, () => false) }))(owedKept);
+      const turnRead = () => inboxDirectory.turnItems!(event.agent.id, event.turnId ?? null);
       const interruption = event.outcome.kind === "canceled" || event.outcome.kind === "failed" ? { turnId: event.turnId, at: new Date().toISOString(), kind: event.outcome.kind } : null;
       const assigned = (await store.snapshot()).workspaces.find(w => w.enable_tracking && w.batches.some(b => b.recipientAgentId === event.agent.id && b.tasks.every(t => t.kind === "inventory") && ["sending", "sent", "uncertain"].includes(b.state)));
       if (assigned) {
         const guarded = interruption && await sessionGuardOwnsInterruption(event.agent.id, interruption).catch(() => false);
         if (["canceled", "failed"].includes(event.outcome.kind) && !guarded) await store.mutateWorkspace(assigned.id, w => { const b = w.batches.find(b => b.recipientAgentId === event.agent.id && ["sending", "sent", "uncertain"].includes(b.state)); if (b) { b.state = "blocked"; b.result = b.acknowledgmentError ? `Recovery acknowledgment was refused: ${b.acknowledgmentError.error}` : "Recovery stopped or failed. Check its agent before retrying."; } });
-        void engine.nudge(assigned.id); await contextRequests.turnEnded(event.agent.id, null); return;
+        void engine.nudge(assigned.id); await contextRequests.turnEnded(event.agent.id, turnRead, startedAt).catch(() => undefined); return;
       }
       // a-repair-goes-to-the-prs-agent: what a task's agent opened, from this turn's one read (a helper is in no workspace of ours).
-      await noteOpened(store, event.agent.id, () => inboxDirectory.turnItems!(event.agent.id, event.turnId ?? null)).catch(() => undefined);
-      if (!agentTrackedWorkspace(await store.snapshot(), event.agent.id)) { await contextRequests.turnEnded(event.agent.id, null); return; }
+      await noteOpened(store, event.agent.id, turnRead).catch(() => undefined);
+      if (!agentTrackedWorkspace(await store.snapshot(), event.agent.id)) { await contextRequests.turnEnded(event.agent.id, turnRead, startedAt).catch(() => undefined); return; }
       // Since Paseo 0.13 the lifecycle payload deliberately contains no history.
       // Read the ended turn through the plugin-owned API, outside the state lock: one read from the agent's cursor,
       // shared with the inbox's handler and with discovery, which the read is kept for (a-turn-s-timeline-is-read-once).
@@ -5492,12 +5503,12 @@ export default function contribute(host: PluginServerContext) {
       // asked for) counts as use; Follow-up's repair, recovery and bookkeeping turns never do.
       if (ownTurn(items)) await noteInUse(event.agent.id).catch(() => undefined);
       // An outside run's ask the agent was answered on: re-read its run, and an answer it still shows open comes back once.
-      await engine.outsideTurnEnded(event.agent.id).catch(() => undefined);
+      await engine.outsideTurnEnded(event.agent.id, !!items && compactionOnly(items)).catch(() => undefined);
       // A provider without the hook: the Stop hook's checks, from this same read (an-agent-on-any-provider-gets-follow-up).
       await turnEnd.turnEnded(event.agent, event.outcome, event.turnId ?? null, items).catch(() => undefined);
       // Your questions' turn-end capture, from this same read (any provider): an ask this turn answered without
       // context_reply takes the agent's last message after it as its answer (null items: "answered in its chat").
-      await contextRequests.turnEnded(event.agent.id, items).catch(() => undefined);
+      await contextRequests.turnEnded(event.agent.id, items, startedAt).catch(() => undefined);
     }),
     server.on("workspace.archived", async event => { await ready; if (!loadError && !stopped) void tidySecrets(event.workspace.id); if (!loadError && !stopped) await store.mutate(state => { const w = state.workspaces.find(w => w.id === event.workspace.id); if (w) w.archived = true; }); }),
   ];
@@ -5515,7 +5526,7 @@ export default function contribute(host: PluginServerContext) {
     gateway.directory.onAgentsChanged = () => {};
     gateway.directory.onWorkspacesRead = () => {}; workspaceStates.stop();
     clearInterval(reviewTimer); archiveReview.stop();
-    stopped = true; signInMade?.stop(); wait.close(); updater.stop(); pluginMove.stop(); governor.stop(); if (timer) clearTimeout(timer); if (aboutTimer) clearTimeout(aboutTimer); if (linkedTimer) clearTimeout(linkedTimer); if (titleTimer) clearTimeout(titleTimer); if (reportTimer) clearTimeout(reportTimer); aiJobs.stop(); inboundKept?.stop(); relayKept?.stop(); answersKept?.stop(); bundleKept?.stop(); owedKept?.stop(); void telegram.stop(); void slackKept?.stop(); slackInboundKept?.stop(); slackRelayKept?.stop(); slackVoicePool?.close(); voicePoolKept?.close(); dispatcher.stop(); ranker = null; if (inboxTimer) clearTimeout(inboxTimer); inbox.stop(); fullConversations.stop(); queue.stop(); rpcTiming.stop(); if (hookTimer) clearInterval(hookTimer); clearInterval(ghCommandsTimer); if (dueTimer) clearInterval(dueTimer); if (prsWarmTimer) clearTimeout(prsWarmTimer); memoryWatch?.stop(); displayOff?.(); usageWatch?.close(); removers.forEach(remove => remove());
+    stopped = true; void prReviewsMade?.then(r => r.held.stop(), () => undefined); signInMade?.stop(); wait.close(); updater.stop(); pluginMove.stop(); governor.stop(); if (timer) clearTimeout(timer); if (aboutTimer) clearTimeout(aboutTimer); if (linkedTimer) clearTimeout(linkedTimer); if (titleTimer) clearTimeout(titleTimer); if (reportTimer) clearTimeout(reportTimer); aiJobs.stop(); inboundKept?.stop(); relayKept?.stop(); answersKept?.stop(); bundleKept?.stop(); owedKept?.stop(); void telegram.stop(); void slackKept?.stop(); slackInboundKept?.stop(); slackRelayKept?.stop(); slackVoicePool?.close(); voicePoolKept?.close(); dispatcher.stop(); ranker = null; if (inboxTimer) clearTimeout(inboxTimer); inbox.stop(); fullConversations.stop(); queue.stop(); rpcTiming.stop(); if (hookTimer) clearInterval(hookTimer); clearInterval(ghCommandsTimer); if (dueTimer) clearInterval(dueTimer); if (prsWarmTimer) clearTimeout(prsWarmTimer); memoryWatch?.stop(); displayOff?.(); usageWatch?.close(); removers.forEach(remove => remove());
     // One deadline for every wait (worker-stop-never-waits-on-a-stuck-pass, server/teardown.ts): start-up and the work
     // in flight may be stuck on a daemon or CLI that never answers. Work that ends inside the deadline is saved; what
     // outlives it can't write, because the store closes before the lock is released. Nothing is awaited before

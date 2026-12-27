@@ -1,3 +1,4 @@
+import { useFirstWidth } from "./first-width";
 import { sendToAgent } from "../shared/send-behavior";
 import { workspaceKey } from "./keys";
 import { usePrLink } from "./pr-link";
@@ -772,6 +773,7 @@ function Reader(props: ReaderProps) {
   // The reader's content width, measured: whether a card's reply box fits beside it (invariant 301).
   // Steady (invariant 834): the card-and-context row comes and goes by this width, inside the reader's scroll view.
   const [readerW, setReaderW] = useSteadyWidth(0);
+  const readerBox = useFirstWidth(readerW, setReaderW);
   // The Overview's goal (two lines until Read all) and its grouped rows, opened in place.
   const [goalOpen, setGoalOpen] = useState(false);
   // A queued fix and why it waits (invariant 295): Home's Sending answer, the governor's hold included.
@@ -998,7 +1000,7 @@ function Reader(props: ReaderProps) {
           up's card (dismissing-anything-in-needs-you-sends-the-agent-nothing). */}
       {/* Wide screens (invariant 301): a question takes its columns (shared/question-layout.ts), a card reads up to
           READER_CARD_MAX, and running text keeps READER_TEXT_MAX. */}
-      <DismissReveal.Provider value="always"><View onLayout={e => setReaderW(e.nativeEvent.layout.width)} style={{ width: "100%", maxWidth: open.kind === "overview" ? undefined : open.kind === "card" ? READER_CARD_MAX + 28 + CONTEXT_MAX : wide && open.kind === "need" && open.item.kind === "question" ? QUESTION_ROW_MAX : READER_TEXT_MAX }}>{body}</View></DismissReveal.Provider>
+      <DismissReveal.Provider value="always"><View ref={readerBox} onLayout={e => setReaderW(e.nativeEvent.layout.width)} style={{ width: "100%", maxWidth: open.kind === "overview" ? undefined : open.kind === "card" ? READER_CARD_MAX + 28 + CONTEXT_MAX : wide && open.kind === "need" && open.item.kind === "question" ? QUESTION_ROW_MAX : READER_TEXT_MAX }}>{body}</View></DismissReveal.Provider>
     </ScrollView>
   </View>;
 }
@@ -1459,6 +1461,7 @@ function Board(p: BoardProps) {
   const c = theme.colors;
   // Steady (invariant 834): the board's columns come from this width, inside the reader's scroll view.
   const [bw, setBw] = useSteadyWidth(0);
+  const box = useFirstWidth(bw, setBw);
   const beside = place === "panel";
   const asks = readerAsks(index.rows);
   // No chat in the side panel (invariant 348): the agent's own chat is open beside it, so the board never draws one.
@@ -1510,7 +1513,7 @@ function Board(p: BoardProps) {
   const [col0 = []] = layout.columns;
   const big: BoardTile[] = col0.filter(k => k === "needs" || k === "agent");
   const many = layout.columns.length > 1;
-  return <View testID="follow-up-overview" onLayout={e => setBw(e.nativeEvent.layout.width)} style={{ gap, opacity: bw ? 1 : 0 }}>
+  return <View ref={box} testID="follow-up-overview" onLayout={e => setBw(e.nativeEvent.layout.width)} style={{ gap, opacity: bw ? 1 : 0 }}>
     <BoardBand {...p} asks={asks.length} />
     {layout.paired ? <>
         {big.map(draw)}

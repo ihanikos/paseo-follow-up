@@ -1,4 +1,5 @@
-import { openOwnerRepair, withOwner } from "../shared/owner-repairs";
+import { nextOwner, openOwnerRepair, withOwner } from "../shared/owner-repairs";
+import { ownerName } from "../shared/owner-line";
 import { finishedTask, recordedSettled } from "../shared/finished";
 import { BATCH_PREFIX, RECOVERY_TITLE } from "../shared/legacy";
 import { createHash } from "node:crypto";
@@ -13,7 +14,7 @@ import { reportLine } from "./report-local";
 import { stackRoot } from "../shared/pr-actions";
 import { reachedDependency } from "../shared/task-due";
 import { isWorkspaceRoot, type WorkspaceAgent } from "./workspace-agent";
-import { addedChecks, conditionId, inProgressHolds, isCapped, mergedParent, personHeld, personPart, QUEUE_TASK, queueRetrying, queueSameProblem, sendDecision, repairable, reviewAsks, taskUpdate, threadsToFix } from "../shared/send-decision";
+import { addedChecks, conditionId, inProgressHolds, isCapped, mergedParent, personHeld, personPart, QUEUE_TASK, queueRetrying, queueSameProblem, queueSent, sendDecision, repairable, reviewAsks, taskUpdate, threadsToFix } from "../shared/send-decision";
 import { prQueueState, queueProblem, queueStuck } from "../shared/merge-queue";
 import { FIX_ONLY_LINE, type ReviewComments } from "../shared/pr-workflow";
 import { fullRefOf } from "../shared/forge";
@@ -35,24 +36,30 @@ export function tasksFor(w: Workspace, now = Date.now(), wording: TaskWording = 
   return tasks.filter(t => !theirs.has(conditionId(t)));
 }
 /**
- * Who repairs a PR its merge queue can't land, for the words that tell a waiting agent so (invariant 1225): the main agent
- * of the workspace that repairs the PR (a coordinator's own, else this one), while it has the repair or gets it by itself.
+ * Who repairs a PR its merge queue can't land, for the words that tell a waiting agent so (invariant 1225): the PR's own
+ * agent, else the main agent of the workspace that repairs the PR (a coordinator's own, else this one), while it has the
+ * repair or gets it by itself.
  * Null: it is `agentId` itself, or nobody gets one until the developer does something (Auto-send off, a hold, tried once).
  */
 export function queueRepairer(workspaces: readonly Workspace[], w: Workspace, prKey: string, agentId: string, now: number): string | null {
   const route = w.prRoutes?.[prKey], home = route ? workspaces.find(x => x.id === route.workspaceId) : w;
-  if (!home || home.mainAgentId === agentId) return null;
+  if (!home) return null;
   const key = `${QUEUE_TASK}${home.prs.find(p => p.key.toLowerCase() === prKey.toLowerCase())?.key ?? prKey}`;
-  const who = route ? route.title ?? "Its coordinator" : "The main agent";
+  const main = home.mainAgentId === agentId ? null : route ? route.title ?? "Its coordinator" : "The main agent";
+  const own = (id: string, title: string | null) => id === agentId ? null : ownerName({ title }).replace(/^the/, "The");
+  const has = home.ownerRepairs?.find(r => openOwnerRepair(r) && r.tasks.some(t => t.key === key));
+  if (has) return own(has.agentId, has.title);
   const mine = home.batches.filter(b => b.tasks.some(t => t.key === key));
-  if (mine.some(b => ["sending", "sent", "uncertain"].includes(b.state) || inProgressHolds(home, b, now))) return who;
-  const task = openTasks(home, now).find(t => t.key === key);
+  if (mine.some(b => ["sending", "sent", "uncertain"].includes(b.state) || inProgressHolds(home, b, now))) return main;
+  const open = openTasks(home, now), task = open.find(t => t.key === key);
   if (!task) return null;
-  if (queueRetrying(home, task, now)) return who;
+  const tried = queueSent(home, task.target)?.owner;
+  if (queueRetrying(home, task, now)) return tried ? own(tried.agentId, tried.title) : main;
   if (home.manualTasks?.includes(key) || isCapped(home, task) || personHeld(home, task)) return null;
-  // Not in a message yet (its PR's own agent is still on another repair there): judged as the message it will be in.
-  const batch = mine.find(b => b.state === "pending") ?? { id: "", messageId: "", state: "pending", tasks: [task], createdAt: new Date(now).toISOString(), sentAt: null, settledAt: null, recipientAgentId: null, attempts: 0 } as unknown as Workspace["batches"][number];
-  return sendDecision(home, now, { batch }).waitingOn === "you" ? null : who;
+  // Not in a message yet: judged as the message it will be in.
+  const pending = mine.find(b => b.state === "pending"), next = pending ? null : nextOwner(home, open, task);
+  const batch = pending ?? { id: "", messageId: "", state: "pending", tasks: [task], createdAt: new Date(now).toISOString(), sentAt: null, settledAt: null, recipientAgentId: null, attempts: 0 } as unknown as Workspace["batches"][number];
+  return sendDecision(home, now, { batch }).waitingOn === "you" ? null : next ? own(next, home.ownerRepairs?.findLast(r => r.agentId === next)?.title ?? null) : main;
 }
 /** Every open task of the workspace, whoever has it. */
 export function openTasks(w: Workspace, now = Date.now(), wording: TaskWording = {}): Task[] {

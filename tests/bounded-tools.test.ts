@@ -98,7 +98,7 @@ test("list_prs include_closed: open PRs whole, merged ones the newest few and a 
 });
 
 test("inbox_list: flagged, running and your own rows whole; quiet rows the newest few and a count", async () => {
-  const needs = { reasons: [{ kind: "decision", text: "Pick the retry policy" }], seq: 1, at: iso(0) };
+  const needs = { reasons: [{ reason: "error", at: iso(0), detail: "The turn failed", dedupeKey: "error" }], since: iso(0) };
   const rows = Array.from({ length: 300 }, (_, i) => ({ agentId: `a${i}`, workspaceId: null, title: `Agent ${i} on the invoice retries`, workspaceTitle: `Invoice retries ${i}`, multiRoot: false,
     status: i < 5 ? "running" : "idle", delegatedFrom: null, resumesAt: null, lastActivityAt: iso(i), needs: i >= 5 && i < 10 ? needs : null, snooze: null, signedOffAt: null, undoable: false, enable_finish_flags: true } as unknown as InboxRow));
   const a = agent({ version: 1, workspaces: [] } as State, { rows });

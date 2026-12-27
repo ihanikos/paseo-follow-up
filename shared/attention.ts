@@ -4,7 +4,7 @@ import { dateText } from "./kept-intl";
 export { mergeQueued } from "./pr-status";
 import { sendItems } from "./send-words";
 import { githubOffLine } from "./github-setup";
-import { ownerLine } from "./owner-line";
+import { openOwnerRepair, ownerLine } from "./owner-line";
 import { batchView, doneCheckLine, FINISH_LINE, perSnapshot, stuckLine, unconfirmedRefs } from "./status";
 import { deliveryStatus } from "./queue";
 import { sentence } from "./errors";
@@ -619,17 +619,17 @@ function computeAllNeeds(w: Workspace, now: number): NeedItem[] {
 }
 
 /**
- * The workspace's agent is on what the merge queue says about this PR (invariant 1235): its message is on the way or
- * with the agent, or the queue still has its time to try the fix. Not while the message waits for the developer, nor
+ * An agent is on what the merge queue says about this PR (invariant 1235), the main one or the PR's own: its message is
+ * on the way or with the agent, or the queue still has its time to try the fix. Not while the message waits for the developer, nor
  * once a fix didn't help: then the PR is the developer's.
  */
 export function queueFixing(w: Workspace, key: string, now = Date.now()): boolean {
   const id = `${QUEUE_TASK}${key}`;
   if (!w.enable_tracking || w.archived || w.heldTasks?.some(h => h.task.key === id)) return false;
+  if (w.ownerRepairs?.some(r => openOwnerRepair(r) && r.tasks.some(t => t.key === id))) return true;
   const batch = w.batches.findLast(b => b.tasks.some(t => t.key === id) && b.state !== "cancelled");
-  if (!batch) return false;
-  if (batch.state === "pending") return !w.hold && !w.goneAgent && !allNeeds(w, now).some(i => i.kind === "send" && i.batchId === batch.id);
-  return ["sending", "sent"].includes(batch.state) || queueRetrying(w, batch.tasks.find(t => t.key === id)!, now);
+  if (batch?.state === "pending") return !w.hold && !w.goneAgent && !allNeeds(w, now).some(i => i.kind === "send" && i.batchId === batch.id);
+  return !!batch && ["sending", "sent"].includes(batch.state) || queueRetrying(w, { key: id, target: key }, now);
 }
 /** Already in a label queue: the PRs above it join on their own, so it never holds their merge (invariant 1234). */
 const queuedBelow = (p: Pr): boolean => labelQueue(prQueue(p.snapshot)) && inQueue(prQueueState(p));

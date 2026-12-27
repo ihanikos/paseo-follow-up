@@ -753,7 +753,7 @@ export type FlagFate = "show" | "drop" | "older";
  * - older: the agent is closed and nothing new came for 3 days; Home folds it into Older, and it comes back the
  *   moment the agent runs again or a new flag comes;
  * - show: everything else, including every running or idle agent's ask.
- * Never stored: the flag and its brief stay, so `inbox_list` still lists them. Dropping a row never hides a workspace
+ * Never stored: the flag and its brief stay, so `inbox_list` still lists them (quiet). Dropping a row never hides a workspace
  * item (an open question, a task): Home shows the workspace's own row for those.
  */
 export function flagFate(row: Pick<InboxRow, "status" | "needs" | "brief" | "workspaceId" | "workspaceTitle">, now: number, archivedWorkspace = false): FlagFate {
