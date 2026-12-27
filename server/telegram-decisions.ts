@@ -83,7 +83,7 @@ type Open<C> = {
    * Under a message of the Assistant's (`put`): that message's key, the same on each decision it asks, in order.
    * `text` is then its words (and what they point at) alone, and `outcome` the line that says how this one ended.
    */
-  put?: string; title?: string; recommend?: string | null; outcome?: string; closed?: true;
+  put?: string; /** A card that came back (`forward`'s `again`). */ again?: string; title?: string; recommend?: string | null; outcome?: string; closed?: true;
   /** The message couldn't be rewritten when this one ended: a press tries again. */
   unsaid?: true;
 };
@@ -151,9 +151,9 @@ export class TelegramDecisions<C extends number | string = number> {
   private readonly line: string;
   constructor(private readonly o: DecisionsOptions<NoInfer<C>>) { this.now = o.now ?? Date.now; this.text = o.text ?? botText; this.line = o.channel ?? "telegram"; }
 
-  /** One message per question (the key), with a button per option. False: it doesn't go (settled, there already, or filtered). Throws when it can't go now; tried again, it goes once. */
-  forward(route: DecisionRoute<C>, agentId: string, workspaceId: string, q: DecisionQuestion): Promise<boolean> {
-    return this.post(route, agentId, workspaceId, q, false).then(r => r === "sent");
+  /** One message per question (the key), and one more each time a closed card came back (`again` tells the times apart), with a button per option. False: it doesn't go (settled, there already, or filtered). Throws when it can't go now; tried again, it goes once. */
+  forward(route: DecisionRoute<C>, agentId: string, workspaceId: string, q: DecisionQuestion, again?: string): Promise<boolean> {
+    return this.post(route, agentId, workspaceId, q, false, again).then(r => r === "sent");
   }
   /**
    * The same because the Assistant is still out (still-out-after-ten-minutes-it-goes-straight), and saying so. "nothing":
@@ -162,7 +162,7 @@ export class TelegramDecisions<C extends number | string = number> {
    * again, it goes once.
    */
   straight(route: DecisionRoute<C>, agentId: string, workspaceId: string, q: DecisionQuestion): Promise<Went> { return this.post(route, agentId, workspaceId, q, true); }
-  private post(route: DecisionRoute<C>, agentId: string, workspaceId: string, q: DecisionQuestion, marked: boolean): Promise<Went> {
+  private post(route: DecisionRoute<C>, agentId: string, workspaceId: string, q: DecisionQuestion, marked: boolean, again?: string): Promise<Went> {
     return this.locked(async () => {
       const s = await this.read();
       const here = s.open.filter(x => x.workspaceId === workspaceId && x.questionId === q.id);
@@ -170,9 +170,9 @@ export class TelegramDecisions<C extends number | string = number> {
       // Straight: what counts is this bot's, as in `put`. Open under the one the line had before, nobody sees it here.
       const seen = marked ? here.filter(x => x.bot === route.bot) : [];
       if (seen.some(x => !x.put && x.settled === null)) return "sent";
-      if (here.length || q.answer || q.closed) return marked && !seen.length && !q.answer && !q.closed ? "refused" : "nothing";
+      if ((again ? here.some(x => x.again === again) : here.length) || q.answer || q.closed) return marked && !seen.length && !q.answer && !q.closed ? "refused" : "nothing";
       const options = optionsOf(q);
-      const key = `decision:${workspaceId}:${q.id}`;
+      const key = `decision:${workspaceId}:${q.id}${again ? `:${again}` : ""}`;
       const token = this.o.token?.() ?? handle(key, workspaceId, q.id);
       const album = await this.album(workspaceId, q);
       const cards = [...await this.unsent(workspaceId, q), ...album.left, ...await this.copy(route, q, `${key}:text`, agentId)];
@@ -184,7 +184,7 @@ export class TelegramDecisions<C extends number | string = number> {
       const buttons = options.map(o => [{ text: this.button(o, q.recommend), data: `qa:${token}:${o.letter}` }]);
       const messageId = await this.withAlbum(album.pictures, with_ => this.o.send(route, text, key, agentId, buttons, with_));
       if (messageId === null) return "refused";
-      await this.keep(s, [{ token, chatId: route.chatId, bot: route.bot, messageId, ...(this.o.threadOf ? { thread: this.o.threadOf(route, messageId) } : {}), workspaceId, questionId: q.id, agentId, text, options, at: this.now(), settled: null }]);
+      await this.keep(s, [{ token, chatId: route.chatId, bot: route.bot, messageId, ...(this.o.threadOf ? { thread: this.o.threadOf(route, messageId) } : {}), workspaceId, questionId: q.id, agentId, text, options, at: this.now(), settled: null, ...(again ? { again } : {}) }]);
       return "sent";
     });
   }

@@ -567,7 +567,7 @@ export default function contribute(host: PluginServerContext) {
   /** Set once Telegram is wired below: a question asked there gets its answer back there (docs/channels.md#answers-come-back). */
   let relayChanged: (() => Promise<void>) | null = null;
   // Whether they belong on a line, and so are on their way to the Assistant (or straight there): nothing else tells of them.
-  let relayDecided: ((agentId: string, workspaceId: string, questions: readonly Question[]) => Promise<boolean>) | null = null;
+  let relayDecided: ((agentId: string, workspaceId: string, questions: readonly Question[], again?: string) => Promise<boolean>) | null = null;
   // The Assistant's side reads first: what a line still owed from before an update is in the file the line's own side settles.
   contextRequests.onChange = () => { feeds.home(); void answersChanged().catch(error => console.warn(`[follow-up] an answer for the Assistant waits: ${String((error as Error)?.message ?? error).slice(0, 200)}`)).then(() => relayChanged?.()).catch(error => telegramLog(`telegram: an answer couldn't go back: ${String((error as Error)?.message ?? error).slice(0, 200)}`)); };
   // an-ack-never-waits-on-the-disk (server/write-behind.ts): these files save behind the reply; one still failing after
@@ -870,8 +870,8 @@ export default function contribute(host: PluginServerContext) {
     return bundleKept;
   });
   /** Agents opened decisions: to the line they were asked for on, else (work the Assistant handed over) a word to the Assistant that points at the card. */
-  const decisionsOpened = async (agentId: string, workspaceId: string, questions: readonly Question[]): Promise<void> => {
-    const taken = await relayDecided?.(agentId, workspaceId, questions).catch(error => { console.warn(`[follow-up] a decision couldn't go to its line: ${String((error as Error)?.message ?? error).slice(0, 200)}`); return false; });
+  const decisionsOpened = async (agentId: string, workspaceId: string, questions: readonly Question[], /** The Assistant's card that came back (server/held-plans.ts). */ again?: string): Promise<void> => {
+    const taken = await relayDecided?.(agentId, workspaceId, questions, again).catch(error => { console.warn(`[follow-up] a decision couldn't go to its line: ${String((error as Error)?.message ?? error).slice(0, 200)}`); return false; });
     if (!taken) await handoffs?.asked(workspaceId, questions).catch(() => undefined);
   };
   const answersChanged = async () => {
@@ -2702,12 +2702,12 @@ export default function contribute(host: PluginServerContext) {
   };
   // decisions-go-through-the-assistant: only what the developer asked for on a line, or every open one with Telegram's
   // questions setting on. The Assistant's own question needs no one to put it in words: it goes as it is.
-  relayDecided = async (agentId, workspaceId, questions) => {
+  relayDecided = async (agentId, workspaceId, questions, again) => {
     if (stopped || !questions.length) return false;
     const at = async (line: ChannelId, route: Promise<BundleRoute | null>) => { const r = await route; return r && { line, route: r }; };
     const to = await at("telegram", telegramAsked(agentId)) ?? await at("slack", slackAsked(agentId)) ?? await handedOverFrom(workspaceId) ?? await at("telegram", telegramOpen());
     if (!to) return false;
-    if (agentId === (await overseer?.state())?.agentId) for (const q of questions) await decisionDirect(to.line, to.route, agentId, workspaceId, q).catch(error => telegramLog(`${to.line}: a decision couldn't go out: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
+    if (agentId === (await overseer?.state())?.agentId) for (const q of questions) await decisionDirect(to.line, to.route, agentId, workspaceId, q, again).catch(error => telegramLog(`${to.line}: a decision couldn't go out: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
     else await (await decisionBundle()).add(questions.map(q => ({ ...to, agentId, workspaceId, questionId: q.id })));
     return true;
   };
@@ -2715,11 +2715,11 @@ export default function contribute(host: PluginServerContext) {
    * A decision on the line itself, with its buttons: the Assistant's own question, or no Assistant to put it in words.
    * Throws when it can't go now. With several people on Telegram and nobody known to have asked, it stays in Needs you.
    */
-  const decisionDirect = async (line: ChannelId, route: BundleRoute, agentId: string, workspaceId: string, q: DecisionRow): Promise<void> => {
-    if (line === "slack") { if (await gate("slack:run")) await (await slackDecisions()).forward(route as { chatId: string; bot: string; replyTo?: string | null }, agentId, workspaceId, q as Question); }
+  const decisionDirect = async (line: ChannelId, route: BundleRoute, agentId: string, workspaceId: string, q: DecisionRow, again?: string): Promise<void> => {
+    if (line === "slack") { if (await gate("slack:run")) await (await slackDecisions()).forward(route as { chatId: string; bot: string; replyTo?: string | null }, agentId, workspaceId, q as Question, again); }
     else if (await telegram.botId() === route.bot) {
       const chatId = (await import("./server/telegram-people")).askersChat(route.chatId, await telegram.chats());
-      if (chatId !== null) await (await telegramDecisions()).forward({ chatId, bot: route.bot, replyTo: route.replyTo as number | null | undefined }, agentId, workspaceId, q as Question);
+      if (chatId !== null) await (await telegramDecisions()).forward({ chatId, bot: route.bot, replyTo: route.replyTo as number | null | undefined }, agentId, workspaceId, q as Question, again);
     }
   };
   /** still-out-after-ten-minutes-it-goes-straight: what a notice for the Assistant carries, to the line itself. Once: the line's keys. */
@@ -3777,7 +3777,7 @@ export default function contribute(host: PluginServerContext) {
     arrived: async d => arrival({ to: d.to, assistant: (await overseer!.state()).agentId, sentAt: Date.parse(d.at), inChat: d.to && d.messageId ? await gateway.arrivedMessage(d.to, d.messageId, d.at, d.messageId) : null,
       turnStart: turnStartedAt.get(d.to ?? "") ?? null, endedTurn: endedTurnStart.get(d.to ?? "") ?? null, inTurn: d.to && turnsSeen.known(d.to) ? turnsSeen.open(d.to) : null }),
     tell: text => { void overseer?.state().then(s => { if (s.agentId) enqueueMessage(s.agentId, text, randomUUID()); }).catch(() => undefined); },
-    asked: questions => { void overseer?.state().then(s => s.agentId ? decisionsOpened(s.agentId, ASSISTANT_KEY, questions) : undefined).catch(() => undefined); },
+    asked: (questions, again) => { void overseer?.state().then(s => s.agentId ? decisionsOpened(s.agentId, ASSISTANT_KEY, questions, again) : undefined).catch(() => undefined); },
     log: line => console.warn(`[follow-up] ${line}`),
   });
   engine.pressed = id => heldPlans.run(id);

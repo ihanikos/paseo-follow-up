@@ -329,7 +329,8 @@ it answers itself, bigger work goes to a new workspace.
       says what started and starts the rest.
     - *Given back:* a start in chat that was refused, failed, or has no record after a restart gives back what it used
       up (`plan.by`): the card opens again through `reopenAsk` with the reason on top, and the Assistant gets a
-      message that says what became of the card. On a card that was answered, only a plan on the option the developer
+      message that says what became of the card. A card that came back goes to Slack or Telegram again, once each time
+      (`forward`'s `again`); its old message there starts nothing. On a card that was answered, only a plan on the option the developer
       picked themselves comes back, as approved; after any other answer it stays used up. A write that fails is tried
       again on the timer. A start the developer cancelled gives nothing back, and the card says they cancelled it (its closing reason too, once every start on it was cancelled). A press that fails has its own new card instead.
     - *The dry run* that equals a plan on an open or approved card gives back that plan's id and names the card. With no

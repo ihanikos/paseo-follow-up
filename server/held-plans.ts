@@ -292,8 +292,8 @@ export type HeldPlansDeps = {
   dispatch: { preview(input: DispatchInput, actor: Actor): Promise<Preview>; dispatch(input: DispatchInput, actor: Actor, checkMs?: number): Promise<Started>; record(id: string): Promise<DispatchRecord | null>; records(): Promise<DispatchRecord[]>; reachable(): Promise<boolean> };
   /** Puts the recorded answer on the message queue (Engine.sendAnswer). */
   send(questionId: string): Promise<void>;
-  /** The worker asked something itself: a start that didn't happen. */
-  asked(questions: readonly Question[]): void;
+  /** The worker asked something itself: a start that didn't happen. `again`: a card that came back, and what tells this time from another. */
+  asked(questions: readonly Question[], again?: string): void;
   /** A message to the Assistant: a start in chat it was told of came to nothing. */
   tell(text: string): void;
   /** What became of a message Paseo held until the Assistant's turn ended (`arrival`). */
@@ -374,7 +374,7 @@ export class HeldPlans {
     const back = await this.used(id) ? await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => giveBackIn(w, id, why)) : [];
     this.inChat.delete(id);
     if (!why || !back.length) return;
-    this.d.asked(back.filter(b => b.opened).map(b => b.q));
+    this.d.asked(back.filter(b => b.opened).map(b => b.q), id);
     this.d.tell(`Follow-up notice: ${[...new Set(back.flatMap(b => b.plans.map(what)))].join(", ")} didn't start: ${why} ${back.map(({ q, plans, opened }) => {
       const approved = plans.filter(p => p.state === "approved").map(p => p.id);
       return approved.length ? `The developer's approval on ${q.id} still stands: to try again, call start_workspace with confirm=true and planId=${approved.join(" or ")}.`
