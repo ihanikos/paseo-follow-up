@@ -1,0 +1,1 @@
+- **Tell the main agent about task updates together** no longer calls a waiting task stuck, and wakes an idle main agent only for finished work. Still a dry run until you turn it on.

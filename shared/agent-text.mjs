@@ -267,7 +267,7 @@ export const mergedRollupLine = keys => `Merged since you last heard: ${keys.sli
 /** the-task-is-the-report: how many updated tasks one text names, and how much of the evidence each line keeps. */
 export const UPDATES_SHOWN = 10;
 const UPDATE_EVIDENCE = 200;
-const UPDATE_STATE = { done: "Done", waived: "Dropped", stuck: "Stuck", waiting: "Waiting", working: "Working", pending: "Not started", blocked: "Waits on the developer" };
+const UPDATE_STATE = { done: "Done", waived: "Dropped", waiting: "Waiting", working: "Working", pending: "Not started", blocked: "Waits on the developer" };
 const oneLine = (text, max) => { const t = String(text ?? "").replace(/\s+/g, " ").trim(); return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t; };
 /** One updated task: its state, title, who updated it and its evidence, cut to one line. */
 export const taskUpdateLine = ({ id, title, state, by, evidence }) => `${UPDATE_STATE[state] ?? state}: ${id} "${oneLine(title, 100)}"${by ? ` (${oneLine(by, 60)})` : ""}${oneLine(evidence, 1) ? `: ${oneLine(evidence, UPDATE_EVIDENCE)}` : ""}`;

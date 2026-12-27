@@ -174,7 +174,7 @@ export const FEATURES = [
   },
   {
     id: "task-updates", label: "Tell the main agent about task updates together", category: "agents", part: "tasks", store: "agents", field: "enable_task_updates", default: true,
-    does: "When another agent updates a task, the main agent hears it in its next turn, one line per task. If it is idle, finished or stuck work reaches it in one message after 10 minutes. Starts in a dry run that only logs what it would say.",
+    does: "When another agent updates a task, the main agent hears it in its next turn, one line per task. If it is idle, finished work reaches it in one message after 10 minutes. Starts in a dry run that only logs what it would say.",
     off: "Off: agents report by message as before, and the main agent hears only how many tasks were finished.",
     tools: [],
     gates: [
