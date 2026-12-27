@@ -1,4 +1,7 @@
 import test from "node:test";
+import { clearDraft, getDraft, setDraft } from "../client/question-draft";
+import { clearPendingAnswer, draftUnsent, failPendingAnswer, setPendingAnswer } from "../client/pending-answers";
+import { questionDraftKey } from "../shared/question-draft";
 import assert from "node:assert/strict";
 import { withoutPlans } from "../server/held-plans";
 import { ASSISTANT_KEY, assistantAsks } from "../shared/model";
@@ -11,7 +14,7 @@ import { heldFixture, NOW } from "./support/held-plans";
 // has the same chips as a workspace's. Invented data only.
 
 const LINE: FitOpts = { charPx: 7.7, chrome: 35, recChrome: 51, gap: 6, maxLabel: 220, floorChars: 24, readPx: 60, readMorePx: 27, lines: 2 };
-const ask = (options: { label: string; consequence?: string; starts?: string }[], more: { question?: string; background?: string } = {}) => ({ ...questionSchema.parse({ id: "Q1", title: "Two are free", question: "Two are free", ...more, recommend: "A", askedBy: "a1", askedAt: new Date(NOW).toISOString(), mode: "work-around",
+const ask = (options: { label: string; consequence?: string; starts?: string }[], more: { question?: string; background?: string; text?: string } = {}) => ({ ...questionSchema.parse({ id: "Q1", title: "Two are free", question: "Two are free", ...more, recommend: "A", askedBy: "a1", askedAt: new Date(NOW).toISOString(), mode: "work-around",
   options: options.map((o, i) => ({ letter: "ABCDEF"[i], label: o.label })) }), options: options.map((o, i) => ({ letter: "ABCDEF"[i]!, ...o })) });
 const START = { label: "Start 1 workspace in acme/app: ACME-12, ACME-14", starts: "1f2e3d4c" };
 const chipsOf = (options: { label: string; starts?: string }[]) => rowChips({ key: "question", agentId: null, workspaceId: "w", questions: [ask(options)] })!.chips;
@@ -46,11 +49,12 @@ test("on a phone the first chip that starts work has the row's width and two lin
 });
 
 test("a chip whose card says more about the start opens the card, however wide the row is", () => {
-  const first = (options: { label: string; consequence?: string; starts?: string }[], more?: { question?: string; background?: string }) => fitChips(rowChips({ key: "question", agentId: null, workspaceId: "w", questions: [ask(options, more)] })!.chips, 1600, LINE)[0]!;
+  const first = (options: { label: string; consequence?: string; starts?: string }[], more?: { question?: string; background?: string; text?: string }) => fitChips(rowChips({ key: "question", agentId: null, workspaceId: "w", questions: [ask(options, more)] })!.chips, 1600, LINE)[0]!;
   const start = [START, { label: "Leave it" }], line = (consequence: string) => [{ ...START, consequence }, { label: "Leave it" }];
   assert.equal(chipActs(first(start)), true);
   assert.equal(chipActs(first(line('ACME-12 already has the workspace "Refunds".'))), false, "a line under its option");
   assert.equal(chipActs(first(start, { background: "With A: It is told, in the Assistant's words: keep the totals." })), false, "what the new agent is told");
+  assert.equal(chipActs(first(start, { text: "Keep the totals as they are." })), false, "a text that would go along unseen");
   assert.equal(chipActs(first(start, { question: "The start in chat failed: no space left.\nTwo are free" })), false, "why the card came back");
   assert.equal(chipActs(first([{ label: "Friday", consequence: "After the release." }, { label: "Monday" }], { background: "Either works." })), true, "an ordinary answer is one press, as before");
 });
@@ -117,4 +121,16 @@ test("pressing a cut chip that starts work opens the card with that option picke
     (m.setDraft as (k: string, d: object) => void)((m.questionDraftKey as (w: string, q: string) => string)("w", "Q1"), { choice: null });
     await act(() => r.unmount());
   }
+});
+
+test("a chip that opens its card keeps what an answer that wasn't sent said, and never writes over a draft", () => {
+  const key = questionDraftKey("w", "Q1"), pick = (choice: string) => { draftUnsent("w", "Q1"); setDraft(key, { choice }); return [getDraft(key)?.choice, getDraft(key)?.words]; };
+  setPendingAnswer("w", "Q1", { choice: "B", words: "after lunch" });
+  assert.deepEqual(pick("A"), ["A", ""], "one still on its way isn't the card's");
+  clearDraft(key);
+  failPendingAnswer("w", "Q1", "No connection.");
+  assert.deepEqual(pick("A"), ["A", "after lunch"]);
+  setDraft(key, { words: "before lunch" });
+  assert.deepEqual(pick("B"), ["B", "before lunch"]);
+  clearDraft(key); clearPendingAnswer("w", "Q1");
 });

@@ -278,7 +278,7 @@ export function HomeList({ model, theme, dense = false, touch, selectedKey, onSe
         </View>;
       }
     }
-  }, [here.store, theme, c, dense, touch, selectedKey, onSelect, renderExpanded, toggle, toggleProject, activeResult, onResult, pickResult, model, overseer?.state, overseer?.line, overseer?.dot, overseer?.ranges, stackOverseer, asking, afterNeeds, raised, suggested, emptyAction, onMenu, menuKey, onSendNow, selectedBg, onOpen, view, facts, overseerActive, activeBg, onChip, onArchiveAll]);
+  }, [here.store, theme, c, dense, touch, selectedKey, onSelect, renderExpanded, toggle, toggleProject, activeResult, onResult, pickResult, model, overseer?.state, overseer?.line, overseer?.dot, overseer?.ranges, JSON.stringify(overseer?.chips), stackOverseer, asking, afterNeeds, raised, suggested, emptyAction, onMenu, menuKey, onSendNow, selectedBg, onOpen, view, facts, overseerActive, activeBg, onChip, onArchiveAll]);
 
   // The keyboard walk: the rows as drawn, the Overseer first (they're rows too). A search walks its
   // results through the omnibox instead.

@@ -180,7 +180,7 @@ export function inboxSidebarView(own: HomeSources, openOverseer: () => void, own
     // #397: chips act in place; +N opens the row (its workspace view shows the question).
     const onChip = useRowChipActions(sources.inbox, useCallback((s: ChipRow) => onSelect(s.key), [onSelect]));
     // Read opens the question card as a sheet here: the sidebar is too narrow for a peek beside the row, and a row's own click opens its chat.
-    const peekQuestion = useMemo(() => livePeekQuestion(sources.live, sources.extras.overseer), []);
+    const peekQuestion = useMemo(() => livePeekQuestion(sources.live, sources.extras.overseer), [sources]);
     if (!sources.inbox.enabled()) return <View style={{ padding: 12 }}><Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{tr("app.sidebarView.theNeedsYouInboxIsOffTurn")}</Text></View>;
     return <FrameGuard onBelow={touch ? setBelow : undefined}>
       <PeekHost where="panel" theme={view.theme} compact lines={false} questions={shown.kept ? null : peekQuestion}>
