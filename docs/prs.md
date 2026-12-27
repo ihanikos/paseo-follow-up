@@ -1034,6 +1034,10 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   on (invariant 328; off, it shows its status as before), keyed by the PR's head and newest thread
   (`subjectOfWorkspacePr`, `shared/pr-subject.ts`), the same read, cache and budget as the pane's. A GitLab merge
   request shows its description only, as in the pane.
+- **A PR's head and its text** (invariants 426, 479): under the title, the author's picture and name, then the branch in
+  monospace, which a press copies. The description, the conversation, reviews and pending comments share one reading
+  style (RichText's `reading` with `text().reading`): softened text, sections apart, bullets one can see, inline code
+  without a box.
 - **A PR's text links what it names** (invariant 1447, `server/pr-text-links.ts`). In a PR's title, description and
   conversation, in the pane, the sheet and the hover preview, a bare `#12` is that repository's PR or issue, tracked or not
   (on GitLab `!12` is the merge request and `#12` the issue), and `ACME-12` opens its Linear issue when a linked item gives
@@ -1043,6 +1047,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   and when its read finds no PR the worker reads the issue (`issue` on the detail, one more point), the preview shows its title and words, and a press opens
   it on GitHub. A press made before that read opens the page as for any PR, and the page then shows the issue the same way with Open on GitHub (never a second window after the press: a popup blocker would swallow it). A six-digit `#112233` is a colour, unless the PR's own number is as long. These
   links wear the accent over a faint underline (`look`). A reply just sent links its refs on the next read. Review scene: `--only prs-text-links`.
+  In the title a link keeps the title's colour over a quiet underline, and takes the link look on hover and focus.
 - **PR links: a preview on hover, the page on a press** (invariants 461, 462; `shared/pr-link.ts`, `client/pr-link.tsx`, `client/pr-link-seam.tsx`).
   Every PR link in Follow-up goes through one wrapper: RichText's links (a PR URL, `owner/repo#N`, a tracked "#N"),
   Needs you's icon link and Open #N, a row's PR chip, a brief's links and Open PR, a workspace's PR resource lines and

@@ -7,7 +7,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { type PluginSvgIcon } from "@getpaseo/plugin/client";
 import { PressScale, Spinner } from "./motion";
 import { usePrLinkSeam } from "./pr-link-seam";
-import { disabledPrimary, isLight, raised, tint, withAlpha, type Colors, type Theme } from "./theme";
+import { disabledPrimary, isLight, quiet, raised, tint, withAlpha, type Colors, type Theme } from "./theme";
 import { FoldButton, PANEL_FOLDS, useFold, type PanelFold } from "./fold";
 import { HintBubble, HintIcon, useHint } from "./hint";
 import { messageEnter, readSendShortcut } from "../shared/send-shortcut";
@@ -40,9 +40,10 @@ export const text = (colors: Colors, compact = false) => {
     /**
      * People's and agents' writing read in full (a PR's description, its reviews and comments): Paseo's default Content
      * size (15, 16 on a phone, `paseoDefaultContent`), drawn inside RichText so it follows the Content size setting
-     * (invariant 479). Follow-up's own lines stay on `body`.
+     * (invariant 479), a tone softer than the foreground. RichText's `reading` lays it out. Follow-up's own lines stay on
+     * `body`. A getter: only the surfaces that read mix the tone.
      */
-    reading: { color: colors.foreground, fontSize: compact ? 16 : 15, lineHeight: compact ? 24 : 22, ...cap(1.4) },
+    get reading() { return { color: quiet(colors.surface0, colors, 0.1), fontSize: compact ? 16 : 15, lineHeight: compact ? 24 : 22, ...cap(1.4) }; },
     meta: { color: colors.foregroundMuted, fontSize: 12, lineHeight: 17, fontVariant: ["tabular-nums" as const], ...cap(1.25) },
     small: { color: colors.foregroundMuted, fontSize: 11, lineHeight: 15, fontVariant: ["tabular-nums" as const], ...cap(1.25) },
     label: { color: colors.foreground, fontSize: compact ? 14 : 13, lineHeight: compact ? 20 : 18, fontWeight: "600" as const, ...cap(1.4) },
