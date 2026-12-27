@@ -239,7 +239,8 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: Pr
   const [selecting, setSelecting] = useState(false);
   const [focus, setFocus] = useState<string | null>(null);
   const [width, setWidth] = useState(0); const [height, setHeight] = useState(0);
-  const onSize = (e: LayoutChangeEvent) => { setWidth(e.nativeEvent.layout.width); setHeight(e.nativeEvent.layout.height); };
+  const sized = (w: number, h: number) => { setWidth(w); setHeight(h); };
+  const onSize = (e: LayoutChangeEvent) => sized(e.nativeEvent.layout.width, e.nativeEvent.layout.height);
   const [pending, setPending] = useState<Record<string, Outcome>>({});
   const [refreshing, setRefreshing] = useState(false);
   /** The keyboard's row (invariant 370): J/K move it, X selects it, M and A act on it when nothing is selected. */
@@ -256,7 +257,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: Pr
   /** Where a range select (⇧J/K, ⇧click) started, and what was selected then. */
   const range = useRef<{ anchor: string; base: string[] } | null>(null);
   const rootRef = useRef<View>(null);
-  useFirstWidth(compact ? 1 : width, setWidth, rootRef);
+  useFirstWidth(compact ? 1 : width, sized, rootRef);
   /** Section edits made on the kept list: drawn at once, saved once the server's read lands. */
   const [heldOps, setHeldOps] = useState<readonly SectionOp[]>([]);
   const v = useMemo(() => query.data && heldOps.length ? { ...query.data, sections: heldOps.reduce(tryOp, query.data.sections) } : query.data, [query.data, heldOps]);
