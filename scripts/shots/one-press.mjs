@@ -101,7 +101,7 @@ async function shots({ shoot: shootAny, call, home, out }) {
       if (!i) {
         const asks = visible(page.getByTestId("follow-up-assistant-asks"));
         await asks.getByRole("radio").or(asks.getByRole("button", { name: after ? /Start/ : /Yes, start it/ })).filter({ visible: true }).first().click();
-        const send = asks.getByRole("button", { name: /^Send/ }).filter({ visible: true }).first();
+        const send = asks.getByRole("button", { name: /^(Send|Start it)/ }).filter({ visible: true }).first();
         if (await send.isVisible().catch(() => false)) await send.click();
         await until("the answer reaches the Assistant", async () => /"by": ?"developer"/.test(await read(join(home, "plugin-data", "follow-up", "state.json"))), { tries: 90, every: 600 });
         const starts = async () => (await read(join(home, "plugin-data", "follow-up", "dispatch.json"))).match(/"state": ?"(\w+)"/g) ?? [];

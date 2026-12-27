@@ -70,7 +70,7 @@ export async function heldFixture(t: T) {
       store: testStore(DispatchStore, root), linear: { list: async () => ({ status: "ok", issues: [], at: NOW, more: false }), get: async (key: string) => ({ key, title: `Title of ${key}`, url: `https://linear.app/acme/issue/${key}`, team: "ACME", branchName: null, description: "" }), search: async () => ({ status: "ok", issues: [], at: NOW, more: false }) },
       projects: async () => world.projects, learned: async () => ({}), defaultBase: async () => "main",
       existing: async (s: { key?: string | null }) => s.key && world.issues[s.key] ? { workspaceId: `ws-${s.key}`, title: world.issues[s.key]!, state: "tracked", projectId: "p", via: "linear" } : null,
-      agent: async () => ({ config: { provider: "claude" }, label: world.agent }), multiplicity: async () => true, paseo: async () => world.up ? paseo : null, now: () => NOW,
+      agent: async (action: { agent?: { model?: string } | null }) => ({ config: { provider: "claude" }, label: [world.agent, action.agent?.model].filter(Boolean).join(" ") }), multiplicity: async () => true, paseo: async () => world.up ? paseo : null, now: () => NOW,
       gate: async (actor: Actor, key: string | readonly string[] | null, actionId?: string | null) => await overseer.isAssistant(actor) ? overseer.newWorkspaceGate(paseo, key, actionId === "task") : null,
       claim: async (actor: Actor, start: never) => await overseer.isAssistant(actor) ? held!.claim(start) : null,
       onChange: () => held?.changed(),

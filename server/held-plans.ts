@@ -19,7 +19,8 @@ import type { DispatchInput } from "./dispatch";
  * that would do something else now doesn't run, and the developer gets a new card with a new plan.
  */
 
-const viewSchema = lazySchema(() => z.object({ title: z.string(), project: z.string().nullable(), base: z.string().nullable(), branch: z.string().nullable(), keys: z.array(z.string()), brief: z.string() }));
+const viewSchema = lazySchema(() => z.object({ title: z.string(), project: z.string().nullable(), base: z.string().nullable(), branch: z.string().nullable(), keys: z.array(z.string()),
+  /** What was picked and isn't what a start picks by itself: only that is named on the card. */ own: z.array(z.enum(["name", "base", "agent"])).default([]), brief: z.string() }));
 export const heldPlanSchema = lazySchema(() => z.object({
   /** The dispatch's id too. */
   id: z.string().min(1),
@@ -53,8 +54,12 @@ export type FrozenPlan = Omit<HeldPlan, "letter" | "state" | "outcome" | "noted"
 export const plansOf = (q: Pick<Question, "plans">): HeldPlan[] => (q.plans ?? []).flatMap(p => { const r = heldPlanSchema.safeParse(p); return r.success ? [r.data] : []; });
 const keep = (q: Question, plans: HeldPlan[]) => { if (plans.length) q.plans = plans; else delete q.plans; };
 export const isDue = (q: Pick<Question, "plans">) => plansOf(q).some(p => p.state === "due");
-/** A question without its plans: what leaves the worker. */
-export const withoutPlans = <Q extends { plans?: unknown }>(q: Q): Q => { if (q.plans === undefined) return q; const { plans: _held, ...rest } = q; return rest as Q; };
+/** A question without its plans, as it leaves the worker: an option that starts work only says so (`starts`). */
+export const withoutPlans = <Q extends Partial<Pick<Question, "plans" | "options">>>(q: Q): Q => {
+  if (q.plans === undefined) return q;
+  const { plans: _held, ...rest } = q, starts = new Set(plansOf(q).filter(p => p.state === "held").map(p => p.letter));
+  return { ...rest, ...(q.options ? { options: q.options.map(o => starts.has(o.letter) ? { ...o, starts: true as const } : o) } : {}) } as Q;
+};
 
 // ---------- the card's words ----------
 
@@ -67,28 +72,30 @@ function startLabel(plans: readonly Pick<HeldPlan, "view">[]): string {
   return `Start ${several(plans.length)}${projects.size === 1 && plans[0]!.view.project ? ` in ${plans[0]!.view.project}` : ""}: ${list}`;
 }
 function startConsequence(plans: readonly Pick<HeldPlan, "view" | "agent" | "taken" | "input">[]): string {
-  return plans.map(p => {
-    const where = p.view.base ? `on a new branch from ${p.view.base}` : p.input.workspace === "local" ? "in the project's own folder" : "on the PR's branch";
-    // Work without an issue is called by its name already, so the name isn't said again.
-    const how = p.view.keys.length ? `named "${p.view.title}", ${where}` : where;
-    return [`${plans.length > 1 ? `${what(p)}: ${how}` : how[0]!.toUpperCase() + how.slice(1)}${p.agent ? `, with ${p.agent}` : ""}.`, ...p.taken.map(t => `${t.key} already has the workspace "${t.title}".`)].join(" ");
+  return plans.flatMap(p => {
+    const own = (k: HeldPlan["view"]["own"][number]) => p.view.own.includes(k);
+    // The usual name, a new branch from the usual base and the usual agent go without saying. Anything else is named.
+    const how = [own("name") && `named "${p.view.title}"`, !p.view.base ? p.input.workspace === "local" ? "in the project's own folder" : "on the PR's branch" : own("base") && `on a new branch from ${p.view.base}`, own("agent") && `with ${p.agent}`].filter(Boolean).join(", ");
+    return [...(how ? [`${plans.length > 1 ? `${what(p)}: ${how}` : how[0]!.toUpperCase() + how.slice(1)}.`] : []), ...p.taken.map(t => `${t.key} already has the workspace "${t.title}".`)];
   }).join(" ");
 }
 /** Someone's words after a colon: one line goes on it, more lines are quoted one by one, so none reads as the worker's. */
 const words = (text: string) => { const q = quote(text); return q.includes("\n") ? `\n${q}` : ` ${text.trim()}`; };
 /** What goes to a new agent besides its issues, whole and said whose words they are (a plan's `view.brief`). */
-export const cardBrief = (o: { keys: readonly string[]; brief: string; task: string; note?: string | null }) => [
-  o.keys.length ? o.brief && `The new agent for ${o.keys.join(", ")} is also told, in the Assistant's words:${words(o.task)}` : `The new agent is told, in the Assistant's words:${words(o.task)}`,
-  o.note && `And in the developer's words:${words(o.note)}`].filter(Boolean).join("\n");
-const startBackground = (plans: readonly Pick<HeldPlan, "view">[]) => plans.map(p => p.view.brief).filter(Boolean).join("\n\n");
+export const cardBrief = (o: { keys: readonly string[]; brief: string; task: string; note?: string | null }) => withNote(
+  o.keys.length ? o.brief && `It is also told, in the Assistant's words:${words(o.task)}` : `It is told, in the Assistant's words:${words(o.task)}`, o.note);
+/** The developer's own words under it. */
+const withNote = (brief: string, note?: string | null) => [brief, note && `${brief ? "And" : "It is also told,"} in the developer's words:${words(note)}`].filter(Boolean).join("\n");
+/** Away from its option, each text says whose it is: the option, and with several starts on it their issues. */
+const startBackground = (plans: readonly Pick<HeldPlan, "view">[], letter: string) => plans.flatMap(p => p.view.brief ? [`With ${[letter, ...(plans.length > 1 ? [what(p)] : [])].join(", ")}: ${p.view.brief}`] : []).join("\n\n");
 /**
  * The option that starts these plans. What the new agent is told goes on it while that is one short line, so it is read
  * before the press without opening anything; else it stands in the card's background (`more`).
  */
-function startOption(plans: readonly Pick<HeldPlan, "view" | "agent" | "taken" | "input">[]): { label: string; consequence: string; more: string } {
-  const how = startConsequence(plans), more = startBackground(plans), whole = `${how} ${more}`;
-  const fits = plans.length === 1 && !!more && !more.includes("\n") && whole.length <= 320;
-  return { label: startLabel(plans), consequence: fits ? whole : how, more: fits ? "" : more };
+function startOption(plans: readonly Pick<HeldPlan, "view" | "agent" | "taken" | "input">[], letter: string): { label: string; consequence?: string; more: string } {
+  const how = startConsequence(plans), brief = plans[0]!.view.brief, whole = [how, brief].filter(Boolean).join(" ");
+  const fits = plans.length === 1 && !brief.includes("\n") && whole.length <= 320, consequence = fits ? whole : how;
+  return { label: startLabel(plans), ...(consequence ? { consequence } : {}), more: fits ? "" : startBackground(plans, letter) };
 }
 
 /**
@@ -96,16 +103,20 @@ function startOption(plans: readonly Pick<HeldPlan, "view" | "agent" | "taken" |
  * the Assistant's own. A long brief is cut there, and says that the card has the rest. `listed`: the message lists the
  * options themselves, so the line only adds what the option's own words don't say.
  */
-export function startLines(q: { plans?: unknown[]; options: readonly { letter: string }[] }, listed = false): string[] {
+export function startLines(q: { plans?: unknown[]; options: readonly { letter: string }[]; recommend?: string | null }, listed = false): string[] {
   const plans = plansOf(q).filter(p => p.state === "held");
   return q.options.flatMap(o => {
     const of = plans.filter(p => p.letter === o.letter);
     if (!of.length) return [];
-    const more = startBackground(of), cut = clipText(more, 700);
-    const how = startConsequence(of), said = !listed ? `${o.letter}. ${startLabel(of)}. ${how}` : of.length > 1 ? `With ${o.letter}: ${how}` : `With ${o.letter}, the workspace is ${how[0]!.toLowerCase()}${how.slice(1)}`;
-    return [`${said}${more ? `\n${cut}${cut === more ? "" : "\nThe rest is on its card in Paseo."}` : ""}`];
+    const more = of.length > 1 ? startBackground(of, o.letter) : of[0]!.view.brief, cut = clipText(more, 700);
+    const how = startConsequence(of), told = more ? `${cut}${cut === more ? "" : "\nThe rest is on its card in Paseo."}` : "";
+    if (listed) return how || told ? [[how || of.length < 2 ? `With ${o.letter}:` : "", how, how && told ? `\n${told}` : told].filter(Boolean).join(" ").replace(/ \n/g, "\n")] : [];
+    return [`${o.letter}. ${startLabel(of)}${q.recommend === o.letter ? " (Recommended)" : ""}.${how ? ` ${how}` : ""}${told ? `\n${told}` : ""}`];
   });
 }
+
+/** What a chat's button says for an option that starts work: short, because the line with the issues is in the message. */
+export const startButton = (q: { plans?: unknown[] }, letter: string) => { const n = plansOf(q).filter(p => p.state === "held" && p.letter === letter).length; return n ? `Start ${several(n)}` : null; };
 
 type Option = { label: string; consequence?: string; approves?: string[]; plans?: FrozenPlan[] };
 type Decision = { question: string; options?: Option[]; recommend?: number; background?: string };
@@ -118,7 +129,7 @@ export function withPlans<D extends Decision>(decisions: readonly D[], context: 
   return decisions.map(d => {
     if (!d.options?.some(o => o.approves?.length)) return d;
     const told: string[] = [];
-    const options = d.options.map(({ approves, ...o }): Option => {
+    const options = d.options.map(({ approves, ...o }, i): Option => {
       if (!approves?.length) return o;
       const plans = approves.map(id => {
         if (used.has(id)) throw new Error(`Plan ${id} is on this card twice. One plan goes on one option: run the dry run again for another.`);
@@ -128,10 +139,10 @@ export function withPlans<D extends Decision>(decisions: readonly D[], context: 
       const keys = plans.flatMap(p => p.view.keys);
       const twice = keys.find((k, i) => keys.indexOf(k) !== i);
       if (twice) throw new Error(`One option would start ${twice} twice. Put it in one plan.`);
-      const { label, consequence, more } = startOption(plans);
+      const { label, consequence, more } = startOption(plans, String.fromCharCode(65 + i));
       if (more) told.push(more);
-      if (label.length > 200 || consequence.length > 600) throw new Error("One option starts more than its card can say. Put fewer plans on it.");
-      return { label, consequence, plans };
+      if (label.length > 200 || (consequence?.length ?? 0) > 600) throw new Error("One option starts more than its card can say. Put fewer plans on it.");
+      return { label, ...(consequence ? { consequence } : {}), plans };
     });
     const background = [context?.trim(), ...told].filter(Boolean).join("\n\n");
     if (background.length > 4000) throw new Error("The card can't show everything the new agents would get. Shorten task, or put fewer plans on the card.");
@@ -365,7 +376,7 @@ export class HeldPlans {
       if (!now || at?.state === "due") throw new Error(`The developer pressed ${q.id}, so this plan is starting already. Its answer tells you how it went.`);
       if (at?.state !== "approved") throw new Error(`This plan was used: ${at?.outcome ?? "it ran."}`);
       const note = now.answer?.words?.trim();
-      const said = note ? { instructions: `${at.instructions}\n\nThe developer added:\n${quote(note)}`, view: { ...at.view, brief: [at.view.brief, `${at.view.brief ? "And in" : "The new agent is told, in"} the developer's words:${words(note)}`].filter(Boolean).join("\n") } } : {};
+      const said = note ? { instructions: `${at.instructions}\n\nThe developer added:\n${quote(note)}`, view: { ...at.view, brief: withNote(at.view.brief, note) } } : {};
       keep(now, plansOf(now).map(x => x.id === planId ? { ...x, ...said, state: "due" as const, noted: true as const } : x));
     });
     await this.run(q.id);
@@ -409,7 +420,7 @@ const newlyTaken = (p: HeldPlan, now: Preview) => (now.taken ?? []).filter(t => 
 function retryCard(w: Workspace, of: Question, failed: readonly { p: HeldPlan; why: string | null }[], plans: HeldPlan[] | null, at: string): Question {
   // It got a workspace meanwhile: leaving it is the likelier answer.
   const taken = plans?.some((p, i) => newlyTaken(failed[i]!.p, { blockers: [], taken: p.taken }).length);
-  const { more: background, ...start } = plans ? startOption(plans) : { label: "Plan it again", consequence: "The Assistant makes a new plan and shows it to you.", more: "" };
+  const { more: background, ...start } = plans ? startOption(plans, "A") : { label: "Plan it again", consequence: "The Assistant makes a new plan and shows it to you.", more: "" };
   return {
     id: nextQuestionId(w.questions), title: questionTitle(clipText(`${failed.map(e => what(e.p)).join(", ")} didn't start`, QUESTION_ASK_TITLE_MAX)),
     question: clipText(`${failed.map(e => `${what(e.p)} didn't start. ${e.why}`).join("\n")}\nWhat now?`, 2000),

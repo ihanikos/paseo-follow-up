@@ -6,7 +6,7 @@ import { OTHER, questionText, replacedBy } from "../shared/questions";
 import { clipText } from "../shared/clip-text";
 import { linkify, type TextRun } from "../shared/links";
 import { askPrs } from "../shared/presentation";
-import { startLines } from "./held-plans";
+import { startButton, startLines } from "./held-plans";
 import { botText } from "./telegram-text";
 import type { OutPicture } from "./telegram-pictures";
 
@@ -73,7 +73,8 @@ type Open<C> = {
   workspaceId: string; questionId: string; agentId: string;
   /** The message as first sent (before the filter), so the settled one is the same words with its ending changed. */
   text: string;
-  options: { letter: string; label: string }[];
+  /** `start`: the button's short words on an option that starts work. */
+  options: { letter: string; label: string; start?: string }[];
   at: number;
   settled: number | null;
   /** The question that took this one's place, once it closed that way. */
@@ -170,7 +171,7 @@ export class TelegramDecisions<C extends number | string = number> {
       const seen = marked ? here.filter(x => x.bot === route.bot) : [];
       if (seen.some(x => !x.put && x.settled === null)) return "sent";
       if (here.length || q.answer || q.closed) return marked && !seen.length && !q.answer && !q.closed ? "refused" : "nothing";
-      const options = q.options.map(o => ({ letter: o.letter, label: o.label }));
+      const options = optionsOf(q);
       const key = `decision:${workspaceId}:${q.id}`;
       const token = this.o.token?.() ?? handle(key, workspaceId, q.id);
       const album = await this.album(workspaceId, q);
@@ -180,7 +181,7 @@ export class TelegramDecisions<C extends number | string = number> {
       const links = questionText(q.question, q.links ?? [], false, known.changes).below.flatMap(l => l.url ? [{ url: l.url, label: l.label?.trim() || l.url }] : []);
       const name = await this.o.name(workspaceId);
       const text = (marked ? `${this.text.straight(name)}\n` : "") + this.text.decision(name, { title: q.title, question: q.question, options, recommend: q.recommend ?? null, cards, asked: [...linkify(q.question, known), ...startLines(q, true).map(l => ({ text: `\n\n${l}` }))], links });
-      const buttons = options.map(o => [{ text: this.text.decisionButton(o, q.recommend), data: `qa:${token}:${o.letter}` }]);
+      const buttons = options.map(o => [{ text: this.button(o, q.recommend), data: `qa:${token}:${o.letter}` }]);
       const messageId = await this.withAlbum(album.pictures, with_ => this.o.send(route, text, key, agentId, buttons, with_));
       if (messageId === null) return "refused";
       await this.keep(s, [{ token, chatId: route.chatId, bot: route.bot, messageId, ...(this.o.threadOf ? { thread: this.o.threadOf(route, messageId) } : {}), workspaceId, questionId: q.id, agentId, text, options, at: this.now(), settled: null }]);
@@ -258,7 +259,7 @@ export class TelegramDecisions<C extends number | string = number> {
       const open = asks.map(({ workspaceId, questionId, question: q }): Open<C> => ({
         token: handle(key, workspaceId, questionId),
         chatId: route.chatId, bot: route.bot, messageId: route.chatId, workspaceId, questionId, agentId: by, text: words,
-        options: q.options.map(o => ({ letter: o.letter, label: o.label })), at: now, settled: null, put: key, title: q.title, recommend: q.recommend ?? null,
+        options: optionsOf(q), at: now, settled: null, put: key, title: q.title, recommend: q.recommend ?? null,
       }));
       const drawn = this.draw(open);
       const messageId = await this.withAlbum(pictures, with_ => this.o.send(route, drawn.text, key, by, drawn.buttons, with_));
@@ -269,6 +270,7 @@ export class TelegramDecisions<C extends number | string = number> {
     });
   }
 
+  private button(o: Open<C>["options"][number], recommend?: string | null) { return this.text.decisionButton({ letter: o.letter, label: o.start ?? o.label }, o.start ? null : recommend); }
   /** A message of `put`'s as it stands: its words, how each decision ended, and the buttons of those still open. */
   private draw(asks: readonly Open<C>[]): { text: string; buttons: Button[][] } {
     const many = asks.length > 1, words = asks[0]!.text;
@@ -277,7 +279,7 @@ export class TelegramDecisions<C extends number | string = number> {
       text: (many ? words + asks.map(line).join("\n") : words + (asks[0]!.outcome ?? "")).trimEnd(),
       buttons: asks.flatMap((x, i) => x.settled !== null ? [] : x.options.map(o => {
         const n = many ? `${i + 1}` : "";
-        return [{ text: this.text.decisionButton({ letter: n + o.letter, label: o.label }, x.recommend ? n + x.recommend : null), data: `qa:${x.token}:${o.letter}` }];
+        return [{ text: this.button({ ...o, letter: n + o.letter }, x.recommend ? n + x.recommend : null), data: `qa:${x.token}:${o.letter}` }];
       })),
     };
   }
@@ -465,6 +467,7 @@ const why = (error: unknown) => String((error as Error)?.message ?? error).slice
 /** A decision's button handle: from the message's key, so one sent just before a crash is known again. */
 const handle = (key: string, workspaceId: string, questionId: string) => createHash("sha256").update(JSON.stringify([key, workspaceId, questionId])).digest("hex").slice(0, 12);
 /** An answer in a few words, for the Assistant. */
+const optionsOf = (q: DecisionQuestion) => q.options.map(o => { const start = startButton(q, o.letter); return { letter: o.letter, label: o.label, ...(start ? { start } : {}) }; });
 const said = (q: DecisionQuestion) => { const o = q.options.find(o => o.letter === q.answer!.choice); return o ? `${o.letter}. ${o.label}` : clipText(q.answer!.words ?? q.answer!.choice, TITLE_MAX); };
 /** What a reply to this decision carries: its thread's root on a threaded line, else its own id. */
 const replyKey = <C>(x: Open<C>): C => x.thread ?? x.messageId;

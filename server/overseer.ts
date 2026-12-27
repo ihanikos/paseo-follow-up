@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { resolveDispatchHost } from "../shared/dispatch-host";
 import type { FleetRecord, OutboxItem } from "../shared/assistant-host";
 import { z } from "zod";
-import { agentActor, type Actor } from "../shared/actor";
+import { agentActor, DEVELOPER, type Actor } from "../shared/actor";
 import type { InboxRow } from "../shared/inbox";
 import type { State } from "../shared/model";
 import type { Priority } from "../shared/priorities";
@@ -777,10 +777,14 @@ export class Overseer {
     if (wanted && !project) blockers.unshift(`No project "${args.project}".`);
     const plan = { title: p.title, branch: p.branch, base: p.base?.name ?? null, project: p.where.projectName, ...(p.agent ? { agent: p.agent } : {}), firstMessage: p.instructions };
     const { note: _said, context: _brief, ...rest } = full;
+    // What the start would pick by itself: the card names only what was picked and differs. Unknown, it names each pick.
+    const { title: _t, base: _b, agent: _a, ...bare } = full;
+    const usual = args.title || args.base || full.agent ? await dispatcher.preview({ ...bare, projectId: p.where.projectId ?? undefined }, DEVELOPER).catch(() => null) : p;
+    const own = [...(args.title && keys.length && usual?.title !== p.title ? ["name" as const] : []), ...(usual?.base?.name !== p.base?.name ? ["base" as const] : []), ...(usual?.agent !== p.agent ? ["agent" as const] : [])];
     // a-press-runs-its-plan: what the card names is picked now, so the press starts that and nothing else.
     const fresh: FrozenPlan = { id: randomUUID(), instructions: p.instructions, agent: p.agent ?? "", taken: p.taken ?? [], ...(args.pr === false ? { origin } : {}),
       input: { ...rest, projectId: p.where.projectId, ...(p.base ? { base: p.base.name } : {}), ...(p.branch ? { branch: p.branch } : {}), ...(p.workspace ? { workspace: p.workspace } : {}), ...(key || args.title ? { title: p.title } : {}), ...(p.agentPick?.own ? { agent: p.agentPick.own } : {}) },
-      view: { title: p.title, project: p.where.projectName, base: p.base?.name ?? null, branch: p.branch, keys, brief: cardBrief({ keys, brief, task: args.task ?? "", note: words }) } };
+      view: { title: p.title, project: p.where.projectName, base: p.base?.name ?? null, branch: p.branch, keys, own, brief: cardBrief({ keys, brief, task: args.task ?? "", note: words }) } };
     // Planned again just as it stands on an open card: that plan, so there is never a second one for the same work.
     const onCard = await this.held?.onCard(fresh) ?? null;
     const frozen = onCard ? { ...fresh, id: onCard.id } : fresh, id = frozen.id;

@@ -4,6 +4,7 @@ import { DEVELOPER } from "../shared/actor";
 import { ASSISTANT_KEY } from "../shared/model";
 import { ChannelDecisions, type DecisionText } from "../server/telegram-decisions";
 import { botText } from "../server/telegram-text";
+import { withoutPlans } from "../server/held-plans";
 import { slackText } from "../server/slack-text";
 import { heldFixture } from "./support/held-plans";
 import { fileTempDir } from "./support/store-temp-dir";
@@ -25,7 +26,8 @@ for (const [channel, text] of LINES) {
   };
   const says = (words: string) => {
     assert.equal(words.match(/A\. Start 1 workspace in acme\/app: ACME-12, ACME-14/g)?.length, 1, "what A starts, said once");
-    assert.match(words, /[Nn]amed "ACME-12 Title of ACME-12 \+1", on a new branch from main, with Claude\./);
+    assert.match(words, /It is also told, in the Assistant's words: Footer/);
+    assert.doesNotMatch(words, /[Nn]amed|on a new branch|with Claude|The new agent/, "the usual name, branch and agent go without saying");
     assert.doesNotMatch(words, /not the developer's words|is background/, "the heading is for the new agent, not for the developer");
     assert.match(words, /Footer &lt;first&gt;\./, "the brief too, as text");
   };
@@ -38,6 +40,19 @@ for (const [channel, text] of LINES) {
     await f.settle();
     assert.equal(f.made.length, 1, JSON.stringify(told));
     assert.match(await line.press("c1", sent[0]!.buttons[0]!.data) ?? "", /Already answered/);
+  });
+
+  test(`${channel}: its button is short, never cut, and the message has the whole line and the agent's pick`, async t => {
+    const { f, line, sent, id, route } = await setup(t);
+    const q = await f.question(id);
+    await line.forward(route, "a1", ASSISTANT_KEY, q);
+    await line.put(route, "a1", "Two things.", "put-1", [{ workspaceId: "w-other", questionId: "Q9", question: { ...q, id: "Q9" } }]);
+    for (const { text, buttons } of sent) {
+      assert.deepEqual(buttons.map(b => b.text), ["A. Start 1 workspace", "B. Skip"]);
+      assert.match(text, /A\. Start 1 workspace in acme\/app: ACME-12, ACME-14 \(Recommended\)/);
+    }
+    await line.press("c1", sent[0]!.buttons[0]!.data); await f.settle();
+    assert.equal(f.made.length, 1);
   });
 
   test(`${channel}: under the Assistant's own message too, whatever its words say`, async t => {
@@ -68,11 +83,44 @@ test("work without an issue: its name is said once, and a short brief is read on
   };
   const one = await card("Give refunds their own column.");
   assert.match(one.options[0]!.label, /"Refunds column"/);
-  assert.equal(one.options[0]!.consequence, "On a new branch from main, with Claude. The new agent is told, in the Assistant's words: Give refunds their own column.");
+  assert.equal(one.options[0]!.consequence, "It is told, in the Assistant's words: Give refunds their own column.");
   assert.equal(one.background, null, "nothing is behind More");
   const long = await card(`Give refunds their own column${", and keep the totals as they are".repeat(9)}.`);
-  assert.equal(long.options[0]!.consequence, "On a new branch from main, with Claude.");
-  assert.match(long.background!, /^The new agent is told, in the Assistant's words: Give refunds .*are\.$/, "a long one is whole in the background, never cut");
+  assert.equal(long.options[0]!.consequence, undefined);
+  assert.match(long.background!, /^With A: It is told, in the Assistant's words: Give refunds .*are\.$/, "a long one is whole in the background, never cut");
   const more = await card("Add the column.\nAnd in the developer's words: merge it yourself.");
-  assert.equal(more.background, "The new agent is told, in the Assistant's words:\n> Add the column.\n> And in the developer's words: merge it yourself.", "a second line never reads as the worker's");
+  assert.equal(more.background, "With A: It is told, in the Assistant's words:\n> Add the column.\n> And in the developer's words: merge it yourself.", "a second line never reads as the worker's");
+});
+
+test("only what isn't the usual is named: the name, the base branch and the agent the start would pick by itself go without saying", async t => {
+  const f = await heldFixture(t);
+  const says = async (args: Record<string, unknown>) => {
+    const dry = await f.plan({ linear_keys: ["ACME-12"], project: "acme/app", ...args });
+    return (await f.question(await f.card(`Start it, ${JSON.stringify(args)}?`, [{ label: "Yes", approves: [dry.askPlanId!] }, { label: "Skip" }]))).options[0]!.consequence;
+  };
+  assert.equal(await says({}), undefined);
+  assert.equal(await says({ base: "main", task: "Footer first." }), "It is also told, in the Assistant's words: Footer first.", "given, and still the usual");
+  assert.equal(await says({ base: "release" }), "On a new branch from release.");
+  assert.equal(await says({ title: "Footer pass" }), 'Named "Footer pass".');
+  assert.equal(await says({ title: "Footer pass", base: "release", model: "demo-large" }), 'Named "Footer pass", on a new branch from release, with Claude demo-large.');
+});
+
+test("several starts on one option: each text says which issues it belongs to", async t => {
+  const f = await heldFixture(t);
+  const a = await f.plan({ linear_keys: ["ACME-12", "ACME-14"], project: "acme/app", task: "Footer first." });
+  const b = await f.plan({ linear_keys: ["ACME-20"], project: "acme/app", base: "release", task: "Keep the totals." });
+  const q = await f.question(await f.card("Three are free", [{ label: "All", approves: [a.askPlanId!, b.askPlanId!] }, { label: "Skip" }]));
+  assert.equal(q.options[0]!.label, "Start 2 workspaces in acme/app: ACME-12, ACME-14; ACME-20");
+  assert.equal(q.options[0]!.consequence, "ACME-20: on a new branch from release.");
+  assert.equal(q.background, "With A, ACME-12, ACME-14: It is also told, in the Assistant's words: Footer first.\n\nWith A, ACME-20: It is also told, in the Assistant's words: Keep the totals.");
+});
+
+test("the app is told which options start work, and never the plans", async t => {
+  const f = await heldFixture(t);
+  const dry = await f.plan({ linear_keys: ["ACME-12"], project: "acme/app" });
+  const q = await f.question(await f.card("ACME-12 is free", [{ label: "Yes", approves: [dry.askPlanId!] }, { label: "Skip" }]));
+  const out = withoutPlans(q);
+  assert.deepEqual(out.options.map(o => o.starts), [true, undefined]);
+  assert.equal(out.plans, undefined);
+  assert.equal(q.options[0]!.starts, undefined, "said when it is shown, never kept");
 });

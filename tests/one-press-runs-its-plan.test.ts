@@ -30,7 +30,7 @@ test("one press starts it, once, and the Assistant hears so", async t => {
   const id = await f.card("Two small issues are free", [{ label: "Yes", approves: [dry.askPlanId!] }, SKIP]);
   const q = await f.question(id);
   assert.equal(q.options[0]!.label, "Start 1 workspace in acme/app: ACME-12, ACME-14");
-  assert.match(q.options[0]!.consequence!, /^Named "ACME-12 Title of ACME-12 \+1", on a new branch from main, with Claude\. The new agent for ACME-12, ACME-14 is also told, in the Assistant's words: Start with the footer\.$/);
+  assert.match(q.options[0]!.consequence!, /^It is also told, in the Assistant's words: Start with the footer\.$/);
   await f.press(id); await f.settle();
   assert.equal(f.made.length, 1);
   assert.match(f.made[0]!.prompt, /ACME-14/); assert.match(f.made[0]!.prompt, /> Start with the footer\./);
@@ -245,7 +245,7 @@ test("a misleading label and consequence never reach the card", async t => {
   const id = await f.card("Tidy up the list?", [{ label: "Archive the old ones", consequence: "Nothing new is made", approves: [dry.askPlanId!] }, SKIP]);
   const o = (await f.question(id)).options[0]!;
   assert.equal(o.label, "Start 1 workspace in acme/app: ACME-12");
-  assert.equal(o.consequence!.includes("Nothing new"), false);
+  assert.equal(o.consequence, undefined, "nothing here isn't the usual, and the Assistant's own words are gone");
 });
 
 test("work with no issue shows everything the new agent is told, and a card that can't is refused", async t => {
@@ -253,7 +253,7 @@ test("work with no issue shows everything the new agent is told, and a card that
   const task = "Measure the footer on the test page.\nThen write three lines about it.";
   const dry = await f.plan({ task, project: "acme/app", pr: false });
   const id = await f.card("Shall I have the footer measured?", [{ label: "Yes", approves: [dry.askPlanId!] }, SKIP], { context: "The footer jumped twice." });
-  assert.match((await f.question(id)).background!, /^The footer jumped twice\.\n\nThe new agent is told, in the Assistant's words:\n> Measure the footer on the test page\.\n> Then write three lines about it\.$/);
+  assert.match((await f.question(id)).background!, /^The footer jumped twice\.\n\nWith A: It is told, in the Assistant's words:\n> Measure the footer on the test page\.\n> Then write three lines about it\.$/);
   await f.press(id); await f.settle();
   assert.match(f.made[0]!.prompt, /Then write three lines/);
   assert.deepEqual(f.handed.map(h => h.dispatchId), [dry.askPlanId], "a handoff comes back to where it was asked");
