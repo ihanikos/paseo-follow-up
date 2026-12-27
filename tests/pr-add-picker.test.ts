@@ -125,6 +125,13 @@ test("the row Enter picks is marked, and the arrow keys move the mark round", as
   await p.settle(); await p.press("Add labels old docs"); assert.deepEqual(p.asked, [["old docs"]]);
 });
 
+test("after a pick the list is closed: the first arrow key opens it with a row marked", async t => {
+  const p = await picker(t, { kind: "labels" }, [label("docs"), label("bug"), label("security")]);
+  await p.focus(); await p.type("docs"); await p.enter(); assert.deepEqual(p.names(), []);
+  await p.key("ArrowDown"); assert.equal(p.marked(), "bug"); assert.equal(p.ownsEnter(), true, "or Enter would send the first pick alone");
+  await p.enter(); await p.key("ArrowUp"); assert.equal(p.marked(), "security");
+});
+
 test("Enter is the field's own while it can pick, or waits for the names; in the empty field it sends what is picked", async t => {
   const p = await picker(t, { kind: "labels" }, [label("docs")]);
   await p.focus(); assert.equal(p.ownsEnter(), false);

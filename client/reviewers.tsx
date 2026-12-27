@@ -89,7 +89,7 @@ function AddReviewer({ repo, theme, compact, taken, onAdd, kind = "reviewers" }:
   // label is never made here, so one that isn't in the repository's whole list is no row either.
   const free = !!q && !taken.some(l => sameLogin(l, q)), whole = labels && !!suggestions.data && !suggestions.data.error && suggestions.data.suggestions.length < LABELS_READ;
   const typed = free && fits && !suggestions.isLoading && !whole ? { login: q, name: null, kind: labels ? "label" as const : isTeam(q) ? "team" as const : "user" as const } : null;
-  const rows = open || q ? pickRows(offered, q, typed, labels ? 12 : 6) : [];
+  const fit = pickRows(offered, q, typed, labels ? 12 : 6), rows = open || q ? fit : [];
   // The row Enter picks: the best match while something is typed, else none until an arrow key.
   const [moved, setMoved] = useState(-1);
   const at = Math.min(q ? Math.max(0, moved) : moved, rows.length - 1);
@@ -97,7 +97,7 @@ function AddReviewer({ repo, theme, compact, taken, onAdd, kind = "reviewers" }:
   const onKey = (e: { nativeEvent: { key: string }; preventDefault?(): void }) => {
     const k = e.nativeEvent.key, down = k === "ArrowDown";
     if (k === "Escape") { setOpen(false); setValue(""); setMoved(-1); }
-    else if (down || k === "ArrowUp") { e.preventDefault?.(); setOpen(true); if (rows.length) setMoved(down ? (at + 1) % rows.length : (at > 0 ? at : rows.length) - 1); }
+    else if (down || k === "ArrowUp") { e.preventDefault?.(); setOpen(true); if (fit.length) setMoved(down ? (at + 1) % fit.length : (at > 0 ? at : fit.length) - 1); }
   };
   return <View style={{ gap: 6 }}>
     <Field {...(q || at >= 0 ? OWN_ENTER : {})} accessibilityLabel={tags || (repo ? `Add a reviewer for ${repo}` : "Add a default reviewer")} value={value} placeholder={tags ? tr("prs.add.name") : "Login or org/team"} autoFocus={!!tags && !compact} placeholderTextColor={c.foregroundMuted}
