@@ -92,7 +92,7 @@ export type DispatchDeps = {
   /**
    * A blocker for this caller and source (the Overseer's new-workspace gate: the developer approved this key), or
    * null. `key`: the source's Linear key, or every key of a start with several; null for any other source. `actionId`: the action it would run ("task" is
-   * the Assistant's handoff, which the developer's own request covers).
+   * the Assistant's handoff, which the developer's own request covers). A check that fails blocks the start.
    */
   gate?(actor: Actor, key: string | readonly string[] | null, actionId?: string | null): Promise<string | null>;
   /**
@@ -269,7 +269,7 @@ export class DispatchService {
     const instructions = input.instructions ?? (rendered && [rendered, alsoLine(also, action?.id), input.context].filter(Boolean).join("\n\n"));
     // The source's key of either kind: a Linear key, or a GitHub issue's or PR's owner/repo#N (invariant 417).
     const ref = source.kind === "linear" || source.kind === "issue" || source.kind === "pr" ? source.key ?? null : null;
-    const gate = await this.d.gate?.(actor, also.length ? [...ref ? [ref] : [], ...also] : ref, action?.id ?? null).catch(() => null);
+    const gate = await this.d.gate?.(actor, also.length ? [...ref ? [ref] : [], ...also] : ref, action?.id ?? null).catch(error => { blockers.push(errorLine(error)); return null; });
     if (gate) blockers.push(gate);
     // This dispatch's own agent (the Agent chip, dispatch's `agent`, start_workspace's provider/model/thinking): ids or
     // labels, checked against Paseo's catalog by the one check (invariant 369).

@@ -34,26 +34,32 @@ const BRANCH_KEY = new RegExp(`(?:^|/)(?:\\d\\d-\\d\\d-)?(?:(?:${KIND})[-_])?([a
 const KEYS_CHARS = 24;
 const isNumber = (s: string | undefined) => !!s && /^\d+$/.test(s);
 
+/** The name its agent registered (register_pr's `stack`), unless it is only an issue key. */
+export const registeredName = (prs: readonly InboxPr[]): string | undefined => prs.map(p => p.stackName?.trim()).find(n => n && !isBareKey(n));
+/** A branch-like name ("acme-120-new-logo"), which a name in words may replace; "Checkout" and "Roles rework" are words. */
+export const isSlug = (name: string) => !/\s/.test(name) && /[-_/]/.test(name);
+
 /**
- * The stack's name: what all its PRs have in common, first the issue key ("ACME-120: ..."), then a name: its agent's,
- * else the words its titles share, else its issue's title, else its branches' shared words, else the bottom open PR's title.
+ * The stack's name: what all its PRs have in common, first the issue key ("ACME-120: ..."), then a name: its agent's in plain words,
+ * else the model's (`given`), else the words its titles share, else its agent's slug, else its issue's title, else its branches' shared words, else the bottom open PR's title.
  */
-export function nameOfStack(prs: readonly InboxPr[], projects: ReadonlySet<string> = projectsOf(prs)): string {
+export function nameOfStack(prs: readonly InboxPr[], given?: string, projects: ReadonlySet<string> = projectsOf(prs)): string {
   const open = prs.filter(p => p.state === "OPEN");
   const live = open.length ? open : prs;
   const keys = sharedKeys(prs, projects);
-  const registered = live.map(p => p.stackName?.trim()).find(n => n && !isBareKey(n));
-  if (registered) return withKeys(keys, registered);
+  const registered = registeredName(live);
+  if (registered && !isSlug(registered)) return withKeys(keys, registered);
+  // A model's name comes before shared words: it was asked for the whole stack, which shared none, and stays while the stack lands.
   const titles = live.map(p => plainTitle(p.title));
-  const name = sharedName(prs) ?? issueOf(live)?.title ?? sharedPrefix(prs.map(p => p.headRef)) ?? sharedPhrase(titles) ?? titles.find(Boolean) ?? "";
+  const name = given ?? sharedName(prs) ?? registered ?? issueOf(live)?.title ?? sharedPrefix(prs.map(p => p.headRef)) ?? sharedPhrase(titles) ?? titles.find(Boolean) ?? "";
   return withKeys(keys, name) || (live[0] ? refOf(live[0].repo, live[0].number) : "");
 }
-/** The page's rows, each PR of a stack with its stack's name. Worked out here once, by the worker: the page only shows it. */
-export function nameStacks(prs: readonly InboxPr[]): InboxPr[] {
+/** The page's rows, each PR of a stack with its stack's name. Worked out here once, by the worker: the page only shows it. `given`: the model's names, by PR key (server/stack-names.ts). */
+export function nameStacks(prs: readonly InboxPr[], given?: ReadonlyMap<string, string> | null): InboxPr[] {
   const stacks = stacksOf(prs); const projects = projectsOf(prs); const names = new Map<string, string>();
   return prs.map(p => {
     const s = stacks.get(prKey(p)); if (!s || s.prs.length < 2) return p;
-    if (!names.has(s.id)) names.set(s.id, nameOfStack(s.prs, projects));
+    if (!names.has(s.id)) names.set(s.id, nameOfStack(s.prs, given?.get(prKey(p)), projects));
     return { ...p, stackLabel: names.get(s.id)! };
   });
 }
@@ -72,7 +78,8 @@ function cutKeys(title: string, onKey?: (key: string) => void): string {
   }).replace(LEADING_KIND, "").trim(); }
   return t;
 }
-function titleKeys(title: string): Map<string, string> {
+/** The issue keys in a title, each under its one spelling. */
+export function titleKeys(title: string): Map<string, string> {
   const out = new Map<string, string>();
   const take = (key: string) => { if (!out.has(sameKey(key))) out.set(sameKey(key), key); };
   cutKeys(title, take);
@@ -98,14 +105,20 @@ export function sharedKeys(prs: readonly InboxPr[], projects: ReadonlySet<string
   return [...new Set(inRefs[0]!)].filter(k => inRefs.every(r => r.includes(k)));
 }
 
+/** Whether `name` says `key`, in any spelling. */
+export const saysKey = (name: string, key: string) => new RegExp(`(?<![\\p{L}\\p{N}])${sameKey(key).replace("-", "[-_]")}(?!\\p{N})`, "iu").test(name);
 /** `name` with the shared keys in front, but none it already says. */
 function withKeys(keys: readonly string[], name: string): string {
-  const has = (key: string) => new RegExp(`(?<![\\p{L}\\p{N}])${sameKey(key).replace("-", "[-_]")}(?!\\p{N})`, "iu").test(name);
-  const left = keys.filter(k => !has(k));
+  const left = keys.filter(k => !saysKey(name, k));
   const front = left.join(", ").length > KEYS_CHARS ? left[0]! : left.join(", ");
   return front && name ? `${front}: ${name}` : front || name;
 }
 
+/** `name` without the leading key it repeats from `keys`. */
+export function withoutKey(name: string, keys: ReadonlySet<string>): string {
+  const m = LEADING_KEY.exec(name); if (!m || !keys.has(sameKey(m[1]!))) return name;
+  const rest = name.slice(m[0].length); return rest.charAt(0).toUpperCase() + rest.slice(1);
+}
 /** A title without the issue key and the commit kind it starts with; "" when it is nothing but a key. */
 export function plainTitle(title: string): string {
   const t = cutKeys(title);

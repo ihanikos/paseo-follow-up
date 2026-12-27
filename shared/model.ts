@@ -60,12 +60,22 @@ export const snapshotSchema = lazySchema(() => z.object({
    * stack may land on like the default branch (invariant 419, `landingBranch`).
    */
   baseIsPr: z.boolean().optional(),
+  /** That open PR's number, in the same repository: a fork's PR can have a branch of the same name. */
+  basePr: z.number().int().optional(),
   /**
    * The base is a merged PR's branch (its tip still that PR's merged head, no open PR owning it): that PR and where it
    * merged. Merge is refused and Retarget offered (invariant 1014, `mergedBase` in shared/pr-actions.ts). Absent: live.
    */
   baseMerged: z.object({ number: z.number().int(), into: z.string() }).optional(),
   conflict: z.boolean(), reviewDecision: z.string(),
+  /** Stacked with no review decision of its own: somebody approved it and nobody asks for changes, as the last full read saw it. Absent when it had more reviews than one page and couldn't tell. */
+  approvedByAnyone: z.boolean().optional(),
+  /**
+   * What its stack's branch asks of a PR on another open PR's branch, which GitHub gives no decision (invariant 326,
+   * `landedReview`): worked out over every PR known after each read. Absent when GitHub's own word stands. UNKNOWN: the
+   * PR that lands the stack wasn't read, or has changes requested; never shown as ready, never a reason to refuse.
+   */
+  stackReview: z.enum(["APPROVED", "REVIEW_REQUIRED", "UNKNOWN"]).optional(),
   /**
    * The newest CHANGES_REQUESTED review (any author, a bot included): when it was submitted and the commit it reviewed.
    * A head past that commit, or an acknowledged repair carrying it, answers it until a newer one arrives (invariant 305,

@@ -1,3 +1,5 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { Engine, type Gateway } from "../../server/engine";
 import { DispatchService, DispatchStore, type DispatchDeps } from "../../server/dispatch";
 import { HeldPlans, isDue, withPlans } from "../../server/held-plans";
@@ -69,8 +71,8 @@ export async function heldFixture(t: T) {
       projects: async () => world.projects, learned: async () => ({}), defaultBase: async () => "main",
       existing: async (s: { key?: string | null }) => s.key && world.issues[s.key] ? { workspaceId: `ws-${s.key}`, title: world.issues[s.key]!, state: "tracked", projectId: "p", via: "linear" } : null,
       agent: async () => ({ config: { provider: "claude" }, label: world.agent }), multiplicity: async () => true, paseo: async () => world.up ? paseo : null, now: () => NOW,
-      gate: async (actor: Actor, key: string | readonly string[] | null, actionId?: string | null) => actor.kind === "agent" && actor.agentId === assistant ? overseer.newWorkspaceGate(paseo, key, actionId === "task") : null,
-      claim: async (actor: Actor, start: never) => actor.kind === "agent" && actor.agentId === assistant ? held!.claim(start) : null,
+      gate: async (actor: Actor, key: string | readonly string[] | null, actionId?: string | null) => await overseer.isAssistant(actor) ? overseer.newWorkspaceGate(paseo, key, actionId === "task") : null,
+      claim: async (actor: Actor, start: never) => await overseer.isAssistant(actor) ? held!.claim(start) : null,
       onChange: () => held?.changed(),
     } as unknown as DispatchDeps);
     overseer.dispatcher = { preview: (i, a) => dispatch.preview(i as never, a), dispatch: (i, a) => dispatch.dispatch(i as never, a), projects: async () => world.projects };
@@ -97,6 +99,8 @@ export async function heldFixture(t: T) {
   return {
     world, made, asked, handed, tail, settle, questions,
     get parts() { return it; },
+    /** The file that says who the Assistant is can't be read any more. */
+    losesAssistant: () => writeFile(join(root, "overseer.json"), "{ cut off"),
     question: async (id: string) => (await questions()).find(q => q.id === id)!,
     due: async (id: string) => isDue((await questions()).find(q => q.id === id)!),
     /** The developer's last chat message, which the gate reads. */

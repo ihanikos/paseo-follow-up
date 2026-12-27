@@ -374,6 +374,10 @@ Queued with when it retries, Retrying, Failed with **Retry**, Not sent) and clea
   message, until Done, the card's Reply or `record_answer` settles it. A card stored as "You replied" while its question is open reads open (`shownBrief`), and the one-time
   repair `reopen-collapsed-briefs-2` reopens it on the server. 2026-12-06: an unrelated message collapsed a card to
   "Answered · You replied" while its question stayed open in Needs you; the same on Action cards.
+- **One way to close an ask** (`one-close-path`): every ask closes through `closeAsk` and opens again through
+  `reopenAsk` (`shared/questions.ts`): answered elsewhere, withdrawn, dismissed, replaced, its task moved on, its
+  workspace archived. Only an open ask closes, so an answer and a first reason stand. What a closed ask loses, or a
+  reopened one gets, is written there once. Guarded by `tests/one-close-path.test.ts`.
 - **An archived workspace asks nothing** (invariant 1226, `an-archived-workspace-asks-nothing`). Archiving closes its open
   questions (`settleArchivedAsks` in `server/questions.ts`, part of `Store.normalize`, so a question an earlier version
   left open closes at load) and unarchiving opens those same ones again. No agent is woken or told. An answer that

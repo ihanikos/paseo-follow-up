@@ -275,6 +275,17 @@ export class Overseer {
   async state(): Promise<OverseerState> {
     try { return overseerStateSchema.parse(JSON.parse(await readFile(this.path, "utf8"))); } catch { return { ...EMPTY_OVERSEER }; }
   }
+  /** `state` for a start's checks: no file is no Assistant yet, but one that can't be read throws and never reads as none. */
+  private async known(): Promise<OverseerState> {
+    try { return overseerStateSchema.parse(JSON.parse(await readFile(this.path, "utf8"))); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { ...EMPTY_OVERSEER };
+      throw new Error("Follow-up can't read who its Assistant is, so it can't check that the developer asked for this. Nothing started. Try again in a minute.");
+    }
+  }
+  /** Whether the Assistant itself is acting: its starts need the developer's word, and settle its own cards. */
+  async isAssistant(actor: Actor): Promise<boolean> {
+    return actor.kind === "agent" && (await this.known()).agentId === actor.agentId;
+  }
   private async save(state: OverseerState) { await atomic(this.path, state); }
 
   /** First start (the developer's one-time click) or a recreation with a handoff summary. Idempotent while alive. */
@@ -722,7 +733,7 @@ export class Overseer {
    * several (null: no key).
    */
   async newWorkspaceGate(paseo: OverseerPaseo, keys: string | readonly string[] | null, handoff = false): Promise<string | null> {
-    const s = await this.state();
+    const s = await this.known();
     if (!s.agentId) return null;
     const [turn, teams] = await Promise.all([this.developerTurn(paseo, s.agentId), this.teams()]);
     const approval = startApproval(turn.message, turn.proposal, teams);

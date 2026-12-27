@@ -190,6 +190,24 @@ export function taskQuestion<Q extends { id: string; taskId?: string | null; tas
   return (o.coveredBy ? questions.find(q => q.id === o.coveredBy) : undefined)
     ?? (o.id ? [...questions].reverse().find(q => q.taskId === o.id && q.taskRevision != null) : undefined);
 }
+/**
+ * one-close-path: how every ask closes, with the reason its card shows and who closed it (an agent's id, an actor, or
+ * null for Follow-up itself). Only an open ask closes: an answer stands, and a closed one keeps its first reason.
+ * Returns whether it closed. No other code sets `closed`.
+ */
+export function closeAsk(q: Pick<Question, "answer" | "closed">, how: { reason: string; by: string | null; at: string | number; dismissed?: true }): boolean {
+  if (!isOpen(q)) return false;
+  q.closed = { at: typeof how.at === "number" ? new Date(how.at).toISOString() : how.at, reason: how.reason, by: how.by, ...(how.dismissed ? { dismissed: true } : {}) };
+  return true;
+}
+/**
+ * one-close-path: how every closed ask opens again (Undo, an unarchived workspace), the same ask with the same id. The
+ * starts on it get new ids (a-press-runs-its-plan), so an id used meanwhile is never on an open card.
+ */
+export function reopenAsk(q: Pick<Question, "closed" | "plans">): void {
+  q.closed = null;
+  if (q.plans) q.plans = q.plans.map(p => ({ ...p as object, id: crypto.randomUUID() }));
+}
 /** The developer dismissed it (dismissing-a-question-sends-the-agent-nothing): closed, no answer, nothing sent. */
 export const isDismissed = (q: Pick<Question, "answer" | "closed">) => !q.answer && !!q.closed?.dismissed;
 export const DISMISS_REASON = "Dismissed by the developer: it no longer matters.";
@@ -761,9 +779,8 @@ export const QUESTION_DEDUPE_MIGRATION = "dedupe-open-questions-1";
  * Returns what it closed, so a dry run can report it.
  */
 export function collapseDuplicateQuestions(questions: Question[], now: number): { closed: string; of: string }[] {
-  const at = new Date(now).toISOString();
   return duplicateOpenQuestions(questions).map(({ duplicate, of }) => {
-    duplicate.closed = { at, reason: `Duplicate of ${of.id}.`, by: null };
+    closeAsk(duplicate, { at: now, reason: `Duplicate of ${of.id}.`, by: null });
     return { closed: duplicate.id, of: of.id };
   });
 }

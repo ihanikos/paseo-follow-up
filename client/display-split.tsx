@@ -50,7 +50,7 @@ type DisplaySplitProps = {
   /** The screen's own useSplitFraction(field), when it reads the share too, so the share is read once per mount. */
   state?: SplitState;
   defaultFraction: number | ((total: number) => number); minSide: number; minMain: number; label: string; testID: string;
-  mainTestID?: string; sideTestID?: string;
+  mainTestID?: string; sideTestID?: string; /** ResizableSplit's. */ full?: boolean;
 };
 
 /** A resizable side pane whose share is the Display field `field`, clamped to SPLIT_FIELDS[field]. */
@@ -60,7 +60,7 @@ export function DisplaySplit(props: DisplaySplitProps) {
 function OwnSplit(props: DisplaySplitProps) {
   return <SavedSplit {...props} state={useSplitFraction(props.field)} />;
 }
-function SavedSplit({ theme, main, side, field, state, defaultFraction, minSide, minMain, label, testID, mainTestID, sideTestID }: DisplaySplitProps & { state: SplitState }) {
-  return <ResizableSplit theme={theme} main={main} side={side} testID={testID} mainTestID={mainTestID} sideTestID={sideTestID} label={label}
+function SavedSplit({ theme, main, side, field, state, defaultFraction, minSide, minMain, label, testID, mainTestID, sideTestID, full }: DisplaySplitProps & { state: SplitState }) {
+  return <ResizableSplit theme={theme} main={main} side={side} testID={testID} full={full} mainTestID={mainTestID} sideTestID={sideTestID} label={label}
     fraction={state.fraction} defaultFraction={defaultFraction} range={[...SPLIT_FIELDS[field]]} minSide={minSide} minMain={minMain} onCommit={state.commit} />;
 }

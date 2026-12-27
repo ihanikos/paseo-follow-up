@@ -7,7 +7,7 @@ import { prKeyUrl } from "../shared/forge";
 type NeedsYouLink = { label?: string; url?: string; path?: string; pr?: string; card?: string };
 import { DEVELOPER, actorBy, type Actor } from "../shared/actor";
 import { randomUUID } from "node:crypto";
-import { onePlanOneCard, otherPlans, pressPlans, renewPlans, type FrozenPlan, type HeldPlan } from "./held-plans";
+import { onePlanOneCard, otherPlans, pressPlans, type FrozenPlan, type HeldPlan } from "./held-plans";
 import { blockedOnDeveloper, type Workspace } from "../shared/model";
 import { followUpObligations } from "../shared/follow-up";
 import { resolveTask } from "../shared/task-dup";
@@ -17,7 +17,7 @@ import { ASK_LINKS_MAX, askLinksFor, linksStillAsked, type AskLink } from "../sh
 import { checkedText } from "../shared/ask-text";
 import { reopenForQuestion } from "./obligations";
 import { deferralUntil } from "../shared/question-later";
-import { ARCHIVED_REASON, DISMISS_REASON, isArchivedAsk, sameDecision, OTHER, QUESTION_ASK_TITLE_MAX, QUESTION_TITLE_MAX, questionTitle, TASK_DONE, currentQuestion, findTaskCover, pointedQuestions, taskCardsFor, turnQuestions, taskNeed, OTHER_LABEL, QUESTION_MODE_RULES, choiceError, findDismissedMatch, findNearMatch, findOpenMatch, isDismissed, isOpen, isOther, nextQuestionId, validChoice, type Question, type QuestionMode } from "../shared/questions";
+import { ARCHIVED_REASON, closeAsk, DISMISS_REASON, isArchivedAsk, reopenAsk, sameDecision, OTHER, QUESTION_ASK_TITLE_MAX, QUESTION_TITLE_MAX, questionTitle, TASK_DONE, currentQuestion, findTaskCover, pointedQuestions, taskCardsFor, turnQuestions, taskNeed, OTHER_LABEL, QUESTION_MODE_RULES, choiceError, findDismissedMatch, findNearMatch, findOpenMatch, isDismissed, isOpen, isOther, nextQuestionId, validChoice, type Question, type QuestionMode } from "../shared/questions";
 
 /** "other" and its label both mean Something else, so an agent recording "Something else" lands on the same answer. */
 const normalChoice = (choice: string) => [OTHER, OTHER_LABEL.toLowerCase()].includes(choice.trim().toLowerCase()) ? OTHER : choice.trim();
@@ -138,7 +138,7 @@ export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode
   w.questions.push(question);
   // 985.4: a question about a task Follow-up closed reopens it; the open question then moves it.
   reopenForQuestion(w, taskId, now);
-  if (replace && isOpen(replace)) replace.closed = { at: question.askedAt, reason: `Superseded by ${question.id}.`, by: agentId };
+  if (replace) closeAsk(replace, { at: now, reason: `Superseded by ${question.id}.`, by: agentId });
   const rule = QUESTION_MODE_RULES[mode].rule({ recommend, big: question.big });
   const instruction = [
     `Asked ${question.id}${replace ? ` (it replaces ${replace.id}, now closed as superseded)` : ""}.${corrected ? text ? " Its card shows the new text." : " Its text to send is gone." : given === undefined && text ? " Its text to send stays as it was; pass text to change it." : ""} Question mode: ${QUESTION_MODE_RULES[mode].label}. ${rule}`,
@@ -185,7 +185,7 @@ export function recordAnswer(w: Workspace, agentId: string, id: string, choice: 
 export function withdrawQuestion(w: Workspace, agentId: string, id: string, reason: string, now: number): Question {
   const q = owned(w, agentId, id);
   if (!isOpen(q)) throw new Error(`${id} is already ${q.answer ? "answered" : "withdrawn"}.`);
-  q.closed = { at: new Date(now).toISOString(), reason: reason.trim(), by: agentId };
+  closeAsk(q, { at: now, reason: reason.trim(), by: agentId });
   return q;
 }
 
@@ -205,7 +205,7 @@ export function dismissQuestion(w: Workspace, id: string, actor: Actor, now: num
   if (!isOpen(q)) throw new Error(`${id} is already ${q.answer ? "answered" : isDismissed(q) ? "dismissed" : "closed"}.`);
   if (actor.kind === "agent" && (actor.agentId === q.askedBy || actor.agentId === w.mainAgentId))
     throw new Error(`${id} is your own question: use withdraw_question with a reason. dismiss_question dismisses another agent's question for the developer.`);
-  q.closed = { at: new Date(now).toISOString(), reason: DISMISS_REASON, by: actorBy(actor), dismissed: true };
+  closeAsk(q, { at: now, reason: DISMISS_REASON, by: actorBy(actor), dismissed: true });
   return q;
 }
 
@@ -214,8 +214,7 @@ export function undoDismiss(w: Workspace, id: string): Question {
   const q = w.questions.find(q => q.id === id);
   if (!q) throw new Error(`No question ${id} in this workspace.`);
   if (!isDismissed(q)) throw new Error(`${id} isn't dismissed, so there is nothing to undo.`);
-  q.closed = null;
-  renewPlans(q);
+  reopenAsk(q);
   return q;
 }
 
@@ -326,9 +325,9 @@ export function syncTaskQuestions(w: Workspace, now: number): boolean {
       changed = true;
     }
     if (open && (cover || open.question !== ask)) {
-      open.closed = { at, by: null, reason: cover ? `Already ${cover.answer ? "answered" : "asked"} as ${cover.id}.`
+      closeAsk(open, { at: now, by: null, reason: cover ? `Already ${cover.answer ? "answered" : "asked"} as ${cover.id}.`
         : finishedTask(o) ? `The task was ${o.status === "done" ? "completed" : "waived"}.`
-        : o.status !== "blocked" ? "The task is no longer blocked." : ask ? "The task asks something else now." : "The task waits on something other than you." };
+        : o.status !== "blocked" ? "The task is no longer blocked." : ask ? "The task asks something else now." : "The task waits on something other than you." });
       open = undefined; changed = true;
     }
     // an-ask-carries-what-it-points-at: the card carries its task's links, kept in step like its command.
@@ -369,8 +368,8 @@ export const settleTaskAsks = (w: Workspace): boolean => syncTaskQuestions(w, Da
 export function settleArchivedAsks(w: Workspace, now: number): boolean {
   let changed = false;
   for (const q of w.questions) {
-    if (w.archived && isOpen(q)) { q.closed = { at: new Date(now).toISOString(), reason: ARCHIVED_REASON, by: null }; changed = true; }
-    else if (!w.archived && isArchivedAsk(q)) { q.closed = null; renewPlans(q); changed = true; }
+    if (w.archived) changed = closeAsk(q, { at: now, reason: ARCHIVED_REASON, by: null }) || changed;
+    else if (isArchivedAsk(q)) { reopenAsk(q); changed = true; }
   }
   return changed;
 }
@@ -553,7 +552,7 @@ export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: 
         taskId: null, taskRevision: null, askedBy: agentId, askedAt: new Date(now).toISOString(), mode, answer: null, closed: null, via: "needs_you", need: "action", ...(call.text ? { text: call.text } : {}) };
       w.questions.push(q);
       // Asked again with another text: the new card takes the open one's place, as a decision's does.
-      if (same) { same.closed = { at: q.askedAt, reason: `Superseded by ${q.id}.`, by: agentId }; if (same.later) q.later = same.later; }
+      if (same) { closeAsk(same, { at: now, reason: `Superseded by ${q.id}.`, by: agentId }); if (same.later) q.later = same.later; }
       questionIds.push(q.id); decisions.push(decisionOf(q)); createdIds.push(q.id);
     }
   }
@@ -573,7 +572,7 @@ export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: 
   // Records from before 1.4.0-beta.25 have no createdIds; their questionIds were all created by the call.
   if (previous) for (const id of previous.createdIds ?? previous.questionIds ?? []) {
     const q = w.questions.find(q => q.id === id);
-    if (q && isOpen(q) && !questionIds.includes(id) && q.via !== "ask") q.closed = { at: new Date(now).toISOString(), reason: "Replaced by a newer needs_you call.", by: agentId };
+    if (q && !questionIds.includes(id) && q.via !== "ask") closeAsk(q, { at: now, reason: "Replaced by a newer needs_you call.", by: agentId });
   }
   if ((call.decisions ?? []).some(d => d.options?.some(o => o.plans?.length))) onePlanOneCard(w);
   // A near one this call just closed (the last call of a turn wins) is no second card.
