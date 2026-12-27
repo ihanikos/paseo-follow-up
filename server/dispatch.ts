@@ -10,7 +10,7 @@ import { ourLine, type ImageRef, type ImageUpload } from "../shared/images";
 import type { Actor } from "../shared/actor";
 import { actorBy } from "../shared/actor";
 import {
-  ACTIONS_MAX, KIND_WORD, LIST_SHOWN, RECORDS_MAX, UNDO_WINDOW_MS, actionsFor, baseReason, branchFor, dispatchFileSchema, dispatchRecordSchema,
+  ACTIONS_MAX, alsoLine, KIND_WORD, LIST_SHOWN, RECORDS_MAX, UNDO_WINDOW_MS, actionsFor, baseReason, branchFor, dispatchFileSchema, dispatchRecordSchema,
   effectiveActions, emptyDispatchFile, linearSource, parseSource, recentRecords, renderAction, resolveWhere, retryDelay, textHash, titleFor,
   undoable, usesBody, validateAction, builtinAction,
   type ActionAgent, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type WhereProject,
@@ -90,10 +90,10 @@ export type DispatchDeps = {
   paseo(): Promise<DispatchPaseo | null>;
   /**
    * A blocker for this caller and source (the Overseer's new-workspace gate: the developer approved this key), or
-   * null. `key`: the source's Linear key, null for any other source. `actionId`: the action it would run ("task" is
+   * null. `key`: the source's Linear key, or every key of a start with several; null for any other source. `actionId`: the action it would run ("task" is
    * the Assistant's handoff, which the developer's own request covers).
    */
-  gate?(actor: Actor, key: string | null, actionId?: string | null): Promise<string | null>;
+  gate?(actor: Actor, key: string | readonly string[] | null, actionId?: string | null): Promise<string | null>;
   /** After the agent starts: link the source, set the goal. Best effort. */
   afterCreate?(record: DispatchRecord, source: DispatchSource, action: DispatchAction): Promise<void>;
   /** Pasted images on disk (server/image-store.ts). Absent (tests): images are refused. */
@@ -124,6 +124,8 @@ export type DispatchInput = {
    * chat's, not a pick, so it saves no rule and no last used project.
    */
   context?: string;
+  /** More Linear keys for the same workspace, approved, listed to the agent and linked like the source's. */
+  also?: readonly string[];
   start?: DispatchRecord["start"];
 };
 
@@ -243,7 +245,8 @@ export class DispatchService {
     const detected = project && !input.base && !savedBase ? await this.d.defaultBase(project.id).catch(() => null) : null;
     const base = workspace === "worktree" && !pr ? { name: input.base?.trim() || savedBase || detected || "main", reason: input.base ? "Your pick" : baseReason(!!savedBase, !!detected) } : null;
     const branch = workspace === "worktree" && !pr && action ? input.branch?.trim() || branchFor(source, action.branch) : null;
-    const title = input.title?.trim() || titleFor(source);
+    const also = [...new Set(input.also ?? [])].filter(k => k !== source.key);
+    const title = input.title?.trim() || `${titleFor(source)}${also.length ? ` +${also.length}` : ""}`;
     const repo = source.repo ?? project?.repo ?? project?.name ?? "";
     // `{why}` (an-action-is-data): a Compass suggestion's quote, who and date; empty for anything else.
     const why = source.key ? (await this.d.compass?.().catch(() => []) ?? []).find(x => x.key === source.key!.toUpperCase())?.why ?? "" : "";
@@ -251,9 +254,10 @@ export class DispatchService {
       title: source.title !== source.key ? source.title : "", url: source.url, key: source.key ?? "", body: source.body, words: source.kind === "text" ? source.body : "", kind: KIND_WORD[source.kind],
       team: source.team, repo, base: base?.name ?? "", branch: branch ?? (pr ? `the PR's branch` : ""), why,
     }, input.note) : "";
-    const instructions = rendered && input.context ? `${rendered}\n\n${input.context}` : rendered;
+    const instructions = rendered && [rendered, alsoLine(also, action?.id), input.context].filter(Boolean).join("\n\n");
     // The source's key of either kind: a Linear key, or a GitHub issue's or PR's owner/repo#N (invariant 417).
-    const gate = await this.d.gate?.(actor, source.kind === "linear" || source.kind === "issue" || source.kind === "pr" ? source.key ?? null : null, action?.id ?? null).catch(() => null);
+    const ref = source.kind === "linear" || source.kind === "issue" || source.kind === "pr" ? source.key ?? null : null;
+    const gate = await this.d.gate?.(actor, also.length ? [...ref ? [ref] : [], ...also] : ref, action?.id ?? null).catch(() => null);
     if (gate) blockers.push(gate);
     // This dispatch's own agent (the Agent chip, dispatch's `agent`, start_workspace's provider/model/thinking): ids or
     // labels, checked against Paseo's catalog by the one check (invariant 369).
@@ -262,7 +266,10 @@ export class DispatchService {
     const own = input.agent ? resolveAgentPick(input.agent, await this.d.catalog?.().catch(() => null), configured) : null;
     if (own?.refusal) blockers.push(own.refusal);
     const agent: AgentChoice = action ? await this.d.agent(withAgent(action, own?.pick)).catch(() => ({ label: `${NEW_OF} default agent`, config: {} })) : { label: "", config: {} };
+    const others = await Promise.all(also.map(async key => ({ key, ws: await this.d.existing(parseSource(key)).catch(() => null) })));
+    const taken = [...existing && source.key ? [{ key: source.key, ws: existing }] : [], ...others].flatMap(o => o.ws ? [{ key: o.key, workspaceId: o.ws.workspaceId, title: o.ws.title }] : []);
     return {
+      ...(taken.length ? { taken } : {}), ...(also.length ? { also } : {}),
       source, action: action ? { id: action.id, name: action.name } : null,
       actions: offered.map(a => ({ id: a.id, name: a.name, icon: a.icon, description: a.description })),
       where, base, branch, title, workspace, takesWorktree, agent: agent.label,
@@ -288,7 +295,7 @@ export class DispatchService {
     if (input.images?.length && !this.d.images) throw new Error("This host can't keep pasted images.");
     const images = input.images?.length ? await this.d.images!.save(input.images) : [];
     const record: DispatchRecord = dispatchRecordSchema.parse({
-      id, at: this.iso(), by: actorBy(actor), source: { kind: plan.source.kind, key: plan.source.key, title: clipText(plan.source.title, 500), url: plan.source.url },
+      id, at: this.iso(), by: actorBy(actor), source: { kind: plan.source.kind, key: plan.source.key, title: clipText(plan.source.title, 500), url: plan.source.url }, ...(plan.also ? { also: plan.also } : {}),
       actionId: action.id, actionName: action.name, projectId: plan.where.projectId!, projectName: plan.where.projectName!, workspace: plan.workspace,
       base: plan.base?.name ?? null, branch: plan.branch, prNumber: plan.source.kind === "pr" ? plan.source.number : null, title: plan.title, nameFrom: paseoNamesFrom({ kind: plan.source.kind, words: plan.source.body, typedTitle: input.title, images: images.length }), agentLabel: plan.agent, agent: input.agent ? plan.agentPick.own ?? input.agent : null,
       promptHash: plan.hash, prompt: plan.instructions, images, ...(ourLine(plan.source.body, images) ? { imagesOnly: true } : {}), state: "queued", step: "Waiting to start", workspaceId: null, agentId: null, error: null, leftBehind: null,
