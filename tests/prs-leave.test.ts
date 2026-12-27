@@ -8,8 +8,8 @@ import { leaveTo } from "../shared/prs-leave";
 const app = "https://paseo.example", at = (path: string) => ({ url: app + path });
 const PRS = "/h/dev-box/plugin/follow-up/surface/prs", HOME = "/h/dev-box/plugin/follow-up/surface/follow-up", WS = "/h/dev-box/workspace/wks_1";
 const RETRY = { hostId: "dev-box", id: "wks_1" }, OTHER = { hostId: "laptop", id: "/srv/work tree" };
-const leave = (paths: string[], o: { at?: number; workspaces?: typeof RETRY[] | null } = {}) =>
-  leaveTo({ entries: paths.map(at), at: o.at ?? paths.length - 1, screen: "prs", home: "follow-up", workspaces: o.workspaces === undefined ? [RETRY, OTHER] : o.workspaces });
+const leave = (paths: string[], o: { at?: number; workspaces?: typeof RETRY[]; listed?: string[] } = {}) =>
+  leaveTo({ entries: paths.map(at), at: o.at ?? paths.length - 1, screen: "prs", home: "follow-up", workspaces: o.workspaces ?? [RETRY, OTHER], listed: new Set(o.listed ?? ["dev-box", "laptop"]) });
 
 test("back to the workspace the page was opened from, by name", () => {
   assert.deepEqual(leave([HOME, WS, PRS]), { kind: "back", steps: 1, place: { kind: "workspace", ref: RETRY } });
@@ -32,15 +32,21 @@ test("another plugin's page, or any other place, is gone back to without a name"
 test("opened directly, or in a browser that doesn't list its history: Home", () => {
   assert.deepEqual(leave([PRS]), { kind: "home" });
   assert.deepEqual(leave([PRS, `${PRS}?param.view=stats`]), { kind: "home" });
-  assert.deepEqual(leaveTo({ entries: null, at: -1, screen: "prs", home: "follow-up", workspaces: [RETRY] }), { kind: "home" });
-  assert.deepEqual(leaveTo({ entries: [{ url: null }, at(PRS)], at: 1, screen: "prs", home: "follow-up", workspaces: [RETRY] }), { kind: "home" });
+  assert.deepEqual(leaveTo({ entries: null, at: -1, screen: "prs", home: "follow-up", workspaces: [RETRY], listed: new Set(["dev-box"]) }), { kind: "home" });
+  assert.deepEqual(leaveTo({ entries: [{ url: null }, at(PRS)], at: 1, screen: "prs", home: "follow-up", workspaces: [RETRY], listed: new Set(["dev-box"]) }), { kind: "home" });
 });
 
 test("a workspace archived or gone since then: Home, never its empty page", () => {
   assert.deepEqual(leave([HOME, WS, PRS], { workspaces: [OTHER] }), { kind: "home" });
   assert.deepEqual(leave([HOME, WS, PRS], { workspaces: [] }), { kind: "home" }, "the last workspace");
   assert.deepEqual(leave([WS, PRS], { workspaces: [{ hostId: "laptop", id: "wks_1" }] }), { kind: "home" }, "the same id on another host is another workspace");
-  assert.deepEqual(leave([WS, PRS], { workspaces: null }), { kind: "back", steps: 1, place: null }, "a Paseo that can't say");
+});
+
+// CodeRabbit on #1433 (review 6520429416).
+test("a list still on its way says nothing about what is gone: back, without a name", () => {
+  const back = { kind: "back", steps: 1, place: null };
+  assert.deepEqual(leave([WS, PRS], { workspaces: [], listed: [] }), back, "right after a reload, or a Paseo that can't say");
+  assert.deepEqual(leave([WS, PRS], { workspaces: [OTHER], listed: ["laptop"] }), back, "another host's list came first");
 });
 
 test("a workspace's address is matched as Paseo writes it, on its own host", () => {

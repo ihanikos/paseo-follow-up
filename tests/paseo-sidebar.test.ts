@@ -180,6 +180,18 @@ test("a host on 2.11 never undoes the off, and both hosts still get each other's
   await catchUp("dev-box", "laptop", "tablet-box");
   for (const h of [old, third]) assert.deepEqual(h.choices, { stats_period: "30d", prs_sidebar: "shown" }, "every host has both");
   assert.equal(await catchUp("dev-box", "laptop", "tablet-box"), 0, "settled: nothing goes back and forth");
+  // The app holds each host's last view and hears of a new one through the feed, so what the sync added is told.
+  let told = 0; mine.sync.onChange = () => { told++; };
+  await old.set({ view_choices: on211(old.choices, { stats_period: "week" }) });
+  const from = (await old.sync.view()).fields["display.view_choices"]!, key = "display.view_choices";
+  await mine.sync.apply({ [key]: from });
+  assert.equal(told, 1, "the off that was kept is told");
+  assert.equal(mine.choices.prs_sidebar, "shown");
+  await mine.sync.apply({ [key]: { ...from, at: from.at + 10 } });
+  await catchUp("dev-box", "laptop", "tablet-box");
+  // The developer picked that host's settings for every host: they come as they are.
+  await mine.sync.apply({ [key]: { value: { stats_period: "week" }, at: clock.now + 50, host: "laptop", picked: true } });
+  assert.deepEqual(mine.choices, { stats_period: "week" });
   // Turned on again, on this version or by 2.11's own switch, it is on everywhere.
   await old.set({ view_choices: on211(old.choices, { prs_sidebar: "hidden" }) });
   await catchUp("dev-box", "laptop", "tablet-box");

@@ -200,13 +200,11 @@ async function backShots({ shoot, seeded, cli, step, steps, box, list, openPrs, 
     await openPrs(page); await list(page); await label(page, "for the picture", "Back to Home"); await page.mouse.move(wide.width / 2, wide.height - 20); await page.waitForTimeout(400);
     await box("prs-hide-sidebar-back-home-dark", back(page));
   });
-  let gone = false;
   await shoot("prs-hide-sidebar-back-gone-dark", wide, "dark", async page => {
-    await openHome(page); if (gone) return; gone = true; // a second width finds it archived already
-    await workspace(page, "hs-gone"); await openPrs(page); await list(page);
+    await openHome(page); await workspace(page, "hs-gone"); await openPrs(page); await list(page);
     await label(page, "opened from a workspace that goes away", "Back to Old invoice layout");
     await cli("workspace", "archive", id("hs-gone"), "--force");
     await label(page, "archived meanwhile", "Back to Home");
     await back(page).click(); await lands(page, "never the archived workspace's empty page", HOME); await page.waitForTimeout(500);
-  });
+  }, { noWide: true }); // a real archive can't be undone for a second width
 }

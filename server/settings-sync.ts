@@ -183,13 +183,15 @@ export class SettingsSync {
     return this.serial(async () => {
       const { values: before } = await this.observeNow();
       const families = new Set(this.families().filter(f => before[`!${f}`] !== true));
-      const due: Record<string, SyncWrite> = {};
+      const due: Record<string, SyncWrite> = {}; let repaired = false;
       for (const [key, w] of Object.entries(writes)) {
         if (!parseKey(key) || !families.has(familyOf(key))) continue;
         const local: Stamp | undefined = this.file.fields[key];
         if (local && (w.at < local.at || (w.at === local.at && local.h === hashValue(w.value)))) continue;
-        // An off that an older Follow-up can't keep stays, and as the newest it goes back to every host.
-        const kept = key === "display.view_choices" ? keepSidebarShown(before[key], w.value) : null;
+        // An off that an older Follow-up can't keep stays, and as the newest it goes back to every host (told below). A
+        // host's settings the developer picked for every host come as they are.
+        const kept = key === "display.view_choices" && !w.picked ? keepSidebarShown(before[key], w.value) : null;
+        if (kept) repaired = true;
         due[key] = kept ? { value: kept, at: w.at + 1, host: this.d.here() } : w;
       }
       if (!Object.keys(due).length) return [];
@@ -206,6 +208,8 @@ export class SettingsSync {
       for (const k of written) fields[k] = { h: hashValue(values[k] ?? null), at: due[k]!.at, host: due[k]!.host };
       this.file = { ...this.file, baselined: true, fields, projects: this.remember(values, new Set(written)) };
       this.save();
+      // The app sent something else than what is here now, so its feed has to hear it.
+      if (repaired) this.onChange?.();
       return written;
     });
   }
