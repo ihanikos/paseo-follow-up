@@ -108,7 +108,7 @@ test("context asks ride the queue under the asker's own label, and the queue's s
   assert.match(source, /enqueueMessage\(to\.agentId, out\.request\.cardKey \? agentContextPrompt\(out\.request\) : agentQuestionPrompt\(out\.request, parent\), out\.request\.id, by, refs\)/, "an agent's ask_context isn't labelled the developer");
   assert.match(source, /askAgent\(ask, actorBy\(actor\)/);
   // Turn-end capture rides the worker's one turn read (a-turn-s-timeline-is-read-once), on any provider.
-  assert.match(source, /const items = await inboxDirectory\.turnItems![\s\S]{0,3000}turnEnd\.turnEnded\(event\.agent, event\.outcome, event\.turnId \?\? null, items\)[\s\S]{0,300}contextRequests\.turnEnded\(event\.agent\.id, items\)/);
+  assert.match(source, /const items = await inboxDirectory\.turnItems![\s\S]{0,3000}turnEnd\.turnEnded\(event\.agent, event\.outcome, event\.turnId \?\? null, items\)[\s\S]{0,300}contextRequests\.turnEnded\(event\.agent\.id, items, startedAt\)/);
   assert.doesNotMatch(source, /server\.on\("agent\.turn_ended", async event => contextRequests\.turnEnded/, "no second turn-end handler that settles without the items");
   assert.match(source, /item\.messageId\?\.startsWith\("ctx-"\)[\s\S]{0,200}contextRequests\.delivered\(item\.messageId/);
   assert.match(source, /contextRequests\.reconcile\(/);

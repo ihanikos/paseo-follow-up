@@ -5,7 +5,7 @@
    of single-child folders is one row. A filter from `FILTER_FROM` files narrows both views alike (`filterFiles`) and
    opens the tree's folders that hold a match. A folder row carries no line totals; a file row is never silent about
    its change (+N −N, or its change word when it has no line changes: a pure rename, an image). Files sits under the
-   facts and reading row and takes the pane's whole width (only Description and Conversation keep `READING_MAX`). A patch's syntax colours and changed words are worked out in the worker
+   facts and reading row and takes the pane's whole width (only Description and Conversation keep `READING_MAX`, side by side where the pane has room). A patch's syntax colours and changed words are worked out in the worker
    (`patchMarks`, `shared/highlight.ts`) and sent with the patch, one entry per drawn line; no client module imports the
    highlighter, so the client bundle carries no grammar and opening a file costs the client only drawing. Measured
    2026-12-13: the client entry grew 2.4 KB gzip (568.9 → 571.3) for the tree, switch and painter. Tom, 2026-12-13:

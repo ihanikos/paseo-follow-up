@@ -8,7 +8,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pressable, Text } from "./text";
 import { Button, errorText, IconButton, SubmitScope, text, focusRing, type Theme } from "./kit";
 import { inkOn, withAlpha, type Colors } from "./theme";
-import { RichText } from "./rich-text";
+import { HEADING_AIR, READING_GAP, RichText } from "./rich-text";
+import { isHeading } from "../shared/markdown";
 import { TextRole } from "./type-scale";
 import { Field } from "./field";
 import { FloatingSurface } from "./floating-surface";
@@ -217,7 +218,7 @@ export function ReviewDescription({ ctx, s, body, raw = body, shown = {}, style,
   }, [selection]);
   // The floating Comment button draws past this section (over Conversation's header): its section rises meanwhile.
   useRaiseWhile(!!selection && !composing);
-  if (!on) return <RichText markdown={c} style={style}>{body}</RichText>;
+  if (!on) return <RichText reading={c} style={style}>{body}</RichText>;
   const viewed = viewing ? images.find(i => i.index === viewing.index) : undefined;
   const draw: DrawMode | undefined = viewing && viewed ? { boxes: boxesOf(viewed.src),
     composer: t => <ImageComposer ctx={ctx} keep={s.key} index={viewing.index} alt={viewed.alt} target={t} docked={t.docked}
@@ -225,11 +226,11 @@ export function ReviewDescription({ ctx, s, body, raw = body, shown = {}, style,
   const add = async (quote: Quote, words: string) => { try { await act({ op: "add", quote, body: words }); setComposing(null); return true; } catch (e) { pushToast("error", `Comment not added: ${errorText(e)}`); return false; } };
   const cards = (i: number) => [...placed.filter(p => p.block === i).map(p => <PendingCard key={p.cm.id} ctx={ctx} k={s.key} n={p.n} comment={p.cm} act={act} on={p === fp} />),
     ...sent.filter(x => x.block === i && thread).map(x => <View key={x.t.id}>{thread!(x.t, { gone: i < 0, on: x === ft })}</View>)];
-  return <ImageCommentsContext.Provider value={imageComments}><View ref={root} collapsable={false} style={{ gap: 10, position: "relative" }}>
-    {blocks.map((b, i) => <View key={i} ref={v => { views.current[i] = v; }} collapsable={false} {...({ dataSet: { reviewBlock: String(i) } } as object)} style={{ gap: 8 }}>
+  return <ImageCommentsContext.Provider value={imageComments}><View ref={root} collapsable={false} style={{ gap: READING_GAP, position: "relative" }}>
+    {blocks.map((b, i) => <View key={i} ref={v => { views.current[i] = v; }} collapsable={false} {...({ dataSet: { reviewBlock: String(i) } } as object)} style={{ gap: 8, marginTop: i && isHeading(b.source) ? HEADING_AIR : 0 }}>
       {compact
-        ? <Pressable accessibilityHint="Long-press to comment on it" delayLongPress={450} onLongPress={() => setOffer(i)}><RichText markdown={c} style={style} selectable={Platform.OS === "web"}>{swap(b.source)}</RichText></Pressable>
-        : <RichText markdown={c} style={style} selectable>{swap(b.source)}</RichText>}
+        ? <Pressable accessibilityHint="Long-press to comment on it" delayLongPress={450} onLongPress={() => setOffer(i)}><RichText reading={c} style={style} selectable={Platform.OS === "web"}>{swap(b.source)}</RichText></Pressable>
+        : <RichText reading={c} style={style} selectable>{swap(b.source)}</RichText>}
       {offer === i && !composing && <View style={{ flexDirection: "row", gap: 8 }}>
         <Button theme={theme} compact kind="secondary" icon="MessageSquarePlus" title="Comment on this" onPress={() => compose({ quote: { exact: b.plain.slice(0, QUOTE_MAX), prefix: "", suffix: "" }, block: i })} />
         <Button theme={theme} compact kind="ghost" title="Cancel" onPress={() => setOffer(null)} />
@@ -362,7 +363,7 @@ function PendingCard({ ctx, k, n, comment: cm, act, on }: { ctx: Ctx; k: string;
             <Button theme={theme} compact={compact} kind="ghost" title="Cancel" onPress={() => { setWords(cm.body); setEditing(false); }} />
           </View>
         </SubmitScope>
-        : <RichText markdown={c} style={t.reading}>{cm.body}</RichText>}
+        : <RichText reading={c} style={t.reading}>{cm.body}</RichText>}
     </View>
     {!editing && <View style={{ flexDirection: "row", alignItems: "flex-start" }}>
       <IconButton theme={theme} compact={compact} icon="Pencil" label="Edit comment" disabled={busy} onPress={() => setEditing(true)} />
@@ -499,11 +500,11 @@ export function BoxedImage({ c, src, alt, box, n }: { c: Colors; src: string | n
 export function ReviewBodyView({ c, style, body, description, shown, k }: { c: Colors; style: object; body: string; description: string; shown: Record<string, string>; k: string }) {
   const sections = useMemo(() => reviewSections(body), [body]); const tr = useText();
   const text = useMemo(() => descriptionText(description), [description]);
-  return <View style={{ gap: 10 }}>
+  return <View style={{ gap: READING_GAP }}>
     {sections.map((sec, i) => {
       if (sec.kind === "box") return <View key={i} style={{ gap: 6 }}>
         <BoxedImage c={c} src={shown[sec.src] ?? null} alt={sec.alt} box={sec.box} />
-        <RichText markdown={c} style={style}>{drawnWords(sec.words)}</RichText>
+        <RichText reading={c} style={style}>{drawnWords(sec.words)}</RichText>
       </View>;
       if (sec.kind === "quote") {
         const there = locateQuote(text, { exact: sec.quote }) >= 0;
@@ -512,10 +513,10 @@ export function ReviewBodyView({ c, style, body, description, shown, k }: { c: C
             style={st => ({ ...focusRing(focused(st), c, true), borderRadius: 4, backgroundColor: hovered(st) ? c.surface1 : "transparent" })}>
             <QuoteBlock c={c} muted={!there}>{sec.quote}</QuoteBlock>
           </Pressable>
-          <RichText markdown={c} style={style}>{sec.words}</RichText>
+          <RichText reading={c} style={style}>{sec.words}</RichText>
         </View>;
       }
-      return <RichText key={i} markdown={c} style={style}>{bodyMarkdown(sec.markdown)}</RichText>;
+      return <RichText key={i} reading={c} style={style}>{bodyMarkdown(sec.markdown)}</RichText>;
     })}
   </View>;
 }
