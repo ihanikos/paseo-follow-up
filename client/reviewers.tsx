@@ -81,7 +81,8 @@ function AddReviewer({ repo, theme, compact, taken, onAdd, kind = "reviewers" }:
   // calls that close off: back in the field within the beat (a second label right after the first), the list stays open.
   const [open, setOpen] = useState(false); const closing = useRef<ReturnType<typeof setTimeout>>(undefined);
   const suggestions = useQuery({ queryKey: ["follow-up", "reviewer-suggestions", repo, labels], queryFn: () => suggestRead({ repo: repo!, ...(labels ? { labels } : {}) }), enabled: !!repo && isGithubRepo(repo) && focused, staleTime: 600_000, retry: false });
-  const q = value.trim().replace(/^@/, "");
+  // A login may be typed with its @; a label's own @ is part of its name.
+  const q = labels ? value.trim() : value.trim().replace(/^@/, "");
   const matches = (suggestions.data?.suggestions ?? []).filter(s => (!tags || s.kind === (labels ? "label" : "user")) && !taken.some(l => sameLogin(l, s.login)) && (!q || s.login.toLowerCase().includes(q.toLowerCase()) || (s.name ?? "").toLowerCase().includes(q.toLowerCase()))).slice(0, labels ? 12 : 6);
   const add = (r: ReviewerEntry) => { onAdd(r); setValue(""); setOpen(false); };
   const fits = labels || valid(q, repo) && (!tags || !isTeam(q));
@@ -179,7 +180,8 @@ export function ReviewerPicker({ repo, author, theme, compact, busy, onCancel, o
   const [checked, setChecked] = useState<string[]>([]);
   const [remember, setRemember] = useState(false);
   const [init, setInit] = useState(false);
-  useEffect(() => { if (config && !init) { const start = pickerStart(saved, suggested); setOptions(start); setChecked(start.filter(r => !isAuthor(r)).map(r => r.login.toLowerCase())); setRemember(!tags && !saved.length); setInit(true); } }, [config]);
+  // Labels and assignees need no saved list, so they start at once: a list that came later would wipe what was picked.
+  useEffect(() => { if ((config || tags) && !init) { const start = pickerStart(saved, suggested); setOptions(start); setChecked(start.filter(r => !isAuthor(r)).map(r => r.login.toLowerCase())); setRemember(!tags && !saved.length); setInit(true); } }, [config]);
   const isAuthor = (r: ReviewerEntry) => !!author && !isTeam(r.login) && sameLogin(r.login, author);
   const picked = options.filter(r => checked.includes(r.login.toLowerCase()) && !isAuthor(r));
   const toggle = (r: ReviewerEntry) => setChecked(v => v.includes(r.login.toLowerCase()) ? v.filter(x => x !== r.login.toLowerCase()) : [...v, r.login.toLowerCase()]);

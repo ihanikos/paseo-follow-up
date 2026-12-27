@@ -18,7 +18,7 @@ import { prKeyOf, forgeOf, gitlabMrApi, numberOfKey, repoOfKey } from "../shared
 import type { Forgejo } from "./forgejo";
 import { realPrError } from "../shared/pr-error";
 import { RERUN_CONCLUSIONS } from "../shared/rerun-checks";
-import { coveredBelow, inQueue, labelQueue, landing, needsCheck, prQueueState, queueCheckOf, queueEventsOf, requeue, resolveQueue, splitQueueCheck, statusOnly, type MergeQueueSetting, type RepoQueue } from "../shared/merge-queue";
+import { coveredBelow, hasLabel, inQueue, labelQueue, landing, needsCheck, prQueueState, queueCheckOf, queueEventsOf, requeue, resolveQueue, splitQueueCheck, statusOnly, type MergeQueueSetting, type RepoQueue } from "../shared/merge-queue";
 import { pushRestricted, type LabelQueues } from "./label-queues";
 import type { QueueNext } from "./queue-next";
 import { withQueueRead, type QueueReads } from "./queue-reads";
@@ -445,16 +445,25 @@ export class Github {
       if (add || !/label does not exist/i.test(error instanceof Error ? error.message : "")) throw error;
     } finally { forget(); }
   }
-  /** Labels on or off a PR (the + beside Labels, invariant 1468): the same request as a queue's, each checked to exist first. */
-  async setLabels(pr: Pick<Pr, "repo" | "number">, labels: readonly string[], add: boolean): Promise<void> {
-    if (add) return this.queueLabel(pr, labels[0]!, true, labels.slice(1), PLAIN_LABEL);
-    for (const l of labels) await this.queueLabel(pr, l, false, [], PLAIN_LABEL);
+  /**
+   * Labels on or off a PR (the + beside Labels, invariant 1468): the same request as a queue's, each checked to exist
+   * first. Answers which changed, by every label the PR has (one full page holds GitHub's most; `observe` reads 30): one
+   * that was there before isn't Undo's to take off.
+   */
+  async setLabels(pr: Pick<Pr, "repo" | "number">, labels: readonly string[], add: boolean): Promise<string[]> {
+    let on: string[];
+    try { on = JSON.parse(await this.run(["api", `repos/${pr.repo}/issues/${pr.number}/labels?per_page=100`, "--jq", "[.[].name]"], pr.repo)) as string[]; } catch (error) { throw writeError(error, "GitHub didn't answer. Nothing was sent; try again."); }
+    const want = labels.filter(l => hasLabel(on, l) !== add);
+    if (add) { if (want.length) await this.queueLabel(pr, want[0]!, true, want.slice(1), PLAIN_LABEL); }
+    else for (const l of want) await this.queueLabel(pr, l, false, [], PLAIN_LABEL);
+    return want;
   }
   /**
-   * Assign people, or take them off (invariant 1468). Answers who changed: GitHub leaves out anyone it can't assign
-   * without an error, so its own answer is read, and someone assigned before isn't Undo's to take off.
+   * Assign people, or take them off (invariant 1468). Answers who changed (`done`) and who GitHub left out (`left`): it
+   * drops anyone it can't assign without an error, so its own answer is read. Someone assigned before is in neither:
+   * they aren't Undo's to take off.
    */
-  async setAssignees(pr: Pick<Pr, "repo" | "number">, logins: readonly string[], add: boolean): Promise<string[]> {
+  async setAssignees(pr: Pick<Pr, "repo" | "number">, logins: readonly string[], add: boolean): Promise<{ done: string[]; left: string[] }> {
     if (forgeOf(pr.repo) !== "github") throw new Error("Assigning is on GitHub repositories only.");
     if (!logins.length || logins.some(l => !USER_LOGIN.test(l))) throw new Error("Assignees are GitHub logins, never a team.");
     const path = `repos/${pr.repo}/issues/${pr.number}`;
@@ -462,11 +471,11 @@ export class Github {
     const on = (raw: string) => { const l = (JSON.parse(raw) as string[]).map(x => x.toLowerCase()); return (login: string) => l.includes(login.toLowerCase()); };
     const before = on(await read([path], "GitHub didn't answer. Nothing was sent; try again."));
     const want = logins.filter(l => before(l) !== add);
-    if (!want.length) return [];
+    if (!want.length) return { done: [], left: [] };
     const after = on(await read(["--method", add ? "POST" : "DELETE", `${path}/assignees`, ...want.flatMap(l => ["-f", `assignees[]=${l}`])], "GitHub did not confirm the assignees. Check the PR before trying again."));
     const done = want.filter(l => after(l) === add);
     if (!done.length) throw new GithubWriteError(`GitHub can't assign ${want.join(", ")} here. Only people with access to ${pr.repo} can be assigned.`, false);
-    return done;
+    return { done, left: want.filter(l => !done.includes(l)) };
   }
   /** GitHub makes a label it doesn't have, on the PR too: one renamed or deleted is refused, and what is known of the queue read again. */
   private async needLabel(repo: string, label: string, what: string): Promise<void> {

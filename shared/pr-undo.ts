@@ -39,9 +39,11 @@ const joins = (action: BatchKind) => action === "merge" || action === "fast_trac
 
 /** An action that adds named people or labels: its Undo takes back exactly the ones it added, which only the answer says. */
 export const addsNames = (action: string) => action.startsWith("add_");
+/** An action that names people or labels, an Undo's too: a Retry sends the same names again. */
+export const takesNames = (action: string) => /^(add|remove)_/.test(action);
 
 /** One batch's outcome, as `follow.pr-batch` answers it. `reviewers`: who an add_reviewers run asked, or the labels or people the + added. */
-export type BatchResult = { key: string; state: string; result: string; reviewers?: string[]; /** A merge that put its label on this PR: the one Undo takes it off. */ undo?: boolean };
+export type BatchResult = { key: string; state: string; result: string; reviewers?: string[]; /** People GitHub wouldn't assign. */ left?: string[]; /** A merge that put its label on this PR: the one Undo takes it off. */ undo?: boolean };
 /** One inverse call: the keys it takes, and for the inverse of an add (`addsNames`) who or what to take back. */
 export type UndoRun = { action: BatchKind; keys: string[]; reviewers?: string[] };
 export type UndoToast = { message: string; runs: UndoRun[] };
@@ -84,7 +86,7 @@ export const NO_ANSWER_KEPT = "Follow-up no longer has GitHub's answer";
  */
 /** A batch id's place in its worker's order (`b<seq>-<ms>`, PrInbox.batch); unknown shapes sort first. */
 export function batchSeq(id: string): number { const m = /^b(\d+)-/.exec(id); return m ? Number(m[1]) : -1; }
-export function batchResults(outcomes: Readonly<Record<string, { state: string; result: string; batch?: string; reviewers?: string[]; undo?: boolean }>>, batch: string, keys: readonly string[], o: { queued?: string; read?: string; stale?: boolean } = {}): BatchResult[] | null {
+export function batchResults(outcomes: Readonly<Record<string, { state: string; result: string; batch?: string; reviewers?: string[]; left?: string[]; undo?: boolean }>>, batch: string, keys: readonly string[], o: { queued?: string; read?: string; stale?: boolean } = {}): BatchResult[] | null {
   const restarted = !!o.queued && !!o.read && o.queued !== o.read;
   const out: BatchResult[] = [];
   for (const key of keys) {
@@ -98,7 +100,7 @@ export function batchResults(outcomes: Readonly<Record<string, { state: string; 
     if (!x || older) { out.push({ key, state: "uncertain", result: o.queued ? NO_ANSWER_KEPT : "" }); continue; }
     if (x.batch !== batch) { out.push({ key, state: "uncertain", result: "" }); continue; }
     if (x.state === "running") return null;
-    out.push({ key, state: x.state, result: x.result, ...(x.reviewers?.length ? { reviewers: x.reviewers } : {}), ...(x.undo ? { undo: true } : {}) });
+    out.push({ key, state: x.state, result: x.result, ...(x.reviewers?.length ? { reviewers: x.reviewers } : {}), ...(x.left?.length ? { left: x.left } : {}), ...(x.undo ? { undo: true } : {}) });
   }
   return out;
 }
@@ -141,7 +143,8 @@ export function afterWrite(p: InboxPr, action: BatchKind, reviewers: readonly st
     case "remove_reviewers": return { ...p, reviewers: p.reviewers.filter(x => x.state !== "waiting" || !reviewers.some(l => sameLogin(x.login, l))) };
     case "add_labels": case "remove_labels": case "add_assignees": case "remove_assignees": {
       const field = action.endsWith("labels") ? "labels" as const : "assignees" as const;
-      const rest = (p[field] ?? []).filter(x => !reviewers.some(l => sameLogin(x, l)));
+      // A label's own @ is part of its name.
+      const rest = (p[field] ?? []).filter(x => field === "labels" ? !hasLabel(reviewers, x) : !reviewers.some(l => sameLogin(x, l)));
       // Only the pane's read knows a GitHub PR's assignees (the worker keeps that read right): a row without them stays without.
       return field === "assignees" && !p.assignees ? p : { ...p, [field]: addsNames(action) ? [...rest, ...reviewers] : rest };
     }
@@ -158,7 +161,7 @@ export function afterWrite(p: InboxPr, action: BatchKind, reviewers: readonly st
   }
 }
 /** Which of a row's writes replace each other: an Undo replaces what it undoes; labels and people added one after another each stay. */
-export const writeSlot = (action: BatchKind, names: readonly string[] = []) => /_(labels|assignees)$/.test(action) ? `${action.replace(/^[a-z]+_/, "")}:${[...names].sort().join()}` : action === "auto_merge" || action === "auto_merge_off" ? "auto" : action === "ready" || action === "draft" ? "draft" : action === "add_reviewers" || action === "remove_reviewers" ? "reviewers" : action === "approve" || action === "unapprove" ? "approval" : action === "retarget" || action === "unretarget" ? "base" : action === "merge" || action === "fast_track" || action === "dequeue" ? "queue" : null;
+export const writeSlot = (action: BatchKind, names: readonly string[] = []) => /_(labels|assignees)$/.test(action) ? `${action.replace(/^[a-z]+_/, "")}:${JSON.stringify([...names].sort())}` : action === "auto_merge" || action === "auto_merge_off" ? "auto" : action === "ready" || action === "draft" ? "draft" : action === "add_reviewers" || action === "remove_reviewers" ? "reviewers" : action === "approve" || action === "unapprove" ? "approval" : action === "retarget" || action === "unretarget" ? "base" : action === "merge" || action === "fast_track" || action === "dequeue" ? "queue" : null;
 
 /** What the page does with the Undo toast: push, narrow, take away, and run an inverse through follow.pr-batch. */
 export type UndoEffects = {

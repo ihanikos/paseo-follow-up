@@ -328,7 +328,7 @@ export class PrActions {
    * mergeBlockers, the maintainers' refusal, the stack's bases, githubExecute's bottom-up merge, Graphite for Graphite
    * repositories. Approve is pinned to the head the row showed (`heads`), so a push since is refused, never approved.
    */
-  inboxAct(action: InboxAction, chain: Pr[], heads: Record<string, string>, logins?: string[], base?: string, by?: "agent"): Promise<{ state: "submitted" | "failed" | "uncertain"; result: string; merge?: MergeStage; merged?: string[]; asked?: string[]; from?: string }> {
+  inboxAct(action: InboxAction, chain: Pr[], heads: Record<string, string>, logins?: string[], base?: string, by?: "agent"): Promise<{ state: "submitted" | "failed" | "uncertain"; result: string; merge?: MergeStage; merged?: string[]; asked?: string[]; left?: string[]; from?: string }> {
     const work = this.executeInbox(action, chain, heads, logins, base, by); this.running.add(work);
     void work.finally(() => this.running.delete(work)).catch(() => undefined);
     // A workspace may track it too, one the page didn't act through (tracking off, another stack).
@@ -405,15 +405,14 @@ export class PrActions {
           if (!gh.setLabels) throw new Error("Labels aren't available here.");
           if (!logins?.length) throw new Error("Name the labels.");
           if (queueLabelIn(prQueue(s), logins)) throw new Error(english("prs.add.queueLabel"));
-          const add = action === "add_labels", want = logins.filter(l => hasLabel(s.labels, l) !== add);
-          if (want.length) await gh.setLabels(target, want, add);
+          const add = action === "add_labels", want = await gh.setLabels(target, logins, add);
           return { state: "submitted" as const, result: want.length ? `${add ? "Added" : "Removed"} ${names(want)}.` : `Nothing to change on ${refOf(target.repo, target.number)}.`, asked: want };
         }
         case "add_assignees": case "remove_assignees": {
           if (!gh.setAssignees) throw new Error("Assigning isn't available here.");
           if (!logins?.length) throw new Error("Name who to assign.");
-          const add = action === "add_assignees", done = await gh.setAssignees(target, logins, add);
-          return { state: "submitted" as const, result: done.length ? `${add ? "Assigned" : "Unassigned"} ${names(done)}.` : `Nothing to change on ${refOf(target.repo, target.number)}.`, asked: done };
+          const add = action === "add_assignees", { done, left } = await gh.setAssignees(target, logins, add);
+          return { state: "submitted" as const, ...(add && left.length ? { left } : {}), result: done.length ? `${add ? "Assigned" : "Unassigned"} ${names(done)}.${add && left.length ? ` ${english("prs.add.left", { who: names(left) })}.` : ""}` : `Nothing to change on ${refOf(target.repo, target.number)}.`, asked: done };
         }
         case "retarget": {
           // Invariant 1014: a PR whose base is a merged PR's branch moves to where that PR merged, read fresh here.

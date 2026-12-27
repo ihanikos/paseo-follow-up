@@ -4,6 +4,8 @@
    page's batch (`follow.pr-batch`), so it has the page's toast and an Undo that takes back only what was added, and
    agents reach the same with `pr_batch`. A label that joins the merge queue is refused on the page's copy and again on
    the worker's fresh read: adding it is a merge, and Merge has the checks. A label the repository doesn't have is
-   refused, never made, and people GitHub drops without an error are named. 2026-12-27, the developer's brief: "A +
+   refused, never made, and people GitHub drops without an error are named on the page and to the
+   agent. What was there before is read from every label and assignee the PR has, so Undo never takes it off, and a Retry
+   of a failed Undo sends the same names. 2026-12-27, the developer's brief: "A +
    beside Reviewers, Labels and Assignees", "One picker for the three, the same undo and toasts as elsewhere, and agent
-   tools with the same reach". Guarded by `tests/pr-add-labels-assignees.test.ts`.
+   tools with the same reach". Guarded by `tests/pr-add-labels-assignees.test.ts` and `tests/pr-add-picker.test.ts`.

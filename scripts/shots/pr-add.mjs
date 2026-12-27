@@ -3,6 +3,7 @@
 // with the labels picker open. `--pr-add-before` shoots only the facts at rest (the base's renders) and checks nothing.
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
+import { waitUntil } from "../harness.mjs";
 
 /** The screenshot script's helpers and run state (scripts/screenshots.mjs `kit`), set before the scene runs. */
 let kit;
@@ -81,10 +82,10 @@ async function addShots({ shoot: shootAny, call, home }) {
     await shoot(undone, vp, theme, async page => {
       await reset(); await open(page, vp); await assign(page); await page.waitForTimeout(500); const was = await count(page, /Kai Doe/);
       await vis(page.getByRole("button", { name: "Assign kai-dev", exact: true })).click();
-      for (let i = 0; i < 40 && await count(page, /Kai Doe/) <= was; i++) await page.waitForTimeout(100);
+      await waitUntil("Kai Doe is assigned", async () => await count(page, /Kai Doe/) > was, { baseMs: 10_000 });
       // By name, as the pane's read has it, never the login the picker sent.
       const shown = await count(page, /Kai Doe/) > was, during = kept().assignees.join(); await vis(page.getByRole("button", { name: /^Undo/ })).click({ timeout: 5000 });
-      for (let i = 0; i < 40 && (kept().assignees.length > 1 || await count(page, /Kai Doe/) > was); i++) await page.waitForTimeout(250); await page.waitForTimeout(600);
+      await waitUntil("Undo takes Kai Doe off", async () => kept().assignees.length === 1 && await count(page, /Kai Doe/) === was, { baseMs: 10_000 });
       const back = await count(page, /Kai Doe/) === was;
       await note(undone, page, shown && back && during === "rin-q,kai-dev" && kept().assignees.join() === "rin-q", { shown, back, during, after: kept().assignees });
     });

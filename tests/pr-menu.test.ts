@@ -176,6 +176,7 @@ test("prs-row-menu: Retry on a picked Add reviewers asks the picked logins again
   assert.equal(retryReviewers("add_reviewers", undefined), undefined, "the row's own Add reviewers asks the saved list");
   assert.equal(retryReviewers("merge", ["rin-q"]), undefined);
   assert.deepEqual(retryReviewers("add_labels", ["bug"]), ["bug"], "a refused label is asked again by name");
+  for (const undo of ["remove_labels", "remove_assignees", "remove_reviewers"]) assert.deepEqual(retryReviewers(undo, ["bug"]), ["bug"], `a failed Undo names what to take back again: ${undo}`);
   const src = await readFile("client/prs.tsx", "utf8");
   assert.match(src, /title="Retry"[^\n]*ctx\.retry\(row, o\.action\)/, "Retry goes through ctx.retry");
   assert.match(src, /retryReviewers\(action, pickedLogins\.current\[row\.key\]\)/);

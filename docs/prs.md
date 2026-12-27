@@ -1059,7 +1059,8 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   with the developer checked on their own PR.
   It runs `add_labels`, `add_assignees` and their Undo through `follow.pr-batch`; agents call the same with `pr_batch`
   (`labels`, `assignees`). Undo takes back only what wasn't there before. GitHub leaves out people it can't assign
-  without an error, so its answer is read and named. **A label that joins the merge queue is refused** (`queueLabelIn`),
+  without an error, so its answer is read and they are named, in a warning on the page (`left`) and in the agent's result.
+  A failed Undo's Retry sends the same names. **A label that joins the merge queue is refused** (`queueLabelIn`),
   on the page's copy and again on the worker's fresh read: putting it on is a merge, and Merge has the checks and the
   rule for agents. Review scene: `--only pr-add`.
 - **A PR's text links what it names** (invariant 1447, `server/pr-text-links.ts`). In a PR's title, description and

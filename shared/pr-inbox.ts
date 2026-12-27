@@ -195,7 +195,7 @@ export const prInboxViewSchema = lazySchema(() => z.object({
   /** Outcomes of actions run from the page in the last 10 minutes, by PR key. */
   outcomes: z.record(z.string(), z.object({ action: z.string(), state: z.enum(["running", "submitted", "failed", "uncertain"]), result: z.string(), at: z.number(),
     /** The page's batch this outcome belongs to (a-page-batch-replies-once-queued), and whom an add asked. */
-    batch: z.string().optional(), reviewers: z.array(z.string()).optional(), queued: z.boolean().optional(),
+    batch: z.string().optional(), reviewers: z.array(z.string()).optional(), /** People GitHub wouldn't assign. */ left: z.array(z.string()).optional(), queued: z.boolean().optional(),
     /** A merge Graphite took but hasn't made yet: said as "Merge requested", never "Merged". */ requested: z.boolean().optional(),
     /** A merge that put a label queue's label on this PR: Undo takes it off here. */ undo: z.boolean().optional() })),
   /** A search is running: the page reads again shortly instead of waiting for it (the reply never waits on GitHub). */

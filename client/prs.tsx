@@ -49,7 +49,7 @@ import { Modal } from "@getpaseo/plugin/client/ui";
 import { DialogFrame } from "./dialog-frame";
 import { dismissToast, pushToast, runAction, updateToast } from "./toast-store";
 import { ToastHost } from "./toasts";
-import { UNDO_MS, UNDO_WAIT_MS, addsNames, batchResults, doneWords, queuedOutcomes, undoFlow, type BatchResult } from "../shared/pr-undo";
+import { UNDO_MS, UNDO_WAIT_MS, takesNames, batchResults, doneWords, queuedOutcomes, undoFlow, type BatchResult } from "../shared/pr-undo";
 import { openNew } from "./new";
 import { reviewerSettingsKey } from "./reviewers";
 import { setReviewerConfig } from "../shared/reviewers";
@@ -330,12 +330,14 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: Pr
       if (waits) setPending(p => ({ ...p, ...Object.fromEntries(mine.map(k => [k, { action: waits, phase: "running", held: true } as Outcome])) }));
       return;
     }
-    if (addsNames(action)) for (const k of keys) { if (reviewers?.length) pickedLogins.current[k] = reviewers; else delete pickedLogins.current[k]; }
+    if (takesNames(action)) for (const k of keys) { if (reviewers?.length) pickedLogins.current[k] = reviewers; else delete pickedLogins.current[k]; }
     const shown = OUTCOME_ACTION[action];
     if (shown) setPending(p => ({ ...p, ...Object.fromEntries(keys.map(k => [k, { action: shown, phase: "running" } as Outcome])) }));
     const clear = () => setPending(p => { const n = { ...p }; for (const k of keys) delete n[k]; return n; });
     // Undo (invariant 372): one toast for the whole batch, whose Undo runs the inverse through follow.pr-batch. It
     // shows at once (undoFlow), and the forge's answer narrows it to what changed. An Undo's own run offers no Undo.
+    // GitHub leaves out people it can't assign without an error, so the page says who (invariant 1468).
+    const sayLeft = (rs: readonly BatchResult[]) => { const who = [...new Set(rs.flatMap(x => x.left ?? []))]; if (who.length) toast.show(`${tr("prs.add.left", { who: who.join(", ") })}.`, { variant: "warning" }); };
     const undoAction = (onUndo: () => void) => [{ label: "Undo", onPress: onUndo }];
     const undo = undoing ? null : undoFlow(action, keys, {
       push: (message, onUndo, waiting) => pushToast("success", message, undoAction(onUndo), { durationMs: waiting ? UNDO_WAIT_MS : UNDO_MS, keep: true }),
@@ -348,7 +350,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: Pr
       // Queued: the reply came before GitHub's answers. The rows keep "running" until the outcomes settle the batch.
       if (r.batch && r.results.some(x => x.state === "running")) {
         queued.current.set(r.batch, { keys: r.results.map(x => x.key), boot: r.boot, at: Date.now(), done: results => {
-          undo?.settle(results);
+          undo?.settle(results); sayLeft(results);
           if (action === "merge") sayMerged(results);
           // Assignees come with the pane's own read, which the worker has right by now.
           if (tagsPr(action)) void cache.invalidateQueries({ queryKey: ["follow-up", "pr-detail"] });
@@ -367,7 +369,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: Pr
         readFresh({ settle: true }).then(setView, () => void cache.invalidateQueries({ queryKey: pageKey }));
         return;
       }
-      undo?.settle(r.results);
+      undo?.settle(r.results); sayLeft(r.results);
       if (action === "merge") sayMerged(r.results);
       // The server's outcome (follow.pr-inbox `outcomes`) takes over from the local "running" once it's read.
       await cache.invalidateQueries({ queryKey: pageKey });
@@ -470,7 +472,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: Pr
     editFilter: id => setForm({ id, field: "filter" }),
     shownAll, shownRows, showAll: (id, on) => setShownAll(prev => { const next = new Set(prev); if (on) next.add(id); else next.delete(id); return next; }),
     setQueue: deps.openQueueSetting, openLink, openWorkspace, waitingFor: deps.waitingFor, waitingForPr: deps.waitingForPr, cursor, extendTo,
-    retry: (row, action) => addsNames(action) ? act(action as BatchKind, [row.key], retryReviewers(action, pickedLogins.current[row.key])) : runPrimary(ctx, row, action),
+    retry: (row, action) => takesNames(action) ? act(action as BatchKind, [row.key], retryReviewers(action, pickedLogins.current[row.key])) : runPrimary(ctx, row, action),
     dispatchOn, menuKey: menu?.key ?? null,
     reviewing, openReview: (key, event) => { setReviewing(event ? { key, event } : null); if (event && open !== key) openRow(key); },
     openMenu: (key, anchor, returnTo, keyboard) => setMenu({ key, anchor: compact ? null : anchor, returnTo, keyboard }),

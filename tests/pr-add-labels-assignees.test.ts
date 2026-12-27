@@ -17,6 +17,7 @@ import type { Pr, Snapshot } from "../shared/model";
 import { NOW, pr } from "./support/inbox-pr";
 import { checkedApi } from "./support/checked-graphql";
 import { tempDir, trackPersistence } from "./support/store-temp-dir";
+import { until } from "./support/until";
 
 const rowOf = (p: InboxPr) => buildInbox({ prs: [p], logins: ["kai-dev"], now: NOW }).rows.get(`${p.repo}#${p.number}`)!;
 const QUEUE = { kind: "label", label: "merge it", fast: "merge first", from: "setting" } as RepoQueue;
@@ -47,7 +48,8 @@ function worker(o: Partial<Snapshot> = {}) {
   const calls: unknown[] = [];
   const snapshot = { state: "OPEN", draft: false, head: "h2", headBranch: "feat/x", base: "main", complete: true, labels: ["ui"], ...o } as Snapshot;
   const github = { observe: async (prs: Pr[]) => new Map(prs.map(p => [p.key, { snapshot, error: null }])),
-    setLabels: async (_p: unknown, l: string[], add: boolean) => { calls.push(["labels", add, l]); }, setAssignees: async (_p: unknown, l: string[], add: boolean) => { calls.push(["assignees", add, l]); return l.filter(x => x !== "ada-r"); } };
+    setLabels: async (_p: unknown, l: string[], add: boolean) => { const want = l.filter(x => x.toLowerCase() !== "ui"); if (want.length) calls.push(["labels", add, want]); return want; },
+    setAssignees: async (_p: unknown, l: string[], add: boolean) => { calls.push(["assignees", add, l]); return { done: l.filter(x => x !== "ada-r" && x !== "out-sider"), left: l.filter(x => x === "out-sider") }; } };
   return { calls, actions: new PrActions(null as never, github as never, { merge: async () => undefined, invalidate: () => undefined } as never, { close() {} } as never) };
 }
 
@@ -58,6 +60,19 @@ test("only what wasn't there is added, and that is what Undo takes back; a push 
   assert.deepEqual((await actions.inboxAct("add_labels", [PR], {}, ["UI"])).asked, [], "already on: nothing sent, nothing to undo");
   assert.deepEqual((await actions.inboxAct("add_assignees", [PR], {}, ["rin-q", "ada-r"])).asked, ["rin-q"]);
   assert.deepEqual(calls, [["labels", true, ["bug"]], ["assignees", true, ["rin-q", "ada-r"]]]);
+  const some = await actions.inboxAct("add_assignees", [PR], {}, ["rin-q", "out-sider"]);
+  assert.deepEqual([some.asked, some.left, some.result], [["rin-q"], ["out-sider"], "Assigned rin-q. GitHub can't assign out-sider here."], "one GitHub left out is named, and isn't Undo's");
+});
+
+test("a label past the PR read's first 30 counts as there before: nothing is sent, and Undo never takes it off", async () => {
+  const has = [...Array.from({ length: 34 }, (_, i) => `team/${i}`), "Needs Design"]; const ran: string[][] = [];
+  const github = new Github(async args => { ran.push(args); return args.includes("POST") ? "[]" : JSON.stringify(has); }, undefined, undefined, checkedApi({ async graphql() { return {}; }, async rest() { return {}; } }) as never);
+  const snapshot = { state: "OPEN", draft: false, head: "h2", headBranch: "feat/x", base: "main", complete: true, labels: has.slice(0, 30) } as unknown as Snapshot;
+  const actions = new PrActions(null as never, Object.assign(github, { observe: async (prs: Pr[]) => new Map(prs.map(p => [p.key, { snapshot, error: null }])) }) as never, { merge: async () => undefined, invalidate: () => undefined } as never, { close() {} } as never);
+  assert.deepEqual((await actions.inboxAct("add_labels", [PR], {}, ["needs design"])).asked, []);
+  assert.ok(!ran.some(a => a.includes("POST")), "nothing sent");
+  assert.deepEqual((await actions.inboxAct("add_labels", [PR], {}, ["needs design", "bug"])).asked, ["bug"]);
+  assert.ok(ran.some(a => a.some(x => x.includes("/labels?per_page="))), "every label is read");
 });
 
 test("GitHub drops people it can't assign without an error, so its answer is read; one it has no label for is never made", async () => {
@@ -67,15 +82,16 @@ test("GitHub drops people it can't assign without an error, so its answer is rea
     if (args.includes("POST")) on = [...on, ...who.filter(w => w !== "out-sider")]; if (args.includes("DELETE")) on = on.filter(x => !who.includes(x));
     return JSON.stringify(on);
   }, undefined, undefined, checkedApi({ async graphql() { return {}; }, async rest(_r: string, path: string) { if (path.endsWith("/nope")) throw Object.assign(new Error("HTTP 404"), { status: 404 }); return {}; } }) as never);
-  assert.deepEqual(await github.setAssignees(PR, ["Ada-R", "rin-q", "out-sider"], true), ["rin-q"], "Ada was assigned before, so Undo leaves them");
+  assert.deepEqual(await github.setAssignees(PR, ["Ada-R", "rin-q", "out-sider"], true), { done: ["rin-q"], left: ["out-sider"] }, "Ada was assigned before, so Undo leaves them");
   await assert.rejects(github.setAssignees(PR, ["out-sider"], true), /can't assign out-sider/);
-  assert.deepEqual(await github.setAssignees(PR, ["rin-q"], false), ["rin-q"]);
+  assert.deepEqual(await github.setAssignees(PR, ["rin-q"], false), { done: ["rin-q"], left: [] });
   assert.deepEqual(on, ["ada-r"]);
   await assert.rejects(github.setAssignees(PR, ["example/web"], true), /never a team/);
-  ran.length = 0;
+  ran.length = 0; on = [];
   await github.setLabels(PR, ["bug", "area/ui"], true);
-  assert.deepEqual(ran[0]!.slice(1), ["--method", "POST", "repos/example/app/issues/4153/labels", "-f", "labels[]=bug", "-f", "labels[]=area/ui"]);
+  assert.deepEqual(ran[1]!.slice(1), ["--method", "POST", "repos/example/app/issues/4153/labels", "-f", "labels[]=bug", "-f", "labels[]=area/ui"]);
   await assert.rejects(github.setLabels(PR, ["nope"], true), /has no label nope, so nothing was added/);
+  ran.length = 0; on = ["bug", "area/ui"];
   await github.setLabels(PR, ["bug", "area/ui"], false);
   assert.deepEqual(ran.slice(1).map(a => a[3]), ["repos/example/app/issues/4153/labels/bug", "repos/example/app/issues/4153/labels/area%2Fui"]);
 });
@@ -98,6 +114,11 @@ test("a row shows its labels at once, two adds in a row both stay, and its own b
   assert.equal(afterWrite(p, "add_assignees", ["rin-q"]), p, "a GitHub row has no assignees: the pane's read does");
   assert.notEqual(writeSlot("add_labels", ["bug"]), writeSlot("add_labels", ["docs"]));
   assert.equal(writeSlot("add_labels", ["bug"]), writeSlot("remove_labels", ["bug"]), "an Undo replaces what it undoes");
+  // A label's own @ is part of its name, and a comma too.
+  const at = pr({ number: 4155, labels: ["@bug"], canMerge: true });
+  assert.deepEqual(afterWrite(at, "add_labels", ["bug"]).labels, ["@bug", "bug"]);
+  assert.deepEqual(afterWrite(at, "remove_labels", ["bug"]).labels, ["@bug"]);
+  assert.notEqual(writeSlot("add_labels", ["a,b"]), writeSlot("add_labels", ["a", "b"]));
   for (const a of TAGS) { assert.ok(outcomeOver({ action: a, phase: "done" }, undefined), a); assert.ok(!outcomeOver({ action: a, phase: "failed" }, undefined), a); }
 });
 
@@ -137,6 +158,39 @@ test("through the page's batch: the pane's assignees are right at once, names ar
   for (const [action, ok] of [["add_assignees", false], ["add_labels", true]] as const) assert.equal(prBatchRpc.input.safeParse({ action, keys: [key], reviewers: ["needs design"] }).success, ok, action);
   await inbox.batch("add_labels", [key], ["needs design"]);
   assert.deepEqual(acts.map(a => [a[0], a[4]]), [["add_assignees", ["rin-q"]], ["add_assignees", ["kai-dev"]], ["remove_assignees", ["kai-dev"]], ["remove_assignees", ["rin-q"]], ["add_labels", ["needs design"]]]);
+  await inbox.close();
+});
+
+test("assigned while the pane's read is out: the older answer never takes the person off again, nor puts one back", async t => {
+  const dir = await tempDir(t, "pr-tags-race-"); let clock = NOW; let hold: (() => void) | null = null, asked = false;
+  const people = () => ({ nodes: [{ login: "ada-r", name: "Ada Reyes" }] });
+  const deps: PrInboxDeps = { dir, now: () => clock, on: () => true, workspaceOf: async () => null,
+    // GitHub's answer is made when the read starts, and arrives after the write.
+    repoApi: checkedApi({ graphql: async () => { const reply = { data: { repository: { pullRequest: { ...node(), body: "Words.", bodyHTML: "<p>Words.</p>", assignees: people() } } } }; asked = true; await new Promise<void>(done => { hold = done; }); return reply; } }),
+    api: checkedApi({ accounts: async () => ["kai-dev"], graphqlAs: async () => ({ data: { viewer: { login: "kai-dev" }, rateLimit: { remaining: 4990, limit: 5000, cost: 1, resetAt: "2026-03-10T13:00:00Z" }, open: { nodes: [node()] }, merged: { nodes: [] }, requested: { nodes: [] } } }) }),
+    act: async (...a) => ({ state: "submitted", result: "ok", asked: a[4] as string[] }) };
+  const inbox = trackPersistence(dir, new PrInbox(deps)); const key = "example/app#4157";
+  await inbox.read({ wait: true });
+  const pane = inbox.detail(key); await until(() => asked, "the pane's read to start");
+  clock += 7;
+  await inbox.batch("add_assignees", [key], ["kai-dev"]); await inbox.batch("remove_assignees", [key], ["ada-r"]);
+  clock += 7; hold!();
+  assert.deepEqual((await pane).assignees, [{ login: "kai-dev", name: "Kai Doe" }]);
+  assert.deepEqual((await inbox.detail(key)).assignees.map(a => a.login), ["kai-dev"], "and the kept read has it too");
+  await inbox.close();
+});
+
+test("labels added, taken off with another and added again: the row's copy follows the order they were written", async t => {
+  const dir = await tempDir(t, "pr-tags-order-"); let clock = NOW;
+  const deps: PrInboxDeps = { dir, now: () => clock++, on: () => true, workspaceOf: async () => null,
+    repoApi: checkedApi({ graphql: async () => { throw new Error("no read expected"); } }),
+    api: checkedApi({ accounts: async () => ["kai-dev"], graphqlAs: async () => ({ data: { viewer: { login: "kai-dev" }, rateLimit: { remaining: 4990, limit: 5000, cost: 1, resetAt: "2026-03-10T13:00:00Z" }, open: { nodes: [node()] }, merged: { nodes: [] }, requested: { nodes: [] } } }) }),
+    act: async (...a) => ({ state: "submitted", result: "ok", asked: a[4] as string[] }) };
+  const inbox = trackPersistence(dir, new PrInbox(deps)); const key = "example/app#4157";
+  await inbox.read({ wait: true });
+  await inbox.batch("add_labels", [key], ["bug"]); await inbox.batch("remove_labels", [key], ["bug", "ui"]); await inbox.batch("add_labels", [key], ["bug"]);
+  const rows = (inbox as unknown as { withWrites(p: InboxPr[]): InboxPr[] }).withWrites([pr({ number: 4157, labels: ["ui"] })]);
+  assert.deepEqual(rows[0]!.labels, ["bug"]);
   await inbox.close();
 });
 
