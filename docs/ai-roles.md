@@ -301,7 +301,15 @@ it answers itself, bigger work goes to a new workspace.
     reason and a new plan, or Plan it again when none can be made. The old plan is used up. While Paseo is away the
     press stays due and is tried again; at the worker's start, `HeldPlans.open` picks up what was due.
   - **A press with a note or a picture** runs nothing by itself, whatever the note says. It approves exactly that plan:
-    the Assistant reads the note, then confirms the plan by its id, and the note goes along.
+    the Assistant reads the note, then confirms the plan by its id, and the note goes along. It runs and ends as a
+    bare press does: a failure gives the new card and a message, and the plan is never called started.
+  - **One piece of work, one start.** Every start the Assistant makes passes one place before it is recorded (Dispatch's
+    `claim`, `HeldPlans.claim`), in one write: a press for the same work that is on its way refuses it, and an open card
+    that offers nothing else is closed ("Started in chat."), or given back when the start is refused. The same work is
+    the same plan, one of its issues, or with no issue the same project with the same branch or name. A dry run that
+    equals a plan on an open card gives back that plan's id and names the card.
+  - **A press never waits without a word.** When the starts can't be read or a run breaks, the card says why
+    (`delivery.reason`), it is logged, and it is tried again on a timer.
   - **What isn't a press:** another agent's `answer_question`, `record_answer`, an answer quoted in chat, a brief's
     copy of the question (refused). The start gate never reads such an answer as approval for another start.
   - A card that is replaced, withdrawn or removed takes its plans with it (Undo gives them new ids), and a start the

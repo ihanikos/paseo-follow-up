@@ -3669,6 +3669,8 @@ export default function contribute(host: PluginServerContext) {
     return new Map([...holders].map(([key, h]) => [key, { ...h, projectId: projectOf.get(h.workspaceId) ?? null }]));
   };
   const dispatchStore = new DispatchStore(directory);
+  /** Whether the Assistant itself is starting this: its starts need the developer's word, and settle its own cards. */
+  const isAssistant = async (actor: Actor) => actor.kind === "agent" && !!overseer && (await overseer.state().catch(() => null))?.agentId === actor.agentId;
   const dispatcher = new DispatchService({
     featureGate: id => gate(id),
     store: dispatchStore,
@@ -3744,11 +3746,10 @@ export default function contribute(host: PluginServerContext) {
     } : null,
     // The Overseer's own dispatch needs the developer's ask or approval, as start_workspace always did.
     gate: async (actor, key, actionId) => {
-      if (actor.kind !== "agent" || !overseer) return null;
-      const s = await overseer.state().catch(() => null);
-      if (!s?.agentId || s.agentId !== actor.agentId || !api) return null;
+      if (!overseer || !api || !await isAssistant(actor)) return null;
       return overseer.newWorkspaceGate(api as unknown as OverseerPaseo, key, actionId === HANDOFF_ACTION);
     },
+    claim: async (actor, start) => await isAssistant(actor) ? heldPlans.claim(start) : null,
     afterCreate: async (record, source) => {
       if (!record.workspaceId) return;
       const ref = source.kind === "linear" ? source.key : source.url;
@@ -3773,8 +3774,7 @@ export default function contribute(host: PluginServerContext) {
   overseer!.held = heldPlans;
   void ready.then(async () => {
     if (stopped || loadError) return;
-    await dispatcher.start();
-    await heldPlans.open().catch(error => console.warn(`[follow-up] pressed plans: ${String((error as Error)?.message ?? error)}`));
+    await heldPlans.open(() => dispatcher.start());
     // Pasted images no queue item or waiting dispatch references (a crash between saving and queueing) are removed.
     const removed = await imageStore.sweep(async () => {
       // The chat lines' files first, the queue after: a batch that moves meanwhile is in one or the other.

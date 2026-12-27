@@ -394,3 +394,108 @@ test("an older copy of Follow-up drops the plan and still shows the card in the 
   assert.equal(old.options[0]!.label, "Start 1 workspace in acme/app: ACME-12");
   assert.equal(JSON.stringify(old).includes("instructions"), false);
 });
+
+// ---------- one piece of work starts once, whichever way it was asked for ----------
+
+/** A card for work without an issue, and its plan. */
+async function askedWork(f: F, task = "Give the export a refunds column.") {
+  const dry = await f.plan({ task, title: "Refunds column", project: "acme/app" });
+  const id = await f.card("Start on the refunds column?", [{ label: "Yes", approves: [dry.askPlanId!] }, SKIP]);
+  return { id, planId: dry.askPlanId! };
+}
+
+test("work without an issue started in chat by another plan closes its card: a press then starts nothing", async t => {
+  const f = await heldFixture(t);
+  const { id, planId } = await askedWork(f);
+  f.typed("yes, start a new workspace for it");
+  const other = await f.plan({ task: "Give the export a refunds column, and test it.", title: "Refunds column", project: "acme/app" });
+  assert.ok(other.planId, other.blockers.join(" "));
+  assert.notEqual(other.planId, planId);
+  await f.confirm(other.planId); await f.settle();
+  assert.equal((await f.question(id)).closed?.reason, "Started in chat.");
+  await assert.rejects(f.press(id)); await f.settle();
+  assert.equal(f.made.length, 1);
+});
+
+test("the same dry run again gives back the plan that is on the card", async t => {
+  const f = await heldFixture(t);
+  const { id, planId } = await askedWork(f);
+  const again = await f.plan({ task: "Give the export a refunds column.", title: "Refunds column", project: "acme/app" });
+  assert.equal(again.askPlanId, planId);
+  assert.match(again.next, new RegExp(`${id}\\b`), "it names the card, so it isn't asked again");
+  const keyed = await asked(f, ["ACME-12"]);
+  assert.equal((await f.plan({ linear_keys: ["ACME-12"], project: "acme/app" })).askPlanId, keyed.planId);
+  await f.press(id); await f.settle();
+  assert.equal(f.made.length, 1);
+});
+
+test("a press on its way: another plan for the same work is refused", async t => {
+  const f = await heldFixture(t);
+  const { id } = await askedWork(f);
+  f.typed("yes, start a new workspace for it");
+  const other = await f.plan({ task: "Give the export a refunds column, and test it.", title: "Refunds column", project: "acme/app" });
+  f.world.up = false;
+  await f.press(id); await f.held.settled();
+  f.world.up = true;
+  await assert.rejects(f.confirm(other.planId!), new RegExp(`pressed ${id}`));
+  await f.settle();
+  assert.equal(f.made.length, 1);
+});
+
+test("a start in chat that is refused leaves the card as it was", async t => {
+  const f = await heldFixture(t);
+  const { id } = await askedWork(f);
+  f.typed("yes, start a new workspace for it");
+  const other = await f.plan({ task: "Give the export a refunds column, and test it.", title: "Refunds column", project: "acme/app" });
+  f.held.refuseNext();
+  await assert.rejects(f.confirm(other.planId!), /disk full/);
+  assert.equal((await f.question(id)).closed, null);
+  await f.press(id); await f.settle();
+  assert.equal(f.made.length, 1);
+});
+
+test("a start after a note ends as a bare press does: a failure gives a new card and is told, and it isn't called started", async t => {
+  const f = await heldFixture(t);
+  const { id, planId } = await asked(f);
+  await f.press(id, "A", "use the small fixture"); await f.settle();
+  const before = f.told().length;
+  f.world.creating = () => { throw new Error("no space left"); };
+  await f.confirm(planId).catch(() => undefined); await f.settle();
+  f.world.creating = null;
+  assert.equal(f.made.length, 0);
+  assert.equal(f.told().length, before + 1, "told once more");
+  assert.match(f.told().at(-1)!, /What this press did: .*didn't start: .*no space left/);
+  const card = (await f.questions()).at(-1)!;
+  assert.notEqual(card.id, id);
+  assert.match(card.background ?? "", /use the small fixture/, "the new card says the note goes along");
+  await assert.rejects(f.confirm(planId), /didn't start/);
+  await f.press(card.id); await f.settle();
+  assert.equal(f.made.length, 1);
+  assert.match(f.made[0]!.prompt, /use the small fixture/);
+});
+
+test("a start after a note that works is told by the tool's own reply, once, and never again in chat", async t => {
+  const f = await heldFixture(t);
+  const { id, planId } = await asked(f);
+  await f.press(id, "A", "use the small fixture"); await f.settle();
+  const before = f.told().length;
+  const both = await Promise.allSettled([f.confirm(planId), f.confirm(planId)]); await f.settle();
+  assert.equal(both.filter(r => r.status === "fulfilled").length, 1);
+  assert.equal(f.made.length, 1);
+  assert.equal(f.told().length, before);
+  assert.deepEqual(await state(f, id), ["spent"]);
+});
+
+test("the starts can't be read when the worker starts: a press says why it waits, and runs once they can", async t => {
+  const f = await heldFixture(t);
+  const { id } = await asked(f);
+  f.world.startFails = true;
+  await f.restart();
+  await f.press(id); await f.held.settled();
+  assert.equal(f.made.length, 0);
+  assert.match((await f.question(id)).answer!.delivery.reason ?? "", /nothing started yet/i);
+  f.world.startFails = false;
+  await f.settle();
+  assert.equal(f.made.length, 1);
+  assert.equal(f.told().length, 1);
+});

@@ -24,7 +24,7 @@ export async function heldFixture(t: T) {
   const root = fileTempDir("follow-held-plans-");
   /** What the world looks like: each test changes it between the card and the press. */
   const world = { up: true, agent: "Claude", issues: {} as Record<string, string>, projects: [{ id: "p", name: "acme/app", repo: "acme/app", worktree: true, path: "/work/app" }],
-    /** Runs as a workspace is being made: a crash or a failure goes here. */ creating: null as null | (() => Promise<void> | void), baseCommit: 1, line: "Pull request, when it's ready." };
+    /** The dispatcher can't read its records at the start. */ startFails: false, /** Runs as a workspace is being made: a crash or a failure goes here. */ creating: null as null | (() => Promise<void> | void), baseCommit: 1, line: "Pull request, when it's ready." };
   const made: { branch: string; base: string; prompt: string }[] = [], tail: unknown[] = [], asked: Question[] = [], handed: { dispatchId: string }[] = [];
   const ledger: { agentId: string; messageId: string; at: string; by?: "developer" }[] = [];
   const agents: Record<string, string> = {};
@@ -70,6 +70,7 @@ export async function heldFixture(t: T) {
       existing: async (s: { key?: string | null }) => s.key && world.issues[s.key] ? { workspaceId: `ws-${s.key}`, title: world.issues[s.key]!, state: "tracked", projectId: "p", via: "linear" } : null,
       agent: async () => ({ config: { provider: "claude" }, label: world.agent }), multiplicity: async () => true, paseo: async () => world.up ? paseo : null, now: () => NOW,
       gate: async (actor: Actor, key: string | readonly string[] | null, actionId?: string | null) => actor.kind === "agent" && actor.agentId === assistant ? overseer.newWorkspaceGate(paseo, key, actionId === "task") : null,
+      claim: async (actor: Actor, start: never) => actor.kind === "agent" && actor.agentId === assistant ? held!.claim(start) : null,
       onChange: () => held?.changed(),
     } as unknown as DispatchDeps);
     overseer.dispatcher = { preview: (i, a) => dispatch.preview(i as never, a), dispatch: (i, a) => dispatch.dispatch(i as never, a), projects: async () => world.projects };
@@ -78,8 +79,7 @@ export async function heldFixture(t: T) {
     overseer.held = held;
     // The worker's own order (index.server.ts): the answers left from before, then the dispatcher, then the presses.
     await engine.adoptAnswers(); q.queue.start();
-    await dispatch.start();
-    await held.open();
+    await held.open(async () => { if (world.startFails) throw new Error("dispatch.json can't be read"); await dispatch.start(); });
     const stop = async () => { held!.stop(); dispatch.stop(); q.queue.stop(); await q.queue.writer.flush().catch(() => undefined); await store.flush().catch(() => undefined); };
     stops.push(stop);
     return { store, engine, overseer, dispatch, held, q, assistant, stop };
@@ -109,6 +109,12 @@ export async function heldFixture(t: T) {
       return it.store.mutateWorkspace(ASSISTANT_KEY, w => needsYouQuestions(w, it.assistant, { kind: "decision", ask: question, decisions, ...(o.context ? { context: o.context } : {}) }, "work-around", NOW, o.previous ? { createdIds: o.previous } : null)).then(r => r.questionIds[0]!);
     },
     press: (id: string, choice = "A", words?: string, actor: Actor = DEVELOPER, images: ImageRef[] = []) => it.engine.answer(ASSISTANT_KEY, id, choice, words, "send", actor, images),
+    held: {
+      /** The runs in flight, though a press may still be due. */
+      settled: async () => { await it.held.settle(); },
+      /** The next start isn't recorded: its file can't be written. */
+      refuseNext: () => { const store = (it.dispatch as unknown as { d: { store: { mutate: unknown } } }).d.store, was = store.mutate; store.mutate = async () => { store.mutate = was; throw new Error("disk full"); }; },
+    },
     /** What the Assistant was told, newest last. */
     told: () => tail.map(m => (m as { text: string }).text).filter(m => m.startsWith("Follow-up answer")),
     /** The worker stops where it is and starts again on the same files. */
