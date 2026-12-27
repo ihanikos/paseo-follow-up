@@ -212,8 +212,9 @@ async function slackSettingsShots({ shoot, call, out, home }) {
     await state("moved-off", "or connect here", [id("slack-row"), id("slack-connect-again")], null, null, null, says("off"));
     await state("moved-unknown", "asks it again in a moment", [id("slack-row"), id("slack-moved")], null, null, null, says("unknown"));
     await state("moved-gone", "nothing arrives while it is off", [id("slack-row"), id("slack-connect-again")]);
-    // On its way back when that plugin was removed, and the time is up: the same card, and the button works from here too.
-    await fs.writeFile(join(record, `${app}.json`), JSON.stringify({ version: 1, app, owner: "follow-up", trial: { id: "0b1e6a52-7c1f-4a55-9d0e-3f1c2b7a9d10", from: "slack", until: Date.now() - 1 }, at: Date.now() }));
+    // On its way back when that plugin was removed, and the time is up (long ago: Paseo's clock here is a set one): the
+    // same card, and the button works from here too.
+    await fs.writeFile(join(record, `${app}.json`), JSON.stringify({ version: 1, app, owner: "follow-up", trial: { id: "0b1e6a52-7c1f-4a55-9d0e-3f1c2b7a9d10", from: "slack", until: 1 }, at: Date.now() }));
     await state("moved-expired", "nothing arrives while it is off", [id("slack-row"), id("slack-connect-again")]);
     // The button takes it back for real: the kept keys, one connection, and the card as it was.
     await shoot("slack-settings-moved-back-1440-light", DESKTOP, "light", async page => {
