@@ -43,6 +43,11 @@ const LINE_FILE = "line.json";
 const ME = "follow-up";
 /** Added to a token file's name once the Slack plugin has the app: nothing here finds it any more, an older version included. */
 const MOVED = ".moved";
+/**
+ * Somebody else's: settled so, or a move back here that ran out of time, which only the one who gave can settle. When that
+ * one was removed nobody ever does, so for the status and for a press it counts as settled there. Nothing connects by itself.
+ */
+const elsewhere = (o: Ownership): boolean => o.state === "settled" ? o.owner !== ME : o.state === "expired" && o.from !== ME;
 /** A file of a message the Slack plugin passed on: its id there, never an address. */
 const FILE_ID = /^[0-9a-f]{32}$/;
 const PLUGIN_NAME = "Slack for Paseo";
@@ -216,11 +221,11 @@ export class SlackChannel {
     await this.locked(async () => { for (const f of [BOT_TOKEN_FILE, APP_TOKEN_FILE]) await rename(join(this.o.directory, f + MOVED), join(this.o.directory, f)).catch(error => { if (error?.code !== "ENOENT") throw error; }); });
     return this.appToken();
   }
-  /** Held, with nothing left to handle: once the app is settled elsewhere, its keys are put aside. */
+  /** Held, with nothing left to handle: once the app is somebody else's, its keys are put aside. */
   private async putAside(): Promise<void> {
     await this.locked(async () => {
       const app = lineApp(await this.read(), await this.appToken()), o = app ? await this.owner!.read(app) : null;
-      if (o?.state !== "settled" || o.owner === ME) return;
+      if (!o || !elsewhere(o)) return;
       // The app token first: without it nothing connects, whatever happens to the other one.
       for (const f of [APP_TOKEN_FILE, BOT_TOKEN_FILE]) await rename(join(this.o.directory, f), join(this.o.directory, f + MOVED)).catch(error => { if (error?.code !== "ENOENT") throw error; });
       this.pasted = {}; this.botRefused = null; this.undelivered = null;
@@ -232,7 +237,7 @@ export class SlackChannel {
   private async away(): Promise<boolean> {
     if (!this.owner || await this.appToken()) return false;
     const { app } = await this.read(), o = app ? await this.owner.read(app) : null;
-    return o?.state === "settled" && o.owner !== ME;
+    return !!o && elsewhere(o);
   }
   private async ask(rpc: string, input: Record<string, unknown>, timeoutMs: number): Promise<PluginCallResult> {
     return this.o.call?.(rpc, { v: 1, ...input }, timeoutMs) ?? { status: "absent", reason: "not-installed" };
@@ -255,7 +260,7 @@ export class SlackChannel {
     if (!this.owner || !app) return null;
     const o = await this.owner.read(app);
     if (o.state === "none" || (o.state === "settled" && o.owner === ME) || (await this.owner.mayConnect(app, true)).may) return null;
-    if (o.state !== "settled") return { problem: `This app is being moved to ${PLUGIN_NAME}.`, fix: "Try again in two minutes." };
+    if (o.state === "trial") return { problem: `This app is being moved to ${PLUGIN_NAME}.`, fix: "Try again in two minutes." };
     const there = await this.plugin();
     if (there === "unknown") return { problem: `${PLUGIN_NAME} didn't say whether it uses this app.`, fix: "Try again in a moment." };
     if (there !== "gone" && there.connected && there.app === app) return { problem: `${PLUGIN_NAME} has this app.`, fix: "Move it back in its settings, or disconnect it there first." };

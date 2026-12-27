@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { PluginCallResult } from "../server/call-plugin/index";
 import { LineOwner } from "../server/line-owner";
@@ -212,6 +212,44 @@ test("slack moved: a file comes from the plugin's copy, never from outside its f
   await assert.rejects(read(3), /larger than/);
   r.answers["slack.file"] = () => ({ state: "ready", path: outside });
   await assert.rejects(read(1_000), /isn't where the Slack plugin keeps them/);
+});
+
+for (const [how, connects] of [["Follow-up was away", false], ["Follow-up had connected and not confirmed", true]] as const)
+  test(`slack moved: a move back that ran out of time with the plugin removed is taken by a press, never by itself (${how})`, async t => {
+    const r = await rig(t); r.fake.say("before"); await until(() => r.heard("before") === 1, "delivered"); await r.move();
+    await r.line.stop();
+    r.answers["slack.status"] = () => ({ ...HERE, connected: false, app: null, chat: null });
+    const { until: ends } = await r.plugin.give(FAKE_APP, "follow-up", 300);
+    // Its keys are here under their own names again, as a connection that never got as far as its confirmation leaves them.
+    if (connects) for (const f of ["app-token", "bot-token"]) await rename(join(r.directory, `${f}.moved`), join(r.directory, f));
+    await until(() => Date.now() > ends, "the time is up");
+    delete r.answers["slack.status"];
+    const later = r.make(); later.line.start();
+    await until(async () => (await later.line.status()).moved?.state === "gone", "it says the plugin isn't there");
+    const said = await later.line.status();
+    assert.deepEqual([said.connected, said.moved?.back, r.fake.open()], [false, true, 0], "a button to connect again, and no connection by itself");
+    r.answers["slack.status"] = () => SLOW;
+    assert.equal((await later.line.status()).moved?.state, "unknown");
+    await assert.rejects(later.line.connectAgain(), /didn't say whether it uses this app/);
+    r.answers["slack.status"] = () => HERE;
+    await assert.rejects(later.line.connectAgain(), /has this app/);
+    assert.equal(r.fake.open(), 0);
+    // There, but it doesn't use the app: as good as gone.
+    if (connects) r.answers["slack.status"] = () => ({ ...HERE, connected: false, app: null, chat: null }); else delete r.answers["slack.status"];
+    r.fake.say("written meanwhile");
+    await later.line.connectAgain(); await r.up(later.line);
+    assert.equal("moved" in await later.line.status(), false);
+    await until(() => r.heard("written meanwhile") === 1, "read back");
+    assert.deepEqual(await r.plugin.read(FAKE_APP), { state: "settled", owner: "follow-up" });
+  });
+
+test("slack moved: new tokens for an app whose move back ran out of time are taken once the plugin is gone", async t => {
+  const r = await rig(t); await r.move(); await r.line.stop();
+  const { until: ends } = await r.plugin.give(FAKE_APP, "follow-up", 100);
+  await until(() => Date.now() > ends, "the time is up");
+  r.answers["slack.status"] = () => SLOW; await assert.rejects(r.connect(), /didn't say whether/);
+  delete r.answers["slack.status"];
+  assert.equal((await r.connect()).connected, true); r.line.start(); await r.up();
 });
 
 test("slack moved: connecting here again works once the plugin is gone, and not while it uses the app or can't be asked", async t => {

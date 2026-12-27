@@ -7,8 +7,9 @@ import { lazySchema } from "./lazy-schema";
  * plugin's docs/contract.md is the other half: every call carries `v: 1`, and an answer is data.
  */
 export const SLACK_PLUGIN = "slack";
-const V = z.literal(1);
-const ts = z.string().regex(/^\d{1,12}\.\d{6}$/);
+// Schemas are built on first use, their shared parts too (schemas-build-on-first-use).
+const V = lazySchema(() => z.literal(1));
+const ts = lazySchema(() => z.string().regex(/^\d{1,12}\.\d{6}$/));
 
 /** Up to where one side handled the messages: every one up to `mark`, and these. `threads`: where replies may still come. */
 export const handledSchema = lazySchema(() => z.object({ mark: ts.nullable(), seen: z.array(ts).max(2000), threads: z.array(ts).max(50).default([]) }));
@@ -39,24 +40,24 @@ export type SlackHandoverInput = { ask: "look" } | { ask: "done" } | { ask: "bac
 export type SlackHandoverAnswer = { has: boolean; app: string | null; team: { id: string; name: string } | null;
   given: { directory: string; until: number; bot: string; name: string | null; person: { user: string; dm: string | null } | null; handled: Handled; chat: { rpc: string; label: string } } | null };
 
-const common = { v: V, id: z.string().max(300), app: z.string().max(40), person: z.object({ id: z.string(), user: z.string(), team: z.string() }), dm: z.string().max(40), ts, at: z.number() };
-const sources = z.array(z.object({ at: z.string().max(4000), smaller: z.literal(true).optional() }));
+const common = () => ({ v: V, id: z.string().max(300), app: z.string().max(40), person: z.object({ id: z.string(), user: z.string(), team: z.string() }), dm: z.string().max(40), ts, at: z.number() });
+const sources = lazySchema(() => z.array(z.object({ at: z.string().max(4000), smaller: z.literal(true).optional() })));
 /** A message or a press the plugin passes on: answered once it is saved. The same one can come twice. */
 export const slackInRpc = defineRpc({
   name: "follow.slack-in",
   input: lazySchema(() => z.discriminatedUnion("kind", [
-    z.object({ ...common, kind: z.literal("message"), thread: ts.nullable(), text: z.string(), late: z.literal(true).optional(), cut: z.number(), undelivered: z.array(z.string()),
+    z.object({ ...common(), kind: z.literal("message"), thread: ts.nullable(), text: z.string(), late: z.literal(true).optional(), cut: z.number(), undelivered: z.array(z.string()),
       forwards: z.array(z.object({ by: z.string().nullable(), where: z.string().nullable(), at: z.number().nullable(), text: z.string(), cut: z.number().optional() })),
       pictures: z.array(z.object({ name: z.string(), words: z.string(), bytes: z.number(), type: z.string(), sources, forward: z.number().int().optional() })),
       clip: z.object({ name: z.string(), bytes: z.number(), type: z.string(), sources, theirs: z.literal(true).optional() }).nullable() }),
-    z.object({ ...common, kind: z.literal("press"), value: z.string(), action: z.string() }),
+    z.object({ ...common(), kind: z.literal("press"), value: z.string(), action: z.string() }),
   ])),
   output: lazySchema(() => z.object({ saved: z.literal(true) })),
 });
 export type SlackDelivery = z.output<typeof slackInRpc.input>;
 
 // What Follow-up reads of the plugin's answers.
-const refused = z.object({ code: z.string(), words: z.string(), retry: z.boolean() }).optional();
+const refused = lazySchema(() => z.object({ code: z.string(), words: z.string(), retry: z.boolean() }).optional());
 export const slackSentSchema = lazySchema(() => z.object({ sent: z.boolean(), ts: z.string().nullable(), dm: z.string().nullable(), refused }));
 export const slackEditedSchema = lazySchema(() => z.object({ edited: z.boolean(), refused }));
 export const slackFileSchema = lazySchema(() => z.object({ state: z.enum(["ready", "loading", "refused"]), path: z.string().nullable(), refused }));
