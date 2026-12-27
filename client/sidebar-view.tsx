@@ -197,7 +197,10 @@ export function inboxSidebarView(own: HomeSources, openOverseer: () => void, own
         uncounted={drawnAlerts(alerts).length > 0}
         raised={<AlertRows theme={view.theme} compact={touch} stacked alerts={drawnAlerts(alerts)} titleOf={id => sources.paseo.all().find(w => w.id === id)?.name ?? null} onDismissed={sources.extras.refreshQueue} openShipping={openShipping}
           // The archive review's agent is a background one, so Paseo's agent list leaves it out: its ref is made here.
-          openAgent={id => { const ref = agentRef.get(id) ?? (hostId ? { kind: "agent", key: JSON.stringify([hostId, id]), hostId, id } : null); if (ref) view.navigation.openAgent(ref); }} />}
+          openAgent={id => { const ref = agentRef.get(id) ?? (hostId ? { kind: "agent", key: JSON.stringify([hostId, id]), hostId, id } : null); if (ref) view.navigation.openAgent(ref); }}
+          // Too narrow for a whole ask: its line opens the workspace's view, which shows it.
+          askDeps={{ workspace: id => sources.live.get(id), live: sources.live, row: id => sources.inbox.rows().find(r => r.agentId === id) ?? null,
+            open: a => { const ref = a.agentId ? agentRef.get(a.agentId) : null; if (a.workspaceId) openView(a.workspaceId); else if (ref) view.navigation.openAgent(ref); } }} />}
         // The sources invite: last in Needs you, counted nowhere.
         suggested={alerts.some(isInvite) ? <AlertRows theme={view.theme} compact={touch} stacked alerts={alerts.filter(isInvite)} titleOf={() => null} onDismissed={sources.extras.refreshQueue} /> : undefined}
         // Phones (2.7.0): a thin bar; the filter's and badges' 44 targets give it its rhythm, and the badges' box tucks into

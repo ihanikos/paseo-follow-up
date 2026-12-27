@@ -1,0 +1,103 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { judgeAsk, namedPrs, type AskFacts, type OpenAsk, type PrFact } from "../shared/outdated-asks";
+
+const DAY = 86_400_000, now = Date.parse("2026-01-20T10:00:00Z");
+const ago = (days: number) => new Date(now - days * DAY).toISOString();
+const ask = (patch: Partial<OpenAsk> = {}): OpenAsk => ({ id: "ws/Q1", kind: "question", title: "Merge #12", body: [], options: [], links: [], askedAt: ago(5), agentLoaded: true, held: null, repos: ["acme/app"], archived: false, taskDropped: false, ...patch });
+const merged = (days = 2): PrFact => ({ state: "MERGED", endedAt: ago(days), openedAt: ago(9) });
+const facts = (prs: Record<string, PrFact> = { "acme/app#12": merged() }, patch: Partial<AskFacts> = {}): AskFacts => ({ now, prs: new Map(Object.entries(prs)), answered: [], quietDays: 14, ...patch });
+const verdict = (a: Partial<OpenAsk>, f = facts()) => judgeAsk(ask(a), f);
+const closes = (a: Partial<OpenAsk>, f = facts()) => { const v = verdict(a, f); assert.equal(v.verdict, "close", `${a.title}: ${v.reason}`); return v; };
+const stays = (a: Partial<OpenAsk>, f = facts()) => { const v = verdict(a, f); assert.equal(v.verdict, "keep", `${a.title}: ${v.reason}`); return v; };
+
+test("an ask that only wants a PR merged, approved or reviewed closes once the PR merged after it asked", () => {
+  for (const title of ["Merge #12", "Please merge PR #12.", "Can you approve #12?", "Approve and merge PR #12 today", "Review pull request acme/app#12", "Squash and merge the PR https://github.com/acme/app/pull/12",
+    "Merge #12 (Retry the parcel lookup)", "Review #12: Retry the parcel lookup", "Sign off on #12", "Merge #12 now?",
+    "Approve and merge #12 (all checks green)", "Get #12 approved and merged", "Get #12 approved, then merge it.", "Get PR #12 merged; CI is green on the rebased head.", "#12 is green; approve and merge", "#12 is ready: merge it",
+    "#12 is green; approve and merge to fix the blank parcel page"]) {
+    const v = closes({ title }); assert.equal(v.rule, "pr-merged"); assert.match(v.reason, /#12 merged/);
+  }
+  closes({ title: "Merge it", links: ["acme/app#12"] });
+  closes({ title: "Merge #12?", options: ["Merge it", "Not yet"] });
+  closes({ title: "Merge #12", body: ["Checks are green and two people approved it."] });
+});
+
+test("asks that look outdated and aren't stay, marked doubtful", () => {
+  for (const title of ["Check production after #12 merged", "Merge #12, then deploy it", "Merge #12 and rotate the sandbox key", "Approve the 1.4 release (#12)", "Publish the notes for #12", "Merge #12 after the freeze",
+    "Tell Alice that #12 merged", "Did #12 fix the parcel lookup?", "Revert #12", "Merge #12 to production", "Review the numbers from #12", "Merge #12; also pick a name", "Approve the budget in #12",
+    "Get #12 approved, then deploy it", "Get #12 approved and tell Alice", "#12 is green; approve and merge, then run the backfill", "#12 is green; nudge Alice or approve it yourself", "#12 broke the parcel page; merge the fix",
+    "Merge #12 (CI green); run the migrations for the idle schemas", "#12 is green; merge it to production", "Get #12 reverted"]) {
+    const v = stays({ title }); assert.equal(v.doubt, true, title);
+  }
+  assert.equal(stays({ title: "Merge #12", body: ["Then run the backfill once it lands."] }).doubt, true);
+  assert.equal(stays({ title: "Merge #12?", options: ["Merge and publish", "Wait"] }).doubt, true);
+  assert.equal(stays({ title: "Merge #12?", options: ["Merge with the flag on", "Merge with the flag off"] }).doubt, true, "how it was merged isn't known");
+  assert.equal(stays({ title: "Merge #12", links: ["https://docs.example.com/plan"] }).doubt, true, "the other link may ask something");
+});
+
+test("a PR closed without merging never closes its ask: another may have replaced it", () => {
+  assert.equal(stays({ title: "Merge #12" }, facts({ "acme/app#12": { ...merged(), state: "CLOSED" } })).doubt, true);
+});
+
+test("every PR it names must have merged, one of them after it asked", () => {
+  const two = { title: "Merge #12 and #13" };
+  closes(two, facts({ "acme/app#12": merged(8), "acme/app#13": merged() }));
+  assert.match(stays(two, facts({ "acme/app#12": merged(), "acme/app#13": { state: "OPEN", endedAt: null, openedAt: null } })).reason, /#13 is open/);
+  assert.match(stays(two).reason, /#13.*isn't read/);
+  assert.equal(stays({ title: "Merge #12" }, facts({ "acme/app#12": merged(8) })).doubt, true, "it had merged before the ask");
+  assert.equal(stays({ title: "Merge #12" }, facts({ "acme/app#12": { ...merged(), endedAt: null } })).doubt, true, "no merge time");
+  assert.equal(stays({ title: "Merge #12" }, facts({ "acme/app#12": { ...merged(), openedAt: ago(4) } })).doubt, true, "opened after the ask, so it's another repository's number");
+  closes({ title: "Merge PRs #12, #13 and #14" }, facts({ "acme/app#12": merged(), "acme/app#13": merged(), "acme/app#14": merged() }));
+  assert.equal(verdict({ title: "Merge #12", links: ["acme/app#13"] }).verdict, "keep", "a linked PR counts too");
+});
+
+test("a bare number counts only where it can mean one repository", () => {
+  assert.deepEqual(namedPrs(ask({ repos: ["acme/app", "acme/site"] })), { keys: [], unsure: ["#12"] });
+  assert.match(stays({ repos: ["acme/app", "acme/site"] }).reason, /which repository/);
+  assert.deepEqual(namedPrs(ask({ repos: [] })).unsure, ["#12"]);
+  assert.deepEqual(namedPrs(ask({ title: "Merge site#12", repos: ["acme/app", "acme/site"] })).keys, ["acme/site#12"]);
+  assert.deepEqual(namedPrs(ask({ title: "Merge other-repo #12" })), { keys: [], unsure: ["other-repo #12"] });
+  assert.deepEqual(namedPrs(ask({ title: "Merge acme/site#12" })).keys, ["acme/site#12"], "said whole");
+  assert.deepEqual(namedPrs(ask({ title: "Merge !12", repos: ["acme/app"] })).unsure, ["!12"], "GitHub has no !N");
+  assert.deepEqual(namedPrs(ask({ title: "Merge #12", repos: ["gitlab.example.com/acme/app"] })).unsure, ["#12"], "on GitLab #N is an issue");
+  assert.deepEqual(namedPrs(ask({ title: "Merge Acme/App#12 and #12" })).keys, ["acme/app#12"], "one PR, whatever its case");
+});
+
+test("news, a dropped task and an archived workspace ask nothing", () => {
+  assert.equal(closes({ kind: "news", title: "#12 merged" }).rule, "news");
+  assert.equal(closes({ title: "Pick a color", taskDropped: true }).rule, "task-dropped");
+  assert.equal(closes({ title: "Pick a color", archived: true }).rule, "archived");
+});
+
+test("the same question answered elsewhere closes only when words, options and the thing it names are the same", () => {
+  const title = "Which plan should acme/app#40 use?", options = ["Monthly", "Yearly"];
+  const elsewhere = { id: "other/Q3", title, body: [], options, links: [], answeredAt: ago(1), byDeveloper: true };
+  const f = (patch: object = {}) => facts({}, { answered: [{ ...elsewhere, ...patch }] });
+  assert.match(closes({ title, options }, f()).reason, /other\/Q3/);
+  for (const patch of [{ byDeveloper: false }, { answeredAt: ago(6) }, { options: ["Monthly", "Never"] }, { title: "Which plan should acme/app#41 use?" }]) assert.equal(verdict({ title, options }, f(patch)).verdict, "keep", JSON.stringify(patch));
+  const vague = { title: "Merge the PR now?", options: ["Yes", "No"] };
+  assert.equal(verdict(vague, f(vague)).verdict, "keep", "two workspaces each mean their own");
+  assert.equal(verdict({ title: "Which plan for #40?", options }, f({ title: "Which plan for #40?" })).verdict, "keep", "a bare number is each workspace's own");
+  const near = verdict({ title, options, body: ["Yearly is cheaper."] }, f());
+  assert.equal(near.verdict, "still-needed", "alike but not the same is asked, not closed"); assert.match(near.reason, /other\/Q3/);
+});
+
+test("an old ask whose agent isn't loaded goes to Still needed?, never closed by age", () => {
+  const old = { title: "Pick a color", askedAt: ago(20) };
+  assert.equal(verdict({ ...old, agentLoaded: false }).verdict, "still-needed");
+  stays(old); stays({ ...old, askedAt: ago(13), agentLoaded: false });
+  stays({ ...old, agentLoaded: false }, facts({}, { quietDays: null }));
+  const doubtful = verdict({ title: "Check production after #12 merged", askedAt: ago(20), agentLoaded: false });
+  assert.equal(doubtful.verdict, "still-needed"); assert.equal(doubtful.doubt, true); assert.match(doubtful.reason, /#12/, "with what we know");
+  stays({ title: "Pick a color", askedAt: "soon", agentLoaded: false });
+  for (const held of ["important", "running"] as const) {
+    stays({ ...old, agentLoaded: false, askedAt: ago(90), held });
+    assert.equal(verdict({ held }).verdict, "close", "a fact that settles all of it still closes it");
+  }
+});
+
+test("judging changes nothing it reads", () => {
+  const a = Object.freeze(ask()), f = Object.freeze(facts());
+  judgeAsk(a, f); assert.deepEqual(a, ask());
+});

@@ -74,7 +74,7 @@ function scrollerOf(el: Dom): Dom {
 /** Where the query cache keeps a file's whole patch: what is put there is drawn with no read (a page that reads ahead). */
 export const patchAllKey = (s: { key: string; headSha?: string | null }, path: string) => ["follow-up", "pr-patch-all", s.key, s.headSha, path] as const;
 
-type Drawn = { patch: PrPatch; layout: DiffLayout; /** A new or deleted file: one side, one number. */ sole: boolean; cols: number; lineH: number; /** The code's font size. */ size: number; width: number; digits: number; open: OpenLines; lines: PatchLine[]; rows: DiffRow[]; heights: number[]; gutter: number; cut: number };
+type Drawn = { patch: PrPatch; layout: DiffLayout; /** A new or deleted file: one side, one number. */ sole: boolean; /** How far its lines' tint runs (px): to its longest line, at least half way. */ tint: number; cols: number; lineH: number; /** The code's font size. */ size: number; width: number; digits: number; open: OpenLines; lines: PatchLine[]; rows: DiffRow[]; heights: number[]; gutter: number; cut: number };
 type OpenLines = (from: number, to: number) => Promise<void>;
 const sum = (a: readonly number[], from = 0, to = a.length) => { let n = 0; for (let i = from; i < to; i++) n += a[i]!; return n; };
 
@@ -146,7 +146,8 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
     const gutter = Math.ceil((layout === "one" && !compact && !sole ? 2 * digits + 1 : digits) * colW) + 34;
     const cols = Math.floor(((layout === "split" ? diffW / 2 : diffW) - gutter - PAD_END) / colW);
     const rows = diffRows(lines, layout, sole || cut ? undefined : patch.total ?? null);
-    const next: Drawn = { open: (from, to) => openLines(f.path, from, to), patch, layout, sole, cols, lineH, size: scaleSize(12, ratio), width: diffW, digits, lines, rows, gutter, heights: chunkHeights(rows, lines, cols, hangCap(cols)).map(h => h * lineH / LINE_H), cut };
+    const tint = sole ? Math.max(diffW / 2, gutter + PAD_END + colW * lines.reduce((n, l) => Math.max(n, l.text.length + 3 * (l.text.split("\t").length - 1)), 0)) : 0;
+    const next: Drawn = { tint, open: (from, to) => openLines(f.path, from, to), patch, layout, sole, cols, lineH, size: scaleSize(12, ratio), width: diffW, digits, lines, rows, gutter, heights: chunkHeights(rows, lines, cols, hangCap(cols)).map(h => h * lineH / LINE_H), cut };
     drawn.current.set(f.path, next);
     return next;
   };
@@ -393,14 +394,14 @@ function Gap({ c, r, height, open }: { c: Colors; r: DiffRow & { kind: "gap" }; 
     <Pressable accessibilityRole="button" onPress={() => show(r.from, end)} style={s => ({ ...focusRing((s as { focused?: boolean }).focused, c, true), flex: 1, minWidth: 0, height, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, backgroundColor: (s as { hovered?: boolean }).hovered ? withAlpha(c.foreground, 0.05) : undefined })}>
       {busy ? <Spinner color={c.foregroundMuted} /> : <Icon name="ChevronsUpDown" size={12} color={c.foregroundMuted} />}
       <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 12, color: state?.error ? c.statusDanger : c.foregroundMuted }}>{state?.error ? tr("prs.files.failed", state as { error: string }) : r.hidden ? tr("prs.files.unchanged", { count: r.hidden }) : tr("prs.files.below")}</Text>
-      {!!r.where && <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, textAlign: "right", fontFamily: MONO, fontSize: 11.5, color: c.foregroundMuted }}>{r.where}</Text>}
+      {!!r.where && <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: 11.5, color: c.foregroundMuted }}>{r.where}</Text>}
     </Pressable>
   </View>;
 }
 /** CHUNK_ROWS rows. Says its real height back, so the box that stands in for it later is exactly as tall. */
 const Chunk = memo(function Chunk({ c, d, index, compact }: { c: Colors; d: Drawn; index: number; compact: boolean }) {
   const light = isLight(c);
-  const palette = light ? SYNTAX.light : SYNTAX.dark;
+  const palette = light ? SYNTAX.light : SYNTAX.dark, wash = (tone: string) => withAlpha(tone, light ? 0.12 : 0.2);
   const ink: Record<string, string | undefined> = { add: c.statusSuccess, del: c.statusDanger };
   const cap = hangCap(d.cols);
   const start = index * CHUNK_ROWS;
@@ -411,7 +412,7 @@ const Chunk = memo(function Chunk({ c, d, index, compact }: { c: Colors; d: Draw
     const paint = linePainter(l.text, d.patch.marks?.[i], d.patch.changed?.[i], palette, tone ? withAlpha(tone, light ? 0.3 : 0.42) : null);
     const number = side === "both" ? compact || d.sole ? `${l.new ?? l.old}` : `${pad(l.old, d)} ${pad(l.new, d)}` : `${side === "old" ? l.old : l.new}`;
     const said = `${number} ${l.kind === "add" ? "+" : l.kind === "del" ? "−" : " "}`, num = { width: d.gutter, paddingRight: 10, textAlign: "right", color: tone ?? c.foregroundMuted } as const;
-    return el(side, { ...SIDE, backgroundColor: tone ? withAlpha(tone, light ? 0.12 : 0.2) : undefined },
+    return el(side, { ...SIDE, ...(!tone ? {} : WEB && d.sole ? { background: `linear-gradient(${wash(tone)}, ${wash(tone)}) 0 0 / ${d.tint}px 100% no-repeat` } : { backgroundColor: wash(tone) }) },
       WEB ? createElement("div", { key: "n", "aria-hidden": true, style: { ...num, fontFamily: MONO, flexShrink: 0, boxSizing: "border-box", whiteSpace: "pre", userSelect: "none" } } as never, said)
         : <Text key="n" accessibilityElementsHidden importantForAccessibility="no" style={{ ...num, ...code }}>{said}</Text>,
       WEB ? webCode(l.text, cap, paint) : <CodeText key="code" text={l.text} code cap={cap} color={c.foreground} paint={paint} />);

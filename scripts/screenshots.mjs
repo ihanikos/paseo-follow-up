@@ -7186,7 +7186,7 @@ function prsSearchReply(variables = {}) {
     node({ n: 2205, title: "Cache the plan lookup per request", hours: 6, decision: "APPROVED", merge: "CLEAN", reviews: [[rin, "APPROVED", 6]], add: 46, del: 8, files: 2 }),
     // A stack of three on example/app: its base approved and green, so the stack sits in Ready to merge.
     node({ n: 2220, title: "Add a roles table", hours: 8, head: "kai/roles-1", decision: "APPROVED", merge: "CLEAN", reviews: [[dana, "APPROVED", 7]], add: 88, del: 0, files: 3 }),
-    node({ n: 2221, title: "Backfill roles for existing members", hours: 7, base: "kai/roles-1", head: "kai/roles-2", asked: [dana], add: 140, del: 12, files: 4 }),
+    node({ n: 2221, title: only.includes("prs-wide") ? "Backfill roles for existing members in batches of five hundred, resume after a stopped run, and report what each batch changed in the audit log" : "Backfill roles for existing members", hours: 7, base: "kai/roles-1", head: "kai/roles-2", asked: only.includes("prs-wide") ? [dana, rin, omar] : [dana], add: 140, del: 12, files: 4 }),
     node({ n: 2222, title: "Check roles in the admin routes", hours: 3, base: "kai/roles-2", head: "kai/roles-3", asked: [dana], checks: [check("test", "RUNNING"), check("lint")], add: 96, del: 40, files: 7 }),
     // No reviewers.
     node({ repo: "example/web", n: 330, title: "Empty state for the invoices list", hours: 9, add: 64, del: 5, files: 3 }),

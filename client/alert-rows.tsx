@@ -21,7 +21,7 @@ import { runAction } from "./toast-store";
 import type { Theme } from "./kit";
 import { withAlpha } from "./theme";
 import { isStillNeeded } from "../shared/still-needed-setting";
-import { StillNeededRow } from "./still-needed";
+import { StillNeededRow, type AskDeps } from "./still-needed";
 import { ArchiveReviewCard } from "./archive-review";
 import { ItemReplyForm, ItemReplyLink, type ItemReplyOf } from "./item-reply";
 
@@ -34,7 +34,9 @@ const NARROW_ROW = 600;
  * action, the age, and the two-click Remove of every Needs-you item (follow.dismiss `alert`). A failed button says why
  * on the row until the plugin sends the item again or clears it. Words are the plugin's; Follow-up adds none.
  */
-export function AlertRows({ theme, compact, stacked: stackedList = compact, alerts, titleOf, onDismissed, openAgent, openShipping }: {
+export function AlertRows({ theme, compact, stacked: stackedList = compact, alerts, titleOf, onDismissed, openAgent, openShipping, askDeps }: {
+  /** What the Still needed? row draws its old asks with. */
+  askDeps?: AskDeps;
   theme: Theme; compact: boolean;
   /** Title, line and button on their own lines (phones, the narrow sidebar view, and any list under NARROW_ROW). */
   stacked?: boolean;
@@ -66,7 +68,7 @@ export function AlertRows({ theme, compact, stacked: stackedList = compact, aler
   return <PagedRows items={items} theme={theme} compact={compact} noun={tr("app.alertRows.items")} row={a => {
     const id = alertId(a);
     // Old tasks (shared/still-needed.ts, one-row-for-old-tasks): one row, opened to Keep or Drop each task.
-    if (isStillNeeded(a)) return <StillNeededRow key={id} theme={theme} compact={compact} stacked={stackedList} alert={a} index={items.indexOf(a)} onAnswered={() => onDismissed(true)} />;
+    if (isStillNeeded(a)) return <StillNeededRow key={id} theme={theme} compact={compact} stacked={stackedList} alert={a} index={items.indexOf(a)} askDeps={askDeps} onAnswered={() => onDismissed(true)} />;
     if (a.review) return <ArchiveReviewCard key={id} theme={theme} compact={compact} stacked={stackedList} view={a.review} openAgent={openAgent}
       reply={a.canReply ? { target: { alert: id }, title: a.title, repliedAt: a.repliedAt } : null} onChanged={() => onDismissed(true)} />;
     const words = alertRowWords(a, a.workspaceId ? titleOf?.(a.workspaceId) ?? null : null);
