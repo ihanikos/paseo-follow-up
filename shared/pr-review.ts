@@ -50,8 +50,8 @@ const lineNumber = lazySchema(() => z.number().int().min(1).max(10_000_000));
  * The lines of a file's diff a comment is on, as GitHub counts them: `side` new is the code after the change, old the
  * code before it. `code` is what they said, for when they are gone; `head` the commit whose diff they are in.
  */
-const linePlace = { path: z.string().min(1).max(1000), side: z.enum(["old", "new"]), line: lineNumber, /** The first line, of several. */ from: lineNumber.optional() };
-export const codeLineSchema = lazySchema(() => z.object({ ...linePlace, code: z.array(z.string().max(2000)).max(CODE_KEPT).default([]), head: z.string().min(1).max(200) }));
+const linePlace = () => ({ path: z.string().min(1).max(1000), side: z.enum(["old", "new"]), line: lineNumber, /** The first line, of several. */ from: lineNumber.optional() });
+export const codeLineSchema = lazySchema(() => z.object({ ...linePlace(), code: z.array(z.string().max(2000)).max(CODE_KEPT).default([]), head: z.string().min(1).max(200) }));
 export type CodeLine = z.infer<typeof codeLineSchema>;
 /** One pending comment: on quoted text (`quote`), on an image (`image`), on lines of code (`line`) or an answer in a thread (`reply`, its id): one of them. */
 export const reviewCommentSchema = lazySchema(() => z.object({
@@ -137,7 +137,7 @@ export const reviewActSchema = lazySchema(() => z.object({
   /** add: the description image (1-based) the comment is on, instead of a quote; add, edit: its box (none: the whole image). */
   image: z.number().int().min(1).max(REVIEW_IMAGES_MAX).optional(), box: boxSchema.optional(),
   /** add: the lines of code the comment is on (`head`: the commit read); edit: where they are now. */
-  line: z.object({ ...linePlace, code: z.array(z.string().max(2000)).max(CODE_KEPT).default([]) }).optional(),
+  line: z.object({ ...linePlace(), code: z.array(z.string().max(2000)).max(CODE_KEPT).default([]) }).optional(),
   /** add: the thread it answers. */ reply: z.string().min(1).max(200).optional(),
   /** add, edit: the comment's words. */ body: z.string().max(REPLY_MAX).optional(),
   /** edit, remove: which comment. */ id: z.string().min(1).max(64).optional(),

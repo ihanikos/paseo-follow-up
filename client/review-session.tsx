@@ -630,7 +630,7 @@ function Words({ theme, compact, verdict, value, onChange, comments, onGithub, o
       style={{ minHeight: 96, borderWidth: 1, borderColor: c.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8, color: c.foreground, backgroundColor: c.surface0, fontSize: compact ? 16 : 14, lineHeight: 20, textAlignVertical: "top" }} />
     {!!comments?.length && <View testID="follow-up-review-together" style={{ gap: 2 }}>
       <Text style={{ color: c.foreground, fontSize: 12.5, fontWeight: "600", paddingBottom: 2 }}>{tr("prs.lines.together")}</Text>
-      <ScrollView style={{ maxHeight: compact ? 160 : 300 }}>{comments.map(cm => { const { words, code } = splitSuggestion(cm.body);
+      <ScrollView style={[STABLE_GUTTER, { maxHeight: compact ? 160 : 300 }]}>{comments.map(cm => { const { words, code } = splitSuggestion(cm.body);
         return <Pressable key={cm.id} accessibilityRole="button" onPress={() => onJump(cm)} style={x => ({ ...focusRing(focused(x), c, true), gap: 1, marginHorizontal: -6, paddingHorizontal: 6, paddingVertical: compact ? 8 : 5, borderRadius: 6, backgroundColor: hovered(x) ? c.surface1 : "transparent" })}>
           <Text numberOfLines={1} ellipsizeMode="head" style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 16 }}>{cm.reply ? tr("prs.lines.reply") : commentWhere(cm)}</Text>
           <Text numberOfLines={2} style={{ color: c.foreground, fontSize: 13, lineHeight: 18 }}>{words || code !== null && tr("prs.lines.suggested")}</Text>

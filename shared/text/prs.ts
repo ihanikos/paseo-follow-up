@@ -425,7 +425,7 @@ export default texts(() => ({
       together: ["Goes out together", "In the box for the review's words, over the list of comments and replies that go with it."],
       lastTime: ["What you wrote last time", "Over the list of the developer's own comments on a pull request they reviewed before."],
       answered: ["{{who}} answered", "In that list. {{who}} is a first name."],
-      noAnswer: ["No answer", "In that list."],
+      noAnswer: ["No answer", "In that list, for a comment nobody answered."],
       same: ["the code is the same", "In that list, after how it was answered."],
       changed: ["the code changed", "In that list, after how it was answered."],
       reply: ["Reply", "In the list of what goes with the review: an answer in a thread."],

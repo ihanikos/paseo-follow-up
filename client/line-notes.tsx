@@ -4,7 +4,7 @@ import { Icon, Modal } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePrRpc } from "./prs-fleet";
 import { Pressable, Text } from "./text";
-import { Button, errorText, focusRing, IconButton, isMac, SubmitScope, text } from "./kit";
+import { Button, errorText, focusRing, IconButton, isMac, submitHint, SubmitScope, text } from "./kit";
 import { withAlpha, type Colors } from "./theme";
 import { DialogFrame } from "./dialog-frame";
 import { DictatedField } from "./dictation";
@@ -62,7 +62,7 @@ export function useLineNotes({ ctx, s, review, act, files, open: may }: { ctx: D
       asked.current.add(once);
       void (async () => {
         const there = !files || files.has(b.line.path);
-        const p = there ? await client.fetchQuery<PrPatch>({ queryKey: patchAllKey(s, b.line.path), staleTime: Infinity, queryFn: async () => { const { also: _, ...one } = await read({ key: s.key, path: b.line.path }); if (one.error) throw new Error(one.error); return one; } }) : null;
+        const p = there ? await client.fetchQuery<PrPatch>({ queryKey: patchAllKey(s, b.line.path), staleTime: 3600_000, queryFn: async () => { const { also: _, ...one } = await read({ key: s.key, path: b.line.path }); if (one.error) throw new Error(one.error); return one; } }) : null;
         const to = p?.patch ? movedLines(b.line, patchLines(p.patch, p.open ? Infinity : ALL_PATCH_LINES), s.headSha) : null;
         if (!to) { setGone(g => ({ ...g, [b.id]: s.headSha })); return; }
         if (b.id !== BOX) { const { head: _, ...line } = to; await act({ op: "edit", id: b.id, body: b.body, line }); return; }
@@ -230,7 +230,7 @@ function LineBox({ ctx, k, box, act, note, lost, onClose, grow }: { ctx: DetailC
       <LinesOf c={c} l={l} size={compact ? 14 : 12.5} />
       {compact && <><IconButton theme={theme} compact icon="Minus" label={tr("prs.lines.less")} disabled={!less} onPress={() => less?.()} /><IconButton theme={theme} compact icon="Plus" label={tr("prs.lines.more")} disabled={!more} onPress={() => more?.()} /></>}
       <View style={{ flex: 1 }} />
-      {may && <Button theme={theme} compact={compact} kind="ghost" icon="PenLine" title={tr(d.code === null ? "prs.lines.suggest" : "prs.lines.justComment")} keyHint={isMac() ? "⌘G" : "Ctrl G"} onPress={flip} />}
+      {may && <Button theme={theme} compact={compact} kind="ghost" icon="PenLine" title={tr(d.code === null ? "prs.lines.suggest" : "prs.lines.justComment")} keyHint={submitHint().replace("↵", "G")} onPress={flip} />}
     </View>
     {lost && <Text style={{ color: c.statusWarning, fontSize: 12.5 }}>{tr("prs.files.codeGone")}</Text>}
     {(lost || compact && covered && d.code === null) && l.code.length > 0 && <View style={{ borderRadius: 6, overflow: "hidden" }}><Code c={c} lines={l.code} /></View>}
