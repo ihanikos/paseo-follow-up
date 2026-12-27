@@ -19,7 +19,7 @@ import type { AskedStart } from "./held-plans";
 import { withDeadline } from "./delivery";
 import type { LinearIssue } from "../shared/linear-issues";
 import { issueId } from "../shared/linear-queue";
-import { Refused } from "../shared/errors";
+import { handedOver, Refused } from "../shared/errors";
 import { resolveAgentPick, type Catalog } from "../shared/agent-settings";
 import { holderOf } from "../shared/issue-workspace";
 export type { DispatchPlan, ExistingWorkspace, SourceRoute } from "../shared/dispatch";
@@ -162,6 +162,9 @@ const PASEO_DOWN = /ECONNREFUSED|ECONNRESET|EPIPE|not connected|disconnected|soc
 export const paseoUnreachable = (error: unknown) => PASEO_DOWN.test(error instanceof Error ? error.message : String(error));
 const errorLine = (error: unknown) => (error instanceof Error ? error.message : String(error)).split("\n")[0].slice(0, 300);
 
+type Started = { dispatchId: string; record: DispatchRecord; /** Null for a start that was recorded before. */ plan: DispatchPlan | null };
+/** Hand-overs from another host whose answer is kept for a second one. */
+const HANDED_KEPT = 200;
 export class DispatchService {
   private running = new Map<string, Promise<void>>();
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -309,7 +312,22 @@ export class DispatchService {
    * confirmed plan) refuses a dispatch whose instructions changed since the dry run. A pick of a project for a team
    * that had none is saved as the team's rule (asked once per team).
    */
-  async dispatch(input: DispatchInput & { expectHash?: string }, actor: Actor = { kind: "developer" }, /** Gives up on its own check after this, before anything is recorded (CheckTookTooLong). */ checkMs?: number): Promise<{ dispatchId: string; record: DispatchRecord; /** Null for a start that was recorded before. */ plan: DispatchPlan | null }> {
+  dispatch(input: DispatchInput & { expectHash?: string }, actor: Actor = { kind: "developer" }, /** Gives up on its own check after this, before anything is recorded (CheckTookTooLong). */ checkMs?: number): Promise<Started> {
+    const id = input.id;
+    if (!id?.startsWith(handedOver(""))) return this.startOnce(input, actor, checkMs);
+    // a-start-elsewhere-is-on-its-way: one start, one answer. A second hand-over of it, from another device or after a lost
+    // answer, hears what became of the first: checked again, it could be refused while the first one starts.
+    const before = this.handed.get(id);
+    if (before) return before;
+    const answer = this.startOnce(input, actor, checkMs);
+    this.handed.set(id, answer);
+    // Its record answers from here on. A refusal stays: what it used up was given back on it. After any other error nobody knows.
+    answer.then(() => this.handed.delete(id), error => { if (!(error instanceof Refused)) this.handed.delete(id); });
+    if (this.handed.size > HANDED_KEPT) this.handed.delete(this.handed.keys().next().value!);
+    return answer;
+  }
+  private handed = new Map<string, Promise<Started>>();
+  private async startOnce(input: DispatchInput & { expectHash?: string }, actor: Actor, checkMs?: number): Promise<Started> {
     // First of all: what would refuse it now (Dispatch turned off, its project gone) says nothing about one that started.
     const before = input.id ? await this.record(input.id) : null;
     if (before) return { dispatchId: before.id, record: before, plan: null };

@@ -146,7 +146,13 @@ export class FleetStore {
   }
   async ack(delivered: readonly string[], failed: readonly { id: string; error: string }[] = [], trying: readonly string[] = []): Promise<void> {
     await this.load();
-    if (this.file.outbox.some(i => trying.includes(i.id) && !i.tried)) { this.file = { ...this.file, outbox: this.file.outbox.map(i => trying.includes(i.id) ? { ...i, tried: true } : i) }; this.save(); await this.flush(); }
+    if (trying.length) {
+      // It ended meanwhile, so what it used up may count again: a device that still holds it must not start it.
+      if (!trying.every(id => this.file.outbox.some(i => i.id === id))) throw new Error("This left the queue meanwhile, so it doesn't go out any more.");
+      if (this.file.outbox.some(i => trying.includes(i.id) && !i.tried)) { this.file = { ...this.file, outbox: this.file.outbox.map(i => trying.includes(i.id) ? { ...i, tried: true } : i) }; this.save(); }
+      // Also when another device said so first: its write may still be on its way.
+      await this.flush();
+    }
     const gone = new Set([...delivered, ...failed.map(f => f.id)]);
     if (!gone.size) return;
     const out = this.file.outbox.filter(i => gone.has(i.id)), why = new Map(failed.map(f => [f.id, f.error])), dropped = out.filter(i => why.has(i.id));

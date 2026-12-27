@@ -1,13 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { resetAssistantHost, runCourier, settleAssistantHost, type AssistantCopy } from "../client/assistant-host";
 import { DispatchService, DispatchStore, type DispatchDeps } from "../server/dispatch";
 import { FleetStore } from "../server/fleet";
 import { ASSISTANT_FLEET_CONTRACT, type FleetFacts, type FleetRecord } from "../shared/assistant-host";
 import { dispatchRpc, fleetOutboxAckRpc } from "../shared/contracts";
-import { handedOver, notStarted } from "../shared/errors";
+import { handedOver, notStarted, Refused } from "../shared/errors";
 import { heldFixture } from "./support/held-plans";
 import { tempDir, testStore, trackPersistence } from "./support/store-temp-dir";
+import { until } from "./support/until";
 
 // a-start-elsewhere-is-on-its-way: a queued start goes to its host under its own id, so handing it over twice starts it
 // once. Every id and label is invented (dev-box, laptop, acme/app).
@@ -36,7 +39,7 @@ async function two(t: { after(fn: () => unknown): void }, o: { older?: boolean }
   await settleAssistantHost(HOSTS, [devBox, lapTop], NOW);
   const item = await fleet.queueDispatch({ hostId: "srv-lap", label: "laptop" }, { source: "Fix the login", projectId: "acme/app" }, "Fix the login");
   let beat = NOW;
-  return { world, fleet, laptop, item, courier: () => runCourier(beat += 120_000), started: async () => (await laptop.records()).length };
+  return { world, fleet, laptop, lapTop, dev, item, courier: () => runCourier(beat += 120_000), started: async () => (await laptop.records()).length };
 }
 
 test("the word that it was delivered is lost: handing it over again starts nothing more, and then it is delivered", async t => {
@@ -82,4 +85,69 @@ test("a day after a hand-over without an answer nobody knows; a day without any 
     f.world.laterBy = 25 * 3600_000; await fleet.due();
     assert.match(f.noticed[0]!, tried ? /nobody knows whether ACME-12 started on laptop: it was handed over there and no answer came back\. Look for it on laptop/ : /waited a day for laptop and never got there/);
   }
+});
+
+const gate = () => { let open!: () => void; const wait = new Promise<void>(r => { open = r; }); return { wait, open }; };
+
+test("a device still holds an item that waited its day out meanwhile: it starts nothing, and says nothing more about it", async t => {
+  const f = await two(t), ends: unknown[] = []; f.fleet.onEnd = async (_i, end) => { ends.push(end); };
+  const due = f.fleet.due.bind(f.fleet), ack = f.fleet.ack.bind(f.fleet), arrived = gate(), held = gate(), acks: unknown[] = [];
+  f.world.now = NOW + 23 * 3600_000;
+  // The late device read the queue just before the day was over, and its next word comes after.
+  f.fleet.ack = async (...said) => { acks.push(said); arrived.open(); await held.wait; return ack(...said); };
+  const late = f.courier();
+  await arrived.wait;
+  f.world.now = NOW + 25 * 3600_000;
+  assert.deepEqual(await due(), []);
+  assert.deepEqual(ends, [{ ok: false, error: null }], "its press counts again");
+  held.open(); await late;
+  assert.deepEqual([f.world.handed.length, await f.started()], [0, 0]);
+  await f.courier();
+  assert.deepEqual([acks.length, ends.length, f.fleet.expired().length], [1, 1, 1], "no second try and no second end");
+});
+
+test("two devices say at once that they hand it over: neither does before the file says so", async t => {
+  const f = await two(t), due = await f.fleet.due(), disk = gate(); f.fleet.due = async () => due;
+  const ack = f.fleet.ack.bind(f.fleet); let trying = 0; f.fleet.ack = async (...said) => { if (said[2]?.length) trying++; return ack(...said); };
+  const saved: unknown[] = [], dispatch = f.laptop.dispatch.bind(f.laptop);
+  f.laptop.dispatch = async (...given) => { saved.push(JSON.parse(await readFile(join(f.dev, "fleet.json"), "utf8")).outbox[0]?.tried); return dispatch(...given); };
+  await f.fleet.flush();
+  (f.fleet as unknown as { writing: Promise<void> }).writing = disk.wait;
+  const both = Promise.all([f.courier(), f.courier()]);
+  await until(() => trying === 2, "both said that they try");
+  // Time for a hand-over that doesn't wait for the disk.
+  await new Promise(resolve => setImmediate(resolve));
+  disk.open(); await both;
+  assert.deepEqual(saved, [true, true]);
+  assert.equal(await f.started(), 1);
+});
+
+test("two hand-overs at once, and Dispatch is turned off between them: both hear what became of the first", async t => {
+  const f = await two(t), due = await f.fleet.due(), checking = gate(), ends: unknown[] = []; f.fleet.due = async () => due; f.fleet.onEnd = async (_i, end) => { ends.push(end); };
+  const inside = f.laptop as unknown as { d: DispatchDeps; requireOn: () => Promise<void> }, projects = inside.d.projects, answers: unknown[] = [];
+  let first = false;
+  inside.d.projects = async () => { first = true; await checking.wait; return projects(); };
+  const rpc = f.lapTop.rpc as unknown as (c: { name: string }, i: unknown) => Promise<unknown>;
+  f.lapTop.rpc = (async (c: { name: string }, i: unknown) => { const out = rpc(c, i); if (c.name === "follow.dispatch") out.then(o => answers.push((o as { dispatchId: string }).dispatchId), e => answers.push((e as Error).message)); return out; }) as unknown as AssistantCopy["rpc"];
+  const one = f.courier();
+  await until(() => first, "the first is being checked");
+  inside.requireOn = async () => { throw new Refused("Dispatch is off."); };
+  const two_ = f.courier();
+  await until(() => f.world.handed.length === 2, "the second is handed over");
+  await new Promise(resolve => setImmediate(resolve));
+  checking.open(); await Promise.all([one, two_]);
+  assert.deepEqual(answers, [handedOver(f.item.id), handedOver(f.item.id)]);
+  assert.equal(await f.started(), 1);
+  assert.deepEqual(ends, [{ ok: true }]);
+});
+
+test("what the first hand-over was refused for is the answer to a later one too: its press was given back", async t => {
+  const f = await two(t), due = await f.fleet.due(); f.fleet.due = async () => due;
+  const inside = f.laptop as unknown as { requireOn: () => Promise<void> }, on = inside.requireOn;
+  inside.requireOn = async () => { throw new Refused("Dispatch is off."); };
+  const refused = (e: unknown) => (e as Error).message, id = handedOver(f.item.id), input = { source: "Fix the login", projectId: "acme/app", id };
+  assert.equal(await f.laptop.dispatch(input).catch(refused), "Dispatch is off.");
+  inside.requireOn = on;
+  assert.equal(await f.laptop.dispatch(input).catch(refused), "Dispatch is off.");
+  assert.equal(await f.started(), 0);
 });
