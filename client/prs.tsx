@@ -24,6 +24,7 @@ import { isLight, withAlpha } from "./theme";
 import { DisplaySplit, useSplitFraction } from "./display-split";
 import { displayValues, subscribeDisplay } from "./display-store";
 import { useSidebarHidden } from "./paseo-sidebar";
+import { hidesSidebar } from "../shared/sidebar-hold";
 import { PrsDisplayMenu, type SidebarChoice } from "./prs-display";
 import { prPaneFraction, sideWidth } from "../shared/split";
 import { useOpenLink } from "./open-link";
@@ -169,12 +170,12 @@ const SPLIT_ID = "follow-up-prs-split";
 export function PrsPage(props: PrsPageProps) {
   const fleet = usePrsFleet(props.deps.copies ?? NO_COPIES, props.deps.lead ?? null);
   // Paseo's own sidebar while this page is open (docs/prs.md#paseos-sidebar): a phone's is a drawer, so there is no choice there.
-  const [sidebar, setSidebar] = useViewChoice<string | null>("prs_sidebar", null);
+  const [sidebar, setSidebar] = useViewChoice<string>("prs_sidebar", "hidden");
   const known = useSyncExternalStore(subscribeDisplay, () => displayValues() !== null, () => false);
   const box = useRef<View>(null);
-  const can = Platform.OS === "web" && !props.compact, hide = sidebar === "hidden";
-  useSidebarHidden(box, can ? known ? hide : null : false);
-  return <PrsFleetRouter fleet={fleet}><View ref={box} style={{ flex: 1 }}><PrsPageBody {...props} fleet={fleet} sidebar={can ? { hidden: hide, set: on => setSidebar(on ? "hidden" : null) } : null} /></View></PrsFleetRouter>;
+  const can = Platform.OS === "web" && !props.compact;
+  useSidebarHidden(box, hidesSidebar({ can, known, choice: sidebar }));
+  return <PrsFleetRouter fleet={fleet}><View ref={box} style={{ flex: 1 }}><PrsPageBody {...props} fleet={fleet} sidebar={can ? { hidden: sidebar !== "shown", set: on => setSidebar(on ? "hidden" : "shown") } : null} /></View></PrsFleetRouter>;
 }
 function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: PrsPageProps & { fleet: PrsFleet | null; sidebar: SidebarChoice | null }) {
   const c = theme.colors;

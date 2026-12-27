@@ -6,6 +6,7 @@ import {
   SETTINGS_SYNC_CONTRACT, SYNC_DIFFER_MAX, SYNC_HOSTS_MAX, canonical, familyOf, fieldKey, hashValue, parseKey, stampSchema, syncedFields,
   type SettingStore, type Stamp, type SyncView, type SyncWrite,
 } from "../shared/settings-sync";
+import { keepSidebarShown } from "../shared/view-choices";
 import { cacheAge } from "../shared/cache-age";
 import { repoKey } from "../shared/reviewers";
 import { atomic } from "./overseer";
@@ -187,7 +188,9 @@ export class SettingsSync {
         if (!parseKey(key) || !families.has(familyOf(key))) continue;
         const local: Stamp | undefined = this.file.fields[key];
         if (local && (w.at < local.at || (w.at === local.at && local.h === hashValue(w.value)))) continue;
-        due[key] = w;
+        // An off that an older Follow-up can't keep stays, and as the newest it goes back to every host.
+        const kept = key === "display.view_choices" ? keepSidebarShown(before[key], w.value) : null;
+        due[key] = kept ? { value: kept, at: w.at + 1, host: this.d.here() } : w;
       }
       if (!Object.keys(due).length) return [];
       const written: string[] = [];

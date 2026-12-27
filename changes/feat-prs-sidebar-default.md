@@ -1,0 +1,1 @@
+- The Pull requests page now hides Paseo's sidebar while it's open, on a computer. The sidebar comes back when you leave. To keep it, use the page's Display menu or Settings → Pull requests.

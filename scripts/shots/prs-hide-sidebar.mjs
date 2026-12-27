@@ -61,10 +61,21 @@ async function hideSidebarShots({ shoot }) {
   const wide = { width: 1440, height: 900 };
   for (const theme of ["dark", "light"]) {
     const named = n => `prs-hide-sidebar-${n}-${theme}`;
+    // Every drive starts with no choice saved (forgetPageChoices), so this one sees what the page does by default.
+    await shoot(named("default"), wide, theme, async page => {
+      await openHome(page); await step(page, "Home: open", "true");
+      await openPrs(page); await list(page); await step(page, "never chosen: closed on the page", "false");
+      await page.waitForTimeout(600); await step(page, "and it stays closed", "false");
+      await back(page); await step(page, "Back to Home: open", "true");
+      await openPrs(page); await list(page); await step(page, "a second visit: closed", "false");
+      await page.mouse.move(wide.width / 2, wide.height - 20); await page.waitForTimeout(400);
+    });
     // Each drive runs once per width, so each one sets the choice itself, never toggles what the last one left.
     await shoot(named("off"), wide, theme, async page => {
       await openHome(page); await visit(page); await choose(page, false);
       await step(page, "off: the page leaves the sidebar alone", "true");
+      // Off is a saved choice: a reload keeps it.
+      await page.waitForTimeout(800); await page.reload(); await list(page); await page.waitForTimeout(1500); await step(page, "off, after a reload: still open", "true");
       await display(page).click(); await row(page).waitFor();
       await box(named("off"), display(page)); await box(named("off"), row(page));
     });

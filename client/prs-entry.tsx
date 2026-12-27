@@ -155,10 +155,10 @@ export function contributePrsRow(client: Pick<PluginClientContext, "addSidebarHe
 export function PrsSettings({ theme, compact }: { theme: Theme; compact: boolean }) {
   const tr = useText();
   // The page's own Display menu has the same choice (client/prs-display.tsx).
-  const [sidebar, setSidebar] = useViewChoice<string | null>("prs_sidebar", null);
+  const [sidebar, setSidebar] = useViewChoice<string>("prs_sidebar", "hidden");
   const look = { theme, compact, lead: true };
   return <>
     <FeatureSwitch id="prs" look={look} />
-    <SwitchRow {...look} label={tr("settings.prsPage.hideSidebar")} hint={tr("settings.prsPage.hideSidebarHint")} value={sidebar === "hidden"} onChange={hide => setSidebar(hide ? "hidden" : null)} />
+    <SwitchRow {...look} label={tr("settings.prsPage.hideSidebar")} hint={tr("settings.prsPage.hideSidebarHint")} value={sidebar !== "shown"} onChange={hide => setSidebar(hide ? "hidden" : "shown")} />
   </>;
 }

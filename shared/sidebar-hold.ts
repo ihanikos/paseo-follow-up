@@ -1,6 +1,6 @@
 /**
- * Paseo's own sidebar, closed while the Pull requests page is open (the `prs_sidebar` view choice, off by default;
- * docs/prs.md#paseos-sidebar). The plugin API can't reach the sidebar, so this presses Paseo's own button (test id
+ * Paseo's own sidebar, closed while the Pull requests page is open (the `prs_sidebar` view choice, on until it is
+ * turned off; docs/prs.md#paseos-sidebar). The plugin API can't reach the sidebar, so this presses Paseo's own button (test id
  * `menu-button`), which says in `aria-expanded` whether the sidebar is open.
  *
  * The rule: Follow-up opens again only what it closed itself. Whatever the person does with the sidebar while the page is
@@ -21,6 +21,12 @@ export type SidebarPage = {
   soon(run: () => void): void;
   kept: { get(): boolean; set(on: boolean): void };
 };
+
+/**
+ * Whether the page closes the sidebar: yes until the developer chose `shown`. Null while the choice isn't read yet, so
+ * nothing moves before it is known; never where there is no such sidebar (`can`).
+ */
+export const hidesSidebar = (o: { can: boolean; known: boolean; choice: string | null }): boolean | null => !o.can ? false : o.known ? o.choice !== "shown" : null;
 
 export class SidebarHold {
   private pages = 0;
