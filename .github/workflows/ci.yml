@@ -107,6 +107,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      # a-beta-page-renders-before-its-tag: the GitHub page the next beta would get from this commit. The publish workflow
+      # writes the page after npm has the version; v2.12.0-beta.0 went out without one. A few seconds, git only.
+      - name: The next beta's release page renders
+        run: node scripts/release-body.mjs --next
       - run: npm ci
       # npm ci's prepare builds server/*-source.ts from their sources (scripts/build.mjs); they're never committed.
       # npm run verify includes the scale check, which drives a real (isolated) Paseo daemon.

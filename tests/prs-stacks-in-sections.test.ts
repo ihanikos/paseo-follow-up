@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildInbox, type InboxPr, type Section, type SortKey } from "../shared/pr-inbox";
-import { connectStacks, stackElsewhere } from "../shared/pr-stacks";
+import { buildInbox, reviewCount, type InboxPr, type Section, type SortKey } from "../shared/pr-inbox";
+import { connectStacks, railLinks, stackElsewhere } from "../shared/pr-stacks";
 import { H, NOW, pr } from "./support/inbox-pr";
 
 // Invariant 1101 (prs-stacks-in-sections). Invented data only: people, repositories, numbers and titles are made up.
@@ -92,4 +92,40 @@ test("prs-stacks-in-sections: a stack split across sections says where its other
   assert.deepEqual(stackElsewhere(on, "waiting", id).map(x => [x.section, x.refs]), [["returned", ["#4102"]]]);
   assert.deepEqual(stackElsewhere(on, "returned", id).map(x => [x.section, x.refs]), [["waiting", ["#4103", "#4101"]]]);
   assert.deepEqual(stackElsewhere(on, "waiting", inbox.rows.get("acme/api#51")!.stack!.id), [], "a whole stack has nothing elsewhere");
+});
+
+/** Dana's stack of five on main: the developer approved the lowest `approved`, the rest ask for their review. */
+const danas = (approved: number): InboxPr[] => Array.from({ length: 5 }, (_, i) => pr({
+  number: 4401 + i, title: `Archive old exports, part ${i + 1}`, author: { login: "dana-l", name: "Dana Lind" }, canMerge: false,
+  baseRef: i ? `d${i}` : "main", headRef: `d${i + 1}`, decision: i ? "none" : approved ? "approved" : "required", updatedAt: NOW - (20 - i) * H, pushedAt: NOW - 30 * H,
+  ...(i < approved ? { yourReview: { state: "approved" as const, at: NOW - 4 * H }, reviewers: [{ login: ME[0]!, state: "approved" as const }] } : { requested: "you", reviewers: [{ login: ME[0]!, state: "waiting" as const }] }),
+}));
+const inboxOf = (prs: InboxPr[]) => buildInbox({ prs, logins: ME, now: NOW });
+const held = (sections: Section[], id: string) => nums(sections.find(s => s.id === id)!);
+
+test("a colleague's stack: each PR sits by what it asks of the developer, whatever the ones under it do", () => {
+  // Tom, 2026-12-27: "why are these waiting for author in our plugin, instead of needs your review like in graphite?"
+  const inbox = inboxOf(danas(2)), on = connectStacks(inbox);
+  assert.deepEqual([held(on, "review"), held(on, "author")], [[4405, 4404, 4403], [4402, 4401]]);
+  assert.equal(reviewCount(inbox, NOW).count, 3, "the sidebar's count");
+  for (const n of [4403, 4404, 4405]) assert.equal(inbox.rows.get(`example/app#${n}`)!.primary?.action, "approve", `#${n} offers Approve`);
+  // One already reviewed doesn't come back because the PR under it still asks.
+  const upper = danas(0).map((p, i) => i === 1 ? { ...danas(2)[1]! } : p), above = inboxOf(upper);
+  assert.deepEqual([held(above.sections, "review"), held(above.sections, "author")], [[4405, 4404, 4403, 4401], [4402]]);
+  // Each PR sits as it would alone.
+  for (const prs of [danas(2), upper]) for (const p of prs) assert.equal(inboxOf(prs).rows.get(`example/app#${p.number}`)!.section, inboxOf([p]).rows.get(`example/app#${p.number}`)!.section, `#${p.number}`);
+});
+
+test("a colleague's stack over two sections: the line joins each part's own rows, and each part says where the rest is", () => {
+  const inbox = inboxOf(danas(2)), on = connectStacks(inbox), id = inbox.rows.get("example/app#4401")!.stack!.id;
+  const links = (section: string) => { const rows = on.find(s => s.id === section)!.rows, l = railLinks(rows); return rows.map(r => { const x = l.get(r.key)!; return `${r.stack!.at}/${r.stack!.of}${x.up ? " up" : ""}${x.down ? " down" : ""}`; }); };
+  assert.deepEqual(links("review"), ["5/5 down", "4/5 up down", "3/5 up"]);
+  assert.deepEqual(links("author"), ["2/5 down", "1/5 up"]);
+  assert.deepEqual(stackElsewhere(on, "review", id).map(x => [x.section, x.refs]), [["author", ["#4402", "#4401"]]]);
+  assert.deepEqual(stackElsewhere(on, "author", id).map(x => [x.section, x.refs]), [["review", ["#4405", "#4404", "#4403"]]]);
+});
+
+test("the developer's own stack still sits whole in its lowest open PR's section", () => {
+  const mine = [pr({ number: 4501, headRef: "m1", decision: "approved" }), pr({ number: 4502, baseRef: "m1", headRef: "m2", reviewers: asked }), pr({ number: 4503, baseRef: "m2", headRef: "m3" })];
+  assert.deepEqual(held(inboxOf(mine).sections, "ready"), [4503, 4502, 4501]);
 });

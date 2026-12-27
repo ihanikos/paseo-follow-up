@@ -392,7 +392,7 @@ export function stacksOf(prs: readonly InboxPr[]): Map<string, Stack> {
 /** The developer's PR has a change request they haven't answered yet (invariant 383). */
 export const changesAsk = (p: Pick<InboxPr, "decision" | "answered">) => p.decision === "changes" && !p.answered;
 
-/** The section a lone PR takes (a stack then takes its lowest open PR's, buildInbox). Null: nothing asks the developer. */
+/** The section a lone PR takes (the developer's own stack then takes its lowest open PR's, buildInbox). Null: nothing asks the developer. */
 const isLogin = (logins: readonly string[], login: string) => logins.some(l => l.toLowerCase() === login.toLowerCase());
 /** Someone other than the developer approved it (their latest review), named as the review words name them. */
 const othersApproved = (p: InboxPr, logins: readonly string[]) => p.reviewers.filter(r => r.state === "approved" && !isLogin(logins, r.login));
@@ -646,7 +646,7 @@ export type Inbox = { sections: Section[]; rows: Map<string, Row>; stacks: Map<s
   /** While searching: a row the search found by a field the row doesn't show says it ("Workspace - Billing retries"). */
   matchedBy?: Map<string, string> };
 
-/** Every section with its rows. A stack sits whole in the section of its lowest open PR, base first. */
+/** Every section with its rows. The developer's own stack sits whole in the section of its lowest open PR, base first; a colleague's PR always sits in its own. */
 export function buildInbox({ prs, logins, now, seen = {}, repo = null, sections: prefs = EMPTY_SECTIONS, customKeys = {}, customErrors = {}, reviewers = reviewerConfig(), lastAsked = {}, reviews = {} }: InboxInput): Inbox {
   const repos = [...new Set(prs.map(p => p.repo))].sort();
   const shown = repo ? prs.filter(p => p.repo === repo) : prs;
@@ -655,11 +655,12 @@ export function buildInbox({ prs, logins, now, seen = {}, repo = null, sections:
   for (const p of shown) {
     const s = stacks.get(prKey(p))!;
     const lowest = s.prs.find(x => x.state === "OPEN");
-    // An open PR in a stack follows its lowest open PR, unless that one isn't the developer's to act on the same way (a
-    // colleague's PR stacked on theirs keeps its own section) or it is itself returned with changes.
+    // The developer's own open PR in a stack follows its lowest open PR, which says what merges next, unless that one is
+    // a colleague's or either is returned with changes. A colleague's PR sits by what it asks of the developer, whatever
+    // its stack does (invariant 326): the ones still asking their review sat under Waiting for author.
     const own = sectionOf(p, logins, now);
     const lowestSection = lowest && lowest !== p ? sectionOf(lowest, logins, now) : null;
-    const section = placed(p, p.state === "OPEN" && lowestSection && mineOf(lowest!, logins) === mineOf(p, logins) && own !== null && own !== "returned" && lowestSection !== "returned"
+    const section = placed(p, p.state === "OPEN" && lowestSection && mineOf(p, logins) && mineOf(lowest!, logins) && own !== null && own !== "returned" && lowestSection !== "returned"
       // In a label queue the PRs above the label aren't in it: one of them never reads as merging with its base.
       && !(labelQueue(p.queue) && lowestSection === "merging" && own !== "merging") ? lowestSection : own);
     if (!section) continue;
