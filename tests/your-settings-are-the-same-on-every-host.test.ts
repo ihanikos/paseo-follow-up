@@ -87,8 +87,8 @@ test("481: a host still on the default takes yours silently; two set values with
   assert.deepEqual(met.unsettled.map(d => d.key), ["display.home_sort"]);
   // The pick: every copy takes the chosen host's value, stamped now from it, so the card never comes back.
   const pick = firstMeeting(copies, met.unsettled, "b", NOW);
-  assert.deepEqual(pick.get("a"), { "display.home_sort": { value: "name", at: NOW, host: "b" } });
-  assert.deepEqual(pick.get("b"), { "display.home_sort": { value: "name", at: NOW, host: "b" } });
+  assert.deepEqual(pick.get("a"), { "display.home_sort": { value: "name", at: NOW, host: "b", picked: true } });
+  assert.deepEqual(pick.get("b"), { "display.home_sort": { value: "name", at: NOW, host: "b", picked: true } });
 });
 
 test("481: the words", () => {

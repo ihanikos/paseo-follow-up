@@ -1183,13 +1183,22 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   "N merged" row where they sit, above the trunk (`railItems`); a press shows them inline and "Hide N merged" folds
   them again. The PR on screen always keeps its row.
 - <a id="paseos-sidebar"></a>**Hide Paseo's sidebar on this page** (the header's Display button, kept per developer as the `prs_sidebar` view
-  choice, `hidden`, off by default; `shared/sidebar-hold.ts`, `client/paseo-sidebar.ts`, `client/prs-display.tsx`, invariant 1301). On, opening
+  choice, on by default since 2.12; `shared/sidebar-hold.ts`, `client/paseo-sidebar.ts`, `client/prs-display.tsx`, invariant 1301). Off is
+  saved as `shown` and on as `hidden`; with neither the page hides it, once the settings are read. 2.11 knows only `hidden`, and drops
+  `shown` with the next choice made there, so the settings sync keeps a `shown` when a copy comes without the choice (`keepSidebarShown`). On, opening
   the page closes Paseo's sidebar and leaving it, for another screen or a workspace, opens it again, but only when
   Follow-up closed it and it is still closed: one the person opens on the page is theirs for that visit. The plugin API
   can't reach the sidebar, so it presses Paseo's own button (`data-testid="menu-button"`, open or not by
   `aria-expanded`); without one nothing happens. Paseo remembers a closed sidebar across restarts, so the note that
   Follow-up closed it is kept on the device too, and the next start opens it unless it lands on this page. Wide web and
   desktop only: on a phone the sidebar is a drawer, and the page has no Display button.
+- <a id="back-from-the-page"></a>**Back** (`client/prs-leave.tsx`, `shared/prs-leave.ts`, `shared/workspace-segment.ts`, invariant prs-back-leaves-the-page), at the left of the
+  header while Paseo's sidebar is closed, by Follow-up or by the person, on wide web and desktop. One press leaves the page for the
+  newest place in the app's history that isn't this page, however much was opened inside it, and the sidebar opens again as on any
+  leaving. It says where: "Back to" and the workspace's name or Home, else "Back". Opened directly, or when that workspace was
+  archived or is gone, it goes to Follow-up's Home. The history comes from the browser's Navigation API; a browser without it goes
+  Home too. Paseo's own close button takes one step back, which can stay on the page. Esc isn't a key for it: the page's own menus,
+  search, selection, pane and Stats use it.
 - **Group by stack** (the header's switch, invariants 1003 and 1101, kept per developer on the host as the `prs_group`
   view choice, invariant 500, off by default, so a choice saved under 2.9.0 carries over; `shared/pr-stacks.ts`,
   `client/prs-stacks.tsx`). The sections stay exactly as they are, with the same PRs and counts; on, inside each section a stack's PRs sit together as one block, head first and the base (next to

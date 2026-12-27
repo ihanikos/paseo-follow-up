@@ -4,6 +4,7 @@
 // developer asked. Pure: the worker, the Assistant and the tests agree.
 import { clipText } from "./clip-text";
 import { answerThere, noticeHead, type RelayOrigin } from "./relay";
+import { workspaceSegment } from "./workspace-segment";
 
 /** Where the developer asked for the work: a channel (and Slack's thread), or null for the Assistant's chat in Paseo. */
 export type HandoffOrigin = RelayOrigin | null;
@@ -19,11 +20,8 @@ export function workspaceLink(serverId: string | null | undefined, workspaceId: 
   const server = serverId?.trim();
   const id = workspaceId.trim();
   if (!server || !id) return null;
-  const segment = /^[A-Za-z0-9._~-]+$/.test(id) ? id : `b64_${base64Url(id)}`;
-  return `${PASEO_APP_URL}/h/${encodeURIComponent(server)}/workspace/${encodeURIComponent(segment)}`;
+  return `${PASEO_APP_URL}/h/${encodeURIComponent(server)}/workspace/${encodeURIComponent(workspaceSegment(id))}`;
 }
-
-const base64Url = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 
 /** start_workspace's note after a handoff starts: say where the work went, there, in one line. */
 export function handoffNote(title: string, origin: HandoffOrigin): string {
