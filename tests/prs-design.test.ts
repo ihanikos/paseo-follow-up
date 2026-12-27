@@ -58,6 +58,42 @@ test("headings-step-above-the-text: h1-h3 a size step above the text, h4-h6 its 
   assert.equal(flat.fontSize, 15, "h2 at 13 + 2");
 });
 
+test("a pull request's words have one reading style: sections apart, clear bullets, code without a box, soft text over 7:1", async () => {
+  const { RichText } = await import("../client/rich-text");
+  const { text } = await import("../client/kit");
+  const { contrast } = await import("../client/theme");
+  const themes = {
+    dark: { surface0: "#181b1a", foreground: "#fafafa", foregroundMuted: "#a1a5a4", accent: "#20744a", border: "#303432" },
+    light: { surface0: "#ffffff", foreground: "#18181b", foregroundMuted: "#71717a", accent: "#20744a", border: "#e4e4e7" },
+    // A pale accent on a light ground can't carry code: its share backs off until it reads.
+    pale: { surface0: "#ffffff", foreground: "#18181b", foregroundMuted: "#a1a1aa", accent: "#ffd84d", border: "#e4e4e7" },
+  };
+  const source = "Opening words.\n\n## Testing\n\n- Ran `npm test`\n- Twice\n\n> Quoted words\n\n```\nnpm run check\n```";
+  type Look = Record<string, unknown>;
+  const flat = (style: unknown): Look => Object.assign({}, ...[style].flat(5).filter(Boolean));
+  for (const [name, c] of Object.entries(themes)) {
+    const base = text(c as never).reading;
+    const soft = contrast(base.color, c.surface0)!, full = contrast(c.foreground, c.surface0)!;
+    assert.ok(soft >= 7 && soft < full - 1, `${name}: the words are softer than the foreground (${soft.toFixed(1)} of ${full.toFixed(1)})`);
+    for (const reading of [true, false]) {
+      const r = await render(ce(RichText as never, { [reading ? "reading" : "markdown"]: c, style: base } as never, source));
+      const looks = (words: string) => r.root.findAll(n => typeof n.type === "string" && n.props.children !== undefined && [n.props.children].flat(3).includes(words)).map(n => flat(n.props.style));
+      const head = flat(r.root.findAll(n => typeof n.type === "string" && n.props.accessibilityRole === "header")[0]!.props.style);
+      const list = flat(r.root.findAll(n => typeof n.type === "string" && n.props.accessibilityRole === "list")[0]!.props.style);
+      const code = looks("npm test")[0]!, bullet = looks("•")[0]!;
+      if (!reading) { assert.ok(code.backgroundColor, "a card's code keeps its box"); assert.equal(head.fontSize, 17); assert.equal(head.marginTop, undefined); assert.equal(list.gap, 2); continue; }
+      assert.equal(head.fontSize, 20); assert.equal(head.marginTop, 18); assert.equal(head.color, c.foreground);
+      assert.equal(list.gap, 8); assert.equal(bullet.fontSize, 17);
+      assert.equal(code.backgroundColor, undefined, "no box behind inline code");
+      assert.match(String(code.fontFamily), /mono|Menlo/i);
+      const own = (n: { children: unknown[] }): string => n.children.map(x => typeof x === "string" ? x : own(x as never)).join("");
+      const quoted = flat(r.root.findAll(n => n.type === "Text" && own(n as never) === "Quoted words")[0]!.props.style);
+      for (const [what, look] of [["code", code], ["bullet", bullet], ["quote", quoted]] as [string, Look][]) assert.ok(contrast(String(look.color), c.surface0)! >= 7, `${name}: ${what} reads at 7:1 (${look.color})`);
+      assert.ok(r.root.findAll(n => typeof n.type === "string" && !!flat(n.props.style).borderWidth && !!flat(n.props.style).backgroundColor).length, "a code block keeps its box");
+    }
+  }
+});
+
 // ---------- 427 ----------
 
 test("a-gear-lands-on-its-settings: the page's gear opens its own settings, per view, revealed like a search pick", async () => {

@@ -99,7 +99,7 @@ export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, 
     {description.detail?.limitedUntil && description.detail.limitedUntil > ctx.now ? <Text testID="follow-up-pr-limit" style={[t.body, { color: c.foregroundMuted, maxWidth: READING_MAX }]}>{limitLine(description.detail.limitedUntil)}</Text> : null}
     <Raisable viewRef={anchors?.description} style={{ maxWidth: READING_MAX }}><Block theme={theme} label="Description" action={edit ? <IconButton theme={theme} compact={compact} icon="Pencil" label={edit.label} onPress={() => ctx.openLink(edit.url)} /> : undefined}>
       {description.body ? reviewable && description.detail ? <ReviewDescription ctx={ctx} s={s} body={description.body} raw={description.detail.body} shown={description.shown ?? {}} style={t.reading}
-        threads={description.detail.threads} files={github ? description.detail.filesTotal || description.detail.files.length : undefined} thread={(th, o) => <ThreadCard ctx={ctx} s={s} thread={th} onAct={threadAct} about={o} />} /> : <RichText markdown={c} style={t.reading}>{bodyMarkdown(description.body)}</RichText>
+        threads={description.detail.threads} files={github ? description.detail.filesTotal || description.detail.files.length : undefined} thread={(th, o) => <ThreadCard ctx={ctx} s={s} thread={th} onAct={threadAct} about={o} />} /> : <RichText reading={c} style={t.reading}>{bodyMarkdown(description.body)}</RichText>
         : description.loading ? <AfterDelay><SkeletonText lines={4} lineHeight={readingLine} color={skeletonColor(c)} widths={["94%", "86%", "90%", "58%"]} label="Reading the description" /></AfterDelay>
         : description.error ? <View style={{ gap: 8, alignItems: "flex-start" }}>
           <Text style={[t.body, { color: c.statusDanger }]}>{`Couldn't read the description: ${errorText(description.error)}`}</Text>
@@ -536,7 +536,7 @@ function ThreadCard({ ctx, s, thread: t, onAct, about }: { ctx: DetailCtx; s: Pr
         <Disc theme={theme} name={m.name ?? m.author} login={m.author} repo={s.repo} size={20} />
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <Text numberOfLines={1} style={{ color: c.foreground, fontSize: 13, fontWeight: "600" }}>{reviewerName({ login: m.author, name: m.name }, s.me ?? [])}<Text style={{ color: c.foregroundMuted, fontWeight: "400" }}>{` · ${ago(now - m.at)}`}</Text></Text>
-          <RichText markdown={c} style={tx.reading}>{i === 0 && d ? d.words : bodyMarkdown(m.body)}</RichText>
+          <RichText reading={c} style={tx.reading}>{i === 0 && d ? d.words : bodyMarkdown(m.body)}</RichText>
           {i === 0 && t.more > 0 && <Pressable accessibilityRole="link" onPress={() => ctx.openLink(first!.url || s.url)} style={{ alignSelf: "flex-start", minHeight: compact ? 44 : 24, justifyContent: "center" }}>
             <Text style={{ color: c.foregroundMuted, fontSize: 12, textDecorationLine: "underline" }}>{`${t.more} more on ${site}`}</Text>
           </Pressable>}

@@ -711,7 +711,7 @@ for an "-ing…" word, and React Native's bare `ActivityIndicator` outside `moti
 Every list that grows with use draws one page at a time (invariant `pr-scale-lists-batch-not-throw`, "every list
 pages"). One component, `client/paged-list.tsx`: `usePagedList` returns the rows to draw and the footer, and
 `PagedRows` is the same as an element, for a list inside a condition or a fold. Page math and copy are
-`shared/paged.ts` (`PAGE.size` 25 rows a page, `PAGE.preview` 5 folded; a fold that would hide 2 rows or fewer shows them all, `foldHides`, invariant 425). Headings in rich text step up in size (h1-h3, invariant 426).
+`shared/paged.ts` (`PAGE.size` 25 rows a page, `PAGE.preview` 5 folded; a fold that would hide 2 rows or fewer shows them all, `foldHides`, invariant 425). Headings in rich text step up in size (h1-h3, invariant 426). Text a person reads in full takes `reading={c}` with `text().reading` in place of `markdown={c}`: larger headings with room over them, clear bullets, inline code without a box.
 
 - **Folded**: a list with its own fold shows `preview` rows and "Show all N". **Opened**: one page and the pager:
   Show less on the left, then Previous, "26–50 of 312" (read as "Rows 26 to 50 of 312 …, page 2 of 13", a polite
