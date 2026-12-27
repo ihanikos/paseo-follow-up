@@ -351,7 +351,7 @@ export function useFilesView(): [FilesView, (v: FilesView) => void] {
 /**
  * The PR's changed files, from the pane's one read (invariant 331): as a list or a tree of folders (invariant 434),
  * with a filter from FILTER_FROM files. A file opens its patch in place, read then (one page of patches serves the
- * next 99 files). Past the first 100, Show more reads the next page on ask. No line comments yet.
+ * next 99 files). Past the first 100, Show more reads the next page on ask.
  */
 export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubject; detail: PrDetail; queryKey: readonly unknown[] }) {
   const { theme, compact } = ctx; const c = theme.colors; const tr = useText();

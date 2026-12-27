@@ -1006,7 +1006,19 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   line isn't shown; at the file's top for the whole file or code that is gone. A resolved one folds to a line, and the
   tree counts the open ones. N and Shift N go to the next and the previous open one, Enter replies there and E resolves
   (`client/thread-keys.ts`; both keys windows list them). More than 50 threads are read page by page while All shows. In a review session
-  Conversation leaves these out. To comment on a line of code, use GitHub for now.
+  Conversation leaves these out.
+
+  **Commenting on lines of code** (invariant 1465.6; `client/line-notes.tsx`, `client/line-press.ts`, `shared/line-notes.ts`), in All on an
+  open GitHub pull request, in a review session and on the PR's own page alike. Press a line, or drag over line numbers for several;
+  dragging over the code still selects text. In a session ↑ ↓ walk the lines, ⇧ takes several and Enter writes there; N and ⇧N stop at
+  the developer's own comments too, where Enter edits. The box stands under the lines (a sheet on a phone, after a long press, where + and −
+  take a line more or less). Suggest a change (⌘G, Ctrl G) fills the lines in to edit and is sent as GitHub's own suggestion. Each
+  comment waits in the worker with the rest of the review and says so; replies in the code wait too, but on the developer's own PR
+  they go at once, as in Conversation. Esc puts the box away with its words, Cancel forgets them. A line further than 3 from a change is
+  refused at the press, as GitHub would. After a push comments go along with their lines; one that can't be placed keeps its old code at
+  the file's top, holds the review back, and goes on another line or away. How many wait shows beside the title, in the file tree and in the
+  session's queue; the verdict's box lists them, and the session's end names the PRs that still hold some. A session starts a PR the
+  developer reviewed before with "What you wrote last time": who answered, and whether the code changed.
   Only the rows near the screen are drawn (10 at a time, `CHUNK_ROWS`); the rest is boxes of the height those rows will
   have, worked out from the text and the column width, and the view holds the reader's place when a diff above lands.
   On the web a row is plain elements, not react-native-web's. Patches are read a dozen at a time (`also`,
@@ -1151,7 +1163,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
 - **Comments on lines of code and answers in threads go with the review** (invariant 1465.6, `a-comment-on-code-goes-with-the-review`;
   GitHub only). They are two more kinds of unsent comment (`line`, `reply`), added, changed, moved and deleted by the same
   ops, and sent through the same pending review. A comment on code goes only for the commit it was written on, which must be
-  the newest. Agents write them with `pr_review`; the page can't yet.
+  the newest. Agents write them with `pr_review`, the page under the lines (see Files above).
 - **A review held for Undo** (invariant 1442, `a-held-review-goes-once`; `server/held-reviews.ts`). GitHub can't take a
   review back, so op `hold` leaves it with the worker for `UNDO_MS` (8 s) and `undo` until then means it never went.
   Closing the app, leaving the page or a plugin reload changes nothing: `pr-review-held.json` keeps it, and the next
