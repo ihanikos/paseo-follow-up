@@ -1008,7 +1008,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   known, and once a press has read the file it opens all the lines that are left (`unfolding-reads-one-file-once`): `follow.pr-lines` reads that file whole at the PR's head once
   (`repos/<repo>/contents/<path>`), keeps the last dozen, and answers with the patch with every line opened so far in place
   (`server/unfold.ts`), coloured as the rest is. Right after a push GitHub's files page and the PR's read can be of two
-  heads, so the patch is checked against the file (`patchFits`); when they differ all is read again once, and if they still do the bar says to try again. A read that fails says so on its bar, and a press tries again. A file's header has a **Viewed** box, GitHub's
+  heads, so a patch the files page names another commit for is checked against the file (`patchFits`, printable ASCII only, since GitHub may decode the rest otherwise); when they differ all is read again once, and if they still do the bar says to try again. A read that fails says so on its bar, and a press tries again. A file's header has a **Viewed** box, GitHub's
   own mark (`viewed-is-githubs-mark`, `follow.pr-viewed`): a tick folds the file and dims it in the tree, and shows on
   github.com too. A viewed file starts folded and its patch isn't read until it opens; one pushed to since reads "Changed
   since you viewed it" and is open again. The marks ride the pane's read, and are read again when the view opens or the

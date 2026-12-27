@@ -223,15 +223,15 @@ test("unfolding-reads-one-file-once: opened lines come from one read of the file
 });
 
 /** A PR pushed to: `at` is the head each read answers with (the detail's, the files page's); each head has its own file and patch. */
-function pushed(at: { detail: string; files: string }) {
+function pushed(at: { detail: string; files: string }, bytes: (text: string) => Buffer = Buffer.from) {
   const body = (extra: string[]) => [...extra, ...Array.from({ length: 39 }, (_, i) => `const n${i + 1} = ${i};`), "  const delay = base;", "  const next = delay * 2;", "  return Math.min(next, cap);", "}"];
-  const heads: Record<string, { text: string[]; patch: string }> = { old1111: { text: body([]), patch: PATCH }, new2222: { text: body(["// one", "// two"]), patch: PATCH.replace("@@ -40,3 +40,5 @@", "@@ -40,3 +42,5 @@") } };
+  const heads: Record<string, { text: string[]; patch: string }> = { "01d1111": { text: body([]), patch: PATCH }, "4e42222": { text: body(["// one", "// two"]), patch: PATCH.replace("@@ -40,3 +40,5 @@", "@@ -40,3 +42,5 @@") } };
   const calls: Call[] = [];
   const d = deps({ calls, head: () => at.detail });
   d.repoApi.rest = async (_repo, path) => {
     calls.push({ kind: "rest", query: path });
     const ref = /[?&]ref=(\w+)/.exec(path)?.[1];
-    return ref ? { encoding: "base64", content: Buffer.from(heads[ref]!.text.join("\n") + "\n").toString("base64") } : [restFile("src/webhooks/retry.ts", heads[at.files]!.patch)];
+    return ref ? { encoding: "base64", content: bytes(heads[ref]!.text.join("\n") + "\n").toString("base64") } : [{ ...restFile("src/webhooks/retry.ts", heads[at.files]!.patch), contents_url: `https://api.github.com/repos/example/app/contents/src/webhooks/retry.ts?ref=${at.files}` }];
   };
   return { d, calls, heads };
 }
@@ -239,14 +239,14 @@ const RETRY = "src/webhooks/retry.ts";
 
 test("unfolding-reads-one-file-once: a push the files page shows before the PR's read does never mixes two heads", async t => {
   const dir = await tempDir(t, "pr-files-");
-  const at = { detail: "old1111", files: "old1111" }, { d, calls, heads } = pushed(at);
+  const at = { detail: "01d1111", files: "01d1111" }, { d, calls, heads } = pushed(at);
   const inbox = trackPersistence(dir, new PrInbox(d));
   await inbox.detail(KEY);
   // The push lands: the kept detail still says the old head, and the files page is already the new one's.
-  at.files = "new2222"; at.detail = "new2222";
+  at.files = "4e42222"; at.detail = "4e42222";
   const p = await inbox.lines(KEY, RETRY, [[30, 41]]);
-  assert.equal(p.head, "new2222", "read again, both at the new head");
-  for (const l of patchLines(p.patch!, Infinity)) if (l.new) assert.equal(l.text, heads.new2222!.text[l.new - 1], `line ${l.new}`);
+  assert.equal(p.head, "4e42222", "read again, both at the new head");
+  for (const l of patchLines(p.patch!, Infinity)) if (l.new) assert.equal(l.text, heads["4e42222"]!.text[l.new - 1], `line ${l.new}`);
   assert.equal(calls.filter(c => c.kind === "graphql").length, 2, "the detail once more");
   await inbox.lines(KEY, RETRY, [[20, 41]]);
   assert.equal(calls.filter(c => c.kind === "graphql").length, 2, "and never after that");
@@ -254,22 +254,44 @@ test("unfolding-reads-one-file-once: a push the files page shows before the PR's
 
 test("unfolding-reads-one-file-once: while GitHub's reads still differ the bar says so, and a later press works", async t => {
   const dir = await tempDir(t, "pr-files-");
-  const at = { detail: "old1111", files: "new2222" }, { d, calls } = pushed(at);
+  const at = { detail: "01d1111", files: "4e42222" }, { d, calls } = pushed(at);
   const inbox = trackPersistence(dir, new PrInbox(d));
   await assert.rejects(inbox.lines(KEY, RETRY, [[30, 39]]), /can't be opened right now: GitHub is still catching up/);
   assert.equal(calls.filter(c => c.kind === "graphql").length, 2, "one more read, not a loop");
-  at.detail = "new2222";
-  assert.equal((await inbox.lines(KEY, RETRY, [[30, 41]])).head, "new2222");
+  at.detail = "4e42222";
+  assert.equal((await inbox.lines(KEY, RETRY, [[30, 41]])).head, "4e42222");
 });
 
 test("unfolding-reads-one-file-once: a reply names the lines really opened", async t => {
   const dir = await tempDir(t, "pr-files-");
-  const at = { detail: "old1111", files: "old1111" }, { d, heads } = pushed(at);
-  heads.old1111!.text.push(...Array.from({ length: 7_000 }, (_, i) => `tail ${i}`));
+  const at = { detail: "01d1111", files: "01d1111" }, { d, heads } = pushed(at);
+  heads["01d1111"]!.text.push(...Array.from({ length: 7_000 }, (_, i) => `tail ${i}`));
   const inbox = trackPersistence(dir, new PrInbox(d));
   const p = await inbox.lines(KEY, RETRY, [[30, 39], [44, 7_043], [9_000, 9_019]]);
   assert.deepEqual(p.open, [[30, 39], [44, 43 + ALL_PATCH_LINES]], "at most that many from one gap, and nothing past the end");
   assert.equal(patchLines(p.patch!, Infinity).at(-1)!.new, 43 + ALL_PATCH_LINES);
   const rest = await inbox.lines(KEY, RETRY, [...p.open!, [44 + ALL_PATCH_LINES, 7_043]]);
   assert.equal(patchLines(rest.patch!, Infinity).at(-1)!.new, 7_043, "the next press opens the rest");
+});
+
+test("unfolding-reads-one-file-once: a file GitHub decoded otherwise opens, at the same head, without another read", async t => {
+  const dir = await tempDir(t, "pr-files-");
+  // The patch keeps a line whose text this file's bytes don't give back: nothing in common but the commit both name.
+  const at = { detail: "01d1111", files: "01d1111" }, { d, calls, heads } = pushed(at, text => Buffer.from(text, "latin1"));
+  heads["01d1111"]!.text[39] = "  const d\u00e9lai = base;"; heads["01d1111"]!.patch = PATCH.replace("  const delay = base;", "  const delai\u0301 = base;");
+  const inbox = trackPersistence(dir, new PrInbox(d));
+  const p = await inbox.lines(KEY, RETRY, [[30, 39]]);
+  assert.deepEqual([p.head, p.open], ["01d1111", [[30, 39]]]);
+  assert.equal(patchLines(p.patch!, Infinity)[1]!.text, "const n30 = 29;");
+  assert.equal(calls.filter(c => c.kind === "graphql").length, 1, "it isn't a push, so nothing is read again");
+});
+
+test("unfolding-reads-one-file-once: a push is still seen in a file GitHub decoded otherwise", async t => {
+  const dir = await tempDir(t, "pr-files-");
+  const at = { detail: "01d1111", files: "01d1111" }, { d, heads } = pushed(at, text => Buffer.from(text, "latin1"));
+  for (const h of Object.values(heads)) { h.text[h.text.indexOf("  const delay = base;")] = "  const d\u00e9lai = base;"; h.patch = h.patch.replace("  const delay = base;", "  const d\u00e9lai = base;"); }
+  const inbox = trackPersistence(dir, new PrInbox(d));
+  await inbox.detail(KEY);
+  at.files = "4e42222"; at.detail = "4e42222";
+  assert.equal((await inbox.lines(KEY, RETRY, [[30, 41]])).head, "4e42222");
 });

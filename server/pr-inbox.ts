@@ -465,7 +465,7 @@ export class PrInbox {
   /** Counts the Viewed marks sent, so a read that began before one never undoes it. */
   private marked = 0;
   /** Patches read when a file opens, by REST page, kept for the head they were read at (invariant 331). */
-  private patches = new Map<string, { head: string; pages: Map<number, Promise<Map<string, string | null>>> }>();
+  private patches = new Map<string, { head: string; pages: Map<number, Promise<Map<string, { patch: string | null; head: string | undefined }>>> }>();
   /** Files read whole for their unchanged lines, by repository, commit and path. */
   private texts = new Map<string, Promise<string[]>>();
   private seenStore: WriteBehind<Record<string, number>> | null = null;
@@ -1433,15 +1433,15 @@ export class PrInbox {
       let reading = kept.pages.get(page);
       if (!reading) {
         reading = (async () => { const rows = await withGithub({ path: "pr-details" }, () => this.d.repoApi.rest!(ref.repo, `repos/${ref.repo}/pulls/${ref.number}/files?per_page=${FILES_PAGE}&page=${page}`));
-          return new Map((Array.isArray(rows) ? rows : []).filter((r: Node) => r && typeof r.filename === "string").map((r: Node) => [String(r.filename), typeof r.patch === "string" ? r.patch : null] as const)); })();
+          return new Map((Array.isArray(rows) ? rows : []).filter((r: Node) => r && typeof r.filename === "string").map((r: Node) => [String(r.filename), { patch: typeof r.patch === "string" ? r.patch as string : null, head: /[?&]ref=([0-9a-f]+)$/i.exec(String(r.contents_url))?.[1] }] as const)); })();
         const pages = kept.pages, mine = reading;
         pages.set(page, mine); mine.catch(() => { if (pages.get(page) === mine) pages.delete(page); });
       }
       const got = await reading;
       if (got.has(path)) {
-        const patch = got.get(path) ?? null;
+        const { patch, head: at } = got.get(path)!, of = at ? { head: at } : {};
         if (patch === null) return { key, path, patch, why: `${noun.site} shows no patch for this file (binary, or too large to show). Open it on ${noun.site}.` };
-        return { key, path, patch, why: null, ...patchMarks(path, patch, max) };
+        return { key, path, patch, why: null, ...patchMarks(path, patch, max), ...of };
       }
     }
     throw new Error(`${noun.site} didn't return ${path} for ${refOf(ref.repo, ref.number)}. Read the ${noun.short} again.`);
@@ -1449,8 +1449,8 @@ export class PrInbox {
   /**
    * One changed file's patch with the unchanged lines the developer opened (`unfolding-reads-one-file-once`): the file
    * whole at the patch's own head, one REST read on the first ask and kept, so its other bars open without one. After a
-   * push GitHub's files page can be a head ahead of the kept detail (or behind it), so the patch is checked against the
-   * file: when they differ both are dropped and all is read again, once.
+   * push GitHub's files page can be a head ahead of the kept detail (or behind it). It names its commit, so a patch of
+   * another head is checked against the file: when they differ both are dropped and all is read again, once.
    */
   async lines(key: string, path: string, open: readonly LineRange[], again = false): Promise<PrPatch> {
     const { ref, noun, head } = await this.listed(key, path);
@@ -1470,7 +1470,7 @@ export class PrInbox {
     const [text, p] = await Promise.all([reading, this.patch(key, path, ALL_PATCH_LINES)]);
     if (this.details.get(key)?.head !== head) return this.lines(key, path, open, again); // pushed to meanwhile: both at the new head
     if (p.patch === null) return p;
-    if (!patchFits(p.patch, text)) {
+    if (p.head !== head && !patchFits(p.patch, text)) {
       this.patches.delete(key); this.texts.delete(id);
       if (again) throw new Error(`These lines can't be opened right now: ${noun.site} is still catching up with a push to this ${noun.short}. Try again in a moment.`);
       await this.detail(key, { again: true });

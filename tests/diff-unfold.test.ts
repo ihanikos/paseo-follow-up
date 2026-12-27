@@ -107,3 +107,13 @@ test("a patch fits only the file it is of", () => {
   assert.ok(!patchFits(PATCH, TEXT.slice(0, 33)), "the file ends before the patch does");
   assert.ok(!patchFits(PATCH, TEXT.map((l, i) => i === 31 ? "x" : l)), "an added line that isn't there");
 });
+
+test("how GitHub decoded a file never tells two heads apart, its lines do", () => {
+  const patch = "@@ -1,3 +1,4 @@\n const caf\u00e9 = 1;\n+const next = 2;\n const last = 3;";
+  const text = ["const caf\u00e9 = 1;", "const next = 2;", "const last = 3;"].join("\n");
+  const read = (b: Buffer) => b.toString("utf8").split("\n");
+  assert.ok(patchFits(patch, read(Buffer.from(text, "latin1"))), "Latin-1");
+  assert.ok(patchFits(patch, read(Buffer.from(`\ufeff${text}`))), "a byte order mark the patch doesn't have");
+  assert.ok(patchFits(patch, read(Buffer.from(text, "utf16le"))), "UTF-16");
+  assert.ok(!patchFits(patch, read(Buffer.from(text.replace("next", "other"), "latin1"))), "another head's line");
+});

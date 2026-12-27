@@ -20,14 +20,16 @@ export function openedRanges(ranges: readonly LineRange[], length: number, max: 
 
 /**
  * Whether `patch` is of this very file: every line it keeps or adds stands in `text` at its number. GitHub's reads don't
- * move together after a push, so a patch of one head can come beside the file of another.
+ * move together after a push, so a patch of one head can come beside the file of another. Only printable ASCII is
+ * compared: GitHub may decode a Latin-1 file, a byte order mark or a broken byte otherwise than this file was.
  */
 export function patchFits(patch: string, text: readonly string[]): boolean {
+  const plain = (s: string | undefined) => s?.replace(/[^\x20-\x7e]/g, "");
   let now = 1;
   for (const raw of patch.split("\n")) {
     const m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(raw);
     if (m) now = Number(m[1]) + (m[2] === "0" ? 1 : 0);
-    else if ((raw[0] === " " || raw[0] === "+") && text[now++ - 1] !== raw.slice(1)) return false;
+    else if ((raw[0] === " " || raw[0] === "+") && plain(text[now++ - 1]) !== plain(raw.slice(1))) return false;
   }
   return true;
 }
