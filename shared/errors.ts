@@ -44,12 +44,15 @@ export function errorText(error: unknown): string {
   return raw.replace(/^Request failed:\s*/i, "").replace(/\s*requestType=\S+.*$/s, "").trim() || "Something went wrong. Try again.";
 }
 
-/**
- * How Dispatch's own refusal begins (`follow.dispatch`): it refuses only before it records anything, so whoever reads this
- * knows that nothing started. A timeout or a lost connection never says it, nor does an older host.
- */
+/** Dispatch refused what it was given, before it recorded anything (no project, an unknown action): this work isn't there because of it. */
+export class Refused extends Error {}
 const NOT_STARTED = "Nothing started: ";
-export const notStarted = (error: unknown): Error => { const why = errorText(error); return new Error(why.startsWith(NOT_STARTED) ? why : NOT_STARTED + why); };
+/**
+ * An error of `follow.dispatch` as it goes out: a `Refused` one begins with "Nothing started", and whoever reads that knows it
+ * for certain. No other may say it, whatever its own words are: "ACME-12 is starting already" can be this very start,
+ * handed over a second time. A timeout, a lost connection or an older host never says it either.
+ */
+export const notStarted = (error: unknown): Error => { const why = errorText(error), bare = why.startsWith(NOT_STARTED) ? why.slice(NOT_STARTED.length) : why; return new Error(error instanceof Refused ? NOT_STARTED + bare : bare); };
 /** Why Dispatch refused, or null when the error doesn't say that nothing started. */
 export const refusalOf = (error: string): string | null => { const why = errorText(error); return why.startsWith(NOT_STARTED) ? why.slice(NOT_STARTED.length) : null; };
 

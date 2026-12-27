@@ -3902,7 +3902,7 @@ export default function contribute(host: PluginServerContext) {
   handle(rpc.briefChatSearchRpc, async ({ kind, query }) => { await requireReady(); if (!await gate("compass:read")) throw new Error(featureOffMessage("compass")); return compass!.find(kind, query); });
   handle(rpc.dispatchSourcesRpc, async ({ fresh, query }) => { await requireReady(); return dispatcher.sources({ fresh, query }); });
   handle(rpc.dispatchPreviewRpc, async (input, context) => { await requireReady(); seen(context.paseo); return dispatcher.preview(input, actorOf(context)); });
-  // Every throw here comes before the record, and says so: the app carries it to the host that asked (server/fleet.ts).
+  // What it refuses says that nothing started: the app carries it to the host that asked (server/fleet.ts).
   handle(rpc.dispatchRpc, async (input, context) => { try { await requireReady(); seen(context.paseo); return await dispatcher.dispatch(input, actorOf(context)); } catch (error) { throw notStarted(error); } });
   handle(rpc.dispatchRecordsRpc, async () => { await requireReady(); return { records: await dispatcher.records() }; });
   handle(rpc.dispatchUndoRpc, async ({ dispatchId }, context) => { await requireReady(); seen(context.paseo); return dispatcher.undo(dispatchId); });

@@ -375,8 +375,8 @@ it answers itself, bigger work goes to a new workspace.
       here (`unrecorded`): when a restart cuts it off, the press stays used and the Assistant is told to look for it.
     - *On another host* (invariant 1474, `HeldPlans.landed`, `FleetStore.onEnd`): a start queued there is on its way, also after a restart, so the same work
       can't start here meanwhile. What it used up comes back only when nothing started for certain: that host's Dispatch
-      refused it (its refusals say "Nothing started", `notStarted`, and it refuses only before it records anything), or it
-      waited a day. The Assistant hears the reason, also when there was no press to give back. After a timeout, no answer or an
+      refused what it was given (no such project, an unknown action: those say "Nothing started", `Refused`), or it
+      waited a day. "Is starting already" isn't such a refusal: it can be this very start, handed over a second time. The Assistant hears the reason, also when there was no press to give back. After that, a timeout, no answer or an
       older host's error nobody knows: the press stays used, and the Assistant is told to look on that host before it
       asks again. The limit: once that host has recorded the start, a failure there is shown there and isn't reported here.
     - A start that failed gives the press back, and the notice says "still counts" only when the next dry run would accept it (`stillCounts`).

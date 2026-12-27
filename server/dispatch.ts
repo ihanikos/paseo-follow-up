@@ -19,6 +19,7 @@ import type { AskedStart } from "./held-plans";
 import { withDeadline } from "./delivery";
 import type { LinearIssue } from "../shared/linear-issues";
 import { issueId } from "../shared/linear-queue";
+import { Refused } from "../shared/errors";
 import { resolveAgentPick, type Catalog } from "../shared/agent-settings";
 import { holderOf } from "../shared/issue-workspace";
 export type { DispatchPlan, ExistingWorkspace, SourceRoute } from "../shared/dispatch";
@@ -312,12 +313,13 @@ export class DispatchService {
     const before = input.id ? await this.record(input.id) : null;
     const check = this.preview({ ...input, images: input.images ?? [] }, actor), plan = await (checkMs ? checked(check, checkMs) : check);
     if (before) return { dispatchId: before.id, record: before, plan };
-    if (plan.blockers.length) throw new Error(plan.blockers.join(" "));
-    if (input.expectHash && input.expectHash !== plan.hash) throw new Error("What this would send changed since the dry run. Run the dry run again.");
+    // The Assistant's gate can refuse because this very work was started: that says nothing for certain.
+    if (plan.blockers.length) throw new (actor.kind === "developer" ? Refused : Error)(plan.blockers.join(" "));
+    if (input.expectHash && input.expectHash !== plan.hash) throw new Refused("What this would send changed since the dry run. Run the dry run again.");
     const file = await this.d.store.read();
     const action = effectiveActions(file.actions).find(a => a.id === plan.action!.id)!;
     const id = input.id ?? randomUUID();
-    if (input.images?.length && !this.d.images) throw new Error("This host can't keep pasted images.");
+    if (input.images?.length && !this.d.images) throw new Refused("This host can't keep pasted images.");
     const images = input.images?.length ? await this.d.images!.save(input.images) : [];
     const refused = async (error: unknown) => { await this.d.images?.remove(images); throw error; };
     // Built before the claim: one that can't be recorded claims nothing.
@@ -453,7 +455,7 @@ export class DispatchService {
     });
   }
   private async gated(id: "dispatch:run"): Promise<boolean> { try { return await this.d.featureGate?.(id) ?? true; } catch { return true; } }
-  private async requireOn(): Promise<void> { if (!await this.gated("dispatch:run")) throw new Error(featureOffMessage("dispatch")); }
+  private async requireOn(): Promise<void> { if (!await this.gated("dispatch:run")) throw new Refused(featureOffMessage("dispatch")); }
   /** Runs every queued dispatch whose retry is due (the timer, the worker's start, a reconnect, the switch turned on). */
   async retryDue(): Promise<void> {
     // Off: the queued ones wait as they are; turning Dispatch on calls this again (index.server.ts features.onSet).
