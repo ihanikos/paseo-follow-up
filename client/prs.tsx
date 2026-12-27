@@ -59,7 +59,7 @@ import type { Workstream } from "../shared/home";
 import { useKept } from "./kept";
 import { useViewChoice } from "./view-choice";
 import { GroupToggle, RailMark, StackCaption, StackPlace } from "./prs-stacks";
-import { GROUP_STACK, connectStacks, railLinks, stackCounts, stackElsewhere, stackLabel } from "../shared/pr-stacks";
+import { GROUP_STACK, connectStacks, railLinks, stackCounts, stackElsewhere } from "../shared/pr-stacks";
 import { ANCHOR_GAP, ANCHOR_H, AnchorLine, Disc, Facts, PrHeadline, GLYPH_ICON, MONO, PrDetailBody, PaneRerun, scrollToView, SmallButton, toneInk, warnInk, useDescription, type Anchor, type DetailAnchors, type Measured } from "./pr-detail";
 import { subjectOfInbox, type PrSubject } from "../shared/pr-subject";
 import { browserTarget, fallbackShown, FALLBACK_MS, keyCopyLinks, PR_FROM_LINK, prLinkOf, type PrLinkTarget } from "../shared/pr-link";
@@ -77,8 +77,8 @@ import {
   editLink,
   rowLabel, CUSTOM_MAX, SORTS, statusGlyphs, threadsTone, threadsWords, type Action, type BatchKind, type Column, type Glyph, type Inbox, type InboxPr,
   type Outcome, type PageNoun, type PrInboxView, type PrSections, type Row, type Section, type SectionPref, type Tone,
-  offerOf, refuseWhy,
-  compactRef, rowSubLine, threadsShort, wideLayout, slackBefore, reviewerName, linkedRow,
+  offerOf, refuseWhy, stackLabel,
+  compactRef, rowSubLine, threadsShort, wideLayout, slackBefore, facesWidth, reviewersWidth, changesWidth, reviewerName, linkedRow,
 } from "../shared/pr-inbox";
 import { STABLE_GUTTER } from "./scroll-gutter";
 import { IssuesView } from "./issue-triage";
@@ -973,13 +973,16 @@ function pageGrid(sections: readonly Section[], ctx: RowCtx, listWidth: number):
   const restAction = rows.some(r => !!ctx.outcomes[r.key] || r.restful && !!r.primary);
   const layout = wideLayout(listWidth, !ctx.inbox.oneRepo);
   const cols = pageColumns(sections).filter(k => k !== "action" || restAction);
-  const widths: Partial<Record<Column, number>> = { ...COL, action: actionWidth(rows, ctx), ...(layout.names ? { reviewers: REVIEWERS_NAMED } : {}) };
+  const widths: Partial<Record<Column, number>> = { ...COL, action: actionWidth(rows, ctx), changes: changesWidth(rows.map(r => r.pr)), reviewers: layout.names ? REVIEWERS_NAMED : Math.max(...rows.map(r => facesWidth(r.pr.reviewers.length)), COL.reviewers!) };
   // A row's fixed parts (the card's border, its padding, the lead, the drawn columns, the ⋯ and the gaps between them);
   // what is left past the title's cap goes before the actions (Spacer).
   const drawn = cols.filter(k => widths[k]);
   const fixed = 2 + ROW_PAD_L + ROW_PAD_R + LEAD_W + drawn.reduce((n, k) => n + widths[k]!, 0) + (layout.repo ? REPO_W : 0) + DOTS_W
     + CELL_GAP * (drawn.length + (layout.repo ? 1 : 0) + 2);
-  return { cols, widths, hoverAction: !restAction, ...layout, slack: Math.max(0, Math.floor(listWidth - fixed - layout.titleMax)) };
+  let slack = Math.max(0, Math.floor(listWidth - fixed - layout.titleMax));
+  // Room left over goes to the reviewers' whole names first (a row whose names still don't fit draws faces alone).
+  if (layout.names && widths.reviewers) { const more = Math.min(slack, Math.max(0, ...rows.map(namesWidth)) - REVIEWERS_NAMED); if (more > 0) { widths.reviewers += more; slack -= more; } }
+  return { cols, widths, hoverAction: !restAction, ...layout, slack };
 }
 
 /** A section's count beside its name: the number, or a spinner while its search hasn't run yet (never an empty count). */
@@ -1037,6 +1040,9 @@ function AskAll({ ctx, section }: { ctx: RowCtx; section: Section }) {
 const COL: Partial<Record<Column, number>> = { reviewers: 72, status: 60, changes: 72, updated: 56, action: 180 };
 /** Reviewers with their names beside their faces, and the Repository column, on a roomy list (`wideLayout`). */
 const REVIEWERS_NAMED = 200; const REPO_W = 150;
+const firstName = (r: InboxPr["reviewers"][number], row: Row) => reviewerName(r, row.me ?? []).split(" ")[0]!;
+/** What a row's reviewers take with every drawn name whole (px). */
+const namesWidth = (row: Row) => reviewersWidth(row.pr.reviewers.slice(0, 3).map(r => firstName(r, row)), Math.max(0, row.pr.reviewers.length - 3));
 /** A wide row's side padding (its column heads match). */
 const ROW_PAD_L = 12; const ROW_PAD_R = 6;
 /** The gap between the wide row's cells (and its column heads, which must match). */
@@ -1276,6 +1282,7 @@ function WideRow({ ctx, row, first, grid, section, rail, }: { ctx: RowCtx; row: 
   const merged = p.state === "MERGED" || o?.action === "merge" && o.phase === "done";
   const draft = isOpenDraft(p);
   const revs = p.reviewers.slice(0, 3);
+  const named = grid.names && namesWidth(row) <= widths.reviewers!;
   // The hover action floats over the row's end: the cells under it (Changes, Updated) step aside while it shows, so
   // nothing reads half covered. Their words stay in the row's label and the pane.
   const floating = hoverAction && hw.shown && !!row.primary;
@@ -1284,12 +1291,13 @@ function WideRow({ ctx, row, first, grid, section, rail, }: { ctx: RowCtx; row: 
   const trigger = usePrRowMenu(ctx, row);
   const cell = (k: Column, state: unknown): ReactNode => {
     switch (k) {
-      // A roomy list names each reviewer beside their face ("You" for the developer); a name that doesn't fit is cut.
-      case "reviewers": return <View key={k} style={{ width: widths.reviewers, flexDirection: "row", alignItems: "center", gap: grid.names ? 8 : 3, overflow: "hidden" }}>
-        {revs.map(r => grid.names
+      // A roomy list names each reviewer beside their face ("You" for the developer), every name whole; when they don't
+      // all fit the row draws the faces alone, never a name cut to a letter.
+      case "reviewers": return <View key={k} style={{ width: widths.reviewers, flexDirection: "row", alignItems: "center", gap: named ? 8 : 3, overflow: "hidden" }}>
+        {revs.map(r => named
           ? <View key={r.login} style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1, minWidth: 0 }}>
             <Disc theme={theme} name={r.name ?? r.login} login={r.login} repo={p.repo} size={20} mark={r.state} team={r.team} />
-            <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: c.foreground, fontSize: 12 }}>{reviewerName(r, row.me ?? []).split(" ")[0]}</Text>
+            <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: c.foreground, fontSize: 12 }}>{firstName(r, row)}</Text>
           </View>
           : <Disc key={r.login} theme={theme} name={r.name ?? r.login} login={r.login} repo={p.repo} size={20} mark={r.state} team={r.team} />)}
         {p.reviewers.length > 3 && <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>{`+${p.reviewers.length - 3}`}</Text>}
@@ -1297,7 +1305,7 @@ function WideRow({ ctx, row, first, grid, section, rail, }: { ctx: RowCtx; row: 
       case "status": return <View key={k} style={{ width: COL.status, flexDirection: "row", justifyContent: "center", gap: 3 }}>
         {statusGlyphs(p, row.me).map(g => <GlyphIcon key={g.what} theme={theme} g={g} p={p} me={row.me} />)}
       </View>;
-      case "changes": return <Text key={k} style={{ width: COL.changes, textAlign: "right", fontSize: 12, fontVariant: ["tabular-nums"], opacity: covers ? 0 : 1 }}>
+      case "changes": return <Text key={k} numberOfLines={1} style={{ width: widths.changes, textAlign: "right", fontSize: 12, fontVariant: ["tabular-nums"], opacity: covers ? 0 : 1 }}>
         {p.additions + p.deletions > 0 && <><Text style={{ color: c.statusSuccess }}>{`+${p.additions}`}</Text><Text style={{ color: c.foregroundMuted }}>{" "}</Text><Text style={{ color: c.statusDanger }}>{`−${p.deletions}`}</Text></>}
       </Text>;
       case "updated": return <Text key={k} style={{ width: COL.updated, textAlign: "right", color: c.foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums"], opacity: covers ? 0 : 1 }}>{age(p, now)}</Text>;
