@@ -8,10 +8,12 @@
 // worktree brings it along, and the links name the commit, so they never change. EVIDENCE_GIT is the git to push with
 // (default "git"), for a machine whose pushes go through a wrapper.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { fileText } from "./picture-text.mjs";
+import { assertNoRealNames } from "./real-names.mjs";
 
 export const PICTURES = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm"];
 const TAKES = [...PICTURES, ".json", ".html", ".md", ".txt"];
@@ -53,10 +55,14 @@ export function plan(paths) {
 
 const run = (cwd, args, git = "git") => execFileSync(git, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 26 }).trim();
 
-/** Stores one set. The author, committer and trailers are those of the checkout's newest commit, which the set shows. */
-export function store({ name, paths, cwd = root, git = process.env.EVIDENCE_GIT || "git", now = new Date() }) {
+/**
+ * Stores one set, once `check` finds no real name in its files' names or text (what a render shows is checked when it is
+ * shot). The author, committer and trailers are those of the checkout's newest commit, which the set shows.
+ */
+export function store({ name, paths, cwd = root, git = process.env.EVIDENCE_GIT || "git", now = new Date(), check = assertNoRealNames }) {
   if (!/^[a-z0-9][a-z0-9-]{1,59}$/.test(name)) throw new Error("The name: small letters, digits and dashes, at most 60");
   const files = plan(paths);
+  for (const f of files) check(`${name} ${f.to}\n${fileText(f.to, readFileSync(f.from))}`, f.to);
   const remote = run(cwd, ["remote", "get-url", "origin"]);
   const [an, ae, cn, ce] = run(cwd, ["log", "-1", "--format=%an%n%ae%n%cn%n%ce"]).split("\n");
   const trailers = run(cwd, ["log", "-1", "--format=%(trailers:key=Co-Authored-By)"]);

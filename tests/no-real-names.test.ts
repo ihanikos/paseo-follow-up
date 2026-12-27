@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { inflateSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { COMPANY_HASHES, EXCLUDED, NAME_HASHES, TICKET_HASHES, assertNoRealNames, deniedNames, hashWord, machineNames } from "../scripts/real-names.mjs";
+// @ts-expect-error: a plain .mjs script, no types
+import { fileText, mp4Text } from "../scripts/picture-text.mjs";
 
 /**
  * no-real-names-in-renders-or-fixtures (2026-11-13). The repo is public, and the harness fixtures named their workspace,
@@ -21,40 +22,14 @@ const SELF = "scripts/real-names.mjs";
 const FICTIONAL = [hashWord("globex"), hashWord("globexcorp")];
 const exact = (w: string) => createHash("sha256").update(w).digest("hex");
 
-/** A PNG's text: its tEXt, zTXt and iTXt chunks (pixel data is compressed noise and never matched). */
-function pngText(buf: Buffer): string {
-  const out: string[] = [];
-  for (let at = 8; at + 8 <= buf.length;) {
-    const len = buf.readUInt32BE(at); const type = buf.toString("latin1", at + 4, at + 8); const data = buf.subarray(at + 8, at + 8 + len);
-    if (type === "tEXt") out.push(data.toString("latin1"));
-    if (type === "zTXt") { const nul = data.indexOf(0); try { out.push(data.toString("latin1", 0, nul) + inflateSync(data.subarray(nul + 2)).toString("latin1")); } catch { out.push(data.toString("latin1")); } }
-    if (type === "iTXt") out.push(data.toString("utf8"));
-    at += 12 + len;
-  }
-  return out.join("\n");
-}
-
-/**
- * An MP4's text: every box but `mdat`, the encoded frames (compressed noise like a PNG's pixels: a 3-letter run in
- * the demo video's frame data once matched a ticket prefix by chance). Metadata boxes (moov, udta, free) are kept.
- */
-function mp4Text(buf: Buffer): string {
-  const out: string[] = [];
-  for (let at = 0; at + 8 <= buf.length;) {
-    let len = buf.readUInt32BE(at); const type = buf.toString("latin1", at + 4, at + 8);
-    if (len === 1) len = Number(buf.readBigUInt64BE(at + 8));
-    if (len === 0) len = buf.length - at;
-    if (len < 8) { out.push(buf.toString("utf8", at)); break; } // not a box: read the rest as text
-    if (type !== "mdat") out.push(buf.toString("utf8", at, at + len));
-    at += len;
-  }
-  return out.join("\n");
-}
-
 const tracked = () => execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" }).split("\0").filter(f => f && !BINARY.test(f));
-const textOf = async (file: string) => {
-  const buf = await readFile(join(root, file));
-  return file.endsWith(".png") ? pngText(buf) : file.endsWith(".mp4") ? mp4Text(buf) : buf.toString("utf8");
+// A sparse checkout leaves some tracked files out of the folder: those are read from git's index instead.
+const textOf = async (file: string): Promise<string> => {
+  const buf = await readFile(join(root, file)).catch(e => {
+    if (e.code !== "ENOENT") throw e;
+    return execFileSync("git", ["show", `:${file}`], { cwd: root, maxBuffer: 1 << 28 });
+  });
+  return fileText(file, buf);
 };
 
 test("no-real-names-in-renders-or-fixtures: no committed file names the company, its people, customers or tickets, the machine or its user", async () => {

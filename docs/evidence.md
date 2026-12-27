@@ -15,7 +15,7 @@ It makes one commit with only those files, puts it on GitHub under `refs/evidenc
 Markdown line per file for the PR's description. That ref isn't a branch, so no clone, fetch or worktree brings it
 along. The links name the commit, so they always show the same picture. Your checkout stays as it was.
 
-- Fictional data only, as everywhere in this repo, and compressed (`pngquant`): 20 MB a file, 100 MB a set at most.
+- Fictional data only, as everywhere in this repo (a real name in a file's name or text is refused), and compressed (`pngquant`): 20 MB a file, 100 MB a set at most.
 - It takes the author and the Co-Authored-By lines from your checkout's newest commit.
 - `EVIDENCE_GIT=<path>` pushes with that git instead, on a machine whose pushes go through a wrapper.
 - Screenshots the README, the plugin page or the release notes show stay in `docs/screenshots/`.
@@ -31,4 +31,5 @@ along. The links name the commit, so they always show the same picture. Your che
   `git archive b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7 docs/evidence/<folder> | tar -x -C <somewhere outside the repo>`.
   Every link to them in PRs, issues and docs names a commit or a branch that is kept, so it still opens.
 
+The command is `scripts/evidence.mjs`; `scripts/picture-text.mjs` reads the words inside a picture for the name check.
 `tests/pictures-stay-out-of-the-tree.test.ts` fails on a picture anywhere else in the tree.

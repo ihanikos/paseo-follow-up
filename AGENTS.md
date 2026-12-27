@@ -210,7 +210,7 @@ the extra scripts, and how to start an isolated preview daemon (`npm run preview
 
 ### Pictures for a PR
 
-A PR's renders never go into the tree: every checkout and worktree would carry them for good (invariant NNNN).
+A PR's renders never go into the tree: every checkout and worktree would carry them for good (invariant 1443).
 `npm run evidence -- <name> <files or folder>` puts them on GitHub outside every branch and prints the links for the PR.
 Older ones: [docs/evidence.md](docs/evidence.md).
 

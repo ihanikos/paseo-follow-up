@@ -67,6 +67,10 @@ test("a set is refused when a file would be lost or doesn't belong", () => {
   const other = join(tmp, "other"); mkdirSync(other); writeFileSync(join(other, "before.png"), "three");
   assert.throws(() => plan([join(shots, "before.png"), join(other, "before.png")]), /Two files are called before\.png/);
   assert.throws(() => plan([join(shots, "notes.log")]), /only \.png/);
+  const text = join(tmp, "notes.md"); writeFileSync(text, "Seen at Globex");
+  const check = (words: string, file: string) => { if (/globex/i.test(words)) throw new Error(`${file}: a real name`); };
+  assert.throws(() => store({ name: "card-colors", paths: [text], cwd: work, git: "git", check }), /notes\.md: a real name/, "checked before anything leaves the machine");
+  assert.equal(list({ cwd: work, git: "git" }).length, 1, "nothing was stored");
   assert.throws(() => store({ name: "Card Colors", paths: [shots], cwd: work, git: "git" }), /The name/);
 });
 
