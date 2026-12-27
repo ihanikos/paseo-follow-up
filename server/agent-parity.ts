@@ -147,6 +147,8 @@ export const RPC_TOOLS: readonly RpcTool[] = [
       : { key: out.key, body: out.body, ...factsForAgent(out), threads: threadsForAgent(out), ...(out.reviews?.length ? { reviews: reviewsForAgent(out) } : {}), files: filesForAgent(out), ...(out.review && (out.review.comments.length || out.review.summary || out.review.onGithub) ? { review: reviewForAgent(out.review) } : {}) } },
   // pr_patch reads one changed file's patch, as the pane does when the file opens (invariant 331).
   { name: "pr_patch", rpc: "follow.pr-patch", kind: "read", input: z.strictObject({ key: prKeySchema("Use owner/repo#number keys from pr_inbox."), path: z.string().min(1).max(1000) }), view: out => patchForAgent(out) },
+  // pr_viewed sets GitHub's Viewed mark on one file, the box in the pane's All view; pr_detail's files say which are.
+  { name: "pr_viewed", rpc: "follow.pr-viewed", kind: "planned", input: z.strictObject({ key: prKeySchema("Use owner/repo#number keys from pr_inbox."), path: z.string().min(1).max(1000), viewed: z.boolean().default(true), ...confirm }), toRpc: a => ({ key: a.key, path: a.path, viewed: a.viewed }), seen: () => ({}) },
   { name: "pr_reply", rpc: "follow.pr-thread", kind: "planned", before: { rpc: "follow.pr-thread-plan", input: a => ({ key: a.key, thread: a.thread, action: "reply", body: a.body }) },
     input: z.strictObject({ key: prKeySchema("Use owner/repo#number keys from pr_inbox."), thread: id, body: z.string().trim().min(1).max(REPLY_MAX), ...confirm }), toRpc: a => ({ key: a.key, thread: a.thread, action: "reply", body: a.body }) },
   { name: "pr_resolve", rpc: "follow.pr-thread", kind: "planned", before: { rpc: "follow.pr-thread-plan", input: a => ({ key: a.key, thread: a.thread, action: a.resolved === false ? "unresolve" : "resolve" }) },
@@ -438,6 +440,7 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.pr-detail": { tools: ["pr_detail"] },
   "follow.pr-patch": { tools: ["pr_patch"] },
   "follow.pr-lines": { exempt: "Opens the unchanged lines between a patch's hunks in the pane, read-only; an agent reads the file itself in its checkout." },
+  "follow.pr-viewed": { tools: ["pr_viewed"], note: "The All view's Viewed box on a file; pr_detail's files say which are marked." },
   "follow.pr-image": { exempt: "Draws an image in a PR's words (description, reviews, threads) in the pane, read-only; pr_detail gives the agent the words and their image links." },
   "follow.avatars": { exempt: "Draws each person's forge picture on their face (invariant 393), read-only; agents already get every login." },
   "follow.pr-seen": { exempt: "Marks a PR read when the developer opens it in the pane: their own read marks, nothing an agent reads for them." },

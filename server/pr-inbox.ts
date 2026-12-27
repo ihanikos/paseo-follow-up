@@ -122,7 +122,7 @@ export const detailsQuery = `query($ids: [ID!]!) {
  * query, never a variable: `RepoApi.graphql` sends every variable as a string (`gh api -f`, and the REST client the
  * same values), and GitHub refuses "631" for an `Int!`.
  */
-export const detailQuery = (number: number) => `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { pullRequest(number: ${Math.trunc(number)}) { body bodyHTML headRefOid headRefName viewerDidAuthor
+export const detailQuery = (number: number) => `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { pullRequest(number: ${Math.trunc(number)}) { id body bodyHTML headRefOid headRefName viewerDidAuthor
   reviews(states: [PENDING], first: 5) { nodes { id body viewerDidAuthor comments { totalCount } } }
   submitted: reviews(states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED], last: ${REVIEWS_PAGE}) { nodes { id body bodyHTML state url submittedAt author { login ... on User { name } } } }
   reviewThreads(first: ${THREADS_PAGE}) { ${THREAD_FIELDS} }
@@ -458,7 +458,9 @@ export class PrInbox {
   private bodies = new Map<string, string>();
   /** The pane's images: what each paired address stands for, and the bytes read (invariant 443). */
   private images = new PrImages();
-  private details = new Map<string, { head: string; updatedAt: number; at: number; value: PrDetail; branch: string; closing: PrIssueLink[]; pending: PendingReview | null }>();
+  private details = new Map<string, { head: string; updatedAt: number; at: number; value: PrDetail; branch: string; closing: PrIssueLink[]; pending: PendingReview | null; /** GitHub's id for it, and when its Viewed marks were last read. */ id: string; viewedAt: number }>();
+  /** Counts the Viewed marks sent, so a read that began before one never undoes it. */
+  private marked = 0;
   /** Patches read when a file opens, by REST page, kept for the head they were read at (invariant 331). */
   private patches = new Map<string, { head: string; pages: Map<number, Promise<Map<string, string | null>>> }>();
   /** Files read whole for their unchanged lines, by repository, commit and path. */
@@ -1255,6 +1257,7 @@ export class PrInbox {
     // Invariant 443: GitHub's signature on a private image lasts 300 s, so a read holding one is kept only SIGNED_FRESH_MS.
     const signedFresh = !kept || cacheAge(this.now(), kept.at) < SIGNED_FRESH_MS || !Object.values(kept.value.images).some(signedImage);
     if (kept && signedFresh && (!o.head || kept.head === o.head) && (known ? kept.head === known.headSha && kept.updatedAt === known.updatedAt && (settled || fresh) : fresh)) return this.queuedDetail({ ...kept.value, linked: await this.linkedOf(key, kept.branch, kept.closing) });
+    const marked = this.marked;
     let reply: Node;
     try { reply = await withGithub({ path: "pr-details" }, () => this.d.repoApi.graphql(ref.repo, detailQuery(ref.number), ref.vars)); } catch (error) {
       // Invariant 438: a limit never blanks a read the pane has; it shows the last one and when GitHub resets.
@@ -1287,7 +1290,7 @@ export class PrInbox {
     // the list's read of the same PR, landing after, reuses this one instead of asking GitHub again (invariant 807).
     // The reply's own update time when it draws no row, so which of the two reads lands first never moves the kept read
     // (invariant 443: a list landing after the pane's first read re-read a signed read inside its 300 s, 12-19).
-    this.details.set(key, { head: String(pr.headRefOid ?? ""), updatedAt: known?.updatedAt ?? row?.updatedAt ?? ms(pr.updatedAt), at: this.now(), value, branch, closing, pending: pendingOf(pr) });
+    this.details.set(key, { head: String(pr.headRefOid ?? ""), updatedAt: known?.updatedAt ?? row?.updatedAt ?? ms(pr.updatedAt), at: this.now(), value, branch, closing, pending: pendingOf(pr), id: String(pr.id ?? ""), viewedAt: marked === this.marked ? this.now() : 0 });
     if (this.details.size > 50) this.details.delete(this.details.keys().next().value!);
     return this.queuedDetail(value);
   }
@@ -1348,6 +1351,36 @@ export class PrInbox {
     const kept = this.details.get(key);
     if (kept) kept.value = { ...kept.value, files: [...kept.value.files.filter(f => !page.files.some(n => n.path === f.path)), ...page.files], filesCursor: page.filesCursor };
     return page;
+  }
+  /**
+   * The developer's Viewed marks (invariant `viewed-is-githubs-mark`), GitHub's own, so github.com and this view agree. A
+   * mark made on github.com moves neither the head nor the PR's update time, so the kept read can't tell: they are read
+   * again on ask, at most every OPEN_MS (a page of files a point). With `path`, marks a file the read listed, or unmarks it.
+   */
+  async viewed(key: string, path?: string, on = true): Promise<{ viewed: Record<string, boolean | "changed"> }> {
+    const { ref, noun } = path ? await this.listed(key, path) : { ref: this.githubRef(key), noun: null };
+    if (!this.details.has(key)) await this.detail(key);
+    const put = (marks: ReadonlyMap<string, PrFile["viewed"]>) => { const k = this.details.get(key); if (k) k.value = { ...k.value, files: k.value.files.map(f => marks.has(f.path) ? { ...f, viewed: marks.get(f.path) } : f) }; };
+    const kept = this.details.get(key)!;
+    if (path) {
+      const field = on ? "markFileAsViewed" : "unmarkFileAsViewed";
+      this.marked++;
+      const reply = await withGithub({ path: "pr-actions" }, () => this.d.repoApi.graphql(ref.repo, viewedMutation(field), { pr: kept.id, path }));
+      if (!reply?.data?.[field]?.pullRequest) throw new Error(firstError(reply) ?? `${noun!.site} didn't confirm it.`);
+      this.marked++;
+      put(new Map([[path, on]]));
+    } else if (cacheAge(this.now(), kept.viewedAt) >= OPEN_MS) {
+      const was = this.marked, marks = new Map<string, PrFile["viewed"]>();
+      kept.viewedAt = this.now();
+      let after: string | undefined;
+      do {
+        const files = (await withGithub({ path: "pr-details" }, () => this.d.repoApi.graphql(ref.repo, viewedQuery(ref.number, after), ref.vars)))?.data?.repository?.pullRequest?.files;
+        for (const n of files?.nodes ?? []) if (n?.viewerViewedState in VIEWED) marks.set(String(n.path), VIEWED[n.viewerViewedState]);
+        after = files?.pageInfo?.hasNextPage ? String(files.pageInfo.endCursor) : undefined;
+      } while (after && marks.size < kept.value.files.length);
+      if (was === this.marked) put(marks);
+    }
+    return { viewed: Object.fromEntries(this.details.get(key)!.value.files.flatMap(f => f.viewed === undefined ? [] : [[f.path, f.viewed]])) };
   }
   /** A changed file the PR's read listed, reading further file pages until it shows; anything else is refused unread. */
   private async listed(key: string, path: string) {
@@ -1547,7 +1580,10 @@ export class PrInbox {
 }
 
 
-const FILE_FIELDS = "totalCount pageInfo { hasNextPage endCursor } nodes { path additions deletions changeType }";
+const FILE_FIELDS = "totalCount pageInfo { hasNextPage endCursor } nodes { path additions deletions changeType viewerViewedState }";
+const viewedQuery = (number: number, after?: string) => `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { pullRequest(number: ${Math.trunc(number)}) { files(first: ${FILES_PAGE}${after ? `, after: ${JSON.stringify(after)}` : ""}) { pageInfo { endCursor hasNextPage } nodes { path viewerViewedState } } } } }`;
+const viewedMutation = (field: string) => `mutation($pr: ID!, $path: String!) { ${field}(input: { pullRequestId: $pr, path: $path }) { pullRequest { id } } }`;
+const VIEWED: Record<string, PrFile["viewed"]> = { VIEWED: true, UNVIEWED: false, DISMISSED: "changed" };
 const THREAD_FIELDS = `totalCount pageInfo { hasNextPage endCursor } nodes { id isResolved isOutdated path line viewerCanReply viewerCanResolve viewerCanUnresolve
       comments(first: ${THREAD_COMMENTS}) { totalCount nodes { id body bodyHTML createdAt url author { login ... on User { name } } } } }`;
 const filesQuery = (number: number) => `query($owner: String!, $name: String!, $filesAfter: String!) { repository(owner: $owner, name: $name) { pullRequest(number: ${Math.trunc(number)}) {
@@ -1591,6 +1627,7 @@ const CHANGE: Record<string, PrFile["change"]> = { ADDED: "added", MODIFIED: "mo
 export function filesOf(conn: Node | undefined): Pick<PrDetail, "files" | "filesTotal" | "filesCursor"> {
   const files: PrFile[] = (conn?.nodes ?? []).filter((n: Node) => n && typeof n.path === "string").map((n: Node) => ({
     path: n.path, change: CHANGE[String(n.changeType)] ?? (FILE_CHANGES.includes(n.changeType) ? n.changeType : "changed"), additions: Number(n.additions) || 0, deletions: Number(n.deletions) || 0,
+    ...(n.viewerViewedState in VIEWED ? { viewed: VIEWED[n.viewerViewedState] } : {}),
   }));
   return { files, filesTotal: Number(conn?.totalCount) || files.length, filesCursor: conn?.pageInfo?.hasNextPage ? String(conn.pageInfo.endCursor ?? "") || null : null };
 }
