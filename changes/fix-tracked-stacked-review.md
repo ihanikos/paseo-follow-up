@@ -1,0 +1,1 @@
+- Home and the workspace panel no longer offer to merge a stacked pull request nobody approved when the branch its stack lands on needs an approval. The approved ones below it still merge.

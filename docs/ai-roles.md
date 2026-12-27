@@ -171,6 +171,12 @@ The Morning brief's Ask (docs/morning-brief.md#ask) runs on the Summaries role t
 reads of a server no recipe fits (weekly, or when its tools change), one turns the replies into at most 5 items. Every
 call and item is validated; the model runs nothing itself. Off until the developer previews and turns a source on.
 
+## Stack names
+
+The Pull requests page's stacks get a name in words from Summaries' agent, one background call for all that need one
+(`server/stack-names.ts`, [prs.md](prs.md#a-stacks-name)). Titles are other people's words, so the job is `outside`:
+it runs only on a provider with every tool off. Summaries off: no call, and the page names stacks itself.
+
 ## Rename title with AI
 
 A short workspace name from what Follow-up already stored, on Summaries' agent (Settings → Agents → Summaries, Claude
@@ -289,7 +295,10 @@ it answers itself, bigger work goes to a new workspace.
   in `state.json`) with everything the card names already picked: project, base, branch, agent, title, the new agent's
   first message. The option's label and consequence are the worker's own words for that plan, the Assistant's are
   dropped, and what else goes to the new agent stands whole on that option when it is one short line, else in the
-  card's background (refused over 4,000 characters, never cut).
+  card's background, after its option's letter (refused over 4,000 characters, never cut). The line names only what
+  isn't the usual (`view.own`): a name that isn't made from the issue, a base that isn't the project's default, an agent
+  that isn't New's default. The app gets no plan, only `starts` on such an option (`withoutPlans`): while it is picked
+  with no note, the card's button says "Start it" instead of "Send to agent".
   - **The press.** `developerAnswer` records the answer and marks the picked option's plans `due` in one write; the
     other options' plans go. `HeldPlans.run` then reads Dispatch's preview again. Same agent, nothing that blocks it,
     no issue that got a workspace since: it dispatches with the plan's id as the dispatch's id, so a second try is the
@@ -301,7 +310,15 @@ it answers itself, bigger work goes to a new workspace.
     reason and a new plan, or Plan it again when none can be made. The old plan is used up. While Paseo is away the
     press stays due and is tried again; at the worker's start, `HeldPlans.open` picks up what was due.
   - **A press with a note or a picture** runs nothing by itself, whatever the note says. It approves exactly that plan:
-    the Assistant reads the note, then confirms the plan by its id, and the note goes along.
+    the Assistant reads the note, then confirms the plan by its id, and the note goes along. It runs and ends as a
+    bare press does: a failure gives the new card and a message, and the plan is never called started.
+  - **One piece of work, one start.** Every start the Assistant makes passes one place before it is recorded (Dispatch's
+    `claim`, `HeldPlans.claim`), in one write: a press for the same work that is on its way refuses it, and an open card
+    that offers nothing else is closed ("Started in chat."), or given back when the start is refused. The same work is
+    the same plan, one of its issues, or with no issue the same project with the same branch or name. A dry run that
+    equals a plan on an open card gives back that plan's id and names the card.
+  - **A press never waits without a word.** When the starts can't be read or a run breaks, the card says why
+    (`delivery.reason`), it is logged, and it is tried again on a timer.
   - **What isn't a press:** another agent's `answer_question`, `record_answer`, an answer quoted in chat, a brief's
     copy of the question (refused). The start gate never reads such an answer as approval for another start.
   - **A press on a card without a plan** (invariant 1453, `a-press-is-remembered`, `rememberedPress`) approves its issues until it is used

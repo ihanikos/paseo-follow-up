@@ -1,3 +1,5 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { Engine, type Gateway } from "../../server/engine";
 import { DispatchService, DispatchStore, type DispatchDeps } from "../../server/dispatch";
 import { HeldPlans, isDue, withPlans } from "../../server/held-plans";
@@ -24,8 +26,9 @@ export async function heldFixture(t: T) {
   const root = fileTempDir("follow-held-plans-");
   /** What the world looks like: each test changes it between the card and the press. */
   const world = { up: true, agent: "Claude", issues: {} as Record<string, string>, projects: [{ id: "p", name: "acme/app", repo: "acme/app", worktree: true, path: "/work/app" }],
-    /** Runs as a workspace is being made: a crash or a failure goes here. */ creating: null as null | (() => Promise<void> | void), baseCommit: 1, line: "Pull request, when it's ready." };
-  const made: { branch: string; base: string; prompt: string }[] = [], tail: unknown[] = [], asked: Question[] = [], handed: { dispatchId: string }[] = [];
+    /** The dispatcher can't read its records at the start. */ startFails: false, /** Runs as a workspace is being made: a crash or a failure goes here. */ creating: null as null | (() => Promise<void> | void), baseCommit: 1,
+    /** What reading the Assistant's chat gives. */ chat: "reads" as "reads" | "fails" | "empty", /** Another host's start can't be queued. */ queueFails: false, line: "Pull request, when it's ready." };
+  const made: { branch: string; base: string; prompt: string }[] = [], tail: unknown[] = [], asked: Question[] = [], handed: { dispatchId: string }[] = [], queued: unknown[] = [];
   const ledger: { agentId: string; messageId: string; at: string; by?: "developer" }[] = [];
   const agents: Record<string, string> = {};
   let n = 0;
@@ -40,9 +43,9 @@ export async function heldFixture(t: T) {
     },
     agents: { ref: (id: string) => ({
       refresh: async () => agents[id] ? { agent: { id, workspaceId: agents[id], status: "idle", archivedAt: null, title: "Assistant", activeTurn: null } } : null,
-      send: async () => undefined, timeline: { refetch: async () => ({ entries: tail.map((item, i) => ({ seqStart: i, item })) }) },
+      send: async () => undefined, timeline: { refetch: async () => { if (world.chat === "fails") throw new Error("no answer"); return { entries: world.chat === "empty" ? [] : tail.map((item, i) => ({ seqStart: i, item })) }; } },
     }) },
-    projects: { list: async () => ({ entries: [] }) },
+    projects: { list: async () => ({ entries: world.projects.map(p => ({ projectId: p.id, projectName: p.name })) }) },
   } as unknown as OverseerPaseo;
   const sources = { ledger: async () => ledger, defer: async () => false, session: async () => false, schedule: async () => false };
   const stops: (() => Promise<void> | void)[] = [];
@@ -51,7 +54,9 @@ export async function heldFixture(t: T) {
     const store = testStore(Store, root);
     const inbox = { async list() { return { rows: [] }; }, async brief() { return null; }, async noteDelivery() {} };
     const overseer = new Overseer({ directory: root, store: { snapshot: async () => ({ version: 1, workspaces: [] }) }, inbox, priorities: { read: async () => [] }, enabled: async () => true, provider: "demo/claude", now: () => NOW,
-      tight: async () => false, workspaces: async () => [], sources, handoffs: { started: async (h: { dispatchId: string }) => { handed.push(h); } } } as never);
+      tight: async () => false, workspaces: async () => [], sources,
+      fleet: { elsewhere: () => null, merged: (r: never[]) => r, hostOfAgent: () => null, queue: async () => ({ id: "q" }), record: () => ({ assistantHost: "srv-dev", assistantLabel: "dev-box", here: "srv-dev", hosts: [{ id: "srv-dev", label: "dev-box" }, { id: "srv-lap", label: "laptop" }], at: NOW }),
+        queueDispatch: async (_: unknown, input: unknown) => { if (world.queueFails) throw new Error("disk full"); queued.push(input); return { id: "d1" }; } }, handoffs: { started: async (h: { dispatchId: string }) => { handed.push(h); } } } as never);
     await overseer.start(paseo);
     const assistant = (await overseer.state()).agentId!;
     await store.ensureAssistant(assistant, () => assistantRecord(assistant, NOW));
@@ -68,8 +73,9 @@ export async function heldFixture(t: T) {
       store: testStore(DispatchStore, root), linear: { list: async () => ({ status: "ok", issues: [], at: NOW, more: false }), get: async (key: string) => ({ key, title: `Title of ${key}`, url: `https://linear.app/acme/issue/${key}`, team: "ACME", branchName: null, description: "" }), search: async () => ({ status: "ok", issues: [], at: NOW, more: false }) },
       projects: async () => world.projects, learned: async () => ({}), defaultBase: async () => "main",
       existing: async (s: { key?: string | null }) => s.key && world.issues[s.key] ? { workspaceId: `ws-${s.key}`, title: world.issues[s.key]!, state: "tracked", projectId: "p", via: "linear" } : null,
-      agent: async () => ({ config: { provider: "claude" }, label: world.agent }), multiplicity: async () => true, paseo: async () => world.up ? paseo : null, now: () => NOW,
-      gate: async (actor: Actor, key: string | readonly string[] | null, actionId?: string | null) => actor.kind === "agent" && actor.agentId === assistant ? overseer.newWorkspaceGate(paseo, key, actionId === "task") : null,
+      agent: async (action: { agent?: { model?: string } | null }) => ({ config: { provider: "claude" }, label: [world.agent, action.agent?.model].filter(Boolean).join(" ") }), multiplicity: async () => true, paseo: async () => world.up ? paseo : null, now: () => NOW,
+      gate: async (actor: Actor, key: string | readonly string[] | null, actionId?: string | null) => await overseer.isAssistant(actor) ? overseer.newWorkspaceGate(paseo, key, actionId === "task") : null,
+      claim: async (actor: Actor, start: never) => await overseer.isAssistant(actor) ? overseer.claimStart(paseo, start) : null,
       onChange: () => held?.changed(),
     } as unknown as DispatchDeps);
     overseer.dispatcher = { preview: (i, a) => dispatch.preview(i as never, a), dispatch: (i, a) => dispatch.dispatch(i as never, a), projects: async () => world.projects };
@@ -78,8 +84,7 @@ export async function heldFixture(t: T) {
     overseer.held = held;
     // The worker's own order (index.server.ts): the answers left from before, then the dispatcher, then the presses.
     await engine.adoptAnswers(); q.queue.start();
-    await dispatch.start();
-    await held.open();
+    await held.open(async () => { if (world.startFails) throw new Error("dispatch.json can't be read"); await dispatch.start(); });
     const stop = async () => { held!.stop(); dispatch.stop(); q.queue.stop(); await q.queue.writer.flush().catch(() => undefined); await store.flush().catch(() => undefined); };
     stops.push(stop);
     return { store, engine, overseer, dispatch, held, q, assistant, stop };
@@ -95,8 +100,10 @@ export async function heldFixture(t: T) {
   };
   const questions = async () => (await it.store.snapshot()).assistant!.questions;
   return {
-    world, made, asked, handed, tail, settle, questions,
+    world, made, asked, handed, queued, tail, settle, questions,
     get parts() { return it; },
+    /** The file that says who the Assistant is can't be read any more. */
+    losesAssistant: () => writeFile(join(root, "overseer.json"), "{ cut off"),
     question: async (id: string) => (await questions()).find(q => q.id === id)!,
     due: async (id: string) => isDue((await questions()).find(q => q.id === id)!),
     /** The developer's last chat message, which the gate reads. */
@@ -109,6 +116,12 @@ export async function heldFixture(t: T) {
       return it.store.mutateWorkspace(ASSISTANT_KEY, w => needsYouQuestions(w, it.assistant, { kind: "decision", ask: question, decisions, ...(o.context ? { context: o.context } : {}) }, "work-around", NOW, o.previous ? { createdIds: o.previous } : null)).then(r => r.questionIds[0]!);
     },
     press: (id: string, choice = "A", words?: string, actor: Actor = DEVELOPER, images: ImageRef[] = []) => it.engine.answer(ASSISTANT_KEY, id, choice, words, "send", actor, images),
+    held: {
+      /** The runs in flight, though a press may still be due. */
+      settled: async () => { await it.held.settle(); },
+      /** The next start isn't recorded: its file can't be written. */
+      refuseNext: () => { const store = (it.dispatch as unknown as { d: { store: { mutate: unknown } } }).d.store, was = store.mutate; store.mutate = async () => { store.mutate = was; throw new Error("disk full"); }; },
+    },
     /** What the Assistant was told, newest last. */
     told: () => tail.map(m => (m as { text: string }).text).filter(m => m.startsWith("Follow-up answer")),
     /** The worker stops where it is and starts again on the same files. */

@@ -402,7 +402,8 @@ Agents don't post their decisions on a line. The Assistant gets them and puts th
 - **Off is zero work.** Without a decision for a line the module is never loaded.
 
 A decision whose options start work (`a-press-runs-its-plan`, [ai-roles.md](ai-roles.md)) says what each one starts, in the
-worker's words (`startLines`), under the question and under the Assistant's own message alike. A press here is the same
+worker's words (`startUnder`), on the lines below that option, or below the Assistant's own message (`startLines`). Its button is short
+("A. Start 1 workspace", `startButton`), because the whole line with the issues is in the message. A press here is the same
 press as the app's. One that couldn't be recorded says so, and never "Already answered".
 
 The Assistant's message with its buttons (`buttons-under-the-assistants-message`, `ChannelDecisions.put` in

@@ -63,7 +63,8 @@ export function questionState(q: Pick<Question, "mode" | "big" | "recommend">): 
 
 const text = lazySchema(() => z.string().trim().min(1));
 const httpUrl = lazySchema(() => z.string().url().refine(v => /^https?:\/\//i.test(v), "Use an HTTP or HTTPS link"));
-export const questionOptionSchema = lazySchema(() => z.object({ letter: z.string().regex(/^[A-Z]$/), label: text.max(200), consequence: z.string().trim().max(600).optional() }));
+export const questionOptionSchema = lazySchema(() => z.object({ letter: z.string().regex(/^[A-Z]$/), label: text.max(200), consequence: z.string().trim().max(600).optional(),
+  /** Picking it starts work (a-press-runs-its-plan): said by the worker when the question leaves it, never stored. */ starts: z.literal(true).optional() }));
 // card: a card the asking agent showed in the workspace view (shared/cards.ts); the question card points at it.
 export const questionLinkSchema = lazySchema(() => z.object({ url: httpUrl.optional(), path: z.string().trim().min(1).max(1000).optional(), card: z.string().trim().min(1).max(40).optional(), label: z.string().trim().max(200).optional() })
   .refine(link => [link.url, link.path, link.card].filter(Boolean).length === 1, "Give a link, a file path or a card id"));
@@ -151,8 +152,8 @@ export const questionSchema = lazySchema(() => z.object({
   text: z.string().max(TEXT_MAX).optional(),
   /** a-press-runs-its-plan: the starts its options run, the worker's own (server/held-plans.ts); no surface reads them. */
   plans: z.array(z.unknown()).optional(),
-  /** What the Assistant started on the developer's answer to it, by key (a-press-is-remembered). */
-  used: z.array(z.string()).optional(),
+  /** What the Assistant started on the developer's answer to it (a-press-is-remembered): the issue, or "" for work without one, and the start's id. */
+  used: z.array(z.object({ key: z.string(), by: z.string() })).optional(),
   /**
    * Another plugin's ask (shared/outside-run.ts outsideQuestions), built at read and never stored: who owns it, its own
    * id, whether it was answered in that plugin's UI, and whether a sent answer came back as still open there.
@@ -191,6 +192,24 @@ export const waitsOnDeveloper = (o: { id?: string; status: string; ask?: string;
 export function taskQuestion<Q extends { id: string; taskId?: string | null; taskRevision?: number | null }>(o: { id?: string; coveredBy?: string }, questions: readonly Q[]): Q | undefined {
   return (o.coveredBy ? questions.find(q => q.id === o.coveredBy) : undefined)
     ?? (o.id ? [...questions].reverse().find(q => q.taskId === o.id && q.taskRevision != null) : undefined);
+}
+/**
+ * one-close-path: how every ask closes, with the reason its card shows and who closed it (an agent's id, an actor, or
+ * null for Follow-up itself). Only an open ask closes: an answer stands, and a closed one keeps its first reason.
+ * Returns whether it closed. No other code sets `closed`.
+ */
+export function closeAsk(q: Pick<Question, "answer" | "closed">, how: { reason: string; by: string | null; at: string | number; dismissed?: true }): boolean {
+  if (!isOpen(q)) return false;
+  q.closed = { at: typeof how.at === "number" ? new Date(how.at).toISOString() : how.at, reason: how.reason, by: how.by, ...(how.dismissed ? { dismissed: true } : {}) };
+  return true;
+}
+/**
+ * one-close-path: how every closed ask opens again (Undo, an unarchived workspace), the same ask with the same id. The
+ * starts on it get new ids (a-press-runs-its-plan), so an id used meanwhile is never on an open card.
+ */
+export function reopenAsk(q: Pick<Question, "closed" | "plans">): void {
+  q.closed = null;
+  if (q.plans) q.plans = q.plans.map(p => ({ ...p as object, id: crypto.randomUUID() }));
 }
 /** The developer dismissed it (dismissing-a-question-sends-the-agent-nothing): closed, no answer, nothing sent. */
 export const isDismissed = (q: Pick<Question, "answer" | "closed">) => !q.answer && !!q.closed?.dismissed;
@@ -763,9 +782,8 @@ export const QUESTION_DEDUPE_MIGRATION = "dedupe-open-questions-1";
  * Returns what it closed, so a dry run can report it.
  */
 export function collapseDuplicateQuestions(questions: Question[], now: number): { closed: string; of: string }[] {
-  const at = new Date(now).toISOString();
   return duplicateOpenQuestions(questions).map(({ duplicate, of }) => {
-    duplicate.closed = { at, reason: `Duplicate of ${of.id}.`, by: null };
+    closeAsk(duplicate, { at: now, reason: `Duplicate of ${of.id}.`, by: null });
     return { closed: duplicate.id, of: of.id };
   });
 }

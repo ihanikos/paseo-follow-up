@@ -80,6 +80,19 @@ async function shots({ shoot: shootAny, call, home, out }) {
       await box(page, name, "asks");
     }, { noWide: true, init });
   }
+  // Picked, before Send: the option's line reads in full, with what the new agent is told.
+  for (const [size, vp] of SIZES) {
+    const name = `one-press-picked-${size}-light`;
+    await shootAny(name, vp, "light", async page => {
+      await open(page, vp);
+      const option = visible(page.getByText(after ? /Start 1 workspace in/ : /Yes, start it/));
+      await option.click();
+      await page.waitForTimeout(800);
+      const brief = page.getByText(/keep the totals as they are/).filter({ visible: true }).first();
+      if (after && await brief.evaluate(e => e.scrollHeight > e.clientHeight + 1 || getComputedStyle(e).webkitLineClamp !== "none").catch(() => true)) throw new Error(`${name}: what the agent is told is cut on the picked option`);
+      await box(page, name, "picked");
+    }, { noWide: true, init });
+  }
   // One press on the first option, as a person would, then the chat it leads to.
   for (const [i, [size, vp]] of SIZES.entries()) {
     const name = `one-press-pressed-${size}-light`;
@@ -88,7 +101,7 @@ async function shots({ shoot: shootAny, call, home, out }) {
       if (!i) {
         const asks = visible(page.getByTestId("follow-up-assistant-asks"));
         await asks.getByRole("radio").or(asks.getByRole("button", { name: after ? /Start/ : /Yes, start it/ })).filter({ visible: true }).first().click();
-        const send = asks.getByRole("button", { name: /^Send/ }).filter({ visible: true }).first();
+        const send = asks.getByRole("button", { name: /^(Send|Start it)/ }).filter({ visible: true }).first();
         if (await send.isVisible().catch(() => false)) await send.click();
         await until("the answer reaches the Assistant", async () => /"by": ?"developer"/.test(await read(join(home, "plugin-data", "follow-up", "state.json"))), { tries: 90, every: 600 });
         const starts = async () => (await read(join(home, "plugin-data", "follow-up", "dispatch.json"))).match(/"state": ?"(\w+)"/g) ?? [];

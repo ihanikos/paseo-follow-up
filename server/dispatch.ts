@@ -10,11 +10,12 @@ import { ourLine, type ImageRef, type ImageUpload } from "../shared/images";
 import type { Actor } from "../shared/actor";
 import { actorBy } from "../shared/actor";
 import {
-  ACTIONS_MAX, DISPATCH_PENDING, alsoLine, KIND_WORD, LIST_SHOWN, RECORDS_MAX, UNDO_WINDOW_MS, actionsFor, baseReason, branchFor, dispatchFileSchema, dispatchRecordSchema,
+  ACTIONS_MAX, DISPATCH_PENDING, HANDOFF_ACTION, alsoLine, KIND_WORD, LIST_SHOWN, RECORDS_MAX, UNDO_WINDOW_MS, actionsFor, baseReason, branchFor, dispatchFileSchema, dispatchRecordSchema,
   effectiveActions, emptyDispatchFile, linearSource, parseSource, recentRecords, renderAction, resolveWhere, retryDelay, textHash, titleFor,
   undoable, usesBody, validateAction, builtinAction,
   type ActionAgent, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type WhereProject,
 } from "../shared/dispatch";
+import type { StartOf } from "./held-plans";
 import type { LinearIssue } from "../shared/linear-issues";
 import { issueId } from "../shared/linear-queue";
 import { resolveAgentPick, type Catalog } from "../shared/agent-settings";
@@ -91,9 +92,14 @@ export type DispatchDeps = {
   /**
    * A blocker for this caller and source (the Overseer's new-workspace gate: the developer approved this key), or
    * null. `key`: the source's Linear key, or every key of a start with several; null for any other source. `actionId`: the action it would run ("task" is
-   * the Assistant's handoff, which the developer's own request covers).
+   * the Assistant's handoff, which the developer's own request covers). A check that fails blocks the start.
    */
   gate?(actor: Actor, key: string | readonly string[] | null, actionId?: string | null): Promise<string | null>;
+  /**
+   * Right before a start is recorded, for every caller: throws when this work is starting already; else what the start
+   * settles is settled in one write (server/held-plans.ts). Returns how to give it back when nothing was recorded.
+   */
+  claim?(actor: Actor, start: StartOf): Promise<(() => Promise<void>) | null>;
   /** After the agent starts: link the source, set the goal. Best effort. */
   afterCreate?(record: DispatchRecord, source: DispatchSource, action: DispatchAction): Promise<void>;
   /** Pasted images on disk (server/image-store.ts). Absent (tests): images are refused. */
@@ -138,6 +144,11 @@ export type DispatchInput = {
 /** The action with this dispatch's own agent pick laid over its own. */
 const withAgent = (action: DispatchAction, pick: ActionAgent | null | undefined): DispatchAction => pick ? { ...action, agent: pick } : action;
 
+/** The source's key of either kind (a Linear key, or a GitHub issue's or PR's owner/repo#N, invariant 417) with a start's other issues. */
+const askedKeys = (source: DispatchSource, also: readonly string[]): string | readonly string[] | null => {
+  const ref = source.kind === "text" ? null : source.key ?? null;
+  return also.length ? [...ref ? [ref] : [], ...also] : ref;
+};
 const PASEO_DOWN = /ECONNREFUSED|ECONNRESET|EPIPE|not connected|disconnected|socket (hang up|closed)|websocket|connection (closed|lost|refused)|daemon (is )?(not running|unreachable)|timed? ?out/i;
 /** A create that failed because Paseo couldn't be reached (retry later), not because Paseo refused it. */
 export const paseoUnreachable = (error: unknown) => PASEO_DOWN.test(error instanceof Error ? error.message : String(error));
@@ -261,9 +272,8 @@ export class DispatchService {
       team: source.team, repo, base: base?.name ?? "", branch: branch ?? (pr ? `the PR's branch` : ""), why,
     }, input.note) : "";
     const instructions = input.instructions ?? (rendered && [rendered, alsoLine(also, action?.id), input.context].filter(Boolean).join("\n\n"));
-    // The source's key of either kind: a Linear key, or a GitHub issue's or PR's owner/repo#N (invariant 417).
-    const ref = source.kind === "linear" || source.kind === "issue" || source.kind === "pr" ? source.key ?? null : null;
-    const gate = await this.d.gate?.(actor, also.length ? [...ref ? [ref] : [], ...also] : ref, action?.id ?? null).catch(() => null);
+    const ask = askedKeys(source, also);
+    const gate = await this.d.gate?.(actor, ask, action?.id ?? null).catch(error => { blockers.push(errorLine(error)); return null; });
     if (gate) blockers.push(gate);
     // This dispatch's own agent (the Agent chip, dispatch's `agent`, start_workspace's provider/model/thinking): ids or
     // labels, checked against Paseo's catalog by the one check (invariant 369).
@@ -301,7 +311,9 @@ export class DispatchService {
     const action = effectiveActions(file.actions).find(a => a.id === plan.action!.id)!;
     const id = input.id ?? randomUUID();
     if (input.images?.length && !this.d.images) throw new Error("This host can't keep pasted images.");
-    const images = input.images?.length ? await this.d.images!.save(input.images) : [];
+    const giveBack = await this.d.claim?.(actor, { id, keys: [...plan.source.kind === "linear" && plan.source.key ? [plan.source.key] : [], ...plan.also ?? []], projectId: plan.where.projectId, branch: plan.branch, title: plan.title, ask: askedKeys(plan.source, plan.also ?? []), handoff: action.id === HANDOFF_ACTION });
+    const refused = async (error: unknown) => { await giveBack?.().catch(() => undefined); throw error; };
+    const images = input.images?.length ? await this.d.images!.save(input.images).catch(refused) : [];
     const record: DispatchRecord = dispatchRecordSchema.parse({
       id, at: this.iso(), by: actorBy(actor), source: { kind: plan.source.kind, key: plan.source.key, title: clipText(plan.source.title, 500), url: plan.source.url }, ...(plan.also ? { also: plan.also } : {}),
       actionId: action.id, actionName: action.name, projectId: plan.where.projectId!, projectName: plan.where.projectName!, workspace: plan.workspace,
@@ -321,7 +333,7 @@ export class DispatchService {
       // One still on its way is never dropped: what waits on it would read "no record" as "never started".
       for (const key of Object.keys(f.records)) if (!keep.has(key) && !DISPATCH_PENDING.includes(f.records[key]!.state)) { dropped.push(...f.records[key]!.images ?? []); delete f.records[key]; }
       return true;
-    }).catch(async error => { await this.d.images?.remove(images); throw error; });
+    }).catch(async error => { await this.d.images?.remove(images); return refused(error); });
     if (dropped.length) await this.d.images?.remove(dropped);
     if (!first) return { dispatchId: id, record: (await this.record(id))!, plan };
     this.d.onChange?.();
@@ -448,7 +460,8 @@ export class DispatchService {
    */
   async start(): Promise<void> {
     await this.d.store.mutate(f => {
-      for (const r of Object.values(f.records)) if (r.state === "creating" || r.state === "starting") {
+      // One this worker is running itself was not cut off: a start that couldn't be read is read again later.
+      for (const r of Object.values(f.records)) if ((r.state === "creating" || r.state === "starting") && !this.running.has(r.id)) {
         f.records[r.id] = { ...r, state: "failed", error: "Follow-up restarted while this was starting.", leftBehind: r.workspaceId ? "Check Paseo's sidebar: the workspace may be there without its agent." : "Check Paseo's sidebar before starting it again.", prompt: null, images: [] };
       }
     });

@@ -50,7 +50,7 @@ test("tree: a closed folder hides what it holds; the filter keeps only matching 
 
 test("files view: a Display field, list unless it reads tree (invariant 7)", () => {
   assert.equal(DEFAULT_FILES_VIEW, "list");
-  assert.equal(filesView(undefined), "list"); assert.equal(filesView("bogus"), "list"); assert.equal(filesView("tree"), "tree");
+  assert.equal(filesView(undefined), "list"); assert.equal(filesView({ prs_files_view: "bogus" }), "list"); assert.equal(filesView({ prs_files_view: "tree" }), "tree");
   assert.equal(displayPreferences.schema.parse({ prs_files_view: "tree" }).prs_files_view, "tree", "set_display and display_settings reach it");
   assert.equal(displayPreferences.schema.safeParse({ prs_files_view: "grid" }).success, false);
 });
