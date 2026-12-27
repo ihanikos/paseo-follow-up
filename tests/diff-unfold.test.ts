@@ -84,8 +84,8 @@ test("opened lines that touch or overlap come back as one, so presses never add 
   const press = async (r: R) => { const p = await openMore(new Set<R>(), r, () => drawn, async open => { most = Math.max(most, open.length); return { open: openedRanges(open, 20_000, ALL_PATCH_LINES) as R[] }; }); if (p) drawn = p.open; };
   for (let n = 0; n < OPEN_RANGES_MAX * 2; n++) await press([1 + n * 2, 2 + n * 2]);
   assert.deepEqual([drawn, most], [[[1, 2 * (OPEN_RANGES_MAX * 2)]], 2], "an ask is what is open and what was pressed");
-  await press([500, 1300]); assert.deepEqual(drawn, [[1, 1300]], "overlapping");
-  await press([1400, 1500]); await press([1301, 1399]); assert.deepEqual(drawn, [[1, 1500]], "the lines between join both");
+  drawn = [[1, 20]]; await press([15, 30]); assert.deepEqual(drawn, [[1, 30]], "overlapping");
+  await press([40, 50]); await press([31, 39]); assert.deepEqual(drawn, [[1, 50]], "the lines between join both");
   // One stretch opens at most ALL_PATCH_LINES: a longer gap's rest is a range of its own and still opens.
   drawn = []; await press([9, 9_000]); assert.deepEqual(drawn, [[9, 8 + ALL_PATCH_LINES]]);
   await press([9 + ALL_PATCH_LINES, 9_000]); assert.deepEqual(drawn, [[9, 8 + ALL_PATCH_LINES], [9 + ALL_PATCH_LINES, 9_000]]);
