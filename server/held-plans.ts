@@ -56,9 +56,7 @@ export const withoutPlans = <Q extends { plans?: unknown }>(q: Q): Q => { if (q.
 
 // ---------- the card's words ----------
 
-/** How much of a name an option's label shows. */
-const NAME_MAX = 80;
-const what = (p: Pick<HeldPlan, "view">) => p.view.keys.length ? p.view.keys.join(", ") : `"${clipText(p.view.title, NAME_MAX)}"`;
+const what = (p: Pick<HeldPlan, "view">) => p.view.keys.length ? p.view.keys.join(", ") : `"${clipText(p.view.title, 80)}"`;
 const several = (n: number) => n === 1 ? "1 workspace" : `${n} workspaces`;
 const quote = (text: string) => text.trim().split(/\r\n?|[\n\u2028\u2029]/).map(l => `> ${l}`.trimEnd()).join("\n");
 function startLabel(plans: readonly Pick<HeldPlan, "view">[]): string {
@@ -69,15 +67,17 @@ function startLabel(plans: readonly Pick<HeldPlan, "view">[]): string {
 function startConsequence(plans: readonly Pick<HeldPlan, "view" | "agent" | "taken" | "input">[]): string {
   return plans.map(p => {
     const where = p.view.base ? `on a new branch from ${p.view.base}` : p.input.workspace === "local" ? "in the project's own folder" : "on the PR's branch";
-    // Work without an issue is called by its name already, so the name isn't said again unless the option cut it.
-    const how = p.view.keys.length || p.view.title.length > NAME_MAX ? `named "${p.view.title}", ${where}` : where;
+    // Work without an issue is called by its name already, so the name isn't said again.
+    const how = p.view.keys.length ? `named "${p.view.title}", ${where}` : where;
     return [`${plans.length > 1 ? `${what(p)}: ${how}` : how[0]!.toUpperCase() + how.slice(1)}${p.agent ? `, with ${p.agent}` : ""}.`, ...p.taken.map(t => `${t.key} already has the workspace "${t.title}".`)].join(" ");
   }).join(" ");
 }
+/** Someone's words after a colon: one line goes on it, more lines are quoted one by one, so none reads as the worker's. */
+const words = (text: string) => { const q = quote(text); return q.includes("\n") ? `\n${q}` : ` ${text.trim()}`; };
 /** What goes to a new agent besides its issues, whole and said whose words they are (a plan's `view.brief`). */
 export const cardBrief = (o: { keys: readonly string[]; brief: string; task: string; note?: string | null }) => [
-  o.keys.length ? o.brief && `The new agent for ${o.keys.join(", ")} is also told, in the Assistant's words:\n${quote(o.task)}` : `The new agent is told, in the Assistant's words:\n${quote(o.task)}`,
-  o.note && `And in the developer's words:\n${quote(o.note)}`].filter(Boolean).join("\n");
+  o.keys.length ? o.brief && `The new agent for ${o.keys.join(", ")} is also told, in the Assistant's words:${words(o.task)}` : `The new agent is told, in the Assistant's words:${words(o.task)}`,
+  o.note && `And in the developer's words:${words(o.note)}`].filter(Boolean).join("\n");
 const startBackground = (plans: readonly Pick<HeldPlan, "view">[]) => plans.map(p => p.view.brief).filter(Boolean).join("\n\n");
 
 /**
