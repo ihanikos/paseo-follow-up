@@ -21,8 +21,10 @@ import { answerQuestionRpc } from "../shared/contracts";
 import { READ_FAILED, READ_WORD } from "../shared/read";
 import { useReadAnswer } from "./your-questions";
 import { pushToast } from "./toast-store";
-import { CHIP_HEIGHT, CHIP_LABEL_MAX, CHIP_ROW_GAP, CHIP_SLOP_DOWN, chipLineTop, chipSpoken, chipsSig, fitChips, type RowChip, type RowChips } from "../shared/row-chips";
+import { CHIP_HEIGHT, CHIP_LABEL_MAX, CHIP_ROW_GAP, CHIP_SLOP_DOWN, chipActs, chipLineTop, chipSpoken, chipsSig, fitChips, type RowChip, type RowChips } from "../shared/row-chips";
 import { questionPeekId } from "../shared/peek";
+import { ASSISTANT_KEY } from "../shared/assistant-key";
+import { assistantAsksWorkspace } from "./assistant-asks";
 import { usePeekClose, usePeekOpen, type PeekQuestion } from "./turn-view";
 import type { LiveStore } from "./live";
 import type { ListWorkspace } from "../shared/list";
@@ -138,6 +140,7 @@ export function useRowChipActions(inbox: InboxStore | null, open: (s: ChipRow) =
   return act;
 }
 
+const READ: RowChip = { kind: "read", hidden: 0 };
 type Layout = "wide" | "touch" | "dense";
 /** Per layout: chip height, type size, gap, and the label budget before "…" (shared/row-chips.ts fitChips). */
 const SIZES = { wide: { height: CHIP_HEIGHT.wide, size: 12, gap: 6 }, touch: { height: CHIP_HEIGHT.touch, size: 13, gap: 10 }, dense: { height: CHIP_HEIGHT.dense, size: 11, gap: 6 } } as const;
@@ -238,9 +241,9 @@ export const ChipLine = memo(function ChipLine({ s, theme, layout, onChip, ancho
   const fitted = width > 0
     ? fitChips(r.chips, width, { charPx, chrome, recChrome: chrome + 5 + (size - 1), gap, maxLabel: Math.max(CHIP_LABEL_MAX[layout] * (touch ? 1.4 : 1), 24 * charPx), floorChars: 24, readPx, readMorePx: 3.5 * charPx, lines: 2 })
     : [];
-  const read = (chip: RowChip) => {
+  const read = () => {
     if (peekOpen && r.target.kind === "question") peekOpen(questionPeekId(r.target.workspaceId, r.target.questionId), anchor ?? (() => null));
-    else onChip(s, chip);
+    else onChip(s, READ);
   };
   // Chips are drawn only at a measured fit, so a quick click never lands on a chip that moves when a better fit
   // replaces it (a click aimed at C once opened Read).
@@ -250,10 +253,11 @@ export const ChipLine = memo(function ChipLine({ s, theme, layout, onChip, ancho
   return <View {...pointer} onLayout={e => { const w = Math.round(e.nativeEvent.layout.width); lineWidth[layout] = w; if (w !== width) setWidth(w); lineH.current = Math.round(e.nativeEvent.layout.height); }}
     style={{ marginTop: top, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: gap, rowGap: rowGap / 2, // the break spacer adds a second gap: lines sit rowGap apart
  minHeight: height, minWidth: 0, alignSelf: "stretch", ...(fresh ? { opacity: 0.55 } : {}) }}>
-    {fitted.flatMap(({ chip, max, brk, whole }, i) => {
+    {fitted.flatMap((f, i) => {
+      const { chip, max, brk, whole } = f, acts = chipActs(f);
       if (brk) secondLine = true;
       const chipSlop = !wraps ? slop : secondLine ? { ...slop, top: rowGap / 2 } : { ...slop, bottom: rowGap / 2 };
-      const spoken = chipSpoken(chip, r.target, tr);
+      const spoken = chipSpoken(acts ? chip : READ, r.target, tr);
       const action = chip.kind === "done" || chip.kind === "signoff" || chip.kind === "send";
       const link = chip.kind === "openpr";
       // Read is never a choice: no pill, muted words like a link, and a little room before it, so "A", "B" and Read
@@ -262,7 +266,7 @@ export const ChipLine = memo(function ChipLine({ s, theme, layout, onChip, ancho
       const quiet = link || reads;
       const own = chip.kind === "pick" ? elsOf(i) : null;
       const el = <Pressable key={i} ref={own ? ((n: unknown) => { own.row.current = n; }) as never : undefined} {...(own ? { dataSet: { followChip: "" } } as object : {})} accessibilityRole={link ? "link" : "button"} accessibilityLabel={spoken} hitSlop={chipSlop}
-        onPress={e => { const d = (e?.nativeEvent as { detail?: number } | undefined)?.detail; if ((d && d > 1) || !measured) return; if (chip.kind === "read") { read(chip); return; } if (fresh) return; onChip(s, chip); }}
+        onPress={e => { const d = (e?.nativeEvent as { detail?: number } | undefined)?.detail; if ((d && d > 1) || !measured) return; if (chip.kind === "read" || !acts) { read(); return; } if (fresh) return; onChip(s, chip); }}
         style={state => ({ ...chipRing((state as { focused?: boolean }).focused, c), flexDirection: "row", alignItems: "center", gap: 5, height, flexShrink: 0, ...(max && !whole ? { maxWidth: max } : {}), // a-whole-label-is-never-capped
           paddingLeft: chip.kind === "pick" ? 3 : quiet ? 4 : touch ? 12 : 9, paddingRight: quiet ? 4 : touch ? 12 : 9, ...(reads ? { marginLeft: touch ? 2 : 4 } : {}), borderRadius: height / 2,
           // A link out is navigation, not an answer: no pill, like the Needs-you card's quiet external-link icon.
@@ -304,9 +308,9 @@ export const ChipLine = memo(function ChipLine({ s, theme, layout, onChip, ancho
  * Where a question row's peek and Read find the card: the open question in the list Home already holds, so opening it
  * reads nothing (the list carries open questions whole, background and links included: shared/list.ts).
  */
-export function livePeekQuestion(live: LiveStore): PeekQuestion {
+export function livePeekQuestion(live: LiveStore, assistant: () => Parameters<typeof assistantAsksWorkspace>[0]): PeekQuestion {
   return (workspaceId, questionId) => {
-    const w = live.get(workspaceId) as ListWorkspace | undefined;
+    const w = workspaceId === ASSISTANT_KEY ? assistantAsksWorkspace(assistant()) : live.get(workspaceId) as ListWorkspace | undefined;
     const question = w?.questions.find(q => q.id === questionId);
     return w && question ? { workspace: w, question } : null;
   };

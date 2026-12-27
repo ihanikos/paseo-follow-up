@@ -1,0 +1,1 @@
+- The Assistant's row on Home answers its first ask with one press, like your workspaces. A chip starts work only when it says everything the card would; otherwise it opens the card. You have 6 seconds to undo.

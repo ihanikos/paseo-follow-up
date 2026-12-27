@@ -1202,6 +1202,13 @@ room, so on a wrapped row a centre press can land on a chip; the title line open
 `client/`; no lint runs here): ChipLine's held-pick branch once returned before two `useRef` calls and blanked Home
 (React #300) when an option was picked.
 
+A chip that starts work (`starts`, the Assistant's cards) starts it only when its label says all that the card would have
+said before the press (`chipActs`, `a-chip-starts-what-it-says`): the label is drawn whole, its option has no line under it,
+the card has no text above its options, and its question only repeats the title. Else a press opens the card. The label
+takes the room it needs in `fitChips`. An ordinary option's chip answers as before. The Assistant's own row
+(`OverseerRow`, `overseerRowState`) has its first open ask's chips, on Home and in the sidebar view: the same `ChipLine`,
+the same wait of 6 seconds with Undo.
+
 ## The agents pill
 
 Invariant `the-agents-pill-counts-the-whole-tree`. One Follow-up pill per chat with subagents counts **every agent

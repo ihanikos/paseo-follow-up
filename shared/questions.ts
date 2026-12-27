@@ -933,6 +933,12 @@ export const repeatsTitle = (question: string, title: string): boolean => {
   return !!q && q.length === t.length && (q === t || q.toLowerCase() === t.toLowerCase());
 };
 
+/** What a card says under its title: nothing when the question only repeats it, and on a card that came back the reason alone then (invariant 1160). */
+export const underTitle = (question: string, title: string): string => {
+  const why = cameBack({ question });
+  return repeatsTitle(question, title) ? "" : why && repeatsTitle(question.slice(why.length), title) ? why : question;
+};
+
 /**
  * A link the question's text already carries is not repeated under it, and the text shows that link's title instead
  * of the raw URL (`one-question-block`, invariant 206). 2026-12-02, the developer: "The artifact link is also in the

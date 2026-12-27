@@ -17,12 +17,12 @@ import { english, type Tr } from "./i18n";
  * (their pane's button names its scope first), and a question with no options (the answer is words).
  */
 import { isNewsOnly, type HeadlineKey } from "./headline";
-import { isDoneOnly, isOpen, TASK_DONE } from "./questions";
+import { isDoneOnly, isOpen, repeatsTitle, TASK_DONE } from "./questions";
 import { sendButton } from "./send-words";
 import { optionWords } from "./option-label";
 
 export type RowChip =
-  | { kind: "pick"; letter: string; label: string; recommended: boolean; /** What picking it means: the hover card of a cut chip reads it under the label. */ consequence?: string | null; /** Which starts it names (a-press-runs-its-plan), sent with the press. */ starts?: string }
+  | { kind: "pick"; letter: string; label: string; recommended: boolean; /** What picking it means: the hover card of a cut chip reads it under the label. */ consequence?: string | null; /** Which starts it names (a-press-runs-its-plan), sent with the press. */ starts?: string; /** Its card says more about that start than the label does. */ more?: true }
   /**
    * Ends every question row's line: opens the whole question card (the row's peek on desktop Home, the sheet on a phone
    * and in the sidebar view), where every option reads in full with its consequence. `hidden`: options not on the row.
@@ -48,7 +48,7 @@ export type RowChips = {
   chips: RowChip[];
 };
 
-type Q = { id: string; title: string; /** The ask itself, sent with the answer so a reworded card refuses it. */ question?: string; /** What the developer sends or pastes (an-ask-carries-its-text). */ text?: string; options: readonly { letter: string; label: string; consequence?: string | null; starts?: string }[]; recommend: string | null; need?: string | null; answer?: unknown; closed?: unknown };
+type Q = { id: string; title: string; /** The ask itself, sent with the answer so a reworded card refuses it. */ question?: string; /** What the developer sends or pastes (an-ask-carries-its-text). */ text?: string; background?: string | null; options: readonly { letter: string; label: string; consequence?: string | null; starts?: string }[]; recommend: string | null; need?: string | null; answer?: unknown; closed?: unknown };
 type Input = {
   key: HeadlineKey;
   agentId: string | null;
@@ -77,7 +77,7 @@ export function rowChips(i: Input, t: Tr = english): RowChips | null {
       const read: RowChip = { kind: "read", hidden: 0 };
       if (isDoneOnly(q)) return { target, chips: [{ kind: "done" }, read] };
       // No options: the answer is words, so Read alone (the card has its field).
-      return { target, chips: [...q.options.map(o => ({ kind: "pick" as const, letter: o.letter, label: o.label, recommended: q.recommend === o.letter, consequence: o.consequence ?? null, ...(o.starts ? { starts: o.starts } : {}) })), read] };
+      return { target, chips: [...q.options.map(o => ({ kind: "pick" as const, letter: o.letter, label: o.label, recommended: q.recommend === o.letter, consequence: o.consequence ?? null, ...(o.starts ? { starts: o.starts, ...(o.consequence || q.background || (q.question && !repeatsTitle(q.question, q.title)) ? { more: true as const } : {}) } : {}) })), read] };
     }
     if (i.key === "action" && i.brief && i.agentId && i.brief.state === "open" && i.brief.kind === "action")
       return { target: { kind: "brief", agentId: i.agentId, briefId: i.brief.id ?? null }, chips: [{ kind: "done" }] };
@@ -117,8 +117,10 @@ export function fitChips(chips: readonly RowChip[], width: number, o: FitOpts): 
   const hasRead = chips.some(c => c.kind === "read");
   if (!picks.length) return chips.map(chip => ({ chip, max: null }));
   const chromeOf = (p: Pick) => p.recommended ? o.recChrome : o.chrome;
-  const natural = (p: Pick) => chromeOf(p) + Math.min(o.maxLabel, labelPx(p.label, o.charPx));
-  const floor = (p: Pick) => Math.min(natural(p), chromeOf(p) + o.floorChars * o.charPx);
+  // One that starts work acts only when it says all of it (`chipActs`), so it takes the room for that where the line has it.
+  const all = (p: Pick) => { const w = chromeOf(p) + labelPx(p.label, o.charPx); return p.starts && !p.more && w <= width - o.gap - o.readPx - o.readMorePx ? w : 0; };
+  const natural = (p: Pick) => all(p) || chromeOf(p) + Math.min(o.maxLabel, labelPx(p.label, o.charPx));
+  const floor = (p: Pick) => all(p) || Math.min(natural(p), chromeOf(p) + o.floorChars * o.charPx);
   const rec = picks.find(p => p.recommended) ?? null;
   const rest = picks.filter(p => p !== rec);
   const readW = (folded: boolean) => hasRead ? o.gap + o.readPx + (folded ? o.readMorePx : 0) : 0;
@@ -165,6 +167,9 @@ export function fitChips(chips: readonly RowChip[], width: number, o: FitOpts): 
   if (hasRead) out.push({ chip: { kind: "read", hidden: picks.length - shown.length }, max: null });
   return out;
 }
+
+/** Whether a press on a drawn chip does what it says. One that starts work does only when its label, whole, says all that its card would have said before the press; else it opens the card (a-chip-starts-what-it-says). */
+export const chipActs = (f: { chip: RowChip; whole?: true }): boolean => f.chip.kind !== "pick" || !f.chip.starts || (!!f.whole && !f.chip.more);
 
 /** How wide one option's label may get before it ends in "…" (the full label is in the card, one step away on Read). */
 /**
@@ -216,4 +221,4 @@ export function chipSpoken(c: RowChip, target: RowChips["target"], t: Tr = engli
 }
 
 /** One line for a row's signature, so a memoised row redraws when its chips change. */
-export const chipsSig = (r: RowChips | null | undefined): string => !r ? "" : `${r.target.kind}:${"questionId" in r.target ? r.target.questionId : ""}:${r.chips.map(c => c.kind === "pick" ? `${c.letter}${c.recommended ? "*" : ""}${c.label}${c.starts ?? ""}` : c.kind === "read" ? `read${c.hidden}` : c.kind === "send" ? `send${c.label}` : c.kind).join("|")}`;
+export const chipsSig = (r: RowChips | null | undefined): string => !r ? "" : `${r.target.kind}:${"questionId" in r.target ? r.target.questionId : ""}:${r.chips.map(c => c.kind === "pick" ? `${c.letter}${c.recommended ? "*" : ""}${c.label}${c.starts ?? ""}${c.more ? "+" : ""}` : c.kind === "read" ? `read${c.hidden}` : c.kind === "send" ? `send${c.label}` : c.kind).join("|")}`;
