@@ -478,7 +478,8 @@ export class AgentActions {
     const input = t.toRpc ? t.toRpc(given, caller) : given;
     // Every RPC an agent tool runs carries the acting agent, so its handler never records the developer.
     const actor = agentActor(caller, await this.d.agentTitle?.(caller).catch(() => null));
-    if (t.kind === "read") { const out = await this.d.rpc.call(t.rpc, input, actor); return t.view ? t.view(out, given) : out; }
+    const seen = (out: unknown) => t.seen ? t.seen(out) : out;
+    if (t.kind === "read") { const out = seen(await this.d.rpc.call(t.rpc, input, actor)); return t.view ? t.view(out, given) : out; }
     if (t.kind === "write") { const out = await this.d.rpc.call(t.rpc, input, actor); await this.note(caller, caller, t.name); return out; }
     // Planned: the RPC's own contract checks the arguments now, so a bad call fails at the dry run.
     const checked = await this.d.rpc.validate(t.rpc, input).catch((error: unknown) => { throw new Error(`${t.name}: ${error instanceof Error ? error.message : String(error)}`); });
@@ -486,7 +487,7 @@ export class AgentActions {
     const reader = t.before ? RPC_TOOLS.find(r => r.kind === "read" && r.rpc === t.before!.rpc && r.view) : undefined;
     // Read as the acting agent, the caller its confirm runs as, so a read that answers per caller shows the agent what
     // its confirm would meet (a refusal reads as no before).
-    const readBefore = () => this.d.rpc!.call(t.before!.rpc, t.before!.input ? t.before!.input(given) : {}, actor);
+    const readBefore = () => this.d.rpc!.call(t.before!.rpc, t.before!.input ? t.before!.input(given) : {}, actor).then(seen);
     const before = t.before ? await readBefore().then(out => reader?.view ? reader.view(out, {}) : out).catch(() => null) : undefined;
     // Invariant 310: code from outside Follow-up (an install, an update, a plugin started) runs only on the developer's
     // Approve. The confirm files the request in Needs you and runs nothing; the dry run says so up front.
@@ -506,7 +507,7 @@ export class AgentActions {
     const planId = this.plan(caller, t.name as AgentTool, async () => {
       const was = t.before ? await readBefore().catch(() => null) : undefined;
       const out = await this.d.rpc!.call(t.rpc, checked, actor); await this.note(caller, caller, t.name);
-      return confirmedResult(t.name, was, out);
+      return confirmedResult(t.name, was, seen(out));
     });
     // The plan names the images by name and size, never their bytes.
     const masked = t.hidden?.some(k => (checked as Record<string, unknown>)?.[k] !== undefined)

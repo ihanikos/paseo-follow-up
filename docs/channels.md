@@ -57,10 +57,15 @@ with Telegram (`getMe`, which must be a bot) and keeps its own copy at `telegram
 
 ### Pairing
 
-Only paired people reach the Assistant. Pair (`follow.telegram-act` `pair`) makes a one-time code: 6 characters from an
+**A person sets whom a line answers** (invariant 1425, `a-person-sets-who-a-line-answers`), for Telegram and Slack: only in
+Settings, where the one-time code shows. `telegram_act` has no `pair`, `slack_act` no `user` or `code`, and what an agent
+reads says that a code is open and where, never the code or its link (`lineSeen` in `server/agent-parity.ts`).
+
+Only paired people reach the Assistant. A bot's first code opens by itself once its token is kept, also when an agent
+connected it; the card's button (`follow.telegram-act` `pair`) makes another. It is a one-time code: 6 characters from an
 alphabet without look-alikes, valid 10 minutes (`CODE_TTL_MS`), voided after 5 wrong tries over all senders
-(`CODE_TRIES`), kept in `pairing.json` as a hash and on screen only while it's open. Pair's result carries `pairing.say`,
-what to tell the developer word for word: tap `https://t.me/<bot>?start=<code>` then Start (Telegram shows only
+(`CODE_TRIES`), kept in `pairing.json` as a hash and on screen only while it's open. The status for Settings
+carries `pairing`: tap `https://t.me/<bot>?start=<code>` then Start (Telegram shows only
 "/start" in the chat but sends the code), or send the code itself. Whoever sends it in a private chat is paired.
 
 The bot guides whoever is pairing (`botText` in `server/telegram-text.ts`, worker-only, so never in the client bundle): "Paired." with what works
@@ -98,7 +103,7 @@ opens its box again; a bot another program reads says so. The status is read on 
 waits, and every 5 s while the line is in trouble. Redaction rules are set by an agent only.
 
 `follow.telegram-status` (`telegram_status`) reads the channel. `follow.telegram-act` (`telegram_act`, planned) runs the
-same handler as each button: `connect` (it takes the secret's path, and the agent never reads the file), `pair`,
+same handler as each button, except the one that makes a code: `connect` (it takes the secret's path, and the agent never reads the file),
 `unpair`, `disconnect`, `redaction`, `reactions` (`enable_reactions`: the bot's 👀 ✍ 👍 on messages, on by default) and
 `questions` (`enable_questions`: every open question goes to Telegram while the developer is on it, off by default; see
 [Decisions](#decisions)).
@@ -581,7 +586,7 @@ box comes back.
 ### One user
 
 The line answers exactly one member of one workspace (invariant 1110.2, `slack-answers-one-user`, `slackSenderIs` in
-`shared/slack.ts`): the member the one-time code named, or the member id set in Settings or with `slack_act` `user` (in
+`shared/slack.ts`): the member the one-time code named, or the member id set in Settings (in
 Slack: their profile, the menu, Copy member ID), in the workspace `auth.test` named, in a DM with the app. Anything else (another member, another
 workspace, a channel or group DM, a bot, an edit) gets no reply and no processing; only `dropped` counts it. Before a
 member is set, nobody is answered. The app's own messages echo back as events and are skipped without counting.
@@ -592,7 +597,7 @@ a DM becomes the member, and the app greets them there (`SlackInbound.greet`), s
 lasts 10 minutes and one use, and counts only from a real member of the bot's workspace. Each sender has five wrong
 tries of their own: past them the code stops working for that sender alone, so nobody can block the owner by guessing.
 A wrong code is never answered; the card shows how many tries its sender has left, and offers a new code. Only its hash is on disk, so after a restart it takes a new one
-(`slack_act` `code`). **Answer someone else** opens one too; the member stays until it is used.
+(the card's button). **Answer someone else** opens one too; the member stays until it is used.
 
 ### The app
 

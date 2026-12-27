@@ -10,7 +10,7 @@ import { partsList, straightWords } from "./line-notes";
 const TRIES = 5, CODE_MINUTES = 10;
 /** Telegram HTML: the developer's and an agent's words go as text, never as markup. */
 const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const ASK = "In Paseo, open Follow-up's settings (Agents, Telegram) or ask the Assistant";
+const ASK = "In Paseo, open Follow-up's settings (Connections, Telegram)";
 /** What is wrong with a token pasted into Settings' box, and what to do about it: never what was pasted. */
 export const tokenText = {
   shape: { problem: "That isn't a bot token.", fix: "Copy BotFather's message about your new bot: the token is in it, digits, a colon, then letters." },
@@ -28,10 +28,10 @@ const straight = (name: string) => `Straight from <b>${esc(name)}</b>, because t
 
 export const botText = {
   escaped: esc,
-  /** How to pair, in telegram_act pair's and telegram_status's result (`pairing.say`); the Assistant passes it on word for word. */
+  /** How to pair, beside the code in the status (`pairing.say`): for the developer's screen, never an agent's. */
   pairSteps: (bot: string, code: string) => `Tap this link on your phone, then tap Start. That's all: https://t.me/${bot}?start=${code}\nIf the link doesn't open, send the bot this code instead: ${code} (works for ${CODE_MINUTES} minutes).`,
   /** To someone not paired who wrote without a code (/start, or anything else), while pairing is possible. */
-  askForCode: `Send me the code Follow-up shows you in Paseo. No code yet? ${ASK}: pair my Telegram.`,
+  askForCode: `Send me the code Follow-up shows you in Paseo. No code yet? ${ASK} and get one there.`,
   /** To a right pairing code. */
   paired: "Paired. Write or send a voice note here and it goes to your Assistant; its answers come back here.",
   /** After the paired answer, only while message reactions are on: what the bot's two reactions mean. */
@@ -41,11 +41,11 @@ export const botText = {
   /** To a wrong pairing code; `left` is how many tries are left. */
   wrongCode: (left: number) => `That code doesn't match. Check it and send it again (${left} ${left === 1 ? "try" : "tries"} left), or get a new one in Follow-up's settings.`,
   /** Once a pairing code had its wrong tries. */
-  usedUp: `That code doesn't match, and after ${TRIES} wrong tries it no longer works. ${ASK} for a new one.`,
+  usedUp: `That code doesn't match, and after ${TRIES} wrong tries it no longer works. ${ASK} and get a new one.`,
   /** To the right pairing code after its 10 minutes. */
-  expired: `That code has expired (codes work for ${CODE_MINUTES} minutes). ${ASK} for a new one.`,
+  expired: `That code has expired (codes work for ${CODE_MINUTES} minutes). ${ASK} and get a new one.`,
   /** To something code-shaped when no pairing code is waiting. */
-  unexpectedCode: `That isn't a code I'm expecting. ${ASK} for one.`,
+  unexpectedCode: `That isn't a code I'm expecting. ${ASK} and get one there.`,
   /** After pictures an agent sent (telegram_send) when some didn't go: how many, and why (Telegram's words or the file's). */
   picturesFailed: (count: number, why: string) => `(${count} ${count === 1 ? "picture" : "pictures"} couldn't be sent: ${why})`,
   /** When redaction refuses such a line: that something is missing, without its name. */

@@ -27,7 +27,7 @@ const people = (paired: readonly PairedUser[]) => paired.map(u => { const to = c
 
 /** Who telegram_send writes to: the one `to` names, else the only one. Throws rather than choose between several. */
 export function personFor(to: string | undefined, paired: readonly PairedUser[]): PairedUser {
-  if (!paired.length) throw new Error("Nobody is paired on Telegram yet. telegram_act { action: \"pair\" } makes a code.");
+  if (!paired.length) throw new Error("Nobody is paired on Telegram yet. The developer pairs in Follow-up's Settings → Connections → Telegram.");
   if (!to) {
     if (paired.length === 1) return paired[0]!;
     throw new Error(`Nothing was sent: several people are paired, so say who it's for. Pass to: ${people(paired)}.`);
