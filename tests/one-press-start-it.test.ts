@@ -15,7 +15,7 @@ const { rpcCalls } = await import("./support/native/plugin-client.mjs" as string
 
 test("the button says Start it while the picked option starts work, and Send to agent for any other answer", async t => {
   const question = questionSchema.parse({ id: "Q7", title: "Two issues are free", question: "Start on them?", askedBy: "main-agent", askedAt: new Date(clock).toISOString(), mode: "stop",
-    options: [{ letter: "A", label: "Start 1 workspace in acme/app: ACME-12", starts: true }, { letter: "B", label: "Leave it" }] });
+    options: [{ letter: "A", label: "Start 1 workspace in acme/app: ACME-12", starts: "p1" }, { letter: "B", label: "Leave it" }] });
   const client = testQueryClient({ defaultOptions: { queries: { retry: false } } });
   let r!: { root: { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void };
   const quiet = console.error; console.error = () => {};

@@ -13,7 +13,7 @@ import { prRoutes } from "../shared/coordination";
 import { dueOwnerRepairs, ownerPrs, planOwnerRepairs, repairAgentIds, withOwner, type RepairAgent, type RepairAgents } from "../shared/owner-repairs";
 import { OwnerRepairs } from "./owner-repairs";
 import { batchPrompt, messageText, openTasks, tasksFor, isRecovery, needsPrObservations, type TaskWording } from "./tasks";
-import { isDue, pressedLine, withoutPlans } from "./held-plans";
+import { isDue, pressedLine, withoutPlans, type Shown } from "./held-plans";
 import { answerRecipients, archivedAnswerError, developerAnswer, dismissQuestion, undoDismiss, syncTaskQuestions, type AnswerAction } from "./questions";
 import { answerMessage, isOther, isOpen as isOpenQuestion, type Question } from "../shared/questions";
 import { reconcileSubmittedStacks } from "./submissions";
@@ -685,7 +685,7 @@ export class Engine {
   /** The pictures kept with recorded answers (index.server.ts sets it), so Send again on an outside answer takes them along. */
   answerPictures?: Pick<ImageStore, "kept" | "restore">;
   /** Records the developer's answer, then queues it unless they chose to copy it or put it in chat. */
-  async answer(workspaceId: string, questionId: string, choice: string, words: string | undefined, action: AnswerAction, actor: Actor = DEVELOPER, images: ImageRef[] = [], asked?: string, askedText?: string): Promise<{ workspace: Workspace; question: Question }> {
+  async answer(workspaceId: string, questionId: string, choice: string, words: string | undefined, action: AnswerAction, actor: Actor = DEVELOPER, images: ImageRef[] = [], asked?: string, askedText?: string, shown?: Shown): Promise<{ workspace: Workspace; question: Question }> {
     // an-image-alone-is-enough: Something else with only an image is answered by the image, said in words.
     if (isOther(choice)) words = wordsOrImages(words, images.length, "answer") || undefined;
     if (parseOutsideId(questionId)) return this.answerOutside(workspaceId, questionId, choice, words, action, actor, images);
@@ -694,7 +694,7 @@ export class Engine {
     await this.store.mutateWorkspace(workspaceId, w => {
       if (w.archived) throw new Error(archivedAnswerError(questionId));
       if (!w.enable_tracking) throw new Error("Follow-up isn't following this workspace. Turn it back on in Follow-up settings, under Workspace exceptions.");
-      developerAnswer(w, questionId, choice, words, action, this.now(), actor, { later, timeZone: this.timeZone?.() ?? null, asked, askedText, images: images.length });
+      developerAnswer(w, questionId, choice, words, action, this.now(), actor, { later, timeZone: this.timeZone?.() ?? null, asked, askedText, shown, images: images.length });
       const answered = w.questions.find(q => q.id === questionId)?.answer;
       if (answered && images.length) answered.images = images;
       if (!w.questions.some(isOpenQuestion)) w.updatedAt = new Date(this.now()).toISOString();

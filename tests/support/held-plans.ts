@@ -2,7 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Engine, type Gateway } from "../../server/engine";
 import { DispatchService, DispatchStore, type DispatchDeps } from "../../server/dispatch";
-import { HeldPlans, isDue, plansOf, withPlans } from "../../server/held-plans";
+import { HeldPlans, isDue, plansOf, withPlans, type Shown } from "../../server/held-plans";
 import { Overseer, type OverseerPaseo } from "../../server/overseer";
 import { needsYouQuestions } from "../../server/questions";
 import { Store } from "../../server/store";
@@ -23,11 +23,13 @@ export type CardOption = { label: string; consequence?: string; approves?: strin
 type T = { after(fn: () => unknown): void };
 
 export async function heldFixture(t: T) {
+  // First of all: removing the folder waits for its stores, a stalled one too.
+  let unstall = () => {}; t.after(() => unstall());
   const root = fileTempDir("follow-held-plans-");
   /** What the world looks like: each test changes it between the card and the press. */
   const world = { up: true, agent: "Claude", issues: {} as Record<string, string>, projects: [{ id: "p", name: "acme/app", repo: "acme/app", worktree: true, path: "/work/app" }],
     /** The dispatcher can't read its records at the start. */ startFails: false, /** Runs as a workspace is being made: a crash or a failure goes here. */ creating: null as null | (() => Promise<void> | void), /** Paseo holds what is sent to the Assistant until its turn ends (`turnEnds`). */ midTurn: false, /** What Paseo held is lost, or went to a chat that isn't the Assistant's any more. */ neverComes: false, /** How long the check before a start may take. */ checkMs: 20_000, baseCommit: 1, line: "Pull request, when it's ready." };
-  const made: { branch: string; base: string; prompt: string }[] = [], tail: unknown[] = [], asked: Question[] = [], reopened: { question: Question; again: string }[] = [], noticed: string[] = [], handed: { dispatchId: string }[] = [];
+  const made: { branch: string; base: string; prompt: string }[] = [], tail: unknown[] = [], asked: Question[] = [], reopened: { question: Question; again: boolean }[] = [], noticed: string[] = [], handed: { dispatchId: string }[] = [];
   const later: unknown[] = [];
   const ledger: { agentId: string; messageId: string; at: string; by?: "developer" }[] = [];
   const agents: Record<string, string> = {};
@@ -79,7 +81,7 @@ export async function heldFixture(t: T) {
       onChange: () => held?.changed(),
     } as unknown as DispatchDeps);
     overseer.dispatcher = { preview: (i, a) => dispatch.preview(i as never, a), dispatch: (i, a) => dispatch.dispatch(i as never, a), projects: async () => world.projects };
-    held = new HeldPlans({ store, dispatch, send: id => engine.sendAnswer(ASSISTANT_KEY, id), asked: (qs: readonly Question[], again?: string) => { asked.push(...qs); if (again) reopened.push(...qs.map(question => ({ question, again }))); }, tell: text => { noticed.push(text); }, handoffs: { started: async h => { handed.push(h); } }, now: () => NOW, retryMs: 5, get checkMs() { return world.checkMs; }, arrived: async d => world.neverComes ? "never" : tail.some(m => (m as { messageId?: string }).messageId === d.messageId) ? "read" : "waits" });
+    held = new HeldPlans({ store, dispatch, send: id => engine.sendAnswer(ASSISTANT_KEY, id), asked: (qs: readonly Question[], again?: boolean) => { asked.push(...qs); if (again) reopened.push(...qs.map(question => ({ question, again }))); }, tell: text => { noticed.push(text); }, handoffs: { started: async h => { handed.push(h); } }, now: () => NOW, retryMs: 5, get checkMs() { return world.checkMs; }, arrived: async d => world.neverComes ? "never" : tail.some(m => (m as { messageId?: string }).messageId === d.messageId) ? "read" : "waits" });
     engine.pressed = id => held!.run(id);
     overseer.held = held;
     // The worker's own order (index.server.ts): the answers left from before, then the dispatcher, then the presses.
@@ -100,7 +102,8 @@ export async function heldFixture(t: T) {
   };
   const questions = async () => (await it.store.snapshot()).assistant!.questions;
   return {
-    world, made, asked, /** The cards that came back, each with what tells this time from another. */ reopened, noticed, handed, tail, settle, questions,
+    /** Where its files are, for a test that hands them to the real worker. */ root,
+    world, made, asked, /** The cards that came back, as they went out again. */ reopened, noticed, handed, tail, settle, questions,
     get parts() { return it; },
     /** The file that says who the Assistant is can't be read any more. */
     losesAssistant: () => writeFile(join(root, "overseer.json"), "{ cut off"),
@@ -120,13 +123,13 @@ export async function heldFixture(t: T) {
       const arrived = await it.held.arrivals();
       return it.store.mutateWorkspace(ASSISTANT_KEY, w => needsYouQuestions(w, it.assistant, { kind: "decision", ask: question, decisions, ...(o.context ? { context: o.context } : {}), ...(o.text ? { text: o.text } : {}) }, "work-around", NOW, o.previous ? { createdIds: o.previous } : null, null, { arrived })).then(r => r.questionIds[0]!);
     },
-    press: (id: string, choice = "A", words?: string, actor: Actor = DEVELOPER, images: ImageRef[] = []) => it.engine.answer(ASSISTANT_KEY, id, choice, words, "send", actor, images),
+    press: (id: string, choice = "A", words?: string, actor: Actor = DEVELOPER, images: ImageRef[] = [], shown?: Shown) => it.engine.answer(ASSISTANT_KEY, id, choice, words, "send", actor, images, undefined, undefined, shown),
     held: {
       /** The runs in flight, though a press may still be due. */
       settled: async () => { await it.held.settle(); },
       /** The next start isn't recorded: its file can't be written. */
       /** The worker dies between the claim and the record: resolves when it is there. */
-      stallNext: () => new Promise<void>(reached => { (it.dispatch as unknown as { d: { store: { mutate: unknown } } }).d.store.mutate = () => { reached(); return new Promise(() => undefined); }; }),
+      stallNext: () => new Promise<void>(reached => { const store = (it.dispatch as unknown as { d: { store: { mutate?: unknown } } }).d.store; unstall = () => { delete store.mutate; }; store.mutate = () => { reached(); return new Promise(() => undefined); }; }),
       refuseNext: () => { const store = (it.dispatch as unknown as { d: { store: { mutate: unknown } } }).d.store, was = store.mutate; store.mutate = async () => { store.mutate = was; throw new Error("disk full"); }; },
     },
     /** What the Assistant was told, newest last. */

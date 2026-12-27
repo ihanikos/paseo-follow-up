@@ -337,7 +337,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
     // Every way here, Retry too: an image still being read would be left out and then cleared with the rest.
     if (!alone && (img.blocked || img.reading)) { toast.error(img.blocked ?? STILL_READING); return; }
     const said = alone ? undefined : sentWords, images = alone ? undefined : img.uploads();
-    const input = { workspaceId: w.id, questionId: q.id, choice: chosen, words: said, action, asked: q.question, askedText: q.text ?? "", ...(images ? { images } : {}) };
+    const input = { workspaceId: w.id, questionId: q.id, choice: chosen, words: said, action, asked: q.question, askedText: q.text ?? "", starts: q.options.find(o => o.letter === chosen)?.starts, ...(images ? { images } : {}) };
     // answering-is-optimistic: from this line the question reads as answered on every surface (the stores overlay the
     // entry, shared/optimistic-answers.ts), so it leaves Needs you and every count before the server replies. The entry
     // keeps exactly what was sent, so a failure brings the card back as it was and Retry sends it again.

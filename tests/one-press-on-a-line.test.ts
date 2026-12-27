@@ -19,7 +19,7 @@ for (const [channel, text] of LINES) {
     const sent: { text: string; buttons: { text: string; data: string }[] }[] = [];
     const line = new ChannelDecisions<string>({ directory: fileTempDir("one-press-line-"), channel, text, bot: async () => "bot", cards: async () => [], name: async () => "Assistant", edit: async () => undefined,
       send: async (_route, words, _key, _by, buttons) => { sent.push({ text: words, buttons: buttons.flat() }); return `m${sent.length}`; },
-      answer: async (workspaceId, questionId, choice, words) => { await f.parts.engine.answer(workspaceId, questionId, choice, words, "send", DEVELOPER); } });
+      answer: async (workspaceId, questionId, choice, words, shown) => { await f.parts.engine.answer(workspaceId, questionId, choice, words, "send", DEVELOPER, [], undefined, undefined, shown); } });
     const dry = await f.plan({ linear_keys: ["ACME-12", "ACME-14"], project: "acme/app", task: "Footer <first>." });
     const id = await f.card("Two small issues are free", [{ label: "Tidy up", approves: [dry.askPlanId!] }, { label: "Skip" }]);
     return { f, line, sent, id, route: { chatId: "c1", bot: "bot" } };
@@ -120,7 +120,7 @@ test("the app is told which options start work, and never the plans", async t =>
   const dry = await f.plan({ linear_keys: ["ACME-12"], project: "acme/app" });
   const q = await f.question(await f.card("ACME-12 is free", [{ label: "Yes", approves: [dry.askPlanId!] }, { label: "Skip" }]));
   const out = withoutPlans(q);
-  assert.deepEqual(out.options.map(o => o.starts), [true, undefined]);
+  assert.deepEqual(out.options.map(o => o.starts), [plansOf(q)[0]!.id.slice(0, 8), undefined]);
   assert.equal(out.plans, undefined);
   assert.equal(q.options[0]!.starts, undefined, "said when it is shown, never kept");
 });

@@ -61,16 +61,17 @@ export const slackText = {
   /** An agent's answer that way, with what they asked. */
   straightAnswer: (a: StraightAnswer) => [straight(a.name), `You asked: ${esc(clipText(a.ask, 200))}`, "", a.kind === "answered" ? esc(straightWords(a.text)) : a.kind === "unread" ? `*${esc(a.name)}* answered only in its own chat in Paseo.` : `*${esc(a.name)}* couldn't be asked${a.text ? `: ${esc(a.text)}` : "."}`].join("\n"),
   /** A decision an agent opened: its question and lettered options, and how to answer from here. */
-  decision: (name: string, q: { title: string; question: string; options: readonly { letter: string; label: string; under?: string | null }[]; recommend?: string | null; /** Linked cards it can't send: named, to open in Paseo. */ cards?: readonly string[]; /** The question with its links (an-ask-shows-its-links), and the pages it links without naming them. */ asked?: readonly TextRun[]; links?: readonly { url: string; label: string }[] }) =>
+  decision: (name: string, q: { title: string; question: string; options: readonly { letter: string; label: string; under?: string | null }[]; recommend?: string | null; /** Linked cards it can't send: named, to open in Paseo. */ cards?: readonly string[]; /** The question with its links (an-ask-shows-its-links), and the pages it links without naming them. */ asked?: readonly TextRun[]; links?: readonly { url: string; label: string }[]; /** Sent again: a letter in the thread may be for the older message, so only a press counts. */ again?: boolean }) =>
     [`*${esc(name)}* needs a decision: *${esc(q.title)}*`, "", q.asked ? q.asked.map(r => r.url && r.url !== r.text ? link(r.url, r.text) : esc(r.text)).join("") : esc(q.question), ...(q.links?.length ? ["", ...q.links.map(l => link(l.url, l.label))] : []), ...(q.cards?.length ? ["", ...q.cards.map(c => `In Paseo: *${esc(c)}*`)] : []), ...(q.options.length ? ["", ...q.options.flatMap(o => [esc(optionLine(o, q.recommend)), ...(o.under ? [esc(o.under)] : [])])] : []), "",
-      q.options.length ? "Press an option, or reply in this thread with its letter or your own answer." : "Reply in this thread with your answer."].join("\n"),
+      q.options.length ? q.again ? "Press an option." : "Press an option, or reply in this thread with its letter or your own answer." : "Reply in this thread with your answer."].join("\n"),
   /** A decision's text to send, as it is: it goes as plain text (`reply`'s `plain`), so its `*`, `_` and backticks stay characters. */
   decisionCopy: (text: string) => text,
   decisionButton: (o: { letter: string; label: string }, recommend?: string | null) => optionLine(o, recommend).slice(0, 75),
   /** The decision's message once it's settled: the question stays, the way to answer becomes who answered what. */
-  decided: (decision: string, how: { by: "here" | "paseo" | "agent"; letter: string | null; label: string | null; words?: string | null } | "closed") => {
+  decided: (decision: string, how: { by: "here" | "paseo" | "agent"; letter: string | null; label: string | null; words?: string | null } | "closed" | "changed") => {
     const head = decision.slice(0, decision.lastIndexOf("\n") + 1);
     if (how === "closed") return `${head}Closed in Paseo.`;
+    if (how === "changed") return `${head}This card has changed since, so nothing starts from here. It was sent again as it is now.`;
     const where = how.by === "agent" ? "Answered" : "Answered in Paseo"; // an agent: the Assistant recorded the developer's words
     const choice = how.letter ? `*${esc(how.letter)}. ${esc(how.label ?? "")}*` : how.words ? `_${esc(how.words)}_` : null;
     if (how.by === "here") return how.letter ? `${head}You chose ${choice}.` : `${head}You answered: ${choice}`;
@@ -81,6 +82,9 @@ export const slackText = {
   decisionClosed: "That question is closed.",
   /** The answer couldn't be recorded, and nobody else gave one. */
   decisionFailed: "That didn't go through, so nothing was sent. Try again, or answer it in Paseo.",
+  /** a-press-runs-its-plan: the card starts something its message didn't say. */
+  decisionStale: "That card has changed since, so nothing started. It was sent again as it is now.",
+  decisionStaleUnsent: "That card has changed since, so nothing started. It couldn't be sent again: open it in Paseo.",
   decisionWhich: (open: number) => `${open === 2 ? "Two" : open} decisions are open here. Tap the option you mean on the one you're answering.`,
   decisionChanged: "That question has changed since. Tap the option you mean on the new one.",
   decisionNoSuchOption: (letters: readonly string[]) => `That isn't one of its options (${letters.join(", ")}). Reply with one of them, or with your own answer.`,

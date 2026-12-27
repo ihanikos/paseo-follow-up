@@ -7,7 +7,7 @@ import { prKeyUrl } from "../shared/forge";
 type NeedsYouLink = { label?: string; url?: string; path?: string; pr?: string; card?: string };
 import { DEVELOPER, actorBy, type Actor } from "../shared/actor";
 import { randomUUID } from "node:crypto";
-import { onePlanOneCard, otherPlans, ownWords, pressPlans, recordedPlans, type Arrived, type FrozenPlan, type HeldPlan } from "./held-plans";
+import { onePlanOneCard, onlyWhatItShowed, otherPlans, ownWords, pressPlans, recordedPlans, type Arrived, type FrozenPlan, type HeldPlan, type Shown } from "./held-plans";
 import { blockedOnDeveloper, type Workspace } from "../shared/model";
 import { followUpObligations } from "../shared/follow-up";
 import { resolveTask } from "../shared/task-dup";
@@ -239,6 +239,8 @@ export function developerAnswer(w: Workspace, id: string, choice: string, words:
   asked?: string;
   /** The text to send on the card they answered ("": none). It is replaced in place too, so Done never counts for a text they didn't see (an-ask-carries-its-text). */
   askedText?: string;
+  /** What the surface showed of the picked option's starts: one that starts anything else now is refused (a-press-runs-its-plan). */
+  shown?: Shown;
   /** Pictures sent with it: they add to the pick as a note does (a-press-runs-its-plan). */
   images?: number } = {}): Question {
   const q = w.questions.find(q => q.id === id);
@@ -268,6 +270,7 @@ export function developerAnswer(w: Workspace, id: string, choice: string, words:
   }
   choice = normalChoice(choice);
   if (!validChoice(q, choice, words)) throw new Error(choiceError(q, choice));
+  if (opts.shown && actor.kind === "developer") onlyWhatItShowed(q, choice, opts.shown);
   // An agent answering for the developer (answer_question) is recorded as that agent, never as the developer.
   q.answer = { choice, ...(words?.trim() ? { words: words.trim() } : {}), at, ...(actor.kind === "agent" ? { by: "agent" as const, agentId: actor.agentId, agentTitle: actor.title } : { by: "developer" as const }),
     delivery: { state: "sending", to: null, messageId: randomUUID(), at, reason: null } };

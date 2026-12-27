@@ -59,17 +59,41 @@ export type FrozenPlan = Omit<HeldPlan, "letter" | "state" | "outcome" | "noted"
 export const plansOf = (q: Pick<Question, "plans">): HeldPlan[] => (q.plans ?? []).flatMap(p => { const r = heldPlanSchema.safeParse(p); return r.success ? [r.data] : []; });
 const keep = (q: Question, plans: HeldPlan[]) => { if (plans.length) q.plans = plans; else delete q.plans; };
 export const isDue = (q: Pick<Question, "plans">) => plansOf(q).some(p => p.state === "due");
-/** A question without its plans, as it leaves the worker: an option that starts work only says so (`starts`). */
+/** The starts still on an option, named by their ids (short): a message or a card keeps it, and a press gives it back (`unseen`). */
+export const startsOf = (q: Pick<Question, "plans">, letter: string): string => plansOf(q).filter(p => p.state === "held" && p.letter === letter).map(p => p.id.slice(0, 8)).join(",");
+/** What a surface showed of the option it was pressed on. `label`: a chat message from before it kept `starts`. */
+export type Shown = { starts?: string; label?: string };
+/**
+ * a-press-runs-its-plan: whether an option now holds a start that wasn't on the surface it was pressed on. Fewer than
+ * shown is fine. One that came back has a new id, so it was never shown, whatever its work.
+ */
+function unseen(q: Question, letter: string, shown: Shown): boolean {
+  const now = startsOf(q, letter);
+  if (!now) return false;
+  if (shown.starts === undefined) return shown.label === undefined || shown.label !== q.options.find(o => o.letter === letter)?.label;
+  const saw = shown.starts.split(",");
+  return now.split(",").some(id => !saw.includes(id));
+}
+/** The card changed under the press, so nothing was recorded and nothing starts: the surface shows it anew. */
+export class CardChanged extends Error {
+  constructor(readonly question: Question) { super(`${question.id} changed since you saw it, so nothing started. Look at what it starts now, and press again if you still want it.`); }
+}
+/** Refuses a press on an option that now starts something it didn't show (`developerAnswer`, before anything is written). */
+export function onlyWhatItShowed(q: Question, letter: string, shown: Shown): void { if (unseen(q, letter, shown)) throw new CardChanged(structuredClone(q)); }
+
+/** A question without its plans, as it leaves the worker: an option that starts work only names which (`starts`). */
 export const withoutPlans = <Q extends Partial<Pick<Question, "plans" | "options">>>(q: Q): Q => {
   if (q.plans === undefined) return q;
-  const { plans: _held, ...rest } = q, starts = new Set(plansOf(q).filter(p => p.state === "held").map(p => p.letter));
-  return { ...rest, ...(q.options ? { options: q.options.map(o => starts.has(o.letter) ? { ...o, starts: true as const } : o) } : {}) } as Q;
+  const { plans: _held, ...rest } = q;
+  return { ...rest, ...(q.options ? { options: q.options.map(o => { const starts = startsOf(q, o.letter); return starts ? { ...o, starts } : o; }) } : {}) } as Q;
 };
 
 // ---------- the card's words ----------
 
 /** What a question's background can hold (shared/questions.ts). */
 const BACKGROUND_MAX = 4000;
+/** What an option's consequence can hold (shared/questions.ts). */
+const CONSEQUENCE_MAX = 600;
 
 const what = (p: Pick<HeldPlan, "view">) => p.view.keys.length ? p.view.keys.join(", ") : `"${clipText(p.view.title, 80)}"`;
 const several = (n: number) => n === 1 ? "1 workspace" : `${n} workspaces`;
@@ -147,7 +171,7 @@ export function withPlans<D extends Decision>(decisions: readonly D[], context: 
       if (twice) throw new Error(`One option would start ${twice} twice. Put it in one plan.`);
       const { label, consequence, more } = startOption(plans, String.fromCharCode(65 + i));
       if (more) told.push(more);
-      if (label.length > 200 || (consequence?.length ?? 0) > 600) throw new Error("One option starts more than its card can say. Put fewer plans on it.");
+      if (label.length > 200 || (consequence?.length ?? 0) > CONSEQUENCE_MAX) throw new Error("One option starts more than its card can say. Put fewer plans on it.");
       return { label, ...(consequence ? { consequence } : {}), plans: plans.map(p => ({ ...p, above })) };
     });
     const background = [context?.trim(), ...told].filter(Boolean).join("\n\n");
@@ -248,8 +272,7 @@ export function ownWords(q: Pick<Question, "plans" | "background">): string {
 }
 /**
  * An open card says what it still starts: its options, and the text above them, made anew from the Assistant's words
- * and the plans still on it. Text that doesn't fit is left out whole, as on a new card (`retryCard`). A closed card
- * keeps the text it had.
+ * and the plans still on it. That is never longer than the card it was made for. A closed card keeps the text it had.
  */
 export function relabel(q: Question): void {
   if (!q.answer && !q.closed && plansOf(q).some(p => p.above !== undefined)) {
@@ -260,7 +283,9 @@ export function relabel(q: Question): void {
     const plans = plansOf(q).filter(p => p.letter === o.letter), left = plans.filter(p => p.state === "held"), gone = plans.filter(p => p.state === "spent");
     if (!plans.length) continue;
     const now = left.length ? startOption(left, o.letter) : { label: `${gone.every(p => p.outcome === cancelled(p)) ? "Cancelled" : "Already started"}: ${gone.map(what).join(", ")}` };
-    const said = [...gone.map(p => p.outcome), "consequence" in now && now.consequence].filter(Boolean).join(" ").slice(0, 600);
+    // What still starts is said whole; what is over takes the room that leaves.
+    const starts = ("consequence" in now && now.consequence) || "", over = gone.flatMap(p => p.outcome ?? []).join(" "), room = CONSEQUENCE_MAX - (starts ? starts.length + 1 : 0);
+    const said = [room > 40 && clipText(over, room), starts].filter(Boolean).join(" ");
     o.label = now.label;
     if (said) o.consequence = said; else delete o.consequence;
   }
@@ -312,8 +337,8 @@ export type HeldPlansDeps = {
   dispatch: { preview(input: DispatchInput, actor: Actor): Promise<Preview>; dispatch(input: DispatchInput, actor: Actor, checkMs?: number): Promise<Started>; record(id: string): Promise<DispatchRecord | null>; records(): Promise<DispatchRecord[]>; reachable(): Promise<boolean> };
   /** Puts the recorded answer on the message queue (Engine.sendAnswer). */
   send(questionId: string): Promise<void>;
-  /** The worker asked something itself: a start that didn't happen. `again`: a card that came back, and what tells this time from another. */
-  asked(questions: readonly Question[], again?: string): void;
+  /** The worker asked something itself: a start that didn't happen. `again`: cards that came back. */
+  asked(questions: readonly Question[], again?: boolean): void;
   /** A message to the Assistant: a start in chat it was told of came to nothing. */
   tell(text: string): void;
   /** What became of a message Paseo held until the Assistant's turn ended (`arrival`). */
@@ -393,8 +418,10 @@ export class HeldPlans {
   private async giveBack(id: string, why: string | null): Promise<void> {
     const back = await this.used(id) ? await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => giveBackIn(w, id, why)) : [];
     this.inChat.delete(id);
+    // Its old message on a line closed with it, so it goes out again, whether or not the start had begun.
+    const opened = back.filter(b => b.opened).map(b => b.q);
+    if (opened.length) this.d.asked(opened, true);
     if (!why || !back.length) return;
-    this.d.asked(back.filter(b => b.opened).map(b => b.q), id);
     this.d.tell(`Follow-up notice: ${[...new Set(back.flatMap(b => b.plans.map(what)))].join(", ")} didn't start: ${why} ${back.map(({ q, plans, opened }) => {
       const approved = plans.filter(p => p.state === "approved").map(p => p.id);
       return approved.length ? `The developer's approval on ${q.id} still stands: to try again, call start_workspace with confirm=true and planId=${approved.join(" or ")}.`
@@ -520,7 +547,7 @@ export class HeldPlans {
     if (made && !made.told) await this.d.send(id);
     if (made?.next) this.d.asked([made.next]);
   }
-  /** The same starts as new plans, as they would run now; null when one of them can't. */
+  /** The same starts as new plans, as they would run now; null when one of them can't, or a card can't say them whole. */
   private async fresh(plans: HeldPlan[]): Promise<HeldPlan[] | null> {
     const out: HeldPlan[] = [];
     for (const p of plans) {
@@ -529,7 +556,9 @@ export class HeldPlans {
       const { outcome: _was, noted: _noted, ...rest } = p;
       out.push({ ...rest, id: randomUUID(), letter: "A", state: "held", agent: now.agent ?? "", taken: now.taken ?? [] });
     }
-    return startLabel(out).length <= 200 && startConsequence(out).length <= 600 ? out : null;
+    const { label, consequence, more } = startOption(out, "A");
+    // Never a start whose card can't say all of it.
+    return label.length <= 200 && (consequence?.length ?? 0) <= CONSEQUENCE_MAX && more.length <= BACKGROUND_MAX ? out : null;
   }
 
   /**
@@ -673,7 +702,7 @@ function retryCard(w: Workspace, of: Question, failed: readonly { p: HeldPlan; w
   return {
     id: nextQuestionId(w.questions), title: questionTitle(clipText(`${failed.map(e => what(e.p)).join(", ")} didn't start`, QUESTION_ASK_TITLE_MAX)),
     question: clipText(`${failed.map(e => `${what(e.p)} didn't start. ${e.why}`).join("\n")}\nWhat now?`, 2000),
-    options: [{ letter: "A", ...start }, { letter: "B", label: "Leave it" }], recommend: taken ? "B" : "A", big: null, background: background && background.length <= BACKGROUND_MAX ? background : null, links: [], prKey: null, taskId: null, taskRevision: null,
+    options: [{ letter: "A", ...start }, { letter: "B", label: "Leave it" }], recommend: taken ? "B" : "A", big: null, background: background || null, links: [], prKey: null, taskId: null, taskRevision: null,
     askedBy: of.askedBy, askedAt: at, mode: of.mode, answer: null, closed: null, via: "needs_you", ...(plans ? { plans: plans.map(p => ({ ...p, above: 0 })) } : {}),
   };
 }
