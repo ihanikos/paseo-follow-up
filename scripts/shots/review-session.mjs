@@ -50,7 +50,7 @@ async function shots({ shoot }) {
     await add(`unsaved-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Limit login"); await key(page, "r"); await page.keyboard.type(words); await vis(page.getByText("Not saved yet")).waitFor({ timeout: 20_000 }); }, { ws: swap("out", '"op":"summary"', '"op":"summarx"') });
     await add(`unread-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Limit login"); await key(page, "r"); await page.keyboard.type(words); await vis(page.getByText(/couldn't be read/)).waitFor({ timeout: 30_000 }); }, { ws: swap("out", '"method":"follow.pr-review","', '"method":"follow.pr-reviex","') });
     // Threads on the code: where they stand, then further down.
-    const threads = async page => { await start(page, vp); await goTo(page, "One invoice"); await vis(page.getByText(/Adding floats/)).scrollIntoViewIfNeeded(); await page.waitForTimeout(700); };
+    const threads = async page => { await start(page, vp); await goTo(page, "One invoice"); await vis(page.getByRole("button", { name: /^Go to src\/billing\/totals\.ts/ })).click(); await vis(page.getByText(/Adding floats/)).waitFor({ timeout: 20_000 }); await page.waitForTimeout(1500); };
     await add(`threads-${size}-${theme}`, vp, theme, threads);
     await add(`threads-more-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); await vis(page.getByRole("button", { name: /^Go to web\/invoices\/list/ })).click(); await page.waitForTimeout(1500); });
     await add(`checks-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Email a link"); });
@@ -70,7 +70,10 @@ async function shots({ shoot }) {
     const tap = async (page, name) => { await vis(page.getByRole("button", { name })).click(); await page.waitForTimeout(700); };
     await add(`phone-start-${theme}`, PHONE, theme, page => start(page, PHONE));
     await add(`phone-undo-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Approve"); await ready(page); });
-    await add(`phone-threads-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, /show the list/); await goTo(page, "One invoice"); await vis(page.getByText(/Adding floats/)).scrollIntoViewIfNeeded(); await page.waitForTimeout(700); });
+    await add(`phone-threads-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, /show the list/); await goTo(page, "One invoice"); await page.mouse.move(195, 500);
+      // A file is drawn once it is near: scrolled down until its thread is there.
+      for (let i = 0; i < 40 && !await page.getByText(/Adding floats/).filter({ visible: true }).count(); i++) { await page.mouse.wheel(0, 300); await page.waitForTimeout(150); }
+      await vis(page.getByText(/Adding floats/)).scrollIntoViewIfNeeded(); await page.waitForTimeout(1500); });
     await add(`phone-list-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Approve"); await tap(page, "Skip"); await tap(page, /show the list/); });
     await add(`phone-writing-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Request changes"); await page.keyboard.type(words); });
   }

@@ -340,7 +340,7 @@ const TreeLine = memo(function TreeLine({ ctx, r, open, on, seen, talk, onFolder
       backgroundColor: on ? withAlpha(c.foreground, isLight(c) ? 0.08 : 0.12) : (state as { hovered?: boolean }).hovered ? withAlpha(c.foreground, 0.05) : "transparent" })}>
     <Icon name={(folder ? open ? "FolderOpen" : "Folder" : CHANGE_ICON[r.file.change]) as never} size={13} color={folder ? c.foregroundMuted : changeTone(r.file, c)} />
     <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: folder ? c.foregroundMuted : c.foreground, fontWeight: on ? "600" : "400" }}>{r.label}</Text>
-    {talk > 0 && <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}><Icon name="MessageSquare" size={11} color={c.foregroundMuted} /><Text style={{ fontSize: 11.5, color: c.foregroundMuted }}>{`${talk}`}</Text></View>}
+    {talk > 0 && <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}><Icon name="MessageSquare" size={11} color={c.foregroundMuted} /><Text style={{ fontSize: 12, fontVariant: ["tabular-nums"], color: c.foregroundMuted }}>{`${talk}`}</Text></View>}
     {!folder && <ChangeCounts c={c} f={r.file} />}
   </Pressable>;
 });

@@ -1,4 +1,4 @@
-// Threads where they stand in a file's diff (threads-stand-on-their-line, invariant 1465.4). Invented data only.
+// Threads where they stand in a file's diff (threads-stand-on-their-line, invariant 1465.5). Invented data only.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { diffRows, type DiffLayout } from "../shared/diff-rows";

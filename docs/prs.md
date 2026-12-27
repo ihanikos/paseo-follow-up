@@ -1001,7 +1001,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   (`prs_diff`). A file's header stays at the top while its diff scrolls and folds it on a press. Filter files narrows the
   tree and the diffs. Beside the list a 1440 window leaves one column without the tree, so a button gives Files the whole page and puts the list
   aside (`prs_files_width`, kept); Esc gives the list back for that visit without changing the choice, and the next Esc closes the PR.
-  **Threads stand under the line they are about** (`threads-stand-on-their-line`, invariant 1465.4; `shared/line-threads.ts`,
+  **Threads stand under the line they are about** (`threads-stand-on-their-line`, invariant 1465.5; `shared/line-threads.ts`,
   `CodeThread` in `client/pr-detail.tsx`): on their side of the diff, with Reply and Resolve; under the bar when their
   line isn't shown; at the file's top for the whole file or code that is gone. A resolved one folds to a line, and the
   tree counts the open ones. More than 50 threads are read page by page while All shows. In a review session
