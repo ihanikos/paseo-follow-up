@@ -13,7 +13,7 @@ import { PrReviews } from "../server/pr-review";
 import { ASK_AGAIN_MS, LANDING_MS } from "../server/held-reviews";
 import { UNDO_MS } from "../shared/pr-undo";
 import { DEVELOPER, agentActor } from "../shared/actor";
-import { NEW_COMMITS, descriptionText, quoteOf, reviewForAgent, type ReviewAct } from "../shared/pr-review";
+import { NEW_COMMITS, STARTED_EARLIER, descriptionText, quoteOf, reviewForAgent, type ReviewAct } from "../shared/pr-review";
 
 const NOW = Date.parse("2026-04-07T10:00:00Z");
 const KEY = "acme/app#512";
@@ -27,7 +27,7 @@ type Sent = { id: string; state: string; commit: string; body: string; at?: numb
  * answer never arrives and the review only does when `land()` runs. `reply()`: the developer answers a thread there.
  */
 function github(o: { head?: string; state?: string; files?: number } = {}) {
-  const hub = { head: o.head ?? SEEN, state: o.state ?? "OPEN", reviews: [] as Sent[], threads: [] as string[], pending: null as string | null,
+  const hub = { head: o.head ?? SEEN, state: o.state ?? "OPEN", reviews: [] as Sent[], threads: [] as string[], pending: null as string | null, /** The commit it was started on; null once GitHub no longer has that commit. */ startedOn: SEEN as string | null,
     refuse: "", why: "" as string, cut: false, late: false, land: () => {}, clock: 0,
     /** Every review gets the next second, in the order GitHub took them. */ take: (r: Sent) => { hub.reviews.push({ ...r, at: ++hub.clock }); },
     reply: () => hub.take({ id: `PRR_reply${hub.clock}`, state: "COMMENTED", commit: SEEN, body: "" }), others: 0,
@@ -44,7 +44,8 @@ function github(o: { head?: string; state?: string; files?: number } = {}) {
         ...(/submitted:.*url body commit/.test(query) ? { body: r.body, commit: { oid: r.commit }, url: `https://github.com/acme/app/pull/512#${r.id}` } : {}) })), ...others];
       return { data: { repository: { pullRequest: { id: "PR_512", state: hub.state, headRefOid: hub.head, viewerDidAuthor: false, body: BODY,
         submitted: { pageInfo: { hasPreviousPage: all.length > 50 }, nodes: all.slice(-50) },
-        reviews: { nodes: hub.pending ? [{ id: hub.pending, body: "", viewerDidAuthor: true, comments: { totalCount: hub.threads.length } }] : [] },
+        reviews: { nodes: hub.pending ? [{ id: hub.pending, body: "", viewerDidAuthor: true, comments: { totalCount: hub.threads.length },
+          ...(/\[PENDING\][^}]*commit \{ oid \}/.test(query) ? { commit: hub.startedOn && { oid: hub.startedOn } } : {}) }] : [] },
         files: { nodes: Array.from({ length: o.files ?? 0 }, (_, i) => ({ path: `src/f${i}.ts`, changeType: "MODIFIED" })) } } } } };
     }
     await hub.onWrite?.();
@@ -268,6 +269,22 @@ test("only this very review counts: not one with other words, on another commit,
   const g3 = github(); const w3 = worker(await tempDir(t, "held-"), g3);
   g3.hub.cut = true; await w3.r.act(HOLD, DEVELOPER); await w3.pass(); g3.hub.others = 60; await w3.pass();
   assert.match((await w3.held())!.why!, /isn't clear/); assert.equal((await w3.r.view(KEY)).summary, "Please cap the wait.");
+});
+for (const startedOn of ["0ld0ld00", null]) test(`a review started on GitHub on ${startedOn ? "an older commit" : "a commit that is gone"}: nothing goes, it comes back and says so`, async t => {
+  const g = github(); g.hub.pending = "PRR_theirs"; g.hub.startedOn = startedOn; g.hub.threads.push("Started there");
+  let writes = 0; g.hub.onWrite = async () => { writes++; }; const w = worker(await tempDir(t, "held-"), g);
+  const plan = await w.r.plan({ ...HOLD, event: "approve" }, DEVELOPER); assert.equal(plan.refused, STARTED_EARLIER, "an agent's dry run says it before");
+  await w.r.act({ ...HOLD, event: "approve" }, DEVELOPER); await w.pass();
+  assert.deepEqual([(await w.held())!.state, (await w.held())!.why, writes], ["returned", STARTED_EARLIER, 0]);
+  assert.equal((await w.r.view(KEY)).summary, "Please cap the wait.", "its words are kept");
+  // Discarded there, it goes, to the commit seen.
+  g.hub.pending = null; await w.r.act({ ...HOLD, event: "approve" }, DEVELOPER); await w.pass();
+  assert.equal((await w.held())!.state, "sent"); assert.deepEqual(g.hub.reviews.map(r => [r.state, r.commit]), [["APPROVED", SEEN]]);
+});
+test("a review started on GitHub on the commit seen goes along", async t => {
+  const g = github(); g.hub.pending = "PRR_theirs"; g.hub.threads.push("Started there"); const w = worker(await tempDir(t, "held-"), g);
+  await w.r.act(HOLD, DEVELOPER); await w.pass();
+  assert.equal((await w.held())!.state, "sent"); assert.deepEqual(g.hub.reviews.map(r => r.id), ["PRR_theirs"]);
 });
 test("with comments on the description it is told by its own pending review: an empty reply isn't it", async t => {
   const text = descriptionText(BODY); const at = text.indexOf("three times");
