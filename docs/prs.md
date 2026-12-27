@@ -1132,7 +1132,9 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   Closing the app, leaving the page or a plugin reload changes nothing: `pr-review-held.json` keeps it, and the next
   worker sends it or keeps waiting what was left. Holding asks GitHub nothing. When it goes, it goes by the same path as
   Submit, with one difference: **any** verdict, Comment too, is only for the commit seen (`head`); a push since sends
-  nothing. A review that didn't go (a push, GitHub's no, a closed PR) is `returned` with why, and its words are still the
+  nothing. Nor does it go in an unsent review the developer started on GitHub on an older commit (`STARTED_EARLIER`):
+  GitHub sets a review's commit when it is started, submitting takes no other one, and its docs don't say that it moves.
+  The read before the send asks for that commit, so this costs no request. A review that didn't go (a push, GitHub's no, a closed PR) is `returned` with why, and its words are still the
   PR's unsent review, which it never stopped being. When nobody knows whether GitHub took it (the worker was
   killed, the connection broke, GitHub ran out of time), it stays `sending` for `LANDING_MS` (12 s: GitHub works on a
   request for up to 10), then the worker looks for it there, and again (5 s, 30 s, 2 min, then every 10 min) until GitHub
