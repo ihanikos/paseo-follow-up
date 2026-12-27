@@ -45,6 +45,7 @@ import { moveData, dataDirs, writeLegacyHeartbeat, type DataMove } from "./serve
 import { isRecovery, withRuntimePrelude, invokeSelf, PLUGIN_ID } from "./shared/legacy";
 import { displayPreferences, followUpRowMigration, rankerEnabled, trustBypassEnabled } from "./shared/display";
 import { deferredNow, DEFAULT_QUESTION_MODE, QUESTION_DEDUPE_MIGRATION, anyAnsweredInChat, dropUnsentAnswers, collapseDuplicateQuestions, questionPreferences, isOpen as questionOpen, type Question, type QuestionMode } from "./shared/questions";
+import { HeldPlans, withPlans, withoutPlans } from "./server/held-plans";
 import { askQuestion, coverNote, mergedDecisionsNote, needsYouLinks, needsYouQuestions, recordAnswer, settleAsks, syncTaskQuestions, turnQuestionsRecord, withdrawQuestion } from "./server/questions";
 import { dismissItem, dismissedNeeds, undoDismissItem } from "./server/dismiss";
 import { developerSetSpec } from "./server/spec";
@@ -932,8 +933,11 @@ export default function contribute(host: PluginServerContext) {
       },
       // invariant 300: what the worker's whole store says of a brief's linked questions, so a pick a stale screen
       // shows for one already answered or removed is refused, whatever the screen's bounded history held.
-      async settledQuestions(workspaceId, ids) {
+      async settledQuestions(workspaceId, ids, picking) {
         const w = holderOf(await store.snapshot(), workspaceId);
+        // a-press-runs-its-plan: only the question's own answer runs a start, so a brief's copy of it never stands in.
+        const starts = picking ? w?.questions.find(q => ids.includes(q.id) && !q.answer && !q.closed && q.plans?.length) : null;
+        if (starts) throw new Error(`${starts.id} starts work, so nothing was sent. Answer it on its own card, or reload to see it.`);
         return new Map((w?.questions ?? []).filter(q => ids.includes(q.id) && (q.answer || q.closed)).map(q => [q.id, q.answer ? "answered" as const : q.closed!.dismissed ? "removed" as const : "closed" as const]));
       },
       async replied(agentId, ids) {
@@ -3217,7 +3221,7 @@ export default function contribute(host: PluginServerContext) {
     const role = await agentSettings.role("overseer");
     const configured = roleSummary(role, labelsFor(role, catalog));
     return { enabled: await overseerOn(), agentId: s.agentId, workspaceId: s.workspaceId, startedAt: s.startedAt, generation: s.generation, error: s.error,
-      model, restartWith: info.restart ? configured : null, configured, ...await store.snapshot().then(s => ({ asks: assistantAsks(s, Date.now()), alerts: assistantAlerts(s, Date.now()) })) };
+      model, restartWith: info.restart ? configured : null, configured, ...await store.snapshot().then(s => ({ asks: assistantAsks(s, Date.now()).map(withoutPlans), alerts: assistantAlerts(s, Date.now()) })) };
   };
   handle(rpc.overseerStatusRpc, async () => { await requireReady(); return overseerStatus(); });
   handle(rpc.overseerStartRpc, async (_input, { paseo }) => { await requireReady(); seen(paseo); await overseer!.start(paseo as unknown as OverseerPaseo); return overseerStatus(); });
@@ -3755,12 +3759,22 @@ export default function contribute(host: PluginServerContext) {
       if (record.start) await engine.activate(record.workspaceId).then(() => store.mutateWorkspace(record.workspaceId!, w => { w.goal = record.start!.goal; })).catch(error => console.warn(`[follow-up] following a started workspace: ${(error as Error).message}`));
       if (record.actionId === HANDOFF_ACTION) await handoffs?.created({ dispatchId: record.id, workspaceId: record.workspaceId, agentId: record.agentId }).catch(() => undefined);
     },
-    onChange: () => feeds.home(),
+    onChange: () => { feeds.home(); heldPlans.changed(); },
     log: line => console.warn(`[follow-up] ${line}`),
   });
+  // a-press-runs-its-plan: the starts on the Assistant's cards.
+  const heldPlans: HeldPlans = new HeldPlans({
+    store, dispatch: dispatcher, handoffs: { started: h => handoffs?.started(h) ?? Promise.resolve() },
+    send: questionId => engine.sendAnswer(ASSISTANT_KEY, questionId),
+    asked: questions => { void overseer?.state().then(s => s.agentId ? decisionsOpened(s.agentId, ASSISTANT_KEY, questions) : undefined).catch(() => undefined); },
+    log: line => console.warn(`[follow-up] ${line}`),
+  });
+  engine.pressed = id => heldPlans.run(id);
+  overseer!.held = heldPlans;
   void ready.then(async () => {
     if (stopped || loadError) return;
     await dispatcher.start();
+    await heldPlans.open().catch(error => console.warn(`[follow-up] pressed plans: ${String((error as Error)?.message ?? error)}`));
     // Pasted images no queue item or waiting dispatch references (a crash between saving and queueing) are removed.
     const removed = await imageStore.sweep(async () => {
       // The chat lines' files first, the queue after: a batch that moves meanwhile is in one or the other.
@@ -5047,6 +5061,9 @@ export default function contribute(host: PluginServerContext) {
     if (tracked) await requireCards(tracked.id, call.links);
     else if (call.links?.some(l => l.card)) throw new Error("A card link needs a workspace Follow-up tracks. Link a file or a page instead: links:[{label, path}] or [{label, url}].");
     const ownLinks = call.links;
+    // a-press-runs-its-plan: an option's plans, and the card's words for them, are the worker's.
+    if (!assistant && call.decisions?.some(d => d.options?.some(o => o.approves?.length))) throw new Error("approves is for the Assistant's own plans (start_workspace). Leave it out.");
+    if (assistant && call.decisions) call = { ...call, decisions: withPlans(call.decisions, call.context, id => overseer!.frozenPlan(id)) };
     call = { ...call, ...needsYouLinks(call, tracked ?? null, agentId, { cards: !assistant, canShow, turnStartedAt: turn?.at ?? null }) };
     if (tracked) {
       const mode = await questionMode();
@@ -5509,7 +5526,7 @@ export default function contribute(host: PluginServerContext) {
     gateway.directory.onAgentsChanged = () => {};
     gateway.directory.onWorkspacesRead = () => {}; workspaceStates.stop();
     clearInterval(reviewTimer); archiveReview.stop();
-    stopped = true; signInMade?.stop(); wait.close(); updater.stop(); pluginMove.stop(); governor.stop(); if (timer) clearTimeout(timer); if (aboutTimer) clearTimeout(aboutTimer); if (linkedTimer) clearTimeout(linkedTimer); if (titleTimer) clearTimeout(titleTimer); if (reportTimer) clearTimeout(reportTimer); aiJobs.stop(); inboundKept?.stop(); relayKept?.stop(); answersKept?.stop(); bundleKept?.stop(); owedKept?.stop(); void telegram.stop(); void slackKept?.stop(); slackInboundKept?.stop(); slackRelayKept?.stop(); slackVoicePool?.close(); voicePoolKept?.close(); dispatcher.stop(); ranker = null; if (inboxTimer) clearTimeout(inboxTimer); inbox.stop(); fullConversations.stop(); queue.stop(); rpcTiming.stop(); if (hookTimer) clearInterval(hookTimer); clearInterval(ghCommandsTimer); if (dueTimer) clearInterval(dueTimer); if (prsWarmTimer) clearTimeout(prsWarmTimer); memoryWatch?.stop(); displayOff?.(); usageWatch?.close(); removers.forEach(remove => remove());
+    stopped = true; signInMade?.stop(); wait.close(); updater.stop(); pluginMove.stop(); governor.stop(); if (timer) clearTimeout(timer); if (aboutTimer) clearTimeout(aboutTimer); if (linkedTimer) clearTimeout(linkedTimer); if (titleTimer) clearTimeout(titleTimer); if (reportTimer) clearTimeout(reportTimer); aiJobs.stop(); inboundKept?.stop(); relayKept?.stop(); answersKept?.stop(); bundleKept?.stop(); owedKept?.stop(); void telegram.stop(); void slackKept?.stop(); slackInboundKept?.stop(); slackRelayKept?.stop(); slackVoicePool?.close(); voicePoolKept?.close(); dispatcher.stop(); heldPlans.stop(); ranker = null; if (inboxTimer) clearTimeout(inboxTimer); inbox.stop(); fullConversations.stop(); queue.stop(); rpcTiming.stop(); if (hookTimer) clearInterval(hookTimer); clearInterval(ghCommandsTimer); if (dueTimer) clearInterval(dueTimer); if (prsWarmTimer) clearTimeout(prsWarmTimer); memoryWatch?.stop(); displayOff?.(); usageWatch?.close(); removers.forEach(remove => remove());
     // One deadline for every wait (worker-stop-never-waits-on-a-stuck-pass, server/teardown.ts): start-up and the work
     // in flight may be stuck on a daemon or CLI that never answers. Work that ends inside the deadline is saved; what
     // outlives it can't write, because the store closes before the lock is released. Nothing is awaited before

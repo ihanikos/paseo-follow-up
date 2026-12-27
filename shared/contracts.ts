@@ -412,7 +412,7 @@ export const inboxActRpc = defineRpc({ name: "follow.inbox-act", input: lazySche
 })), output: lazySchema(() => z.object({ results: z.array(z.object({ agentId: z.string(), ok: z.boolean(), cameBack: z.boolean() })) })) });
 
 // The brief ("what you need to do"). needs_you comes from the agent's bridge; brief-action from the card.
-const needsYouOption = lazySchema(() => z.strictObject({ label: z.string(), consequence: z.string().optional() }));
+const needsYouOption = lazySchema(() => z.strictObject({ label: z.string(), consequence: z.string().optional(), /** The Assistant: plans a press runs (server/held-plans.ts). */ approves: z.array(z.string().max(100)).max(10).optional() }));
 export const needsYouRpc = defineRpc({ name: "follow.needs-you", input: lazySchema(() => z.strictObject({
   agentId: idSchema, ask: z.string(), kind: z.enum(["decision", "action", "review", "done"]),
   decisions: z.array(z.strictObject({ question: z.string(), options: z.array(needsYouOption).optional(), recommend: z.number().int().optional() })).optional(),

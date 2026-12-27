@@ -297,7 +297,7 @@ export type BriefHost = {
   /** The tracked workspace the agent is main in, for PR moves and questions. */
   workspaceId?(agentId: string): Promise<string | null>;
   /** Which of these stored questions are settled, and how (invariant 300): a pick on one is refused. */
-  settledQuestions?(workspaceId: string, ids: string[]): Promise<ReadonlyMap<string, "answered" | "removed" | "closed">>;
+  settledQuestions?(workspaceId: string, ids: string[], /** A pick is about to be sent: one that starts work is refused (a-press-runs-its-plan). */ picking?: boolean): Promise<ReadonlyMap<string, "answered" | "removed" | "closed">>;
   /** The items on this brief's card right now (shared/card-items.ts cardItemKeys), as it closes. Sync: read inside the inbox's write. */
   beside?(agentId: string, brief: Brief): string[];
   /** A brief collapsed; its decisions stored as questions may need settling. */
@@ -909,7 +909,7 @@ export class Inbox {
     // sends nothing.
     const picked = [input.decisionId, ...(input.choices ?? []).map(c => c.decisionId)].filter((id): id is string => !!id && b.questionIds.includes(id));
     if (picked.length && b.workspaceId && this.o.briefs?.settledQuestions) {
-      const settled = await this.o.briefs.settledQuestions(b.workspaceId, picked);
+      const settled = await this.o.briefs.settledQuestions(b.workspaceId, picked, true);
       const [id, how] = [...settled][0] ?? [];
       if (id) throw new Error(`${id} was already ${how}, so nothing was sent. Reload to see the card as it is now.`);
     }

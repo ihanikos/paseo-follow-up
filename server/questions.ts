@@ -7,6 +7,7 @@ import { prKeyUrl } from "../shared/forge";
 type NeedsYouLink = { label?: string; url?: string; path?: string; pr?: string; card?: string };
 import { DEVELOPER, actorBy, type Actor } from "../shared/actor";
 import { randomUUID } from "node:crypto";
+import { onePlanOneCard, otherPlans, pressPlans, renewPlans, type FrozenPlan, type HeldPlan } from "./held-plans";
 import { blockedOnDeveloper, type Workspace } from "../shared/model";
 import { followUpObligations } from "../shared/follow-up";
 import { resolveTask } from "../shared/task-dup";
@@ -25,6 +26,7 @@ export type AskInput = {
   title: string; question: string; options?: { letter: string; label: string; consequence?: string }[]; recommend?: string;
   big?: string; background?: string; links?: { url?: string; path?: string; card?: string; label?: string }[]; pr?: string; task?: string;
   /** What the developer sends or pastes, whole (an-ask-carries-its-text). */ text?: string;
+  /** a-press-runs-its-plan: the starts its options run, each with its option's letter (the Assistant's cards only). */ plans?: HeldPlan[];
 };
 
 function resolvePr(w: Workspace, ref: string): string {
@@ -97,6 +99,8 @@ export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode
     const match = findOpenMatch(w.questions, shape, agentId, opts.taken);
     // an-ask-carries-its-text: another text is a changed question, so every surface (Telegram and Slack too) gets it.
     if (match?.verdict === "same" && textChanged(match.question, given)) replace = corrected = match.question;
+    // a-press-runs-its-plan: a card's plans are never edited, so other plans make another card and this one closes.
+    else if (match?.verdict === "same" && input.plans?.length && otherPlans(match.question, input.plans)) replace = match.question;
     else if (match?.verdict === "same") {
       const open = match.question;
       const rule = QUESTION_MODE_RULES[open.mode].rule({ recommend: open.recommend, big: open.big });
@@ -127,7 +131,7 @@ export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode
     id: nextQuestionId(w.questions), title: questionTitle(input.title), question: input.question.trim(), options, recommend,
     big: input.big?.trim() || corrected?.big || null, background: input.background?.trim() || corrected?.background || null, links,
     prKey: input.pr ? resolvePr(w, input.pr) : corrected?.prKey ?? null, taskId, taskRevision: null,
-    askedBy: agentId, askedAt: new Date(now).toISOString(), mode, answer: null, closed: null, via: corrected?.via ?? opts.via ?? "ask", ...(text ? { text } : {}),
+    askedBy: agentId, askedAt: new Date(now).toISOString(), mode, answer: null, closed: null, via: corrected?.via ?? opts.via ?? "ask", ...(text ? { text } : {}), ...(input.plans?.length ? { plans: input.plans } : {}),
     // The developer put it off: a corrected text doesn't bring it back early.
     ...(corrected?.later ? { later: corrected.later } : {}),
   };
@@ -173,6 +177,8 @@ export function recordAnswer(w: Workspace, agentId: string, id: string, choice: 
   if (isOther(choice) && !validChoice(q, choice, words)) throw new Error(`${choiceError(q, choice)} Pass what the developer said as words.`);
   const at = new Date(now).toISOString();
   q.answer = { choice, ...(words?.trim() ? { words: words.trim() } : {}), at, by: "agent", delivery: { state: "recorded", to: agentId, messageId: null, at, reason: null } };
+  // a-press-runs-its-plan: an agent saying what the developer picked is no press.
+  delete q.plans;
   return q;
 }
 
@@ -209,6 +215,7 @@ export function undoDismiss(w: Workspace, id: string): Question {
   if (!q) throw new Error(`No question ${id} in this workspace.`);
   if (!isDismissed(q)) throw new Error(`${id} isn't dismissed, so there is nothing to undo.`);
   q.closed = null;
+  renewPlans(q);
   return q;
 }
 
@@ -228,7 +235,9 @@ export function developerAnswer(w: Workspace, id: string, choice: string, words:
   /** The ask the developer answered, as their surface showed it. A task card can be reworded in place (one-request-one-item), so an answer given to its old words is refused, never recorded on the new ask. */
   asked?: string;
   /** The text to send on the card they answered ("": none). It is replaced in place too, so Done never counts for a text they didn't see (an-ask-carries-its-text). */
-  askedText?: string } = {}): Question {
+  askedText?: string;
+  /** Pictures sent with it: they add to the pick as a note does (a-press-runs-its-plan). */
+  images?: number } = {}): Question {
   const q = w.questions.find(q => q.id === id);
   if (!q) throw new Error(`No question ${id} in this workspace.`);
   if (isDismissed(q)) throw new Error(`${id} was dismissed, so nothing was sent.`);
@@ -259,6 +268,8 @@ export function developerAnswer(w: Workspace, id: string, choice: string, words:
   // An agent answering for the developer (answer_question) is recorded as that agent, never as the developer.
   q.answer = { choice, ...(words?.trim() ? { words: words.trim() } : {}), at, ...(actor.kind === "agent" ? { by: "agent" as const, agentId: actor.agentId, agentTitle: actor.title } : { by: "developer" as const }),
     delivery: { state: "sending", to: null, messageId: randomUUID(), at, reason: null } };
+  // a-press-runs-its-plan: in the same write as the answer, so a press is never recorded without its start.
+  if (q.plans) pressPlans(q, actor, !words?.trim() && !opts.images);
   return q;
 }
 
@@ -395,7 +406,7 @@ export function coverNote(w: Workspace, taskId: string): string | null {
   return `Already asked as ${q.id}: the task shows as waiting on it and no second card was made. Its answer arrives as "Follow-up answer ${q.id} …". At the turn's end point at it with needs_you questions=["${q.id}"], don't restate it.${o.text && o.text !== q.text ? ` Your text isn't on it, so the developer doesn't see it: ask it again with ask_question, text="…" and supersedes="${q.id}".` : ""}`;
 }
 
-type NeedsYouDecision = { question: string; options?: { label: string; consequence?: string }[]; recommend?: number };
+type NeedsYouDecision = { question: string; options?: { label: string; consequence?: string; /** a-press-runs-its-plan (withPlans). */ plans?: FrozenPlan[] }[]; recommend?: number; background?: string };
 /** A stored question as a needs_you decision, so the brief shows it with its own id, options and recommendation. */
 export function decisionOf(q: Question): NeedsYouDecision {
   const recommend = q.recommend ? q.options.findIndex(o => o.letter === q.recommend) : -1;
@@ -501,9 +512,10 @@ export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: 
     const twice = asked.find(x => sameDecision(x.d, d));
     if (twice) { merged.push({ how: "twice", question: d.question, id: twice.id }); continue; }
     const options = (d.options ?? []).map((o, i) => ({ letter: String.fromCharCode(65 + i), label: o.label, ...(o.consequence ? { consequence: o.consequence } : {}) }));
+    const plans = (d.options ?? []).flatMap((o, i) => (o.plans ?? []).map((p): HeldPlan => ({ ...p, letter: options[i]!.letter, state: "held" })));
     // The call's context is this decision's background, on its own card (one-needs-you-item-per-ask): a question card
     // shows only its own fields, so what the developer needs to decide lives on the question itself.
-    const r = askQuestion(w, agentId, { title: clipText(d.question.replace(/\s+/g, " ").trim(), QUESTION_ASK_TITLE_MAX), question: d.question, options, ...(d.options?.length ? { recommend: String.fromCharCode(65 + d.recommend!) } : {}), ...(call.context?.trim() ? { background: call.context.trim() } : {}),
+    const r = askQuestion(w, agentId, { title: clipText(d.question.replace(/\s+/g, " ").trim(), QUESTION_ASK_TITLE_MAX), question: d.question, options, ...(d.options?.length ? { recommend: String.fromCharCode(65 + d.recommend!) } : {}), ...((d.background ?? call.context)?.trim() ? { background: (d.background ?? call.context)!.trim() } : {}), ...(plans.length ? { plans } : {}),
       // Its links too (ask-links-reach-the-card): the brief that holds them is drawn as this question's card.
       // `links: []` goes along as it is: the agent's word that there is nothing to link (an-ask-carries-what-it-points-at).
       ...(call.links ? { links: linked.links } : {}), ...(linked.pr ? { pr: linked.pr } : {}), ...(call.text ? { text: call.text } : {}) }, mode, now, { via: "needs_you", canShow: !opts.actionCard && opts.canShow !== false, taken: [...asked.map(x => x.id), ...[...own].flatMap(([x, ids]) => x === d ? [] : ids.filter(id => !own.get(d)!.includes(id)))] });
@@ -522,7 +534,7 @@ export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: 
     // Restated as an open question: that question's card is the one shown, so a link it lacks goes onto it.
     if (r.outcome === "duplicate" && linked.links.length) r.question.links = withLinks(r.question.links, linked.links);
     questionIds.push(r.question.id);
-    decisions.push(r.outcome === "asked" ? d : decisionOf(r.question));
+    decisions.push(r.outcome === "asked" && !plans.length ? d : decisionOf(r.question));
     if (r.outcome !== "duplicate") createdIds.push(r.question.id);
   }
   // Invariant 1153: the Assistant has no tasks, so its action ask is a Done card of its own (the card a blocked task's
@@ -563,6 +575,7 @@ export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: 
     const q = w.questions.find(q => q.id === id);
     if (q && isOpen(q) && !questionIds.includes(id) && q.via !== "ask") q.closed = { at: new Date(now).toISOString(), reason: "Replaced by a newer needs_you call.", by: agentId };
   }
+  if ((call.decisions ?? []).some(d => d.options?.some(o => o.plans?.length))) onePlanOneCard(w);
   // A near one this call just closed (the last call of a turn wins) is no second card.
   return { questionIds, createdIds, decisions, dismissed, pointed, merged: merged.filter(m => m.how !== "near" || w.questions.some(q => q.id === m.of && isOpen(q))) };
 }

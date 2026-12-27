@@ -35,6 +35,7 @@ import { transcriptTail } from "./transcript";
 import { modelName, resolveAgentPick, type AgentPick, type Catalog } from "../shared/agent-settings";
 import { refOf } from "../shared/forge";
 import { linearKey } from "../shared/linked";
+import { cardBrief, type FrozenPlan } from "./held-plans";
 
 type AgentSnapshot = LoadSignals & { id: string; workspaceId?: string | null; archivedAt?: string | null; title?: string | null; labels?: Record<string, string> };
 /** The slice of the plugin's Paseo API the Overseer uses. Typed loosely so tests can pass a fake. */
@@ -62,9 +63,12 @@ type StartArgs = { task?: string; title?: string; project?: string; linear_key?:
 /** start_workspace's own agent pick, or null when it names none (New's default agent). */
 const agentPickOf = (a: StartArgs): AgentPick | null => a.provider || a.model || a.thinking ? { ...(a.provider ? { provider: a.provider } : {}), ...(a.model ? { model: a.model } : {}), ...(a.thinking ? { thinking: a.thinking } : {}) } : null;
 
+const STARTING_NOTE = "Starting in the background; the developer sees it in New's recent list and can Undo for 10 minutes.";
+/** Only the developer's yes is missing (a-press-runs-its-plan). */
+const ASK_NEXT = "Only the developer's go-ahead is missing. Ask with needs_you and put approves: [askPlanId] on the option that starts it: the card then says what a press starts, and their press starts it. Don't start it yourself.";
 /** New's dispatch (server/dispatch.ts), which start_workspace runs through as an alias of `dispatch` with Create PR. */
 export type OverseerDispatch = {
-  preview(input: Record<string, unknown>, actor: Actor): Promise<{ blockers: string[]; hash: string; title: string; branch: string | null; base: { name: string } | null; where: { projectName: string | null; projectId: string | null }; instructions: string; agent?: string; taken?: { key: string; workspaceId: string; title: string }[] }>;
+  preview(input: Record<string, unknown>, actor: Actor): Promise<{ blockers: string[]; hash: string; title: string; branch: string | null; base: { name: string } | null; where: { projectName: string | null; projectId: string | null }; instructions: string; agent?: string; gate?: string; workspace?: string; agentPick?: { own?: AgentPick }; taken?: { key: string; workspaceId: string; title: string }[] }>;
   dispatch(input: Record<string, unknown>, actor: Actor): Promise<{ dispatchId: string; record: { title: string; branch: string | null; projectName: string } }>;
   projects(): Promise<{ id: string; name: string }[]>;
 };
@@ -224,7 +228,7 @@ const clip = (s: string, n: number) => clipText(s, n);
  * developer's first click, recreated with a handoff summary if it is archived. State lives in overseer.json.
  */
 export class Overseer {
-  private plans = new Map<string, { expiresAt: number; run: () => Promise<unknown> }>();
+  private plans = new Map<string, { expiresAt: number; run: () => Promise<unknown>; /** What a card's option can hold (server/held-plans.ts). */ frozen?: FrozenPlan }>();
   private starting: Promise<OverseerState> | null = null;
   private written: string | null = null;
   private writtenAt: string | null = null;
@@ -703,6 +707,14 @@ export class Overseer {
 
   /** Set by the worker once New's dispatch exists: start_workspace then runs as `dispatch` with Create PR. */
   dispatcher: OverseerDispatch | null = null;
+  /** The starts on its cards (server/held-plans.ts), set by the worker: confirm goes there first. */
+  held: { confirm(planId: string, as: Actor): Promise<{ dispatchId: string; record: { title: string; branch: string | null; projectName: string } } | null>; startedInChat(ids: readonly string[], keys: readonly string[]): Promise<void> } | null = null;
+  /** A dry run's plan for a card's option (needs_you `approves`), or a refusal that says what to do. */
+  frozenPlan(planId: string): FrozenPlan {
+    const plan = this.plans.get(planId);
+    if (!plan?.frozen || plan.expiresAt <= this.now()) throw new Error(`Plan ${planId} can't go on a card: ${plan && !plan.frozen ? "it starts on another host, so ask in plain words" : "it expired or was used. Run start_workspace's dry run again and use the new id"}.`);
+    return plan.frozen;
+  }
 
   /**
    * The new-workspace gate for the Overseer's own dispatch (the-overseer-starts-what-the-developer-asked): a blocker,
@@ -745,19 +757,28 @@ export class Overseer {
     if (where.kind === "refused") throw new Error(where.message);
     if (where.kind === "other") { const { agent, ...rest } = input; return this.planRemote(paseo, where, { ...rest, ...(agent ? { agent } : {}), ...(args.project ? { projectId: project?.name ?? args.project } : {}) }, keys, [alsoLine(also, input.actionId), brief]); }
     const full = { ...input, ...(also.length ? { also } : {}), ...(brief ? { context: brief } : {}) };
-    const p = await dispatcher.preview(full, actor);
+    let p = await dispatcher.preview(full, actor), words = note;
+    // Only the developer's yes is missing: a card's press gives it. What they last said was about something else.
+    if (p.gate && full.note) { words = null; delete full.note; p = await dispatcher.preview(full, actor); }
     const blockers = [...p.blockers];
     const origin = args.pr === false ? await this.relayOrigin(paseo, s.agentId!, args.task ?? "") : null;
     if (wanted && !project) blockers.unshift(`No project "${args.project}".`);
     const plan = { title: p.title, branch: p.branch, base: p.base?.name ?? null, project: p.where.projectName, ...(p.agent ? { agent: p.agent } : {}), firstMessage: p.instructions };
-    const planId = blockers.length ? null : randomUUID();
-    if (planId) this.plans.set(planId, { expiresAt: this.now() + 10 * 60_000, run: async () => {
-      const out = await dispatcher.dispatch({ ...full, expectHash: p.hash }, actor);
+    const id = randomUUID(), planId = blockers.length ? null : id;
+    const askPlanId = p.gate && blockers.length === 1 ? id : null;
+    const { note: _said, context: _brief, ...rest } = full;
+    // a-press-runs-its-plan: what the card names is picked now, so the press starts that and nothing else.
+    const frozen: FrozenPlan = { id, instructions: p.instructions, agent: p.agent ?? "", taken: p.taken ?? [], ...(args.pr === false ? { origin } : {}),
+      input: { ...rest, projectId: p.where.projectId, ...(p.base ? { base: p.base.name } : {}), ...(p.branch ? { branch: p.branch } : {}), ...(p.workspace ? { workspace: p.workspace } : {}), ...(key || args.title ? { title: p.title } : {}), ...(p.agentPick?.own ? { agent: p.agentPick.own } : {}) },
+      view: { title: p.title, project: p.where.projectName, base: p.base?.name ?? null, branch: p.branch, keys, brief: cardBrief({ keys, brief, task: args.task ?? "", note: words }) } };
+    if (planId || askPlanId) this.plans.set(id, { expiresAt: this.now() + 10 * 60_000, frozen, run: async () => {
+      const out = await dispatcher.dispatch({ ...full, id, expectHash: p.hash }, actor);
+      await this.held?.startedInChat([id], keys).catch(() => undefined);
       // A handoff is remembered with where the request came from, so the workspace's Done and asks come back there.
       if (args.pr === false) await this.d.handoffs?.started({ dispatchId: out.dispatchId, title: out.record.title, origin }).catch(() => undefined);
-      return { started: true, dispatchId: out.dispatchId, title: out.record.title, branch: out.record.branch, project: out.record.projectName, note: args.pr === false ? handoffNote(out.record.title, origin) : "Starting in the background; the developer sees it in New's recent list and can Undo for 10 minutes." };
+      return { started: true, dispatchId: out.dispatchId, title: out.record.title, branch: out.record.branch, project: out.record.projectName, note: args.pr === false ? handoffNote(out.record.title, origin) : STARTING_NOTE };
     } });
-    return { dryRun: true, planId, plan, ...(p.taken?.length ? { existing: p.taken } : {}), blockers, next: planId ? `Call start_workspace with confirm=true and planId=${planId}. Then tell the developer in one line.` : "Blocked; resolve the blockers first." };
+    return { dryRun: true, planId, plan, ...(p.taken?.length ? { existing: p.taken } : {}), blockers, ...(askPlanId ? { askPlanId } : {}), next: askPlanId ? ASK_NEXT : planId ? `Call start_workspace with confirm=true and planId=${planId}. Then tell the developer in one line.` : "Blocked; resolve the blockers first." };
   }
 
   /** What a start works from: its issues (the first is the source), the Assistant's brief and the developer's words. */
@@ -849,10 +870,14 @@ export class Overseer {
   }
   private async confirm(planId: string | undefined) {
     if (!planId) throw new Error("start_workspace: confirm needs the planId from the dry run.");
+    const s = await this.state();
+    const onCard = await this.held?.confirm(planId, agentActor(s.agentId!, OVERSEER_TITLE));
+    if (onCard) { this.plans.delete(planId); return { started: true, dispatchId: onCard.dispatchId, title: onCard.record.title, branch: onCard.record.branch, project: onCard.record.projectName, note: STARTING_NOTE }; }
     const plan = this.plans.get(planId);
     if (!plan || plan.expiresAt <= this.now()) throw new Error("This plan expired or was used. Run the dry run again.");
     this.plans.delete(planId);
-    return plan.run();
+    // Refused by the gate: the plan can still go on a card.
+    return plan.run().catch(error => { if (plan.frozen) this.plans.set(planId, plan); throw error; });
   }
 }
 

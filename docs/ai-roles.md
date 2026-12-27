@@ -283,6 +283,27 @@ it answers itself, bigger work goes to a new workspace.
   queued for another host isn't reported back. If the Assistant starts a subagent anyway (Claude Code's Agent, Paseo's
   `create_agent`, `paseo run`), the hook's PostToolUse adds one plain line pointing at `start_workspace` pr=false, at
   most once in 10 minutes (`assistantSubagentNudge`); nothing is blocked.
+- **One press starts it** (`a-press-runs-its-plan`, `server/held-plans.ts`). When only the developer's go-ahead is
+  missing, `start_workspace`'s dry run gives an `askPlanId`. The Assistant puts it on an option of its card
+  (`needs_you`, `approves: [askPlanId]`, up to ten), and the worker keeps the plan on the question (`question.plans`
+  in `state.json`) with everything the card names already picked: project, base, branch, agent, title, the new agent's
+  first message. The option's label and consequence are the worker's own words for that plan, the Assistant's are
+  dropped, and what else goes to the new agent stands whole in the card's background (refused over 4,000 characters,
+  never cut).
+  - **The press.** `developerAnswer` records the answer and marks the picked option's plans `due` in one write; the
+    other options' plans go. `HeldPlans.run` then reads Dispatch's preview again. Same agent, nothing that blocks it,
+    no issue that got a workspace since: it dispatches with the plan's id as the dispatch's id, so a second try is the
+    same start. New commits on the base, or a reworded action, change nothing. The answer goes to the Assistant once
+    the dispatch's record says how it ended ("What this press did: …").
+  - **It didn't start** (something changed, it failed, or a restart cut it off): the developer gets a new card with the
+    reason and a new plan, or Plan it again when none can be made. The old plan is used up. While Paseo is away the
+    press stays due and is tried again; at the worker's start, `HeldPlans.open` picks up what was due.
+  - **A press with a note or a picture** runs nothing by itself, whatever the note says. It approves exactly that plan:
+    the Assistant reads the note, then confirms the plan by its id, and the note goes along.
+  - **What isn't a press:** another agent's `answer_question`, `record_answer`, an answer quoted in chat, a brief's
+    copy of the question (refused). The start gate never reads such an answer as approval for another start.
+  - A card that is replaced, withdrawn or removed takes its plans with it (Undo gives them new ids), and a start the
+    developer asked for in chat closes the card that offered it.
 - **What it can't do:** merge, archive or post anywhere.
 - **Overrides.** `FOLLOW_UP_OVERSEER_PROVIDER` overrides the model, for isolated test daemons only.
 - **UI.** Home's Assistant card (`client/home.tsx`) and the Command Center item "Ask the Assistant"

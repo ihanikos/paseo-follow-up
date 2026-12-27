@@ -316,7 +316,7 @@ export class DispatchService {
       f.records[id] = record;
       if (!input.start) f.lastProjectId = record.projectId;
       const team = plan.source.team;
-      if (team && !input.start && plan.where.how === "picked" && !f.rules[team]) f.rules[team] = record.projectId;
+      if (team && !input.start && !input.id && plan.where.how === "picked" && !f.rules[team]) f.rules[team] = record.projectId;
       const keep = new Set(recentRecords(f.records, RECORDS_MAX).map(r => r.id));
       // One still on its way is never dropped: what waits on it would read "no record" as "never started".
       for (const key of Object.keys(f.records)) if (!keep.has(key) && !DISPATCH_PENDING.includes(f.records[key]!.state)) { dropped.push(...f.records[key]!.images ?? []); delete f.records[key]; }

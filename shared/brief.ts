@@ -147,7 +147,7 @@ export const BRIEF_VERSION = 1;
 export const NEEDS_YOU_KINDS = ["decision", "action", "review", "done"] as const;
 export type NeedsYouCall = {
   ask: string; kind: typeof NEEDS_YOU_KINDS[number];
-  decisions?: { question: string; options?: { label: string; consequence?: string }[]; recommend?: number }[];
+  decisions?: { question: string; options?: { label: string; consequence?: string; approves?: string[] }[]; recommend?: number }[];
   /** Open questions (Q18) this ask is about, instead of restating them as decisions. */
   questions?: string[];
   context?: string;

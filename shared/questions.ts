@@ -149,6 +149,8 @@ export const questionSchema = lazySchema(() => z.object({
   command: z.string().max(2000).optional(),
   /** What the developer sends or pastes, whole (an-ask-carries-its-text): drawn with Copy. */
   text: z.string().max(TEXT_MAX).optional(),
+  /** a-press-runs-its-plan: the starts its options run, the worker's own (server/held-plans.ts); no surface reads them. */
+  plans: z.array(z.unknown()).optional(),
   /**
    * Another plugin's ask (shared/outside-run.ts outsideQuestions), built at read and never stored: who owns it, its own
    * id, whether it was answered in that plugin's UI, and whether a sent answer came back as still open there.
@@ -323,13 +325,15 @@ export const CONTINUE_LINES = [
   "Continue with this choice. The answer is already recorded, so you don't need to record it.",
   "Continue with this choice.",
 ] as const;
+/** What a press on an option that starts work did (a-press-runs-its-plan, server/held-plans.ts): one line, after the answer. */
+export const PRESS_LINE = "What this press did: ";
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /**
  * The lines Follow-up adds after an answer: the answer and the developer's note run until one of these. Whole lines
  * only, built from the same strings answerMessage writes, so a line of the developer's own words that merely starts
  * like one ("Continue with the old parser") stays part of the answer.
  */
-const ANSWER_TRAILER = new RegExp(`^(?:The developer added: |${[NOT_AN_OPTION, ...CONTINUE_LINES].map(escapeRe).join("|")}$|You were building .+\\. Undo the work built on it and (?:build .+|do what the developer described) first\\.$|Answered by .+ for the developer\\.$)`);
+const ANSWER_TRAILER = new RegExp(`^(?:The developer added: |${PRESS_LINE}|${[NOT_AN_OPTION, ...CONTINUE_LINES].map(escapeRe).join("|")}$|You were building .+\\. Undo the work built on it and (?:build .+|do what the developer described) first\\.$|Answered by .+ for the developer\\.$)`);
 /**
  * Words inside an answer (the developer's note or own answer, an option's label) are never Follow-up's own framing
  * (a-card-answer-is-the-developers): a line of theirs that reads like one of its lines (a part's `---`, an answer's
@@ -344,7 +348,7 @@ const QUOTED_FRAME = new RegExp(`([${NL}])> ${FRAME}`, "gm");
 export const answerWords = (words: string) => words.trim().replace(FRAMED, "$1> ");
 const spokenWords = (sent: string) => sent.replace(QUOTED_FRAME, "$1").trim();
 /** The message sent to the asking agent. It starts with ANSWER_PREFIX so chat rows and history scans recognise it. */
-export function answerMessage(q: Pick<Question, "id" | "title" | "mode" | "big" | "recommend" | "taskId" | "answer"> & { need?: Question["need"]; options: readonly { letter: string; label: string }[] }, choice: string, words?: string): string {
+export function answerMessage(q: Pick<Question, "id" | "title" | "mode" | "big" | "recommend" | "taskId" | "answer"> & { need?: Question["need"]; /** a-press-runs-its-plan. */ pressed?: string | null; options: readonly { letter: string; label: string }[] }, choice: string, words?: string): string {
   const lines = [`${ANSWER_PREFIX} ${q.id} (${answerTitle(q.title)}): ${isOther(choice) ? answerHead(q, choice, answerWords(words ?? "")) : answerWords(answerHead(q, choice))}`];
   if (isOther(choice)) lines.push(NOT_AN_OPTION);
   else if (words?.trim()) lines.push(`The developer added: ${answerWords(words)}`);
@@ -354,6 +358,7 @@ export function answerMessage(q: Pick<Question, "id" | "title" | "mode" | "big" 
   else if (q.taskId && q.need === "action") lines.push(isOther(choice) ? CONTINUE_LINES[0] : CONTINUE_LINES[1]);
   else if (q.taskId) lines.push(CONTINUE_LINES[2]);
   else lines.push(CONTINUE_LINES[3]);
+  if (q.pressed) lines.push(PRESS_LINE + q.pressed.replace(/\s+/g, " ").trim());
   // answer_question by another agent: the receiving agent and every reader know it wasn't the developer's click.
   const byline = q.answer?.by === "agent" && q.answer.agentId ? onBehalfLine(agentActor(q.answer.agentId, q.answer.agentTitle)) : null;
   if (byline) lines.push(byline);

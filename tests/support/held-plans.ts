@@ -1,0 +1,117 @@
+import { Engine, type Gateway } from "../../server/engine";
+import { DispatchService, DispatchStore, type DispatchDeps } from "../../server/dispatch";
+import { HeldPlans, isDue, withPlans } from "../../server/held-plans";
+import { Overseer, type OverseerPaseo } from "../../server/overseer";
+import { needsYouQuestions } from "../../server/questions";
+import { Store } from "../../server/store";
+import { DEVELOPER, type Actor } from "../../shared/actor";
+import type { ImageRef } from "../../shared/images";
+import { ASSISTANT_KEY, assistantRecord } from "../../shared/model";
+import type { Question } from "../../shared/questions";
+import { rm, fileTempDir, testStore } from "./store-temp-dir";
+import { testQueue } from "./queue";
+
+/**
+ * The Assistant's cards that start work, on the worker's own parts: the dry run, the card, the answer, the dispatch, the
+ * message queue and the gate. `restart` drops everything in memory and opens the same files again. Invented data only.
+ */
+export const NOW = Date.parse("2026-11-23T09:00:00.000Z");
+export type Dry = { planId: string | null; askPlanId?: string; blockers: string[]; next: string };
+export type CardOption = { label: string; consequence?: string; approves?: string[] };
+type T = { after(fn: () => unknown): void };
+
+export async function heldFixture(t: T) {
+  const root = fileTempDir("follow-held-plans-");
+  /** What the world looks like: each test changes it between the card and the press. */
+  const world = { up: true, agent: "Claude", issues: {} as Record<string, string>, projects: [{ id: "p", name: "acme/app", repo: "acme/app", worktree: true, path: "/work/app" }],
+    /** Runs as a workspace is being made: a crash or a failure goes here. */ creating: null as null | (() => Promise<void> | void), baseCommit: 1, line: "Pull request, when it's ready." };
+  const made: { branch: string; base: string; prompt: string }[] = [], tail: unknown[] = [], asked: Question[] = [], handed: { dispatchId: string }[] = [];
+  const ledger: { agentId: string; messageId: string; at: string; by?: "developer" }[] = [];
+  const agents: Record<string, string> = {};
+  let n = 0;
+  const paseo = {
+    workspaces: {
+      async create(w: { source: { branchName: string; baseBranch: string } }) {
+        await world.creating?.();
+        const id = `w${++n}`;
+        return { id, agents: { async create(a: { prompt: string }) { agents[`a${n}`] = id; made.push({ branch: w.source.branchName, base: w.source.baseBranch, prompt: a.prompt }); return { id: `a${n}` }; } } };
+      },
+      ref: () => ({ refresh: async () => ({ archivedAt: null }) }), archive: async () => undefined,
+    },
+    agents: { ref: (id: string) => ({
+      refresh: async () => agents[id] ? { agent: { id, workspaceId: agents[id], status: "idle", archivedAt: null, title: "Assistant", activeTurn: null } } : null,
+      send: async () => undefined, timeline: { refetch: async () => ({ entries: tail.map((item, i) => ({ seqStart: i, item })) }) },
+    }) },
+    projects: { list: async () => ({ entries: [] }) },
+  } as unknown as OverseerPaseo;
+  const sources = { ledger: async () => ledger, defer: async () => false, session: async () => false, schedule: async () => false };
+  const stops: (() => Promise<void> | void)[] = [];
+
+  async function boot() {
+    const store = testStore(Store, root);
+    const inbox = { async list() { return { rows: [] }; }, async brief() { return null; }, async noteDelivery() {} };
+    const overseer = new Overseer({ directory: root, store: { snapshot: async () => ({ version: 1, workspaces: [] }) }, inbox, priorities: { read: async () => [] }, enabled: async () => true, provider: "demo/claude", now: () => NOW,
+      tight: async () => false, workspaces: async () => [], sources, handoffs: { started: async (h: { dispatchId: string }) => { handed.push(h); } } } as never);
+    await overseer.start(paseo);
+    const assistant = (await overseer.state()).agentId!;
+    await store.ensureAssistant(assistant, () => assistantRecord(assistant, NOW));
+    const q = await testQueue(root, { start: NOW, deliver: async (target, text, messageId, by) => {
+      ledger.push({ agentId: assistant, messageId, at: new Date(NOW).toISOString(), ...(by === "developer" ? { by } : {}) });
+      tail.push({ type: "user_message", text, messageId });
+      return target.recipients[0]!;
+    } });
+    const gateway: Gateway = { observe: async () => ({ busy: false, reason: null, archived: false }), send: async () => undefined, label: async () => undefined, prepareRecovery: async () => ({ agentId: "r", contextPath: "/r.json" }) };
+    const engine = new Engine(store, { observe: async () => new Map() } as never, gateway, () => NOW);
+    engine.attachQueue(q.queue);
+    let held: HeldPlans | null = null;
+    const dispatch = new DispatchService({
+      store: testStore(DispatchStore, root), linear: { list: async () => ({ status: "ok", issues: [], at: NOW, more: false }), get: async (key: string) => ({ key, title: `Title of ${key}`, url: `https://linear.app/acme/issue/${key}`, team: "ACME", branchName: null, description: "" }), search: async () => ({ status: "ok", issues: [], at: NOW, more: false }) },
+      projects: async () => world.projects, learned: async () => ({}), defaultBase: async () => "main",
+      existing: async (s: { key?: string | null }) => s.key && world.issues[s.key] ? { workspaceId: `ws-${s.key}`, title: world.issues[s.key]!, state: "tracked", projectId: "p", via: "linear" } : null,
+      agent: async () => ({ config: { provider: "claude" }, label: world.agent }), multiplicity: async () => true, paseo: async () => world.up ? paseo : null, now: () => NOW,
+      gate: async (actor: Actor, key: string | readonly string[] | null, actionId?: string | null) => actor.kind === "agent" && actor.agentId === assistant ? overseer.newWorkspaceGate(paseo, key, actionId === "task") : null,
+      onChange: () => held?.changed(),
+    } as unknown as DispatchDeps);
+    overseer.dispatcher = { preview: (i, a) => dispatch.preview(i as never, a), dispatch: (i, a) => dispatch.dispatch(i as never, a), projects: async () => world.projects };
+    held = new HeldPlans({ store, dispatch, send: id => engine.sendAnswer(ASSISTANT_KEY, id), asked: qs => { asked.push(...qs); }, handoffs: { started: async h => { handed.push(h); } }, now: () => NOW, retryMs: 5 });
+    engine.pressed = id => held!.run(id);
+    overseer.held = held;
+    // The worker's own order (index.server.ts): the answers left from before, then the dispatcher, then the presses.
+    await engine.adoptAnswers(); q.queue.start();
+    await dispatch.start();
+    await held.open();
+    const stop = async () => { held!.stop(); dispatch.stop(); q.queue.stop(); await q.queue.writer.flush().catch(() => undefined); await store.flush().catch(() => undefined); };
+    stops.push(stop);
+    return { store, engine, overseer, dispatch, held, q, assistant, stop };
+  }
+  let it = await boot();
+  made.length = 0;
+  t.after(async () => { for (const s of stops) await s(); await rm(root, { recursive: true, force: true }); });
+
+  /** Until no press is on its way and every answer is out. */
+  const settle = async () => {
+    do { await it.held.settle(); await it.dispatch.settle(); await new Promise(done => setImmediate(done)); } while ((await questions()).some(isDue));
+    await it.held.settle(); await it.engine.idle();
+  };
+  const questions = async () => (await it.store.snapshot()).assistant!.questions;
+  return {
+    world, made, asked, handed, tail, settle, questions,
+    get parts() { return it; },
+    question: async (id: string) => (await questions()).find(q => q.id === id)!,
+    due: async (id: string) => isDue((await questions()).find(q => q.id === id)!),
+    /** The developer's last chat message, which the gate reads. */
+    typed: (text: string) => { tail.push({ type: "user_message", text }); },
+    plan: async (args: Record<string, unknown>) => await it.overseer.act(paseo, it.assistant, "start_workspace", args) as Dry,
+    confirm: async (planId: string) => { const out = await it.overseer.act(paseo, it.assistant, "start_workspace", { confirm: true, planId }) as { started: boolean; title: string }; return out; },
+    /** needs_you, as index.server.ts records it. `previous`: the call this one replaces in the same turn. */
+    card: async (question: string, options: CardOption[], o: { context?: string; previous?: string[]; recommend?: number } = {}) => {
+      const decisions = withPlans([{ question, options, recommend: o.recommend ?? 0 }], o.context, id => it.overseer.frozenPlan(id));
+      return it.store.mutateWorkspace(ASSISTANT_KEY, w => needsYouQuestions(w, it.assistant, { kind: "decision", ask: question, decisions, ...(o.context ? { context: o.context } : {}) }, "work-around", NOW, o.previous ? { createdIds: o.previous } : null)).then(r => r.questionIds[0]!);
+    },
+    press: (id: string, choice = "A", words?: string, actor: Actor = DEVELOPER, images: ImageRef[] = []) => it.engine.answer(ASSISTANT_KEY, id, choice, words, "send", actor, images),
+    /** What the Assistant was told, newest last. */
+    told: () => tail.map(m => (m as { text: string }).text).filter(m => m.startsWith("Follow-up answer")),
+    /** The worker stops where it is and starts again on the same files. */
+    restart: async () => { await it.stop(); it = await boot(); },
+  };
+}
