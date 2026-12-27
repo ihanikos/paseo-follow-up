@@ -18,10 +18,11 @@ import { AttachImageButton, ImageField, PICKER_ON, STILL_READING, useImageAttach
 import { AnswerImages } from "./answer-images";
 import type { Workspace } from "../shared/model";
 import type { ListQuestion, ListWorkspace } from "../shared/list";
+import { ASSISTANT_KEY } from "../shared/assistant-key";
 import { CommandRow } from "./command-row";
 import { useText } from "./i18n";
 import { CopyText } from "./copy-text";
-import { OTHER, OTHER_LABEL, answerMarker, closedLine, isArchivedAsk, isDismissed, answerDraft, answerHeading, answerLabel, answerStatus, answerHasActions, resendTitle, isOpen, isOther, isDoneOnly, questionState, questionText, repeatsTitle, TASK_DONE, type Question, deferredNow } from "../shared/questions";
+import { OTHER, OTHER_LABEL, answerMarker, closedLine, isArchivedAsk, isDismissed, answerDraft, answerHeading, answerLabel, answerStatus, answerHasActions, resendTitle, isOpen, isOther, isDoneOnly, questionState, questionText, repeatsTitle, underTitle, TASK_DONE, type Question, deferredNow } from "../shared/questions";
 import { ago } from "../shared/attention";
 import { RETRYING_DETAIL, deliveryStatus, receiptNote } from "../shared/queue";
 import { mootNote, sentence } from "../shared/errors";
@@ -61,7 +62,8 @@ import { Field } from "./field";
 import { STABLE_GUTTER } from "./scroll-gutter";
 import { hoverTitle } from "./hover-title";
 
-const who = (w: Pick<ListWorkspace, "mainAgentId">, agentId: string | null) => !agentId || agentId === w.mainAgentId ? "the main agent" : "a root session";
+/** Who asked, or who an answer goes to, in a card's own lines. */
+export const who = (w: Pick<ListWorkspace, "id" | "mainAgentId">, agentId: string | null) => w.id === ASSISTANT_KEY ? "the Assistant" : !agentId || agentId === w.mainAgentId ? "the main agent" : "a root session";
 
 /**
  * What the agent is doing while the question is open, in the developer's terms. `pending` is required, so every
@@ -399,7 +401,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   const noteWithin = useHoverWithin();
   const [more2, setMore2] = useState(false);
   const known = useAskPrs(w, q.links).changes;
-  const shown = useMemo(() => questionText(q.question, q.links ?? [], titled && repeatsTitle(q.question, q.title), known), [q.question, q.links, q.title, titled, known]);
+  const shown = useMemo(() => questionText(titled ? underTitle(q.question, q.title) : q.question, q.links ?? [], false, known), [q.question, q.links, q.title, titled, known]);
   // A disabled Send says why when hovered (desktop) or pressed (one-question-block): no hint line under the buttons.
   const sendWhy = !open || doneOnly ? null : img.blocked ? img.blocked : img.reading ? STILL_READING : !answer ? other ? "Write your answer first, then Send." : "Pick an option first, then Send." : null;
   const delivery = deliveryLine(w, q, now);

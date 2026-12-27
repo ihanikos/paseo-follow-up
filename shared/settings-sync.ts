@@ -68,7 +68,7 @@ export const SETTING_SCOPE = {
   /** `reviewers.json` (shared/reviewers.ts). */
   reviewers: { version: "record", repos: "project", defaults: "yours", migratedAt: "record" },
   /** `dispatch.json` (shared/dispatch.ts): Dispatch's actions and rules; the records are data. */
-  dispatch: { version: "record", actions: "yours", rules: "project", bases: "project", noTeam: "yours", lastProjectId: "machine", records: "record" },
+  dispatch: { version: "record", actions: "yours", rules: "project", bases: "project", noTeam: "yours", lastProjectId: "machine", records: "record", refused: "record" },
   /** `updates.json` (server/updates.ts): the mode and channel follow the developer; each host installs on its own. */
   updates: { mode: "yours", channel: "yours", enable_whats_new: "yours", dismissed: "record", ready: "record", notes: "record", provenance: "record" },
   /** Settings of the jobs that run with the Assistant (invariant 478): saved to its host from any screen. */

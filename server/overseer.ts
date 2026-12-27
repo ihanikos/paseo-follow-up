@@ -178,7 +178,7 @@ export type OverseerDeps = {
     queue(host: { hostId: string; label: string }, agentId: string, text: string, by?: "developer"): Promise<{ id: string }>;
     /** start_workspace's `host` (dispatch-starts-on-the-chosen-host, invariant 505): the hosts, and the queue for another's. */
     record?(): FleetRecord | null;
-    queueDispatch?(host: { hostId: string; label: string }, input: NonNullable<OutboxItem["dispatch"]>, text: string): Promise<{ id: string }>;
+    queueDispatch?(host: { hostId: string; label: string }, input: NonNullable<OutboxItem["dispatch"]>, text: string, start?: OutboxItem["start"]): Promise<{ id: string }>;
   };
 };
 
@@ -752,7 +752,7 @@ export class Overseer {
   /** Set by the worker once New's dispatch exists: start_workspace then runs as `dispatch` with Create PR. */
   dispatcher: OverseerDispatch | null = null;
   /** The starts on its cards (server/held-plans.ts), set by the worker: confirm goes there first. */
-  held: Pick<HeldPlans, "confirm" | "onCard" | "presses" | "claim" | "begun" | "approvedOn"> | null = null;
+  held: Pick<HeldPlans, "confirm" | "onCard" | "presses" | "claim" | "begun" | "waits" | "approvedOn"> | null = null;
   /** A dry run's plan for a card's option (needs_you `approves`), or a refusal that says what to do. */
   frozenPlan(planId: string): FrozenPlan {
     const plan = this.plans.get(planId);
@@ -806,10 +806,10 @@ export class Overseer {
     return this.held.claim(start, presses);
   }
   /** `work`, on a claimed start; what was claimed is given back when it fails. */
-  private async claimed<T>(paseo: OverseerPaseo, start: AskedStart, work: () => Promise<T>): Promise<T> {
+  private async claimed<T>(paseo: OverseerPaseo, start: AskedStart, work: () => Promise<T>, /** Another host's: it waits for that one, and its end says what became of it. */ host?: string): Promise<T> {
     const giveBack = await this.claimStart(paseo, start);
     const out = await work().catch(async error => { await giveBack?.().catch(() => undefined); throw error; });
-    if (giveBack) await this.held!.begun(start.id);
+    if (giveBack) { if (host) this.held!.waits(start.id, host); else await this.held!.begun(start.id); }
     return out;
   }
 
@@ -944,8 +944,9 @@ export class Overseer {
     const planId = blockers.length ? null : randomUUID();
     if (planId) this.plans.set(planId, { expiresAt: this.now() + 10 * 60_000, run: async () => {
       const title = clipText((input.title ?? (keys.length > 1 ? keys.join(", ") : input.source)).replace(/\s+/g, " ").trim(), 200);
-      const item = await this.claimed(paseo, { id: unrecorded(planId), keys, projectId: projectHere, branch: null, title: input.title ?? titleFor(parseSource(input.source)), ask }, () => this.d.fleet!.queueDispatch!(target, input, title));
-      return { queued: true, id: item.id, host: target.label, note: `Queued for ${target.label}: it starts there the next time the app is open with both hosts online. Tell the developer in one line.` };
+      const start = { id: unrecorded(planId), keys: [...keys], projectId: projectHere, title: input.title ?? titleFor(parseSource(input.source)) };
+      const item = await this.claimed(paseo, { ...start, branch: null, ask }, () => this.d.fleet!.queueDispatch!(target, input, title, start), target.label);
+      return { queued: true, id: item.id, host: target.label, note: `Queued for ${target.label}: it starts there the next time the app is open with both hosts online. Tell the developer in one line. A notice tells you if it doesn't start.` };
     } });
     const plan = { host: target.label, title: input.title ?? null, project: input.projectId ?? null, base: input.base ?? null, note: `Starts on ${target.label}; its own Dispatch picks the project, branch and agent there.` };
     return { dryRun: true, planId, plan, blockers, next: planId ? `Call start_workspace with confirm=true and planId=${planId}. Then tell the developer in one line.` : "Blocked; resolve the blockers first." };

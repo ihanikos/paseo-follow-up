@@ -321,15 +321,13 @@ test("a press whose start was cut off before it was recorded counts again after 
   assert.equal((await dry(f, "ACME-12")).planId, null);
 });
 
-test("a restart right after a start was queued for another host never frees the press, and says that nobody knows", async t => {
+test("the worker stops after another host took a start and before that is written: the press stays used, and nobody knows", async t => {
   const f = await heldFixture(t);
   await press(f, "ACME-12");
   const there = async () => f.plan({ linear_keys: ["ACME-12"], host: "laptop" });
-  const plan = (await there()).planId!;
-  // The worker dies between the queue and the word that it began.
-  (f.parts.held as unknown as { begun: unknown }).begun = () => new Promise(() => undefined);
-  void f.confirm(plan);
-  while (!f.queued.length) await new Promise(done => setImmediate(done));
+  await f.confirm((await there()).planId!);
+  f.parts.fleet.onEnd = async () => undefined;
+  await f.parts.fleet.ack([f.parts.fleet.outbox()[0]!.id]);
   await f.restart(); await f.settle();
   assert.equal((await there()).planId, null, "the press is used");
   assert.equal((await dry(f, "ACME-12")).planId, null, "here too");
@@ -345,9 +343,10 @@ test("that a start on another host began is written later when it can't be writt
   await press(f, "ACME-12");
   const plan = (await f.plan({ linear_keys: ["ACME-12"], host: "laptop" })).planId!;
   const store = f.parts.store as unknown as { mutateWorkspace: (...a: unknown[]) => Promise<unknown> }, was = store.mutateWorkspace.bind(store);
-  let fails = 2;
-  store.mutateWorkspace = (...a) => f.queued.length && fails-- > 0 ? Promise.reject(new Error("disk full")) : was(...a);
   await f.confirm(plan);
+  let fails = 2;
+  store.mutateWorkspace = (...a) => fails-- > 0 ? Promise.reject(new Error("disk full")) : was(...a);
+  await f.parts.fleet.ack([f.parts.fleet.outbox()[0]!.id]);
   await until(async () => !(await f.question("Q1")).used?.some(u => u.open));
   assert.deepEqual((await f.question("Q1")).used?.map(u => !!u.open), [false]);
   await f.restart(); await f.settle();
