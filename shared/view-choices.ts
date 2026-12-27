@@ -21,8 +21,8 @@ export const VIEW_CHOICES = {
   prs_view: (v: unknown): v is "list" | "stats" | "issues" => v === "list" || v === "stats" || v === "issues",
   /** The Pull requests page's Group by stack: `stack` joins each stack's PRs inside their sections (shared/pr-stacks.ts, invariant 1101). Absent: the flat list. */
   prs_group: (v: unknown): v is "stack" => v === "stack",
-  /** Paseo's own sidebar while the Pull requests page is open: `hidden` closes it and opens it again on leaving (client/paseo-sidebar.ts, wide web and desktop only). Absent: left alone. */
-  prs_sidebar: (v: unknown): v is "hidden" => v === "hidden",
+  /** Paseo's own sidebar while the Pull requests page is open: `hidden` closes it and opens it again on leaving (client/paseo-sidebar.ts, wide web and desktop only), `shown` leaves it alone. Absent: hidden (since 2.12). */
+  prs_sidebar: (v: unknown): v is "hidden" | "shown" => v === "hidden" || v === "shown",
   /** Files' All view picked (`all`), over the list or tree in Display `prs_files_view` (shared/file-tree.ts). Absent: that one. */
   prs_files: (v: unknown): v is "all" => v === "all",
   /** Files' All view in one column (`one`) where two sides fit. Absent: side by side when there is room (client/pr-files-all.tsx). */
@@ -54,6 +54,7 @@ export function viewChoice(values: { view_choices?: unknown } | null | undefined
 
 /**
  * The saved choices with `patch` merged in: a null or empty value forgets that choice (back to the page's default).
+ * Forgetting `prs_sidebar` saves its default by name, so a copy without it is never news of a change (`keepSidebarShown`).
  * Throws on a key or value no page knows, naming the key (set_display's refusal).
  */
 export function mergeViewChoices(saved: unknown, patch: Record<string, unknown>): ViewChoices {
@@ -61,11 +62,22 @@ export function mergeViewChoices(saved: unknown, patch: Record<string, unknown>)
   for (const k of VIEW_CHOICE_KEYS) { const v = viewChoice({ view_choices: saved }, k); if (v !== undefined) out[k] = v; }
   for (const [k, v] of Object.entries(patch)) {
     if (!(k in VIEW_CHOICES)) throw new Error(`view_choices: unknown choice ${k}. It takes ${VIEW_CHOICE_KEYS.join(", ")}.`);
-    if (v === null || v === undefined || v === "") { delete out[k]; continue; }
+    if (v === null || v === undefined || v === "") { if (k === "prs_sidebar" && out[k]) out[k] = "hidden"; else delete out[k]; continue; }
     if (!VIEW_CHOICES[k as ViewChoiceKey](v)) throw new Error(`view_choices: ${k} can't be ${JSON.stringify(v)}.`);
     out[k] = v as string;
   }
   return out;
+}
+
+/**
+ * Another host's choices as they are kept here, or null to take them as they came. 2.11 knows `prs_sidebar` only as
+ * `hidden`: it keeps a `shown` it is given, and drops it with the next choice made there. So a copy without the choice
+ * never undoes a `shown` saved here (invariant 1301).
+ */
+export function keepSidebarShown(here: unknown, incoming: unknown): Record<string, unknown> | null {
+  if (viewChoice({ view_choices: here }, "prs_sidebar") !== "shown") return null;
+  const theirs = incoming && typeof incoming === "object" ? incoming as Record<string, unknown> : {};
+  return theirs.prs_sidebar ? null : { ...theirs, prs_sidebar: "shown" };
 }
 
 /**

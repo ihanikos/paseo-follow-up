@@ -68,7 +68,6 @@ import { agentCommandSchema, COMMAND_SOURCES } from "./agent-commands";
 import { REVIEW_ACTIONS, archiveReviewSettingSchema, archiveReviewViewSchema } from "./archive-review";
 import { FIELD_VALUE_MAX, alertSchema, attentionSetInput, attentionSetOutput } from "./alerts";
 import { GITHUB_REPO, prKeySchema, repoSchema } from "./forge";
-import { wakeSettingsSchema } from "./task-wakes";
 import { landedSettingsSchema } from "./landed-closes";
 import { AVATARS_PER_READ, avatarKeySchema } from "./avatars";
 import { decisionRecordSchema, decisionSchema, triageViewSchema } from "./issue-triage";
@@ -585,14 +584,13 @@ export const overseerRestartRpc = defineRpc({ name: "follow.overseer-restart", i
 /** Settings -> Agents. `catalog` asks for Paseo's provider list (cached ten minutes; `fresh` re-reads it). */
 export const agentSettingsRpc = defineRpc({ name: "follow.agent-settings", input: lazySchema(() => z.object({ catalog: z.boolean().optional(), fresh: z.boolean().optional() })), output: agentSettingsViewSchema });
 /**
- * A role's saved entry, or the load threshold (`agent_messages_per_hour`, null for the default), or a stopped task's
- * wakes (`task_wakes`: dry_run and the thresholds, merged onto what is saved; null for every default), or landed work
- * closing itself (`landed_closes`: dry_run, settle_hours, release_sources, merged the same way), a request with no task
+ * A role's saved entry, or the load threshold (`agent_messages_per_hour`, null for the default), or landed work
+ * closing itself (`landed_closes`: dry_run, settle_hours, release_sources, merged onto what is saved; null for every default), a request with no task
  * (`turn_dispositions`: dry_run; false says the line to the agent), or task updates heard together (`task_updates`:
  * dry_run; false says them), or several.
  */
-export const setAgentSettingRpc = defineRpc({ name: "follow.set-agent-setting", input: lazySchema(() => z.strictObject({ role: z.enum(AGENT_ROLES).optional(), entry: savedRoleSchema.nullable().optional(), agent_messages_per_hour: agentMessagesPerHourSchema.nullable().optional(), task_wakes: wakeSettingsSchema.nullable().optional(), landed_closes: landedSettingsSchema.nullable().optional(), turn_dispositions: turnDispositionSettingsSchema.nullable().optional(), task_updates: taskUpdateSettingsSchema.nullable().optional() })
-  .refine(i => i.role ? i.entry !== undefined : i.entry === undefined && (i.agent_messages_per_hour !== undefined || i.task_wakes !== undefined || i.landed_closes !== undefined || i.turn_dispositions !== undefined || i.task_updates !== undefined), { message: "Give role with entry, agent_messages_per_hour, task_wakes, landed_closes, turn_dispositions, or task_updates." })), output: agentSettingsViewSchema });
+export const setAgentSettingRpc = defineRpc({ name: "follow.set-agent-setting", input: lazySchema(() => z.strictObject({ role: z.enum(AGENT_ROLES).optional(), entry: savedRoleSchema.nullable().optional(), agent_messages_per_hour: agentMessagesPerHourSchema.nullable().optional(), landed_closes: landedSettingsSchema.nullable().optional(), turn_dispositions: turnDispositionSettingsSchema.nullable().optional(), task_updates: taskUpdateSettingsSchema.nullable().optional() })
+  .refine(i => i.role ? i.entry !== undefined : i.entry === undefined && (i.agent_messages_per_hour !== undefined || i.landed_closes !== undefined || i.turn_dispositions !== undefined || i.task_updates !== undefined), { message: "Give role with entry, agent_messages_per_hour, landed_closes, turn_dispositions, or task_updates." })), output: agentSettingsViewSchema });
 /** Settings -> Agents -> Let long commands run in the background (1.4.0-beta.24). Applies to sessions opened afterwards. */
 export const setWaitRpc = defineRpc({ name: "follow.set-wait", input: lazySchema(() => z.strictObject({ enable_wait: z.boolean() })), output: agentSettingsViewSchema });
 /**

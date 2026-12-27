@@ -2,7 +2,8 @@
    Files' All view (the view choice `prs_files: all`, `client/pr-files-all.tsx`) puts every diff under the last, with the file tree
    held beside them when there is room. List stays the default. Only rows near the screen are drawn; the rest is boxes
    of the height those rows will have (`shared/diff-rows.ts`), so the number of files and lines never reaches the page.
-   A diff that lands above the reader never moves what they read, and a jump lands on its file. The view costs GitHub
+   A diff that lands above the reader never moves what they read, and a jump lands on its file. The view
+   alone holds that place: the browser's own scroll anchoring is off in it, since both correcting one landing slid a jump. The view costs GitHub
    what opening one file does: patches come a dozen at a time from the one REST page the worker keeps (invariant 331),
    and asks at the same time share that read. Nothing scrolls sideways (invariant 155). The view, one or two columns and
    the whole width are kept (invariant 500), All never as a value of Display `prs_files_view`: 2.11 refuses the whole

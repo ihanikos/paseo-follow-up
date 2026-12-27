@@ -86,7 +86,7 @@ const EXEMPT: Record<string, string> = {
   "server/report-issue/session.ts": "the kit's default reports file store (vendored from paseo-plugin-kit), which Follow-up never builds: server/report-send.ts passes its own JsonFileStore for reports.json",
   "server/replied-open.ts": "the reply and open-ask notes (invariants 280, 995): a few ids for one agent, written when a card asks or the developer's free text leaves it open, deleted once none is",
   "server/client-drops.ts": "an append-only capped log of client drop reports (invariant 266); it holds no collection in memory to copy",
-  "server/task-wakes.ts": "task-wakes.json (a-stopped-task-wakes-its-owner, invariant 982): one small record per stopped task and the last hour's wake times, planned whole by a pure function at most once a minute and written only when it changed; no mutation copies a collection",
+  "server/stop-clock.ts": "task-wakes.json: one small record per task nothing moves, built whole by a pure function at most once a minute and written only when it changed; no mutation copies a collection",
   "server/agent-hooks.ts": "the provider's settings.json/hooks.json, written on install and lease renewals only",
   "server/agent-settings.ts": "Settings → Agents (a few hundred bytes), written on the developer's change",
   "server/background-agents.ts": "a list of background agent ids, written when one appears",

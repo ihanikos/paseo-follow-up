@@ -311,22 +311,23 @@ only of what that try left open.
 
 How it works: [workspaces.md](workspaces.md#tasks-obligations), A repair goes to the PR's own agent.
 
-## What stopped, and what only waits
+## Why a stopped task wakes nobody
 
-Added 2026-12-22, from reading the first planned wakes for stopped tasks one by one. About one in ten was right, a few
-came minutes before the agent went on by itself, and the rest were false: over half of those repeated the same list, a
-third were about an open PR somebody else had to merge, and the others waited for a date or for another task named only
-in the evidence.
+Decided by the developer 2026-12-27 (invariant 1411). For a week Follow-up planned a message to the agent nearest a task nothing moved, and to one whose
+helper went idle without a word, in a dry run that only logged them. Every planned one was read against what happened
+next, twice. It is gone, never having sent one.
 
-- **So a task that waits isn't stopped,** and a list is said once per stop. Against the same log this keeps every right
-  wake and drops nearly nine in ten false ones.
-- **Agents without a task are covered.** Every check started from a task, so an agent on none could die unheard. The
-  agent that started it hears once. In a replay of three days of real timings, that was about 13 messages a day over
-  all agents.
-- **What brings an agent back is never guessed.** Paseo says whether it waits on a job, an agent or a watched PR.
-- **It stays a dry run** until a day of the new log has been read the same way.
+- **Too few were right.** About one in ten at first; after the first fixes, none in a whole day. Nearly all the tasks were
+  waiting for something no fact says: a deploy, the next release, another agent's review.
+- **Better rules didn't get there.** Replayed over both readings with every known cause fixed, about a third of the
+  messages would have been right, and some of the right ones were lost. The same facts (merged, no deploy check) meant
+  "stuck" on one day and "waiting for the release" on another.
+- **It didn't catch the real ones.** Read the other way round, a handful of tasks really did stand still in those days,
+  and the rule would have caught none: their main agent was gone, or they waited for a deploy that was never seen.
+- **What stays costs no turn.** A task's row says since when nothing moves it, and the main agent gets the list of such
+  tasks at the end of a turn it was in anyway.
 
-How it works: [workspaces.md](workspaces.md#tasks-obligations), When nothing moves a task, its owner hears it.
+How the list works: [workspaces.md](workspaces.md#tasks-obligations), One list of tasks nothing moves.
 
 ## How to run agents
 

@@ -31,8 +31,8 @@ export function ChangeCounts({ c, f }: { c: Theme["colors"]; f: PrFile }) {
  * page ground and on an added or removed line's tint. Punctuation and plain text keep the foreground.
  */
 export const SYNTAX = {
-  light: { k: "#cf222e", s: "#0a3069", c: "#6e7781", n: "#0550ae", t: "#953800", f: "#8250df", a: "#0550ae", m: "#116329" },
-  dark: { k: "#ff7b72", s: "#a5d6ff", c: "#8b949e", n: "#79c0ff", t: "#ffa657", f: "#d2a8ff", a: "#79c0ff", m: "#7ee787" },
+  light: { k: "#cf222e", s: "#0a3069", c: "#57606a", n: "#0550ae", t: "#953800", f: "#6639ba", a: "#0550ae", m: "#116329" },
+  dark: { k: "#ff7b72", s: "#a5d6ff", c: "#a3acb6", n: "#79c0ff", t: "#ffa657", f: "#d2a8ff", a: "#79c0ff", m: "#7ee787" },
 } as const;
 export type Paint = (from: number, to: number) => ReactNode;
 const CODE_FONT = { fontFamily: MONO, fontSize: 12, lineHeight: 18 };

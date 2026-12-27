@@ -5,10 +5,9 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { howToText, loadLine } from "../shared/agent-text.mjs";
 import { NOT_A_STOP } from "../shared/landed-closes";
-import type { AgentRow } from "../shared/quiet-agents";
 import { featureById } from "../shared/features.mjs";
 import { AgentHooks } from "../server/agent-hooks";
-import { HowTo } from "../server/how-to";
+import { HowTo, type AgentRow } from "../server/how-to";
 import { scopeWriter } from "../server/scopes";
 import { tempDir, trackPersistence } from "./support/store-temp-dir";
 import { hookEnv } from "./support/hook-env";
@@ -18,7 +17,7 @@ import { pr, workspace } from "./fixtures";
  * the-how-to-comes-once: a main agent that runs a second agent hears how to run agents, once, and only what is true of
  * its setup. It replaces the two size tips, which counted tasks. Every name is invented.
  */
-const row = (id: string, parentAgentId: string | null, live = true, patch: Partial<AgentRow> = {}): AgentRow => ({ id, title: id, parentAgentId, workspaceId: "kiln", archived: false, live, waits: false, jobs: 0, held: false, failed: false, ...patch });
+const row = (id: string, parentAgentId: string | null, live = true, patch: Partial<AgentRow> = {}): AgentRow => ({ id, parentAgentId, archived: false, live, ...patch });
 const kiln = () => workspace({ id: "kiln", mainAgentId: "lead", prs: [], obligations: [] });
 
 async function rig(t: import("node:test").TestContext) {
@@ -28,7 +27,7 @@ async function rig(t: import("node:test").TestContext) {
   let writes: Promise<unknown> = Promise.resolve();
   trackPersistence(dir, { flush: async () => { await writes; } }); // the last one lands before the folder goes
   const snapshot = async () => ({ version: 1, workspaces: [s.w] }) as never;
-  const make = () => new HowTo(dir, { snapshot, rows: async () => s.rows, on: async () => s.on, facts: () => ({ updates: s.updates, links: s.links }), changed: () => { writes = writes.then(async () => write(await snapshot())); } });
+  const make = () => new HowTo(dir, { snapshot, rows: () => s.rows, on: async () => s.on, facts: () => ({ updates: s.updates, links: s.links }), changed: () => { writes = writes.then(async () => write(await snapshot())); } });
   let howTo = make();
   const write = scopeWriter(dir, { agent: () => undefined as never, summary: () => null, howTo: w => howTo.text(w) });
   await write(await snapshot());
