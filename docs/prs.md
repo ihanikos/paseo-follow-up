@@ -1265,6 +1265,15 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   when a workspace links that issue (`issue` on the row, from linked.json, no read of Linear); the words its branches
   share ("kai/web-totals" for kai/web-totals-1 and kai/web-totals-2, `sharedPrefix`); any other words its titles share;
   the bottom open PR's title without its key and commit kind (`plainTitle`). The rows keep their own titles. An issue key's letters never name a stack: a key is taken out whole, whatever its separator.
+  **In words** (invariant 1438, `server/stack-names.ts`, `shared/stack-ai-name.ts`): with Summaries on, one background
+  job on Summaries' agent names every stack that has no answer yet, from its PR titles and nothing else. It comes right after a name an agent registered in plain words, and before everything else
+  above; a registered slug ("acme-120-new-logo") also gives way to the words the titles share. The shared key goes in
+  front of it as of any name: the job gets the titles without their keys and is told so. A stack whose shared words are a
+  name by themselves (`sharedName`) isn't asked about. The worker asks after its own 10-minute read, never because the page
+  opened: the page shows the name it works out, and the model's takes its place on a later read. Kept in
+  stack-names.json until the stack gets a new title (PRs merged from the bottom keep it); at most 40 calls a day, inside the hourly budget, and an hour's
+  wait after a failed call. `checkStackName` refuses a name that is too long, quoted, a branch, a copied title, holds a
+  key or number no title has, or shares no word with the titles; that stack then keeps the page's own name.
 - **Copy stack** (the copy icon on a stack's quiet line in a section and on the pane's stack rail): Graphite's pasteable stack, one `[#N title](url) \`+a/-d\`` line per
   PR, head first as the rail draws it (`stackCopy`, `refOf`, so GitLab reads `!N`; `prUrl`; a title's `[`, `]`,
   backticks and backslashes escaped; the counts left out when unknown), with the same list as links in `text/html`

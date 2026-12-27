@@ -2948,6 +2948,9 @@ export default function contribute(host: PluginServerContext) {
     if (b.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(b.hostname)) return undefined;
     return ((url: string | URL | Request, init?: RequestInit) => { const u = new URL(String(url)); return fetch(`${base.replace(/\/$/, "")}/_signed/${u.hostname}${u.pathname}`, init); }) as typeof fetch;
   };
+  // Stack names in words (server/stack-names.ts): the page reads its file; the one call runs on the warm loop below.
+  let stackNamesMade: Promise<import("./server/stack-names").StackNames> | null = null;
+  const stackNames = () => stackNamesMade ??= import("./server/stack-names").then(({ StackNames, StackNamesStore }) => new StackNames({ store: new StackNamesStore(directory), jobs: aiJobs, role: () => agentSettings.role("about"), enabled: summariesOn }));
   const prInbox = () => prInboxMade ??= import("./server/pr-inbox").then(({ PrInbox }) => prInboxKept = new PrInbox({
     dir: directory, api: githubApi(), repoApi: githubApi(), on: () => gate("prs:read"), fetchImage: harnessImages(),
     // Unsent review comments (invariant 385): read only once the page reads, from the drafts file.
@@ -2978,6 +2981,7 @@ export default function contribute(host: PluginServerContext) {
     workspaceOf: async key => (await store.snapshot()).workspaces.find(w => w.enable_tracking && !w.archived && w.prs.some(p => p.key === key))?.id ?? null,
     workspaceTitle: async id => (await store.snapshot()).workspaces.find(w => w.id === id)?.title ?? null,
     // The stack's name on the page (invariant 1003): only a name an agent registered, never discovery's branch default.
+    stackTitles: async prs => (await stackNames()).of(prs),
     stackNameOf: async (id, key) => { const p = (await store.snapshot()).workspaces.find(w => w.id === id)?.prs.find(x => samePrKey(x.key, key)); return p && !p.discoveredFromSubmission ? p.stack : null; },
     // Send fix (invariant 397): the tracked PR's queued repair, and the send Send now and send_repairs make.
     repairOf: async (workspaceId, key) => { const w = (await store.snapshot()).workspaces.find(x => x.id === workspaceId); return w ? repairOf(w, key) : null; },
@@ -3053,7 +3057,7 @@ export default function contribute(host: PluginServerContext) {
   let prsWarmTimer: ReturnType<typeof setTimeout> | null = null;
   const warmPrs = async () => {
     if (!oneHost()) { /* the Assistant's host keeps the PR page warm (invariant 478) */ }
-    else if (!stopped && !loadError && governor.allowsBackground() && await gate("prs:read")) await jobRuns().track("open-prs", async () => (await prInbox()).warm(), () => Date.now() + PRS_WARM_MS).catch(() => undefined);
+    else if (!stopped && !loadError && governor.allowsBackground() && await gate("prs:read")) await jobRuns().track("open-prs", async () => { const box = await prInbox(); await box.warm(); await (await stackNames()).run(box.lastPrs()).catch(() => undefined); }, () => Date.now() + PRS_WARM_MS).catch(() => undefined);
     else if (!governor.allowsBackground()) jobRuns().hold("open-prs", "memory", Date.now() + PRS_WARM_MS);
     if (!stopped) prsWarmTimer = setTimeout(() => void warmPrs(), PRS_WARM_MS);
   };

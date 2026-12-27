@@ -338,6 +338,8 @@ export type PrInboxDeps = {
   workspaceTitle?: (workspaceId: string) => Promise<string | null>;
   /** The stack name an agent registered for a PR in that workspace (not a discovered default): the stack's name (invariant 1003). */
   stackNameOf?: (workspaceId: string, key: string) => Promise<string | null>;
+  /** The names in words its stacks have, by PR key (server/stack-names.ts): a file read, never a model call. */
+  stackTitles?: (prs: readonly InboxPr[]) => Promise<ReadonlyMap<string, string>>;
   /** The feature's switch: off reads nothing (invariant 242, 328). */
   on: () => boolean | Promise<boolean>;
   /** Runs one action on a chain (base first): the workspace's own path for a tracked PR, else PrActions.inboxAct. */
@@ -805,6 +807,7 @@ export class PrInbox {
     const reviews = await this.reviewCounts();
     const rows = await this.withQueues(await this.withRepairs(v.prs));
     const whom = await this.whom();
+    const titles = await this.d.stackTitles?.(rows).catch(() => null);
     const known = await this.knownMerged(rows);
     // A row merged from this page stays where it was clicked, reading "Merged" (its outcome), until a search asked after
     // the click lands: moved to its new section at once, the rows under it would jump up as the developer looks.
@@ -814,7 +817,7 @@ export class PrInbox {
     // Nothing waits past here: the outcomes and the reply's place in the order are one moment's. Except when a newer
     // search landed meanwhile: this reply keeps the place it started at, so one built on that search is never dropped for it.
     const turn = c && this.cache?.ask !== c.ask ? started : ++this.replies;
-    return { ...v, prs: nameStacks(prs), outcomes: Object.fromEntries(this.outcomes), turn: { [this.boot]: turn }, ...whom, ...Object.keys(reviews).length ? { reviews } : {} };
+    return { ...v, prs: nameStacks(prs, titles), outcomes: Object.fromEntries(this.outcomes), turn: { [this.boot]: turn }, ...whom, ...Object.keys(reviews).length ? { reviews } : {} };
   }
   private learnMerged(prs: readonly InboxPr[]) { for (const p of prs) if (p.state === "MERGED") this.merged.set(mergedKey(prKeyOf(p.repo, p.number)), p.mergedAt ?? this.now()); }
   private keepMerged(prs: InboxPr[], also?: ReadonlyMap<string, number>): InboxPr[] {
