@@ -297,7 +297,7 @@ it answers itself, bigger work goes to a new workspace.
   dropped, and what else goes to the new agent stands whole in the card's background (refused over 4,000 characters,
   never cut).
   - **The press.** `developerAnswer` records the answer and marks the picked option's plans `due` in one write; the
-    other options' plans go. `HeldPlans.run` then reads Dispatch's preview again. Same agent, nothing that blocks it,
+    other options' plans are used up. `HeldPlans.run` then reads Dispatch's preview again. Same agent, nothing that blocks it,
     no issue that got a workspace since: it dispatches with the plan's id as the dispatch's id, so a second try is the
     same start. New commits on the base, or a reworded action, change nothing. The answer goes to the Assistant once
     the dispatch's record says how it ended ("What this press did: …").
@@ -308,12 +308,22 @@ it answers itself, bigger work goes to a new workspace.
     press stays due and is tried again; at the worker's start, `HeldPlans.open` picks up what was due.
   - **A press with a note or a picture** runs nothing by itself, whatever the note says. It approves exactly that plan:
     the Assistant reads the note, then confirms the plan by its id, and the note goes along. It runs and ends as a
-    bare press does: a failure gives the new card and a message, and the plan is never called started.
-  - **One piece of work, one start.** Every start the Assistant makes passes one place before it is recorded (Dispatch's
-    `claim`, `HeldPlans.claim`), in one write: a press for the same work that is on its way refuses it, and an open card
-    that offers nothing else is closed ("Started in chat."), or given back when the start is refused. The same work is
-    the same plan, one of its issues, or with no issue the same project with the same branch or name. A dry run that
-    equals a plan on an open card gives back that plan's id and names the card.
+    bare press does: a failure gives the new card and a message, and the plan is never called started. It can't be
+    confirmed before the answer reached the Assistant (delivery `sent`). While it waits (Paseo is away) the card says
+    why, and once it starts after a "waits" reply, a message says so.
+  - **One piece of work, one start.** Every start of a held plan and every start the Assistant makes passes one claim
+    (`claimIn`), in the write that makes it certain: the press itself, the confirm of a noted plan, or right before a
+    start in chat is recorded (Dispatch's `claim`). A start the developer makes in New is never claimed or refused.
+    - *Refused:* another start on its way that shares one issue is enough (with no issue: the same project and the same
+      branch or name). A plan whose card is closed, or that was passed over, never starts; the refusal says why.
+    - *Used up:* only what the start covers whole, on an open card, an approved one or a closed one. A card with
+      nothing left to start closes ("Started in chat.", "Started from Q4."); one that offers more stays, and its option
+      says what started and starts the rest.
+    - *Given back:* a start in chat that was refused, failed, or has no record after a restart gives back what it used
+      up (`plan.by`): the card opens again through `reopenAsk` with the reason on top, an approval stands again, and the
+      Assistant gets a message. A press that fails has its own new card instead.
+    - *The dry run* that equals a plan on an open or approved card gives back that plan's id and names the card. With no
+      issue it also names any other such card in the project, since reworded work can't be told apart by its text.
   - **A press never waits without a word.** When the starts can't be read or a run breaks, the card says why
     (`delivery.reason`), it is logged, and it is tried again on a timer.
   - **What isn't a press:** another agent's `answer_question`, `record_answer`, an answer quoted in chat, a brief's

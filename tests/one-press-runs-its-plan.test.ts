@@ -17,8 +17,8 @@ type F = Awaited<ReturnType<typeof heldFixture>>;
 /** A card whose option A starts ACME-12 (and the rest), and the plan's id. */
 async function asked(f: F, keys = ["ACME-12"], more: Record<string, unknown> = {}) {
   const dry = await f.plan({ linear_keys: keys, project: "acme/app", ...more });
-  const id = await f.card(`What should happen with ${keys.join(" and ")}?`, [{ label: "Yes", approves: [dry.askPlanId!] }, SKIP]);
-  return { id, planId: dry.askPlanId! };
+  const id = await f.card(`What should happen with ${keys.join(" and ")}?`, [{ label: "Yes", approves: [(dry.askPlanId ?? dry.planId)!] }, SKIP]);
+  return { id, planId: (dry.askPlanId ?? dry.planId)! };
 }
 const state = async (f: F, id: string) => plansOf(await f.question(id)).map(p => p.state);
 
@@ -296,8 +296,8 @@ test("the plan goes with its own option only: another pick, Skip, and Something 
   for (const [choice, words] of [["B", undefined], ["other", "let me think"]] as const) {
     const one = await asked(f, ["ACME-30"]);
     await f.press(one.id, choice, words); await f.settle();
-    assert.equal((await f.question(one.id)).plans, undefined);
-    await assert.rejects(f.confirm(one.planId));
+    assert.deepEqual(await state(f, one.id), ["spent"]);
+    await assert.rejects(f.confirm(one.planId), /This plan was used/);
   }
   assert.equal(f.made.length, 1);
 });
@@ -437,7 +437,7 @@ test("a press on its way: another plan for the same work is refused", async t =>
   f.world.up = false;
   await f.press(id); await f.held.settled();
   f.world.up = true;
-  await assert.rejects(f.confirm(other.planId!), new RegExp(`pressed ${id}`));
+  await assert.rejects(f.confirm(other.planId!), /starting already/);
   await f.settle();
   assert.equal(f.made.length, 1);
 });
@@ -511,4 +511,244 @@ test("while it can't be read who the Assistant is, no agent's start goes through
   assert.equal(f.made.length, 0);
   await dispatch.dispatch(start); await dispatch.settle();
   assert.equal(f.made.length, 1);
+});
+
+// ---------- every start passes the claim, whatever became of its card ----------
+
+const GO = "yes, start a new workspace for it", TASK = "Give the export a refunds column.";
+/** The same work planned again in other words: another plan. */
+const again = (f: F, more: Record<string, unknown> = {}) => f.plan({ task: `${TASK} Test it.`, title: "Refunds column", project: "acme/app", ...more });
+
+test("a plan approved with a note is used up by a start in chat for the same work, planned before the press or after", async t => {
+  for (const early of [true, false]) {
+    const f = await heldFixture(t);
+    const { id, planId } = await askedWork(f);
+    f.typed(GO);
+    const before = early ? await again(f) : null;
+    await f.press(id, "A", "use the small fixture"); await f.settle();
+    f.typed(GO);
+    const other = before ?? await again(f);
+    await f.confirm(other.planId!); await f.settle();
+    await assert.rejects(f.confirm(planId), /This plan was used: "Refunds column" was started in chat\./);
+    assert.equal(f.made.length, 1);
+  }
+});
+
+test("the same dry run again after a note gives back the approved plan, and says whose approval it has", async t => {
+  const f = await heldFixture(t);
+  const { id, planId } = await askedWork(f);
+  await f.press(id, "A", "use the small fixture"); await f.settle();
+  const dry = await f.plan({ task: TASK, title: "Refunds column", project: "acme/app" });
+  assert.deepEqual([dry.planId, dry.blockers], [planId, []]);
+  assert.match(dry.next, new RegExp(`approved this on ${id}`));
+  await f.confirm(planId); await f.settle();
+  assert.equal(f.made.length, 1);
+  assert.match(f.made[0]!.prompt, /use the small fixture/);
+});
+
+test("a start in chat that fails gives the card back, says why, and tells the Assistant", async t => {
+  for (const own of [true, false]) {
+    const f = await heldFixture(t);
+    const { id, planId } = await askedWork(f);
+    f.typed(GO);
+    const start = own ? planId : (await again(f)).planId!;
+    f.world.creating = () => { throw new Error("no space left"); };
+    await f.confirm(start); await f.settle();
+    f.world.creating = null;
+    const card = await f.question(id);
+    assert.equal(card.closed, null);
+    assert.match(card.question, /^The start in chat failed: no space left/);
+    assert.match(card.options[0]!.label, /^Start 1 workspace/);
+    assert.deepEqual(f.asked.map(q => q.id), [id]);
+    assert.equal(f.noticed.length, 1);
+    assert.match(f.noticed[0]!, new RegExp(`^Follow-up notice: "Refunds column" didn't start: no space left.*${id} is open again`));
+    assert.notEqual(plansOf(card)[0]!.id, planId);
+    await f.press(id); await f.settle();
+    assert.equal(f.made.length, 1);
+  }
+});
+
+test("a start in chat that fails gives an approval back too", async t => {
+  const f = await heldFixture(t);
+  const { id, planId } = await askedWork(f);
+  await f.press(id, "A", "use the small fixture"); await f.settle();
+  f.typed(GO);
+  const other = await again(f);
+  f.world.creating = () => { throw new Error("no space left"); };
+  await f.confirm(other.planId!); await f.settle();
+  f.world.creating = null;
+  assert.deepEqual(await f.states(id), ["approved"]);
+  assert.match(f.noticed[0]!, new RegExp(`approval on ${id} still stands.*${planId}`));
+  await f.confirm(planId); await f.settle();
+  assert.equal(f.made.length, 1);
+});
+
+test("killed between the claim and the record: the card is back after the restart", async t => {
+  const f = await heldFixture(t);
+  const { id, planId } = await askedWork(f);
+  f.typed(GO);
+  const reached = f.held.stallNext();
+  void f.confirm(planId).catch(() => undefined); await reached;
+  assert.equal((await f.question(id)).closed?.reason, "Started in chat.");
+  await f.parts.store.flush();
+  // Only the files matter now: the stuck start can't be waited for.
+  (f.parts.dispatch as unknown as { d: { store: { mutate: unknown } } }).d.store.mutate = async () => undefined;
+  await f.restart(); await f.settle();
+  const card = await f.question(id);
+  assert.equal(card.closed, null);
+  assert.match(card.question, /^The start in chat failed: Follow-up restarted/);
+  assert.equal(f.noticed.length, 1);
+  await f.press(id); await f.settle();
+  assert.equal(f.made.length, 1);
+});
+
+test("a start in chat that worked is final: a restart brings no card back", async t => {
+  const f = await heldFixture(t);
+  const { id, planId } = await askedWork(f);
+  f.typed(GO);
+  await f.confirm(planId); await f.settle();
+  assert.equal(plansOf(await f.question(id)).some(p => p.by), false, "nothing is left to settle");
+  await f.restart(); await f.settle();
+  assert.equal((await f.question(id)).closed?.reason, "Started in chat.");
+  assert.deepEqual(f.noticed, []);
+});
+
+test("reworded work without an issue: the dry run names the card that may hold it already", async t => {
+  const f = await heldFixture(t);
+  const { id, planId } = await askedWork(f);
+  const other = await f.plan({ task: "Add refunds to the export.", title: "Add refunds to export", project: "acme/app" });
+  assert.match(other.next, new RegExp(`${id} .*Refunds column.*${planId}.*same work`));
+  const keyed = await f.plan({ linear_keys: ["ACME-12"], project: "acme/app" });
+  assert.doesNotMatch(keyed.next, new RegExp(planId), "an issue is told apart by its key");
+  await f.press(id, "A", "use the small fixture"); await f.settle();
+  assert.match((await f.plan({ task: "Add refunds to the export.", title: "Add refunds to export", project: "acme/app" })).next, new RegExp(planId), "an approved one too");
+  await f.confirm(planId); await f.settle();
+  assert.doesNotMatch((await f.plan({ task: "Add refunds to the export.", title: "Add refunds to export", project: "acme/app" })).next, new RegExp(planId));
+});
+
+test("two cards for the same work: the first press closes the other, and pressing both starts it once", async t => {
+  for (const args of [{ task: TASK, title: "Refunds column" }, { linear_keys: ["ACME-12"] }]) {
+    const f = await heldFixture(t);
+    const a = await f.plan({ ...args, project: "acme/app" }), first = await f.card("Start on the refunds column?", [{ label: "Yes", approves: [a.askPlanId!] }, SKIP]);
+    const b = await f.plan({ ...args, task: "Give the export a refunds column. Test it.", project: "acme/app" }), second = await f.card("Something is ready to go. Shall it begin?", [{ label: "Yes", approves: [b.askPlanId!] }, SKIP]);
+    assert.notEqual(first, second);
+    const both = await Promise.allSettled([f.press(first), f.press(second)]); await f.settle();
+    assert.deepEqual(both.map(r => r.status), ["fulfilled", "rejected"]);
+    assert.match(String((both[1] as PromiseRejectedResult).reason), new RegExp(`Started from ${first}\\.`));
+    assert.equal(f.made.length, 1);
+  }
+});
+
+test("a card made while a press for the same work waits: its press starts nothing and says so", async t => {
+  const f = await heldFixture(t);
+  const first = await asked(f);
+  f.world.up = false;
+  await f.press(first.id); await f.held.settled();
+  f.world.up = true; f.parts.held.stop();
+  const dry = await f.plan({ linear_keys: ["ACME-12"], project: "acme/app", task: "Start with the parser." });
+  const second = await f.card("The parser is ready to go. Shall it begin?", [{ label: "Yes", approves: [dry.askPlanId!] }, SKIP]);
+  await f.press(second);
+  assert.deepEqual(await f.states(second), ["spent"]);
+  await f.restart(); await f.settle();
+  assert.equal(f.made.length, 1);
+  assert.ok(f.told().some(m => /ACME-12 is starting already, from Q1\./.test(m)));
+});
+
+test("two presses that share one issue don't both start: the second gets a card with the reason", async t => {
+  const f = await heldFixture(t);
+  const a = await asked(f, ["ACME-12"]), dry = await f.plan({ linear_keys: ["ACME-12", "ACME-14"], project: "acme/app" });
+  const b = { id: await f.card("The parser is ready to go. Shall it begin?", [{ label: "Yes", approves: [dry.askPlanId!] }, SKIP]) };
+  let go = () => {}; f.world.creating = () => new Promise<void>(done => { go = done; });
+  await f.press(a.id); await f.press(b.id);
+  while ((await f.questions()).length < 3) await new Promise(done => setImmediate(done));
+  assert.match((await f.questions()).at(-1)!.question, /ACME-12 is starting already\./);
+  f.world.creating = null; go(); await f.settle();
+  assert.equal(f.made.length, 1);
+});
+
+test("a plan whose card is closed is never started, and the refusal says what became of the card", async t => {
+  const f = await heldFixture(t);
+  const { id, planId } = await askedWork(f);
+  f.typed(GO);
+  await f.confirm((await again(f)).planId!); await f.settle();
+  await assert.rejects(f.confirm(planId), /was started in chat/);
+  const b = await asked(f, ["ACME-14"]);
+  f.typed("start ACME-14 in a new workspace");
+  await f.parts.store.mutateWorkspace(ASSISTANT_KEY, w => { withdrawQuestion(w, f.parts.assistant, b.id, "Not needed.", NOW); });
+  await assert.rejects(f.confirm(b.planId), new RegExp(`Nothing started: ${b.id}.*closed: Not needed\\.`));
+  const c = await asked(f, ["ACME-16"]);
+  await f.press(c.id, "B"); await f.settle();
+  f.typed("start ACME-16 in a new workspace");
+  await assert.rejects(f.confirm(c.planId), /something else was picked/);
+  assert.equal(f.made.length, 1);
+  assert.equal((await f.question(id)).closed?.reason, "Started in chat.");
+});
+
+test("a card stays while it offers more than what started, and its press starts only the rest", async t => {
+  const f = await heldFixture(t);
+  const x = await f.plan({ linear_keys: ["ACME-12"], project: "acme/app" }), y = await f.plan({ linear_keys: ["ACME-14"], project: "acme/app" });
+  const id = await f.card("Start both?", [{ label: "Yes", approves: [x.askPlanId!, y.askPlanId!] }, SKIP]);
+  f.typed("start ACME-12 in a new workspace");
+  await f.confirm(x.askPlanId!); await f.settle();
+  const q = await f.question(id);
+  assert.equal(q.closed, null);
+  assert.equal(q.options[0]!.label, "Start 1 workspace in acme/app: ACME-14");
+  assert.match(q.options[0]!.consequence!, /^ACME-12 was started in chat\. /);
+  await f.press(id); await f.settle();
+  assert.equal(f.made.length, 2);
+  assert.match(f.told().at(-1)!, /ACME-12 was started in chat\. started ACME-14/);
+});
+
+test("one of a plan's issues started in chat: the card stays, and its press goes the usual way", async t => {
+  const f = await heldFixture(t);
+  const { id } = await asked(f, ["ACME-12", "ACME-14"]);
+  f.typed("start ACME-12 in a new workspace");
+  const one = await f.plan({ linear_keys: ["ACME-12"], project: "acme/app" });
+  await f.confirm(one.planId!); await f.settle();
+  assert.equal((await f.question(id)).closed, null);
+  f.world.issues["ACME-12"] = "ACME-12 Title of ACME-12";
+  await f.press(id); await f.settle();
+  assert.equal(f.made.length, 1);
+  assert.match((await f.questions()).at(-1)!.question, /ACME-12 has the workspace/);
+});
+
+test("an option whose start happened says so while the card's other option still starts work", async t => {
+  const f = await heldFixture(t);
+  const x = await f.plan({ linear_keys: ["ACME-12"], project: "acme/app" }), y = await f.plan({ linear_keys: ["ACME-14"], project: "acme/app" });
+  const id = await f.card("Which one first?", [{ label: "One", approves: [x.askPlanId!] }, { label: "Other", approves: [y.askPlanId!] }]);
+  f.typed("start ACME-12 in a new workspace");
+  await f.confirm(x.askPlanId!); await f.settle();
+  assert.deepEqual((await f.question(id)).options.map(o => o.label), ["Already started: ACME-12", "Start 1 workspace in acme/app: ACME-14"]);
+});
+
+test("a note that hasn't reached the Assistant yet: the plan can't be confirmed over it", async t => {
+  const f = await heldFixture(t);
+  const { id, planId } = await askedWork(f);
+  f.typed(GO);
+  await f.press(id, "A", "not now, hold off");
+  await assert.rejects(f.confirm(planId), /hasn't reached you yet/);
+  await f.settle();
+  assert.equal(f.made.length, 0);
+  assert.match(f.told().at(-1)!, /not now, hold off/);
+});
+
+test("a noted plan that waits shows why on the card, and its later start is told by message, after a restart too", async t => {
+  for (const cut of [false, true]) {
+    const f = await heldFixture(t);
+    const { id, planId } = await askedWork(f);
+    await f.press(id, "A", "use the small fixture"); await f.settle();
+    const before = f.told().length;
+    f.world.up = false;
+    assert.equal((await f.confirm(planId) as unknown as { started: boolean }).started, false);
+    const d = (await f.question(id)).answer!.delivery;
+    assert.equal(d.state, "queued"); assert.match(d.reason!, /nothing started yet/);
+    if (cut) await f.restart();
+    f.world.up = true;
+    while (!f.made.length) await new Promise(done => setImmediate(done));
+    await f.settle();
+    assert.equal(f.made.length, 1);
+    assert.equal(f.told().length, before + 1);
+    assert.match(f.told().at(-1)!, /What this press did: started "Refunds column"/);
+    assert.equal((await f.question(id)).answer!.delivery.state, "sent");
+  }
 });

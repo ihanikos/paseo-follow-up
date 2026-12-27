@@ -3772,6 +3772,7 @@ export default function contribute(host: PluginServerContext) {
   const heldPlans: HeldPlans = new HeldPlans({
     store, dispatch: dispatcher, handoffs: { started: h => handoffs?.started(h) ?? Promise.resolve() },
     send: questionId => engine.sendAnswer(ASSISTANT_KEY, questionId),
+    tell: text => { void overseer?.state().then(s => { if (s.agentId) enqueueMessage(s.agentId, text, randomUUID()); }).catch(() => undefined); },
     asked: questions => { void overseer?.state().then(s => s.agentId ? decisionsOpened(s.agentId, ASSISTANT_KEY, questions) : undefined).catch(() => undefined); },
     log: line => console.warn(`[follow-up] ${line}`),
   });
