@@ -3675,8 +3675,6 @@ export default function contribute(host: PluginServerContext) {
     return new Map([...holders].map(([key, h]) => [key, { ...h, projectId: projectOf.get(h.workspaceId) ?? null }]));
   };
   const dispatchStore = new DispatchStore(directory);
-  /** Whether the Assistant itself is starting this: its starts need the developer's word, and settle its own cards. */
-  const isAssistant = async (actor: Actor) => actor.kind === "agent" && !!overseer && (await overseer.state().catch(() => null))?.agentId === actor.agentId;
   const dispatcher = new DispatchService({
     featureGate: id => gate(id),
     store: dispatchStore,
@@ -3752,10 +3750,11 @@ export default function contribute(host: PluginServerContext) {
     } : null,
     // The Overseer's own dispatch needs the developer's ask or approval, as start_workspace always did.
     gate: async (actor, key, actionId) => {
-      if (!overseer || !api || !await isAssistant(actor)) return null;
+      if (!overseer || !await overseer.isAssistant(actor)) return null;
+      if (!api) throw new Error("Paseo can't be reached, so Follow-up can't check that the developer asked for this.");
       return overseer.newWorkspaceGate(api as unknown as OverseerPaseo, key, actionId === HANDOFF_ACTION);
     },
-    claim: async (actor, start) => await isAssistant(actor) ? heldPlans.claim(start) : null,
+    claim: async (actor, start) => await overseer?.isAssistant(actor) ? heldPlans.claim(start) : null,
     afterCreate: async (record, source) => {
       if (!record.workspaceId) return;
       const ref = source.kind === "linear" ? source.key : source.url;

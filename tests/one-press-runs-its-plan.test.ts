@@ -499,3 +499,16 @@ test("the starts can't be read when the worker starts: a press says why it waits
   assert.equal(f.made.length, 1);
   assert.equal(f.told().length, 1);
 });
+
+test("while it can't be read who the Assistant is, no agent's start goes through, with a reason; the developer's do", async t => {
+  const f = await heldFixture(t);
+  await f.losesAssistant();
+  const start = { source: "ACME-12", actionId: "pr", projectId: "p" }, dispatch = f.parts.dispatch;
+  const as = agentActor(f.parts.assistant, "Assistant");
+  assert.match((await dispatch.preview(start, as)).blockers.join(" "), /can't read who its Assistant is/);
+  await assert.rejects(dispatch.dispatch(start, as), /can't read who its Assistant is/);
+  await dispatch.settle();
+  assert.equal(f.made.length, 0);
+  await dispatch.dispatch(start); await dispatch.settle();
+  assert.equal(f.made.length, 1);
+});
