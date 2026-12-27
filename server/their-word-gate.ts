@@ -115,7 +115,9 @@ const POSTS = new Set<Verb>(["approve", "unapprove", "review", "request-changes"
 /** What a run's own answer says of each target: it went, it didn't, or nobody can tell. */
 function wentOf(out: unknown, act: Act): Map<string, "went" | "failed" | "unknown"> {
   const said = (state: unknown) => state === "failed" ? "failed" as const : state === "uncertain" || state === "running" ? "unknown" as const : "went" as const;
-  const o = (out ?? {}) as { state?: unknown; results?: unknown; refused?: unknown; outcomes?: unknown }, each = new Map<string, "went" | "failed" | "unknown">(), rows = (x: unknown) => (Array.isArray(x) ? x : []) as Record<string, unknown>[];
+  const o = (out ?? {}) as { filed?: unknown; alreadyFiled?: unknown; state?: unknown; results?: unknown; refused?: unknown; outcomes?: unknown }, each = new Map<string, "went" | "failed" | "unknown">(), rows = (x: unknown) => (Array.isArray(x) ? x : []) as Record<string, unknown>[];
+  // A report's answer: not filed, unless GitHub had it already.
+  if (o.filed === false && !o.alreadyFiled) return new Map(act.targets.map(t => [t.key, "failed"]));
   for (const r of rows(o.refused)) each.set(String(r.key).toLowerCase(), "failed");
   for (const r of rows(o.results)) each.set(String(r.key).toLowerCase(), said(r.state));
   for (const r of rows(o.outcomes)) each.set(String(r.workspaceId).toLowerCase(), r.outcome === "archived" ? "went" : "failed");
@@ -155,12 +157,12 @@ export class TheirWord {
     if (claimed.some(c => !c.by)) return this.refuse(caller, act, claimed);
     let out: unknown, answer: { is: unknown } | null = null;
     try { out = await work(is => { answer = { is }; }); } catch (error) {
-      // What was posted may be there all the same, so those words are never used twice.
-      if (!POSTS.has(act.verb)) await this.giveBack(covers, act).catch(() => undefined);
+      // What was posted may be there all the same, so those words are never used twice, unless it is known that nothing was.
+      if (!POSTS.has(act.verb) || (error as { posted?: unknown } | null)?.posted === false) await this.giveBack(covers, act).catch(() => undefined);
       throw error;
     }
     const went = wentOf(answer ? (answer as { is: unknown }).is : out, act), only = (as: string) => act.targets.map(t => t.key).filter(k => went.get(k) === as), failed = only("failed");
-    if (failed.length && !act.texts?.length) await this.giveBack(covers.filter(c => failed.includes(c.target.key)), act).catch(() => undefined);
+    if (failed.length && (!act.texts?.length || act.verb === "report")) await this.giveBack(covers.filter(c => failed.includes(c.target.key)), act).catch(() => undefined);
     await this.settle(act, only("went")).catch(() => undefined);
     return out;
   }

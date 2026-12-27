@@ -244,26 +244,31 @@ export function followUpReportConfig(d: FollowUpReportDeps): ReportPluginConfig 
 }
 
 /** `applies`: whether this caller's confirm is held. `run` posts it, or answers with why nothing was posted. */
-export type ReportGate = { applies(caller: string): Promise<boolean>; run(caller: string, report: { id: string; title: string; body: string; url: string }, post: () => Promise<Record<string, unknown>>): Promise<Record<string, unknown>> };
+export type ReportGate = { applies(caller: string): Promise<boolean>; run(caller: string, report: { id: string; title: string; body: string; url: string; /** How many pictures would become public with it. */ images: number }, post: () => Promise<Record<string, unknown>>): Promise<Record<string, unknown>> };
 /** How long a dry run is remembered: at least as long as the kit keeps its plan. */
 const SHOWN_MS = 60 * 60_000;
+/** The kit's own words for a confirm that certainly posted nothing. */
+const NOT_POSTED = /\bnothing was (?:filed|posted|delivered)\b|this plan expired or was already used/i;
 /** The kit's reporter with the gate around its confirm: what the dry run showed is what the gate is asked about. */
 export function gated(kit: Pick<Reporter, "run">, gate: ReportGate, now: () => number = Date.now): Pick<Reporter, "run"> {
   const shown = new Map<string, { at: number; report: Parameters<ReportGate["run"]>[1] }>();
+  const post = (caller: string, raw: unknown) => kit.run(caller, raw).catch((error: unknown) => { throw NOT_POSTED.test(error instanceof Error ? error.message : "") ? Object.assign(error as Error, { posted: false }) : error; });
   return {
     async run(caller, raw) {
-      const a = (raw ?? {}) as { confirm?: unknown; end?: unknown; planId?: unknown; kind?: ReportKind; fields?: { comment_on?: number } };
+      const a = (raw ?? {}) as { confirm?: unknown; end?: unknown; planId?: unknown; kind?: ReportKind; fields?: { comment_on?: number }; screenshot_consent?: unknown };
       if (a.confirm && !a.end && await gate.applies(caller)) {
         const seen = shown.get(String(a.planId ?? ""));
         if (!seen) throw new Error(`follow_${REPORT_TOOL}: this plan expired or was already used. Run the dry run again.`);
-        return gate.run(caller, seen.report, () => kit.run(caller, raw));
+        // The kit asks for the answer about its pictures first, so nobody's words are used up on that.
+        if (seen.report.images && a.screenshot_consent === undefined) return kit.run(caller, raw);
+        return gate.run(caller, { ...seen.report, images: a.screenshot_consent === true ? seen.report.images : 0 }, () => post(caller, raw));
       }
       const out = await kit.run(caller, raw);
       if (typeof out.planId === "string" && typeof out.body === "string") {
         for (const [id, s] of shown) if (cacheAge(now(), s.at) > SHOWN_MS) shown.delete(id);
         const mark = /\s*<!-- report:(\w+) -->\s*$/.exec(out.body), body = mark ? out.body.slice(0, mark.index) : out.body, on = a.fields?.comment_on;
         const title = typeof out.title === "string" ? out.title : String(out.action ?? "a comment");
-        shown.set(out.planId, { at: now(), report: { id: mark?.[1] ?? out.planId, title, body, url: on ? githubIssueUrl(REPORT_REPO, on) : newIssueUrl(REPORT_REPO, title, body, (out.labels as string[] | undefined) ?? []).url } });
+        shown.set(out.planId, { at: now(), report: { id: mark?.[1] ?? out.planId, title, body, url: on ? githubIssueUrl(REPORT_REPO, on) : newIssueUrl(REPORT_REPO, title, body, (out.labels as string[] | undefined) ?? []).url, images: (out.screenshots as { files?: unknown[] } | undefined)?.files?.length ?? 0 } });
       }
       return out;
     },

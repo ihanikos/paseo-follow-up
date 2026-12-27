@@ -326,3 +326,26 @@ test("a card says where a reply goes, and what goes along unseen", async t => {
   assert.match(one!.question, /src\/app\.ts, line 4/);
   assert.match(two!.question, /3 comments that wait on GitHub go along/);
 });
+
+test("a report that wasn't filed keeps their words and its card, and pictures are always a card", async t => {
+  const f = await world(t), act: Act = { verb: "report", targets: [{ kind: "report", key: "r1", name: "Empty row" }], texts: ["The row is empty."] };
+  f.w.chat = [{ user: "what is this?" }]; await f.run(act);
+  f.w.chat = [{ assistant: "Here it is:\n\n> The row is empty.\n\nShall I file the report?", turn: "t1" }, { user: "file the report" }];
+  await f.run(act, async () => ({ filed: false, reason: "No sign-in was found.", url: "https://example.com/new" }));
+  assert.equal((await f.cards()).filter(isOpen).length, 1);
+  const kit = { run: async (_: string, raw: unknown) => { const a = raw as { confirm?: boolean; planId?: string; screenshot_consent?: boolean };
+    if (!a.confirm) return { planId: "p1", title: "Empty row", labels: [], body: "The row is empty.\n<!-- report:r1 -->\n", screenshots: { files: ["/tmp/row.png"] } };
+    if (a.screenshot_consent === undefined) throw new Error("Ask whether the screenshot may become public.");
+    if (a.planId === "p1" && f.w.ran.length === 0) { f.w.ran.push("refused"); throw new Error("GitHub said no. Nothing was filed; the dry run can be run again."); }
+    f.w.ran.push("filed"); return { filed: true }; } };
+  const seen: number[] = [];
+  const reporter = gated(kit, { applies: c => f.deps.applies(c), run: async (c, r, post) => { seen.push(r.images); return await f.gate().run(c, { ...act, ...(r.images ? { unseen: "A picture goes along." } : {}) }, post) as Record<string, unknown>; } }, () => f.w.now);
+  await reporter.run(ME, { kind: "bug", fields: {} });
+  await assert.rejects(reporter.run(ME, { confirm: true, planId: "p1" }), /may become public/);
+  assert.deepEqual(seen, [], "nothing was asked of their words yet");
+  assert.match(String((await reporter.run(ME, { confirm: true, planId: "p1", screenshot_consent: true })).why), /A picture goes along/);
+  await assert.rejects(reporter.run(ME, { confirm: true, planId: "p1", screenshot_consent: false }), /Nothing was filed/);
+  assert.equal((await reporter.run(ME, { confirm: true, planId: "p1", screenshot_consent: false })).filed, true, "their words still count after a refusal");
+  assert.deepEqual([f.w.ran, seen], [["refused", "filed"], [1, 0, 0]]);
+  assert.equal((await f.cards()).filter(isOpen).length, 0);
+});

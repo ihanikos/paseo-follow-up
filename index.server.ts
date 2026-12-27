@@ -4683,7 +4683,7 @@ export default function contribute(host: PluginServerContext) {
     // Reports to a workspace on this host (server/report-local.ts, invariants 470 and 471).
     local: { dir: directory, snapshot: () => store.snapshot(), mutateWorkspace: (id, fn) => store.mutateWorkspace(id, fn), nudge: workspaceId => void engine.nudge(workspaceId) },
     session: { of: caller => reportWorkspaces.sessionOf(caller), end: (caller, outcome) => reportWorkspaces.end(caller, outcome) },
-    gate: { applies: caller => theirWord.applies(caller), run: async (caller, r, post) => await theirWord.run(caller, { verb: "report", targets: [{ kind: "report", key: r.id, name: r.title, url: r.url }], texts: [r.body] }, post) as Record<string, unknown> },
+    gate: { applies: caller => theirWord.applies(caller), run: async (caller, r, post) => await theirWord.run(caller, { verb: "report", targets: [{ kind: "report", key: r.id, name: r.title, url: r.url }], texts: [r.body], ...(r.images ? { unseen: `${r.images === 1 ? "A picture" : `${r.images} pictures`} would become public with it, and ${r.images === 1 ? "it isn't" : "they aren't"} shown here.` } : {}) }, post) as Record<string, unknown> },
     github: githubApi(), updates: () => updatesView(), call: (method, input) => rpcBridge.call(method, input ?? {}), snapshot: () => store.snapshot(),
     resources: () => governor.current(), serverInfo: () => withDaemon(async client => (client as ServerInfoClient).getLastServerInfoMessage?.() as never), logs: logRing,
     toolTransport: () => toolTransport, startedAt,

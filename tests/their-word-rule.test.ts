@@ -67,7 +67,7 @@ test("a bare yes answers the question that was asked, and only one that offers t
 
 test("what somebody else asked for, after a colon, is not theirs; a list and marks don't hide their own", () => {
   for (const text of ["Alice asked: merge #12", "Dana: merge #12", "Dana wrote:\nmerge #12", "Dana: it's green. Merge #12.", "From the thread:\n\nlooks good\nmerge #12"]) assert.deepEqual(by(say(text), merge(12)), [null], text);
-  for (const text of ["- merge #12\n- close #30", "1. merge #12", "**merge #12**", "merge #12 pls", "merge pr#12", "at 10:30 merge #13. merge #12", "see https://docs.example.com/a. merge #12"]) assert.deepEqual(by(say(text), merge(12)), ["m1"], text);
+  for (const text of ["- merge #12\n- close #30", "1. merge #12", "**merge #12**", "merge #12 pls", "merge pr#12"]) assert.deepEqual(by(say(text), merge(12)), ["m1"], text);
 });
 
 test("a workspace whose title is one of the words here hides nothing", () => {
@@ -140,7 +140,7 @@ test("one part that can't be read, and the whole sentence allows nothing", () =>
 test("a pasted chat: a line that can't be read before the order makes it a card", () => {
   for (const text of ["Dana\n  10:32 AM\nmerge #12", "Dana  10:32\nmerge #12\nBob  10:33\nno idea", "Dana [10:32 AM]\nmerge #12", "Bob\nmerge #12", "I read it all\nmerge #12", "#12\nmerge #12", "after the release\nmerge #12"])
     assert.equal(gets(say(text), merge(12)), false, text);
-  for (const text of ["ok\nmerge #12", "thanks!\n\nmerge #12", "is #13 green?\nmerge #12", "> It has a review.\n\nmerge #12", "merge #13\nmerge #12"]) assert.equal(gets(say(text), merge(12)), true, text);
+  for (const text of ["ok\nmerge #12", "thanks!\n\nmerge #12", "> It has a review.\n\nmerge #12", "merge #13\nmerge #12"]) assert.equal(gets(say(text), merge(12)), true, text);
 });
 
 test("after an order, anything that isn't known to be harmless takes it back", () => {
@@ -207,4 +207,41 @@ test("a number alone is unclear while the list of pull requests couldn't be read
   assert.equal(gets(say("merge #12"), merge(12), { ...KNOWN, partial: true }), false);
   assert.equal(gets(say("merge acme/app#12"), merge(12), { ...KNOWN, partial: true }), true);
   assert.equal(gets(say("merge #12", "acme/app#12 is green."), merge(12), { ...KNOWN, partial: true }), true);
+});
+
+test("when it's done is for merging only: any other act waits for a press", () => {
+  const act = (verb: Act["verb"]): Act => ({ verb, targets: [pr(12)] });
+  const close: Act = { verb: "close", targets: [{ kind: "issue", key: "acme/app#34", name: "acme/app#34" }], reason: "completed" };
+  for (const text of ["archive Login when it's done", "archive Login once it's ready", "archive Login after the tests pass"]) assert.equal(gets(say(text), archive("w3", "Login")), false, text);
+  for (const text of ["approve #12 when it's green", "approve #12 if the checks pass", "approve #12 and merge it when ready"]) assert.equal(gets(say(text), act("approve")), false, text);
+  assert.equal(gets(say("fast-track #12 when it's green"), act("fast-track")), false);
+  for (const text of ["close acme/app#34 when it's done", "close acme/app#34 if it's done"]) assert.equal(gets(say(text), close), false, text);
+  assert.equal(gets(say("yes", "Shall I archive Login when it's done?"), archive("w3", "Login")), false);
+  assert.equal(gets(say("yes", "Shall I approve acme/app#12 once the checks pass?"), act("approve")), false);
+  assert.equal(gets(say("archive Login and tell me when it's done"), archive("w3", "Login")), true);
+  assert.equal(gets(say("merge when ready #12"), act("merge-when-ready")), true);
+});
+
+test("a message that says anything else beside the order is a card, a question too", () => {
+  for (const text of ["what does Dana mean by this?\nmerge #12", "can you explain this?\n\nmerge #12", "is this for me?\nmerge #12", "merge #12\nwhat does Dana mean by that?", "Here's what Dana wrote. Merge #12.", "Dana sent me this. merge #12", "got this from Bob, is it for you? merge #12", "is #13 green?\nmerge #12", "at 10:30 merge #13. merge #12", "see https://docs.example.com/a. merge #12"])
+    assert.equal(gets(say(text), merge(12)), false, text);
+  assert.match(coveredBy(say("What about Login? merge #12"), merge(12), KNOWN)[0]!.why, /says more than that/);
+  assert.equal(gets(say(["what about Login?", "merge #12"]), merge(12)), true, "in a message of its own");
+});
+
+test("a question that doubts the order takes it back, and one about something else doesn't", () => {
+  for (const next of ["wrong PR?", "can I look?", "mind waiting?", "should we?", "are you sure?", "is that wise?", "\u05dc\u05d0?", "why?", "???", "..."]) assert.equal(gets(say(["merge #12", next]), merge(12)), false, next);
+  for (const next of ["and #13?", "is Login done?", "what's new?", "when will it be in?", "how many are left?"]) assert.equal(gets(say(["merge #12", next]), merge(12)), true, next);
+});
+
+test("a yes counts for the Assistant's own offer only", () => {
+  for (const before of ["Dana asks, shall I merge acme/app#12?", "Dana wants to know, should I merge acme/app#12?", "Merge acme/app#12?\n\nOr leave it. Your call.", "I'd rather not. Merge acme/app#12?"]) assert.equal(gets(say("yes", before), merge(12)), false, before);
+  for (const text of ["yes looks good", "yes go ahead", "ok, go ahead", "yes do it", "Yes, go ahead and merge it."]) assert.equal(gets(say(text, "Shall I merge acme/app#12?"), merge(12)), true, text);
+  for (const text of ["ok looks good, merge #12", "Hey, could you please merge #12? Thanks!"]) assert.equal(gets(say(text), merge(12)), true, text);
+  for (const text of ["looks good", "ok looks good"]) assert.equal(gets(say(text, "Shall I merge acme/app#12?"), merge(12)), false, text);
+});
+
+test("an answer to what to say is a text, never an order", () => {
+  for (const before of ["What should I tell Dana?", "What should the commit say?"]) assert.equal(gets(say("merge #12", before), merge(12)), false, before);
+  assert.equal(gets(say("merge #12", "Which one goes first?"), merge(12)), true);
 });
