@@ -14,7 +14,7 @@ import { z } from "zod";
 import { realPrError } from "./pr-error";
 import { PAGE } from "./paged";
 import { changeNoun, copyLinks, forgeOf, prKeyOf, type ChangeNoun, type Forge, refOf, prRef } from "./forge";
-import { baseMergedStatus } from "./pr-actions";
+import { baseMergedStatus, landedReview } from "./pr-actions";
 import { waitingOnWords } from "./pr-ownership";
 import { hasReviewers, reviewerConfig, reviewerConfigSchema, type ReviewerConfig } from "./reviewers";
 import { NO_PRESET, lastAskedSchema, presetWords, reviewerPreset, type LastAsked, type ReviewerPreset } from "./reviewer-preset";
@@ -90,6 +90,10 @@ export const inboxPrSchema = lazySchema(() => z.object({
   host: z.string().optional(),
   /** The stack name its agent registered (register_pr's `stack`): the stack's name on the page (invariant 1003). */
   stackName: z.string().max(120).optional(),
+  /** Its stack's one name, worked out by the worker over the whole stack (`nameStacks`, shared/stack-name.ts); absent off a stack. */
+  stackLabel: z.string().optional(),
+  /** The issue its branch names and that issue's title, when a workspace links it: a stack of one issue takes that title (`nameOfStack`). */
+  issue: z.object({ key: z.string(), title: z.string().max(200) }).optional(),
   /**
    * Its workspace has a repair queued about it (invariant 397): how many of the queued message's repairs are about this
    * PR. Send fix sends that message to the workspace's main agent, as Send now does.
@@ -293,7 +297,13 @@ export const prPatchSchema = lazySchema(() => z.object({ key: z.string(), path: 
   // Invariant 434: the worker's highlighting, one entry per drawn line (`patchLines`): its runs (`k6_1f4`, the kinds
   // in shared/highlight.ts) and its changed range (`start,length`, else ""). Absent: an older worker, or a language
   // Follow-up doesn't read; the client draws the line plain.
-  marks: z.array(z.string()).optional(), changed: z.array(z.string()).optional() }));
+  marks: z.array(z.string()).optional(), changed: z.array(z.string()).optional(),
+  // Asked for with others (`also`) and couldn't be read: why, so the rest still come.
+  error: z.string().optional() }));
+/** `also`: the other files the All view asked for in the same read; an older worker leaves it out and is asked again. */
+export const prPatchesSchema = lazySchema(() => prPatchSchema.extend({ also: z.array(prPatchSchema).optional() }));
+/** Files one patch read may answer: what is near a tall screen. */
+export const PATCHES_PER_READ = 12;
 export type PrPatch = z.infer<typeof prPatchSchema>;
 /** Lines of a patch the pane draws; the rest is a line saying how many, with the file on GitHub. */
 export const PATCH_LINES = 400;
@@ -388,6 +398,9 @@ export function stacksOf(prs: readonly InboxPr[]): Map<string, Stack> {
   return byPr;
 }
 
+/** A stack's name as the worker sent it; from a worker that sent none, its lowest PR's title. */
+export const stackLabel = (prs: readonly InboxPr[]): string => prs.find(p => p.stackLabel)?.stackLabel ?? prs[0]?.title ?? "";
+
 /**
  * GitHub gives no review decision to a PR based on another PR's branch, only to the one into the protected branch. So a
  * stacked PR takes the requirement of the branch its stack lands on (invariant 326): the stack's PR there needs or got an
@@ -401,12 +414,12 @@ export function landed(prs: readonly InboxPr[], logins: readonly string[]): Inbo
     if (!p.basePr || p.state !== "OPEN" || p.decision !== "none") return p;
     let root: InboxPr | undefined = p; const seen = new Set<InboxPr>();
     while (root?.basePr && !seen.has(root)) { seen.add(root); root = byKey.get(prKey({ repo: p.repo, number: root.basePr })); }
-    if (root?.decision === "none" && !root.basePr) return p;
     // The developer's own approval counts until they are asked again after a push (invariant 399).
     const mine = p.yourReview?.state === "approved" && (!p.requested || p.yourReview.at >= p.pushedAt);
     const approved = (mine || othersApproved(p, logins).length > 0) && !p.reviewers.some(r => r.state === "changes");
-    if (approved) return { ...p, decision: "approved" };
-    if (!root || root.basePr || root.decision !== "approved" && root.decision !== "required") return { ...p, decision: "unknown" };
+    const decision = landedReview(!root || root.basePr || root.decision === "unknown" ? null : root.decision, approved);
+    if (decision === "none") return p;
+    if (decision !== "required") return { ...p, decision };
     // GitHub calls it clean, for the merge into the branch below. It reads as a PR into the stack's branch does: blocked by its review.
     return { ...p, decision: "required", ...(p.mergeable === "clean" ? { mergeable: "blocked" as const, blockedBy: "Needs review" } : {}) };
   });
@@ -790,6 +803,14 @@ export function wideLayout(listWidth: number, mixed: boolean): { titleMax: numbe
   const roomy = listWidth >= ROOMY_LIST;
   return { titleMax: TITLE_MAX, names: roomy, repo: roomy && mixed };
 }
+/** A text's widest likely width at 12 px (px): a little over the real one, so what it says fits does. */
+const textWidth = (s: string) => [...s].reduce((n, ch) => n + (/[a-z0-9 .+\-\u2212]/.test(ch) && !/[mw]/.test(ch) ? 7.4 : 12), 0);
+/** The Reviewers cell with every drawn reviewer's first name whole (px): a disc, a gap and the name each, then "+N". */
+export const reviewersWidth = (names: readonly string[], more: number) => Math.ceil(names.reduce((n, x) => n + 24 + textWidth(x), 8 * Math.max(0, names.length - 1)) + (more ? 8 + textWidth(`+${more}`) : 0));
+/** What `n` reviewers take drawn as faces alone, three and then a whole "+N" (never less than the column's 72). */
+export const facesWidth = (n: number) => Math.ceil(Math.max(72, 23 * Math.min(3, n) + (n > 3 ? textWidth(`+${n - 3}`) : 0)));
+/** The Changes column: as wide as its longest "+6240 -3170", so it never breaks in two lines. */
+export const changesWidth = (prs: readonly Pick<InboxPr, "additions" | "deletions">[]) => Math.ceil(Math.max(72, ...prs.map(p => textWidth(`+${p.additions} −${p.deletions}`))));
 /**
  * Where a roomy row puts the width left past its title's cap (fu-406): before the action column, so the actions end at
  * the card's right padding and the row reads edge to edge; with no action column, before the row's ....
@@ -1313,7 +1334,7 @@ export function inboxForAgent(v: PrInboxView, now: number, query?: string) {
       prs: s.rows.slice(0, AGENT_ROWS).map(r => ({
         key: r.key, url: r.pr.url, ...(copyLinks(r.pr).github ? { graphiteUrl: copyLinks(r.pr).url } : {}), title: r.pr.title, author: r.pr.author.login, state: r.pr.state,
         word: r.word.text || null, status: statusGlyphs(r.pr, r.me).filter(g => !g.unknown).map(g => g.words),
-        ...(r.stack ? { stack: `${r.stack.at} of ${r.stack.of}` } : {}),
+        ...(r.stack ? { stack: `${r.stack.at} of ${r.stack.of}`, stackName: stackLabel(inbox.stacks.get(r.key)!.prs) } : {}),
         ...(r.pr.threads.total ? { threads: threadsWords(r.pr) } : {}),
         ...(r.pr.workspace ? { workspace: r.pr.workspace } : {}),
         ...(r.pr.workspaceTitle ? { workspaceTitle: r.pr.workspaceTitle } : {}),
@@ -1417,12 +1438,12 @@ export function fileName(path: string): { dir: string; name: string } {
   return i < 0 ? { dir: "", name: path } : { dir: path.slice(0, i + 1), name: path.slice(i + 1) };
 }
 export type PatchLine = { kind: "hunk" | "context" | "add" | "del" | "note"; text: string; old: number | null; new: number | null };
-/** A unified-diff patch as drawn lines, each with its old and new line numbers, cut at PATCH_LINES. */
-export function patchLines(patch: string): PatchLine[] {
+/** A unified-diff patch as drawn lines, each with its old and new line numbers, cut at `max` (PATCH_LINES; the All view asks for more). */
+export function patchLines(patch: string, max = PATCH_LINES): PatchLine[] {
   const out: PatchLine[] = [];
   let o = 0, n = 0;
   for (const raw of patch.split("\n")) {
-    if (out.length >= PATCH_LINES) break;
+    if (out.length >= max) break;
     const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
     if (hunk) { o = Number(hunk[1]); n = Number(hunk[2]); out.push({ kind: "hunk", text: raw, old: null, new: null }); continue; }
     const c = raw[0], text = raw.slice(1);

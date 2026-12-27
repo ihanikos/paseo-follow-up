@@ -120,7 +120,7 @@ logs each JSON body (`--input`) and upload (`--form`), answers raw bytes (`{"$fi
 
 A Forgejo repository is `owner/name`, the same shape as GitHub's, so a key can't say which forge it is on. Follow-up
 reads every `owner/name` PR on GitHub first; a PR GitHub couldn't read (an error and no complete status) is then asked
-about through the paseo-forgejo plugin, when it is installed (`server/forgejo.ts`, invariant 1004,
+about through the paseo-forgejo plugin, when it is installed (`server/forgejo.ts`, invariant 1893,
 `forgejo-reads-through-its-plugin`). The call is `callPlugin("paseo-forgejo", "forgejo.items.detail",
 { owner, repo, number, kind: "pull", force })`, `force` only on a Refresh. Its answer becomes an ordinary snapshot:
 state, URL, head, branches, mergeability as `conflict`, reviews as `reviewDecision` and `changesRequested`, and the
@@ -828,6 +828,9 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   lands on: when the stack's PR into that branch needs or got an approval, the ones above need one until somebody
   approved them, and read as blocked by it. When that PR isn't in what was read the review is `unknown`: a blank slot,
   "Waits on" the PR below it, and the Merge into that branch stays. Merge N stops at the first PR nobody approved.
+  A tracked PR has the same answer in its snapshot (`stackReview`, set after each read by `Github.withStackReviews` from
+  every PR known; both use `landedReview`), so Home, the panel, a merge plan, `list_prs` and an agent's wake wait for
+  "A missing approval" on a stacked PR nobody approved. Unknown is never offered on Home nor ready in `list_prs`, and never refuses a merge.
   An open draft sits in Drafts only, before every other rule (`placed`, invariant 485), so a draft with changes asked,
   open threads or auto-merge, a colleague's draft the developer reviewed, or a draft stacked on a ready base never
   shows in another section; a stack whose base is a draft sits in Drafts whole. Ready for review is the author's, so a
@@ -840,8 +843,8 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   (`pageColumns`: one template for the whole page, so each column sits at the same x in every section; a section with nothing in a column leaves it blank).
   One column header heads the page, held under the page header while the cards scroll, never one per card. A list
   past `ROOMY_LIST` (2560) spends its width on real columns (`wideLayout`): each reviewer's first name beside their
-  face, and a Repository column when the page mixes repositories (the second line then leaves the repository out);
-  what is left past the title's cap goes before the action (`slackBefore`; with no action column, before the ⋯), so every column sits beside its title and the actions end at the card's right padding, the row edge to edge. The columns are Reviewers, Status, Changes and Updated, then the action; a stack's place (1/3) and the review threads ("2 open", `threadsShort`, counted as the pane's Conversation counts them; "3 resolved" once none is open) are sparse, so they ride on the row's meta line after its word, as on a phone. The second line names the author only on someone else's PR (`rowSubLine`: the developer's own PRs leave their name out, so the repository stays readable), and a narrow row (pane open, phone) keeps a short repository name before the number when the page mixes repositories ("web#318", `compactRef`). On a phone a title takes up to two lines. The Status column's three glyphs are checks, review and
+  face (every name whole, else the row draws its faces alone, `reviewersWidth`; below that, faces and a whole "+N", `facesWidth`; the column takes free width for them), and a Repository column when the page mixes repositories (the second line then leaves the repository out);
+  what is left past the title's cap goes before the action (`slackBefore`; with no action column, before the ⋯), so every column sits beside its title and the actions end at the card's right padding, the row edge to edge. The columns are Reviewers, Status, Changes (as wide as its longest count, `changesWidth`, so it stays on one line) and Updated, then the action; a stack's place (1/3) and the review threads ("2 open", `threadsShort`, counted as the pane's Conversation counts them; "3 resolved" once none is open) are sparse, so they ride on the row's meta line after its word, as on a phone. The second line names the author only on someone else's PR (`rowSubLine`: the developer's own PRs leave their name out, so the repository stays readable), and a narrow row (pane open, phone) keeps a short repository name before the number when the page mixes repositories ("web#318", `compactRef`). On a phone a title takes up to two lines. The Status column's three glyphs are checks, review and
   mergeable, each with its words (`statusGlyphs`) as its hover tip and in the row's accessibility label; the pane's
   Status block says the same words (`paneFacts`), less what the pane's head says and the checks its Checks block (or folded Checks line) says. A review decision is said once, with who (`reviewWords`: "Changes requested by Dana", "Approved by Dana and Rin", "Review required from Kai"; the developer is "you", never their own name: "Needs your review", "Approved by you", the same in `pr_inbox`'s status), never again as a merge "Blocked" or on the reviewers line, which lists only the rest (`reviewersBesideWords`): the pane's Reviewers block and folded line keep the decision's own reviewers by name with no state word (`reviewerStateWord`), and every other state in full ("Changes requested"). A dot marks a PR updated since the developer last opened it
   (`pr-seen.json`, `follow.pr-seen`).
@@ -987,8 +990,23 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   `marks` (runs: `k6_1f4`) and `changed` (`start,length`), one per drawn line, so the client ships no grammar; an
   older worker's reply draws plain. The lexer is line by line with each side's state (a block comment or multi-line
   string opened in context colours the lines under it on both sides; a hunk resets it); lines over 1000 characters stay
-  plain. What GitHub and Graphite have that this view doesn't yet: expanding context between hunks (needs the file's
-  contents), split view, line comments and Viewed marks. `pr_patch` stays plain text for agents.
+  plain. What GitHub and Graphite have that this page doesn't yet: expanding context between hunks (needs the file's
+  contents), line comments and Viewed marks. `pr_patch` stays plain text for agents.
+- <a id="all-files"></a>**All: every diff in one scroll** (`all-files-read-in-one-scroll`, `client/pr-files-all.tsx`, `shared/diff-rows.ts`): the
+  switch's third choice (saved as the view choice `prs_files`; `set_display` takes `prs_files_view: "all"`), as Graphite's Files page reads; List stays the default. The diffs stand
+  under each other in the tree's order. From 860 px (`TREE_FROM`) the file tree stands beside them, held at the top left
+  with a scroll of its own; the file in view is marked in it and kept in sight, and a press goes to a file at once. Old
+  and new stand side by side from 780 px of diff (`SPLIT_FROM`), else in one column; a new or deleted file always takes the whole width in one column, never beside an empty half; a button picks one column anywhere
+  (`prs_diff`). A file's header stays at the top while its diff scrolls and folds it on a press. Filter files narrows the
+  tree and the diffs. Beside the list a 1440 window leaves one column without the tree, so a button gives Files the whole page and puts the list
+  aside (`prs_files_width`, kept); Esc gives the list back for that visit without changing the choice, and the next Esc closes the PR.
+  Only the rows near the screen are drawn (10 at a time, `CHUNK_ROWS`); the rest is boxes of the height those rows will
+  have, worked out from the text and the column width, and the view holds the reader's place when a diff above lands.
+  On the web a row is plain elements, not react-native-web's. Patches are read a dozen at a time (`also`,
+  `PATCHES_PER_READ`) from the one REST page the worker keeps, so the whole view costs GitHub what opening one file does.
+  The bar between hunks says how many unchanged lines are left out and isn't a button. The view draws anywhere
+  `Files` does: what it needs from its page (the held line's height, the whole width) comes through `FilesRoomContext`,
+  and `patchAllKey` is where a page that reads ahead puts a patch. In the phone app a file's header scrolls with its diff.
 - **One PR detail** (invariant 377, `one-pr-detail`): the description, conversation, files and facts are one component,
   `PrDetailBody` (`client/pr-detail.tsx`), drawn by the pane and by the workspace view's PR sheet
   (`client/pr-sheet.tsx`, Home, the panel, the pill and the brief open it). Each brings its own facts: the pane its
@@ -1229,8 +1247,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   `sortRows(…, blocks)`; ties fall to that PR's key, never the order the read came in). Off, Updated and Waiting
   longest already keep a stack whole the same way, and Title and Changes sort row by row. A block of two or more rows
   opens with one quiet line (`StackCaption`): the rail starts there and runs down through the block, the line names the
-  stack (`stackLabel`: the stack name its agent registered with register_pr, else the branch prefix its PRs share,
-  "kai/roles" for kai/roles-1 and kai/roles-2, else the bottom PR's title; the same name in the place's hover and the
+  stack (`nameStacks` in `shared/stack-name.ts`, below: the worker names it once and every PR of it carries `stackLabel`; the same name in the place's hover, `pr_inbox`'s `stackName` and the
   pane's Stack header), says where the stack's other PRs sit when some are in another section ("+1 in Returned to
   you", hover "#12 in Returned to you", `stackElsewhere`, `elsewhereCue`) and offers Copy stack. A stack with one PR
   in a section is a plain row with its place. The row's own Merge N still merges the ready run from the base. Every
@@ -1245,6 +1262,19 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   Returned to you or the lowest is a colleague's. A colleague's PR sits in its own section whatever its stack does: the ones that ask the
   developer's review under Needs your review, the ones they reviewed under Waiting for author, each part of the stack
   with its own line and where the rest is.
+- <a id="a-stacks-name"></a>**A stack's name** (invariant 1003, `shared/stack-name.ts`): what all its PRs have in common. The
+  issue key goes first ("ACME-120: Orchard map", `sharedKeys`): each key every title has, in the first title's order and
+  spelling (only the first when they are long together); titles without one take the issue every PR is linked to, else
+  the key every branch has ("kai/acme-120-map" gives ACME-120). A word and a number that is no issue isn't a key: known
+  ones ("SHA-256", "UTF-8", "phase-2", `NOT_KEY`), and in a title any not in capitals with only a space after it. Nothing in a branch tells an
+  issue from a counted part for certain, so its key with one digit ("kai/tiles-2-a") counts only when a title or a linked issue on
+  the page has the same letters; with two digits or more it always counts, so "kai/tiles-12-a" still gives TILES-12. A key only some PRs have is left out, and one the name
+  already says isn't added again. After it comes the first of these that says something: the name its agent registered
+  with register_pr; the words its titles share, when they are a name by themselves ("Brisk orchard 2" for "Brisk orchard
+  2 #18 - tiles" and "Brisk orchard 2 #19 - labels", `sharedName`); the title of the issue every open PR's branch names,
+  when a workspace links that issue (`issue` on the row, from linked.json, no read of Linear); the words its branches
+  share ("kai/web-totals" for kai/web-totals-1 and kai/web-totals-2, `sharedPrefix`); any other words its titles share;
+  the bottom open PR's title without its key and commit kind (`plainTitle`). The rows keep their own titles. An issue key's letters never name a stack: a key is taken out whole, whatever its separator.
 - **Copy stack** (the copy icon on a stack's quiet line in a section and on the pane's stack rail): Graphite's pasteable stack, one `[#N title](url) \`+a/-d\`` line per
   PR, head first as the rail draws it (`stackCopy`, `refOf`, so GitLab reads `!N`; `prUrl`; a title's `[`, `]`,
   backticks and backslashes escaped; the counts left out when unknown), with the same list as links in `text/html`

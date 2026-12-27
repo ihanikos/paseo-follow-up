@@ -14,7 +14,7 @@
  */
 import { refOf } from "./forge";
 import { english, type Tr } from "./i18n";
-import { SECTION_IDS, prKey, sortRows, type Inbox, type InboxPr, type Row, type Section } from "./pr-inbox";
+import { SECTION_IDS, prKey, sortRows, stackLabel, type Inbox, type InboxPr, type Row, type Section } from "./pr-inbox";
 
 /** The `prs_group` view choice's value that joins each stack's PRs inside their sections (absent: the flat list). */
 export const GROUP_STACK = "stack";
@@ -54,32 +54,6 @@ export function elsewhereCue(where: readonly { name: string; refs: readonly stri
 /** A stack's counts, beside the Stack section's name in a PR's pane: "3 open", or "3 open, 2 merged". */
 export function stackCounts(card: { open: number; merged: number }, t: Tr = english): string {
   return card.merged ? t("prs.stack.nameMerged", { open: card.open, merged: card.merged }) : t("prs.stack.name", { open: card.open });
-}
-
-/**
- * A stack's name (invariant 1003), the same on the card, the place's tooltip and the pane's Stack header: the name its
- * agent registered (register_pr's `stack`), else the branch prefix its PRs share ("kai/roles-1", "kai/roles-2" →
- * "kai/roles"), else the bottom open PR's title.
- */
-export function stackLabel(prs: readonly InboxPr[]): string {
-  const open = prs.filter(p => p.state === "OPEN");
-  const bottom = open[0] ?? prs[0];
-  const registered = (open.length ? open : prs).map(p => p.stackName?.trim()).find(Boolean);
-  if (registered) return registered;
-  const prefix = sharedPrefix(prs.map(p => p.headRef));
-  return prefix ?? bottom?.title ?? "";
-}
-
-/** The branch prefix every head shares, cut back to a word end ("kai/roles-1", "kai/roles-2" → "kai/roles"); null when too short to name anything. */
-export function sharedPrefix(refs: readonly string[]): string | null {
-  if (refs.length < 2) return null;
-  let p = refs[0]!;
-  for (const r of refs) { let i = 0; while (i < p.length && i < r.length && p[i] === r[i]) i++; p = p.slice(0, i); }
-  // A prefix that stops inside a word ("kai/ro" of "kai/roles" and "kai/route") names nothing: cut to the last separator.
-  if (refs.some(r => /[a-z]/i.test(r[p.length] ?? "")) && /[a-z]$/i.test(p)) p = p.replace(/[a-z]+$/i, "");
-  p = p.replace(/[-_/.\d]+$/, "");
-  // Too short, or only the owner's folder ("kai" of "kai/roles", "kai/seats"), names nothing.
-  return p.length >= 3 && !refs.every(r => r.startsWith(`${p}/`)) ? p : null;
 }
 
 /**

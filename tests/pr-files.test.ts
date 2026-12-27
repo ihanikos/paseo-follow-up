@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { tempDir, trackPersistence, fileTempDir } from "./support/store-temp-dir";
 import { checkedApi } from "./support/checked-graphql";
 import { PrInbox, detailQuery, type PrInboxDeps } from "../server/pr-inbox";
-import { filesForAgent, patchForAgent, patchLines, patchGutter, gutterDigits, hangingIndent, fileName, prDetailSchema, FILES_PAGE, PATCH_LINES, AGENT_PATCH_CHARS } from "../shared/pr-inbox";
+import { filesForAgent, patchForAgent, patchLines, patchGutter, gutterDigits, hangingIndent, fileName, prDetailSchema, prPatchesSchema, FILES_PAGE, PATCH_LINES, AGENT_PATCH_CHARS } from "../shared/pr-inbox";
 /** PrInbox saves under its data dir; never the working directory (invariant 498). */
 const DIR = fileTempDir("pr-files-");
 
@@ -105,6 +105,34 @@ test("pr-files-patches-read-on-open: a patch is read when its file opens, a page
   await inbox.detail(KEY);
   await inbox.patch(KEY, "src/webhooks/retry.ts");
   assert.equal(calls.filter(c => c.kind === "rest").length, 2, "a new head reads its patch again");
+});
+
+test("all-files-read-in-one-scroll: a dozen patches at once, asked twice at the same time, cost one REST page", async t => {
+  const dir = await tempDir(t, "pr-files-");
+  const calls: Call[] = [];
+  const many = Array.from({ length: 100 }, (_, i) => fileNode(`src/f${String(i).padStart(3, "0")}.ts`));
+  const inbox = trackPersistence(dir, new PrInbox(deps({ calls, files: many, pages: { 1: many.map(f => restFile(f.path, "@@ -1 +1 @@\n-a\n+b")) } })));
+  await inbox.detail(KEY);
+  const paths = many.map(f => f.path);
+  const [a, b] = await Promise.all([inbox.severalPatches(KEY, paths.slice(0, 12)), inbox.severalPatches(KEY, paths.slice(12, 24))]);
+  assert.deepEqual([a.path, ...a.also!.map(p => p.path)], paths.slice(0, 12));
+  assert.deepEqual([b.path, ...b.also!.map(p => p.path)], paths.slice(12, 24));
+  for (let i = 24; i < 100; i += 12) await inbox.severalPatches(KEY, paths.slice(i, i + 12));
+  assert.equal(calls.filter(c => c.kind === "rest").length, 1, "100 files' patches are one GitHub read");
+});
+
+test("all-files-read-in-one-scroll: a file a new push dropped fails alone, and the others asked with it come", async t => {
+  const dir = await tempDir(t, "pr-files-");
+  const inbox = trackPersistence(dir, new PrInbox(deps({ calls: [] })));
+  for (const paths of [["src/webhooks/gone.ts", "src/webhooks/retry.ts"], ["src/webhooks/retry.ts", "src/webhooks/gone.ts"]]) {
+    const got = await inbox.severalPatches(KEY, paths), all = [got, ...got.also];
+    assert.deepEqual(all.map(p => p.path), paths);
+    const [gone, retry] = [all.find(p => p.path.endsWith("gone.ts"))!, all.find(p => p.path.endsWith("retry.ts"))!];
+    assert.equal(retry.patch, PATCH); assert.equal(retry.error, undefined);
+    assert.equal(gone.patch, null); assert.match(gone.error!, /isn't in .* any more/);
+    assert.deepEqual(prPatchesSchema.parse(got), got, "the reply carries it to the page");
+  }
+  await assert.rejects(inbox.patch(KEY, "src/webhooks/gone.ts"), /any more/, "one file on its own still throws");
 });
 
 test("a file past the first hundred reads its own page", async t => {

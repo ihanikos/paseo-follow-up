@@ -206,6 +206,7 @@ test("pr-scale: prRefs and browserBatches", () => {
  * until someone decides which it is (invariant pr-scale-lists-batch-not-throw).
  */
 const FIXED_CAPS: Record<string, string> = {
+  "shared/contracts.ts:also:PATCHES_PER_READ - 1": "the other files one ask of the All view reads with the first (12 at most): a call's own input, the view asks again for the next",
   "shared/archive-verdicts.ts:evidence:200": "one verdict's evidence lines in the reviewer's verdicts.json (at most EVIDENCE_MAX are kept): a file read once a run, it doesn't grow with a workspace",
   "shared/secret-requests.ts:secrets:SECRETS_PER_ASK": "one request_secrets call's secrets (at most 8): what the agent asks at once, not a list that grows with a workspace",
   "shared/secret-requests.ts:requests:500": "secret-requests.json: at most 300 open (MAX_OPEN, a new ask past it is refused) plus the newest 200 settled (KEEP_SETTLED)",
