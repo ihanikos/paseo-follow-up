@@ -794,9 +794,9 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     - a turn end that already continues for something else (the Stop hook);
     - where no hook runs, its next Follow-up tool result, except updates newer than the running turn;
     - one message (queue kind `updates`), 10 minutes after the first unheard update with `wakeAt`, while it is idle. It
-      carries every unheard update. `wakeAt` is set only for work another agent handed over that is done, or stuck
-      (waiting or not started, with nothing named that moves it, `namedWake`); never for work still going, an agent's
-      own task or Follow-up's close.
+      carries every unheard update. `wakeAt` is set only for work another agent handed over that is done; never for
+      work still going or waiting (for a release, a review or its own check, which no fact says), an agent's own task or
+      Follow-up's close.
 
     An update during a turn the developer started waits for that turn's end like any other. Two receipts, each with one
     writer, say what was heard: the hook's `hook-state/updates-<workspace>.json` and the worker's

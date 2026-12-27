@@ -38,7 +38,7 @@ export class TaskUpdates {
   private running: Promise<void> | null = null;
   /** Messages sent to a main agent whose turn hasn't ended yet: until it does, one may turn out never to have run. */
   private sends = new Map<string, { item: string; workspaceId: string; keys: string[]; at: number; stopped?: number }[]>();
-  /** The updates each workspace had at the last pass. The hook's list is written after the store, so it can still name one that was just replaced: its claim stays for one more pass. */
+  /** The updates each workspace had at the last pass. The hook's list is written after the store, so it can still name one that was just replaced: its claim stays for one more pass, and through the first pass after a restart. */
   private listed = new Map<string, Set<string>>();
   /** Receipt changes, one at a time. */
   private tail: Promise<unknown> = Promise.resolve();
@@ -76,7 +76,7 @@ export class TaskUpdates {
       const claims = await this.change(w.id, c => {
         for (const [key, claim] of Object.entries(c.keys)) {
           // Heard and cleared, or a message that is gone without having been sent: not claimed any more.
-          if (!all.some(u => u.key === key) && !before?.has(key) || claim.item && !this.queue?.get(claim.item)) delete c.keys[key];
+          if (before && !all.some(u => u.key === key) && !before.has(key) || claim.item && !this.queue?.get(claim.item)) delete c.keys[key];
         }
       });
       // Another main agent now: the last one's turns say nothing about these any more.
