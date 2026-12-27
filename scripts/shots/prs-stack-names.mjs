@@ -2,6 +2,7 @@
 // issue key, a slug or nothing, grouped by stack; and, on the roomy list, rows with four reviewers and large counts.
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 
 /** The screenshot script's helpers and run state (scripts/screenshots.mjs `kit`), set before the scene runs. */
 let kit;
@@ -11,7 +12,7 @@ export default {
   review: true,
   traits: ["prs-api"],
   init: k => { kit = k; },
-  run: ({ shoot, call }) => stackNameShots({ shoot, call }),
+  run: ({ shoot, call, home }) => stackNameShots({ shoot, call, home }),
 };
 
 /** Invented stacks, base first: [branch, title]. */
@@ -28,6 +29,13 @@ export const STACKS = [
   [["kai/acme-815-roles", "Add a role for seasonal staff"], ["kai/acme-815-shifts", "Let seasonal staff see only their shifts"], ["kai/acme-815-invite", "Invite seasonal staff by phone number"]],
 ];
 
+/** What Haiku called each of STACKS, in that order (one call on 2026-12-27, server/stack-names.ts): the harness runs no model. */
+const GIVEN = ["Orchard map drawing and labels", "Harvest report filters kept in links", "Label print retries and offline queue", "Crate weights import and display", "Server-side checkout basket total",
+  "Picker search by name and season", "Grower SMS pickup alerts and opt-out", "Remove old weather widget", "Soil reading caching and staleness", "Seasonal staff role and phone invites"];
+/** The file the worker's job writes: each stack's name under the hash of its repository and titles (`stacksToName`). */
+const nameFile = () => ({ version: 1, daily: null, names: Object.fromEntries(STACKS.map((stack, i) => [
+  createHash("sha256").update(JSON.stringify(["example/app", stack.map(([, title]) => title).sort()])).digest("hex").slice(0, 24), { name: GIVEN[i], at: Date.now() }])) });
+
 const list = (open, { node }) => {
   const person = (login, name) => ({ __typename: "User", login, name });
   const four = [person("yasmine-h", "Yasmine Haddad"), person("yevgenia-p", "Yevgenia Park"), person("theodora-w", "Theodora West"), person("noor-h", "Noor Haddad")];
@@ -40,11 +48,12 @@ const list = (open, { node }) => {
 };
 
 /** Grouped at 1440, 1920 with Paseo's sidebar closed (a roomy list) and 2560 light, and 1920 dark, every section shown whole. Writes prs-stack-names.json: each stack line's words and box, and each Reviewers and Changes cell that is cut or wraps. */
-async function stackNameShots({ shoot: shootAny, call }) {
+async function stackNameShots({ shoot: shootAny, call, home }) {
   const { openHome, out, PRS_FIXTURE, scrollsSideways, log } = kit;
   const shoot = (name, vp, theme, drive) => shootAny(name, vp, theme, drive, { init: () => { try { localStorage.setItem("@paseo:plugin-execution-approval-bypass", "true"); } catch { /* none */ } } });
   const url = () => `${kit.ORIGIN.replace(/\/$/, "")}/h/${kit.SERVER_ID}/plugin/follow-up/surface/prs?param.n=${Date.now()}`;
   PRS_FIXTURE.edit = list;
+  await fs.writeFile(join(home, "plugin-data", "follow-up", "stack-names.json"), JSON.stringify(nameFile()));
   const view = await call("follow.pr-inbox", { fresh: true, wait: true });
   for (const p of view.prs ?? []) await call("follow.pr-seen", { key: `${p.repo}#${p.number}`, updatedAt: p.updatedAt });
   const results = [];

@@ -89,6 +89,8 @@ export const inboxPrSchema = lazySchema(() => z.object({
   host: z.string().optional(),
   /** The stack name its agent registered (register_pr's `stack`): the stack's name on the page (invariant 1003). */
   stackName: z.string().max(120).optional(),
+  /** The name in words a small model gave its stack (server/stack-names.ts), checked by the worker. */
+  stackTitle: z.string().max(60).optional(),
   /** The issue its branch names and that issue's title, when a workspace links it: a stack of one issue takes that title (`stackLabel`). */
   issue: z.object({ key: z.string(), title: z.string().max(200) }).optional(),
   /**

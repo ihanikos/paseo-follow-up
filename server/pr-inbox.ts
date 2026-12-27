@@ -327,6 +327,8 @@ export type PrInboxDeps = {
   workspaceTitle?: (workspaceId: string) => Promise<string | null>;
   /** The stack name an agent registered for a PR in that workspace (not a discovered default): the stack's name (invariant 1003). */
   stackNameOf?: (workspaceId: string, key: string) => Promise<string | null>;
+  /** The names in words its stacks have, by PR key (server/stack-names.ts): a file read, never a model call. */
+  stackTitles?: (prs: readonly InboxPr[]) => Promise<ReadonlyMap<string, string>>;
   /** The feature's switch: off reads nothing (invariant 242, 328). */
   on: () => boolean | Promise<boolean>;
   /** Runs one action on a chain (base first): the workspace's own path for a tracked PR, else PrActions.inboxAct. */
@@ -788,7 +790,7 @@ export class PrInbox {
     if (c) mergeAsked(ownAsked(c.prs, c.logins));
     const v = this.viewSync(c, await this.seen(), await this.sections());
     const reviews = await this.reviewCounts();
-    const rows = await this.withQueues(await this.withRepairs(v.prs));
+    const rows = await this.withQueues(await this.withRepairs(await this.withStackTitles(v.prs)));
     const whom = await this.whom();
     const known = await this.knownMerged(rows);
     // A row merged from this page stays where it was clicked, reading "Merged" (its outcome), until a search asked after
@@ -949,6 +951,10 @@ export class PrInbox {
       if (p.state === "MERGED") this.outcomes.set(k, { ...o, state: "submitted", result: "" });
       else if (inQueue(inboxQueueState(p, this.now()))) this.outcomes.set(k, { ...o, state: "submitted", result: "", queued: true });
     }
+  }
+  private async withStackTitles(prs: InboxPr[]): Promise<InboxPr[]> {
+    const names = await this.d.stackTitles?.(prs).catch(() => null);
+    return names?.size ? prs.map(p => { const stackTitle = names.get(prKeyOf(p.repo, p.number)); return stackTitle ? { ...p, stackTitle } : p; }) : prs;
   }
   private viewSync(c: Cache | null, seen: Record<string, number>, sections: PrSections): PrInboxView {
     // A queued batch's "running" stays until it settles, however long the queue (a-page-batch-replies-once-queued).

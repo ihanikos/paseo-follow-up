@@ -20,12 +20,19 @@ const KIND_WORD = new RegExp(`^(?:${KIND})$`, "i");
 const LINK_WORD = /^(?:an?|the|and|or|of|to|in|on|for|from|with|by|at|as|into|when|its?|[-\u2013\u2014:|,&+/]+)$/i;
 const isNumber = (s: string | undefined) => !!s && /^\d+$/.test(s);
 
-/** The stack's name: its agent's (register_pr's `stack`), else its issue's title, else its branches' shared words, else its titles' shared words, else the bottom open PR's title. */
+/** The name its agent registered (register_pr's `stack`), unless it is only an issue key. */
+export const registeredName = (prs: readonly InboxPr[]): string | undefined => prs.map(p => p.stackName?.trim()).find(n => n && !BARE_KEY.test(n));
+/** A branch-like name ("acme-120-new-logo"), which a name in words may replace; "Checkout" and "Roles rework" are words. */
+export const isSlug = (name: string) => !/\s/.test(name) && /[-_/]/.test(name);
+
+/** The stack's name: its agent's in plain words, else the model's (`stackTitle`), else its agent's slug, else its issue's title, else its branches' shared words, else its titles' shared words, else the bottom open PR's title. */
 export function stackLabel(prs: readonly InboxPr[]): string {
   const open = prs.filter(p => p.state === "OPEN");
   const live = open.length ? open : prs;
-  const registered = live.map(p => p.stackName?.trim()).find(n => n && !BARE_KEY.test(n));
-  if (registered) return registered;
+  const registered = registeredName(live);
+  const given = live.map(p => p.stackTitle).find(Boolean);
+  if (registered && !(given && isSlug(registered))) return registered;
+  if (given) return given;
   const issue = live[0]?.issue;
   if (issue && live.every(p => p.issue?.key === issue.key)) return issue.title;
   const titles = live.map(p => plainTitle(p.title));

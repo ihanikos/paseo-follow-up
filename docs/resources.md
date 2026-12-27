@@ -129,13 +129,13 @@ Tests: `tests/governor.test.ts`, `tests/incremental.test.ts`, `tests/list-cache.
 ## Model use: the usage record and the hourly budget
 
 Follow-up spends model tokens in two ways: its own jobs (`server/ai-jobs.ts`: Summaries, AI priority and its plan
-reader, Compass, Ask, Rename, a job agent on another provider) and the turns it starts in agents (an Auto-send repair,
+reader, Compass, Ask, Rename, stack names, a job agent on another provider) and the turns it starts in agents (an Auto-send repair,
 the Assistant, a recovery agent). Invariant 203 (`follow-up-model-use-is-bounded`) keeps both bounded and visible.
 
 - **One record.** Every such call is one row of `usage.jsonl` (`shared/usage-record.ts` `usageRowSchema`; written by
   `UsageRecord`, `server/usage-record.ts`; rolled to `usage.jsonl.1` past 2 MB). Fields: `v`, `at` (the call's start),
   `kind` (`job` or `agent-turn`), `name` (`about`, `rank`, `rank-reasons`, `rank-plan`, `compass-extract`, `ask-plan`,
-  `ask-items`, `rename`; `auto-send`, `overseer`, `recovery`, `stop-hook`), `trigger` (`background`, `schedule`, `open`,
+  `ask-items`, `rename`, `stack-names`; `auto-send`, `overseer`, `recovery`, `stop-hook`), `trigger` (`background`, `schedule`, `open`,
   `developer`, `agent`), `provider`, `model`, `workspaceId`, `ok`, `reason` (`ceiling`, `usage`, `timeout`…),
   `inputTokens` (cache reads and writes included), `cachedInputTokens`, `outputTokens`, `costUsd`, `durationMs`, and for
   jobs `promptChars`, `validationReason` and `refused`. Never a prompt, a reply, a name or a title. `readUsage(directory,
