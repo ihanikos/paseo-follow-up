@@ -1650,7 +1650,7 @@ function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, forge
   </View>;
   const rail = stack && stack.prs.length > 1 && !(session && stack.prs.every(p => session.has(prKey(p)))) ? <StackRail ctx={ctx} row={row} prs={stack.prs} compact={compact} onSwitch={onSwitch} /> : null;
   const anchorLine = description.detail && (description.detail.threads.length > 0 || description.detail.files.length > 0)
-    ? <AnchorLine ctx={ctx} detail={description.detail} active={active} onJump={jump} onHeight={h => { anchorH.current = h; setHeldH(h); }} /> : null;
+    ? <AnchorLine ctx={ctx} detail={description.detail} inCode={!!session} active={active} onJump={jump} onHeight={h => { anchorH.current = h; setHeldH(h); }} /> : null;
   const filesRoom = useMemo(() => ({ all: !!session, held: anchorLine ? heldH : 0, full: room?.full, setFull: room?.setFull, onScroll, scroller: scroll }), [!anchorLine, heldH, room?.full, room?.setFull, !session]);
   const body = <ScrollView ref={scroll as never} style={[STABLE_GUTTER, { flex: 1 }]} contentContainerStyle={{ paddingBottom: phone ? 24 : 48 }} stickyHeaderIndices={anchorLine ? [1] : undefined}
     scrollEventThrottle={32} onScroll={(e: { nativeEvent: { contentOffset: { y: number }; contentSize?: { height: number }; layoutMeasurement?: { height: number } } }) => {

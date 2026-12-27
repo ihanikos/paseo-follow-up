@@ -7582,9 +7582,17 @@ function prsThreadList(number) {
       ]);
       return PRS_THREADS.get(2205);
     }
-    if (RS_ON && number === 6126) { PRS_THREADS.set(6126, [t("PRRT_r1", { path: "src/billing/totals.ts", line: 9, comments: [
-      c("c91", "kai-dev", "Kai Doe", "Adding floats drifts by a cent or two over many invoices. Can we add whole cents?", 50),
-      c("c92", "dana-l", "Dana Lee", "Whole cents now, as bigint, and a test with a thousand invoices.", 9)] })]); return PRS_THREADS.get(6126); }
+    // One of each: several lines, answered; on a removed line; resolved; code that is gone; a line the diff leaves out; a whole file.
+    if (RS_ON && number === 6126) { PRS_THREADS.set(6126, [
+      t("PRRT_r1", { path: "src/billing/totals.ts", line: 10, startLine: 8, diffSide: "RIGHT", comments: [
+        c("c91", "kai-dev", "Kai Doe", "Adding floats drifts by a cent or two over many invoices. Can we add whole cents?", 50),
+        c("c92", "dana-l", "Dana Lee", "Whole cents now, as `bigint`, and a test with a thousand invoices.", 9)] }),
+      t("PRRT_r2", { path: "src/billing/totals.ts", line: 8, diffSide: "LEFT", comments: [c("c93", "rin-q", "Rin Quill", "This took the first invoice's currency for all of them.", 30)] }),
+      t("PRRT_r3", { path: "src/billing/totals.ts", line: 12, diffSide: "RIGHT", isResolved: true, comments: [c("c94", "rin-q", "Rin Quill", "Largest first, or by name?", 28), c("c95", "dana-l", "Dana Lee", "Largest first, as the page shows them.", 27)] }),
+      t("PRRT_r4", { path: "src/billing/totals.ts", isOutdated: true, originalLine: 10, originalStartLine: 9, diffSide: "RIGHT", diffHunk: "@@ -5,12 +5,9 @@\n+export function totals(invoices: Invoice[]): Money[] {\n+  const sums: Record<string, number> = {};\n+  for (const i of invoices) sums[i.currency] += i.amount;", comments: [c("c96", "kai-dev", "Kai Doe", "The first one of a currency adds to undefined, so this gives NaN.", 49)] }),
+      t("PRRT_r5", { path: "web/invoices/list.tsx", line: 4, diffSide: "RIGHT", comments: [c("c97", "omar-s", "Omar Saleh", "This one still reads `total`, not `totals`.", 6)] }),
+      t("PRRT_r6", { path: "docs/billing/totals.md", comments: [c("c98", "rin-q", "Rin Quill", "Can this go into the billing guide instead of a page of its own?", 5)] }),
+    ]); return PRS_THREADS.get(6126); }
     PRS_THREADS.set(number, number !== 2201 ? [] : [
       t("PRRT_a1", { path: "src/audit/writer.ts", line: 58, comments: [
         c("c11", "dana-l", "Dana Lee", "If the queue is full this drops the entry silently. Can we count drops and log once a minute?", 4.2),
@@ -7601,7 +7609,7 @@ function prsThreadList(number) {
   }
   return PRS_THREADS.get(number);
 }
-const prsThreads = number => { const nodes = prsThreadList(number); return { totalCount: nodes.length, pageInfo: { hasNextPage: false, endCursor: null }, nodes: nodes.map(n => ({ ...n, comments: { totalCount: n.comments.length, nodes: n.comments } })) }; };
+const prsThreads = number => { const nodes = prsThreadList(number); return { totalCount: nodes.length, pageInfo: { hasNextPage: false, endCursor: null }, nodes: nodes.map(n => ({ ...n, first: { nodes: [{ diffHunk: n.diffHunk ?? "" }] }, comments: { totalCount: n.comments.length, nodes: n.comments } })) }; };
 function prsThreadWrite(query, variables) {
   const thread = [...PRS_THREADS.values()].flat().find(t => t.id === variables?.thread);
   if (!thread) return { data: null, errors: [{ message: "Could not resolve to a node with the global id." }] };

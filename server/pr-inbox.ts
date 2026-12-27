@@ -1641,7 +1641,8 @@ const FILE_FIELDS = "totalCount pageInfo { hasNextPage endCursor } nodes { path 
 const viewedQuery = (number: number, after?: string) => `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { pullRequest(number: ${Math.trunc(number)}) { files(first: ${FILES_PAGE}${after ? `, after: ${JSON.stringify(after)}` : ""}) { pageInfo { endCursor hasNextPage } nodes { path viewerViewedState } } } } }`;
 const viewedMutation = (field: string) => `mutation($pr: ID!, $path: String!) { ${field}(input: { pullRequestId: $pr, path: $path }) { pullRequest { id } } }`;
 const VIEWED: Record<string, PrFile["viewed"]> = { VIEWED: true, UNVIEWED: false, DISMISSED: "changed" };
-const THREAD_FIELDS = `totalCount pageInfo { hasNextPage endCursor } nodes { id isResolved isOutdated path line viewerCanReply viewerCanResolve viewerCanUnresolve
+const THREAD_FIELDS = `totalCount pageInfo { hasNextPage endCursor } nodes { id isResolved isOutdated path line startLine diffSide originalLine originalStartLine viewerCanReply viewerCanResolve viewerCanUnresolve
+      first: comments(first: 1) { nodes { diffHunk } }
       comments(first: ${THREAD_COMMENTS}) { totalCount nodes { id body bodyHTML createdAt url author { login ... on User { name } } } } }`;
 const issueQuery = (number: number) => `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { issue(number: ${Math.trunc(number)}) { title body url } } }`;
 const filesQuery = (number: number) => `query($owner: String!, $name: String!, $filesAfter: String!) { repository(owner: $owner, name: $name) { pullRequest(number: ${Math.trunc(number)}) {
@@ -1667,11 +1668,24 @@ export function reviewsOf(conn: Node | undefined): SubmittedReview[] {
   })).sort((a: SubmittedReview, b: SubmittedReview) => a.at - b.at);
 }
 /** One page of review threads as the pane's. */
+/** Which side and lines of the diff a thread is on, and when they are gone, the code it was about (its hunk's end). */
+function placeOf(n: Node): Pick<ReviewThread, "side" | "from" | "was"> {
+  const old = n.diffSide === "LEFT", num = (v: unknown) => typeof v === "number" ? v : null;
+  const line = num(n.line), start = num(n.startLine), last = num(n.originalLine);
+  const place: Pick<ReviewThread, "side" | "from" | "was"> = { ...(n.diffSide ? { side: old ? "old" as const : "new" as const } : {}), ...(line !== null && start !== null && start < line ? { from: start } : {}) };
+  const hunk = String(n.first?.nodes?.[0]?.diffHunk ?? "");
+  if (line !== null || last === null || !hunk) return place;
+  const from = Math.max(num(n.originalStartLine) ?? last, last - WAS_LINES + 1);
+  const lines = hunk.split("\n").slice(1).filter(l => l[0] !== (old ? "+" : "-") && l[0] !== "\\").slice(from - last - 1).map(l => l.slice(1));
+  return lines.length ? { ...place, was: { from: last - lines.length + 1, lines } } : place;
+}
+/** Lines kept of the code a thread was about. */
+const WAS_LINES = 12;
 export function threadsOf(conn: Node | undefined): Pick<PrDetail, "threads" | "threadsTotal" | "threadsCursor"> {
   const threads: ReviewThread[] = (conn?.nodes ?? []).filter((n: Node) => n && typeof n.id === "string").map((n: Node) => {
     const comments = (n.comments?.nodes ?? []).map(commentOf);
     return {
-      id: n.id, path: String(n.path ?? ""), line: typeof n.line === "number" ? n.line : null, resolved: !!n.isResolved, outdated: !!n.isOutdated,
+      id: n.id, path: String(n.path ?? ""), line: typeof n.line === "number" ? n.line : null, ...placeOf(n), resolved: !!n.isResolved, outdated: !!n.isOutdated,
       canReply: !!n.viewerCanReply, canResolve: !!n.viewerCanResolve, canUnresolve: !!n.viewerCanUnresolve,
       comments, more: Math.max(0, (Number(n.comments?.totalCount) || comments.length) - comments.length),
     };
