@@ -20,6 +20,7 @@ import { NOW } from "./support/inbox-pr";
 const { PrsPage } = await import("../client/prs");
 const { PRS_KEY } = await import("../client/prs-entry");
 const { toastsNow, dismissToast } = await import("../client/toast-store");
+const { shownToasts } = await import("./support/native/plugin-ui.mjs" as string) as { shownToasts: string[] };
 const { rpc, rpcCalls } = await import("./support/native/plugin-client.mjs" as string) as { rpc: { reply: (name: string, input: unknown) => unknown }; rpcCalls: { name: string; input: any }[] };
 
 // Invented: a fictional repository, people and words.
@@ -181,5 +182,28 @@ test("merged-stays-merged: Merge says it merged in a toast, and a slow read from
   await reread();
   assert.equal(merge().length, 0, "the older read changes nothing");
   assert.equal(client.isFetching(), 0);
+  for (const x of toastsNow()) dismissToast(x.id);
+});
+
+test("a-plus-adds-in-place: Retry on a failed Undo sends the names to take back again, and people GitHub left out are named", async t => {
+  await withReviewers(t);
+  const base = await baseView(t); const sent = () => rpcCalls.filter(c => c.name === "follow.pr-batch").map(c => c.input);
+  const settled = (o: object, batch = BATCH) => ({ ...base, boot: "w1", outcomes: { [KEY]: { action: "add_reviewers", state: "submitted" as const, result: "", at: NOW, batch, ...o } } });
+  const served: Served = { view: { ...base, boot: "w1" } };
+  const { r, client, reread } = await page(t, served, ackReply); shownToasts.length = 0;
+  served.view = { ...base, boot: "w1", outcomes: running() };
+  await addReviewers(r, client);
+  served.view = settled({ reviewers: ["lev-q"], left: ["out-sider"] });
+  await reread();
+  assert.deepEqual(shownToasts, ["GitHub can't assign out-sider here."]);
+  const undo = toastsNow().at(-1)!.actions.find(a => a.label === "Undo")!;
+  served.view = settled({ action: "remove_reviewers", state: "failed", result: "GitHub didn't answer." });
+  await act(async () => { undo.onPress(); });
+  await act(async () => { await until(() => sent().length === 2 && !client.isFetching(), "the Undo's reply"); });
+  await reread();
+  const [retry] = labelled(r, "Retry"); assert.ok(retry, `the failed Undo offers Retry: ${rowText(r).slice(0, 400)}`);
+  await act(async () => { retry!.props.onPress(); });
+  await act(async () => { await until(() => sent().length === 3 && !client.isFetching(), "the Retry's call"); });
+  assert.deepEqual(sent().slice(1).map(i => [i.action, i.reviewers]), [["remove_reviewers", ["lev-q"]], ["remove_reviewers", ["lev-q"]]]);
   for (const x of toastsNow()) dismissToast(x.id);
 });

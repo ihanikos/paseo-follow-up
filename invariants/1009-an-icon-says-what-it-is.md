@@ -2,7 +2,8 @@
    gear, an arrow, a source's mark in the Assistant's row) names itself on hover and on a phone's long-press with the
    same words as its accessibility label: `{...hoverTitle(label)}` (`client/hover-title.ts`) draws the text against the
    control on desktop while the pointer rests on it (after `HOVER_DELAY_MS`) or it has keyboard focus, gone when the
-   pointer leaves, presses or scrolls (`wireHoverLabel`, `shared/hover-title.ts`), and shows it on a long-press where there
+   pointer leaves, presses or scrolls (`wireHoverLabel`, `shared/hover-title.ts`; pressed, the same words stay away
+   until the pointer comes back, though the press redraws the control: 2026-12-27, "Add labels" stood over the picker it had just opened), and shows it on a long-press where there
    is no hover, standing against the pressed control (`labelPlace`, `shared/hover-title.ts`: under it, above it with no room, inside the window, touching within 3 px, after invariant 1015's rule), above any dialog and never in the toast list (`client/label-store.ts`: an Undo keeps its place); a control
    with words gets no onLongPress, since even an empty one makes a held press skip onPress, and neither does any control where there is hover (a held click on Close still closes). The web label takes Interface size (`useScaledSize`), and a ToastHost inside a clipped card never hosts labels (`labels={false}`). It reveals nothing on hover, so a control never hides under the pointer (invariant 287). `IconButton`
    always carries it, and `SmallButton` and `Segmented` in their icon-only forms. The Assistant's source icons lead with the

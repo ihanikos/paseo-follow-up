@@ -16,7 +16,7 @@ import { mergedKey, samePrKey, changeNoun, forgeOf, gitlabUpload, gitlabUploadOf
 import type { Pr } from "../shared/model";
 import { checkSections, filtersChanged } from "../shared/pr-sections";
 import {
-  BATCH_ACTIONS, EMPTY_SECTIONS, FILES_PAGE, FILE_CHANGES, REPLY_MAX, THREAD_COMMENTS, THREADS_PAGE, REVIEWS_PAGE, REVIEW_BODY_MAX, batchPlan, buildInbox, inboxInputOf, mineOf, prKey, prSectionsSchema, threadRefusal, threadWhere,
+  BATCH_ACTIONS, tagsPr, EMPTY_SECTIONS, FILES_PAGE, FILE_CHANGES, REPLY_MAX, THREAD_COMMENTS, THREADS_PAGE, REVIEWS_PAGE, REVIEW_BODY_MAX, batchPlan, buildInbox, inboxInputOf, mineOf, prKey, prSectionsSchema, threadRefusal, threadWhere,
   type BatchKind, type BatchPlan, type InboxPr, type PrSections, type Reviewer, type PrInboxView, type PrDetail, type PrFile, type PrPatch, type PrCheck, type ReviewThread, type SubmittedReview, type ThreadAction, type ThreadPlan,
   needsYourReview, patchLines, PATCH_LINES,
 } from "../shared/pr-inbox";
@@ -27,7 +27,7 @@ import { withQueueRead, type QueuedPr, type QueueReads } from "./queue-reads";
 import { inboxQueueState, mergesStack } from "../shared/pr-inbox";
 import type { Actor } from "../shared/actor";
 import { WriteBehind } from "./write-behind";
-import { afterWrite, writeSlot, WRITE_KEEP_MS } from "../shared/pr-undo";
+import { addsNames, afterWrite, writeSlot, WRITE_KEEP_MS } from "../shared/pr-undo";
 import { MERGED_BASE_FIELDS, mergedBase } from "../shared/pr-actions";
 import type { InboxAction } from "./pr-actions";
 import { PR_ISSUES_MAX, linearHome, prIssueLinks, type LinkedFile, type PrIssueLink } from "../shared/linked";
@@ -344,6 +344,11 @@ type Cache = {
   githubFailure?: unknown;
 };
 type Outcome = PrInboxView["outcomes"][string];
+/** The pane's assignees after a write. It has logins only: the author's name is known, for the most common case, the developer on their own PR. */
+function assigneesAfter(list: PrDetail["assignees"], w: { action: BatchKind; reviewers: readonly string[] }, author?: { login: string; name?: string | null }): PrDetail["assignees"] {
+  const is = (a: string, b: string) => a.toLowerCase() === b.toLowerCase(), rest = list.filter(a => !w.reviewers.some(l => is(l, a.login)));
+  return addsNames(w.action) ? [...rest, ...w.reviewers.map(login => ({ login, ...(author?.name && is(author.login, login) ? { name: author.name } : {}) }))] : rest;
+}
 /** A queued PR the worker's stop reached before its write started (PrInbox.close). */
 export const STOPPED_BEFORE = "Follow-up stopped before this ran, so nothing was sent. Try again.";
 
@@ -363,7 +368,7 @@ export type PrInboxDeps = {
   /** The feature's switch: off reads nothing (invariant 242, 328). */
   on: () => boolean | Promise<boolean>;
   /** Runs one action on a chain (base first): the workspace's own path for a tracked PR, else PrActions.inboxAct. */
-  act: (action: InboxAction, chain: Pr[], heads: Record<string, string>, workspace: string | null, reviewers?: string[], base?: string, by?: "agent") => Promise<{ state: "submitted" | "failed" | "uncertain"; result: string; asked?: string[]; merge?: string; /** Every PR the forge said merged, on a run that failed partway too. */ merged?: string[]; from?: string }>;
+  act: (action: InboxAction, chain: Pr[], heads: Record<string, string>, workspace: string | null, reviewers?: string[], base?: string, by?: "agent") => Promise<{ state: "submitted" | "failed" | "uncertain"; result: string; asked?: string[]; /** People GitHub wouldn't assign. */ left?: string[]; merge?: string; /** Every PR the forge said merged, on a run that failed partway too. */ merged?: string[]; from?: string }>;
   /** When each PR a tracked workspace knows merged did (invariant merged-stays-merged): merged from the panel, Home or the forge's own page. */
   mergedAt?: () => Promise<ReadonlyMap<string, number>>;
   fetchImage?: typeof fetch;
@@ -1085,7 +1090,9 @@ export class PrInbox {
    */
   async batch(action: BatchKind, keys: readonly string[], reviewers?: string[], o: { ack?: boolean; by?: "agent"; onSettled?: (results: { key: string; state: string; result: string }[]) => void } = {}): Promise<{ results: { key: string; state: string; result: string; reviewers?: string[]; undo?: boolean }[]; refused: BatchPlan["refused"]; batch: string; boot: string }> {
     if (!BATCH_ACTIONS.includes(action)) throw new Error(`Unknown action ${action}.`);
-    if (reviewers?.length && action !== "add_reviewers" && action !== "remove_reviewers") throw new Error("Reviewers go only with add_reviewers or remove_reviewers.");
+    const adds = addsNames(action) || tagsPr(action) || action === "remove_reviewers";
+    if (reviewers?.length && !adds) throw new Error("Reviewers go only with add_reviewers or remove_reviewers.");
+    if (tagsPr(action) && !reviewers?.length) throw new Error(`${action} takes names: ${action.endsWith("labels") ? "labels" : "assignees"}.`);
     if (action === "remove_reviewers" && !reviewers?.length) throw new Error("remove_reviewers takes reviewers: the logins whose review request to take back.");
     const v = await this.actingCopy();
     const inbox = buildInbox({ ...inboxInputOf(v, this.now()), prs: this.withWrites(v.prs) });
@@ -1167,7 +1174,7 @@ export class PrInbox {
       }
       const stack = inbox.stacks.get(run.key)?.id ?? run.key;
       // A merge needs the PRs below it. Leaving a queue needs nothing: each PR is tried, and says its own result.
-      if (action !== "dequeue" && failedStacks.has(stack)) {
+      if (action !== "dequeue" && !tagsPr(action) && failedStacks.has(stack)) {
         const result = "Skipped: a PR below it failed.";
         this.put(run.key, batch, { batch, action, state: "failed", result, at: this.now() });
         results.push({ key: run.key, state: "failed", result });
@@ -1179,11 +1186,11 @@ export class PrInbox {
       for (const r of chain) this.put(r.key, batch, { batch, action, state: "running", result: "", at: this.now() });
       const workspace = await this.d.workspaceOf(run.key).catch(() => null);
       // Add reviewers asks the run's own people: the pick, else this PR's preset (invariant 395), never one list for all.
-      const logins = action === "add_reviewers" ? run.reviewers : action === "remove_reviewers" ? reviewers : undefined;
+      const logins = action === "add_reviewers" ? run.reviewers : reviewers;
       const picked = logins?.length ? [logins] as const : [] as const;
       // Retarget's Undo goes back to the branch this worker's own Retarget moved it off; without that record, nothing to undo.
       const back = action === "unretarget" ? (() => { const w = this.writes.get(`${run.key}|base`); return w?.action === "retarget" ? w.from : undefined; })() : undefined;
-      const out: { state: "submitted" | "failed" | "uncertain"; result: string; asked?: string[]; merge?: string; merged?: string[]; from?: string } = action === "unretarget" && !back
+      const out: { state: "submitted" | "failed" | "uncertain"; result: string; asked?: string[]; left?: string[]; merge?: string; merged?: string[]; from?: string } = action === "unretarget" && !back
         ? { state: "failed", result: "Nothing to undo: Follow-up has no Retarget of this PR from the last few minutes." }
         : await (by ? this.d.act(action, prs, heads, workspace, picked[0], back, by) : back ? this.d.act(action, prs, heads, workspace, undefined, back) : this.d.act(action, prs, heads, workspace, ...picked)).catch((e: unknown) => ({ state: "failed" as const, result: e instanceof Error ? e.message : String(e) }));
       // Who was asked: what the write says it asked, else the pick (remove_reviewers takes back exactly its list).
@@ -1207,10 +1214,14 @@ export class PrInbox {
         // PR where every one needs it (invariant 1243), so each has its own.
         const joined = inbox.rows.get(r.key)?.pr.queue;
         const undo = stacked && out.state === "submitted" && out.merge === "queued" && labelQueue(joined) && (r === chain.at(-1) || !!joined.every);
-        this.put(r.key, batch, { batch, action, state: out.state, result: out.result, at: this.now(), ...(out.state === "submitted" && out.merge === "queued" ? { queued: true } : {}), ...(out.state === "submitted" && out.merge === "requested" ? { requested: true } : {}), ...(undo ? { undo: true } : {}), ...(action === "add_reviewers" && out.state === "submitted" && who.length ? { reviewers: who } : {}) });
-        results.push({ key: r.key, state: out.state, result: out.result, ...(action === "add_reviewers" && out.state === "submitted" && who.length ? { reviewers: who } : {}), ...(undo ? { undo: true } : {}) });
-        const slot = writeSlot(action);
-        if (slot && (!stacked || undo) && out.state === "submitted") this.writes.set(`${r.key}|${slot}`, { key: r.key, action, reviewers: who, at: this.now(), ...(out.from ? { from: out.from } : {}) });
+        this.put(r.key, batch, { batch, action, state: out.state, result: out.result, at: this.now(), ...(out.state === "submitted" && out.merge === "queued" ? { queued: true } : {}), ...(out.state === "submitted" && out.merge === "requested" ? { requested: true } : {}), ...(undo ? { undo: true } : {}), ...(addsNames(action) && out.state === "submitted" && who.length ? { reviewers: who } : {}), ...(out.left?.length ? { left: out.left } : {}) });
+        results.push({ key: r.key, state: out.state, result: out.result, ...(addsNames(action) && out.state === "submitted" && who.length ? { reviewers: who } : {}), ...(out.left?.length ? { left: out.left } : {}), ...(undo ? { undo: true } : {}) });
+        const slot = writeSlot(action, who);
+        // The pane's kept read is right at once, whatever GitHub's search still says (invariant 1468).
+        const pane = action.endsWith("_assignees") && out.state === "submitted" ? this.details.get(r.key) : undefined;
+        if (pane) pane.value = { ...pane.value, assignees: assigneesAfter(pane.value.assignees, { action, reviewers: who }, inbox.rows.get(r.key)?.pr.author) };
+        // Replaced, it goes last: the writes are replayed in the order they were made.
+        if (slot && (!stacked || undo) && out.state === "submitted") { this.writes.delete(`${r.key}|${slot}`); this.writes.set(`${r.key}|${slot}`, { key: r.key, action, reviewers: who, at: this.now(), ...(out.from ? { from: out.from } : {}) }); }
       }
       if (action === "dequeue" && out.state === "submitted") this.clearJoined(run.key, inbox);
       if (out.state !== "submitted") failedStacks.add(stack);
@@ -1294,7 +1305,7 @@ export class PrInbox {
     // Invariant 443: GitHub's signature on a private image lasts 300 s, so a read holding one is kept only SIGNED_FRESH_MS.
     const signedFresh = !kept || cacheAge(this.now(), kept.at) < SIGNED_FRESH_MS || !Object.values(kept.value.images).some(signedImage);
     if (kept && !o.again && signedFresh && (!o.head || kept.head === o.head) && (known ? kept.head === known.headSha && kept.updatedAt === known.updatedAt && (settled || fresh) : fresh)) return this.queuedDetail({ ...kept.value, linked: await this.linkedOf(key, kept.branch, kept.closing) });
-    const marked = this.marked;
+    const marked = this.marked, began = this.now();
     let reply: Node;
     try { reply = await withGithub({ path: "pr-details" }, () => this.d.repoApi.graphql(ref.repo, detailQuery(ref.number), ref.vars)); } catch (error) {
       // Invariant 438: a limit never blanks a read the pane has; it shows the last one and when GitHub resets.
@@ -1327,6 +1338,8 @@ export class PrInbox {
     const value: PrDetail = { key, body: String(pr.body ?? ""), images, ...threads, reviews, ...filesOf(pr.files), ...facts, linked: await this.linkedOf(key, branch, closing),
       ...(typeof pr.viewerDidAuthor === "boolean" ? { mine: pr.viewerDidAuthor } : {}),
       ...(typeof pr.title === "string" ? { title: pr.title } : {}), ...(state ? { state } : {}), ...(row ? { pr: row, logins } : {}) };
+    // Someone assigned or taken off while GitHub was answering: its answer may be from before, so the write goes on top.
+    for (const w of this.writes.values()) if (w.at >= began && w.action.endsWith("_assignees") && samePrKey(w.key, key)) value.assignees = assigneesAfter(value.assignees, w, row?.author);
     // The row's own update time when the list doesn't hold it yet (a PR opened by its link before the list read), so
     // the list's read of the same PR, landing after, reuses this one instead of asking GitHub again (invariant 807).
     // The reply's own update time when it draws no row, so which of the two reads lands first never moves the kept read
