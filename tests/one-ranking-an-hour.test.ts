@@ -54,7 +54,7 @@ test("the first change after a quiet hour ranks at once, also just after a check
   assert.equal(f.prompts.length, 2); assert.match(f.prompts[1], /Moss first/);
 });
 
-test("Rank now is immediate, takes the changes so far with it, and starts the hour again", async t => {
+test("Re-rank now is immediate, takes the changes so far with it, and starts the hour again", async t => {
   const f = await world(t, { role: { cadenceMinutes: 480 } });
   await f.ranker.tick(); await f.pass(MINUTE); f.finish("Moss");
   assert.equal((await f.ranker.run({ trigger: "manual" })).ok, true); assert.equal(f.prompts.length, 2);
