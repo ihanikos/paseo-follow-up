@@ -552,7 +552,7 @@ export class Overseer {
       if (!agentId) return;
       const state = await this.d.store.snapshot();
       const file = { version: 1, agentId, asks: [
-        ...assistantAsks(state, Infinity).map(q => ({ id: q.id, title: q.title, at: q.askedAt, ...(q.later ? { from: q.later.until } : {}) })),
+        ...assistantAsks(state, Infinity).map(q => ({ id: q.id, title: q.title, at: q.askedAt, ...(q.options.length ? { options: q.options.map(o => o.label) } : {}), ...(q.later ? { from: q.later.until } : {}) })),
         ...assistantAlerts(state, this.now()).map(a => ({ id: null, title: a.title, at: a.since, until: a.expiresAt })),
       ] };
       const text = JSON.stringify(file);
