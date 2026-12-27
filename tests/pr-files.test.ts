@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tempDir, trackPersistence, fileTempDir } from "./support/store-temp-dir";
 import { checkedApi } from "./support/checked-graphql";
-import { PrInbox, detailQuery, type PrInboxDeps } from "../server/pr-inbox";
+import { PrInbox, type PrInboxDeps } from "../server/pr-inbox";
 import { filesForAgent, patchForAgent, patchLines, patchGutter, gutterDigits, hangingIndent, fileName, prDetailSchema, prPatchesSchema, FILES_PAGE, PATCH_LINES, AGENT_PATCH_CHARS } from "../shared/pr-inbox";
 /** PrInbox saves under its data dir; never the working directory (invariant 498). */
 const DIR = fileTempDir("pr-files-");
@@ -49,7 +49,7 @@ test("pr-files-ride-the-description-read: the changed files come in the descript
   const d = await inbox.detail(KEY);
   assert.equal(calls.length, 1, "one request for the description, its threads and its files");
   assert.match(calls[0]!.query, new RegExp(`files\\(first: ${FILES_PAGE}\\)`));
-  assert.match(detailQuery(2140), /files\(first: 100\) \{ totalCount pageInfo \{ hasNextPage endCursor \} nodes \{ path additions deletions changeType \} \}/);
+  assert.match(calls[0]!.query, /\{ totalCount pageInfo \{ hasNextPage endCursor \} nodes \{ path additions deletions changeType viewerViewedState \} \}/);
   assert.doesNotMatch(calls[0]!.query, /patch/, "no patch rides the read");
   assert.deepEqual(d.files, [
     { path: "src/webhooks/retry.ts", change: "modified", additions: 12, deletions: 3 },

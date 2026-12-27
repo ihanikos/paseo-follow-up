@@ -1,7 +1,7 @@
 import { createContext, createElement, memo, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { Platform, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollView as NativeScrollView } from "react-native";
-import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import { useQueryClient } from "@tanstack/react-query";
+import { Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePrRpc } from "./prs-fleet";
 import { AfterDelay, SkeletonText, skeletonColor, Spinner } from "./motion";
 import { Pressable, Text } from "./text";
@@ -12,7 +12,7 @@ import { useText } from "./i18n";
 import { STABLE_GUTTER } from "./scroll-gutter";
 import { scaleSize, useTypeScale } from "./type-scale";
 import { CHANGE_ICON, ChangeCounts, changeTone, CodeText, linePainter, MONO, SYNTAX, type DetailCtx } from "./pr-code";
-import { prLinesRpc, prPatchRpc } from "../shared/contracts";
+import { prLinesRpc, prPatchRpc, prViewedRpc } from "../shared/contracts";
 import { changeNoun } from "../shared/forge";
 import type { PrSubject } from "../shared/pr-subject";
 import type { TreeRow } from "../shared/file-tree";
@@ -95,6 +95,15 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
   const boxes = useRef(new Map<string, View>());
   const [folded, setFolded] = useKept<readonly string[]>(`prs:${s.key}:files-folded`, []);
   const foldedSet = useMemo(() => new Set(folded), [folded]);
+  // GitHub's Viewed marks (invariant `viewed-is-githubs-mark`): the pane's read brought them; asked again on opening and
+  // on coming back to the window, since a mark made on github.com moves nothing else. A viewed file starts folded.
+  const toast = useToast(); const tr = useText();
+  const mark = usePrRpc(prViewedRpc);
+  const marksKey = ["follow-up", "pr-viewed", s.key, s.headSha];
+  const marks = useQuery({ queryKey: marksKey, queryFn: () => mark({ key: s.key }), enabled: files.some(f => f.viewed !== undefined), refetchOnWindowFocus: true, retry: false }).data?.viewed;
+  const shut = (f: PrFile) => foldedSet.has(f.path) || viewedOf(f, marks) === true && !foldedSet.has(OPEN + f.path);
+  /** Folded or open by hand; null: as its mark says. */
+  const setFold = (path: string, to: boolean | null) => setFolded(was => [...was.filter(p => p !== path && p !== OPEN + path), ...to === null ? [] : [to ? path : OPEN + path]]);
   // The screen's band over the diffs, in px from the first file's top. A phone app without a scroll feed draws it all.
   const band = useRef({ from: 0, to: WEB || room.onScroll ? 1200 : Infinity });
   const [current, setCurrent] = useState<string | null>(null);
@@ -139,7 +148,7 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
     drawn.current.set(f.path, next);
     return next;
   };
-  const bodyOf = (f: PrFile, d: Drawn | null) => foldedSet.has(f.path) ? 0 : d ? sum(d.heights) + (d.cut ? 36 : 0) : patchOf(f.path) || failed.current.has(f.path) ? 44 : guessedHeight(f.additions, f.deletions, sides) * lineH / LINE_H;
+  const bodyOf = (f: PrFile, d: Drawn | null) => shut(f) ? 0 : d ? sum(d.heights) + (d.cut ? 36 : 0) : patchOf(f.path) || failed.current.has(f.path) ? 44 : guessedHeight(f.additions, f.deletions, sides) * lineH / LINE_H;
 
   /** Where every file stands and what of it is near the screen. */
   const place = () => {
@@ -165,7 +174,7 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const fetchNear = async () => {
     if (reading.current) return;
-    const need = place().out.filter(x => x.wanted && !patchOf(x.f.path) && !failed.current.has(x.f.path) && !foldedSet.has(x.f.path));
+    const need = place().out.filter(x => x.wanted && !patchOf(x.f.path) && !failed.current.has(x.f.path) && !shut(x.f));
     const start = need.findIndex(x => x.near);
     const paths = need.slice(Math.max(0, start)).concat(need.slice(0, Math.max(0, start))).slice(0, PATCHES_PER_READ).map(x => x.f.path);
     if (!paths.length) return;
@@ -236,31 +245,38 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
     if (box && sc) { sc.scrollTop += box.getBoundingClientRect().top - edge(sc) - room.held; hear.current(); }
   };
   // Handlers that keep their identity, so a scroll's draw touches only what came near.
-  const actions = useRef({ fold: (_: string) => {}, jump: (_: string) => {}, retry: () => {} });
-  actions.current.jump = path => { setFolded(was => was.includes(path) ? was.filter(p => p !== path) : was); goTo(path); };
+  const actions = useRef({ fold: (_: PrFile) => {}, view: (_: PrFile) => {}, jump: (_: string) => {}, retry: () => {} });
+  actions.current.jump = path => { if (files.some(f => f.path === path && shut(f))) setFold(path, false); goTo(path); };
   actions.current.retry = () => { failed.current.clear(); redraw(); };
-  actions.current.fold = path => {
-    const folding = !foldedSet.has(path);
-    setFolded(was => folding ? [...was, path] : was.filter(p => p !== path));
-    // Folded from its middle, the file's header is at the held line and stays there; the next file follows it.
+  /** Folded from its middle, a file's header is at the held line and stays there; the next file follows it. */
+  const stay = (path: string) => {
     const box = dom(boxes.current.get(path)), sc = scroller.current;
-    if (folding && box && sc && box.getBoundingClientRect().top < edge(sc) + room.held) requestAnimationFrame(() => goTo(path));
+    if (box && sc && box.getBoundingClientRect().top < edge(sc) + room.held) requestAnimationFrame(() => goTo(path));
   };
-  const [fold] = useState(() => (path: string) => actions.current.fold(path));
+  actions.current.fold = f => { const to = !shut(f); setFold(f.path, to); if (to) stay(f.path); };
+  actions.current.view = f => {
+    const was = viewedOf(f, marks), to = was !== true;
+    const put = (v: typeof was) => client.setQueryData<{ viewed: Marks }>(marksKey, m => ({ viewed: { ...m?.viewed, [f.path]: v! } }));
+    void client.cancelQueries({ queryKey: marksKey }); // a read on its way knows nothing of this press
+    put(to); setFold(f.path, null); if (to) stay(f.path);
+    mark({ key: s.key, path: f.path, viewed: to }).catch(e => { put(was); toast.error(tr("prs.files.notMarked", { error: errorText(e) })); });
+  };
+  const [fold] = useState(() => (f: PrFile) => actions.current.fold(f));
+  const [view] = useState(() => (f: PrFile) => actions.current.view(f));
   const [jump] = useState(() => (path: string) => actions.current.jump(path));
   const [retry] = useState(() => () => actions.current.retry());
   const [boxRef] = useState(() => (path: string, v: View | null) => { if (v) boxes.current.set(path, v); else boxes.current.delete(path); });
 
   const diffs = <View ref={root} testID="follow-up-pr-files-all" style={{ flex: 1, minWidth: 0 }}>
-    {placed.out.map(({ f, d, body, near, a, b }) => <FileDiff key={f.path} ctx={ctx} file={f} drawn={d} body={body} near={near} from={a} to={b} folded={foldedSet.has(f.path)} held={room.held}
-      why={d ? null : patchOf(f.path)?.why ?? null} error={failed.current.get(f.path) ?? null} url={s.url} site={changeNoun([s.repo]).site} onFold={fold} onRetry={retry} boxRef={boxRef} />)}
+    {placed.out.map(({ f, d, body, near, a, b }) => <FileDiff key={f.path} ctx={ctx} file={f} drawn={d} body={body} near={near} from={a} to={b} folded={shut(f)} viewed={viewedOf(f, marks)} held={room.held}
+      why={d ? null : patchOf(f.path)?.why ?? null} error={failed.current.get(f.path) ?? null} url={s.url} site={changeNoun([s.repo]).site} onFold={fold} onView={view} onRetry={retry} boxRef={boxRef} />)}
     {more}
   </View>;
   if (!beside) return <View style={{ gap: 8 }}>{filter}{diffs}</View>;
   return <View style={{ flexDirection: "row", gap: TREE_GAP, alignItems: "flex-start" }}>
     <View style={{ width: TREE_W, gap: 8, ...(WEB ? { position: "sticky", top: room.held + 8, maxHeight: Math.max(240, screen - room.held - 16) } as object : {}) }}>
       {filter}
-      <PinnedTree ctx={ctx} rows={tree} closed={closed} current={current ?? placed.at} onFolder={onFolder} onFile={jump} />
+      <PinnedTree ctx={ctx} rows={tree} marks={marks} closed={closed} current={current ?? placed.at} onFolder={onFolder} onFile={jump} />
     </View>
     {diffs}
   </View>;
@@ -270,7 +286,7 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
 const hangCap = (cols: number) => Math.min(40, Math.floor(cols / 3));
 
 /** The tree beside the diffs: calm rows, the file in view marked and kept in sight, a scroll of its own. */
-const PinnedTree = memo(function PinnedTree({ ctx, rows, closed, current, onFolder, onFile }: { ctx: DetailCtx; rows: readonly TreeRow[]; closed: ReadonlySet<string>; current: string | null; onFolder: (p: string) => void; onFile: (p: string) => void }) {
+const PinnedTree = memo(function PinnedTree({ ctx, rows, marks, closed, current, onFolder, onFile }: { ctx: DetailCtx; rows: readonly TreeRow[]; marks?: Marks; closed: ReadonlySet<string>; current: string | null; onFolder: (p: string) => void; onFile: (p: string) => void }) {
   const c = ctx.theme.colors; const tr = useText();
   const list = useRef<NativeScrollView>(null); const seen = useRef({ y: 0, h: 0 });
   const index = rows.findIndex(r => r.kind === "file" && r.path === current);
@@ -280,9 +296,9 @@ const PinnedTree = memo(function PinnedTree({ ctx, rows, closed, current, onFold
   }, [index]);
   return <ScrollView ref={list as never} testID="follow-up-pr-files-pinned" style={[STABLE_GUTTER, { flexShrink: 1 }]} scrollEventThrottle={32} onLayout={(e: LayoutChangeEvent) => { seen.current.h = e.nativeEvent.layout.height; }} onScroll={(e: NativeSyntheticEvent<NativeScrollEvent>) => { seen.current.y = e.nativeEvent.contentOffset.y; }}>
     {rows.map(r => {
-      const folder = r.kind === "folder", on = !folder && r.path === current;
-      return <Pressable key={`${r.kind}:${r.path}`} accessibilityRole="button" accessibilityLabel={tr(folder ? "prs.files.folder" : "prs.files.goTo", { path: r.path })} {...(folder ? { "aria-expanded": !closed.has(r.path) } : { "aria-current": on ? "true" : undefined })} onPress={() => folder ? onFolder(r.path) : onFile(r.path)}
-        style={state => ({ ...focusRing((state as { focused?: boolean }).focused, c, true), flexDirection: "row", alignItems: "center", gap: 6, height: TREE_ROW, paddingLeft: 8 + r.depth * 12, paddingRight: 8, borderRadius: 6,
+      const folder = r.kind === "folder", on = !folder && r.path === current, seen = !folder && viewedOf(r.file, marks) === true;
+      return <Pressable key={`${r.kind}:${r.path}`} accessibilityRole="button" accessibilityLabel={tr(folder ? "prs.files.folder" : "prs.files.goTo", { path: r.path }) + (seen ? `, ${tr("prs.files.viewed")}` : "")} {...(folder ? { "aria-expanded": !closed.has(r.path) } : { "aria-current": on ? "true" : undefined })} onPress={() => folder ? onFolder(r.path) : onFile(r.path)}
+        style={state => ({ ...focusRing((state as { focused?: boolean }).focused, c, true), flexDirection: "row", alignItems: "center", gap: 6, height: TREE_ROW, opacity: seen ? 0.55 : 1, paddingLeft: 8 + r.depth * 12, paddingRight: 8, borderRadius: 6,
           backgroundColor: on ? withAlpha(c.foreground, isLight(c) ? 0.08 : 0.12) : (state as { hovered?: boolean }).hovered ? withAlpha(c.foreground, 0.05) : "transparent" })}>
         <Icon name={(folder ? closed.has(r.path) ? "Folder" : "FolderOpen" : CHANGE_ICON[r.file.change]) as never} size={13} color={folder ? c.foregroundMuted : changeTone(r.file, c)} />
         <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: folder ? c.foregroundMuted : c.foreground, fontWeight: on ? "600" : "400" }}>{r.label}</Text>
@@ -292,18 +308,24 @@ const PinnedTree = memo(function PinnedTree({ ctx, rows, closed, current, onFold
   </ScrollView>;
 });
 
-type FileDiffProps = { ctx: DetailCtx; file: PrFile; drawn: Drawn | null; body: number; near: boolean; from: number; to: number; folded: boolean; held: number; why: string | null; error: string | null; url: string; site: string;
-  onFold: (path: string) => void; onRetry: () => void; boxRef: (path: string, v: View | null) => void };
+type Marks = Record<string, boolean | "changed">;
+/** A file's mark: what was read or pressed since, else what came with the file. */
+const viewedOf = (f: PrFile, marks?: Marks) => marks?.[f.path] ?? f.viewed;
+/** Before a path in the folded list: opened by hand though viewed. */
+const OPEN = "open:";
+
+type FileDiffProps = { ctx: DetailCtx; file: PrFile; drawn: Drawn | null; body: number; near: boolean; from: number; to: number; folded: boolean; viewed: PrFile["viewed"]; held: number; why: string | null; error: string | null; url: string; site: string;
+  onFold: (f: PrFile) => void; onView: (f: PrFile) => void; onRetry: () => void; boxRef: (path: string, v: View | null) => void };
 /** One file: its header, held at the top while its diff scrolls, and the chunks near the screen between two boxes. */
-const FileDiff = memo(function FileDiff({ ctx, file: f, drawn: d, body, near, from, to, folded, held, why, error, url, site, onFold, onRetry, boxRef }: FileDiffProps) {
+const FileDiff = memo(function FileDiff({ ctx, file: f, drawn: d, body, near, from, to, folded, viewed, held, why, error, url, site, onFold, onView, onRetry, boxRef }: FileDiffProps) {
   const { theme, compact } = ctx; const c = theme.colors; const tr = useText();
   const { dir, name } = fileName(f.path);
   const ref = useMemo(() => (v: View | null) => boxRef(f.path, v), [boxRef, f.path]);
   if (!near) return <View ref={ref} style={{ height: HEAD_H + body + 2, marginBottom: FILE_GAP, borderWidth: 1, borderColor: c.border, borderRadius: 8 }} />;
   return <View ref={ref} testID="follow-up-pr-file" style={{ marginBottom: FILE_GAP, borderWidth: 1, borderColor: c.border, borderRadius: 8, ...(WEB ? { overflow: "clip" } as object : { overflow: "hidden" }) }}>
-    <Pressable accessibilityRole="button" aria-expanded={!folded} accessibilityLabel={tr("prs.files.heard", { path: f.path, change: f.change, added: f.additions, removed: f.deletions })} onPress={() => onFold(f.path)}
-      style={state => ({ ...focusRing((state as { focused?: boolean }).focused, c, true), ...(WEB ? { position: "sticky", top: held, zIndex: 2 } as object : {}), flexDirection: "row", alignItems: "center", gap: 7, height: HEAD_H, paddingHorizontal: 10,
-        backgroundColor: (state as { hovered?: boolean }).hovered ? c.surface2 : c.surface1, borderBottomWidth: folded ? 0 : 1, borderBottomColor: c.border })}>
+    <View style={{ ...(WEB ? { position: "sticky", top: held, zIndex: 2 } as object : {}), flexDirection: "row", height: HEAD_H, backgroundColor: c.surface1, borderBottomWidth: folded ? 0 : 1, borderBottomColor: c.border }}>
+    <Pressable accessibilityRole="button" aria-expanded={!folded} accessibilityLabel={tr("prs.files.heard", { path: f.path, change: f.change, added: f.additions, removed: f.deletions })} onPress={() => onFold(f)}
+      style={state => ({ ...focusRing((state as { focused?: boolean }).focused, c, true), flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 10, backgroundColor: (state as { hovered?: boolean }).hovered ? c.surface2 : undefined })}>
       <Icon name={folded ? "ChevronRight" : "ChevronDown"} size={13} color={c.foregroundMuted} />
       {/* The folder gives way first: a narrow header keeps the file's name whole. */}
       <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center" }}>
@@ -311,7 +333,14 @@ const FileDiff = memo(function FileDiff({ ctx, file: f, drawn: d, body, near, fr
         <Text numberOfLines={1} style={{ flexShrink: dir.length > 60 ? 0 : 0.01, fontSize: 13, fontWeight: "600", color: c.foreground, marginRight: 10 }}>{name}</Text>
         <ChangeCounts c={c} f={f} />
       </View>
+      {viewed === "changed" && !compact && <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 12, color: c.statusWarning }}>{tr("prs.files.viewedChanged")}</Text>}
     </Pressable>
+    {viewed !== undefined && <Pressable accessibilityRole="checkbox" aria-checked={viewed === "changed" ? "mixed" : viewed} accessibilityLabel={`${tr(viewed === "changed" ? "prs.files.viewedChanged" : "prs.files.viewed")}, ${f.path}`} onPress={() => onView(f)}
+      style={state => ({ ...focusRing((state as { focused?: boolean }).focused, c, true), flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, backgroundColor: (state as { hovered?: boolean }).hovered ? c.surface2 : undefined })}>
+      <Icon name={viewed === "changed" ? "SquareMinus" : viewed ? "SquareCheck" : "Square"} size={14} color={viewed === "changed" ? c.statusWarning : viewed ? c.accent : c.foregroundMuted} />
+      <Text style={{ fontSize: 12.5, color: viewed === true ? c.foreground : c.foregroundMuted }}>{tr("prs.files.viewed")}</Text>
+    </Pressable>}
+    </View>
     {folded ? null : d ? <>
       <View style={{ height: sum(d.heights, 0, from) }} />
       {Array.from({ length: to - from }, (_, i) => <Chunk key={from + i} c={c} d={d} index={from + i} compact={compact} />)}

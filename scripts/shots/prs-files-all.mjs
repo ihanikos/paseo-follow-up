@@ -74,7 +74,7 @@ async function filesAllShots({ shoot }) {
   /** What a reader would see at the held line, and that nothing hangs past the side. */
   const facts = page => page.evaluate(() => {
     const tabs = [...document.querySelectorAll('[data-testid="follow-up-pr-sections"]')].find(e => e.getBoundingClientRect().width > 0)?.getBoundingClientRect();
-    const heads = [...document.querySelectorAll('[data-testid="follow-up-pr-file"] > [role="button"]')].filter(e => e.getBoundingClientRect().width > 0);
+    const heads = [...document.querySelectorAll('[data-testid="follow-up-pr-file"] > div > [role="button"][aria-expanded]')].filter(e => e.getBoundingClientRect().width > 0);
     const y = (tabs?.bottom ?? 0) + 24;
     const held = heads.find(h => { const r = h.getBoundingClientRect(); return r.top <= y && r.bottom > y - 16; });
     const tree = [...document.querySelectorAll('[data-testid="follow-up-pr-files-pinned"]')].find(e => e.getBoundingClientRect().width > 0)?.getBoundingClientRect();
@@ -117,7 +117,7 @@ async function filesAllShots({ shoot }) {
     await visible(page.getByRole("button", { name: `Go to ${path}` })).evaluate(el => el.click());
     const tops = [];
     for (let i = 0; i < 16; i++) {
-      tops.push(await page.evaluate(p => { const h = [...document.querySelectorAll('[data-testid="follow-up-pr-file"]')].find(e => e.firstElementChild?.getAttribute("aria-label")?.startsWith(p) && e.getBoundingClientRect().width > 0); return h ? Math.round(h.getBoundingClientRect().top * 10) / 10 : null; }, path));
+      tops.push(await page.evaluate(p => { const h = [...document.querySelectorAll('[data-testid="follow-up-pr-file"]')].find(e => e.querySelector('[role="button"][aria-expanded]')?.getAttribute("aria-label")?.startsWith(p) && e.getBoundingClientRect().width > 0); return h ? Math.round(h.getBoundingClientRect().top * 10) / 10 : null; }, path));
       await page.waitForTimeout(60);
     }
     return { path, tops, drift: Math.max(...tops.filter(t => t !== null)) - Math.min(...tops.filter(t => t !== null)) };
@@ -247,6 +247,46 @@ async function filesAllShots({ shoot }) {
   await shoot("prs-files-all-unfold-phone-dark", PHONE, "dark", async page => {
     await open(page, PHONE); await at(page, SMALL);
     results.push({ shot: "unfold-phone-dark", all: await press(page, SMALL, bars(page, SMALL).first()), ...await facts(page) });
+  }, { noWide: true });
+  // GitHub's Viewed marks: a tick folds its file and dims it in the tree, a file pushed to since says so, a refused tick goes
+  // back, and a reload finds the marks as GitHub has them (invariant `viewed-is-githubs-mark`).
+  const PUSHED = "src/audit/queue.ts", tick = (page, path) => file(page, path).getByRole("checkbox");
+  const markOf = async (page, path) => ({ box: await tick(page, path).getAttribute("aria-checked"), open: await file(page, path).locator('[role="button"][aria-expanded]').first().getAttribute("aria-expanded"), top: await headTop(page, path) });
+  /** Presses a file's box and says how long the page took to show it (from the press's own frame) and where the file stands. */
+  const tickIt = async (page, path) => {
+    const was = await markOf(page, path);
+    const ms = await tick(page, path).evaluate(async e => { const v = e.getAttribute("aria-checked"), t = performance.now(); e.click(); while (e.getAttribute("aria-checked") === v && performance.now() - t < 5000) await new Promise(r => requestAnimationFrame(r)); return Math.round(performance.now() - t); });
+    await page.waitForTimeout(400);
+    return { was, ms, now: await markOf(page, path) };
+  };
+  const unticked = async (page, paths) => { for (const p of paths) if ((await markOf(page, p)).box === "true") await tickIt(page, p); };
+  await shoot("prs-files-all-viewed-1440-light", W1440, "light", async page => {
+    await open(page, W1440); await wide(page, true); await at(page, SMALL); await unticked(page, [SMALL]);
+    const seen = { pushed: null };
+    // Ticked from the middle of its diff: the header stays under the tabs and the next file follows.
+    await page.mouse.move(900, 600); await page.mouse.wheel(0, 260); await page.waitForTimeout(400);
+    seen.ticked = await tickIt(page, SMALL);
+    await jump(page, PUSHED); seen.pushed = await markOf(page, PUSHED);
+    await at(page, SMALL); seen.opened = await markOf(page, SMALL); // a press in the tree opens a viewed file
+    await file(page, SMALL).locator('[role="button"][aria-expanded]').first().click(); await filesTop(page);
+    await jump(page, PUSHED); await page.mouse.wheel(0, -120); await page.waitForTimeout(500);
+    results.push({ shot: "viewed-1440-light", ...seen, ...await facts(page) });
+  }, { noWide: true });
+  await shoot("prs-files-all-viewed-2560-dark", W2560, "dark", async page => {
+    await open(page, W2560); await wide(page, true); await filesTop(page);
+    const seen = { kept: await page.getByRole("button", { name: `Go to ${SMALL}, Viewed` }).filter({ visible: true }).count() };
+    await jump(page, PUSHED); await page.mouse.wheel(0, -120); await page.waitForTimeout(500);
+    results.push({ shot: "viewed-2560-dark", ...seen, ...await facts(page) });
+  }, { noWide: true });
+  await shoot("prs-files-all-viewed-refused-1440-light", W1440, "light", async page => {
+    await open(page, W1440); await wide(page, true); await at(page, UNREAD);
+    const seen = await tickIt(page, UNREAD); await page.getByText("Couldn't save it on GitHub").first().waitFor({ timeout: 10_000 });
+    results.push({ shot: "viewed-refused", ...seen, after: await markOf(page, UNREAD), ...await facts(page) });
+  }, { noWide: true });
+  await shoot("prs-files-all-viewed-phone-dark", PHONE, "dark", async page => {
+    await open(page, PHONE); await filesTop(page);
+    await file(page, PUSHED).scrollIntoViewIfNeeded().catch(() => {}); await page.waitForTimeout(500);
+    results.push({ shot: "viewed-phone-dark", ...await facts(page) });
   }, { noWide: true });
   await shoot("prs-files-all-timing", W2560, "dark", async page => {
     await open(page, W2560);

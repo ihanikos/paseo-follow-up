@@ -230,8 +230,10 @@ export type ReviewThread = z.infer<typeof reviewThreadSchema>;
  * first THREADS_PAGE review threads, in one request. `threadsCursor` pages the rest on ask.
  */
 export const FILE_CHANGES = ["added", "modified", "removed", "renamed", "copied", "changed"] as const;
+/** GitHub's own Viewed mark on a file, the developer's (invariant `viewed-is-githubs-mark`): "changed" once a push touched it since. Absent: this forge keeps none. */
+export const viewedSchema = lazySchema(() => z.union([z.boolean(), z.literal("changed")]));
 /** One changed file as the pane lists it and an agent reads it (pr_detail): its path, what changed and its +/-. */
-export const prFileSchema = lazySchema(() => z.object({ path: z.string(), change: z.enum(FILE_CHANGES), additions: z.number(), deletions: z.number() }));
+export const prFileSchema = lazySchema(() => z.object({ path: z.string(), change: z.enum(FILE_CHANGES), additions: z.number(), deletions: z.number(), viewed: viewedSchema.optional() }));
 export type PrFile = z.infer<typeof prFileSchema>;
 /** One check run or status on the PR's head, as the pane's View all lists it (invariant 376). */
 export const CHECK_STATES = ["failed", "running", "passed", "skipped"] as const;

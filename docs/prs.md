@@ -983,7 +983,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   `marks` (runs: `k6_1f4`) and `changed` (`start,length`), one per drawn line, so the client ships no grammar; an
   older worker's reply draws plain. The lexer is line by line with each side's state (a block comment or multi-line
   string opened in context colours the lines under it on both sides; a hunk resets it); lines over 1000 characters stay
-  plain. What GitHub and Graphite have that this page doesn't yet: line comments and Viewed marks. `pr_patch` stays plain text for agents.
+  plain. What GitHub and Graphite have that this page doesn't yet: line comments. `pr_patch` stays plain text for agents.
 - <a id="all-files"></a>**All: every diff in one scroll** (`all-files-read-in-one-scroll`, `client/pr-files-all.tsx`, `shared/diff-rows.ts`): the
   switch's third choice (saved as the view choice `prs_files`; `set_display` takes `prs_files_view: "all"`), as Graphite's Files page reads; List stays the default. The diffs stand
   under each other in the tree's order. From 860 px (`TREE_FROM`) the file tree stands beside them, held at the top left
@@ -1000,7 +1000,12 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   its two arrows show 20 from either end. After the last hunk the bar shows the next 20, since the file's length isn't
   known before (`unfolding-reads-one-file-once`): `follow.pr-lines` reads that file whole at the PR's head once
   (`repos/<repo>/contents/<path>`), keeps the last dozen, and answers with the patch with every line opened so far in place
-  (`server/unfold.ts`), coloured as the rest is. A read that fails says so on its bar, and a press tries again. The view draws anywhere
+  (`server/unfold.ts`), coloured as the rest is. A read that fails says so on its bar, and a press tries again. A file's header has a **Viewed** box, GitHub's
+  own mark (`viewed-is-githubs-mark`, `follow.pr-viewed`): a tick folds the file and dims it in the tree, and shows on
+  github.com too. A viewed file starts folded and its patch isn't read until it opens; one pushed to since reads "Changed
+  since you viewed it" and is open again. The marks ride the pane's read, and are read again when the view opens or the
+  window gets focus, once a minute at most, since a mark made on github.com moves nothing else on the PR. A refused tick
+  goes back with a toast. Agents set it with `pr_viewed`, planned. The view draws anywhere
   `Files` does: what it needs from its page (the held line's height, the whole width) comes through `FilesRoomContext`,
   and `patchAllKey` is where a page that reads ahead puts a patch. In the phone app a file's header scrolls with its diff.
 - **One PR detail** (invariant 377, `one-pr-detail`): the description, conversation, files and facts are one component,
