@@ -607,11 +607,13 @@ function takesBack(message: string, key: string | null, teams?: Teams): boolean 
  * The question on whose card the developer picked this start (`key`; null: work without one), though they said something
  * else since (a-press-is-remembered), or null. `turns` are their messages, newest first. A later "not now", Skip or "not
  * ACME-14" takes it back. `used`: the keys already started on a question's press, or null when it is no press of theirs.
- * A pick that names no issue stands for one start only. `message`: the answer it was, for the note to the new agent.
+ * A pick that names no issue stands for one start, and for an issue only while it is their newest message: once they
+ * said anything since, it can't be read as a yes to an issue it never named. `message`: the answer it was, for the note
+ * to the new agent.
  */
 export function rememberedPress(turns: readonly AskTurn[], key: string | null, used: (questionId: string) => readonly string[] | null, teams?: Teams): { id: string; message: string } | null {
   const k = key ? startKeyOf(key) : null;
-  for (const t of turns) {
+  for (const [i, t] of turns.entries()) {
     const message = ownWords(t.message.trim());
     const answers = answeredDecisions(message);
     if (!answers) { if (takesBack(message, key, teams)) return null; continue; }
@@ -621,7 +623,7 @@ export function rememberedPress(turns: readonly AskTurn[], key: string | null, u
         if (own ? takesBack(own, key, teams) : !!k && startKeys([d.question], teams).some(x => sameStart(x, k))) return null;
         continue;
       }
-      if (starts.length ? !k || !starts.some(x => sameStart(x, k)) : false) continue;
+      if (starts.length ? !k || !starts.some(x => sameStart(x, k)) : !!k && i > 0) continue;
       const before = used(d.id);
       return !before || (starts.length ? before.some(x => !!k && sameStart(x, k)) : before.length) ? null : { id: d.id, message };
     }

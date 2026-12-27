@@ -65,14 +65,54 @@ test("only the issue on the card, only the developer's press, and never one that
   assert.equal((await dry(f, "ACME-31")).planId, null);
 });
 
-test("a pick that names no issue stands for one start", async t => {
+/** A card that names no issue, and the pick of its first option. */
+const pickWork = async (f: F) => { const id = await f.card("Put the docs cleanup in a workspace?", [{ label: "Yes, start it" }, { label: "Skip" }]); await f.press(id); await f.settle(); return id; };
+const work = (f: F) => f.plan({ task: "Clean up the docs folder.", title: "Docs cleanup", project: "acme/app" });
+
+test("a pick that names no issue never approves an issue later, whatever was said in between", async t => {
   const f = await heldFixture(t);
-  const id = await f.card("The footer and the header are free. Put them in a workspace?", [{ label: "Yes, start it" }, { label: "Skip" }]);
-  await f.press(id); await f.settle(); f.typed("what's next?");
-  const plan = await dry(f, "ACME-12", "ACME-14");
+  await pickWork(f);
+  for (let i = 0; i < 10; i++) f.typed(`what else is new, part ${i}?`);
+  const plan = await dry(f, "ACME-9");
+  assert.equal(plan.planId, null);
+  assert.ok(plan.askPlanId, "one press on a card with the plan starts it");
+  assert.equal((await dry(f, "ACME-9", "ACME-14")).planId, null);
+  assert.equal(f.made.length, 0);
+});
+
+test("a pick that names no issue stands for one start without an issue", async t => {
+  const f = await heldFixture(t);
+  await pickWork(f); f.typed("what's next?");
+  const plan = await work(f);
   assert.ok(plan.planId, plan.blockers.join(" "));
   await f.confirm(plan.planId); await f.settle();
-  assert.equal((await dry(f, "ACME-16")).planId, null);
+  assert.equal(f.made.length, 1);
+  assert.equal((await work(f)).planId, null, "used");
+});
+
+test("while it is the newest message such a pick approves an issue as before, and is used up by it", async t => {
+  const f = await heldFixture(t);
+  await pickWork(f);
+  const plan = await dry(f, "ACME-12");
+  assert.ok(plan.planId, plan.blockers.join(" "));
+  await f.confirm(plan.planId); await f.settle();
+  f.typed("what's next?");
+  assert.equal((await work(f)).planId, null, "one start");
+});
+
+test("planned while it was the newest message, confirmed after they said something else: refused", async t => {
+  const f = await heldFixture(t);
+  await pickWork(f);
+  const plan = await dry(f, "ACME-12");
+  f.typed("what else is waiting?");
+  await assert.rejects(f.confirm(plan.planId!));
+  assert.equal(f.made.length, 0);
+});
+
+test("an issue's own press behind such a pick still counts", async t => {
+  const f = await heldFixture(t);
+  await press(f, "ACME-12"); await pickWork(f); f.typed("what's next?");
+  assert.ok((await dry(f, "ACME-12")).planId);
 });
 
 test("a plan approved with a note is refused once the developer took it back", async t => {

@@ -3,5 +3,6 @@
    messages, whatever they said in between. It approves only the issues that card named, and only the developer's own
    press counts; an answer to an option that held a plan never does (invariant 1449). A later "not now", Skip or "not
    ACME-14" takes it back, and a plan they approved with a note is taken back the same way. What was started on a press
-   is kept on its question, so it starts an issue once, and a pick that named no issue stands for one start. Guarded by
-   `tests/one-press-remembered.test.ts`.
+   is kept on its question, so it starts an issue once. A pick that named no issue stands for one start, and once they
+   said something else since, only for work without an issue: for an issue it never named, the Assistant asks again.
+   Guarded by `tests/one-press-remembered.test.ts`.

@@ -757,7 +757,9 @@ export class Overseer {
     const s = await this.state();
     if (!this.held || !s.agentId) return;
     const [turns, presses, teams] = await Promise.all([this.turnsHere(paseo, s.agentId), this.held.presses(), this.teams()]);
-    for (const k of keys.length ? keys : [null]) { const p = rememberedPress(turns, k, q => presses(q) && [], teams); if (p) await this.held.usePress(p.id, k ?? "work"); }
+    const open = (q: string) => presses(q) && [];
+    // Said something since the start began: a pick that named no issue is found as work's, so it is still used up.
+    for (const k of keys.length ? keys : [null]) { const p = rememberedPress(turns, k, open, teams) ?? rememberedPress(turns, null, open, teams); if (p) await this.held.usePress(p.id, k ?? "work"); }
   }
 
   /**

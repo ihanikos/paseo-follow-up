@@ -307,8 +307,9 @@ it answers itself, bigger work goes to a new workspace.
   - **A press on a card without a plan** (invariant 1453, `a-press-is-remembered`, `rememberedPress`) approves its issues until it is used
     or taken back, whatever the developer says in between: the gate looks through their last 20 messages, and a "not
     now", a Skip or a "not ACME-14" ends it. What was started on it is kept on the question (`used`), so it never starts
-    the same issue twice, and a pick that named no issue stands for one start. The new agent gets that answer's note. A
-    plan approved with a note is refused the same way once they took it back.
+    the same issue twice. A pick that named no issue stands for one start, and once they said something else since,
+    only for work without an issue. The new agent gets that answer's note. A plan approved with a note is refused the
+    same way once they took it back.
   - A card that is replaced, withdrawn or removed takes its plans with it (Undo gives them new ids), and a start the
     developer asked for in chat closes the card that offered it.
 - **What it can't do:** merge, archive or post anywhere.
