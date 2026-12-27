@@ -11,7 +11,7 @@ import { savedRoleSchema } from "../shared/agent-settings";
 import { compassSetSchema } from "../shared/morning-brief";
 import { actionTools } from "../server/mcp.mjs";
 import { RPC_TOOLS } from "../server/agent-parity";
-import { ADDRESS, FIELD_PLACE, MOVED, NOT_SETTINGS, ROW_ONLY } from "./support/settings-places";
+import { ADDRESS, FIELD_PLACE, MOVED, NOT_SETTINGS, REMOVED, ROW_ONLY } from "./support/settings-places";
 
 // Invariant 1388, every-setting-has-one-place: what a person can set in Settings an agent can too, and the other way
 // round, or tests/support/settings-places.ts says why not. Both sides are read from the product, never listed by hand.
@@ -60,10 +60,11 @@ test("every row in Settings is one an agent can change too, or says why not", ()
   assert.deepEqual(Object.keys(ROW_ONLY).filter(id => !ids.has(id) || placed.has(id)), [], "ROW_ONLY names a row that is gone or that an agent can set");
 });
 
-test("nothing Settings had before the redesign is lost: each setting is where it was or where MOVED says", () => {
+test("nothing Settings had before the redesign is lost: each setting is where it was or where MOVED says, or REMOVED says who dropped it", () => {
   const before = JSON.parse(readFileSync(new URL("./support/settings-before.json", import.meta.url), "utf8")) as string[];
   assert.equal(new Set(before).size, before.length);
-  const lost = before.filter(id => !ids.has(MOVED[id] ?? id));
+  const lost = before.filter(id => !REMOVED[id] && !ids.has(MOVED[id] ?? id));
   assert.deepEqual(lost, [], "a setting that has no place any more");
   assert.deepEqual(Object.keys(MOVED).filter(id => !before.includes(id) || ids.has(id)), [], "MOVED names a setting that never was or never moved");
+  assert.deepEqual(Object.keys(REMOVED).filter(id => !before.includes(id) || id in MOVED || ids.has(id)), [], "REMOVED names a setting that never was or is still there");
 });

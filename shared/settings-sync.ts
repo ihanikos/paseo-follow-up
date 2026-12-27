@@ -61,7 +61,7 @@ export const SETTING_SCOPE = {
   /** `agents.json` (shared/agent-settings.ts): each role's provider, model, effort and mode; Wait; Progress runs. */
   agents: {
     version: "record", roles: "yours", enable_wait: "yours", enable_outside_runs: "yours", enable_keep_tasks: "yours", enable_coordination_tips: "yours",
-    enable_task_links: "yours", enable_task_movers: "yours", enable_task_wakes: "yours", task_wakes: "yours", enable_parked_wakes: "yours", enable_turn_dispositions: "yours", turn_dispositions: "yours", enable_landed_closes: "yours", landed_closes: "yours", enable_task_nudges: "yours", enable_task_updates: "yours", task_updates: "yours", agent_messages_per_hour: "yours",
+    enable_task_links: "yours", enable_task_movers: "yours", enable_parked_wakes: "yours", enable_turn_dispositions: "yours", turn_dispositions: "yours", enable_landed_closes: "yours", landed_closes: "yours", enable_task_nudges: "yours", enable_task_updates: "yours", task_updates: "yours", agent_messages_per_hour: "yours",
   },
   /** `pr-workflow.json` (shared/workflows.ts). */
   prWorkflow: { version: "record", workflows: "yours", rule: "yours", repos: "project", migratedAt: "record" },
@@ -123,7 +123,7 @@ export const syncFieldSchema = lazySchema(() => z.object({ value: z.unknown(), a
 export type SyncField = z.infer<typeof syncFieldSchema>;
 
 /** A field as the app writes it: the value with the stamp it carries from where it changed. */
-export const syncWriteSchema = lazySchema(() => z.object({ value: z.unknown(), at: z.number(), host: z.string().max(200).nullable() }));
+export const syncWriteSchema = lazySchema(() => z.object({ value: z.unknown(), at: z.number(), host: z.string().max(200).nullable(), /** The developer picked this host's settings for every host (`firstMeeting`). */ picked: z.boolean().optional() }));
 export type SyncWrite = z.infer<typeof syncWriteSchema>;
 
 /** What the app reads from each copy (`follow.settings-sync`, also pushed by `follow.settings-feed`). */
@@ -217,7 +217,7 @@ export function firstMeeting(copies: readonly SyncCopy[], unsettled: readonly Di
       if (!takes(c.view, d.key)) continue;
       // The chosen host is stamped too, so its value reads as the newest everywhere from now on.
       const m = writes.get(c.hostId) ?? {};
-      m[d.key] = { value, at: now, host: hostId };
+      m[d.key] = { value, at: now, host: hostId, picked: true };
       writes.set(c.hostId, m);
     }
   }

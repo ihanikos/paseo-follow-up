@@ -230,12 +230,12 @@ test("a switch over parts turns them all off, and a part turned off stays off wh
   assert.deepEqual(parts.map(f => heard.get(f.id)), parts.map(() => false), "each part's own listener hears it");
 
   // On inside a switch that is off would read as done and change nothing.
-  await assert.rejects(features.set("task-wakes", true), /Keep tasks moving, which is off\. Turn on tasks first\./);
-  assert.equal("enable_task_wakes" in agents, false, "nothing was written");
+  await assert.rejects(features.set("task-updates", true), /Keep tasks moving, which is off\. Turn on tasks first\./);
+  assert.equal("enable_task_updates" in agents, false, "nothing was written");
 
   heard.clear(); await features.set("tasks", true);
   assert.deepEqual(await gates(), mine, "on brings back what was on, and the part turned off stays off");
-  assert.equal(heard.get("task-nudges"), false); assert.equal(heard.get("task-wakes"), true);
+  assert.equal(heard.get("task-nudges"), false); assert.equal(heard.get("task-updates"), true);
 });
 
 test("overlapping changes: a listener ends on what each switch really is", async () => {

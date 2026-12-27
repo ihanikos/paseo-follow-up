@@ -2,7 +2,7 @@ import type { ListObligation, ListWorkspace } from "./list";
 import type { Obligation, Workspace } from "./model";
 import { COORDINATION, handedOff, queuedToMerge, shortTitle } from "./coordination";
 import { movable, taskBacking, taskAgentIds, type MoverAgent } from "./task-movers";
-import { wakeKey, type WakeBook } from "./task-wakes";
+import { stopKey, type StopBook } from "./stop-clock";
 import { checksState } from "./pr-status";
 import { fullRefOf } from "./forge";
 import type { NothingMovingEntry } from "./turn-checks.mjs";
@@ -20,18 +20,15 @@ import type { NothingMovingEntry } from "./turn-checks.mjs";
  *  - its open PRs had an event (merged, closed, failing checks, a conflict, or green with nobody at work on it);
  *    while every one of them is still running, unread or queued to merge, the PR is the wait;
  *  - a waiting task's first re-check date in this stop has passed (the hold is once: book `recheckHold`);
- *  - Follow-up's own stop clock (the wake book's `stoppedAt`) is `quietMinutes` old;
- *  - no live wake about it inside escalate_minutes (the wake already said it to the agent nearest the task).
+ *  - Follow-up's own stop clock (shared/stop-clock.ts `stoppedAt`) is `quietMinutes` old.
  * The key is the task and the moment nothing started moving it, so neither a write nor another idle turn re-arms it.
  * The Stop hook says the list at most once an hour (shared/turn-checks.mjs pickNothingMoving); workspace_status
- * shows it as `nothingMoving`. Pure; the worker (server/task-wakes.ts) builds it after each wake pass.
+ * shows it as `nothingMoving`. Pure; the worker (server/stop-clock.ts) builds it after each pass.
  */
 
 export type ListWatch = { agentId: string; prKey: string; until: string };
 export type NothingMovingContext = {
-  book: WakeBook;
-  /** The wakes' escalate_minutes: a live wake inside it already said this stop. */
-  escalateMinutes: number;
+  book: StopBook;
   /** Open check watches (server/check-watches.ts). */
   watches: readonly ListWatch[];
   quietMinutes?: number;
@@ -67,13 +64,12 @@ export function nothingMovingList(w: Workspace, ctx: NothingMovingContext, now: 
   if (!w.enable_tracking || w.archived || w.taskMovers === false || !w.taskAgents) return [];
   const agents = w.taskAgents as Readonly<Record<string, MoverAgent>>;
   const quietMs = (ctx.quietMinutes ?? COORDINATION.handoffQuietMinutes) * 60_000;
-  const escalateMs = ctx.escalateMinutes * 60_000;
   const out: NothingMovingEntry[] = [];
   for (const o of w.obligations) {
     if (!movable(o) || o.movedTo || !handedOff(w, o)) continue;
-    const rec = ctx.book.tasks[wakeKey(w.id, o.id)];
-    // No stop clock yet (the wake pass hasn't seen it stop): no line, never a guess.
-    if (!rec || rec.movedAt) continue;
+    const rec = ctx.book.tasks[stopKey(w.id, o.id)];
+    // No stop clock yet (the pass hasn't seen it stop): no line, never a guess.
+    if (!rec) continue;
     const b = taskBacking(o as unknown as ListObligation, w as unknown as Pick<ListWorkspace, "obligations" | "prs" | "questions" | "repo">, agents, now);
     if (!b.stopped) continue;
     if (watched(o, w, agents, ctx.watches, now)) continue;
@@ -82,8 +78,6 @@ export function nothingMovingList(w: Workspace, ctx: NothingMovingContext, now: 
     const news = events.some(e => e?.news);
     if (!news && rec.recheckHold && Date.parse(rec.recheckHold) > now) continue;
     if (now - Date.parse(rec.stoppedAt) < quietMs) continue;
-    const lastWake = rec.lastAt ?? rec.toldMain;
-    if (ctx.book.mode === "live" && lastWake && now - Date.parse(lastWake) < escalateMs) continue;
     const who = b.stopped.agentId ? agents[b.stopped.agentId] : undefined;
     const evidence = [`nothing has moved it since ${hhmm(rec.stoppedAt)}`, who ? `${name(who)} ${stateWord(who)}` : "no agent on it", ...events.filter(e => e !== null).map(e => e!.text)];
     out.push({ id: o.id, key: `${o.id}@${rec.stoppedAt}`, line: `${id8(o.id)} "${shortTitle(o.title)}": ${evidence.join("; ")}.` });

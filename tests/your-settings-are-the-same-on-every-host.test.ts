@@ -4,12 +4,15 @@
 // (dev-box, laptop, example/app, acme/api).
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { tempDir, trackPersistence } from "./support/store-temp-dir";
 import {
   SETTING_SCOPE, firstMeeting, hashValue, meetingLine, planCatchUp, syncedLine, fieldWords, kindOf, valueWords, keepSettings, differWords,
   type SyncCopy, type SyncView,
 } from "../shared/settings-sync";
 import { SettingsSync, agentsAdapter, documentAdapter, mapStoreAdapter, type SyncAdapter } from "../server/settings-sync";
+import { AgentSettingsStore } from "../server/agent-settings";
 import { chooseSettingsHost, resetSettingsSync, syncNow, useSettingsSyncState, type SettingsSyncCopy } from "../client/settings-sync";
 import * as contracts from "../shared/contracts";
 import { english, englishText, type Tr } from "../shared/i18n";
@@ -25,7 +28,7 @@ const NOW = Date.parse("2026-12-15T09:00:00.000Z");
 
 // ---------- every field has a kind ----------
 
-const FULL_AGENTS: Required<AgentSettingsFile> = { version: 1, roles: {}, enable_wait: false, enable_outside_runs: false, enable_keep_tasks: false, enable_coordination_tips: false, enable_task_links: false, enable_task_movers: false, enable_task_wakes: false, task_wakes: { dry_run: false }, enable_task_updates: false, task_updates: { dry_run: false }, enable_task_nudges: false, enable_landed_closes: false, landed_closes: {dry_run: false}, enable_turn_dispositions: false, turn_dispositions: {dry_run: false}, enable_parked_wakes: false, agent_messages_per_hour: 40 };
+const FULL_AGENTS: Required<AgentSettingsFile> = { version: 1, roles: {}, enable_wait: false, enable_outside_runs: false, enable_keep_tasks: false, enable_coordination_tips: false, enable_task_links: false, enable_task_movers: false, enable_task_updates: false, task_updates: { dry_run: false }, enable_task_nudges: false, enable_landed_closes: false, landed_closes: {dry_run: false}, enable_turn_dispositions: false, turn_dispositions: {dry_run: false}, enable_parked_wakes: false, agent_messages_per_hour: 40 };
 test("481: every field of every settings store has a kind, so a new setting picks one once", () => {
   const shapes: [keyof typeof SETTING_SCOPE, Record<string, unknown>][] = [
     ["display", (displayPreferences.schema as unknown as { shape: Record<string, unknown> }).shape],
@@ -87,8 +90,8 @@ test("481: a host still on the default takes yours silently; two set values with
   assert.deepEqual(met.unsettled.map(d => d.key), ["display.home_sort"]);
   // The pick: every copy takes the chosen host's value, stamped now from it, so the card never comes back.
   const pick = firstMeeting(copies, met.unsettled, "b", NOW);
-  assert.deepEqual(pick.get("a"), { "display.home_sort": { value: "name", at: NOW, host: "b" } });
-  assert.deepEqual(pick.get("b"), { "display.home_sort": { value: "name", at: NOW, host: "b" } });
+  assert.deepEqual(pick.get("a"), { "display.home_sort": { value: "name", at: NOW, host: "b", picked: true } });
+  assert.deepEqual(pick.get("b"), { "display.home_sort": { value: "name", at: NOW, host: "b", picked: true } });
 });
 
 test("481: the words", () => {
@@ -239,6 +242,25 @@ test("481: one host: no catch-up, no card, no line", async t => {
   assert.equal(await dev.sync.summary(), null, "nothing is handed to a lone host");
 });
 
+test("a-stopped-task-wakes-nobody: an older host's saved switch is neither taken nor offered, and holds up no other setting", async t => {
+  const dir = await tempDir(t, "fu-old-switch-"); const clock = { now: NOW };
+  const old = { enable_task_wakes: false, task_wakes: { dry_run: false } };
+  await writeFile(join(dir, "agents.json"), JSON.stringify({ version: 1, roles: {}, ...old, enable_task_nudges: false }));
+  // What 2.11 kept of its own settings: the switch was changed here, so it has a stamp.
+  await writeFile(join(dir, "settings-sync.json"), JSON.stringify({ version: 1, baselined: true, choice: null, summary: null, fields: { "agents.enable_task_wakes": { h: hashValue(false), at: NOW - 5, host: "srv-dev" }, "agents.enable_task_nudges": { h: hashValue(false), at: NOW - 5, host: "srv-dev" } } }));
+  const agents = trackPersistence(dir, new AgentSettingsStore(dir));
+  const sync = trackPersistence(dir, new SettingsSync({ directory: dir, adapters: [agentsAdapter(agents as never)], here: () => "srv-dev", tracked: async () => 1, now: () => clock.now }));
+  const mine = await sync.view();
+  assert.deepEqual([mine.fields["agents.enable_task_nudges"], mine.families.filter(f => /task_wakes/.test(f))], [{ value: false, at: NOW - 5, host: "srv-dev" }, []]);
+  // The older host turned its switch on again and changed another setting: only the other one crosses, and nothing is asked.
+  const older = view({ "agents.enable_task_wakes": { value: null, at: NOW + 9, host: "srv-lap", unset: true }, "agents.task_wakes": { value: { per_hour: 5 }, at: NOW + 9, host: "srv-lap" }, "agents.enable_task_links": { value: false, at: NOW + 9, host: "srv-lap" } }, { families: [...mine.families, "agents.enable_task_wakes", "agents.task_wakes"] });
+  const { writes, unsettled } = planCatchUp([copy("srv-dev", "dev-box", mine), copy("srv-lap", "laptop", older)]);
+  assert.deepEqual([[...writes.keys()].sort(), Object.keys(writes.get("srv-dev")!), Object.keys(writes.get("srv-lap")!), unsettled], [["srv-dev", "srv-lap"], ["agents.enable_task_links"], ["agents.enable_task_nudges"], []]);
+  assert.deepEqual(await sync.apply({ ...writes.get("srv-dev")!, "agents.enable_task_wakes": { value: false, at: NOW + 9, host: "srv-lap" }, "agents.task_wakes": { value: { per_hour: 5 }, at: NOW + 9, host: "srv-lap" } }), ["agents.enable_task_links"]);
+  await agents.setTaskMovers(false); await agents.flush();
+  assert.deepEqual(JSON.parse(await readFile(join(dir, "agents.json"), "utf8")), { version: 1, roles: {}, enable_task_links: false, enable_task_nudges: false, enable_task_movers: false });
+});
+
 test("481: every agents.json switch and the load threshold travel between hosts (a switch off on one host is off on the other)", async () => {
   const file: Record<string, unknown> = { roles: {} };
   const set = (field: string) => async (v: unknown) => { if (v === true || v === null) delete file[field]; else file[field] = v; };
@@ -246,7 +268,7 @@ test("481: every agents.json switch and the load threshold travel between hosts 
     load: async () => ({ file: file as never }), save: async () => undefined,
     setWait: set("enable_wait"), setOutsideRuns: set("enable_outside_runs"), setCoordinationTips: set("enable_coordination_tips"),
     setTaskLinks: set("enable_task_links"), setTaskMovers: set("enable_task_movers"), setAgentMessagesPerHour: set("agent_messages_per_hour"),
-    setKeepTasks: set("enable_keep_tasks"), setTaskWakes: set("enable_task_wakes"),
+    setKeepTasks: set("enable_keep_tasks"),
     setParkedWakes: set("enable_parked_wakes"),
     setTurnDispositions: set("enable_turn_dispositions"),
     setTurnDispositionSettings: async (v: unknown) => { if (v === null) delete file.turn_dispositions; else file.turn_dispositions = { ...(file.turn_dispositions as object ?? {}), ...(v as object) }; },
@@ -255,7 +277,6 @@ test("481: every agents.json switch and the load threshold travel between hosts 
     setLandedCloses: set("enable_landed_closes"),
     setLandedCloseSettings: async (v: unknown) => { if (v === null) delete file.landed_closes; else file.landed_closes = { ...(file.landed_closes as object ?? {}), ...(v as object) }; },
     setTaskNudges: set("enable_task_nudges"),
-    setTaskWakeSettings: async (v: unknown) => { if (v === null) delete file.task_wakes; else file.task_wakes = { ...(file.task_wakes as object ?? {}), ...(v as object) }; },
   };
   const adapter = agentsAdapter(store);
   for (const field of Object.keys(SETTING_SCOPE.agents)) if (field !== "version") assert.ok(adapter.families.some(f => f.startsWith(`agents.${field}`)), `agents.${field} is synced`);
@@ -267,12 +288,16 @@ test("481: every agents.json switch and the load threshold travel between hosts 
   assert.equal(read["agents.agent_messages_per_hour"], 30);
   await adapter.write({ "agents.enable_task_movers": undefined });
   assert.equal(file.enable_task_movers, undefined, "back on");
-  // A stopped task's wakes: the other host's dry run and thresholds replace this host's whole, and none means the defaults.
+  // Landed closes: the other host's settings replace this host's whole, and none means the defaults.
   const raw = file as Record<string, unknown>;
-  raw.task_wakes = { per_hour: 5 };
-  await adapter.write({ "agents.task_wakes": { dry_run: false } });
-  assert.deepEqual(raw.task_wakes, { dry_run: false });
-  assert.deepEqual((await adapter.read())["agents.task_wakes"], { dry_run: false });
-  await adapter.write({ "agents.task_wakes": undefined });
-  assert.equal(raw.task_wakes, undefined, "back to the defaults");
+  raw.landed_closes = { settle_hours: 5 };
+  await adapter.write({ "agents.landed_closes": { dry_run: false } });
+  assert.deepEqual(raw.landed_closes, { dry_run: false });
+  assert.deepEqual((await adapter.read())["agents.landed_closes"], { dry_run: false });
+  await adapter.write({ "agents.landed_closes": undefined });
+  assert.equal(raw.landed_closes, undefined, "back to the defaults");
+  // A host on an older version still offers the stopped-task wake's settings: this one takes none of them.
+  assert.ok(!adapter.families.some(f => /task_wakes/.test(f)));
+  await adapter.write({ "agents.enable_task_wakes": false, "agents.task_wakes": { dry_run: false } });
+  assert.deepEqual(file, { roles: {}, agent_messages_per_hour: 30 });
 });

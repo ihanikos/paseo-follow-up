@@ -15,14 +15,15 @@ export default {
   // The workspace that owns #2210, so the page has a workspace to leave for.
   states: () => [{ key: "hs-retries", title: "Webhook retry window", minute: 182, prompt: "Retry failed webhook deliveries with backoff.", flag: false,
     steps: [rpc("follow.enroll", { goal: "Webhook retries with backoff" }), rpc("follow.register-pr", { repo: "example/app", number: 2210, stack: "Webhook retries" }),
-      { item: { type: "assistant_message", text: "Opened example/app#2210; checks passed." } }] }],
+      { item: { type: "assistant_message", text: "Opened example/app#2210; checks passed." } }] },
+    { key: "hs-gone", title: "Old invoice layout", minute: 99, prompt: "Remove the old invoice layout.", flag: false, steps: [rpc("follow.enroll", { goal: "Old invoice layout removed" }), { item: { type: "assistant_message", text: "The old layout is gone." } }] }],
   init: k => { kit = k; },
-  run: ({ shoot }) => hideSidebarShots({ shoot }),
+  run: ({ shoot, seeded, cli }) => hideSidebarShots({ shoot, seeded, cli }),
 };
 
 const LABEL = "Hide Paseo's sidebar on this page";
 
-async function hideSidebarShots({ shoot }) {
+async function hideSidebarShots({ shoot, seeded, cli }) {
   const { PHONE, openHome, out } = kit;
   const url = () => `${kit.ORIGIN.replace(/\/$/, "")}/h/${kit.SERVER_ID}/plugin/follow-up/surface/prs?param.n=${Date.now()}`;
   const steps = [], boxes = {};
@@ -61,10 +62,21 @@ async function hideSidebarShots({ shoot }) {
   const wide = { width: 1440, height: 900 };
   for (const theme of ["dark", "light"]) {
     const named = n => `prs-hide-sidebar-${n}-${theme}`;
+    // Every drive starts with no choice saved (forgetPageChoices), so this one sees what the page does by default.
+    await shoot(named("default"), wide, theme, async page => {
+      await openHome(page); await step(page, "Home: open", "true");
+      await openPrs(page); await list(page); await step(page, "never chosen: closed on the page", "false");
+      await page.waitForTimeout(600); await step(page, "and it stays closed", "false");
+      await back(page); await step(page, "Back to Home: open", "true");
+      await openPrs(page); await list(page); await step(page, "a second visit: closed", "false");
+      await page.mouse.move(wide.width / 2, wide.height - 20); await page.waitForTimeout(400);
+    });
     // Each drive runs once per width, so each one sets the choice itself, never toggles what the last one left.
     await shoot(named("off"), wide, theme, async page => {
       await openHome(page); await visit(page); await choose(page, false);
       await step(page, "off: the page leaves the sidebar alone", "true");
+      // Off is a saved choice: a reload keeps it.
+      await page.waitForTimeout(800); await page.reload(); await list(page); await page.waitForTimeout(1500); await step(page, "off, after a reload: still open", "true");
       await display(page).click(); await row(page).waitFor();
       await box(named("off"), display(page)); await box(named("off"), row(page));
     });
@@ -136,6 +148,63 @@ async function hideSidebarShots({ shoot }) {
       await page.waitForTimeout(400);
     });
   }
+  await backShots({ shoot, seeded, cli, step, steps, box, list, openPrs, display, wide });
   await fs.writeFile(join(out, "prs-hide-sidebar.json"), JSON.stringify({ steps, boxes }, null, 2));
   console.log("prs-hide-sidebar", JSON.stringify(steps));
+}
+
+/** Back at the left of the page's header (invariant prs-back-leaves-the-page), pressed in the real app from every kind of place. */
+async function backShots({ shoot, seeded, cli, step, steps, box, list, openPrs, display, wide }) {
+  const { openHome } = kit;
+  const origin = kit.ORIGIN.replace(/\/$/, ""), id = key => seeded.workspaces.find(w => w.key === key).workspaceId;
+  const path = page => decodeURIComponent(new URL(page.url()).pathname);
+  const back = page => page.getByTestId("follow-up-prs-leave").filter({ visible: true }).first();
+  const said = (name, want, got) => { steps.push({ name, want, got }); console.log(`[prs-hide-sidebar] ${name}: ${JSON.stringify(got)}`); if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`prs-hide-sidebar: ${name}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`); };
+  const label = async (page, name, want) => { const b = back(page); await b.waitFor({ timeout: 10_000 }); let got; const until = Date.now() + 10_000; do { got = await b.getAttribute("aria-label") ?? (await b.innerText()).trim(); if (got === want) break; await page.waitForTimeout(100); } while (Date.now() < until); said(name, want, got); };
+  const lands = async (page, name, want) => { const until = Date.now() + 10_000; while (!path(page).endsWith(want) && Date.now() < until) await page.waitForTimeout(100); await page.waitForTimeout(700); said(name, true, path(page).endsWith(want)); };
+  const workspace = async (page, key) => { await page.goto(`${origin}/h/${kit.SERVER_ID}/workspace/${encodeURIComponent(id(key))}`); await page.getByTestId("follow-up-one-row-prs").filter({ visible: true }).first().waitFor({ timeout: 60_000 }); await page.waitForTimeout(800); };
+  const view = async (page, name) => { await page.getByRole("button", { name, exact: true }).or(page.getByRole("tab", { name, exact: true })).or(page.getByRole("radio", { name, exact: true })).filter({ visible: true }).first().click(); await page.waitForTimeout(500); };
+  const TITLE = "Webhook retry window", HOME = "/surface/follow-up";
+  for (const theme of ["dark", "light"]) for (const [size, w, h] of [["1440", wide.width, wide.height], ["2560", 2 * 1_280, 2 * 720]]) {
+    const name = `prs-hide-sidebar-back-${size}-${theme}`;
+    await shoot(name, { width: w, height: h }, theme, async page => {
+      await page.setViewportSize({ width: w, height: h });
+      await openHome(page); await workspace(page, "hs-retries");
+      await openPrs(page); await list(page); await step(page, `${size}: opened from a workspace: closed`, "false");
+      await label(page, "it says where it goes", `Back to ${TITLE}`);
+      const before = await page.evaluate(() => history.length);
+      await view(page, "Stats"); await view(page, "List"); await list(page); await view(page, "Stats"); await view(page, "List"); await list(page);
+      said("the page took steps of its own in the history", true, await page.evaluate(() => history.length) > before);
+      await page.locator('[data-pr-key="example/app#2210"]').filter({ visible: true }).first().click(); await page.waitForTimeout(400);
+      await label(page, "still the workspace", `Back to ${TITLE}`);
+      await back(page).click(); await lands(page, "one press leaves the page for the workspace", `/workspace/${id("hs-retries")}`); await step(page, "and the sidebar is back", "true");
+      // The person's own opening takes the button away, their closing brings it.
+      await openPrs(page); await list(page); await step(page, "again: closed", "false"); await back(page).waitFor();
+      const press = () => page.evaluate(() => { [...document.querySelectorAll('[data-testid="menu-button"]')].find(b => b.getClientRects().length > 0).click(); });
+      await press(); await step(page, "the person opens it", "true"); await back(page).waitFor({ state: "hidden" });
+      await press(); await step(page, "the person closes it", "false"); await back(page).waitFor();
+      await page.reload(); await list(page); await label(page, "after a reload", `Back to ${TITLE}`);
+      await back(page).click(); await lands(page, "a press after a reload", `/workspace/${id("hs-retries")}`);
+      await openPrs(page); await list(page); await label(page, "for the picture", `Back to ${TITLE}`);
+      await page.locator('[data-pr-key="example/app#2210"]').filter({ visible: true }).first().click(); await page.waitForTimeout(800);
+      await page.mouse.move(w / 2, h - 20); await page.waitForTimeout(400); await box(name, back(page));
+    });
+  }
+  await shoot("prs-hide-sidebar-back-home-dark", wide, "dark", async page => {
+    await openHome(page); await openPrs(page); await list(page); await label(page, "opened from Home", "Back to Home");
+    await back(page).click(); await lands(page, "back to Home", HOME);
+    // Opened directly in a new tab: nothing before it.
+    const direct = await page.context().newPage(); await direct.setViewportSize(wide);
+    await direct.goto(`${origin}/h/${kit.SERVER_ID}/plugin/follow-up/surface/prs`); await list(direct); await label(direct, "opened directly", "Back to Home");
+    await back(direct).click(); await lands(direct, "opened directly: Home", HOME); await direct.close();
+    await openPrs(page); await list(page); await label(page, "for the picture", "Back to Home"); await page.mouse.move(wide.width / 2, wide.height - 20); await page.waitForTimeout(400);
+    await box("prs-hide-sidebar-back-home-dark", back(page));
+  });
+  await shoot("prs-hide-sidebar-back-gone-dark", wide, "dark", async page => {
+    await openHome(page); await workspace(page, "hs-gone"); await openPrs(page); await list(page);
+    await label(page, "opened from a workspace that goes away", "Back to Old invoice layout");
+    await cli("workspace", "archive", id("hs-gone"), "--force");
+    await label(page, "archived meanwhile", "Back to Home");
+    await back(page).click(); await lands(page, "never the archived workspace's empty page", HOME); await page.waitForTimeout(500);
+  }, { noWide: true }); // a real archive can't be undone for a second width
 }

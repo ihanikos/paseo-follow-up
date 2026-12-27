@@ -30,8 +30,6 @@ loaded for an hour.
 - **Requested messages arrive.** A time trigger or `wait_for_checks` verdict resumes the agent even when its runtime
   was unloaded (`closed`), including after an hour idle, outside the window and the limit. A running turn waits; an
   archived workspace, archived agent or gone agent cancels. See invariants 1, 71, 121 and 133.
-- **A lost job reopens its agent.** With the stopped-task wakes live, an agent whose background job a restart ended gets
-  one message, which resumes it: it was waiting to go on. At most five a minute (`LOST_JOBS_PER_PASS`).
 - **Ask only when needed.** Provider subagents are asked about only when a send is due or awaiting
   acknowledgment, or completion is being checked.
 - **Finding what woke an agent.** Every wake goes through a timeline or subagent read: `paseo.agents.ref(id).timeline`

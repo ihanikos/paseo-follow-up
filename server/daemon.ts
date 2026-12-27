@@ -8,8 +8,7 @@ import { daemonAccess, daemonFailure, daemonPasswords, daemonUrl, socketBesideCl
 import { imageSupport, imagesLeftOff } from "./image-support";
 import { taskAgentStates, waitedAgent } from "../shared/task-status";
 import { moverAgentIds } from "../shared/task-movers";
-import type { AgentRow } from "../shared/quiet-agents";
-import { wakeLadderIds } from "../shared/task-wakes";
+import type { AgentRow } from "./how-to";
 import type { EndedJobs } from "./task-movers";
 import { settleWithin, type Deadline } from "./teardown";
 import { isRecovery, RECOVERY_LABEL, RECOVERY_BATCH_LABEL, RECOVERY_TITLE, MCP_SERVER, MCP_SERVERS } from "../shared/legacy";
@@ -665,9 +664,6 @@ export class PaseoGateway implements Gateway {
   /** Parked work names its wake (shared/parked.ts; index.server.ts sets it). Unset or unreadable: on (Unknown is not off). */
   parkedWakes?: () => Promise<boolean>;
   private async parkedWakesOn(): Promise<boolean> { try { return (await this.parkedWakes?.()) ?? true; } catch { return true; } }
-  /** A stopped task wakes its owner (server/task-wakes.ts): read the agents above each owner too. Unset or unreadable: off. */
-  taskWakeLadder?: () => Promise<boolean>;
-  private async ladderOn(): Promise<boolean> { try { return (await this.taskWakeLadder?.()) ?? false; } catch { return false; } }
   /** waiting-is-working-only-while-the-wait-is-alive (server/task-movers.ts); index.server.ts sets it with the timeline reader. */
   endedJobs?: EndedJobs;
   /**
@@ -681,23 +677,11 @@ export class PaseoGateway implements Gateway {
     const index = agentIndex(rows.agents);
     return ws.filter(w => paseoShowsLive(w.id, rows.workspaces.find(row => row.id === w.id), index.byId.get(w.mainAgentId))).map(w => w.id);
   }
-  /**
-   * Every agent, for the ones that go quiet (shared/quiet-agents.ts): from the directory's rows only, no request. Null
-   * before their first read. `waiting` are the agents something else will bring back (a check watch, an open question).
-   */
-  async agentRows(waiting: ReadonlySet<string>): Promise<AgentRow[] | null> {
-    const rows = this.directory.snapshot();
-    if (!rows) return null;
-    const pauses = await this.guard.read();
-    return rows.agents.map(r => r.agent).filter(a => !isRecovery(a.labels)).map(a => {
-      const beats = Number((a.backgroundWork as { heartbeatCount?: unknown } | null | undefined)?.heartbeatCount ?? 0) || 0;
-      return {
-        id: a.id, title: a.title ?? null, parentAgentId: a.parentAgentId ?? a.labels?.["paseo.parent-agent-id"] ?? null, workspaceId: a.workspaceId ?? null, archived: !!a.archivedAt,
-        live: ["running", "initializing"].includes(a.status), waits: waitingCount(a) > 0 || beats > 0 || a.pendingPermissions.length > 0 || waiting.has(a.id),
-        // A heartbeat is counted with the jobs, and comes back after a restart.
-        jobs: Math.max(0, backgroundCount(a) - beats), held: !!this.guard.waiting(pauses, { agentIds: [a.id] }), failed: a.status === "error",
-      };
-    });
+  /** Every agent, for the how-to (server/how-to.ts): from the directory's rows only, no request. Null before their first read. */
+  agentRows(): AgentRow[] | null {
+    return this.directory.snapshot()?.agents.map(r => r.agent).filter(a => !isRecovery(a.labels)).map(a => ({
+      id: a.id, parentAgentId: a.parentAgentId ?? a.labels?.["paseo.parent-agent-id"] ?? null, archived: !!a.archivedAt, live: ["running", "initializing"].includes(a.status),
+    })) ?? null;
   }
   async observe(w: Workspace, fresh = false): Promise<Runtime> {
     const [rows, compacting, pauses] = await Promise.all([this.directory.read(fresh ? { fresh: "agents" } : {}), this.compacting(w.mainAgentId), this.guard.read()]);
@@ -713,9 +697,7 @@ export class PaseoGateway implements Gateway {
     const parkedWakes = await this.parkedWakesOn();
     const named = w.obligations.flatMap(o => o.status === "working" && o.workingAgentId ? [o.workingAgentId] : waitedAgent(o, w.mainAgentId) ?? []);
     const movers = taskMovers ? moverAgentIds(w, id => index.byParent.get(id) ?? []) : [];
-    // a-stopped-task-wakes-its-owner: the wake's ladder climbs Paseo's parentAgentId from the owners to the main agent.
-    const ladder = taskMovers && movers.length && await this.ladderOn() ? wakeLadderIds(movers, w.mainAgentId, id => index.byId.get(id)?.parentAgentId ?? index.byId.get(id)?.labels?.["paseo.parent-agent-id"] ?? null) : [];
-    const taskIds = [...new Set([...named, ...movers, ...ladder])];
+    const taskIds = [...new Set([...named, ...movers])];
     if (taskIds.length) this.directory.lookup(taskIds);
     const taskRows = taskIds.length ? this.directory.withArchived(taskIds, taskIds.flatMap(id => index.byId.get(id) ?? [])) : [];
     const moverFacts = taskMovers ? { ended: this.endedJobs?.ended(taskRows) ?? new Set<string>(), paused: new Set(taskIds.filter(id => this.guard.waiting(pauses, { agentIds: [id] }))) } : undefined;
