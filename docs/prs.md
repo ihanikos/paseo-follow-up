@@ -1004,10 +1004,11 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   On the web a row is plain elements, not react-native-web's. Patches are read a dozen at a time (`also`,
   `PATCHES_PER_READ`) from the one REST page the worker keeps, so the whole view costs GitHub what opening one file does.
   The bar between hunks says how many unchanged lines are left out, and a press puts them all in; where more than 40 are,
-  its two arrows show 20 from either end. After the last hunk the bar shows the next 20, since the file's length isn't
-  known before (`unfolding-reads-one-file-once`): `follow.pr-lines` reads that file whole at the PR's head once
+  its two arrows show 20 from either end. After the last hunk the bar shows the next 20 while the file's length isn't
+  known, and once a press has read the file it opens all the lines that are left (`unfolding-reads-one-file-once`): `follow.pr-lines` reads that file whole at the PR's head once
   (`repos/<repo>/contents/<path>`), keeps the last dozen, and answers with the patch with every line opened so far in place
-  (`server/unfold.ts`), coloured as the rest is. A read that fails says so on its bar, and a press tries again. A file's header has a **Viewed** box, GitHub's
+  (`server/unfold.ts`), coloured as the rest is. Right after a push GitHub's files page and the PR's read can be of two
+  heads, so the patch is checked against the file (`patchFits`); when they differ all is read again once, and if they still do the bar says to try again. A read that fails says so on its bar, and a press tries again. A file's header has a **Viewed** box, GitHub's
   own mark (`viewed-is-githubs-mark`, `follow.pr-viewed`): a tick folds the file and dims it in the tree, and shows on
   github.com too. A viewed file starts folded and its patch isn't read until it opens; one pushed to since reads "Changed
   since you viewed it" and is open again. The marks ride the pane's read, and are read again when the view opens or the

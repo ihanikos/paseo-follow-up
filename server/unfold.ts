@@ -5,6 +5,34 @@
 export type LineRange = readonly [number, number];
 
 /**
+ * What `ranges` open in a file of `length` lines: at most `max` lines from each, and those that touch or overlap as one
+ * (up to `max` again, so the next ask's bound never closes any). The client sends the last answer's ranges with each
+ * press, so its asks stay short however many presses came before (`OPEN_RANGES_MAX`).
+ */
+export function openedRanges(ranges: readonly LineRange[], length: number, max: number): [number, number][] {
+  const out: [number, number][] = [];
+  for (const [a, b] of ranges.map(([a, b]): LineRange => [a, Math.min(b, a + max - 1, length)]).filter(([a, b]) => a <= b).sort((x, y) => x[0] - y[0])) {
+    const last = out.at(-1), end = Math.max(last?.[1] ?? 0, b);
+    if (last && a <= last[1] + 1 && end - last[0] < max) last[1] = end; else out.push([a, b]);
+  }
+  return out;
+}
+
+/**
+ * Whether `patch` is of this very file: every line it keeps or adds stands in `text` at its number. GitHub's reads don't
+ * move together after a push, so a patch of one head can come beside the file of another.
+ */
+export function patchFits(patch: string, text: readonly string[]): boolean {
+  let now = 1;
+  for (const raw of patch.split("\n")) {
+    const m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(raw);
+    if (m) now = Number(m[1]) + (m[2] === "0" ? 1 : 0);
+    else if ((raw[0] === " " || raw[0] === "+") && text[now++ - 1] !== raw.slice(1)) return false;
+  }
+  return true;
+}
+
+/**
  * `patch` with the lines of `ranges` in place, each beside the hunk it touches. A hunk whose lines above were opened
  * starts that much earlier, so what is still hidden follows from the hunk headers alone. Lines that touch no hunk wait
  * for the ones between. `text`: the whole new file.
