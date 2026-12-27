@@ -208,6 +208,11 @@ test("Undo too late says the review went out, and its words don't come back to b
   m.has[A] = { ...m.has[A]!, state: "sent" }; m.sum[A] = ""; await s.pass(60_000);
   await s.press("Comment"); assert.equal(s.field(), "");
 });
+test("Undo takes back the review pressed last, though an earlier one was answered after it", async t => {
+  const slow = later<unknown>(); const { m, s } = await openReal(t, { onAct: (m, a) => { const r = m.act(a); return a.op === "hold" && a.key === A ? slow.p.then(() => r) : r; } });
+  const B = s.prs[1]!; await s.press("Approve"); await s.press("Approve"); slow.ok(0); await s.settle();
+  await s.press("Undo"); assert.deepEqual(Object.keys(m.has), [A], `#${B.number} was pressed last`);
+});
 test("Undo pressed twice quickly takes back one review", async t => {
   const { m, s } = await openReal(t); await s.press("Approve"); await s.press("Approve"); await s.press("Undo"); await s.press("Undo", "last", 150);
   assert.deepEqual(Object.keys(m.has), [A]);
