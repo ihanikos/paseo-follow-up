@@ -12,7 +12,7 @@ import { prTone, type PrTone } from "./pr-tone";
 import { activity, type Activity } from "./activity";
 import { followUpObligations, recoveryBatch } from "./follow-up";
 import { rowLine, rowWord, flagAt, flagHeadline, FYI_KEYS, isNewsOnly, HEADLINE_ICON, HEADLINE_TONE, HEADLINE_WORD, workspaceHeadline, withoutBriefQuestions, type Headline, type HeadlineKey, type HeadlineTone } from "./headline";
-import { agentRunning, flagFate, quietFinish, rowTitle, sectionOf, type InboxRow } from "./inbox";
+import { agentRunning, flagFate, quietFinish, rowTitle, sectionOf, withoutQuietAsk, type InboxRow } from "./inbox";
 import { settled, summary } from "./model";
 import { prTotal } from "./lite-list";
 import type { ListPr as Pr, ListWorkspace as Workspace } from "./list";
@@ -690,7 +690,7 @@ export function buildHome(input: { rows: InboxRow[]; tracked: Workspace[]; paseo
   // answering-is-optimistic: a brief whose questions are all answered resolves here as the worker resolves it, so the
   // row moves with the question the moment it is answered (shared/optimistic-answers.ts).
   for (const raw of rows) {
-    const row = withSettledBrief(raw, raw.workspaceId ? tracked.get(raw.workspaceId) : undefined);
+    const row = withoutQuietAsk(withSettledBrief(raw, raw.workspaceId ? tracked.get(raw.workspaceId) : undefined));
     if (row.workspaceId && !anyAgent.has(row.workspaceId)) anyAgent.set(row.workspaceId, row.agentId);
     const section = sectionOf(row, now);
     // briefs-from-closed-agents: a flag nobody can act on leaves the list; a closed agent's old ask folds into Older.

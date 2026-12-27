@@ -211,11 +211,11 @@ export function dismissQuestion(w: Workspace, id: string, actor: Actor, now: num
   return q;
 }
 
-/** Undo: a dismissed question opens again as it was. Only a dismissal can be undone this way. */
+/** Undo: a question the developer dismissed, or Follow-up closed on a fact, opens again as it was. Nothing else can be undone this way. */
 export function undoDismiss(w: Workspace, id: string): Question {
   const q = w.questions.find(q => q.id === id);
   if (!q) throw new Error(`No question ${id} in this workspace.`);
-  if (!isDismissed(q)) throw new Error(`${id} isn't dismissed, so there is nothing to undo.`);
+  if (!isDismissed(q) && !(q.closed?.auto && !q.answer)) throw new Error(`${id} isn't dismissed, so there is nothing to undo.`);
   reopenAsk(q);
   return q;
 }

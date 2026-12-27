@@ -208,6 +208,12 @@ the extra scripts, and how to start an isolated preview daemon (`npm run preview
 - Run large scans inside a memory-capped scope (`systemd-run --user --scope -p MemoryMax=4G …`) so page cache isn't
   charged to Paseo.
 
+### Pictures for a PR
+
+A PR's renders never go into the tree: every checkout and worktree would carry them for good (invariant 1443).
+`npm run evidence -- <name> <files or folder>` puts them on GitHub outside every branch and prints the links for the PR.
+Older ones: [docs/evidence.md](docs/evidence.md).
+
 ### Screenshots and the gallery
 
 `docs/screenshots/gallery/` holds one current render of every main surface (desktop light, 390×844 dark), so an
