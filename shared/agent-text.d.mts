@@ -74,7 +74,7 @@ export function runSameIds(ids: readonly string[]): string;
 export type RunEntry = { plugin?: string; file?: string | null; open: boolean; asks?: readonly string[]; sameIds?: readonly string[] };
 export function runLine(run: RunEntry | null | undefined): string | null;
 export function runLineChange(run: RunEntry | null | undefined, said: { line?: string } | null | undefined): { text: string | null; record: { line: string } | null };
-export function howToText(o: { updates: boolean; links: boolean; file?: string | null }): string;
+export function howToText(o: { updates: boolean; links: boolean; file?: string | null; lead?: boolean }): string;
 export function ownerLine(id: string, title: string): string;
 export function handoffLine(id: string, title: string, who: string, state: string, minutes: number): string;
 export const ownerDueUpdateHeader: string;

@@ -1,4 +1,5 @@
 import { patchNow } from "./pending-patches";
+import { sizeNow, useFirstWidth } from "./first-width";
 import { useText } from "./i18n";
 import { viaGraphite } from "../shared/pr-actions";
 import { finishedTask } from "../shared/finished";
@@ -436,17 +437,6 @@ export function useSessionFolds(workspaceId: string): Folds {
 
 const folds = lazySchema(() => z.object({ open: z.array(z.string()) }));
 
-/**
- * A view's size read from the page before the browser paints (web; null elsewhere, or before it's in the page).
- * React Native Web reports onLayout only after a paint, so a layout chosen from it shows a guess first, and whatever
- * the guess drew mounts again (content-you-cannot-see-takes-no-click, invariant 893).
- */
-function sizeNow(node: unknown): { width: number; height: number } | null {
-  if (Platform.OS !== "web") return null;
-  const r = (node as { getBoundingClientRect?(): { width: number; height: number } } | null)?.getBoundingClientRect?.();
-  return r && (r.width > 0 || r.height > 0) ? r : null;
-}
-
 /** A card's slot in the layout: measured, and placed by shared/workspace-layout.ts. */
 function Slot({ id, onHeight, children }: { id: string; onHeight: (id: string, h: number) => void; children: ReactNode }) {
   // A card drawing past its edge (the agent card's open `/` list or ? hint) raises its slot over the ones after it.
@@ -563,8 +553,7 @@ function WorkspaceViewBody({ theme, layout, workspace: w, navigation, loadError,
   const [width, setWidth] = useState(0);
   // The width before the first paint (web), so a wide view draws its columns from the start: never one column first and
   // then its columns, a new tree in which every card mounts again (invariant 893).
-  const viewRef = useRef<View | null>(null);
-  useLayoutEffect(() => { if (compact || width) return; const r = sizeNow(viewRef.current); if (r?.width) setWidth(r.width); });
+  const viewRef = useFirstWidth(compact ? 1 : width, setWidth);
   const lay = layoutFor(compact ? 0 : width);
   // Not measured yet (where it can't be read before the paint): a wide view would draw one column now and its columns
   // a frame later, so that first tree is held (see below).

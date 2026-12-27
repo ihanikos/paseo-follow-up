@@ -7440,8 +7440,8 @@ function prsDetailReply(number) {
   const body = prsBody(number);
   const html = number === 2210 || number === 2205 ? `<p>…</p><img src="https://private-user-images.githubusercontent.com/1/${id}.png?jwt=fixture-signed" alt="${number === 2210 ? "Delivery log with retries" : "Plan queries per request, before and after"}">` : "<p>A short change.</p>";
   const files = PRS_FILES.get(number) ?? [];
-  return { data: { repository: { pullRequest: { ...prsRowFields(number), body, bodyHTML: html, headRefOid: `7d1e${number}a`, viewerDidAuthor: number === 142 || undefined, reviewThreads: prsThreads(number), submitted: prsSubmitted(number), ...prsFacts(number),
-    files: { totalCount: files.length, pageInfo: { hasNextPage: false, endCursor: null }, nodes: files.map(([path, changeType, additions, deletions]) => ({ path, changeType, additions, deletions })) } } } } };
+  return { data: { repository: { pullRequest: { id: `PR_${number}`, ...prsRowFields(number), body, bodyHTML: html, headRefOid: `7d1e${number}a`, viewerDidAuthor: number === 142 || undefined, reviewThreads: prsThreads(number), submitted: prsSubmitted(number), ...prsFacts(number),
+    files: { totalCount: files.length, pageInfo: { hasNextPage: false, endCursor: null }, nodes: files.map(([path, changeType, additions, deletions]) => ({ path, changeType, additions, deletions, ...prsViewed(path) })) } } } } };
 }
 /**
  * The list row a PR's detail read carries (invariant 462): the search's own node, its commits as `rowCommits`; a PR the
@@ -7541,8 +7541,12 @@ const PRS_PATCHES = {
   "src/audit/writer.ts": "@@ -12,18 +12,24 @@ import { AuditQueue } from \"./queue\";\n export class AuditWriter {\n-  constructor(private readonly db: Db) {}\n+  private dropped = 0;\n+  constructor(private readonly db: Db, private readonly queue = new AuditQueue()) {}\n \n   /** Called on every request. */\n   write(entry: AuditEntry) {\n-    return this.db.insert(\"audit_log\", entry);\n+    // Off the request path: the queue flushes in the background.\n+    if (!this.queue.push(entry)) this.dropped++;\n   }\n \n+  /** Entries the full queue turned away since the last flush. */\n+  takeDropped() {\n+    const n = this.dropped;\n+    this.dropped = 0;\n+    return n;\n+  }\n+\n   async close() {\n-    await this.db.flush();\n+    await this.queue.drain((batch) => this.db.insertMany(\"audit_log\", batch));\n   }\n }",
   "src/audit/queue.ts": "@@ -0,0 +1,12 @@\n+export class AuditQueue {\n+  private items: AuditEntry[] = [];\n+  constructor(private readonly max = 10_000) {}\n+  push(entry: AuditEntry) {\n+    if (this.items.length >= this.max) return false;\n+    this.items.push(entry);\n+    return true;\n+  }\n+  async drain(write: (batch: AuditEntry[]) => Promise<void>) {\n+    const batch = this.items.splice(0);\n+    if (batch.length) await write(batch);\n+  }\n+}",
 };
+let PRS_TEXTS = {};
+// prs-files-all: GitHub's Viewed marks (invariant `viewed-is-githubs-mark`), kept by the fake; one file was pushed to since.
+const PRS_VIEWED = only.includes("prs-files-all") ? new Map([["src/audit/queue.ts", "DISMISSED"]]) : null;
+const prsViewed = path => PRS_VIEWED ? { viewerViewedState: PRS_VIEWED.get(path) ?? "UNVIEWED" } : {};
 // prs-files-all: #2201 at 100 files and about 10,000 changed lines (scripts/files-all-fixture.mjs).
-if (only.includes("prs-files-all")) { const big = filesAllFixture(); PRS_FILES.set(2201, big.files); Object.assign(PRS_PATCHES, big.patches); }
+if (only.includes("prs-files-all")) { const big = filesAllFixture(); PRS_FILES.set(2201, big.files); Object.assign(PRS_PATCHES, big.patches); PRS_TEXTS = big.texts; }
 const prsSize = n => { const f = PRS_FILES.get(n); return { add: f.reduce((t, x) => t + x[2], 0), del: f.reduce((t, x) => t + x[3], 0), files: f.length }; };
 const PRS_THREADS = new Map();
 function prsThreadList(number) {
@@ -7697,11 +7701,22 @@ function prsHandle({ path, body }) {
   if (path.startsWith("_signed/") && COMMENT_IMAGES_ON) { try { const file = path.split("/").pop(); return { status: 200, raw: readFileNow(join(root, "pr-images", file)), type: file.endsWith(".svg") ? "image/svg+xml" : "image/png" }; } catch { return { status: 404, body: { message: "Not Found" } }; } }
   if (path.startsWith("_signed/") && PRS_IMAGES_ON) { try { return { status: 200, raw: readFileNow(join(root, "pr-images", path.split("/").pop())), type: "image/png" }; } catch { return { status: 404, body: { message: "Not Found" } }; } }
   if (path.startsWith("_signed/") && PRS_IMAGE_PNG) return { status: 200, raw: PRS_IMAGE_PNG, type: "image/png" };
+  // A changed file whole, for its opened lines (invariant `unfolding-reads-one-file-once`).
+  const whole = /^repos\/example\/app\/contents\/([^?]+)\?ref=/.exec(path ?? "");
+  if (whole) { const text = PRS_TEXTS[decodeURIComponent(whole[1])]; return text === undefined ? { status: 404, body: { message: "Not Found" } } : { status: 200, body: { encoding: "base64", content: Buffer.from(text).toString("base64") } }; }
   // A file's patch: the REST files page (invariant 331).
   const files = /^repos\/example\/app\/pulls\/(\d+)\/files\?/.exec(path ?? "");
   if (files) return { status: 200, body: (PRS_FILES.get(Number(files[1])) ?? []).map(([filename, , additions, deletions]) => ({
     filename, additions, deletions, ...(filename.endsWith(".png") || filename.endsWith("README.md") ? {} : { patch: PRS_PATCHES[filename] ?? `@@ -1,3 +1,3 @@\n context\n-${filename} before\n+${filename} after` }) })) };
   if (path !== "graphql" || typeof body?.query !== "string") return undefined;
+  const mark = /\b(un)?markFileAsViewed\b/.exec(body.query);
+  if (mark) {
+    const p = body.variables.path;
+    if (p === "src/billing/reader.ts") return { status: 200, body: { data: { [mark[0]]: null }, errors: [{ message: "Resource not accessible" }] } };
+    PRS_VIEWED.set(p, mark[1] ? "UNVIEWED" : "VIEWED");
+    return { status: 200, body: { data: { [mark[0]]: { pullRequest: { id: body.variables.pr } } } } };
+  }
+  if (PRS_VIEWED && /viewerViewedState/.test(body.query) && !/bodyHTML/.test(body.query)) return { status: 200, body: { data: { repository: { pullRequest: { files: { pageInfo: { hasNextPage: false }, nodes: (PRS_FILES.get(Number(/number: (\d+)/.exec(body.query)[1])) ?? []).map(([path]) => ({ path, ...prsViewed(path) })) } } } } } };
   // The Issues view (docs/prs.md#issues): its search, id reads and writes (scripts/issue-fixture.mjs).
   const triage = issueTriageReply(body, BASE); if (triage) return triage;
   // Invariant 400: the search asks ids only and the PRs come by id; the fixture answers both from its whole nodes.

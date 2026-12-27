@@ -45,8 +45,16 @@ const FIRST = [
   "@@ -61,8 +68,7 @@ export class AuditWriter {", "   /** What the health page shows. */", "   status() {", "-    const waiting = 0;", "-    return { waiting, healthy: true };", "+    return { waiting: this.queue.size, dropped: this.dropped, healthy: this.dropped === 0 };", "   }", " }", " ",
 ].join("\n");
 
+/** The whole new file a patch belongs to: its own lines at their numbers, invented code of the same kind between and after them. */
+function fileOf(ext, area, part, patch) {
+  const at = new Map(); let now = 0;
+  for (const l of patch.split("\n")) { const m = /^@@ -\S+ \+(\d+)/.exec(l); if (m) now = Number(m[1]); else if (l[0] !== "-") at.set(now++, l.slice(1)); }
+  const filler = Array.from({ length: 9 }, (_, i) => code(ext, area, part, i + 20)).flat();
+  return Array.from({ length: now + 40 }, (_, i) => at.get(i + 1) ?? filler[i % filler.length]).join("\n") + "\n";
+}
+
 export function filesAllFixture() {
-  const files = [], patches = {};
+  const files = [], patches = {}, texts = {};
   for (const area of AREAS) for (const [k, [part, ext]] of PARTS.entries()) {
     const n = files.length;
     const path = ext === "md" ? `website/${area}/${part}.md` : ext === "sql" ? `tools/tables/${area}/${part}.sql` : ext === "yaml" ? `tools/settings/${area}/${part}.yaml` : area === "audit" && part === "writer" ? "src/audit/audit-writer.ts" : `src/${area}/${part}.${ext}`;
@@ -54,7 +62,8 @@ export function filesAllFixture() {
     const patch = path === "src/audit/audit-writer.ts" ? FIRST : patchOf(ext, area, part, n, added);
     const lines = patch.split("\n");
     files.push([path, added ? "ADDED" : "MODIFIED", lines.filter(l => l[0] === "+").length, lines.filter(l => l[0] === "-").length]);
-    patches[path] = patch;
+    patches[path] = patch; texts[path] = fileOf(ext, area, part, patch);
   }
-  return { files: files.sort((a, b) => a[0] < b[0] ? -1 : 1), patches };
+  delete texts["src/billing/reader.ts"]; // the scene's file that GitHub doesn't give
+  return { files: files.sort((a, b) => a[0] < b[0] ? -1 : 1), patches, texts };
 }

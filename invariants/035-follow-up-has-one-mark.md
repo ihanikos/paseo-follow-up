@@ -7,4 +7,4 @@
    (`needDotBox`), bottom right since the 2026-11-18 mark (a cursive l from a start ring to the end dot): Paseo clips
    a header icon to its 16 px box (`overflow: hidden`), and 2026-11-16 the centred dot drew flat-topped. Guarded by `tests/follow-up-icon.test.ts` and `scripts/screenshots.mjs --only panel` (the dot
    inside every clipping box, and its amber box as tall as wide within 1 px); `--only icon` renders every brand
-   surface close up, light and dark, into `docs/evidence/follow-up-icon/`.
+   surface close up, light and dark, for the PR (docs/evidence.md).

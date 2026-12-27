@@ -19,7 +19,7 @@ export type UsageRecord = UsageRow;
 export function featureOf(r: Pick<UsageRecord, "name" | "kind">): Feature {
   const n = r.name;
   if (n === "overseer") return "overseer";
-  if (n === "about") return "summaries";
+  if (n === "about" || n === "stack-names") return "summaries";
   if (n.startsWith("rank")) return "priority";
   if (n.startsWith("compass")) return "compass";
   if (n.startsWith("ask-")) return "brief";
