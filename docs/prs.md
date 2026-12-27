@@ -818,7 +818,8 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   approved (or, with no requirement, someone else approved and no change request is open) it moves to Waiting on the
   author with "Approved by Dana" and no Approve at rest; the sidebar's count, `pr_inbox` and the review requests read
   the same rule.
-  A stack sits whole in its lowest open PR's section, head first and its base last (the order the pane's Stack rail
+  The developer's own stack sits whole in its lowest open PR's section, a colleague's PR always in its own (Group by
+  stack, below), head first and its base last (the order the pane's Stack rail
   and a stack card draw: bottom = next to merge), and each stacked row says its own state then the PR below it
   (`stackedWord`): "Ready · after #2220" in green only when it is approved, else "Needs review · after #2220" or
   "Checks failed · after #2220". A narrow row (pane open, phone) leaves out muted words that repeat its section, but
@@ -1208,9 +1209,11 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   open in a stack, counting from the base · on #N · under #M", and "also #N in Returned to you" when the stack is
   split). J and K walk the rows in the order drawn. Stacks are base→head chains among the listed PRs (`stacksOf`), so
   Graphite and plain GitHub stacks read the same, each repository's on its own. Which section a stacked PR sits in is
-  `buildInbox`'s rule, the same on or off: an open PR follows its lowest open PR's section (so a PR still in review on
+  `buildInbox`'s rule, the same on or off: the developer's own open PR follows its lowest open PR's section (so a PR still in review on
   top of an approved base sits under Ready to merge, its Merge waiting for the PRs under it), unless either is
-  Returned to you or they belong to different people.
+  Returned to you or the lowest is a colleague's. A colleague's PR sits in its own section whatever its stack does: the ones that ask the
+  developer's review under Needs your review, the ones they reviewed under Waiting for author, each part of the stack
+  with its own line and where the rest is.
 - **Copy stack** (the copy icon on a stack's quiet line in a section and on the pane's stack rail): Graphite's pasteable stack, one `[#N title](url) \`+a/-d\`` line per
   PR, head first as the rail draws it (`stackCopy`, `refOf`, so GitLab reads `!N`; `prUrl`; a title's `[`, `]`,
   backticks and backslashes escaped; the counts left out when unknown), with the same list as links in `text/html`
