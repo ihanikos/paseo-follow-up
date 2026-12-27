@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { prTextLinks } from "../server/pr-text-links";
 import { PrInbox, type PrInboxDeps } from "../server/pr-inbox";
-import { linkify, type KnownPrs } from "../shared/links";
+import { linkify, titleLinks, type KnownPrs } from "../shared/links";
 import type { PrDetail } from "../shared/pr-inbox";
 import { checkedApi } from "./support/checked-graphql";
 import { fileTempDir, tempDir, trackPersistence } from "./support/store-temp-dir";
@@ -35,6 +35,26 @@ test("a number known to be an issue goes to the issue", () => {
 
 test("on GitLab !12 is a merge request and #12 an issue", () => {
   assert.deepEqual(linksIn("After !12, for #30", { repo: "gitlab.acme.dev/platform/app" }), { "!12": "https://gitlab.acme.dev/platform/app/-/merge_requests/12", "#30": "https://gitlab.acme.dev/platform/app/-/issues/30" });
+});
+
+test("in a title only an issue key links: a bare number there is a part's (2026-12-27)", () => {
+  const inTitle = (title: string, body = "", repo = "acme/garden") => {
+    const words = titleLinks(prTextLinks({ repo, number: 4187 }, { title, body, threads: [] }, [], LINEAR));
+    return linkify(title, Object.assign(new Map(), { words }) as KnownPrs).filter(r => r.url).map(r => r.text);
+  };
+  const part = "ACME-41: Billing retries #10 - Show the next attempt";
+  assert.deepEqual(inTitle(part), ["ACME-41"]);
+  assert.deepEqual(inTitle(part, "Builds on #10"), ["ACME-41"], "nor when the description names that PR");
+  assert.deepEqual(Object.keys(linksIn("Builds on #10, for ACME-41")), ["#10", "ACME-41"], "the description's own number still links");
+  assert.deepEqual(inTitle("Revert #318"), []);
+  assert.deepEqual(inTitle("Part !12", "", "gitlab.acme.dev/platform/app"), []);
+  assert.deepEqual(inTitle("Follow acme/shed#3"), ["acme/shed#3"], "another repository's PR by its full name is no part number");
+});
+
+test("the page's head draws its title by that rule", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const head = (await readFile(new URL("../client/pr-detail.tsx", import.meta.url), "utf8")).split("export function PrHeadline")[1]!.split("\n}\n")[0]!;
+  assert.match(head, /<PrText [^>]*\btitle><LinkedText/);
 });
 
 test("a colour is no ref, unless the repository's own numbers are that long", () => {

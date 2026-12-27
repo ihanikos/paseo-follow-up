@@ -14,20 +14,21 @@ const KEY = "acme/app#4417", HEAD = "c0ffee1", NEXT = "c0ffee2", BODY = "Caps ea
 type There = { id: string; body: string; path: string; line: number | null; from?: number; side?: string; reply?: string };
 /** GitHub: one pending review, which goes away with its last comment; a line it has no place for is an empty thread. */
 function hub() {
-  const g = { head: HEAD, pending: null as null | { id: string; comments: There[] }, sent: [] as { event: string; body: string; comments: There[] }[], n: 0, log: [] as string[], files: ["src/limiter.ts"],
+  const g = { head: HEAD, pending: null as null | { id: string; commit?: string; comments: There[] }, sent: [] as { event: string; body: string; comments: There[] }[], n: 0, log: [] as string[], files: ["src/limiter.ts"],
     /** Runs before each write; "lost": it is done but the answer never comes. */ on: (_: string) => undefined as undefined | "lost" | "fail" };
   const api = checkedApi({ graphql: async (_r: string, q: string, v: Record<string, string>) => {
     if (!q.startsWith("mutation")) return { data: { repository: { pullRequest: { id: "PR_1", state: "OPEN", headRefOid: g.head, viewerDidAuthor: false, body: BODY,
-      reviews: { nodes: g.pending ? [{ id: g.pending.id, body: "", viewerDidAuthor: true, comments: { totalCount: g.pending.comments.length, nodes: g.pending.comments.map(c => ({ ...c, replyTo: c.reply ? { id: "PRRC_first" } : null })) } }] : [] },
+      reviews: { nodes: g.pending ? [{ id: g.pending.id, body: "", viewerDidAuthor: true, commit: { oid: g.pending.commit ?? g.head }, comments: { totalCount: g.pending.comments.length, nodes: g.pending.comments.map(c => ({ ...c, replyTo: c.reply ? { id: "PRRC_first" } : null })) } }] : [] },
       files: { nodes: g.files.map(path => ({ path, changeType: "MODIFIED" })) } } } } };
     const op = /\{ (\w+)\(/.exec(q)![1]!; g.log.push(op); const how = g.on(op);
     if (how === "fail") return { errors: [{ message: "Something went wrong" }] };
     const done = (data: object) => { if (how === "lost") throw new Error("socket hang up"); return { data: { [op]: data } }; };
-    if (op === "addPullRequestReview") { g.pending = { id: `PRR_${++g.n}`, comments: [] }; return done({ pullRequestReview: { id: g.pending.id } }); }
+    if (op === "addPullRequestReview") { g.pending = { id: `PRR_${++g.n}`, commit: g.head, comments: [] }; return done({ pullRequestReview: { id: g.pending.id } }); }
     if (op === "deletePullRequestReviewComment") {
       const had = g.pending?.comments.some(c => c.id === v.id); if (!had) return { errors: [{ type: "NOT_FOUND", message: "Could not resolve to a node" }] };
       g.pending!.comments = g.pending!.comments.filter(c => c.id !== v.id); const id = g.pending!.id; if (!g.pending!.comments.length) g.pending = null; return done({ pullRequestReview: { id } });
     }
+    if (op === "deletePullRequestReview") { const id = g.pending!.id; g.pending = null; return done({ pullRequestReview: { id } }); }
     if (!g.pending || g.pending.id !== v.review) return { errors: [{ type: "NOT_FOUND", message: "Could not resolve to a node" }] };
     if (op === "submitPullRequestReview") { g.sent.push({ event: /event: (\w+)/.exec(q)![1]!, body: v.body!, comments: g.pending.comments }); const id = g.pending.id; g.pending = null; return done({ pullRequestReview: { id, url: "https://github.com/acme/app/pull/4417#r", state: "COMMENTED" } }); }
     const num = (k: string) => { const m = new RegExp(`\\b${k}: (\\d+)`).exec(q); return m ? Number(m[1]) : undefined; }, id = `PRRC_${++g.n}`;
@@ -96,6 +97,15 @@ test("a push between the read and the comment: GitHub put it on other lines, so 
   const s = await start(t); await s.code(12, "One."); s.g.on = op => { if (op === "addPullRequestReviewThread") s.g.head = NEXT; return undefined; };
   assert.match(await s.submit("approve"), /Commits were pushed/); assert.equal(s.g.sent.length, 0); s.g.on = () => undefined;
   await s.act({ op: "edit", id: await s.id("One."), line: { path: "src/limiter.ts", side: "new", line: 14, code: [] }, head: NEXT, body: "One." }); assert.equal(await s.submit("approve", NEXT), "ok"); assert.deepEqual(s.g.sent[0]!.comments.map(c => c.line), [14]);
+});
+test("a try that failed halfway, then a push: our own half on the older commit is cleared, and everything goes once on the new one", async t => {
+  const s = await start(t); await s.act({ op: "add", reply: "PRRT_kw1", body: "Yes." }); await s.code(12, "One."); await s.code(99, "Far off."); await s.submit(); assert.equal(s.g.pending!.comments.length, 2); s.g.head = NEXT;
+  await s.act({ op: "remove", id: await s.id("Far off.") }); await s.act({ op: "edit", id: await s.id("One."), line: { path: "src/limiter.ts", side: "new", line: 14, code: [] }, head: NEXT, body: "One." });
+  assert.equal((await s.w.r.plan({ key: KEY, op: "submit", event: "approve", head: NEXT }, DEVELOPER)).refused, null); assert.equal(await s.submit("approve", NEXT), "ok"); assert.deepEqual(bodies(s.g), [["Yes.", "One."]]);
+});
+test("an unsent review the developer started on github.com on an older commit is never cleared: refused, with what to do", async t => {
+  const s = await start(t); await s.code(12, "One."); await s.code(99, "Far off."); await s.submit(); s.g.pending!.comments.push({ id: "PRRC_a", body: "Started there.", path: "src/limiter.ts", line: 12 }); s.g.head = NEXT;
+  await s.act({ op: "discard" }); await s.act({ op: "add", line: { path: "src/limiter.ts", side: "new", line: 14, code: [] }, head: NEXT, body: "Now." }); assert.match(await s.submit("comment", NEXT), /unsent review on GitHub from an older commit/); assert.deepEqual(s.g.pending!.comments.map(c => c.body), ["Started there."]);
 });
 test("comments the developer started on github.com go along and are never taken for ours", async t => {
   const s = await start(t); s.g.pending = { id: "PRR_hub", comments: [{ id: "PRRC_a", body: "Started there.", path: "src/limiter.ts", line: 12 }] }; await s.code(12, "One.");

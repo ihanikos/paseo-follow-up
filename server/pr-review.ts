@@ -61,7 +61,7 @@ export type PrReviewsDeps = {
 /** `words`: the submitted reviews' words and commits too, to look for one whose sending was cut off. */
 export const reviewQuery = (number: number, words = false) => `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { pullRequest(number: ${Math.trunc(number)}) { id state headRefOid viewerDidAuthor body
   submitted: reviews(states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED], last: 50) { pageInfo { hasPreviousPage } nodes { id state submittedAt viewerDidAuthor${words ? " url body commit { oid }" : ""} } }
-  reviews(states: [PENDING], first: 5) { nodes { id body viewerDidAuthor comments(first: 100) { totalCount nodes { id body path line replyTo { id } } } } }
+  reviews(states: [PENDING], first: 5) { nodes { id body viewerDidAuthor commit { oid } comments(first: 100) { totalCount nodes { id body path line replyTo { id } } } } }
   files(first: 100) { nodes { path changeType } } } } }`;
 // The commit and the verdict are written into the query text (RepoApi.graphql sends string values only): the commit a
 // checked hex object id, the verdict one of GITHUB_EVENT's three words.
@@ -77,12 +77,13 @@ const addCodeThread = (l: { line: number; from?: number; side: CodeLine["side"] 
 const addAnswer = "mutation($review: ID!, $thread: ID!, $body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewId: $review, pullRequestReviewThreadId: $thread, body: $body }) { comment { id } } }";
 /** Takes a comment off the pending review. The last one takes the review with it. */
 const dropComment = "mutation($id: ID!) { deletePullRequestReviewComment(input: { id: $id }) { pullRequestReview { id } } }";
+const dropReview = "mutation($id: ID!) { deletePullRequestReview(input: { pullRequestReviewId: $id }) { pullRequestReview { id } } }";
 const submitPending = (event: string) => `mutation($review: ID!, $body: String!) { submitPullRequestReview(input: { pullRequestReviewId: $review, body: $body, event: ${event} }) { pullRequestReview { id url state } } }`;
 
 /** The developer's own pending review in a PR read (GitHub shows a pending review only to its author). */
 export function pendingOf(pr: Node | undefined): PendingReview | null {
   const n = (pr?.reviews?.nodes ?? []).find((r: Node) => r && typeof r.id === "string" && r.viewerDidAuthor !== false);
-  return n ? { id: n.id, comments: Number(n.comments?.totalCount) || 0, body: String(n.body ?? "") } : null;
+  return n ? { id: n.id, comments: Number(n.comments?.totalCount) || 0, body: String(n.body ?? ""), ...(n.commit !== undefined ? { commit: String(n.commit?.oid ?? "") } : {}) } : null;
 }
 
 function waitingOf(pr: Node, id: string | undefined): WaitingComment[] {
@@ -245,7 +246,7 @@ export class PrReviews {
       return { ...base, event, head: pinned, onGithub: theirs,
         body: lab ? gitlabPlanBody(parsePrKey(a.key)!.repo, summary, comments, pr.body, event, theirs) : reviewBody(summary, inBody(comments, pr), pr.body, pr.pending?.body),
         ...(threads.length ? { threads } : {}),
-        refused: blocked ?? local ?? reviewRefusal({ key: a.key, event, mine: pr.mine, open: pr.open, pinned, head: pr.head, comments: comments.length, onGithub: theirs, summary, exact: a.op === "hold" || onCode(comments) }) ?? oldCode(comments, pinned) };
+        refused: blocked ?? local ?? reviewRefusal({ key: a.key, event, mine: pr.mine, open: pr.open, pinned, head: pr.head, comments: comments.length, onGithub: theirs, summary, exact: a.op === "hold" || onCode(comments), startedOn: this.oursAlone(pr, { ...d, comments }) ? undefined : pr.pending?.commit }) ?? oldCode(comments, pinned) };
     }
     return { ...base, onGithub: this.d.kept?.(a.key)?.pending?.comments ?? 0, refused: blocked ?? local };
   }
@@ -256,6 +257,10 @@ export class PrReviews {
   /** This review's comments on the pending review `id`, those changed or deleted since included. */
   private oursOn(id: string, d: Pick<ReviewDraft, "comments" | "stale"> | undefined): number {
     return (d?.comments ?? []).filter(c => c.sent === id).length + (d?.stale ?? []).filter(x => x.review === id).length;
+  }
+  /** The pending review there holds this review's comments and nothing the developer wrote on GitHub. */
+  private oursAlone(pr: PrForReview, d: Pick<ReviewDraft, "comments" | "stale">): boolean {
+    return !!pr.pending?.id && !pr.pending.body.trim() && this.oursOn(pr.pending.id, d) > 0 && this.theirs(pr, d) === 0;
   }
   private found(pr: PrForReview, comments: ReviewDraft["comments"]): ReviewDraft["comments"] {
     return pr.pending?.id && pr.waiting?.length ? foundWaiting(comments, pr.pending.id, pr.waiting, pr.body, pr.files) : comments;
@@ -412,6 +417,14 @@ export class PrReviews {
       }
       const kept = this.value?.[a.key];
       if (kept) this.save({ ...this.value!, [a.key]: { ...kept, stale: kept.stale?.filter(x => !stale.some(y => y.id === x.id)) } });
+      // Gone from there: counted on, they would make as many of the developer's own comments look like ours.
+      draft = { ...draft, stale: undefined };
+      pr = await this.read(a.key, !!again);
+    }
+    // A try that failed halfway before a push left our own review on the older commit, and GitHub sends no other commit in it.
+    if (pr.open && pr.pending?.commit && pr.pending.commit !== pr.head && this.oursAlone(pr, { ...draft, comments: this.found(pr, draft.comments) })) {
+      const out = await ask(dropReview, { id: pr.pending.id });
+      if (!out?.data?.deletePullRequestReview && out?.errors?.[0]?.type !== "NOT_FOUND") throw new Error(`GitHub didn't take back what was sent before: ${out?.errors?.[0]?.message ?? "no answer"}. Nothing is lost; Submit again to finish.`);
       pr = await this.read(a.key, !!again);
     }
     // What GitHub took without us seeing its answer is marked before anything is added.
@@ -420,7 +433,7 @@ export class PrReviews {
     for (const c of draft.comments) if (!before.includes(c)) this.mark(a.key, c.id, c.sent!, c.sentId);
     const pinned = a.head ?? draft.head ?? pr.head;
     const theirs = this.theirs(pr, draft);
-    const why = reviewRefusal({ key: a.key, event, mine: pr.mine, open: pr.open, pinned: pinned || pr.head, head: pr.head, comments: draft.comments.length, onGithub: theirs, summary, exact: !!held || onCode(draft.comments) }) ?? oldCode(draft.comments, pinned || pr.head);
+    const why = reviewRefusal({ key: a.key, event, mine: pr.mine, open: pr.open, pinned: pinned || pr.head, head: pr.head, comments: draft.comments.length, onGithub: theirs, summary, exact: !!held || onCode(draft.comments), startedOn: pr.pending?.commit }) ?? oldCode(draft.comments, pinned || pr.head);
     if (why) throw new Error(why);
     if (forgeOf(parsePrKey(a.key)!.repo) === "gitlab") {
       // Invariant 410: draft notes, one publish with the verdict's state, then Approve pinned to the head seen.

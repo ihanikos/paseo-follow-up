@@ -10,11 +10,13 @@ import { ourLine, type ImageRef, type ImageUpload } from "../shared/images";
 import type { Actor } from "../shared/actor";
 import { actorBy } from "../shared/actor";
 import {
-  ACTIONS_MAX, KIND_WORD, LIST_SHOWN, RECORDS_MAX, UNDO_WINDOW_MS, actionsFor, baseReason, branchFor, dispatchFileSchema, dispatchRecordSchema,
+  ACTIONS_MAX, DISPATCH_PENDING, HANDOFF_ACTION, alsoLine, KIND_WORD, LIST_SHOWN, RECORDS_MAX, UNDO_WINDOW_MS, actionsFor, baseReason, branchFor, dispatchFileSchema, dispatchRecordSchema,
   effectiveActions, emptyDispatchFile, linearSource, parseSource, recentRecords, renderAction, resolveWhere, retryDelay, textHash, titleFor,
   undoable, usesBody, validateAction, builtinAction,
   type ActionAgent, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type WhereProject,
 } from "../shared/dispatch";
+import type { AskedStart } from "./held-plans";
+import { withDeadline } from "./delivery";
 import type { LinearIssue } from "../shared/linear-issues";
 import { issueId } from "../shared/linear-queue";
 import { resolveAgentPick, type Catalog } from "../shared/agent-settings";
@@ -90,10 +92,15 @@ export type DispatchDeps = {
   paseo(): Promise<DispatchPaseo | null>;
   /**
    * A blocker for this caller and source (the Overseer's new-workspace gate: the developer approved this key), or
-   * null. `key`: the source's Linear key, null for any other source. `actionId`: the action it would run ("task" is
-   * the Assistant's handoff, which the developer's own request covers).
+   * null. `key`: the source's Linear key, or every key of a start with several; null for any other source. `actionId`: the action it would run ("task" is
+   * the Assistant's handoff, which the developer's own request covers). A check that fails blocks the start.
    */
-  gate?(actor: Actor, key: string | null, actionId?: string | null): Promise<string | null>;
+  gate?(actor: Actor, key: string | readonly string[] | null, actionId?: string | null): Promise<string | null>;
+  /**
+   * Right before a start is recorded, for every caller: throws when this work is starting already; else what the start
+   * settles is settled in one write (server/held-plans.ts). Returns how to give it back when nothing was recorded.
+   */
+  claim?(actor: Actor, start: AskedStart): Promise<(() => Promise<void>) | null>;
   /** After the agent starts: link the source, set the goal. Best effort. */
   afterCreate?(record: DispatchRecord, source: DispatchSource, action: DispatchAction): Promise<void>;
   /** Pasted images on disk (server/image-store.ts). Absent (tests): images are refused. */
@@ -124,12 +131,31 @@ export type DispatchInput = {
    * chat's, not a pick, so it saves no rule and no last used project.
    */
   context?: string;
+  /** More Linear keys for the same workspace, approved, listed to the agent and linked like the source's. */
+  also?: readonly string[];
+  /**
+   * a-press-runs-its-plan (server/held-plans.ts), never from an RPC or a tool's input. `id`: the record's id, so a start
+   * with an id that has a record is that one, never a second. `instructions`: sent as they are, not rendered again.
+   */
+  id?: string;
+  instructions?: string;
   start?: DispatchRecord["start"];
 };
+
+/** How long a held start's check may take (server/held-plans.ts): longer than its Linear, GitHub and Paseo reads one after another. */
+export const CHECK_MS = 60_000;
+/** The check before a start took too long. Nothing was recorded: it only reads, and a late answer is dropped. */
+export class CheckTookTooLong extends Error {}
+export const checked = <T>(check: Promise<T>, ms: number): Promise<T> => withDeadline(check, ms, "late").catch(error => { throw error instanceof Error && error.message === "late" ? new CheckTookTooLong(`the check before the start took longer than ${ms / 1e3} s.`) : error; });
 
 /** The action with this dispatch's own agent pick laid over its own. */
 const withAgent = (action: DispatchAction, pick: ActionAgent | null | undefined): DispatchAction => pick ? { ...action, agent: pick } : action;
 
+/** The source's key of either kind (a Linear key, or a GitHub issue's or PR's owner/repo#N, invariant 417) with a start's other issues. */
+export const askedKeys = (source: DispatchSource, also: readonly string[]): string | readonly string[] | null => {
+  const ref = source.kind === "text" ? null : source.key ?? null;
+  return also.length ? [...ref ? [ref] : [], ...also] : ref;
+};
 const PASEO_DOWN = /ECONNREFUSED|ECONNRESET|EPIPE|not connected|disconnected|socket (hang up|closed)|websocket|connection (closed|lost|refused)|daemon (is )?(not running|unreachable)|timed? ?out/i;
 /** A create that failed because Paseo couldn't be reached (retry later), not because Paseo refused it. */
 export const paseoUnreachable = (error: unknown) => PASEO_DOWN.test(error instanceof Error ? error.message : String(error));
@@ -243,7 +269,8 @@ export class DispatchService {
     const detected = project && !input.base && !savedBase ? await this.d.defaultBase(project.id).catch(() => null) : null;
     const base = workspace === "worktree" && !pr ? { name: input.base?.trim() || savedBase || detected || "main", reason: input.base ? "Your pick" : baseReason(!!savedBase, !!detected) } : null;
     const branch = workspace === "worktree" && !pr && action ? input.branch?.trim() || branchFor(source, action.branch) : null;
-    const title = input.title?.trim() || titleFor(source);
+    const also = [...new Set(input.also ?? [])].filter(k => k !== source.key);
+    const title = input.title?.trim() || `${titleFor(source)}${also.length ? ` +${also.length}` : ""}`;
     const repo = source.repo ?? project?.repo ?? project?.name ?? "";
     // `{why}` (an-action-is-data): a Compass suggestion's quote, who and date; empty for anything else.
     const why = source.key ? (await this.d.compass?.().catch(() => []) ?? []).find(x => x.key === source.key!.toUpperCase())?.why ?? "" : "";
@@ -251,9 +278,9 @@ export class DispatchService {
       title: source.title !== source.key ? source.title : "", url: source.url, key: source.key ?? "", body: source.body, words: source.kind === "text" ? source.body : "", kind: KIND_WORD[source.kind],
       team: source.team, repo, base: base?.name ?? "", branch: branch ?? (pr ? `the PR's branch` : ""), why,
     }, input.note) : "";
-    const instructions = rendered && input.context ? `${rendered}\n\n${input.context}` : rendered;
-    // The source's key of either kind: a Linear key, or a GitHub issue's or PR's owner/repo#N (invariant 417).
-    const gate = await this.d.gate?.(actor, source.kind === "linear" || source.kind === "issue" || source.kind === "pr" ? source.key ?? null : null, action?.id ?? null).catch(() => null);
+    const instructions = input.instructions ?? (rendered && [rendered, alsoLine(also, action?.id), input.context].filter(Boolean).join("\n\n"));
+    const ask = askedKeys(source, also);
+    const gate = await this.d.gate?.(actor, ask, action?.id ?? null).catch(error => { blockers.push(errorLine(error)); return null; });
     if (gate) blockers.push(gate);
     // This dispatch's own agent (the Agent chip, dispatch's `agent`, start_workspace's provider/model/thinking): ids or
     // labels, checked against Paseo's catalog by the one check (invariant 369).
@@ -262,7 +289,10 @@ export class DispatchService {
     const own = input.agent ? resolveAgentPick(input.agent, await this.d.catalog?.().catch(() => null), configured) : null;
     if (own?.refusal) blockers.push(own.refusal);
     const agent: AgentChoice = action ? await this.d.agent(withAgent(action, own?.pick)).catch(() => ({ label: `${NEW_OF} default agent`, config: {} })) : { label: "", config: {} };
+    const others = await Promise.all(also.map(async key => ({ key, ws: await this.d.existing(parseSource(key)).catch(() => null) })));
+    const taken = [...existing && source.key ? [{ key: source.key, ws: existing }] : [], ...others].flatMap(o => o.ws ? [{ key: o.key, workspaceId: o.ws.workspaceId, title: o.ws.title }] : []);
     return {
+      ...(taken.length ? { taken } : {}), ...(gate ? { gate } : {}), ...(also.length ? { also } : {}),
       source, action: action ? { id: action.id, name: action.name } : null,
       actions: offered.map(a => ({ id: a.id, name: a.name, icon: a.icon, description: a.description })),
       where, base, branch, title, workspace, takesWorktree, agent: agent.label,
@@ -278,32 +308,42 @@ export class DispatchService {
    * confirmed plan) refuses a dispatch whose instructions changed since the dry run. A pick of a project for a team
    * that had none is saved as the team's rule (asked once per team).
    */
-  async dispatch(input: DispatchInput & { expectHash?: string }, actor: Actor = { kind: "developer" }): Promise<{ dispatchId: string; record: DispatchRecord; plan: DispatchPlan }> {
-    const plan = await this.preview({ ...input, images: input.images ?? [] }, actor);
+  async dispatch(input: DispatchInput & { expectHash?: string }, actor: Actor = { kind: "developer" }, /** Gives up on its own check after this, before anything is recorded (CheckTookTooLong). */ checkMs?: number): Promise<{ dispatchId: string; record: DispatchRecord; plan: DispatchPlan }> {
+    const before = input.id ? await this.record(input.id) : null;
+    const check = this.preview({ ...input, images: input.images ?? [] }, actor), plan = await (checkMs ? checked(check, checkMs) : check);
+    if (before) return { dispatchId: before.id, record: before, plan };
     if (plan.blockers.length) throw new Error(plan.blockers.join(" "));
     if (input.expectHash && input.expectHash !== plan.hash) throw new Error("What this would send changed since the dry run. Run the dry run again.");
     const file = await this.d.store.read();
     const action = effectiveActions(file.actions).find(a => a.id === plan.action!.id)!;
-    const id = randomUUID();
+    const id = input.id ?? randomUUID();
     if (input.images?.length && !this.d.images) throw new Error("This host can't keep pasted images.");
     const images = input.images?.length ? await this.d.images!.save(input.images) : [];
-    const record: DispatchRecord = dispatchRecordSchema.parse({
-      id, at: this.iso(), by: actorBy(actor), source: { kind: plan.source.kind, key: plan.source.key, title: clipText(plan.source.title, 500), url: plan.source.url },
+    const refused = async (error: unknown) => { await this.d.images?.remove(images); throw error; };
+    // Built before the claim: one that can't be recorded claims nothing.
+    const record = await Promise.resolve().then((): DispatchRecord => dispatchRecordSchema.parse({
+      id, at: this.iso(), by: actorBy(actor), source: { kind: plan.source.kind, key: plan.source.key, title: clipText(plan.source.title, 500), url: plan.source.url }, ...(plan.also ? { also: plan.also } : {}),
       actionId: action.id, actionName: action.name, projectId: plan.where.projectId!, projectName: plan.where.projectName!, workspace: plan.workspace,
       base: plan.base?.name ?? null, branch: plan.branch, prNumber: plan.source.kind === "pr" ? plan.source.number : null, title: plan.title, nameFrom: paseoNamesFrom({ kind: plan.source.kind, words: plan.source.body, typedTitle: input.title, images: images.length }), agentLabel: plan.agent, agent: input.agent ? plan.agentPick.own ?? input.agent : null,
       promptHash: plan.hash, prompt: plan.instructions, images, ...(ourLine(plan.source.body, images) ? { imagesOnly: true } : {}), state: "queued", step: "Waiting to start", workspaceId: null, agentId: null, error: null, leftBehind: null,
       attempts: 0, nextTryAt: null, undoUntil: null, ...(input.start ? { start: input.start } : {}),
-    });
+    })).catch(refused);
+    const giveBack = await this.d.claim?.(actor, { id, keys: [...plan.source.kind === "linear" && plan.source.key ? [plan.source.key] : [], ...plan.also ?? []], projectId: plan.where.projectId, branch: plan.branch, title: plan.title, ask: askedKeys(plan.source, plan.also ?? []), handoff: action.id === HANDOFF_ACTION }).catch(refused);
     const dropped: ImageRef[] = [];
-    await this.d.store.mutate(f => {
+    const first = await this.d.store.mutate(f => {
+      // Two presses at once: the first one's record stands, and only it starts.
+      if (f.records[id]) return false;
       f.records[id] = record;
       if (!input.start) f.lastProjectId = record.projectId;
       const team = plan.source.team;
-      if (team && !input.start && plan.where.how === "picked" && !f.rules[team]) f.rules[team] = record.projectId;
+      if (team && !input.start && !input.id && plan.where.how === "picked" && !f.rules[team]) f.rules[team] = record.projectId;
       const keep = new Set(recentRecords(f.records, RECORDS_MAX).map(r => r.id));
-      for (const key of Object.keys(f.records)) if (!keep.has(key)) { dropped.push(...f.records[key]!.images ?? []); delete f.records[key]; }
-    }).catch(async error => { await this.d.images?.remove(images); throw error; });
+      // One still on its way is never dropped: what waits on it would read "no record" as "never started".
+      for (const key of Object.keys(f.records)) if (!keep.has(key) && !DISPATCH_PENDING.includes(f.records[key]!.state)) { dropped.push(...f.records[key]!.images ?? []); delete f.records[key]; }
+      return true;
+    }).catch(async error => { await giveBack?.().catch(() => undefined); return refused(error); });
     if (dropped.length) await this.d.images?.remove(dropped);
+    if (!first) return { dispatchId: id, record: (await this.record(id))!, plan };
     this.d.onChange?.();
     this.kick(id, plan.source, action);
     return { dispatchId: id, record: this.view(record), plan };
@@ -325,6 +365,11 @@ export class DispatchService {
     const r = (await this.d.store.read()).records[id];
     return r ? this.view(r) : null;
   }
+
+  /** A dispatch's record as it stands, or null when there is none. */
+  async record(id: string): Promise<DispatchRecord | null> { const r = (await this.d.store.read()).records[id]; return r ? this.view(r) : null; }
+  /** Whether Paseo and its projects can be read now: a check made while they can't says nothing about the work. */
+  async reachable(): Promise<boolean> { return !!await this.d.paseo().catch(() => null) && !!await this.d.projects().catch(() => null); }
 
   /** Image ids a record still needs (its prompt not sent yet): the worker's start sweeps the rest. */
   async imageIds(): Promise<string[]> {
@@ -423,7 +468,8 @@ export class DispatchService {
    */
   async start(): Promise<void> {
     await this.d.store.mutate(f => {
-      for (const r of Object.values(f.records)) if (r.state === "creating" || r.state === "starting") {
+      // One this worker is running itself was not cut off: a start that couldn't be read is read again later.
+      for (const r of Object.values(f.records)) if ((r.state === "creating" || r.state === "starting") && !this.running.has(r.id)) {
         f.records[r.id] = { ...r, state: "failed", error: "Follow-up restarted while this was starting.", leftBehind: r.workspaceId ? "Check Paseo's sidebar: the workspace may be there without its agent." : "Check Paseo's sidebar before starting it again.", prompt: null, images: [] };
       }
     });

@@ -76,8 +76,8 @@ export type ReviewDraft = z.infer<typeof reviewDraftSchema>;
 export const reviewDraftsFileSchema = lazySchema(() => z.record(z.string(), reviewDraftSchema));
 export type ReviewDrafts = z.infer<typeof reviewDraftsFileSchema>;
 
-/** A review GitHub holds unsent for the developer (one they started on github.com): it goes with Follow-up's. */
-export const pendingReviewSchema = lazySchema(() => z.object({ id: z.string(), comments: z.number(), body: z.string() }));
+/** A review GitHub holds unsent for the developer (one they started on github.com): it goes with Follow-up's. `commit`: the one it was started on ("" when that is gone), only when asked for. */
+export const pendingReviewSchema = lazySchema(() => z.object({ id: z.string(), comments: z.number(), body: z.string(), commit: z.string().optional() }));
 export type PendingReview = z.infer<typeof pendingReviewSchema>;
 
 /**
@@ -517,6 +517,7 @@ export type ReviewFacts = {
   /** The head the review is pinned to, and the PR's head now. */ pinned: string; head: string;
   comments: number; onGithub: number; summary: string;
   /** Any verdict only on the commit seen (a held review, sent while the developer already reads the next PR). */ exact?: boolean;
+  /** The commit of the developer's unsent review on GitHub, which this one would go in. */ startedOn?: string | undefined;
 };
 export const APPROVED_ALREADY = "You already approved this commit.";
 export const NEW_COMMITS = "Commits were pushed since you looked, so your review wasn't sent.";
@@ -525,6 +526,8 @@ export function oldCode(comments: readonly Pick<ReviewComment, "line">[], head: 
   const n = comments.filter(c => c.line && c.line.head !== head).length;
   return n ? `${n === 1 ? "A comment is" : `${n} comments are`} on code from an older commit. Look at ${n === 1 ? "it" : "them"} again first.` : null;
 }
+/** GitHub sets a review's commit when it is started, and submitting it takes no other one. */
+export const STARTED_EARLIER = "You have an unsent review on GitHub from an older commit, so this one wasn't sent. Send or discard that one on GitHub first.";
 /** Why a review can't be sent like this, in plain words; null when it can. */
 export function reviewRefusal(f: ReviewFacts): string | null {
   const repo = parsePrKey(f.key)?.repo ?? "";
@@ -535,6 +538,7 @@ export function reviewRefusal(f: ReviewFacts): string | null {
   if (f.event === "approve" && !lab && f.mine) return "You can't approve your own pull request.";
   if (f.mine && f.event === "request_changes") return `You can't request changes on your own ${one}.`;
   if (f.exact && f.pinned !== f.head) return NEW_COMMITS;
+  if (f.exact && f.startedOn !== undefined && f.startedOn !== f.head) return STARTED_EARLIER;
   if (f.event !== "comment" && f.pinned && f.head && f.pinned !== f.head) return "Commits were pushed since you looked. Read them first, or send it as Comment.";
   // GitHub needs words for Comment and Request changes.
   if (f.event !== "approve" && !f.comments && !f.onGithub && !f.summary.trim()) return "Write a comment or a summary first.";

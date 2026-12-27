@@ -13,6 +13,7 @@ import { prRoutes } from "../shared/coordination";
 import { dueOwnerRepairs, ownerPrs, planOwnerRepairs, repairAgentIds, withOwner, type RepairAgent, type RepairAgents } from "../shared/owner-repairs";
 import { OwnerRepairs } from "./owner-repairs";
 import { batchPrompt, messageText, openTasks, tasksFor, isRecovery, needsPrObservations, type TaskWording } from "./tasks";
+import { isDue, pressedLine, withoutPlans, type Shown } from "./held-plans";
 import { answerRecipients, archivedAnswerError, developerAnswer, dismissQuestion, undoDismiss, syncTaskQuestions, type AnswerAction } from "./questions";
 import { answerMessage, isOther, isOpen as isOpenQuestion, type Question } from "../shared/questions";
 import { reconcileSubmittedStacks } from "./submissions";
@@ -684,7 +685,7 @@ export class Engine {
   /** The pictures kept with recorded answers (index.server.ts sets it), so Send again on an outside answer takes them along. */
   answerPictures?: Pick<ImageStore, "kept" | "restore">;
   /** Records the developer's answer, then queues it unless they chose to copy it or put it in chat. */
-  async answer(workspaceId: string, questionId: string, choice: string, words: string | undefined, action: AnswerAction, actor: Actor = DEVELOPER, images: ImageRef[] = [], asked?: string, askedText?: string): Promise<{ workspace: Workspace; question: Question }> {
+  async answer(workspaceId: string, questionId: string, choice: string, words: string | undefined, action: AnswerAction, actor: Actor = DEVELOPER, images: ImageRef[] = [], asked?: string, askedText?: string, shown?: Shown): Promise<{ workspace: Workspace; question: Question }> {
     // an-image-alone-is-enough: Something else with only an image is answered by the image, said in words.
     if (isOther(choice)) words = wordsOrImages(words, images.length, "answer") || undefined;
     if (parseOutsideId(questionId)) return this.answerOutside(workspaceId, questionId, choice, words, action, actor, images);
@@ -693,7 +694,7 @@ export class Engine {
     await this.store.mutateWorkspace(workspaceId, w => {
       if (w.archived) throw new Error(archivedAnswerError(questionId));
       if (!w.enable_tracking) throw new Error("Follow-up isn't following this workspace. Turn it back on in Follow-up settings, under Workspace exceptions.");
-      developerAnswer(w, questionId, choice, words, action, this.now(), actor, { later, timeZone: this.timeZone?.() ?? null, asked, askedText });
+      developerAnswer(w, questionId, choice, words, action, this.now(), actor, { later, timeZone: this.timeZone?.() ?? null, asked, askedText, shown, images: images.length });
       const answered = w.questions.find(q => q.id === questionId)?.answer;
       if (answered && images.length) answered.images = images;
       if (!w.questions.some(isOpenQuestion)) w.updatedAt = new Date(this.now()).toISOString();
@@ -701,14 +702,21 @@ export class Engine {
     // Recorded: the reply goes back now. The message goes through the queue (server/message-queue.ts), which saves it
     // before sending, retries what never left, and reads the chat before resending what may have.
     const recorded = findWorkspace(await this.store.snapshot(), workspaceId).questions.find(q => q.id === questionId)!;
+    // a-press-runs-its-plan: the starts it approved run first, and the answer then says what became of them.
+    if (isDue(recorded)) void this.pressed?.(questionId);
     // Kept for later: no answer, so nothing goes to the agent.
-    if (this.queue && (action === "send" && recorded.answer || action === "resend")) {
+    else if (this.queue && (action === "send" && recorded.answer || action === "resend")) {
       const id = answerItemId(workspaceId, recorded);
       const queued = this.queue.get(id);
       if (action === "resend" && queued && !["sent", "cancelled"].includes(queued.state)) await this.queue.retry(id);
       else this.queue.enqueue({ ...this.answerItem(workspaceId, recorded, action === "resend"), ...(images.length ? { images } : {}) });
     }
-    const workspace = findWorkspace(await this.store.snapshot(), workspaceId);
+    return this.answered(workspaceId, questionId);
+  }
+  /** What the app and an agent get back: never the starts a card holds (a-press-runs-its-plan). */
+  private async answered(workspaceId: string, questionId: string): Promise<{ workspace: Workspace; question: Question }> {
+    const w = findWorkspace(await this.store.snapshot(), workspaceId);
+    const workspace = w.questions.some(q => q.plans) ? { ...w, questions: w.questions.map(withoutPlans) } : w;
     return { workspace, question: workspace.questions.find(q => q.id === questionId)! };
   }
   /**
@@ -728,8 +736,7 @@ export class Engine {
       if (undo) undoDismiss(w, questionId); else dismissQuestion(w, questionId, actor, this.now());
       w.updatedAt = new Date(this.now()).toISOString();
     });
-    const workspace = findWorkspace(await this.store.snapshot(), workspaceId);
-    return { workspace, question: workspace.questions.find(q => q.id === questionId)! };
+    return this.answered(workspaceId, questionId);
   }
   /**
    * An outside run's ask ("Progress Q1", server/outside-answers.ts): read the run fresh, record the answer, and queue
@@ -789,6 +796,13 @@ export class Engine {
     if (compacted || !after.outsideAnswers?.some(a => a.answer.delivery.state === "sent")) return;
     await this.store.mutateWorkspace(w.id, x => { comebacks(x, agentId, startedAt); });
   }
+  /** Runs the starts a press made due (server/held-plans.ts; index.server.ts sets it). */
+  pressed?: (questionId: string) => Promise<void>;
+  /** The recorded answer to a card whose starts have run goes to the Assistant. */
+  async sendAnswer(workspaceId: string, questionId: string): Promise<void> {
+    const q = holderOf(await this.store.snapshot(), workspaceId)?.questions.find(q => q.id === questionId);
+    if (q?.answer && !isDue(q)) this.queue?.enqueue({ ...this.answerItem(workspaceId, q), ...(q.answer.images?.length ? { images: q.answer.images } : {}) });
+  }
   /** The queue that carries answers; the worker attaches it (tests may leave it off: answers are then only recorded). */
   private queue: MessageQueue | null = null;
   attachQueue(queue: MessageQueue): void {
@@ -801,7 +815,7 @@ export class Engine {
   private answerItem(workspaceId: string, q: Question, now = false): NewQueueItem {
     const a = q.answer!;
     return { id: answerItemId(workspaceId, q), kind: "answer", key: workspaceId, ref: { workspaceId, questionId: q.id }, messageId: a.delivery.messageId!,
-      text: answerMessage(q, a.choice, a.words), by: answeredBy(a), priority: "now", state: "queued", ...(now ? { nextAt: new Date(this.now()).toISOString() } : {}) };
+      text: answerMessage({ ...q, pressed: pressedLine(q) }, a.choice, a.words), by: answeredBy(a), priority: "now", state: "queued", ...(now ? { nextAt: new Date(this.now()).toISOString() } : {}) };
   }
   /**
    * Every start: an answer its record still shows as on its way, with no queue item, joins the queue (the upgrade from
@@ -815,6 +829,8 @@ export class Engine {
     const at = new Date(this.now()).toISOString();
     for (const w of questionHolders(await this.store.snapshot())) for (const q of w.questions) {
       const d = q.answer?.delivery;
+      // Its starts haven't run yet: HeldPlans.open runs them, then sends it.
+      if (isDue(q)) continue;
       if (!d?.messageId || !["sending", "queued", "unconfirmed", "retrying", "failed"].includes(d.state) || queue.get(answerItemId(w.id, q))) continue;
       const left = d.state !== "queued";
       inputs.push({ ...this.answerItem(w.id, q), state: d.state === "failed" ? "failed" : left ? "uncertain" : "queued", nextAt: d.state === "failed" ? null : at, reason: d.reason ?? null,

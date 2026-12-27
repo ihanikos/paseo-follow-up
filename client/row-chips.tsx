@@ -21,7 +21,7 @@ import { answerQuestionRpc } from "../shared/contracts";
 import { READ_FAILED, READ_WORD } from "../shared/read";
 import { useReadAnswer } from "./your-questions";
 import { pushToast } from "./toast-store";
-import { CHIP_HEIGHT, CHIP_LABEL_MAX, CHIP_ROW_GAP, CHIP_SLOP_DOWN, chipLineTop, chipSpoken, chipsSig, fitChips, type RowChip, type RowChips } from "../shared/row-chips";
+import { afterRefusal, CHIP_HEIGHT, CHIP_LABEL_MAX, CHIP_ROW_GAP, CHIP_SLOP_DOWN, chipLineTop, chipSpoken, chipsSig, fitChips, type RowChip, type RowChips } from "../shared/row-chips";
 import { questionPeekId } from "../shared/peek";
 import { usePeekClose, usePeekOpen, type PeekQuestion } from "./turn-view";
 import type { LiveStore } from "./live";
@@ -39,7 +39,7 @@ import { gestureNow } from "./gesture-clock";
 import { OptionLabel, optionWords } from "./option-label";
 
 /** A row whose pick is waiting out its Undo window (or the moment after it went). */
-export type HeldChip = { what: string; state: "holding" | "sent" | "failed"; undo: () => void; retry?: () => void;
+export type HeldChip = { what: string; state: "holding" | "sent" | "failed"; undo: () => void; retry?: () => void; /** Instead of Retry when the card changed (`afterRefusal`). */ open?: () => void;
   /** Why a send failed, kept on the row (the toast with Open says only what failed). */
   reason?: string };
 const held = new Map<string, HeldChip>();
@@ -123,12 +123,13 @@ export function useRowChipActions(inbox: InboxStore | null, open: (s: ChipRow) =
     id = runUndoable(chip.kind === "pick" ? textNow()("needsYou.rowChips.answeringWith", { subject: t.questionId, detail: pickWords(chip) }) : textNow()("needsYou.rowChips.tellingTheAgentItSDone"), {
       label: tr("needsYou.rowChips.answer"), toast,
       // a-failed-send-reconciles-with-the-server: a lost reply over a recorded answer is a success, never "not sent".
-      run: () => sendAnswerChecked(() => answer({ workspaceId: t.workspaceId, questionId: t.questionId, choice, action: "send", asked: t.asked, askedText: t.askedText }), readServer,
+      run: () => sendAnswerChecked(() => answer({ workspaceId: t.workspaceId, questionId: t.questionId, choice, action: "send", asked: t.asked, askedText: t.askedText, starts: chip.kind === "pick" ? chip.starts : undefined }), readServer,
         { workspaceId: t.workspaceId, questionId: t.questionId, choice }, recorded => ({ question: recorded }) as unknown as Awaited<ReturnType<typeof answer>>),
       success: null, failure: tr("needsYou.rowChips.answerToNotSent", { questionId: t.questionId }), open: () => open(s), inPlace: true,
       onSuccess: () => sent(what),
       // The row keeps saying what didn't go, with Retry in place (the toast offers Retry and Open too).
-      onError: e => setHeld(k, { what, state: "failed", reason: errorText(e), undo: undone, retry: () => { undone(); self.current(s, chip); } }),
+      // One whose card changed is only opened: this chip's press would be refused again, and nobody saw the new one.
+      onError: e => setHeld(k, { what, state: "failed", reason: errorText(e), undo: undone, ...afterRefusal(e, { retry: () => { undone(); self.current(s, chip); }, open: () => { undone(); open(s); } }) }),
       // Answered, withdrawn or replaced elsewhere during the window: nothing was sent, and the row says so.
       reconcile: () => { setHeld(k, null); toast.show(tr("needsYou.rowChips.wasAlreadyAnsweredElsewhereNothingWasSent", { questionId: t.questionId }), { variant: "info" }); },
     }, undone, `chip:${s.key}`);
@@ -220,9 +221,9 @@ export const ChipLine = memo(function ChipLine({ s, theme, layout, onChip, ancho
         style={state => ({ ...chipRing((state as { focused?: boolean }).focused, c), height, paddingHorizontal: touch ? 12 : 8, borderRadius: height / 2, justifyContent: "center", borderWidth: 1, borderColor: withAlpha(c.foreground, 0.28), backgroundColor: (state as { hovered?: boolean }).hovered ? c.surface2 : "transparent" })}>
         <Text style={{ color: c.foreground, fontSize: size, fontWeight: "500" }}>{tr("needsYou.rowChips.undo")}</Text>
       </Pressable>}
-      {h.state === "failed" && h.retry && <Pressable accessibilityRole="button" accessibilityLabel={tr("needsYou.rowChips.retrySend", { what: h.what })} hitSlop={slop} onPress={h.retry}
+      {h.state === "failed" && (h.retry || h.open) && <Pressable accessibilityRole="button" accessibilityLabel={h.retry ? tr("needsYou.rowChips.retrySend", { what: h.what }) : tr("app.toastStore.open")} hitSlop={slop} onPress={h.retry ?? h.open}
         style={state => ({ ...chipRing((state as { focused?: boolean }).focused, c), height, paddingHorizontal: touch ? 12 : 8, borderRadius: height / 2, justifyContent: "center", borderWidth: 1, borderColor: withAlpha(c.foreground, 0.28), backgroundColor: (state as { hovered?: boolean }).hovered ? c.surface2 : "transparent" })}>
-        <Text style={{ color: c.foreground, fontSize: size, fontWeight: "500" }}>{tr("needsYou.rowChips.retry")}</Text>
+        <Text style={{ color: c.foreground, fontSize: size, fontWeight: "500" }}>{tr(h.retry ? "needsYou.rowChips.retry" : "app.toastStore.open")}</Text>
       </Pressable>}
     </View>;
   }

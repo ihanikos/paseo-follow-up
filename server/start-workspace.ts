@@ -34,7 +34,7 @@ const SAME_START_MS = 60 * 60_000;
 type Entry = { seqStart: number; item: unknown; timestamp?: string };
 
 /** The developer's last messages in an agent's chat, newest first, each with what the agent said before it. */
-export async function developerTurns(read: (limit: number) => Promise<Entry[]>, agentId: string, sources: Sources, now: number, max = DEVELOPER_TURNS): Promise<AskTurn[]> {
+export async function developerTurns(read: (limit: number) => Promise<Entry[]>, agentId: string, sources: Sources, now: number, max = DEVELOPER_TURNS, enough: (turns: AskTurn[]) => boolean = turns => !!startAsk(turns)): Promise<AskTurn[]> {
   let turns: AskTurn[] = [];
   for (const limit of TAILS) {
     const entries = [...await read(limit).catch(() => [])].sort((a, b) => a.seqStart - b.seqStart);
@@ -62,7 +62,7 @@ export async function developerTurns(read: (limit: number) => Promise<Entry[]>, 
       open = { message: own, proposal: "" };
       turns.push(open);
     }
-    if (turns.length >= max || (turns.length && startAsk(turns)) || entries.length < limit) break;
+    if (turns.length >= max || (turns.length && enough(turns)) || entries.length < limit) break;
   }
   return turns;
 }
