@@ -313,15 +313,17 @@ it answers itself, bigger work goes to a new workspace.
     the Assistant reads the note, then confirms the plan by its id, and the note goes along. It runs and ends as a
     bare press does: a failure gives the new card and a message, and the plan is never called started. It can't be
     confirmed before the Assistant has the answer. If it says no, the same plan can go on a new card, which takes the
-    approval over ("asked again on Q5") without the old note; a go-ahead in chat gets a fresh plan without it too. While it waits (Paseo is away) the card says
+    approval over ("asked again on Q5") without the old note; a go-ahead in chat gets a fresh plan without it too, and the dry run's reply says which note it leaves out. A note
+    still on its way can't be passed over by a new card; one that never comes can't be confirmed, only asked again. While it waits (Paseo is away) the card says
     why, and once it starts after a "waits" reply, a message says so.
   - **One piece of work, one start.** Every start of a held plan and every start the Assistant makes passes one claim
     (`claimIn`), in the write that makes it certain: the press itself, the confirm of a noted plan, or right before a
     start in chat is recorded (Dispatch's `claim`). A start the developer makes in New is never claimed or refused.
     - *Refused:* another start on its way that shares one issue is enough (with no issue: the same project and the same
       branch or name). So does an answer about that work the Assistant doesn't have yet: queued, sending, retrying, or
-      held by Paseo until its turn ends (it has that one once it is in its chat, or a new turn began). One that was
-      never delivered refuses nothing. A plan whose card is closed, or that was passed over, never starts; the refusal says why.
+      held by Paseo until its turn ends. For a held one the chat decides (`arrival`); a new turn counts only when the
+      chat can't be read. One that never comes refuses nothing: it failed, went to a chat that isn't the Assistant's any
+      more, or isn't there after a turn that began since has ended too. A plan whose card is closed, or that was passed over, never starts; the refusal says why.
     - *Used up:* only what the start covers whole, on an open card, an approved one or a closed one. A card with
       nothing left to start closes ("Started in chat.", "Started from Q4."); one that offers more stays, and its option
       says what started and starts the rest.
@@ -329,7 +331,7 @@ it answers itself, bigger work goes to a new workspace.
       up (`plan.by`): the card opens again through `reopenAsk` with the reason on top, and the Assistant gets a
       message that says what became of the card. On a card that was answered, only a plan on the option the developer
       picked themselves comes back, as approved; after any other answer it stays used up. A write that fails is tried
-      again on the timer. A start the developer cancelled gives nothing back, and the card says they cancelled it. A press that fails has its own new card instead.
+      again on the timer. A start the developer cancelled gives nothing back, and the card says they cancelled it (its closing reason too, once every start on it was cancelled). A press that fails has its own new card instead.
     - *The dry run* that equals a plan on an open or approved card gives back that plan's id and names the card. With no
       issue it also names any other such card in the project, since reworded work can't be told apart by its text.
   - **A press never waits without a word.** When the starts can't be read or a run breaks, the card says why
