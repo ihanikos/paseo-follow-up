@@ -146,3 +146,12 @@ test("agents-read-homes-own-list: inbox_list flags what Home's Needs you shows, 
   assert.deepEqual([only.updates, only.older], [2, 1], "what it leaves out is counted");
   assert.deepEqual(rows, before, "reading marks nothing as read");
 });
+
+test("old-asks-join-still-needed: inbox_list leaves out an ask that moved to Still needed?, as Home does; another reason keeps the row", async () => {
+  const moved = (id: string, reasons: Reason[]) => { const r = row(id, { kind: "action", reasons }); return { ...r, brief: { ...r.brief!, quiet: true as const } }; };
+  const rows = [row("ask", { kind: "action" }), moved("moved", ["finished"]), moved("failed", ["finished", "error"])];
+  const actions = new AgentActions({ store: { snapshot: async () => ({ version: 1, workspaces: [] }) }, inbox: { list: async () => ({ enabled: true, rows }) }, now: () => NOW } as never);
+  const { rows: listed } = await actions.run("reader", "inbox_list", { flagged_only: true }) as { rows: { agentId: string; ask: string | null }[] };
+  assert.deepEqual(listed.map(r => r.agentId).sort(), ["ask", "failed"]);
+  assert.notEqual(listed.find(r => r.agentId === "failed")!.ask, "action ask", "the error speaks for it, not the moved ask");
+});

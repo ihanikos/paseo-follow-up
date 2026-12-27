@@ -4323,9 +4323,12 @@ export default function contribute(host: PluginServerContext) {
   const outdatedAsks = new OutdatedAsks(directory, {
     snapshot: () => store.snapshot(), settings: () => agentSettings.outdatedAskSettings(),
     quiet: async () => {
-      const days = await stillNeededSetting(); if (days === null) return { days, tasks: new Set<string>() };
+      // A setting that can't be read counts as hidden: nothing leaves Needs you for a row that may not be there.
+      const saved = await questionSettings.read().catch(() => null), v = stillNeededValues(saved?.status === "ready" ? saved.values as Record<string, unknown> : null, Date.now());
+      const days = stillNeededDays(v.still_needed_after), hidden = saved?.status !== "ready" || !!v.still_needed_hidden_until;
+      if (days === null) return { days, tasks: new Set<string>(), hidden };
       const { workspaces, landedLive } = await stillNeededTasks();
-      return { days, tasks: new Set(quietTasks(workspaces, { days, now: Date.now(), landedLive }).map(t => `${t.workspaceId}/${t.obligationId}`)) };
+      return { days, tasks: new Set(quietTasks(workspaces, { days, now: Date.now(), landedLive }).map(t => `${t.workspaceId}/${t.obligationId}`)), hidden };
     },
     cards: async () => {
       const [{ rows }, { entries }] = await Promise.all([inbox.list(), inbox.store.snapshot()]);

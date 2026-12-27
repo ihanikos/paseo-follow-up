@@ -21,13 +21,13 @@ const ws = (questions: Question[], over: Partial<Workspace> = {}) => workspace({
 const card = (title: string, over: Partial<Brief> = {}): AskCard => ({ agentId: "main-agent", loaded: true, brief: briefSchema.parse({ id: "brief:t1", source: "agent", kind: "action", ask: title, at: ago(5), workspaceId: "workspace", sourceLine: null, ...over }) });
 const merged = (days = 2): Omit<PrRead, "readAt"> => ({ state: "MERGED", endedAt: ago(days), openedAt: ago(9) });
 
-async function worker(t: TestContext, o: { workspaces: Workspace[]; cards?: AskCard[]; prs?: Record<string, Omit<PrRead, "readAt">>; dryRun?: boolean; loaded?: boolean; quietTasks?: Set<string>; later?: Set<string> }) {
+async function worker(t: TestContext, o: { workspaces: Workspace[]; cards?: AskCard[]; prs?: Record<string, Omit<PrRead, "readAt">>; dryRun?: boolean; loaded?: boolean; quietTasks?: Set<string>; later?: Set<string>; hidden?: boolean }) {
   const dir = await tempDir(t, "outdated-asks-");
-  const reads: string[][] = [], w = { now: clock, dryRun: o.dryRun ?? false, prs: { "acme/app#12": merged(), ...o.prs } as Record<string, Omit<PrRead, "readAt">>, fail: false, down: [] as string[] };
+  const reads: string[][] = [], w = { now: clock, dryRun: o.dryRun ?? false, prs: { "acme/app#12": merged(), ...o.prs } as Record<string, Omit<PrRead, "readAt">>, fail: false, down: [] as string[], hidden: o.hidden ?? false };
   const cards = o.cards ?? [];
   const find = (c: AskClose) => o.workspaces.find(x => x.id === c.workspaceId)!;
   const make = () => new OutdatedAsks(dir, {
-    snapshot: async () => ({ workspaces: o.workspaces }), settings: async () => ({ dryRun: w.dryRun }), quiet: async () => ({ days: 14, tasks: o.quietTasks ?? new Set() }), now: () => w.now,
+    snapshot: async () => ({ workspaces: o.workspaces }), settings: async () => ({ dryRun: w.dryRun }), quiet: async () => ({ days: 14, tasks: o.quietTasks ?? new Set(), hidden: w.hidden }), now: () => w.now,
     cards: async () => ({ cards, loaded: () => o.loaded ?? true, running: new Set<string>(), later: o.later ?? new Set() }),
     mark: async m => { const c = m.briefId && cards.find(x => x.brief.id === m.briefId), q = o.workspaces.find(x => x.id === m.workspaceId)?.questions.find(x => x.id === m.questionId); const on = c ? c.brief : q; if (on) { if (m.quiet) on.quiet = m.quiet; else delete on.quiet; } },
     readPrs: async keys => { reads.push([...keys]); if (w.fail) throw new Error("offline"); const failed = keys.filter(k => w.down.some(d => k.startsWith(d))); return { failed, found: new Map(keys.flatMap(k => w.prs[k] && !failed.includes(k) ? [[k, w.prs[k]!] as const] : [])) }; },
@@ -209,6 +209,18 @@ test("important, about something running, or in Later: it never moves by age", a
     const w = ws([old("Q1", q)], over), f = await worker(t, { workspaces: [w], loaded: false, later });
     await f.asks.pass(); assert.deepEqual(moved(w), []);
   }
+});
+
+test("while the row is hidden no new ask moves into it; the ones in it stay, and the rest follow once it shows again", async t => {
+  const w = ws([old("Q1"), ask("Q2", "Which color?", { askedAt: ago(10) })]), cards = [{ ...card("Pick a color", { at: ago(10) }), loaded: false }];
+  const f = await worker(t, { workspaces: [w], cards, loaded: false });
+  await f.asks.pass(); assert.deepEqual(moved(w), ["Q1"]);
+  f.w.hidden = true;
+  await f.asks.pass(clock + 5 * DAY);
+  assert.deepEqual(moved(w), ["Q1"], "Q2 turned old meanwhile and stays in Needs you"); assert.equal(cards[0]!.brief.quiet, undefined);
+  f.w.hidden = false;
+  await f.make().pass(clock + 14 * DAY);
+  assert.deepEqual(moved(w), ["Q1", "Q2"]); assert.ok(cards[0]!.brief.quiet);
 });
 
 test("Keep puts it back in Needs you, and it is asked about again after another period", async t => {

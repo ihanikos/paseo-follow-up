@@ -43,7 +43,7 @@ export class OutdatedAsks {
     snapshot: () => Promise<Pick<State, "workspaces">>;
     settings: () => Promise<{ dryRun: boolean }>;
     /** Still needed?'s days (Settings, Agents), null for Never, and the tasks it lists (`<workspace>/<task>`). */
-    quiet: () => Promise<{ days: number | null; tasks: ReadonlySet<string> }>;
+    quiet: () => Promise<{ days: number | null; tasks: ReadonlySet<string>; /** Its row is hidden for now. */ hidden: boolean }>;
     cards: () => Promise<{ cards: AskCard[]; loaded: (agentId: string) => boolean; running: ReadonlySet<string>; /** The agents in Later. */ later: ReadonlySet<string> }>;
     readPrs: AskPrReader;
     /** Writes one close; false when the ask changed since it was judged. */
@@ -88,7 +88,7 @@ export class OutdatedAsks {
         for (const k of failed) this.unread.set(k, now);
         for (const k of due) if (!this.unread.has(k)) prs[k] = { ...(found.get(k) ?? { state: "MISSING", endedAt: null, openedAt: null }), readAt: now };
       }
-      const plan = planOutdated(asks, answeredAsks(state.workspaces), { ...book, prs }, trackedOpen, { now, quietDays: quiet.days, dryRun, quietTasks: quiet.tasks, cards: found.cards });
+      const plan = planOutdated(asks, answeredAsks(state.workspaces), { ...book, prs }, trackedOpen, { now, quietDays: quiet.days, dryRun, quietTasks: quiet.tasks, hidden: quiet.hidden, cards: found.cards });
       const refused = new Set<string>();
       for (const c of plan.closes) {
         // Listed before it closes, so no ask ever goes without its Undo.

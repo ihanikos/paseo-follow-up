@@ -1342,6 +1342,8 @@ shows it again too.
 
 **Old asks** (invariant `old-asks-join-still-needed`, 1165.4). An open question or an agent's card nobody answered for the same days, whose agent isn't
 loaded, joins the row: "5 asks and 3 tasks: still needed?". Never one marked important, about something running or in Later.
+While the row is hidden for its two weeks no new ask joins it, so none leaves Needs you for a row nobody sees; those in it stay
+hidden with it. `inbox_list` leaves a moved ask out as Home does.
 `OutdatedAsks` marks it `quiet` on the question or the card, and `eligibleNeeds` and `flagFate` then leave it out of Needs you
 everywhere; its workspace's own view still shows it. Review draws each ask whole, with when it was asked and what is known
 about it ("#12 merged, but it may ask for more than that."), and it is answered there. An ask about a listed task is under that
