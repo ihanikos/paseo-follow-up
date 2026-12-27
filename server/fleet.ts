@@ -54,10 +54,22 @@ export class FleetStore {
   private behind = false;
   private save() { const value = this.file; this.writing = this.writing.then(() => atomic(this.path, value)).then(() => { this.behind = false; }, error => { this.behind = true; console.warn(`[follow-up] fleet.json: ${String((error as Error)?.message ?? error)}`); }); }
   private saveRows() { const value = { version: 1 as const, hosts: this.rows }; this.writing = this.writing.then(() => atomic(this.rowsPath, value)).catch(() => undefined); }
+  /** Refused or a day old, and fleet.json doesn't say yet that they left. Memory only: after a restart the file still queues them, and they end again. */
+  private owed: { item: OutboxItem; end: OutboxEnd }[] = [];
   private async ended(items: readonly OutboxItem[], end: (item: OutboxItem) => OutboxEnd): Promise<void> {
     if (!this.onEnd || !items.length) return;
+    const all = items.map(item => ({ item, end: end(item) }));
+    this.owed.push(...all.filter(e => !e.end.ok));
     await this.flush();
-    for (const item of items) await this.onEnd(item, end(item));
+    // One that started gives nothing back, so it doesn't wait for a disk that says no.
+    for (const e of all) if (e.end.ok) await this.onEnd(e.item, e.end);
+    await this.settle();
+  }
+  /** Tells of the owed ends once a save worked: what a start used up comes back only when no restart can hand it over again. */
+  private async settle(): Promise<void> {
+    await this.flush();
+    if (this.behind || !this.onEnd) return;
+    for (const e of this.owed.splice(0)) await this.onEnd(e.item, e.end);
   }
   /** Waits for writes in flight (stop, tests). */
   flush(): Promise<void> { return this.writing; }
@@ -142,6 +154,7 @@ export class FleetStore {
   /** What the app should deliver now; items older than a day move to `expired` instead (edge 34). */
   async due(): Promise<OutboxItem[]> {
     await this.load();
+    if (this.owed.length) { if (this.behind) this.save(); await this.settle(); }
     const { due, expired } = splitOutbox(this.file.outbox, this.now());
     if (expired.length) { this.file = { ...this.file, outbox: due, expired: [...expired, ...this.file.expired].slice(0, EXPIRED_KEEP) }; this.save(); await this.ended(expired, () => ({ ok: false, error: null })); }
     return due;
