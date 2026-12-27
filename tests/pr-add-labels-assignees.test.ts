@@ -3,6 +3,7 @@
 // Invented data only: people, repositories, numbers and labels are made up.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { Github } from "../server/github";
 import { PrActions } from "../server/pr-actions";
 import { PrInbox, type PrInboxDeps } from "../server/pr-inbox";
@@ -153,4 +154,11 @@ test("the picker's labels are the repository's, read once and kept, beside its p
   assert.deepEqual((await s.suggest("example/app", true)).suggestions.map(x => [x.login, x.kind]), [["bug", "label"], ["area/ui", "label"]]);
   await s.suggest("example/app", true); await s.suggest("example/app");
   assert.equal(paths.filter(p => p.includes("/labels")).length, 1); assert.ok(paths.some(p => p.includes("/collaborators")));
+});
+
+test("a second label right after the first: focus calls off the close the last blur started", () => {
+  const picker = readFileSync(new URL("../client/reviewers.tsx", import.meta.url), "utf8");
+  const timer = /onBlur=\{\(\) => \{ (\w+)\.current = setTimeout\(\(\) => setOpen\(false\), \d+\); \}\}/.exec(picker)?.[1];
+  assert.ok(timer, "the blur's close is kept, so it can be called off");
+  assert.ok(picker.includes(`onFocus={() => { clearTimeout(${timer}.current); setFocused(true); setOpen(true); }}`));
 });

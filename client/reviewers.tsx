@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { PagedRows } from "./paged-list";
 import { View } from "react-native";
 import { AfterDelay, Skeleton, skeletonColor } from "./motion";
@@ -77,8 +77,9 @@ function AddReviewer({ repo, theme, compact, taken, onAdd, kind = "reviewers" }:
   const gitlab = !!repo && forgeOf(repo) === "gitlab";
   const [value, setValue] = useState("");
   const [focused, setFocused] = useState(false);
-  // The list shows while the field has focus; blur closes it a beat later so a tap on a suggestion still lands.
-  const [open, setOpen] = useState(false);
+  // The list shows while the field has focus; blur closes it a beat later so a tap on a suggestion still lands. Focus
+  // calls that close off: back in the field within the beat (a second label right after the first), the list stays open.
+  const [open, setOpen] = useState(false); const closing = useRef<ReturnType<typeof setTimeout>>(undefined);
   const suggestions = useQuery({ queryKey: ["follow-up", "reviewer-suggestions", repo, labels], queryFn: () => suggestRead({ repo: repo!, ...(labels ? { labels } : {}) }), enabled: !!repo && isGithubRepo(repo) && focused, staleTime: 600_000, retry: false });
   const q = value.trim().replace(/^@/, "");
   const matches = (suggestions.data?.suggestions ?? []).filter(s => (!tags || s.kind === (labels ? "label" : "user")) && !taken.some(l => sameLogin(l, s.login)) && (!q || s.login.toLowerCase().includes(q.toLowerCase()) || (s.name ?? "").toLowerCase().includes(q.toLowerCase()))).slice(0, labels ? 12 : 6);
@@ -88,7 +89,7 @@ function AddReviewer({ repo, theme, compact, taken, onAdd, kind = "reviewers" }:
   return <View style={{ gap: 6 }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       <Field accessibilityLabel={tags ? tr(`prs.add.${kind}`) : repo ? `Add a reviewer for ${repo}` : "Add a default reviewer"} value={value} placeholder={tags ? tr("prs.add.name") : "Login or org/team"} autoFocus={tags && !compact} placeholderTextColor={c.foregroundMuted}
-        autoCapitalize="none" autoCorrect={false} onFocus={() => { setFocused(true); setOpen(true); }} onBlur={() => setTimeout(() => setOpen(false), 150)}
+        autoCapitalize="none" autoCorrect={false} onFocus={() => { clearTimeout(closing.current); setFocused(true); setOpen(true); }} onBlur={() => { closing.current = setTimeout(() => setOpen(false), 150); }}
         onKeyPress={e => { if (e.nativeEvent.key === "Escape") setOpen(false); }} onChangeText={v => { setValue(v); setOpen(true); }} onSubmitEditing={() => { if (typed) add({ login: q, name: null }); }}
         style={{ flex: 1, minWidth: 0, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, color: c.foreground, fontSize: 13, backgroundColor: c.surface0 }} />
       <Button theme={theme} compact={compact} icon="Plus" title="Add" disabled={!typed} accessibilityLabel={typed ? `Add ${q}` : tags ? tr(`prs.add.${kind}`) : "Add reviewer"} onPress={() => add({ login: q, name: null })} />
