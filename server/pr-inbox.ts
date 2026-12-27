@@ -395,7 +395,7 @@ export type PrInboxDeps = {
    * Unsent review comments per PR key (server/pr-review.ts, invariant 385): the rows' Submit review · N and Approve's
    * refusal; `prune` drops the reviews of PRs the list read merged.
    */
-  reviews?: { counts(): Promise<Record<string, number>>; prune(closed: string[]): Promise<void> };
+  reviews?: { counts(): Promise<Record<string, number>>; prune(closed: string[]): Promise<void>; /** PRs whose review waits for Undo or is being sent. */ pending?(): Promise<string[]> };
   /** linked.json (shared/linked.ts), for the pane's Linked (invariant 376): read only, never written here. */
   linkedFile?: () => Promise<LinkedFile>;
   /** Follow-up's record of who it last asked per repository (invariant 395): Add reviewers' third source. */
@@ -1016,13 +1016,20 @@ export class PrInbox {
    * that label is the merge, so an agent adds it only to PRs agents merge (`mayLabel`: a No review repository), the ones under
    * them included. The developer's own click is never held.
    */
-  private async agentsPlan(plan: BatchPlan, inbox: ReturnType<typeof buildInbox>, by?: "agent"): Promise<BatchPlan> {
+  private async agentsPlan(asked: BatchPlan, inbox: ReturnType<typeof buildInbox>, by?: "agent"): Promise<BatchPlan> {
+    const plan = asked.action === "approve" ? await this.withoutHeld(asked) : asked;
     if (by !== "agent" || !["merge", "auto_merge", "fast_track"].includes(plan.action)) return plan;
     const held = new Set<string>();
     for (const r of plan.runs) if (blockedByDesign(inbox.rows.get(r.key)?.pr.queue) && !await this.d.agentMayMerge?.(r.key)) held.add(inbox.stacks.get(r.key)?.id ?? r.key);
     if (!held.size) return plan;
     const isHeld = (key: string) => held.has(inbox.stacks.get(key)?.id ?? key);
     return { ...plan, runs: plan.runs.filter(r => !isHeld(r.key)), first: plan.first.filter(k => !isHeld(k)), refused: [...plan.refused, ...plan.runs.filter(r => isHeld(r.key)).map(r => ({ key: r.key, why: AGENTS_ASK }))] };
+  }
+  /** A PR whose review waits for Undo gets that one, never an approval beside it (`a-held-review-goes-once`). */
+  private async withoutHeld(plan: BatchPlan): Promise<BatchPlan> {
+    const held = new Set(await this.d.reviews?.pending?.() ?? []);
+    if (!plan.runs.some(r => held.has(r.key))) return plan;
+    return { ...plan, runs: plan.runs.filter(r => !held.has(r.key)), first: plan.first.filter(k => !held.has(k)), refused: [...plan.refused, ...plan.runs.filter(r => held.has(r.key)).map(r => ({ key: r.key, why: "your review is being sent" }))] };
   }
   /**
    * Runs a batch: each run in order (a merge's stack base first), one stack after another; a failure stops only its

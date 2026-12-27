@@ -68,16 +68,45 @@ export type ReviewDrafts = z.infer<typeof reviewDraftsFileSchema>;
 export const pendingReviewSchema = lazySchema(() => z.object({ id: z.string(), comments: z.number(), body: z.string() }));
 export type PendingReview = z.infer<typeof pendingReviewSchema>;
 
+/**
+ * A review the worker holds for UNDO_MS before it sends it (server/held-reviews.ts), then what became of it: `sent`, or
+ * `returned` with why, its words still the PR's unsent review.
+ */
+export const HELD_STATES = ["held", "sending", "sent", "returned"] as const;
+export const heldReviewSchema = lazySchema(() => z.object({
+  id: z.string().max(64), key: z.string().max(300), event: z.enum(REVIEW_EVENTS), summary: z.string().max(SUMMARY_MAX),
+  /** The commit the developer saw. The review goes to that one or not at all. */ head: z.string().min(1).max(200),
+  /** When it was held; once settled, when it settled. */ at: z.number(), sendAt: z.number(), state: z.enum(HELD_STATES),
+  by: z.string().max(200), byName: z.string().max(200).optional(),
+  /** The developer's newest review on the PR right before this one's first write (null: none); absent until then. */
+  before: z.string().max(200).nullable().optional(),
+  why: z.string().max(2000).optional(), url: z.string().max(2000).nullable().optional(), comments: z.number().optional(),
+}));
+export type HeldReview = z.infer<typeof heldReviewSchema>;
+/** pr-review-held.json: PR key -> its held review. */
+export type HeldFile = Record<string, HeldReview>;
+export const heldViewSchema = lazySchema(() => z.object({
+  id: z.string(), state: z.enum(HELD_STATES), event: z.enum(REVIEW_EVENTS), head: z.string(), at: z.number(),
+  /** Milliseconds Undo still has, by the worker's clock (0 once it is being sent). */ left: z.number(),
+  why: z.string().optional(), url: z.string().nullable().optional(), comments: z.number().optional(),
+}));
+export type HeldView = z.infer<typeof heldViewSchema>;
+export const heldView = (h: HeldReview, now: number): HeldView => ({
+  id: h.id, state: h.state, event: h.event, head: h.head, at: h.at, left: h.state === "held" ? Math.max(0, h.sendAt - now) : 0,
+  ...(h.why ? { why: h.why } : {}), ...(h.url !== undefined ? { url: h.url } : {}), ...(h.comments !== undefined ? { comments: h.comments } : {}),
+});
+
 /** The pane's and pr_detail's view of one PR's review (`follow.pr-review`). */
 export const reviewViewSchema = lazySchema(() => z.object({
   key: z.string(), summary: z.string(), head: z.string(),
   comments: z.array(reviewCommentSchema.extend({ found: z.boolean() })),
   /** Comments the developer started on github.com (their pending review there), sent along on Submit. */
   onGithub: z.number(),
+  /** A review held for Undo, on its way, or what became of it. */ held: heldViewSchema.optional(),
 }));
 export type ReviewView = z.infer<typeof reviewViewSchema>;
 
-export const REVIEW_OPS = ["add", "edit", "remove", "summary", "submit", "discard"] as const;
+export const REVIEW_OPS = ["add", "edit", "remove", "summary", "submit", "discard", "hold", "undo"] as const;
 /** One change to a PR's review: the pane's buttons and pr_review send the same. */
 export const reviewActSchema = lazySchema(() => z.object({
   key: z.string().min(1).max(300), op: z.enum(REVIEW_OPS),
@@ -87,9 +116,9 @@ export const reviewActSchema = lazySchema(() => z.object({
   image: z.number().int().min(1).max(REVIEW_IMAGES_MAX).optional(), box: boxSchema.optional(),
   /** add, edit: the comment's words. */ body: z.string().max(REPLY_MAX).optional(),
   /** edit, remove: which comment. */ id: z.string().min(1).max(64).optional(),
-  /** submit: the verdict; summary: the review's top text (submit may carry it too). */
+  /** submit, hold: the verdict; summary: the review's top text (submit may carry it too). */
   event: z.enum(REVIEW_EVENTS).optional(), summary: z.string().max(SUMMARY_MAX).optional(),
-  /** The head the caller shows (the pane's row): Approve and Request changes are pinned to it. */
+  /** The head the caller shows (the pane's row): Approve and Request changes are pinned to it, and all of a hold. */
   head: z.string().max(200).optional(),
 }));
 export type ReviewAct = z.infer<typeof reviewActSchema>;
@@ -435,7 +464,9 @@ export type ReviewFacts = {
   key: string; event: ReviewEvent; mine: boolean | undefined; open: boolean;
   /** The head the review is pinned to, and the PR's head now. */ pinned: string; head: string;
   comments: number; onGithub: number; summary: string;
+  /** Any verdict only on the commit seen (a held review, sent while the developer already reads the next PR). */ exact?: boolean;
 };
+export const NEW_COMMITS = "New commits arrived since you looked, so your review wasn't sent.";
 /** Why a review can't be sent like this, in plain words; null when it can. */
 export function reviewRefusal(f: ReviewFacts): string | null {
   const repo = parsePrKey(f.key)?.repo ?? "";
@@ -445,6 +476,7 @@ export function reviewRefusal(f: ReviewFacts): string | null {
   // read (`user_can_approve`) is no answer: gitlab.com says false for an author it then lets approve.
   if (f.event === "approve" && !lab && f.mine) return "You can't approve your own pull request.";
   if (f.mine && f.event === "request_changes") return `You can't request changes on your own ${one}.`;
+  if (f.exact && f.pinned !== f.head) return NEW_COMMITS;
   if (f.event !== "comment" && f.pinned && f.head && f.pinned !== f.head) return "Commits were pushed since you looked. Read them first, or send it as Comment.";
   // GitHub needs words for Comment and Request changes.
   if (f.event !== "approve" && !f.comments && !f.onGithub && !f.summary.trim()) return "Write a comment or a summary first.";
@@ -490,5 +522,6 @@ export function reviewForAgent(v: ReviewView) {
       body: c.body.length > 1500 ? `${c.body.slice(0, 1500)}…` : c.body, by: c.by,
       ...(c.found ? {} : { gone: c.image ? `This image (${c.image.alt}) isn't in the description anymore; it still sends with its image.` : "This text isn't in the description anymore; it still sends with its quote." }) })),
     summary: v.summary, onGithub: v.onGithub,
+    ...(v.held ? { held: { state: v.held.state, event: v.held.event, ...(v.held.state === "held" ? { undoLeftMs: v.held.left } : {}), ...(v.held.why ? { why: v.held.why } : {}), ...(v.held.url ? { url: v.held.url } : {}) } } : {}),
   };
 }

@@ -1,0 +1,184 @@
+/**
+ * Reviews held for UNDO_MS before they are sent (docs/prs.md, "A review held for Undo"; invariant 1442). GitHub can't take a
+ * review back, so the worker keeps a finished one for 8 seconds, and Undo in that time means it never went.
+ *
+ * The worker owns the wait, not the page: closing the app, leaving the page or a reload of the plugin changes nothing.
+ * `pr-review-held.json` holds what waits, and each record moves one way only:
+ *
+ *   held -> sending -> sent, or returned (with why; the words are still the PR's unsent review).
+ *
+ * Sent once, never twice: `sending` is on disk before GitHub is asked, together with the newest review the developer
+ * already had there. When it isn't known whether GitHub took one (the worker stopped or the connection broke in the
+ * middle), it asks GitHub whether a newer one is there before it does anything else, and asks again until it knows.
+ */
+import { join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { realTimers, type Timers } from "./delivery";
+import { WriteBehind } from "./write-behind";
+import { UNDO_MS } from "../shared/pr-undo";
+import { heldReviewSchema, heldView, type HeldFile, type HeldReview, type HeldView, type ReviewEvent } from "../shared/pr-review";
+
+/** What GitHub says about a review whose sending was cut off. */
+export type Arrived = { sent: true; url: string | null } | { sent: false; why?: string };
+export type HeldReviewsDeps = {
+  dir: string;
+  now: () => number;
+  timers?: Timers;
+  /** Sends one review. It calls `writing` with the developer's newest review there (null: none), and waits for it, right before its first write. */
+  send: (h: HeldReview, writing: (before: string | null) => Promise<void>) => Promise<{ url: string | null; comments: number }>;
+  /** Whether a review that was being sent is on GitHub. Throws while GitHub can't be asked. */
+  arrived: (h: HeldReview) => Promise<Arrived>;
+};
+/** How long an answer about a sent review is kept, for a page that comes back to it, and how many. */
+export const SETTLED_KEEP_MS = 24 * 60 * 60_000;
+export const SETTLED_KEEP = 200;
+/** After a start, the last worker's request may still be landing: ask GitHub this much later. */
+export const LANDING_MS = 3_000;
+/** Waits between questions to a GitHub that doesn't answer whether it has the review. The last one repeats. */
+export const ASK_AGAIN_MS = [5_000, 30_000, 2 * 60_000, 10 * 60_000];
+export const ON_ITS_WAY = "This review is already on its way to GitHub.";
+export const ABOUT_TO_GO = "This review is about to be sent. Undo it first to change it.";
+
+export class HeldReviews {
+  private value: HeldFile | null = null;
+  private loading: Promise<void> | null = null;
+  private store: WriteBehind<HeldFile>;
+  private timers: Timers;
+  private timer: unknown = null;
+  /** One send at a time, so a fast session never writes to GitHub in parallel. */
+  private tail: Promise<void> = Promise.resolve();
+  private busy = new Set<string>();
+  private asks = new Map<string, { at: number; tries: number }>();
+  private stopped = false;
+  constructor(private d: HeldReviewsDeps) {
+    this.timers = d.timers ?? realTimers;
+    this.store = new WriteBehind<HeldFile>({ path: join(d.dir, "pr-review-held.json"), encode: v => JSON.stringify(v) });
+  }
+
+  private async load(): Promise<HeldFile> {
+    await (this.loading ??= (async () => {
+      let file: HeldFile = {};
+      try {
+        for (const [key, raw] of Object.entries(JSON.parse(await readFile(join(this.d.dir, "pr-review-held.json"), "utf8")) as object)) {
+          const p = heldReviewSchema.safeParse(raw);
+          // Without `before` nothing was asked of GitHub yet: it still waits.
+          if (p.success) file[key] = p.data.state === "sending" && p.data.before === undefined ? { ...p.data, state: "held" } : p.data;
+        }
+      } catch { /* nothing held */ }
+      this.value = file;
+      for (const h of Object.values(file)) if (h.state === "sending") this.asks.set(h.key, { at: this.d.now() + LANDING_MS, tries: 0 });
+    })());
+    return this.value!;
+  }
+  /** Picks up what an earlier worker held (the worker's start; every other call does it too). */
+  async start(): Promise<void> { await this.load(); this.arm(); }
+
+  private put(key: string, h: HeldReview | null) {
+    const next = { ...this.value };
+    if (h) next[key] = h; else delete next[key];
+    const settled = Object.values(next).filter(x => x.state === "sent").sort((a, b) => b.at - a.at);
+    settled.forEach((x, i) => { if (i >= SETTLED_KEEP || this.d.now() - x.at > SETTLED_KEEP_MS) delete next[x.key]; });
+    this.value = next; this.store.set(next);
+  }
+
+  async get(key: string): Promise<HeldReview | null> { return (await this.load())[key] ?? null; }
+  async view(key: string): Promise<HeldView | null> { const h = await this.get(key); return h && heldView(h, this.d.now()); }
+  /** Every record, newest first: what still waits, what went and what came back. */
+  async list(): Promise<(HeldView & { key: string })[]> {
+    return Object.values(await this.load()).sort((a, b) => b.at - a.at).map(h => ({ key: h.key, ...heldView(h, this.d.now()) }));
+  }
+  /** The PRs whose review waits or is going right now: nothing else may review them meanwhile. */
+  async pending(): Promise<string[]> { return Object.values(await this.load()).filter(h => h.state === "held" || h.state === "sending").map(h => h.key); }
+
+  /** Holds a review; a second one for the same PR replaces it and starts the wait again. */
+  async hold(r: { key: string; event: ReviewEvent; head: string; summary: string; by: string; byName?: string }): Promise<void> {
+    if ((await this.load())[r.key]?.state === "sending") throw new Error(ON_ITS_WAY);
+    const at = this.d.now();
+    this.put(r.key, { ...r, id: randomUUID().slice(0, 12), state: "held", at, sendAt: at + UNDO_MS });
+    this.arm();
+  }
+  /** Undo: the review never went, and its words stay the PR's unsent review. */
+  async undo(key: string): Promise<void> {
+    const h = (await this.load())[key];
+    if (h?.state === "sending") throw new Error(ON_ITS_WAY);
+    if (h?.state !== "held") throw new Error(h?.state === "sent" ? "That review was already sent; GitHub can't take it back." : "No review is waiting to be sent on this PR.");
+    this.put(key, null); this.arm();
+  }
+  /** Forgets one that came back or went (a new review is written, or its PR is closed). One that waits or is going stays. */
+  async clear(key: string): Promise<void> { const h = (await this.load())[key]; if (h?.state === "returned" || h?.state === "sent") this.put(key, null); }
+
+  // ---------- the wait ----------
+
+  private arm() {
+    if (this.timer) { this.timers.clear(this.timer); this.timer = null; }
+    if (this.stopped || !this.value) return;
+    const now = this.d.now(); let wait = Infinity;
+    for (const h of Object.values(this.value)) {
+      if (this.busy.has(h.key)) continue;
+      // Never longer than the wait itself: a clock set back would hold it for as long.
+      if (h.state === "held") wait = Math.min(wait, Math.min(Math.max(h.sendAt - now, 0), UNDO_MS));
+      if (h.state === "sending") wait = Math.min(wait, Math.max((this.asks.get(h.key)?.at ?? now) - now, 0));
+    }
+    if (wait !== Infinity) this.timer = this.timers.set(() => { this.timer = null; this.due(); }, wait);
+  }
+  private due() {
+    const now = this.d.now();
+    for (const h of Object.values(this.value ?? {})) {
+      if (this.busy.has(h.key)) continue;
+      if (h.state === "held" ? h.sendAt > now && h.sendAt - now <= UNDO_MS : h.state !== "sending" || (this.asks.get(h.key)?.at ?? 0) > now) continue;
+      this.busy.add(h.key);
+      this.tail = this.tail.then(() => this.run(h.key, h.id)).catch(() => undefined).finally(() => { this.busy.delete(h.key); this.arm(); });
+    }
+    this.arm();
+  }
+  private async run(key: string, id: string) {
+    const h = this.value?.[key];
+    // Undone or replaced while it stood in line; a stopped worker leaves it to the next one.
+    if (this.stopped || !h || h.id !== id) return;
+    if (h.state === "held") return this.send(h);
+    if (h.state === "sending") return this.ask(h, null);
+  }
+  private async send(h: HeldReview) {
+    let writing = false;
+    const now: HeldReview = { ...h, state: "sending" };
+    // From here Undo says it's too late. On disk it is still `held` until GitHub is about to be asked.
+    this.value = { ...this.value, [h.key]: now };
+    try {
+      const out = await this.d.send(h, async before => {
+        // A worker told to stop before the write leaves it held on disk: the next one sends it.
+        if (this.stopped) throw new Stopped();
+        this.put(h.key, { ...now, before }); await this.store.flush(); writing = true;
+      });
+      this.put(h.key, { ...now, state: "sent", at: this.d.now(), url: out.url, comments: out.comments });
+    } catch (e) {
+      if (e instanceof Stopped) { this.value = { ...this.value, [h.key]: h }; return; }
+      if (!writing) { this.back(now, message(e)); return; }
+      await this.ask(this.value![h.key]!, message(e));
+    }
+  }
+  private back(h: HeldReview, why: string) { this.asks.delete(h.key); this.put(h.key, { ...h, state: "returned", at: this.d.now(), why: why.slice(0, 500) }); }
+  /** Whether GitHub has it. `failed`: what sending said; null when a worker before this one was sending it. */
+  private async ask(h: HeldReview, failed: string | null) {
+    let there: Arrived;
+    try { there = await this.d.arrived(h); }
+    catch {
+      const tries = this.asks.get(h.key)?.tries ?? 0;
+      this.asks.set(h.key, { at: this.d.now() + ASK_AGAIN_MS[Math.min(tries, ASK_AGAIN_MS.length - 1)]!, tries: tries + 1 });
+      return;
+    }
+    this.asks.delete(h.key);
+    if (there.sent) this.put(h.key, { ...h, state: "sent", at: this.d.now(), url: there.url });
+    else if (there.why ?? failed) this.back(h, (there.why ?? failed)!);
+    // It never left the last worker: this one sends it.
+    else if (!this.stopped) await this.send(h);
+  }
+
+  /** No send starts from here on. */
+  stop() { this.stopped = true; if (this.timer) this.timers.clear(this.timer); this.timer = null; }
+  async flush() { await this.store.flush(); }
+  /** Stops, lets the one being sent end (the caller bounds the wait) and saves. */
+  async close() { this.stop(); await this.tail; await this.flush().catch(() => undefined); }
+}
+class Stopped extends Error {}
+const message = (e: unknown) => e instanceof Error ? e.message : String(e);
