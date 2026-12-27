@@ -29,12 +29,12 @@ export const STACKS = [
   [["kai/acme-815-roles", "Add a role for seasonal staff"], ["kai/acme-815-shifts", "Let seasonal staff see only their shifts"], ["kai/acme-815-invite", "Invite seasonal staff by phone number"]],
 ];
 
-/** What Haiku called each of STACKS, in that order (one call on 2026-12-27, server/stack-names.ts): the harness runs no model. */
-const GIVEN = ["Orchard map drawing and labels", "Harvest report filters kept in links", "Label print retries and offline queue", "Crate weights import and display", "Server-side checkout basket total",
-  "Picker search by name and season", "Grower SMS pickup alerts and opt-out", "Remove old weather widget", "Soil reading caching and staleness", "Seasonal staff role and phone invites"];
+/** What Haiku called each of STACKS, in that order (one call on 2026-12-27, server/stack-names.ts): the harness runs no model. Null: its titles share a name, so it isn't asked. */
+const GIVEN = ["Orchard map drawing and labels", "Shareable harvest report filters", null, "Crate weights from scale imports", "Server-side checkout basket totals",
+  "Season-aware picker search", "Grower pickup change texts", "Removing the old weather widget", "Soil reading caching and staleness", "Seasonal staff roles and invites"];
 /** The file the worker's job writes: each stack's name under the hash of its repository and titles (`stacksToName`). */
 const nameFile = () => ({ version: 1, daily: null, names: Object.fromEntries(STACKS.map((stack, i) => [
-  createHash("sha256").update(JSON.stringify(["example/app", stack.map(([, title]) => title).sort()])).digest("hex").slice(0, 24), { name: GIVEN[i], at: Date.now() }])) });
+  createHash("sha256").update(JSON.stringify(["example/app", stack.map(([, title]) => title).sort()])).digest("hex").slice(0, 24), { name: GIVEN[i], at: Date.now() }]).filter(([, e]) => e.name)) });
 
 const list = (open, { node }) => {
   const person = (login, name) => ({ __typename: "User", login, name });
