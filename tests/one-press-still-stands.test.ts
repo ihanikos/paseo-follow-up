@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ENVELOPE_SEPARATOR } from "../shared/queue";
+import { briefAnswer } from "../shared/brief";
 import { ASSISTANT_KEY } from "../shared/model";
+import { approvalCovers, startApproval, startRefusal } from "../shared/overseer";
 import { heldFixture } from "./support/held-plans";
 
 // a-press-is-remembered: when it isn't clear that a press still stands, it doesn't count, and one press on a new card
@@ -249,6 +251,11 @@ test("a plan approved with a note, taken back while it is checked, starts nothin
     assert.equal(await askedAgain(f), 0, `${words}, ${when}: they said no a moment ago, so no card asks again`);
   }
 });
+test("a chat that can't be read at the claim is no no: nothing starts, and the card comes back", async t => {
+  const f = await heldFixture(t), { plan } = await noted(f);
+  beforeClaim(f, () => { f.world.chat = "empty"; });
+  await refused(f, plan, /nobody can tell whether it still stands/); assert.equal(await askedAgain(f), 1);
+});
 test("a plan approved with a note whose start fails still comes back on a card", async t => {
   const f = await heldFixture(t), { plan } = await noted(f);
   beforeClaim(f, () => { throw new Error("no room"); });
@@ -273,6 +280,20 @@ for (const question of ["Start ACME-12 from the release branch?", "Should I star
     assert.equal((await dry(no, "ACME-12")).planId, null);
   });
 
+const YES_WORDS = ["Yes", "Start it", "Yes, start it", "Go ahead"];
+const approves = (question: string, label: string) => { const a = startApproval(briefAnswer("D1", question, "A", label)); return !a ? "nothing" : a.keys?.join("+") ?? "any"; };
+test("which questions ask for a start: every way of saying yes to them counts", () => {
+  for (const q of ["Start ACME-12?", "Start ACME-12 now?", "Start work on ACME-12?", "Start working on ACME-12?", "Should I start ACME-12?", "Want me to start ACME-12?", "Can I start ACME-12?", "Do you want me to start ACME-12?", "OK to start ACME-12?", "Start a workspace for ACME-12?", "Nobody owns ACME-12. Want me to start a workspace for it?", "ACME-12 is next. Start it now?", "ACME-12 (the footer link) has no workspace. Start it?",
+    "New worktree for ACME-12?", "A new workspace for ACME-12?", "Put ACME-12 in a workspace?", "Put ACME-12 in a new workspace?", "Fix ACME-12 in a new workspace?", "Handle ACME-12 in a new workspace?", "Work on ACME-12 in a new workspace?", "Move ACME-12 to a new workspace?", "Do you want a new workspace for ACME-12?", "Give ACME-12 its own workspace?", "Does ACME-12 get a new workspace?"])
+    for (const label of YES_WORDS) assert.equal(approves(q, label), "ACME-12", `${q} ${label}`);
+  for (const q of ["Start a new workspace?", "Should this get its own workspace?", "Do the docs cleanup in a new workspace?", "Start the parser rewrite in a new workspace?"])
+    for (const label of YES_WORDS) assert.equal(approves(q, label), "any", `${q} ${label}`);
+});
+test("a question that is about something else, or doesn't say so plainly, goes on a card", () => {
+  for (const q of ["Should the export open in a new workspace? It is about ACME-12.", "Archive the old ACME-12 workspace?", "Start the slow tests for ACME-12?", "Start ACME-12 but not ACME-14?", "ACME-12 is ready to start. OK?", "ACME-12 has no workspace yet. Open one?", "Start the importer fix (ACME-12)?"])
+    for (const label of YES_WORDS) assert.equal(approves(q, label), "nothing", `${q} ${label}`);
+});
+
 // ---------- what a label says ----------
 
 test("a label that says what else the workspace is for doesn't take the question's issue", async t => {
@@ -280,6 +301,18 @@ test("a label that says what else the workspace is for doesn't take the question
   await card(f, "ACME-12 is merged. What next?", [{ label: "New workspace for the docs cleanup" }, { label: "Nothing" }]);
   for (const when of ["the newest message", "later"]) { assert.equal((await dry(f, "ACME-12")).planId, null, when); f.typed("what's next?"); }
   const g = await heldFixture(t); await card(g, "ACME-12 is next.", [{ label: "New workspace for it" }, { label: "Nothing" }]); assert.ok((await dry(g, "ACME-12")).planId);
+});
+test("a pick for other work isn't a no to the question's issue, and doesn't approve it for anyone", async t => {
+  for (const [question, label] of [["Who takes ACME-12?", "New workspace for the importer work"], ["Who should fix the footer link (ACME-12)?", "New workspace for the footer link"]] as const) {
+    const f = await heldFixture(t); await card(f, question, [{ label }, { label: "Skip" }]);
+    const d = await dry(f, "ACME-12"), why = d.blockers.join(" ");
+    assert.equal(d.planId, null); assert.ok(d.askPlanId, "it can go on a card");
+    assert.match(why, /pick names other work than ACME-12/); assert.match(why, /put ACME-12 on a card/); assert.doesNotMatch(why, /said no|Don't start/);
+    // An ordinary agent reads the same answer without the Assistant's record.
+    const a = startApproval(briefAnswer("D1", question, "A", label))!;
+    assert.equal(approvalCovers(a, "ACME-12"), false); assert.equal(approvalCovers(a, null), true); assert.deepEqual(a.declined, []);
+    assert.match(startRefusal(a, "ACME-12"), /names other work/);
+  }
 });
 test("an issue that a label says no to isn't approved by it", async t => {
   const f = await heldFixture(t);

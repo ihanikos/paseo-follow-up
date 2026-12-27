@@ -355,7 +355,8 @@ it answers itself, bigger work goes to a new workspace.
     - *What it approves:* the issues on the picked option's label; without any there, the question's one issue. A
       question about several with a label that names none approves none, and the refusal says that the pick doesn't say which.
       A pick that names no issue at all stands for one start, only while it is their newest message. "Not ACME-12" in a label
-      takes that issue out, and "New workspace for the docs cleanup" isn't for the question's issue (`forOther`).
+      takes that issue out, and "New workspace for the docs cleanup" isn't for the question's issue (`forOther`): that is no
+      refusal of it either, and the start gate says to put it on a card (`StartApproval.other`).
       A bare Yes or Start is a press only when the question itself asks for the start (`asksStart`): "Archive the old
       ACME-12 workspace?" doesn't, so a Yes there approves nothing and a No ends nothing.
     - *The note on it* (`noteEnds`): with several issues picked, one that the note names without asking for its start doesn't count, and
@@ -373,7 +374,8 @@ it answers itself, bigger work goes to a new workspace.
       A start that failed gives the press back, and the notice says "still counts" only when the next dry run would accept it (`stillCounts`).
     - The new agent gets that answer's note. A plan approved with a note ends the same way, in the dry run and the
       confirm alike (`approvalEnded`), and once more right before its start is recorded (`HeldPlans.stands`): one taken
-      back while it was checked starts nothing, and no new card asks for it. One start_workspace call reads the chat once
+      back while it was checked starts nothing, and no new card asks for it. When the chat can't be read there, nobody
+      can tell, so nothing starts and the usual card comes back. One start_workspace call reads the chat once
       (`Overseer.once`), and the claim reads it anew, so a "not now" in between counts.
   - A card that is replaced, withdrawn or removed takes its plans with it (Undo gives them new ids), and a start the
     developer asked for in chat closes the card that offered it.

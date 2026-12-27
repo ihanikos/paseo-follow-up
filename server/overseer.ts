@@ -963,17 +963,18 @@ export class Overseer {
   private async approvalEnded(paseo: OverseerPaseo, agentId: string, planId: string): Promise<string | null> {
     const noted = await this.held?.approvedOn(planId);
     if (!noted) return null;
-    return this.endedOn(paseo, agentId, noted.questionId, noted.keys);
+    return (await this.endedOn(paseo, agentId, noted.questionId, noted.keys))?.why ?? null;
   }
   /** The same for a plan that is starting, read anew right before it does. */
-  async approvalGone(paseo: OverseerPaseo, questionId: string, keys: readonly string[]): Promise<string | null> {
+  async approvalGone(paseo: OverseerPaseo, questionId: string, keys: readonly string[]): Promise<{ why: string; lost: boolean } | null> {
     const s = await this.known();
     return s.agentId && this.held ? this.call.exit(() => this.endedOn(paseo, s.agentId!, questionId, keys)) : null;
   }
-  private async endedOn(paseo: OverseerPaseo, agentId: string, questionId: string, keys: readonly string[]): Promise<string | null> {
+  /** `lost`: nobody can tell, which is no "no". */
+  private async endedOn(paseo: OverseerPaseo, agentId: string, questionId: string, keys: readonly string[]): Promise<{ why: string; lost: boolean } | null> {
     const [turns, teams, cards] = await Promise.all([this.turnsHere(paseo, agentId), this.teams(), this.held!.presses()]);
     const since = (keys.length ? keys : [null]).map(k => endedSince(turns, questionId, k, cards, teams)).find(Boolean);
-    return !since ? null : since === "lost" ? `The developer's answer to ${questionId} isn't in what can be read of the chat, so nobody can tell whether it still stands. Nothing started. If they still want it, put it on a card.` : endedLine(questionId, since);
+    return !since ? null : { lost: since === "lost", why: since === "lost" ? `The developer's answer to ${questionId} isn't in what can be read of the chat, so nobody can tell whether it still stands. Nothing started. If they still want it, put it on a card.` : endedLine(questionId, since) };
   }
   private async confirm(paseo: OverseerPaseo, planId: string | undefined) {
     if (!planId) throw new Error("start_workspace: confirm needs the planId from the dry run.");

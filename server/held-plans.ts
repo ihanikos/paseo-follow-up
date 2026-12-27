@@ -398,7 +398,7 @@ export type HeldPlansDeps = {
   /** Whether the answer to that question would still approve this start (`key` null: work without an issue), so a notice never promises more (a-press-is-remembered). */
   counts(questionId: string, key: string | null): Promise<boolean>;
   /** Why an approval with a note doesn't stand any more, read anew, or null while it does. */
-  ended(questionId: string, keys: readonly string[]): Promise<string | null>;
+  ended(questionId: string, keys: readonly string[]): Promise<{ why: string; /** Nobody can tell. */ lost: boolean } | null>;
   handoffs?: { started(input: { dispatchId: string; title: string; origin: HandoffOrigin }): Promise<void> };
   now?(): number;
   log?(line: string): void;
@@ -583,7 +583,8 @@ export class HeldPlans {
   async stands(planId: string): Promise<null> {
     const at = holding((await this.d.store.snapshot()).assistant?.questions ?? [], planId);
     const ended = at?.p.noted && at.p.state === "due" ? await this.d.ended(at.q.id, at.p.view.keys) : null;
-    if (ended) { this.gone.add(planId); throw new Error(ended); }
+    // Only a no keeps the retry card away.
+    if (ended) { if (!ended.lost) this.gone.add(planId); throw new Error(ended.why); }
     return null;
   }
   /** Why a plan would now do something else than its card says, or null. New commits on its base are no difference. */

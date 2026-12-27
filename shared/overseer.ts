@@ -365,7 +365,7 @@ export function answerLine(text: string): string | null {
  * without naming any (then any start passes, except `declined`). `declined`: keys it said no to (Skip on a card,
  * "not ACME-14"). `via` says how, for the refusal text.
  */
-export type StartApproval = { keys: string[] | null; declined: string[]; via: "request" | "yes" | "card" };
+export type StartApproval = { keys: string[] | null; declined: string[]; via: "request" | "yes" | "card"; /** Issues of a card's question whose pick names other work ("New workspace for the docs cleanup"): neither approved nor refused. */ other?: string[] };
 
 const VERB = String.raw`start|create|open|spin|kick|launch|begin|fire|set|make|dispatch|work|pick`;
 /** Verbs that start work on their own ("start ACME-12", "spin these up"); open/set/make need a workspace word. */
@@ -494,7 +494,7 @@ export function startAsk(turns: readonly AskTurn[], teams?: Teams): { index: num
 const negatedKeys = (parts: string[], teams?: Teams) => parts.filter(c => NEGATION.test(c.toLowerCase())).flatMap(c => startKeys([c], teams));
 
 /** "Should ACME-12 get its own workspace?", "Put the docs cleanup in a workspace?": one that isn't there yet. */
-const GETS_ONE = new RegExp(String.raw`\b(?:get|have) (?:(?:an?|its|their) )?(?:${NEW_WORD},? ){1,4}workspaces?${PLACE_AFTER}|^(?:put|move|do|take|hand)\b.* (?:in|into|to) (?:an?|its own) workspace(?: of its own)?$`);
+const GETS_ONE = new RegExp(String.raw`\b(?:get|have) (?:(?:an?|its|their) )?(?:${NEW_WORD},? ){1,4}workspaces?${PLACE_AFTER}|^(?:put|move|do|take|hand|fix|handle|start|work on)\b.* (?:in|into|to) (?:an?|its own) (?:${NEW_WORD},? ){0,4}workspace(?: of its own)?$|^(?:do you want|give\b.*) (?:an?|its own) (?:${NEW_WORD},? ){0,4}workspaces?${PLACE_AFTER}`);
 /** Whether a card's question asks for a start, not about a workspace that is there ("Archive the old workspace?", "Should the new one use the small fixture?"). */
 const asksStart = (question: string, teams?: Teams) => {
   const issue = startKeys([question], teams).length > 0;
@@ -576,9 +576,10 @@ function cardApproval(text: string, teams?: Teams): StartApproval | null | undef
   if (!decisions.length) return null;
   const starts = decisions.map(d => decisionStart(d, teams));
   const keys = starts.flatMap(k => k ?? []); const unnamed = starts.some(k => k?.length === 0);
-  const declined = decisions.flatMap((d, i) => starts[i]?.length ? [] : startKeys([d.question], teams));
+  const declined = decisions.flatMap((d, i) => starts[i] ? [] : startKeys([d.question], teams));
+  const other = decisions.flatMap((d, i) => starts[i] && forOther(otherWords(d) ?? d.label, teams) ? startKeys([d.question], teams) : []).filter(k => !keys.includes(k));
   if (!keys.length && !unnamed) return null;
-  return { keys: unnamed ? null : [...new Set(keys)], declined: declined.filter(k => !keys.includes(k)), via: "card" };
+  return { keys: unnamed ? null : [...new Set(keys)], declined: declined.filter(k => !keys.includes(k)), via: "card", ...(other.length ? { other: [...new Set(other)] } : {}) };
 }
 
 /**
@@ -792,7 +793,7 @@ export function developerNote(message: string | null | undefined, key: string | 
 /** Whether an approval covers a start with this key: a Linear key or a GitHub ref (null: work with neither). */
 export function approvalCovers(a: StartApproval, key: string | null): boolean {
   const k = key ? startKeyOf(key) : null;
-  if (k && a.declined.some(d => sameStart(d, k))) return false;
+  if (k && [...a.declined, ...a.other ?? []].some(d => sameStart(d, k))) return false;
   if (!a.keys) return true;
   return !!k && a.keys.some(d => sameStart(d, k));
 }
@@ -808,6 +809,8 @@ export function startRefusal(a: StartApproval | null, key: string | null): strin
   if (!a) return `The developer's latest message doesn't ask for ${what}. ${counts} If they haven't asked, ask once in plain words, ${ask}, and wait for the answer.`;
   const k = key ? startKeyOf(key) : null;
   if (k && a.declined.some(d => sameStart(d, k))) return `The developer said no to ${k} (Skip or "not ${k}"). Don't start it; ask once, ${ask}, only if something changed.`;
+  if (k && a.other?.some(d => sameStart(d, k))) return `The developer's pick names other work than ${k}, so it doesn't start ${k}. If they want it, put ${k} on a card.`;
+  if (!a.keys) return startRefusal(null, key);
   return `The developer approved ${a.keys!.join(", ")}, not ${key ?? "work without one of those keys"}. Start only what they approved: a Linear issue by its key, a GitHub issue by its link. ${counts} If they want more, ask once, ${ask}.`;
 }
 
