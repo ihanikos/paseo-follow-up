@@ -1,0 +1,117 @@
+/**
+ * A review session: every PR that needs the developer's review, one after another. Pure: the queue, where the developer
+ * is in it, and what became of each PR. The screen (client/review-session.tsx) draws it; the worker holds each review for
+ * Undo and sends it (server/held-reviews.ts), and `heard` turns what it says into the queue's marks.
+ */
+import { sortRows, type Row, type SortKey, type Stack } from "./pr-inbox";
+import type { HeldView } from "./pr-review";
+
+export type Verdict = "approve" | "request_changes" | "comment";
+export type Mark =
+  | { kind: "sending" | "sent"; verdict: Verdict; words?: string }
+  | { kind: "failed"; verdict: Verdict; words?: string; why: string }
+  | { kind: "skipped" } | { kind: "gone"; why: string };
+/** `at`: the PR on screen; null once the end is on screen. */
+export type ReviewSession = { order: string[]; at: string | null; marks: Record<string, Mark> };
+
+/** The queue's order: the section's own sort, each stack together and read from its base up. */
+export function queueOrder(rows: readonly Row[], sort: SortKey, stacks: Map<string, Stack>): Row[] {
+  const blocks: Row[][] = [];
+  for (const r of sortRows([...rows], sort, stacks, "review", true)) {
+    const id = stacks.get(r.key)?.id, last = blocks[blocks.length - 1];
+    if (last && id && stacks.get(last[0]!.key)?.id === id) last.unshift(r); else blocks.push([r]);
+  }
+  return blocks.flat();
+}
+
+/** Still to do: nothing decided, or a review that didn't go. */
+const todo = (s: ReviewSession, k: string) => { const m = s.marks[k]; return !m || m.kind === "failed"; };
+export const startReview = (keys: readonly string[], at?: string | null): ReviewSession => ({ order: [...keys], at: at && keys.includes(at) ? at : keys[0] ?? null, marks: {} });
+
+/** The next PR to do after `from`, going round once to any passed over by a jump; null: nothing left. */
+export function nextTodo(s: ReviewSession, from: string | null): string | null {
+  const i = from ? s.order.indexOf(from) : -1;
+  return [...s.order.slice(i + 1), ...s.order.slice(0, Math.max(0, i))].find(k => todo(s, k)) ?? null;
+}
+const put = (s: ReviewSession, k: string, m: Mark | null): ReviewSession => { const marks = { ...s.marks }; if (m) marks[k] = m; else delete marks[k]; return { ...s, marks }; };
+
+/** Skip: one not decided is marked and the next to do comes; on one already decided it only walks forward. */
+export function forward(s: ReviewSession): ReviewSession {
+  if (!s.at) return s;
+  if (s.marks[s.at] && s.marks[s.at]!.kind !== "failed") { const next = s.order[s.order.indexOf(s.at) + 1]; return { ...s, at: next ?? nextTodo(s, s.at) }; }
+  const marked = put(s, s.at, { kind: "skipped" });
+  return { ...marked, at: nextTodo(marked, s.at) };
+}
+export function back(s: ReviewSession): ReviewSession {
+  const i = s.at ? s.order.indexOf(s.at) : s.order.length;
+  return i > 0 ? { ...s, at: s.order[i - 1]! } : s;
+}
+export const go = (s: ReviewSession, key: string): ReviewSession => s.order.includes(key) ? { ...s, at: key } : s;
+
+/** A verdict on the PR on screen: it leaves at once, its review follows after the Undo window. */
+export function decide(s: ReviewSession, verdict: Verdict, words = ""): ReviewSession {
+  if (!s.at) return s;
+  const marked = put(s, s.at, { kind: "sending", verdict, ...(words ? { words } : {}) });
+  return { ...marked, at: nextTodo(marked, s.at) };
+}
+export const settled = (s: ReviewSession, key: string, m: Mark): ReviewSession => put(s, key, m);
+/**
+ * What the worker says about a PR's review (`ReviewView.held`; absent: none waits, went or came back). One that was
+ * taken back elsewhere is to do again; one that came back is too, with why. `words`: the PR's unsent text there.
+ */
+export function heard(s: ReviewSession, key: string, held: Pick<HeldView, "state" | "event" | "why"> | undefined, words = ""): ReviewSession {
+  const was = s.marks[key]; const mine = was && "words" in was && was.words || words;
+  if (!held) return was?.kind === "sending" ? put(s, key, null) : s;
+  const said = { verdict: held.event, ...(mine ? { words: mine } : {}) };
+  return put(s, key, held.state === "returned" ? { kind: "failed", ...said, why: held.why ?? "" } : { kind: held.state === "sent" ? "sent" : "sending", ...said });
+}
+/** When to ask the worker again about a review whose 8 seconds are over: soon at first, then once a minute. */
+export const ASK_MS = [1_500, 2_000, 4_000, 8_000, 15_000, 30_000, 60_000] as const;
+export const askIn = (tries: number) => ASK_MS[Math.min(tries, ASK_MS.length - 1)]!;
+
+/** Undo brings its PR back on screen as it was. */
+export const undone = (s: ReviewSession, key: string): ReviewSession => ({ ...put(s, key, null), at: key });
+
+/** Skipped ones again, in the queue's order. */
+export function again(s: ReviewSession): ReviewSession {
+  const marks = Object.fromEntries(Object.entries(s.marks).filter(([, m]) => m.kind !== "skipped"));
+  const next = { ...s, marks };
+  return { ...next, at: next.order.find(k => todo(next, k)) ?? null };
+}
+
+/** What GitHub says now: a PR that came goes last, one that left is marked, nothing on screen moves. */
+export function synced(s: ReviewSession, live: readonly string[], why: (key: string) => string): ReviewSession {
+  const now = new Set(live); const marks = { ...s.marks }; let changed = false;
+  for (const k of s.order) if (!now.has(k) && (!marks[k] || marks[k]!.kind === "skipped")) { marks[k] = { kind: "gone", why: why(k) }; changed = true; }
+  const more = live.filter(k => !s.order.includes(k));
+  return changed || more.length ? { ...s, marks, order: [...s.order, ...more] } : s;
+}
+export const doneCount = (s: ReviewSession) => s.order.filter(k => s.marks[k] && s.marks[k]!.kind !== "failed").length;
+
+export type SessionKey = "skip" | "back" | "approve" | "approve-words" | "request_changes" | "comment" | "undo" | "file" | "file-back" | "leave" | "enter" | "keys";
+/** The session's keys: Catch up's own J, K and arrows, and the page's A. Never while typing, never with ⌘ (but ⌘Z). */
+export function sessionKey(e: { key: string; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean; shiftKey?: boolean }): SessionKey | null {
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (e.altKey) return null;
+  if (e.metaKey || e.ctrlKey) return k === "z" && !e.shiftKey ? "undo" : null;
+  if (k === "a") return e.shiftKey ? "approve-words" : "approve";
+  if (k === "f") return e.shiftKey ? "file-back" : "file";
+  if (e.shiftKey) return null;
+  return ({ j: "skip", ArrowRight: "skip", k: "back", ArrowLeft: "back", r: "request_changes", c: "comment", z: "undo", Escape: "leave", Enter: "enter", s: "keys" } as Record<string, SessionKey>)[k] ?? null;
+}
+
+/**
+ * What a key press means on the session's screen. With the box open a letter is always text for it, wherever focus went
+ * ("box": put the cursor back there), never a verdict (`a-typed-letter-is-never-a-verdict`): a review is one key there.
+ */
+export function sessionPress(e: Parameters<typeof sessionKey>[0], at: { typing: boolean; box: boolean }): SessionKey | "close-box" | "box" | null {
+  if (at.box && e.key === "Escape") return "close-box";
+  if (at.typing) return null;
+  if (at.box) return e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey ? "box" : null;
+  return sessionKey(e);
+}
+/** The session's keys as its keys window lists them. */
+export const SESSION_KEYS = [
+  ["A", "approve"], ["⇧A", "approveWords"], ["C", "comment"], ["R", "changes"], ["Z", "undo"],
+  ["J / →", "skip"], ["K / ←", "back"], ["F / ⇧F", "file"], ["Space", "scroll"], ["S", "keys"], ["Esc", "leave"],
+] as const;

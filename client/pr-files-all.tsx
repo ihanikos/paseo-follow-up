@@ -32,7 +32,7 @@ import { ALL_PATCH_LINES, CHUNK_ROWS, chunkHeights, diffRows, GAP_H, guessedHeig
  */
 
 /** What the pane gives Files: the height of its held tabs, and the whole page's width (absent: no list to put aside). */
-export type FilesRoom = { held: number; full?: boolean; setFull?: (full: boolean) => void; /** A phone app's scroll feed (no DOM there). */ onScroll?: (hear: () => void) => () => void; scroller?: { current: unknown } };
+export type FilesRoom = { /** A review session reads All, whatever view is kept. */ all?: boolean; held: number; full?: boolean; setFull?: (full: boolean) => void; /** A phone app's scroll feed (no DOM there). */ onScroll?: (hear: () => void) => () => void; scroller?: { current: unknown } };
 export const FilesRoomContext = createContext<FilesRoom>({ held: 0 });
 
 const WEB = Platform.OS === "web";

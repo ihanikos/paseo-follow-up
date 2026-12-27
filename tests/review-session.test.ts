@@ -1,0 +1,115 @@
+// a-review-session-goes-one-by-one (invariant 1460): the queue, what a key means there, and what the worker says about a
+// held review as the queue shows it. Invented data only.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { again, askIn, ASK_MS, back, decide, doneCount, forward, go, heard, nextTodo, queueOrder, SESSION_KEYS, sessionKey, sessionPress, startReview, synced, undone, type ReviewSession } from "../shared/review-session";
+import { buildInbox } from "../shared/pr-inbox";
+import { NEW_COMMITS } from "../shared/pr-review";
+import { english } from "../shared/i18n";
+import { NOW, pr } from "./support/inbox-pr";
+
+const src = (f: string) => readFile(join(import.meta.dirname, "..", f), "utf8");
+const four = () => startReview(["a", "b", "c", "d"]);
+const letters = [..."abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,/?'"];
+
+test("with the box open no letter is ever a verdict, wherever focus went (a-typed-letter-is-never-a-verdict)", () => {
+  for (const key of letters) for (const shiftKey of [false, true]) {
+    assert.equal(sessionPress({ key, shiftKey }, { typing: true, box: true }), null, `"${key}" types in the box`);
+    assert.equal(sessionPress({ key, shiftKey }, { typing: false, box: true }), "box", `"${key}" with focus elsewhere goes back to the box`);
+    assert.equal(sessionPress({ key, shiftKey }, { typing: true, box: false }), null, `"${key}" types in any other field`);
+  }
+  for (const key of ["Enter", "ArrowLeft", "ArrowRight"]) assert.equal(sessionPress({ key }, { typing: false, box: true }), null, `${key} moves nothing under an open box`);
+  assert.equal(sessionPress({ key: "Escape" }, { typing: true, box: true }), "close-box");
+  assert.equal(sessionPress({ key: "Escape" }, { typing: false, box: true }), "close-box", "Esc closes the box first, the session after");
+  assert.equal(sessionPress({ key: "Escape" }, { typing: false, box: false }), "leave");
+});
+test("the screen takes its keys from sessionPress alone, so no second path can turn a letter into a verdict", async () => {
+  const code = await src("client/review-session.tsx");
+  assert.equal(code.match(/sessionPress\(/g)?.length, 1);
+  assert.ok(!/sessionKey\(/.test(code), "the plain key table is only read through sessionPress");
+});
+test("the keys: one each, none with ⌘ but ⌘Z, and the keys window lists every one", () => {
+  const plain: Record<string, string> = { a: "approve", r: "request_changes", c: "comment", z: "undo", j: "skip", k: "back", ArrowRight: "skip", ArrowLeft: "back", f: "file", s: "keys", Escape: "leave", Enter: "enter" };
+  for (const [key, what] of Object.entries(plain)) assert.equal(sessionKey({ key }), what);
+  assert.equal(sessionKey({ key: "A", shiftKey: true }), "approve-words");
+  assert.equal(sessionKey({ key: "F", shiftKey: true }), "file-back");
+  for (const mod of ["metaKey", "ctrlKey", "altKey"]) for (const key of ["a", "r", "c", "j", "k", "f", "s"]) assert.equal(sessionKey({ key, [mod]: true }), null, `${mod}+${key} isn't the session's`);
+  assert.equal(sessionKey({ key: "z", metaKey: true }), "undo");
+  const listed = SESSION_KEYS.map(([k]) => k).join(" ");
+  for (const k of ["A", "⇧A", "C", "R", "Z", "J", "K", "F", "⇧F", "S", "Esc"]) assert.ok(listed.includes(k), `${k} is in the window`);
+  for (const [, what] of SESSION_KEYS) assert.ok(!english(`prs.session.keys.${what}`).startsWith("prs."), what);
+});
+
+test("a verdict or a skip opens the next one; skipped ones come back at the end", () => {
+  let s = decide(four(), "approve");
+  assert.equal(s.at, "b"); assert.deepEqual(s.marks.a, { kind: "sending", verdict: "approve" });
+  s = forward(s); assert.equal(s.at, "c"); assert.equal(s.marks.b?.kind, "skipped");
+  s = decide(decide(s, "comment", "See the note."), "request_changes", "No.");
+  assert.equal(s.at, null, "the end"); assert.equal(doneCount(s), 4);
+  const more = again(s); assert.equal(more.at, "b"); assert.equal(doneCount(more), 3);
+  assert.equal(back(s).at, "d", "Back from the end is the last one");
+});
+test("a jump ahead comes round to the ones passed over", () => {
+  const s = decide(go(four(), "c"), "approve"); assert.equal(s.at, "d");
+  assert.equal(decide(s, "approve").at, "a"); assert.equal(go(s, "zz").at, "d");
+});
+test("one PR, none, and sixty", () => {
+  assert.equal(decide(startReview(["a"]), "approve").at, null); assert.equal(startReview([]).at, null);
+  let s = startReview(Array.from({ length: 60 }, (_, i) => `p${i}`)); const seen: string[] = [];
+  while (s.at) { seen.push(s.at); s = decide(s, "approve"); }
+  assert.equal(new Set(seen).size, 60);
+});
+test("the list changes under a session: what's on screen stays, new ones go last, gone ones say why", () => {
+  const s = synced(go(four(), "b"), ["e", "b", "d"], k => `gone ${k}`);
+  assert.equal(s.at, "b"); assert.deepEqual(s.order, ["a", "b", "c", "d", "e"]);
+  assert.deepEqual(s.marks, { a: { kind: "gone", why: "gone a" }, c: { kind: "gone", why: "gone c" } });
+  assert.equal(synced(s, ["e", "b", "d"], () => ""), s, "nothing new, nothing redrawn");
+  const sent = heard(decide(four(), "approve"), "a", { state: "sent", event: "approve" });
+  assert.equal(synced(sent, ["b", "c", "d"], () => "x").marks.a?.kind, "sent", "a reviewed one leaves the list and stays Approved");
+});
+
+test("what the worker says becomes the queue's mark: held and going, gone out, or back with its words and why", () => {
+  const s = decide(four(), "request_changes", "Can it use whole cents?");
+  for (const state of ["held", "sending"] as const) assert.equal(heard(s, "a", { state, event: "request_changes" }).marks.a?.kind, "sending");
+  assert.deepEqual(heard(s, "a", { state: "sent", event: "request_changes" }).marks.a, { kind: "sent", verdict: "request_changes", words: "Can it use whole cents?" });
+  const returned = heard(s, "a", { state: "returned", event: "request_changes", why: NEW_COMMITS });
+  assert.deepEqual(returned.marks.a, { kind: "failed", verdict: "request_changes", words: "Can it use whole cents?", why: NEW_COMMITS });
+  assert.equal(returned.at, "b", "the PR on screen stays");
+  assert.equal(nextTodo(returned, "d"), "a", "it is to do again"); assert.equal(doneCount(returned), 0);
+});
+test("one the session doesn't know of (the app was closed): the PR's unsent words come with it", () => {
+  const s: ReviewSession = four();
+  assert.deepEqual(heard(s, "c", { state: "returned", event: "comment", why: "No." }, "Kept there").marks.c, { kind: "failed", verdict: "comment", words: "Kept there", why: "No." });
+  assert.equal(heard(s, "c", undefined), s);
+  assert.equal(heard(decide(s, "approve"), "a", undefined).marks.a, undefined, "taken back elsewhere: to do again");
+});
+test("Undo brings the PR back as it was", () => {
+  const s = undone(decide(decide(four(), "approve"), "approve"), "a");
+  assert.equal(s.at, "a"); assert.equal(s.marks.a, undefined); assert.equal(s.marks.b?.kind, "sending");
+});
+test("the worker is asked less and less often, never in a tight loop", () => {
+  for (let i = 0; i < ASK_MS.length; i++) assert.ok(askIn(i + 1) >= askIn(i));
+  assert.ok(askIn(0) >= 1_000); assert.equal(askIn(500), 60_000);
+});
+test("the page neither waits nor sends by itself: it holds through the worker, on the commit seen", async () => {
+  const code = await src("client/review-session.tsx");
+  assert.ok(/op: "hold"/.test(code) && /op: "undo"/.test(code)); assert.ok(!/op: "submit"/.test(code));
+  assert.ok(/head, op: "hold"/.test(code));
+});
+
+test("the queue keeps a stack together, its base first", () => {
+  const by = { login: "rin-q", name: "Rin Quill" }, asked = { author: by, requested: "you" as const, reviewers: [{ login: "kai-dev", state: "waiting" as const }] };
+  const inbox = buildInbox({ now: NOW, logins: ["kai-dev"], prs: [
+    pr({ number: 41, ...asked, headRef: "x-1", baseRef: "main", updatedAt: NOW - 9e6 }), pr({ number: 42, ...asked, headRef: "x-2", baseRef: "x-1", updatedAt: NOW - 1e6 }),
+    pr({ number: 43, ...asked, headRef: "x-3", baseRef: "x-2", updatedAt: NOW - 5e6 }), pr({ number: 44, ...asked, headRef: "y", baseRef: "main", updatedAt: NOW - 2e6 }),
+  ] });
+  const review = inbox.sections.find(x => x.id === "review")!;
+  const got = queueOrder(review.rows, "updated", inbox.stacks).map(r => r.pr.number);
+  assert.deepEqual([...got].sort(), [41, 42, 43, 44]);
+  const i = got.indexOf(41); assert.deepEqual(got.slice(i, i + 3), [41, 42, 43]);
+});
+test("no session for GitLab's merge requests until their files show here", async () => {
+  assert.match(await src("client/prs.tsx"), /toReview = useMemo\(\(\) => .*filter\(r => forgeOf\(r\.pr\.repo\) === "github"\)/);
+});

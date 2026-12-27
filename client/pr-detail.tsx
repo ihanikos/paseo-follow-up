@@ -328,13 +328,14 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
   const queryClient = useQueryClient(); const toast = useToast();
   const read = usePrRpc(prDetailRpc);
   const [paging, setPaging] = useState(false);
-  const [view, setView] = useFilesView();
+  const [kept, setView] = useFilesView();
   const [query, setQuery] = useKept(`prs:${s.key}:files-filter`, "");
   const [closed, setClosed] = useKept<readonly string[]>(`prs:${s.key}:folders-closed`, []);
   const inputRef = useRef<TextInput | null>(null);
   const [width, setWidth] = useState(0);
   const [diff, setDiff] = useViewChoice<"split" | "one">("prs_diff", "split");
   const room = useContext(FilesRoomContext);
+  const view = room.all ? "all" : kept;
   const more = async () => {
     if (!detail.filesCursor) return;
     setPaging(true);
@@ -369,7 +370,7 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
       </View>
       {all && sides && !compact && <IconButton theme={theme} icon={diff === "one" ? "Columns2" : "Rows2"} label={tr(diff === "one" ? "prs.files.twoSides" : "prs.files.oneColumn")} onPress={() => setDiff(diff === "one" ? "split" : "one")} />}
       {(all || room.full) && room.setFull && <IconButton theme={theme} icon={room.full ? "Minimize2" : "Maximize2"} label={tr(room.full ? "prs.files.showList" : "prs.files.wholeWidth")} onPress={() => room.setFull!(!room.full)} />}
-      <ViewSwitch theme={theme} compact={compact} value={view} onChange={setView} />
+      {!room.all && <ViewSwitch theme={theme} compact={compact} value={view} onChange={setView} />}
     </View>
     {all ? width > 0 && <FilesAll key={s.headSha} ctx={ctx} s={s} files={inOrder} tree={rows!} filter={filter} layout={diff} width={width} closed={closedSet} onFolder={toggleFolder} more={nothing} /> : <>{filter}
     <View testID={view === "tree" ? "follow-up-pr-files-tree" : "follow-up-pr-files-list"} style={{ borderWidth: 1, borderColor: c.border, borderRadius: 8, overflow: "hidden" }}>
@@ -382,7 +383,7 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
     {detail.filesCursor && <View style={{ alignSelf: "flex-start" }}>
       <Button theme={theme} compact={compact} kind="ghost" icon="ChevronsDown" title={`Show more files · ${total - detail.files.length}`} loading={paging} onPress={() => void more()} />
     </View>}
-    {!compact && <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{`Line comments are on ${changeNoun([s.repo]).site} for now.`}</Text>}
+    {!compact && <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{`Comments on a line of code are on ${changeNoun([s.repo]).site} for now.`}</Text>}
   </View>;
 }
 

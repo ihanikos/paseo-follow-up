@@ -1,0 +1,98 @@
+// --only review-session: twelve PRs to review (scripts/review-session-fixture.mjs) gone through one after
+// another: the pictures, then a whole session by keyboard and one by mouse with presses and waits counted.
+import * as fs from "node:fs/promises";
+import { join } from "node:path";
+import { PUSHED } from "../review-session-fixture.mjs";
+let kit;
+export default { names: ["review-session"], review: true, traits: ["prs-api"], init: k => { kit = k; }, run: ({ shoot }) => shots({ shoot }) };
+
+const vis = l => l.filter({ visible: true }).first();
+async function shots({ shoot }) {
+  const { PHONE, openHome, out } = kit;
+  const W1440 = { width: 1440, height: 9e2 }, W2560 = { width: 2560, height: 1440 };
+  const url = () => `${kit.ORIGIN.replace(/\/$/, "")}/h/${kit.SERVER_ID}/plugin/follow-up/surface/prs?${new URLSearchParams({ "param.n": String(Date.now()) })}`;
+  const list = async (page, vp) => {
+    await page.setViewportSize(vp); await openHome(page); await page.goto(url());
+    await vis(page.getByRole("button", { name: /^Review \d+$/ })).waitFor({ timeout: 60_000 });
+  };
+  // A review sent in one shot is gone from the next one's list: render those that send (undo, sent, returned, end, walk) one per run.
+  // The daemon's clock runs for real (it crawls in other renders): Undo's 8 seconds are the worker's. Forward only.
+  let runs = 0;
+  const start = async (page, vp) => { await kit.setDaemonClock(kit.BASE + kit.VIEW + ++runs * 60_000, 1); await list(page, vp); await vis(page.getByRole("button", { name: /^Review \d+$/ })).click(); await ready(page); await page.waitForTimeout(700); };
+  /** The PR on screen has its first diff drawn. */
+  const ready = page => page.waitForFunction(() => { const p = document.querySelector('[data-testid="follow-up-review-now"]'); return !!p && [...p.querySelectorAll('[data-testid="follow-up-pr-file"]')].some(f => f.getBoundingClientRect().height > 80); }, null, { timeout: 30_000, polling: "raf" });
+  const key = async (page, k) => { await page.keyboard.press(k); await page.waitForTimeout(620); };
+  const title = page => page.evaluate(() => document.querySelector('[data-testid="follow-up-review-session"] [aria-current="true"]')?.getAttribute("aria-label") ?? "END");
+  const goTo = async (page, name) => { await vis(page.getByRole("button", { name: new RegExp(`^${name}`) })).click(); await ready(page); await page.waitForTimeout(700); };
+  const add = (name, vp, theme, drive) => shoot(`review-session-${name}`, vp, theme, drive, { noWide: true });
+  const words = "The counts live in memory, so each server keeps its own and a restart clears them. Can they go in the shared cache?";
+
+  for (const theme of ["dark", "light"]) for (const [size, vp] of [["2560", W2560], ["1920", { width: 1920, height: 1920 / 16 * 9 }], ["1440", W1440]]) {
+    await add(`entry-${size}-${theme}`, vp, theme, page => list(page, vp));
+    await add(`start-${size}-${theme}`, vp, theme, page => start(page, vp));
+    await add(`stack-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await key(page, "a"); await key(page, "a"); await ready(page); await page.waitForTimeout(500); });
+    await add(`writing-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Limit login"); await key(page, "r"); await page.keyboard.type(words); await page.waitForTimeout(300); });
+    await add(`undo-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Limit login"); await key(page, "r"); await page.keyboard.type(words); await page.keyboard.press("Control+Enter"); await page.waitForTimeout(1800); });
+    // The base of a review that is on its way got a push: it isn't sent, and the PR is back with its words.
+    await add(`returned-${size}-${theme}`, vp, theme, async page => {
+      await start(page, vp); await goTo(page, "Limit login"); await key(page, "r"); await page.keyboard.type(words); await page.waitForTimeout(200);
+      PUSHED.add(6131); await page.keyboard.press("Control+Enter");
+      await vis(page.getByText("Not sent", { exact: true })).waitFor({ timeout: 30_000 }); await goTo(page, "Limit login"); await page.waitForTimeout(500); PUSHED.delete(6131);
+    });
+    await add(`checks-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Email a link"); });
+    await add(`keys-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await key(page, "s"); });
+    await add(`sent-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await key(page, "a"); await page.waitForTimeout(500); await key(page, "a"); await page.getByTestId("follow-up-review-undo").waitFor({ state: "detached", timeout: 30_000 }); await page.waitForTimeout(3000); });
+    await add(`end-${size}-${theme}`, vp, theme, async page => {
+      await start(page, vp);
+      for (let i = 0; i < 12; i++) {
+        const at = await title(page);
+        if (/^(Limit login|One invoice)/.test(at)) { await key(page, "r"); await page.keyboard.type(/^Limit/.test(at) ? words : "Can the list page keep its old sort?"); await page.keyboard.press("Control+Enter"); await page.waitForTimeout(620); }
+        else if (/^(Rebuild the search|Region step)/.test(at)) await key(page, "j"); else await key(page, "a");
+      }
+      await page.getByTestId("follow-up-review-end").waitFor({ timeout: 10_000 });
+    });
+  }
+  for (const theme of ["dark", "light"]) {
+    const tap = async (page, name) => { await vis(page.getByRole("button", { name })).click(); await page.waitForTimeout(700); };
+    await add(`phone-start-${theme}`, PHONE, theme, page => start(page, PHONE));
+    await add(`phone-undo-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Approve"); await ready(page); });
+    await add(`phone-list-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Approve"); await tap(page, "Skip"); await tap(page, /show the list/); });
+    await add(`phone-writing-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Request changes"); await page.keyboard.type(words); });
+  }
+
+  // Whole sessions. Every PR is read to its end; presses and the wait from the verdict to the next PR's first diff.
+  const session = by => async page => {
+    await start(page, W1440);
+    await page.evaluate(() => { for (const e of ["keydown", "pointerup"]) addEventListener(e, () => { window.__pressed = performance.now(); }, true); });
+    const log = []; let presses = 1; const box = page.viewportSize();
+    const atEnd = () => page.evaluate(() => { const sc = document.querySelector('[data-testid="follow-up-review-now"] [data-testid="follow-up-pr-pane"]')?.firstElementChild; return !sc || sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 8; });
+    for (let i = 0; i < 20; i++) {
+      const at = await title(page); if (at === "END") break;
+      let read = 0, mouse = 0;
+      while (by !== "hurry" && !(await atEnd()) && read < 90) { if (by !== "mouse") { await page.keyboard.press("Space"); presses++; } else { await page.mouse.move(box.width / 2, 600); await page.mouse.wheel(0, 700); } read++; await page.waitForTimeout(130); }
+      const left = await page.evaluate(() => { const sc = document.querySelector('[data-testid="follow-up-review-now"] [data-testid="follow-up-pr-pane"]')?.firstElementChild; return sc ? [Math.round(sc.scrollTop), sc.scrollHeight - sc.clientHeight] : null; });
+      const change = /^(Limit login|One invoice)/.test(at), skip = /^Rebuild the search/.test(at) && !log.some(x => x.at === at);
+      const name = skip ? "Skip" : change ? "Request changes" : "Approve";
+      if (by !== "mouse") { await page.keyboard.press(skip ? "j" : change ? "r" : "a"); presses++; } else { await vis(page.getByRole("button", { name, exact: true })).click(); presses++; mouse++; }
+      if (change) { await page.waitForTimeout(80); await page.keyboard.type("Please add a test."); if (by !== "mouse") await page.keyboard.press("Control+Enter"); else { await vis(page.locator('[data-testid="follow-up-review-session"]').getByRole("button", { name: "Request changes" }).last()).click(); } presses++; }
+      const t0 = null;
+      const wait = await page.evaluate(([was, t]) => new Promise(done => { t = window.__pressed; const look = () => {
+        const now = document.querySelector('[data-testid="follow-up-review-session"] [aria-current="true"]')?.getAttribute("aria-label");
+        const p = document.querySelector('[data-testid="follow-up-review-now"]');
+        const ok = document.querySelector('[data-testid="follow-up-review-end"]') || now && now !== was && p && [...p.querySelectorAll('[data-testid="follow-up-pr-file"]')].some(f => f.getBoundingClientRect().height > 80);
+        if (ok || performance.now() - t > 8000) done(Math.round(performance.now() - t)); else requestAnimationFrame(look); }; look(); }), [at, t0]);
+      log.push({ at, did: name, read, wait, left });
+      await page.waitForTimeout(560);
+      if (await page.getByTestId("follow-up-review-end").isVisible().catch(() => false)) {
+        const again = page.getByRole("button", { name: /^Go through/ });
+        if (await again.isVisible().catch(() => false)) { if (by !== "mouse") await page.keyboard.press("Enter"); else await again.click(); presses++; await ready(page); await page.waitForTimeout(560); }
+      }
+    }
+    await fs.writeFile(join(out, `session-${by}.json`), JSON.stringify({ by, presses, prs: log.length, log }, null, 1));
+    console.log(`[session ${by}] presses ${presses}; waits ${log.map(x => x.wait).join(" ")}; reads ${log.map(x => x.read).join(" ")}`);
+  };
+  // Verdicts as fast as the double-press guard lets them: the wait preloading can't hide.
+  await add("walk-hurry", W1440, "dark", session("hurry"));
+  await add("walk-mouse", W1440, "dark", session("mouse"));
+  await add("walk-keys", W1440, "dark", session("keys"));
+}

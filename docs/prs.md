@@ -1128,6 +1128,22 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   `FORBIDDEN`) needs no looking. One goes at a time. While one waits, a new verdict replaces it and every other change to that
   review is refused; while it goes, everything is, and batch Approve skips the PR ("your review is being sent"). GitHub
   only: a GitLab review is several writes and can't be looked up as one.
+- **A review session** (`a-review-session-goes-one-by-one`; `client/review-session.tsx`, `shared/review-session.ts`).
+  **Review N** at the head of Needs your review, or R, opens every PR there one after another: the queue on the left
+  where Paseo's sidebar was (a stack together, its base first, in the section's order), the PR on the right with every
+  file's diff open (`FilesRoom.all`), and Approve, Request changes and Comment always in one place. A verdict or Skip
+  opens the next PR at once; that one is read, and on the web drawn out of sight, while the one before is on screen (two
+  ahead at most). Every verdict goes through op `hold`, so the worker waits and sends (invariant 1442) and the page only
+  shows what it says (`heard`): Undo while it is held, nothing once it left, and a review that came back is **Not sent**
+  with why, to do again with its words. After the 8 seconds the page asks `follow.pr-review` (a local read, no GitHub)
+  after 1.5 s and then less and less often (`ASK_MS`) until it settles; a session opened again asks about whatever was on
+  its way. Words typed and not sent are the PR's unsent review (op `summary`), saved when the box closes or another PR
+  opens. The PR on screen never changes by itself: new commits show a line, and until a press shows them no verdict can be
+  given. Checks that failed or run stand beside the title and stop nothing. With the box open a letter is always text
+  (`sessionPress`), never a verdict, wherever focus is; a verdict within half a second of a move is ignored (a finger
+  still on the last one). GitHub only, until GitLab's files show here. Leaving and coming back continues while the app is
+  open, for 12 hours. Agents: the session is a way through the page, not a state; its queue is `pr_inbox`, a PR `pr_detail`,
+  and every verdict, Undo and the words `pr_review`.
 - **Reviews on a GitLab merge request** (invariants 409, 410, 411; `server/gitlab-review.ts`, loaded on demand like the
   rest of GitLab, invariant 335): the same comments, box, review box and `pr_review`. The pane's one read is the MR, its
   approvals (`user_has_approved`), the developer's draft notes, and GitLab's version and user

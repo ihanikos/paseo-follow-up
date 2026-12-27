@@ -81,6 +81,7 @@ import {
   compactRef, rowSubLine, threadsShort, wideLayout, slackBefore, facesWidth, reviewersWidth, changesWidth, reviewerName, linkedRow,
 } from "../shared/pr-inbox";
 import { STABLE_GUTTER } from "./scroll-gutter";
+import { ReviewSessionScreen } from "./review-session";
 import { IssuesView } from "./issue-triage";
 import { PrsFleetRouter, prsPageKey, usePrsFleet, type PrsCopy, type PrsFleet } from "./prs-fleet";
 import { isKeptPrs, keptPrs, notePrsRead, onKeptPrs } from "./prs-kept";
@@ -179,11 +180,13 @@ export function PrsPage(props: PrsPageProps) {
   const box = useRef<View>(null);
   const can = Platform.OS === "web" && !props.compact;
   const hides = hidesSidebar({ can, known, choice: sidebar });
-  useSidebarHidden(box, hides);
+  // A review session has the queue where the sidebar would be.
+  const [inSession, setInSession] = useState(false);
+  useSidebarHidden(box, can && known && inSession ? true : hides);
   const closed = useSidebarClosed(can, hides === true);
-  return <PrsFleetRouter fleet={fleet}><View ref={box} style={{ flex: 1 }}><PrsPageBody {...props} deps={closed ? props.deps : { ...props.deps, leave: undefined }} fleet={fleet} sidebar={can ? { hidden: sidebar !== "shown", set: on => setSidebar(on ? "hidden" : "shown") } : null} /></View></PrsFleetRouter>;
+  return <PrsFleetRouter fleet={fleet}><View ref={box} style={{ flex: 1 }}><PrsPageBody {...props} onSession={setInSession} deps={closed ? props.deps : { ...props.deps, leave: undefined }} fleet={fleet} sidebar={can ? { hidden: sidebar !== "shown", set: on => setSidebar(on ? "hidden" : "shown") } : null} /></View></PrsFleetRouter>;
 }
-function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: PrsPageProps & { fleet: PrsFleet | null; sidebar: SidebarChoice | null }) {
+function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSession }: PrsPageProps & { onSession: (on: boolean) => void; fleet: PrsFleet | null; sidebar: SidebarChoice | null }) {
   const c = theme.colors;
   const on = useFeatureOn("prs");
   // Issue triage starts off (invariant 1012): no Issues tab, and a saved or linked "issues" opens the list.
@@ -452,6 +455,12 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: Pr
     setCursor(to);
   };
   const running = (k: string) => outcomes[k]?.phase === "running";
+  // The review session: Needs your review, one after another. GitHub's only, until GitLab's files show here.
+  const [session, setSession] = useState(false);
+  useEffect(() => { onSession(session); }, [session]);
+  const reviewSection = inbox.sections.find(x => x.id === "review");
+  const toReview = useMemo(() => (reviewSection?.rows ?? []).filter(r => forgeOf(r.pr.repo) === "github"), [reviewSection]);
+  const startReview = () => { setKeysOpen(false); setMenu(null); setSession(true); };
   const targets = keyTargets(selected, cursor && inbox.rows.has(cursor) ? cursor : null);
   const keyMerge = keyBatch("merge", targets, inbox, running);
   const keyApprove = keyBatch("approve", targets, inbox, running);
@@ -467,7 +476,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: Pr
     dispatchOn, menuKey: menu?.key ?? null,
     reviewing, openReview: (key, event) => { setReviewing(event ? { key, event } : null); if (event && open !== key) openRow(key); },
     openMenu: (key, anchor, returnTo, keyboard) => setMenu({ key, anchor: compact ? null : anchor, returnTo, keyboard }),
-    picking, setPicking,
+    picking, setPicking, startReview: toReview.length ? { count: toReview.length, open: startReview } : null,
     refresh: () => { refresh(); void cache.invalidateQueries({ queryKey: ["follow-up", "pr-detail"] }); }, refreshing: refreshing || !!v?.reading,
     pickReviewers: (key, reviewers, remember) => {
       setPicking(null);
@@ -501,7 +510,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: Pr
     }} /> : null;
   const formDialog = form && v ? <SectionForm theme={theme} compact={compact} sections={v.sections} id={form.id} field={form.field} mixed={inbox.repos.some(r => forgeOf(r) !== "github")}
     onClose={() => setForm(null)} onSave={op => { editSections(op); setForm(null); }} /> : null;
-  const listOn = on && view === "list" && !compact && !!v && pageOffered(v);
+  const listOn = !session && on && view === "list" && !compact && !!v && pageOffered(v);
   // The page's keys (desktop web, invariant 370): Home's walk (J/K, ↑/↓, Home/End, ↵/O, S) plus the page's own.
   /** What ⌘⇧C copies (copyLinks): the open PR's links, else the focused or cursor's row's; a linked PR's from its link. */
   const copyTarget = (at?: string | null) => {
@@ -550,6 +559,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: Pr
           return true;
         }
         case "search": openSearch(); return true;
+        case "review": if (!toReview.length || e.repeat) return false; startReview(); return true;
         case "select": if (!from || e.repeat) return false; toggle(from); return true;
         case "merge": case "approve": {
           const b = k === "merge" ? keyMerge : keyApprove;
@@ -572,7 +582,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: Pr
   });
   const sheet = keysOpen && listOn ? <KeysSheet theme={theme} label={`${inbox.noun.Many} keys`} keyWidth={84} onClose={() => setKeysOpen(false)} sections={prsKeysSheet({
     rows: drawn().length || [...inbox.rows.values()].length, sections: new Set(drawn().map(r => r.section)).size, pane: !!open, selected: selected.length,
-    merge: keyMerge, approve: keyApprove, cursor, quote: quoting, graphite: !!copyTarget()?.github,
+    merge: keyMerge, approve: keyApprove, cursor, quote: quoting, review: toReview.length, graphite: !!copyTarget()?.github,
   })} /> : null;
 
   // The phone's PR screen (params.item): the host's ← returns to the list.
@@ -581,6 +591,11 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: Pr
   const toasts = <ToastHost theme={theme} compact={compact} />;
   const header = <PageHeader ctx={ctx} sidebar={sidebar} group={view === "list" && on ? { on: grouped, set: setGrouped } : null} view={view} meta={metaLine(v, now)} warn={!!v?.error || !!v?.waitUntil} repo={repo} onRepo={setRepo} deps={deps} statsRepos={statsRepos} issueRepos={issueRepos}
     selecting={selecting} onSelecting={() => { setSelecting(s => !s); clearSelection(); }} refreshing={refreshing || !!v?.reading} onRefresh={refresh} onSearch={openSearch} onKeys={listOn && Platform.OS === "web" ? () => setKeysOpen(o => !o) : undefined} />;
+  if (session && v) return <View style={{ flex: 1, backgroundColor: c.surface0 }}>
+    <ReviewSessionScreen theme={theme} compact={compact} now={now} rows={toReview} stacks={inbox.stacks} all={inbox.rows} sort={reviewSection?.sort ?? "updated"} onSort={sort => savePref("review", { sort })} openLink={openLink} onExit={() => setSession(false)}
+      pane={(row, width, queue) => <PrPane key={row.key + row.pr.headSha} ctx={ctx} row={row} width={width} phone={compact} session={queue} onSwitch={queue.go} />} />
+    {toasts}
+  </View>;
   if (view === "issues") return <View style={{ flex: 1, backgroundColor: c.surface0 }}>
     <IssuesView theme={theme} compact={compact} repo={repo} header={header} onRepos={setIssueRepos} openLink={openLink} openWorkspace={openWorkspace} />
     {toasts}
@@ -706,6 +721,7 @@ function metaLine(v: PrInboxView | undefined, now: number): string | null {
 }
 
 type RowCtx = {
+  /** The review session on Needs your review; null: nothing there it can go through. */ startReview: { count: number; open: () => void } | null;
   theme: Theme; compact: boolean; now: number; inbox: Inbox;
   /** Group by stack (invariant 1101): a stack's block in a section opens with its quiet line (`StackCaption`). */ grouped: boolean;
   /** The sections with the counts to show: held with the list while the pointer holds it (invariant 489). */ navSections: Inbox["sections"];
@@ -1012,6 +1028,7 @@ function SectionCard({ ctx, section, wide, grid }: { ctx: RowCtx; section: Secti
         {section.custom && <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: c.foregroundMuted, fontSize: 12, fontFamily: MONO, marginLeft: 4 }}>{section.custom.filter}</Text>}
       </Pressable>
       {!folded && <SortLabel ctx={ctx} section={section} />}
+      {section.id === "review" && <StartReview ctx={ctx} />}
       {section.id === "noreviewers" && <AskAll ctx={ctx} section={section} />}
       <GearButton ctx={ctx} section={section} />
     </View>
@@ -1024,6 +1041,10 @@ function SectionCard({ ctx, section, wide, grid }: { ctx: RowCtx; section: Secti
   </View>;
 }
 
+function StartReview({ ctx }: { ctx: RowCtx }) {
+  const tr = useText();
+  return ctx.startReview && <SmallButton theme={ctx.theme} compact={ctx.compact} kind="primary" title={tr("prs.session.start", { count: ctx.startReview.count })} onPress={ctx.startReview.open} />;
+}
 /**
  * No reviewers yet's own button (invariant 395): asks every row on the card that names someone, each its own people,
  * in one click through follow.pr-batch (one Undo toast for all). Shown from two such rows; one row has its own button.
@@ -1419,6 +1440,7 @@ function PhoneSection({ ctx, section }: { ctx: RowCtx; section: Section }) {
         <Text accessibilityRole="header" numberOfLines={1} style={{ flexShrink: 1, color: section.id === "merging" ? c.foregroundMuted : c.foreground, fontSize: 14, lineHeight: 20, fontWeight: "600" }}>{section.name}</Text>
         <Tally theme={theme} tally={sectionTally(section)} size={13} />
       </Pressable>
+      {section.id === "review" && <StartReview ctx={ctx} />}
       {!folded && section.count > 1 && <SortLabel ctx={ctx} section={section} />}
       <GearButton ctx={ctx} section={section} />
     </View>
@@ -1545,7 +1567,7 @@ function BatchBar({ ctx, onClear }: { ctx: RowCtx; onClear: () => void }) {
   </View>;
 }
 
-function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, forge, back, copyPulse = 0, links, room }: { /** Files over the whole page, the list aside (its All view's button). */ room?: { full: boolean; setFull: (full: boolean) => void }; ctx: RowCtx; row: Row; width: number; phone?: boolean; onSwitch: (key: string) => void; onClose?: () => void;
+function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, forge, back, copyPulse = 0, links, room, session }: { /** In a review session: its bar has the title and the verdicts, so the pane is the PR alone. */ session?: { /** Whether a PR is in the queue: a stack whose every PR is there is drawn there, not twice. */ has: (key: string) => boolean };  /** Files over the whole page, the list aside (its All view's button). */ room?: { full: boolean; setFull: (full: boolean) => void }; ctx: RowCtx; row: Row; width: number; phone?: boolean; onSwitch: (key: string) => void; onClose?: () => void;
   /** Bumped by ⌘⇧C: Copy link presses itself. */ copyPulse?: number;
   /** A linked PR's copy links (keyCopyLinks, from its link), so its button reads the same before and after the read. */ links?: { url: string; github: string | null };
   /** The linked page's read (LinkedPane), so the pane draws it without reading again. */ read?: Description;
@@ -1618,23 +1640,23 @@ function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, forge
     <PrHeadline theme={theme} compact={compact} p={p} title={p.title} now={now} detail={description.detail} />
     {!phone && <ActionsRow ctx={ctx} row={row} state={state} />}
   </View>;
-  const rail = stack && stack.prs.length > 1 ? <StackRail ctx={ctx} row={row} prs={stack.prs} compact={compact} onSwitch={onSwitch} /> : null;
+  const rail = stack && stack.prs.length > 1 && !(session && stack.prs.every(p => session.has(prKey(p)))) ? <StackRail ctx={ctx} row={row} prs={stack.prs} compact={compact} onSwitch={onSwitch} /> : null;
   const anchorLine = description.detail && (description.detail.threads.length > 0 || description.detail.files.length > 0)
     ? <AnchorLine ctx={ctx} detail={description.detail} active={active} onJump={jump} onHeight={h => { anchorH.current = h; setHeldH(h); }} /> : null;
-  const filesRoom = useMemo(() => ({ held: anchorLine ? heldH : 0, full: room?.full, setFull: room?.setFull, onScroll, scroller: scroll }), [!anchorLine, heldH, room?.full, room?.setFull]);
+  const filesRoom = useMemo(() => ({ all: !!session, held: anchorLine ? heldH : 0, full: room?.full, setFull: room?.setFull, onScroll, scroller: scroll }), [!anchorLine, heldH, room?.full, room?.setFull, !session]);
   const body = <ScrollView ref={scroll as never} style={[STABLE_GUTTER, { flex: 1 }]} contentContainerStyle={{ paddingBottom: phone ? 24 : 48 }} stickyHeaderIndices={anchorLine ? [1] : undefined}
     scrollEventThrottle={32} onScroll={(e: { nativeEvent: { contentOffset: { y: number }; contentSize?: { height: number }; layoutMeasurement?: { height: number } } }) => {
       const n = e.nativeEvent; scrollY.current = n.contentOffset.y; for (const hear of heard.current) hear();
       spy(ended.current = !!n.contentSize && !!n.layoutMeasurement && n.contentOffset.y + n.layoutMeasurement.height >= n.contentSize.height - 4);
     }}>
-    {head}
+    {session ? <View /> : head}
     {anchorLine}
     <View style={{ paddingHorizontal: compact ? 16 : 20, paddingTop: 14 }}>
       <FilesRoomContext.Provider value={filesRoom}><RevealContext.Provider value={reveal}><PrDetailBody ctx={ctx} s={subject} description={description} anchors={anchors} rail={rail} initialWidth={width - (compact ? 32 : 40)}
         edit={editLink(row)} facts={wide => <Facts ctx={ctx} row={row} state={state} compact={compact} folded={!wide} detail={description.detail} />} /></RevealContext.Provider></FilesRoomContext.Provider>
     </View>
   </ScrollView>;
-  if (!phone) return <View testID="follow-up-pr-pane" style={{ flex: 1, minWidth: 0, backgroundColor: c.surface0 }}>{body}</View>;
+  if (!phone || session) return <View testID="follow-up-pr-pane" style={{ flex: 1, minWidth: 0, backgroundColor: c.surface0 }}>{body}</View>;
   // Phone: the actions sit in the dock, under the content.
   return <View style={{ flex: 1 }}>
     {body}
