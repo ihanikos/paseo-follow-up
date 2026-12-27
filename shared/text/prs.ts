@@ -407,6 +407,8 @@ export default texts(() => ({
       newCommits: ["New commits came in. Show them", "Under the title, a press shows them. Until then no review can be given: it would be for the older commit."],
       skipped: ["Skipped", "What became of a PR, in the queue and at the end."],
       notSent: ["Not sent", "A review GitHub didn't take, in the queue and at the end; the PR is back to do, its words kept."],
+      away: ["The computer this review is on isn't connected.", "A {{why}} of notSentWhy, and an error's words: with two computers or more, the one that has this PR's review is offline."],
+      lost: ["It never arrived, or was taken back on another device.", "A {{why}} of notSentWhy: the computer that sends reviews doesn't know this one."],
       notSentWhy: ["Not sent: {{why}}", "Under the title of such a PR. {{why}} is a sentence, GitHub's or ours."],
       unknown: ["Not known yet", "A review whose sending or Undo nobody answered (the connection was down), in the queue and at the end. It is asked again until it is known."],
       unknownWhy: ["Not known yet if this review was sent. Checking again.", "Under the title of such a PR."],

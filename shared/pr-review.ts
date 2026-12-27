@@ -110,7 +110,10 @@ export const reviewViewSchema = lazySchema(() => z.object({
   /** This worker holds a review for Undo and takes back the one an Undo names. Absent: an older Follow-up, whose PRs a review session only shows. */
   undoById: z.boolean().optional(),
 }));
-export type ReviewView = z.infer<typeof reviewViewSchema>;
+/** `host`: the computer that answered, put there by the page (client/prs-fleet.tsx). */
+export type ReviewView = z.infer<typeof reviewViewSchema> & { host?: string };
+/** It waits for Undo or is on its way: its words went with it, and that computer sends it. */
+export const going = (v: ReviewView | undefined) => v?.held?.state === "held" || v?.held?.state === "sending";
 
 export const REVIEW_OPS = ["add", "edit", "remove", "summary", "submit", "discard", "hold", "undo"] as const;
 /** One change to a PR's review: the pane's buttons and pr_review send the same. */

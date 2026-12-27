@@ -5,13 +5,16 @@ import assert from "node:assert/strict";
 import { act, create, createElement, theme, type Rendered, type TestNode } from "./support/render";
 import { testQueryClient } from "./support/query-client";
 import { NOW, pr } from "./support/inbox-pr";
+import { until } from "./support/until";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { buildInbox, type InboxPr } from "../shared/pr-inbox";
 import type { HeldView, ReviewView } from "../shared/pr-review";
+import { prInboxRpc, prReviewActRpc, prReviewRpc } from "../shared/contracts";
 
 const host = await import("./support/native/plugin-client.mjs" as string) as { rpc: { reply: (name: string, input: any) => unknown } };
 const native = await import("./support/native/react-native.mjs" as string) as { Platform: { OS: string } };
 const { ReviewSessionScreen } = await import("../client/review-session");
+const { createPrsFleet, PrsFleetRouter } = await import("../client/prs-fleet");
 const { forgetKept, readKept } = await import("../client/kept");
 /** What the page keeps of the words. */
 const allMine = () => JSON.stringify(readKept("review-session-words", {}));
@@ -25,7 +28,8 @@ const comment = { id: "c1", body: "Is this still true?", found: true, at: NOW, q
 /** A promise the test ends itself. */
 const later = <T,>() => { let ok!: (v: T) => void, no!: (e: Error) => void; const p = new Promise<T>((a, b) => { ok = a; no = b; }); return { p, ok, no }; };
 
-async function open(t: TestContext, o: { /** The same app, the session opened again. */ again?: boolean; /** A second view beside this one, in the same app. */ beside?: { client: ReturnType<typeof testQueryClient>; clock: { now: number } }; prs?: InboxPr[]; act?: (a: Act) => unknown; ask?: (key: string) => unknown; detail?: () => unknown } = {}) {
+async function open(t: TestContext, o: { /** The same app, the session opened again. */ again?: boolean; /** A second view beside this one, in the same app. */ beside?: { client: ReturnType<typeof testQueryClient>; clock: { now: number } }; prs?: InboxPr[]; act?: (a: Act) => unknown; ask?: (key: string) => unknown; detail?: () => unknown;
+  /** Over several computers: the page's router, as it is now. */ route?: () => { fleet: ReturnType<typeof createPrsFleet>; alone: string } } = {}) {
   if (!o.again && !o.beside) { forgetKept(); t.mock.timers.enable({ apis: ["setTimeout"] }); }
   const clock = o.beside?.clock ?? { now: o.again ? 900_000 : 10_000 }; if (o.again) t.mock.restoreAll(); if (!o.beside) t.mock.method(performance, "now", () => clock.now);
   const writes: Act[] = [], asked: string[] = [], seen: string[] = [], details: string[] = [], opened: string[] = []; let reads = 0;
@@ -44,7 +48,7 @@ async function open(t: TestContext, o: { /** The same app, the session opened ag
   const tree = (prs: InboxPr[]) => {
     const inbox = buildInbox({ now: NOW, logins: ["kai-dev"], prs });
     const rows = inbox.sections.find(s => s.id === "review")!.rows;
-    return createElement(QueryClientProvider, { client }, createElement(ReviewSessionScreen, { theme, compact: true, now: NOW, rows, stacks: inbox.stacks, all: inbox.rows, prs, logins: ["kai-dev"], onSeen: (k: string) => { seen.push(k); }, sort: "updated", onSort() {}, openLink() {}, onOpen(k: string) { opened.push(k); }, onExit() {}, pane: () => null }));
+    return createElement(QueryClientProvider, { client }, createElement(PrsFleetRouter as never, o.route?.() ?? { fleet: null }, createElement(ReviewSessionScreen, { theme, compact: true, now: NOW, rows, stacks: inbox.stacks, all: inbox.rows, prs, logins: ["kai-dev"], onSeen: (k: string) => { seen.push(k); }, sort: "updated", onSort() {}, openLink() {}, onOpen(k: string) { opened.push(k); }, onExit() {}, pane: () => null })));
   };
   const prs = o.prs ?? [pr({ number: 41, ...asks, updatedAt: NOW - 1e6 }), pr({ number: 42, ...asks, updatedAt: NOW - 2e6 })];
   /** `first`, drawn; then everything it set going, until it rests. */
@@ -439,23 +443,71 @@ test("a save overtaken by its verdict arrives after the review went: its words a
 for (const [what, left] of [["it never arrived", true], ["the worker has forgotten it", false]] as const) test(`a verdict the worker doesn't know (${what}): its PR is free again after one good answer, with its words, and it never goes later`, async t => {
   const m = real(), w = onNet(m), s = await open(t, w); await s.press("Comment"); await s.type("One thing."); if (left) w.net = "lost"; await s.press("Comment"); await s.leave(); const id = holds(s.writes)[0]!.hold;
   delete m.has[A]; m.sum[A] = ""; w.ok(); const n = await open(t, { again: true, ...w }); await n.pass(3000); if (/2 of 2/.test(n.texts())) await n.press("Back (K)"); assert.ok(!n.off("Comment"), n.texts());
+  assert.match(n.texts(), left ? /Not sent: The connection was lost\./ : /Not sent: It never arrived, or was taken back on another device\./, `said, not only back to do: ${n.texts()}`);
   if (left) { await n.press("Comment"); assert.equal(n.field(), "One thing."); await n.press("Close"); assert.equal(m.sum[A], "One thing."); }
   m.act({ key: A, op: "hold", event: "comment", head: "sha41", summary: "One thing.", hold: id }); assert.equal(m.has[A], undefined, "arriving late, it is taken back already");
+});
+
+/**
+ * Two computers through the page's own router: `harbor` has the Assistant, `kiln` the workspace that tracks #41, so #41's
+ * review lives there. `hear(false)`: kiln misses a read of the list, and #41 counts as harbor's until the next one.
+ * `join(false)`: kiln is offline, so the page is over harbor alone.
+ */
+function twoComputers() {
+  const at = { harbor: real(), kiln: real() }, net = { harbor: onNet(at.harbor), kiln: onNet(at.kiln) }; let heard = true, on = true; const calls: string[] = [];
+  const list = (h: string) => ({ prs: [{ ...pr({ number: 41 }), ...(h === "kiln" ? { workspace: "ws-k" } : {}) }, pr({ number: 42 })], logins: ["kai-dev"], seen: {}, sections: { custom: [], prefs: {} }, customKeys: {}, at: 1, error: null, waitUntil: null, outcomes: {}, boot: h });
+  const copy = (h: "harbor" | "kiln") => ({ hostId: h, rpc: (async (c: unknown, i: Act) => {
+    if (h === "kiln" && !on) return lost(); if (c === prInboxRpc) return h === "kiln" && !heard ? lost() : list(h);
+    if (c === prReviewRpc) { calls.push(`${h} ask`); return net[h].ask(i.key); } if (c === prReviewActRpc) { calls.push(`${h} ${i.op}`); return net[h].act(i); } return { files: [], images: {}, links: {} };
+  }) as never });
+  const fleet = createPrsFleet([copy("harbor"), copy("kiln")], () => "harbor")!, o = { act: net.harbor.act, ask: net.harbor.ask, route: () => ({ fleet: on ? fleet : null, alone: "harbor" }) };
+  return { ...at, net, calls, o, hear: async (yes: boolean) => { heard = yes; await fleet.read({}); }, join: async (yes: boolean, s: { update(p: InboxPr[]): Promise<void>; prs: InboxPr[] }) => { on = yes; await s.update(s.prs); } };
+}
+for (const how of ["one list read missed", "the connection drops with the verdict", "that computer goes offline"] as const) for (const undo of [false, true]) test(`a verdict is asked about, and taken back, only on the computer it was given to (${how}${undo ? ", Undo" : ""})`, async t => {
+  const x = twoComputers(); await x.hear(true); const s = await open(t, x.o); await s.press("Comment"); await s.type("One thing.");
+  if (how.startsWith("the")) x.net.kiln.net = "unanswered"; await s.press("Comment"); await x.hear(false); if (how.startsWith("that")) await x.join(false, s); if (how.startsWith("the")) x.net.kiln.net = "lost";
+  if (undo && !how.startsWith("the")) await s.press("Undo"); else if (undo) x.kiln.act({ key: A, op: "undo", hold: x.kiln.has[A]!.id }); await s.pass(9000); if (x.kiln.has[A]) x.kiln.send(A);
+  if (/2 of 2/.test(s.texts())) await s.press("Back (K)"); if (how !== "one list read missed") assert.ok(s.off("Comment"), `not known yet: ${s.texts()}`);
+  x.net.kiln.ok(); await x.hear(true); await x.join(true, s); await minutes(s, 2); assert.deepEqual(x.calls.filter(c => /harbor (undo|hold|summary)/.test(c)), []); assert.equal(x.harbor.log.length, 0);
+  if (/2 of 2/.test(s.texts())) await s.press("Back (K)"); const went = x.kiln.has[A]?.state === "sent"; assert.equal(/Commented/.test(s.texts()), went, s.texts()); assert.ok(!s.off("Comment"), s.texts());
+  if (!went) { if (s.field() === undefined) await s.press("Comment"); assert.equal(s.field(), "One thing."); }
+});
+test("words go to the computer that has the review, also while the list was read without it; a verdict that can't reach it isn't sent, and says why", async t => {
+  const x = twoComputers(); x.kiln.sum[A] = "w0."; await x.hear(true); const s = await open(t, x.o); await s.press("Comment"); await x.hear(false); await s.type("w0. w1."); await s.pass(1500); assert.equal(x.kiln.sum[A], "w0. w1."); assert.equal(x.harbor.log.length, 0);
+  await x.join(false, s); await s.type("w0. w1. w2."); await s.pass(1500); assert.match(s.texts(), /Not saved yet/); await s.press("Comment"); await s.settle(); if (/2 of 2/.test(s.texts())) await s.press("Back (K)");
+  assert.match(s.texts(), /Not sent: The computer this review is on isn't connected\./); assert.ok(!s.off("Comment")); await x.join(true, s); await minutes(s, 2);
+  assert.equal(x.kiln.sum[A], "w0. w1. w2."); assert.equal(x.harbor.log.length, 0); await s.press("Comment"); assert.equal(s.field(), "w0. w1. w2."); await s.press("Comment"); assert.equal(x.kiln.has[A]?.state, "held");
+});
+test("the PR's own page takes a held review back on its computer too, or says that one isn't connected", async t => {
+  const { useReview } = await import("../client/pr-review"), x = twoComputers(); await x.hear(true); x.kiln.act({ key: A, op: "hold", event: "approve", head: "sha41", hold: "h7" });
+  const client = testQueryClient({ defaultOptions: { queries: { retry: false } } }); let page!: ReturnType<typeof useReview>;
+  const Page = () => { page = useReview({ key: A, repo: "example/app", headSha: "sha41" }); return null; }, tree = () => createElement(QueryClientProvider, { client }, createElement(PrsFleetRouter as never, x.o.route(), createElement(Page, null)));
+  const rest = (there: boolean) => until(async () => { await act(async () => { await new Promise(r => setImmediate(r)); }); return (page.review?.held?.state === "held") === there; }, "the page's own read"); let r!: Rendered; await act(async () => { r = create(tree(), { createNodeMock: () => ({}) }); }); t.after(() => act(() => r.unmount())); await rest(true);
+  await x.join(false, { prs: [], update: async () => { await act(async () => r.update(tree())); } }); await assert.rejects(page.act({ op: "undo" }), /isn't connected/); assert.equal(x.kiln.has[A]?.state, "held");
+  await x.join(true, { prs: [], update: async () => { await act(async () => r.update(tree())); } }); await x.hear(false); await act(async () => { await page.act({ op: "undo", hold: "h7" }); }); await rest(false); assert.equal(x.kiln.has[A], undefined); assert.equal(x.harbor.log.length, 0);
+});
+for (const [sent, late, stays] of [["Fix this", "Fix this.", "Fix this."], ["I think", "I thinking it over again.", "I thinking it over again."], ["Fix this", "Fix this\nAnd that.", "And that."], ["Fix this", "Fix this", ""]] as const) test(`typed after the verdict, "${sent}" then ${JSON.stringify(late)}: only whole words that went are cut off`, async t => {
+  const m = real(), w = onNet(m), s = await open(t, w); await s.press("Comment"); await s.type(sent); const type = s.typing(); await s.press("Comment"); await s.settle(() => type(late)); m.send(A); await minutes(s, 3); assert.equal(m.sum[A], stays);
+});
+test("a verdict refused while the session was closed says why when it is opened again", async t => {
+  const m = real(), w = onNet(m), s = await open(t, w); const slow = later<void>(); s.worker.act = async a => { await slow.p; if (a.op === "hold") throw new Error("The commit you saw isn't the newest any more."); return m.act(a); };
+  await s.press("Comment"); await s.type("One thing."); await s.press("Comment"); await s.leave(); slow.ok(); await s.settle(); const n = await open(t, { beside: s, ...w }); await n.pass(5000); if (/2 of 2/.test(n.texts())) await n.press("Back (K)");
+  assert.match(n.texts(), /Not sent: The commit you saw isn't the newest any more\./); await n.press("Comment"); assert.equal(n.field(), "One thing.");
 });
 
 /**
  * The class of all of the above: typing, saving, sending, undoing, skipping, a view rebuilt and a connection that comes and
  * goes, in random orders with fixed seeds. In the end every word typed is with the worker or went out, and none is both.
  */
-test("in random orders no word is lost and none that went comes back", async t => {
+for (const two of [false, true]) test(`in random orders no word is lost and none that went comes back${two ? ", over two computers" : ""}`, async t => {
   const bad: string[] = [];
   for (let seed = FROM; seed < FROM + SEEDS; seed++) {
-    let x = seed * 7919 + 13; const rnd = (n: number) => { x = (Math.imul(x, 1103515245) + 12345) & 0x7fffffff; return (x >> 8) % n; };
+    let z0 = seed * 7919 + 13; const rnd = (n: number) => { z0 = (Math.imul(z0, 1103515245) + 12345) & 0x7fffffff; return (z0 >> 8) % n; };
     const nets = ["ok", "lost", "unanswered", "slow", "late"] as const, early = seed % 2 === 1;
-    const m = real(), w = onNet(m), out: string[] = [], typed: string[] = [], steps: string[] = [];
-    if (early) { if (rnd(2)) { m.sum[A] = "w0."; typed.push("w0."); } w.net = nets[rnd(5)]!; steps.push(w.net); } let s = await open(t, w);
-    const goes = () => { if (m.has[A]?.state === "held") out.push(m.sum[A] ?? ""); m.send(A); }, first = () => /1 of 2/.test(s.texts());
-    for (let i = 0; i < 14; i++) { const r = rnd(13), box = s.field() !== undefined;
+    const x = two ? twoComputers() : null, m = x?.kiln ?? real(), w = x?.net.kiln ?? onNet(m), io = x?.o ?? w; let on = true; await x?.hear(true); const out: string[] = [], typed: string[] = [], steps: string[] = [];
+    if (early) { if (rnd(2)) { m.sum[A] = "w0."; typed.push("w0."); } w.net = nets[rnd(5)]!; steps.push(w.net); } let s = await open(t, io);
+    const goes = () => { for (const c of x ? [m, x.harbor] : [m]) { if (c.has[A]?.state === "held") out.push(c.sum[A] ?? ""); c.send(A); } }, first = () => /1 of 2/.test(s.texts());
+    for (let i = 0; i < 14; i++) { const r = rnd(x ? 16 : 13), box = s.field() !== undefined;
       if (r < 4 && first() && !/Not known yet|Taking back|New commits/.test(s.texts())) { if (!box) { if (s.off("Comment")) continue; await s.press("Comment"); } if (s.field() === undefined) continue; const word = `w${typed.length}.`; await s.type(`${s.field()} ${word}`.trim()); typed.push(word); steps.push(word); }
       else if (r === 4) { steps.push("pause"); await s.pass(1200); }
       else if (r === 5 && box) { steps.push("close"); await s.press("Close"); }
@@ -463,14 +515,16 @@ test("in random orders no word is lost and none that went comes back", async t =
       else if (r === 7 && /Undo/.test(s.texts())) { steps.push("undo"); await s.press("Undo"); }
       else if (r === 8) { steps.push("move"); await s.press(!first() ? "Back (K)" : /\| Next \|/.test(s.texts()) ? "Next" : "Skip"); }
       else if (r === 9) { const net = nets[rnd(5)]!; steps.push(net); if (net === "ok") { w.ok(); await s.settle(); } else w.net = net; }
-      else if (r === 10) { steps.push("rebuilt"); await s.leave(); s = await open(t, { again: true, ...w }); }
+      else if (r === 10) { steps.push("rebuilt"); await s.leave(); s = await open(t, { again: true, ...io }); }
       else if (r === 12 && box && first()) { // a verdict, then away and back while it is on its way and the first ask waits or is lost
-        const [one, two] = [nets[rnd(5)]!, nets[1 + rnd(4)]!]; steps.push(`send ${one}, left, back ${two}`); w.net = one; await s.press("Comment"); await s.leave(); w.net = two; s = await open(t, { ...(rnd(2) ? { again: true } : { beside: s }), ...w });
+        const [one, two] = [nets[rnd(5)]!, nets[1 + rnd(4)]!]; steps.push(`send ${one}, left, back ${two}`); w.net = one; await s.press("Comment"); await s.leave(); w.net = two; s = await open(t, { ...(rnd(2) ? { again: true } : { beside: s }), ...io });
         for (let k = rnd(4); k > 0; k--) await s.press(!first() ? "Back (K)" : /\| Next \|/.test(s.texts()) ? "Next" : "Skip"); if (rnd(2)) await s.pass(1200); }
+      else if (r > 13) { const yes = !!rnd(2); steps.push(`${yes ? "" : "not "}heard`); await x!.hear(yes); }
+      else if (r === 13) { on = !on; steps.push(on ? "online" : "offline"); await x!.join(on, s); }
       else if (r === 11) { steps.push("goes"); goes(); await s.pass(2000); }
     }
-    w.ok(); await s.settle(); await minutes(s, 8); await s.leave(); const z = await open(t, { again: true, ...w }); await minutes(z, 8); await z.leave();
-    const there = m.sum[A] ?? "", gone = typed.filter(k => ![there, ...out].join(" ").includes(k)), twice = typed.filter(k => [there, ...out].join(" ").split(k).length > 2);
+    await x?.hear(true); await x?.join(true, s); w.ok(); await s.settle(); await minutes(s, 8); await s.leave(); const z = await open(t, { again: true, ...io }); await minutes(z, 8); await z.leave();
+    const there = [m, ...x ? [x.harbor] : []].map(c => c.sum[A] ?? "").join(" "), gone = typed.filter(k => ![there, ...out].join(" ").includes(k)), twice = typed.filter(k => [there, ...out].join(" ").split(k).length > 2);
     if (gone.length || twice.length) bad.push(`${seed}: gone ${gone} twice ${twice} there "${there}" out ${JSON.stringify(out)} after ${steps.join(", ")}`);
     t.mock.timers.reset(); t.mock.restoreAll();
   }
