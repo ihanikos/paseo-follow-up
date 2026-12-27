@@ -11,42 +11,97 @@ import type { InboxPr } from "./pr-inbox";
 
 /** What an issue key is alone, with any separator or none: "acme-120", "ACME_120", "acme120". Never "v2" or "Phase 2". */
 const BARE_KEY = /^[\p{L}][\p{L}\p{N}]{0,9}(?:[-_/.#]\d+|\d{2,})$/u;
-/** The same at the start of a title: "ACME-120: ...", "[ACME-120] ...", "acme_120 - ...". */
-const LEADING_KEY = /^[[(]?[\p{L}][\p{L}\p{N}]{0,9}[-_#]\d+[\])]?(?:\s*[:|\u2013\u2014-]\s*|\s+)/u;
+const KEY = "[\\p{L}][\\p{L}\\p{N}]{0,9}[-_#]\\d+|#\\d+";
+/** The same at the start of a title: "ACME-120: ...", "[ACME-120] ...", "acme_120 - ...", "ACME-120, ACME-121: ...", "#412: ...". */
+const LEADING_KEY = new RegExp(`^[[(]?(${KEY})[\\])]?(?:\\s*[:,/&+|\\u2013\\u2014-]\\s*|\\s+|$)`, "u");
+/** A key in brackets further on: "feat(ACME-120): ...", "Smoke test (ACME-120)". */
+const BRACKET_KEY = /[[(]([A-Z][A-Z0-9]{0,9}-\d+)[\])]/g;
 const KIND = "feat|feature|fix|bug|bugfix|hotfix|chore|refactor|docs|tests?|ci|build|perf|style|wip";
 const LEADING_KIND = new RegExp(`^(?:${KIND})(?:\\([^)]*\\))?!?:\\s*`, "i");
 const KIND_WORD = new RegExp(`^(?:${KIND})$`, "i");
 /** Words a phrase never ends on, so "Add the ..." and "Move x to ..." are not cut into names. */
 const LINK_WORD = /^(?:an?|the|and|or|of|to|in|on|for|from|with|by|at|as|into|when|its?|[-\u2013\u2014:|,&+/]+)$/i;
+/** A phrase led by one of these says what a pull request does, not what the stack is about ("Add map ..."). */
+const VERB = /^(?:add|allow|avoid|build|bump|change|check|clean|create|delete|drop|enable|disable|draw|extract|fix|handle|hide|improve|keep|let|make|merge|move|read|refactor|remove|rename|replace|run|save|send|set|show|skip|split|start|stop|store|support|switch|test|turn|update|use|wire|write)$/i;
+/** Words before a number that are no project's letters: "phase-2-api". */
+const NOT_KEY = /^(?:phase|step|part|stage|round|batch|wave|sprint|version|v|release|pr|utf|sha|node|python)$/i;
+/** A branch's key: at the start of one of its folders, past a date (Graphite's "03-14-") and the change's kind. */
+const BRANCH_KEY = new RegExp(`(?:^|/)(?:\\d\\d-\\d\\d-)?(?:(?:${KIND})[-_])?([a-z][a-z0-9]{0,9})[-_](\\d+)(?![a-z0-9])`, "gi");
+/** Shared keys longer than this together: only the first is shown. */
+const KEYS_CHARS = 24;
 const isNumber = (s: string | undefined) => !!s && /^\d+$/.test(s);
 
-/** The stack's name: its agent's (register_pr's `stack`), else its issue's title, else its branches' shared words, else its titles' shared words, else the bottom open PR's title. */
+/**
+ * The stack's name: what all its PRs have in common, first the issue key ("ACME-120: ..."), then a name: its agent's,
+ * else the words its titles share, else its issue's title, else its branches' shared words, else the bottom open PR's title.
+ */
 export function stackLabel(prs: readonly InboxPr[]): string {
   const open = prs.filter(p => p.state === "OPEN");
   const live = open.length ? open : prs;
+  const keys = sharedKeys(prs);
   const registered = live.map(p => p.stackName?.trim()).find(n => n && !BARE_KEY.test(n));
-  if (registered) return registered;
-  const issue = live[0]?.issue;
-  if (issue && live.every(p => p.issue?.key === issue.key)) return issue.title;
+  if (registered) return withKeys(keys, registered);
   const titles = live.map(p => plainTitle(p.title));
-  return sharedPrefix(prs.map(p => p.headRef)) ?? sharedPhrase(titles) ?? titles.find(Boolean) ?? (live[0] ? refOf(live[0].repo, live[0].number) : "");
+  const name = sharedName(prs) ?? issueOf(live)?.title ?? sharedPrefix(prs.map(p => p.headRef)) ?? sharedPhrase(titles) ?? titles.find(Boolean) ?? "";
+  return withKeys(keys, name) || (live[0] ? refOf(live[0].repo, live[0].number) : "");
+}
+const issueOf = (prs: readonly InboxPr[]) => { const issue = prs[0]?.issue; return issue && prs.every(p => p.issue?.key === issue.key) ? issue : undefined; };
+/** The words every title of the stack starts with, when they are a name by themselves: nothing is left to word. */
+export const sharedName = (prs: readonly InboxPr[]): string | null => sharedPhrase(prs.map(p => plainTitle(p.title)), true);
+
+/** One spelling per key, to compare: "acme_120" is "ACME-120". */
+const sameKey = (key: string) => key.toUpperCase().replace(/_/g, "-");
+/** Takes the keys and the commit kind a title starts with off it, telling each key. */
+function cutKeys(title: string, onKey?: (key: string) => void): string {
+  let t = title.trim();
+  for (let was = ""; was !== t;) { was = t; t = t.replace(LEADING_KEY, (_, key: string) => { onKey?.(key); return ""; }).replace(LEADING_KIND, "").trim(); }
+  return t;
+}
+function titleKeys(title: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const take = (key: string) => { if (!out.has(sameKey(key))) out.set(sameKey(key), key); };
+  cutKeys(title, take);
+  for (const m of title.matchAll(BRACKET_KEY)) take(m[1]!);
+  return out;
+}
+const branchKeys = (ref: string) => [...ref.matchAll(BRANCH_KEY)].filter(m => !KIND_WORD.test(m[1]!) && !NOT_KEY.test(m[1]!)).map(m => sameKey(`${m[1]}-${m[2]}`));
+
+/** The issue keys every PR of the stack has: in its titles, as the first one writes them; else its linked issue's; else in its branches. */
+export function sharedKeys(prs: readonly InboxPr[]): string[] {
+  if (!prs.length) return [];
+  const inTitles = prs.map(p => titleKeys(p.title));
+  const keys = [...inTitles[0]!].filter(([id]) => inTitles.every(k => k.has(id))).map(([, key]) => key);
+  if (keys.length) return keys;
+  const issue = issueOf(prs);
+  if (issue) return [issue.key];
+  const inRefs = prs.map(p => branchKeys(p.headRef));
+  return [...new Set(inRefs[0]!)].filter(k => inRefs.every(r => r.includes(k)));
+}
+
+/** `name` with the shared keys in front, but none it already says. */
+function withKeys(keys: readonly string[], name: string): string {
+  const has = (key: string) => new RegExp(`(?<![\\p{L}\\p{N}])${sameKey(key).replace("-", "[-_]")}(?!\\p{N})`, "iu").test(name);
+  const left = keys.filter(k => !has(k));
+  const front = left.join(", ").length > KEYS_CHARS ? left[0]! : left.join(", ");
+  return front && name ? `${front}: ${name}` : front || name;
 }
 
 /** A title without the issue key and the commit kind it starts with; "" when it is nothing but a key. */
 export function plainTitle(title: string): string {
-  let t = title.trim();
-  for (let was = ""; was !== t;) { was = t; t = t.replace(LEADING_KEY, "").replace(LEADING_KIND, "").trim(); }
+  const t = cutKeys(title);
   return BARE_KEY.test(t) ? "" : t;
 }
 
-/** The words every title starts with, when they say something: two or more, or one that every title sets apart with a colon ("Exports: ..."). */
-export function sharedPhrase(titles: readonly string[]): string | null {
+/** The words every title starts with, when they say something: two or more, or one that every title sets apart with a colon ("Exports: ..."). `alone`: only when they are a name by themselves, set apart in every title ("Brisk orchard 2 #18", "... #19") or not a verb's. */
+export function sharedPhrase(titles: readonly string[], alone = false): string | null {
   if (titles.length < 2) return null;
   const split = titles.map(t => t.split(/\s+/).filter(Boolean));
   let n = 0;
   while (split.every(w => w[n] !== undefined && w[n]!.toLowerCase() === split[0]![n]!.toLowerCase())) n++;
   let words = split[0]!.slice(0, n);
   const apart = /:$/.test(words.at(-1) ?? "");
+  const ends = apart || /^[|\u2013\u2014-]$/.test(words.at(-1) ?? "") || split.every(w => w[n] === undefined || /^[^\p{L}]/u.test(w[n]!));
+  if (alone && !ends && VERB.test(words[0] ?? "")) return null;
   while (words.length && LINK_WORD.test(words.at(-1)!)) words = words.slice(0, -1);
   const phrase = words.join(" ").replace(/[\s:,;.\u2013\u2014-]+$/, "");
   return words.length > 1 || apart && phrase.length > 2 ? phrase : null;

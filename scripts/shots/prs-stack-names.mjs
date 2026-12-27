@@ -18,7 +18,7 @@ export default {
 export const STACKS = [
   [["acme-120-orchard-map", "Draw the orchard map from saved tiles"], ["acme-120-labels", "Label each orchard row on the map"], ["acme-120-smoke", "Smoke test for the orchard map"]],
   [["acme-214", "ACME-214: Keep a harvest report's filters in its link"], ["acme-214-email", "ACME-214: Open an emailed report with its filters"]],
-  [["kai/acme-305-queue", "Queue label prints when the printer is offline"], ["kai/acme-305-retry", "Retry a failed label print twice"], ["kai/acme-305-banner", "Say which labels are still waiting to print"]],
+  [["kai/acme-305-queue", "ACME-305: Brisk printing 2 #17 - Queue label prints when the printer is offline"], ["kai/acme-305-retry", "ACME-305: Brisk printing 2 #18 - Retry a failed label print twice"], ["kai/acme-305-banner", "ACME-305: Brisk printing 2 #19 - Say which labels are still waiting to print"]],
   [["acme-88-schema", "Add a table for crate weights"], ["acme-88-import", "Import crate weights from the scale's CSV"], ["acme-88-page", "Show crate weights on the delivery page"]],
   [["kai/web-totals-1", "Sum the basket on the server"], ["kai/web-totals-2", "Show the server's total at checkout"]],
   [["acme_451_index", "Index pickers by season"], ["acme_451_search", "Search pickers by name and season"]],

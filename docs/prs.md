@@ -1213,12 +1213,16 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   Returned to you or the lowest is a colleague's. A colleague's PR sits in its own section whatever its stack does: the ones that ask the
   developer's review under Needs your review, the ones they reviewed under Waiting for author, each part of the stack
   with its own line and where the rest is.
-- <a id="a-stacks-name"></a>**A stack's name** (invariant 1003, `shared/stack-name.ts`), the first of these that says something: the name its
-  agent registered with register_pr; the title of the issue every open PR's branch names, when a workspace links that
-  issue (`issue` on the row, from linked.json, no read of Linear); the words its branches share ("kai/web-totals" for
-  kai/web-totals-1 and kai/web-totals-2, `sharedPrefix`); the words its titles start with ("Exports" for "Exports:
-  rows" and "Exports: columns", `sharedPhrase`); the bottom open PR's title without its key and commit kind
-  (`plainTitle`). An issue key's letters never name a stack: a key is taken out whole, whatever its separator.
+- <a id="a-stacks-name"></a>**A stack's name** (invariant 1003, `shared/stack-name.ts`): what all its PRs have in common. The
+  issue key goes first ("ACME-120: Orchard map", `sharedKeys`): each key every title has, in the first title's order and
+  spelling (only the first when they are long together); titles without one take the issue every PR is linked to, else
+  the key every branch has ("kai/acme-120-map" gives ACME-120). A key only some PRs have is left out, and one the name
+  already says isn't added again. After it comes the first of these that says something: the name its agent registered
+  with register_pr; the words its titles share, when they are a name by themselves ("Brisk orchard 2" for "Brisk orchard
+  2 #18 - tiles" and "Brisk orchard 2 #19 - labels", `sharedName`); the title of the issue every open PR's branch names,
+  when a workspace links that issue (`issue` on the row, from linked.json, no read of Linear); the words its branches
+  share ("kai/web-totals" for kai/web-totals-1 and kai/web-totals-2, `sharedPrefix`); any other words its titles share;
+  the bottom open PR's title without its key and commit kind (`plainTitle`). The rows keep their own titles. An issue key's letters never name a stack: a key is taken out whole, whatever its separator.
 - **Copy stack** (the copy icon on a stack's quiet line in a section and on the pane's stack rail): Graphite's pasteable stack, one `[#N title](url) \`+a/-d\`` line per
   PR, head first as the rail draws it (`stackCopy`, `refOf`, so GitLab reads `!N`; `prUrl`; a title's `[`, `]`,
   backticks and backslashes escaped; the counts left out when unknown), with the same list as links in `text/html`
