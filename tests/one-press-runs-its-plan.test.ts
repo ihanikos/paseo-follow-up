@@ -30,8 +30,7 @@ test("one press starts it, once, and the Assistant hears so", async t => {
   const id = await f.card("Two small issues are free", [{ label: "Yes", approves: [dry.askPlanId!] }, SKIP]);
   const q = await f.question(id);
   assert.equal(q.options[0]!.label, "Start 1 workspace in acme/app: ACME-12, ACME-14");
-  assert.match(q.options[0]!.consequence!, /^Named "ACME-12 Title of ACME-12 \+1", on a new branch from main, with Claude\.$/);
-  assert.match(q.background!, /Start with the footer\./);
+  assert.match(q.options[0]!.consequence!, /^Named "ACME-12 Title of ACME-12 \+1", on a new branch from main, with Claude\. The new agent for ACME-12, ACME-14 is also told, in the Assistant's words: Start with the footer\.$/);
   await f.press(id); await f.settle();
   assert.equal(f.made.length, 1);
   assert.match(f.made[0]!.prompt, /ACME-14/); assert.match(f.made[0]!.prompt, /> Start with the footer\./);
