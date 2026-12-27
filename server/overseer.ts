@@ -24,11 +24,12 @@ import type { ChannelId } from "../shared/channel-id";
 import { answerThere, noticeOrigin, noticeThreads, relayPrompt, type RelayOrigin } from "../shared/relay";
 import { channelOf, threadOf, threadsOf } from "../shared/channel";
 import {
-  EMPTY_OVERSEER, OVERSEER_LABEL, OVERSEER_TITLE, LEGACY_OVERSEER_TITLE, approvalCovers, endedLine, endedSince, rememberedPress, startKeyOf, type AskTurn, asksForWork, developerNote, startApproval, workRefs, startRefusal, branchFor, digestFile, forwardText, forwardedSender, linearKeys,
+  EMPTY_OVERSEER, OVERSEER_LABEL, OVERSEER_TITLE, LEGACY_OVERSEER_TITLE, approvalCovers, endedLine, endedSince, rememberedPress, startKeyOf, type AskTurn, type PressCard, asksForWork, notesFor, startApproval, workRefs, startRefusal, branchFor, digestFile, forwardText, forwardedSender, linearKeys,
   overseerStateSchema, pageRows, type DigestFile, routeDecision, scoreCandidates, workspaceTitleFor, workstreams, type OverseerState, type WorkstreamRow,
 } from "../shared/overseer";
 import { overseerPrompt } from "./overseer-prompt-source";
 import { BRIEF_MAX, HANDOFF_ACTION, HANDOFF_LINE, ISSUES_MAX, alsoLine, briefLines, parseSource, titleFor } from "../shared/dispatch";
+import { askedKeys } from "./dispatch";
 import { HANDOFF_REFUSAL, handoffNote, type HandoffOrigin } from "../shared/handoff";
 import { isLoaded, type LoadSignals } from "../shared/agent-load";
 import { conversationGone } from "./agent-load";
@@ -68,6 +69,8 @@ const agentPickOf = (a: StartArgs): AgentPick | null => a.provider || a.model ||
 const STARTING_NOTE = "Starting in the background; the developer sees it in New's recent list and can Undo for 10 minutes.";
 /** How many of the developer's messages a press on a card is looked for in (a-press-is-remembered). */
 const PRESSES_BACK = 20;
+/** The GitHub issue some work names, as the gate asks about it where Dispatch doesn't read the source itself. */
+const taskRef = (task: string) => workRefs([task])[0] ?? null;
 /** Only the developer's yes is missing (a-press-runs-its-plan). */
 const ASK_NEXT = "Only the developer's go-ahead is missing. Ask with needs_you and put approves: [askPlanId] on the option that starts it: the card then says what a press starts, and their press starts it. Don't start it yourself.";
 /** New's dispatch (server/dispatch.ts), which start_workspace runs through as an alias of `dispatch` with Create PR. */
@@ -686,14 +689,8 @@ export class Overseer {
    * a child's notification, a schedule, Follow-up's own send). A "Follow-up answer" counts only when the delivery
    * ledger shows the developer clicked it; another agent answering the Overseer's card never approves.
    * The Overseer is mid-turn when it calls a tool, so it is loaded; the transcript covers the rare other case.
-   */
-  private async lastDeveloperMessage(paseo: OverseerPaseo, agentId: string): Promise<string | null> {
-    return (await this.developerTurn(paseo, agentId)).message;
-  }
-
-  /**
-   * The developer's latest message (see lastDeveloperMessage) and what the Overseer said since their previous one:
-   * its reply text and its tool calls (a needs_you card), which a bare "yes" approves.
+   * `proposal`: what the Overseer said since their previous one, its reply text and its tool calls (a needs_you card),
+   * which a bare "yes" approves.
    */
   private developerTurn(paseo: OverseerPaseo, agentId: string): Promise<{ message: string | null; proposal: string }> { return this.once(`turn:${agentId}`, () => this.readTurn(paseo, agentId)); }
   private async readTurn(paseo: OverseerPaseo, agentId: string): Promise<{ message: string | null; proposal: string }> {
@@ -746,10 +743,9 @@ export class Overseer {
    * With `held`, a card's answer counts as a press on its question, so one that was used is never read as a new yes.
    */
   private async grounds(paseo: OverseerPaseo, agentId: string, keys: string | readonly string[] | null, handoff: boolean): Promise<{ refusal: string | null; presses: UsedPress[] }> {
-    const [turn, teams] = await Promise.all([this.developerTurn(paseo, agentId), this.teams()]);
+    const [{ turn, turns, cards }, teams] = await Promise.all([this.chatNow(paseo, agentId), this.teams()]);
     const approval = startApproval(turn.message, turn.proposal, teams), said = approval?.via === "card" && this.held ? null : approval;
     const all: (string | null)[] = keys === null || typeof keys === "string" ? [keys] : keys.length ? [...keys] : [null];
-    const [turns, cards] = this.held ? await Promise.all([this.turnsHere(paseo, agentId), this.held.presses()]) : [[], []];
     const found = all.map(k => { const r = rememberedPress(turns, k, cards, teams); return { k, press: r?.kind === "press" ? r : null, no: r && r.kind !== "press" ? r : null }; });
     const missing = found.filter(f => !f.press && !(said && approvalCovers(said, f.k))).map(f => f.k);
     const presses = found.flatMap(f => f.press ? [{ questionId: f.press.id, key: f.k ? startKeyOf(f.k) : "", once: f.press.once }] : []);
@@ -790,9 +786,26 @@ export class Overseer {
   private turnsHere(paseo: OverseerPaseo, agentId: string): Promise<AskTurn[]> {
     return this.once(`turns:${agentId}`, () => developerTurns(async limit => (await this.chatTail(paseo, agentId, limit)).entries, agentId, this.d.sources ?? NO_SOURCES, this.now(), PRESSES_BACK, () => false));
   }
-  private chatTail(paseo: OverseerPaseo, agentId: string, limit: number) { return this.once(`tail:${agentId}:${limit}`, () => paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", limit, projection: "canonical" })); }
+  /** Their latest message and the ones before it, off the same read of the chat: a "not now" that comes in between is in both or in neither. */
+  private chatNow(paseo: OverseerPaseo, agentId: string): Promise<{ turn: { message: string | null; proposal: string }; turns: AskTurn[]; cards: PressCard[] }> {
+    const read = async () => {
+      // The longer read first: `chatTail` then answers the short one from it.
+      const [turns, cards] = this.held ? await Promise.all([this.turnsHere(paseo, agentId), this.held.presses()]) : [[], []];
+      return { turn: await this.developerTurn(paseo, agentId), turns, cards };
+    };
+    return this.call.getStore() ? read() : this.call.run(new Map(), read);
+  }
+  /** The chat's last entries. Within one call, a read at least as long as this one answers it, so there is one snapshot. */
+  private chatTail(paseo: OverseerPaseo, agentId: string, limit: number) {
+    const read = () => paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", limit, projection: "canonical" }), seen = this.call.getStore(), key = `tail:${agentId}`;
+    const had = seen?.get(key) as { limit: number; page: ReturnType<typeof read> } | undefined;
+    if (had && had.limit >= limit) return had.page;
+    const page = read();
+    seen?.set(key, { limit, page });
+    return page;
+  }
   /** What one start_workspace call read of the chat: the gate and the note share it. The claim reads again, and so does the next call. */
-  private call = new AsyncLocalStorage<Map<string, Promise<unknown>>>();
+  private call = new AsyncLocalStorage<Map<string, unknown>>();
   private once<T>(key: string, read: () => Promise<T>): Promise<T> {
     const seen = this.call.getStore();
     if (!seen) return read();
@@ -819,12 +832,12 @@ export class Overseer {
     // The developer's words go to the new agent as theirs, and the issues by their keys: the agent reads those itself
     // (the-overseer-starts-what-the-developer-asked). The Assistant's task goes along as its own brief, never as the
     // developer's note. Work with no issue has no other home, so its task text is the source.
-    const { key, keys, also, brief, note } = await this.startWords(paseo, s, args);
+    const where = resolveDispatchHost(args.host, this.d.fleet?.record?.() ?? null, "start_workspace");
+    if (where.kind === "refused") throw new Error(where.message);
+    const { key, keys, also, brief, note } = await this.startWords(paseo, s, args, where.kind === "other" ? taskRef : task => askedKeys(parseSource(task), []));
     const source = key ?? args.task!;
     const input = { source, ...(note && note !== source.trim() ? { note } : {}), actionId: args.pr === false ? HANDOFF_ACTION : "pr", ...(project ? { projectId: project.id } : {}), ...(args.base ? { base: args.base } : {}), ...(args.title ? { title: args.title } : {}), ...(agentPickOf(args) ? { agent: agentPickOf(args) } : {}) };
     const actor = agentActor(s.agentId!, OVERSEER_TITLE);
-    const where = resolveDispatchHost(args.host, this.d.fleet?.record?.() ?? null, "start_workspace");
-    if (where.kind === "refused") throw new Error(where.message);
     if (where.kind === "other") { const { agent, ...rest } = input; return this.planRemote(paseo, where, { ...rest, ...(agent ? { agent } : {}), ...(args.project ? { projectId: project?.name ?? args.project } : {}) }, keys, [alsoLine(also, input.actionId), brief], project?.id ?? null); }
     const full = { ...input, ...(also.length ? { also } : {}), ...(brief ? { context: brief } : {}) };
     // What it would pick by itself: the card names only what was picked and differs. Unknown, it names each pick.
@@ -865,7 +878,7 @@ export class Overseer {
   }
 
   /** What a start works from: its issues (the first is the source), the Assistant's brief and the developer's words. */
-  private async startWords(paseo: OverseerPaseo, s: OverseerState, args: StartArgs) {
+  private async startWords(paseo: OverseerPaseo, s: OverseerState, args: StartArgs, gateRef: (task: string) => string | readonly string[] | null) {
     const given = [args.linear_key?.toUpperCase(), ...(args.linear_keys ?? []).map(k => {
       const key = linearKey(k);
       if (!key) throw new Error(`start_workspace: "${k}" isn't a Linear key. linear_keys takes keys like ACME-12.`);
@@ -877,14 +890,10 @@ export class Overseer {
     const [key = null, ...also] = keys;
     const brief = key ? briefLines(args.task, keys) : "";
     if (brief && args.task!.length > BRIEF_MAX) throw new Error(`start_workspace: with ${keys.join(", ")}, task takes at most ${BRIEF_MAX} characters (this one has ${args.task!.length}). The new agent reads the issues itself: keep only what they don't say.`);
-    let said = await this.lastDeveloperMessage(paseo, s.agentId!);
-    // Started on an earlier press: the note is that answer's, not whatever they said since.
-    const now = startApproval(said, null, teams);
-    if (this.held && !(now && (keys.length ? keys : [null]).every(k => approvalCovers(now, k)))) {
-      const [turns, cards] = await Promise.all([this.turnsHere(paseo, s.agentId!), this.held.presses()]), press = rememberedPress(turns, key, cards, teams);
-      if (press?.kind === "press") said = press.message;
-    }
-    const note = [...new Set((keys.length ? keys : [null]).map(k => developerNote(said, k, teams)).filter(Boolean))].join("\n") || null;
+    // Started on an earlier press: the note is that answer's, not whatever they said since. `gateRef`: work without a
+    // Linear key is looked up by the reference that path's gate asks about, so both find the same press.
+    const { turn, turns, cards } = await this.chatNow(paseo, s.agentId!);
+    const note = notesFor(keys.length ? keys : [gateRef(args.task!)].flat(), turn, turns, cards, teams);
     return { key, keys, also, brief, note, teams };
   }
 
@@ -893,7 +902,7 @@ export class Overseer {
    * host; the app starts it there through its own Dispatch. Its project may be a name (that host's ids aren't known here).
    */
   private async planRemote(paseo: OverseerPaseo, target: { hostId: string; label: string }, input: NonNullable<OutboxItem["dispatch"]>, keys: readonly string[], more: readonly string[], projectHere: string | null) {
-    const blockers: string[] = [], ask = keys.length ? keys : workRefs([input.source])[0] ?? null;
+    const blockers: string[] = [], ask = keys.length ? keys : taskRef(input.source);
     const gate = await this.newWorkspaceGate(paseo, ask);
     if (gate) blockers.push(gate);
     // That host's copy may be older than several issues and the brief: they go after the words, in the same message.
@@ -913,7 +922,7 @@ export class Overseer {
 
   /** Dry run: the workspace Follow-up would start. Runs only after the developer asked for or approved it. */
   private async planWorkspace(paseo: OverseerPaseo, s: OverseerState, args: StartArgs) {
-    const words = await this.startWords(paseo, s, args), { key, keys, teams } = words;
+    const words = await this.startWords(paseo, s, args, taskRef), { key, keys, teams } = words;
     const task = args.task ?? key!;
     const [lites, projects] = await Promise.all([this.d.workspaces(true), listProjects(paseo)]);
     const wanted = args.project?.toLowerCase();
@@ -928,7 +937,7 @@ export class Overseer {
     const base = args.base ?? "main";
     const blockers: string[] = [];
     if (!project) blockers.push(projects.length ? `Pick a project: ${projects.slice(0, 8).map(p => p.name).join(", ")}.` : "No Paseo project is available.");
-    const ask = keys.length ? keys : workRefs([task])[0] ?? null;
+    const ask = keys.length ? keys : taskRef(task);
     const gate = await this.newWorkspaceGate(paseo, ask, args.pr === false);
     if (gate) blockers.push(gate);
     const pickArgs = agentPickOf(args);
