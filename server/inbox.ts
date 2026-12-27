@@ -370,6 +370,7 @@ export function autoBrief(event: InboxEvent, prev?: Entry): BriefEvent | null {
   }
   if (event.type === "ask_ended") return { type: "ask_ended", briefId: event.briefId, ...(event.why ? { why: event.why } : {}) };
   if (event.type === "ask_back") return { type: "ask_back", briefId: event.briefId };
+  if (event.type === "ask_quiet") return { type: "ask_quiet", briefId: event.briefId, quiet: event.quiet };
   return null;
 }
 /** Session Guard's note and reset time, read defensively: anything unexpected shows as no detail. */
@@ -1582,7 +1583,7 @@ export class Inbox {
       // (a-running-agent-is-not-finished, running-is-not-stale).
       const running = ["running", "initializing"].includes(agent.status);
       const turnStartedAt = !running ? null : turn ? new Date(turn.at).toISOString() : agent.lastUserMessageAt ?? null;
-      const flagged = liveFlag(agent.status, e?.needs ?? null, e?.brief ? { kind: e.brief.kind, source: e.brief.source, state: e.brief.state, ask: e.brief.ask, questionIds: e.brief.questionIds, at: e.brief.at, ...(reviewersBriefPr(e.brief) ? { prKey: reviewersBriefPr(e.brief)! } : {}) } : null, turnStartedAt, !!agent.backgroundWork, this.waitingMains.has(agent.id));
+      const flagged = liveFlag(agent.status, e?.needs ?? null, e?.brief ? { kind: e.brief.kind, source: e.brief.source, state: e.brief.state, ask: e.brief.ask, questionIds: e.brief.questionIds, at: e.brief.at, ...(reviewersBriefPr(e.brief) ? { prKey: reviewersBriefPr(e.brief)! } : {}), ...(e.brief.quiet ? { quiet: true } : {}) } : null, turnStartedAt, !!agent.backgroundWork, this.waitingMains.has(agent.id));
       const live = alerted.has(agent.id) ? besideAlert(flagged) : flagged;
       return {
       agentId: agent.id, workspaceId: agent.workspaceId, title: agent.title || "Agent",

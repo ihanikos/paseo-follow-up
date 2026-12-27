@@ -475,7 +475,7 @@ function Past({ b, agentId, c, now, compact, height, bare = false, pending = fal
  */
 /** `snoozed`: the row is in Later, so the card wears the row's muted tone and says "Later" instead of "Needs you". */
 /** `bare`: a section of the Needs you block (client/needs-you.tsx), whose frame says "Needs you": no border, margin or second label. */
-type BriefCardProps = PluginTimelineItemProps<Brief> & { deps: BriefDeps; embedded?: boolean; snoozed?: boolean; bare?: boolean; /** After its x is pressed (Catch up moves on). */ onDismissed?: () => void;
+type BriefCardProps = PluginTimelineItemProps<Brief> & { deps: BriefDeps; embedded?: boolean; snoozed?: boolean; bare?: boolean; /** "host": what draws the card has its Remove (the Still needed? row's Drop). */ dismissAt?: "host"; /** After its x is pressed (Catch up moves on). */ onDismissed?: () => void;
   /** The chat's card: whether the agent's own ask under a blocker (`also`) still stands; default while the row is open. */ alsoStands?: boolean;
   /** The chat's card: this ask is being answered here (Done's Undo window, a send on its way), or no longer. */ onSettling?: (on: boolean) => void };
 /** A brief names its PRs ("#240 is merged"): each "#N" its workspace tracks opens that PR (a-row-that-names-a-pr-opens-it-in-one-click). */
@@ -506,7 +506,7 @@ function AgentAskCard({ ask, context, theme, compact, bare }: { ask: string; con
   </View>;
 }
 
-function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, snoozed = false, bare = false, onDismissed, onSettling }: BriefCardProps) {
+function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, snoozed = false, bare = false, dismissAt, onDismissed, onSettling }: BriefCardProps) {
   const tr = useText();
   const c = theme.colors; const row = useMemo(() => wholeBrief(item.data), [item.data]); const compact = layout.compact;
   // The row is a snapshot; the live brief decides (shownBrief). Only a row that still looks open asks, one query per
@@ -669,7 +669,7 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
   const ageText = age(b.at, now);
   // dismissing-anything-in-needs-you-sends-the-agent-nothing: an ask still in Needs you (or in Later) has the small x
   // beside its age. It signs the row off as dismissed: the agent is sent nothing, and a restated ask isn't flagged again.
-  const x = flaggedAct && shown.actionable && agentId ? <View style={{ marginVertical: compact ? -8 : -5, marginRight: compact ? -8 : -6 }}>
+  const x = flaggedAct && shown.actionable && agentId && dismissAt !== "host" ? <View style={{ marginVertical: compact ? -8 : -5, marginRight: compact ? -8 : -6 }}>
     <DismissX theme={theme} compact={compact} label={tr("home.briefCardBody.removeTheAgentSAsk")} disabled={!!sending} onPress={() => dismiss({ agentId }, { onDismissed })} />
   </View> : null;
   const border = acts ? withAlpha(attention, isLight(c) ? 0.5 : 0.45) : c.border;

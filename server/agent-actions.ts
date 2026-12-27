@@ -21,7 +21,7 @@ import { mergeBlockers } from "../shared/pr-actions";
 import { recoveryBatch } from "../shared/follow-up";
 import { prLink, type PrLink } from "../shared/presentation";
 import { flagHeadline } from "../shared/headline";
-import { quietFinish, resolveUntil, sectionOf, type InboxRow } from "../shared/inbox";
+import { quietFinish, resolveUntil, sectionOf, type InboxRow, withoutQuietAsk } from "../shared/inbox";
 import { needKey, needsYou } from "../shared/attention";
 import { completionCheck, type Pr, type State, type Workspace } from "../shared/model";
 import { askedFor, reviewerLoginSchema, noReviewers, reviewerLabel, withoutAuthor, type ReviewerEntry } from "../shared/reviewers";
@@ -931,7 +931,9 @@ export class AgentActions {
   }
 
   private async inboxList(caller: string, args: { flagged_only?: boolean; offset?: number; limit?: number }) {
-    const { enabled, rows } = await this.d.inbox.list();
+    const { enabled, rows: stored } = await this.d.inbox.list();
+    // An old ask in the Still needed? row has left its row on Home, so it has here too (old-asks-join-still-needed).
+    const rows = stored.map(withoutQuietAsk);
     const now = this.now();
     const state = await this.d.store.snapshot();
     const tracked = new Map(state.workspaces.map(w => [w.id, w]));

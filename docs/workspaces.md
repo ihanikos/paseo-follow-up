@@ -640,7 +640,7 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     agent at work on it `turn`, or the agent marking it done itself `agent-closed`), which is what the 24 h shadow
     measures harm with. `agent_settings` shows the settings as `landedCloses` with the log's path.
   - **Old tasks ask "Still needed?"** (invariants `one-row-for-old-tasks` 1165, `tasks-are-never-dropped-silently`
-    1165.2; `shared/still-needed.ts`, `client/still-needed.tsx`). A task can wait weeks on purpose, so nothing drops one
+    1165.2; `shared/still-needed.ts`, `client/still-needed.tsx`, `client/still-needed-line.tsx`). A task can wait weeks on purpose, so nothing drops one
     by itself, but a task nobody touched for weeks usually outlived its reason and keeps its workspace from finishing.
     An open task with no change for the setting's days (Settings → Agents → Ask about tasks
     nobody touched for: 1 week, 2 weeks, 30 days, 60 days or Never; 2 weeks by default; the host document `questions`,
@@ -659,6 +659,7 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     `keep_or_drop_task` alike; `still_needed` reads the list (`follow.still-needed`). No answer leaves the task open and
     in the row; nothing here archives a workspace. The row's x (`follow.hide-still-needed`, 1165.3) hides the row for two
     weeks (`still_needed_hidden_until`, beside the setting) or sets Never; `stillNeededRow` then reads no task.
+    Old asks join the same row (1165.4, [needs-you.md](needs-you.md#old-tasks-still-needed)).
   - **A request becomes a task** (`every-developer-turn-has-a-disposition`, [hooks.md](hooks.md#a-request-with-no-task)). The line starts as a dry run (`turn_dispositions.dry_run`, on by default): logged to `turn-dispositions.jsonl`, never said; `agent_settings` shows it as `turnDispositions`.
     A main agent's turn that started with the developer's request and recorded nothing hears one line at its Stop hook;
     `update_obligation` `fromTurn` records the turn on the task (`turns`, at most 10), and `sync_workspace` `answered`

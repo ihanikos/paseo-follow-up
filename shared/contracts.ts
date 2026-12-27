@@ -66,7 +66,7 @@ import { IMAGE_TYPES, imageSupportSchema, imageTargetSchema, imageUploadsSchema 
 import { actionPlanSchema, actionResultSchema, browserCommandSchema, browserExchangeSchema, browserPrSchema, browserStatusSchema, prActionKind } from "./pr-actions";
 import { agentCommandSchema, COMMAND_SOURCES } from "./agent-commands";
 import { REVIEW_ACTIONS, archiveReviewSettingSchema, archiveReviewViewSchema } from "./archive-review";
-import { FIELD_VALUE_MAX, alertSchema, attentionSetInput, attentionSetOutput } from "./alerts";
+import { FIELD_VALUE_MAX, alertSchema, stillNeededAskSchema, attentionSetInput, attentionSetOutput } from "./alerts";
 import { GITHUB_REPO, prKeySchema, repoSchema } from "./forge";
 import { landedSettingsSchema } from "./landed-closes";
 import { AVATARS_PER_READ, avatarKeySchema } from "./avatars";
@@ -292,8 +292,10 @@ export const waiveTaskRpc = defineRpc({ name: "follow.waive-task", input: lazySc
  * and the row's Keep or Drop on one task (Keep: quiet for another period; Drop: waived with the note). The same function
  * Home's row and the agent's keep_or_drop_task call.
  */
-export const stillNeededTaskSchema = lazySchema(() => z.object({ workspaceId: idSchema, workspaceTitle: z.string(), obligationId: idSchema, revision: z.number().int().nonnegative(), title: z.string(), status: z.string(), quietSince: z.string().nullable(), quietDays: z.number().int().nonnegative() }));
-export const stillNeededRpc = defineRpc({ name: "follow.still-needed", input: lazySchema(() => z.object({})), output: lazySchema(() => z.object({ days: z.number().int().positive().nullable(), hiddenUntil: z.string().nullable(), tasks: z.array(stillNeededTaskSchema),
+/** An old ask in the row, with all it says. */
+const saidAskSchema = lazySchema(() => stillNeededAskSchema.extend({ text: z.string() }));
+export const stillNeededTaskSchema = lazySchema(() => z.object({ workspaceId: idSchema, workspaceTitle: z.string(), obligationId: idSchema, revision: z.number().int().nonnegative(), title: z.string(), status: z.string(), quietSince: z.string().nullable(), quietDays: z.number().int().nonnegative(), /** The old ask about it, in the row with it. */ ask: saidAskSchema.optional() }));
+export const stillNeededRpc = defineRpc({ name: "follow.still-needed", input: lazySchema(() => z.object({})), output: lazySchema(() => z.object({ days: z.number().int().positive().nullable(), hiddenUntil: z.string().nullable(), tasks: z.array(stillNeededTaskSchema), asks: z.array(saidAskSchema).default([]),
   /** What Follow-up closed on a fact in the last week (shared/outdated-closes.ts), newest first; answer undo with its id brings one back. */
   closed: z.array(z.object({ id: z.string(), workspaceId: z.string().nullable(), title: z.string(), reason: z.string(), at: z.string() })).optional(),
   /** Said instead of `closed` when that list can't be read. */
@@ -301,8 +303,8 @@ export const stillNeededRpc = defineRpc({ name: "follow.still-needed", input: la
 /** The row's x and its Undo (the-still-needed-row-can-be-hidden): hides or shows the row, never touches a task. `was`: the setting before, for Undo. */
 export const hideStillNeededRpc = defineRpc({ name: "follow.hide-still-needed", input: lazySchema(() => z.strictObject({ hide: z.enum(STILL_NEEDED_HIDES), after: z.enum(STILL_NEEDED_CHOICES).optional() })),
   output: lazySchema(() => z.object({ after: z.enum(STILL_NEEDED_CHOICES), hiddenUntil: z.string().nullable(), was: z.enum(STILL_NEEDED_CHOICES) })) });
-export const answerStillNeededRpc = defineRpc({ name: "follow.answer-still-needed", input: lazySchema(() => z.object({ workspaceId: idSchema.optional(), obligationId: idSchema.optional(), /** An ask Follow-up closed, by its id in `closed`: only with undo. */ ask: z.string().min(1).max(300).optional(), expectedRevision: z.number().int().nonnegative().optional(), answer: z.enum(["keep", "drop", "undo"]), note: z.string().trim().max(400).optional() })
-    .refine(i => i.answer === "undo" ? !!i.ask : !!i.workspaceId && !!i.obligationId, { message: "Give workspaceId and obligationId with keep or drop, or ask with undo." })),
+export const answerStillNeededRpc = defineRpc({ name: "follow.answer-still-needed", input: lazySchema(() => z.object({ workspaceId: idSchema.optional(), obligationId: idSchema.optional(), /** An old ask by its id in `asks`, or with undo one Follow-up closed, by its id in `closed`. */ ask: z.string().min(1).max(300).optional(), expectedRevision: z.number().int().nonnegative().optional(), answer: z.enum(["keep", "drop", "undo"]), note: z.string().trim().max(400).optional() })
+    .refine(i => !!i.ask || i.answer !== "undo" && !!i.workspaceId && !!i.obligationId, { message: "Give workspaceId and obligationId (a task) or ask (its id); undo takes ask." })),
   output: lazySchema(() => z.object({ ok: z.boolean(), answer: z.enum(["keep", "drop", "undo"]), title: z.string(), text: z.string(), left: z.number().int().nonnegative() })) });
 
 // Narrow integration: no inventory, messages, paths, or credentials cross this RPC.

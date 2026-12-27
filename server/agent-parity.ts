@@ -526,7 +526,7 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.workspace-spec": { tools: ["set_workspace_spec"] },
   "follow.set-task-trigger": { tools: ["set_task_trigger", "update_obligation"] },
   "follow.hide-still-needed": { tools: ["set_question_mode"], note: "The Still needed? row's x: still_needed_hide 2w, or still_needed_after never; its Undo is show. Hides the row, never a task." },
-  "follow.answer-still-needed": { tools: ["keep_or_drop_task"], note: "The Still needed? row's Keep and Drop on one task (planned). The only way a quiet task is dropped." },
+  "follow.answer-still-needed": { tools: ["keep_or_drop_task"], note: "The Still needed? row's Keep and Drop on one task or ask (planned). The only way a quiet task is dropped." },
   "follow.waive-task": { tools: ["waive_task", "update_obligation"], note: "waive_task is the row's Not needed for any workspace (planned); a main agent waives its own task with update_obligation status waived." },
   "settings.display": { tools: ["display_settings", "set_display"] },
   "settings.questions": { tools: ["question_settings", "set_question_mode"] },

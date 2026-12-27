@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { parsePrKey, prKeyOf } from "../shared/forge";
 import type { State } from "../shared/model";
 import { realPrError } from "../shared/pr-error";
-import { answeredAsks, emptyOutdatedBook, openAsks, outdatedBookSchema, planOutdated, prsToRead, type AskCard, type AskClose, type AskLine, type OutdatedBook, type PrRead } from "../shared/outdated-closes";
+import { answeredAsks, askOfId, emptyOutdatedBook, openAsks, outdatedBookSchema, planOutdated, prsToRead, type AskCard, type AskClose, type AskLine, type AskMark, type OutdatedBook, type PrRead } from "../shared/outdated-closes";
 import { writeFileAtomic } from "./atomic-write";
 import type { GithubApi } from "./github-api";
 import { withGithub } from "./github-usage";
@@ -43,14 +43,16 @@ export class OutdatedAsks {
   constructor(directory: string, private deps: {
     snapshot: () => Promise<Pick<State, "workspaces">>;
     settings: () => Promise<{ dryRun: boolean }>;
-    /** Still needed?'s days (Settings, Agents), null for Never. */
-    quietDays: () => Promise<number | null>;
-    cards: () => Promise<{ cards: AskCard[]; loaded: (agentId: string) => boolean; running: ReadonlySet<string> }>;
+    /** Still needed?'s days (Settings, Agents), null for Never, and the tasks it lists (`<workspace>/<task>`). */
+    quiet: () => Promise<{ days: number | null; tasks: ReadonlySet<string>; /** Its row is hidden for now. */ hidden: boolean }>;
+    cards: () => Promise<{ cards: AskCard[]; loaded: (agentId: string) => boolean; running: ReadonlySet<string>; /** The agents in Later. */ later: ReadonlySet<string> }>;
     readPrs: AskPrReader;
     /** Writes one close; false when the ask changed since it was judged. */
     close: (c: AskClose) => Promise<boolean>;
     /** Opens it again; throws when it can't (the agent asked something newer). */
     reopen: (c: AskClose) => Promise<void>;
+    /** Moves one to Still needed?, or back. */
+    mark: (m: AskMark) => Promise<void>;
     changed?: () => void;
     now?: () => number;
   }) {
@@ -75,8 +77,8 @@ export class OutdatedAsks {
   /** One pass now (tests, and evaluate). */
   pass(now = this.now()): Promise<void> {
     return this.turn(async () => {
-      const [{ dryRun }, quietDays, state, found, book] = await Promise.all([this.deps.settings(), this.deps.quietDays(), this.deps.snapshot(), this.deps.cards(), this.read()]);
-      const asks = openAsks(state.workspaces, found.cards, found.loaded, found.running);
+      const [{ dryRun }, quiet, state, found, book] = await Promise.all([this.deps.settings(), this.deps.quiet(), this.deps.snapshot(), this.deps.cards(), this.read()]);
+      const asks = openAsks(state.workspaces, found.cards, found.loaded, found.running, found.later, now);
       // A PR some workspace tracks and just saw open needs no read of its own.
       const trackedOpen = new Set(state.workspaces.filter(w => w.enable_tracking && !w.archived).flatMap(w => w.prs.flatMap(p => p.snapshot?.complete && p.snapshot.state === "OPEN" && !realPrError(p.error) ? [p.key.toLowerCase()] : [])));
       for (const [k, at] of this.unread) if (now - at >= OUTDATED_READ_RETRY_MS) this.unread.delete(k);
@@ -87,7 +89,7 @@ export class OutdatedAsks {
         for (const k of failed) this.unread.set(k, now);
         for (const k of due) if (!this.unread.has(k)) prs[k] = { ...(found.get(k) ?? { state: "MISSING", endedAt: null, openedAt: null }), readAt: now };
       }
-      const plan = planOutdated(asks, answeredAsks(state.workspaces), { ...book, prs }, trackedOpen, { now, quietDays, dryRun });
+      const plan = planOutdated(asks, answeredAsks(state.workspaces), { ...book, prs }, trackedOpen, { now, quietDays: quiet.days, dryRun, quietTasks: quiet.tasks, hidden: quiet.hidden, cards: found.cards });
       const refused = new Set<string>();
       for (const c of plan.closes) {
         // Listed before it closes, so no ask ever goes without its Undo.
@@ -95,8 +97,9 @@ export class OutdatedAsks {
         if (!await this.deps.close(c).catch(() => false)) { refused.add(c.id); plan.book.closes.pop(); delete plan.book.said[c.id]; }
       }
       await this.write(plan.book);
+      for (const m of plan.marks) await this.deps.mark(m).catch(e => console.warn(`[follow-up] couldn't move ${m.id}: ${e instanceof Error ? e.message : String(e)}`));
       await this.log(plan.lines.filter(l => l.event !== "close" || !refused.has(l.id)));
-      if (plan.closes.length > refused.size) this.deps.changed?.();
+      if (plan.closes.length > refused.size || plan.marks.length) this.deps.changed?.();
     });
   }
 
@@ -104,6 +107,16 @@ export class OutdatedAsks {
   async closed(now = this.now()): Promise<AskClose[]> {
     const book = await this.read();
     return book.closes.filter(c => now - Date.parse(c.at) < 7 * 86_400_000).sort((a, b) => b.at.localeCompare(a.at));
+  }
+  /** Still needed?'s Keep: back in Needs you, and not asked about again for another period. */
+  keep(id: string): Promise<void> {
+    return this.turn(async () => {
+      const book = await this.read(), at = new Date(this.now()).toISOString(), { [id]: _old, ...old } = book.old;
+      await this.write({ ...book, old, kept: { ...book.kept, [id]: at } });
+      await this.deps.mark({ ...askOfId(id), quiet: null });
+      await this.log([{ at, event: "keep", id, rule: "keep", reason: "Still needed." }]);
+      this.deps.changed?.();
+    });
   }
   /** The same for still_needed, which says so when the list can't be read and still answers with its tasks. */
   async listed(): Promise<{ closed?: Pick<AskClose, "id" | "workspaceId" | "title" | "reason" | "at">[]; closedError?: string }> {
