@@ -10,7 +10,8 @@
    ends as a press does. The same work starts once whichever way it was asked for: every press and every start the
    Assistant makes passes one claim, in one write, that uses up each plan it covers whatever became of its card, and is
    refused while a start that shares an issue is on its way. A card closes only when everything it offers has started,
-   and a start in chat that fails gives its card back with the reason. A plan whose card is closed never starts. When
+   and a start in chat that fails gives its card back with the reason, never an approval the developer did not give. A
+   plan whose card is closed never starts. When
    Follow-up can't read who the Assistant is, no agent's start goes through; the developer's own do. A
    press that can't run yet says why on its card and is tried again. One plan, one
    card, one option, one use; a card that is replaced, withdrawn, removed or archived takes its plans with it, and one
