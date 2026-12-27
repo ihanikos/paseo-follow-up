@@ -4,7 +4,7 @@
    stack has one name everywhere (`stackLabel` on its rows, from the worker's `nameStacks`, `shared/stack-name.ts`; the line over its block, the hover, the pane's
    Stack header, `pr_inbox`'s `stackName`): what all its PRs share in
    their titles, the issue key first ("ACME-120: Orchard map"), on every kind of name and never twice; then the name its
-   agent registered, else the words its titles share, else its issue's title, else the words its branches share, else its
+   agent registered, else a model's name in words (invariant 1438), else the words its titles share, else its issue's title, else the words its branches share, else its
    bottom PR's title (2026-12-27, the developer: "any info piece that's the same for all PRs, goes to the stack title"). **The letters of an issue key are never
    a name**, for any key and any separator: branches that share only "acme-120-" once named their stack "acme"
    (2026-12-27, the developer: "The stack name is bad"). Group by stack (the header's switch, the `prs_group` view choice, kept per developer as

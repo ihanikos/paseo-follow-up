@@ -338,6 +338,10 @@ writes most.
 
 - **Coordinators aren't the main fix.** They add a hand-off where detail is lost. What reports go through matters more
   than how deep the tree is, so the how-to leads with tasks and evidence, and one lead per area only when it needs several.
+- **It comes again when it was forgotten** (2026-12-27). It was said once in a main agent's life, so a compaction lost
+  it. Now the next agent started after one brings it back.
+- **Any agent that runs agents gets it** (2026-12-27), when it works below a followed main agent. Its text differs: it
+  can't record tasks, and its agents report to it by message.
 - **It never asks for silence nobody would notice.** A worker is told to skip its message only while its task updates
   really reach the main agent.
 
