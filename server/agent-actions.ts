@@ -1,4 +1,4 @@
-import { HELD } from "./held-acts";
+import { HELD, type MergeLabels } from "./held-acts";
 import type { Act } from "./their-word";
 import { STILL_NEEDED_CHOICES, hideStillNeeded, stillNeededValues } from "../shared/still-needed";
 import { clipText } from "../shared/clip-text";
@@ -289,7 +289,7 @@ export type AgentActionDeps = {
   /** request_secrets (server/secret-requests.ts): one Needs-you row per secret the caller asks for. */
   secrets?: { ask(caller: string, args: Record<string, any>): Promise<unknown> };
   /** the-assistant-acts-on-their-word (server/their-word-gate.ts): the Assistant's merges, posts, closes and archives run only on the developer's own words. */
-  theirWord?: { applies(caller: string): Promise<boolean>; run(caller: string, act: Act, work: (saw: (answer: unknown) => void) => Promise<unknown>): Promise<unknown>; workspace(id: string): Promise<{ title: string; url: string | null }> };
+  theirWord?: { applies(caller: string): Promise<boolean>; run(caller: string, act: Act, work: (saw: (answer: unknown) => void) => Promise<unknown>): Promise<unknown>; workspace(id: string): Promise<{ title: string; url: string | null }>; mergeLabels(repo: string): Promise<MergeLabels | null> };
   /** start_workspace (server/start-workspace.ts): the developer asked an agent for a new workspace. */
   startWorkspace?: Pick<StartWorkspace, "start">;
   now?: () => number;
@@ -471,7 +471,7 @@ export class AgentActions {
     const gate = this.d.theirWord, build = HELD[tool];
     if (!gate || !build || !await gate.applies(caller)) return work();
     const actor = agentActor(caller, await this.d.agentTitle?.(caller).catch(() => null));
-    const held = await build(args, { call: (method, i) => this.d.rpc!.call(method, i, actor), workspace: id => gate.workspace(id) });
+    const held = await build(args, { call: (method, i) => this.d.rpc!.call(method, i, actor), workspace: id => gate.workspace(id), mergeLabels: repo => gate.mergeLabels(repo) });
     if ("stop" in held) return { ran: false, why: held.stop };
     const { act, input } = held;
     return act ? gate.run(caller, act, saw => work(input, saw)) : work(input);

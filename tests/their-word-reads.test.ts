@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { AgentActions, type AgentActionDeps, type AgentTool } from "../server/agent-actions";
+import type { MergeLabels } from "../server/held-acts";
+import { LabelQueues } from "../server/label-queues";
 import { PrReviews } from "../server/pr-review";
 import type { ReviewAct } from "../shared/pr-review";
 import type { Actor } from "../shared/actor";
@@ -11,12 +13,12 @@ import { tempDir, trackPersistence } from "./support/store-temp-dir";
 const ME = "assistant-1", KEY = "acme/app#12";
 
 /** The tools with a gate that lets nothing through, over these buttons. */
-function tools(call: (method: string, input: any, actor?: Actor) => Promise<unknown>) {
+function tools(call: (method: string, input: any, actor?: Actor) => Promise<unknown>, labels: (repo: string) => Promise<MergeLabels | null> = async () => null) {
   const asked: string[] = [];
   const actions = new AgentActions({
     store: { snapshot: async () => ({ version: 1, workspaces: [] }) }, inbox: { noteAction: async () => undefined }, engine: {}, prActions: {},
     rpc: { call, validate: async (_m: string, input: unknown) => input },
-    theirWord: { applies: async (c: string) => c === ME, run: async (_c: string, act: { verb: string }) => { asked.push(act.verb); return { ran: false }; }, workspace: async (id: string) => ({ title: id, url: null }) },
+    theirWord: { applies: async (c: string) => c === ME, run: async (_c: string, act: { verb: string }) => { asked.push(act.verb); return { ran: false }; }, workspace: async (id: string) => ({ title: id, url: null }), mergeLabels: labels },
   } as unknown as AgentActionDeps);
   return { asked, dry: async (tool: AgentTool, args: object) => (await actions.run(ME, tool, args) as { planId: string }).planId, confirm: async (tool: AgentTool, args: object, planId: string) => await actions.run(ME, tool, { ...args, confirm: true, planId }) as { ran?: boolean; why?: string } };
 }
@@ -57,4 +59,29 @@ test("a start that was still waiting is only cancelled", async () => {
   const f = tools(async (method, input) => { if (method === "follow.dispatch-undo") { undone.push(input); return {}; } return { records: [{ id: "d1", state: "queued", workspaceId: null }] }; });
   await f.confirm("dispatch_undo", {}, await f.dry("dispatch_undo", { dispatchId: "d1" }));
   assert.deepEqual([undone, f.asked], [[{ dispatchId: "d1", queued: true }], []]);
+});
+
+test("a label is only put on where it is known whether it merges", async t => {
+  const label = (name: string) => ({ __typename: "LabeledEvent", label: { name }, actor: { __typename: "User" } });
+  /** A repository where an app merges, by whichever label its landed pull requests carried. */
+  const repository = (carried: string[]) => ({
+    defaultBranchRef: { name: "main", rules: { nodes: [{ type: "UPDATE", repositoryRuleset: { enforcement: "ACTIVE", bypassActors: { nodes: [{ actor: { __typename: "App", slug: "acme-queue" }, bypassMode: "ALWAYS" }] } } }] } },
+    labels: { nodes: [...new Set(["docs", ...carried])].map(name => ({ name, description: "" })) }, open: { nodes: [] },
+    landed: { nodes: Array.from({ length: 12 }, (_, i) => ({ number: i + 1, mergedAt: new Date(Date.UTC(2026, 10, i + 1)).toISOString(), headRefName: `b${i + 1}`, baseRefName: "main", mergedBy: { __typename: "Bot", login: "acme-queue" }, labelled: { nodes: carried.map(label) },
+      commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [{ __typename: "CheckRun", name: "acme-queue", checkSuite: { app: { slug: "acme-queue" } } }] } } } }] } })) },
+  });
+  const add = async (name: string, answer: () => unknown) => {
+    const dir = await tempDir(t, "their-word-labels-"), ran: unknown[] = [];
+    const queues = trackPersistence(dir, new LabelQueues(dir, { graphql: async () => ({ data: { repository: answer() } }) } as never));
+    const f = tools(async (method, input) => { if (method === "follow.pr-batch") ran.push(input); return { runs: [{ key: KEY }], refused: [] }; }, repo => queues.mergeLabels(repo));
+    const args = { action: "add_labels", keys: [KEY], labels: [name] };
+    const out = await f.confirm("pr_batch", args, await f.dry("pr_batch", args));
+    return { ran: ran.length, asked: f.asked, why: out.why };
+  };
+  assert.deepEqual(await add("land-it", () => repository(["land-it"])), { ran: 0, asked: ["merge"], why: undefined }, "nobody read this repository before: it is read now");
+  assert.deepEqual(await add("docs", () => repository(["land-it"])), { ran: 1, asked: [], why: undefined });
+  const away = await add("land-it", () => { throw new Error("GitHub didn't answer."); });
+  assert.deepEqual([away.ran, away.asked], [0, []]); assert.match(away.why!, /couldn't read just now whether a label merges in acme\/app/);
+  const unsure = await add("docs", () => repository(["land-it", "reviewed"]));
+  assert.deepEqual([unsure.ran, unsure.asked], [0, []]); assert.match(unsure.why!, /isn't sure which label/);
 });

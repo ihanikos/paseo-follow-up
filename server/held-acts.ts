@@ -13,7 +13,9 @@ import type { Act, Target, Verb } from "./their-word";
 export type ActContext = {
   /** The RPC of a button, as the acting agent. */ call(method: string, input: unknown): Promise<unknown>;
   /** A workspace's title and link. */ workspace(id: string): Promise<{ title: string; url: string | null }>;
+  /** The labels that merge in a repository, or may, read now when they aren't known; null when they can't be. */ mergeLabels(repo: string): Promise<MergeLabels | null>;
 };
+export type MergeLabels = { merge: readonly string[]; fast: readonly string[]; /** An app merges there, and which label it reads isn't known. */ unsure?: boolean };
 /**
  * What a call does: an act that waits for their word, or `null` for one that by its own arguments does none of these.
  * When that depends on what was read, `input` pins the run to it, or nothing runs and `stop` says why.
@@ -33,13 +35,18 @@ export const BATCH_VERB: Record<BatchKind, Verb | "label" | null> = {
 export const REVIEW_SENDS: Record<ReviewOp, boolean> = { submit: true, hold: true, add: false, edit: false, remove: false, summary: false, discard: false, undo: false };
 export const DECISION_CLOSES: Record<Decision, Act["reason"] | null> = { duplicate: "duplicate", not_planned: "not_planned", completed: "completed", mine: null, agent: null };
 
-/** What a label does in the repositories it is put on: their queue's label merges, its fast one fast-tracks. */
-async function labelVerb(keys: readonly string[], labels: readonly string[], at: ActContext): Promise<Verb | null> {
-  const view = await at.call("follow.pr-workflow", {}) as { repos: { repo: string; queue?: { label?: string | null; fast?: string } | null; queueSetting?: { label?: string; fast?: string } | null }[] };
-  const has = (l: string | null | undefined) => !!l && labels.some(x => x.toLowerCase() === l.toLowerCase());
-  const repos = view.repos.filter(r => keys.some(k => k.toLowerCase().startsWith(`${r.repo.toLowerCase()}#`)));
-  if (repos.some(r => has(r.queue?.fast) || has(r.queueSetting?.fast))) return "fast-track";
-  return repos.some(r => has(r.queue?.label) || has(r.queueSetting?.label)) ? "merge" : null;
+/** What a label does in the repositories it is put on: their queue's label merges, its fast one fast-tracks. One whose labels can't be read stops it. */
+async function labelVerb(keys: readonly string[], labels: readonly string[], at: ActContext): Promise<{ verb: Verb | null } | { stop: string }> {
+  const has = (known: readonly string[]) => known.some(l => labels.some(x => x.toLowerCase() === l.toLowerCase()));
+  let verb: Verb | null = null;
+  for (const repo of new Set(keys.map(k => k.slice(0, k.lastIndexOf("#"))))) {
+    const known = await at.mergeLabels(repo);
+    if (!known) return { stop: `Follow-up couldn't read just now whether a label merges in ${repo}, so no label was added.` };
+    if (has(known.fast)) return { verb: "fast-track" };
+    if (has(known.merge)) verb = "merge";
+    else if (known.unsure) return { stop: `An app merges in ${repo}, and Follow-up isn't sure which label it reads, so no label was added.` };
+  }
+  return { verb };
 }
 
 const mergeAct = (verb: Verb): Build => async (a: { prs: readonly string[]; top: string }) => ({ act: { verb, targets: a.prs.map(prTarget), top: a.top } });
@@ -47,7 +54,9 @@ export const HELD: Partial<Record<AgentTool, Build>> = {
   merge: mergeAct("merge"),
   enable_merge_when_ready: mergeAct("merge-when-ready"),
   pr_batch: async (a: { action: BatchKind; keys: string[]; reviewers?: string[] }, at) => {
-    const kind = BATCH_VERB[a.action], verb = kind === "label" ? await labelVerb(a.keys, a.reviewers ?? [], at) : kind;
+    const kind = BATCH_VERB[a.action], label = kind === "label" ? await labelVerb(a.keys, a.reviewers ?? [], at) : null;
+    if (label && "stop" in label) return label;
+    const verb = label ? label.verb : kind as Verb | null;
     if (!verb) return { act: null };
     // What runs: a merge brings the pull requests under it along.
     const plan = await at.call("follow.pr-batch-plan", a) as { runs: { key: string }[] };

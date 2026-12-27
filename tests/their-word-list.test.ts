@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { AGENT_TOOLS, READ_ONLY_TOOLS } from "../server/agent-actions";
-import { BATCH_VERB, DECISION_CLOSES, FREE, HELD, HELD_ELSEWHERE, REVIEW_SENDS, type ActContext } from "../server/held-acts";
+import { BATCH_VERB, DECISION_CLOSES, FREE, HELD, HELD_ELSEWHERE, REVIEW_SENDS, type ActContext, type MergeLabels } from "../server/held-acts";
 import { BATCH_ACTIONS } from "../shared/pr-inbox";
 import type { Act } from "../server/their-word";
 import { REVIEW_OPS } from "../shared/pr-review";
@@ -20,6 +20,7 @@ test("a new tool, batch action, review step or decision is put on the list once"
 });
 
 const at = (answers: Record<string, unknown> = {}): ActContext => ({
+  mergeLabels: async repo => (answers.labels as Record<string, MergeLabels> | undefined)?.[repo] ?? null,
   call: async method => { if (!(method in answers)) throw new Error(`unexpected ${method}`); return answers[method]; },
   workspace: async id => ({ title: `Title of ${id}`, url: null }),
 });
@@ -36,13 +37,14 @@ test("a merge names every pull request that goes along", async () => {
 });
 
 test("a label counts as a merge only where the repository merges on it", async () => {
-  const answers = { "follow.pr-batch-plan": { runs: [{ key: "acme/app#12" }] }, "follow.pr-workflow": { repos: [{ repo: "acme/app", queue: { label: "land-it", fast: "land-first" }, queueSetting: null }, { repo: "acme/site", queue: null, queueSetting: { label: "ship" } }] } };
+  const answers = { "follow.pr-batch-plan": { runs: [{ key: "acme/app#12" }] }, labels: { "acme/app": { merge: ["land-it"], fast: ["land-first"] }, "acme/site": { merge: ["ship"], fast: [] } } };
   const verb = async (label: string, key = "acme/app#12") => (await actOf("pr_batch", { action: "add_labels", keys: [key], reviewers: [label] }, answers))?.verb ?? null;
   assert.equal(await verb("Land-It"), "merge");
   assert.equal(await verb("land-first"), "fast-track");
   assert.equal(await verb("docs"), null);
   assert.equal(await verb("ship"), null, "another repository's label");
   assert.equal(await verb("ship", "acme/site#7"), "merge");
+  assert.match((await held("pr_batch", { action: "add_labels", keys: ["acme/app#12", "acme/docs#3"], reviewers: ["docs"] }, answers)).stop!, /couldn't read just now whether a label merges in acme\/docs, so no label was added/);
 });
 
 test("a review carries every text it posts, and archiving every finished one names the ones ready now", async () => {
