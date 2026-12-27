@@ -10,8 +10,8 @@ import { waitsForText } from "./task-movers";
  * A waiting task is parked only while it names what wakes it: a trigger that can still fire (a time, or its PRs reaching
  * merge or deploy), an outside wait (`waitsFor`), an open PR it waits for, or an open question; on its row a re-check
  * date still ahead also names a day. A waiting task with none
- * of those has nothing that will ever move it: it is a gap in its backing, not a wait, and the stopped-task wake
- * (shared/task-wakes.ts) reaches its owner. Before this a merge trigger with no PRs, or a `now` trigger already sent,
+ * of those has nothing that will ever move it: it is a gap in its backing, not a wait, and the main agent's list
+ * of tasks nothing moves (shared/task-nudges.ts) names it. Before this a merge trigger with no PRs, or a `now` trigger already sent,
  * read "Check-back set" forever and kept such a task looking moved.
  *
  * A deferred question comes back: an answer that only says "later" ("not now", "later tomorrow") is no answer; the

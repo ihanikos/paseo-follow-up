@@ -240,12 +240,10 @@ export const closedHeader = n => `Follow-up: ${n === 1 ? "1 task you worked on w
 export const dispositionLine = (time, turn) => `Follow-up: the developer asked for something at ${time} (turn ${turn}) and it has no task yet. Record it: update_obligation with fromTurn "${turn}" (a new task, or the open one it belongs to). If this turn already answered it, call sync_workspace with answered "${turn}" instead.`;
 /** update_obligation's reply when a task already carries a different developer turn (one ask, one task). */
 /** parked-names-its-wake: update_obligation's note on a waiting task that names nothing that wakes it (never a refusal). */
-export const NOTHING_NAMED_NOTE = "Saved as waiting, but nothing named wakes it: no open PR, question, trigger or waitsFor. Add waitsFor (the issue or PR link) or a trigger (a time, or merge/deploy of its PRs); otherwise Follow-up counts it as idle and checks back with its owner.";
+export const NOTHING_NAMED_NOTE = "Saved as waiting, but nothing named wakes it: no open PR, question, trigger or waitsFor. Add waitsFor (the issue or PR link) or a trigger (a time, or merge/deploy of its PRs); otherwise Follow-up counts it as idle.";
 /** a-deploy-check-that-cant-work-says-so: said in the reply of the call that makes a task wait for a deploy. */
 export const deployNotWorkingNote = faults => `The deploy check isn't working for ${faults.map(f => `${f.repo} (${f.reason})`).join(", ")}, so this task won't come due on its deploy. Fix the check with set_pr_workflow, or wait for the merge (dependencyStage "merged") or a recheck date instead.`;
 export const deployNoCheckNote = repos => `No deploy check is set up for ${repos.join(", ")}, so a deploy trigger never fires there. Use a merge trigger or a time instead, or set one up with set_pr_workflow.`;
-/** task-wakes in dry run, wherever an agent reads its state: it was read as "tasks are never woken". */
-export const WAKES_DRY_RUN_NOTE = "Wakes are only about tasks that stopped with nothing moving them; dry run logs those instead of sending them. A task whose PRs merged or deployed, a trigger and a batch still go out as usual.";
 export const secondAskLine = title => `This adds a second ask to "${title}": give it its own task unless it is the same work.`;
 export const nothingMovingAsk = "For each: pick it up yourself or with the agent that had it, hand it on, record what it waits for (update_obligation with waitsFor, a trigger or a recheck date), or mark it done with evidence if it is finished.";
 /**

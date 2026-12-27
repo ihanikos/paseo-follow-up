@@ -1,0 +1,1 @@
+- Removed: the **Wake an agent whose task stopped** switch under Keep tasks moving. It only ever logged what it would have said, and most of that was wrong. The main agent still gets its list of tasks nobody works on.

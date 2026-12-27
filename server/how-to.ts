@@ -2,9 +2,11 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { hotFileLine, howToText } from "../shared/agent-text.mjs";
 import { HOW_TO_AGENTS, hotWhere, lanesOf } from "../shared/coordination";
-import type { AgentRow } from "../shared/quiet-agents";
 import type { State, Workspace } from "../shared/model";
 import { writeFileAtomic } from "./atomic-write";
+
+/** An agent as the directory holds it now: enough to say whom a main agent started and who is at work. */
+export type AgentRow = { id: string; parentAgentId: string | null; archived: boolean; live: boolean };
 
 /**
  * The how-to for a main agent that runs more than one agent (docs/coordination.md "How to run agents";
@@ -19,7 +21,7 @@ export class HowTo {
   private said = new Set<string>();
   constructor(private directory: string, private deps: {
     snapshot: () => Promise<State>;
-    rows: () => Promise<AgentRow[] | null>;
+    rows: () => AgentRow[] | null;
     on: () => Promise<boolean>;
     /** Whether the main agent hears task updates by itself, and an agent whose brief names a task can write it. */
     facts: () => { updates: boolean; links: boolean };
@@ -28,7 +30,7 @@ export class HowTo {
 
   /** An agent started a turn. */
   async turnStarted(agentId: string): Promise<void> {
-    const rows = await this.deps.rows().catch(() => null);
+    const rows = this.deps.rows();
     const main = rows?.find(r => r.id === agentId)?.parentAgentId;
     if (main) this.forget(rows!);
     if (!main || this.due.has(main) || this.said.has(main) || !safe(main)) return;

@@ -43,7 +43,7 @@ test("a waiting task whose trigger can no longer fire names no wake: nothing mov
     assert.equal(triggerWaits(o, w, clock), false, why);
     const b = taskBacking(o, w, agents, clock);
     assert.deepEqual(b.movers, [], `${why}: no "Check-back set"`);
-    assert.ok(b.stopped, `${why}: a gap the stopped-task wake reaches`);
+    assert.ok(b.stopped, `${why}: a gap: nothing moves it`);
     const s = taskStatus(o, w, agents, clock);
     // A now trigger with no PRs is the developer's Send ("Ready to send"); every other one names nothing.
     if (o.trigger?.event !== "now") { assert.equal(s.text, `${NOTHING_NAMED} · Lamp coordinator idle`, why); assert.equal(s.agentId, "coord-7"); }
