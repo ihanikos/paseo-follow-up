@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { tempDir, testStore } from "./support/store-temp-dir";
 import { CHAT_TOOLS, DANA, fakeMcpproxy, historyText, testCompass } from "./support/compass-fakes";
-import { AiJobs, askAgainAt } from "../server/ai-jobs";
+import { AiJobs, askAgainAt, HeldError } from "../server/ai-jobs";
 import { askSource } from "../server/ask";
 import { BriefSources } from "../server/brief-sources";
 import { CompassStore } from "../server/compass";
@@ -91,6 +91,15 @@ async function listing(t: TestContext, reset: string | null = RESET) {
   return { w, tick, row, lists: () => lists, sources };
 }
 
+test("opening Settings doesn't put off a held listing's next ask", async t => {
+  const { w, sources, tick } = await listing(t); await w.pass(tick, 2 * HOUR);
+  w.full = false;
+  // Settings opened every ten minutes: it only looks.
+  await w.pass(async () => { await sources.check(); await tick(); }, 2 * HOUR);
+  assert.deepEqual(w.ran, ["claude"]);
+});
+
+
 test("a listing held for three days runs within the hour once there is room", async t => {
   const { w, tick } = await listing(t);
   w.full = false; await w.pass(tick, HOUR); assert.deepEqual(w.ran, ["claude"]);
@@ -133,6 +142,29 @@ for (const [name, held] of Object.entries({ "a morning's ask": asks, "a listing"
   const { w, tick, row } = await held(t, null);
   w.reset = RESET; await w.pass(tick, 30 * MINUTE); assert.deepEqual(await row(), SHOWN);
   w.reset = null; await w.pass(tick, HOUR); assert.deepEqual(await row(), [iso(w.now + 30 * MINUTE), WHY, true]); assert.deepEqual(w.ran, []);
+});
+
+test("whether Compass has AI work: only a source that is on and has a role it reads words for", async t => {
+  const { compass } = await place(t); assert.equal(await compass.extracts(), true);
+  const [source] = (await compass.view()).settings.sources;
+  await compass.set({ source: { ...source!, enabled: false } } as never, "developer"); assert.equal(await compass.extracts(), false);
+});
+
+test("a calendar held by the reader's Claude goes on when Claude has room, whatever Summaries runs on", async t => {
+  const dir = await tempDir(t, "again-calendar-"), w = world(() => ({ notes: [], retracts: [], nothing: true })); let n = 0, reads = 0;
+  const mcp = fakeMcpproxy({ tools: [{ server_name: "agenda", name: "agenda_list_events", description: "List calendar events.", schema: { properties: { timeMin: {}, timeMax: {}, timeZone: {}, calendarId: {} }, required: [] }, annotations: { readOnlyHint: true } }] as never, answer: () => "{\"events\":[]}" });
+  // The agent reader on a Claude Code too old to read without a turn: it waits for Claude's own account.
+  const reader = async () => w.jobs.hold({ provider: "claude" }), tools = mcp.tools, call = tools.call.bind(tools);
+  Object.assign(tools, { host: () => "agent", listingHold: reader, call: async (...a: Parameters<typeof call>) => { const hold = await reader(); if (hold) throw new HeldError(hold); reads++; return call(...a); } });
+  const compass = testCompass(dir, { settings: testStore(MorningBriefStore, dir), store: testStore(CompassStore, dir), tools, jobs: w.jobs, role: w.role, clock: async () => ({ timeZone: "UTC", workdays: [...EVERY_DAY] }), sweepAt: async () => "08:00",
+    index: async () => ({ workspaces: [], issueWorkspace: () => null }), now: () => w.now, newId: () => `s-cal${++n}`, appOpen: () => false });
+  await compass.set({ source: { label: "Calendar", who: { kind: "me" }, places: [{ kind: "calendar", id: "primary", name: "Calendar" }], roles: ["priorities", "deadlines"] } }, "developer");
+  await compass.idle(); await compass.tick();
+  const row = async () => { const p = (await compass.view()).places["calendar:primary"]; return [p.heldUntil, p.error, p.heldRetry]; };
+  assert.deepEqual(await row(), SHOWN); assert.equal(reads, 0); assert.equal(await compass.extracts(), false, "a calendar alone gives the model nothing to read");
+  // Claude has room again; the account Summaries runs on has none.
+  Object.assign(w, { provider: "codex", fullOn: "codex" }); await w.pass(() => compass.tick(), HOUR);
+  assert.deepEqual(await row(), [null, null, false]); assert.equal(reads, 1); assert.deepEqual(w.ran, []);
 });
 
 test("AI priority held: a reset that moved closer is shown and kept to", async t => {

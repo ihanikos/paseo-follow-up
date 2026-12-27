@@ -12,3 +12,4 @@ export function assertHome(page: unknown, options?: Record<string, unknown>): Pr
 export function homeRow(page: unknown, title: string, options?: Record<string, unknown>): Promise<unknown>;
 export function openHomeRow(page: unknown, title: string, options?: Record<string, unknown>): Promise<unknown>;
 export function openCatchUp(page: unknown, options?: Record<string, unknown>): Promise<unknown>;
+export function sidebarGap(): { x: number; y: number } | null;

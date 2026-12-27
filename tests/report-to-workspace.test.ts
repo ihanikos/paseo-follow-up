@@ -13,7 +13,7 @@ import { workspaceText, REPORT_LINE } from "../shared/agent-text.mjs";
 
 /**
  * Reports to a workspace on this host (invariants 470 and 471; 2026-12-14, the developer: their agents' Follow-up
- * reports should land in their own Follow-up dev workspace, not on GitHub). Settings → General → Developer names the
+ * reports should land in their own Follow-up dev workspace, not on GitHub). Settings → General → Help names the
  * workspace (`reportWorkspaceId`); with one set, report_issue's last step adds a private task there whose message goes
  * to its main agent through the normal batch path, and a repeat of the same bug adds an occurrence to the open task.
  */

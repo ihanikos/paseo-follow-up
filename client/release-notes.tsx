@@ -11,7 +11,7 @@ import { releaseNotesRpc, whatsNewSeenRpc } from "../shared/contracts";
 import { PLUGIN_NAME, fullCount, inlineRuns, offersFullList, seeAllLabel, notesFeed, plainInline, richRuns, versionReleaseUrl, whatsNew, type FeedNote, type InlineRun, type NoteBlock, type ReleaseNote } from "../shared/changelog";
 import { claimNotes, holdsNotes, notesPageVersion, persistent, raiseSeen, releaseNotes, seenOnDevice, subscribeNotes } from "./notes-seen";
 import { useViewVersion } from "./view-store";
-import { Button, errorText, text, type Theme } from "./kit";
+import { Button, errorText, text, useTopInset, type Theme } from "./kit";
 import { useOnboarding } from "./onboarding";
 import { notesStartKey, releaseNotesKey, updatesKey, useInstalledVersion } from "./install-scope";
 import { SkeletonText, skeletonColor, useReducedMotion } from "./motion";
@@ -269,11 +269,12 @@ function NotesDialog({ title, open, onDismiss, theme, width, releases, openUrl, 
   const tr = useText();
   const c = theme.colors;
   const reduced = useReducedMotion();
+  const inset = useTopInset();
   const close = useRef<View>(null);
   useEffect(() => { if (open) (close.current as unknown as { focus?: () => void } | null)?.focus?.(); }, [open]);
   const headerButton = (state: { hovered?: boolean }) => ({ padding: 8, borderRadius: 8, backgroundColor: state.hovered ? c.surface1 : "transparent" });
   return <Layer visible={open} animationType={reduced ? "none" : "fade"} onRequestClose={onDismiss}>
-    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24, backgroundColor: "rgba(0,0,0,0.55)" }}>
+    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24, paddingTop: 24 + inset, backgroundColor: "rgba(0,0,0,0.55)" }}>
       <Pressable accessible={false} focusable={false} importantForAccessibility="no" onPress={onDismiss} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} />
       <View role="dialog" aria-modal aria-label={title} style={{ width, maxHeight: `${NOTES_MAX_HEIGHT * 100}%`, flexShrink: 1, minHeight: 0, overflow: "hidden", backgroundColor: c.surface0, borderRadius: 12, borderWidth: 1, borderColor: c.surface2 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: DIALOG_INSET, paddingRight: DIALOG_INSET - 8, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: c.surface2 }}>

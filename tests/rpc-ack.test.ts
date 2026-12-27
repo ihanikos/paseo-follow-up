@@ -58,13 +58,13 @@ const EXEMPT: Record<string, string> = {
   "follow.reviewer-suggestions": "Suggestions are the repository's collaborators, from GitHub; read-only.",
   "follow.pr-detail": "Opening a PR's pane reads its description from GitHub once per head and caches it; read-only.",
   "follow.pr-patch": "Opening a changed file in a PR's pane reads its patch from GitHub once per head and caches it; read-only.",
-  "follow.pr-workflow": "Settings → PR workflow resolves each repository's workflow (Graphite or GitHub); read-only.",
+  "follow.pr-workflow": "Settings → Pull requests resolves each repository's workflow (Graphite or GitHub); read-only.",
   "follow.set-pr-workflow": "Saves the setting, then re-resolves the workflow for the view it returns.",
   // Rename title with AI: the dialog shows "Suggesting a name…" and Try again, and the rename is Paseo's own title.
   "follow.rename-status": "Reads the workspace's name from Paseo and, with suggest, waits on the model; changes nothing but the day's count.",
   "follow.rename-workspace": "Setting Paseo's workspace title is the action; on a timeout the name and the undo ledger stay as they were.",
   // Settings screens: reads, or a toggle saved before the slow part.
-  "follow.compass-find": "Settings → Compass's person and channel pickers search the chat source through mcpproxy as the developer types; read-only, the picker shows Searching… and keeps the typed query.",
+  "follow.compass-find": "Settings → Connections's person and channel pickers search the chat source through mcpproxy as the developer types; read-only, the picker shows Searching… and keeps the typed query.",
   "follow.project-settings": "The project list comes from Paseo; read-only.",
   "follow.set-project-tracking": "Checks the project against Paseo's list before saving the toggle.",
   "follow.agent-settings": "Settings → Agents reads Paseo's provider catalog (cached ten minutes); read-only.",

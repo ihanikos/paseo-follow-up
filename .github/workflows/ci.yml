@@ -153,6 +153,17 @@ jobs:
           # A push's base is the branch's tip before it (paired-base.mjs); empty on pull_request.
           PAIRED_BEFORE: ${{ github.event.before }}
         run: node scripts/server-fingerprint.mjs --out "$SCALE_SAME_SERVER"
+      # The proof that adding a GitHub account leaves the computer's gh alone runs the real gh on a keyring of its own
+      # (invariant 1404, tests/support/gh-lab.ts). Without these tools it skips and says so, so a failed or slow install
+      # never fails the job.
+      - name: A keyring for the real-gh tests
+        if: env.QUICK != 'true'
+        timeout-minutes: 2
+        continue-on-error: true
+        run: |
+          if [ -x /usr/bin/gnome-keyring-daemon ] && [ -x /usr/bin/dbus-daemon ] && [ -x /usr/bin/dbus-send ]; then exit 0; fi
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gnome-keyring dbus
       - run: npm run verify
         env:
           SCALE_PAIRED_FALLBACK: ${{ runner.temp }}/scale-over-budget.json

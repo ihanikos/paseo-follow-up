@@ -25,7 +25,7 @@ export const ROW_ICONS: { catchUp: RowIcon; dispatch: typeof NEW_ICON; prs: stri
 
 /**
  * Every row Follow-up registers in Paseo's sidebar, each with the one Display field that switches it (invariant 332):
- * Settings → Chats & display → In the sidebar draws a switch per row, and a row registered anywhere else fails
+ * Settings → Display → Sidebar draws a switch per row, and a row registered anywhere else fails
  * tests/sidebar-rows.test.ts. Dispatch's and Pull requests' rows also follow their feature's switch.
  */
 export const SIDEBAR_CARD_ROWS = [
@@ -41,9 +41,6 @@ export const SIDEBAR_CARD_ROWS = [
  * apart from Paseo's.
  */
 export const MARKED_ROWS = SIDEBAR_CARD_ROWS.map(r => r.id).filter(id => id !== "follow-up-overview");
-
-/** Settings → Pull requests' pointer to its row's switch (one switch per row, invariant 332). */
-export const PRS_ROW_POINTER = "Its sidebar row, with Follow-up's other rows, is in Settings → Chats & display → In the sidebar.";
 
 /** Paseo's Settings → Sidebar lists plugin rows by title alone; the title names whose row it is. */
 export const ownedTitle = (name: string) => `Follow-up: ${name}`;
@@ -81,7 +78,7 @@ type RowValues = {
 export type RowsInput = { values: RowValues | Record<string, unknown>; dispatch: boolean; prs: boolean };
 export type SidebarRowId = (typeof SIDEBAR_CARD_ROWS)[number]["id"];
 
-/** The One row switch: one row unless the developer chose four (2.9.1): unread and unset are the default, one row. */
+/** Follow-up shows as one row or a row each: one row unless the developer chose four (2.9.1): unread and unset are the default, one row. */
 export const oneRowChosen = (values: RowsInput["values"]): boolean => (values as RowValues)?.sidebar_rows !== "four";
 /**
  * What the sidebar shows: one row when chosen and Follow-up's own row is on. The one row is Follow-up's row; with it

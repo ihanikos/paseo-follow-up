@@ -212,7 +212,7 @@ export function compassSince(notes: readonly CompassNote[], input: {
   for (const s of freshSuggest.filter(s => !s.urgent).slice(0, SUGGEST_MAX)) out.push({ id: `c:suggest:${s.key}`, kind: "suggestion", head: `${s.key} · nobody's on it`, meta: when(s.until), sub: s.titled ? `${s.title} · ${s.reason}` : s.reason, source: s.key, workspace: null, url: s.url });
   for (const n of notes.filter(n => n.state === "retracted" && after(n.endedAt))) out.push({ id: `c:dropped:${n.id}`, kind: "dropped", head: `${noteWho(n)} dropped ${n.what}`, meta: null, sub: null, source: null, workspace: null, url: n.link });
   const unplaced = notes.filter(n => n.state === "live" && !n.match.workspace && !n.match.issue).length;
-  if (unplaced) out.push({ id: "c:unplaced", kind: "unplaced", head: unplaced === 1 ? "1 note isn't on any workspace" : `${unplaced} notes aren't on any workspace`, meta: null, sub: "Pin it to a workspace in Settings → Sources, or start one from its words.", source: null, workspace: null, url: null });
+  if (unplaced) out.push({ id: "c:unplaced", kind: "unplaced", head: unplaced === 1 ? "1 note isn't on any workspace" : `${unplaced} notes aren't on any workspace`, meta: null, sub: "Pin it to a workspace in Settings → Connections, or start one from its words.", source: null, workspace: null, url: null });
   if (input.lastRead && !input.lastRead.ok && input.lastRead.error) out.push({ id: "c:failed", kind: "failed", head: "Couldn't read your sources", meta: null, sub: input.lastRead.error, source: null, workspace: null, url: null });
   return { from, lines: out, heard: from.length };
 }

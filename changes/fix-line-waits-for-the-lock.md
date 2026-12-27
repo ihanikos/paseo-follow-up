@@ -1,0 +1,1 @@
+- If Paseo stops unexpectedly, Slack and Telegram now wait until Follow-up has fully started again, so your saved messages can't be handled twice.

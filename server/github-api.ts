@@ -25,6 +25,10 @@ export interface GithubApi {
   graphql(repo: string, query: string, variables: Record<string, string>): Promise<Node>;
   /** A parsed REST GET (`repos/...`). Throws on HTTP errors. */
   rest(repo: string, path: string): Promise<unknown>;
+  /** Repositories as the queries that read them together: those read as the same gh account share one. Absent: one query. */
+  groups?(repos: string[]): string[][];
+  /** One query over one group's repositories, each aliased `r<its place>`: one that came back null is read by itself next time. */
+  batch?(repos: string[], query: string): Promise<Node>;
 }
 
 /** The same reads through a `gh` runner (tests, and hosts that inject one). */
@@ -43,7 +47,11 @@ export function cliApi(run: (args: string[], repo: string) => Promise<string>): 
   };
 }
 
-export class GithubAuthError extends Error {}
+/** `noToken`: gh gave none, which says nothing about what the account can see. */
+export class GithubAuthError extends Error { constructor(message: string, readonly noToken = false) { super(message); } }
+
+/** A write that never went out: whose it would be couldn't be told (`OwnerToken.settle`). */
+export class UnsettledError extends Error {}
 
 /** `owner account` lines, `*` as the fallback: the same file and rules as the ~/.local/bin/gh wrapper. */
 export function accountFor(map: string, owner: string): string | null {
@@ -59,24 +67,44 @@ export function accountFor(map: string, owner: string): string | null {
 
 /** No session bus on a headless host: without this, gh's keyring lookup leaks a dbus-daemon + gnome-keyring pair. */
 export const DEAD_BUS = "unix:path=/nonexistent/gh-no-session-bus";
+/**
+ * Whether this process can reach the computer's keyring, where gh keeps a login. On Linux that takes a session bus
+ * address (a Paseo started as a service often has none, and gh then finds no login it kept there); macOS and Windows need none.
+ */
+export function hasKeyring(env: NodeJS.ProcessEnv = process.env, platform: string = process.platform): boolean {
+  const bus = env.DBUS_SESSION_BUS_ADDRESS;
+  return platform !== "linux" || !!bus && bus !== DEAD_BUS && bus !== "disabled:";
+}
+
+/** What a PR nobody could read says when gh gave no token. */
+export const noTokenSays = (keyring = hasKeyring()): string => `The GitHub CLI didn't hand over its login for this repository; ${keyring ? "unlock the computer's keyring, or sign in again with gh auth login" : "Paseo runs without access to the computer's keyring: Follow-up's settings (Connections) say what to do"}`;
 
 type TokenSource = (owner: string) => Promise<string>;
 type GhRun = (bin: string, args: string[], env: NodeJS.ProcessEnv) => Promise<string>;
 const ghRun: GhRun = async (bin, args, env) => (await exec(bin, args, { env, timeout: 15_000 })).stdout;
 
-/** The real gh (never the wrapper, which would inject a token of its own), with GH_TOKEN stripped and a dead bus. */
-function realGh(environment: NodeJS.ProcessEnv) {
+/** gh's environment for everything about logins: no token of its own, and a dead bus when there is none. */
+export function ghEnv(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const { GH_TOKEN: _a, GITHUB_TOKEN: _b, ...rest } = environment;
-  return { env: { ...rest, DBUS_SESSION_BUS_ADDRESS: environment.DBUS_SESSION_BUS_ADDRESS || DEAD_BUS }, bin: environment.FOLLOW_UP_GH_BIN || (existsSync("/usr/bin/gh") ? "/usr/bin/gh" : "gh") };
+  return { ...rest, DBUS_SESSION_BUS_ADDRESS: environment.DBUS_SESSION_BUS_ADDRESS || DEAD_BUS };
+}
+/** The real gh (never the wrapper, which would inject a token of its own). */
+function realGh(environment: NodeJS.ProcessEnv) {
+  return { env: ghEnv(environment), bin: environment.FOLLOW_UP_GH_BIN || (existsSync("/usr/bin/gh") ? "/usr/bin/gh" : "gh") };
 }
 
-/** A gh account's token (`gh auth token --user`), or the active account's for null. */
-export function ghAccountToken(environment: NodeJS.ProcessEnv = process.env, run: GhRun = ghRun) {
+/** Accounts only Follow-up uses, each in a gh folder of its own (server/github-accounts.ts, invariant 1404). */
+export type AddedAccounts = { list(): string[]; folder(login: string): string | null };
+
+/** A gh account's token (`gh auth token --user`), or the active account's for null. The computer's own login first; one of `added` it doesn't have, from its folder. */
+export function ghAccountToken(environment: NodeJS.ProcessEnv = process.env, run: GhRun = ghRun, added?: () => AddedAccounts | null) {
   return async (account: string | null): Promise<string> => {
     if (!account && (environment.GH_TOKEN || environment.GITHUB_TOKEN)) return (environment.GH_TOKEN || environment.GITHUB_TOKEN)!;
     const { env, bin } = realGh(environment);
-    const token = (await run(bin, ["auth", "token", ...(account ? ["--user", account] : [])], env).catch(() => "")).trim();
-    if (!token) throw new GithubAuthError(account ? `No GitHub token for the gh account ${account}; sign in with gh auth login` : "No GitHub token for this repository's owner; sign in with gh auth login");
+    const ask = async (from: NodeJS.ProcessEnv) => (await run(bin, ["auth", "token", ...(account ? ["--user", account] : [])], from).catch(() => "")).trim();
+    const folder = account ? added?.()?.folder(account) : null;
+    const token = await ask(env) || folder && await ask({ ...env, GH_CONFIG_DIR: folder });
+    if (!token) throw new GithubAuthError(account ? `No GitHub token for the gh account ${account}; sign in with gh auth login` : "No GitHub token for this repository's owner; sign in with gh auth login", true);
     return token;
   };
 }
@@ -88,8 +116,8 @@ export function ghAccounts(status: string): string[] { return [...new Set([...st
  * A token per repository owner, resolved like the wrapper: an explicit GH_TOKEN/GITHUB_TOKEN wins; else the account
  * the account map names for the owner (`gh auth token --user`), else gh's active account.
  */
-export function ghTokens(environment: NodeJS.ProcessEnv = process.env, run: GhRun = ghRun): TokenSource & { unmapped(owner: string): Promise<boolean> } {
-  const token = ghAccountToken(environment, run);
+export function ghTokens(environment: NodeJS.ProcessEnv = process.env, run: GhRun = ghRun, added?: () => AddedAccounts | null): TokenSource & { unmapped(owner: string): Promise<boolean> } {
+  const token = ghAccountToken(environment, run, added);
   const mapPath = environment.GH_ACCOUNT_MAP || join(environment.HOME || homedir(), ".config/gh/account-map");
   const mapped = async (owner: string) => accountFor(await readFile(mapPath, "utf8").catch(() => ""), owner);
   const source = async (owner: string) => {
@@ -104,11 +132,13 @@ export function ghTokens(environment: NodeJS.ProcessEnv = process.env, run: GhRu
 /**
  * Whose data a read returns never depends on which gh account is active (invariant 394,
  * whose-prs-never-depend-on-the-active-gh-account): an owner no map line names is read as the signed-in accounts in a
- * fixed order (the login equal to the owner, then by name), the first that can see it wins and is kept for that owner.
+ * fixed order (the computer's accounts first and Follow-up's `added` ones last, always; among each the login equal to the
+ * owner, then by name), and the first that can see a repository is kept for it. The order also says whose a write is: the
+ * first account that can see the repository (`settle`), so never an added one's while one of the computer's can.
  */
-export function ownerOrder(owner: string, accounts: readonly string[]): string[] {
-  const own = (a: string) => Number(a.toLowerCase() === owner.toLowerCase());
-  return [...accounts].sort((a, b) => own(b) - own(a) || a.localeCompare(b));
+export function ownerOrder(owner: string, accounts: readonly string[], added: readonly string[] = []): string[] {
+  const own = (a: string) => Number(a.toLowerCase() === owner.toLowerCase()), late = (a: string) => Number(added.includes(a));
+  return [...accounts].sort((a, b) => late(a) - late(b) || own(b) - own(a) || a.localeCompare(b));
 }
 const DENIED_TYPES = new Set(["NOT_FOUND", "FORBIDDEN"]);
 /** An answer that says this account can't see the owner's data (another signed-in account may). */
@@ -138,8 +168,16 @@ export interface AccountReads {
  * One REST call as the account `repo`'s owner maps to, resolving with any HTTP status: issue reports
  * (server/report-issue/) create issues, comments and screenshot files through it, in-process like every read.
  */
-/** The token a repository's reads use, for the gh CLI's writes (server/github.ts), so a write acts as the account that read it (invariant 394). */
-export interface OwnerToken { tokenFor(repo: string): Promise<string> }
+/**
+ * Whose a write on a repository is (invariant 394): the first account in order that can see it, asked of GitHub first when
+ * the reads only guessed, and kept for the reads after it. Throws when that can't be told: a write never goes out on a guess.
+ */
+export interface OwnerToken {
+  /** That account's token, for the gh CLI's writes (server/github.ts). */
+  tokenFor(repo: string): Promise<string>;
+  /** Decides it now, before a read whose answer is about the reader (its own pending review, what it may do) and leads to a write. Null: the one login there is. */
+  settle(repo: string): Promise<string | null>;
+}
 
 export interface RestSend {
   send(repo: string, method: "GET" | "POST" | "PUT", path: string, body?: unknown): Promise<{ status: number; data: any }>;
@@ -149,8 +187,10 @@ const LIMIT = 4 * 1024 * 1024;
 /** In-process HTTPS with one token per owner, refreshed once on a 401. `FOLLOW_UP_GITHUB_API` points tests at a fake. */
 /** Requests in flight per token: GitHub's secondary limits punish bursts, and one account backs many owners. */
 export const PER_TOKEN_CONCURRENCY = 4;
-/** How often a pinned owner whose account was denied is probed again in order (invariant 394). */
+/** How often a repository whose kept account was denied is probed again in order, and how long a write's look at the accounts before its own is good for (invariant 394). */
 export const PIN_REPROBE_MS = 10 * 60_000;
+/** Repositories (and owners) whose account is kept; the one kept longest ago goes first and is then found again. */
+export const KEPT_MAX = 500;
 /** GitHub's GraphQL answer when the account's budget is spent: HTTP 200 with this error type (2026-11-12 live). */
 const LIMIT_TYPES = new Set(["RATE_LIMIT", "RATE_LIMITED"]);
 /**
@@ -168,9 +208,9 @@ const limitError = (resetAt: number, status: number) => Object.assign(new Error(
 /** Conditional REST reads (invariant 439): kept answers per (token, URL), at most this many and this large. */
 export const ETAG_ENTRIES = 200;
 export const ETAG_TEXT_MAX = 512 * 1024;
-export function httpApi(o: { usage?: GithubUsage; setup?: Pick<GithubSetup, "current" | "invalidate"> | null; tokens?: TokenSource; accountToken?: (account: string | null) => Promise<string>; status?: () => Promise<string>; env?: NodeJS.ProcessEnv; request?: typeof fetch; base?: string; timeoutMs?: number; now?: () => number; log?: (line: string) => void } = {}): GithubApi & AccountReads & RestSend & OwnerToken {
-  const tokens = o.tokens ?? ghTokens();
-  const accountToken = o.accountToken ?? ghAccountToken();
+export function httpApi(o: { usage?: GithubUsage; setup?: Pick<GithubSetup, "current" | "invalidate"> | null; tokens?: TokenSource; accountToken?: (account: string | null) => Promise<string>; status?: () => Promise<string>; added?: () => AddedAccounts | null; env?: NodeJS.ProcessEnv; request?: typeof fetch; base?: string; timeoutMs?: number; now?: () => number; log?: (line: string) => void } = {}): GithubApi & AccountReads & RestSend & OwnerToken {
+  const tokens = o.tokens ?? ghTokens(process.env, ghRun, o.added);
+  const accountToken = o.accountToken ?? ghAccountToken(process.env, ghRun, o.added);
   const request = o.request ?? fetch;
   const now = o.now ?? Date.now;
   const base = (o.base ?? process.env.FOLLOW_UP_GITHUB_API ?? "https://api.github.com").replace(/\/$/, "");
@@ -206,18 +246,30 @@ export function httpApi(o: { usage?: GithubUsage; setup?: Pick<GithubSetup, "cur
       });
       accounts = { until: now() + 3_600_000, value }; void value.catch(() => { accounts = null; });
     }
-    return accounts.value;
+    // Follow-up's own come after the computer's. With a token set for Paseo, that token is the only login there is.
+    const list = await accounts.value, more = env.GH_TOKEN || env.GITHUB_TOKEN ? [] : o.added?.()?.list() ?? [];
+    return more.length ? [...list, ...more.filter(a => !list.includes(a))] : list;
   };
   // Owner reads by the signed-in accounts (ownerOrder): in production, and in a test that fakes gh's status; a test that
   // hands in its own tokens alone reads only them.
   const probe = !o.tokens || !!o.status;
-  const kept = new Map<string, string>();
-  const ownerKeys = async (owner: string, fresh = false): Promise<string[]> => {
-    const pin = fresh ? null : kept.get(owner); if (pin) return [`@${pin}`];
+  /** By repository. `ok`: this account has seen it, else none has. `probedAt`: when the others were last asked after a denial; `settledAt`: when a write last asked the ones before it. */
+  const kept = new Map<string, { account: string; ok: boolean; probedAt: number; settledAt: number }>();
+  /** The account last found for each owner: the first guess for a repository of theirs not read yet. */
+  const last = new Map<string, string>();
+  const bounded = <V>(map: Map<string, V>, key: string, value: V) => { map.delete(key); map.set(key, value); if (map.size > KEPT_MAX) map.delete(map.keys().next().value!); };
+  const keep = (repo: string, account: string, ok: boolean, probedAt = kept.get(repo.toLowerCase())?.probedAt ?? -Infinity, settledAt = -Infinity) => {
+    bounded(kept, repo.toLowerCase(), { account, ok, probedAt, settledAt });
+    if (ok) bounded(last, ownerOf(repo).toLowerCase(), account);
+  };
+  const ownerOf = (repo: string) => repo.split("/")[0];
+  /** The accounts that may read an owner, in order; null when one login decides (a token, a map line, a single account). A list gh didn't give reads as one login, and `write` fails on it. */
+  const candidates = async (owner: string, write = false): Promise<string[] | null> => {
     const unmapped = (tokens as Partial<{ unmapped(owner: string): Promise<boolean> }>).unmapped;
-    if (!probe || !unmapped || !await unmapped(owner).catch(() => false)) return [owner];
-    const list = await readAccounts().catch(() => [] as string[]);
-    return list.length < 2 ? [owner] : ownerOrder(owner, list).map(a => `@${a}`);
+    if (!probe || !unmapped || !await unmapped(owner).catch(() => false)) return null;
+    const list = await readAccounts().catch(error => { if (write) throw error; return [] as string[]; });
+    // One the computer has as well is the computer's.
+    return list.length < 2 ? null : ownerOrder(owner, list, o.added?.()?.list().filter(a => !known?.includes(a)));
   };
   const log = o.log ?? (line => console.warn(line));
   // Per token, since one account's token serves many owners: when GitHub says its budget is spent, no request goes out
@@ -301,58 +353,101 @@ export function httpApi(o: { usage?: GithubUsage; setup?: Pick<GithubSetup, "cur
       throw error;
     } finally { clearTimeout(timer); release(); }
   };
-  const ownerOf = (repo: string) => repo.split("/")[0];
-  /** One read for a repository's owner: with several candidate accounts, the first that can see it, kept for the owner. */
-  const reprobed = new Map<string, number>();
-  const ownerCall = async (repo: string, url: string, init: { method: string; body?: string }, raw = false): Promise<unknown> => {
+  /** One read for a repository: with several candidate accounts, the first that can see it, kept for the repository. */
+  const read = async (repo: string, url: string, init: { method: string; body?: string }, raw = false): Promise<unknown> => {
     const owner = ownerOf(repo);
-    const attempt = async (key: string) => {
-      try { const value = await call(key, repo, url, init, false, raw); return { ok: !deniedAnswer(value, raw), value }; } catch (error) { if (!deniedError(error)) throw error; return { ok: false, value: error as unknown }; }
+    const attempt = async (account: string) => {
+      try { const value = await call(`@${account}`, repo, url, init, false, raw); return { ok: !deniedAnswer(value, raw), value }; } catch (error) { if (!deniedError(error)) throw error; return { ok: false, value: error as unknown }; }
     };
-    const answer = (a: { ok: boolean; value: unknown }, denied: boolean) => { if (denied && a.value instanceof Error) throw a.value; return a.value; };
-    // The first account in order that can see the owner, kept for it; none: the first answer, nothing kept.
-    const probeFrom = async (keys: string[], skip: string | null) => {
-      let first: { ok: boolean; value: unknown } | null = null;
-      for (const key of keys) {
-        if (key === skip) continue;
-        const a = await attempt(key);
-        if (a.ok) { kept.set(owner, key.slice(1)); return a; }
-        first ??= a;
-      }
-      return first;
+    const answer = (a: { ok: boolean; value: unknown }) => { if (!a.ok && a.value instanceof Error) throw a.value; return a.value; };
+    // The first of them that can see the repository, kept for it; none: the first answer, nothing kept.
+    const first = async (accounts: string[]) => {
+      let denied: { ok: boolean; value: unknown } | null = null;
+      for (const account of accounts) { const a = await attempt(account); if (a.ok) { keep(repo, account, true); return a; } denied ??= a; }
+      return denied;
     };
-    const pin = kept.get(owner);
-    if (pin) {
-      const a = await attempt(`@${pin}`);
-      if (a.ok) return a.value;
-      // A pin heals (invariant 394): an account that lost access, or a pin made while every account was denied, is
-      // probed again in order, at most once per PIN_REPROBE_MS per owner, so a repository nobody can see costs one read.
-      if (now() - (reprobed.get(owner) ?? -Infinity) >= PIN_REPROBE_MS) {
-        reprobed.set(owner, now());
-        const keys = await ownerKeys(owner, true);
-        if (keys.length > 1) { const healed = await probeFrom(keys, `@${pin}`); if (healed?.ok) return healed.value; }
+    const known = kept.get(repo.toLowerCase());
+    if (known) {
+      const a = await attempt(known.account);
+      if (a.ok) { if (!known.ok) keep(repo, known.account, true); return a.value; }
+      // It heals (invariant 394): an account that lost access, or one kept while every account was denied, is followed by
+      // the others in order, at most once per PIN_REPROBE_MS, so a repository nobody can see costs one read.
+      if (now() - known.probedAt >= PIN_REPROBE_MS) {
+        known.probedAt = now();
+        const healed = await first((await candidates(owner) ?? []).filter(x => x !== known.account));
+        if (healed?.ok) return healed.value;
       }
-      return answer(a, true);
+      return answer(a);
     }
-    const keys = await ownerKeys(owner);
-    if (keys.length === 1) return call(keys[0], repo, url, init, false, raw);
-    const found = await probeFrom(keys, null);
-    if (found!.ok) return found!.value;
-    kept.set(owner, keys[0].slice(1)); reprobed.set(owner, now());
-    return answer(found!, true);
+    const order = await candidates(owner);
+    if (!order) return call(owner, repo, url, init, false, raw);
+    const guess = last.get(owner.toLowerCase());
+    const found = (await first(guess && order.includes(guess) ? [guess, ...order.filter(x => x !== guess)] : order))!;
+    if (!found.ok) keep(repo, order[0], false, now());
+    return answer(found);
   };
+  /** OwnerToken.settle, as a key of `token`. No request when one login decides, or the reads already found the first in order. */
+  const writer = async (repo: string): Promise<string> => {
+    const unsettled = (error: unknown) => new UnsettledError(`Couldn't check which GitHub account can see ${repo}: ${error instanceof Error ? error.message : String(error)}. Nothing was sent; try again.`);
+    const owner = ownerOf(repo), order = await candidates(owner, true).catch(error => { throw error instanceof GithubOffError ? error : unsettled(error); });
+    if (!order) return owner;
+    const known = kept.get(repo.toLowerCase()), at = known?.ok ? order.indexOf(known.account) : -1;
+    if (at === 0 || at > 0 && now() - known!.settledAt < PIN_REPROBE_MS) return `@${known!.account}`;
+    for (const account of at > 0 ? order.slice(0, at) : order) {
+      try { await call(`@${account}`, repo, `${base}/repos/${repo}`, { method: "GET" }); } catch (error) {
+        // Only GitHub's own no says an account can't see it; a limit, no network or a gh without an answer doesn't.
+        if (!deniedError(error) || error instanceof GithubAuthError && error.noToken) {
+          // Settled before: that answer stands while this account can't say (its spent limit would stop every write here), and the next write asks again.
+          if (at > 0 && known!.settledAt > -Infinity) return `@${known!.account}`;
+          throw unsettled(error);
+        }
+        continue;
+      }
+      keep(repo, account, true, undefined, now()); return `@${account}`;
+    }
+    if (at < 0) throw new UnsettledError(`None of the GitHub accounts signed in here can see ${repo}. Nothing was sent.`);
+    known!.settledAt = now(); return `@${known!.account}`;
+  };
+  /** A write goes out once, as the account that is settled: never tried again as another. */
+  const ask = async (repo: string, url: string, init: { method: string; body?: string }, write: boolean, raw = false) => write ? call(await writer(repo), repo, url, init, false, raw) : read(repo, url, init, raw);
+  const query = (text: string, variables: Record<string, unknown>) => ({ method: "POST", body: JSON.stringify({ query: text, variables }) });
   return {
-    graphql: async (repo, query, variables) => ownerCall(repo, `${base}/graphql`, { method: "POST", body: JSON.stringify({ query, variables }) }) as Promise<Node>,
-    rest: (repo, path) => ownerCall(repo, `${base}/${path.replace(/^\//, "")}`, { method: "GET" }),
+    graphql: async (repo, text, variables) => ask(repo, `${base}/graphql`, query(text, variables), /^\s*mutation\b/.test(text)) as Promise<Node>,
+    rest: (repo, path) => read(repo, `${base}/${path.replace(/^\//, "")}`, { method: "GET" }),
+    groups: repos => {
+      const by = new Map<string, string[]>();
+      for (const repo of repos) {
+        const k = kept.get(repo.toLowerCase()), guess = last.get(ownerOf(repo).toLowerCase()) ?? "";
+        // One no account was found for is asked about by itself when the others are due (`read` finds who sees it).
+        const key = !k ? `@${guess}` : k.ok ? `@${k.account}` : now() - k.probedAt >= PIN_REPROBE_MS ? repo : `@${guess || k.account}`;
+        by.set(key, [...by.get(key) ?? [], repo]);
+      }
+      return [...by.values()];
+    },
+    batch: async (repos, text) => {
+      const owner = ownerOf(repos[0]), url = `${base}/graphql`, order = repos.length > 1 ? await candidates(owner) : null;
+      if (!order) return read(repos[0], url, query(text, {})) as Promise<Node>;
+      const guess = last.get(owner.toLowerCase()), entry = kept.get(repos[0].toLowerCase());
+      const account = entry?.ok ? entry.account : guess && order.includes(guess) ? guess : order[0];
+      const missed = (repo: string) => { const k = kept.get(repo.toLowerCase()); if (!k || k.ok) keep(repo, account, false, -Infinity); };
+      let reply: Node;
+      try { reply = await call(`@${account}`, repos[0], url, query(text, {})) as Node; } catch (error) { if (deniedError(error)) repos.forEach(missed); throw error; }
+      repos.forEach((repo, i) => { const r = reply?.data?.[`r${i}`]; if (r === null) missed(repo); else if (r && !kept.get(repo.toLowerCase())?.ok) keep(repo, account, true); });
+      return reply;
+    },
     accounts: readAccounts,
-    forget: () => { cache.clear(); kept.clear(); reprobed.clear(); accounts = null; known = null; },
-    tokenFor: async repo => token((await ownerKeys(ownerOf(repo)))[0]),
+    forget: () => { cache.clear(); kept.clear(); last.clear(); accounts = null; known = null; },
+    tokenFor: async repo => token(await writer(repo)),
+    settle: async repo => { const key = await writer(repo); return key.startsWith("@") ? key.slice(1) : null; },
     restAs: (account, path) => call(`@${account ?? ""}`, `@${account ?? "active account"}`, `${base}/${path.replace(/^\//, "")}`, { method: "GET" }),
-    graphqlAs: async (account, query, variables) => call(`@${account ?? ""}`, `@${account ?? "active account"}`, `${base}/graphql`, { method: "POST", body: JSON.stringify({ query, variables }) }) as Promise<Node>,
-    send: (repo, method, path, body) => ownerCall(repo, `${base}/${path.replace(/^\//, "")}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }, true) as Promise<{ status: number; data: any }>,
+    graphqlAs: async (account, text, variables) => call(`@${account ?? ""}`, `@${account ?? "active account"}`, `${base}/graphql`, query(text, variables)) as Promise<Node>,
+    send: (repo, method, path, body) => ask(repo, `${base}/${path.replace(/^\//, "")}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }, method !== "GET", true) as Promise<{ status: number; data: any }>,
   };
 }
 
 let shared: (GithubApi & AccountReads & RestSend & OwnerToken) | null = null;
 /** The worker's one client: every read path shares its per-owner and per-account token cache. */
-export function githubApi(): GithubApi & AccountReads & RestSend & OwnerToken { return shared ??= httpApi({ setup: githubSetup() }); }
+export function githubApi(): GithubApi & AccountReads & RestSend & OwnerToken { return shared ??= httpApi({ setup: githubSetup(), added: () => added }); }
+let added: AddedAccounts | null = null;
+/** The worker says which accounts are Follow-up's own once it knows its data folder. */
+export function setAddedAccounts(accounts: AddedAccounts | null): void { added = accounts; }

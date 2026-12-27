@@ -51,7 +51,7 @@ test("an unmapped owner only one account can read is found by trying the account
   }
 });
 
-test("a kept account that loses access heals: the owner is probed again in order, at most once per PIN_REPROBE_MS", async () => {
+test("a kept account that loses access heals: the repository is probed again in order, at most once per PIN_REPROBE_MS", async () => {
   const run = gh({ login: "ivy-home" });
   let now = NOW; let readers = ["tok-ivy"]; const sent: string[] = [];
   const api = httpApi({
@@ -76,16 +76,16 @@ test("a kept account that loses access heals: the owner is probed again in order
   assert.deepEqual(sent, ["tok-oak", "tok-oak"], "then one read each until PIN_REPROBE_MS passes");
 });
 
-test("a gh CLI write acts as the account the repository's reads use, whichever gh account is active", async () => {
+test("a gh CLI write acts as the first account that can see the repository, whichever gh account is active", async () => {
   const sent: string[] = [];
   for (const login of ["ivy-home", "oak-work"]) {
     const run = gh({ login });
-    const api = httpApi({ tokens: ghTokens(ENV, run), accountToken: ghAccountToken(ENV, run), status: async () => STATUS, env: ENV });
+    const api = httpApi({ tokens: ghTokens(ENV, run), accountToken: ghAccountToken(ENV, run), status: async () => STATUS, env: ENV, base: "https://github.test", request: (async () => new Response("{}", { status: 200 })) as unknown as typeof fetch });
     const env = await ghWriteEnvironment("pine-labs/site", repo => api.tokenFor(repo), ENV);
     assert.equal(env.GH_REPO, "pine-labs/site");
     sent.push(env.GH_TOKEN!);
   }
-  assert.equal(sent[0], sent[1], "the write's token doesn't follow the active account");
+  assert.deepEqual(sent, ["tok-ivy", "tok-ivy"], "the write's token doesn't follow the active account");
 });
 
 test("a gh auth status that lists no account is not an answer: the last list stands, nothing falls to the active account", async () => {

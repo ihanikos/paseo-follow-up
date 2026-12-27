@@ -22,7 +22,7 @@ export default {
  * PATH. Writes settings-tabs.json; any failed check fails the run.
  */
 /**
- * Settings → Morning brief (docs/morning-brief.md#settings), every state, desktop and phone, light and dark: the
+ * Settings → Connections (docs/morning-brief.md#settings), every state, desktop and phone, light and dark: the
  * Sources card (all read; one failed with Retry, one waiting for a sign-in, mail off until turned on), every plan state
  * (found, the channel picker open, not found, a failed search, a pasted link, off, nothing picked) and the Linear queue
  * section. The fake mcpproxy's servers are fictional and found by their tools (sources-fixture.json changes their state). Fictional only: alice, #planning, made-up artifact links. The chat search is the fake mcpproxy's
@@ -35,7 +35,7 @@ export default {
  * reason line naming Compass. The fake mcpproxy's chat has a history read; the fake claude makes two notes quoting her.
  */
 async function compassShots({ shoot, call, home, seeded }) {
-  const { DESKTOP, PHONE, WORKSPACES, actPlanned, openChat, openHome, openSettingsAt } = kit;
+  const { DESKTOP, PHONE, WORKSPACES, actPlanned, openChat, openHome, openSettingsAt, openSettingsRow } = kit;
   await fs.writeFile(join(home, "sources-fixture.json"), JSON.stringify({ compass: true }));
   await kit.sourcesOn(call, home);
   await call("follow.brief-sources", { check: true });
@@ -45,7 +45,7 @@ async function compassShots({ shoot, call, home, seeded }) {
       await shoot(`compass-${name}-${device}-${theme}`, viewport, theme, async page => {
         await page.setViewportSize(viewport);
         await openSettingsAt(page, "brief", viewport);
-        const head = page.getByText("What sets your priorities", { exact: true }).first();
+        const head = page.getByText("Connected", { exact: true }).first();
         await head.waitFor();
         await head.evaluate(e => e.scrollIntoView({ block: "start" }));
         await drive?.(page);
@@ -59,7 +59,7 @@ async function compassShots({ shoot, call, home, seeded }) {
       });
     }
   };
-  await states("empty", page => page.getByText("Nobody sets your priorities here yet").first().waitFor());
+  await states("empty", page => page.getByText(/^Checked /).first().waitFor());
   await call("follow.set-compass", { source: { label: "Dana · product", who: { kind: "person", person: { id: "UDANA00001", name: "dana" } }, places: [{ kind: "conversation", sub: "dm", id: "UDANA00001", name: "dana" }],
     roles: ["priorities", "plan"], instructions: "P0 means today, P1 this week. A demo date is a deadline. Ignore hiring talk." } });
   await call("follow.set-compass", { instructions: "'The retry work' is APP-142. Customer asks wait for the plan unless they name a date.", glossary: [{ words: "the retry work", means: { issue: "APP-142" } }] });
@@ -72,19 +72,19 @@ async function compassShots({ shoot, call, home, seeded }) {
   await fs.writeFile(file, JSON.stringify(held));
   await states("held", page => page.getByText(/It continues at about/).first().waitFor({ timeout: 30_000 }));
   await fs.writeFile(file, read);
-  await states("notes", async page => { await page.getByRole("button", { name: /Show Dana · product's notes/ }).first().click(); await page.getByText(/Until /).first().waitFor(); });
-  await states("editor", async page => { await page.getByRole("button", { name: /Show Dana · product's notes/ }).first().click(); await page.getByRole("button", { name: "Edit Dana · product" }).first().click(); await page.getByText("How to read this", { exact: true }).first().waitFor(); });
-  await states("add", async page => { await page.getByRole("button", { name: "Add a source" }).first().click(); await page.getByText("Start from", { exact: true }).first().waitFor(); }, { phoneOnly: true });
+  await states("notes", async page => { await openSettingsRow(page, "Dana · product"); await page.getByText(/Until /).first().waitFor(); });
+  await states("editor", async page => { await openSettingsRow(page, "Dana · product"); await page.getByRole("button", { name: "Edit Dana · product" }).first().click(); await page.getByText("How to read this", { exact: true }).first().waitFor(); });
+  await states("add", async page => { await page.getByRole("button", { name: "Add it myself" }).first().click(); await page.getByText("Start from", { exact: true }).first().waitFor(); }, { phoneOnly: true });
   // One place for priority inputs: the built-in inputs follow the sources in the same list, each with its role; the
   // Linear queue's states open behind its chevron.
   await states("inputs", async page => {
-    const row = page.getByText("Your Linear queue", { exact: true }).first();
+    const row = page.getByText("Linear", { exact: true }).first();
     await row.waitFor({ timeout: 20_000 });
-    await page.getByRole("button", { name: /Show Your Linear queue's setting/ }).first().click();
-    await page.getByText("Counts as the queue", { exact: true }).first().waitFor();
+    await openSettingsRow(page, "Linear");
+    await page.getByText("Issues that count", { exact: true }).first().waitFor();
     await row.evaluate(e => e.scrollIntoView({ block: "start" }));
   });
-  await states("when", async page => { const h = page.getByText("When", { exact: true }).first(); await h.waitFor(); await h.evaluate(e => e.scrollIntoView({ block: "start" })); });
+  await states("when", async page => { const h = page.getByText("What decides your order", { exact: true }).first(); await h.waitFor(); await h.evaluate(e => e.scrollIntoView({ block: "start" })); });
   await call("follow.set-agent-setting", { role: "about", entry: { provider: "gemini", model: null } });
   await states("blocked", page => page.getByText(/Reading your sources is paused on Gemini/).first().waitFor());
   await call("follow.set-agent-setting", { role: "about", entry: kit.SUMMARIES_ON_CLAUDE });

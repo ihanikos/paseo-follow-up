@@ -64,7 +64,7 @@ test("a-gear-lands-on-its-settings: the page's gear opens its own settings, per 
   for (const id of Object.values(PRS_SETTINGS)) assert.ok(SETTINGS_INDEX.some(e => e.id === id), `${id} is in the settings index`);
   const src = await readFile(join(root, "index.client.tsx"), "utf8");
   const prs = src.slice(src.indexOf("const PrsScreen"), src.indexOf("const Prs = "));
-  assert.ok(!/openSettings: \(\) => openSettings\("following"\)/.test(prs), "never Following's top");
+  assert.ok(!/openSettings: \(\) => openSettings\("agents"\)/.test(prs), "never another page's top");
   assert.match(prs, /openSettingAt\(PRS_SETTINGS\.stats/);
   assert.match(prs, /view === "stats" \? PRS_SETTINGS\.stats : PRS_SETTINGS\.list/);
   const { openSettingAt, pendingFor } = await import("../client/settings-reveal");

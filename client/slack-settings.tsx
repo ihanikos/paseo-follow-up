@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
-import { Icon, SettingsCard, SettingsSection, copyText } from "@getpaseo/plugin/client/ui";
+import { Icon, copyText } from "@getpaseo/plugin/client/ui";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLineRpc } from "./fleet";
 import { useLineHosts, type LineHost } from "./assistant-host";
@@ -9,7 +9,9 @@ import { Text } from "./text";
 import { Field } from "./field";
 import { FoldButton, openFold, useFold } from "./fold";
 import { Button, SubmitScope, errorText, text, type Theme } from "./kit";
-import { FeatureBody, FeatureSwitch, useFeature } from "./features";
+import { FeatureSwitch, useFeature } from "./features";
+import { BRAND_ICONS } from "./brand-icons";
+import { OpenRow, SubBody } from "./settings-rows";
 import { useText } from "./i18n";
 import { Spinner } from "./motion";
 import { readable, withAlpha } from "./theme";
@@ -23,6 +25,12 @@ import { FollowUpTile } from "./setup-dialog";
 import { inTurn } from "./in-turn";
 
 const SLACK = "slack-status";
+/** Why the last read failed, or null. Kept while Retry runs: a query with nothing read yet looks unread again then, and its row would go. */
+export function useReadFailure(q: { error: unknown; data: unknown; errorUpdateCount: number }): string | null {
+  const last = useRef("");
+  if (q.error) last.current = errorText(q.error);
+  return q.error || !q.data && q.errorUpdateCount ? last.current : null;
+}
 /** A line's status in the cache: with several hosts, each its own. */
 export const lineKey = (line: string, host: LineHost | null) => ["follow-up", line, ...(host ? [host.hostId] : [])];
 /** While something is about to change by itself (connecting, waiting for the code), and while the line retries. */
@@ -53,20 +61,24 @@ export function slackStatusLine(s: SlackStatus | null | undefined, tr: Tr): stri
 }
 
 /**
- * Settings → Agents → Slack (docs/channels.md#slack): the line's one switch, off by default (invariant 1110). On, it is
- * three steps on one card (create the app, paste its two tokens, send it a code), then one line with everything else
- * under Details. Off: nothing is read. The manifest, the links and the words for Slack's errors come with the status, so
+ * Settings → Connections → Slack (docs/channels.md#slack): one row. Inside it the line's one switch, off by default
+ * (invariant 1110): on, three steps (create the app, paste its two tokens, send it a code), then the chat with everything
+ * else under Details; and what Follow-up reads in Slack (`reads`), with a switch of its own. Off: nothing is read. The manifest, the links and the words for Slack's errors come with the status, so
  * none ships in the client.
  */
-export function SlackSettings({ theme, compact }: { theme: Theme; compact: boolean }) {
+export function SlackSettings({ reads = null, ...p }: { theme: Theme; compact: boolean; place: Place; /** What Follow-up reads in Slack, drawn inside the same row: the page's (client/connections.tsx). */ reads?: SlackReads }) {
   const hosts = useLineHosts();
-  return <>{(hosts ?? [null]).map((host, i) => <SlackCard key={i ? host!.hostId : "line"} theme={theme} compact={compact} host={host} lead={i ? hosts![0]! : null} />)}</>;
+  return <>{(hosts ?? [null]).map((host, i) => <SlackCard key={i ? host!.hostId : "line"} {...p} host={host} lead={i ? hosts![0]! : null} reads={i ? null : reads} />)}</>;
 }
+/** Where a service's row is drawn: under Connected once it works, under Add until then. */
+export type Place = "connected" | "add";
+export type SlackReads = { on: boolean; line: string | null; bad: boolean; rows: ReactNode } | null;
 
 /** The line on one host. `host`: null with one host; `lead`: the Assistant's host, on the card of a line another host still has (drawn only while its switch is on). */
-function SlackCard({ theme, compact, host, lead }: { theme: Theme; compact: boolean; host: LineHost | null; lead: LineHost | null }) {
+function SlackCard({ theme, compact, place, host, lead, reads }: { theme: Theme; compact: boolean; place: Place; host: LineHost | null; lead: LineHost | null; reads: SlackReads }) {
   const tr = useText(); const c = theme.colors; const t = text(c, compact);
-  const on = useFeature("slack", host).on, KEY = lineKey(SLACK, host);
+  const feature = useFeature("slack", host);
+  const on = feature.on, KEY = lineKey(SLACK, host);
   const read = useLineRpc(slackStatusRpc, host); const act = useLineRpc(slackActRpc, host);
   const cache = useQueryClient();
   const status = useQuery({
@@ -79,7 +91,7 @@ function SlackCard({ theme, compact, host, lead }: { theme: Theme; compact: bool
       return s.transport.state === "backoff" || s.aacVoice === null ? POLL_MS : false;
     },
   });
-  const s = status.data ?? null;
+  const s = status.data ?? null, why = useReadFailure(status);
   const change = useMutation({
     mutationFn: (input: Parameters<typeof act>[0]) => act(input),
     onSuccess: next => cache.setQueryData(KEY, next),
@@ -89,7 +101,6 @@ function SlackCard({ theme, compact, host, lead }: { theme: Theme; compact: bool
   const started = !!s && slackAppMade(s.tokens);
   const details = useFold(lead ? `slack-details:${host!.hostId}` : "slack-details", false);
   const asked = useFold(APP_ASKED, false).open;
-  const pad = { paddingHorizontal: compact ? 16 : 14, paddingVertical: 12, gap: 8 } as const;
   const kit: Kit = { theme, compact, t, tr, host };
   const tokens = s && <TokenBoxes kit={kit} s={s} broken={refused} />;
   const lost = s && !refused ? undelivered(s) : null;
@@ -98,46 +109,55 @@ function SlackCard({ theme, compact, host, lead }: { theme: Theme; compact: bool
     <Text style={[mono(c.foreground), { flex: 1, minWidth: 0 }]} selectable numberOfLines={lines}>{value}</Text>
     <Button theme={theme} compact={compact} title={tr("slack.setup.copy")} onPress={() => copy(tr, value)} testID={testID} />
   </View>;
-  const tone = refused ? c.statusDanger : s?.transport.state === "connected" && !lost ? c.statusSuccess : s?.transport.failures || lost ? c.statusWarning : c.foregroundMuted;
 
   if (lead && !on) return null;
-  if (host && !host.rpc) return <SettingsSection title={tr("slack.section")}><LineOn kit={kit} host={host} app={tr("slack.section")} /></SettingsSection>;
-  return <SettingsSection title={lead ? tr("telegram.host.title", { app: tr("slack.section"), host: host!.label }) : tr("slack.section")}>
-    {host && !lead && <LineOn kit={kit} host={host} app={tr("slack.section")} />}
-    <FeatureSwitch id="slack" host={host} />
-    <FeatureBody id="slack" host={host}>
-      {status.error && <SettingsCard><View style={pad}><Text style={[t.label, { color: readable(c.statusDanger, c) }]}>{tr("slack.readFailed", { why: errorText(status.error) })}</Text></View></SettingsCard>}
-      {s && !s.connected && !lead && <SettingsCard testID="slack-steps">
+  const name = tr("slack.section"), offline = !!host && !host.rpc;
+  // Under Add until it answers someone, or its messages are read: the steps never move away while they are followed.
+  const works = !!lead || !!reads?.on || !!s?.connected && (!!s.user || refused);
+  // Before its first read, or its switch's, it is in neither, so it never stands under Add and then moves away from under a press.
+  if (works !== (place === "connected") || !works && !offline && (on || feature.unread) && status.isPending && why === null) return null;
+  const id = lead ? `brief.slack:${host!.hostId}` : "brief.slack";
+  const failed = on && !offline && why !== null;
+  // Connected and answering nobody yet: one step is left, so never a green dot.
+  const unfinished = place === "add" && on && !!s?.connected;
+  const said = [on && s?.connected ? slackStatusLine(s, tr) : null, unfinished && s.transport.state === "connected" && tr("settings.connections.oneStepLeft"), reads?.line].filter(Boolean).join(" · ");
+  const spinning = !!s?.connected && !refused && !s.transport.failures && s.transport.state !== "connected";
+  // With messages to read there too, the row opens on its two choices and turns neither on.
+  const setUp = () => { openFold(id); if (!on && !reads) feature.set(true); };
+  return <OpenRow theme={theme} compact={compact} id={id} testID="slack-row" title={lead ? tr("telegram.host.title", { app: name, host: host!.label }) : name}
+    mark={<Icon icon={BRAND_ICONS.slack} size={15} color={c.foreground} />} line={offline ? tr("telegram.host.offline", { app: name, host: host!.label }) : failed ? tr("slack.readFailed", { why: why! }) : said || tr("settings.connections.slackGives")}
+    tone={offline || failed ? "warn" : !said ? null : refused || reads?.bad || lost || s?.transport.failures ? "warn" : spinning || unfinished ? null : "ok"}
+    controls={failed ? <Button theme={theme} compact={compact} title={tr("telegram.setup.retry")} loading={status.isFetching} onPress={() => void status.refetch()} testID="slack-retry" /> : spinning && <Spinner color={c.foregroundMuted} size={14} label={slackStatusLine(s, tr)} />}
+    opener={place === "add" && !offline && !failed && <Button theme={theme} compact={compact} title={tr("telegram.startAction")} accessibilityLabel={`${tr("telegram.startAction")}: ${name}`} loading={feature.busy} onPress={setUp} testID="slack-set-up" />}>
+    {host && !lead && !offline && <SubBody theme={theme} compact={compact}><LineOn kit={kit} host={host} app={name} /></SubBody>}
+    {!offline && <FeatureSwitch id="slack" host={host} label={tr("settings.connections.slackLine")} look={{ theme, compact }} />}
+    {on && !offline && <>
+      {s && !s.connected && !lead && <View testID="slack-steps">
         <Step kit={kit} n={1} title={tr(started ? "slack.setup.created" : "slack.setup.title")} hint={started ? null : tr("slack.setup.createHint")} state={started ? "done" : "now"}>
           {!started && s.setup && <CreateApp kit={kit} setup={s.setup} act={act} />}
           {(started || asked) && <AppIcon kit={kit} pages={s.tokens.pages} />}
         </Step>
         <Step kit={kit} n={2} title={tr("slack.setup.tokens")} hint={tr("slack.setup.tokensHint")} state="now">{tokens}</Step>
         <Step kit={kit} n={3} title={tr("slack.setup.you")} hint={tr("slack.setup.youLater")} state="later" />
-      </SettingsCard>}
-      {s?.connected && <SettingsCard testID="slack-connected">
-        {lead && <Elsewhere kit={kit} lead={lead} host={host!} line={SLACK} app={tr("slack.section")} busy={change.isPending} disconnect={() => change.mutate({ action: "disconnect" })} />}
-        <View style={[pad, { flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center" }]}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: compact ? undefined : 1, minWidth: 0 }}>
-            {!refused && !s.transport.failures && s.transport.state !== "connected" ? <Spinner color={c.foregroundMuted} size={14} label={slackStatusLine(s, tr)} />
-              : <Icon name={refused || lost || s.transport.failures ? "TriangleAlert" : "CircleCheck"} size={16} color={readable(tone, c)} />}
-            <Text style={[t.label, { flexShrink: 1 }]} testID="slack-status">{slackStatusLine(s, tr)}</Text>
-          </View>
-          {s.user && s.dmUrl && !refused && <Button theme={theme} compact={compact} icon="ExternalLink" title={tr("slack.openDm")} onPress={() => openLinkQuietly(s.dmUrl!)} testID="slack-open-dm" />}
-        </View>
-        {lost && <View style={pad} testID="slack-undelivered">
+      </View>}
+      {s?.connected && <View testID="slack-connected">
+        {lead && <Elsewhere kit={kit} lead={lead} host={host!} line={SLACK} app={name} busy={change.isPending} disconnect={() => change.mutate({ action: "disconnect" })} />}
+        {lost && <SubBody theme={theme} compact={compact} testID="slack-undelivered">
           <Text accessibilityRole="alert" style={[t.meta, { color: readable(c.statusWarning, c) }]}>{lost.problem}{lost.fix ? ` ${lost.fix}` : ""}</Text>
           {lost.fix && tokens}
-        </View>}
-        {refused ? <View style={pad}>{tokens}</View>
+        </SubBody>}
+        {refused ? <SubBody theme={theme} compact={compact}>{tokens}</SubBody>
           : (!s.user || s.code) && <Step kit={kit} n={null} title={tr("slack.setup.you")} hint={null} state="now"><SayHello kit={kit} s={s} busy={change.isPending} change={change.mutate} /></Step>}
-        {!s.user && !refused && <View style={pad}><AppIcon kit={kit} pages={s.tokens.pages} /></View>}
-        {!!s.user && <View style={{ borderTopWidth: 1, borderTopColor: c.border }}>
-          <FoldButton open={details.open} onToggle={details.toggle} label={tr("slack.details")} theme={theme} chevron="lead"
-            style={(hovered, pressed) => ({ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 48 : 36, paddingHorizontal: pad.paddingHorizontal, backgroundColor: pressed || hovered ? c.surface2 : "transparent" })}>
-            <Text style={t.meta}>{tr("slack.details")}</Text>
-          </FoldButton>
-          {details.open && <View style={[pad, { gap: 14 }]}>
+        {!s.user && !refused && <SubBody theme={theme} compact={compact}><AppIcon kit={kit} pages={s.tokens.pages} /></SubBody>}
+        {!!s.user && <SubBody theme={theme} compact={compact}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+            {s.dmUrl && !refused && <Button theme={theme} compact={compact} icon="ExternalLink" title={tr("slack.openDm")} onPress={() => openLinkQuietly(s.dmUrl!)} testID="slack-open-dm" />}
+            <FoldButton open={details.open} onToggle={details.toggle} label={tr("slack.details")} theme={theme} chevron="lead"
+              style={() => ({ flexDirection: "row", alignItems: "center", gap: 6, minHeight: compact ? 44 : 32 })}>
+              <Text style={t.meta}>{tr("slack.details")}</Text>
+            </FoldButton>
+          </View>
+          {details.open && <View style={{ gap: 14 }}>
             {(!!s.dropped || s.aacVoice === "needs-ffmpeg") && <View style={{ gap: 4 }}>
               {!!s.dropped && <Text style={t.meta}>{tr("slack.status.dropped", { count: s.dropped })}</Text>}
               {s.aacVoice === "needs-ffmpeg" && <Text style={[t.meta, { color: readable(c.statusWarning, c) }]} testID="slack-aac-voice">{tr("slack.status.aacNeedsFfmpeg")}</Text>}
@@ -162,27 +182,28 @@ function SlackCard({ theme, compact, host, lead }: { theme: Theme; compact: bool
               <Text style={[t.meta, { flex: 1, minWidth: 0 }]}>{tr("slack.disconnectHint")}</Text>
             </View>
           </View>}
-        </View>}
-      </SettingsCard>}
-    </FeatureBody>
-  </SettingsSection>;
+        </SubBody>}
+      </View>}
+    </>}
+    {reads?.rows}
+  </OpenRow>;
 }
 
 export type Kit = { theme: Theme; compact: boolean; t: ReturnType<typeof text>; tr: Tr; /** The host the card is about; null with one host. */ host: LineHost | null };
 
-/** Under the heading, which host the section sets up. While that host can't be reached it is all there is: no box to paste into. The heading keeps its plain name, which Settings search looks for. */
+/** Which host the row sets up. While that host can't be reached the row says so instead: no box to paste into. Its title stays plain, which Settings search looks for. */
 export function LineOn({ kit: { t, tr }, host, app }: { kit: Kit; host: LineHost; app: string }) {
-  return <Text style={[t.meta, { paddingHorizontal: 4 }]} testID="line-on">{tr(host.rpc ? "telegram.host.on" : "telegram.host.offline", { app, host: host.label })}</Text>;
+  return <Text style={t.meta} testID="line-on">{tr("telegram.host.on", { app, host: host.label })}</Text>;
 }
 
 /** On a line another host still has: the Assistant is on `lead` now, and once a line is connected there, Disconnect for this one. */
 export function Elsewhere({ kit: { theme, compact, t, tr }, lead, host, line, app, busy, disconnect }: { kit: Kit; lead: LineHost; host: LineHost; line: string; app: string; busy: boolean; disconnect: () => void }) {
   // What the card above read; it draws first.
   const there = !!(useQuery({ queryKey: lineKey(line, lead), queryFn: skipToken }).data as { connected?: boolean } | undefined)?.connected;
-  return <View style={{ gap: 8, paddingHorizontal: compact ? 16 : 14, paddingVertical: 12 }} testID="line-elsewhere">
+  return <SubBody theme={theme} compact={compact} testID="line-elsewhere">
     <Text style={t.meta}>{tr(there ? "telegram.host.moved" : "telegram.host.move", { app, host: lead.label })}</Text>
     {there && <View style={{ flexDirection: "row" }}><Button theme={theme} compact={compact} title={tr("telegram.host.disconnect", { host: host.label })} loading={busy} onPress={disconnect} testID="line-disconnect-there" /></View>}
-  </View>;
+  </SubBody>;
 }
 const mono = (color: string) => ({ fontFamily: "monospace", fontSize: 12, lineHeight: 16, color }) as const;
 export const copy = (tr: Tr, value: string, done?: () => void) => { void copyText(value).then(() => { notice(tr("slack.setup.copied")); done?.(); }, () => notice(tr("slack.setup.copyFailed"))); };
@@ -191,7 +212,7 @@ export const fieldStyle = ({ theme: { colors: c }, compact }: Kit) => ({ flex: 1
 /** One setup step: its number (a tick once done), its title and what to do. A later step is only its two lines. */
 export function Step({ kit: { theme, compact, t }, n, title, hint, state, children }: { kit: Kit; n: number | null; title: string; hint: string | null; state: "done" | "now" | "later"; children?: ReactNode }) {
   const c = theme.colors;
-  return <View style={{ flexDirection: "row", gap: 10, paddingHorizontal: compact ? 16 : 14, paddingVertical: 14, borderTopWidth: n === 1 ? 0 : 1, borderTopColor: c.border, opacity: state === "later" ? 0.6 : 1 }}>
+  return <View style={{ flexDirection: "row", gap: 10, paddingLeft: compact ? 22 : 56, paddingRight: compact ? 14 : 16, paddingVertical: 14, borderTopWidth: 1, borderTopColor: c.border, opacity: state === "later" ? 0.6 : 1 }}>
     {n !== null && <View style={{ width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: c.surface2 }}>
       {state === "done" ? <Icon name="Check" size={13} color={readable(c.statusSuccess, c)} /> : <Text style={[t.meta, { color: c.foreground, fontWeight: "600" }]}>{n}</Text>}
     </View>}

@@ -15,7 +15,7 @@ export default {
 
 /**
  * Reports to a workspace (`--only report-local`, invariants 470 and 471, docs/report-issue.md#reports-to-a-workspace),
- * light and dark. Settings → General → Developer on GitHub issues, on a workspace and on one no longer followed (1440
+ * light and dark. Settings → General → Help on GitHub issues, on a workspace and on one no longer followed (1440
  * and 390x844); a report the reporting agent's `report_issue` delivers (`follow.agent-act`, as the agent tool runs it)
  * arriving as the destination's "Private bug report: …" task, with its message waiting for Send (Auto-send off), in the
  * side panel beside the chat, on a phone and on Home at 1440; the agent's tool result in its chat and the delivered
@@ -72,6 +72,7 @@ async function reportLocalShots({ shoot: shootAny, call, seeded, cli }) {
   };
   const developer = async (page, size, hint) => {
     await page.setViewportSize(size); await openSettingsAt(page, "general", size);
+    await kit.openSettingsFold(page, /^(Keep my reports on this computer|Reports go to )|isn.t followed any more/);
     const label = vis(page, "Send Follow-up reports to");
     await label.waitFor({ timeout: 60_000 });
     await vis(page, hint, false).waitFor({ timeout: 30_000 });
@@ -86,10 +87,10 @@ async function reportLocalShots({ shoot: shootAny, call, seeded, cli }) {
   };
   const SENDS = `sends it to ${destSpec.title} as a private task`;
   const CHIP = "The report includes everything about this workspace, titles and text too.";
-  // 1. Settings → General → Developer: GitHub issues (the default), then the workspace (set as an agent would).
+  // 1. Settings → General → Help: GitHub issues (the default), then the workspace (set as an agent would).
   await settings("github", "Reports become public issues");
   await actPlanned(call, reporter.agentId, "set_report_destination", { workspaceId: dest.workspaceId });
-  // Help's Report an issue hint says where reports go; the Developer card beside it names the workspace.
+  // Help's Report an issue hint says where reports go; the row under it names the workspace.
   await settings("workspace", "Each report becomes a private task", [[SENDS], ["Send Follow-up reports to", "Each report becomes a private task", destSpec.title]]);
 
   // 2. The reporting agent's report_issue, delivered: its turn calls the tool through follow.agent-act, then shows the

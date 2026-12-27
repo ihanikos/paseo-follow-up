@@ -1,6 +1,6 @@
 133. **Auto-send runs a few turns at a time** (`auto-send-runs-a-few-turns-at-a-time`). At most `maxAutoSends` turns
    that Auto-send started run at once across every workspace (default `DEFAULT_MAX_AUTO_SENDS` = 2, 1-10 in Settings →
-   Following → Advanced, `set_follow_settings maxAutoSends`), loaded agents or not, so waking many agents never floods Paseo. A
+   Agents, in its fold, `set_follow_settings maxAutoSends`), loaded agents or not, so waking many agents never floods Paseo. A
    turn counts from its dispatch (`Batch.automatic`) only while Follow-up's queue still moves it (queued, sending,
    or uncertain while it reconciles the chat) and, once out, until its batch is acknowledged or the main agent's turn
    ends (`autoTurnRunning`, `shared/send-decision.ts`). A repair with the PR's own agent (invariant 1225) counts until it settles. A batch that waits on the developer (a failed send's "check the

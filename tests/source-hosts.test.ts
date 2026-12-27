@@ -269,7 +269,7 @@ test("viewing never spends: opening Sources settings lists servers with their CL
   brief = testStore(MorningBriefStore, h.dir);
   const sources = new BriefSources({ store: brief, tools: h.tools, deviceZone: () => "UTC", ranker: async () => ({ lastRunAt: null, health: {}, errors: {} }), sweep: async () => null, githubAccounts: async () => ["alice"], probe: async () => {} });
 
-  // The briefSourcesRpc as Settings -> Compass opens it, twice: the servers come from `claude mcp list`, no turn runs.
+  // The briefSourcesRpc as Settings -> Connections opens it, twice: the servers come from `claude mcp list`, no turn runs.
   await sources.view({ check: true }); await sources.settled();
   const v = await sources.view({ check: true }); await sources.settled();
   assert.equal(h.reader.turns, 0, "opening the settings made a model call");
@@ -400,6 +400,12 @@ test("two servers Claude Code gives the same tool names: neither is read, so no 
   for (const [server, tool] of [["a.b", "list_notes"], ["a_b", "list_notes"], ["acme", "notes__list"]]) await assert.rejects(read(server, tool), /another server's tool/, `${server} ${tool}`);
   assert.equal(turns, 0);
   await assert.rejects(read("acme", "list_notes"), /a read ran/, "a name only one server has is read");
+  // Settings says it beforehand, on both rows and on no other, and no turn is spent listing them.
+  const rows = new Map((await reader.upstreams()).map(u => [u.name, u]));
+  assert.equal(rows.get("a.b")!.summary, 'Claude Code can\'t tell "a.b" from "a_b", so Follow-up reads neither. Rename one of them there.');
+  assert.equal(rows.get("a_b")!.summary, 'Claude Code can\'t tell "a_b" from "a.b", so Follow-up reads neither. Rename one of them there.');
+  assert.deepEqual(upstreamHealth(rows.get("a.b")), { health: "off", detail: rows.get("a.b")!.summary }, "the row's own words, not Claude Code's waiting line");
+  for (const name of ["acme", "acme__notes"]) assert.doesNotMatch(rows.get(name)!.summary ?? "", /can't tell/);
 });
 
 test("a server whose own name holds a colon is read as itself, never as the part before it", async () => {

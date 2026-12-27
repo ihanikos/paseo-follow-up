@@ -1,4 +1,4 @@
-import { FEATURES, featureById, featureOfGate, featureOn, featureStates, type FeatureId, type FeatureState } from "../shared/features.mjs";
+import { FEATURES, featureById, featureOfGate, featureOn, featureParts, featureStates, type FeatureId, type FeatureState } from "../shared/features.mjs";
 
 /**
  * The worker's side of the feature registry (shared/features.mjs, invariant 242 one-switch-per-big-feature): every
@@ -18,6 +18,7 @@ export type FeatureDeps = {
 
 export class FeatureSwitches {
   private readonly listeners = new Set<(id: FeatureId, on: boolean) => void>();
+  private tail: Promise<unknown> = Promise.resolve();
   constructor(private readonly d: FeatureDeps) {}
 
   private async values(store: "display" | "agents"): Promise<Record<string, unknown> | null> {
@@ -55,15 +56,33 @@ export class FeatureSwitches {
     return featureStates({ display, agents, install });
   }
 
-  /** Turns one feature on or off, in its own store; settings and records are never touched. */
-  async set(id: FeatureId, on: boolean): Promise<FeatureState[]> {
-    const f = featureById(id);
-    if (!f) throw new Error(`No feature ${id}. Features: ${FEATURES.map(x => x.id).join(", ")}.`);
-    if (f.store === "agents") await this.d.writeAgents(f.field, on); else await this.d.writeDisplay(f.field, on);
-    for (const l of this.listeners) { try { l(id, on); } catch { /* a listener never fails the write */ } }
-    return this.states();
+  /** One change at a time, from its check to its listeners, so two that overlap never leave a listener on an old state. */
+  private inTurn<T>(work: () => Promise<T>): Promise<T> { const run = this.tail.then(work); this.tail = run.catch(() => undefined); return run; }
+
+  /** Each of these features' state as it reads now, to every listener. */
+  private tell(ids: readonly FeatureId[], states: FeatureState[]): void {
+    for (const id of ids) { const on = states.find(s => s.id === id)!.on; for (const l of this.listeners) { try { l(id, on); } catch { /* a listener never fails the write */ } } }
   }
 
-  /** Called after each switch this worker writes (a Display write from elsewhere arrives on the Display feed). */
+  /** Turns one feature on or off, in its own store; settings and records are never touched. */
+  set(id: FeatureId, on: boolean): Promise<FeatureState[]> { return this.inTurn(() => this.write(id, on)); }
+
+  /** A store's switches written past `set` (another host's settings, by sync): its features' listeners hear what is on now. */
+  reread(store: "display" | "agents"): Promise<void> {
+    return this.inTurn(async () => this.tell(FEATURES.filter(f => f.store === store).map(f => f.id), await this.states()));
+  }
+
+  private async write(id: FeatureId, on: boolean): Promise<FeatureState[]> {
+    const f = featureById(id);
+    if (!f) throw new Error(`No feature ${id}. Features: ${FEATURES.map(x => x.id).join(", ")}.`);
+    // On inside a switch that is off would read as done and change nothing.
+    if (on && f.part && !await this.on(f.part)) throw new Error(`${f.label} is part of ${featureById(f.part)!.label}, which is off. Turn on ${f.part} first.`);
+    if (f.store === "agents") await this.d.writeAgents(f.field, on); else await this.d.writeDisplay(f.field, on);
+    const states = await this.states();
+    this.tell([id, ...featureParts(id).map(p => p.id)], states);
+    return states;
+  }
+
+  /** Called after each switch this worker writes, or `reread` finds, with its state now (a Display write from elsewhere arrives on the Display feed). */
   onSet(listener: (id: FeatureId, on: boolean) => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
 }

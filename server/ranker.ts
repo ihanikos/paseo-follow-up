@@ -127,10 +127,10 @@ export const planArgs = (input: RunInput) => {
 /** The Artifact tool needs CLAUDE_CODE_ARTIFACT=1, and Claude Code drops it when nonessential traffic is off. */
 export const PLAN_ENV = { CLAUDE_CODE_ARTIFACT: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "" };
 
-/** Moved to shared/morning-brief.ts (Settings -> Morning brief owns the plan link); kept here for older imports. */
+/** Moved to shared/morning-brief.ts (Settings -> Connections owns the plan link); kept here for older imports. */
 export { canonicalArtifactUrl };
 
-/** A source the developer turned off in Settings -> Morning brief: the ranker reads it as "off", not failed. */
+/** A source the developer turned off in Settings -> Connections: the ranker reads it as "off", not failed. */
 export class SourceOffError extends Error { constructor(label: string) { super(`${label} is off in the brief.`); this.name = "SourceOffError"; } }
 /** The brief's switches for one source: whether it's on, and which mcpproxy servers it may read. */
 export type SourceGate = (id: "chat" | "calendar" | "mail" | "github") => Promise<{ on: boolean; allowed?: (server: string) => boolean }>;
@@ -220,7 +220,7 @@ export const rankerStateSchema = z.object({
   /** Each ranked workspace's last score and the fingerprint of its own inputs, for damping. */
   prev: z.record(z.string(), z.object({ score: z.number(), fp: z.string() })).default({}),
   slackSince: z.number().nullable(),
-  /** Each failed source's one-line error from the last run (Settings -> Morning brief shows it under the source). */
+  /** Each failed source's one-line error from the last run (Settings -> Connections shows it under the source). */
   errors: z.record(z.string(), z.string()).default({}),
   planning: z.object({ url: z.string(), at: z.string(), value: z.object({ title: z.string().nullable(), url: z.string().nullable(), items: z.array(z.object({ level: z.string(), title: z.string(), keys: z.array(z.string()) })) }) }).nullable(),
   /**
@@ -255,7 +255,7 @@ export type RankerDeps = {
   /** Where the developer's day is (the brief's clock). Default: the host's zone and its usual week. */
   clock?: () => Promise<Clock>;
   now?: () => number;
-  /** The brief's windows (Settings -> Morning brief): chat hours, and calendar days from the start of today. */
+  /** The brief's windows (Settings -> Connections): chat hours, and calendar days from the start of today. */
   windows?: () => Promise<{ chatHours: number; calendarDays: number }>;
   /** Why a source failed (one short line). Defaults to console.warn, the daemon log. */
   log?: (line: string) => void;
@@ -280,7 +280,7 @@ export class Ranker {
   private clock(): Promise<Clock> { return this.d.clock?.() ?? Promise.resolve(clockFor(BRIEF_SETTINGS_DEFAULT, null)); }
   private get path() { return join(this.d.directory, "ranker.json"); }
   /**
-   * Read a plan now (Settings -> Morning brief, `set_brief_plan`'s dry run): one artifact read, kept as the ranker's
+   * Read a plan now (Settings -> Connections, `set_brief_plan`'s dry run): one artifact read, kept as the ranker's
    * plan for the day, so the next ranking doesn't read it again.
    */
   async readPlan(url: string): Promise<RankPlanning> {

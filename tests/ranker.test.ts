@@ -152,7 +152,7 @@ test("ranker: a failing source is reported, not fatal; the plan is read once a d
   const f = await fixture(t, { sources: { async slack() { throw new Error("mcpproxy down"); } }, log: l => logged.push(l) });
   const r = await f.ranker.run({ trigger: "manual" });
   assert.equal(r.ok, true); assert.equal(r.health.slack, "failed"); assert.equal(r.healthLine, "Chat unavailable");
-  assert.deepEqual((await f.ranker.state()).errors, { slack: "mcpproxy down" }, "the failed read's line, for Settings → Morning brief's Sources");
+  assert.deepEqual((await f.ranker.state()).errors, { slack: "mcpproxy down" }, "the failed read's line, for Settings → Connections's Sources");
   assert.deepEqual(logged, ["[follow-up] ranker: slack read failed: mcpproxy down"], "the daemon log says why");
   assert.match(f.calls[0].prompt, /SLACK[^\n]*:\n\(none\)/);
   assert.match(f.calls[0].prompt, /milestone · Fern launch · ACME-2468/);

@@ -1,0 +1,1 @@
+- GitHub sign-in in Settings: signing in from a terminal meanwhile is no longer undone, the code stays off the clipboard of the computer running Paseo, and Remove waits while the keyring is locked.

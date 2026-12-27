@@ -247,13 +247,13 @@ export type AgentActionDeps = {
   about?: { view(workspaceId: string, opts: { open?: boolean; wait?: boolean; refresh?: boolean }): Promise<AboutView> };
   /** Settings -> Agents, read-only: which agent each special role uses. No write tool. */
   agentSettings?: { all(): Promise<Record<string, RoleConfig>> };
-  /** Settings -> Agents -> Wait for background jobs, for agent_settings (set_wait_for_jobs is an RPC tool). */
+  /** Settings -> Agents -> Let long commands run in the background, for agent_settings (set_wait_for_jobs is an RPC tool). */
   wait?: { status(): Promise<WaitStatus> };
   /** Settings -> Agents -> Show Progress runs, for agent_settings (set_outside_runs is an RPC tool). */
   outsideRuns?: { status(): Promise<OutsideRunsStatus> };
   /** Providers whose last session got none of Follow-up's tools, with why and the switches Turn on can flip (agent_settings.toolsOff). */
   toolsOff?: () => Promise<readonly { provider: string; label: string; turnOn?: readonly string[] }[]>;
-  /** Each known repository's PR workflow (Settings -> Pull requests -> Shipping PRs). */
+  /** Each known repository's PR workflow (Settings -> Pull requests -> How they ship). */
   prWorkflows?: () => Promise<{ default: string; repos: { repo: string; effective: string; setting: string; reason: string; reviewFix: unknown; reviewComments?: unknown }[]; reviewFix: unknown; reviewComments?: unknown }>;
   /** Runs a developer RPC's own handler (the button's path), and checks an input against its contract. */
   rpc?: { call(method: string, input: unknown, actor?: Actor): Promise<unknown>; validate(method: string, input: unknown): Promise<unknown> };
@@ -273,7 +273,7 @@ export type AgentActionDeps = {
   agentInfo?: (agentId: string) => Promise<MainAgentInfo>;
   /** Settings -> Display (host-scoped preferences, trust bypass among them). */
   display?: { read(): Promise<{ revision: string; values: Record<string, unknown> }>; write(revision: string, values: Record<string, unknown>): Promise<unknown> };
-  /** The host settings document `questions` (Settings -> Agents -> While a question is open), read and written like Display. */
+  /** The host settings document `questions` (Settings -> Agents -> While a question waits for you), read and written like Display. */
   questions?: { read(): Promise<{ revision: string; values: Record<string, unknown> }>; write(revision: string, values: Record<string, unknown>): Promise<unknown> };
   /**
    * Display's filters (shared/filters.ts): the saved `home_view` and each workspace's Paseo facts (project, labels), so
@@ -353,7 +353,7 @@ export function prRow(w: Workspace, p: Pr) {
     ...(s?.cancelledChecks?.length ? { cancelledChecks: s.cancelledChecks } : {}),
     openThreads: s?.threads.length ?? 0, reviewDecision: s?.reviewDecision ?? null,
     reviewers: s?.reviewers ? { requested: s.reviewers.requested, teams: s.reviewers.teams, reviewed: s.reviewers.reviewed } : null,
-    // Read-only: who Add reviewers would ask here and where that list comes from (Settings -> Pull requests -> Reviewer lists).
+    // Read-only: who Add reviewers would ask here and where that list comes from (Settings -> Pull requests -> Reviewers).
     configuredReviewers: (({ reviewers, source }) => ({ source, reviewers: reviewers.map(r => ({ login: r.login, name: reviewerLabel(r) })) }))(askedFor(p.repo, null)),
     needsReviewers: noReviewers(p) && !s!.draft, mergeable: blockers.length === 0, mergeBlockers: blockers,
     // How this PR ships: "github" (gh pr merge, GitHub auto-merge) or "graphite". Older snapshots were Graphite's.
@@ -478,7 +478,8 @@ export class AgentActions {
     const input = t.toRpc ? t.toRpc(given, caller) : given;
     // Every RPC an agent tool runs carries the acting agent, so its handler never records the developer.
     const actor = agentActor(caller, await this.d.agentTitle?.(caller).catch(() => null));
-    if (t.kind === "read") { const out = await this.d.rpc.call(t.rpc, input, actor); return t.view ? t.view(out, given) : out; }
+    const seen = (out: unknown) => t.seen ? t.seen(out) : out;
+    if (t.kind === "read") { const out = seen(await this.d.rpc.call(t.rpc, input, actor)); return t.view ? t.view(out, given) : out; }
     if (t.kind === "write") { const out = await this.d.rpc.call(t.rpc, input, actor); await this.note(caller, caller, t.name); return out; }
     // Planned: the RPC's own contract checks the arguments now, so a bad call fails at the dry run.
     const checked = await this.d.rpc.validate(t.rpc, input).catch((error: unknown) => { throw new Error(`${t.name}: ${error instanceof Error ? error.message : String(error)}`); });
@@ -486,7 +487,7 @@ export class AgentActions {
     const reader = t.before ? RPC_TOOLS.find(r => r.kind === "read" && r.rpc === t.before!.rpc && r.view) : undefined;
     // Read as the acting agent, the caller its confirm runs as, so a read that answers per caller shows the agent what
     // its confirm would meet (a refusal reads as no before).
-    const readBefore = () => this.d.rpc!.call(t.before!.rpc, t.before!.input ? t.before!.input(given) : {}, actor);
+    const readBefore = () => this.d.rpc!.call(t.before!.rpc, t.before!.input ? t.before!.input(given) : {}, actor).then(seen);
     const before = t.before ? await readBefore().then(out => reader?.view ? reader.view(out, {}) : out).catch(() => null) : undefined;
     // Invariant 310: code from outside Follow-up (an install, an update, a plugin started) runs only on the developer's
     // Approve. The confirm files the request in Needs you and runs nothing; the dry run says so up front.
@@ -506,7 +507,7 @@ export class AgentActions {
     const planId = this.plan(caller, t.name as AgentTool, async () => {
       const was = t.before ? await readBefore().catch(() => null) : undefined;
       const out = await this.d.rpc!.call(t.rpc, checked, actor); await this.note(caller, caller, t.name);
-      return confirmedResult(t.name, was, out);
+      return confirmedResult(t.name, was, seen(out));
     });
     // The plan names the images by name and size, never their bytes.
     const masked = t.hidden?.some(k => (checked as Record<string, unknown>)?.[k] !== undefined)
@@ -606,7 +607,7 @@ export class AgentActions {
   }
 
   /**
-   * Settings -> Agents -> While a question is open (the host document `questions`, invariant 437): what every agent does
+   * Settings -> Agents -> While a question waits for you (the host document `questions`, invariant 437): what every agent does
    * until the developer answers its question. Read and set like Display: a dry run, then confirm.
    */
   private async questionTool(caller: string, tool: "question_settings" | "set_question_mode", args: Record<string, any>) {
@@ -684,7 +685,7 @@ export class AgentActions {
         if (realPrError(p.error) || !s?.complete || !s.reviewers?.complete) blockers.push("Reviewer status is unavailable. Refresh first.");
         else if (s.state !== "OPEN" || s.draft) blockers.push("Not an open PR that is ready for review.");
         else if (!noReviewers(p)) blockers.push("Reviewers already assigned.");
-        if (!chosen.length) blockers.push(`No reviewers set for ${p.repo}. Pass reviewers, or ask the developer to set them in Settings → Pull requests → Reviewer lists.`);
+        if (!chosen.length) blockers.push(`No reviewers set for ${p.repo}. Pass reviewers, or ask the developer to set them in Settings → Pull requests → Reviewers.`);
         else if (!reviewers.length) blockers.push("Only the PR author was given.");
         return { pr: p.key, workspaceId: w.id, title: s?.title ?? null, reviewers, source: args.reviewers ? "given" : "defaults", blockers };
       } catch (error) { return { pr: key, workspaceId: null, title: null, reviewers: [] as string[], source: args.reviewers ? "given" : "defaults", blockers: [error instanceof Error ? error.message : String(error)] }; }

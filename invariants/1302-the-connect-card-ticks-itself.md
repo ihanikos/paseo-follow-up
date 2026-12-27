@@ -1,5 +1,5 @@
 1302. **The connect card ticks itself** (`the-connect-card-ticks-itself`). One card connects the developer's tools, the
-   same in the Assistant's chat and in Settings → Sources, and what it starts it finishes: after Connect the row waits
+   same in the Assistant's chat and in Settings → Connections, and what it starts it finishes: after Connect the row waits
    and turns green once a test read of the new server answers. It never asks for "I signed in"; only a sign-in through
    MCP Proxy whose last page didn't load has a field for that page's address (1306). It
    offers Connect only where that connection would show up here (Claude Code signed in with a claude.ai account, and no

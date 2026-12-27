@@ -299,7 +299,7 @@ export function workspaceText({ contributor = false, workflow, native = false, c
  * a missing or unreadable document means on (invariant 7). `values` is the Display document or brief.json.
  */
 export const FEATURE_TOOLS = { enable_cards: "show_card", enable_chat_questions: "note_question", enable_summaries: "workspace_about",
-  // Not a switch of its own: the worker says false while Settings -> Following -> Weekly archive review is Off (review-ships-off).
+  // Not a switch of its own: the worker says false while Settings -> Agents -> Review finished workspaces is Off (review-ships-off).
   enable_archive_review: ["archive_review", "archive_review_act"] };
 export function featuresOff(values) {
   // Plus the big features' tools (shared/features.mjs, invariant 242): one registry for the worker, the hook and the bridge.
@@ -456,7 +456,7 @@ export const actionInstruction = "Follow-up's actions do anything the developer 
 
 // The stdio bridge's batch rules (its MCP initialize reply).
 const atBatchMain = "Follow-up batches contain a header with the batchId and ordered tasks. A batch can arrive as one part of a message, after an answer, separated by a line holding only ---; the part starts with its own header. Read workspace_status and refresh live conditions; skip resolved tasks. Process PRs bottom to top, one fully before the next, using the repository's /fix-pr and safe reparent workflow. Validate feedback, verify changes, submit with Graphite --publish, reply/resolve addressed threads and preserve uncommitted work. Post-deploy tasks require verified serving revisions and existing production permissions. Stakeholder update requests are follow-up tasks: retain the original thread, recipient and developer authorization in communication. Use current evidence, distinguish fixed/deployed/verified, and read existing replies before posting. Record the sent replyUrl; a draft or uncertain send stays blocked and must be checked before retrying. Auto authorizes agent delivery only. Acknowledge the header's batchId with acknowledge_batch before finishing (completed with the result, in_progress when you or your subagent are already on it, or blocked with the reason; add humanOnly=true when only a person can move it, such as a stale review the reviewer must re-review or dismiss), before declare_done for completion batches; a Done check that finds work left is answered completed with what remains, recorded as tasks. Declare Done only after the whole goal and post-merge work are verified. Leave merging and archiving to the developer.";
-/** A No review repository (Settings → PR workflow → Review): nobody else reviews, so the agent merges its own PRs. */
+/** A No review repository (Settings → Pull requests → How they ship): nobody else reviews, so the agent merges its own PRs. */
 const atNoReviewMerge = "This repository has no review: merge your own PR once CI is green, without asking the developer. Leave archiving to the developer.";
 /**
  * The batch rules for this workspace's PR workflow. Graphite with /fix-pr (and any agent from before workflows

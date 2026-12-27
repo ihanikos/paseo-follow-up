@@ -71,7 +71,7 @@ async function oneRowShots({ shoot: shootAny, call, seeded, out }) {
   };
   const settingsCard = async (page, vp) => {
     await page.setViewportSize(vp); await openSettingsAt(page, "display", vp);
-    const head = page.getByText("In the sidebar", { exact: true }).filter({ visible: true }).first(); await head.waitFor({ timeout: 60_000 });
+    const head = page.getByText("Sidebar", { exact: true }).filter({ visible: true }).first(); await head.waitFor({ timeout: 60_000 });
     await head.evaluate(el => el.scrollIntoView({ block: "start" })); await page.evaluate(() => { for (const el of document.querySelectorAll("*")) if (el.scrollTop > 0) el.scrollTop -= 24; });
     await page.waitForTimeout(800);
   };

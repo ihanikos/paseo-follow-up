@@ -1,5 +1,5 @@
 // The one card that connects the developer's tools (docs/morning-brief.md#setup-by-conversation), the same in the
-// Assistant's chat and in Settings → Sources. Connect opens claude.ai in the browser they use; the row turns green by
+// Assistant's chat and in Settings → Connections. Connect opens claude.ai in the browser they use; the row turns green by
 // itself once a test read answers, so nothing here asks for "I signed in". The one
 // thing it can ask for is the address of a sign-in's last page that couldn't load (connect-through-mcp-proxy).
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -162,11 +162,8 @@ function InstallProxy({ v, theme, c, compact, busy, onInstall }: { v: NonNullabl
   </View>;
 }
 
-/** The card. Without a theme (a peek) it only reads. */
-export function ConnectTools({ theme, c, compact, onConnected, foldWhenDone = false }: { theme: Theme | null; c: Colors; compact: boolean;
-  /** A row turned green while the card was on screen. */ onConnected?: () => void;
-  /** Settings: one line once all three are connected (the list under it shows them), with a way to add another. */ foldWhenDone?: boolean }): ReactNode {
-  const tr = useText(); const t = text(c, compact);
+/** What the card and Settings' rows are drawn from: the worker's view, and what each press does. */
+function useConnect(onConnected?: () => void) {
   const toast = useToast();
   const cache = useQueryClient();
   const read = useRoutedRpc(connectToolsRpc); const press = useRoutedRpc(connectToolRpc);
@@ -203,29 +200,49 @@ export function ConnectTools({ theme, c, compact, onConnected, foldWhenDone = fa
     if (!r.server) openLinkQuietly(CONNECTORS_URL);
     void send(r.service);
   };
-  const done = !!v?.way && !v.rows.some(r => r.service !== "other" && r.state !== "on");
-  const [open, setOpen] = useState(false);
-  const fold = foldWhenDone && done;
-  // Something else on its way keeps the card open, so its row is there to turn green.
-  const adding = !!v?.rows.some(r => r.service === "other" && r.state !== "on" && r.state !== "off");
-  if (v && !v.rows.length || foldWhenDone && !v && !q.error) return null;
-  // Where nothing can be added, the list under it says it all.
-  if (fold && !open && !adding) return v!.way !== "claude" || !theme ? null : <View testID="follow-up-connect-tools" style={{ flexDirection: "row", alignItems: "center", gap: 10, borderWidth: 1, borderColor: c.border, borderRadius: 10, backgroundColor: c.surface1, paddingHorizontal: compact ? 14 : 16, paddingVertical: 8 }}>
-    <Icon name="CircleCheck" size={16} color={c.statusSuccess} />
-    <Text style={[t.meta, { flex: 1, minWidth: 0, color: c.foreground }]}>{titleOf(v!.rows, tr)}</Text>
-    <Button theme={theme} compact={compact} kind="ghost" icon="Plus" title={tr("settings.connectTools.another")} onPress={() => setOpen(true)} />
-  </View>;
+  /** Everything a row asks for but how it looks. */
+  const row = (r: ConnectRow) => ({ r, paseoTab, onUsual: () => void signIn(r, true), onPress: () => onPress(r), onCancel: () => void send(r.service, true), onFinish: (address: string) => finish(r.service, address) });
+  return { q, v, row, installing, install: () => void install(), through: (through: boolean) => void ask({ through }) };
+}
+type Connect = ReturnType<typeof useConnect>;
+
+/** Under the rows: MCP Proxy's install while that is the way picked, and the one line that says who a connection works for. */
+function ConnectEnd({ k, theme, c, compact }: { k: Connect; theme: Theme | null; c: Colors; compact: boolean }) {
+  const { v } = k;
+  if (!v) return null;
+  return <>
+    {!!v.way && v.through && v.mcpProxy && v.mcpProxy.state !== "ready" && <InstallProxy v={v.mcpProxy} theme={theme} c={c} compact={compact} busy={k.installing} onInstall={k.install} />}
+    <ConnectFoot v={v} theme={theme} c={c} compact={compact} onThrough={k.through} />
+  </>;
+}
+
+/**
+ * Settings → Connections: the same rows, for what isn't connected yet (what is, is in the page's own list: `listed`, by
+ * server). Without `only` it is Linear and the calendar, under Add; Slack's row and Another source hold their own.
+ */
+export function ConnectRows({ theme, compact, onConnected, only, listed, frame }: { theme: Theme; compact: boolean; onConnected?: () => void; only?: "slack" | "other"; listed?: ReadonlySet<string>; /** The page's own row around them. */ frame: (rows: ReactNode) => ReactNode }) {
+  const c = theme.colors; const k = useConnect(onConnected); const { v } = k;
+  if (!v?.way) return null;
+  const missing = (...of: ConnectService[]) => v.rows.filter(r => of.includes(r.service) && r.state !== "on" && (r.by || r.state !== "off") && !(r.server && listed?.has(r.server)));
+  const named = missing("linear", "calendar"), rows = only ? missing(only) : named;
+  // Said once: beside Linear and the calendar, else where another source is added.
+  const end = only ? only === "other" && !named.length : named.length > 0;
+  if (!rows.length && !end) return null;
+  return frame(<View>{rows.map((r, i) => <ConnectToolRow key={r.id} {...k.row(r)} first={i === 0} theme={theme} c={c} compact={compact} />)}{end && <ConnectEnd k={k} theme={theme} c={c} compact={compact} />}</View>);
+}
+
+/** The card. Without a theme (a peek) it only reads. */
+export function ConnectTools({ theme, c, compact, onConnected }: { theme: Theme | null; c: Colors; compact: boolean; /** A row turned green while the card was on screen. */ onConnected?: () => void }): ReactNode {
+  const tr = useText(); const t = text(c, compact);
+  const k = useConnect(onConnected); const { q, v } = k;
+  if (v && !v.rows.length) return null;
   return <View testID="follow-up-connect-tools" style={{ borderWidth: 1, borderColor: c.border, borderRadius: 10, backgroundColor: c.surface1, padding: compact ? 14 : 16, gap: 8 }}>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-      <Text accessibilityRole="header" style={[t.label, { flex: 1, minWidth: 0 }]}>{v?.way ? titleOf(v.rows, tr) : tr("settings.connectTools.title")}</Text>
-      {fold && !adding && theme && <Button theme={theme} compact={compact} kind="ghost" title={tr("settings.connectTools.less")} onPress={() => setOpen(false)} />}
-    </View>
+    <Text accessibilityRole="header" style={t.label}>{v?.way ? titleOf(v.rows, tr) : tr("settings.connectTools.title")}</Text>
     {!v?.way ? q.error ? <View style={{ gap: 8, alignItems: "flex-start" }}>
       <Text style={t.meta}>{errorText(q.error)}</Text>
       {theme && <Button theme={theme} compact={compact} title={tr("settings.connectTools.again")} onPress={() => void q.refetch()} />}
     </View> : <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}><Spinner color={c.foregroundMuted} size={14} label={tr("settings.connectTools.looking")} /><Text style={t.meta}>{tr("settings.connectTools.looking")}</Text></View>
-      : <View>{v.rows.map((r, i) => <ConnectToolRow key={r.id} r={r} first={i === 0} paseoTab={paseoTab} onUsual={() => void signIn(r, true)} theme={theme} c={c} compact={compact} onPress={() => onPress(r)} onCancel={() => void send(r.service, true)} onFinish={address => finish(r.service, address)} />)}</View>}
-    {!!v?.way && v.through && v.mcpProxy && v.mcpProxy.state !== "ready" && <InstallProxy v={v.mcpProxy} theme={theme} c={c} compact={compact} busy={installing} onInstall={() => void install()} />}
-    {!!v && <ConnectFoot v={v} theme={theme} c={c} compact={compact} onThrough={through => void ask({ through })} />}
+      : <View>{v.rows.map((r, i) => <ConnectToolRow key={r.id} {...k.row(r)} first={i === 0} theme={theme} c={c} compact={compact} />)}</View>}
+    <ConnectEnd k={k} theme={theme} c={c} compact={compact} />
   </View>;
 }

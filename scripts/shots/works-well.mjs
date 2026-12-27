@@ -36,9 +36,9 @@ async function worksWellShots({ shoot, call, home, cli }) {
     await page.getByRole("progressbar").first().waitFor();
   };
   const inSettings = async (page, vp) => {
-    await openSettingsAt(page, "general", DESKTOP);
+    await openSettingsAt(page, "connections", DESKTOP);
     if (vp.width < 768) await page.setViewportSize(vp);
-    await page.getByText("What Follow-up changes", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30000 }).catch(() => {});
+    await page.getByText("What Follow-up reads and changes", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30000 }).catch(() => {});
     await page.waitForTimeout(800);
   };
   const stage = async (state, { setup = true, settings = true, only = sizes, themeList = themes } = {}) => {

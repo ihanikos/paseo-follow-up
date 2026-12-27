@@ -8,7 +8,7 @@ export type Project = { projectId: string; projectKey: string; projectDisplayNam
 
 /**
  * Whether a project's workspaces are followed. With Follow every workspace on (the default since 1.3.0-beta.2)
- * every project is, except the ones opted out; off, only the projects switched on (Settings → Following → Projects,
+ * every project is, except the ones opted out; off, only the projects switched on (Settings → Agents → Follow every workspace,
  * set_project_tracking). No repository is built in (public-code-carries-no-host-identifiers).
  */
 export function defaultTracking(project: Project, overrides: Record<string, boolean> = {}, followEvery = true): boolean {
@@ -24,7 +24,7 @@ export function projectFollowed(projectId: string | null | undefined, overrides:
 export function projectSetting(project: Project, overrides: Record<string, boolean> = {}, followEvery = true): ProjectSetting {
   return { id: project.projectId, name: project.projectCustomName || project.projectDisplayName, key: project.projectKey, path: project.projectRootPath, enable_default_tracking: defaultTracking(project, overrides, followEvery) };
 }
-/** Settings → Following → Projects' row for workspaces with no project. */
+/** Settings → Agents → Follow every workspace's row for workspaces with no project. */
 export const noProjectSetting = (overrides: Record<string, boolean> = {}, followEvery = true): ProjectSetting =>
   ({ id: NO_PROJECT_ID, name: NO_PROJECT, key: "", path: "", enable_default_tracking: projectFollowed(null, overrides, followEvery) });
 

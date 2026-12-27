@@ -10,16 +10,19 @@ import { questionPreferences } from "../shared/questions";
 import { ALERTS, settledAlerts } from "../shared/optimistic-removals";
 
 const { rpc, settingsHost } = await import("./support/native/plugin-client.mjs" as string) as { rpc: { reply: unknown }; settingsHost: { set(state: unknown): void } };
-const { QuestionSettings } = await import("../client/settings");
+const { MoreRows } = await import("../client/agents-page");
+const { writeOpen } = await import("../shared/settings-nav");
+writeOpen("agents.more", true);
 rpc.reply = () => new Promise(() => {}); // the section's other rows keep loading
 
 for (const [after, want] of [["never", DEFAULT_STILL_NEEDED], ["30d", "30d"]] as const)
   test(`Show now with the period at ${after} brings the row back`, async t => {
     const saves: Record<string, unknown>[] = [];
     const values = questionPreferences.schema.parse({ mode: "stop", still_needed_after: after, still_needed_hidden_until: new Date(Date.now() + 86_400_000).toISOString() });
-    settingsHost.set({ status: "ready", values, revision: "1", saving: false, save: async (next: Record<string, unknown>) => { saves.push(next); return true; } });
+    const questions = { status: "ready", values, revision: "1", saving: false, save: async (next: Record<string, unknown>) => { saves.push(next); return true; } };
+    settingsHost.set(questions);
     const client = testQueryClient({ defaultOptions: { queries: { retry: false } } }); let r!: Rendered;
-    await act(async () => { r = create(createElement(QueryClientProvider, { client }, createElement(QuestionSettings, { theme }))); });
+    await act(async () => { r = create(createElement(QueryClientProvider, { client }, createElement(MoreRows, { theme, compact: false, data: { workspaces: [] }, change: {}, questions } as never))); });
     t.after(async () => { await act(async () => r.unmount()); client.clear(); settingsHost.set({ data: undefined }); });
     const [show] = r.root.findAll(n => n.props.actionLabel === "Show now"); assert.ok(show);
     await act(async () => { show!.props.onPress(); });

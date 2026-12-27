@@ -175,11 +175,11 @@ test("agent parity: recommended_plugins reads the list; install_recommended's co
   assert.deepEqual(calls.filter(c => c.startsWith("install")), [], "the agent's confirm installs nothing");
 });
 
-test("works-well: one component in setup and Settings → General; nothing on Home; tool tuples in the bridge", () => {
+test("works-well: a card in setup, a row in Settings → Connections; nothing on Home; tool tuples in the bridge", () => {
   const card = read("client/works-well.tsx");
   assert.match(card, /export function WorksWellList\(/);
   assert.match(read("client/onboarding.tsx"), /<WorksWellList theme=\{theme\} compact=\{compact\}/);
-  assert.match(read("client/settings.tsx"), /<WorksWellSection theme=\{theme\} compact=\{compact\}/);
+  assert.match(read("client/connections.tsx"), /<WorksWellRows \{\.\.\.look\} \/>/);
   for (const home of ["client/home.tsx", "client/needs-you.tsx", "client/brief.tsx"]) assert.doesNotMatch(read(home), /works-well|WorksWell/, `${home}: never a nag`);
   const mcp = read("server/mcp.mjs");
   assert.match(mcp, /\["recommended_plugins", /);
@@ -188,10 +188,11 @@ test("works-well: one component in setup and Settings → General; nothing on Ho
 
 test("works-well: the command shows only where one-click install is unavailable; the optional line is said once, in the intro", () => {
   const card = read("client/works-well.tsx");
-  assert.equal((card.match(/info\.command/g) ?? []).length > 0, true);
-  const [withInstall, withoutInstall] = card.split(/\n\s*: <View/);
-  assert.doesNotMatch(withInstall.slice(withInstall.indexOf("canInstall")), /info\.command/, "no command beside a working Install");
-  assert.match(withoutInstall, /info\.command/);
+  for (const [i, half] of card.split(/canInstall$|canInstall\n|canInstall \? /m).slice(1).filter(x => x.includes("InstallCommand")).entries()) {
+    const [withInstall, withoutInstall] = half.split(/\n\s*: </);
+    assert.doesNotMatch(withInstall!, /info\.command/, `no command beside a working Install (${i})`);
+    assert.match(withoutInstall!, /info\.command/);
+  }
   const setup = read("client/onboarding.tsx");
   assert.doesNotMatch(setup, /worksWell\.skipLine/, "the footer doesn't repeat the intro");
   assert.match(read("shared/text/onboarding.ts"), /lead: \["Optional: [^"]*Follow-up works the same without them\./);

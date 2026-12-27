@@ -16,7 +16,7 @@ import { mergeReady, needsYou } from "../shared/attention";
 import { batchInstructions, batchParagraph, checksLineFor, checksLine, checksLineGitlab } from "../shared/agent-text.mjs";
 import { registerPrRpc } from "../shared/contracts";
 import { reviewerLoginFits } from "../shared/reviewers";
-import { repoWorkflowLine, reposShippingSummary } from "../shared/workflows";
+import { repoWorkflowLine } from "../shared/workflows";
 import { stackRows } from "../shared/view-r";
 import type { Pr, Snapshot } from "../shared/model";
 import { testStore, rm, tempDir, fileTempDir } from "./support/store-temp-dir";
@@ -381,7 +381,6 @@ test("a GitLab stack's restack repair and Settings' rows say GitLab, and what is
   assert.match(restack!.title, /glab mr update --target-branch main if GitLab didn't/);
   const row = { repo: REPO, workflow: "default", workflowFrom: "rule", effective: "github", detected: null } as never;
   assert.match(repoWorkflowLine(row), /ships with GitLab · Graphite, merge queues and deploy checks aren't on GitLab yet/);
-  assert.equal(reposShippingSummary([row]), "1 GitLab");
 });
 
 test("the Summary reads a linked GitLab MR through glab, never GitHub REST", async t => {

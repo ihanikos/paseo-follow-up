@@ -130,7 +130,10 @@ export const npmMoveConfirm = (view: Pick<UpdatesView, "catalog">) =>
   `New versions will come straight from npm, before Paseo's team reviews them. ${view.catalog?.savedBeta ? "Your channel is Beta, so this installs the newest beta. " : "The Beta channel works too. "}Follow-up reloads for a few seconds; open agent chats lose its tools until you reopen them. Your settings and data stay.`;
 /** The hint on the disabled mode and channel controls. */
 export const updatesDisabledHint = (view: Pick<UpdatesView, "installKind">) =>
-  `Works when Follow-up is installed from npm or from Paseo's plugin list. This copy came from ${INSTALLED_FROM[view.installKind]}; see Updates above.`;
+  `Works when Follow-up is installed from npm or from Paseo's plugin list. This copy came from ${INSTALLED_FROM[view.installKind]}; see above.`;
+/** How many choices under Settings → General → Updates' fold differ from how they came. A copy that can't update itself has no Versions choice to make, so its Beta is no change. */
+export const updatesChanged = (view: Pick<UpdatesView, "installKind" | "channel" | "enable_whats_new">) =>
+  Number(selfUpdates(view.installKind) && view.channel === "beta") + Number(!view.enable_whats_new);
 export type StatusCopy = { icon: string; tone: Tone; title: string; detail: string; primary: StatusAction | null; secondary: StatusAction[]; spinning?: boolean };
 
 /** The status card: one glyph, one sentence, one line of why, and the actions that fit. */

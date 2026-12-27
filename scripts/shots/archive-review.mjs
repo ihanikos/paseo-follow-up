@@ -124,8 +124,9 @@ async function shots({ shoot, call, seeded, home }) {
   }
   const setting = async name => { for (const [view, size] of VIEWS.filter(v => v[0] !== "panel")) for (const theme of ["light", "dark"]) await shoot(`archive-review-${name}-${view}-${theme}`, size, theme, async page => {
     page.keepPointer = true;
-    await page.setViewportSize(DESKTOP); await openSettingsAt(page, "following", DESKTOP); await page.setViewportSize(size);
-    const label = see(page.getByText("Weekly archive review", { exact: true })); await label.waitFor({ timeout: 30_000 });
+    await page.setViewportSize(DESKTOP); await openSettingsAt(page, "agents", DESKTOP); await page.setViewportSize(size);
+    await kit.openSettingsFold(page, /^Fixes pause after/);
+    const label = see(page.getByText("Review finished workspaces", { exact: true })); await label.waitFor({ timeout: 30_000 });
     await label.scrollIntoViewIfNeeded(); await page.mouse.move(Math.round(size.width / 2), 300); await page.mouse.wheel(0, 200);
     await mark(page, `${name}-${view}-${theme}`, size, [label, see(page.getByText("Day", { exact: true })), see(page.getByText("Hour", { exact: true }))]);
   }, { noWide: true }); };

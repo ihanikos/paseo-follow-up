@@ -26,7 +26,7 @@
 //   (FOLLOW_UP_UPDATES_DEMO, updates-demo.json: it runs 2.8.0, an update is ready), so Settings → General on host A
 //   shows the Hosts card with B behind and Update; then B waiting for its agents; then B stopped (its version when last
 //   seen); then what updates_status tells an agent on A; then the card at 1440, 2560 and the phone, light and dark
-//   (10r-<size>-<scheme>). Nothing is installed.
+//   (10r-<size>-<scheme>), and the whole page with Updates' fold open (10r-open-<size>). Nothing is installed.
 // --usage: the-usage-page-sums-every-host (invariant 508). Each host's usage record is seeded with invented calls; Follow-up
 //   activity on host A at AI sums both (the "Every host" line, each line's split), host B's agent read (usage_stats)
 //   sums them once the page handed them over, and with B stopped the page names it as not counted. Renders at 1440,
@@ -518,6 +518,18 @@ try {
     for (const [size, viewport] of [["1440", { width: 1440, height: 1000 }], ["2560", { width: 2560, height: 1440 }], ["phone", { width: 390, height: 844 }]]) for (const scheme of ["light", "dark"]) {
       await page.setViewportSize(viewport); await page.emulateMedia({ colorScheme: scheme });
       await step(`10r-${size}-${scheme}`, `The Hosts card at ${size}, ${scheme}`, async () => { await goSettings(hosts.a.serverId, "projects"); await settle(2000); return hostsCard(); });
+      // The whole page with Updates' fold open, as tall as its scroller: which rows say they are every host's.
+      if (scheme === "light" || size === "2560") continue;
+      await page.emulateMedia({ colorScheme: "light" });
+      await step(`10r-open-${size}`, `General with two hosts, Updates' fold open, at ${size}`, async () => {
+        await goSettings(hosts.a.serverId, "projects"); await settle(2000);
+        const fold = page.getByRole("button", { name: / versions · / }).filter({ visible: true }).first();
+        if (await fold.getAttribute("aria-expanded") !== "true") await fold.click();
+        await page.mouse.move(2, 2); // its tooltip would cover the first row
+        const tall = await page.evaluate(() => Math.max(...[...document.querySelectorAll("*")].filter(el => el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)).map(el => el.scrollHeight - el.clientHeight), 0));
+        await page.setViewportSize({ width: viewport.width, height: Math.min(viewport.height + tall + 40, 7000) });
+        return { everyHost: await page.getByText(/The same on every host\.$/).filter({ visible: true }).count() };
+      });
     }
     await page.setViewportSize(VIEWPORT); await page.emulateMedia({ colorScheme: "light" });
     await bDemo({ version: "2.8.0", installKind: "npm", mode: "notify", phase: { kind: "waiting", version: "2.8.1", busy: "2 agents are mid-turn", idleAt: null, capAt: "+86400000", capped: false } });

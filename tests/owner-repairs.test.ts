@@ -63,6 +63,13 @@ test("a PR's own agent is the one open task's agent that registered it, and a li
   assert.equal(of({ prs: by("helper"), obligations: [task({ linked: [{ agentId: "helper", title: null, at: iso(clock) }] })] }), "docs-agent", "an agent linked to the task opened it: the task's agent has it");
   assert.equal(of({ prs: by("lead-agent"), obligations: [task({ afterPrs: [KEY] })] }), undefined, "it may only wait for that PR");
   assert.equal(of({ prs: by(undefined) }), undefined);
+  // Who opened it counts when the main agent registered it, or nobody did.
+  const opened = [task({ opened: ["Example/App#40"] })];
+  for (const who of ["lead-agent", undefined]) assert.equal(of({ prs: by(who), obligations: opened }), "docs-agent", `opened by the task's agent, registered by ${who}`);
+  assert.equal(of({ prs: by("api-agent"), obligations: [...opened, task({ id: "t2", workingAgentId: "api-agent" })] }), "api-agent", "another agent registered it as its own: that says more");
+  assert.equal(of({ prs: by("api-agent"), obligations: opened }), undefined);
+  assert.equal(of({ prs: by("lead-agent"), obligations: [...opened, task({ id: "t2", workingAgentId: "api-agent", opened: [KEY] })] }), undefined, "two agents: ambiguous");
+  assert.equal(of({ prs: by("lead-agent"), obligations: [task({ status: "done", opened: [KEY] })] }), undefined);
   assert.equal(of({ obligations: [task({ status: "done" })] }), undefined, "the task is over");
   assert.equal(of({ prs: by("helper"), obligations: ["docs-agent", "api-agent"].map((a, i) => task({ id: `t${i}`, workingAgentId: a, linked: [{ agentId: "helper", title: null, at: iso(clock) }] })) }), undefined, "two agents: ambiguous");
   assert.equal(of({ prRoutes: { [KEY]: { agentId: "docs-agent", workspaceId: "docs", title: null } } }), undefined, "its own workspace repairs it");
@@ -88,6 +95,12 @@ test("the repair goes to the PR's own agent, in whatever workspace it runs, and 
   assert.equal(w.ownerRepairs![0]!.state, "sent");
   assert.equal(ownerStrips(w)[0]!.to, "Docs agent");
   assert.equal(messageStrip(w, clock)!.to, w.mainAgentTitle ?? "the main agent");
+});
+
+test("a PR the main agent registered goes to the agent that opened it", async t => {
+  const f = await fixture(t, [lead({ prs: [pr({ key: KEY, number: 40, registeredAgentId: "lead-agent", snapshot: failing() })], obligations: [task({ opened: [KEY] })] })]);
+  await f.tick(); await f.tick();
+  assert.deepEqual([f.sent.map(s => s.to), f.main.length], [["docs-agent"], 0]);
 });
 
 test("fixed on GitHub: done, and nobody else hears of it", async t => {

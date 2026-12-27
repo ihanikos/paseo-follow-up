@@ -1,6 +1,6 @@
 472. **The brief shows its sources and its evidence** (`the-brief-shows-its-sources-and-evidence`). Today's brief
    names the sources it was built from as marks on its date line, each in the state its read ended in
-   (`DailyMessage.reads`, `briefReads` over Settings → Sources' own rows, this build's failures winning); the
+   (`DailyMessage.reads`, `briefReads` over Settings → Connections' own rows, this build's failures winning); the
    Assistant panel's header row says which sources the Assistant can read now (`BriefSource.live`, the server's own
    health from the same discovery, no new reads), on one line: names while they fit, marks only when they don't,
    then "+N" (`stripFit`); and every item that names an outside thing carries its evidence (the issue, PR or message,

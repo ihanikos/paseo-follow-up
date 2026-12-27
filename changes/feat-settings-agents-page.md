@@ -1,0 +1,1 @@
+- Settings → Agents is two short cards: what Follow-up does by itself, with one switch that keeps tasks moving, and its own agents, each with its model and switch. What few people change sits in one fold.

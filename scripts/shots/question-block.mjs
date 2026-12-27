@@ -99,14 +99,14 @@ async function questionBlockShots({ shoot, call, seeded }) {
       await other(page); await page.waitForTimeout(400); await sideways(page, "phone-other");
     });
   }
-  // The agent stopped for its question: Settings → Agents → While a question is open → Stop, then the agent asks.
+  // The agent stopped for its question: Settings → Agents → While a question waits for you → Stop, then the agent asks.
   // Its setup puts the mode back to the default, so a wide copy (invariant 301) presses Stop again, not finds it set.
   const stopAgent = seeded.workspaces.find(w => w.key === "qb-stop").agentId;
   const defaultMode = { setup: () => actPlanned(call, stopAgent, "set_question_mode", { mode: "work-around" }) };
   await shoot(name("stop-settings"), DESKTOP, "light", async page => {
     await openSettingsAt(page, "agents");
-    await vis(page.getByText("While a question is open")).waitFor({ timeout: 60_000 });
-    const select = vis(page.getByRole("button", { name: /While a question is open/ }).or(page.getByRole("combobox", { name: /While a question is open/ })));
+    await vis(page.getByText("While a question waits for you")).waitFor({ timeout: 60_000 });
+    const select = vis(page.getByRole("button", { name: /While a question waits for you/ }).or(page.getByRole("combobox", { name: /While a question waits for you/ })));
     await select.click(); await vis(page.getByText("Stop", { exact: true })).click(); await page.waitForTimeout(800);
   }, defaultMode);
   await call("follow.ask-question", { agentId: stopAgent, title: "Send refund emails from the shop's domain?", question: "Should refund emails come from the shop's own domain? It needs a DNS record the shop has to add.", options: [{ letter: "A", label: "The shop's domain", consequence: "Looks right to shoppers; each shop adds one DNS record." }, { letter: "B", label: "Our domain", consequence: "Works today; some shoppers read it as spam." }], recommend: "B" });

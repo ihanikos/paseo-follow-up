@@ -1,5 +1,5 @@
 // one-place-for-priority-inputs (AGENTS.md invariant 108). Everything AI priority reads is an input in one list
-// (Settings → Compass, or set_compass); there is no second setting for the same input, and the move from the Morning
+// (Settings → Connections, or set_compass); there is no second setting for the same input, and the move from the Morning
 // brief tab carries every setting over once, losing nothing (invariant 7). Plans come from Compass on arrival. Fake
 // mcpproxy and a fake model; fictional people only (Dana, Avi, acme).
 import { test } from "node:test";
@@ -99,9 +99,9 @@ test("plan items are matched to issues and workspaces: an item with no key has n
   assert.equal(m.withoutIssue, 1);
 });
 
-test("one place: Settings has one Sources tab (was Compass) and no Morning brief tab; set_compass takes every input; the brief's tools are aliases", async () => {
+test("one place: Settings has one Connections page (was Sources, before that Compass) and no Morning brief tab; set_compass takes every input; the brief's tools are aliases", async () => {
   const brief = SETTINGS_CATEGORIES.find(c => c.id === "brief")!;
-  assert.equal(brief.title, "Sources", "the old id, so saved links land here");
+  assert.equal(brief.title, "Connections", "the old id, so saved links land here");
   assert.ok(!SETTINGS_CATEGORIES.some(c => /morning brief/i.test(c.title)));
   const set = RPC_TOOLS.find(t => t.name === "set_compass")!;
   assert.equal(set.kind, "planned");

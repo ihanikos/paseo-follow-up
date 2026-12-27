@@ -92,7 +92,7 @@ test("slack-off-means-zero: the line is built only behind its switch, and every 
 
 test("slack-off-means-zero: Settings reads the line's status only while the switch is on", async () => {
   const src = await readFile(join(root, "client", "slack-settings.tsx"), "utf8");
-  assert.match(src, /const on = useFeature\("slack", host\).on/);
+  assert.match(src, /const feature = useFeature\("slack", host\);\n  const on = feature\.on,/);
   assert.match(src, /queryKey: KEY, enabled: on,/, "the status query waits for the switch");
   assert.equal([...src.matchAll(/read\(\{\}\)/g)].length, 1, "one status read, the query's");
   // A pasted token goes to the worker once, with a plain call: a React Query mutation would keep it in its cache. The

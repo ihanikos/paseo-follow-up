@@ -58,7 +58,7 @@ export class QueueReads {
   onMoved: (keys: string[], search: boolean) => void = () => undefined;
   /** Queries made, for tests and the cost harness. */
   readonly stats = { queries: 0 };
-  constructor(private api: Pick<GithubApi, "graphql">, private d: {
+  constructor(private api: Pick<GithubApi, "graphql" | "groups" | "batch">, private d: {
     /** The tracked PRs whose repository has a label queue, or one Follow-up only shows. */
     tracked: () => Promise<QueuedPr[]>;
     /** The PRs an agent waits on. */
@@ -110,14 +110,16 @@ export class QueueReads {
     await Promise.all([...byOwner].map(async ([owner, prs]) => {
       if (this.d.resting(owner) || this.backoff.resting(owner)) return;
       try {
-        for (let i = 0; i < prs.length; i += CHUNK) {
-          const chunk = prs.slice(i, i + CHUNK); const repos = [...new Set(chunk.map(p => p.repo))];
+        const all = [...new Set(prs.map(p => p.repo))];
+        const chunks = (this.api.groups?.(all) ?? [all]).flatMap(g => { const mine = prs.filter(p => g.includes(p.repo)); return Array.from({ length: Math.ceil(mine.length / CHUNK) }, (_, i) => mine.slice(i * CHUNK, (i + 1) * CHUNK)); });
+        for (const chunk of chunks) {
+          const repos = [...new Set(chunk.map(p => p.repo))];
           const query = `query{rateLimit{cost remaining resetAt limit} ${repos.map((repo, r) => {
             const [o, n] = repo.split("/");
             return `r${r}:repository(owner:${JSON.stringify(o)},name:${JSON.stringify(n)}){${chunk.filter(p => p.repo === repo).map(p => `p${p.number}:pullRequest(number:${Math.trunc(p.number)}){${queueFields(p.queue?.check)}}`).join(" ")}}`;
           }).join(" ")}}`;
           const at = this.now(); this.stats.queries++;
-          const reply = await withGithub({ path: "pr-check" }, () => this.api.graphql(repos[0]!, query, {}));
+          const reply = await withGithub({ path: "pr-check" }, () => this.api.batch?.(repos, query) ?? this.api.graphql(repos[0]!, query, {}));
           this.d.spent(owner, reply?.data?.rateLimit);
           for (const p of chunk) {
             const pr: Node = reply?.data?.[`r${repos.indexOf(p.repo)}`]?.[`p${p.number}`];

@@ -1,4 +1,4 @@
-// --only endpoint-key: Settings → Sources → Connections → MCP endpoint (docs/morning-brief.md#the-mcp-endpoint), its
+// --only endpoint-key: Settings → Connections → Another source → MCP endpoint (docs/morning-brief.md#the-mcp-endpoint), its
 // key box against a loopback endpoint (every server, tool and key invented): not set, a refused key, nothing answering,
 // saved with reads going through it, a changed address asking for the key again, and the key file and header fold.
 // 1440 light and dark, and the phone. Checks: no horizontal overflow; no key on the page or left in a box, except the
@@ -32,7 +32,7 @@ async function endpoint() {
 }
 
 async function endpointKeyShots({ shoot, call, out }) {
-  const { DESKTOP, PHONE, fail, openSettingsAt } = kit;
+  const { DESKTOP, PHONE, fail, openSettingsAt, openSettingsRow } = kit;
   const fake = await endpoint();
   const results = [];
   const visible = l => l.filter({ visible: true }).first();

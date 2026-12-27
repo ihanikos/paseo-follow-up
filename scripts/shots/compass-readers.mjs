@@ -14,14 +14,14 @@ export default {
 };
 
 /**
- * Compass PR 5 (`--only compass-readers`, docs/compass.md#readers): every reader in Settings → Compass, desktop and
+ * Compass PR 5 (`--only compass-readers`, docs/compass.md#readers): every reader in Settings → Connections, desktop and
  * phone, light and dark. Sources of every kind in one list (a person's DM, everyone in a team channel, a Linear
  * project, a notes file on this machine, the calendar), the eight presets, the doc and file pickers, the tracker picker
  * over the queue's own projects, and Connections with a failing input. Fictional names only: Dana, #platform-team,
  * acme, a file under the harness's own home.
  */
 async function compassReadersShots({ shoot, call, home }) {
-  const { DESKTOP, PHONE, briefSinceQueue, only, openSettingsAt } = kit;
+  const { DESKTOP, PHONE, briefSinceQueue, only, openSettingsAt, openSettingsRow } = kit;
   const data = join(home, "plugin-data", "follow-up");
   const queue = briefSinceQueue();
   for (const [key, project, milestone] of [["ACME-177", "Billing reliability", "Sprint 14"], ["ACME-142", "Billing reliability", "Sprint 14"], ["ACME-151", "Billing reliability", null], ["ACME-158", "Search", "Sprint 14"]]) Object.assign(queue.sweeps[0].issues[key], { project, milestone });
@@ -31,17 +31,17 @@ async function compassReadersShots({ shoot, call, home }) {
   await fs.writeFile(join(home, "sources-fixture.json"), JSON.stringify({ compass: true, docs: true, calendar: true }));
   await kit.sourcesOn(call, home);
   await call("follow.brief-sources", { check: true });
-  const states = async (name, drive, { phoneOnly = false, at = "What sets your priorities" } = {}) => {
+  const states = async (name, drive, { phoneOnly = false, at = "Connected" } = {}) => {
     for (const theme of ["light", "dark"]) for (const [device, viewport] of [["desktop", DESKTOP], ["phone", PHONE]]) {
       if (phoneOnly && device !== "phone") continue;
       await shoot(`compass-readers-${name}-${device}-${theme}`, viewport, theme, async page => {
         await page.setViewportSize(viewport);
         await openSettingsAt(page, "brief", viewport);
-        const head = page.getByText("What sets your priorities", { exact: true }).first();
+        const head = page.getByText("Connected", { exact: true }).first();
         await head.waitFor();
         await head.evaluate(e => e.scrollIntoView({ block: "start" }));
         await drive?.(page);
-        if (at !== "What sets your priorities") await page.getByText(at).last().evaluate(e => e.scrollIntoView({ block: "center" }));
+        if (at !== "Connected") await page.getByText(at).last().evaluate(e => e.scrollIntoView({ block: "center" }));
         await head.evaluate(e => { for (let n = e.parentElement; n; n = n.parentElement) n.scrollLeft = 0; });
         await page.waitForTimeout(300);
         if (viewport.width < 768) return undefined;
@@ -52,10 +52,10 @@ async function compassReadersShots({ shoot, call, home }) {
     }
   };
   // The presets, all offered: a chat, a docs tool, the queue and a calendar are here.
-  await states("add", async page => { await page.getByRole("button", { name: "Add a source" }).first().click(); await page.getByText("Start from", { exact: true }).first().waitFor(); });
+  await states("add", async page => { await page.getByRole("button", { name: "Add it myself" }).first().click(); await page.getByText("Start from", { exact: true }).first().waitFor(); });
   // A doc: the docs tool's search, and a file on this machine checked first.
   await states("doc", async page => {
-    await page.getByRole("button", { name: "Add a source" }).first().click();
+    await page.getByRole("button", { name: "Add it myself" }).first().click();
     await page.getByRole("radio", { name: "A doc or notes" }).first().click();
     await page.getByRole("button", { name: "A file on this machine" }).first().click();
     const field = page.getByLabel("File path").first();
@@ -63,7 +63,7 @@ async function compassReadersShots({ shoot, call, home }) {
     await page.getByText("A file on this machine", { exact: true }).nth(1).waitFor({ timeout: 20_000 });
   });
   await states("tracker", async page => {
-    await page.getByRole("button", { name: "Add a source" }).first().click();
+    await page.getByRole("button", { name: "Add it myself" }).first().click();
     await page.getByRole("radio", { name: "A tracker project" }).first().click();
     await page.getByRole("button", { name: "Pick a project or label" }).first().click();
     await page.getByLabel("Search trackers").first().fill("Bill");
@@ -79,10 +79,10 @@ async function compassReadersShots({ shoot, call, home }) {
   await set({ label: "Calendar deadlines", who: { kind: "me" }, places: [{ kind: "calendar", id: "primary", name: "Your calendar", filter: "with-guests" }], roles: ["deadlines"] });
   await call("follow.read-compass", {});
   await states("card", page => page.getByText(/Billing reliability · 3 notes live|3 notes live/).first().waitFor({ timeout: 30_000 }));
-  await states("open", async page => { await page.getByRole("button", { name: /Show Billing reliability's notes/ }).first().click(); await page.getByText(/Webhook retries ignore/).first().waitFor(); });
+  await states("open", async page => { await openSettingsRow(page, "Billing reliability"); await page.getByText(/Webhook retries ignore/).first().waitFor(); });
   // Connections with a failing input: one count, the failure stays on its row above.
   await fs.writeFile(join(home, "sources-fixture.json"), JSON.stringify({ compass: true, docs: true, calendar: true, upstreams: { calendar: { connected: false, health: { level: "unhealthy", summary: "connection refused", action: null } } } }));
   await call("follow.brief-sources", { check: true });
   await new Promise(r => setTimeout(r, 1500));
-  await states("connections", page => page.getByText(/needs? attention above/).first().waitFor({ timeout: 20_000 }), { at: /needs? attention above/ });
+  await states("connections", page => page.getByText("Needs you to sign in again").or(page.getByText(/failed/)).first().waitFor({ timeout: 20_000 }), { at: "Another source" });
 }

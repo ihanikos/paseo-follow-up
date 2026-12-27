@@ -18,7 +18,7 @@ export default {
  * Chromium on Linux is "not a Mac", so the default is Ctrl+Shift+K. From an agent chat with the cursor in the composer it
  * opens Home with the cursor in Home's search; on Home it only moves the cursor; with Paseo's sidebar collapsed (its own
  * Ctrl+B) it still works; None does nothing; Ctrl+Shift+K works by default and Ctrl+/ does nothing, also after a
- * reload. Renders: Settings → Chats & display's Keyboard row, Home's search chip and the ⌘K row, light and dark.
+ * reload. Renders: Settings → General's key rows, Home's search chip and the ⌘K row, light and dark.
  * Writes shortcut.json; any failed check fails the run.
  */
 /**

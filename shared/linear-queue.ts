@@ -24,7 +24,7 @@ export const SINCE_MODES = ["read", "workday"] as const;
 export type SinceMode = typeof SINCE_MODES[number];
 
 /**
- * The brief's queue settings (Settings -> Morning brief -> Linear queue; stored in morning-brief.json, shared/morning-brief.ts).
+ * The brief's queue settings (Settings -> Connections -> What decides your order; stored in morning-brief.json, shared/morning-brief.ts).
  * `timeZone` null: the developer's device's zone, else the host's. `workdays` null: the zone's usual working week.
  * `since`: "read" is the last read before this viewing session, falling back to the last workday's sweep; "workday" is
  * always the last workday's sweep. Both are stored points (a-change-is-against-what-you-last-saw), never a rolling 24 h.

@@ -1,0 +1,1 @@
+- When two of your MCP servers have names Claude Code can't tell apart, like a.b and a_b, Settings now says so and what to do, instead of failing at the read.

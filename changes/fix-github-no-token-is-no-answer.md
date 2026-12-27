@@ -1,0 +1,1 @@
+- When the GitHub CLI can't hand over its login for a moment, for example while the keyring is locked, Settings no longer says GitHub refused it or offers to sign in over a login that works.

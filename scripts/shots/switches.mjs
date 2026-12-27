@@ -16,7 +16,7 @@ export default {
 
 /**
  * One switch per big feature (`--only switches`, invariant 242, docs/settings.md#feature-switches). Settings → Dispatch
- * and Settings → Compass with the switch on, then pressed off in the same page (the rest muted under it), and Settings →
+ * and Settings → Connections with the switch on, then pressed off in the same page (the rest muted under it), and Settings →
  * Agents' job rows, desktop and 390×844, light and dark. Home with Dispatch on (a failed dispatch row, + Dispatch, the
  * sidebar row) and Compass on (Nobody's-on-it rows, a Compass reason line, the Since block, Why it matters), each then
  * turned off through `follow.set-feature` under the open page, desktop light and phone dark: the off frame is the same

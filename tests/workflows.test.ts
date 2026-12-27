@@ -105,6 +105,8 @@ test("the rule: your own repositories and the rest; a repository's pick wins; no
   setReviewRules(TEAM);
   assert.match(ruleHint(["dana-dev"]), /Repositories under dana-dev\. A repository's own pick wins\./);
   assert.match(ruleHint([]), /hasn't read your GitHub login yet/);
+  assert.match(ruleHint([]), /under Everyone else's for now/, "the name its row has");
+  assert.doesNotMatch(ruleHint([]), /every repository/, "a repository with its own pick keeps it");
 });
 
 test("define, rename, edit, delete and assign: one change each, as Settings and set_pr_workflow make them", () => {

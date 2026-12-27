@@ -9,8 +9,8 @@ import { tempDir } from "./support/store-temp-dir";
 import { until } from "./support/until";
 
 const DANA = 7001, MALLORY = 6666;
-const HERE = "In Paseo, open Follow-up's settings (Agents, Telegram) or ask the Assistant";
-const ASK = `Send me the code Follow-up shows you in Paseo. No code yet? ${HERE}: pair my Telegram.`;
+const HERE = "In Paseo, open Follow-up's settings (Connections, Telegram)";
+const ASK = `Send me the code Follow-up shows you in Paseo. No code yet? ${HERE} and get one there.`;
 const msg = (text: string, from = DANA, extra: Record<string, unknown> = {}) => ({ message: { message_id: Math.floor(Math.random() * 1e6), date: 1_700_000_000, chat: { id: from, type: "private" as const }, from: { id: from, is_bot: false, first_name: from === DANA ? "Dana" : "Mallory" }, text, ...extra } });
 
 async function setup(t: { after(fn: () => unknown): void }, fake: FakeTelegram, token = fake.token) {
@@ -304,7 +304,8 @@ test("telegram pairing: a bare /start never pairs; it gets told what to send, on
 
 test("telegram pairing: a wrong, used-up, expired or unexpected code each says what happened and what to do", async t => {
   const { channel, clock, said } = await byHand(t);
-  // No code waiting, nobody paired.
+  // The code that opened with the bot ran out, and this isn't it.
+  clock.move(CODE_TTL_MS + 1);
   await channel.handle(update(801, "K7M2QX"));
   const { pairing } = await channel.pair();
   for (let i = 0; i < CODE_TRIES; i++) await channel.handle(update(810 + i, "ZZZZZZ"));
@@ -314,13 +315,13 @@ test("telegram pairing: a wrong, used-up, expired or unexpected code each says w
   await channel.handle(update(830, late!.code));
   assert.equal((await channel.status()).paired.length, 0);
   assert.deepEqual(await said(7), [
-    `That isn't a code I'm expecting. ${HERE} for one.`,
+    `That isn't a code I'm expecting. ${HERE} and get one there.`,
     "That code doesn't match. Check it and send it again (4 tries left), or get a new one in Follow-up's settings.",
     "That code doesn't match. Check it and send it again (3 tries left), or get a new one in Follow-up's settings.",
     "That code doesn't match. Check it and send it again (2 tries left), or get a new one in Follow-up's settings.",
     "That code doesn't match. Check it and send it again (1 try left), or get a new one in Follow-up's settings.",
-    `That code doesn't match, and after 5 wrong tries it no longer works. ${HERE} for a new one.`,
-    `That code has expired (codes work for 10 minutes). ${HERE} for a new one.`,
+    `That code doesn't match, and after 5 wrong tries it no longer works. ${HERE} and get a new one.`,
+    `That code has expired (codes work for 10 minutes). ${HERE} and get a new one.`,
   ]);
 });
 
@@ -396,9 +397,11 @@ test("telegram pairing: once someone is paired, a used-up or expired code gets a
 
 test("telegram pairing: the bot's own answers go through the redaction rules too", async t => {
   const { channel, said } = await byHand(t);
-  await channel.setRedaction({ enable_redaction: true, rules: [{ pattern: "Assistant", replace: "[helper]" }] });
+  await channel.setRedaction({ enable_redaction: true, rules: [{ pattern: "Follow-up", replace: "[helper]" }] });
   await channel.handle(update(1201, "/start", MALLORY));
-  assert.deepEqual(await said(1), [ASK.replaceAll("Assistant", "[helper]")]);
+  const redacted = ASK.replaceAll("Follow-up", "[helper]");
+  assert.notEqual(redacted, ASK, "the rule matches the answer");
+  assert.deepEqual(await said(1), [redacted]);
 });
 
 test("telegram pairing: a pairing answer still retrying never goes out through a bot connected meanwhile", async t => {

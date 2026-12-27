@@ -1,0 +1,1 @@
+- On a phone, the X of an image you open full screen sits below the status bar, so you can tap it.

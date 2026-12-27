@@ -115,6 +115,8 @@ export type TelegramChannelOptions = {
   directory: string;
   /** Where Attach Secrets writes secrets (`$PASEO_HOME/secrets`): connect reads only files under it. */
   secretsDirectory: string;
+  /** Whether this worker holds the lock (left out: yes). What is read before that isn't kept: the previous worker may still save. */
+  mine?: () => boolean;
   base?: string;
   fetch?: typeof globalThis.fetch;
   onMessage?: (message: InboundMessage) => Promise<void>;
@@ -209,12 +211,13 @@ export class TelegramChannel {
   async questions(): Promise<boolean> { return (await this.settings()).questions; }
   private async settings(): Promise<TelegramSettings> {
     if (this.settingsKept) return this.settingsKept;
+    const keep = this.o.mine?.() ?? true; // as the read starts: one that lands after the lock may still be old
     let saved: { redaction?: unknown; reactions?: unknown; questions?: unknown } = {};
     try { saved = JSON.parse(await readFile(join(this.o.directory, SETTINGS_FILE), "utf8")) ?? {}; } catch { /* none yet */ }
     const parsed = redactionSchema.safeParse(saved.redaction);
     // A change that landed while this read was out wins: a cold read never puts the old value back.
-    this.settingsKept ??= { redaction: parsed.success ? parsed.data as Redaction : REDACTION_OFF, reactions: saved.reactions !== false, questions: saved.questions === true };
-    return this.settingsKept;
+    const read = { redaction: parsed.success ? parsed.data as Redaction : REDACTION_OFF, reactions: saved.reactions !== false, questions: saved.questions === true };
+    return keep ? this.settingsKept ??= read : read;
   }
   private settingsKept: TelegramSettings | null = null;
   private settingsLock: Promise<unknown> = Promise.resolve();
@@ -276,6 +279,7 @@ export class TelegramChannel {
     try { me = await this.api(token).getMe(); } catch (error) { throw new Error(`Telegram didn't accept that token: ${redact(String((error as Error)?.message ?? error), token)}`); }
     if (!me.is_bot || !me.username) throw new Error("That token isn't a bot's. Make one with @BotFather and attach its token.");
     if (!await this.keep(token, me, check)) throw new Error(tokenText.overtaken.problem);
+    await this.firstCode(check);
     return this.status();
   }
 
@@ -319,12 +323,17 @@ export class TelegramChannel {
       return worthRetry(error) ? { ok: false, retry: true, ...tokenText.unreachable } : { ok: false, retry: false, ...tokenText.refused };
     }
     if (!me.is_bot || !me.username) return { ok: false, retry: false, ...tokenText.refused };
-    if (await this.keep(token, me, check)) {
-      const p = await this.read();
-      if (!p.paired.length && !(this.shown && this.codeOpen(p))) await this.newCode(check);
-    }
+    if (await this.keep(token, me, check)) await this.firstCode(check);
     if (this.settled !== check) return { ok: false, retry: false, ...tokenText.overtaken };
     return { ok: true, retry: false, problem: null, fix: null };
+  }
+
+  /**
+   * With nobody paired yet the one-time code opens by itself, so the card in Settings shows its next step. The bot is
+   * kept by now: a code that couldn't be written is logged, never a failed connect, and Settings can make one.
+   */
+  private async firstCode(check: number): Promise<void> {
+    try { await this.newCode(check); } catch (error) { this.o.log?.(`telegram: the bot is connected, but its first code wasn't written (${String((error as Error)?.message ?? error).slice(0, 99)})`); }
   }
 
   /** Delete the kept token and forget pairing; the poller stops. */
@@ -345,12 +354,16 @@ export class TelegramChannel {
     if (!await this.newCode()) throw new Error("Connect a Telegram bot first.");
     return this.status();
   }
-  /** False with no bot, or when `check` is given and no longer the one that decided the line. */
+  /**
+   * False with no bot. `check` is given for a code that opens by itself: false too when a newer check decided the line,
+   * somebody is paired or a code is open, all read under the lock, so it never replaces the one Settings just made.
+   */
   private newCode(check?: number): Promise<boolean> {
     const code = Array.from({ length: CODE_LENGTH }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join("");
     return this.locked(async () => {
       if (check !== undefined && check !== this.settled || !await this.token()) return false;
       const p = await this.read();
+      if (check !== undefined && (p.paired.length || this.shown && this.codeOpen(p))) return false;
       await this.save({ ...p, code: { hash: sha(code), expiresAt: this.now() + CODE_TTL_MS, tries: 0 } });
       this.shown = code; // only once the hash it matches is on disk
       return true;
@@ -525,11 +538,12 @@ export class TelegramChannel {
   }
   private async read(): Promise<Pairing> {
     if (this.pairing) return this.pairing;
+    const keep = this.o.mine?.() ?? true; let read: Pairing = { ...EMPTY };
     try {
       const p = JSON.parse(await readFile(join(this.o.directory, PAIRING_FILE), "utf8")) as Pairing;
-      this.pairing = p?.version === 1 ? { ...EMPTY, ...p, dropped: p.dropped ?? EMPTY.dropped, paired: Array.isArray(p.paired) ? p.paired : [], consumed: Array.isArray(p.consumed) ? p.consumed : [] } : { ...EMPTY };
-    } catch { this.pairing = { ...EMPTY }; }
-    return this.pairing;
+      if (p?.version === 1) read = { ...EMPTY, ...p, dropped: p.dropped ?? EMPTY.dropped, paired: Array.isArray(p.paired) ? p.paired : [], consumed: Array.isArray(p.consumed) ? p.consumed : [] };
+    } catch { /* none yet */ }
+    return keep ? this.pairing ??= read : read; // a save that landed meanwhile wins, as in settings()
   }
   /** Disk first, then memory: a failed write never leaves someone paired (or an update consumed) in memory only. */
   private async save(p: Pairing): Promise<void> {

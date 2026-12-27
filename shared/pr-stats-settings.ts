@@ -7,7 +7,7 @@ import { dateText } from "./kept-intl";
 /**
  * PR statistics' settings (`stats.json`, docs/pr-stats.md): which repositories are on, per repository its window,
  * team filter and ignore list, and the host-wide clock, slice and time zone. Agents read them with `pr_stats_settings`
- * and change them with `set_pr_stats` (invariant 3, agent parity); the developer in Settings -> Pull requests -> PR statistics.
+ * and change them with `set_pr_stats` (invariant 3, agent parity); the developer in Settings -> Pull requests -> Statistics.
  *
  * Nothing is built in (invariant 24, `public-code-carries-no-host-identifiers`): an empty install has no repository on, no team and no names.
  */

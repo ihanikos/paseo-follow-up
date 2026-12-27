@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
-import { Icon, SettingsAction, SettingsCard, SettingsSection } from "@getpaseo/plugin/client/ui";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { skipToken, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLineRpc } from "./fleet";
 import { useLineHosts, type LineHost } from "./assistant-host";
 import { useOptimisticSetting } from "./optimistic-setting";
 import { Text } from "./text";
 import { Field } from "./field";
-import { FoldButton, useFold } from "./fold";
+import { FoldButton, openFold, useFold } from "./fold";
+import { OpenRow, SubBody } from "./settings-rows";
 import { Button, Switch, errorText, text, type Theme } from "./kit";
 import { useText } from "./i18n";
 import { Spinner } from "./motion";
@@ -17,7 +18,7 @@ import { openLinkQuietly } from "./open-link";
 import { telegramActRpc, telegramStatusRpc, telegramTokenRpc } from "../shared/contracts";
 import type { TelegramPaste, TelegramStatus } from "../shared/channel";
 import { inTurn, pasted } from "./in-turn";
-import { Elsewhere, LineOn, Link, Step, copy, fieldStyle, lineKey, type Kit } from "./slack-settings";
+import { Elsewhere, LineOn, Link, Step, copy, fieldStyle, lineKey, useReadFailure, type Kit, type Place } from "./slack-settings";
 
 const TELEGRAM = "telegram-status";
 /** While a code waits to be sent, and while the line retries. */
@@ -40,18 +41,18 @@ export function telegramStatusLine(s: TelegramStatus, tr: Kit["tr"], rival: stri
 }
 
 /**
- * Settings → Agents → Telegram (docs/channels.md#settings-and-tools). Nothing runs until a bot is connected, so there is
- * no switch: one row, which opens three steps (make a bot, paste its token, press Start in its chat), then one line with
+ * Settings → Connections → Telegram (docs/channels.md#settings-and-tools). Nothing runs until a bot is connected, so there is
+ * no switch: one row, which opens three steps (make a bot, paste its token, press Start in its chat), then its chat and
  * everything else under Details. The words for a refused token come with the worker's answer.
  */
-export function TelegramSettings({ theme, compact }: { theme: Theme; compact: boolean }) {
+export function TelegramSettings(p: { theme: Theme; compact: boolean; place: Place }) {
   const hosts = useLineHosts();
-  return <>{(hosts ?? [null]).map((host, i) => <TelegramCard key={i ? host!.hostId : "line"} theme={theme} compact={compact} host={host} lead={i ? hosts![0]! : null} others={i ? NONE : hosts?.slice(1) ?? NONE} />)}</>;
+  return <>{(hosts ?? [null]).map((host, i) => <TelegramCard key={i ? host!.hostId : "line"} {...p} host={host} lead={i ? hosts![0]! : null} others={i ? NONE : hosts?.slice(1) ?? NONE} />)}</>;
 }
 const NONE: readonly LineHost[] = [];
 
 /** The line on one host. `host`: null with one host; `lead`: the Assistant's host, on the card of a line another host still has (drawn only while connected). */
-function TelegramCard({ theme, compact, host, lead, others }: { theme: Theme; compact: boolean; host: LineHost | null; lead: LineHost | null; others: readonly LineHost[] }) {
+function TelegramCard({ theme, compact, place, host, lead, others }: { theme: Theme; compact: boolean; place: Place; host: LineHost | null; lead: LineHost | null; others: readonly LineHost[] }) {
   const tr = useText(); const c = theme.colors; const t = text(c, compact);
   const KEY = lineKey(TELEGRAM, host);
   const read = useLineRpc(telegramStatusRpc, host); const act = useLineRpc(telegramActRpc, host);
@@ -65,7 +66,7 @@ function TelegramCard({ theme, compact, host, lead, others }: { theme: Theme; co
       return s.code?.state === "open" ? SOON_MS : s.transport.failures || s.transport.state === "conflict" ? POLL_MS : false;
     },
   });
-  const s = status.data ?? null;
+  const s = status.data ?? null, why = useReadFailure(status);
   const change = useMutation({
     mutationFn: (input: Parameters<typeof act>[0]) => act(input),
     onSuccess: next => cache.setQueryData(KEY, next),
@@ -75,50 +76,48 @@ function TelegramCard({ theme, compact, host, lead, others }: { theme: Theme; co
   const rivals = lead ? [lead] : others;
   const theirs = useQueries({ queries: rivals.map(h => ({ queryKey: lineKey(TELEGRAM, h), queryFn: skipToken })) });
   const rival = s?.connected && s.bot ? rivals[theirs.findIndex(q => { const x = q.data as TelegramStatus | undefined; return !!x?.connected && x.bot === s.bot; })] ?? null : null;
-  const setup = useFold("telegram-setup", false);
   const details = useFold(lead ? `telegram-details:${host!.hostId}` : "telegram-details", false);
-  const pad = { paddingHorizontal: compact ? 16 : 14, paddingVertical: 12, gap: 8 } as const;
   const kit: Kit = { theme, compact, t, tr, host };
   const refused = s?.transport.state === "unauthorized";
   const trouble = !!s && (refused || s.transport.state === "conflict" || s.transport.failures > 0);
-  const tone = refused ? c.statusDanger : trouble ? c.statusWarning : c.statusSuccess;
 
-  if (host && !host.rpc) return <SettingsSection title={tr("telegram.section")}><LineOn kit={kit} host={host} app={tr("telegram.section")} /></SettingsSection>;
   if (lead && !s?.connected) return null;
-  return <SettingsSection title={lead ? tr("telegram.host.title", { app: tr("telegram.section"), host: host!.label }) : tr("telegram.section")}>
-    {host && !lead && <LineOn kit={kit} host={host} app={tr("telegram.section")} />}
-    {status.error && <SettingsCard><SettingsAction label={tr("telegram.readFailed")} hint={errorText(status.error)} actionLabel={tr("telegram.setup.retry")} onPress={() => void status.refetch()} /></SettingsCard>}
-    {s && !s.connected && !setup.open && <SettingsCard testID="telegram-start">
-      <SettingsAction label={tr("telegram.start")} hint={tr("telegram.startHint")} actionLabel={tr("telegram.startAction")} onPress={setup.toggle} />
-    </SettingsCard>}
-    {s && !s.connected && setup.open && <SettingsCard testID="telegram-steps">
+  // Under Add until it answers someone: the steps never move away while they are followed.
+  const works = !!lead || !!s?.connected && (!!s.paired.length || refused);
+  const offline = !!host && !host.rpc;
+  // Before its first read it is in neither, so it never stands under Add and then moves away from under a press.
+  if (works !== (place === "connected") || !works && !offline && status.isPending && why === null) return null;
+  const name = tr("telegram.section"), id = lead ? `brief.telegram:${host!.hostId}` : "brief.telegram";
+  // A bot nobody pressed Start with answers no one yet: never a green dot.
+  const unfinished = place === "add" && !!s?.connected && !trouble;
+  const look = { theme, compact };
+  return <OpenRow {...look} id={id} testID="telegram-row" title={lead ? tr("telegram.host.title", { app: name, host: host!.label }) : name} mark={<Icon name="Send" size={15} color={c.foreground} />}
+    line={offline ? tr("telegram.host.offline", { app: name, host: host!.label }) : s?.connected ? [telegramStatusLine(s, tr, rival?.label), unfinished && tr("settings.connections.oneStepLeft")].filter(Boolean).join(" · ") : why !== null ? `${tr("telegram.readFailed")} ${why}` : tr("telegram.startHint")} tone={offline || trouble || why !== null ? "warn" : s?.connected && !unfinished ? "ok" : null}
+    controls={!offline && why !== null && <Button {...look} title={tr("telegram.setup.retry")} loading={status.isFetching} onPress={() => void status.refetch()} />}
+    opener={place === "add" && !offline && why === null && <Button {...look} title={tr("telegram.startAction")} accessibilityLabel={`${tr("telegram.startAction")}: ${name}`} onPress={() => openFold(id)} testID="telegram-set-up" />}>
+    {host && !lead && !offline && <SubBody {...look}><LineOn kit={kit} host={host} app={name} /></SubBody>}
+    {s && !s.connected && !offline && <View testID="telegram-steps">
       <Step kit={kit} n={1} title={tr("telegram.setup.make")} hint={tr("telegram.setup.makeHint")} state="now">
-        <View style={{ flexDirection: "row" }}><Button theme={theme} compact={compact} kind="primary" icon="ExternalLink" title={tr("telegram.setup.open")} onPress={() => openLinkQuietly(botFather("newbot"))} testID="telegram-botfather" /></View>
+        <View style={{ flexDirection: "row" }}><Button {...look} kind="primary" icon="ExternalLink" title={tr("telegram.setup.open")} onPress={() => openLinkQuietly(botFather("newbot"))} testID="telegram-botfather" /></View>
       </Step>
       <Step kit={kit} n={2} title={tr("telegram.setup.token")} hint={tr("telegram.setup.tokenHint")} state="now"><TokenBox kit={kit} /></Step>
       <Step kit={kit} n={3} title={tr("telegram.setup.you")} hint={tr("telegram.setup.youLater")} state="later" />
-    </SettingsCard>}
-    {s?.connected && <SettingsCard testID="telegram-connected">
-      {lead && <Elsewhere kit={kit} lead={lead} host={host!} line={TELEGRAM} app={tr("telegram.section")} busy={change.isPending} disconnect={() => change.mutate({ action: "disconnect" })} />}
-      <View style={[pad, { flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center" }]}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: compact ? undefined : 1, minWidth: 0 }}>
-          {/* Never squeezed by a status that wraps. */}
-          <View style={{ flexShrink: 0 }}><Icon name={trouble ? "TriangleAlert" : "CircleCheck"} size={16} color={readable(tone, c)} /></View>
-          <Text style={[t.label, { flexShrink: 1 }]} testID="telegram-status">{telegramStatusLine(s, tr, rival?.label)}</Text>
-        </View>
-        {!!s.paired.length && !!s.bot && !refused && <Button theme={theme} compact={compact} icon="ExternalLink" title={tr("telegram.openChat")} onPress={() => openLinkQuietly(`https://t.me/${s.bot!.replace(/^@/, "")}`)} testID="telegram-open-chat" />}
-      </View>
-      {refused ? <View style={pad}><TokenBox kit={kit} refused /></View>
+    </View>}
+    {s?.connected && !offline && <View testID="telegram-connected">
+      {lead && <Elsewhere kit={kit} lead={lead} host={host!} line={TELEGRAM} app={name} busy={change.isPending} disconnect={() => change.mutate({ action: "disconnect" })} />}
+      {refused ? <SubBody {...look}><TokenBox kit={kit} refused /></SubBody>
         : (!s.paired.length || s.code) && <Step kit={kit} n={null} title={tr(s.paired.length ? "telegram.setup.someone" : "telegram.setup.you")} hint={null} state="now"><Pair kit={kit} s={s} busy={change.isPending} change={change.mutate} /></Step>}
-      <View style={{ borderTopWidth: 1, borderTopColor: c.border }}>
-        <FoldButton open={details.open} onToggle={details.toggle} label={tr("telegram.details")} theme={theme} chevron="lead"
-          style={(hovered, pressed) => ({ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 48 : 36, paddingHorizontal: pad.paddingHorizontal, backgroundColor: pressed || hovered ? c.surface2 : "transparent" })}>
-          <Text style={t.meta}>{tr("telegram.details")}</Text>
-        </FoldButton>
-        {details.open && <Details kit={kit} s={s} refused={!!refused} busy={change.isPending} change={change.mutate} pad={pad} />}
-      </View>
-    </SettingsCard>}
-  </SettingsSection>;
+      <SubBody {...look}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+          {!!s.paired.length && !!s.bot && !refused && <Button {...look} icon="ExternalLink" title={tr("telegram.openChat")} onPress={() => openLinkQuietly(`https://t.me/${s.bot!.replace(/^@/, "")}`)} testID="telegram-open-chat" />}
+          <FoldButton open={details.open} onToggle={details.toggle} label={tr("telegram.details")} theme={theme} chevron="lead" style={() => ({ flexDirection: "row", alignItems: "center", gap: 6, minHeight: compact ? 44 : 32 })}>
+            <Text style={t.meta}>{tr("telegram.details")}</Text>
+          </FoldButton>
+        </View>
+        {details.open && <Details kit={kit} s={s} refused={!!refused} busy={change.isPending} change={change.mutate} />}
+      </SubBody>
+    </View>}
+  </OpenRow>;
 }
 
 /**
@@ -199,7 +198,7 @@ function Pair({ kit, s, busy, change }: { kit: Kit; s: TelegramStatus; busy: boo
 }
 
 /** Everything after setup: who it answers, the two switches, another token, what the chat is, Disconnect. */
-function Details({ kit, s, refused, busy, change, pad }: { kit: Kit; s: TelegramStatus; refused: boolean; busy: boolean; change: Change; pad: object }) {
+function Details({ kit, s, refused, busy, change }: { kit: Kit; s: TelegramStatus; refused: boolean; busy: boolean; change: Change }) {
   const { theme, compact, t, tr } = kit;
   const act = useLineRpc(telegramActRpc, kit.host), KEY = lineKey(TELEGRAM, kit.host);
   const set = useOptimisticSetting({ queryKey: KEY, write: (input: Switched) => act(input), apply: (now: TelegramStatus, input: Switched) => input.action === "reactions" ? { ...now, reactions: input.enable_reactions } : { ...now, questions: input.enable_questions } });
@@ -207,7 +206,7 @@ function Details({ kit, s, refused, busy, change, pad }: { kit: Kit; s: Telegram
     <View style={{ flex: 1, minWidth: 0, gap: 2 }}><Text style={t.label}>{tr(`telegram.${id}`)}</Text><Text style={t.meta}>{tr(`telegram.${id}Hint`)}</Text></View>
     {control}
   </View>;
-  return <View style={[pad, { gap: 14 }]} testID="telegram-more">
+  return <View style={{ gap: 14 }} testID="telegram-more">
     {!!s.paired.length && <View style={{ gap: 6 }}>
       <Text style={t.label}>{tr("telegram.people")}</Text>
       {/* Two people can share a name: Remove names the pairing by its time, never the person by name. */}

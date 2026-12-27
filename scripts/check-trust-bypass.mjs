@@ -145,7 +145,7 @@ try {
   assert.equal((await pending(after.id)).length, 1, "trust bypass off: the prompt stays pending");
   assert.equal((await audit()).length, 4, "nothing approved after the agent turned it off");
   result.agentTurnedTrustOff = true;
-  // A developer RPC as an agent tool on a real daemon: Settings → Following's Auto-send default, planned.
+  // A developer RPC as an agent tool on a real daemon: Settings → Agents's Auto-send default, planned.
   const before = await client.invokePluginRpc("follow-up", "follow.follow-settings", {});
   const flip = !before.enable_auto_sends_default;
   const followPlan = await act(early.id, "set_follow_settings", { enable_auto_sends_default: flip });

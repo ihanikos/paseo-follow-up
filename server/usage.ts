@@ -14,6 +14,8 @@ const FILE_FRESH_MS = 24 * 3_600_000;
 /** The longest one read of Smart Session may stay in flight; a silent daemon can't hold the refresh forever. */
 const USAGE_DEADLINE_MS = 20_000;
 
+type Reading = { value: Usage; logins: UsageAccount[] };
+const NOTHING: Reading = { value: NO_USAGE, logins: [] };
 type Invoke = (pluginId: string, method: string, input: unknown) => Promise<unknown>;
 
 /**
@@ -22,9 +24,9 @@ type Invoke = (pluginId: string, method: string, input: unknown) => Promise<unkn
  * 0.15.2. When the RPC isn't there, the newest rows of its accounts file. Without Smart Session: nothing, no error.
  */
 export class UsageReader {
-  private cached: { at: number; value: Usage } | null = null;
+  /** One reading: what is shown, and the CLIs' own logins in it. Kept together, so a late one changes neither. */
+  private cached: { at: number; value: Usage; logins: UsageAccount[] } | null = null;
   private pending: Promise<Usage> | null = null;
-  private logins: UsageAccount[] = [];
   constructor(private paseoHome: string, private invoke: Invoke = (plugin, method, input) => withDaemon(client => (client as unknown as { invokePluginRpc: Invoke }).invokePluginRpc(plugin, method, input)), private now = Date.now) {}
   /** How long a read with nothing cached yet waits for the first answer before replying "no usage" (tests/rpc-cached.test.ts). */
   firstReadMs = 300;
@@ -42,11 +44,11 @@ export class UsageReader {
     return Promise.race([this.refresh(), waited]).finally(() => clearTimeout(timer));
   }
   /** The same reading, with which accounts are the CLIs' own logins (server/account-room.ts). Never sent to a client. */
-  async withLogins(): Promise<{ accounts: UsageAccount[]; logins: UsageAccount[] }> { const { accounts } = await this.read(); return { accounts, logins: this.logins }; }
+  async withLogins(): Promise<{ accounts: UsageAccount[]; logins: UsageAccount[] }> { const { accounts } = await this.read(); return { accounts, logins: this.cached?.logins ?? [] }; }
   /** One read of Smart Session at a time; a failure keeps the last value. */
   refresh(): Promise<Usage> {
     this.pending ??= withDeadline(this.load(), USAGE_DEADLINE_MS, "Smart Session didn't answer in time")
-      .then(value => { this.cached = { at: this.now(), value }; return value; }, () => this.cached?.value ?? NO_USAGE)
+      .then(read => { this.cached = { at: this.now(), ...read }; return read.value; }, () => this.cached?.value ?? NO_USAGE)
       .finally(() => { this.pending = null; });
     return this.pending;
   }
@@ -69,21 +71,19 @@ export class UsageReader {
     } catch { return null; }
     return { close: () => { if (timer) clearTimeout(timer); watcher.close(); } };
   }
-  private async load(): Promise<Usage> {
+  private async load(): Promise<Reading> {
     // No Smart Session data directory, no Smart Session: nothing to ask the daemon (2026-11-13, test:scale:live: a
     // failing smart-session.subscriptions RPC on every refresh, 1.3 of the worker's idle daemon requests a minute).
-    if (!await stat(join(this.paseoHome, "plugin-data", "smart-session")).then(s => s.isDirectory(), () => false)) { this.logins = []; return NO_USAGE; }
+    if (!await stat(join(this.paseoHome, "plugin-data", "smart-session")).then(s => s.isDirectory(), () => false)) return NOTHING;
     try {
       const answer = await this.invoke("smart-session", "smart-session.subscriptions", {}), subs = fromSubscriptions(answer), logins = loginsOf(answer);
-      this.logins = logins;
-      if (subs.length) return { available: true, source: "rpc", accounts: subs };
+      if (subs.length) return { value: { available: true, source: "rpc", accounts: subs }, logins };
       const budget = fromBudget(await this.invoke("smart-session", "smart-session.budget", {}));
-      if (budget.length) this.logins = budget;
-      if (budget.length) return { available: true, source: "rpc", accounts: budget };
+      if (budget.length) return { value: { available: true, source: "rpc", accounts: budget }, logins: budget };
     } catch { /* Not installed, or an older host: try its file. */ }
     return this.fromFile();
   }
-  private async fromFile(): Promise<Usage> {
+  private async fromFile(): Promise<Reading> {
     const now = new Date(this.now());
     const months = [0, 1].map(back => { const d = new Date(now.getFullYear(), now.getMonth() - back, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; });
     for (const month of months) {
@@ -92,10 +92,8 @@ export class UsageReader {
       // Only the tail matters: the newest rows per account.
       const accounts = fromAccountRows(text.length > 400_000 ? text.slice(text.indexOf("\n", text.length - 400_000) + 1) : text)
         .filter(a => a.readAt && this.now() - Date.parse(a.readAt) < FILE_FRESH_MS);
-      this.logins = accounts.filter(a => a.id.endsWith("-main"));
-      if (accounts.length) return { available: true, source: "file", accounts };
+      if (accounts.length) return { value: { available: true, source: "file", accounts }, logins: accounts.filter(a => a.id.endsWith("-main")) };
     }
-    this.logins = [];
-    return NO_USAGE;
+    return NOTHING;
   }
 }

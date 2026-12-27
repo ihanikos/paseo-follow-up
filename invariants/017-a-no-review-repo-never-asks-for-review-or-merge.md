@@ -3,8 +3,8 @@
    fix command; the deploy check stays per repository): the one picked for it, else the rule's (`rule.own` for a
    repository under one of the developer's gh logins, never an org; `rule.other` for the rest). No per-field overrides:
    a repository that differs gets its own workflow. A workflow's Review is Team review (the developer adds reviewers
-   and merges) or No review (the agent merges its own PRs once checks pass), set in Settings → Pull requests → Shipping
-   PRs or with `set_pr_workflow`. One rule decides it: `agentMerges(pr)` in `shared/pr-workflow.ts` is the PR's own
+   and merges) or No review (the agent merges its own PRs once checks pass), set in Settings → Pull requests → How they
+   ship or with `set_pr_workflow`. One rule decides it: `agentMerges(pr)` in `shared/pr-workflow.ts` is the PR's own
    register_pr answer, else the Review of its repository's workflow. Every consumer (the reviewers ask, merge asks, the
    quiet merge, status invariants) reads that helper, never `pr.agentMerges`; the review rules are filled before the
    first tick and on every save, so the lookup costs a map read. **Your own repos are opt-in** (`own-repos-are-opt-in`):

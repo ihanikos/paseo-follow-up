@@ -1,6 +1,7 @@
-import type { OwnerRepair, Task, Workspace } from "./model";
+import type { Obligation, OwnerRepair, Task, Workspace } from "./model";
 import type { ListWorkspace } from "./list";
 import { handedOff } from "./coordination";
+import { samePrKey } from "./forge";
 import { finishedPr } from "./finished";
 import { ownerRepairText } from "./agent-text.mjs";
 import { openOwnerRepair, ownerRepairFor } from "./owner-line";
@@ -36,15 +37,16 @@ export const OWNER_READ_MAX_MS = 15 * 60_000;
 
 /**
  * Each open PR's own agent: the working agent of the one open handed-off task whose agents (it, or one linked to the
- * task) registered the PR. A task that only lists the PR (`afterPrs`) may just wait for it, so that is never enough.
+ * task) registered the PR, or opened it (`Obligation.opened`) when the main agent registered it or nobody did. A task that only lists the PR (`afterPrs`) may just wait for it, so that is never enough.
  * Two tasks with different agents are ambiguous: the PR stays with the main agent.
  */
 export function prAgents(w: Pick<Workspace, "mainAgentId" | "prs" | "obligations" | "prRoutes">): Map<string, string> {
   const out = new Map<string, string>();
   for (const p of w.prs) {
     const by = p.registeredAgentId;
-    if (!by || by === w.mainAgentId || finishedPr(p) || w.prRoutes?.[p.key]) continue;
-    const agents = new Set(w.obligations.filter(o => handedOff(w, o) && (o.workingAgentId === by || o.linked?.some(l => l.agentId === by))).map(o => o.workingAgentId!));
+    if (finishedPr(p) || w.prRoutes?.[p.key]) continue;
+    const its = by && by !== w.mainAgentId ? (o: Obligation) => o.workingAgentId === by || !!o.linked?.some(l => l.agentId === by) : (o: Obligation) => !!o.opened?.some(k => samePrKey(k, p.key));
+    const agents = new Set(w.obligations.filter(o => handedOff(w, o) && its(o)).map(o => o.workingAgentId!));
     if (agents.size === 1) out.set(p.key, [...agents][0]!);
   }
   return out;

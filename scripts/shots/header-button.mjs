@@ -12,7 +12,7 @@ export default {
 
 /**
  * What the header button opens (`--only header-button`, invariant 352), desktop 1440 light and dark, on Paseo 0.19
- * (HARNESS_PASEO=newest, agent-pins.json's newestPaseo): Settings → Chats & display → Where it shows with Header button opens and its
+ * (HARNESS_PASEO=newest, agent-pins.json's newestPaseo): Settings → Display → Opening with what the header button opens and its
  * choices open; then from a chat, each choice after one press and after a second press. Workspace view: the tab in
  * front, then the chat again. Side panel: the chat with Follow-up docked beside it, then the side panel hidden. Each
  * fails when a press shows the wrong place, and on sideways scroll. Fictional only (example/app).
@@ -37,16 +37,16 @@ async function headerButtonShots({ shoot, call, seeded }) {
     await actPlanned(call, agent, "set_display", { values: { header_button_opens: "side" } });
     await shoot(`hb-settings-${theme}`, size, theme, async page => {
       await page.setViewportSize(size); await openSettingsAt(page, "display", size);
-      await vis(page, "Header button opens").waitFor({ timeout: 60_000 });
-      await vis(page, "Where it shows").evaluate(el => el.scrollIntoView({ block: "start" }));
+      await vis(page, "The button in a workspace's header opens").waitFor({ timeout: 60_000 });
+      await vis(page, "Opening").evaluate(el => el.scrollIntoView({ block: "start" }));
       await page.waitForTimeout(600); await noSideways(page, "hb-settings");
     });
     await shoot(`hb-settings-choices-${theme}`, size, theme, async page => {
       await page.setViewportSize(size); await openSettingsAt(page, "display", size);
-      await vis(page, "Header button opens").waitFor({ timeout: 60_000 });
-      await vis(page, "Where it shows").evaluate(el => el.scrollIntoView({ block: "start" }));
+      await vis(page, "The button in a workspace's header opens").waitFor({ timeout: 60_000 });
+      await vis(page, "Opening").evaluate(el => el.scrollIntoView({ block: "start" }));
       await vis(page, "Side panel").click();
-      await page.getByText("Workspace view", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
+      await page.getByText("Nothing: no button", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 10_000 });
       await page.waitForTimeout(600);
     });
     await actPlanned(call, agent, "set_display", { values: { header_button_opens: "view" } });

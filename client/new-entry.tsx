@@ -1,10 +1,5 @@
 import { featureOnNow } from "./features";
 import { useSyncExternalStore } from "react";
-import { useSettings } from "@getpaseo/plugin/client";
-import { useToast } from "@getpaseo/plugin/client/ui";
-import { displayPreferences } from "../shared/display";
-import { isDesktopApp, isMac, newShortcutPreset, shortcutLabel } from "../shared/search-key";
-import { errorText } from "./kit";
 import { Platform } from "react-native";
 import { Text } from "./text";
 import type { PluginClientContext, PluginSidebarItemProps } from "@getpaseo/plugin/client";
@@ -15,7 +10,7 @@ import { displayValues, subscribeDisplay } from "./display-store";
 import { sidebarVisibility } from "./sidebar-visibility";
 import { ROW_ICONS, ownedTitle, rowRegistered } from "../shared/sidebar-rows";
 import { NEW_NAME } from "../shared/new-name";
-import { useActionKeys, useKeyBadge } from "./key-badge";
+import { useKeyBadge } from "./key-badge";
 import { NEW_ACTION } from "./anywhere-actions";
 
 /**
@@ -50,23 +45,3 @@ export function contributeNewRow(client: Pick<PluginClientContext, "addSidebarHe
   return () => { off(); row.dispose(); };
 }
 
-/**
- * The row's switch, one copy for Settings → New work and setup's tour (`NEW_ROW`): its value (null until read), the
- * hint naming New's key on web, and the write, which goes through the Display document like set_display.
- */
-export function useNewRowSetting() {
-  const display = useSettings(displayPreferences); const toast = useToast();
-  const ready = display.status === "ready";
-  // Paseo 0.20: the key is Paseo's (Settings → Shortcuts), so the hint doesn't name one that may have changed.
-  const paseoKeys = useActionKeys(NEW_ACTION);
-  const key = ready && Platform.OS === "web" && !paseoKeys ? shortcutLabel(newShortcutPreset(display.values.new_shortcut, isDesktopApp()), isMac()) : null;
-  return {
-    value: ready ? display.values.enable_new_sidebar_row : null,
-    saving: ready ? display.saving : false,
-    key,
-    set: (enable_new_sidebar_row: boolean) => {
-      if (display.status !== "ready") return;
-      void display.save({ ...display.values, enable_new_sidebar_row }, display.revision).catch(e => toast.error(errorText(e)));
-    },
-  };
-}

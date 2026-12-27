@@ -135,6 +135,30 @@ async function loadTextArea(babel, file, ids) {
   return { code: out.code, keys: keys.map(k => k.key) };
 }
 
+/** Calls that only make a value: `defineRpc` checks a name and copies it, `lazySchema` builds nothing until it is read. */
+const DEFINITIONS = /(?<![\w$.])(?<!function )(?:defineRpc|lazySchema)\(/g;
+/**
+ * Definitions only the worker uses never ship (`server-only-definitions-never-ship`, invariant 1420). Every contract and schema is a call
+ * at its module's top level, and esbuild keeps an unused call, since it could do something: about 100, with the schemas
+ * and constants only they read, sat in the client. So each such call is marked pure as its file loads, and esbuild drops
+ * the ones nothing in the client reads. esbuild's own mark on the function (`@__NO_SIDE_EFFECTS__`) counts only inside its file.
+ */
+export function markDefinitionsPure() {
+  return {
+    name: "mark-definitions-pure",
+    setup(build) {
+      build.onLoad({ filter: /[\\/](?:shared|client)[\\/][^\\/]+\.tsx?$/ }, async args => {
+        const source = readFileSync(args.path, "utf8");
+        if (!/\b(?:defineRpc|lazySchema)\(/.test(source)) return undefined;
+        const { transform } = await import("esbuild");
+        // Printed first, so no comment that names one of them is edited.
+        const { code } = await transform(source, { loader: args.path.endsWith("x") ? "tsx" : "ts", jsx: "automatic", format: "esm", target: "es2020", sourcefile: args.path });
+        return { contents: code.replace(DEFINITIONS, "/* @__PURE__ */ $&"), loader: "js" };
+      });
+    },
+  };
+}
+
 /** A plural form's suffix (shared/i18n.ts `translator` appends `_<form>` to the key it's given, then `_other`). */
 const PLURAL_FORM = /_(zero|one|two|few|many|other)$/;
 
@@ -232,7 +256,7 @@ export async function buildClientEntry({ stdin } = {}) {
     // The packed client trusts its own worker's list without the shadow parse (shared/list-trust.ts, invariant 908);
     // tests and directory installs (dev) keep it.
     define: { FOLLOW_UP_SHADOW_PARSE: "false" },
-    plugins: [stripTranslatorNotes(babel, ids)],
+    plugins: [stripTranslatorNotes(babel, ids), markDefinitionsPure()],
   });
   const lowered = await babel.transformAsync(bundled.outputFiles[0].text, {
     babelrc: false, configFile: false, sourceType: "module", compact: false, comments: false,

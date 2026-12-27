@@ -37,16 +37,16 @@ test("Set up Follow-up again says where setup stands and resumes one in progress
   assert.deepEqual([active.label, active.action, active.resume, active.line], ["Continue setup", "Continue", true, "In progress"]);
 });
 
-test("Set up Follow-up again leads General, the first Settings category and the default; ⌘K too", async () => {
+test("Setup leads General while it isn't finished, and is in its Help after; General is the first Settings category and the default; ⌘K too", async () => {
   const { SETTINGS_CATEGORIES, DEFAULT_CATEGORY } = await import("../shared/settings-nav");
   assert.equal(SETTINGS_CATEGORIES[0].id, "general"); assert.equal(DEFAULT_CATEGORY, "general");
   const settings = await readFile(resolve("client/settings.tsx"), "utf8");
   const general = settings.slice(settings.indexOf("function GeneralCategory"), settings.indexOf("function useSummaries"));
-  // First thing in General, not inside a fold; then updates: the version, its status and all release notes.
-  assert.ok(general.indexOf("setup.entry.label") > 0 && general.indexOf("setup.entry.label") < general.indexOf("<UpdatesSections"));
+  // First thing in General while it isn't finished, else in Help; never inside a fold.
+  assert.match(general, /setup\?\.entry\.resume && <SettingsSection [^\n]*<SetupRow [\s\S]*<UpdatesSections [\s\S]*settings\.general\.help[\s\S]*!setup\.entry\.resume && <SetupRow /);
   assert.doesNotMatch(general, /<Disclosure/);
   const updates = await readFile(resolve("client/updates.tsx"), "utf8");
-  assert.match(updates, /"whats-new": \{ title: "What's new"/); assert.match(updates, /label="Release notes"[^>]*actionLabel="See all"/);
+  assert.match(updates, /"whats-new": \{ title: "What's new"/); assert.match(updates, /settings\.updates\.notesAndPast[\s\S]*settings\.updates\.seeAll"\)\} onPress=\{\(\) => setSheet\(true\)\}/);
   assert.match(settings, /category === "general" \? <GeneralCategory theme=\{theme\} compact=\{compact\} setup=\{setup\} openReport=\{openReport\}[^>]*\/>/);
   const client = await readFile(resolve("index.client.tsx"), "utf8");
   assert.match(client, /id: "follow-up-setup"/);

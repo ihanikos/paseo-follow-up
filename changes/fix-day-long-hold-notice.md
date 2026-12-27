@@ -1,0 +1,1 @@
+- When background AI work has waited a day for an account's limit, the Activity page says so, with why and until when, and the Assistant tells you once.

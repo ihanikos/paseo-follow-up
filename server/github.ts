@@ -8,7 +8,7 @@ import type { Pr, Snapshot } from "../shared/model";
 import type { Deployments } from "./deployments";
 import { notSetUpEvidence } from "../shared/task-trigger";
 import { budgetTier, cadence, dueForRead, FULL_READ_POINTS_PER_PR, FULL_READ_SHARE, FULL_READ_WINDOW_MS, lowestCounter, noteCounter, OWED_MAX_MS, probeVerdict, SAFETY_READ_MS, UNREAD_FIRST_MS, UNREAD_MAX_MS, unreadPace, type Budget, type Fingerprint } from "../shared/poll";
-import { GithubAuthError, cliApi, githubApi, type GithubApi } from "./github-api";
+import { GithubAuthError, UnsettledError, cliApi, githubApi, noTokenSays, type GithubApi } from "./github-api";
 import { ReadBackoff } from "./read-backoff";
 import { githubUsage, withGithub } from "./github-usage";
 import { githubSetup, type GithubSetup } from "./github-setup";
@@ -34,7 +34,7 @@ export class ReviewRequestError extends Error { constructor(message: string, rea
 export function ghEnvironment(repo: string, environment = process.env): NodeJS.ProcessEnv {
   return { ...environment, GH_REPO: repo };
 }
-/** A gh CLI write's environment: the token the repository's reads use, never whichever gh account is active (invariant 394). */
+/** A gh CLI write's environment: the token of the first account that can see the repository, never whichever gh account is active (invariant 394). */
 export async function ghWriteEnvironment(repo: string, tokenFor: (repo: string) => Promise<string>, environment = process.env): Promise<NodeJS.ProcessEnv> {
   return { ...ghEnvironment(repo, environment), GH_TOKEN: await tokenFor(repo) };
 }
@@ -280,6 +280,7 @@ export function chooseMethod(repoMerge: { methods: Method[]; preferred: Method |
   return repoMerge?.preferred ?? repoMerge?.methods[0] ?? "squash";
 }
 function writeError(error: unknown, fallback: string): GithubWriteError {
+  if (error instanceof UnsettledError) return new GithubWriteError(error.message, false);
   const stderr = String((error as { stderr?: string }).stderr ?? "").trim();
   const timedOut = (error as { killed?: boolean; signal?: string }).killed || /timed? ?out|ETIMEDOUT|ECONNRESET|EAI_AGAIN|connection/i.test(stderr);
   const line = stderr.split("\n").find(l => l.trim())?.replace(/^(?:GraphQL|X|!)\s*:?\s*/i, "").slice(0, 300);
@@ -362,15 +363,18 @@ export class Github {
    * `run` is the gh CLI, kept for writes. Reads go through `api`: in-process HTTPS by default, or `run` itself when
    * a test injects one.
    */
-  constructor(run?: (args: string[], repo: string) => Promise<string>, private graphite?: Pick<Graphite, "observe" | "status">, private deployments?: Pick<Deployments, "observe">, api?: GithubApi, private now = Date.now) {
+  constructor(run?: (args: string[], repo: string) => Promise<string>, private graphite?: Pick<Graphite, "observe" | "status">, private deployments?: Pick<Deployments, "observe"> & Partial<Pick<Deployments, "configured">>, api?: GithubApi, private now = Date.now) {
     // Writes through gh count with the rest (invariant 439): `gh api` spends REST, `gh pr ...` GraphQL; the account is the repository's owner.
     this.run = run ?? (async (args, repo) => {
       const record = (outcome: "ok" | "failed") => githubUsage().record({ path: "pr-actions", bucket: args[0] === "api" ? "core" : "graphql", account: repo.split("/")[0] ?? "", outcome });
       try { const out = (await exec("gh", args, { env: await ghWriteEnvironment(repo, r => githubApi().tokenFor(r)), timeout: 25_000, maxBuffer: 4 * 1024 * 1024 })).stdout; record("ok"); return out; } catch (error) { record("failed"); throw error; }
     });
     this.api = api ?? (run ? cliApi(run) : githubApi());
+    if (!api && !run) this.settle = repo => githubApi().settle(repo);
     this.setup = api || run ? null : githubSetup();
   }
+  /** Whose the writes on a repository are (invariant 394). */
+  settle: (repo: string) => Promise<unknown> = async () => null;
   /** Whether GitHub is on for the host (works-without-github); null in tests that inject their own GitHub. */
   setup: (Pick<GithubSetup, "current" | "writeOff"> & Partial<Pick<GithubSetup, "off" | "binary">>) | null;
   /** Why GitHub is off right now, or null: what every PR surface and agent tool says instead of reading. */
@@ -397,6 +401,7 @@ export class Github {
     try {
       await this.run(["api", "--method", "POST", `repos/${pr.repo}/pulls/${pr.number}/requested_reviewers`, ...users.flatMap(login => ["-f", `reviewers[]=${login}`]), ...teams.flatMap(slug => ["-f", `team_reviewers[]=${slug}`])], pr.repo);
     } catch (error) {
+      if (error instanceof UnsettledError) throw new ReviewRequestError(error.message, false);
       const denied = /HTTP (400|401|403|404|405|409|410|422|429)\b/.test(String((error as { stderr?: string }).stderr ?? ""));
       throw new ReviewRequestError(denied ? "GitHub refused the review request. Check repository write access and reviewer eligibility." : "GitHub did not confirm the review request. Check state before retrying.", !denied);
     }
@@ -655,6 +660,8 @@ export class Github {
       this.readAt.delete(key); this.fingerprints.delete(key); this.fullAt.delete(key); this.owed.delete(key);
     }
   }
+  /** Whether `repo` has a deploy check here (GitLab's merge requests never do). */
+  deployChecked(repo: string): boolean { return forgeOf(repo) !== "gitlab" && !!this.deployments?.configured?.(repo); }
   /** Reads running now (`observe`). */
   private reading = 0;
   /** The GitLab reader once a merge request was observed. */
@@ -798,6 +805,8 @@ export class Github {
       return result;
     }
     const repositories = [...new Set(prs.map(p => p.repo))];
+    // What an action checks is what the account that will act may do. One that can't be told says so when the write asks.
+    if (o.action) for (const repo of repositories) await withGithub({ path: "pr-actions" }, () => this.settle(repo)).catch(() => undefined);
     const modes = new Map<string, PrWorkflow>();
     for (const repo of repositories) modes.set(repo, this.workflow ? await this.workflow(repo).catch((): PrWorkflow => "github") : "graphite");
     const full = new Map<string, Pr[]>();
@@ -834,8 +843,8 @@ export class Github {
       for (const p of targets) if (!dueKeys.has(p.key)) { this.stats.skipped++; result.set(p.key, finalMerged(p) ? { snapshot: { ...p.snapshot! }, error: null } : this.standIn(p, owner)); }
       for (const p of due) { const into = finalClosed(p) || this.probeable(p, o) ? probes : full; into.set(into === probes ? owner : repo, [...(into.get(into === probes ? owner : repo) ?? []), p]); }
     }
-    // Probes: one query per account (owner) for up to PROBE_CHUNK PRs across its repositories.
-    for (const [owner, group] of probes) {
+    // Probes: one query per owner for up to PROBE_CHUNK PRs across its repositories; one per account where those are read as different ones.
+    for (const [owner, group] of [...probes].flatMap(([owner, all]) => { const repos = [...new Set(all.map(p => p.repo))]; return (this.api.groups?.(repos) ?? [repos]).map(g => [owner, all.filter(p => g.includes(p.repo))] as const); })) {
       for (let offset = 0; offset < group.length; offset += PROBE_CHUNK) {
         const chunk = group.slice(offset, offset + PROBE_CHUNK);
         const byRepo = [...new Set(chunk.map(p => p.repo))];
@@ -849,7 +858,7 @@ export class Github {
           // A read counts from when it was asked, never answered: an answer that lands after an agent's push and wait
           // may describe the PR before the push (checks-belong-to-the-current-head).
           const askedAt = new Date(this.now()).toISOString();
-          const payload = await withGithub({ path: "pr-check" }, () => this.api.graphql(byRepo[0], query, {}));
+          const payload = await withGithub({ path: "pr-check" }, () => this.api.batch?.(byRepo, query) ?? this.api.graphql(byRepo[0], query, {}));
           if (((payload.errors ?? []) as Node[]).some(e => e.type === "RATE_LIMITED" || e.type === "RATE_LIMIT")) throw Object.assign(new Error("rate limited"), { rateLimited: true });
           this.noteBudget(owner, payload.data?.rateLimit);
           for (const p of chunk) {
@@ -977,7 +986,7 @@ export class Github {
           }
           // Any other failure (a timeout, a 5xx, a refused token) keeps what is known too: a PR with a status keeps it
           // until a read succeeds (a-github-limit-never-blanks-a-known-pr); only a never-read PR says it has none.
-          for (const p of group) { this.unread.failed(p.key, error); result.set(p.key, this.standIn(p, owner, error instanceof GithubAuthError ? "GitHub refused the sign-in for this repository; sign in again from Follow-up's settings (Pull requests) or with gh auth login" : "GitHub status unavailable; check gh authentication and repository access")); }
+          for (const p of group) { this.unread.failed(p.key, error); result.set(p.key, this.standIn(p, owner, error instanceof GithubAuthError ? error.noToken ? noTokenSays() : "GitHub refused the sign-in for this repository; sign in again from Follow-up's settings (Pull requests) or with gh auth login" : "GitHub status unavailable; check gh authentication and repository access")); }
         }
       }
     }

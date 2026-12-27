@@ -89,10 +89,10 @@ test("default and per repository, set by people and agents alike (set_pr_workflo
 
 test("Settings: the choice is the row named Review comments, first; Fix with (the command) follows it, hidden under Off", async () => {
   const ui = await src("client/shipping.tsx");
-  assert.match(ui, /label="Review comments" hint=\{hint\}/, "the choice carries the name");
+  assert.match(ui, /label="Review comments" hint=\{REVIEW_COMMENTS_LABELS\[value\]\.hint\}/, "the choice carries the name");
   assert.doesNotMatch(ui, /What agents do/);
   // Each workflow: the choice comes first, and Fix with only when the choice isn't Off.
-  assert.match(ui, /<ReviewCommentsSelect value=\{w\.reviewComments\}[\s\S]{0,300}\{w\.reviewComments !== "off" && <ReviewFixSelect label="Fix with"/);
+  assert.match(ui, /<ReviewCommentsSelect value=\{w\.reviewComments\}[\s\S]{0,300}\{w\.reviewComments !== "off" && <Lined \{\.\.\.sub\}><ReviewFixSelect label="Fix with"/);
   assert.doesNotMatch(ui, /<ReviewFixSelect label="Review comments"/);
   // The agent tool uses the same words.
   const mcp = await src("server/mcp.mjs");

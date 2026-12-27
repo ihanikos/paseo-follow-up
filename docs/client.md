@@ -165,7 +165,8 @@ still controls focus. `tests/move-testids.test.ts` pins the strings, every rende
 | `client/section-search.tsx`, `shared/section-search.ts` | Section search in the panel's Pull requests and Activity. See [Section search](#section-search). |
 | `client/paged-list.tsx`, `shared/paged.ts`, `shared/history.ts` | Every long list in pages, and a workspace's history bounded on the wire. See [Paged lists](#paged-lists). |
 | `client/pr-sheet.tsx`, `client/pr-controls.tsx` | One PR's sheet, with merge and reviewer controls. |
-| `client/reviewers.tsx` | Reviewer lists and the picker. |
+| `client/reviewers.tsx` | Settings → Pull requests → Reviewers, and the picker. |
+| `client/repo-add.tsx` | The last row of a list that shows only the repositories set differently: a search that adds one (How they ship, Reviewers, Statistics). |
 | `client/assistant-asks.ts` | The Assistant's open asks (its status's `asks`) as a record `NeedsYouBlock` draws, for its panel and its chat card. |
 | `client/needs-you.tsx` | The workspace's one Needs you block: the asks (question cards, the brief), then the decision rows (Send repairs, Merge, Resume, Retry, Check). |
 | `client/question-context.tsx` | A question's own context, `QuestionContextBlock`: its note, links, PR line, task line and More context. `QuestionBody` draws it, and so does the chat's brief card under each decision that is a tracked question (`decisionQuestion`), so a question reads the same in the chat as on the panel (`one-answer-flow-for-every-question`). |
@@ -187,12 +188,14 @@ still controls focus. `tests/move-testids.test.ts` pins the strings, every rende
 | `client/live.tsx`, `client/workspace-data.ts`, `shared/list.ts` | The shared workspace poll (diffed `follow.list`, list forms only) and the per-workspace full read (`follow.get`). Opening a workspace reads it once: the check it asks for (`follow.refresh`) reaches the view as a list change (one re-read) or as read stamps over the copy it holds (`newerReadStamps`), and new reviewer lists redraw that copy, never a read (invariant `opening-reads-the-workspace-once`, `tests/panel-open-reads.test.ts`). |
 | `client/visibility.ts` | Foreground detection; hidden means no polling. |
 | `client/display.tsx`, `client/button-visibility.ts` | Settings → Display, and button visibility (unknown is not off). `button-visibility.test.mjs` covers the lifecycle. |
+| `client/display-settings.ts` | `useDisplaySettings`: Display for a page of its switches; a save Paseo refused is said in a toast. |
 | `client/display-store.ts` | The Display store: the host's Display values as this client last read them (`displayValues`, `subscribeDisplay`, `useCardsOn` and the other live reads) and the Display document's followers. `contributeDisplay` (`client/display.tsx`) feeds it; it imports no screen, so anything can read it (invariant 357). |
 | `client/settings.tsx`, `client/settings-shell.tsx`, `client/settings-screens.ts` | The settings screens (one per category on Paseo 0.16, one with Follow-up's own tabs on 0.15) and their collapsible sections. |
 | `client/view-store.ts` | The device settings document `follow-up-view` (Paseo 0.16): view state per device, seeded once from localStorage; `<ViewSync />` mounts it on each surface ([settings.md](settings.md#where-settings-live)). |
-| `client/agents.tsx` | Settings → Agents: the shared job rows with each row's More, and Background jobs (Wait). |
+| `client/agents-page.tsx` | Settings → Agents: what Follow-up does by itself (which workspaces, fixes, Keep tasks moving and its parts, approvals, questions, the fold with Wait). |
+| `client/agents.tsx` | Settings → Agents: the shared job rows, with what only Settings has under each model. |
 | `client/job-rows.tsx` | The job rows Settings → Agents and setup's step share (`JobRows`, `RolePickers`). |
-| `client/shipping.tsx` | Settings → Pull requests → Shipping PRs. |
+| `client/shipping.tsx` | Settings → Pull requests → How they ship. |
 | `client/review-mode.tsx` | Per-repository review mode: the Settings Review row (its menu uses `MenuItemContent`), the Needs-you reviewers row's "Let the agent merge in <repo>" link, and the Undo toast both share. See [docs/prs.md](prs.md#review-mode). |
 | `client/onboarding.tsx` | Getting started: the steps and their moves. |
 | `client/onboarding-read.ts` | `useOnboarding`: the one read of setup's state (once per installed version), shared by setup, Home and the job rows (the install kind). |
@@ -201,7 +204,8 @@ still controls focus. `tests/move-testids.test.ts` pins the strings, every rende
 | `client/install-scope.ts` | Reads kept for the session (`INSTALL_SCOPED_KEYS`: release notes, onboarding) refetch when the client hears a new installed version: a reply that carries it, or the home feed's `version` (invariant 198). |
 | `client/release-notes.tsx` | What's new and the notes list. Home's version marker is `VersionMark` in `client/updates.tsx`. |
 | `client/image-viewer.tsx` | The image viewer a notes screenshot or an attached image opens in (Paseo's SDK has none for plugins), in a `FullWindow`: dimmed, fitted to the window, never past the image's CSS width; closes on a click, Esc or the X. Its sizing is `fitImage` in `shared/image-fit.ts`. With `draw` (the PR pane's description images, `ImageCommentsContext`) it is also where a box is drawn to comment on: a crosshair, drag or B and the arrows, the caller's composer beside the box or docked on a phone, and a click on the image no longer closes it (invariant 386, [prs](prs.md)). |
-| `client/full-window.tsx` | `FullWindow`: every layer meant to cover the whole window (the image viewers, New's desktop dialog) opens in a Modal at the top of the page, never `position: fixed` inside its opener (`a-full-window-layer-covers-the-window`, AGENTS.md invariant 145). |
+| `client/zoomable.tsx` | `Zoomable`: the layer every opened image zooms in on a phone, two fingers to zoom and one to move, iOS's own zoom or the touches on Android (`shared/image-zoom.ts`; `an-opened-image-zooms`, invariant 1405.2). |
+| `client/full-window.tsx` | `FullWindow`: every layer meant to cover the whole window (the image viewers, New's desktop dialog) opens in a Modal at the top of the page, never `position: fixed` inside its opener (`a-full-window-layer-covers-the-window`, AGENTS.md invariant 145). What a layer puts at the top starts below the status bar or notch, `useTopInset` in `client/kit.tsx` (`a-full-window-layer-clears-the-status-bar`, invariant 1405). |
 | `client/layer.tsx` | `Layer`: the one react-native Modal in the client. While one is open it lets a focus move to anything outside every Follow-up layer go, so react-native-web's focus trap never fights a Paseo overlay's (the plugin approval sheet); `useHostOverlayClear` keeps setup and What's new from opening, or staying, over a host overlay (`our-layers-never-fight-the-host`, AGENTS.md invariant 431). |
 | `shared/notes-scrollbar.ts` | The notes' scrollbar style: always visible while they overflow (macOS hides overlay scrollbars otherwise), scoped to the notes' scroll container. |
 | `client/docked-pane.tsx`, `client/dock.ts` | `DockedPane`: a scrolling pane with a bar docked under it (Home's detail pane, the Assistant's pane, setup, Catch up's card). On a phone, while a field in the pane has focus or the keyboard is up, the dock drops its extras (`dockYields`), the pane stops above a keyboard that overlays the page (`keyboardOverlap`), and the focused field's primary form, the field with its Send marked `PRIMARY_FORM`, scrolls into view (`revealFocused`), again when the keyboard or the dock changes size. Native scrolls the focused input clear of the keyboard with room for its Send. Invariant `a-focused-field-and-its-send-stay-in-view`, `tests/dock-in-view.test.ts`. The dock is at most a share of the pane (`dockMaxHeight`: 60 %, 85 % while its own field has focus) and scrolls on its own when taller, so a question docked under its card (`CardScreen`, a card opened from a question on a phone) reaches its last option and Send; no dock caps its own height (invariant `a-docked-half-scrolls-on-its-own`, `tests/dock-scrolls.test.ts`, `--only split-scroll`). |
@@ -452,7 +456,7 @@ the next, so the decision reads first as it does in one column. Activity and Spe
 
 ## The new workspace view (beta)
 
-Settings → Chats & display → **New workspace view (beta)** (Display `enable_workspace_view_beta`, default off;
+Settings → Display → **New workspace overview** (Display `enable_workspace_view_beta`, default off;
 invariant 220) draws the workspace view as an index and a reader (`client/view-r.tsx`). Off, `WorkspaceView` draws as
 above, unchanged. Neither key the 2.7 betas stored (`enable_new_workspace_view`, `use_previous_workspace_view`) is
 read, so an update starts with it off whatever it stored. On, `WorkspaceViewBody` returns `ViewR` with its own one-row header (`client/view-r-header.tsx`:
@@ -728,8 +732,8 @@ pages"). One component, `client/paged-list.tsx`: `usePagedList` returns the rows
   An old question opened from Activity draws from the page's copy (`QuestionSheet`'s `fallback`).
 - **Every adopter**: Activity (timeline and questions), Agent's tasks, Messages to the agent, Needs you (items and
   question cards), Pull requests (stacks, 10 a page, and each stack's rows), held merges, other agents, Catch up's
-  rail, Done while you were away, Settings → Following (projects, workspaces, repositories, PR statistics),
-  Reviewers (repositories, the default's chips), New work (rules, learned teams, bases), Compass's sources and
+  rail, Done while you were away, Settings → Agents (projects, workspaces, repositories, PR statistics),
+  Reviewers (repositories, the default's chips), Dispatch (rules, learned teams, bases), Compass's sources and
   servers, the queue screen and Nobody's on it, What's new (5 versions a page; a preview's bullets), PR stats
   (people, a person's PRs and reviews) and onboarding's workspaces. Linked items stay whole: the store keeps at most
   50. `tests/paged-lists.test.ts` fails on a "Show all" or "Show N more" that draws every row anywhere else.
@@ -1220,7 +1224,7 @@ permission prompt two levels down shows nowhere above the composer without it.
     feature-detected by `replacesSupported`), Follow-up offers one (`contributeAgentsPillItem`, `client/agent-tree.tsx`).
     Paseo mounts it only where the developer picked it (Settings → Chat → Subagents pill), in the subagents slot, so a
     mount is the pick; Follow-up's own pill steps aside in that chat (`Replaced`). Off by default; offered once: a line
-    in Settings → Chats & display → In your chats (`AgentsPillSetup`) and a dismissible line in the tree, kept per
+    in Settings → Display → Chats (`AgentsPillSetup`) and a dismissible line in the tree, kept per
     developer (`agents_pill_offer`, invariant 500).
 - **The tree** (`AgentTreeSection`), right under the ask and above its moves (while moves follow, only its first `ROWS_ABOVE_MOVES` rows (3 in the desktop popover, 4 on a phone), then "Show N more", naming any live agent it holds back ("· 1 working"), with Archive finished waiting until it opens, so the moves stay on screen): "Agents · 1 needs input · 4 working" (just "Agents" on a phone, where Paseo titles the sheet with the pill's title, which already says the counts: `treeHeading`; the stand-in item's sheet is titled "Follow-up", so its heading keeps them), then each agent: Paseo's mark, its title (the name its parent gave
   it, never an invented role), its workspace when it isn't this chat's, background work, its age, and one line on what
@@ -1319,7 +1323,7 @@ Follow-up adds up to four rows at the top of Paseo's sidebar (invariants 332, 33
 | Dispatch | Dispatch (`contributeNewRow`, `client/new-entry.tsx`) | `enable_new_sidebar_row` | ClipboardPlus (`NEW_ICON`) |
 | Pull requests | the Pull requests page (`contributePrsRow`, `client/prs-entry.tsx`) | `enable_prs_sidebar_row` | GitPullRequest |
 
-- **One place to switch them:** Settings → Chats & display → In the sidebar, a card with a live picture of the
+- **One place to switch them:** Settings → Display → Sidebar, a card with a live picture of the
   sidebar beside a switch per row (`SidebarRowsCard`). Each is a host-scoped Display field, on by default, live on
   every device, and `set_display` sets it. Dispatch's tab keeps its own switch and points here; Pull requests' tab only
   points here. With Dispatch or Pull requests off, that row's switch is disabled and says where to turn it on. Every

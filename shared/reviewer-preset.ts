@@ -6,7 +6,7 @@ import { lazySchema } from "./lazy-schema";
 
 /**
  * Whom one click on Add reviewers asks on the Pull requests page (invariant 395, `add-reviewers-is-one-click-everywhere`).
- * In order: the repository's saved list (Settings → Pull requests → Reviewer lists), the default list, then the people last asked on that
+ * In order: the repository's saved list (Settings → Pull requests → Reviewers), the default list, then the people last asked on that
  * repository, from the developer's newest other PR on the page that has reviewers or Follow-up's own record of a
  * request (whichever is newer). Pure: the row, the pane, the batch bar, the section's button, `pr_inbox` and
  * `pr_batch` read this one answer, so the words on screen and what the click asks never differ.

@@ -130,7 +130,7 @@ test("a-click-draws-in-its-frame: an older Shipping reply never puts back the re
   await act(async () => { r = create(createElement(QueryClientProvider, { client }, createElement(ShippingSettings, { theme, compact: false }))); });
   // Each step waits for what it needs on screen or sent, never for a number of turns: a loaded runner takes more of them.
   const soon = (check: () => boolean, what: string) => until(async () => { await act(async () => { await new Promise(res => setImmediate(res)); }); return check(); }, what);
-  const select = () => r.root.findAll(n => n.props.value === config.rule.other && typeof n.props.onValueChange === "function" && /other/i.test(String(n.props.label)))[0];
+  const select = () => r.root.findAll(n => n.props.value === config.rule.other && typeof n.props.onValueChange === "function" && /everyone else/i.test(String(n.props.label)))[0];
   const pick = async (id: string) => { const sent = replies.length; await soon(() => !!select(), "the rule's select"); await act(async () => { select()!.props.onValueChange(id); }); await soon(() => replies.length > sent, "the pick is sent"); };
   const first = config.rule.other;
   await pick("agent-merges"); await pick(first);

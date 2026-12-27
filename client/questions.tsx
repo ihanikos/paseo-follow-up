@@ -781,8 +781,9 @@ export function ActivityCard({ workspace: w, theme, compact, now, open, toggle, 
       </CardRow>;
     })}
     {footer || null}
-    {canOpenActivity() && <Pressable accessibilityRole="link" onPress={() => openActivity("did")} style={(st: { pressed: boolean; hovered?: boolean }) => ({ flexDirection: "row", alignItems: "center", gap: 6, paddingTop: 10, opacity: st.hovered ? 0.8 : 1 })}>
-      <Icon name="Activity" size={13} color={c.foregroundMuted} />
+    {canOpenActivity() && <Pressable accessibilityRole="link" onPress={() => openActivity("did")} style={(st: { pressed: boolean; hovered?: boolean }) => ({ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: compact ? 14 : 12, paddingVertical: 10, minHeight: compact ? 48 : undefined, opacity: st.hovered ? 0.8 : 1 })}>
+      {/* In a 16 px box, as the fold row above draws its icon, so both lines start at the same place. */}
+      <View style={{ width: 16, alignItems: "center" }}><Icon name="Activity" size={13} color={c.foregroundMuted} /></View>
       <Text style={[t.meta, { textDecorationLine: "underline", textDecorationColor: withAlpha(c.foreground, 0.25) } as never]}>All of Follow-up's activity →</Text>
     </Pressable>}
   </Card>;

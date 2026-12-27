@@ -5,7 +5,7 @@ import { AutoSheet, Layer } from "./layer";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { DockedPane } from "./docked-pane";
 import { FOLLOW_UP_DOT, FOLLOW_UP_ICON } from "./follow-up-icon";
-import { bottomInset, text, type Theme } from "./kit";
+import { bottomInset, text, useTopInset, type Theme } from "./kit";
 import { useReducedMotion } from "./motion";
 import { isLight, raised, tint, withAlpha } from "./theme";
 import { hoverTitle } from "./hover-title";
@@ -51,6 +51,7 @@ export function SetupShell({ theme, compact, open, page, onClose, onRefused, foo
   const c = theme.colors; const t = text(c, compact);
   const win = useWindowDimensions();
   const reduced = useReducedMotion();
+  const inset = useTopInset();
   const close = useRef<View>(null);
   useEffect(() => { if (open && !compact) (close.current as unknown as { focus?: () => void } | null)?.focus?.(); }, [open, compact]);
   const progress = page.kind === "step" ? (page.index + 1) / page.count : 0;
@@ -74,9 +75,9 @@ export function SetupShell({ theme, compact, open, page, onClose, onRefused, foo
     {state => <Icon name="X" size={16} color={state.pressed ? c.foreground : c.foregroundMuted} />}
   </Pressable>;
   return <Layer visible={open} animationType={reduced ? "none" : "fade"} onRequestClose={onClose}>
-    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24, backgroundColor: "rgba(0,0,0,0.55)" }}>
+    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24, paddingTop: 24 + inset, backgroundColor: "rgba(0,0,0,0.55)" }}>
       <View role="dialog" aria-modal aria-label={SETUP_TITLE}
-        style={{ width: Math.min(WIDTH, win.width - 48), height: Math.min(HEIGHT, win.height - 48), overflow: "hidden", backgroundColor: c.surface0, borderRadius: 12, borderWidth: 1, borderColor: c.surface2 }}>
+        style={{ width: Math.min(WIDTH, win.width - 48), height: Math.min(HEIGHT, win.height - inset - 48), overflow: "hidden", backgroundColor: c.surface0, borderRadius: 12, borderWidth: 1, borderColor: c.surface2 }}>
         {page.kind === "step"
           ? <View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: INSET, paddingRight: INSET - 16, paddingVertical: 12 }}>

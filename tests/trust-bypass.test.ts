@@ -86,15 +86,6 @@ test("plain tool permissions and summaries", () => {
   assert.equal(summarize({ id: "s", kind: "tool", name: "Bash", input: { command: "x".repeat(400) } }).length, 160);
 });
 
-test("the Settings line says how many were approved today, and the last one", async () => {
-  const { trustCountText } = await import("../shared/display");
-  assert.equal(trustCountText(undefined), null);
-  assert.equal(trustCountText({ today: 0, recent: [] }), "None approved yet", "on but unused");
-  assert.equal(trustCountText({ today: 3, recent: [{ summary: "Bash: cd repo && git status" }] }), "3 prompts approved today · latest Bash: cd repo && git status");
-  assert.equal(trustCountText({ today: 1, recent: [{ summary: "Bash: ls" }] }), "1 prompt approved today · latest Bash: ls");
-  assert.equal(trustCountText({ today: 0, recent: [{ summary: "Bash: ls" }] }), "None approved today · latest Bash: ls");
-});
-
 test("summaries mask secret-looking values before they reach the log or Settings", () => {
   for (const [raw, masked] of [
     ["curl -H 'Authorization: Bearer abc.def.ghi' https://api.example.invalid", "curl -H 'Authorization: Bearer ••• https://api.example.invalid"],

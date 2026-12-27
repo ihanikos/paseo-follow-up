@@ -179,7 +179,7 @@ export class ArchiveReview {
     if (!s) await this.turnedOff();
     this.d.onChange();
   }
-  /** The settings' sync wrote Settings -> Following: like `settingChanged`, but only when this setting is what moved. */
+  /** The settings' sync wrote Settings -> Agents: like `settingChanged`, but only when this setting is what moved. */
   async synced(): Promise<void> {
     const s = await this.d.setting(), { armed } = await this.store.read();
     if (s ? armed?.day !== s.day || armed.hour !== s.hour : armed || this.wasOn) await this.settingChanged();
@@ -316,9 +316,9 @@ export class ArchiveReview {
       if (weekly) {
         // Asked before the digest is made: a held run reads no chat.
         const hold = await this.hold(this.sizes.get(next.workspaceId));
-        // Not on every tick: with no reset known, "until" moves on with the clock. One that became known or unknown is said.
-        const was = run.account, is = hold?.account, turned = was && is && is.retry !== was.retry;
-        if (hold?.reason !== (run.held ?? undefined) || is?.why !== was?.why || turned || was && Date.parse(was.until) <= this.now()) await this.holds(run.id, hold);
+        // Not on every tick: with no reset known, "until" moves on with the clock. A known one that moved a minute is said, and so is one that became known or unknown.
+        const was = run.account, is = hold?.account, moved = was && is && (is.retry !== was.retry || !is.retry && Math.abs(Date.parse(is.until) - Date.parse(was.until)) >= 60_000);
+        if (hold?.reason !== (run.held ?? undefined) || hold?.account?.why !== was?.why || moved || was && Date.parse(was.until) <= this.now()) await this.holds(run.id, hold);
         if (hold) return;
       }
       if (!await this.readOne(run, next)) return;

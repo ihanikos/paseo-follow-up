@@ -14,7 +14,7 @@ export default {
 };
 
 async function morningBriefShots({ shoot, call, home }) {
-  const { ACT_TRUST, BASE, DESKTOP, PHONE, VIEW, activityLinkBox, openSettingsAt } = kit;
+  const { ACT_TRUST, BASE, DESKTOP, PHONE, VIEW, activityLinkBox, openSettingsAt, openSettingsRow } = kit;
   // A fresh install starts with Sources off (its setup turns it on); this scene draws Sources, so it turns it on first.
   await kit.sourcesOn(call, home);
   const A1 = "https://claude.ai/artifact/0a1b2c3d-week-plan", A2 = "https://claude.ai/artifact/7e6f5a4b-week-plan";
@@ -44,20 +44,20 @@ async function morningBriefShots({ shoot, call, home }) {
   };
   // This week's plan comes from Compass: none until a source posts it; dana's DM (the fake history read) shares A1.
   await setSources({ compass: true });
-  await states("plan-no-source", page => page.getByText("No source posts the plan").first().waitFor());
+  await states("plan-no-source", page => page.getByText("No source posts the plan", { exact: false }).first().waitFor());
   await seedRead(A1, "Week of Mar 2", 18);
   await call("follow.set-compass", { source: { label: "Dana · product", who: { kind: "person", person: { id: "UDANA00001", name: "dana" } }, places: [{ kind: "conversation", sub: "dm", id: "UDANA00001", name: "dana" }], roles: ["priorities", "plan"] } });
   await call("follow.read-compass", {});
-  await states("plan-found", page => page.getByText("Week of Mar 2").first().waitFor({ timeout: 30_000 }));
+  await states("plan-found", page => page.getByText("Week of Mar 2", { exact: false }).first().waitFor({ timeout: 30_000 }));
   // The plan's line under the source that posted it, at the top of the list.
   // The line sits in the source's open body (client/compass-settings.tsx PlanLine): open Dana's row first.
   await states("plan-source", async page => {
-    await page.getByRole("button", { name: /Show Dana · product's notes/ }).first().click();
+    await openSettingsRow(page, "Dana · product");
     await page.getByText(/Shared this week.s plan/).first().waitFor({ timeout: 30_000 });
   }, { top: true });
   // The built-in inputs, in the same list: every source read (opening Settings asks the fake mcpproxy again).
   const sourcesReady = page => page.getByText(/^Checked /).first().waitFor({ timeout: 15_000 });
-  const inputs = page => page.getByText("Your Linear queue", { exact: true }).first().evaluate(e => e.scrollIntoView({ block: "start" }));
+  const inputs = page => page.getByText("Linear", { exact: true }).first().evaluate(e => e.scrollIntoView({ block: "start" }));
   ranHealth = { health: { linear: "ok", slack: "ok", github: "ok", calendar: "ok", planning: "ok" }, errors: {} };
   await seedRead(A1, "Week of Mar 2", 18);
   await setSources({ compass: true, linear: true });
@@ -75,6 +75,7 @@ async function morningBriefShots({ shoot, call, home }) {
   await call("follow.set-brief-sources", { endpoint: { url: "http://127.0.0.1:9/mcp", keyFile: endpointKey, header: "X-API-Key" } });
   await states("sources-endpoint", async page => {
     await sourcesReady(page);
+    await openSettingsRow(page, "Another source");
     await page.getByText(/Couldn.t read through the MCP endpoint/).first().waitFor({ timeout: 30_000 });
     await page.getByText("MCP endpoint", { exact: true }).first().click();
     await page.getByText("Key file", { exact: true }).or(page.getByText("Use a key file or another header", { exact: true })).first().evaluate(e => e.scrollIntoView({ block: "center" }));
@@ -83,7 +84,7 @@ async function morningBriefShots({ shoot, call, home }) {
   // A source in error links to its history on Follow-up activity (History →).
   for (const [theme, vp] of [["light", DESKTOP], ["dark", PHONE]]) {
     const key = `act-link-source-history-${vp.width < 768 ? "phone" : "desktop"}-${theme}`;
-    await shoot(key, vp, theme, async page => { await page.setViewportSize(vp); await openSettingsAt(page, "brief", vp); await sourcesReady(page); await activityLinkBox(page, key, "follow-up-source-history"); }, { init: ACT_TRUST });
+    await shoot(key, vp, theme, async page => { await page.setViewportSize(vp); await openSettingsAt(page, "brief", vp); await sourcesReady(page); await openSettingsRow(page, "Slack"); await activityLinkBox(page, key, "follow-up-source-history"); }, { init: ACT_TRUST });
   }
   // Ask: a server no recipe fits (the tracker) shows Preview; the preview (the fake claude plans one read and sums it up)
   // shows what it would add, with Turn on.
@@ -95,7 +96,7 @@ async function morningBriefShots({ shoot, call, home }) {
   await call("follow.brief-sources", { check: true });
   await new Promise(r => setTimeout(r, 1500));
   await call("follow.set-brief-sources", { preview: "mcp:tracker" });
-  await states("ask-preview", async page => { await sourcesReady(page); await page.getByText(/would add these 2 to today.s brief/).first().waitFor({ timeout: 30_000 }); await trackerRow(page); }, { top: true });
+  await states("ask-preview", async page => { await sourcesReady(page); await openSettingsRow(page, "tracker"); await page.getByText(/would add these 2 to today.s brief/).first().waitFor({ timeout: 30_000 }); await trackerRow(page); }, { top: true });
   await setSources({ compass: true });
   ranHealth = { health: {}, errors: {} };
   await call("follow.set-brief-plan", { link: A2, mode: "link" });
@@ -103,8 +104,8 @@ async function morningBriefShots({ shoot, call, home }) {
   await seedRead(A2, "Week 10 plan", 14, -60_000);
   await states("plan-pasted", page => page.getByText("Week 10 plan").first().waitFor());
   await call("follow.set-brief-plan", { mode: "off" });
-  await states("plan-off", page => page.getByText("No plan", { exact: true }).first().waitFor());
-  await states("when", async page => { const h = page.getByText("Workdays", { exact: true }).first(); await h.waitFor(); await h.scrollIntoViewIfNeeded(); await page.mouse.wheel(0, 600); });
+  await states("plan-off", page => page.getByText("Off", { exact: true }).first().waitFor());
+  await states("when", async page => { await page.getByRole("button", { name: /^How to read them/ }).filter({ visible: true }).first().click(); const h = page.getByText("Workdays", { exact: true }).first(); await h.waitFor(); await h.scrollIntoViewIfNeeded(); await page.mouse.wheel(0, 600); });
   await briefSinceShots({ shoot, call, home });
 }
 
@@ -135,7 +136,7 @@ async function briefSinceShots({ shoot, call, home }) {
   // Linear queue" button, a link to Home's `view=queue` (docs/morning-brief.md, "In the brief"). The screen by its link.
   await each("queue-screen", async page => {
     await page.goto(`${homeUrl(kit.ORIGIN, kit.SERVER_ID)}?param.view=queue&param.n=${Date.now()}`);
-    await page.getByText("Your Linear queue", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    await page.getByText("Linear", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
     await page.getByText(/^Urgent · 1$/).filter({ visible: true }).first().waitFor();
   });
   // The raised issue is the first row of Needs you; hovering it reveals its x (invariant 59).

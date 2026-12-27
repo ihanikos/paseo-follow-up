@@ -240,7 +240,7 @@ change.
 - **On by default.** Agreed. The note costs about 60 tokens at a band change and nothing otherwise. The workspaces
   that never pass Solo never hear it.
 - **One switch.** Agreed: a row in the feature registry (`shared/features.mjs`, one switch per big feature, invariant
-  242), shown in Settings → Agents as "Coordination tips". Off removes the notes and the load line from what agents
+  242), shown in Settings → Agents, inside Keep tasks moving, as "Give tips to an agent that runs other agents". Off removes the notes and the load line from what agents
   read, and nothing else.
 - **My change: the switch covers the advice only, never the facts.** Task owners, quiet hand-offs, hot files and the
   load count stay on, because they describe what is actually happening and the developer's view needs them. They
@@ -303,6 +303,9 @@ only of what that try left open.
 
 - **Why the registering agent, not the task's PR list.** A task also lists PRs it only waits for. A repair to that agent
   would have it push to someone else's branch.
+- **Why also the agent that opened it** (2026-12-25). In practice the main agent registers nearly every PR, so the rule
+  above hardly ever applied. The agent that ran the command that opened a PR says as much as registering it, and a
+  replay never found two for one PR. An agent that registered the PR as its own still comes first.
 - **Why one try.** The agent has the context, so its first try is the cheap one. A second one of the same problem is a
   decision, which is the main agent's.
 
@@ -310,7 +313,7 @@ How it works: [workspaces.md](workspaces.md#tasks-obligations), A repair goes to
 
 ## Why a stopped task wakes nobody
 
-Decided 2026-12-25. For a week Follow-up planned a message to the agent nearest a task nothing moved, and to one whose
+Decided by the developer 2026-12-27 (invariant 1411). For a week Follow-up planned a message to the agent nearest a task nothing moved, and to one whose
 helper went idle without a word, in a dry run that only logged them. Every planned one was read against what happened
 next, twice. It is gone, never having sent one.
 

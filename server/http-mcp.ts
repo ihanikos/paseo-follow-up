@@ -6,7 +6,7 @@ import { mcpEndpointProblem, type McpEndpoint } from "../shared/http-mcp";
 
 /**
  * The HTTP MCP host (sources-need-no-proxy, docs/morning-brief.md#sources): Follow-up's outside reads from one MCP
- * endpoint the developer configured (Settings → Sources → Connections, or `set_compass` `inputs.endpoint`), spoken to
+ * endpoint the developer configured (Settings → Connections → Another source, or `set_compass` `inputs.endpoint`), spoken to
  * in the worker over MCP's Streamable HTTP transport: initialize, `tools/list`, `tools/call`. No agent, no CLI, no
  * process per read. An aggregating endpoint (`<server>__<tool>` like mcpproxy's `/mcp/all`, or `<server>_<tool>`)
  * shows each server as its own source; a plain server's tools belong to one source, `endpoint` (`listedReadTools`).

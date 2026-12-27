@@ -26,7 +26,7 @@ export type Upstream = { host?: SourceHost; connector?: boolean; listed?: boolea
   /** The agent reader's last listing of this server failed. The tools listed before are kept, and reads go on. */
   listError?: string | null;
   /** Its CLI's server list failed, so nothing says whether it is reachable now: why. */
-  unchecked?: string;
+  unchecked?: string; /** Another server of its CLI has a name that reads the same there: neither is read, and this says so. */ sameName?: string;
   /** Its listing waits for room in the hour's budget until then (ISO). */
   heldUntil?: string; /** No reset is known: `heldUntil` is only when it asks again. */ heldRetry?: boolean };
 /** A read-only tool, from `mcpproxy tools list --risk read -o json` or the agent reader's listing: its inputs, and (for Ask's planner and its argument check) each input's type and description. */
@@ -407,6 +407,7 @@ export type SourceRead = { at: string; ok: boolean; error: string | null };
 /** A server's own health: turned off, quarantined, waiting for a sign-in, not connected, or fine. Its words name its host. */
 export function upstreamHealth(u: Upstream | undefined): { health: SourceHealthState; detail: string | null; command?: string } {
   if (!u) return { health: "failed", detail: "Your MCP servers no longer list it." };
+  if (u.sameName) return { health: "off", detail: u.sameName };
   if (u.host === "codex") return u.action === "login" ? { health: "sign-in", detail: "Needs a sign-in in Codex.", command: `codex mcp login ${u.name}` } : { health: "ok", detail: null };
   if (u.host === "pi") {
     if (u.action === "login") return { health: "sign-in", detail: "Needs a sign-in in Pi.", command: `pi mcp login ${u.name}` };
@@ -516,7 +517,7 @@ export function briefSources(input: {
 }
 
 /**
- * A built-in input as Settings -> Compass lists it among the sources (one-place-for-priority-inputs): its name in the
+ * A built-in input as Settings -> Connections lists it among the sources (one-place-for-priority-inputs): its name in the
  * developer's words and the role it plays. The queue and review requests set priorities; the chat window, the
  * calendar, mail, Paseo and Ask servers are Background, read into AI priority with no notes.
  */

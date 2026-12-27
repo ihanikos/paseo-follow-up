@@ -1,7 +1,7 @@
 // --only catch-up: moved from scripts/screenshots.mjs (one file per scene, AGENTS.md "Screenshots and the gallery").
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
-import { openCatchUp } from "../ui-home.mjs";
+import { clickSidebarGap, openCatchUp } from "../ui-home.mjs";
 
 /** The screenshot script's helpers and run state (scripts/screenshots.mjs `kit`), set before the scene runs. */
 let kit;
@@ -171,7 +171,8 @@ async function catchUpShots({ shoot, call, out }) {
     await probe("the keys sheet opened and closed");
     await page.mouse.move(900, 500); await page.mouse.wheel(0, 400); await page.waitForTimeout(300);
     await probe("scrolling the card");
-    await page.getByText("Workspaces", { exact: true }).filter({ visible: true }).first().click(); await page.waitForTimeout(300);
+    // A bare spot: a click on one of the sidebar's own buttons leaves focus on it, and it then keeps its keys (invariant 50).
+    await clickSidebarGap(page); await page.waitForTimeout(300);
     await probe("clicking Paseo's sidebar, then pressing the key");
     const other = await page.context().newPage(); await other.bringToFront(); await page.waitForTimeout(200); await other.close(); await page.bringToFront(); await page.waitForTimeout(300);
     await probe("the window losing and regaining focus");

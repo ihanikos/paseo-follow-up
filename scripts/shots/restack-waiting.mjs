@@ -16,7 +16,7 @@ export default {
 
 /**
  * A held send says since when (`--only restack-waiting`, invariant 463): #41 merges while acme-search-filters' main agent
- * works, so #42's restack waits for that turn; acme-gift-cards' conflict fix waits for a free turn (Repairs at once at
+ * works, so #42's restack waits for that turn; acme-gift-cards' conflict fix waits for a free turn (Fixes sent at once at
  * 1, held by acme-invoices' repair). The daemon's clock is put a few minutes before the browser's (BASE + VIEW), so both
  * sends are past their settle minute on screen. Then: the workspace view's stack ladder ("Restack waiting since …") as
  * a tab at 1440, the side panel and a phone; acme-gift-cards' conflict line the same way; and Paseo's own sidebar rows

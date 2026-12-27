@@ -42,7 +42,7 @@ const followKey = ["follow-up", "follow-settings"];
 export { useOnboarding } from "./onboarding-read";
 
 export type SetupDeps = {
-  /** Opens Follow-up's settings, on a category when given (agents, reviewers, following). */
+  /** Opens Follow-up's settings, on a category when given (agents, brief, reviewers). */
   openSettings(category?: string): void;
   /** Opens Follow-up's Home (the done page's Go to Home). */
   openHome?(): void;
@@ -65,7 +65,7 @@ export const TITLES: Record<OnboardingStep, string> = {
 const LEADS: Record<Exclude<OnboardingStep, "intro">, string> = {
   connect: "Follow-up uses what's already on the computer running Paseo. Nothing here installs anything for you.",
   choose: "Each choice saves at once, and each says what it costs. Settings has them all, with the rest.",
-  sidebar: "What Follow-up adds to Paseo's sidebar. Each switch saves at once; Settings → Chats & display has the same.",
+  sidebar: "What Follow-up adds to Paseo's sidebar. Each switch saves at once; Settings → Display has the same.",
   send: "Optional: see Follow-up on your pull requests in Chrome.",
   works: "",
 };
@@ -177,7 +177,7 @@ export function Setup({ theme, compact, view, deps, open = true, onRefused }: { 
       </View>
       {step === "connect" ? <ChecksStep theme={theme} compact={compact} checks={checks} deps={deps} />
         : step === "choose" ? <ChooseStep theme={theme} compact={compact} held={view.holdsAutoSends} install={view.install} updates={updates} />
-        : step === "sidebar" ? <SidebarSetup theme={theme} compact={compact} />
+        : step === "sidebar" ? <SidebarSetup theme={theme} compact={compact} preview />
         : step === "works" ? <WorksWellList theme={theme} compact={compact} />
         : <SendStep theme={theme} compact={compact} />}
       {step === "send" && compact && send.data?.state !== "working" && <Text style={t.meta}>{SEND_SKIP_LINE}</Text>}
@@ -370,16 +370,16 @@ function ChooseStep({ theme, compact, held, install, updates }: { theme: Theme; 
       <GroupTitle c={c} title="With your agents" line="What Follow-up sends to your agents, or answers for them." />
       {follow.error && <Text accessibilityRole="alert" style={[t.meta, { color: c.statusDanger }]}>{errorText(follow.error)}</Text>}
       <Panel c={c}>
-        <SwitchRow first theme={theme} compact={compact} label="Send fixes to agents on their own" value={data?.enable_auto_sends_default ?? null}
+        <SwitchRow first theme={theme} compact={compact} label="Send fixes to agents" value={data?.enable_auto_sends_default ?? null}
           hint={`Review comments and failed checks that arrive go to the agent that made the PR once it's idle. Each fix is one turn of that agent.${held ? " Nothing goes until you finish setup." : ""}`}
           onChange={v => change.mutate(autoSendWrites(v, list))} />
-        <SwitchRow theme={theme} compact={compact} label="Ask agents to say what they need" value={values ? values.enable_brief_nudge !== false : null}
+        <SwitchRow theme={theme} compact={compact} label="Ask agents what they need from you" value={values ? values.enable_brief_nudge !== false : null}
           hint={BRIEF_NUDGE_SETUP_HINT}
           onChange={v => saveDisplay({ enable_brief_nudge: v })} />
-        <SwitchRow theme={theme} compact={compact} label="Approve prompts for agents in Bypass or Full access" value={values ? trustBypassEnabled(values, install) : null}
+        <SwitchRow theme={theme} compact={compact} label="Approve prompts for agents with full access" value={values ? trustBypassEnabled(values, install) : null}
           hint="Agents you started in Bypass (Claude Code) or Full access (Codex) still stop on some tool prompts. Follow-up approves those and logs each one. Questions and plan approvals still come to you."
           onChange={v => saveDisplay({ enable_trust_bypass: v })} />
-        <ChoiceRow<QuestionMode> theme={theme} compact={compact} label="While a question is open"
+        <ChoiceRow<QuestionMode> theme={theme} compact={compact} label="While a question waits for you"
           hint={questions.status === "ready" ? QUESTION_MODE_RULES[questions.values.mode].hint : "What agents do after they ask you something, until you answer."}
           value={questions.status === "ready" ? questions.values.mode : null} disabled={questions.status === "ready" && questions.saving}
           options={QUESTION_MODES.map(m => ({ value: m, label: QUESTION_MODE_RULES[m].label }))}

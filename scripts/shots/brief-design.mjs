@@ -47,7 +47,7 @@ async function briefDesignShots({ shoot, call, home }) {
   const list = await call("follow.list", {});
   const ws = (list.workspaces ?? list).filter(w => w.id).slice(0, 3);
   const working = w => w.title === "Audit log export";
-  // The worker builds reads from Settings → Sources' rows (briefReads); the harness's sources never read, so the scene
+  // The worker builds reads from Settings → Connections' rows (briefReads); the harness's sources never read, so the scene
   // writes each state's reads itself, by the live rows' ids. Evidence comes from buildDailyMessage, as in the worker.
   const SRC = { linear: { id: "mcp:linear", label: "Linear", server: "linear", recipe: "linear" }, slack: { id: "mcp:slack", label: "Chat", server: "slack", recipe: "chat" },
     github: { id: "gh", label: "GitHub", server: null, recipe: null }, calendar: { id: "mcp:google-calendar", label: "Calendar", server: "google-calendar", recipe: "calendar" } };

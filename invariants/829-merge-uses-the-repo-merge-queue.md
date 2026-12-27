@@ -1,7 +1,7 @@
 829. **Merge uses the repository's merge queue** (`merge-uses-the-repo-merge-queue`). On a repository with a merge queue,
    Merge adds to that queue and says so: "Add to merge queue" ("Add 3 to merge queue": the scope stays in the label),
    one click, no confirm. Which queue is one rule (`resolveQueue`, `shared/merge-queue.ts`): the developer's override
-   (Settings → Shipping PRs → Repositories, `set_pr_workflow` `mergeQueue`), then GitHub's own queue
+   (Settings → Pull requests → How they ship, `set_pr_workflow` `mergeQueue`), then GitHub's own queue
    (`repository.mergeQueue`, reliable), then, on a repository that ships through Graphite, a Graphite queue label found
    among its GitHub labels (a heuristic; Graphite has no public API for its queue settings). Graphite's queue is joined
    by putting its label on the stack's top PR (Graphite's documented path), GitHub's with `enqueuePullRequest`; a

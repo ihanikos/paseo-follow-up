@@ -1,7 +1,7 @@
 import { useText } from "./i18n";
 import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type Ref } from "react";
 import { useOpenLink } from "./open-link";
-import { Platform, View, type StyleProp, type ViewStyle } from "react-native";
+import { Platform, StatusBar, View, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
 import { Pressable, Text } from "./text";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { type PluginSvgIcon } from "@getpaseo/plugin/client";
@@ -69,6 +69,32 @@ export function bottomInset(compact: boolean, extra = 0): ViewStyle {
 }
 /** The same clearance as a number, for absolutely positioned bars (web can't do env() in `bottom`, so it uses 12). */
 export const bottomGap = (compact: boolean) => !compact || Platform.OS === "web" ? 12 : Platform.OS === "ios" ? 34 : 24;
+/**
+ * What the status bar or the notch covers at the top of a layer over the whole window (client/layer.tsx,
+ * a-full-window-layer-clears-the-status-bar, invariant 1405), in pixels: React Native draws a Modal edge to edge, so
+ * what a layer puts at the top starts below this. Android reports its bar's height; iOS gives plugins none, so it is
+ * the tallest iPhone's (an iPad's own, and none on an iPhone on its side, which hides the bar); the web reads env(),
+ * 0 in a browser window and the bar's height in the home-screen app. It goes by the device, never by the window's
+ * width: a phone on its side is as wide as a tablet.
+ */
+export function readTopInset(win: { width: number; height: number }): number {
+  if (Platform.OS === "android") return StatusBar.currentHeight || 24;
+  if (Platform.OS === "ios") return (Platform as { isPad?: boolean }).isPad ? 24 : win.width > win.height ? 0 : 59;
+  type Probe = { style: { cssText: string }; remove(): void };
+  const web = globalThis as { document?: { createElement?(tag: string): Probe; body?: { appendChild(n: unknown): void } | null }; getComputedStyle?(n: unknown): { paddingTop: string } };
+  if (!web.document?.createElement || !web.document.body || !web.getComputedStyle) return 0;
+  const probe = web.document.createElement("div");
+  probe.style.cssText = "position:absolute;visibility:hidden;padding-top:env(safe-area-inset-top,0px)";
+  web.document.body.appendChild(probe);
+  const top = parseFloat(web.getComputedStyle(probe).paddingTop) || 0;
+  probe.remove();
+  return top;
+}
+/** `readTopInset` for this window, read again when it turns or resizes. */
+export function useTopInset(): number {
+  const { width, height } = useWindowDimensions();
+  return useMemo(() => readTopInset({ width, height }), [width, height]);
+}
 
 // ---------- keyboard send ----------
 //

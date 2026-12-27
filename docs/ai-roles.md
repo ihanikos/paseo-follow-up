@@ -29,7 +29,7 @@
   `agent_settings`, `set_agent_setting` and `set_wait_for_jobs`.
 - **UI:** `client/agents.tsx` (Settings → Agents) and setup's step both render the shared job rows
   in `client/job-rows.tsx`; see [settings.md](settings.md).
-- **Names.** `ROLE_INFO` holds each role's title and what it does, the one copy both surfaces use. `ROLE_COST` says what a job costs in plain words, under its switch on both surfaces. Summaries has its own switch, Display `enable_summaries` (off means fully off, invariant 242: no job, nothing drawn, no `workspace_about`); AI priority's is `enable_ranker` (unset is off on a fresh install and on for an upgrade, `rankerEnabled`; every reader goes through it), the Assistant's `enable_overseer`. The ranker is
+- **Names.** `ROLE_INFO` holds each role's title and what it does, the one copy both surfaces use. `ROLE_COST` says what a job costs in plain words: under its switch in setup, and under its model in Settings, where pressing the model opens it. Summaries has its own switch, Display `enable_summaries` (off means fully off, invariant 242: no job, nothing drawn, no `workspace_about`); AI priority's is `enable_ranker` (unset is off on a fresh install and on for an upgrade, `rankerEnabled`; every reader goes through it), the Assistant's `enable_overseer`. The ranker is
   **AI priority** in all user-facing copy; code and files keep `ranker`.
 - **Recommendations** (`shared/recommend.ts`). `ROLE_TIER` says what size of model each job needs (Summary small,
   AI priority mid, the Assistant strong, recovery the same as the main agent, Dispatch the same as the Assistant) and `ROLE_NEED` says it in one line.
@@ -317,7 +317,7 @@ it answers itself, bigger work goes to a new workspace.
     under 10 minutes old, else that search once. The ranker runs no search of its own.
   - The weekly planning artifact, read through one Claude turn with only the Artifact tool's read (the job guard
     refuses every other action), at most once a day. Its link
-    is Settings → Compass's ([morning-brief.md](morning-brief.md#settings)): `FOLLOW_UP_PLAN_URL`, else a pasted
+    is Settings → Connections's ([morning-brief.md](morning-brief.md#settings)): `FOLLOW_UP_PLAN_URL`, else a pasted
     link, else the newest a Compass source with Posts the plan shared (or last week's).
 - **Prompt size.** The role's `maxPromptChars` defaults to 120k characters: at real sizes (2026-12-16) the larger
   queue and chat window came to about 75k, 1.3× the earlier input. Over the cap, resting workstreams and list tails go first.
@@ -326,7 +326,7 @@ it answers itself, bigger work goes to a new workspace.
   score (text numbers read as numbers, held to 0–100) and counts the rest in `invalid`, which goes to the log. A reply
   that still isn't JSON, or whose every item was bad, is asked once more (`rank-retry`); a second failure fails the run.
 - **When it runs.** It hashes its inputs and calls the model only when they changed. It runs hourly on the
-  developer's workdays, 08:00–20:00 in their zone (the brief's clock: Settings → Morning brief's zone, else the device's, else the host's; the workdays
+  developer's workdays, 08:00–20:00 in their zone (the brief's clock: Settings → Connections's zone, else the device's, else the host's; the workdays
   are the zone's usual week), within the daily cap, while the governor allows background work.
 - **Not started** (`notStartedFrom`): issues that are Urgent, or were raised to High or Urgent since the last workday,
   with no workstream naming their key. Read from the queue, never asked of the model.

@@ -69,14 +69,14 @@ test("332: one Display field per row, on by default, so set_display reaches each
   for (const f of ["enable_follow_up_sidebar_row", "showSidebar", "enable_catch_up_sidebar_row", "enable_new_sidebar_row"]) assert.match(mcp.split("\n").find(l => l.includes('["set_display"'))!, new RegExp(f), `set_display names ${f}`);
 });
 
-test("332: the three switches sit in one card, In the sidebar, and nowhere else in Chats & display", async () => {
+test("332: the rows sit in one card, Sidebar, and nowhere else in Display", async () => {
   const display = await read("client/display.tsx");
-  assert.match(display, /<SettingsSection title=\{tr\("settings\.display\.inTheSidebar"\)\}[^>]*>\s*<SidebarSetup /, "the shared SidebarSetup (invariant 451), which holds SidebarRowsCard");
-  assert.ok(!/label="Sidebar item"/.test(display), "the old lone switch is gone from Where it shows");
+  assert.match(display, /<SettingsSection title=\{tr\("settings\.display\.inTheSidebar"\)\}[^>]*>\s*<SidebarSetup /, "the shared SidebarSetup (invariant 451), which holds the rows");
+  assert.ok(!/label="Sidebar item"/.test(display), "the old lone switch is gone");
   const card = await read("client/sidebar-rows.tsx");
-  for (const f of ["enable_follow_up_sidebar_row", "enable_catch_up_sidebar_row", "enable_new_sidebar_row"]) assert.match(card, new RegExp(`save\\("${f}"`), `${f} has its switch in the card`);
-  const entries = await read("shared/settings-index.mjs");
-  for (const id of ["display.in-the-sidebar.follow-up", "display.in-the-sidebar.catch-up", "display.in-the-sidebar.dispatch"]) assert.ok(entries.includes(id), `Settings search finds ${id}`);
+  for (const f of ["enable_follow_up_sidebar_row", "enable_catch_up_sidebar_row", "enable_new_sidebar_row"]) assert.match(card, new RegExp(`const FIELDS = [^\\n]*"${f}"`), `${f} has its choice in the card`);
+  const { ENGLISH_SETTINGS } = await import("../shared/settings-agent.mjs"), { searchSettings } = await import("../shared/settings-search.mjs");
+  for (const q of ["home row sidebar", "catch up sidebar", "dispatch sidebar", "pull requests sidebar row"]) assert.ok(searchSettings(q, ENGLISH_SETTINGS).slice(0, 3).some((h: { entry: { id: string } }) => h.entry.id === "display.sidebar.its-buttons"), `Settings search finds "${q}"`);
 });
 
 test("332: Dispatch has one plain icon, on every Dispatch surface and on no other", async () => {
@@ -151,12 +151,12 @@ test("332: every row Follow-up registers in the sidebar is in the one card, unde
   assert.ok(registered.length >= 3, `the scan finds the rows: ${registered.map(r => r.id).join(", ")}`);
   const card = new Map(rows.map(r => [r.id, r.field]));
   for (const r of registered) {
-    assert.ok(card.has(r.id), `the "${r.id}" row (${r.file}) is in the sidebar but not in Settings → Chats & display → In the sidebar`);
+    assert.ok(card.has(r.id), `the "${r.id}" row (${r.file}) is in the sidebar but not in Settings → Display → Sidebar`);
     assert.match(r.title, /^ownedTitle\(/, `the "${r.id}" row's title names Follow-up in Paseo's Settings → Sidebar`);
   }
   assert.ok(card.has("follow-up-overview"), "Follow-up's own row (registered by index.client.tsx) is in the card");
   const src = await read("client/sidebar-rows.tsx");
-  for (const [id, field] of card) assert.ok(src.includes(`save("${field}"`), `the card has a switch for "${id}" (${field})`);
+  for (const [id, field] of card) assert.ok(new RegExp(`const FIELDS = [^\\n]*"${field}"`).test(src), `the card has a choice for "${id}" (${field})`);
 });
 
 test("2.9: showSidebar moves to enable_follow_up_sidebar_row once; either name reads, and the value carries over", () => {

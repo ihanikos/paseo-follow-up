@@ -44,7 +44,7 @@ export class ToolsOffCards {
     return this.running = pass().finally(() => { this.running = null; });
   }
   private async deliver(): Promise<void> {
-    // Cards in chats off (off-means-fully-off): nothing is appended, and nothing waits for later.
+    // Cards in the chat off (off-means-fully-off): nothing is appended, and nothing waits for later.
     const off = async () => !!this.o.enabled && !await this.o.enabled().catch(() => true);
     if (await off()) { this.pending.clear(); return; }
     for (const [agentId, card] of [...this.pending]) {

@@ -1,5 +1,5 @@
 1165. **One row for old tasks** (`one-row-for-old-tasks`). An open follow-up task with no change for the setting's days
-   (Settings → Agents → With your agents → Ask about tasks untouched for: 1 week, 2 weeks, 30 days, 60 days or
+   (Settings → Agents → Ask about tasks nobody touched for: 1 week, 2 weeks, 30 days, 60 days or
    Never; 2 weeks by default) joins one Home-level Needs-you row, "3 tasks: still needed?", never a row of its own: every quiet task
    of every followed workspace on the host is in that one row and it counts once. A change is any agent write (every
    status move goes through one, `updatedAt`), a new ask (`blockedAt`), a trigger that went out (`trigger.sentAt`), an

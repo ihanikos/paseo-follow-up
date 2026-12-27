@@ -1,6 +1,7 @@
 1225. **A repair goes to the PR's own agent** (`a-repair-goes-to-the-prs-agent`). What Auto-send would send the main
    agent about a PR goes to that PR's own agent, wherever it runs: the working agent of the one open handed-off task
-   whose agents (it, or one linked to the task) registered the PR. A task that only lists the PR may just wait for it,
+   whose agents (it, or one linked to the task) registered the PR, or opened it when the main agent registered it or nobody did (2026-12-25; the turn that
+   opened it says so, `Obligation.opened`). A task that only lists the PR may just wait for it,
    so that is never enough, and two tasks with different agents leave it with the main agent. One try per condition:
    what is still open on a GitHub read newer than the agent's turn is the main agent's from then on, and no condition
    is ever with both. One agent per PR (`one-agent-per-pr`): while a tried condition of a PR is open, new ones there
@@ -17,5 +18,5 @@
    goes to no agent.
    2026-12-22: "Repairs to the agent that owns the PR … an archived or missing agent always falls back to the main
    agent" (the approved design); before, only for a coordinator with a workspace of its own, which most agents don't
-   have. Guarded by `tests/owner-repairs.test.ts`, `tests/send-to-idle-main.test.ts` and `INVARIANTS`
+   have. Guarded by `tests/owner-repairs.test.ts`, `tests/submissions.test.ts`, `tests/send-to-idle-main.test.ts` and `INVARIANTS`
    ([docs/workspaces.md](docs/workspaces.md#tasks-obligations)).

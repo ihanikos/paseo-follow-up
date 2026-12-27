@@ -23,20 +23,20 @@ test("setup-does-it-in-place: two more steps after Choose, then Works well with,
 
 test("setup-does-it-in-place: In your sidebar uses Settings' one sidebar component, with the sidebar-view picture below", () => {
   const rows = read("client/sidebar-rows.tsx");
-  // One component, defined once, used by both Settings → Chats & display → In the sidebar and setup.
+  // One component, defined once, used by both Settings → Display → Sidebar and setup.
   assert.match(rows, /export function SidebarSetup\(/);
   assert.match(read("client/display.tsx"), /<SidebarSetup theme=\{theme\} compact=\{compact\}/);
   assert.match(onboarding, /<SidebarSetup theme=\{theme\} compact=\{compact\}/);
   for (const name of ["function SidebarPreview", "function SidebarPicture", "SIDEBAR_SETUP_IMAGE"]) assert.doesNotMatch(onboarding, new RegExp(name), `${name} lives in sidebar-rows.tsx only`);
   const shared = between(rows, "export function SidebarSetup(", "\n}\n");
-  assert.match(shared, /<SidebarRowsCard /);
+  assert.match(shared, /<SidebarRows /);
   assert.match(shared, /sidebarSetupShown\(\{ offered: useSidebarViewOffered\(\), chosen: useSidebarViewActive\(\) \}\)/);
   assert.match(shared, /SIDEBAR_SETUP_PLACE/);
 });
 
 test("setup-does-it-in-place: Send to Paseo has its own page with Settings' card; skipping installs nothing and says so", () => {
   assert.match(onboarding, /<SendToPaseoCard theme=\{theme\} compact=\{compact\}/);
-  assert.match(read("client/display.tsx"), /<SendToPaseoCard [^>]*quiet/);
+  assert.match(read("client/send-to-paseo.tsx"), /function SendToPaseoRow[\s\S]*<SendToPaseoCard [^>]*quiet/);
   const page = between(onboarding, "function SendStep", "\n}\n");
   // What it is, why, and what it installs, in plain words before the setup itself.
   assert.match(page, /GitHub page/);

@@ -231,7 +231,7 @@ export class PrActions {
     // Explicit logins (the picker, or an agent) keep the saved display names where there are any.
     const saved = this.reviewersFor(pr.repo);
     const chosen: ReviewerEntry[] = logins?.length ? logins.map(login => saved.find(r => sameLogin(r.login, login)) ?? { login, name: null }) : saved;
-    if (!chosen.length) throw new Error(`No reviewers set for ${pr.repo}. Pick who to ask, or set them in Settings → Pull requests → Reviewer lists.`);
+    if (!chosen.length) throw new Error(`No reviewers set for ${pr.repo}. Pick who to ask, or set them in Settings → Pull requests → Reviewers.`);
     if (!this.github.requestReviewers) throw new Error("Requesting reviewers isn't available here.");
     // The default list keeps today's rule (a PR with reviewers is left alone); a pick asks only those not already asked,
     // so the page's Undo takes back this click's requests and never one that was open before it (invariant 376).
@@ -383,7 +383,7 @@ export class PrActions {
           // Pick reviewers... (or an agent's reviewers) asks those logins, with the saved display names where there are any.
           const saved = this.reviewersFor(target.repo);
           const chosen: ReviewerEntry[] = logins?.length ? logins.map(login => saved.find(r => sameLogin(r.login, login)) ?? { login, name: null }) : saved;
-          if (!chosen.length) throw new Error(`No reviewers set for ${target.repo}. Pick who to ask, or set them in Settings → Pull requests → Reviewer lists.`);
+          if (!chosen.length) throw new Error(`No reviewers set for ${target.repo}. Pick who to ask, or set them in Settings → Pull requests → Reviewers.`);
           const pickable = s.reviewers ? withoutAuthor(chosen, s.reviewers.author) : chosen;
           if (!pickable.length) throw new Error("Only the PR author was picked. Pick someone else to review.");
           // Only new requests: Undo takes back what this click asked, never a request that was open before it.

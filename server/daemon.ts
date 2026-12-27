@@ -201,13 +201,14 @@ export function daemonReopenGap(ms: number): void { reopenGapMs = ms; }
 export const daemonGate = { refused: 0 };
 export type SharedConnect = <T>(work: (client: Daemon) => Promise<T>) => Promise<T>;
 type Shared = { client: Promise<Daemon>; opened: number; users: number; retired: boolean };
-export function sharedDaemon(open: () => Promise<Daemon> = openDaemon, o: { maxMs?: number; now?: () => number; log?: (line: string) => void; gapMs?: () => number } = {}): SharedConnect {
+export function sharedDaemon(open: () => Promise<Daemon> = openDaemon, o: { maxMs?: number; now?: () => number; log?: (line: string) => void; gapMs?: () => number } = {}): SharedConnect & { /** How long a failed open still holds new ones, in ms; 0 when one may be tried now. */ heldFor(): number } {
   const maxMs = o.maxMs ?? SHARED_CLIENT_MAX_MS, now = o.now ?? Date.now, log = o.log ?? (line => console.warn(line)), gapMs = o.gapMs ?? (() => reopenGapMs);
   let current: Shared | null = null;
   let lost = false;
   /** When the last open failed, and why: a new open waits out gapMs from it. */
   let failed: { at: number; error: unknown; startingUp: boolean } | null = null;
   let everOpened = false, refusals = 0;
+  const heldFor = () => failed && !current ? Math.max(0, holdMs() - cacheAge(now(), failed.at)) : 0;
   const holdMs = () => failed?.startingUp ? Math.min(gapMs(), FIRST_OPEN_RETRY_MS * 2 ** (refusals - 1)) : gapMs();
   // A failed open logs its real cause once (callers like deliverTo only say "Paseo unreachable"); the same cause
   // again is quiet until a connection opens or the cause changes.
@@ -219,12 +220,12 @@ export function sharedDaemon(open: () => Promise<Daemon> = openDaemon, o: { maxM
   };
   // A retired connection closes once its last call is done; the current one stays open.
   const settle = (entry: Shared) => { if (entry.users === 0 && entry.retired) void close(entry); };
-  return async <T>(work: (client: Daemon) => Promise<T>): Promise<T> => {
+  const connect = async <T>(work: (client: Daemon) => Promise<T>): Promise<T> => {
     if (stopped) throw new Error("Follow-up is stopping");
     if (current && now() - current.opened >= maxMs) { current.retired = true; const old = current; current = null; settle(old); }
     if (!current) {
       // Paseo was down a moment ago: this call fails as the last try did, without a socket of its own.
-      if (failed && cacheAge(now(), failed.at) < holdMs()) { daemonGate.refused++; throw failed.error; }
+      if (failed && heldFor() > 0) { daemonGate.refused++; throw failed.error; }
       const client = open().then(c => { if (stopped) { void c.close().catch(() => undefined); throw new Error("Follow-up is stopping"); } clients.add(c); everOpened = true; logged = null; failed = null; if (lost) { lost = false; reopened(); } connected(); return c; });
       const entry: Shared = { client, opened: now(), users: 0, retired: false };
       current = entry;
@@ -251,6 +252,7 @@ export function sharedDaemon(open: () => Promise<Daemon> = openDaemon, o: { maxM
       settle(entry);
     }
   };
+  return Object.assign(connect, { heldFor });
 }
 /**
  * The WebSocket class the worker's daemon client opens: the `ws` package Paseo's client ships with, resolved beside
@@ -639,7 +641,7 @@ export class PaseoGateway implements Gateway {
     const project = rows.projects.find(p => p.projectId === workspace.projectId);
     return project ? projectSetting(project, state.projectDefaults, followsEvery(state)) : null;
   }
-  /** Settings -> Projects: the project list, re-read when it is more than a minute old. */
+  /** Settings -> Agents -> Follow every workspace: the project list, re-read when it is more than a minute old. */
   async projects(state: State) {
     const list = (await this.directory.projects(60_000)).map(p => projectSetting(p, state.projectDefaults, followsEvery(state))).sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
     // Workspaces with no project get one row of their own, last, while there are any (or while its switch is off).
@@ -653,10 +655,10 @@ export class PaseoGateway implements Gateway {
    */
   /** A new engine tick: sends re-list agents at most once in it (a-send-lists-agents-at-most-once-per-tick). */
   tickStarted(): void { this.directory.tickStarted(); }
-  /** Settings -> Agents -> Wait for background jobs (index.server.ts sets it). Unset or unreadable: on (Unknown is not off). */
+  /** Settings -> Agents -> Let long commands run in the background (index.server.ts sets it). Unset or unreadable: on (Unknown is not off). */
   waitForJobs?: () => Promise<boolean>;
   private async waitsForJobs(): Promise<boolean> { try { return (await this.waitForJobs?.()) ?? true; } catch { return true; } }
-  /** Settings -> Agents -> What moves a task (index.server.ts sets it). Unset or unreadable: on (Unknown is not off). */
+  /** Settings -> Agents -> Keep tasks moving -> Say on each task what it waits for (index.server.ts sets it). Unset or unreadable: on (Unknown is not off). */
   taskMovers?: () => Promise<boolean>;
   private async taskMoversOn(): Promise<boolean> { try { return (await this.taskMovers?.()) ?? true; } catch { return true; } }
   /** Parked work names its wake (shared/parked.ts; index.server.ts sets it). Unset or unreadable: on (Unknown is not off). */

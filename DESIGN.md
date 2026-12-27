@@ -30,8 +30,8 @@ plain border, with no grip or handle. Accent stays off the divider except for th
 One key opens Home with the cursor in its search (⌘⇧K by default; Ctrl+Shift+K off a Mac). Home's search field shows that
 key as its chip, in the platform's own spelling, because it works on Home too; plain / still focuses the search there,
 and the chip falls back to / when the key is None. The chip's hover title names both ("⌘⇧K from anywhere · / on
-Home"). Inside a code editor the editor keeps the key. The ⌘K row reads "Follow-up: Search (⌘⇧K)". Settings → Inbox &
-display → Keyboard holds the one select, "Search from anywhere", with None last.
+Home"). Inside a code editor the editor keeps the key. The ⌘K row reads "Follow-up: Search (⌘⇧K)". Settings → General
+→ Keys holds its select, "Search from anywhere", with None last.
 
 ## Phones
 
@@ -101,7 +101,7 @@ Follow-up's MCP tool calls, and its CLI fallback in a shell call, render as one-
 
 ## Settings
 
-Project tracking uses Paseo's settings kit: one switch per project, with its remote or path as the hint and the explanation in the section's info tip. Display settings are grouped by what they touch: Chats & display's "In your chats" holds the composer pill, Cards in chats, Ask agents to state what they need, Agent cards and Questions you ask in chat; "Where it shows" holds the sidebar item, header button and the Needs-you inbox switches. Dispatch's own sidebar row is the exception: its switch is the last section of Settings → Dispatch, next to what it opens. A Questions section above the projects holds the question mode select (Stop, Work around, Keep building) with the chosen mode's rule as its hint, Chats & display's "Opening from the sidebar and Home" pairs the Open a workspace on select with the Show Follow-up beside the chat switch.
+Settings is six pages of rows in cards (`client/settings-rows.tsx`): General, Connections, Agents, Pull requests, Dispatch and Display, each setting on one row, what is rarely changed behind a fold that says its values, and longer help in the section's info tip. Display is grouped by what a setting touches: Sidebar (one row or a row each, and which), Chats (what needs you above the message box, cards in the chat, screenshots and reports from agents, the questions you ask), Opening (where a workspace and the header button open, Follow-up beside a chat) and Home and the sidebar list (a row for each agent that needs you, finished workspaces, how far back each list goes). The pages of Dispatch and Pull requests point to Sidebar for their rows. What agents do while a question waits (Stop, Work around, Keep building) is on Agents, under What Follow-up does by itself.
 
 ## Faces
 

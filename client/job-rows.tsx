@@ -11,9 +11,11 @@ import { useOnboarding } from "./onboarding-read";
 import { ROLE_DEFAULTS, ROLE_INFO, SAME_LABEL, hasSame, isJobRole, modelName, providerName, type AgentRole, type AgentSettingsView, type CatalogProvider, type SavedRole } from "../shared/agent-settings";
 import { modeSavedOnPick } from "../shared/launch-mode";
 import { NO_PROMPT_MODE, READING_PROVIDERS as READING, jobRow, jobsHeader, loadingHeader, preselect as toPreselect, recommendedEntry, type JobRowModel } from "../shared/job-rows";
-import { Button, Chip, Switch, errorText, text, type Theme } from "./kit";
+import { Button, IconButton, Switch, errorText, text, type Theme } from "./kit";
+import { useText } from "./i18n";
 import { AfterDelay, Skeleton, SkeletonText, skeletonColor } from "./motion";
 import { useFeatures } from "./features";
+import { Lined, Row, SubBody } from "./settings-rows";
 import { featureOn, type FeatureId } from "../shared/features.mjs";
 
 /**
@@ -47,14 +49,13 @@ export function useAgentSettings() {
   return { query, change, refresh, toast };
 }
 
-/** Settings' per-row More: what its toggle says (it names what's inside) and what it shows. */
-export type JobExtra = { label: (r: RoleView) => string | null; render: (r: RoleView, save: (entry: SavedRole | null) => void, busy: boolean) => ReactNode };
+/** What Settings adds under a row's pickers: permissions, limits, schedule and Reset to defaults. */
+export type JobExtra = (r: RoleView, save: (entry: SavedRole | null) => void, busy: boolean) => ReactNode;
 
 export function JobRows({ theme, compact, order, extra, preselect = false, brief = false }: {
   theme: Theme; compact: boolean; order: readonly AgentRole[];
   /** Setup only (Q161): one line per helper, its model and a Change link that opens the pickers. */
   brief?: boolean;
-  /** Settings only: controls behind each row's More (limits, schedule, permissions, Reset to defaults). */
   extra?: JobExtra;
   /** Setup only: fill in the recommendation for jobs with nothing saved whose default can't run here. */
   preselect?: boolean;
@@ -104,15 +105,17 @@ export function JobRows({ theme, compact, order, extra, preselect = false, brief
   const action = header.action === "use" ? <Button theme={theme} compact={compact} title="Use recommended for all" loading={bulk} disabled={busy} onPress={() => void useAll()} />
     : header.action === "retry" ? <Button theme={theme} compact={compact} title="Retry" disabled={busy} onPress={() => void refresh()} />
     : header.action === "check" ? <Button theme={theme} compact={compact} title="Check again" disabled={busy} onPress={() => void refresh()} /> : null;
+  // Settings says it only when there is something to do; setup always says what it picked.
+  const say = brief || !!action || header.tone === "warning";
   return <View>
-    <View style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "flex-start" : "center", gap: compact ? 8 : 12, paddingHorizontal: compact ? 14 : 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: c.border }}>
+    {say && <View style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "flex-start" : "center", gap: compact ? 8 : 12, paddingHorizontal: compact ? 14 : 16, paddingVertical: 12, [brief ? "borderBottomWidth" : "borderTopWidth"]: 1, borderColor: c.border }}>
       <View style={{ flex: compact ? undefined : 1, flexDirection: "row", alignItems: "center", gap: 8 }}>
         {/* Still reading the catalog: the line's shape, never the words "Reading…" (invariant 819); a reader hears them. */}
         {loadingHeader(header) ? <View style={{ flex: 1 }}><AfterDelay><SkeletonText lines={1} lineHeight={t.meta.lineHeight} color={skeletonColor(c)} widths={["38%"]} label={header.text} /></AfterDelay></View>
           : <Text accessibilityRole={header.tone === "warning" ? "alert" : undefined} style={[t.meta, header.tone === "warning" ? { color: c.statusWarning } : null]}>{header.text}</Text>}
       </View>
       {action}
-    </View>
+    </View>}
     {roles.map((r, i) => {
       const field = SWITCH[r.role];
       // The registry's state (follow.features), which reads AI priority's unset value as the install's default.
@@ -127,63 +130,42 @@ export function JobRows({ theme, compact, order, extra, preselect = false, brief
   </View>;
 }
 
-export function JobRow({ row, r, catalog, loading, theme, compact, busy, open, onToggle, enabled, onEnable, save, extra, first }: {
+/** Settings' row: what it is for, its model and its switch; the model opens the pickers, what they need, and `extra`. */
+export function JobRow({ row, r, catalog, loading, theme, compact, busy, open, onToggle, enabled, onEnable, save, extra }: {
   row: JobRowModel; r: RoleView; catalog: CatalogProvider[]; loading: boolean; theme: Theme; compact: boolean; busy: boolean;
   open: boolean; onToggle: () => void; enabled?: boolean | null; onEnable?: (v: boolean) => void;
   save: (entry: SavedRole | null) => void; extra?: JobExtra; first: boolean;
 }) {
-  const c = theme.colors; const t = text(c, compact);
-  const [more, setMore] = useState(false);
-  const off = enabled === false;
-  const pad = compact ? 14 : 16;
+  const c = theme.colors; const t = text(c, compact); const look = { theme, compact }; const tr = useText();
   const use = row.rec && !row.recommended ? () => save(recommendedEntry(r, row.rec!)) : null;
-  return <View style={{ borderTopWidth: first ? 0 : 1, borderTopColor: c.border, paddingHorizontal: pad, paddingVertical: 14, gap: 2 }}>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-      <Text accessibilityRole="header" style={[t.label, { flex: 1 }]}>{row.title}</Text>
-      {enabled !== undefined && <Switch theme={theme} compact={compact} label={row.blocked ? "Unavailable" : enabled ? "On" : "Off"} accessibilityLabel={row.title} hint={row.blocked ? row.notice?.text : undefined} value={enabled} disabled={!onEnable} onChange={v => onEnable?.(v)} />}
-    </View>
-    <Text style={[t.meta, off && { opacity: 0.6 }]}>{row.does}</Text>
-    {row.cost && <Text style={[t.meta, { fontSize: 12, lineHeight: 16 }, off && { opacity: 0.6 }]}>{row.cost}</Text>}
-    {/* An off row dims, but never its warning: the one line that says why must stay readable. */}
-    <View style={{ opacity: off && row.notice?.tone !== "warning" ? 0.6 : 1, gap: 6, marginTop: 8 }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-        {row.blocked && !loading
-          // Nothing here can run it: the state as plain text, not a picker that opens onto choices that can't run it.
-          ? <Text style={[t.body, { color: c.foregroundMuted, minHeight: compact ? 44 : 32, textAlignVertical: "center", paddingVertical: compact ? 12 : 6 }]}>{row.pick}</Text>
-          : loading
-          ? <View accessible accessibilityLabel={READING} style={{ minHeight: compact ? 44 : 32, justifyContent: "center" }}><AfterDelay><Skeleton width={compact ? 200 : 220} height={compact ? 44 : 32} radius={8} color={skeletonColor(c)} /></AfterDelay></View>
-          : <Pressable accessibilityRole="button" accessibilityLabel={`${row.title} model: ${row.pick}. Change`} accessibilityState={{ expanded: open, disabled: busy }} aria-expanded={open}
-              disabled={busy && !open} onPress={onToggle}
-              style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 44 : 32, maxWidth: "100%", paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: pressed ? c.surface2 : c.surface0 })}>
-              <Text numberOfLines={1} style={[t.body, { color: c.foreground, flexShrink: 1 }]}>{row.pick}</Text>
-              <Icon name={open ? "ChevronUp" : "ChevronDown"} size={14} color={c.foregroundMuted} />
-            </Pressable>}
-        {row.recommended && <Chip theme={theme} label="Recommended" color={c.foregroundMuted} />}
-      </View>
-      {!row.blocked && <Text style={[t.meta, { fontSize: 12, lineHeight: 16 }]}>{row.hint ? `${row.need} ${row.hint}` : row.need}</Text>}
-      {row.notice && <View style={{ gap: 6, alignItems: "flex-start" }}>
-        <Text accessibilityRole={row.notice.tone === "warning" ? "alert" : undefined} style={[t.meta, { fontSize: 12, lineHeight: 16, color: row.notice.tone === "warning" ? c.statusWarning : c.foregroundMuted }]}>{row.notice.text}</Text>
-        {/* Can't run: a real button, the row's one way back. Only differs: the developer chose it, so a quiet link. */}
-        {use && (row.notice.tone === "warning"
-          ? <Button theme={theme} compact={compact} kind="secondary" title="Use recommended" accessibilityLabel={`Use ${row.recPick} for ${row.title}`} disabled={busy} onPress={use} />
-          : <Pressable accessibilityRole="button" accessibilityLabel={`Use ${row.recPick} for ${row.title}`} disabled={busy} onPress={use} hitSlop={8} style={{ minHeight: compact ? 44 : 24, justifyContent: "center" }}>
-              <Text style={[t.label, { fontSize: 12, textDecorationLine: "underline" }]}>Use recommended</Text>
-            </Pressable>)}
-      </View>}
-      {open && !loading && <View style={{ marginTop: 4, borderWidth: 1, borderColor: c.border, borderRadius: 10, overflow: "hidden" }}>
-        <RolePickers r={r} catalog={catalog} busy={busy} save={save} />
-      </View>}
-      {/* No label: nothing Settings-only for this row (Recovery on the main agent's setup is already its default). */}
-      {extra && extra.label(r) && <>
-        <Pressable accessibilityRole="button" accessibilityState={{ expanded: more }} aria-expanded={more} accessibilityLabel={`${row.title}: ${extra.label(r)}`} onPress={() => setMore(!more)} hitSlop={6}
-          style={{ flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", minHeight: compact ? 44 : 24 }}>
-          <Text style={[t.meta, { color: c.foreground }]}>{extra.label(r)}</Text>
-          <Icon name={more ? "ChevronUp" : "ChevronDown"} size={12} color={c.foregroundMuted} />
-        </Pressable>
-        {more && <View style={{ borderWidth: 1, borderColor: c.border, borderRadius: 10, overflow: "hidden" }}>{extra.render(r, save, busy)}</View>}
-      </>}
-    </View>
-  </View>;
+  const wrong = row.notice?.tone === "warning" ? row.notice.text : null;
+  const pill = { minHeight: compact ? 44 : 32, maxWidth: compact ? 260 : 320, justifyContent: "center" } as const;
+  return <>
+    <Row {...look} title={row.title} testID={`job-${row.role}`} line={wrong ?? row.does} tone={wrong ? "warn" : null} wide controls={<>
+      {wrong && use && <Button {...look} title="Use recommended" accessibilityLabel={`Use ${row.recPick} for ${row.title}`} disabled={busy} onPress={use} />}
+      {loading ? <View accessible accessibilityLabel={READING} style={pill}><AfterDelay><Skeleton width={150} height={compact ? 44 : 32} radius={8} color={skeletonColor(c)} /></AfterDelay></View>
+        // Nothing here can run it: no model to pick, but its cost, limits and Reset still open.
+        : row.blocked ? <IconButton {...look} icon={open ? "ChevronUp" : "ChevronDown"} expanded={open} label={tr(open ? "settings.rows.hide" : "settings.rows.show", { name: row.title })} onPress={onToggle} />
+        : <Pressable accessibilityRole="button" accessibilityLabel={`${row.title} model: ${row.pick}. Change`} accessibilityState={{ expanded: open, disabled: busy }} aria-expanded={open} disabled={busy && !open} onPress={onToggle}
+          style={({ pressed }) => ({ ...pill, justifyContent: undefined, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, borderRadius: 99, borderWidth: 1, borderColor: c.border, backgroundColor: pressed ? c.surface2 : c.surface0 })}>
+          <Text numberOfLines={1} style={[t.body, { color: c.foreground, flexShrink: 1 }]}>{r.same ? row.pick : row.pick.split(" · ")[1] ?? row.pick}</Text>
+          <Icon name={open ? "ChevronUp" : "ChevronDown"} size={14} color={c.foregroundMuted} />
+        </Pressable>}
+      {/* A fixed switch column, so the models line up whether or not a row has a switch. */}
+      <View style={{ width: compact ? 44 : 30 }}>{enabled !== undefined && <Switch {...look} label="" accessibilityLabel={row.title} hint={row.blocked ? row.notice?.text : undefined} value={enabled} disabled={!onEnable} onChange={v => onEnable?.(v)} />}</View>
+    </>} />
+    {open && !loading && <>
+      {!row.blocked && <RolePickers r={r} catalog={catalog} busy={busy} save={save} frame={x => <Lined {...look} sub>{x}</Lined>} />}
+      <SubBody {...look}>
+        <Text style={t.meta}>{[row.need, row.hint, row.cost].filter(Boolean).join(" ")}</Text>
+        {!wrong && row.notice && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+          <Text style={t.meta}>{row.notice.text}</Text>
+          {use && <Button {...look} title="Use recommended" accessibilityLabel={`Use ${row.recPick} for ${row.title}`} disabled={busy} onPress={use} />}
+        </View>}
+      </SubBody>
+      {extra?.(r, save, busy)}
+    </>}
+  </>;
 }
 
 /**
@@ -230,7 +212,7 @@ export function JobLine({ row, r, catalog, loading, theme, compact, busy, open, 
 }
 
 /** Provider, Model and Effort: the same pickers in setup and Settings. */
-export function RolePickers({ r, catalog, busy, save }: { r: RoleView; catalog: CatalogProvider[]; busy: boolean; save: (entry: SavedRole | null) => void }) {
+export function RolePickers({ r, catalog, busy, save, frame = x => x }: { r: RoleView; catalog: CatalogProvider[]; busy: boolean; save: (entry: SavedRole | null) => void; /** Each picker as a row of the card around it. */ frame?: (picker: ReactNode) => ReactNode }) {
   const role = r.role;
   const jobs = isJobRole(role);
   const usable = catalog.filter(p => p.available);
@@ -261,11 +243,11 @@ export function RolePickers({ r, catalog, busy, save }: { r: RoleView; catalog: 
   const thinking = (model ?? providerDefault)?.thinking ?? [];
   const thinkingDefault = thinking.find(o => o.isDefault);
   return <>
-    <SettingsSelect label="Provider" value={r.same ? SAME : r.provider} options={providerOptions} disabled={busy || !catalog.length} onValueChange={pickProvider} />
-    {!r.same && <SettingsSelect label="Model" value={r.model ?? DEFAULT} options={modelOptions} disabled={busy || !catalog.length}
-      onValueChange={value => set({ model: value === DEFAULT ? null : value, thinking: null })} />}
-    {!r.same && (thinking.length > 0 || !!r.thinking) && <SettingsSelect label="Effort" value={r.thinking ?? DEFAULT}
+    {frame(<SettingsSelect label="Provider" value={r.same ? SAME : r.provider} options={providerOptions} disabled={busy || !catalog.length} onValueChange={pickProvider} />)}
+    {!r.same && frame(<SettingsSelect label="Model" value={r.model ?? DEFAULT} options={modelOptions} disabled={busy || !catalog.length}
+      onValueChange={value => set({ model: value === DEFAULT ? null : value, thinking: null })} />)}
+    {!r.same && (thinking.length > 0 || !!r.thinking) && frame(<SettingsSelect label="Effort" value={r.thinking ?? DEFAULT}
       options={[{ value: DEFAULT, label: thinkingDefault ? `Default (${thinkingDefault.label})` : "Default" }, ...thinking.map(o => ({ value: o.id, label: o.label })), ...(r.thinking && !thinking.some(o => o.id === r.thinking) ? [{ value: r.thinking, label: r.thinking }] : [])]} disabled={busy}
-      onValueChange={value => set({ thinking: value === DEFAULT ? null : value })} />}
+      onValueChange={value => set({ thinking: value === DEFAULT ? null : value })} />)}
   </>;
 }

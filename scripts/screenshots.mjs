@@ -85,7 +85,7 @@ const wants = trait => only.some(n => (INLINE_TRAITS[n] ?? traitsOfScene(n)).inc
 const traitsOfScene = name => { const scene = SCENES.find(s => s.names.includes(name)); return scene ? traitsFor(scene, name) : []; };
 /** Pasted images and their Add image button share one harness setup (an Overseer and the fixture provider taking images). */
 const PASTE_LIKE = only => only.includes("paste-images") || only.includes("attach-images") || only.includes("image-alone");
-const only = arg("--only") ? arg("--only").split(",").map(s => s.trim()).filter(Boolean) : SHOTS;
+const only = arg("--only") ? arg("--only").split(",").map(s => s.trim()).filter(Boolean) : argv.includes("--whats-new-review") ? ["whats-new"] : SHOTS;
 for (const name of only) if (![...SHOTS, ...REVIEW_SHOTS].includes(name)) fail(`unknown shot "${name}" (known: ${[...SHOTS, ...REVIEW_SHOTS].join(", ")})`);
 const scheme = arg("--scheme");
 if (scheme && !["dark", "light"].includes(scheme)) fail("--scheme is dark or light");
@@ -673,7 +673,7 @@ if (tool === "get_issue") {
   const i = issues[args.id];
   reply(i ? JSON.stringify({ id: args.id, identifier: args.id, title: i.title, status: i.status, url: "https://linear.app/example/issue/" + args.id }) : "Issue not found");
 }
-// Settings → Morning brief's chat search (fictional): the reply chat-fixture.json says, the pickers' fixed results.
+// Settings → Connections's chat search (fictional): the reply chat-fixture.json says, the pickers' fixed results.
 if (/search_public_and_private$/.test(tool)) {
   let chat = {}; try { chat = JSON.parse(require("fs").readFileSync(require("path").join(require("path").dirname(${JSON.stringify(file)}), "chat-fixture.json"), "utf8")); } catch {}
   if (chat.error) { console.error("Command failed: chat search timed out"); process.exit(1); }
@@ -813,7 +813,7 @@ const SENDING_STATES = [
     steps: [rpc("follow.enroll", { goal: "APP-190 Refund reason codes" }), rpc("follow.register-pr", { repo: "example/app", number: 248, stack: "Refund reasons" }),
       msg("Opened example/app#248. The backfill needs a one-off script on staging."),
       { permission: { name: "Bash", title: "Run the refund backfill on staging", input: { command: "pnpm refunds:backfill --env staging" } } }] },
-  // Invariant 133: with Repairs at once at 1, Tax rates' agent works on the repair Auto-send sent (its turn held open),
+  // Invariant 133: with Fixes sent at once at 1, Tax rates' agent works on the repair Auto-send sent (its turn held open),
   // so Coupon codes' repair waits for that turn.
   { key: "sd-hold", title: "Tax rates", minute: 149, prompt: "APP-192: read tax rates from the new rates table.", flag: false,
     steps: [rpc("follow.enroll", { goal: "APP-192 Tax rates table" }), rpc("follow.register-pr", { repo: "example/app", number: 244, stack: "Tax rates" }), msg("Opened example/app#244.")] },
@@ -1031,7 +1031,7 @@ const ONE_ROW_STATES = [
 /**
  * restack-waiting only (invariant 463, a-held-send-says-since-when): every name and number invented (acme/app #41-#45).
  * acme-search-filters' main agent works (its turn held open) when #41 merges, so #42's restack waits for that turn
- * (the muted Waiting badge). With Repairs at once at 1, acme-invoices' conflict fix goes out and its agent keeps working
+ * (the muted Waiting badge). With Fixes sent at once at 1, acme-invoices' conflict fix goes out and its agent keeps working
  * on it, so acme-gift-cards' conflict fix waits for a free turn (the amber badge).
  */
 const RESTACK_WAIT_STATES = [
@@ -1407,7 +1407,7 @@ const PROGRESS_STATES = [
  * grow or re-render it, so scroll until two reads in a row sit at the bottom of a height that stopped changing.
  */
 /** The one step's scroller at a fraction of its height (setup-popup's setup-mid-<n> frames: the whole step, page by page). */
-async function scrollStepTo(page, fraction, anchor = "Settings → Chats & display") {
+async function scrollStepTo(page, fraction, anchor = "Settings → Display") {
   await page.evaluate(([fraction, anchor]) => {
     const last = anchor
       ? [...document.querySelectorAll("*")].filter(e => e.childElementCount === 0 && e.textContent.includes(anchor) && e.getClientRects().length).at(-1)
@@ -1421,7 +1421,7 @@ async function scrollStepTo(page, fraction, anchor = "Settings → Chats & displ
 async function scrollStepToEnd(page, anchor = null) {
   // The scroller is the step's own: the nearest scrolling ancestor of `anchor` (a line in the step), or with none of the
   // step's title (its 20 px heading), so it is found the same way in the desktop dialog and in Paseo's phone sheet
-  // (which is no [role="dialog"]). The default was the line "Settings → Chats & display", which setup's pages stopped
+  // (which is no [role="dialog"]). The default was the line "Settings → Display", which setup's pages stopped
   // ending on in e8232b0a0; every step's -end frame then failed.
   // scrollTop, never el.scrollTo(0, y): React Native Web replaces a ScrollView node's scrollTo with its own
   // scrollTo({ x, y }), so scrollTo(0, y) reads as no position and scrolls to the top. Every setup-end frame before
@@ -3351,8 +3351,9 @@ async function activityLinkBox(page, key, testId) {
 async function openSettingsAt(page, category, vp = page.viewportSize()) {
   // Names a scene may use besides a category's id. "prs" is the Pull requests page (its id is still Reviewers' from
   // before 2.9): the PR switch, Shipping PRs (workflows, deploy checks), reviewer lists and PR statistics moved there
-  // from Following and Reviewers in e8232b0a0, and scenes that kept opening Following waited forever.
-  const SETTINGS_ALIASES = { prs: "reviewers" };
+  // from Following and Reviewers in e8232b0a0, and scenes that kept opening Following waited forever. Following's own
+  // sections lead Agents and Sources is Connections since 2.11.
+  const SETTINGS_ALIASES = { prs: "reviewers", following: "agents", connections: "brief" };
   category = SETTINGS_ALIASES[category] ?? category;
   if (!(category in SETTINGS_SCREENS)) throw new Error(`openSettingsAt: no settings category "${category}"; there are ${[...Object.keys(SETTINGS_SCREENS), ...Object.keys(SETTINGS_ALIASES)].join(", ")}`);
   // A shot's page opens at desktop width (capture): a phone caller passes PHONE, so narrow to it here, or the "phone" shot
@@ -3367,6 +3368,24 @@ async function openSettingsAt(page, category, vp = page.viewportSize()) {
   await page.goto(`${ORIGIN}/settings/hosts/${SERVER_ID}/plugins/follow-up/projects`);
   const title = SETTINGS_TITLES[category];
   await (vp.width >= 768 ? page.getByRole("tab", { name: new RegExp(`^${title}`) }) : page.getByRole("button", { name: title, exact: true })).filter({ visible: true }).first().click();
+}
+/** Opens a row of a settings page in place (client/settings-rows.tsx) by its chevron; left alone when it's open already. */
+async function openSettingsRow(page, name) {
+  const chevron = verb => page.getByRole("button", { name: `${verb} ${name}'s settings`, exact: true }).filter({ visible: true }).first();
+  await chevron("Show").or(chevron("Hide")).first().waitFor({ timeout: 60_000 });
+  if (await chevron("Show").count()) { await chevron("Show").click(); await chevron("Hide").waitFor(); }
+}
+/** Opens a settings page's fold, whose words are the values inside it. */
+async function openSettingsFold(page, name) {
+  const fold = page.getByRole("button", { name }).filter({ visible: true }).first();
+  await fold.waitFor({ timeout: 60_000 });
+  if (await fold.getAttribute("aria-expanded") !== "true") await fold.click();
+}
+/** Adds a repository to one of the Pull requests settings' lists (client/repo-add.tsx): opens the list's last row, searches and picks it. */
+async function addSettingsRepo(page, row, repo) {
+  await openSettingsFold(page, row);
+  const field = page.getByLabel("Search repositories").filter({ visible: true }).first();
+  await field.fill(repo); await page.getByRole("button", { name: `Pick ${repo}`, exact: true }).filter({ visible: true }).first().click();
 }
 /** The sidebar shot's window: every group of the fixture fits, down to Quiet, and the chat beside it lays out whole. */
 const SIDEBAR = { width: 960, height: 1060 };
@@ -5022,15 +5041,16 @@ async function shootAll({ shoot, seeded, plugin, home, cli, call }) {
        */
       const PENDING = (() => { const [major, minor] = WHATS_NEW_TO.split(".").map(Number); return `${major}.${minor + 1}.0`; })();
       const pendingAt = phone => async page => {
-        // Settings → Plugins → Follow-up → General → Release notes, See all (as --notes-review's releaseNotesAt).
+        // Settings → Plugins → Follow-up → General → Updates → Release notes, See all (as --notes-review's releaseNotesAt).
         if (phone) await page.setViewportSize(PHONE);
         await page.goto(`${ORIGIN}/settings/hosts/${SERVER_ID}/plugins/follow-up/projects`);
         // The phone lists Follow-up's settings tabs first: open General, whose card holds Release notes.
         const seeAll = page.getByRole("button", { name: "See all" }).filter({ visible: true }).first();
         const general = page.getByText("General", { exact: true }).filter({ visible: true }).last();
-        await seeAll.or(general).first().waitFor({ state: "visible" });
-        if (phone && !(await seeAll.isVisible())) await general.click();
-        await seeAll.click();
+        const fold = page.getByRole("button", { name: / versions · / }).filter({ visible: true }).first();
+        await fold.or(general).first().waitFor({ state: "visible" });
+        if (phone && !(await fold.isVisible())) await general.click();
+        await openSettingsFold(page, / versions · /); await seeAll.click();
         await header(PENDING)(page).waitFor();
         if (/installed/.test(await header(PENDING)(page).getAttribute("aria-label") ?? "")) throw new Error(`${PENDING} is pending, not installed`);
         if (!/, installed,/.test(await header(WHATS_NEW_TO)(page).getAttribute("aria-label") ?? "")) throw new Error(`${WHATS_NEW_TO} lost its Installed pill`);
@@ -5056,15 +5076,16 @@ async function shootAll({ shoot, seeded, plugin, home, cli, call }) {
           if (!scroller) { el.scrollIntoView({ block: "center" }); return; }
           scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - off;
         }, offset);
-        /** The phone's way in: Settings → General → Release notes, See all (as pendingAt, with no update out). */
+        /** The phone's way in: Settings → General → Updates → Release notes, See all (as pendingAt, with no update out). */
         const phoneNotes = async page => {
           await page.setViewportSize(PHONE);
           await page.goto(`${ORIGIN}/settings/hosts/${SERVER_ID}/plugins/follow-up/projects`);
           const more = page.getByRole("button", { name: "See all" }).filter({ visible: true }).first();
           const general = page.getByText("General", { exact: true }).filter({ visible: true }).last();
-          await more.or(general).first().waitFor({ state: "visible" });
-          if (!(await more.isVisible())) await general.click();
-          await more.click();
+          const fold = page.getByRole("button", { name: / versions · / }).filter({ visible: true }).first();
+          await fold.or(general).first().waitFor({ state: "visible" });
+          if (!(await fold.isVisible())) await general.click();
+          await openSettingsFold(page, / versions · /); await more.click();
           await header(WHATS_NEW_TO)(page).waitFor();
           await page.waitForFunction(() => [...document.images].every(i => i.complete), null, { timeout: 30000 });
         };
@@ -5151,11 +5172,11 @@ async function shootAll({ shoot, seeded, plugin, home, cli, call }) {
           await page.getByText("What's new in Follow-up", { exact: true }).last().waitFor();
           await images(page);
         };
-        /** Settings → Plugins → Follow-up → General → Release notes, See all. */
+        /** Settings → Plugins → Follow-up → General → Updates → Release notes, See all. */
         const releaseNotesAt = vp => async page => {
           await page.setViewportSize(vp);
           await page.goto(`${ORIGIN}/settings/hosts/${SERVER_ID}/plugins/follow-up/projects`);
-          await page.getByRole("button", { name: "See all" }).first().click();
+          await openSettingsFold(page, / versions · /); await page.getByRole("button", { name: "See all" }).first().click();
           await page.getByText("What's new in Follow-up", { exact: true }).last().waitFor();
           await images(page);
         };
@@ -6512,7 +6533,7 @@ async function dictationBoxesShots({ shoot, call, seeded, home }) {
     await run("report-issue", sized(reportBox, [{ ...DB_KEYBOARD, open: page => reportBox(page, PHONE) }]));
   }
 
-  // ---- compass-readers' seed: Compass's reading notes (Settings → Compass). ----
+  // ---- compass-readers' seed: Compass's reading notes (Settings → Connections). ----
   if (only.includes("compass-readers")) {
     await run("compass-notes", sized(async (page, size) => {
       await page.setViewportSize(size); await openSettingsAt(page, "brief", size);
@@ -6859,7 +6880,7 @@ async function sidebarRowsShots({ shoot: shootAny, call, seeded, empty }) {
   const catchUp = async page => { await openHome(page); await page.waitForTimeout(1500); await clickTop(page.getByText("Catch up", { exact: true })); await page.waitForTimeout(2500); };
   const settingsCard = async (page, vp) => {
     await page.setViewportSize(vp); await openSettingsAt(page, "display", vp);
-    const head = visible(page.getByText("In the sidebar", { exact: true })); await head.waitFor({ timeout: 60_000 });
+    const head = visible(page.getByText("Follow-up shows as", { exact: true })); await head.waitFor({ timeout: 60_000 });
     await head.evaluate(el => el.scrollIntoView({ block: "start" })); await page.evaluate(() => { for (const el of document.querySelectorAll("*")) if (el.scrollTop > 0) el.scrollTop -= 24; });
     await page.waitForTimeout(800);
   };
@@ -8163,13 +8184,8 @@ async function whatsNewReview({ shoot, seeded, plugin, home, cli, call }) {
   const serverId = (await fs.readFile(join(home, "server-id"), "utf8")).trim();
   const LABEL = "Show What's new after updates";
   const general = phone => async page => {
-    await page.goto(`${new URL(page.url()).origin}/settings/hosts/${serverId}/plugins/follow-up/projects`);
-    if (phone) {
-      await page.setViewportSize(PHONE);
-      const row = page.getByText("General", { exact: true }).filter({ visible: true });
-      await row.or(page.getByText(LABEL)).first().waitFor({ state: "visible" });
-      if (!(await page.getByText(LABEL).first().isVisible())) await row.first().click();
-    }
+    await openSettingsAt(page, "general", phone ? PHONE : DESKTOP);
+    await openSettingsFold(page, / versions · /);
     const label = page.getByText(LABEL).first();
     await label.waitFor();
     await label.evaluate(el => el.scrollIntoView({ block: "center" }));
@@ -8187,7 +8203,7 @@ async function whatsNewReview({ shoot, seeded, plugin, home, cli, call }) {
 /**
  * Invariant 198 (`install-scoped-reads-follow-the-installed-version`), end to end: a live update under an open web
  * client whose client code didn't change (an rc or beta becoming its stable). The app stays open across the update
- * (checked by a mark on window); What's new must open by itself on Home, and Settings → General → Release notes must
+ * (checked by a mark on window); What's new must open by itself on Home, and Settings → General → Updates → Release notes must
  * show the new version on top with its Installed tag. Invented versions and notes. Frames and `notes-after-update.json`
  * go to `--out`; fails when either surface still shows the old version's notes.
  */
@@ -8264,7 +8280,7 @@ A made-up patch.
     if (result.homeOpened) await closeSheet();
     // Settings → General through the app (Home's version line), never a page load, then Release notes' See all.
     await page.getByText(/^v9\.1\.0/).first().click();
-    await page.getByText("Release notes", { exact: true }).first().waitFor();
+    await openSettingsFold(page, / versions · /);
     await page.getByText("See all", { exact: true }).first().click();
     await sheetTitle().waitFor();
     await page.waitForTimeout(500);
@@ -8451,6 +8467,9 @@ const kit = {
   openChat,
   openHome,
   openSettingsAt,
+  openSettingsFold,
+  addSettingsRepo,
+  openSettingsRow,
   get ORIGIN() { return ORIGIN; }, set ORIGIN(v) { ORIGIN = v; },
   out,
   OV_ENGINE,
@@ -8824,7 +8843,7 @@ try {
     await call("follow.set-onboarding", { action: "restart" });
   }
   // send-setup (invariant 260, send-to-paseo-setup-says-what-is-true): Send to Paseo's card in setup's step and in
-  // Settings → Chats & display → On pull requests, in each detected state: not installed, Install clicked (the real
+  // Settings → Connections → Works well with, in each detected state: not installed, Install clicked (the real
   // one-click path, installing scripts/send-to-paseo-stub.ts through FOLLOW_UP_SEND_TO_PASEO_SOURCE), installed and not
   // paired, working (the stub says paired) and installed but turned off in Paseo. Desktop and 390x844, light and dark.
   if (only.includes("send-setup")) {
@@ -8843,7 +8862,7 @@ try {
     };
     const inSettings = async (page, vp) => {
       // Open at desktop size, then narrow: the phone layout keeps the tab it opened on.
-      await openSettingsAt(page, "display", DESKTOP);
+      await openSettingsAt(page, "connections", DESKTOP);
       if (vp.width < 768) await page.setViewportSize(vp);
       await settle(() => page.getByText("On pull requests", { exact: true }).filter({ visible: true }).first(), l => l.scrollIntoViewIfNeeded());
     };

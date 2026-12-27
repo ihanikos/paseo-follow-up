@@ -27,7 +27,7 @@
    Amended 2026-12-22 (the audit's guard): `tests/click-guard.test.ts` reads every write a click can start in `client/`
    (`useMutation`, `runAction`, `runUndoable`) and fails one that is neither optimistic nor shows its own pending state,
    unless the test lists it with what draws it. Two lists there hold what still waits (writes that draw nothing, setting
-   controls that are off until the reply) and only shrink. Settings → Sources (the Compass sources' switches, During the
+   controls that are off until the reply) and only shrink. Settings → Connections (the Compass sources' switches, During the
    day, Issues nobody's on, the built-in inputs, this week's plan, When) and Shipping PRs (the rule, a repository's
    workflow and merge queue, a workflow's fields, setup's step) show a pick on the click through `useOptimisticSetting`;
    what they show is what the server's own rule writes (`client/settings-shown.ts`, `tests/settings-shown.test.ts`), and

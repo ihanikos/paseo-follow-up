@@ -70,6 +70,14 @@ test("opening settings without a category reopens the last one; a press event is
   }
 });
 
+test("an old link to Following opens Agents, on both Paseo generations", () => {
+  for (const version of ["0.15", "0.16"] as const) {
+    const s = store(); const { client, opened } = fakeClient(version);
+    createSettings(client as never, Screen as never, s).open("following");
+    assert.equal(opened.at(-1), version === "0.16" ? "agents" : SETTINGS_SCREEN); assert.equal(readCategory(s), "agents");
+  }
+});
+
 test("every settings link names its category; nobody writes the category and then opens settings", async () => {
   // updates.tsx used to writeCategory("general") then openSettings(): on 0.16 that depended on the order of two stores.
   const files = ["index.client.tsx", ...readdirSync("client").filter(f => /\.tsx?$/.test(f)).map(f => `client/${f}`)];
@@ -79,7 +87,7 @@ test("every settings link names its category; nobody writes the category and the
     assert.doesNotMatch(source, /\bwriteCategory\(/, `${file} opens settings with openSettings(category)`);
   }
   const panel = await readFile("client/panel.tsx", "utf8");
-  assert.match(panel, /title="Project settings"[^\n]*onPress=\{\(\) => openSettings\("following"\)\}/, "the panel's Project settings opens Following");
+  assert.match(panel, /title="Project settings"[^\n]*onPress=\{\(\) => openSettings\("agents"\)\}/, "the panel's Project settings opens Agents, where projects are");
 });
 
 test("P2-12: the selected category's tab in Paseo's strip is brought into view (a phone clipped it to \"Ag…\")", () => {

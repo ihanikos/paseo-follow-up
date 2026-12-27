@@ -24,7 +24,7 @@ async function loadingShots({ shoot, out }) {
   const tid = (page, id) => page.locator(`[data-testid="${id}"]`).filter({ visible: true });
   const HELD_MS = 1500; // past LOADING_DELAY_MS, so the shapes show
   for (const theme of ["light", "dark"]) for (const [size, vp] of [["desktop", { width: DESKTOP.width, height: 1100 }], ["phone", { width: PHONE.width, height: 1400 }]]) {
-    for (const category of ["general", "following", "reviewers", "agents", "brief"])
+    for (const category of ["general", "reviewers", "agents", "brief"])
       await shoot(`loading-settings-${category}-${size}-${theme}`, vp, theme, async page => { await page.setViewportSize(vp); await openSettingsAt(page, category, vp); await page.waitForTimeout(HELD_MS); }, opts(SETTINGS_READS));
     await shoot(`loading-activity-${size}-${theme}`, vp, theme, async page => {
       await page.setViewportSize(vp); await openHome(page);

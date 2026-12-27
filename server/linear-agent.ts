@@ -19,6 +19,15 @@ const ALWAYS = ["identifier", "title", "url", "status", "statusType"];
 /** What the older `get_issue` answered to a caller that named no fields. */
 const SINGLE = ["priority", "dueDate", "description"];
 
+/** How many words of a search are asked for: a pasted paragraph is found by its first ones. */
+const MAX_WORDS = 12;
+/** A search as the newer server's filter: every word has to be in the title or the description, in any order. */
+function wordsFilter(query: string): Row {
+  const words = [...new Map(query.split(/\s+/).filter(Boolean).map(w => [w.toLowerCase(), w])).values()].slice(0, MAX_WORDS);
+  const each = words.map(w => ({ $or: [{ title: { $contains: w } }, { description: { $contains: w } }] }));
+  return each.length > 1 ? { $and: each } : each[0] ?? {};
+}
+
 /** The arguments for one role of the Linear recipe on this tool: the caller's own on the older server. */
 export function linearArgs(role: string, tool: Pick<ReadTool, "name" | "props"> | null, args: Row): Row {
   if (!tool) return args;
@@ -29,7 +38,7 @@ export function linearArgs(role: string, tool: Pick<ReadTool, "name" | "props"> 
     const filter = {
       ...(args.assignee === "me" ? { assignee: { $is: "current" } } : {}),
       ...(state ? { statusType: { $is: state } } : {}),
-      ...(query ? { $or: [{ title: { $contains: query } }, { description: { $contains: query } }] } : {}),
+      ...(query ? wordsFilter(query) : {}),
     };
     return { view: { type: "All" }, select: select([]), limit: args.limit ?? PAGE_SIZE, ...(Object.keys(filter).length ? { filter } : {}), ...(str("orderBy") ? { orderBy: args.orderBy } : {}), ...(str("cursor") ? { skip: Number(args.cursor) } : {}) };
   }

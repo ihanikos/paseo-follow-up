@@ -10,7 +10,7 @@
    GitHub limit used up, then one job failing) and Right now lists them in that order. Agents read the whole page with one
    tool, `activity` (`cost.github` is `follow.github-usage`'s view unchanged), which replaced `github_usage`. A failure
    shown elsewhere links to its story there: Home's hold line "Why →", the Pull requests page's limit or failed-read line
-   "See GitHub use →", a failed source in Settings → Sources "History →" and a rolled-back install's "Details →"
+   "See GitHub use →", a failed source in Settings → Connections "History →" and a rolled-back install's "Details →"
    (`ActivityLink`, `client/activity-link.tsx`). Home's header button says "Activity" with its icon and a dot, red while
    a job that is on fails and amber while something is held (`activityTone`, from the read Home already makes).
    2026-12-13: the developer couldn't tell what Follow-up was doing on its own or why it had stopped: the log, the usage

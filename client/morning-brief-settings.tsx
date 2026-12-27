@@ -1,23 +1,23 @@
-import { SettingsSkeleton } from "./settings-skeleton";
 import { AfterDelay, SkeletonRows, Spinner, skeletonColor } from "./motion";
-import { FeatureBody, FeatureSwitch, useFeatureOn } from "./features";
 import { useRoutedRpc } from "./fleet";
 import { ActivityLink } from "./activity-link";
 import { SourceMark } from "./source-strip";
 import { sourceFace } from "../shared/source-display";
-import { ConnectTools } from "./connect-tools";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { openFold } from "./fold";
+import { Lined, MoreRow, OpenRow, Row, SubBody, SubRow, ChipGroup } from "./settings-rows";
+import type { Tr } from "../shared/i18n";
+import { useEffect, useRef, useState } from "react";
 import { openLinkQuietly } from "./open-link";
 import { PagedRows } from "./paged-list";
 import { View } from "react-native";
-import { Icon, SettingsAction, SettingsCard, SettingsSection, SettingsSelect, SettingsSwitch, copyText, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, SettingsSelect, SettingsSwitch, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pressable, Text } from "./text";
 import { Button, IconButton, Switch, errorText, text, type Theme } from "./kit";
-import { raised, tint, withAlpha } from "./theme";
-import { CompassReading, CompassSection, CompassWhen, compassKey } from "./compass-settings";
+import { withAlpha } from "./theme";
+import { CompassReadNow, Warning, compassKey, type CompassView } from "./compass-settings";
 import { briefSettingsRpc, briefSourcesRpc, setBriefPlanRpc, setBriefSettingsRpc, setBriefSourcesRpc } from "../shared/contracts";
-import { ASK_COST, inputLabel, inputRole, type BriefSource, type SourcesChange, type SourcesView } from "../shared/brief-sources";
+import { ASK_COST, GITHUB_SOURCE, PASEO_SOURCE, inputRole, type BriefSource, type SourcesChange, type SourcesView } from "../shared/brief-sources";
 import { ASK } from "../shared/ask";
 import { QUEUE_STATE_TYPES, WEEKDAYS, defaultWorkdays, isZone, type Weekday } from "../shared/linear-queue";
 import {
@@ -36,34 +36,11 @@ export const briefSettingsKey = ["follow-up", "brief-settings"];
 export const briefSourcesKey = ["follow-up", "brief-sources"];
 const MODE_LABEL: Record<PlanMode, string> = { compass: "From a source", link: "A link", off: "Off" };
 
-/**
- * Settings → Compass (docs/compass.md#settings, one-place-for-priority-inputs): the one place for what sets the
- * developer's priorities. What sets your priorities lists every input AI priority reads (the Compass sources, then the
- * Linear queue, DMs and mentions, the calendar, mail, review requests and Ask servers, each with its role); then this
- * week's plan, How to read your Compass, When, and Connections. Every change goes through the RPCs the agent tools run
- * (set_compass, and set_brief_settings for the brief's own When).
- */
-export function MorningBriefCategory({ theme, compact }: { theme: Theme; compact: boolean }) {
-  const c = theme.colors;
+type Look = { theme: Theme; compact: boolean };
+
+export function useBriefSettings(enabled: boolean) {
   const read = useRoutedRpc(briefSettingsRpc);
-  const query = useQuery({ queryKey: briefSettingsKey, queryFn: async () => await read({}) as BriefSettingsView, refetchInterval: 15_000 });
-  const sources = useSourcesView();
-  const cache = useQueryClient();
-  if (query.isPending) return <SettingsSkeleton rows={2} c={c} label="Loading Sources settings" />;
-  if (query.error || !query.data) return <SettingsCard><SettingsAction label="Couldn't load Sources settings" hint={query.error ? errorText(query.error) : undefined} actionLabel="Retry" onPress={() => void query.refetch()} /></SettingsCard>;
-  // Compass's one switch leads the tab (invariant 242); everything under it is muted while it's off, and kept.
-  return <>
-    {/* What's missing leads the tab, connected right here: nothing sends anyone from Settings to the chat. */}
-    <ConnectTools theme={theme} c={c} compact={compact} foldWhenDone onConnected={() => { void cache.invalidateQueries({ queryKey: briefSourcesKey }); void cache.invalidateQueries({ queryKey: compassKey }); }} />
-    <FeatureSwitch id="compass" />
-    <FeatureBody id="compass">
-      <CompassSection theme={theme} compact={compact} after={<InputRows view={query.data} sources={sources} theme={theme} compact={compact} />} />
-      <PlanSection view={query.data} theme={theme} compact={compact} />
-      <CompassReading theme={theme} compact={compact} />
-      <WhenSection view={query.data} theme={theme} compact={compact} />
-      <ConnectionsSection sources={sources} theme={theme} compact={compact} />
-    </FeatureBody>
-  </>;
+  return useQuery({ queryKey: briefSettingsKey, enabled, queryFn: async () => await read({}) as BriefSettingsView, refetchInterval: 15_000 });
 }
 
 /**
@@ -71,195 +48,157 @@ export function MorningBriefCategory({ theme, compact }: { theme: Theme; compact
  * its tools (never its name), plus GitHub and Paseo. Opening Settings asks the host again (once per visit); after that
  * the screen only re-reads Follow-up's own state.
  */
-function useSourcesView() {
+export function useSourcesView(enabled: boolean) {
   const read = useRoutedRpc(briefSourcesRpc); const write = useRoutedRpc(setBriefSourcesRpc);
   const cache = useQueryClient();
   const checked = useRef(false);
   // While the host is being asked or a source read again, look again soon; otherwise every 15 s.
-  const query = useQuery({ queryKey: briefSourcesKey, refetchInterval: q => q.state.data?.checking || q.state.data?.retrying.length || q.state.data?.previewing?.length ? 1_500 : 15_000,
+  const query = useQuery({ queryKey: briefSourcesKey, enabled, refetchInterval: q => q.state.data?.checking || q.state.data?.retrying.length || q.state.data?.previewing?.length ? 1_500 : 15_000,
     queryFn: async () => { const check = !checked.current; checked.current = true; return await read({ check }) as SourcesView; } });
   const change = useOptimisticSetting({ queryKey: briefSourcesKey, write: async (input: SourcesChange) => await write(input) as SourcesView, apply: inputsShown,
     onSuccess: () => void cache.invalidateQueries({ queryKey: compassKey }) });
   return { query, change };
 }
-type SourcesState = ReturnType<typeof useSourcesView>;
+export type SourcesState = ReturnType<typeof useSourcesView>;
 
-/**
- * The built-in inputs as rows of What sets your priorities, after the Compass sources: each with its role, its switch,
- * its health, and (behind its chevron) its own setting: the queue's states, the chat window, the calendar's days.
- * Servers Follow-up has no built-in reads for follow under "Other servers", for Ask.
- */
-function InputRows({ view, sources, theme, compact }: { view: BriefSettingsView; sources: SourcesState; theme: Theme; compact: boolean }) {
-  const tr = useText();
-  const c = theme.colors; const t = text(c, compact);
-  const toast = useToast();
-  const { query, change } = sources;
-  const windows = useQueueChange();
-  const data = query.data;
-  // What the brief reads first (Paseo's own state is always read, so it isn't a row); servers it could Ask (off) after them.
-  const used = (data?.sources ?? []).filter(r => r.kind !== "skipped" && r.id !== "paseo" && !(r.kind === "ask" && !r.on));
-  const askable = (data?.sources ?? []).filter(r => r.kind === "ask" && !r.on);
-  const pending = change.isPending ? change.variables : null;
-  const checking = !!data?.checking || !!pending?.check;
-  const toastCopy = (command: string) => { void copyText(command).then(() => toast.show("Copied", { variant: "success" }), () => toast.error("Couldn't copy here")); };
-  const q = view.queue;
-  const detail = (row: BriefSource): { line: string; body: ReactNode } | null => {
-    if (row.recipe === "linear") return { line: q.states.map(queueStateLabel).join(", "), body: <ChipGroup label="Counts as the queue" hint="Issues assigned to you in these states. At least one."
-      options={QUEUE_STATE_TYPES.map(st => ({ value: st, label: queueStateLabel(st) }))} value={q.states}
-      onChange={states => windows.mutate({ states: states as typeof q.states })} theme={theme} compact={compact} /> };
-    if (row.recipe === "chat") return { line: `last ${q.chatHours} h`, body: <SettingsCard><SettingsSelect label="AI priority reads chat from" hint={tr("settings.hints.chatWindow")} value={String(q.chatHours)}
-      options={[24, 48, 72].map(h => ({ value: String(h), label: `Last ${h} h` }))} onValueChange={v => windows.mutate({ chatHours: Number(v) as 24 | 48 | 72 })} /></SettingsCard> };
-    if (row.recipe === "calendar") return { line: q.calendarDays === 2 ? "today and tomorrow" : "today", body: <SettingsCard><SettingsSelect label="AI priority reads meetings for" hint={tr("settings.hints.meetingsWindow")} value={String(q.calendarDays)}
-      options={[{ value: "1", label: "Today" }, { value: "2", label: "Today and tomorrow" }]} onValueChange={v => windows.mutate({ calendarDays: Number(v) as 1 | 2 })} /></SettingsCard> };
-    return null;
-  };
+/** Every input the list shows: what Follow-up reads, then the servers Ask could read that are off. Paseo's own state is always read, and GitHub is GitHub's row. */
+export const listedInputs = (rows: readonly BriefSource[]) => {
+  const own = rows.filter(r => r.kind !== "skipped" && r.id !== PASEO_SOURCE && r.id !== GITHUB_SOURCE);
+  return [...own.filter(r => r.kind !== "ask" || r.on), ...own.filter(r => r.kind === "ask" && !r.on)];
+};
+/** The input Slack's own row holds: the first chat server that is Slack. */
+export const slackInput = (rows: readonly BriefSource[]) => rows.find(r => r.recipe === "chat" && r.kind !== "skipped" && sourceFace(r).brand === "slack") ?? null;
+
+/** What a row says: what it is for and when it was read, or what is wrong. */
+function inputLine(row: BriefSource, tr: Tr): string {
+  if (row.on && bad(row)) return row.detail ?? tr(row.health === "sign-in" ? "settings.connections.signIn" : "settings.connections.failed");
+  if (row.on && row.heldUntil && row.detail) return heldLine({ why: row.detail, until: row.heldUntil, retry: row.heldRetry }, Date.now());
+  if (!row.on) return row.detail ?? (row.kind === "ask" ? tr(row.asked ? "settings.connections.askOff" : "settings.connections.askNew") : tr("settings.connections.off"));
+  const role = inputRole(row), asked = row.kind === "ask" ? row.asked : null;
+  return [asked && !asked.preview && !asked.error ? tr("settings.connections.asked", { count: asked.items.length }) : tr(role === "Sets your priorities" ? "settings.connections.order" : role === "Doc places" ? "settings.connections.docs" : "settings.connections.background"),
+    row.adds, row.health === "ok" && row.readAt ? tr("settings.connections.readAt", { time: clock(row.readAt) }) : null].filter(Boolean).join(" · ");
+}
+const bad = (row: BriefSource) => row.on && (row.health === "failed" || row.health === "sign-in");
+
+type InputProps = Look & { row: BriefSource; view: BriefSettingsView; sources: SourcesState };
+/** Its switch, and the way out when a read failed: Retry, or Check again once it is signed in. */
+function InputControls({ row, sources, theme, compact }: Omit<InputProps, "view">) {
+  const tr = useText(); const { query, change } = sources; const look = { theme, compact };
+  const pending = change.isPending ? change.variables : null, name = sourceFace(row).name;
   return <>
-    {query.isPending && <View style={{ borderTopWidth: 1, borderTopColor: c.border }}><AfterDelay><SkeletonRows rows={3} rowHeight={compact ? 56 : 44} inset={compact ? 14 : 12} color={skeletonColor(c)} label="Checking sources" /></AfterDelay></View>}
-    {query.error && <View style={{ padding: compact ? 14 : 12, borderTopWidth: 1, borderTopColor: c.border }}><Warning text={`Couldn't read the built-in sources: ${errorText(query.error)}`} action={<Button title="Retry" kind="ghost" theme={theme} compact={compact} onPress={() => void query.refetch()} />} theme={theme} compact={compact} /></View>}
-    {used.length > 0 && <View style={{ paddingHorizontal: compact ? 14 : 12, paddingTop: 12, paddingBottom: 2, borderTopWidth: 1, borderTopColor: c.border }}>
-      <Text style={[t.meta, { color: c.foreground, fontWeight: "600" }]}>Built in</Text>
-    </View>}
-    <PagedRows items={[...used, ...askable]} theme={theme} compact={compact} noun="sources" row={(row, i) => <View key={row.id}>
-      {i === used.length && <View style={{ paddingHorizontal: compact ? 14 : 12, paddingTop: 12, paddingBottom: 2, borderTopWidth: 1, borderTopColor: c.border, gap: 2 }}>
-        <Text style={[t.meta, { color: c.foreground, fontWeight: "600" }]}>Other servers</Text>
-        <Text style={t.meta}>Your agents can also reach these. Preview one to see what it would add to your day.</Text>
-      </View>}
-      <SourceRow row={row} first={false} theme={theme} compact={compact} checking={checking} sweepAt={q.sweepAt} detail={detail(row)}
-        busy={data!.retrying.includes(row.id) || pending?.retry === row.id}
-        previewing={data!.previewing.includes(row.id) || pending?.preview === row.id}
-        onToggle={on => change.mutate({ on: { [row.id]: on } })} onRetry={() => change.mutate({ retry: row.id })} onCheck={() => change.mutate({ check: true })} onCopy={toastCopy}
-        onPreview={() => change.mutate({ preview: row.id })} />
-    </View>} />
+    {bad(row) && (row.health === "failed"
+      ? <Button {...look} title={tr("settings.connections.retry")} accessibilityLabel={`${tr("settings.connections.retry")}: ${name}`} loading={!!query.data?.retrying.includes(row.id) || pending?.retry === row.id} onPress={() => change.mutate({ retry: row.id })} />
+      : <Button {...look} title={tr("settings.connections.checkAgain")} accessibilityLabel={`${tr("settings.connections.checkAgain")}: ${name}`} loading={!!query.data?.checking || !!pending?.check} onPress={() => change.mutate({ check: true })} />)}
+    {/* An Ask server turns on only from a fresh preview, inside its row (the server refuses otherwise). */}
+    {row.canToggle && !(row.kind === "ask" && !row.on) && <Switch {...look} label="" accessibilityLabel={`Read ${name}`} value={row.on} onChange={on => change.mutate({ on: { [row.id]: on } })} />}
   </>;
 }
 
-/**
- * Connections: what your MCP servers and GitHub let Follow-up read. One line (how many inputs read, or what failed), the
- * servers it can't read (folded), and Check sources again.
- */
-function ConnectionsSection({ sources, theme, compact }: { sources: SourcesState; theme: Theme; compact: boolean }) {
-  const tr = useText();
-  const c = theme.colors; const t = text(c, compact);
-  const { query, change } = sources;
-  const cache = useQueryClient();
-  const onView = (view: SourcesView) => { cache.setQueryData(briefSourcesKey, view); void cache.invalidateQueries({ queryKey: compassKey }); };
-  const data = query.data;
-  const [showNotRead, setShowNotRead] = useState(false);
-  if (!data) return null;
-  const notRead = data.sources.filter(r => r.kind === "skipped");
-  const checking = !!data.checking || !!(change.isPending && change.variables?.check);
-  return <SettingsSection title="Connections" info={tr("settings.hints.connections")}>
-    {/* Each input's own failure is on its row above; Connections says only what no row can: the host itself failing. */}
-    {data.error ? <Warning text={data.error} theme={theme} compact={compact} /> : <Text style={t.meta}>{connectionsLine(data.sources)}</Text>}
-    {notRead.length > 0 && <View style={{ gap: 6 }}>
-      <Pressable accessibilityRole="button" aria-expanded={showNotRead} accessibilityState={{ expanded: showNotRead }} onPress={() => setShowNotRead(v => !v)}
-        style={{ flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", minHeight: compact ? 44 : 24 }}>
-        <Text style={t.meta}>{notRead.some(r => r.canToggle) ? `${notRead.length} more not read` : `${notRead.length} more Follow-up can't read`}</Text>
-        <Icon name={showNotRead ? "ChevronUp" : "ChevronDown"} size={13} color={c.foregroundMuted} />
-      </Pressable>
-      {showNotRead && <PagedRows items={notRead} theme={theme} compact={compact} noun="servers" row={row => <View key={row.id} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 6 }}>
-        <Text style={[t.meta, MONO, { color: c.foreground }]}>{row.label}</Text>
-        <Text style={[t.meta, { flexShrink: 1 }]}>{row.detail ?? row.adds}</Text>
-        {/* Found, not listed yet: turning it on looks at its tools (one fast-model turn); viewing never does. */}
-        {row.canToggle && <Switch theme={theme} compact={compact} label={compact ? "" : row.on ? "On" : "Off"} accessibilityLabel={`Read ${row.label}`} value={row.on} onChange={on => change.mutate({ on: { [row.id]: on } })} />}
-      </View>} />}
-    </View>}
-    <EndpointFold data={data} busy={change.isPending && change.variables?.endpoint !== undefined} onChange={input => change.mutate(input)} onView={onView}
-      warn={line => <Warning text={line} theme={theme} compact={compact} />} theme={theme} compact={compact} />
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-      <Button title="Check sources again" icon="RotateCcw" theme={theme} compact={compact} loading={checking} onPress={() => change.mutate({ check: true })} />
-      {/* While it checks, the button spins (invariant 819); the time comes back once it's done. */}
-      {!data.checking && data.checkedAt && <Text style={t.meta}>{`Checked ${clock(data.checkedAt)}`}</Text>}
-    </View>
-  </SettingsSection>;
+function ChatWindow({ view, theme, compact }: Look & { view: BriefSettingsView; /** Settings search has it once, in Slack's row. */ unlisted?: boolean }) {
+  const tr = useText(); const windows = useQueueChange();
+  return <Lined theme={theme} compact={compact} sub fold="brief.slack"><SettingsSelect label={tr("settings.connections.messages")} hint={tr("settings.hints.chatWindow")} value={String(view.queue.chatHours)}
+    options={[24, 48, 72].map(h => ({ value: String(h), label: tr("settings.connections.lastHours", { count: h }) }))} onValueChange={v => windows.mutate({ chatHours: Number(v) as 24 | 48 | 72 })} /></Lined>;
+}
+/** One input's own setting: the queue's states, how far back chat is read, the calendar's days. */
+function InputSetting({ row, view, theme, compact }: Omit<InputProps, "sources">) {
+  const tr = useText(); const windows = useQueueChange(); const q = view.queue; const look = { theme, compact };
+  if (row.recipe === "linear") return <SubRow {...look} fold="brief.linear" label={tr("settings.connections.states")} hint={tr("settings.connections.statesHint")}
+    below={<ChipGroup label={tr("settings.connections.states")} options={QUEUE_STATE_TYPES.map(st => ({ value: st, label: queueStateLabel(st) }))} value={q.states} onChange={states => windows.mutate({ states: states as typeof q.states })} {...look} />} />;
+  if (row.recipe === "chat") return <ChatWindow {...look} view={view} unlisted />;
+  if (row.recipe === "calendar") return <Lined {...look} sub fold="brief.calendar"><SettingsSelect label={tr("settings.connections.meetings")} hint={tr("settings.hints.meetingsWindow")} value={String(q.calendarDays)}
+    options={[{ value: "1", label: tr("settings.connections.today") }, { value: "2", label: tr("settings.connections.tomorrow") }]} onValueChange={v => windows.mutate({ calendarDays: Number(v) as 1 | 2 })} /></Lined>;
+  return null;
 }
 
-/** "6 inputs read", or "6 inputs read · 2 need attention above": the count, never each row's failure again. */
-function connectionsLine(rows: readonly BriefSource[]): string {
-  const used = rows.filter(r => r.on && r.kind !== "skipped");
-  // Names, not the failures: each row above already says what's wrong and how to fix it.
-  const bad = used.filter(r => r.health === "failed" || r.health === "sign-in").map(r => inputLabel(r));
-  const names = bad.length > 2 ? `${bad.slice(0, 2).join(", ")} and ${bad.length - 2} more` : bad.join(" and ");
-  return `${used.length} input${used.length === 1 ? "" : "s"} read${bad.length ? ` · ${names} need${bad.length === 1 ? "s" : ""} attention above` : ""}`;
+/** What is under every input: the command that signs it in, and the reads before this one. */
+function InputEnd({ row, theme, compact }: Look & { row: BriefSource }) {
+  const c = theme.colors; const tr = useText(); const toast = useToast();
+  if (!bad(row)) return null;
+  return <SubBody theme={theme} compact={compact}>
+    {row.command && <View style={{ flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", maxWidth: "100%", paddingLeft: 10, borderRadius: 6, backgroundColor: c.surface2 }}>
+      <Text selectable numberOfLines={1} style={{ flexShrink: 1, color: c.foreground, fontSize: 12, lineHeight: 17, fontFamily: MONO.fontFamily }}>{row.command}</Text>
+      <IconButton theme={theme} compact={compact} icon="Copy" label={`Copy ${row.command}`} onPress={() => { void copyText(row.command!).then(() => toast.show("Copied", { variant: "success" }), () => toast.error("Couldn't copy here")); }} />
+    </View>}
+    <ActivityLink theme={theme} touch={compact} title={tr("settings.connections.pastReads")} section="jobs" testID="follow-up-source-history" />
+  </SubBody>;
+}
+
+/**
+ * The built-in inputs as rows of Connected (docs/compass.md#settings, one-place-for-priority-inputs): each with its
+ * switch, what it is for, its health, and inside it its own setting. A server Follow-up has no built-in reads for is
+ * asked: off until a preview here shows what it would add.
+ */
+export function InputRows({ rows, view, sources, theme, compact }: Look & { rows: readonly BriefSource[]; view: BriefSettingsView; sources: SourcesState }) {
+  const c = theme.colors; const tr = useText(); const look = { theme, compact };
+  const { query, change } = sources;
+  return <PagedRows items={rows as BriefSource[]} theme={theme} compact={compact} noun="sources" row={row => {
+    const face = sourceFace(row), ask = row.kind === "ask" && !row.on;
+    // The first of a kind in the whole list has the plain id, the one Settings search opens, whichever page is drawn.
+    const kind = row.recipe && rows.find(r => r.recipe === row.recipe) === row ? row.recipe : row.id;
+    const head = { ...look, title: face.name, mark: <SourceMark theme={theme} face={face} state={row.on ? "ok" : "off"} size={15} color={c.foreground} />, line: [row.recipe && rows.some(r => r !== row && r.recipe === row.recipe) ? row.server : null, inputLine(row, tr)].filter(Boolean).join(" · "), tone: !row.on || row.heldUntil ? null : bad(row) ? "warn" as const : "ok" as const, controls: <InputControls row={row} sources={sources} {...look} /> };
+    const inside = ask || bad(row) || row.recipe === "linear" || row.recipe === "chat" || row.recipe === "calendar";
+    if (!inside) return <Row key={row.id} {...head} slot />;
+    const previewing = !!query.data?.previewing.includes(row.id) || change.isPending && change.variables?.preview === row.id;
+    return <OpenRow key={row.id} id={`brief.${kind}`} {...head} opener={ask && !row.asked && <Button {...look} title={tr("settings.connections.preview")} accessibilityLabel={`Preview what Ask would read from ${face.name}`} onPress={() => { openFold(`brief.${kind}`); change.mutate({ preview: row.id }); }} />}>
+      <InputSetting row={row} view={view} {...look} />
+      {ask && <SubBody {...look}><AskPreview row={row} previewing={previewing} fresh={!!row.asked?.canTurnOn} sweepAt={view.queue.sweepAt} onPreview={() => change.mutate({ preview: row.id })} onToggle={on => change.mutate({ on: { [row.id]: on } })} busy={change.isPending} {...look} /></SubBody>}
+      <InputEnd row={row} {...look} />
+    </OpenRow>;
+  }} />;
+}
+
+/** Slack's messages, inside Slack's row: how far back, and a switch of its own beside the one that messages the Assistant. */
+export function SlackReadRows({ row, view, sources, theme, compact }: InputProps) {
+  const tr = useText(); const look = { theme, compact };
+  return <>
+    <SubRow {...look} fold="brief.slack" label={tr("settings.connections.reads")} hint={inputLine(row, tr)}><InputControls row={row} sources={sources} {...look} /></SubRow>
+    {row.on && <ChatWindow view={view} {...look} />}
+    <InputEnd row={row} {...look} />
+  </>;
+}
+export const slackReadLine = (row: BriefSource, tr: Tr): string | null => !row.on ? null : bad(row) ? inputLine(row, tr) : row.readAt ? tr("settings.connections.messagesRead", { time: clock(row.readAt) }) : null;
+export const inputBad = bad;
+
+/** Under the list: when it was all looked at, both ways to do it now, why the look itself failed, and the servers it can't read. */
+export function InputsFoot({ sources, compass, theme, compact }: Look & { sources: SourcesState; compass: CompassView | undefined }) {
+  const tr = useText(); const c = theme.colors; const t = text(c, compact); const look = { theme, compact };
+  const { query, change } = sources; const data = query.data;
+  if (query.error) return <SubBody {...look}><Warning text={`Couldn't read the built-in sources: ${errorText(query.error)}`} action={<Button title={tr("settings.connections.retry")} kind="ghost" {...look} onPress={() => void query.refetch()} />} {...look} /></SubBody>;
+  if (!data) return <View style={{ borderTopWidth: 1, borderTopColor: c.border }}><AfterDelay><SkeletonRows rows={3} rowHeight={compact ? 56 : 44} inset={compact ? 14 : 12} color={skeletonColor(c)} label="Checking sources" /></AfterDelay></View>;
+  const notRead = data.sources.filter(r => r.kind === "skipped");
+  const checking = !!data.checking || !!(change.isPending && change.variables?.check);
+  return <>
+    {notRead.length > 0 && <MoreRow {...look} id="brief.not-read" title={notRead.some(r => r.canToggle) ? `${notRead.length} more not read` : `${notRead.length} more Follow-up can't read`}>
+      <SubBody {...look}><PagedRows items={notRead} {...look} noun="servers" row={row => <View key={row.id} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 6 }}>
+        <Text style={[t.meta, MONO, { color: c.foreground }]}>{row.label}</Text>
+        <Text style={[t.meta, { flexShrink: 1, flexGrow: 1 }]}>{row.detail ?? row.adds}</Text>
+        {/* Found, not listed yet: turning it on looks at its tools (one fast-model turn); viewing never does. */}
+        {row.canToggle && <Switch {...look} label="" accessibilityLabel={`Read ${row.label}`} value={row.on} onChange={on => change.mutate({ on: { [row.id]: on } })} />}
+      </View>} /></SubBody>
+    </MoreRow>}
+    <View style={{ gap: 8, borderTopWidth: 1, borderTopColor: c.border, paddingHorizontal: compact ? 14 : 16, paddingVertical: 8 }}>
+      {data.error && <Warning text={data.error} {...look} />}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+        <Button title={tr("settings.connections.lookAgain")} icon="RotateCcw" kind="ghost" {...look} loading={checking} onPress={() => change.mutate({ check: true })} />
+        {/* While it checks, the button spins (invariant 819); the time comes back once it's done. */}
+        {!data.checking && data.checkedAt && <Text style={t.meta}>{`Checked ${clock(data.checkedAt)}`}</Text>}
+        {compass && <CompassReadNow {...look} view={compass} />}
+      </View>
+    </View>
+  </>;
+}
+
+/** The MCP endpoint's fold (client/mcp-endpoint.tsx), where a source is added by hand. */
+export function EndpointRow({ sources, theme, compact }: Look & { sources: SourcesState }) {
+  const cache = useQueryClient(); const { query, change } = sources;
+  if (!query.data) return null;
+  return <SubBody theme={theme} compact={compact}><EndpointFold data={query.data} busy={change.isPending && change.variables?.endpoint !== undefined} onChange={input => change.mutate(input)}
+    onView={view => { cache.setQueryData(briefSourcesKey, view); void cache.invalidateQueries({ queryKey: compassKey }); }} warn={line => <Warning text={line} theme={theme} compact={compact} />} theme={theme} compact={compact} /></SubBody>;
 }
 
 const MONO = { fontFamily: "ui-monospace, Menlo, monospace", fontSize: 11 } as const;
 /** 24-hour time, like the sweep's "07:00". */
 const clock = (iso: string) => dateText(new Date(iso), [], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-
-/** An amber line: the icon stays beside the first line, the text wraps under itself, an action follows it. */
-function Warning({ text: line, action, theme, compact }: { text: string; action?: ReactNode; theme: Theme; compact: boolean }) {
-  const c = theme.colors; const t = text(c, compact);
-  return <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
-    <View style={{ paddingTop: compact ? 4 : 3 }}><Icon name="TriangleAlert" size={12} color={c.statusWarning} /></View>
-    <View style={{ flex: 1, minWidth: 0, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8 }}>
-      <Text style={[t.meta, { color: c.statusWarning, flexShrink: 1 }]}>{line}</Text>
-      {action}
-    </View>
-  </View>;
-}
-
-/**
- * One source: healthy ones show no colour; one that failed says why in amber with Retry, one that needs a sign-in
- * gives the command to copy and Check again.
- */
-function SourceRow({ row, first, busy, checking, previewing, sweepAt, detail, onToggle, onRetry, onCheck, onCopy, onPreview, theme, compact }: {
-  row: BriefSource; first: boolean; busy: boolean; checking: boolean; previewing: boolean; sweepAt: string; detail: { line: string; body: ReactNode } | null; onToggle: (on: boolean) => void; onRetry: () => void; onCheck: () => void; onCopy: (command: string) => void; onPreview: () => void; theme: Theme; compact: boolean;
-}) {
-  const c = theme.colors; const t = text(c, compact); const tr = useText();
-  const bad = row.on && (row.health === "failed" || row.health === "sign-in");
-  const [open, setOpen] = useState(false);
-  // Its role first (one-place-for-priority-inputs), then its own setting's value, then the last read.
-  const meta = [row.kind === "ask" && !row.on ? null : inputRole(row), detail?.line ?? row.adds, row.on && row.health === "ok" && row.readAt ? `read ${clock(row.readAt)}` : null].filter(Boolean).join(" · ");
-  const label = inputLabel(row);
-  // An Ask source that's off turns on only after a fresh preview that didn't fail (the server refuses otherwise).
-  const ask = row.kind === "ask";
-  const fresh = !!row.asked?.canTurnOn;
-  // Never previewed: Preview sits where the switch would. After a preview, its card carries Turn on and Preview again.
-  const needsPreview = ask && !row.on && !row.asked && !previewing;
-  const action = (title: string, onPress: () => void, loading: boolean, icon = "RotateCcw", label?: string) => <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} disabled={loading} hitSlop={compact ? 0 : 6}
-    style={{ flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", minHeight: compact ? 44 : 18, opacity: loading ? 0.6 : 1 }}>
-    {loading ? <Spinner size={12} color={c.accent} /> : <Icon name={icon} size={12} color={c.accent} />}
-    <Text style={[t.meta, { color: c.accent, fontWeight: "600" }]}>{title}</Text>
-  </Pressable>;
-  return <View style={{ flexDirection: "row", gap: 10, alignItems: "flex-start", padding: compact ? 14 : 12, borderTopWidth: first ? 0 : 1, borderTopColor: c.border }}>
-    {/* The source's mark, the same face the Assistant's header row and the brief draw (invariant 472). */}
-    <View style={{ paddingTop: compact ? 3 : 2 }}><SourceMark theme={theme} face={sourceFace(row)} state={row.on ? row.health : "off"} size={compact ? 16 : 14} /></View>
-    <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 6 }}>
-        {/* An Ask source's label is its server's own name: set as an identifier, like the server tags. */}
-        <Text style={[t.label, { color: row.on ? c.foreground : c.foregroundMuted }, ask ? { fontFamily: MONO.fontFamily } : null]}>{label}</Text>
-        {/* The server it reads, unless it says the same as the label. How the host reaches it (a proxy or the agents' own) isn't shown. */}
-        {row.server && row.server.toLowerCase() !== label.toLowerCase() && <Text style={[t.meta, MONO]}>{row.server}</Text>}
-      </View>
-      <Text style={t.meta}>{meta}</Text>
-      {bad && <Warning text={row.detail ?? (row.health === "sign-in" ? "Needs a sign-in." : "The last read failed.")} theme={theme} compact={compact}
-        action={<>{row.health === "failed" ? action("Retry", onRetry, busy) : action("Check again", onCheck, checking)}
-          {/* History → : the job that reads it (Compass or the morning round), with its last runs and next try. */}
-          {row.health === "failed" && <ActivityLink theme={theme} touch={compact} title="History →" section="jobs" testID="follow-up-source-history" />}</>} />}
-      {bad && row.command && <View style={{ flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", maxWidth: "100%", marginLeft: 18, paddingLeft: 10, borderRadius: 6, backgroundColor: c.surface2 }}>
-        <Text selectable numberOfLines={1} style={{ flexShrink: 1, color: c.foreground, fontSize: 12, lineHeight: 17, fontFamily: MONO.fontFamily }}>{row.command}</Text>
-        <IconButton theme={theme} compact={compact} icon="Copy" label={`Copy ${row.command}`} onPress={() => onCopy(row.command!)} />
-      </View>}
-      {/* Waiting for room in the hour's AI budget: no warning and no Retry to press, only when it goes on. */}
-      {row.on && !bad && row.heldUntil && <Text style={t.meta}>{row.detail ? heldLine({ why: row.detail, until: row.heldUntil, retry: row.heldRetry }, Date.now()) : null}</Text>}
-      {!row.on && row.detail && <Text style={t.meta}>{row.detail}</Text>}
-      {/* Phones: the 44 pt target stays, but its slack overlaps the row's padding instead of adding a gap under it. */}
-      {needsPreview && <View style={compact ? { marginTop: -6, marginBottom: -12 } : null}>{action("Preview", onPreview, false, "Eye", `Preview what Ask would read from ${row.label}`)}</View>}
-      {ask && !row.on && (previewing || row.asked) && <AskPreview row={row} previewing={previewing} fresh={fresh} sweepAt={sweepAt} onPreview={onPreview} onToggle={onToggle} busy={busy} theme={theme} compact={compact} />}
-      {ask && row.on && row.asked && !row.asked.preview && !row.asked.error && <Text style={t.meta}>{row.asked.items.length ? `Found ${row.asked.items.length} for you at ${clock(row.asked.at)}` : `Nothing for you at ${clock(row.asked.at)}`}</Text>}
-      {open && detail && <View style={{ paddingTop: 8 }}>{detail.body}</View>}
-    </View>
-    {/* A row with nothing to open keeps the chevron's slot, so every row's switch lines up (P3-21: Review requests). */}
-    {detail ? <IconButton theme={theme} compact={compact} icon={open ? "ChevronUp" : "ChevronDown"} label={`${open ? "Hide" : "Show"} ${label}'s setting`} onPress={() => setOpen(o => !o)} />
-      : <View style={{ width: compact ? 44 : 28 }} />}
-    {ask && !row.on
-      ? <Text style={[t.meta, { minHeight: compact ? 44 : 28, lineHeight: compact ? 44 : 28 }]}>Off</Text>
-      : row.canToggle
-      ? <Switch theme={theme} compact={compact} label={compact ? "" : row.on ? "On" : "Off"} accessibilityLabel={`Read ${label}`} value={row.on} onChange={onToggle} />
-      : <Text style={[t.meta, { minHeight: compact ? 44 : 28, lineHeight: compact ? 44 : 28 }]}>Always</Text>}
-  </View>;
-}
 
 /** A due date in the screen's voice: today, tomorrow, else "Tue 3 Mar". */
 function dueText(due: string): string {
@@ -325,7 +264,7 @@ function usePlanChange() {
  * This week's plan: Compass (the newest claude.ai artifact a source with Posts the plan shares, as Compass reads
  * it), A link, or Off. Who posts it is a source above, never a picker here (one-place-for-priority-inputs).
  */
-function PlanSection({ view, theme, compact }: { view: BriefSettingsView; theme: Theme; compact: boolean }) {
+export function PlanRow({ view, theme, compact }: { view: BriefSettingsView; theme: Theme; compact: boolean }) {
   const tr = useText();
   const c = theme.colors; const t = text(c, compact);
   const plan = view.plan;
@@ -342,33 +281,20 @@ function PlanSection({ view, theme, compact }: { view: BriefSettingsView; theme:
   };
   const reading = !!plan.url && !plan.read && change.isSuccess;
   const card = planCard({ ...plan, mode }, Date.now(), view.clock.timeZone, reading);
-  return <SettingsSection title="This week's plan" info={tr("settings.hints.weekPlan")}>
-    {env
-      ? <Text style={t.meta}>Set by the environment (FOLLOW_UP_PLAN_URL), which wins over these settings. Unset it to choose here.</Text>
-      : <Segmented<PlanMode> label="Where the plan comes from" value={mode} options={PLAN_MODES.map(m => ({ value: m, label: MODE_LABEL[m] }))} onChange={choose} theme={theme} compact={compact} />}
-    {!env && mode === "link" && <LinkField initial={plan.link ?? ""} busy={change.isPending} onUse={link => change.mutate({ link, mode: "link" })} theme={theme} compact={compact} />}
-    {card && <PlanCardView card={card} busy={change.isPending} theme={theme} compact={compact} onAnother={() => setPicked("link")} onPaste={link => change.mutate({ link, mode: "link" })} />}
-    {!env && plan.unmoved.length > 0 && <Warning text={`Who posts the plan moved into your sources, but chat search couldn't find ${plan.unmoved.join(", ")}. Add them to a source with Posts the plan.`} theme={theme} compact={compact} />}
-    {!env && mode === "link" && plan.sources.length > 0 && <SettingsCard>
-      <SettingsSwitch label="Replace when a newer one arrives" hint={`A plan that ${plan.sources.map(x => `“${x.label}”`).join(" or ")} shares after you pasted this one takes over.`} value={plan.replaceWhenNewer}
-        onValueChange={value => change.mutate({ replaceWhenNewer: value })} />
-    </SettingsCard>}
-  </SettingsSection>;
-}
-
-/** Three choices in one row: 44 px tall on a phone. */
-function Segmented<V extends string>({ label, value, options, onChange, theme, compact }: { label: string; value: V; options: { value: V; label: string }[]; onChange: (v: V) => void; theme: Theme; compact: boolean }) {
-  const c = theme.colors;
-  return <View accessibilityRole="radiogroup" accessibilityLabel={label} style={{ flexDirection: "row", alignSelf: compact ? "stretch" : "flex-start", backgroundColor: c.surface2, borderRadius: 8, padding: 2, gap: 2 }}>
-    {options.map(choice => {
-      const on = choice.value === value;
-      return <Pressable key={choice.value} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on} onPress={() => onChange(choice.value)}
-        style={state => ({ flexGrow: compact ? 1 : 0, flexBasis: compact ? 0 : "auto", minHeight: compact ? 44 : 30, paddingHorizontal: 12, borderRadius: 6, alignItems: "center", justifyContent: "center",
-          backgroundColor: on ? c.surface0 : (state as { hovered?: boolean }).hovered ? tint(c.foreground, c) : "transparent", ...(on ? { boxShadow: "0px 0px 0px 1px rgba(127,127,127,0.18)" } : {}) })}>
-        <Text numberOfLines={1} style={{ color: on ? c.foreground : c.foregroundMuted, fontSize: compact ? 14 : 13, fontWeight: "500", textAlign: "center" }}>{choice.label}</Text>
-      </Pressable>;
-    })}
-  </View>;
+  const look = { theme, compact };
+  if (env) return <SubRow {...look} unlisted label={tr("settings.connections.plan")} hint="Set by the environment (FOLLOW_UP_PLAN_URL), which wins over these settings. Unset it to choose here." />;
+  // In place while there is something to do or a link of your own; else the card's words are the row's.
+  const whole = !!card && (card.tone === "warn" || mode === "link");
+  return <>
+    <Lined {...look}><SettingsSelect<PlanMode> label={tr("settings.connections.plan")} hint={card && !whole ? `${card.title}. ${card.line}` : tr("settings.connections.planHint")} value={mode} options={PLAN_MODES.map(m => ({ value: m, label: MODE_LABEL[m] }))} onValueChange={choose} /></Lined>
+    {(mode === "link" || whole || plan.unmoved.length > 0) && <SubBody {...look}>
+      {mode === "link" && <LinkField initial={plan.link ?? ""} busy={change.isPending} onUse={link => change.mutate({ link, mode: "link" })} theme={theme} compact={compact} />}
+      {whole && <PlanCardView card={card} busy={change.isPending} theme={theme} compact={compact} onAnother={() => setPicked("link")} onPaste={link => change.mutate({ link, mode: "link" })} />}
+      {plan.unmoved.length > 0 && <Warning text={`Who posts the plan moved into your sources, but chat search couldn't find ${plan.unmoved.join(", ")}. Add them to a source with Posts the plan.`} theme={theme} compact={compact} />}
+    </SubBody>}
+    {mode === "link" && plan.sources.length > 0 && <Lined {...look} sub><SettingsSwitch label="Replace when a newer one arrives" hint={`A plan that ${plan.sources.map(x => `“${x.label}”`).join(" or ")} shares after you pasted this one takes over.`} value={plan.replaceWhenNewer}
+      onValueChange={value => change.mutate({ replaceWhenNewer: value })} /></Lined>}
+  </>;
 }
 
 /** A text field; `mono` sets the typed value in monospace (a link), never the placeholder. */
@@ -416,57 +342,36 @@ function PlanCardView({ card, busy, onAnother, onPaste, theme, compact }: { card
 const SWEEP_TIMES = ["05:00", "05:30", "06:00", "06:30", "07:00", "07:30", "08:00", "08:30", "09:00", "09:30", "10:00"];
 
 /**
- * When: the brief's own settings (the morning read's time, "changes since", the zone and the workdays). Compass's
- * morning read, the queue's sweep and the sources check all run once a workday at this time (the-brief-has-one-timer).
+ * When it is all read: Compass's morning read, the queue's sweep and the sources check run once a workday at this time
+ * (the-brief-has-one-timer). The daytime reads and the clock are in the fold under it.
  */
-function WhenSection({ view, theme, compact }: { view: BriefSettingsView; theme: Theme; compact: boolean }) {
-  const tr = useText();
-  const c = theme.colors; const t = text(c, compact);
+export function ReadTimeRow({ view, cadence, theme, compact }: Look & { view: BriefSettingsView; /** The picked sources' daytime read, when there are any. */ cadence: keyof typeof AGAIN | null }) {
+  const tr = useText(); const change = useQueueChange(); const q = view.queue;
+  const times = [...new Set([...SWEEP_TIMES, q.sweepAt])].sort();
+  return <Lined theme={theme} compact={compact}><SettingsSelect label={tr("settings.connections.readTime")} hint={cadence && AGAIN[cadence] ? tr("settings.connections.readAgain", { count: AGAIN[cadence]! }) : tr("settings.connections.readOnce")} value={q.sweepAt}
+    options={times.map(v => ({ value: v, label: tr("settings.connections.workdaysAt", { time: v }) }))} onValueChange={sweepAt => change.mutate({ sweepAt })} /></Lined>;
+}
+const AGAIN = { off: null, "1h": 1, "2h": 2, "4h": 4 } as const;
+
+export const briefChanged = (view: BriefSettingsView): number => [view.queue.since !== "read", !!view.queue.timeZone, !!view.queue.workdays].filter(Boolean).length;
+export function WhenRows({ view, theme, compact }: Look & { view: BriefSettingsView }) {
+  const tr = useText(); const look = { theme, compact };
   const change = useQueueChange(); const cache = useQueryClient();
   const q = view.queue;
-  const times = [...new Set([...SWEEP_TIMES, q.sweepAt])].sort();
   const zoneFrom = view.clock.zoneFrom === "setting" ? "set here" : view.clock.zoneFrom === "device" ? "this device's" : "the host's";
   const usual = defaultWorkdays(view.clock.timeZone);
-  return <SettingsSection title="When" info={tr("settings.hints.when")}>
-    <SettingsCard>
-      <SettingsSelect label="Morning read at" hint={`On workdays, in ${view.clock.timeZone}.`} value={q.sweepAt}
-        options={times.map(v => ({ value: v, label: v }))} onValueChange={sweepAt => change.mutate({ sweepAt })} />
-      <CompassWhen theme={theme} compact={compact} part="cadence" />
-      <CompassWhen theme={theme} compact={compact} part="routing" />
-      <SettingsSelect label="Changes since" hint={q.since === "read" ? tr("settings.hints.sinceRead") : tr("settings.hints.sinceWorkday")}
-        value={q.since} options={[{ value: "read", label: "Your last read" }, { value: "workday", label: "Your last workday" }]} onValueChange={since => change.mutate({ since })} />
-    </SettingsCard>
-    <ZoneField view={view} zoneFrom={zoneFrom} busy={change.isPending} onChange={timeZone => change.mutate({ timeZone })} theme={theme} compact={compact} />
-    <ChipGroup label="Workdays" hint={q.workdays ? "Set here." : "The zone's usual week."} options={WEEKDAYS.map(d => ({ value: d, label: d }))} value={q.workdays ?? usual}
+  return <>
+    <Lined {...look} sub><SettingsSelect label={tr("settings.connections.since")} hint={q.since === "read" ? tr("settings.hints.sinceRead") : tr("settings.hints.sinceWorkday")}
+      value={q.since} options={[{ value: "read", label: "Your last read" }, { value: "workday", label: "Your last workday" }]} onValueChange={since => change.mutate({ since })} /></Lined>
+    <SubRow {...look} label={tr("settings.connections.zone")} hint={`${view.clock.timeZone} (${zoneFrom})`} below={<ZoneField view={view} busy={change.isPending} onChange={timeZone => change.mutate({ timeZone })} theme={theme} compact={compact} />} />
+    <SubRow {...look} label={tr("settings.connections.workdays")} hint={tr(q.workdays ? "settings.connections.workdaysSet" : "settings.connections.workdaysUsual")} below={<ChipGroup label={tr("settings.connections.workdays")} options={WEEKDAYS.map(d => ({ value: d, label: d }))} value={q.workdays ?? usual}
       // null follows the zone, so it is these days only once the zone is known: while one is being saved, the days go as picked.
-      onChange={days => change.mutate({ workdays: sameDays(days, usual) && !settingUnsettled<QueueChange>(cache, briefSettingsKey, c => c.timeZone !== undefined) ? null : days as Weekday[] })} theme={theme} compact={compact} />
-  </SettingsSection>;
+      onChange={days => change.mutate({ workdays: sameDays(days, usual) && !settingUnsettled<QueueChange>(cache, briefSettingsKey, c => c.timeZone !== undefined) ? null : days as Weekday[] })} theme={theme} compact={compact} />} />
+  </>;
 }
 const sameDays = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every(d => b.includes(d));
 
-/** A labelled row of on/off chips (checkboxes): at least one stays on. 44 px on a phone. */
-function ChipGroup({ label, hint, options, value, onChange, theme, compact }: { label: string; hint?: string; options: { value: string; label: string }[]; value: readonly string[]; onChange: (v: string[]) => void; theme: Theme; compact: boolean }) {
-  const c = theme.colors; const t = text(c, compact);
-  return <View style={{ gap: 6 }}>
-    <Text style={t.label}>{label}</Text>
-    {hint && <Text style={t.meta}>{hint}</Text>}
-    <View role="group" aria-label={label} style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-      {options.map(choice => {
-        const on = value.includes(choice.value);
-        const last = on && value.length === 1;
-        return <Pressable key={choice.value} accessibilityRole="checkbox" accessibilityState={{ checked: on, disabled: last }} aria-checked={on} accessibilityLabel={choice.label} disabled={last}
-          onPress={() => onChange(on ? value.filter(x => x !== choice.value) : options.map(x => x.value).filter(x => x === choice.value || value.includes(x)))}
-          style={state => ({ minWidth: compact ? 44 : 40, minHeight: compact ? 44 : 30, paddingHorizontal: 10, borderRadius: 6, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, borderWidth: 1,
-            borderColor: on ? withAlpha(c.accent, 0.55) : c.border, backgroundColor: on ? withAlpha(c.accent, 0.1) : (state as { hovered?: boolean }).hovered ? c.surface1 : "transparent" })}>
-          {on && <Icon name="Check" size={12} color={c.foreground} />}
-          <Text style={{ color: on ? c.foreground : c.foregroundMuted, fontSize: 13, fontWeight: "500" }}>{choice.label}</Text>
-        </Pressable>;
-      })}
-    </View>
-  </View>;
-}
-
-function ZoneField({ view, zoneFrom, busy, onChange, theme, compact }: { view: BriefSettingsView; zoneFrom: string; busy: boolean; onChange: (z: string | null) => void; theme: Theme; compact: boolean }) {
+function ZoneField({ view, busy, onChange, theme, compact }: { view: BriefSettingsView; busy: boolean; onChange: (z: string | null) => void; theme: Theme; compact: boolean }) {
   const c = theme.colors; const t = text(c, compact);
   const [value, setValue] = useState(view.queue.timeZone ?? "");
   useEffect(() => setValue(view.queue.timeZone ?? ""), [view.queue.timeZone]);
@@ -474,7 +379,6 @@ function ZoneField({ view, zoneFrom, busy, onChange, theme, compact }: { view: B
   const valid = !v || isZone(v);
   const dirty = v !== (view.queue.timeZone ?? "");
   return <View style={{ gap: 6 }}>
-    <Text style={t.meta}>{`Time zone: ${view.clock.timeZone} (${zoneFrom})`}</Text>
     <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
       <Field accessibilityLabel="Time zone" value={value} onChangeText={setValue} placeholder="Automatic: this device's zone" placeholderTextColor={c.foregroundMuted} autoCapitalize="none" autoCorrect={false}
         onSubmitEditing={() => valid && dirty && onChange(v || null)} style={field(theme, compact)} />

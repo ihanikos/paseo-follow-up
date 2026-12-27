@@ -553,20 +553,19 @@ test("scopes.json carries each agent's workflow; the summary picks the action to
 });
 
 test("Settings summaries: the glance lines count what each repository ships with and what's picked by hand", async () => {
-  const { repoWorkflowLine, reposShippingSummary, workflowSummary: folded } = await import("../shared/workflows");
+  const { repoWorkflowLine, workflowLine, workflowSummary: folded } = await import("../shared/workflows");
   const row = (repo: string, effective: "github" | "graphite", own: Partial<{ workflowFrom: "repo" | "own" | "other" }> = {}) =>
     ({ repo, workflow: "team-review", workflowFrom: "other" as const, setting: "auto" as const, detected: effective, effective, reason: "", path: null, inherits: true, mergeMethod: null, reviewFix: null, reviewComments: null, review: "team" as const, deploy: null, github: null, canMerge: null, queue: null, queueSetting: null, ...own });
   const repos = [row("a/one", "github"), row("a/two", "github", { workflowFrom: "own" }), row("a/three", "graphite"), row("a/four", "github", { workflowFrom: "repo" })];
-  assert.equal(reposShippingSummary(repos), "3 GitHub · 1 Graphite · 1 picked here");
-  assert.equal(reposShippingSummary([repos[0]]), "1 GitHub");
   assert.equal(repoWorkflowLine(repos[0]), "By the rule · ships with GitHub");
   assert.equal(repoWorkflowLine(repos[1]), "Your own repo, by the rule · ships with GitHub");
   assert.equal(repoWorkflowLine(repos[3]), "Picked here · ships with GitHub");
   const w = { id: "team-review", name: "Team review", ship: "auto" as const, mergeMethod: null, review: "team" as const, reviewComments: "reply" as const, reviewFix: { kind: "builtin" as const }, repos: 3 };
+  assert.equal(workflowLine(w), "Auto · Team review", "the rule's rows say what their workflow does");
   assert.equal(folded(w), "Auto · Team review · 3 repositories");
   assert.equal(folded({ ...w, mergeMethod: "rebase", review: "none", reviewComments: "fix", repos: 1 }), "Auto · Rebase · No review · Fix only · 1 repository");
   // A GitHub-only machine never reads the word Graphite in these lines.
-  assert.doesNotMatch([reposShippingSummary([repos[0]]), repoWorkflowLine(repos[0]), folded(w)].join(" "), GRAPHITE_WORDS);
+  assert.doesNotMatch([repoWorkflowLine(repos[0]), folded(w)].join(" "), GRAPHITE_WORDS);
 });
 
 test("setup's Auto means inherit, like Settings' Default, so trying Graphite then Auto leaves nothing pinned", async () => {

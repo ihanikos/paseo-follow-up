@@ -47,7 +47,7 @@ test("220 new-view-is-an-opt-in-beta: every client and agent surface reads the v
   }
   assert.match(readFileSync(join(root, "client/display-store.ts"), "utf8"), /newViewOn\(latest\), \(\) => false/, "useNewView reads newViewOn; unknown is off");
   assert.match(readFileSync(join(root, "index.client.tsx"), "utf8"), /newViewOn\(displayValues\(\)\)/, "a chat card's open reads newViewOn");
-  assert.match(readFileSync(join(root, "client/display.tsx"), "utf8"), /label=\{tr\("settings\.display\.newWorkspaceViewBeta"\)\}[^>]*enable_workspace_view_beta/);
+  assert.match(readFileSync(join(root, "client/display.tsx"), "utf8"), /label=\{tr\("settings\.display\.newWorkspaceViewBeta"\)\}[^\n]*\n[^\n]*enable_workspace_view_beta/);
 });
 
 test("220 new-view-is-an-opt-in-beta: the new view costs no more to open than the previous one, and off draws the previous one", { timeout: 240_000 }, async () => {

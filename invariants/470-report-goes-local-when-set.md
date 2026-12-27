@@ -1,4 +1,4 @@
-470. **A report goes where the developer set it** (`report-goes-local-when-set`). Settings → General → Developer names
+470. **A report goes where the developer set it** (`report-goes-local-when-set`). Settings → General → Help names
    where Follow-up's reports go: GitHub issues, or a followed workspace on this host (`reportWorkspaceId`, read on every
    `report_issue` call; `set_report_destination` for agents). With a workspace set, the report keeps its interview and
    then becomes a private task there with a now trigger (`deliverLocalReport`, `server/report-local.ts`), sent to that

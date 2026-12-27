@@ -7,7 +7,7 @@
    invariant 7). A close is reversible (invariant 6: Reopen, and a new PR or question reopens it, 985.4). It ships in
    a dry run that closes nothing and logs each would-be close, why a due one waits, and for 7 days each kind of later
    work on it (`landed-closes.jsonl`); writes go on only after a 24 h live shadow at no more than 10% wrong closes and
-   no wrong close with its agent still running. Switch: Settings → Agents → Close tasks whose PRs landed
+   no wrong close with its agent still running. Switch: Settings → Agents → Keep tasks moving → Close a task once its pull requests are merged
    (`enable_landed_closes`, `set_feature`). 2026-12-16: the 38-day replay found landed tasks open a median 23 h and a
    p90 of 11 days; the developer, choosing this: "make sure every agent works better because of it and not worse".
    Guarded by `tests/landed-closes.test.ts`.

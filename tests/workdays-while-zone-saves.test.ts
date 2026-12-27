@@ -12,7 +12,9 @@ import { applyQueueChange, emptyMorningBrief, type BriefSettingsView, type Queue
  */
 const { QueryClientProvider } = await import("@tanstack/react-query");
 const { rpc } = await import("./support/native/plugin-client.mjs" as string) as { rpc: { reply: unknown } };
-const { MorningBriefCategory, briefSettingsKey } = await import("../client/morning-brief-settings");
+const { WhenRows, briefSettingsKey, useBriefSettings } = await import("../client/morning-brief-settings");
+/** The fold's rows as Connections draws them: from the settings' own read. */
+const When = () => { const view = useBriefSettings(true).data; return view ? createElement(WhenRows, { theme, compact: false, view }) : null; };
 const DEVICE = "UTC"; const SUN_THU = ["Sun", "Mon", "Tue", "Wed", "Thu"];
 const tick = () => act(async () => { for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r)); });
 
@@ -31,7 +33,7 @@ async function whenSection(start: QueueChange) {
   const client = testQueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(briefSettingsKey, view());
   let r!: ReturnType<typeof create>;
-  await act(async () => { r = create(createElement(QueryClientProvider, { client }, createElement(MorningBriefCategory, { theme, compact: false }))); });
+  await act(async () => { r = create(createElement(QueryClientProvider, { client }, createElement(When, null))); });
   await tick();
   const chip = (day: string) => { const [c] = r.root.findAll(n => n.props.accessibilityRole === "checkbox" && n.props.accessibilityLabel === day); assert.ok(c, `the ${day} chip`); return c!; };
   const days = () => WEEKDAYS.filter(d => chip(d).props.accessibilityState.checked);

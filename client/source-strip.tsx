@@ -44,7 +44,7 @@ export function SourceMark({ theme, face, state = "ok", size = 14, color }: { th
   </View>;
 }
 
-/** What the Assistant can read now: Settings → Sources' own rows (the same RPC), every source but Paseo itself. */
+/** What the Assistant can read now: Settings → Connections' own rows (the same RPC), every source but Paseo itself. */
 export function useLiveSources(enabled = true): { rows: LiveSource[]; loaded: boolean } {
   const read = useRoutedRpc(briefSourcesRpc);
   const q = useQuery({ queryKey: ["follow-up", "brief-sources"], enabled, refetchInterval: 15_000, queryFn: async () => await read({}) as SourcesView });
@@ -55,7 +55,7 @@ export function useLiveSources(enabled = true): { rows: LiveSource[]; loaded: bo
 /**
  * The header row: its label, a chip per source the Assistant can read, each in its live state, then Connect; under it
  * one status line. The row never wraps (Q277 = A): names while they all fit, marks only when they don't (the side
- * panel, phones), then as many marks as fit and "+N", which opens Settings → Sources. Phones carry the label on the status line.
+ * panel, phones), then as many marks as fit and "+N", which opens Settings → Connections. Phones carry the label on the status line.
  * A chip opens its detail right under the row (a disclosure reveals beside itself).
  */
 export function SourceStrip({ theme, compact, assistantOn, live, reads, selected, onSelect, onConnect, onFix, onSettings, timeZone }: {
@@ -83,7 +83,7 @@ export function SourceStrip({ theme, compact, assistantOn, live, reads, selected
       {fit.label && <Text numberOfLines={1} style={[t.small, { fontWeight: "600", letterSpacing: 0.4, textTransform: "uppercase", marginRight: 2, flexShrink: 0 }]}>{label}</Text>}
       {shown.map(l => <SourceChip key={l.id} theme={theme} compact={compact} named={fit.names} live={l} selected={selected === l.id}
         inBrief={!reads || reads.some(r => r.id === l.id && r.state !== "skipped")} onPress={() => onSelect(selected === l.id ? null : l.id)} />)}
-      {/* The rest are in Settings → Sources, which lists every source; the row itself never wraps. */}
+      {/* The rest are in Settings → Connections, which lists every source; the row itself never wraps. */}
       {more > 0 && <Pressable {...hoverTitle(moreLabel)} accessibilityRole="button" accessibilityLabel={moreLabel} onPress={onSettings} disabled={!onSettings}
         style={(s: Hover) => ({ height: size, minWidth: size, paddingHorizontal: 8, borderRadius: size / 2, borderWidth: 1, borderColor: c.border, alignItems: "center", justifyContent: "center", flexShrink: 0, backgroundColor: s.hovered ? c.surface1 : "transparent" })}>
         <Text style={[t.small, { fontVariant: ["tabular-nums"] }]}>{`+${more}`}</Text>

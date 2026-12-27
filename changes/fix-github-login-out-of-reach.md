@@ -1,0 +1,1 @@
+- When the GitHub CLI can't reach the computer's keyring, Follow-up no longer calls you signed out or offers to sign in over a login that works. Pull requests keep their last status and say what to do.

@@ -80,7 +80,7 @@ test("the worker, the hook and the bridge each pass the switches on", async () =
   assert.match(await src("server/mcp.mjs"), /bridgeInstructions\(\{ role, brief, acting, overseeing, workflow, off \}\)/);
 });
 
-test("Show Follow-up beside the chat off opens the chat alone; unset docks", () => {
+test("Show Follow-up beside a chat off opens the chat alone; unset docks", () => {
   const row = { agentId: "a1", workspaceId: "w1" };
   assert.deepEqual(rowOpenSteps(row, "chat", false, false, false), [{ kind: "agent", agentId: "a1" }]);
   assert.deepEqual(rowOpenSteps(row, "chat", false, false, undefined), [{ kind: "agent", agentId: "a1" }, { kind: "side", workspaceId: "w1" }]);
@@ -108,15 +108,14 @@ test("cards off draws no card and no link to one", async () => {
 
 test("the switches are in Settings with plain labels", async () => {
   const display = await src("client/display.tsx");
-  assert.match(display, /label=\{tr\("settings\.display\.showFollowUpBesideTheChat"\)\}[^\n]*enable_dock_beside_chat/);
-  assert.match(display, /label=\{tr\("settings\.display\.screenshotsAndReportsFromAgents"\)\}[^\n]*enable_cards/);
-  assert.match(display, /label=\{tr\("settings\.display\.questionsYouAskInChat"\)\}[^\n]*enable_chat_questions/);
-  // 2.7: grouped by what they touch, in Chats & display's In your chats beside the pill and Cards in chats. 2.9: the
-  // nudge moved to Agents → With your agents, beside the other things Follow-up does with agents.
-  const chats = display.slice(display.indexOf('title={tr("settings.display.inYourChats")}'), display.indexOf('title={tr("settings.display.whereItShows")}'));
+  assert.match(display, /label=\{tr\("settings\.display\.showFollowUpBesideTheChat"\)\}[^\n]*\n[^\n]*enable_dock_beside_chat/);
+  assert.match(display, /label=\{tr\("settings\.display\.screenshotsAndReportsFromAgents"\)\}[^\n]*\n[^\n]*enable_cards/);
+  assert.match(display, /label=\{tr\("settings\.display\.questionsYouAskInChat"\)\}[^\n]*\n[^\n]*enable_chat_questions/);
+  // 2.7: grouped by what they touch, in Display's Chats beside the pill and Cards in the chat. 2.9: the
+  // nudge moved to Agents, beside the other things Follow-up does with agents.
+  const chats = display.slice(display.indexOf('title={tr("settings.display.inYourChats")}'), display.indexOf('title={tr("settings.display.openingFromTheSidebarAndHome")}'));
   for (const key of ["pillAboveTheMessageBox", "cardsInChats", "screenshotsAndReportsFromAgents", "questionsYouAskInChat"]) assert.ok(chats.includes(`label={tr("settings.display.${key}")}`), key);
-  const agents = display.slice(display.indexOf("export function AgentDisplaySwitches"));
-  assert.match(agents, /label=\{tr\("settings\.agents\.askAgentsToSayWhatTheyNeed"\)\}/);
+  assert.match(await src("client/agents-page.tsx"), /label=\{tr\("settings\.agents\.askAgentsToSayWhatTheyNeed"\)\}/);
   assert.doesNotMatch(await src("client/settings.tsx"), /AgentFeatureRows/, "no second copy under Agents → Questions");
 });
 

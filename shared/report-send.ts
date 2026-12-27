@@ -13,7 +13,7 @@ import { english } from "./i18n";
  */
 export { ABOUT_LINE, KIND_WORD, WORKSPACE_TITLE_MAX, reportSubject, reportWorkspaceTitle, type ReportKind } from "./report-issue-sheet/index";
 /*
- * Where reports go (invariant 470): `to` is the workspace's title when Settings → General → Developer names one on this
+ * Where reports go (invariant 470): `to` is the workspace's title when Settings → General → Help names one on this
  * host, null for GitHub issues. In that mode there is no GitHub, no redaction and no yes, so no line may say so.
  */
 /** The sheet's line under the text: where the report goes and what happens there. */

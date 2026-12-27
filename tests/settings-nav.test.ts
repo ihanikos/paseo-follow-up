@@ -1,24 +1,28 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { FEATURES } from "../shared/features.mjs";
 import { readFile } from "node:fs/promises";
 import {
-  SETTINGS_CATEGORIES, followingSummary, hasSavedCategory, isException, projectsOpenByDefault, reposSummary, workspacesOpenByDefault, projectsSummary, readCategory, readOpen, repoSummary, reviewersConfigured, 
-  workspaceRows, workspaceState, workspacesSummary, writeCategory, writeOpen, type KeyValue, type WorkspaceSetting,
+  SETTINGS_CATEGORIES, followingSummary, hasSavedCategory, isException, readCategory, readOpen, repoSummary, 
+  workspaceRows, workspaceState, writeCategory, writeOpen, type KeyValue, type WorkspaceSetting,
 } from "../shared/settings-nav";
 
 const store = (): KeyValue & { data: Map<string, string> } => { const data = new Map<string, string>(); return { data, get: k => data.get(k) ?? null, set: (k, v) => { data.set(k, v); } }; };
 
-test("categories: seven, General first, in order (Reviewers is Pull requests since 2.9, same id); every setting the old page had is still rendered (moved, not dropped)", async () => {
-  assert.deepEqual(SETTINGS_CATEGORIES.map(c => c.id), ["general", "following", "reviewers", "agents", "new", "display", "brief"]);
-  const source = (await Promise.all(["client/settings.tsx", "client/display.tsx", "client/reviewers.tsx", "client/agents.tsx", "client/job-rows.tsx"].map(f => readFile(f, "utf8")))).join("\n");
-  for (const label of ["settings.following.followEveryWorkspace", "settings.following.sendFixesToAgentsOnTheirOwn", "settings.following.pauseAutoSendAfter", "settings.following.repairsAtOnce", "settings.workspaces.followThisWorkspace", "settings.questions.whileAQuestionIsOpen", "settings.display.inTheSidebar", "settings.display.workspaceHeaderButton", "settings.display.pillAboveTheMessageBox",
-    "settings.display.flagAgentsThatNeedYou", "settings.display.flagMergedAndClosedPRs", "settings.agents.askAgentsToSayWhatTheyNeed", "DEFAULT_LIST", "Add reviewer", "settings.agents.approvePromptsForAgentsInBypassOr"]) assert.ok(source.includes(label), label);
-  // 2.9: what Follow-up does with agents sits together in Agents → With your agents, and Following keeps only following.
-  assert.ok(/title=\{tr\("settings\.questions\.withYourAgents"\)\}[\s\S]*<AgentDisplaySwitches theme=\{theme\} \/>[\s\S]*<WaitSettings theme=\{theme\} \/>/.test(source), "the nudge, approving prompts and Wait sit in With your agents");
-  assert.ok(/<WorkspacesFold[\s\S]*<AdvancedSection[\s\S]*\n  <\/>;/.test(source), "Q177: Advanced is Following's last section, no tab of its own");
-  // Pull requests (the reviewers id): the PR page, shipping, reviewer lists and stats, none of them in Following any more.
-  const following = source.slice(source.indexOf("function FollowingCategory"), source.indexOf("function AlsoForFollowed"));
-  for (const part of ["<ShippingSettings", "<PrsSettings", "<PrStatsSettings", "PermissionsSection"]) assert.ok(!following.includes(part), `${part} left Following`);
+test("categories: six, General first, in order (Pull requests keeps the id reviewers, Connections the id brief); every setting the old page had is still rendered (moved, not dropped)", async () => {
+  assert.deepEqual(SETTINGS_CATEGORIES.map(c => c.id), ["general", "brief", "agents", "reviewers", "new", "display"]);
+  const source = (await Promise.all(["client/settings.tsx", "client/display.tsx", "client/reviewers.tsx", "client/agents.tsx", "client/agents-page.tsx", "client/job-rows.tsx"].map(f => readFile(f, "utf8")))).join("\n");
+  for (const label of ["settings.following.followEveryWorkspace", "settings.following.sendFixesToAgentsOnTheirOwn", "settings.following.pauseAutoSendAfter", "settings.following.repairsAtOnce", "settings.workspaces.followThisWorkspace", "settings.questions.whileAQuestionIsOpen", "settings.display.inTheSidebar", "settings.display.pillAboveTheMessageBox",
+    "settings.display.flagAgentsThatNeedYou", "settings.display.flagMergedAndClosedPRs", "settings.agents.askAgentsToSayWhatTheyNeed", "settings.reviewers.everywhere", "Add reviewer", "settings.agents.approvePromptsForAgentsInBypassOr"]) assert.ok(source.includes(label), label);
+  // Agents: what Follow-up does by itself, most changed first, what few change in one fold, then its own agents.
+  const agents = await readFile("client/agents-page.tsx", "utf8");
+  assert.match(agents, /function AgentsCategory[\s\S]*?<DoesSection [\s\S]*?<AgentSettings /);
+  assert.match(agents, /function DoesSection[\s\S]*?<FollowRow [\s\S]*?sendFixesToAgentsOnTheirOwn[\s\S]*?<TasksRow [\s\S]*?askAgentsToSayWhatTheyNeed[\s\S]*?approvePromptsForAgentsInBypassOr[\s\S]*?<QuestionRow [\s\S]*?<MoreRows /);
+  assert.match(agents, /<MoreRow [\s\S]*?pauseAutoSendAfter[\s\S]*?repairsAtOnce[\s\S]*?stillNeeded[\s\S]*?secretFiles[\s\S]*?archiveReview[\s\S]*?<WaitRow [\s\S]*?<OutsideRunsRow [\s\S]*?<\/MoreRow>/);
+  for (const p of FEATURES.filter(f => f.part === "tasks")) assert.ok(agents.includes(`<FeatureSwitch id="${p.id}" look={part} />`), `${p.id} is inside Keep tasks moving`);
+  // Connections: one list. Each service is drawn whatever Sources says, in Connected and in Add, whichever is so.
+  const connections = await readFile("client/connections.tsx", "utf8");
+  assert.match(connections, /connections\.connected"\)\} info=[\s\S]*?<GithubSignIn [\s\S]*?\n        <SlackSettings [\s\S]*?\n        <TelegramSettings [\s\S]*?<CompassRows [\s\S]*?<InputRows [\s\S]*?connections\.add"\)\}>[\s\S]*?<GithubSignIn [\s\S]*?\n        <SlackSettings [\s\S]*?\n        <TelegramSettings [\s\S]*?\n        <OpenRow [\s\S]*?connections\.decides"\)\}>[\s\S]*?<SendToPaseoRow [\s\S]*?<WorksWellRows /);
   assert.ok(/function PullRequestsCategory[\s\S]*<PrsSettings[\s\S]*<ShippingSettings[\s\S]*title=\{tr\("settings\.reviewers\.reviewerLists"\)\}[\s\S]*<PrStatsSettings/.test(source), "Pull requests holds them, in that order");
   // The Overseer's and AI priority's switches sit in their job rows, as feature switches (invariant 242).
   assert.ok(/overseer: "overseer", ranker: "ranker"/.test(source), "the Assistant and AI priority switches sit in their job rows");
@@ -32,7 +36,7 @@ test("category and open state persist per device; unknown or missing values fall
   assert.equal(readCategory(s), "general", "a device that never picked opens on General"); assert.equal(hasSavedCategory(s), false);
   writeCategory("reviewers", s); assert.equal(readCategory(s), "reviewers"); assert.equal(hasSavedCategory(s), true);
   s.set("follow-up.settings.category", "nonsense"); assert.equal(readCategory(s), "general");
-  s.set("follow-up.settings.category", "following"); assert.equal(readCategory(s), "following", "an existing device keeps its stored category");
+  s.set("follow-up.settings.category", "following"); assert.equal(readCategory(s), "agents", "a device last on Following opens where its settings went"); assert.equal(hasSavedCategory(s), true);
   assert.equal(readOpen("reviewers", false, s), false); assert.equal(readOpen("reviewers", true, s), true, "no saved choice: the section's default");
   writeOpen("reviewers", true, s); assert.equal(readOpen("reviewers", false, s), true, "the developer's choice wins over the default");
   writeOpen("reviewers", false, s); assert.equal(readOpen("reviewers", true, s), false);
@@ -40,17 +44,11 @@ test("category and open state persist per device; unknown or missing values fall
   assert.throws(() => readCategory(broken), "custom stores may throw; deviceStorage itself never does");
 });
 
-test("Reviewers summary: collapsed by default once anything is set, with a one-line summary", () => {
+test("Reviewers: each row says its names, or what it falls back to", () => {
   const omar = { login: "omar-example", name: "Omar" }, lena = { login: "lena-example", name: "Lena" }, team = { login: "acme/backend", name: null };
-  const empty = { defaults: [], repos: {} };
-  assert.equal(reviewersConfigured(empty), false);
-  const set = { defaults: [omar, lena], repos: { "acme/app": [omar], "acme/api": [team], "acme/web": [lena], "acme/old": [] } };
-  assert.equal(reviewersConfigured(set), true);
   assert.equal(repoSummary([team, omar], [lena]), "acme/backend, Omar");
   assert.equal(repoSummary([], [omar, lena, team]), "Uses the default (Omar, Lena +1)");
   assert.equal(repoSummary([], []), "Nobody; opens the picker");
-  assert.equal(reposSummary(["acme/app", "acme/api", "acme/web", "acme/old", "acme/docs"], set), "3 own lists · 2 on the default");
-  assert.equal(reposSummary(["a/b"], { repos: {} }), "1 on the default");
 });
 
 test("Workspaces: search by title words, exceptions first, capped with the rest counted", () => {
@@ -65,29 +63,19 @@ test("Workspaces: search by title words, exceptions first, capped with the rest 
   assert.deepEqual(workspaceRows([w("B"), w("A", { dormant: true }), w("C")], true, "").rows.map(x => x.title), ["B", "C", "A"], "resting ones last");
   assert.deepEqual(workspaceRows(all, true, "sync").rows.map(x => x.title), ["Fern moss sync", "Billing seat sync"]);
   assert.deepEqual(workspaceRows(all, true, "seat BILLING").rows.map(x => x.title), ["Billing seat sync"]);
-  assert.equal(workspacesSummary(all, true), "64 workspaces · 2 exceptions");
-  assert.equal(workspacesSummary([w("x")], true), "1 workspace · no exceptions");
   assert.equal(workspaceState(all[1]), "Not followed"); assert.equal(workspaceState(all[3]), "Followed · repairs wait for you · paused while resting");
-  assert.equal(projectsSummary([{ enable_default_tracking: true }, { enable_default_tracking: false }]), "1 of 2 followed");
-  assert.equal(projectsSummary([{ enable_default_tracking: true }]), "All 1 followed");
-  assert.equal(projectsOpenByDefault(6), true); assert.equal(projectsOpenByDefault(7), false);
-  assert.equal(workspacesOpenByDefault(0), false); assert.equal(workspacesOpenByDefault(2), true);
   assert.equal(followingSummary({ enable_follow_every: true, enable_auto_sends_default: true, workspaces: all }), "Following every workspace · 2 exceptions · Fixes sent on their own in new workspaces");
   assert.equal(followingSummary({ enable_follow_every: false, enable_auto_sends_default: false, workspaces: [] }), "Following chosen projects · no exceptions · Fixes wait for you in new workspaces");
 });
 
-test("desktop Agents tab: no status line above the card; the Helper agents header says it once (phone list keeps it)", async () => {
+test("desktop Agents page: its line says what is followed; the Helper agents header says its half once (phone list keeps both)", async () => {
   const { readFile } = await import("node:fs/promises");
   const s = await readFile("client/settings.tsx", "utf8");
-  assert.match(s, /line && category !== "general" && category !== "agents"/);
+  assert.match(s, /category === "agents" \? summaries\.follow : summaries\[category\]/); assert.match(s, /line && category !== "general" && category !== "brief"/, "Sources' line sits right above Sources, not above Slack");
   assert.match(s, /<CategoryList summaries=\{summaries\}/);
 });
 
 test("P3-21: Settings copy reads as settings: whole words, notes as notes, switches lined up", async () => {
-  const { DEFAULT_LIST } = await import("../shared/reviewers");
-  assert.equal(DEFAULT_LIST, "Default for every repository", "no \"repos\" above a fold called Repositories");
-  const agents = await readFile("client/agents.tsx", "utf8");
-  assert.match(agents, /wait\.host && <Text style=\{\[t\.meta,/, "Paseo's background-jobs note is muted meta text, not a setting's label");
   const brief = await readFile("client/morning-brief-settings.tsx", "utf8");
-  assert.match(brief, /: <View style=\{\{ width: compact \? 44 : 28 \}\} \/>\}/, "a row without a chevron keeps its slot, so the switches line up");
+  assert.match(brief, /<Row key=\{row\.id\} \{\.\.\.head\} slot \/>/, "a row without a chevron keeps its slot, so the switches line up");
 });

@@ -20,7 +20,7 @@ const clickSwitch = idx => async page => { const s = page.getByRole("switch").fi
 const chip = (page, name) => v(page.getByRole("checkbox", { name, exact: true }));
 const textShown = name => (page, cap) => v(page.getByText(name, { exact: true })).waitFor({ timeout: cap });
 const textGone = name => (page, cap) => page.getByText(name, { exact: true }).first().waitFor({ state: "hidden", timeout: cap });
-const otherRepos = page => v(page.getByRole("button", { name: /Other repositories/ }).or(page.getByRole("combobox", { name: /Other repositories/ })));
+const otherRepos = page => v(page.getByRole("button", { name: /Everyone else's/ }).or(page.getByRole("combobox", { name: /Everyone else's/ })));
 const pick = (page, name) => v(page.getByRole("option", { name }).or(page.getByRole("menuitem", { name })).or(page.getByRole("menuitemradio", { name })));
 
 import { join } from "node:path";
@@ -131,7 +131,7 @@ export default [
     open: async (page, { openSettingsAt }) => { await openSettingsAt(page, "prs"); await otherRepos(page).waitFor({ timeout: 30000 }); },
     steps: [
       ["Shipping: open the rule for other repositories", async page => otherRepos(page).click(), p => pick(p, "Agent merges").waitFor({ timeout: 5000 })],
-      ["Shipping: other repositories to Agent merges", async page => pick(page, "Agent merges").click(), async (p, cap) => { await p.waitForFunction(() => [...document.querySelectorAll("*")].some(e => !e.children.length && e.checkVisibility() && /^Agent merges$/.test(e.textContent ?? "") && e.closest('[role="button"],[role="combobox"]')?.getAttribute("aria-label")?.includes("Other repositories")), null, { timeout: cap }); }],
+      ["Shipping: other repositories to Agent merges", async page => pick(page, "Agent merges").click(), async (p, cap) => { await p.waitForFunction(() => [...document.querySelectorAll("*")].some(e => !e.children.length && e.checkVisibility() && /^Agent merges$/.test(e.textContent ?? "") && e.closest('[role="button"],[role="combobox"]')?.getAttribute("aria-label")?.includes("Everyone else's")), null, { timeout: cap }); }],
       ["(open it again)", async page => { await page.waitForTimeout(1500); await otherRepos(page).click(); await pick(page, "Team review").waitFor(); }],
       ["(back to Team review)", async page => pick(page, "Team review").click()],
     ],

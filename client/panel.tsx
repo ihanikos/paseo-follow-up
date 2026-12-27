@@ -210,7 +210,7 @@ function NothingYet({ theme, layout, loadError, openOverview, openSettings }: Pa
         </View>)}
       </View>
       {loadError && <Text accessibilityRole="alert" style={[tp.meta, { color: c.statusDanger }]}>{loadError}</Text>}
-      <View style={{ flexDirection: "row" }}><Button theme={theme} compact kind="secondary" icon="Settings" title="Project settings" accessibilityHint="Choose which projects Follow-up tracks" onPress={() => openSettings("following")} /></View>
+      <View style={{ flexDirection: "row" }}><Button theme={theme} compact kind="secondary" icon="Settings" title="Project settings" accessibilityHint="Choose which projects Follow-up tracks" onPress={() => openSettings("agents")} /></View>
     </ScrollView>
   </View>;
 }
@@ -623,7 +623,7 @@ function WorkspaceViewBody({ theme, layout, workspace: w, navigation, loadError,
   </View>;
   const showWork = !done || isOpen("history");
   const multi = lay.columns > 1;
-  const stacks = showWork && guard("stacks", <StacksCard workspace={w} theme={theme} compact={compact} open={isOpen} toggle={toggle} onOpen={openPr} onSignIn={() => openSettings("reviewers")} wide={multi} />);
+  const stacks = showWork && guard("stacks", <StacksCard workspace={w} theme={theme} compact={compact} open={isOpen} toggle={toggle} onOpen={openPr} onSignIn={() => openSettings("brief")} wide={multi} />);
   // The tasks footer's "in Activity" goes there: on the web the least scroll that shows it (it can sit in another
   // column), on a phone its offset in the one column.
   const showActivity = () => {

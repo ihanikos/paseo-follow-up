@@ -7,7 +7,7 @@
    for you, then Answered with the choice or Withdrawn; Asking, then Answered and kept (never the answer again: it is right
    below in the chat). A tap opens the thing
    in the workspace's Follow-up view (the card; the question in Needs you, docked beside the chat as Show Follow-up beside
-   the chat says; Your questions). With the new workspace view on (invariant 220) the tap opens its reader at the
+   a chat says; Your questions). With the new workspace view on (invariant 220) the tap opens its reader at the
    question's or card's row (`openViewAt`, `viewAtRow`), and a chat question, with no Your questions there, is words
    only and never names it ("answered in this chat"); a removed card, a settled question or one
    not read yet is words only. Never noisy, one item per moment: each card, question or request draws once, at its

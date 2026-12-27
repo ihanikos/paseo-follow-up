@@ -48,7 +48,6 @@ async function kindShots({ shoot: shootAny, call }) {
   /** Settings at example/app's Merge queue line, its choice pressed so the fields are open. */
   const fields = async (page, vp, line, choice) => {
     await page.setViewportSize(vp); await openSettingsAt(page, "reviewers", vp); const at = visible(page.getByText(line));
-    if (!await at.waitFor({ timeout: 8_000 }).then(() => true, () => false)) { const fold = visible(page.getByText("Repositories", { exact: true })); await fold.scrollIntoViewIfNeeded(); await fold.click(); }
     await centre(page, at); const pick = () => page.getByText(choice, { exact: true }).filter({ visible: true }).last();
     await pick().click(); await page.waitForTimeout(500); await pick().click();
     const check = visible(page.getByLabel("Status check")); await centre(page, check);

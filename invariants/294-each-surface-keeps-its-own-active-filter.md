@@ -1,6 +1,6 @@
 294. **Each surface keeps its own Active filter** (`each-surface-keeps-its-own-active-filter`). Display's Active filter
    (Any time, Last day, Last week, Last month) is per surface like the sort: Home's is the Display field `home_active`,
-   the sidebar view's `sidebar_active`. Each surface's Display menu (and its Settings → Chats & display row) writes only
+   the sidebar view's `sidebar_active`. Each surface's Display menu (and its Settings → Display row) writes only
    its own key (`activeFilterPatch`), neither is seeded from the other, and unset or unreadable reads Any time
    (`activeWindows`, invariant 7), so an upgrade shows everything. It thins only rows that ask nothing: Needs you,
    Older, Sending, Working, Later (snoozed) and pinned rows always show (`keepsAnyway`, `shared/home-arrange.ts`), so

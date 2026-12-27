@@ -20,7 +20,7 @@ import type { Busy } from "../shared/update-policy";
 import { until } from "./support/until";
 import type { UpdatesFile } from "../server/updates";
 import type { InstallKind } from "../shared/changelog";
-import { REINSTALL_COMMAND, copyCommand, generalSummary, npmMoveConfirm, selfUpdates, statusCopy, updatesDisabledHint, type UpdatesView } from "../shared/updates";
+import { REINSTALL_COMMAND, copyCommand, generalSummary, npmMoveConfirm, selfUpdates, statusCopy, updatesChanged, updatesDisabledHint, type UpdatesView } from "../shared/updates";
 
 const INTEGRITY = "sha512-kM/c8bZm2HxcQQMwaiSMYCyjq+HTquHiLEbam/EyTedfZ9H+os1VcSNtQecqKxvKA/LyO+rOzm8ShRSOSy/QVQ==";
 const REGISTRY = { url: "https://plugins.example.test", id: "acme/follow-up" };
@@ -344,6 +344,12 @@ test("469: an install that can't update itself says why and how, and never 'mana
     assert.doesNotMatch(generalSummary(view(kind)), /checkout/);
   }
   assert.match(REINSTALL_COMMAND, /^paseo plugin remove follow-up && paseo plugin install npm:paseo-follow-up$/);
+});
+
+test("the Updates fold counts only what the developer can change: Beta on a copy that can't update itself is no change", () => {
+  const changed = (kind: Parameters<typeof view>[0], v: Partial<UpdatesView>) => updatesChanged(view(kind, { channel: "stable", enable_whats_new: true, ...v }));
+  assert.deepEqual([changed("npm", {}), changed("npm", { channel: "beta" }), changed("npm", { channel: "beta", enable_whats_new: false })], [0, 1, 2]);
+  assert.deepEqual([changed("directory", { channel: "beta" }), changed("git", { channel: "beta", enable_whats_new: false })], [0, 1]);
 });
 
 test("469: Settings → General and setup render the controls disabled for an install that can't update, never hidden", async () => {

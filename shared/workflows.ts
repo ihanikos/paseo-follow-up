@@ -223,7 +223,7 @@ export function deleteWorkflow(config: PrWorkflowConfig, ref: string, moveTo?: s
   const to = moveTo ? need(config, moveTo) : undefined;
   if (to?.id === w.id) throw new Error("Move its repositories to a different workflow.");
   const ruled = (["own", "other"] as const).filter(k => config.rule[k] === w.id);
-  if (ruled.length && !to) throw new Error(`The rule uses ${w.name} for ${ruled.map(k => k === "own" ? "your own repositories" : "other repositories").join(" and ")}. Say which workflow takes its place (moveTo).`);
+  if (ruled.length && !to) throw new Error(`The rule uses ${w.name} for ${ruled.map(k => k === "own" ? "your own repositories" : "everyone else's").join(" and ")}. Say which workflow takes its place (moveTo).`);
   for (const k of ruled) config.rule[k] = to!.id;
   for (const entry of Object.values(config.repos)) if (entry.workflow === w.id) { if (to) entry.workflow = to.id; else delete entry.workflow; }
   config.workflows = config.workflows.filter(x => x.id !== w.id);
@@ -375,12 +375,14 @@ export function applyChange(config: PrWorkflowConfig, input: SetPrWorkflowInput,
 
 // ---- Summary lines.
 
-/** A workflow's folded line: "Auto · Team review · Fix and reply · 3 repositories". */
-export function workflowSummary(w: WorkflowView): string {
+/** What a workflow does, in one line: "GitHub · Squash · No review". */
+export function workflowLine(w: Pick<WorkflowView, "ship" | "mergeMethod" | "review" | "reviewComments">): string {
   const method = w.mergeMethod ? MERGE_METHOD_SHORT[w.mergeMethod] : "";
   const comments = w.reviewComments === "reply" ? "" : w.reviewComments === "off" ? "Review comments off" : "Fix only";
-  return [PR_WORKFLOW_LABELS[w.ship].label, method, REVIEW_MODE_LABELS[w.review].label, comments, `${w.repos} ${w.repos === 1 ? "repository" : "repositories"}`].filter(Boolean).join(" · ");
+  return [PR_WORKFLOW_LABELS[w.ship].label, method, REVIEW_MODE_LABELS[w.review].label, comments].filter(Boolean).join(" · ");
 }
+/** The same, with how many repositories are on it. */
+export const workflowSummary = (w: WorkflowView): string => `${workflowLine(w)} · ${w.repos} ${w.repos === 1 ? "repository" : "repositories"}`;
 /** A repository's line under its picker: why it's on its workflow and what it ships with. */
 export function repoWorkflowLine(row: RepoWorkflowView): string {
   const why = row.workflowFrom === "repo" ? "Picked here" : row.workflowFrom === "own" ? "Your own repo, by the rule" : "By the rule";
@@ -390,13 +392,7 @@ export function repoWorkflowLine(row: RepoWorkflowView): string {
 }
 /** The rule's sentence: whose repositories count as your own. */
 export function ruleHint(logins: readonly string[]): string {
-  return logins.length ? `Repositories under ${logins.join(", ")}. A repository's own pick wins.` : "Follow-up hasn't read your GitHub login yet, so every repository uses the rule for other repositories for now.";
-}
-/** "3 GitHub · 2 Graphite". */
-export function reposShippingSummary(rows: readonly RepoWorkflowView[]): string {
-  const lab = rows.filter(r => forgeOf(r.repo) === "gitlab").length;
-  const gh = rows.filter(r => r.effective === "github" && forgeOf(r.repo) !== "gitlab").length, gt = rows.length - gh - lab, picked = rows.filter(r => r.workflowFrom === "repo").length;
-  return [gh ? `${gh} GitHub` : "", gt ? `${gt} Graphite` : "", lab ? `${lab} GitLab` : "", picked ? `${picked} picked here` : ""].filter(Boolean).join(" · ") || "None yet";
+  return logins.length ? `Repositories under ${logins.join(", ")}. A repository's own pick wins.` : "Follow-up hasn't read your GitHub login yet, so repositories without a pick of their own use the workflow under Everyone else's for now.";
 }
 /**
  * What setup's per-repository select writes: the shipping tool for that repository. "Auto" while the default is Auto

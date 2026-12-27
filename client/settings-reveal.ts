@@ -47,15 +47,16 @@ export type Doc = { querySelector(s: string): Node | null; querySelectorAll?(s: 
 /**
  * The element that draws a setting's row inside `root`: the deepest element whose text is exactly the label (or one
  * of its other labels), widened to its row, the nearest ancestor that also holds its hint and control but no other
- * row. A section is never widened: its heading is the row. Exported for tests (a fake DOM).
+ * row. A section is never widened: its heading is the row, by its name before " · " (a fold goes on with what is in it). Exported for tests (a fake DOM).
  */
 export function findSettingRow(root: Node, entry: Pick<SettingEntry, "label" | "also" | "hint"> & { kind?: string }, others: readonly string[] = OTHER_LABELS): Node | null {
   const labels = new Set([entry.label, ...(entry.also ?? [])].map(s => s.trim()));
+  const named = (n: Node) => { const own = (n.textContent ?? "").trim(); return labels.has(entry.kind === "section" ? own.split(" · ")[0]! : own); };
   let found: Node | null = null;
   const visit = (n: Node) => {
     if (found) return;
     const own = (n.textContent ?? "").trim();
-    if (labels.has(own) && ![...Array.from(n.children)].some(c => labels.has((c.textContent ?? "").trim()))) { found = n; return; }
+    if (named(n) && !Array.from(n.children).some(named)) { found = n; return; }
     if (own.length < Math.min(...[...labels].map(l => l.length))) return;
     for (const c of Array.from(n.children)) visit(c);
   };

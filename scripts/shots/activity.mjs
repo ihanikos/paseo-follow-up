@@ -19,7 +19,7 @@ export default {
  * the real stores: the job register (job-runs.json) and the GitHub counters (github-usage.json) are written while the
  * plugin is disabled and read back when it starts, usage.jsonl and Smart Session's files as in usage-stats, and the
  * governor's memory hold from the fake cgroup. States: healthy, failing (a GitHub hold, a failing job, Paseo short on
- * memory) and empty (nothing tracked, nothing used). Sizes: 1440 (with --wide 1920 and 2560 copies), a panel-width
+ * memory), waiting (background AI work held for days) and empty (nothing tracked, nothing used). Sizes: 1440 (with --wide 1920 and 2560 copies), a panel-width
  * window, phone; light and dark. Then each entry point once, desktop light and phone dark. Writes activity-boxes.json
  * (what to box on each shot, CSS pixels) for the highlight pass.
  */
@@ -48,10 +48,10 @@ async function activityShots({ shoot: shootAny, home, call, seeded, cli, out }) 
     for (let k = 0; k < 3; k++) outRows.push(rec(NOW - 2.2 * H + k * 40 * MIN, "auto-send", "claude-opus-4", 60_000 + rnd() * 20_000, 3000, 1.6, { kind: "agent-turn", workspaceId: repairWs[k] }));
     return outRows.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   };
-  const meter = async () => {
+  const meter = async (week = 33) => {
     const month = new Date(NOW).toISOString().slice(0, 7);
     await fs.writeFile(join(smart, `accounts-${month}.jsonl`), JSON.stringify({ accountId: "claude-main", family: "claude", fetchedAt: new Date(NOW - MIN).toISOString(),
-      windows: { five_hour: { pct: 46, resetsAt: new Date(NOW + 2 * H + 10 * MIN).toISOString() }, seven_day: { pct: 33, resetsAt: new Date(NOW + 3 * D).toISOString() } } }) + "\n");
+      windows: { five_hour: { pct: 46, resetsAt: new Date(NOW + 2 * H + 10 * MIN).toISOString() }, seven_day: { pct: week, resetsAt: new Date(NOW + 3 * D).toISOString() } } }) + "\n");
     await fs.writeFile(join(smart, "window-usage.json"), JSON.stringify({ costUsd: 41, since: new Date(NOW - 4.5 * H).toISOString() }));
   };
   // github-usage.json (server/github-usage.ts savedSchema): 24 hours of per-minute rows, budgets, holds, path times.
@@ -156,7 +156,13 @@ async function activityShots({ shoot: shootAny, home, call, seeded, cli, out }) 
       marks: page => [tid(page, "activity-headline"), tid(page, "activity-tiles"), tid(page, "activity-jobs")] },
     failing: { write: async () => { await writeAll({ github: githubFile(true), jobs: jobsFile(true), usage: records() }); await rolledBack(true); }, memory: 780, level: "constrained",
       marks: page => [tid(page, "activity-headline"), tid(page, "activity-now"), tid(page, "activity-github").getByText(/GitHub's limit is used up/), tid(page, "activity-machine").getByText(/Paseo's memory/)] },
-    empty: { write: async () => { await writeAll({}); await rolledBack(false); }, memory: 220, level: "ok", marks: page => [tid(page, "activity-headline"), tid(page, "activity-jobs")] },
+    // An account's weekly limit has held background AI work for three days (server/day-hold.ts); its first check is a minute in.
+    waiting: { write: async () => { await writeAll({ github: githubFile(false), jobs: jobsFile(false), usage: records() }); await meter(91);
+        await fs.writeFile(join(dir, "ai-holds.json"), JSON.stringify({ v: 1, holds: [{ provider: "claude", models: [null], since: NOW - 3 * D, why: "Waiting.", until: new Date(NOW + 3 * D).toISOString(), retry: false, told: true }] })); }, memory: 610, level: "ok",
+      // Left on its default, the role would run on the harness's fixture provider, which no limit holds.
+      ready: async () => { await call("follow.set-agent-setting", { role: "about", entry: kit.SUMMARIES_ON_CLAUDE }); for (let i = 0; i < 240; i++) { if ((await call("follow.plugin-activity", { period: "window" }).catch(() => null))?.attention?.some(a => a.key.startsWith("ai:"))) return; await new Promise(res => setTimeout(res, 500)); } throw new Error("activity: the day-long hold never showed"); },
+      marks: page => [tid(page, "activity-headline"), tid(page, "activity-now")] },
+    empty: { write: async () => { await fs.rm(join(dir, "ai-holds.json"), { force: true }); await writeAll({}); await rolledBack(false); }, memory: 220, level: "ok", marks: page => [tid(page, "activity-headline"), tid(page, "activity-jobs")] },
   };
   const DESK = { width: 1440, height: 1300 }, PANEL = { width: 860, height: 1600 }, PHONE_ = { width: 390, height: 2400 };
   for (const [name, st] of Object.entries(states)) {
@@ -169,6 +175,7 @@ async function activityShots({ shoot: shootAny, home, call, seeded, cli, out }) 
     if (name !== "empty") await meter(); else { await fs.rm(join(smart, "window-usage.json"), { force: true }); }
     await restart(st.write);
     await level(st.level);
+    await st.ready?.();
     // Follow-up's CPU needs two governor samples (5 s apart): wait for a number, so no render reads "measuring".
     for (let i = 0; i < 40; i++) { const m = (await call("follow.plugin-activity", { period: "window" }).catch(() => null))?.cost?.machine; if (m?.cpuPct != null) break; await new Promise(res => setTimeout(res, 500)); }
     for (const theme of ["light", "dark"]) {

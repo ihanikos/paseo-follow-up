@@ -8,11 +8,14 @@ import { testQueryClient } from "./support/query-client";
 import { act, create, createElement, theme } from "./support/render";
 import { appPages } from "../shared/slack-setup/index.mjs";
 import { SLACK_ICON_URL } from "../shared/slack-steps";
+import { until } from "./support/until";
+import { serviceRow } from "./support/service-row";
 import { writeOpen } from "../shared/settings-nav";
 import type { SlackStatus } from "../shared/channel";
 
 const { QueryClientProvider } = await import("@tanstack/react-query");
 const { SlackSettings } = await import("../client/slack-settings");
+const Slack = serviceRow(SlackSettings);
 const { copied, failCopies } = await import("@getpaseo/plugin/client/ui" as string) as { copied: string[]; failCopies: (on: boolean) => void };
 const { opened, rpc } = await import("@getpaseo/plugin/client" as string) as { opened: string[]; rpc: { reply: (name: string) => unknown } };
 
@@ -29,6 +32,7 @@ const KEPT = { app: "kept", bot: "kept" } as const;
 type Node = { type: unknown; props: Record<string, any> };
 async function drawn(s: SlackStatus, compact: boolean, run: (ui: { icon: () => Node[]; words: () => string; press: (label: string, inIcon?: boolean) => Promise<void>; id: (testID: string) => Node[] }) => Promise<void>, reopened = false) {
   if (!reopened) for (const id of ["slack-app-asked", "slack-manifest", "slack-details"]) writeOpen(id, false);
+  writeOpen("brief.slack", true);
   rpc.reply = name => name === "follow.slack-status" ? s : name === "follow.features" ? { features: [{ id: "slack", on: true }] } : {};
   const cache = testQueryClient();
   let r: ReturnType<typeof create> | undefined;
@@ -36,8 +40,9 @@ async function drawn(s: SlackStatus, compact: boolean, run: (ui: { icon: () => N
   const said = (n: unknown): string => typeof n === "string" ? n : Array.isArray(n) ? n.map(said).join("") : n && typeof n === "object" ? said((n as { children?: unknown }).children) : "";
   try {
     cache.setQueryData(["follow-up", "slack-status"], s);
-    await act(async () => { r = create(createElement(QueryClientProvider, { client: cache }, createElement(SlackSettings, { theme, compact }))); });
-    await act(async () => { await Promise.resolve(); });
+    await act(async () => { r = create(createElement(QueryClientProvider, { client: cache }, createElement(Slack, { theme, compact }))); });
+    // The switch's own read: the row draws the line only once it says on.
+    await until(async () => { await act(async () => { await new Promise(res => setImmediate(res)); }); return all(n => n.props.testID === (s.connected ? "slack-connected" : "slack-steps")).length > 0; }, "the line");
     await run({
       icon: () => all(n => n.props.testID === "slack-app-icon"),
       id: testID => all(n => n.props.testID === testID),

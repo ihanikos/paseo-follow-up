@@ -1,5 +1,5 @@
 // --only connect-card: the one card that connects the developer's tools (docs/morning-brief.md#setup-by-conversation), in
-// the Assistant's chat and in Settings → Sources, desktop and phone. Every state comes from the real worker: a stand-in
+// the Assistant's chat and in Settings → Connections, desktop and phone. Every state comes from the real worker: a stand-in
 // Claude Code (`connectorsClaude`) lists what `claude-world.json` says is connected on claude.ai and answers the reads,
 // so Connect is pressed and the row turns green by itself, as it does for a person. No model runs; all names are invented.
 import * as fs from "node:fs/promises";
@@ -97,7 +97,7 @@ async function connectCardShots({ shoot, call, home }) {
       if (vp === PHONE) { await page.setViewportSize(PHONE); await visible(page.getByRole("button", { name: /^Assistant\. / })).click(); }
       await visible(page.getByTestId("follow-up-overseer-panel").getByTestId("follow-up-connect-tools")).waitFor({ timeout: 60_000 });
     },
-    settings: async (page, vp) => { await openSettingsAt(page, "brief", vp); await visible(card(page)).waitFor({ timeout: 60_000 }); },
+    settings: async (page, vp) => { await openSettingsAt(page, "brief", vp); await visible(card(page)).waitFor({ timeout: 60_000 }); const slack = card(page).getByTestId("slack-set-up").filter({ visible: true }); if (await slack.count()) await slack.first().click(); },
   };
   /** One state in both places on both sizes; `check` runs on the open card, `act` once before the first shot. */
   const shots = async (name, check, where = Object.keys(places), opts) => {
@@ -122,7 +122,7 @@ async function connectCardShots({ shoot, call, home }) {
   // No claude.ai account: no Connect that couldn't work. Before anything is connected, so nothing in the chat says otherwise.
   const way = want => until(`the way is ${want}`, async () => (await read()).way === want, { tries: 100, every: 1_500 });
   await world(DB, { apiKey: true }); await way("none");
-  await shots("no-claude", async c => { if (await c.getByRole("button").count()) throw new Error("no-claude: a button shows"); });
+  await shots("no-claude", async c => { if (await c.getByRole("button", { name: /^Connect: / }).count()) throw new Error("no-claude: a button shows"); });
   await world(DB); await way("claude");
 
   // Connect pressed on the card itself, in Settings: the page it opens is claude.ai's, and the row waits.
@@ -137,7 +137,7 @@ async function connectCardShots({ shoot, call, home }) {
     if (opened !== "https://claude.ai/settings/connectors") throw new Error(`Connect opened ${opened}`);
     // Connected over there: nothing is pressed here, and the row turns green.
     await world({ ...DB, ...LINEAR });
-    await visible(card(page)).getByText("Read 23 issues", { exact: true }).waitFor({ timeout: 90_000 });
+    await button(page, "Hide Linear's settings").or(button(page, "Show Linear's settings")).filter({ visible: true }).first().waitFor({ timeout: 90_000 }); // its row under Connected
   }, { noWide: true }); // Linear is connected after it, for good
   // A run of only some shots skips the press above.
   await world({ ...DB, ...LINEAR });
@@ -148,7 +148,7 @@ async function connectCardShots({ shoot, call, home }) {
     await c.getByText("Read 23 issues", { exact: true }).waitFor();
     if (await page.getByTestId("follow-up-overseer-panel").filter({ visible: true }).count()) await visible(page.getByText("Linear connected, read 23 issues", { exact: true })).waitFor();
     if (await page.getByText(/Go on with setup/).filter({ visible: true }).count()) throw new Error("one: the note to the Assistant reads as typed");
-  });
+  }, ["chat"]);
   // The same line in Paseo's own chat.
   await shoot("connect-card-one-paseo-desktop", DESKTOP, "dark", async page => {
     await places.chat(page, DESKTOP);
@@ -181,12 +181,11 @@ async function connectCardShots({ shoot, call, home }) {
   // Something else: another source gets its own row.
   await call("follow.connect-tool", { service: "other" });
   await world({ ...DB, ...LINEAR, ...SLACK, ...NOTION }); await settle("Notion is on", s => s["claude.ai Notion"] === "on");
-  await shots("something-else", async c => { await c.getByText("Notion", { exact: true }).waitFor(); });
+  await shots("something-else", async c => { await c.getByText("Notion", { exact: true }).waitFor(); }, ["chat"]);
 
   await world({ ...DB, ...LINEAR, ...SLACK, ...NOTION, ...CAL }); await settle("the calendar is found", s => s.calendar === "found");
   await call("follow.connect-tool", { service: "calendar" }); await settle("the calendar is on", s => s.calendar === "on");
   await shots("all", async c => { await c.getByText("Linear, Slack and your calendar are connected", { exact: true }).waitFor(); }, ["chat"]);
-  // Settings then has one line, and the card behind Connect another.
-  await shots("folded", async c => { await button(c, "Connect another").waitFor(); if (await c.getByText("Read 23 issues").count()) throw new Error("folded: the rows show"); }, ["settings"]);
-  await shots("another", async c => { await button(c, "Connect another").click(); }, ["settings"]);
+  // Settings then offers none of the three, and another one under Another source.
+  await shots("another", async (c, page) => { if (await button(c, "Connect: Linear").count()) throw new Error("another: Linear is offered again"); await button(c, "Show Another source's settings").click(); await button(c, "Connect: Something else").waitFor(); }, ["settings"]);
 }

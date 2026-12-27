@@ -202,19 +202,23 @@ test("without Claude there is no Connect and no claude.ai line; nothing to say d
   await draw({ way: null, looking: false, rows: [] }, async r => assert.equal(r.toJSON(), null));
 });
 
-test("Settings: once all three are connected the card is one line with a way to add another; the chat keeps the whole card", async () => {
+test("Settings: only what isn't connected is offered, each once; the chat keeps the whole card", async () => {
+  const { ConnectRows } = await import("../client/connect-tools");
   const on = (["linear", "slack", "calendar"] as const).map(s => row(s, "on", { server: s, line: "Read 4 things" }));
   const all: Parameters<typeof draw>[0] = { way: "claude", looking: false, rows: [...on, row("other", "off")] };
-  const press = async (r: Rendered, label: string) => { const b = r.root.findAll(n => typeof n.type === "string" && n.props.accessibilityLabel === label && typeof n.props.onPress === "function")[0]; assert.ok(b, label); await act(async () => { b.props.onPress(); }); };
-  await draw(all, async r => {
-    assert.equal(words(r).split("\n").filter(w => /\w/.test(w)).join(" | "), "Linear, Slack and your calendar are connected | Connect another");
-    await press(r, "Connect another"); assert.match(words(r), /Read 4 things[\s\S]*Something else/);
-    await press(r, "Show less"); assert.doesNotMatch(words(r), /Something else/);
-  }, { foldWhenDone: true });
+  const said = (r: Rendered) => words(r).split("\n").filter(w => /\w/.test(w)).join(" | ");
+  const rows = (view: Parameters<typeof draw>[0], props: object, use: (r: Rendered) => void) => draw(view, async r => use(r), { frame: (x: unknown) => x, ...props }, ConnectRows);
+  await rows(all, {}, r => assert.equal(r.toJSON(), null, "all three are in the page's own list"));
+  await rows(all, { only: "slack" }, r => assert.equal(r.toJSON(), null));
+  await rows(all, { only: "other" }, r => assert.match(said(r), /^Something else \| Jira.* \| Connect \| Connect opens claude\.ai/, "Another source, and who it works for"));
+  const missing = { ...all, rows: [row("linear", "off"), row("slack", "off"), on[2]!, row("other", "waiting")] };
+  await rows(missing, {}, r => { assert.match(said(r), /^Linear \|.*Connect \| Connect opens claude\.ai/); assert.doesNotMatch(said(r), /Slack \||Something else|Google Calendar/); });
+  await rows(missing, { only: "slack" }, r => { assert.match(said(r), /^Slack \|/); assert.doesNotMatch(said(r), /opens claude\.ai/, "said once"); });
+  await rows(missing, { only: "other" }, r => { assert.match(said(r), /It shows up here by itself/); assert.doesNotMatch(said(r), /opens claude\.ai\. What/); });
+  // A server the page lists already (switched off there) isn't offered a second time.
+  await rows({ ...all, rows: [row("linear", "found", { server: "acme-linear" }), on[1]!, on[2]!, row("other", "off")] }, { listed: new Set(["acme-linear"]) }, r => assert.equal(r.toJSON(), null));
+  await rows({ ...all, way: "none", rows: [row("linear", "off", { by: null }), row("slack", "off", { by: null }), row("calendar", "off", { by: null })] }, { only: "other" }, r => assert.match(said(r), /run claude, then \/login/, "no way to connect: it says what to do"));
   await draw(all, async r => assert.match(words(r), /Something else/, "the chat"));
-  await draw({ ...all, rows: [...on, row("other", "waiting")] }, async r => assert.match(words(r), /It shows up here by itself/, "one on its way keeps it open"), { foldWhenDone: true });
-  await draw({ ...all, rows: [on[0]!, row("slack", "off"), on[2]!, row("other", "off")] }, async r => assert.match(words(r), /Connect Slack/, "something is missing"), { foldWhenDone: true });
-  await draw({ ...all, way: "proxy", rows: on }, async r => assert.equal(r.toJSON(), null, "nothing to add from here"), { foldWhenDone: true });
 });
 
 test("the Assistant is told by Follow-up, not in the developer's words, and every chat draws it as a quiet line", async () => {

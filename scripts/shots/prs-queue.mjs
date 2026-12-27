@@ -73,12 +73,7 @@ async function prsQueueShots({ shoot: shootAny, call }) {
       await page.setViewportSize(vp);
       await openSettingsAt(page, "reviewers", vp);
       const line = page.getByText(/Graphite, label merge-queue/).filter({ visible: true }).first();
-      // Shipping PRs → Repositories folds when there are more than six.
-      if (!await line.waitFor({ timeout: 8_000 }).then(() => true, () => false)) {
-        const fold = visible(page.getByText("Repositories", { exact: true }));
-        await fold.scrollIntoViewIfNeeded(); await fold.click();
-        await line.waitFor({ timeout: 30_000 });
-      }
+      await line.waitFor({ timeout: 30_000 });
       await line.evaluate(el => el.scrollIntoView({ block: "center" }));
       await page.waitForTimeout(500);
       // A repository with no queue found and none set draws no Merge queue line (invariant 491).
@@ -90,13 +85,9 @@ async function prsQueueShots({ shoot: shootAny, call }) {
       await page.setViewportSize(vp);
       await openSettingsAt(page, "reviewers", vp);
       const repo = page.getByText("example/web", { exact: true }).filter({ visible: true }).first();
-      if (!await repo.waitFor({ timeout: 8_000 }).then(() => true, () => false)) {
-        const fold = visible(page.getByText("Repositories", { exact: true }));
-        await fold.scrollIntoViewIfNeeded(); await fold.click();
-        await repo.waitFor({ timeout: 30_000 });
-      }
+      await kit.addSettingsRepo(page, /^Another repository that ships differently$/, "example/web"); await repo.waitFor({ timeout: 30_000 });
       await repo.evaluate(el => el.scrollIntoView({ block: "center" }));
-      // example/web is the last repository row, so its workflow select is the last "By the rule" trigger.
+      // example/web was just added, so its workflow select is the last "By the rule" trigger.
       await page.getByText(/^By the rule · /).filter({ visible: true }).last().click();
       const item = page.getByText("Set merge queue…").filter({ visible: true }).first();
       await item.waitFor({ timeout: 15_000 });

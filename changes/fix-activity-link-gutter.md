@@ -1,0 +1,1 @@
+- The link to all of Follow-up's activity, under a workspace's Activity card, no longer touches the card's edge.

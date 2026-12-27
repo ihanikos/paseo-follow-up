@@ -933,7 +933,7 @@ function OffPage({ theme, compact, noun, onSettings }: { theme: Theme; compact: 
   const c = theme.colors; const t = text(c, compact);
   return <View style={{ padding: compact ? 16 : 20, gap: 10, alignItems: "flex-start" }}>
     <Text style={t.title}>{`${noun.Many} is off`}</Text>
-    <Text style={[t.body, { color: c.foregroundMuted, maxWidth: 440 }]}>{`Turn it on in Settings → Following to see every open ${noun.short} you're on here. While it's off Follow-up reads nothing for it.`}</Text>
+    <Text style={[t.body, { color: c.foregroundMuted, maxWidth: 440 }]}>{`Turn it on in Settings → Agents to see every open ${noun.short} you're on here. While it's off Follow-up reads nothing for it.`}</Text>
     {onSettings && <Button theme={theme} compact={compact} kind="secondary" icon="Settings" title="Open settings" onPress={onSettings} />}
   </View>;
 }

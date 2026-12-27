@@ -51,7 +51,7 @@ export type BriefSourcesDeps = {
 const oneLine = (e: unknown) => String((e as Error)?.message ?? e).split("\n")[0].replace(/\s+/g, " ").slice(0, 200);
 
 /**
- * Settings → Morning brief's Sources (docs/morning-brief.md#sources): what the host has (mcpproxy, or the developer's
+ * Settings → Connections's Sources (docs/morning-brief.md#sources): what the host has (mcpproxy, or the developer's
  * agent CLI: sources-need-no-proxy), which recipe each server matches, the developer's switches and each source's
  * health. The host is asked when Settings opens (`view({check})`), on Check sources again, and once on a workday
  * morning with the sweep (`tick`); never on its own timer. The RPCs answer at once from what's known: a check or a
@@ -62,7 +62,7 @@ export class BriefSources {
   private upstreamList: Upstream[] | null = null;
   /** When the host last listed its servers (the check that set `upstreamList`). */
   private listedAt: string | null = null;
-  /** When a held listing last asked for room without listing. */
+  /** When a listing last asked for room, by listing or without. Never by only looking (Settings opening). */
   private listAskedAt = "";
   private checking: Promise<void> | null = null;
   private checkingList: ListScope = "none";
@@ -105,6 +105,7 @@ export class BriefSources {
         this.lastError = this.d.tools.host() === "agent" ? `Couldn't list your MCP servers: ${oneLine(e)}` : `mcpproxy couldn't list its servers: ${oneLine(e)}`;
         this.d.log?.(`[follow-up] morning brief: ${this.lastError}`);
       }
+      if (list !== "none") this.listAskedAt = new Date(this.now()).toISOString();
       await this.d.store.mutate(f => { f.sources.checkedAt = new Date(this.now()).toISOString(); });
     })().finally(() => { if (this.checking === run) this.checking = null; this.d.onChange?.(); });
     return this.checking = run;
@@ -274,14 +275,18 @@ export class BriefSources {
   /** A listing that waited for room, of a server that's on, has some now. While it has none, no server list is read. */
   private async listingDue(): Promise<boolean> {
     const f = (await this.d.store.read()).sources;
-    const asked = [f.checkedAt ?? "", this.listAskedAt].sort().at(-1);
-    if (!(this.upstreamList ?? []).some(u => !!u.heldUntil && f.on[sourceId(u.name)] === true && askAgainAt(u.heldUntil, asked) <= this.now())) return false;
+    if (!(this.upstreamList ?? []).some(u => !!u.heldUntil && f.on[sourceId(u.name)] === true && askAgainAt(u.heldUntil, this.listAskedAt) <= this.now())) return false;
     const hold = await this.d.tools.listingHold();
     if (!hold) return true;
     this.listAskedAt = new Date(this.now()).toISOString();
     this.upstreamList = this.upstreamList!.map(u => u.heldUntil ? { ...u, heldUntil: hold.until, heldRetry: !!hold.retry, summary: hold.why } : u);
     return false;
   }
+
+  /** The servers no recipe reads that are on: each is asked with the model. */
+  private asked(file: { sources: { on: Record<string, boolean> } }) { return (this.d.tools.cached()?.matched ?? []).filter(m => !m.recipe && m.readTools > 0 && file.sources.on[sourceId(m.server)] === true); }
+  /** Whether the morning asks any source at all. */
+  async asks(): Promise<boolean> { return this.asked(await this.d.store.read()).length > 0; }
 
   /** The morning's asks: each Ask source that's on, once a workday after the sweep time, one at a time. */
   private async morningAsks(dayStart: number): Promise<void> {
@@ -290,8 +295,7 @@ export class BriefSources {
     // morning's sweep time. No upstream list yet: unknown is not off, so it counts.
     const file0 = await this.d.store.read();
     const upstreamOk = (server: string) => !this.upstreamList || upstreamHealth(this.upstreamList.find(u => u.name === server)).health === "ok";
-    const due = (this.d.tools.cached()?.matched ?? []).some(m => !m.recipe && m.readTools > 0 && file0.sources.on[sourceId(m.server)] === true && upstreamOk(m.server)
-      && this.askDue(file0.sources.asked[sourceId(m.server)], dayStart));
+    const due = this.asked(file0).some(m => upstreamOk(m.server) && this.askDue(file0.sources.asked[sourceId(m.server)], dayStart));
     if (!due || !this.d.ask) return;
     return this.asking ??= (async () => {
       const rows = (await this.rows()).filter(r => r.kind === "ask" && r.on && r.server && upstreamOk(r.server));

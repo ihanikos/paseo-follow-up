@@ -82,6 +82,7 @@ test("Settings says why Wait isn't attached on a 0.16 host", () => {
   const off = waitStatus(false, null, true);
   assert.equal(off.host, true, "switched off on 0.16: the card still says Paseo runs the jobs");
   assert.deepEqual(waitSwitchCopy(off), { title: WAIT_HOST_TITLE, hint: WAIT_HOST_HINT }, "and keeps the 0.16 switch copy");
+  assert.match(WAIT_HOST_HINT, /told to run long commands in the background/, "the hint is a sentence without its title");
   for (const copy of [WAIT_HOST_NOTE, WAIT_HOST_TITLE, WAIT_HOST_HINT]) assert.doesNotMatch(copy, /\bWait\b|wait_/, copy);
 });
 

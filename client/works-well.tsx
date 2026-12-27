@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { Image, Platform, View } from "react-native";
 import { useRoutedRpc as useRpc } from "./fleet";
-import { Icon, SettingsSection, copyText, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { installRecommendedRpc, worksWellRpc } from "../shared/contracts";
 import { recommendedById, worksWellCards, worksWellLine, worksWellPolls, type WorksWellPlugin, type WorksWellView } from "../shared/works-well";
@@ -11,10 +11,11 @@ import { openLink } from "./open-link";
 import { SkeletonText, Spinner, skeletonColor } from "./motion";
 import { Text } from "./text";
 import { raised } from "./theme";
+import { OpenRow, Row, RowsCard, SubBody } from "./settings-rows";
 
 /**
- * Works well with (`works-well-with-is-optional`, shared/works-well.ts): one list, the same on setup's last step and in
- * Settings → General. A card per recommended plugin that isn't installed: its icon and name, what it adds with
+ * Works well with (`works-well-with-is-optional`, shared/works-well.ts): the list on setup's last step, and the rows in
+ * Settings → Connections. A row per recommended plugin that isn't installed: its icon and name, what it adds with
  * Follow-up, its state, and Install (Paseo's own plugin install) or the command. A plugin already installed when the
  * list opened never shows; one installed from here reads Installed until the page closes.
  *
@@ -45,51 +46,23 @@ function useInstalledHere(view: WorksWellView | undefined): Set<string> {
   return seen.current;
 }
 
-function PluginCard({ theme, compact, plugin, canInstall, first, busy, onInstall }: { theme: Theme; compact: boolean; plugin: WorksWellPlugin; canInstall: boolean; first: boolean; busy: boolean; onInstall: () => void }) {
-  const c = theme.colors; const t = text(c, compact); const tr = useText(); const toast = useToast();
-  const info = recommendedById(plugin.id);
-  const line = worksWellLine(plugin, tr);
-  const color = line?.tone === "success" ? c.statusSuccess : line?.tone === "warning" ? c.statusWarning : c.foregroundMuted;
-  const spinning = plugin.state === "installing";
-  const copy = (command: string) => { void copyText(command).then(() => toast.show(tr("onboarding.worksWell.copied"), { variant: "success" }), () => toast.error(tr("onboarding.worksWell.copyFailed"))); };
-  return <View style={{ flexDirection: "row", gap: 12, paddingHorizontal: compact ? 14 : 16, paddingVertical: 14, borderTopWidth: first ? 0 : 1, borderTopColor: c.border }}>
-    <View style={{ width: 36, height: 36, borderRadius: 8, overflow: "hidden", alignItems: "center", justifyContent: "center", backgroundColor: c.surface2 }}>
-      {info && <Icon name={info.icon} size={18} color={c.foregroundMuted} />}
-      {info && <Image accessibilityIgnoresInvertColors source={{ uri: info.image }} style={{ position: "absolute", width: 36, height: 36 }} />}
-    </View>
-    <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
-      <View style={{ gap: 2 }}>
-        <Text style={t.label}>{plugin.name}{info?.by ? <Text style={t.meta}>{`  ${tr("onboarding.worksWell.by", { name: info.by })}`}</Text> : null}</Text>
-        <Text style={t.meta}>{info ? tr(info.lineKey) : plugin.line}</Text>
-      </View>
-      {line && <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        {spinning ? <Spinner color={c.foregroundMuted} size={14} /> : <Icon name={line.tone === "success" ? "CircleCheck" : line.tone === "warning" ? "CircleAlert" : "CircleDashed"} size={14} color={color} />}
-        <Text style={[t.meta, { flex: 1, color: line.tone === "success" ? c.foreground : t.meta.color }]}>{line.text}</Text>
-      </View>}
-      {plugin.state === "absent" && info && (canInstall
-        ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-            <Button theme={theme} compact={compact} kind="secondary" icon="Download" title={tr("onboarding.worksWell.install")} loading={busy}
-              accessibilityLabel={`${tr("onboarding.worksWell.install")} ${plugin.name}`} accessibilityHint={tr("onboarding.worksWell.installHint", { name: plugin.name })} onPress={onInstall} />
-            <Button theme={theme} compact={compact} kind="ghost" icon="ExternalLink" title={tr("onboarding.worksWell.source")} accessibilityLabel={tr("onboarding.worksWell.sourceLabel", { name: plugin.name })}
-              onPress={() => { void openLink(info.url).catch(() => undefined); }} />
-        </View>
-        : <View style={{ gap: 4 }}>
-          <Text style={t.meta}>{tr("onboarding.worksWell.runCommand")}</Text>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", maxWidth: "100%", paddingLeft: 10, borderRadius: 6, backgroundColor: c.surface2 }}>
-            <Text selectable numberOfLines={1} style={{ flexShrink: 1, color: c.foreground, fontSize: 12, lineHeight: 17, fontFamily: mono }}>{info.command}</Text>
-            <IconButton theme={theme} compact={compact} icon="Copy" label={tr("onboarding.worksWell.copy", { command: info.command })} onPress={() => copy(info.command)} />
-          </View>
-        </View>)}
+/** Where this Paseo can't install for Follow-up: the command, with Copy. */
+export function InstallCommand({ theme, compact, command }: { theme: Theme; compact: boolean; command: string }) {
+  const c = theme.colors; const tr = useText(); const toast = useToast();
+  const copy = () => { void copyText(command).then(() => toast.show(tr("onboarding.worksWell.copied"), { variant: "success" }), () => toast.error(tr("onboarding.worksWell.copyFailed"))); };
+  return <View style={{ gap: 4 }}>
+    <Text style={text(c, compact).meta}>{tr("onboarding.worksWell.runCommand")}</Text>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", maxWidth: "100%", paddingLeft: 10, borderRadius: 6, backgroundColor: c.surface2 }}>
+      <Text selectable numberOfLines={1} style={{ flexShrink: 1, color: c.foreground, fontSize: 12, lineHeight: 17, fontFamily: mono }}>{command}</Text>
+      <IconButton theme={theme} compact={compact} icon="Copy" label={tr("onboarding.worksWell.copy", { command })} onPress={copy} />
     </View>
   </View>;
 }
 
-/** The list: one card per plugin to show, framed like setup's other panels. Draws nothing once there is none. */
+/** Setup's list: a row per plugin to show, framed like its other panels. Draws nothing once there is none. */
 export function WorksWellList({ theme, compact }: { theme: Theme; compact: boolean }) {
-  const c = theme.colors; const t = text(c, compact); const tr = useText(); const toast = useToast();
-  const state = useWorksWell(); const cache = useQueryClient();
-  const act = useRpc(installRecommendedRpc);
-  const install = useMutation({ mutationFn: (pluginId: string) => act({ pluginId: pluginId as never }), onSuccess: v => cache.setQueryData(worksWellKey, v), onError: e => toast.error(errorText(e)) });
+  const c = theme.colors; const t = text(c, compact); const tr = useText();
+  const state = useWorksWell();
   const here = useInstalledHere(state.data);
   const cards = worksWellCards(state.data, here);
   if (state.isPending) return <View style={{ ...raised(c), borderRadius: 10, backgroundColor: c.surface1, padding: 16 }}>
@@ -97,19 +70,25 @@ export function WorksWellList({ theme, compact }: { theme: Theme; compact: boole
   </View>;
   if (state.error) return <Text accessibilityRole="alert" style={[t.meta, { color: c.statusDanger }]}>{errorText(state.error)}</Text>;
   if (!cards.length) return null;
-  return <View style={{ ...raised(c), borderRadius: 10, backgroundColor: c.surface1, overflow: "hidden" }}>
-    {cards.map((p, i) => <PluginCard key={p.id} theme={theme} compact={compact} plugin={p} canInstall={!!state.data?.canInstall} first={i === 0}
-      busy={install.isPending && install.variables === p.id} onInstall={() => install.mutate(p.id)} />)}
-  </View>;
+  return <RowsCard theme={theme}><WorksWellRows theme={theme} compact={compact} only={cards} /></RowsCard>;
 }
 
-/** Settings → General's section: the same list, gone once every plugin was installed before Settings opened. */
-export function WorksWellSection({ theme, compact }: { theme: Theme; compact: boolean }) {
-  const tr = useText();
-  const state = useWorksWell();
-  const here = useInstalledHere(state.data);
-  if (state.data && !worksWellCards(state.data, here).length) return null;
-  return <SettingsSection title={tr("onboarding.worksWell.title")} info={tr("onboarding.worksWell.lead")}>
-    <WorksWellList theme={theme} compact={compact} />
-  </SettingsSection>;
+/** A row each, Install on it; one that is there already says so. `only`: setup's, without those. */
+export function WorksWellRows({ theme, compact, only }: { theme: Theme; compact: boolean; only?: readonly WorksWellPlugin[] }) {
+  const c = theme.colors; const tr = useText(); const toast = useToast();
+  const state = useWorksWell(); const cache = useQueryClient();
+  const act = useRpc(installRecommendedRpc);
+  const install = useMutation({ mutationFn: (pluginId: string) => act({ pluginId: pluginId as never }), onSuccess: v => cache.setQueryData(worksWellKey, v), onError: e => toast.error(errorText(e)) });
+  const look = { theme, compact };
+  return <>{(only ?? state.data?.plugins)?.map(p => {
+    const info = recommendedById(p.id), said = worksWellLine(p, tr), busy = p.state === "installing" || install.isPending && install.variables === p.id;
+    const head = { ...look, title: p.name, mark: <>
+      <Icon name={info?.icon ?? "Puzzle"} size={15} color={c.foreground} />
+      {info && <Image accessibilityIgnoresInvertColors source={{ uri: info.image }} style={{ position: "absolute", width: 28, height: 28, borderRadius: 7 }} />}
+    </>, line: said?.text ?? (info ? [tr(info.lineKey), info.by && tr("onboarding.worksWell.by", { name: info.by })].filter(Boolean).join(" · ") : p.line), tone: said?.tone === "success" ? "ok" as const : said?.tone === "warning" ? "warn" as const : null };
+    if (p.state !== "absent" || !info) return <Row key={p.id} {...head} controls={busy && <Spinner color={c.foregroundMuted} size={14} />} />;
+    const source = <Button {...look} kind="ghost" icon="ExternalLink" title={tr("onboarding.worksWell.source")} accessibilityLabel={tr("onboarding.worksWell.sourceLabel", { name: p.name })} onPress={() => { void openLink(info.url).catch(() => undefined); }} />;
+    return state.data!.canInstall ? <Row key={p.id} {...head} wide controls={<>{source}<Button {...look} icon="Download" title={tr("onboarding.worksWell.install")} loading={busy} accessibilityLabel={`${tr("onboarding.worksWell.install")} ${p.name}`} accessibilityHint={tr("onboarding.worksWell.installHint", { name: p.name })} onPress={() => install.mutate(p.id)} /></>} />
+      : <OpenRow key={p.id} id={`brief.plugin:${p.id}`} {...head}><SubBody {...look}><InstallCommand {...look} command={info.command} />{source}</SubBody></OpenRow>;
+  })}</>;
 }

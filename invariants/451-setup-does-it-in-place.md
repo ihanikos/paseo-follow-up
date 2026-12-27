@@ -2,7 +2,7 @@
    linking to Settings: after Choose, In your sidebar (`SidebarSetup` in `client/sidebar-rows.tsx`: the sidebar picture
    with a switch per Follow-up row, Paseo's reorder line, and on a Paseo with sidebar views the place to make Follow-up
    the whole sidebar) and Send to Paseo (what it is, why, and what it installs, then `SendToPaseoCard`, each state
-   saying what's next through `sendToPaseoNext`). Both are the components Settings → Chats & display renders, defined
+   saying what's next through `sendToPaseoNext`). Both are the components Settings → Display renders, defined
    once; setup never copies them. The steps count 1 of 4 to 4 of 4 (1 of 5 while Works well with, invariant 917, has a
    plugin to show), each saves as it changes, and moving on from Send to Paseo without it installs nothing and says so
    (`SEND_SKIP_LINE`). Done's More you can turn on keeps Dispatch, the

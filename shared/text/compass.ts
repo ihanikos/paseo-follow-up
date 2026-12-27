@@ -5,7 +5,7 @@ export default texts(() => ({
   compass: {
     endpoint: {
       title: ["MCP endpoint",
-        "Fold title in Settings → Sources → Connections for one MCP server address Follow-up reads its sources from first. Keep MCP as is."],
+        "Fold title in Settings → Connections → Another source for one MCP server address Follow-up reads its sources from first. Keep MCP as is."],
       off: ["Not set. Sources are read through your MCP servers as usual.",
         "Line under the MCP endpoint fold when no endpoint is set."],
       readsThrough_one: ["Reads go through the endpoint · {{count}} read since Follow-up started",

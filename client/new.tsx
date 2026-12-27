@@ -26,7 +26,7 @@ import {
   ambiguousNote,
 } from "../shared/new-view";
 import { followDispatch, isFollowed } from "./dispatch-toast";
-import { bottomInset, errorText, useNow } from "./kit";
+import { bottomInset, errorText, useNow, useTopInset } from "./kit";
 import { ActionRow, Choices, focusRing } from "./action-row";
 import { inPickSearch } from "../shared/pick-list";
 import { AfterDelay, Skeleton, Spinner, skeletonColor } from "./motion";
@@ -447,7 +447,7 @@ function SourcesPane({ sources, rows, selected, query, setQuery, onRow, onRefres
           <Text style={{ color: c.foreground, fontSize: 13 }}>Start from a link or your words: paste a GitHub issue or PR link, or describe the task.</Text>
           {/* New's Linear line opens setup: the Overseer connects Linear (setup by conversation). */}
           {onSetup ? <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>Connect Linear to see your issues here. <Text accessibilityRole="link" onPress={onSetup} style={{ color: c.foreground, textDecorationLine: "underline" }}>Set it up with the Assistant</Text></Text>
-            : <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>Connect Linear to see your issues here: add it in Claude Code (or claude.ai's connectors), then turn it on in Settings → Sources.</Text>}
+            : <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>Connect Linear to see your issues here: add it in Claude Code (or claude.ai's connectors), then turn it on in Settings → Connections.</Text>}
         </View>}
         {!!empty && <Text style={{ color: c.foreground, fontSize: 13, paddingHorizontal: compact ? 16 : 12, paddingTop: 4, paddingBottom: 8 }}>{empty}</Text>}
         {rows.map((row, i) => <View key={row.id} style={compact && i ? { borderTopWidth: 1, borderTopColor: c.border, marginHorizontal: 16 } : undefined}>
@@ -810,12 +810,13 @@ export function NewDialog({ request, theme, layout, navigation, onClose, openSet
 export function NewHost({ theme, layout, navigation, openSettings, fleet = null }: { theme: Theme; layout: PluginHostProps["layout"]; navigation?: { openWorkspace(i: { workspaceId: string; serverId?: string }): void }; openSettings?: () => void; fleet?: FleetSources | null }) {
   const { request, probe: anchor } = slot.useHost();
   const win = useWindowDimensions();
+  const inset = useTopInset();
   if (!request) return anchor;
   const c = theme.colors;
   const dialog = <NewDialog key={request.token} request={request} theme={theme} layout={layout} navigation={navigation} fleet={fleet} onClose={closeNew} openSettings={openSettings && (() => { closeNew(); openSettings(); })} />;
   if (layout.compact) return <>{anchor}<View role="dialog" aria-modal aria-label={NEW_NAME} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, zIndex: 50, backgroundColor: c.surface0 }}>{dialog}</View></>;
-  const width = Math.min(1060, win.width - 64), height = Math.min(796, win.height - 64);
-  return <>{anchor}<FullWindow onClose={closeNew}><View role="dialog" aria-modal aria-label={NEW_NAME} style={{ ...FILL, alignItems: "center", justifyContent: "center" }}>
+  const width = Math.min(1060, win.width - 64), height = Math.min(796, win.height - inset - 64);
+  return <>{anchor}<FullWindow onClose={closeNew}><View role="dialog" aria-modal aria-label={NEW_NAME} style={{ ...FILL, paddingTop: inset, alignItems: "center", justifyContent: "center" }}>
     <Pressable accessible={false} focusable={false} importantForAccessibility="no" onPress={closeNew} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.42)" }} />
     <View style={{ width, height, borderRadius: 12, overflow: "hidden", backgroundColor: c.surface0, borderWidth: 1, borderColor: c.border, boxShadow: "0px 24px 64px rgba(0,0,0,0.28)" } as ViewStyle}>{dialog}</View>
   </View></FullWindow></>;

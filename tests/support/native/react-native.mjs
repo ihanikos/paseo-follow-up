@@ -55,6 +55,8 @@ export const PanResponder = { create: () => ({ panHandlers: {} }) };
 const sub = { remove() {} };
 export const AccessibilityInfo = { isReduceMotionEnabled: async () => false, isScreenReaderEnabled: async () => false, addEventListener: () => sub, announceForAccessibility() {} };
 export const Keyboard = { addListener: () => sub, dismiss() {}, isVisible: () => false, metrics: () => undefined };
+// Android's status bar height, a constant the phone measures at start; a test sets its own.
+export const StatusBar = Object.assign(() => null, { currentHeight: 24 });
 export const AppState = { currentState: "active", addEventListener: () => sub };
 export const AppRegistry = { registerComponent() {} };
 // The system font size (Android Settings → Display → Font size): a test sets globalThis.__nativeFontScale.

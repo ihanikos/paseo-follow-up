@@ -234,7 +234,7 @@ function OffLine({ theme, compact, f, words, period }: { theme: Theme; compact: 
 
 /**
  * The feature's own on/off: the feature registry's switch (`follow.set-feature`, the one Settings shows), or Auto-send's
- * default for newly tracked workspaces (Settings → Following → Auto-send).
+ * default for newly tracked workspaces (Settings → Agents → Send fixes to agents).
  */
 function FeatureSwitch({ theme, compact, f, period }: { theme: Theme; compact: boolean; f: FeatureLine; period: UsagePeriod }) {
   const tr = useText();

@@ -1,0 +1,1 @@
+- When the GitHub CLI can't hand over its login, Settings, Connections and setup now say so and what to do: unlock the computer's keyring, or what helps when Paseo runs without access to it.

@@ -38,6 +38,8 @@ export type PrReviewsDeps = {
   dir: string;
   now?: () => number;
   graphql: (repo: string, query: string, variables: Record<string, string>) => Promise<Node>;
+  /** Decides whose the review is before it is read to be sent: a review someone started on GitHub is seen only by them (invariant 394). */
+  settle?: (repo: string) => Promise<unknown>;
   /** The description the pane last read (no request); null when none is kept. */
   kept?: (key: string) => { body: string; pending: PendingReview | null } | null;
   /** The repository's Review comments setting (invariant 245): an agent's review runs only under "reply". */
@@ -127,7 +129,7 @@ export class PrReviews {
     const repo = parsePrKey(key)?.repo ?? "";
     const mode = this.d.reviewComments?.(repo) ?? "reply";
     return mode === "reply" ? null
-      : `Review comments for ${repo} are left to people (Settings → Pull requests → Shipping PRs → Review comments: ${mode === "fix" ? "Fix only" : "Off"}), so an agent doesn't write or send a review there.`;
+      : `Review comments for ${repo} are left to people (Settings → Pull requests → How they ship → Review comments: ${mode === "fix" ? "Fix only" : "Off"}), so an agent doesn't write or send a review there.`;
   }
   private async read(key: string): Promise<PrForReview> {
     const ref = parsePrKey(key);
@@ -246,6 +248,8 @@ export class PrReviews {
   }
 
   private async submit(a: ReviewAct, draft: ReviewDraft, all: ReviewDrafts): Promise<ReviewResult> {
+    const at = parsePrKey(a.key)!.repo;
+    if (forgeOf(at) !== "gitlab") await withGithub({ path: "pr-actions" }, () => this.d.settle?.(at));
     const pr = await this.read(a.key);
     const event: ReviewEvent = a.event ?? "comment";
     const summary = a.summary ?? draft.summary;

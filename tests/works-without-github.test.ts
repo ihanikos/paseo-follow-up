@@ -5,7 +5,7 @@ import { testStore, rm, tempDir } from "./support/store-temp-dir";
 import { clock, pr, snapshot, workspace } from "./fixtures";
 import { GithubSetup, LOOK_MS } from "../server/github-setup";
 import { Github } from "../server/github";
-import { httpApi } from "../server/github-api";
+import { GithubAuthError, httpApi, noTokenSays } from "../server/github-api";
 import { Engine, type Gateway, type Runtime } from "../server/engine";
 import { Store } from "../server/store";
 import { stateSchema } from "../shared/model";
@@ -140,6 +140,40 @@ test("works-without-github: a gh that never answers is unknown, not signed out",
   assert.deepEqual(await hung.current(), { on: true, explicit: false });
   const refused = new GithubSetup({ env: { PATH: "/fake/bin", HOME: "/fake/home", FOLLOW_UP_GH_BIN: "" }, stat: p => p === "/usr/bin/gh" ? GH : null, run: async () => { throw Object.assign(new Error("not logged in"), { code: 4 }); } });
   assert.deepEqual(await refused.current(), { on: false, off: "signed-out" });
+});
+
+test("works-without-github: a login gh can't reach is not signed out; a real sign-out is", async () => {
+  // 2026-12-26: without the session bus, or with a keyring that fails at once, gh says "no oauth token found", the words it
+  // has for nobody signed in. Its hosts.yml still names the account (gh 2.100.0, tried with a real keyring).
+  const HOSTS = "/fake/home/.config/gh/hosts.yml", IN = "github.com:\n    git_protocol: ssh\n    users:\n        alice:\n    user: alice\n";
+  let text = IN, token = "", now = clock, size = 1; const spawns: string[] = [];
+  const setup = new GithubSetup({ env: { PATH: "/fake/bin", HOME: "/fake/home", FOLLOW_UP_GH_BIN: "" }, now: () => now,
+    stat: p => p === "/usr/bin/gh" ? GH : p === HOSTS ? { mtimeMs: size, size, isFile: true } : null, read: p => p === HOSTS ? text : "",
+    run: async (_bin, args) => { spawns.push(args.join(" ")); if (token) return token; throw Object.assign(new Error("no oauth token found for github.com"), { code: 1 }); } });
+  const settled = async () => { await new Promise(r => setImmediate(r)); return setup.current(); };
+  assert.deepEqual(await setup.current(), { on: true, explicit: false });
+  // Every read finds no token and asks the setup to look again: not more often than a look while GitHub is off.
+  for (let i = 0; i < 20; i++) { setup.invalidate(); await settled(); }
+  assert.equal(spawns.length, 1, "nothing changed: gh is not asked again at once");
+  now += LOOK_MS; setup.invalidate(); await settled();
+  assert.equal(spawns.length, 2);
+  // Signed out: gh wrote its file, so the next read's look sees it at once.
+  text = "{}\n"; size++; setup.invalidate();
+  assert.deepEqual(await settled(), { on: false, off: "signed-out" });
+  for (const none of ["", "github.example.com:\n    user: alice\n", "github.com:\n    git_protocol: ssh\ngithub.example.com:\n    user: alice\n", "github.com:\n    user: \"\"\n"]) {
+    text = none; assert.deepEqual(await setup.check(), { on: false, off: "signed-out" }, JSON.stringify(none));
+  }
+  text = "github.com:\n    oauth_token: \"\"\n    user: 'alice'\n"; assert.equal((await setup.check()).on, true, "an older gh's file");
+  // A login that worked before: a token once more is just on.
+  token = "gho_fixture"; assert.equal((await setup.check()).on, true);
+});
+
+test("works-without-github: a PR read without a token says whose turn it is, not that GitHub refused", async () => {
+  const one = [pr({ key: "acme/app#1", repo: "acme/app", number: 1, snapshot: null })];
+  const said = async (error: Error) => { const fail = async () => { throw error; }; return (await new Github(undefined, undefined, undefined, { graphql: fail, rest: fail }, () => clock).observe(one)).get("acme/app#1")?.error; };
+  assert.match(String(await said(new GithubAuthError("No GitHub token", true))), /didn't hand over its login.*keyring/);
+  assert.match(noTokenSays(true), /unlock the computer's keyring/); assert.doesNotMatch(noTokenSays(false), /unlock/, "Paseo can't reach it: unlocking doesn't help");
+  assert.match(String(await said(new GithubAuthError("GitHub refused the token (HTTP 401)"))), /refused the sign-in/);
 });
 
 test("works-without-github: accounts in the account map count as signed in, as the token lookup reads them", async () => {

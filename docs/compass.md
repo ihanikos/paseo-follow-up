@@ -9,26 +9,24 @@ Files: `shared/compass.ts` (the model, validation, dates, matching, a note's lif
 extraction job, `compass.json`), `client/compass-settings.tsx` and `client/morning-brief-settings.tsx` (Settings →
 Compass).
 
-## Settings → Compass: one place for priority inputs
+## Settings → Connections: one place for priority inputs
 
-Settings → Compass (it was Settings → Morning brief; the category id `brief` stays, so links land here) is the one
+Settings → Connections (it was Settings → Connections; the category id `brief` stays, so links land here) is the one
 place for everything AI priority reads (invariant 108, `one-place-for-priority-inputs`):
 
-- **What sets your priorities:** one list. First the Compass sources (the people and places the developer picked),
-  then the built-in inputs, each with its role (`inputLabel`, `inputRole` in `shared/brief-sources.ts`): your Linear
-  queue and review requests (Sets your priorities), your DMs and mentions, your calendar and your mail (Background),
-  your docs (doc places: the docs server is read only for the pages a source names). Every row, a source's
-  or a built-in input's, has one style: its name, one line with its role and what it reads, a warning when its last
-  read failed, a chevron for the rest (a source's plan, reading notes, live notes and Edit source; an input's own
-  setting: the queue's states, the chat window, the calendar's days) and its switch. Add a source and Read now sit
-  right under the sources, before the built-in inputs, so a phone never puts them a screen below. Servers no recipe
-  fits follow, for Ask. Paseo's own state is always read and isn't a row.
-- **This week's plan:** Compass, A link, or Off. A source with Posts the plan shows the plan it brought on
-  its row ("Shared this week's plan, Week of Nov 23 · Sun 18:05", with Open).
-- **How to read your Compass** and the glossary.
-- **When:** the morning read's time, changes since, the zone and the workdays (`set_brief_settings`).
-- **Connections:** what your MCP servers (mcpproxy's, or Claude Code's and claude.ai's connectors) and GitHub let Follow-up read ("6 inputs read · Review requests needs attention above":
-  a row's failure is said once, on its row), the servers it can't read, and Check sources again.
+- **Connected:** one list ([settings.md](settings.md)). First the Compass sources (the people and places the
+  developer picked), then the built-in inputs, each with its role (`inputRole` in `shared/brief-sources.ts`): the Linear
+  queue (Sets your order), chat, the calendar and mail (Background), docs (doc places: the docs server is read only for
+  the pages a source names). Review requests are a switch in GitHub's row, and Slack's messages one in Slack's. Every row
+  has its name, one line with its role and its last read, or what is wrong with Retry beside it, its switch, and a
+  chevron for its own options: a source's roles, places, reading notes, what it added and Remove; the queue's states, the
+  chat window, the calendar's days. Servers no recipe fits follow, for Ask. Under them: Check sources again, Read now,
+  and the servers it can't read. Paseo's own state is always read and isn't a row.
+- **Add → Another source:** let the Assistant do it, or add it yourself: a new source's form and the MCP endpoint.
+- **What decides your order:** the one switch for all of it; this week's plan (from a source, a link, or off; a source
+  with Posts the plan shows the plan it brought in its row); when the sources are read; and one fold with the words every
+  source is read with, the glossary, the reads during the day, where suggestions go, what changed counts from, the zone
+  and the workdays (`set_brief_settings`). The fold says how many of them were changed.
 
 `compass` returns all of it (`plan`, `inputs`, `brief` beside the sources), and `set_compass` changes all of it
 (`plan`, `inputs`, `queue` beside a source's fields). The brief's tools (`brief_plan`, `set_brief_plan`,
@@ -93,7 +91,7 @@ key is its issue, its workspace by the one predicate Dispatch reads), and the ca
   before anything else.
 - **expiry** (undated days 7, grace 1, decay 3 workdays) is editable. **routing** (where suggestions go: urgent ones to
   Needs you and the rest to Dispatch, Dispatch only, or off; how strong and how soon is urgent) and **cadence** (the daytime
-  read: Off, 1 h, 2 h, 4 h; default 2 h) are in Settings → Compass → When and `set_compass`.
+  read: Off, 1 h, 2 h, 4 h; default 2 h) are in Settings → Connections → What decides your order and `set_compass`.
 
 ## Reading
 

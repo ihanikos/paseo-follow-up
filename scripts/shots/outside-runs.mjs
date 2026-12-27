@@ -21,7 +21,7 @@ export default {
  * themes, and the switch off and on. Fictional data only; Follow-up only reads the file.
  */
 async function outsideRunsShots({ shoot, call, home }) {
-  const { DESKTOP, PHONE, openSettingsAt } = kit;
+  const { DESKTOP, PHONE, openSettingsAt, openSettingsFold } = kit;
   const repo = join(tmpdir(), "follow-up-shots-fixture", "app");
   await fs.mkdir(join(repo, ".git"), { recursive: true });
   const real = await fs.realpath(repo);
@@ -39,7 +39,7 @@ async function outsideRunsShots({ shoot, call, home }) {
   for (const theme of ["light", "dark"]) {
     for (const [device, vp] of [["desktop", DESKTOP], ["phone", PHONE]]) {
       await shoot(`outside-runs-settings-${device}-${theme}`, vp, theme, async page => {
-        await page.setViewportSize(vp); await openSettingsAt(page, "agents", vp);
+        await page.setViewportSize(vp); await openSettingsAt(page, "agents", vp); await openSettingsFold(page, /^Fixes pause after/);
         await sw(page).waitFor({ timeout: 30_000 }); await sw(page).scrollIntoViewIfNeeded();
         if (await sw(page).getAttribute("aria-checked") !== "true") throw new Error("outside-runs: the switch isn't on by default");
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
@@ -49,7 +49,7 @@ async function outsideRunsShots({ shoot, call, home }) {
   }
   // One-shot: the click turns the switch off, so a w2000 copy re-running the drive would turn it back on (noWide).
   await shoot("outside-runs-off-desktop-light", DESKTOP, "light", async page => {
-    await openSettingsAt(page, "agents", DESKTOP);
+    await openSettingsAt(page, "agents", DESKTOP); await openSettingsFold(page, /^Fixes pause after/);
     await sw(page).waitFor({ timeout: 30_000 }); await sw(page).click();
     await page.waitForFunction(() => document.querySelector('[role="switch"][aria-label="Show Progress runs"][aria-checked="false"]'), null, { timeout: 15_000 }).catch(() => undefined);
     if ((await call("follow.agent-settings", {}))?.outsideRuns?.enabled !== false) throw new Error("outside-runs: the switch didn't save off");

@@ -1,6 +1,6 @@
 114. **Dispatch's sidebar row is optional; Dispatch stays reachable** (`new-row-is-optional`). The sidebar's
    Dispatch row (called New before 2.4) is one Display switch, `enable_new_sidebar_row` (on by default; unreadable means
-   on, invariant 7), shown in Settings → Dispatch and Chats & display → In the sidebar (invariant 332) and set by agents with `set_display`; the row is registered only while
+   on, invariant 7), shown in Settings → Display → Sidebar (invariant 332; Dispatch's page points there) and set by agents with `set_display`; the row is registered only while
    it's on, live on every device (`contributeNewRow`, `client/new-entry.tsx`). Off removes only the row: Home's
    + Dispatch, ⌘K and Dispatch's key never read it. Where the switch shows, so does the tip to hide Paseo's own New
    workspace row, naming the place (Paseo 0.17.4 gives plugins no way to change or open its sidebar settings;

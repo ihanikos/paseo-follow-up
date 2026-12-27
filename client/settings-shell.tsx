@@ -8,11 +8,11 @@ import { FoldButton, useFold } from "./fold";
 import { text, type Theme } from "./kit";
 
 /**
- * One collapsible block in settings: chevron, title, a one-line summary and a count, through the one fold
+ * One collapsible block in settings: chevron, title and a one-line summary, through the one fold
  * (`client/fold.tsx`: remembered per device). The body mounts only when open, so whatever it loads (gh suggestions, long lists) waits until then.
  */
-export function Disclosure({ id, title, summary, count, defaultOpen, theme, compact, children, framed = true }: {
-  id: string; title: string; summary?: string | null; count?: string | number | null; defaultOpen: boolean; theme: Theme; compact: boolean; children: ReactNode; framed?: boolean;
+export function Disclosure({ id, title, summary, defaultOpen, theme, compact, children, framed = true }: {
+  id: string; title: string; summary?: string | null; defaultOpen: boolean; theme: Theme; compact: boolean; children: ReactNode; framed?: boolean;
 }) {
   const c = theme.colors; const t = text(c, compact);
   const { open, toggle } = useFold(id, defaultOpen);
@@ -21,7 +21,6 @@ export function Disclosure({ id, title, summary, count, defaultOpen, theme, comp
       backgroundColor: pressed ? c.surface2 : hovered ? (framed ? c.surface2 : c.surface1) : "transparent" })}>
     <Text numberOfLines={1} style={[t.label, { flexShrink: 0 }]}>{title}</Text>
     <Text numberOfLines={1} style={[t.meta, { flex: 1, minWidth: 0 }]}>{summary ?? ""}</Text>
-    {count != null && count !== "" && <Text style={[t.meta, { fontVariant: ["tabular-nums"] }]}>{count}</Text>}
   </FoldButton>;
   // Nested: the chevron sits under the parent's title (one fixed step in), and the body indents to this title.
   if (!framed) return <View>{header}{open && <View>{children}</View>}</View>;

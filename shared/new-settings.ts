@@ -2,7 +2,7 @@ import { builtinAction, type DispatchAction } from "./dispatch";
 import { ACTION_KEYS, actionIcon, type ActionKey } from "./new-view";
 
 /**
- * Settings → New work (client/new-settings.tsx): what each row says, kept pure so the screen and its tests agree.
+ * Settings → Dispatch (client/new-settings.tsx): what each row says, kept pure so the screen and its tests agree.
  * Every change goes through the RPCs the agent tools run (set_dispatch_actions, set_dispatch_settings).
  */
 
@@ -53,6 +53,32 @@ export type SettingsView = {
   learned: Record<string, Record<string, number>>;
   projects: { id: string; name: string; repo: string | null; worktree: boolean }[];
 };
+
+/**
+ * Where a row dragged `by` pixels lands among rows of these heights: the place whose top, with the others closed up
+ * around it, is nearest to where the row now is. An open row is taller than the rest, whether it is the one dragged or
+ * one on the way.
+ */
+export function dropPlace(heights: readonly number[], from: number, by: number): number {
+  const others = heights.filter((_, i) => i !== from);
+  const at = heights.slice(0, from).reduce((a, b) => a + b, 0) + by;
+  let top = 0, best = 0, near = Infinity;
+  for (let place = 0; place <= others.length; place++) {
+    const off = Math.abs(top - at);
+    if (off < near || (off === near && place === from)) { near = off; best = place; }
+    top += others[place] ?? 0;
+  }
+  return best;
+}
+
+/** Projects as a list names them: two of one name are told apart by their repository, two of one repository by their id. */
+export function projectLabels<P extends { id: string; name: string; repo: string | null }>(projects: readonly P[]): Map<string, string> {
+  return new Map(projects.map(p => {
+    const same = projects.filter(x => x !== p && x.name === p.name);
+    const more = !same.length ? null : !p.repo ? p.id : same.some(x => x.repo === p.repo) ? `${p.repo}, ${p.id}` : p.repo;
+    return [p.id, more ? `${p.name} (${more})` : p.name];
+  }));
+}
 
 /** Teams whose past work points at one project but have no rule: "Make it a rule" offers each. */
 export function learnedTeams(view: SettingsView, minCount = 2): { team: string; projectId: string; project: string; count: number }[] {

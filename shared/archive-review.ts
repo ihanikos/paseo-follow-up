@@ -12,7 +12,7 @@ import { WEEKDAYS, zoned, type Weekday } from "./workweek";
  * shared/archive-verdicts.ts, apart so the app never carries them. The worker's side is server/archive-review.ts, what the reviewer reads is server/archive-review-digest.ts.
  */
 
-/** Settings -> Following -> Weekly archive review. Absent in state.json is Off; nothing but the developer's choice writes it. */
+/** Settings -> Agents -> Review finished workspaces. Absent in state.json is Off; nothing but the developer's choice writes it. */
 export const archiveReviewSettingSchema = lazySchema(() => z.strictObject({ day: z.enum(WEEKDAYS), hour: z.number().int().min(0).max(23) }));
 export type ArchiveReviewSetting = { day: Weekday; hour: number };
 export const REVIEW_DAYS = WEEKDAYS;

@@ -9,8 +9,8 @@ Paseo 0.16 advertises `features.agentBackgroundWork`: it tracks an agent's backg
 Stop, and wakes the agent when one finishes, at no model cost while it waits. On such a host Wait attaches no tools
 and doesn't set `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0`. It sets `FOLLOW_UP_BACKGROUND_WORK=1` instead, and the
 SessionStart hook gives `backgroundWorkInstruction` (`server/mcp.mjs`): run it with `run_in_background=true`, end
-the turn, confirm the exit code when woken. Settings → Agents → Background jobs says so first (reason `host`, shown with the switch on or off), and the switch
-reads "Use Paseo background jobs": it only adds that guidance to new sessions. The same switch, labels and
+the turn, confirm the exit code when woken. The switch's line in Settings → Agents (in the fold at the end of the first card) says so under its hint (reason `host`, shown with the switch on or off), and the switch
+reads "Let long commands run in the background": it only adds that guidance to new sessions. The same switch, labels and
 standalone check still apply. Everything below is Paseo 0.15. Delete Wait when Follow-up requires 0.16.
 
 - `server/host-features.ts`: `hostFeature` reads the daemon's `server_info.features` once and keeps the first real
@@ -59,8 +59,8 @@ standalone check still apply. Everything below is Paseo 0.15. Delete Wait when F
   group, so deliberately killing its background task stops the command too, including without timeout on PATH.
   It installs those handlers before it spawns the runner, so a stop that lands the moment the job starts reaches
   it too (`a-stop-reaches-a-job-that-just-started`).
-  A stop interrupts the runner's wait on timeout; the runner waits again until a wait ends with no stop during it,
-  so the receipt carries the command's own exit even when the command ends at the same moment
+  A stop interrupts the runner's wait on timeout, so after one the receipt takes the exit that a small shell around the
+  command wrote to the job's `exit` file, even when the command ends at the same moment
   (`a-stopped-job-keeps-its-own-exit`, invariant 506).
   The runner handles HUP on that fallback path as well. SIGKILL cannot be forwarded: killing the launch group
   that way leaves the runner alive to write the command's receipt. Detached launchers return at once; their
@@ -80,7 +80,7 @@ standalone check still apply. Everything below is Paseo 0.15. Delete Wait when F
 
 ## When it's off
 
-- **Settings.** Settings → Agents → Background jobs switches it off (`enable_wait: false` in `agents.json`; RPC
+- **Settings.** The switch "Let long commands run in the background" in Settings → Agents turns it off (`enable_wait: false` in `agents.json`; RPC
   `follow.set-wait`, tool `set_wait_for_jobs`).
 - **No double install.** While Paseo's `config.json` lists `paseo-wait` as installed and not disabled, Settings
   shows "The separate Wait plugin is installed. Disable it to use Follow-up's built-in Wait".
@@ -102,4 +102,4 @@ standalone check still apply. Everything below is Paseo 0.15. Delete Wait when F
     only auth.json into an isolated Codex home, launches the prepared command through exec_command, and checks
     the output and terminal receipt. The default test:install check uses Claude only; Codex is opt-in.
   - Keep the adoption prompt free of Wait's tool names.
-- **Client:** `client/agents.tsx` (`WaitSettings`).
+- **Client:** `client/agents-page.tsx` (`WaitRow`).

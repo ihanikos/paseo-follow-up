@@ -7,7 +7,7 @@ import { english } from "./i18n";
 
 /**
  * Setup by conversation (docs/morning-brief.md#setup-by-conversation): the developer clicks Set up (Settings →
- * Sources, the panel's Connect more, New's Linear line, the one Needs-you invite) and the Overseer walks them
+ * Connections, the panel's Connect more, New's Linear line, the one Needs-you invite) and the Overseer walks them
  * through their tools with two agent tools, each drawn as a card in its chat, never as raw tool output: `sources_scan`
  * (what the agent CLIs list, free: no turn; its card is the live connect card, shared/connect-tools.ts) and `source_test` (one read of one server, shown as a count). Neither adds a
  * server or signs one in (setup-only-finds-connections). Turning sources on is `set_compass`. Pure: the rules, the words

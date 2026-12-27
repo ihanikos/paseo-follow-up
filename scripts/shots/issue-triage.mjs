@@ -37,7 +37,7 @@ async function issueTriageShots({ shoot, call }) {
     const head = visible(page.getByText("Issue triage", { exact: true }));
     await head.waitFor({ timeout: 60_000 });
     await head.evaluate(el => el.scrollIntoView({ block: "start" }));
-    if (on) await visible(page.getByText("The queue holds")).waitFor({ timeout: 10_000 });
+    if (on) await visible(page.getByText("Which issues")).waitFor({ timeout: 10_000 });
     await page.waitForTimeout(600);
   };
   const before = (await call("follow.issue-triage", { repo: "example/app" }));

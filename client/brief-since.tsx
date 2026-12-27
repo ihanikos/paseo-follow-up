@@ -74,7 +74,7 @@ function useQueueView(input: { open?: boolean; filter?: Filter }) {
   return { view, error, reload: load };
 }
 
-/** New's configured actions (Settings → New), read once per mount: the brief's lines show the first two. */
+/** New's configured actions (Settings → Dispatch), read once per mount: the brief's lines show the first two. */
 function useActions() {
   const read = useRoutedRpc(dispatchActionsRpc);
   // Dispatch off (invariant 242): no actions on a line, and nothing read for them.

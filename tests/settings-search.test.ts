@@ -8,7 +8,7 @@ import { SETTINGS_INDEX_CATEGORIES } from "../shared/settings-index.mjs";
 import { SYNONYMS, closestCategory, groupSettingHits, searchSettings, settingPath } from "../shared/settings-search.mjs";
 import { ENGLISH_SETTINGS, ENGLISH_SETTINGS as SETTINGS_INDEX, settingsForAgent } from "../shared/settings-agent.mjs";
 import { SETTINGS_CATEGORIES, readOpen, writeOpen } from "../shared/settings-nav";
-import { ROOT_ID, findSettingRow, holdReveal, pickSetting, revealPending } from "../client/settings-reveal";
+import { ROOT_ID, findSettingRow, holdReveal, pickSetting, revealPending, revealSetting } from "../client/settings-reveal";
 import { callableTools, findActions } from "../server/mcp.mjs";
 import { until } from "./support/until";
 
@@ -62,38 +62,62 @@ test("every setting is found by its own label, first or among settings with the 
 });
 
 test("forgiving matching: case, word order, partial words, a typo, words people use", () => {
-  assert.equal(top("REPAIRS AT ONCE")?.label, "Repairs at once");
-  assert.equal(top("once repairs")?.label, "Repairs at once");
-  assert.equal(top("repai")?.label, "Repairs at once");
-  assert.equal(top("langauge")?.label, "Language");
-  assert.equal(top("composr pill")?.label, "Pill above the message box");
+  assert.equal(top("FIXES SENT AT ONCE")?.label, "Fixes sent at once");
+  assert.equal(top("once fixes")?.label, "Fixes sent at once");
+  assert.equal(top("fixes sen")?.label, "Fixes sent at once");
+  assert.equal(top("language")?.label, "Language"); assert.ok(labels("langauge", 2).includes("Language"));
+  assert.equal(top("composr pill")?.label, "What needs you, above the message box");
   assert.ok(labels("shortcut").includes("Search from anywhere"));
-  assert.ok(labels("notifications").includes("Flag agents that need you"));
+  assert.ok(labels("notifications").includes("A row for each agent that needs you"));
   assert.ok(labels("model", 8).includes("Assistant"));
-  assert.ok(labels("changelog").includes("Release notes"));
+  assert.ok(labels("changelog").includes("Release notes and past updates"));
   assert.equal(top("ranker")?.label, "AI priority");
 });
 
-test("Shipping PRs' workflows: 'workflow' and 'review' land on the workflow rows", () => {
+test("'keyboard' finds the two shortcuts, never Language", () => {
+  const SHORTCUTS = ["general.keys.search-from-anywhere", "general.keys.start-work-from-anywhere"];
+  for (const q of ["keyboard", "keyboard shortcut"]) {
+    const ids = searchSettings(q, ENGLISH_SETTINGS).map(h => h.entry.id);
+    assert.deepEqual(ids.slice(0, 2).sort(), SHORTCUTS, q);
+    assert.ok(!ids.includes("general.keys.language"), `${q} finds Language`);
+  }
+});
+
+/** Names from before 2.11's settings pages that share no word with today's: SYNONYMS carries them. */
+const OLD_NAMES = {
+  "How Follow-up updates": "general.updates", "The queue holds": "reviewers.how-they-ship.label-goes-on",
+  "Most of GitHub's hourly limit stats may use": "reviewers.statistics.most-of-github-s-hourly-limit",
+  "Count stacks fairly": "reviewers.statistics.start-a-stacked-pull-request-s-clock-when-its-turn-comes",
+  "Add a rule": "new.where-work-goes", "Flag merged and closed PRs": "display.home-and-the-sidebar-list.finished-workspaces-go-to-the-bottom",
+  "Opening from the sidebar and Home": "display.opening", "Try new things": "display.new-still-changing",
+};
+test("a setting is still found by the name it had before", () => {
+  const lost = (Object.entries(OLD_NAMES)).filter(([q, id]) => !searchSettings(q, ENGLISH_SETTINGS).slice(0, 5).some(h => h.entry.id === id)).map(([q]) => q);
+  assert.deepEqual(lost, []);
+});
+
+test("How they ship's workflows: 'workflow' and 'review' land on the workflow rows", () => {
   const workflow = searchSettings("workflow", ENGLISH_SETTINGS).map(h => settingPath(h.entry));
-  assert.equal(workflow[0], "Pull requests → Shipping PRs → Workflows");
-  for (const row of ["Ship with", "Merge method", "Review", "Review comments"]) assert.ok(workflow.includes(`Pull requests → Workflows → ${row}`), `workflow finds ${row}`);
-  const review = searchSettings("review", ENGLISH_SETTINGS).slice(0, 3).map(h => settingPath(h.entry));
-  assert.ok(review.includes("Pull requests → Workflows → Review"), JSON.stringify(review));
-  assert.ok(review.includes("Pull requests → Workflows → Review comments"), JSON.stringify(review));
-  assert.equal(top("graphite")?.label, "Workflows");
+  assert.equal(workflow[0], "Pull requests → How they ship → Ways to ship");
+  for (const row of ["Ship with", "Merge method", "Review", "Review comments"]) assert.ok(workflow.includes(`Pull requests → Ways to ship → ${row}`), `workflow finds ${row}`);
+  const review = searchSettings("review", ENGLISH_SETTINGS).slice(0, 5).map(h => settingPath(h.entry));
+  assert.ok(review.includes("Pull requests → Ways to ship → Review"), JSON.stringify(review));
+  assert.ok(review.includes("Pull requests → Ways to ship → Review comments"), JSON.stringify(review));
+  assert.equal(top("graphite")?.label, "Ways to ship");
+  assert.equal(top("workflows")?.label, "Ways to ship", "the word it had before");
 });
 
 test("action words are optional and lift switches: 'turn off the pill' finds the switch", () => {
-  assert.equal(top("turn off the composer pill")?.label, "Pill above the message box");
-  assert.equal(top("disable trust bypass")?.label, "Approve prompts for agents in Bypass or Full access");
+  assert.equal(top("turn off the composer pill")?.label, "What needs you, above the message box");
+  assert.equal(top("disable trust bypass")?.label, "Approve prompts for agents with full access");
   assert.equal(top("enable auto-send")?.kind, "switch");
   // A query of only such words still searches them.
   assert.ok(searchSettings("show", ENGLISH_SETTINGS).length > 0);
 });
 
+const RANK = "brief.what-decides-your-order.rank-my-work-from-my-sources";
 test("a big feature's one switch is findable by its name (invariant 242, FeatureSwitch)", () => {
-  for (const [q, id] of [["turn off Dispatch", "new.dispatch"], ["Sources", "brief.sources"], ["disable sources", "brief.sources"], ["sources", "brief.sources"]] as const) {
+  for (const [q, id] of [["turn off Dispatch", "new.dispatch"], ["disable sources", RANK], ["rank my work", RANK]] as const) {
     const hit = top(q);
     assert.equal(hit?.id, id, q); assert.equal(hit?.kind, "switch", q);
   }
@@ -106,14 +130,14 @@ test("a query reaches across categories, grouped in the tabs' order with the bes
   const cats = new Set(hits.map(h => h.entry.category));
   assert.ok(cats.size >= 1);
   const groups = groupSettingHits(searchSettings("review", ENGLISH_SETTINGS));
-  assert.ok(groups.length >= 2, "review is in Following and Reviewers");
+  assert.ok(groups.length >= 2, "review is on more than one page");
   assert.equal(groups[0].hits[0].entry.id, searchSettings("review", ENGLISH_SETTINGS)[0].entry.id);
   for (const g of groups) assert.ok(g.hits.every(h => h.entry.category === g.category));
 });
 
 test("matches are marked in the label, and a match elsewhere says where", () => {
-  const hit = searchSettings("repairs once", ENGLISH_SETTINGS)[0];
-  assert.deepEqual(hit.labelRanges, [[0, 7], [11, 15]]);
+  const hit = searchSettings("fixes once", ENGLISH_SETTINGS)[0];
+  assert.deepEqual(hit.labelRanges, [[0, 5], [14, 18]]);
   const via = searchSettings("hotkey", ENGLISH_SETTINGS).find(h => h.entry.label === "Search from anywhere")!;
   assert.equal(via.via?.label, "Also called");
 });
@@ -147,11 +171,11 @@ const el = (tag: string, kids: (FakeNode | string)[]): FakeNode => {
   return node;
 };
 test("the reveal finds the setting's row in the page: its label widened to the row, never the card", () => {
-  const row = el("row", [el("labels", [el("label", ["Repairs at once"]), el("hint", ["How many repairs Follow-up sends."])]), el("value", ["3"])]);
-  const other = el("row", [el("label", ["Pause auto-send after"]), el("value", ["3 days"])]);
+  const row = el("row", [el("labels", [el("label", ["Fixes sent at once"]), el("hint", ["How many it sends."])]), el("value", ["3"])]);
+  const other = el("row", [el("label", ["Pause fixes in a workspace that has been quiet for"]), el("value", ["3 days"])]);
   const card = el("card", [other, row]);
   const root = el("root", [el("section", [el("title", ["Advanced"]), card])]);
-  assert.equal(findSettingRow(root as never, { label: "Repairs at once", hint: "How many repairs Follow-up sends." }), row);
+  assert.equal(findSettingRow(root as never, { label: "Fixes sent at once", hint: "How many it sends." }), row);
   assert.equal(findSettingRow(root as never, { label: "Nothing here", hint: null }), null);
 });
 
@@ -166,24 +190,40 @@ test("a section is revealed by its heading alone, never widened to its card whil
   assert.equal(findSettingRow(root as never, { label: "PR statistics", hint: "Who opens PRs." }), section, "without the kind it widens, as rows do");
 });
 
+test("a workflow's setting lands on the Ways to ship fold while the workflow's own row is closed", async () => {
+  // As client/shipping.tsx draws it: the fold's heading goes on with the workflows' names, and each workflow is closed.
+  const heading = el("text", ["Ways to ship · Agent merges, Team review"]);
+  const root = el("root", [el("section", [el("title", ["How they ship"]), el("card", [el("fold", [el("head", [heading]), el("row", [el("label", ["Agent merges"]), el("line", ["GitHub · Squash"])])])])])]);
+  let marked: unknown = null;
+  const mark = (n: FakeNode) => { Object.assign(n, { scrollIntoView() {}, animate(this: unknown) { marked = this; } }); n.children.forEach(mark); };
+  mark(root); Object.assign(root, { offsetParent: {} });
+  const doc = { querySelector: () => root, querySelectorAll: () => [root] };
+  for (const id of ["reviewers.how-they-ship.ways-to-ship", "reviewers.ways-to-ship.ship-with"]) {
+    const entry = SETTINGS_INDEX.find(e => e.id === id)!;
+    assert.ok(entry, id);
+    assert.equal(revealSetting(entry, doc as never, { accent: "#3b82f6", surface0: "#ffffff", foreground: "#111111" } as never, true), true, id);
+    assert.equal(marked, heading.children[0], id); marked = null;
+  }
+});
+
 test("on web a pick is revealed on the screen that shows it: the row scrolls to the middle and is marked", async () => {
-  const entry = SETTINGS_INDEX.find(e => e.label === "Repairs at once")!;
+  const entry = SETTINGS_INDEX.find(e => e.label === "Fixes sent at once")!;
   // The category's page as Paseo draws it after the switch: the previous screen's copy still mounted but hidden.
   type Live = FakeNode & { offsetParent?: unknown; scrolled?: object; marked?: { keys: Record<string, unknown>[]; opts: Record<string, unknown> }; scrollIntoView?(o: object): void; animate?(k: Record<string, unknown>[], o: Record<string, unknown>): void };
   const live = (n: FakeNode): Live => Object.assign(n, { scrollIntoView(this: Live, o: object) { this.scrolled = o; }, animate(this: Live, keys: Record<string, unknown>[], opts: Record<string, unknown>) { this.marked = { keys, opts }; } });
-  const rowOf = () => live(el("row", [el("labels", [el("label", ["Repairs at once"]), el("hint", [entry.hint ?? ""])]), el("value", ["2"])]));
+  const rowOf = () => live(el("row", [el("labels", [el("label", ["Fixes sent at once"]), el("hint", [entry.hint ?? ""])]), el("value", ["2"])]));
   const hiddenRow = rowOf(), shownRow = rowOf();
-  const hidden = Object.assign(el("root", [el("card", [el("row", [el("label", ["Pause auto-send after"])]), hiddenRow])]), { offsetParent: null });
-  const shown = Object.assign(el("root", [el("section", [el("title", ["Advanced"]), el("card", [el("row", [el("label", ["Pause auto-send after"])]), shownRow])])]), { offsetParent: {} });
+  const hidden = Object.assign(el("root", [el("card", [el("row", [el("label", ["Pause fixes in a workspace that has been quiet for"])]), hiddenRow])]), { offsetParent: null });
+  const shown = Object.assign(el("root", [el("section", [el("title", ["Advanced"]), el("card", [el("row", [el("label", ["Pause fixes in a workspace that has been quiet for"])]), shownRow])])]), { offsetParent: {} });
   const queried: string[] = [];
   const doc = { querySelector: () => hidden, querySelectorAll: (q: string) => { queried.push(q); return [hidden, shown]; } };
   const colors = { accent: "#3b82f6", surface0: "#ffffff", foreground: "#111111" } as never;
   const switched: string[] = [];
   pickSetting(entry, id => switched.push(id), () => undefined);
-  assert.deepEqual(switched, ["following"]);
+  assert.deepEqual(switched, ["agents"]);
   // Another category's screen leaves the pick alone; the screen that shows it reveals it.
   assert.equal(revealPending("display", doc as never, colors), undefined);
-  const stop = revealPending("following", doc as never, colors);
+  const stop = revealPending("agents", doc as never, colors);
   await until(() => !!shownRow.marked, "the shown row's mark");
   stop?.();
   assert.ok(queried.every(q => q === `[data-testid="${ROOT_ID}"]`));
@@ -193,7 +233,7 @@ test("on web a pick is revealed on the screen that shows it: the row scrolls to 
   assert.match(String(shownRow.marked!.keys[0].backgroundColor), /^rgba?\(|^#/);
   assert.ok(Number(shownRow.marked!.opts.duration) >= 2000, "long enough to see");
   // Done: a second reveal finds nothing pending.
-  assert.equal(revealPending("following", doc as never, colors), undefined);
+  assert.equal(revealPending("agents", doc as never, colors), undefined);
 });
 
 test("a revealed row stays pinned while cards above it load (invariant 427): any growth above re-centres it, until the developer scrolls", () => {
@@ -211,7 +251,7 @@ test("a revealed row stays pinned while cards above it load (invariant 427): any
   holdReveal(row as never, root as never, doc as never, { schedule, cancel });
   run(300);
   assert.equal(scrolls.length, 0, "nothing moved: no re-scroll");
-  rowTop += 320; run(300); // Shipping PRs' card loads above the row
+  rowTop += 320; run(300); // How they ship's card loads above the row
   assert.equal(scrolls.length, 1, "growth above the row re-centres it");
   assert.deepEqual(scrolls[0], { block: "center", behavior: "auto" });
   rowTop += 160; run(4000); // a later card, seconds on
@@ -230,10 +270,10 @@ test("a revealed row stays pinned while cards above it load (invariant 427): any
 
 test("find_action lists the settings a query names, from the same index", () => {
   const callable = callableTools(false, false, false, true, true);
-  const found = findActions({ query: "repairs at once" }, callable) as { settings?: { setting: string }[] };
-  assert.equal(found.settings?.[0]?.setting, "Settings → Following → Advanced → Repairs at once");
-  assert.deepEqual(settingsForAgent("repairs at once")[0], found.settings?.[0]);
-  assert.equal(settingPath(top("repairs at once")!), "Following → Advanced → Repairs at once");
+  const found = findActions({ query: "fixes sent at once" }, callable) as { settings?: { setting: string }[] };
+  assert.equal(found.settings?.[0]?.setting, "Settings → Agents → What Follow-up does by itself → Fixes sent at once");
+  assert.deepEqual(settingsForAgent("fixes sent at once")[0], found.settings?.[0]);
+  assert.equal(settingPath(top("fixes sent at once")!), "Agents → What Follow-up does by itself → Fixes sent at once");
 });
 
 

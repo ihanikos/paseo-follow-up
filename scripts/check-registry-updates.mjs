@@ -113,6 +113,15 @@ async function connect() {
 
 // ── Renders: Settings → General's Updates part ──
 const VIEWPORTS = [["1440", { width: 1440, height: 1100 }], ["panel", { width: 900, height: 1100 }], ["phone", { width: 390, height: 844 }]];
+/** General is on screen (its first setting shows), then the fold with the rest opens: the What's new switch is in it. */
+const general = page => page.getByText("When a new version is out", { exact: true }).filter({ visible: true }).first();
+async function openUpdatesFold(page) {
+  await general(page).waitFor({ timeout: 60_000 });
+  const fold = page.getByRole("button", { name: / versions · / }).filter({ visible: true }).first();
+  await fold.waitFor({ timeout: 30_000 });
+  if (await fold.getAttribute("aria-expanded") !== "true") await fold.click();
+  await page.getByText("Show What's new after updates", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+}
 async function renderGeneral(name, act = null) {
   if (!browser) return [];
   const serverId = (await readFile(join(home, "server-id"), "utf8")).trim();
@@ -128,12 +137,11 @@ async function renderGeneral(name, act = null) {
       await page.goto(`http://127.0.0.1:${port}/settings/hosts/${serverId}/plugins/${ID}/projects`);
       // Desktop says "Back to plugins"; a phone shows only an arrow over Follow-up's category list.
       await page.getByText("Back to plugins", { exact: true }).filter({ visible: true }).or(page.getByRole("button", { name: "General", exact: true }).filter({ visible: true })).first().waitFor({ timeout: 60_000 });
-      const updates = page.getByText("Show What's new after updates", { exact: true }).filter({ visible: true });
       // Phones open Follow-up's screen on its category list: General is its first row, after "Back to plugins".
-      if (!(await updates.first().isVisible().catch(() => false))) {
+      if (!(await general(page).isVisible().catch(() => false))) {
         await page.waitForTimeout(2_000);
         // The General row's summary ("Follow-up 9.0.0 · …") opens it; try a few times while the list settles.
-        for (let i = 0; i < 4 && !(await updates.first().isVisible().catch(() => false)); i++) {
+        for (let i = 0; i < 4 && !(await general(page).isVisible().catch(() => false)); i++) {
           // As screenshots.mjs's openSettingsAt: the category row is a button named by its title.
           const row = page.getByRole("button", { name: "General", exact: true }).filter({ visible: true }).first();
           const how = i === 0 ? {} : i === 1 ? { force: true } : null;
@@ -142,7 +150,7 @@ async function renderGeneral(name, act = null) {
           await page.waitForTimeout(2_000);
         }
       }
-      await updates.first().waitFor({ state: "visible", timeout: 60_000 });
+      await openUpdatesFold(page);
       // The Updates section's title sits right above the status card: start the shot there.
       await page.getByText("Updates", { exact: true }).filter({ visible: true }).first().scrollIntoViewIfNeeded();
       await page.evaluate(() => { const el = [...document.querySelectorAll("div")].find(d => d.childElementCount === 0 && d.textContent === "Updates"); el?.scrollIntoView({ block: "start" }); });
@@ -179,7 +187,7 @@ async function renderHome(name) {
       out.push({ file, overflow }); say(`render ${file}${overflow ? " (OVERFLOW)" : ""}`);
       // Its button opens Settings → General, where the reason is.
       await page.getByRole("button", { name: "Open Settings", exact: true }).filter({ visible: true }).first().click();
-      await page.getByText("Show What's new after updates", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+      await openUpdatesFold(page);
     } catch (e) { await page.screenshot({ path: file.replace(/\.png$/, "-FAILED.png") }).catch(() => {}); throw e; } finally { await context.close(); }
   }
   return out;

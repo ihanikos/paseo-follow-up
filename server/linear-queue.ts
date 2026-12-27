@@ -33,7 +33,7 @@ export type LinearQueueDeps = {
   store: LinearQueueStore;
   linear: QueueReader;
   settings?: () => Promise<BriefSettings>;
-  /** Settings -> Sources' switches: a Linear server turned off isn't read. */
+  /** Settings -> Connections' switches: a Linear server turned off isn't read. */
   allowed?: () => Promise<((server: string) => boolean) | undefined>;
   clock: () => Promise<Clock>;
   /** Workspaces by Linear key (unarchived, with the key linked): "has a workspace" in the queue view. */
@@ -262,7 +262,7 @@ export class LinearQueue {
     return { ok: true, complete, total, pages, reads, changes: entries.length, error: partial, durationMs: this.now() - started, trigger };
   }
 
-  /** The last sweep's outcome, for Settings -> Morning brief's Linear source (a partial sweep is ok, with its line). */
+  /** The last sweep's outcome, for Settings -> Connections's Linear source (a partial sweep is ok, with its line). */
   async lastSweep(): Promise<LastSweep | null> {
     const l = (await this.read()).last;
     return l ? { at: l.at, ok: l.ok, error: l.ok ? null : l.error, sources: Object.fromEntries(Object.entries(l.sources ?? {}).map(([s, { ok, error }]) => [s, { ok, error: ok ? null : error }])) } : null;

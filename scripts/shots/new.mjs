@@ -18,7 +18,7 @@ async function newShots({ shoot, call, out, home, billing }) {
   const checks = [];
   const check = (name, okay, detail = {}) => { checks.push({ name, ok: !!okay, ...detail }); if (!okay) failures.push(`new: ${name}`); log(`new check ${okay ? "ok" : "FAILED"}: ${name} ${JSON.stringify(detail)}`); };
   const linear = mode => fs.writeFile(join(home, "linear-fixture.json.mode"), mode);
-  // New's default agent copies the Overseer's (Settings → Agents → New work, "Same as the Overseer"): the fixture provider here.
+  // New's default agent copies the Overseer's (Settings → Agents → Dispatch, "Same as the Assistant"): the fixture provider here.
   await call("follow.set-agent-setting", { role: "overseer", entry: { provider: "followup-fixture", model: "fixture" } });
   const settings = await call("follow.dispatch-settings", {});
   const project = name => settings.projects.find(p => p.name === name || p.name.endsWith(`/${name}`));
@@ -255,10 +255,10 @@ async function newShots({ shoot, call, out, home, billing }) {
       check(`${theme}: Ctrl+Shift+N opens New in the desktop app`, true);
     }, { init: () => { const ua = navigator.userAgent; Object.defineProperty(navigator, "userAgent", { get: () => `${ua} Electron/38.0.0` }); } });
     await shoot(`new-settings-${theme}`, DESKTOP, theme, async page => {
-      await openSettingsAt(page, "display", DESKTOP);
-      const r = page.getByText("Dispatch from anywhere", { exact: true }).filter({ visible: true }).first(); await r.waitFor(); await r.evaluate(el => el.scrollIntoView({ block: "center" }));
+      await openSettingsAt(page, "general", DESKTOP);
+      const r = page.getByText("Start work from anywhere", { exact: true }).filter({ visible: true }).first(); await r.waitFor(); await r.evaluate(el => el.scrollIntoView({ block: "center" }));
     });
-    // Settings → New work, whole (a tall window, so every section is in one frame), and Agents → New work.
+    // Settings → Dispatch, whole (a tall window, so every section is in one frame), and Agents → Dispatch.
     for (const [device, vp] of [["desktop", { width: 1440, height: 1700 }], ["phone", { width: 390, height: 2300 }]]) {
       await shoot(`new-work-settings-${device}-${theme}`, vp, theme, async page => {
         if (project("app")) await call("follow.set-dispatch-settings", { bases: { [project("app").id]: "develop" } });
@@ -267,8 +267,10 @@ async function newShots({ shoot, call, out, home, billing }) {
         await openSettingsAt(page, "new", vp);
         await page.getByText("Where work goes", { exact: true }).filter({ visible: true }).first().waitFor();
         await page.getByText("Create PR", { exact: true }).filter({ visible: true }).first().waitFor();
-        check(`${theme} ${device}: Settings → New work lists the actions with their keys`, await page.getByText("⌥↵", { exact: true }).filter({ visible: true }).count() > 0);
-        check(`${theme} ${device}: an added action says so`, await page.getByText("Try elsewhere", { exact: true }).filter({ visible: true }).count() > 0 && await page.getByText("Added", { exact: true }).filter({ visible: true }).count() > 0);
+        // The keys are a computer's, written its way; a phone's rows show none.
+        if (device === "desktop") check(`${theme} ${device}: Settings → Dispatch lists the actions with their keys`, await page.getByText("Alt ↵", { exact: true }).filter({ visible: true }).count() > 0);
+        check(`${theme} ${device}: an added action says so`, await page.getByText("Try elsewhere", { exact: true }).filter({ visible: true }).count() > 0 && await page.getByText(/(^| · )Added$/).filter({ visible: true }).count() > 0);
+        await kit.openSettingsFold(page, /^A Linear team$/);
         // A name is never cut: Add a rule's "Pick a project" shows whole (it once rendered "Pi…" squeezed beside the key).
         const pick = page.getByText("Pick a project", { exact: true }).filter({ visible: true }).first();
         check(`${theme} ${device}: Add a rule's project select shows "Pick a project" whole`, await pick.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().width >= 60).catch(() => false));
@@ -284,8 +286,9 @@ async function newShots({ shoot, call, out, home, billing }) {
         await call("follow.set-dispatch-actions", { change: { op: "upsert", action: { ...edit, instructions: pr.instructions + "\nRun the linter before the PR." } } });
         await page.setViewportSize(vp);
         await openSettingsAt(page, "new", vp);
+        await kit.openSettingsRow(page, "Create PR"); await kit.openSettingsRow(page, "Try elsewhere"); await kit.openSettingsFold(page, /^A Linear team$/);
         await page.getByText("Reset to built-in", { exact: true }).filter({ visible: true }).first().waitFor();
-        check(`${theme} ${device}: an edited built-in says Edited and offers Reset`, await page.getByText("Edited", { exact: true }).filter({ visible: true }).count() > 0);
+        check(`${theme} ${device}: an edited built-in says Edited and offers Reset`, await page.getByText(/(^| · )Edited$/).filter({ visible: true }).count() > 0);
         await page.getByRole("button", { name: "Delete", exact: true }).filter({ visible: true }).first().click();
         check(`${theme} ${device}: Delete asks in place`, await page.getByRole("button", { name: "Keep it", exact: true }).filter({ visible: true }).count() > 0);
         await page.getByRole("textbox", { name: "Team key" }).filter({ visible: true }).first().fill("ops");
@@ -299,17 +302,17 @@ async function newShots({ shoot, call, out, home, billing }) {
         await page.setViewportSize(device === "phone" ? PHONE : DESKTOP);
         await openSettingsAt(page, "agents", device === "phone" ? PHONE : DESKTOP);
         // The row's title, not the tab of the same name.
-        const r = page.getByText("Starts the work you begin from Dispatch", { exact: false }).filter({ visible: true }).first(); await r.waitFor(); await r.evaluate(el => el.scrollIntoView({ block: "center" }));
-        check(`${theme} ${device}: Agents → New work copies the Assistant by default`, await page.getByText("Same as the Assistant").filter({ visible: true }).count() > 0);
+        const r = page.getByText("Starts the work you ask for", { exact: false }).filter({ visible: true }).first(); await r.waitFor(); await r.evaluate(el => el.scrollIntoView({ block: "center" }));
+        check(`${theme} ${device}: Agents → Dispatch copies the Assistant by default`, await page.getByText("Same as the Assistant").filter({ visible: true }).count() > 0);
       });
     }
     if (project("app")) await call("follow.set-dispatch-settings", { bases: { [project("app").id]: null } });
   }
 
   // The sidebar row is optional (new-row-is-optional, docs/dispatch.md#the-sidebar-row-is-optional): its switch and
-  // the Paseo tip in Settings → Dispatch, the sidebar with the row off (Home's + Dispatch still opens
+  // the Paseo tip in Settings → Display, the sidebar with the row off (Home's + Dispatch still opens
   // it), and on again. `--shot '^new-row'` runs only these.
-  const rowSwitch = page => page.getByRole("switch", { name: "Dispatch in the sidebar" }).filter({ visible: true }).first();
+  const rowSwitch = page => page.getByRole("checkbox", { name: "Dispatch", exact: true }).filter({ visible: true }).first();
   // Sets the switch rather than flipping it, so the wide re-drive of a shot leaves it where the shot wants it. The
   // switch draws before its setting loads (a fresh page can read off, then show on), so it must hold the state twice.
   const setRowSwitch = async (page, on) => {
@@ -319,24 +322,26 @@ async function newShots({ shoot, call, out, home, billing }) {
       await page.waitForTimeout(500);
       if (await isOn() === on) return;
     }
-    throw new Error(`new: the Dispatch in the sidebar switch never stayed ${on ? "on" : "off"}`);
+    throw new Error(`new: the sidebar's Dispatch switch never stayed ${on ? "on" : "off"}`);
   };
   const sideRow = page => page.getByRole("button", { name: "Dispatch", exact: true }).filter({ visible: true });
   const tip = page => page.getByText(/Paseo's own New workspace row starts an empty workspace/).filter({ visible: true });
+  /** The section's help holds the tip: a hover opens it on a computer, a tap on a phone. */
+  const about = async page => { page.keepPointer = true; const b = page.getByRole("button", { name: "About Sidebar", exact: true }).filter({ visible: true }).first(); await (page.viewportSize().width < 768 ? b.click() : b.hover()); };
   for (const theme of ["light", "dark"]) {
     for (const [device, vp] of [["desktop", DESKTOP], ["phone", PHONE]]) {
       await shoot(`new-row-settings-${device}-${theme}`, vp, theme, async page => {
-        await page.setViewportSize(vp); await openSettingsAt(page, "new", vp);
+        await page.setViewportSize(vp); await openSettingsAt(page, "display", vp);
         await rowSwitch(page).waitFor();
-        check(`${theme} ${device}: Settings → Dispatch shows the row's switch, on`, await rowSwitch(page).getAttribute("aria-checked") === "true");
+        check(`${theme} ${device}: Settings → Display shows the row's switch, on`, await rowSwitch(page).getAttribute("aria-checked") === "true");
+        await rowSwitch(page).scrollIntoViewIfNeeded(); await about(page); await tip(page).first().waitFor();
         check(`${theme} ${device}: the tip names where to hide Paseo's New workspace`, await tip(page).count() > 0 && await page.getByText(/Paseo Settings → Sidebar → Header/).filter({ visible: true }).count() > 0);
-        // The section is the tab's last; show it with the Bases above it.
-        await rowSwitch(page).scrollIntoViewIfNeeded();
       });
     }
     await shoot(`new-row-off-${theme}`, DESKTOP, theme, async page => {
-      await openSettingsAt(page, "new", DESKTOP);
+      await openSettingsAt(page, "display", DESKTOP);
       await setRowSwitch(page, false);
+      await about(page); await page.getByText(/^Follow-up's rows at the top of Paseo's sidebar/).filter({ visible: true }).first().waitFor();
       check(`${theme}: off, the tip goes too`, await tip(page).count() === 0);
       await openHome(page); await openChat(page, billing.title, billing.prompt); await page.waitForTimeout(800);
       check(`${theme}: off, the sidebar has no Dispatch row`, await sideRow(page).count() === 0);
@@ -345,7 +350,7 @@ async function newShots({ shoot, call, out, home, billing }) {
       await page.keyboard.press("Escape");
     });
     await shoot(`new-row-on-${theme}`, DESKTOP, theme, async page => {
-      await openSettingsAt(page, "new", DESKTOP);
+      await openSettingsAt(page, "display", DESKTOP);
       await setRowSwitch(page, true);
       await openHome(page); await openChat(page, billing.title, billing.prompt); await sideRow(page).first().waitFor();
       check(`${theme}: on again, one Dispatch row`, await sideRow(page).count() === 1);

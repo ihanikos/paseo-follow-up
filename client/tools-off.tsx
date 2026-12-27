@@ -159,7 +159,7 @@ function ToolsOffCardView({ card, theme, compact, openSettings }: { card: ToolsO
 }
 
 export function contributeToolsOffCard(client: PluginClientContext, deps: { openSettings: (category?: SettingsCategory) => void }) {
-  // Cards in chats off (off-means-fully-off): a card appended before stays in the timeline, drawn as nothing.
+  // Cards in the chat off (off-means-fully-off): a card appended before stays in the timeline, drawn as nothing.
   const Component = ({ item, theme, layout }: PluginTimelineItemProps<ToolsOffCard>) => useChatCardsOn()
     ? <ToolsOffCardView card={item.data} theme={theme as Theme} compact={!!layout?.compact} openSettings={deps.openSettings} /> : null;
   return client.addTimelineRenderer({ kind: TOOLS_OFF_KIND, version: TOOLS_OFF_VERSION, schema: toolsOffCardSchema, Component });

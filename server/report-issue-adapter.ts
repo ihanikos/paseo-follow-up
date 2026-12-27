@@ -40,7 +40,7 @@ export type FollowUpReportDeps = {
   agents?: (workspaceId: string) => Promise<ReportAgent[]>;
   /** Report workspaces (server/report-send.ts): their agents ask through the question card and end the report. */
   session?: ReportPluginConfig["session"];
-  /** Reports to a workspace on this host (Settings → General → Developer, server/report-local.ts). */
+  /** Reports to a workspace on this host (Settings → General → Help, server/report-local.ts). */
   local?: ReportLocalDeps;
   now?: () => number;
 };

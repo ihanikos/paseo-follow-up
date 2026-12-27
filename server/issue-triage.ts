@@ -22,7 +22,7 @@ type Node = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 export type TriageDeps = {
   dir: string;
-  api: { accounts(): Promise<string[]>; graphqlAs?(account: string | null, query: string, variables: Record<string, unknown>): Promise<Node> };
+  api: { accounts(): Promise<string[]>; graphqlAs?(account: string | null, query: string, variables: Record<string, unknown>): Promise<Node>; /** Whose a write is (invariant 394). */ settle?(repo: string): Promise<string | null> };
   /** Repositories the picker offers: the Pull requests page's and the tracked workspaces'. */
   repos(): Promise<string[]>;
   /**
@@ -194,10 +194,12 @@ export class IssueTriage {
   /** Waits for every queued write (a test's temp directory is removed only after it, invariant 39). */
   async flush(): Promise<void> { await this.store.mutate(() => undefined); }
   private async requireOn() { if (!await this.d.on()) throw new Error(featureOffMessage("issues")); }
-  private account(repo: string) { return this.cache.get(repo)?.account ?? null; }
+  /** The account a decision is made as, not whichever one's search answered. */
+  private async account(repo: string) { return await withGithub({ path: "issue-triage" }, () => this.d.api.settle?.(repo)) ?? this.cache.get(repo)?.account ?? null; }
   private async ids(repo: string, number: number, dup?: number) {
     const [owner, name] = repo.split("/");
-    const q = (n: number) => withGithub({ path: "issue-triage" }, () => this.d.api.graphqlAs!(this.account(repo), issueIdQuery(n), { owner, name }));
+    const account = await this.account(repo);
+    const q = (n: number) => withGithub({ path: "issue-triage" }, () => this.d.api.graphqlAs!(account, issueIdQuery(n), { owner, name }));
     const r = await q(number);
     const issue = r?.data?.repository?.issue?.id; const viewer = r?.data?.viewer?.id;
     if (!issue) throw new Error(`GitHub has no issue ${bareRef(number)} in ${repo}.`);
@@ -206,7 +208,8 @@ export class IssueTriage {
     return { issue: String(issue), viewer: String(viewer ?? ""), dup: dupId };
   }
   private async write(repo: string, query: string, variables: Record<string, unknown>) {
-    const r = await withGithub({ path: "issue-triage" }, () => this.d.api.graphqlAs!(this.account(repo), query, variables));
+    const account = await this.account(repo);
+    const r = await withGithub({ path: "issue-triage" }, () => this.d.api.graphqlAs!(account, query, variables));
     if (r?.errors?.length) throw new Error(String(r.errors[0]?.message ?? "GitHub refused it."));
     return r;
   }

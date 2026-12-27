@@ -46,7 +46,7 @@ test("the one-row default never hides rows the developer kept on while Follow-up
   assert.equal(oneRowOn(homeOff), false);
   assert.deepEqual(shown(homeOff), ["catch-up", "new", "prs"]);
   assert.deepEqual(shown(stored({ enable_follow_up_sidebar_row: false, enable_new_sidebar_row: false })), ["catch-up", "prs"]);
-  // The choice itself is kept (the One row switch stays usable) and applies once Follow-up's row is back.
+  // The choice itself is kept (Settings → Display → Sidebar still sets it) and applies once Follow-up's row is back.
   const chosen = stored({ enable_follow_up_sidebar_row: false, sidebar_rows: "one" });
   assert.equal(oneRowChosen(chosen), true);
   assert.deepEqual(shown(chosen), ["catch-up", "new", "prs"]);

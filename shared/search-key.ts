@@ -39,7 +39,7 @@ export function isNewShortcut(value: unknown): value is NewShortcut {
 export function newShortcutPreset(value: unknown, desktop: boolean): NewShortcut {
   return isNewShortcut(value) ? value : desktop ? "mod-shift-n" : "mod-shift-o";
 }
-/** The Settings → Display choices for New from anywhere. */
+/** The Settings → General choices for New from anywhere. */
 /** The setting's hint: what the key opens, and why a browser tab defaults to ⌘⇧O. */
 export function newShortcutHint(desktop: boolean, mac: boolean): string {
   return desktop ? `Opens ${NEW_NAME} from any screen, even mid-message.`
@@ -102,7 +102,7 @@ export function presetCombo(preset: KeyPreset): string | null {
   return `Mod+${shift ? "Shift+" : ""}${key.toUpperCase()}`;
 }
 
-/** The Settings → Display choices. */
+/** The Settings → General choices. */
 export function searchShortcutOptions(mac: boolean): { label: string; value: SearchShortcut }[] {
   return SEARCH_SHORTCUTS.map(value => ({ value, label: shortcutLabel(value, mac) ?? "None" }));
 }
@@ -133,4 +133,4 @@ export const filterAgainLine = (key: string) => `${key} again: search all of Hom
 export const filterChipTitle = (key: string) => `${key}: filter this list · ${key} again: Home's search`;
 /** Home's search chip, on hover: both steps while the sidebar view shows. */
 export const homeSearchChipTitle = (key: string, sidebarView: boolean) => sidebarView ? `${key}: the sidebar's filter first, again for Home's search · / on Home` : `${key} from anywhere · / on Home`;
-/** Settings → Keyboard → Search from anywhere. */
+/** Settings → General → Keys → Search from anywhere. */

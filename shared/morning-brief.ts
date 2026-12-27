@@ -9,7 +9,7 @@ import { mcpEndpointSchema } from "./http-mcp";
 import { lazySchema } from "./lazy-schema";
 
 /**
- * Settings → Compass (docs/morning-brief.md#settings, docs/compass.md): the brief's own settings (sweep time, since,
+ * Settings → Connections (docs/morning-brief.md#settings, docs/compass.md): the brief's own settings (sweep time, since,
  * zone, workdays), the queue's, and this week's plan, stored host-scoped in `morning-brief.json` (never device-scoped:
  * invariant 22). Pure: the store, the one-time import and the one-time move are server/morning-brief.ts.
  *
@@ -171,11 +171,11 @@ export const planChangeSchema = lazySchema(() => z.strictObject({
   find: z.boolean().optional(),
 }));
 /** Who posts the plan is a Compass source now; a change naming a person or channels is refused with this line. */
-export const PLAN_WHO_MOVED = "Who posts the plan is a Compass source now: give a source the role \"Posts the plan\" (set_compass, or Settings → Compass).";
+export const PLAN_WHO_MOVED = "Who posts the plan is a Compass source now: give a source the role \"Posts the plan\" (set_compass, or Settings → Connections).";
 export type PlanChange = z.infer<typeof planChangeSchema>;
 
 /**
- * `set_compass` (and Settings → Compass): one change for every priority input (one-place-for-priority-inputs). The
+ * `set_compass` (and Settings → Connections): one change for every priority input (one-place-for-priority-inputs). The
  * Compass sources' own fields, plus `plan` (this week's plan: From Compass, a link, off), `inputs` (the built-in and
  * mcpproxy inputs: on/off, Retry, check, an Ask preview) and `queue` (the Linear queue's states and the chat and
  * calendar windows). The brief's own fields (sweep time, since, zone, workdays) stay with `set_brief_settings`.
@@ -385,7 +385,7 @@ export function planCard(v: Pick<PlanView, "mode" | "url" | "source" | "found" |
 }
 
 /**
- * Settings → Compass's line under the tab: the plan and the sweep. Built from the same card the screen shows, so the
+ * Settings → Connections's line under the tab: the plan and the sweep. Built from the same card the screen shows, so the
  * line never says "found" while the card says otherwise.
  */
 export function briefSummary(v: BriefSettingsView, now = Date.now(), sources?: { tone: "muted" | "warn"; text: string }): string {

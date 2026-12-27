@@ -17,13 +17,16 @@ test("a worker started by a test that imports the server first writes nothing in
   mkdirSync(join(live, ".."), { recursive: true }); writeFileSync(live, '{"instance":"live"}');
   const files = () => readdirSync(developer, { recursive: true }).map(String).sort();
   const before = files();
-  const env: NodeJS.ProcessEnv = { ...process.env, HOME: developer, PASEO_HOME: join(developer, ".paseo"), CLAUDE_CONFIG_DIR: join(developer, ".claude"), CODEX_HOME: join(developer, ".codex"), XDG_CONFIG_HOME: join(developer, ".config") };
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: developer, PASEO_HOME: join(developer, ".paseo"), CLAUDE_CONFIG_DIR: join(developer, ".claude"), CODEX_HOME: join(developer, ".codex"), XDG_CONFIG_HOME: join(developer, ".config"),
+    // Which account and model a job runs on: a test that asks must not get the developer's answer.
+    ANTHROPIC_API_KEY: "invented", ANTHROPIC_BASE_URL: "http://models.example.com", ANTHROPIC_MODEL: "acme-1", CLAUDE_CODE_USE_BEDROCK: "1", CLAUDE_CODE_OAUTH_TOKEN: "invented", OPENAI_BASE_URL: "http://models.example.com", OPENAI_API_KEY: "invented", CODEX_API_KEY: "invented" };
   delete env.NODE_TEST_CONTEXT; // or node takes this run for a part of its own
   const run = spawnSync(process.execPath, ["--import", "tsx", "--test", "--import", "./tests/hermetic-env.mjs", "tests/fixtures/worker-imported-first.ts"], { env, encoding: "utf8" });
   assert.equal(run.status, 0, run.stdout + run.stderr);
   const wrote = /WROTE (\{.*\})/.exec(run.stdout + run.stderr);
   assert.ok(wrote, "the worker ran and says where it wrote");
-  const { home, paseoHome } = JSON.parse(wrote[1]!) as { home: string; paseoHome: string };
+  const { home, paseoHome, account } = JSON.parse(wrote[1]!) as { home: string; paseoHome: string; account: string[] };
+  assert.deepEqual(account.filter(k => k in env && /^(ANTHROPIC_|OPENAI_|CODEX_API_KEY|CLAUDE_CODE_(USE_|OAUTH_TOKEN))/.test(k)), [], "no account or model of the developer's");
   assert.deepEqual(files(), before, "no file added or removed");
   assert.equal(readFileSync(live, "utf8"), '{"instance":"live"}', "the live worker's id stays");
   assert.ok(!home.startsWith(developer) && paseoHome === join(home, ".paseo"), `${home}, ${paseoHome}`);

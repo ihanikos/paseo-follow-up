@@ -19,7 +19,7 @@ export default {
  * <state>-<desktop|phone>-<light|dark>. Each phone shot fails when the page scrolls sideways.
  */
 async function progressShots({ shoot: shootAll, call, seeded, progress, cli }) {
-  const { DESKTOP, PHONE, PROGRESS_STATES, arg, at, clockFile, openChat, openHome, openSettingsAt, setDaemonClock } = kit;
+  const { DESKTOP, PHONE, PROGRESS_STATES, arg, at, clockFile, openChat, openHome, openSettingsAt, openSettingsFold, setDaemonClock } = kit;
   // `--progress-from <state>`: skip the page work before that state (the server steps between still run), to re-shoot
   // the scene's tail without its first 20 minutes.
   let skipping = !!arg("--progress-from");
@@ -81,7 +81,7 @@ async function progressShots({ shoot: shootAll, call, seeded, progress, cli }) {
   // Answered in Progress: Address book's Q1, out of the count.
   await each("answered-in-progress", async (page, phone) => { await view(page, phone, "pg-address", /Q1 answered in Progress/); }, { tall: true });
   // Settings → Agents: the switch and the Questions line.
-  await each("settings", async (page, phone) => { if (phone) await page.setViewportSize(PHONE); await openSettingsAt(page, "agents"); await vis(page, "Show Progress runs").waitFor({ timeout: 60_000 }); await vis(page, "Show Progress runs").evaluate(el => el.scrollIntoView({ block: "center" })); });
+  await each("settings", async (page, phone) => { if (phone) await page.setViewportSize(PHONE); await openSettingsAt(page, "agents"); await openSettingsFold(page, /^Fixes pause after/); await vis(page, "Show Progress runs").waitFor({ timeout: 60_000 }); await vis(page, "Show Progress runs").evaluate(el => el.scrollIntoView({ block: "center" })); });
   // The chat: both pills, Follow-up's not listing Progress Q1; the brief card says whose question it waits on.
   await each("chat", async (page, phone) => {
     await openChat(page, spec("pg-returns").title, spec("pg-returns").prompt);
@@ -164,12 +164,12 @@ async function progressShots({ shoot: shootAll, call, seeded, progress, cli }) {
   await call("follow.set-outside-runs", { progress: false });
   await refresh(); await refresh();
   await each("off", async (page, phone) => { await home(page, phone); await vis(page, "Acme checkout coupons").waitFor({ timeout: 60_000 }); await page.waitForTimeout(1000); if (await vis(page, /Ticket 03: Coupon field/).isVisible().catch(() => false)) throw new Error("off still shows the run"); });
-  await each("off-settings", async (page, phone) => { if (phone) await page.setViewportSize(PHONE); await openSettingsAt(page, "agents"); await vis(page, "Show Progress runs").waitFor({ timeout: 60_000 }); await vis(page, "Show Progress runs").evaluate(el => el.scrollIntoView({ block: "center" })); });
+  await each("off-settings", async (page, phone) => { if (phone) await page.setViewportSize(PHONE); await openSettingsAt(page, "agents"); await openSettingsFold(page, /^Fixes pause after/); await vis(page, "Show Progress runs").waitFor({ timeout: 60_000 }); await vis(page, "Show Progress runs").evaluate(el => el.scrollIntoView({ block: "center" })); });
   // Unknown format: a line from a newer Progress turns the reader off and says so (last: it latches for the worker).
   await call("follow.set-outside-runs", { progress: true });
   await progress.append("pg-coupons", 179, "ticker.set", { text: "x" });
   await fs.appendFile(join(progress.dir, "progress.jsonl"), JSON.stringify({ v: 2, ts: new Date(at(179.5)).toISOString(), type: "run.start", title: "Newer format" }) + "\n");
   await refresh(); await refresh();
-  await each("unknown-format", async (page, phone) => { if (phone) await page.setViewportSize(PHONE); await openSettingsAt(page, "agents"); await vis(page, /file format changed, so Follow-up stopped showing Progress runs/).waitFor({ timeout: 60_000 }); await vis(page, "Show Progress runs").evaluate(el => el.scrollIntoView({ block: "center" })); });
+  await each("unknown-format", async (page, phone) => { if (phone) await page.setViewportSize(PHONE); await openSettingsAt(page, "agents"); await openSettingsFold(page, /^Fixes pause after/); await vis(page, /file format changed, so Follow-up stopped showing Progress runs/).waitFor({ timeout: 60_000 }); await vis(page, "Show Progress runs").evaluate(el => el.scrollIntoView({ block: "center" })); });
   await each("unknown-format-notice", async (page, phone) => { await home(page, phone); await vis(page, /^Follow-up stopped showing Progress runs/).waitFor({ timeout: 60_000 }); });
 }

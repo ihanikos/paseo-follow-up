@@ -178,3 +178,26 @@ export async function scrollSteady(locator, { tries = 8, every = 300 } = {}) {
     catch (e) { if (i + 1 >= tries || !/not attached|detached/i.test(String(e))) throw e; await new Promise(r => setTimeout(r, every)); }
   }
 }
+
+/**
+ * A spot in Paseo's sidebar, below its Workspaces heading, with no control under it: { x, y }, or null. Runs in the
+ * page, so it uses nothing outside itself. The heading's words were such a spot until Paseo made the heading a button
+ * laid over them: a click on the words then never landed, and Catch up's key check stopped there.
+ */
+export function sidebarGap() {
+  const heading = [...document.querySelectorAll("div,span")].find(e => !e.children.length && e.textContent.trim() === "Workspaces" && e.getBoundingClientRect().width > 0);
+  if (!heading) return null;
+  const { left, right, bottom } = heading.getBoundingClientRect();
+  for (let y = Math.ceil(bottom); y < window.innerHeight; y += 2) {
+    const x = (left + right) / 2; const hit = document.elementFromPoint(x, y);
+    if (hit && !hit.closest("button,a,input,textarea,[role=button],[role=link],[tabindex]")) return { x, y };
+  }
+  return null;
+}
+
+/** Clicks Paseo's sidebar where nothing is, as a person does to put the pointer there: focus ends on the page itself. */
+export async function clickSidebarGap(page) {
+  const at = await page.evaluate(sidebarGap);
+  if (!at) throw new Error("clickSidebarGap: no bare spot under the sidebar's Workspaces heading");
+  await page.mouse.click(at.x, at.y);
+}

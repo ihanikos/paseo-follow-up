@@ -2,7 +2,8 @@ import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { OnboardingStore, ReadinessChecks, nativeAgentCount, type CheckDeps } from "../server/onboarding";
+import { OnboardingStore, ReadinessChecks, ghLogin, nativeAgentCount, type CheckDeps } from "../server/onboarding";
+import { GithubAuthError } from "../server/github-api";
 import { CHOICE_WRITES, GLAB_CLI_URL, GLAB_LOGIN_COMMAND, finishSavesUpdates, autoSendWrites, checksSummary, classifyInstall, offerVisible, providerChecks, initialOnboarding, LEGACY_STEPS, onboardingFileSchema, stepSchema, OFFER_MS, sentenceStart, type Check, type GhResult } from "../shared/onboarding";
 import { setFollowSettingsRpc, followSettingsRpc, setUpdatesRpc } from "../shared/contracts";
 import { displayPreferences } from "../shared/display";
@@ -179,6 +180,24 @@ test("checks: GitHub is optional (works-without-github): missing or signed out i
   gh = byId((await new ReadinessChecks(deps({ gh: async () => { throw bad; } })).run()).checks, "gh");
   assert.equal(gh.state, "off", "an expired token is signed out");
 
+  // 2026-12-26: gh's login was there, but gh didn't hand it over; the row said nobody is signed in and offered to sign in.
+  const kept = new GithubAuthError("No GitHub token for this repository's owner; sign in with gh auth login", true);
+  for (const [keyring, says, command] of [[true, /Unlock the keyring/, "gh auth login"], [false, /without access to.*keyring.*DBUS_SESSION_BUS_ADDRESS.*plain file/, "gh auth login --insecure-storage"]] as const) {
+    const { checks } = await new ReadinessChecks(deps({ gh: async () => { throw kept; }, keyring: () => keyring })).run();
+    gh = byId(checks, "gh");
+    assert.deepEqual([gh.state, gh.fix?.command, gh.fix?.settings], ["warn", command, null]);
+    assert.match(gh.detail, /didn't hand over its login/); assert.match(gh.fix!.text, says);
+    assert.doesNotMatch(checksSummary(checks).line, /isn't signed in/);
+  }
+
+  // One account's login not handed over says nothing about the others: any that works reads pull requests.
+  const asks = (works: Record<string, Error | true>) => { const asked: (string | null)[] = []; return { asked, run: () => ghLogin(Object.keys(works), async a => { asked.push(a); const w = works[a ?? ""] ?? true; if (w !== true) throw w; return { login: "demo-dev" }; }) }; };
+  assert.deepEqual(await asks({ alice: kept, bob: true, carol: true }).run(), { login: "bob, carol" });
+  assert.deepEqual(await asks({ alice: true, bob: kept }).run(), { login: "alice, bob" });
+  assert.deepEqual(await asks({}).run(), { login: "demo-dev" }, "a token set for Paseo names no accounts");
+  const refused = new GithubAuthError("GitHub refused the token (HTTP 401)"); await assert.rejects(asks({ alice: kept, bob: refused }).run(), kept); await assert.rejects(asks({ alice: refused, bob: refused }).run(), refused);
+  const none = new Error("fetch failed"), offline = asks({ alice: none, bob: true }); await assert.rejects(offline.run(), none); assert.deepEqual(offline.asked, ["alice"], "no connection: the others aren't asked");
+
   const net = Object.assign(new Error("fetch failed"), { stderr: "dial tcp: lookup api.github.com: no such host" });
   gh = byId((await new ReadinessChecks(deps({ gh: async () => { throw net; } })).run()).checks, "gh");
   assert.equal(gh.state, "warn"); assert.match(gh.detail, /Couldn't reach GitHub/); assert.match(gh.fix!.text, /network/);
@@ -232,7 +251,7 @@ test("checks: every sentence a check writes starts capitalised, a joined list of
   // 2026-11-25 (the gh-optional renders): "Not available (Turned off in Paseo). the Overseer, Summaries and AI priority
   // won't run until it is." A list that starts a sentence goes through sentenceStart.
   assert.equal(sentenceStart("the Assistant and Summaries"), "The Assistant and Summaries");
-  const ghs: Array<() => Promise<GhResult>> = [async () => ({ login: "demo-dev" }), async () => ({ error: "missing", message: "" }), async () => ({ error: "signed-out", message: "" }), async () => ({ error: "network", message: "" })];
+  const ghs: Array<() => Promise<GhResult>> = [async () => ({ login: "demo-dev" }), async () => ({ error: "missing", message: "" }), async () => ({ error: "signed-out", message: "" }), async () => ({ error: "network", message: "" }), async () => ({ error: "no-token", message: "" })];
   const catalogs = [catalog(true, true), catalog(false, true), catalog("Turned off in Paseo", true), catalog(false, false), catalog("Still loading", "Turned off in Paseo")];
   const uses: Array<Record<string, string[]>> = [{ claude: ["the Assistant", "Summaries", "AI priority"] }, { claude: ["the Assistant"], codex: ["AI priority"] }, { codex: ["the Assistant", "Summaries"] }, {}];
   const tools = [{ config: { daemon: { mcp: { enabled: true } } }, nativeAgents: 3, hookError: null }, { config: { daemon: { mcp: { enabled: false } } }, nativeAgents: 0, hookError: "x" }];
@@ -336,7 +355,7 @@ test("the Updates choice is explicit (invariant 436): Finish saves the mode show
 
 test("choices: the setup client calls the same contracts and settings document as the Settings screen", async () => {
   const flow = await readFile(new URL("../client/onboarding.tsx", import.meta.url), "utf8");
-  const settings = await readFile(new URL("../client/settings.tsx", import.meta.url), "utf8");
+  const settings = await readFile(new URL("../client/agents-page.tsx", import.meta.url), "utf8");
   const display = await readFile(new URL("../client/display.tsx", import.meta.url), "utf8");
   for (const name of ["followSettingsRpc", "setFollowSettingsRpc"]) { assert.match(settings, new RegExp(`\\b${name}\\b`)); assert.match(flow, new RegExp(`\\b${name}\\b`), name); }
   assert.match(flow, /useFeature\("summaries"\)/, "Summaries writes through the feature switch Settings uses");
@@ -440,13 +459,12 @@ test("Connect shows the agent tools row only when the tools fail; the working fa
   assert.doesNotMatch(flow, /Follow-up works without it/);
 });
 
-test("Choose's nudge hint is one sentence with its cost; the provider detail stays in Settings", async () => {
+test("Choose's nudge hint is one sentence with its cost, as Settings' own", async () => {
   const { BRIEF_NUDGE_SETUP_HINT } = await import("../shared/display");
-  const BRIEF_NUDGE_HINT = english("settings.hints.briefNudge");
+  assert.equal(english("settings.hints.briefNudge").split(". ").length, 1);
   assert.equal(BRIEF_NUDGE_SETUP_HINT.split(". ").length, 1);
   assert.match(BRIEF_NUDGE_SETUP_HINT, /one extra short turn/);
   assert.doesNotMatch(BRIEF_NUDGE_SETUP_HINT, /Claude Code|Codex/);
-  assert.match(BRIEF_NUDGE_HINT, /Claude Code and Codex/);
 });
 
 test("Connect's summary never says All set while GitHub isn't signed in; it says what that means, and stays no failure", () => {

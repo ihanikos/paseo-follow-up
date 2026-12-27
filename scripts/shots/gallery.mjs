@@ -256,7 +256,7 @@ async function galleryShots({ shoot, call, home, billing, seeded }) {
   await both("settings", async (page, vp) => { await narrow(page, vp); await openSettingsAt(page, "general", vp); await page.waitForTimeout(600); });
   await quad("language", async (page, vp) => {
     await narrow(page, vp); await openSettingsAt(page, "general", vp);
-    const row = page.getByText("Show Follow-up in", { exact: true }).filter({ visible: true }).first();
+    const row = page.getByText("Language", { exact: true }).filter({ visible: true }).first();
     await row.waitFor({ timeout: 60_000 }); await row.evaluate(el => el.scrollIntoView({ block: "center" })); await page.waitForTimeout(600);
   }, { init: renderLocale });
   await quad("moves-home", async (page, vp) => {

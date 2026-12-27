@@ -59,8 +59,11 @@ function newer(issues: Issue[], o: { form?: Form; names?: (n: string) => string;
     else if (tool === "ListTeams") value = { page: { offset: 0, count: 1, hasMore: false }, teams: [{ id: "team-1", name: "Acme: core", key: "ACME" }] };
     else if (tool === "RetrieveEntities") value = { entities: a.entities.flatMap((e: { id: string }) => { const i = issues.find(x => x.identifier === e.id); return i ? [{ ...pick(i, a.selectByType.Issue), type: "Issue", ...(i.trashed ? { trashed: true } : {}), entityName: "Issue" }] : []; }) };
     else {
-      const f = a.filter ?? {}, words = f.$or?.[0].title.$contains;
-      const all = issues.filter(i => (!f.assignee || i.assignee === ME) && (!f.statusType || f.statusType.$is === i.statusType) && (!words || String(i.title).includes(words)));
+      const f = a.filter ?? {};
+      // As Linear answers it: every condition of `$and` holds, `$contains` ignores case.
+      const holds = (i: Issue, c: any): boolean => (!c.$and || c.$and.every((x: any) => holds(i, x))) && (!c.$or || c.$or.some((x: any) => holds(i, x)))
+        && ["title", "description"].every(k => !c[k] || String(i[k] ?? "").toLowerCase().includes(c[k].$contains.toLowerCase()));
+      const all = issues.filter(i => (!f.assignee || i.assignee === ME) && (!f.statusType || f.statusType.$is === i.statusType) && holds(i, f));
       const from = a.skip ?? 0, page = all.slice(from, from + a.limit);
       value = { ...(a.filter ? { generatedFilter: JSON.stringify({ and: [] }) } : {}), page: { offset: from, count: page.length, hasMore: from + page.length < all.length }, issues: page.map(i => pick(i, a.select)) };
     }
@@ -120,6 +123,21 @@ test("New's list and search, a workspace's issue and Linear's team keys read the
   assert.deepEqual((await h.linear.search("Checkout")).issues.map(i => i.key), ["ACME-1", "ACME-3"]);
   assert.deepEqual(await liveSources(h.tools).linear("ACME-1"), { title: "Checkout: slow", state: "Todo", priority: "High", due: null, url: "https://linear.app/acme/issue/ACME-1/example", description: "One line" });
   assert.deepEqual(await liveLinkedSources(h.tools).teams(), ["ACME"]);
+});
+
+test("each word of a search counts on its own: in any order, in the title or the description", async () => {
+  const h = newer([
+    issue(1, { title: "Checkout is slow on phones" }), issue(2, { title: "Phones: a blank page", description: "Seen at checkout" }),
+    issue(3, { title: "Checkout: down", description: null }), issue(4, { title: "Phones ring" }),
+  ]);
+  const found = async (q: string) => (await h.linear.search(q)).issues.map(i => i.key).sort();
+  assert.deepEqual(await found("phones checkout"), ["ACME-1", "ACME-2"]);
+  assert.deepEqual(await found("  Checkout  "), ["ACME-1", "ACME-2", "ACME-3"], "one word");
+  assert.deepEqual(await found("checkout ring"), [], "every word has to be there");
+  await h.linear.search("phones Phones checkout");
+  assert.equal(h.calls.at(-1)!.args.filter.$and.length, 2, "a word said twice is asked once");
+  await h.linear.search(Array.from({ length: 40 }, (_, i) => `w${i}`).join(" "));
+  assert.equal(h.calls.at(-1)!.args.filter.$and.length, 12, "a pasted paragraph asks for its first words");
 });
 
 test("an answer cut short or in a form nobody knows is a failure, never no issues", async t => {

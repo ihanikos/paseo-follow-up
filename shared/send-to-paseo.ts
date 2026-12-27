@@ -5,7 +5,7 @@ import { lazySchema } from "./lazy-schema";
 /**
  * Send to Paseo on the pull request (invariant 260, `send-to-paseo-setup-says-what-is-true`): the optional companion
  * (a Paseo plugin plus a Chrome extension) that shows a PR's Follow-up state on GitHub and Graphite. Setup's last card
- * and Settings → Chats & display → On pull requests read the same view and say the same words. Pure, so each detected
+ * and Settings → Connections → Send to Paseo read the same view and say the same words. Pure, so each detected
  * state and its words are testable; the worker reads Paseo's plugin list and the plugin's own `summary` RPC.
  *
  * Follow-up stays generic: without the plugin everything works, the card says what it would add and how to get it.

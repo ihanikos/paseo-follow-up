@@ -2,6 +2,8 @@
 // session's Follow-up and Paseo variables (FOLLOW_UP_CLI, PASEO_AGENT_ID, PASEO_HOME…) never leak into tests or
 // the hooks and bridges they spawn. Tests that need one set it themselves.
 for (const key of Object.keys(process.env)) if (/^(FOLLOW_UP_|FOLLOW_UP_|PASEO_)/.test(key)) delete process.env[key];
+// Nor do the variables that choose the account, endpoint or model a CLI runs on (server/account-room.ts, server/job-models.ts).
+for (const key of Object.keys(process.env)) if (/^(ANTHROPIC_|OPENAI_|CODEX_API_KEY$|CLAUDE_CODE_(USE_|OAUTH_TOKEN))/.test(key)) delete process.env[key];
 // And each test file gets a home of its own, removed when it ends, with its Paseo home in it (tests-have-their-own-home,
 // tests/tests-have-their-own-home.test.ts). server/daemon.ts reads PASEO_HOME once, at import. 2026-12-24: a test imported
 // it before setting its own; PASEO_HOME was only deleted here, so the worker it started ran on the developer's ~/.paseo

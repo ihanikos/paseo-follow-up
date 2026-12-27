@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { PagedRows, usePagedList } from "./paged-list";
-import { PAGE } from "../shared/paged";
+import { PagedRows } from "./paged-list";
 import { View } from "react-native";
 import { AfterDelay, Skeleton, skeletonColor } from "./motion";
 import { Pressable, Text } from "./text";
@@ -10,11 +9,13 @@ import { Icon, SettingsAction, SettingsCard, useToast } from "@getpaseo/plugin/c
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { reviewerSettingsRpc, reviewerSuggestionsRpc, saveReviewersRpc } from "../shared/contracts";
 import { forgeOf, isGithubRepo } from "../shared/forge";
-import { DEFAULT_LIST, MAX_REVIEWERS, isTeam, reviewerLoginFits, resolveReviewers, mergeAsked, reviewerConfig, reviewerLabel, sameLogin, setReviewerConfig, pickerStart, type ReviewerEntry } from "../shared/reviewers";
+import { MAX_REVIEWERS, isTeam, reviewerLoginFits, resolveReviewers, mergeAsked, reviewerConfig, reviewerLabel, sameLogin, setReviewerConfig, pickerStart, type ReviewerEntry } from "../shared/reviewers";
 import { noReviewReposVersion, onNoReviewRepos, setNoReviewRepos, setReviewRules, type ReviewRules } from "../shared/pr-workflow";
 import { Button, Switch, errorText, text, type Theme, SubmitScope } from "./kit";
-import { Disclosure } from "./settings-shell";
-import { repoSummary, reposSummary, reviewersConfigured } from "../shared/settings-nav";
+import { OpenRow, RowsCard, SubBody } from "./settings-rows";
+import { RepoAdd } from "./repo-add";
+import { SettingsSkeleton } from "./settings-skeleton";
+import { repoSummary } from "../shared/settings-nav";
 import { Field } from "./field";
 import { hoverTitle } from "./hover-title";
 
@@ -109,106 +110,49 @@ function AddReviewer({ repo, theme, compact, taken, onAdd }: { repo: string | nu
   </View>;
 }
 
-/** One list (a repository, or the default for all repos) with its chips and Add reviewer. Saves on every change. */
-function ReviewerList({ repo, list, theme, compact, fallback, first, titled = true, startAdding = false }: { repo: string | null; list: ReviewerEntry[]; theme: Theme; compact: boolean; fallback?: string | null; first?: boolean; titled?: boolean; startAdding?: boolean }) {
+/** Everywhere's list or one repository's: its chips and Add reviewer, under its row. Saves on every change. */
+function ReviewerList({ repo, list, theme, compact, fallback, startAdding = false, onEmptied }: { repo: string | null; list: ReviewerEntry[]; theme: Theme; compact: boolean; fallback: string; startAdding?: boolean; /** The last name is being taken out. */ onEmptied?: () => void }) {
   const c = theme.colors; const t = text(c);
   const save = useRpc(saveReviewersRpc); const cache = useQueryClient(); const toast = useToast();
   const [adding, setAdding] = useState(startAdding);
   const change = useMutation({ mutationFn: (next: ReviewerEntry[]) => save({ repo, reviewers: next }), onSuccess: data => { cache.setQueryData(reviewerSettingsKey, data); setReviewerConfig(data.config); }, onError: error => toast.error(errorText(error)) });
   const action = adding ? <Button theme={theme} compact={compact} kind="ghost" icon="Check" title="Done" accessibilityLabel={`Done adding to ${repo ?? "the default list"}`} onPress={() => setAdding(false)} />
     : list.length < MAX_REVIEWERS ? <Button theme={theme} compact={compact} kind="ghost" icon="UserPlus" title="Add reviewer" accessibilityLabel={`Add reviewer to ${repo ?? "the default list"}`} onPress={() => setAdding(true)} /> : null;
-  const chips = list.length > 0 ? list.map((r, i) => <ReviewerChip key={r.login} r={r} theme={theme} compact={compact} onRemove={change.isPending ? undefined : () => change.mutate(list.filter((_, j) => j !== i))} />)
-    : <Text style={[t.meta, titled ? null : { flex: 1, minWidth: 0 }]}>{fallback ?? "Nobody yet. Add reviewers opens a picker."}</Text>;
-  return <View style={{ gap: 8, paddingHorizontal: 14, paddingVertical: titled ? 12 : 8, paddingLeft: titled ? 14 : 58, borderTopWidth: first ? 0 : 1, borderTopColor: c.border }}>
-    {titled ? <>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Icon name={repo ? "GitPullRequest" : "Globe"} size={13} color={c.foregroundMuted} />
-        <Text numberOfLines={1} style={[t.label, { flex: 1, minWidth: 0 }]}>{repo ?? DEFAULT_LIST}</Text>
-        {action}
-      </View>
-      {list.length > 0 ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>{chips}</View> : chips}
-    </> : /* Inside a fold the header already names the repo: chips and Add share one row, indented under it. */
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>{chips}<View style={{ flex: 1 }} />{action}</View>}
+  return <SubBody theme={theme} compact={compact}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+      {list.length > 0 ? list.map((r, i) => <ReviewerChip key={r.login} r={r} theme={theme} compact={compact} onRemove={change.isPending ? undefined : () => { if (list.length === 1) onEmptied?.(); change.mutate(list.filter((_, j) => j !== i)); }} />)
+        : <Text style={[t.meta, { flex: 1, minWidth: 0 }]}>{fallback}</Text>}
+      <View style={{ flex: 1 }} />{action}
+    </View>
     {adding && <AddReviewer repo={repo} theme={theme} compact={compact} taken={list.map(r => r.login)} onAdd={r => change.mutate([...list, r])} />}
-  </View>;
+  </SubBody>;
 }
 
 /**
- * Settings → Pull requests → Reviewer lists: who "Add reviewers" asks. The default list stays open; the repositories fold away behind one
- * line ("3 with their own list · 5 use the default"), collapsed by default once anything is set. Inside, each
- * repository with a list folds to its names, and the ones on the default fold together.
+ * Settings → Pull requests → Reviewers: who "Add reviewers" asks. Everywhere's list, then only the repositories with a
+ * list of their own, each opening to its names, and a search that gives another one its own.
  */
 export function ReviewerSettings({ theme, compact = false }: { theme: Theme; compact?: boolean }) {
-  const c = theme.colors; const t = text(c);
+  const look = { theme, compact };
   const query = useReviewerSettings();
   const data = query.data; const tr = useText();
-  if (query.isPending) return <ReviewersSkeleton c={c} label={tr("settings.reviewers.loadingReviewers")} />;
+  // A repository picked here, or one whose last reviewer was taken out, stays until the page closes.
+  const [kept, setKept] = useState<readonly string[]>([]);
+  const keep = (repo: string) => setKept(old => old.includes(repo) ? old : [...old, repo]);
+  if (query.isPending) return <SettingsSkeleton rows={2} control="none" c={theme.colors} label={tr("settings.reviewers.loadingReviewers")} />;
   if (query.error || !data) return <SettingsCard><SettingsAction label="Couldn't load reviewers" hint={query.error ? errorText(query.error) : undefined} actionLabel="Retry" onPress={() => void query.refetch()} /></SettingsCard>;
-  const own = data.repos.filter(r => (data.config.repos[r] ?? []).length > 0).sort((a, b) => a.localeCompare(b));
-  const rest = data.repos.filter(r => !own.includes(r));
-  const fallback = data.config.defaults.length ? `Uses the default: ${data.config.defaults.map(reviewerLabel).join(", ")}` : null;
-  return <View style={{ gap: 8 }}>
-    <View style={{ borderRadius: 10, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, overflow: "hidden" }}>
-      <ReviewerList first repo={null} list={data.config.defaults} theme={theme} compact={compact} fallback="Nobody yet. Without a list, Add reviewers asks you who each time." />
-    </View>
-    {data.repos.length > 0 ? <Disclosure id="reviewers.repos" title="Repositories" summary={reposSummary(data.repos, data.config)}
-      defaultOpen={!reviewersConfigured(data.config)} theme={theme} compact={compact}>
-      <PagedRows items={own} theme={theme} compact={compact} noun="repositories" row={(repo, i) => <View key={repo} style={{ borderTopWidth: i ? 1 : 0, borderTopColor: c.border }}>
-        <Disclosure framed={false} id={`reviewers.repo.${repo}`} title={repo} summary={repoSummary(data.config.repos[repo] ?? [], data.config.defaults)} defaultOpen={false} theme={theme} compact={compact}>
-          <ReviewerList first titled={false} repo={repo} list={data.config.repos[repo] ?? []} theme={theme} compact={compact} fallback={fallback} />
-        </Disclosure>
-      </View>} />
-      {rest.length > 0 && <DefaultRepos repos={rest} defaults={data.config.defaults} theme={theme} compact={compact} first={!own.length} />}
-    </Disclosure> : <Text style={t.meta}>Repositories show here once Follow-up has seen a PR in them.</Text>}
-  </View>;
-}
-
-/**
- * The reviewer lists still being read (invariant 819): the default list's card (its title, a few chips and Add) and
- * the Repositories line under it, where the real ones will stand. Held back by AfterDelay, so a fast read never shows it.
- */
-function ReviewersSkeleton({ c, label }: { c: Theme["colors"]; label: string }) {
-  const bar = skeletonColor(c);
-  return <AfterDelay><View accessible accessibilityLabel={label} style={{ gap: 8 }}>
-    <View style={{ borderRadius: 10, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, paddingHorizontal: 14, paddingVertical: 12, gap: 8 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Skeleton width={13} height={13} radius={7} color={bar} /><Skeleton width={96} height={11} color={bar} />
-        <View style={{ flex: 1 }} /><Skeleton width={72} height={28} radius={8} color={bar} />
-      </View>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-        {[76, 92, 64].map((w, i) => <Skeleton key={i} width={w} height={24} radius={12} color={bar} />)}
-      </View>
-    </View>
-    <View style={{ borderRadius: 10, borderWidth: 1, borderColor: c.border, minHeight: 36, paddingHorizontal: 14, flexDirection: "row", alignItems: "center", gap: 12 }}>
-      <Skeleton width={84} height={11} color={bar} /><Skeleton width="40%" height={9} color={bar} />
-    </View>
-  </View></AfterDelay>;
-}
-
-/**
- * Repositories on the default, in one row: their names, each a button that gives it its own list (it then moves up
- * with the others). No third level, and the default's names aren't repeated per repository.
- */
-function DefaultRepos({ repos, defaults, theme, compact, first }: { repos: string[]; defaults: ReviewerEntry[]; theme: Theme; compact: boolean; first: boolean }) {
-  const c = theme.colors; const t = text(c);
-  const [editing, setEditing] = useState<string | null>(null);
-  // Chips wrap, so a page holds more of them than of rows.
-  const pageRepos = usePagedList({ items: repos, size: PAGE.size * 2, theme, compact, noun: "repositories" });
-  return <View style={{ borderTopWidth: first ? 0 : 1, borderTopColor: c.border }}>
-    <View style={{ paddingLeft: 36, paddingRight: 14, paddingVertical: 10, gap: 6 }}>
-      <Text style={t.meta}>{`On the default${defaults.length ? ` (${defaults.map(reviewerLabel).join(", ")})` : ""}. Give one its own list:`}</Text>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-        {pageRepos.shown.map(repo => <Pressable key={repo} accessibilityRole="button" accessibilityLabel={`Give ${repo} its own list`} accessibilityState={{ selected: editing === repo }} onPress={() => setEditing(editing === repo ? null : repo)}
-          style={state => ({ flexDirection: "row", alignItems: "center", gap: 5, minHeight: compact ? 44 : 28, paddingHorizontal: 8, borderRadius: 6, borderWidth: 1, borderColor: editing === repo ? c.foregroundMuted : c.border, backgroundColor: state.pressed ? c.surface2 : "transparent" })}>
-          <Icon name="GitPullRequest" size={12} color={c.foregroundMuted} />
-          <Text numberOfLines={1} style={{ color: c.foreground, fontSize: 12, lineHeight: 16 }}>{repo}</Text>
-          <Icon name={editing === repo ? "X" : "Plus"} size={12} color={c.foregroundMuted} />
-        </Pressable>)}
-      </View>
-    </View>
-    {pageRepos.footer}
-    {editing && <ReviewerList key={editing} repo={editing} list={[]} theme={theme} compact={compact} startAdding fallback="Add the first reviewer for this repository." />}
-  </View>;
+  const { defaults, repos } = data.config;
+  const all = [...new Set([...data.repos, ...Object.keys(repos), ...kept])];
+  const own = all.filter(r => (repos[r] ?? []).length > 0 || kept.includes(r)).sort((a, b) => a.localeCompare(b));
+  return <RowsCard theme={theme}>
+    <OpenRow {...look} id="reviewers.everywhere" title={tr("settings.reviewers.everywhere")} line={defaults.length ? repoSummary(defaults, []) : tr("settings.reviewers.nobody")}>
+      <ReviewerList {...look} repo={null} list={defaults} fallback={tr("settings.reviewers.nobody")} />
+    </OpenRow>
+    <PagedRows items={own} theme={theme} compact={compact} noun="repositories" row={repo => <OpenRow {...look} key={repo} id={`reviewers.repo.${repo}`} title={repo} line={repoSummary(repos[repo] ?? [], defaults)} startOpen={kept.includes(repo)}>
+      <ReviewerList {...look} repo={repo} list={repos[repo] ?? []} fallback={tr("settings.reviewers.addFirst")} startAdding={!(repos[repo] ?? []).length} onEmptied={() => keep(repo)} />
+    </OpenRow>} />
+    <RepoAdd {...look} id="reviewers.add" label={tr("settings.reviewers.add")} repos={all.filter(r => !own.includes(r))} onPick={keep} />
+  </RowsCard>;
 }
 
 /**

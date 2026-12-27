@@ -52,7 +52,7 @@ export const SETTING_SCOPE = {
   },
   /** Paseo host settings document `questions` (shared/questions.ts). */
   questions: { mode: "yours", secret_lifetime: "yours", still_needed_after: "yours", still_needed_hidden_until: "yours" },
-  /** `state.json` (shared/model.ts `stateSchema`): Settings -> Following's fields; the rest is tracked work. */
+  /** `state.json` (shared/model.ts `stateSchema`): Settings -> Agents's fields; the rest is tracked work. */
   state: {
     version: "record", workspaces: "record", projectDefaults: "project", enable_follow_every: "yours", enable_auto_sends_default: "yours",
     workspaceOptOuts: "workspace", migrations: "record", activeWindowDays: "yours", maxAutoSends: "yours", archive_review: "yours", autoSendsParked: "workspace",
@@ -60,7 +60,7 @@ export const SETTING_SCOPE = {
   },
   /** `agents.json` (shared/agent-settings.ts): each role's provider, model, effort and mode; Wait; Progress runs. */
   agents: {
-    version: "record", roles: "yours", enable_wait: "yours", enable_outside_runs: "yours", enable_coordination_tips: "yours",
+    version: "record", roles: "yours", enable_wait: "yours", enable_outside_runs: "yours", enable_keep_tasks: "yours", enable_coordination_tips: "yours",
     enable_task_links: "yours", enable_task_movers: "yours", enable_parked_wakes: "yours", enable_turn_dispositions: "yours", turn_dispositions: "yours", enable_landed_closes: "yours", landed_closes: "yours", enable_task_nudges: "yours", enable_task_updates: "yours", task_updates: "yours", agent_messages_per_hour: "yours",
   },
   /** `pr-workflow.json` (shared/workflows.ts). */
@@ -234,11 +234,11 @@ export const offerOrder = (copies: readonly SyncCopy[]) => copies.map((c, i) => 
 const FIELD_STORES: readonly SettingStore[] = ["display", "questions", "state", "agents", "prWorkflow", "reviewers", "dispatch", "updates"];
 const DISPATCH = { dispatch: NEW_NAME, dispatchPossessive: NEW_OF };
 const humanize = (s: string) => { const w = s.replace(/^enable_/, "").replace(/_/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase(); return w.charAt(0).toUpperCase() + w.slice(1); };
-/** A field in plain words: "Chats & display · Home's order", "Agents · Assistant", "Pull requests · Workflow · example/app". */
+/** A field in plain words: "Display · Home's order", "Agents · Assistant", "Pull requests · Workflow · example/app". */
 export function fieldWords(key: string, t: Tr = english): string {
   const p = parseKey(key);
   if (!p) return key;
-  const store = FIELD_STORES.includes(p.store) ? t(`settings.sync.store.${p.store}` as TextKey) : "";
+  const store = FIELD_STORES.includes(p.store) ? t(`settings.sync.store.${p.store}` as TextKey, DISPATCH) : "";
   const roles = p.store === "agents" && p.field === "roles";
   // A key with no text reads "" (never empty for a key that has English), so the field's own name stands in. Looked
   // up by key, never through englishText()'s nesting: the packed client's tables are flat (invariant 1092).

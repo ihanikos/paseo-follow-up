@@ -1,0 +1,1 @@
+- Settings → Connections is one list: what is connected, each with its own options inside its row, then what to add. What few people change sits in one fold that says how many of them you changed.

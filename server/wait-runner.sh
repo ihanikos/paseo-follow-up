@@ -36,31 +36,49 @@ cd "$working_directory" || exit 126
 # (an asynchronous command's default), which a Wait job never reads.
 job_limit=$(cat "$job_directory/timeout" 2>/dev/null || true)
 if [ -n "$job_limit" ] && command -v timeout >/dev/null 2>&1; then
-  # The trap is set first, so a signal that lands before timeout has started is passed on once it has.
+  # The trap is set first, so a signal that lands before timeout has started is passed on once it has. It never
+  # changes a trap: with INT ignored after the first stop, bash was seen looping for good at full CPU on a single stop.
   job_pid= job_stop= job_trapped=
   trap 'job_stop=1 job_trapped=1; [ -n "$job_pid" ] && kill -TERM "$job_pid" 2>/dev/null' TERM INT HUP
-  timeout -k 30 "$job_limit" bash -c "$job_command" &
+  # The command's own exit is written down by a small shell around it. After a stop, wait can't be trusted with it: a
+  # signal that lands as the job ends makes bash answer with the signal, or with -1 and the exit lost for good.
+  # That shell traps the stop instead of ignoring it, so the command gets it as usual, and it outlives the command.
+  timeout -k 30 "$job_limit" sh -c '
+    trap : TERM INT HUP
+    bash -c "$1"
+    job_exit=$?
+    trap "" TERM HUP
+    echo "$job_exit" > "$2.tmp" && mv "$2.tmp" "$2"
+    exit "$job_exit"
+  ' follow-up-job "$job_command" "$job_directory/exit" &
   job_pid=$!
   if [ -n "$job_stop" ]; then kill -TERM "$job_pid" 2>/dev/null; fi
-  # A trapped signal interrupts wait (128+n), so wait again until a wait ends without one: that one returns timeout's
-  # real status. Never ask kill -0 whether the job is still there: dash reaps a finished child by itself at the next
-  # command boundary, so a job that exits right after the interruption is already gone, while wait still returns the
-  # status dash kept for it (a-stopped-job-keeps-its-own-exit).
-  # A signal that lands just after a wait returned the status makes the next wait ask for a job dash already handed
-  # back (127), so that answer keeps the status we have.
-  job_status=
+  # Without a stop the first wait is the answer. After one, the job has ended once its exit is written; until then a
+  # signal pays for each further wait, and two waits in a row that no signal interrupted end it (bash can answer one of
+  # those with a signal it already handled). Never kill -0: a pid's state proves nothing (a-job-runner-always-ends).
+  # "Not a child" after an earlier answer: the shell already handed the status over.
+  job_status= job_quiet=0
   while :; do
     job_trapped=
     wait "$job_pid"
     job_wait=$?
     if [ "$job_wait" -eq 127 ] && [ -n "$job_status" ]; then break; fi
     job_status=$job_wait
-    [ -n "$job_trapped" ] || break
+    if [ -z "$job_stop" ] || [ -s "$job_directory/exit" ]; then break; fi
+    if [ -n "$job_trapped" ]; then job_quiet=0; else job_quiet=$((job_quiet + 1)); fi
+    if [ "$job_quiet" -ge 2 ]; then break; fi
   done
-  # Some coreutils versions also exit 124 when timeout itself is signalled, so 124 means the limit only when nobody
-  # stopped the job; a stopped job reports 143 (TERM), like the unbounded path.
   if [ -n "$job_stop" ]; then
-    if [ "$job_status" -eq 124 ]; then job_status=143; fi
+    # No exit written: the job never started or was killed, so it was stopped (143) unless wait says 137 (KILL).
+    # Some coreutils versions report the limit when timeout itself is signalled, so it counts only without a stop.
+    if [ -s "$job_directory/exit" ]; then read -r job_status < "$job_directory/exit"
+    else
+      if [ "$job_status" -ne 137 ]; then job_status=143; fi
+      # A stop in the instant timeout has started the command but not yet noted its pid ends timeout alone. The command
+      # is still in timeout's process group, so the stop goes there: no job outlives its runner.
+      # (-s, since dash refuses kill -TERM -- -pid.)
+      kill -s TERM -- "-$job_pid" 2>/dev/null
+    fi
   elif [ "$job_status" -eq 124 ]; then
     : > "$job_directory/timed-out"
   fi

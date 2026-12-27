@@ -1,7 +1,7 @@
 220. **The new workspace view is an opt-in beta and never costs more** (`new-view-is-an-opt-in-beta`). The
    index-and-reader view (`client/view-r.tsx`, `client/view-r-header.tsx`, `shared/view-r.ts`;
    [docs/client.md](docs/client.md#the-new-workspace-view-beta)) draws only while the Display field
-   `enable_workspace_view_beta` is on: Settings → Chats & display → **New workspace view (beta)**, off by default
+   `enable_workspace_view_beta` is on: Settings → Display → **New workspace overview**, off by default
    (unset or unreadable reads off, invariant 7; `set_display` sets it). Every reader asks `newViewOn`
    (`shared/display.ts`). Neither key the 2.7 betas stored is read (zod drops both): `enable_new_workspace_view` was
    saved false when never touched, then `use_previous_workspace_view` false when never touched meant the new view, so

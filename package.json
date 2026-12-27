@@ -1,7 +1,7 @@
 {
   "name": "paseo-follow-up",
   "private": false,
-  "version": "2.11.0-rc.0",
+  "version": "2.12.0-beta.0",
   "description": "Every agent, one inbox. Follows every workspace your coding agents work in until it's done: one list of what needs you.",
   "type": "module",
   "files": [
@@ -62,9 +62,9 @@
     "check:paseo-keys": "tsx scripts/check-paseo-keys.ts"
   },
   "devDependencies": {
-    "@babel/core": "7.29.19",
-    "@babel/parser": "7.29.19",
-    "@babel/plugin-transform-block-scoping": "7.29.18",
+    "@babel/core": "7.29.21",
+    "@babel/parser": "7.29.21",
+    "@babel/plugin-transform-block-scoping": "7.29.20",
     "@getpaseo/client": "0.21.1",
     "@getpaseo/plugin": "0.21.1",
     "@tanstack/react-query": "^5.108.2",

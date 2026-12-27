@@ -1,5 +1,5 @@
 260. **Send to Paseo's setup says what is true** (`send-to-paseo-setup-says-what-is-true`). Setup's Send to Paseo page
-   (invariant 451) and Settings → Chats & display's "On pull requests" show the same card
+   (invariant 451) and Settings → Connections → Send to Paseo (without the picture) show the same card
    (`client/send-to-paseo.tsx`) saying what the PR page gives, Follow-up's own picture of it, and two steps, each
    with its detected state and what to do next (`sendToPaseoNext`; `shared/send-to-paseo.ts`, `server/send-to-paseo.ts`): the plugin from Paseo's plugin list
    (absent, installing, off, running) and pairing from the plugin's own `send-to-paseo.summary` (unpaired, working).

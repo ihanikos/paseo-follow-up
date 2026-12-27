@@ -16,7 +16,7 @@ Proven against Progress 1.17.1 and 1.19.2.
 | **Brief card in the chat** | "Waiting on your answer to Progress Q1" instead of "It didn't say what it needs from you." |
 | **Follow-up's pill** | While Progress is installed and enabled, Progress's own pill lists its questions in the chat, so Follow-up's pill leaves them out. With Progress disabled, Follow-up's pill lists them, since nothing else in the chat would. |
 | **Activity** | "Progress: Checkout coupons started" and "Progress: Checkout coupons finished", with the run's own outcome. |
-| **Settings → Agents** | Under Questions: "Progress questions follow Progress's own setting: Work around." Under Other plugins: the Show Progress runs switch. |
+| **Settings → Agents** | Under While a question waits for you: "Progress questions follow Progress's own setting: Work around." Under What Follow-up does by itself: the Show Progress runs switch. |
 | **The first time** | Home's notice line, once per host: "Progress runs show here now", with Settings and Got it. |
 
 Not copied: the ticket list, stages, estimates and history stay in Progress's panel. Progress's outputs aren't shown
@@ -59,7 +59,7 @@ gets no turn-end reminder. Nothing in Follow-up's standing instructions changes.
 
 ## Turning it off
 
-Settings → Agents → Other plugins → **Show Progress runs**. Off, Follow-up stops reading Progress and every Progress
+Settings → Agents → **Show Progress runs**. Off, Follow-up stops reading Progress and every Progress
 item, line and notice disappears at the next tick; answers you already sent keep going. Progress is untouched either
 way. Agents turn it off or on with `set_outside_runs` (a plan first, then confirm).
 

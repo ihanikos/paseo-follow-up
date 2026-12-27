@@ -2,7 +2,7 @@ import { english, type Tr } from "../shared/i18n";
 import { createElement, useEffect, type ComponentType } from "react";
 import type { PluginClientContext, PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { FOLLOW_UP_ICON } from "./follow-up-icon";
-import { SETTINGS_CATEGORIES, deviceStorage, isCategory, readCategory, writeCategory, type KeyValue, type SettingsCategory } from "../shared/settings-nav";
+import { SETTINGS_CATEGORIES, categoryOf, deviceStorage, readCategory, writeCategory, type KeyValue, type SettingsCategory } from "../shared/settings-nav";
 
 /**
  * Where Follow-up's settings live in Paseo's Settings (`settings-link-lands-on-its-category`).
@@ -32,7 +32,7 @@ type TabDoc = { querySelector(q: string): TabNode | null };
 /** Paseo's tab for a plugin settings screen (the app's `plugin-settings-tab-<id>` testID, a data-testid on web). */
 export const tabSelector = (screen: string) => `[data-testid="plugin-settings-tabs"] [data-testid="plugin-settings-tab-${screen}"]`;
 /**
- * P2-12: on a phone Paseo's tab strip is a horizontal scroll seven tabs wide, and it opens scrolled to the start, so
+ * P2-12: on a phone Paseo's tab strip is a horizontal scroll six tabs wide, and it opens scrolled to the start, so
  * the selected tab sat clipped at the edge ("Ag…"). The strip is the host's; the plugin can only bring its own selected
  * tab into view once its screen mounts. A no-op where the strip isn't there (Paseo 0.15, native, a renamed testID).
  */
@@ -61,7 +61,8 @@ export function createSettings(client: Pick<PluginClientContext, "addSettingsScr
     : [client.addSettingsScreen({ id: SETTINGS_SCREEN, title: tr("settings.navigation.followUp"), icon: FOLLOW_UP_ICON, Component: (props: PluginSurfaceProps) => createElement(Screen, props) })];
   /** `category` may be anything a caller passes (a press event too): only a known category counts. */
   const open = (category?: unknown) => {
-    if (isCategory(category)) writeCategory(category, store);
+    const known = categoryOf(category);
+    if (known) writeCategory(known, store);
     client.openSettings(native ? screenId(readCategory(store)) : SETTINGS_SCREEN);
   };
   return { native, open, remove: () => { for (const r of removers) r(); } };

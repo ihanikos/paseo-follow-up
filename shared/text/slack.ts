@@ -3,7 +3,7 @@ import { texts } from "./define";
 
 export default texts(() => ({
   slack: {
-    section: ["Slack", "Settings → Agents. Heading of the Slack line's section: talk to the Assistant in a Slack DM."],
+    section: ["Slack", "Settings → Connections. Heading of the Slack line's section: talk to the Assistant in a Slack DM."],
     status: {
       off: ["Not connected", "The Slack line's status when no tokens are kept."],
       connected: ["Connected to {{team}}", "The Slack line's status once connected; {{team}} is the Slack workspace's name."],

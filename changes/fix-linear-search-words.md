@@ -1,0 +1,1 @@
+- Searching Linear from New finds an issue by its words in any order, in its title or description. It looked for them as one exact phrase.

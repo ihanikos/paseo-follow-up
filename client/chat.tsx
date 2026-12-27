@@ -163,7 +163,7 @@ export function contributeChat(client: PluginClientContext) {
     client.addTimelineTransformer({
       id: "follow-tool-calls", query: { itemType: "tool_call" },
       transform({ item }) {
-        // Cards in chats off (off-means-fully-off): Paseo's own rows, moment cards, the Done card and the created card included.
+        // Cards in the chat off (off-means-fully-off): Paseo's own rows, moment cards, the Done card and the created card included.
         if (!chatCardsOn()) return undefined;
         // Follow-up's own: a moment card (a card shown, a question asked; client/moments.tsx) or the Done card's row.
         const own = followChatItem(item, moments, displayValues());

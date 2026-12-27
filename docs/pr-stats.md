@@ -4,7 +4,7 @@ PR statistics answer "who opened the most PRs this week" and "whose PRs wait lon
 repositories the developer turns on, one at a time. The team, the bots and the numbers all come from the repository's
 own data: nothing is built in (invariant 24, `public-code-carries-no-host-identifiers`).
 
-The page is a leaderboard (Home's view `stats`); Settings → Pull requests → PR statistics turns repositories on, and
+The page is a leaderboard (Home's view `stats`); Settings → Pull requests → Statistics turns repositories on, and
 agents read and change the same through `pr_stats`, `pr_stats_settings` and `set_pr_stats`.
 
 ## Files
@@ -15,7 +15,7 @@ agents read and change the same through `pr_stats`, `pr_stats_settings` and `set
 | `shared/pr-stats.ts` | The metrics: pure functions of the records, a period, the settings and `now` (`statsModel`, `personDetail`, `periodRange`, `WorkingClock`). |
 | `shared/pr-stats-settings.ts` | `stats.json`'s schema, `set_pr_stats`'s input, the RPC outputs and Settings' words (`statsRepoLine`, `statsRepoWait`, `estimateLines`). |
 | `server/pr-stats.ts` | `PrStats`: the settings file, the opt-in estimate, the model reads, and when syncs run. |
-| `client/pr-stats-settings.tsx` | Settings → Pull requests → PR statistics and the opt-in sheet. |
+| `client/pr-stats-settings.tsx` | Settings → Pull requests → Statistics and the opt-in sheet. |
 | `shared/pr-stats-page.ts` | The page's words and orders: the columns, sorting, the median cell ("-" below 3), the period's range, the sync line, a row's summary. |
 | `client/pr-stats.tsx` | The page (`StatsPage`): the leaderboard, the pickers, the person drill-down and every state. |
 | `server/pr-stats-gate.ts` | `StatsGate`: the one gate every stats request passes, and the rolling-hour ledger of what stats spent. |
@@ -27,13 +27,13 @@ agents read and change the same through `pr_stats`, `pr_stats_settings` and `set
 
 Nothing is on in a new install, and nothing is read until a repository is turned on.
 
-- **Settings → Pull requests → PR statistics** (after Shipping PRs) lists every repository Follow-up knows (tracked PRs,
-  project remotes, Shipping PRs' list) with a switch, plus a field to add another `owner/repo`. Each row says where it
-  is: "On · 3,248 PRs · 1.0 MB", "On · reading · back to Oct 3 · ≈ 1,240 of 3,250 PRs", "Paused · data up
-  to Nov 2", or "Off". Why it isn't reading goes on its own line under the row: red with a next step for a read
-  error, amber for GitHub's limit or the hour's share, muted while the machine is busy. A repository that's on has its
-  Options (window, team, hidden people) folded under its own row; the clock and the GitHub share sit below the list as
-  "All repositories". Adding a repository that's already listed says so instead of a dead Add.
+- **Settings → Pull requests → Statistics** (last on the page) lists the repositories with statistics, and a search
+  turns on another, one Follow-up knows (tracked PRs, project remotes, How they ship) or any `owner/repo`. Each row says
+  its options and where it is: "90 days · everyone · On · 3,248 PRs · 1.0 MB", "On · reading · back to Oct 3 · ≈ 1,240 of
+  3,250 PRs", "Paused · data up to Nov 2". Why it isn't reading takes that line's place: red with a next step for a read
+  error, amber for GitHub's limit or the hour's share, muted while the machine is busy. A repository that's on opens to
+  its options (window, team, hidden people); the share of GitHub's limit, how time counts and stacks are in one fold
+  named by their values. Adding a repository that's already listed says so instead of a dead Add.
 - **The opt-in sheet** (the switch turns on only from its Turn on): about N PRs changed in the last 90 days (one
   `search(issueCount)`, 1 point, through the gate), what reading them costs against the share of the hourly limit,
   that stats pause under 40 %, and what is stored where. The count is the developer's read, so a busy machine never
@@ -65,7 +65,7 @@ Assistant and untracked root agents with the other action tools.
   repository has stats (on or paused; `prStats` on `follow.home-feed`). It opens Home's view `stats`, so the host's ←
   returns to Home on phones. Follow-up keeps one mark (invariant 35, `follow-up-has-one-mark`); no new sidebar row.
 - **⌘K**: "Follow-up: PR stats" (statistics, review time, team, leaderboard, who), global.
-- **Settings → Pull requests → PR statistics**: "Open PR stats" once a repository has stats.
+- **Settings → Pull requests → Statistics**: "Open PR stats" once a repository has stats.
 
 ### The leaderboard
 
@@ -87,7 +87,7 @@ the saved one, else the zone's usual one, invariant 75), the clock, the sync lin
 
 ### States
 
-- **Not on yet**: one line on what it is for, and Settings' PR statistics section in place (each repository's switch
+- **Not on yet**: one line on what it is for, and Settings' Statistics section in place (each repository's switch
   opens the opt-in sheet). Nothing fake.
 - **First read**: while the period isn't read yet the sync line says "Partly read: from <date>" and every team number says "so far"; once the period is read and only older history is loading, it says "This period is read · still reading older PRs (back to <date>)" in muted ink.
 - **Waiting**: GitHub's limit low (amber, "updates again at <time>"), the share used this hour (amber), the machine

@@ -27,7 +27,7 @@ defaults. Close (X) puts it away without losing your place: Home shows **Finish 
    click: sending fixes on their own, asking agents to say what they need, approving prompts for agents in Bypass or
    Full access, what agents do while a question is open, following every workspace, Summaries and updates. Each says
    what it costs.
-3. **In your sidebar** is the same card as Settings → Chats & display → In the sidebar: a picture of Paseo's sidebar
+3. **In your sidebar** is the same card as Settings → Display → Sidebar: a picture of Paseo's sidebar
    and a switch for each of Follow-up's rows (Follow-up, Catch up, Dispatch, Pull requests). On a Paseo with sidebar
    views, it also shows where in Paseo to make Follow-up the whole sidebar.
 4. **Send to Paseo** says what it is (each pull request's GitHub page in Chrome shows the workspace and agent that own
@@ -238,18 +238,23 @@ never posts anything.
 
 ## Settings
 
-Settings (the gear on Home, or ⌘K → **Follow-up: settings**) has seven categories:
+Settings (the gear on Home, or ⌘K → **Follow-up: settings**) has six pages:
 
-- General: updates (Tell me, Install automatically or Off; Stable or Beta), setup, and the release notes.
-- Following: which projects and workspaces Follow-up follows, auto-send, how each repository ships PRs (GitHub or
-  Graphite, the merge method, how agents handle review comments: fix and reply, fix only so people write every GitHub comment, or off), and Trust bypass for permission prompts.
-- Reviewers: who **Add reviewers** asks, with a default for every repository and a list per repository.
-- Agents: the helper agents, their switches, models and costs (Dispatch is the role that starts Dispatch's work), what
-  agents do while a question waits, and, on Paseo 0.15, Wait for background jobs.
-- Dispatch: Dispatch in the sidebar, the actions it offers (order, show or hide, reset to built-in), which project each Linear team's work
-  goes to, and the base branch per project.
-- Chats & display: what Follow-up adds to your chats (the pill, cards in chats, agent cards, questions you ask in chat, the nudge to state what they need), which rows Follow-up adds to the sidebar (Follow-up, Catch up, Dispatch), where it shows (header button, Needs-you inbox) and the keys.
-- Morning brief: this week's plan, its sources and the Linear queue.
+- General: setup, Follow-up's language and its two keys, updates (Tell me, Install automatically or Off; Stable or Beta)
+  and the release notes, and where its reports go.
+- Connections: GitHub's sign-in, the Assistant on Slack and Telegram, the tools your day is read from with this week's
+  plan and when they are read, the MCP endpoint, Send to Paseo, and the plugins Follow-up works well with.
+- Agents: which projects and workspaces Follow-up follows, sending fixes, keeping tasks moving (one switch, with its nine
+  parts under it), what agents do while a question waits, approving prompts for agents in Bypass or Full access, one fold
+  for the rest (pausing fixes, old tasks, the archive review), and the helper agents with their switches, models and costs (Dispatch is the role that starts Dispatch's work).
+- Pull requests: the Pull requests page and its Issues tab, how each repository ships PRs (GitHub or Graphite, the merge
+  method, how agents handle review comments: fix and reply, fix only so people write every GitHub comment, or off), who
+  **Add reviewers** asks, with a default for every repository and a list per repository, and PR statistics.
+- Dispatch: the actions it offers (order, show or hide, reset to built-in), which project each Linear team's work goes
+  to, and the base branch per project.
+- Display: what Follow-up adds to your chats (the pill, cards in chats, agent cards, questions you ask in chat), which
+  rows it adds to the sidebar (Follow-up, Catch up, Dispatch, Pull requests), where it shows (header button, Needs-you
+  inbox) and what opening a workspace opens.
 
 ## Report a bug or request a feature
 

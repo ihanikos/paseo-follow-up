@@ -1,14 +1,15 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { Image, Platform, ScrollView, View, useWindowDimensions, type GestureResponderEvent } from "react-native";
+import { Image, Platform, View, useWindowDimensions, type GestureResponderEvent } from "react-native";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text } from "./text";
 import { useKeyboard } from "./keyboard";
+import { useTopInset } from "./kit";
 import { inkOn, withAlpha } from "./theme";
 import { FILL, FullWindow } from "./full-window";
-import { KEY_BOX, boxAt, boxFromDrag, composerSpot, fitImage, nudgeBox, type FracBox, type ViewedImage } from "../shared/image-fit";
+import { KEY_BOX, VIEWER_ROOM, boxAt, boxFromDrag, composerSpot, fitImage, nudgeBox, type FracBox, type ViewedImage } from "../shared/image-fit";
 import { boxKey } from "../shared/prs-keys";
 import { boxWhere } from "../shared/pr-review";
-import { STABLE_GUTTER } from "./scroll-gutter";
+import { Zoomable, zoomsHere } from "./zoomable";
 import { hoverTitle } from "./hover-title";
 import { useText } from "./i18n";
 export type { ViewedImage };
@@ -34,29 +35,30 @@ export const useImageViewer = () => useContext(ImageViewerContext);
 export function ImageViewer({ image, onClose, draw }: { image: ViewedImage; onClose: () => void; draw?: DrawMode }) {
   const tr = useText();
   const win = useWindowDimensions();
-  const fit = fitImage(image, win);
+  const inset = useTopInset();
+  const fit = fitImage(image, { width: win.width, height: win.height - inset });
   const { phone } = fit;
   // Drawing on a phone leaves room for the hint above and the bar or the docked composer below.
-  const { width, height } = draw && phone ? fitImage(image, { width: win.width, height: win.height - 150 }) : fit;
+  const { width, height } = draw && phone ? fitImage(image, { width: win.width, height: win.height - inset - 150 }) : fit;
   const close = useRef<View>(null);
   // Focus lands on the X, so Tab, Enter and screen readers start in the viewer.
   useEffect(() => { (close.current as unknown as { focus?: () => void } | null)?.focus?.(); }, []);
   // A phone opens to look (zoom and pan, as before); its Comment turns drawing on and pauses the zoom.
   const [drawing, setDrawing] = useState(!!draw && !phone);
-  const zoomable = Platform.OS === "ios" && !drawing;
-  if (draw && drawing) return <FullWindow onClose={onClose}><DrawLayer image={image} draw={draw} size={{ width, height }} phone={phone} onClose={onClose} onStop={phone ? () => setDrawing(false) : null} closeRef={close} /></FullWindow>;
+  const zooms = zoomsHere(); const room = VIEWER_ROOM[phone ? "phone" : "desktop"];
+  if (draw && drawing) return <FullWindow onClose={onClose}><DrawLayer image={image} draw={draw} size={{ width, height }} phone={phone} inset={inset} onClose={onClose} onStop={phone ? () => setDrawing(false) : null} closeRef={close} /></FullWindow>;
   const picture = <Image source={{ uri: image.url }} accessibilityLabel={image.label} accessibilityIgnoresInvertColors resizeMode="contain" style={{ width, height, borderRadius: phone ? 0 : 6 }} />;
-  return <FullWindow onClose={onClose}><View role="dialog" aria-modal aria-label={image.label} accessibilityViewIsModal style={{ ...FILL, alignItems: "center", justifyContent: "center" }}>
+  return <FullWindow onClose={onClose}><View role="dialog" aria-modal aria-label={image.label} accessibilityViewIsModal style={{ ...FILL, paddingTop: inset, alignItems: "center", justifyContent: "center" }}>
     {/* The backdrop closes on a click anywhere, the image included; it is not a second button for screen readers. */}
-    <Pressable accessible={false} focusable={false} importantForAccessibility="no" onPress={onClose} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.9)" }} />
-    {zoomable
-      ? <ScrollView style={[STABLE_GUTTER, { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }]} contentContainerStyle={{ flexGrow: 1, alignItems: "center", justifyContent: "center" }} maximumZoomScale={4} minimumZoomScale={1} centerContent showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false}>
-        <Pressable accessible={false} onPress={onClose}>{picture}</Pressable>
-      </ScrollView>
+    <Pressable accessible={false} focusable={false} importantForAccessibility="no" onPress={onClose} style={{ ...FILL, backgroundColor: "rgba(0,0,0,0.9)" }} />
+    {zooms
+      ? <Zoomable top={inset + room.top} bottom={room.bottom} onTap={onClose}>{picture}</Zoomable>
       : <View pointerEvents="none" style={{ marginTop: phone ? 36 : 0 }}>{picture}</View>}
+    {/* A zoomed image runs under the status bar and the X: both stay readable on a bright one. */}
+    {zooms && inset > 0 && <View pointerEvents="none" style={{ position: "absolute", top: 0, left: 0, right: 0, height: inset, backgroundColor: "rgba(0,0,0,0.65)" }} />}
     <Pressable {...hoverTitle(tr("cards.iconLabel.closeImage"), close)} accessibilityRole="button" accessibilityLabel={tr("cards.iconLabel.closeImage")} onPress={onClose} hitSlop={8}
-      style={state => ({ position: "absolute", top: phone ? 8 : 12, right: phone ? 8 : 12, width: phone ? 44 : 36, height: phone ? 44 : 36, borderRadius: 8, alignItems: "center", justifyContent: "center",
-        backgroundColor: state.pressed ? "rgba(255,255,255,0.18)" : (state as { hovered?: boolean }).hovered ? "rgba(255,255,255,0.1)" : "transparent" })}>
+      style={state => ({ position: "absolute", top: inset + (phone ? 8 : 12), right: phone ? 8 : 12, width: phone ? 44 : 36, height: phone ? 44 : 36, borderRadius: 8, alignItems: "center", justifyContent: "center",
+        backgroundColor: state.pressed ? "rgba(255,255,255,0.18)" : (state as { hovered?: boolean }).hovered ? "rgba(255,255,255,0.1)" : zooms ? "rgba(0,0,0,0.65)" : "transparent" })}>
       <Icon name="X" size={phone ? 22 : 18} color="#ffffff" />
     </Pressable>
     {draw && <View style={{ position: "absolute", left: 0, right: 0, bottom: 24, alignItems: "center" }}>
@@ -109,7 +111,7 @@ function Frame({ box, n, size, color, dashed = false }: { box: FracBox; n?: numb
  * box opens its comment. B drops a box in the middle, arrows move it, ⇧ arrows resize it, Enter comments on it. Esc
  * closes the composer, then the viewer. Clicking the picture never closes the viewer here (outside it, X and Esc do).
  */
-function DrawLayer({ image, draw, size, phone, onClose, onStop, closeRef }: { image: ViewedImage; draw: DrawMode; size: { width: number; height: number }; phone: boolean; onClose: () => void; onStop: (() => void) | null; closeRef: React.RefObject<View | null> }) {
+function DrawLayer({ image, draw, size, phone, inset, onClose, onStop, closeRef }: { image: ViewedImage; draw: DrawMode; size: { width: number; height: number }; phone: boolean; /** What the status bar covers at the top. */ inset: number; onClose: () => void; onStop: (() => void) | null; closeRef: React.RefObject<View | null> }) {
   const tr = useText();
   const win2 = useWindowDimensions();
   // The docked composer sits above a phone's keyboard (the viewer is its own Modal, outside every KeyboardRoom).
@@ -153,14 +155,14 @@ function DrawLayer({ image, draw, size, phone, onClose, onStop, closeRef }: { im
     const b = boxFromDrag(g, p, size);
     if (b.w > 0.01 && b.h > 0.01) open({ box: b, id: null }); else setDraft(null);
   };
-  const picture = { left: (win2.width - size.width) / 2, top: phone ? 64 : (win2.height - size.height) / 2, ...size };
+  const picture = { left: (win2.width - size.width) / 2, top: inset + (phone ? 64 : (win2.height - inset - size.height) / 2), ...size };
   const spot = target?.box && !phone ? composerSpot(target.box, picture, win2, COMPOSER) : null;
   const editing = target?.id ? draw.boxes.find(b => b.id === target.id) : undefined;
   const composer = target && draw.composer({ ...target, docked: phone, done });
   const hint = phone ? ["Drag to draw a box", "Cancel to zoom"] : ["Drag to draw a box", "B draws one with the keyboard · Esc closes"];
   return <View role="dialog" aria-modal aria-label={`${image.label}: draw a box to comment`} accessibilityViewIsModal style={{ ...FILL }}>
     <Pressable accessible={false} focusable={false} importantForAccessibility="no" onPress={onClose} style={{ ...FILL, backgroundColor: "rgba(0,0,0,0.9)" }} />
-    <View pointerEvents="none" style={{ position: "absolute", top: phone ? 22 : 16, left: 56, right: 56, alignItems: "center" }}>
+    <View pointerEvents="none" style={{ position: "absolute", top: inset + (phone ? 22 : 16), left: 56, right: 56, alignItems: "center" }}>
       <Text style={{ color: "#ffffff", fontSize: phone ? 15 : 14, textAlign: "center" }}><Text style={{ color: "#ffffff", fontWeight: "700" }}>{hint[0]}</Text>{` · ${hint[1]}`}</Text>
     </View>
     <View style={{ position: "absolute", left: picture.left, top: picture.top, width: size.width, height: size.height }}>
@@ -189,7 +191,7 @@ function DrawLayer({ image, draw, size, phone, onClose, onStop, closeRef }: { im
         <View style={{ width: COMPOSER.width }}>{composer}</View>
       </View>)}
     <Pressable {...hoverTitle(tr("cards.iconLabel.closeImage"), closeRef)} accessibilityRole="button" accessibilityLabel={tr("cards.iconLabel.closeImage")} onPress={onClose} hitSlop={8}
-      style={state => ({ position: "absolute", top: phone ? 8 : 12, right: phone ? 8 : 12, width: phone ? 44 : 36, height: phone ? 44 : 36, borderRadius: 8, alignItems: "center", justifyContent: "center",
+      style={state => ({ position: "absolute", top: inset + (phone ? 8 : 12), right: phone ? 8 : 12, width: phone ? 44 : 36, height: phone ? 44 : 36, borderRadius: 8, alignItems: "center", justifyContent: "center",
         backgroundColor: state.pressed ? "rgba(255,255,255,0.18)" : (state as { hovered?: boolean }).hovered ? "rgba(255,255,255,0.1)" : "transparent" })}>
       <Icon name="X" size={phone ? 22 : 18} color="#ffffff" />
     </Pressable>

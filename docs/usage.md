@@ -10,7 +10,7 @@ model is pure (`followUpActivity`, `shared/activity-page.ts`) and `follow.plugin
 ### Ways in
 
 - Home's header: the **Activity** button, the word with its icon. Its dot is red while a job that is on is failing,
-  amber while something is held (memory, a GitHub limit), and absent otherwise (`activityTone`). It rides
+  amber while something is held (memory, a GitHub limit, an AI account's limit for a day), and absent otherwise (`activityTone`). It rides
   `follow.usage` and the home feed, so it costs no read of its own (invariant 18). On a phone the word shows when the
   window is at least `ACTIVITY_LABEL_MIN` (480) wide; Home's search row is full below that, so the icon and dot stay
   alone and the accessible name still says it.
@@ -20,7 +20,7 @@ model is pure (`followUpActivity`, `shared/activity-page.ts`) and `follow.plugin
 - A failure shown elsewhere links to its story (`ActivityLink`, `client/activity-link.tsx`):
   - Home's hold line (auto-sends paused): "Why →", at Right now;
   - the Pull requests page's "GitHub limit low" or "Couldn't read GitHub" line: "See GitHub use →", at GitHub;
-  - a failed source in Settings → Sources: "History →", at Running and coming up;
+  - a failed source in Settings → Connections: "History →", at Running and coming up;
   - the Updates notice after a rolled-back install: "Details →", at Running and coming up.
 - Links into it: Home's view `activity` with `section` (`now`, `jobs`, `did`, `cost`, `ai`, `github`, `machine`) and
   `period`. The old `?view=usage` opens it at AI and `?view=log` at What it did, for today.
@@ -38,13 +38,28 @@ The headline is "Running normally" (when it last checked, the next check, jobs d
 fresh install (no workspace followed, nothing run), or the worst problem and since when. Problems rank by impact:
 
 1. a pause of all background work ("Paused: Paseo is short on memory since 12:00");
-2. a GitHub limit used up ("GitHub is limiting Follow-up since 11:42");
-3. one job failing ("Update check failing since 09:00").
+2. background AI work held by an account's limit for a day or more ("Background AI work has waited since Tue 10:42",
+   [below](#a-hold-that-lasts-a-day));
+3. a GitHub limit used up ("GitHub is limiting Follow-up since 11:42");
+4. one job failing ("Update check failing since 09:00").
 
 Right now lists every problem in that order, each with what Follow-up does about it and its one action: Retry
-(`follow.retry-job`) for a failing job, See GitHub use for a limit, Open Settings → Sources for Compass and the morning
-round. The four tiles under the headline are the page's index: Right now ("1 failing · 2 held", since when; healthy:
+(`follow.retry-job`) for a failing job, See GitHub use for a limit, Open Settings → Connections for Compass and the morning
+round, Open Settings → Agents for held AI work. The four tiles under the headline are the page's index: Right now ("1 failing · 2 held", since when; healthy:
 "7 on · 3 off", counted from the same lists as the jobs), AI, GitHub and Machine.
+
+### A hold that lasts a day
+
+A short wait for an account's limit is normal and stays on the row it holds. One that lasts `LONG_HOLD_MS` (24 hours) is
+said (`a-day-long-hold-is-said`, `DayHolds`, `server/day-hold.ts`): at the top of Right now, with why and until when, on
+the rows of the jobs it holds ("waits: AI limit"), on Home's dot, and in one message to the Assistant (once per hold; with none yet, once there is one). It is checked on the
+Summaries loop's ten-minute pass for the agents background AI work runs on now, and only while some of that work is on
+(`agentsUsed`: Sources counts once a source that is on needs AI). Jobs behind one limit are one hold; two limits are two.
+With another host's Assistant, only Summaries counts here. When no reset time is known the words say so, and when it is
+asked again.
+It asks `AiJobs.hold`, so no model runs. A hold ends when there is room, another agent is picked, or its time passes: a
+5-hour limit that fills again is a new one. Follow-up's own hourly budget is never a day's hold. `ai-holds.json` keeps
+since when across a restart.
 
 ### Running and coming up: the job register
 

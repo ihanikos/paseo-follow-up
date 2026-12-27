@@ -14,12 +14,12 @@ with the evidence for the feature PRs.
 | `shared/card-md.ts` | `parseMd`: a text block's Markdown (paragraphs, lists, headings, fenced code, bold, italic, code, http(s) links); raw HTML stays text. |
 | `client/card-data.ts` | `useCards` (re-read `follow.cards` when the workspace's `shownCards` stamp moves; never a poll), `useCardAct`, `useMediaData` (bytes by hash, the newest 48 kept in memory), `readVideo`, and going to a card (`goToCard`: scroll on desktop, its own screen on a phone). |
 | `client/card-blocks.tsx` | The eight blocks (`BlockView`), each at its limits: clipped text with Read all, pairs and grids, tables with a pinned first column and edge fades, facts, lists, bar and line charts, files (Copy path), code (Copy takes the whole block, invariant 1250). |
-| `client/card-viewer.tsx` | `MediaViewer`: an image large inside Paseo; a pair side by side from 900 px, else one Before/After switch and press-and-hold to flip. |
+| `client/card-viewer.tsx` | `MediaViewer`: an image large inside Paseo; a pair side by side from 900 px, else one Before/After switch and press-and-hold to flip. In the phone apps it zooms (`client/zoomable.tsx`). |
 | `client/shown-cards.tsx` | `ShownCard` (head, fold, freshness, ⋯ menu), `useShownCards` (pointed vs. the rest, stable order), and `CardScreen` (Open large: the `follow-up-card` screen, the question's answers docked). |
 | `client/card-link.tsx`, `client/spec-card-chip.tsx`, `client/before-after.tsx` | `CardLinkRow` (a question's "below" row) and `CardOpenContext`, the header's `SpecCardChip`, and the Before / After switch the blocks and the viewer share. Modules of their own so questions and the viewer don't import the cards (invariant 357). |
 | `shared/card-prs.ts`, `client/card-prs.tsx` | A `prs` block (PR keys, not copies) as the chat draws it, live from the Pull requests page's read, its buttons' words from the reviewer preset and its click the page's `follow.pr-batch` ([assistant-cards.md](assistant-cards.md), design round 1). |
 
-**Off switch.** Settings → Chats & display → In your chats → Agent cards (Display `enable_cards`, default on).
+**Off switch.** Settings → Display → Chats → Screenshots and reports from agents (Display `enable_cards`, default on).
 Off: `show_card` is never offered to or callable by an agent and the workspace text says nothing about it, and the view
 draws no card, no link to one and no spec card. Saved cards stay in `cards.json` and show again when it's on
 ([settings.md](settings.md)).
@@ -125,7 +125,7 @@ show_card({ id: "pw", title: "New database password", blocks: [
   no query cache, draft or storage. It hides again when the block scrolls out of view (web), the app leaves the
   foreground, or the card unmounts. Copy copies without showing, and the button itself says "Copied" (a check) for
   1.5 s, with no toast. Both buttons say what they do on hover ("Show value" or "Hide value", "Copy value").
-- **Expired.** The secret's lifetime is the store's (Settings → Agents → Secrets, 30 days by default, and every
+- **Expired.** The secret's lifetime is the store's (Settings → Agents → Keep secrets I gave agents, 30 days by default, and every
   secret of a workspace goes when it is archived). After that `follow.cards` marks the block `expired` and it reads
   "Expired", with no eye or Copy.
 - **Read back** (the id alone, `workspace_cards`) a secret block gives the store's path as `from`; shown again like

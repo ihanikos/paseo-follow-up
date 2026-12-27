@@ -16,13 +16,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useOptimisticSetting } from "./optimistic-setting";
 import { agentSettingsRpc, dismissUpdateNoticeRpc, installUpdateRpc, retryMoveRpc, setUpdatesRpc, updatesRpc } from "../shared/contracts";
 import { moveLine } from "../shared/plugin-move";
-import { MODE_HINT, MODE_LABEL, REINSTALL_COMMAND, UPDATE_MODES, WHATS_NEW_LABEL, channelHint, checkedText, copyCommand, REVIEWED_LINE, npmMoveConfirm, selfUpdates, statusCopy, updatesDisabledHint, versionMark, whatsNewHint, type StatusAction, type UpdateMode, type UpdatesChange, type UpdatesView } from "../shared/updates";
+import { MODE_HINT, MODE_LABEL, REINSTALL_COMMAND, UPDATE_MODES, WHATS_NEW_LABEL, channelHint, checkedText, copyCommand, REVIEWED_LINE, npmMoveConfirm, selfUpdates, statusCopy, updatesChanged, updatesDisabledHint, versionMark, whatsNewHint, type StatusAction, type UpdateMode, type UpdatesChange, type UpdatesView } from "../shared/updates";
 import type { SettingsCategory } from "../shared/settings-nav";
 import type { Channel } from "../shared/version";
 import { Button, errorText, space, SubmitScope, text, useNow, type Theme } from "./kit";
 import { Spinner } from "./motion";
 import { Disclosure } from "./settings-shell";
 import { withAlpha } from "./theme";
+import { Lined, MoreRow, Row, RowsCard, SubBody, SubRow } from "./settings-rows";
 import { OptionCard } from "./questions";
 import { OptionList } from "./option-list";
 import { ReleaseNotesSheet, VersionNotes, releaseNotesKey, updatesKey } from "./release-notes";
@@ -142,7 +143,7 @@ export function RunNoticeView({ notice: n, theme, compact, onSettings, onGotIt, 
   </View>;
 }
 
-/** The status card at the top of Settings → General. */
+/** The first row of Settings → General: the version, how fresh that is, and what to do about it. */
 function StatusCard({ view, theme, compact, onWhatsNew }: { view: UpdatesView; theme: Theme; compact: boolean; onWhatsNew: () => void }) {
   const c = theme.colors; const t = text(c);
   const now = useNow(30_000);
@@ -167,32 +168,23 @@ function StatusCard({ view, theme, compact, onWhatsNew }: { view: UpdatesView; t
   };
   const checking = run.isPending && run.variables != null;
   const pending = view.pendingNotes;
-  return <View style={{ borderRadius: 10, borderWidth: 1, borderColor: s.tone === "warning" ? withAlpha(c.statusWarning, 0.6) : c.border, backgroundColor: c.surface1, padding: compact ? 16 : 14, gap: 4 }}>
-    <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
-      <View style={{ width: 16, paddingTop: 1, alignItems: "center" }}>{s.spinning ? <Spinner color={color} size={14} /> : <Icon name={s.icon} size={16} color={color} />}</View>
-      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-        <Text style={t.label}>{s.title}</Text>
-        <Text style={t.meta}>{confirm ? "Open agent chats lose Follow-up's tools until you reopen them. Their work and history are kept." : s.detail}</Text>
-      </View>
-    </View>
-    {(confirm || s.primary || s.secondary.length > 0 || selfUpdates(view.installKind)) && <View style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", gap: 8, marginTop: 10, paddingLeft: 26 }}>
-      {/* Phones: one full-width button per row, so a ghost button below a bordered one doesn't float. */}
-      <View style={compact ? { flexDirection: "column", alignItems: "stretch", gap: 8 } : { flexDirection: "row", flexWrap: "wrap", gap: 8, flex: 1 }}>
-        {confirm ? <>
-          <Button title="Install now" kind="primary" theme={theme} compact={compact} loading={run.isPending} onPress={() => run.mutate(() => install({ version, anyway: true }).finally(() => setConfirm(false)))} />
-          <Button title="Cancel" kind="ghost" theme={theme} compact={compact} onPress={() => setConfirm(false)} />
-        </> : <>
-          {s.primary && <Button title={act[s.primary].title} kind="primary" theme={theme} compact={compact} loading={run.isPending && s.primary === "install"} onPress={act[s.primary].onPress} />}
-          {s.secondary.map((a, i) => <Button key={a} title={act[a].title} kind={i === 0 && !s.primary ? "secondary" : "ghost"} theme={theme} compact={compact} loading={a === "check" && checking} onPress={act[a].onPress} />)}
-        </>}
-      </View>
-      {selfUpdates(view.installKind) && <Text style={[t.small, compact ? null : { textAlign: "right" }]}>{checkedText(view.checkedAt, now)}</Text>}
-    </View>}
-    {pending.length > 0 && (p.kind === "available" || p.kind === "waiting" || p.kind === "untrusted") && <View style={{ marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: c.border, gap: 8, paddingLeft: 26 }}>
+  const look = { theme, compact };
+  const words = confirm ? "Open agent chats lose Follow-up's tools until you reopen them. Their work and history are kept." : s.detail;
+  return <View>
+    <Row {...look} live title={s.title} mark={s.spinning ? <Spinner color={color} size={14} /> : <Icon name={s.icon} size={15} color={color} />} wide
+      line={words} after={selfUpdates(view.installKind) ? `${checkedText(view.checkedAt, now)}.` : null}
+      controls={confirm ? <>
+        <Button title="Cancel" kind="ghost" theme={theme} compact={compact} onPress={() => setConfirm(false)} />
+        <Button title="Install now" kind="primary" theme={theme} compact={compact} loading={run.isPending} onPress={() => run.mutate(() => install({ version, anyway: true }).finally(() => setConfirm(false)))} />
+      </> : (s.primary || s.secondary.length > 0) && <>
+        {[...s.secondary].reverse().map((a, i) => <Button key={a} title={act[a].title} kind={i === s.secondary.length - 1 && !s.primary ? "secondary" : "ghost"} theme={theme} compact={compact} loading={a === "check" && checking} onPress={act[a].onPress} />)}
+        {s.primary && <Button title={act[s.primary].title} kind="primary" theme={theme} compact={compact} loading={run.isPending && s.primary === "install"} onPress={act[s.primary].onPress} />}
+      </>} />
+    {pending.length > 0 && (p.kind === "available" || p.kind === "waiting" || p.kind === "untrusted") && <SubBody {...look}>
       <Text style={t.small}>{`What's in ${pending[0]!.version}`}</Text>
       <VersionNotes note={pending[0]!} theme={theme} max={6} />
       {pending.length > 1 && <Text style={t.small}>{`and ${pending.length - 1} earlier version${pending.length === 2 ? "" : "s"} since yours`}</Text>}
-    </View>}
+    </SubBody>}
   </View>;
 }
 
@@ -257,34 +249,41 @@ export function UpdatesSections({ theme, compact, hostLabel }: { theme: Theme; c
   if (query.isLoading) return <SettingsSkeleton rows={2} control="select" c={c} label="Loading updates" />;
   if (!view) return <SettingsSection title="Updates"><Text accessibilityRole="alert" style={{ color: c.statusDanger }}>{query.error ? errorText(query.error) : "Couldn't load updates."}</Text></SettingsSection>;
   const updatable = selfUpdates(view.installKind);
-  return <View style={{ gap: 18 }}>
-    <SettingsSection title={!multi ? "Updates" : tr("settings.hosts.updatesOn", { host: hostLabel })}>
-      <StatusCard view={view} theme={theme} compact={compact} onWhatsNew={() => setSheet(true)} />
+  // The title names this host, so what is the same on every host says so.
+  const everyHost = (hint: string) => !multi ? hint : `${hint} ${tr("settings.hosts.same")}`;
+  const look = { theme, compact }, last = updatable ? view.history[0] : undefined;
+  return <>
+    <SettingsSection title={!multi ? tr("settings.updates.title") : tr("settings.hosts.updatesOn", { host: hostLabel })}>
+      <RowsCard theme={theme}>
+        <StatusCard view={view} theme={theme} compact={compact} onWhatsNew={() => setSheet(true)} />
+        {/* Never hidden (invariant 469): an install that can't update itself shows both, disabled, with why. */}
+        <Lined {...look}><SettingsSelect<UpdateMode> label={!multi ? "When a new version is out" : tr("settings.hosts.modeEvery")} hint={updatable ? MODE_HINT[view.mode] : updatesDisabledHint(view)} value={view.mode} disabled={!updatable}
+          options={UPDATE_MODES.map(m => ({ value: m, label: MODE_LABEL[m] }))} onValueChange={mode => save.mutate({ mode })} /></Lined>
+        <MoreRow {...look} id="updates.more" title={[tr(view.channel === "beta" ? "settings.updates.beta" : "settings.updates.stable"), view.enable_whats_new ? tr("settings.updates.whatsNew") : null, tr("settings.updates.notes")].filter(Boolean).join(" · ")}
+          changed={updatesChanged(view)}>
+          <Lined {...look} sub><SettingsSelect<Channel> label={tr("settings.updates.versions")} hint={updatable ? everyHost(channelHint(view)) : updatesDisabledHint(view)} value={view.channel} disabled={!updatable || !!view.catalog}
+            options={[{ value: "stable", label: "Stable" }, { value: "beta", label: "Beta" }]}
+            onValueChange={channel => save.mutate({ channel }, { onSuccess: () => toast.show(channel === "stable" ? "Switched to Stable. Nothing changes until a newer stable is out." : "Switched to Beta. The next check looks for betas.") })} /></Lined>
+          {view.catalog && <Lined {...look} sub><NpmMove view={view} theme={theme} compact={compact} /></Lined>}
+          {!view.catalog && view.installKind === "npm" && <Lined {...look} sub><SettingsAction label={tr("settings.pluginList.npmLabel")} hint={tr("settings.pluginList.npmHint")} actionLabel={tr("settings.pluginList.reviewedOnly")}
+            onPress={() => void write({ reviewed_only: true }).then(v => { cache.setQueryData(updatesKey, v); toast.show(tr("settings.pluginList.reviewedOnlyDone")); }, e => toast.error(errorText(e)))} /></Lined>}
+          <Lined {...look} sub><SettingsSwitch label={WHATS_NEW_LABEL} hint={everyHost(whatsNewHint(view.enable_whats_new))} value={view.enable_whats_new} onValueChange={enable_whats_new => save.mutate({ enable_whats_new })} /></Lined>
+          {/* One row for both: See all opens every version's notes, and the row opens to what was installed when. */}
+          <SubRow {...look} label={tr("settings.updates.notesAndPast")} hint={last && `${HISTORY_RESULT[last.result]} ${stamp(last.at)}`}
+            below={last && <Disclosure id="updates.history" title={tr("settings.updates.past")} summary={`${last.from} → ${last.to}`} defaultOpen={false} theme={theme} compact={compact}>
+              {view.history.slice(0, 10).map((h, i) => <View key={i} style={{ paddingHorizontal: compact ? 16 : 14, paddingVertical: 8, borderTopWidth: i ? 1 : 0, borderTopColor: c.border, gap: 2 }}>
+                <Text style={t.meta}>{`${stamp(h.at)} · ${h.from} → ${h.to} · ${HISTORY_RESULT[h.result]}`}</Text>
+                {h.reason && <Text style={t.small}>{h.reason}</Text>}
+              </View>)}
+            </Disclosure>}>
+            <Button {...look} title={tr("settings.updates.seeAll")} onPress={() => setSheet(true)} />
+          </SubRow>
+        </MoreRow>
+      </RowsCard>
       <MoveLine view={view} theme={theme} compact={compact} />
     </SettingsSection>
-    <SettingsSection title={!multi ? "How Follow-up updates" : tr("settings.hosts.howEvery")}>
-      <SettingsCard>
-        {/* Never hidden (invariant 469): an install that can't update itself shows both, disabled, with why. */}
-        <SettingsSelect<UpdateMode> label={!multi ? "When a new version is out" : tr("settings.hosts.modeEvery")} hint={updatable ? MODE_HINT[view.mode] : updatesDisabledHint(view)} value={view.mode} disabled={!updatable}
-          options={UPDATE_MODES.map(m => ({ value: m, label: MODE_LABEL[m] }))} onValueChange={mode => save.mutate({ mode })} />
-        <SettingsSelect<Channel> label="Channel" hint={updatable ? channelHint(view) : updatesDisabledHint(view)} value={view.channel} disabled={!updatable || !!view.catalog}
-          options={[{ value: "stable", label: "Stable" }, { value: "beta", label: "Beta" }]}
-          onValueChange={channel => save.mutate({ channel }, { onSuccess: () => toast.show(channel === "stable" ? "Switched to Stable. Nothing changes until a newer stable is out." : "Switched to Beta. The next check looks for betas.") })} />
-        {view.catalog && <NpmMove view={view} theme={theme} compact={compact} />}
-        {!view.catalog && view.installKind === "npm" && <SettingsAction label={tr("settings.pluginList.npmLabel")} hint={tr("settings.pluginList.npmHint")} actionLabel={tr("settings.pluginList.reviewedOnly")}
-          onPress={() => void write({ reviewed_only: true }).then(v => { cache.setQueryData(updatesKey, v); toast.show(tr("settings.pluginList.reviewedOnlyDone")); }, e => toast.error(errorText(e)))} />}
-        <SettingsSwitch label={WHATS_NEW_LABEL} hint={whatsNewHint(view.enable_whats_new)} value={view.enable_whats_new} onValueChange={enable_whats_new => save.mutate({ enable_whats_new })} />
-        <SettingsAction label="Release notes" hint={`Every version up to ${view.version}, newest first.`} actionLabel="See all" onPress={() => setSheet(true)} />
-      </SettingsCard>
-    </SettingsSection>
-    {updatable && view.history.length > 0 && <Disclosure id="updates.history" title="Update history" summary={`${HISTORY_RESULT[view.history[0]!.result]} ${stamp(view.history[0]!.at)}`} defaultOpen={false} theme={theme} compact={compact}>
-      {view.history.slice(0, 10).map((h, i) => <View key={i} style={{ paddingHorizontal: compact ? 16 : 14, paddingVertical: 8, borderTopWidth: i ? 1 : 0, borderTopColor: c.border, gap: 2 }}>
-        <Text style={t.meta}>{`${stamp(h.at)} · ${h.from} → ${h.to} · ${HISTORY_RESULT[h.result]}`}</Text>
-        {h.reason && <Text style={t.small}>{h.reason}</Text>}
-      </View>)}
-    </Disclosure>}
     {sheet && <ReleaseNotesSheet theme={theme} compact={compact} onClose={() => setSheet(false)} />}
-  </View>;
+  </>;
 }
 
 const SETUP_CARDS: { mode: UpdateMode; hint: string }[] = [

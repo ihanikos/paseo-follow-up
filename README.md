@@ -50,8 +50,8 @@ sidebar, with your pinned workspaces on top and status counts you tap to filter.
 idle for longer than a day, week or month, unless they need you. Filter to one project, or with several hosts to one
 host, and every list, count and Catch up shows only its work, with one quiet line saying how many need you elsewhere.
 Mark a workspace important and its rows lead Needs you. Follow-up takes one sidebar row, with buttons for Catch up,
-Dispatch, Pull requests and Settings (turn One row off in Settings → Chats & display for four rows), and on Paseo 0.21
-Use Follow-up's view makes it the whole sidebar in one click.
+Dispatch, Pull requests and Settings (choose A row each under Settings → Display → Sidebar for four rows), and on
+Paseo 0.21 Use it, in the same place, makes it the whole sidebar in one click.
 
 Running Paseo on more than one machine? Follow-up acts as one across them. Home, Catch up, the sidebar and every count
 are one list across your hosts, and each row acts on its own host. There's one Assistant, on one host (its header says
@@ -67,8 +67,8 @@ naming any host it couldn't count and why. Agents get the same through their too
 
 Each workspace's Follow-up panel, beside its chat, shows what needs you, its PRs and tasks, and the repairs it sent.
 A new workspace view is in beta: one list of everything in the workspace, what needs you first, and the item you pick
-open whole beside it; on a phone, Needs you sits under a row of tiles. Turn on New workspace view (beta) in
-Settings → Chats & display.
+open whole beside it; on a phone, Needs you sits under a row of tiles. Turn on New workspace overview in
+Settings → Display.
 
 Dispatch starts new work from a Linear issue, a link or a sentence: Follow-up makes the workspace, starts the agent and
 tracks it. Pick an action and Dispatch closes at once, with a toast to open the workspace or undo.
@@ -77,7 +77,7 @@ tracks it. Pick an action and Dispatch closes at once, with a toast to open the 
 
 Before the merge, failed checks, merge conflicts and review comments go back to the agent that made the PR by
 themselves. Where your team wants every GitHub comment written by a person, set review comments to Fix only (the agent
-pushes the fix and never replies) or Off. Workflows in Settings → Pull requests → Shipping PRs bundle that with the merge
+pushes the fix and never replies) or Off. Workflows in Settings → Pull requests → How they ship bundle that with the merge
 method and review, one per repository, and a repository you can't merge in never asks you to. After it, the tasks an agent recorded come due when the PR merges, when it's deployed, a set number of days
 later or at a time you pick, and go back to the agent that owns them: verify it in production, reply in the Slack
 thread once it's live, check the numbers again next week. A task nobody touched for two weeks asks you once, in one "Still needed?" row for all of them: Keep or Drop each, or press × to hide the row for 2 weeks or stop it asking. None is dropped without your answer. Work isn't done when the agent stops, or even when the PR merges. Merging
@@ -117,13 +117,14 @@ Answer a question right from its row, with a few seconds to Undo. When an agent 
 it into its row or its card in the agent's chat: it's saved to a file on the agent's machine, and the agent only gets
 the path. A command an agent asks you to run has Copy and Open in terminal, which types it into a terminal tab for you
 to check and run. A text you need to send yourself sits whole on the item, with Copy text. Every item takes a reply,
-in words or just an image. When an agent's conversation is full, Compact and continue makes room and sends again what
-it couldn't read.
+in words or just an image. Images need an agent whose provider takes them; the field tells you before you send. When an
+agent's conversation is full, Compact and continue makes room and sends again what it couldn't read. Images in those
+messages aren't sent again, and very long text is cut.
 
 Finished work leaves on its own terms: once every PR merged or closed, no agent is at work, nothing is armed or
 unanswered and git holds nothing unsaved, a workspace reads Finished and joins Ready to archive, where Archive N
 clears them all after one confirm without waking any agent. Every other idle row says in one line what keeps it. Want
-a second look first? Turn on the weekly archive review (off by default) in Settings → Following: AI reads the finished
+a second look first? Turn on the weekly archive review (off by default) in Settings → Agents: AI reads the finished
 workspaces' chats, git and PRs, and one card lists what is proven safe, what has loose ends and what it can't prove.
 You pick; it never archives by itself.
 
@@ -143,11 +144,11 @@ and it answers or passes your words to the agent doing the work. Bigger jobs run
 you when they finish. What it needs from you is listed at the top of its panel. It can re-rank the inbox too. Each
 morning it has a message for your day: what changed since yesterday and your main tasks, each a click from its
 workspace. Set up has it find the tools your agents can already reach, on Claude Code, Codex or Pi, and test each with
-one read. Linear, Slack and your calendar connect from one card, in Settings → Sources or its chat, that turns green
+one read. Linear, Slack and your calendar connect from one card, in Settings → Connections or its chat, that turns green
 once Follow-up can read them. Today's message shows the sources it read as logos, red or amber when one failed or
 needs a sign-in, and every item in it shows what it's based on, one click away.
 
-You can also talk to it from your phone, on Slack or Telegram, with text, voice notes or images. Settings → Agents
+You can also talk to it from your phone, on Slack or Telegram, with text, voice notes or images. Settings → Connections
 sets up either one step by step: your own Slack app, with a button that opens Slack with it filled in, or a Telegram
 bot made with BotFather. Each token is checked as you paste it, and Slack answers only you. Everything you write there
 goes to the Assistant, in any thread. It does the talking: it asks the right agent and tells you what matters in its
@@ -196,13 +197,13 @@ I built it for myself, to keep up with my own agents, and it made me a lot more 
 - Answer a question for you.
 - Wake a resting agent just to read it. It reads the transcript on disk instead.
 
-Everything it adds can be turned off, and off means off: Settings → General → What Follow-up changes lists it all;
-Settings → Chats & display has what it adds to your chats (the pill, its cards in chats, agent cards, questions you ask
-in chat) and where it shows; Settings → Agents → With your agents has the nudge to say what an agent needs and prompt
-approvals for agents in Bypass or Full access (off on a new install), and Follow-up's own agents, the jobs that use your
-model usage on their own (Summaries, AI priority, which starts off on a new install), each with what it costs; Settings →
-Following has sending fixes to agents. Big features have one switch at the
-top of their settings tab: Dispatch and Sources off stop everything they run and show, and keep their settings for later.
+Everything it adds can be turned off, and off means off: Settings → General → Help → What Follow-up reads and changes lists it all;
+Settings → Display has what it adds to your chats (the pill, its cards in chats, agent cards, questions you ask
+in chat) and where it shows; Settings → Agents has what Follow-up does by itself: sending fixes to agents, keeping tasks moving, the nudge to
+say what an agent needs, and prompt approvals for agents in Bypass or Full access (off on a new install). Under it are
+Follow-up's own agents, the jobs that use your model usage on their own (Summaries, AI priority, which starts off on a
+new install); press a job's model to see what it costs. Big features have one switch at the
+top of their settings: Dispatch and Sources off stop everything they run and show, and keep their settings for later.
 The search field on top of every settings screen finds any setting by its words, even typed on the wrong
 keyboard layout.
 
@@ -264,7 +265,7 @@ Add the [Send to Paseo](https://chromewebstore.google.com/detail/send-to-paseo/b
 Chrome extension and a pull request on GitHub or Graphite shows the workspace that owns it and what it needs, like
 "Needs you · Merge ready". **Open** jumps to its agent in Paseo, or send that agent an instruction from the same popup.
 Follow-up can also switch Graphite's **Merge when ready** through it, after you confirm in Chrome. Setup has a page for it,
-and Settings → Chats & display has the same: one click installs the plugin, then add the extension and pair it, and each
+and Settings → Display has the same: one click installs the plugin, then add the extension and pair it, and each
 step says whether it's done and what's next. This optional setup installs and starts the `send-to-paseo` package from npm, only after you
 click Install or approve an agent's request.
 

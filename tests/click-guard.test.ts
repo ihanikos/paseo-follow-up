@@ -111,17 +111,13 @@ const FINE: Record<string, string[]> = {
 const SILENT = ["alert-rows.tsx AlertRows approve", "linked.tsx usePinResource Pin", "linked.tsx usePinResource Unpin", "linked.tsx usePinResource Unpin #2", ...under("row-actions.ts useRowMenu", "send_repairs retry_batch rewrite_summary"), "row-actions.ts runCardAction card_keep"];
 
 /** Setting controls whose `disabled` reads a `busy` that never waits on their own write, or that draw it anyway. */
-const NOT_WAITING = [
-  ...["settings.following.pauseAutoSendAfter", "settings.following.repairsAtOnce"].map(k => `settings.tsx SettingsSelect {tr("${k}")}`),
-  ...["settings.workspaces.followThisWorkspace", "settings.workspaces.autoSend"].map(k => `settings.tsx Switch {tr("${k}")}`),
-  "features.tsx SettingsSwitch {label ?? def.label}",
-];
+const NOT_WAITING: string[] = [];
 /** Setting controls that still wait for the server. This list only shrinks: `useOptimisticSetting` (client/optimistic-setting.ts), and no `disabled` on its pending state. */
 const WAITING = [
-  "agents.tsx SettingsSwitch {copy.label}", ...["Permissions", "Written ahead per day", "Rename title with AI: words", "Rename title with AI: characters", "Ranks every", "At most per day"].map(l => `agents.tsx SettingsSelect "${l}"`),
+  ...["Permissions", "Written ahead per day", "Rename title with AI: words", "Rename title with AI: characters", "Ranks every", "At most per day"].map(l => `agents.tsx SettingsSelect "${l}"`),
   ...["Provider", "Model", "Effort"].map(l => `job-rows.tsx SettingsSelect "${l}"`), 'onboarding.tsx SwitchRow "Summaries"',
   'new-settings.tsx Switch {tr("settings.actions.showIn", { action: row.name, dispatch: NEW_NAME })}', 'new-settings.tsx SettingsSelect {tr("settings.routing.everythingElse")}', 'new-settings.tsx SettingsSelect {tr("settings.routing.issues", { team: rule.team })}',
-  "pr-stats-settings.tsx SettingsSwitch {row.repo}", 'pr-stats-settings.tsx SettingsSwitch {tr("settings.stats.countStacksFairly")}', ...["mostOfGitHubSHourlyLimitStats", "clock", "history", "team"].map(k => `pr-stats-settings.tsx SettingsSelect {tr("settings.stats.${k}")}`),
+  'pr-stats-settings.tsx SettingsSwitch {tr("settings.stats.countStacksFairly")}', ...["mostOfGitHubSHourlyLimitStats", "clock", "history", "team"].map(k => `pr-stats-settings.tsx SettingsSelect {tr("settings.stats.${k}")}`),
 ];
 const minus = (a: readonly string[], b: readonly string[]) => a.filter(x => !b.includes(x));
 

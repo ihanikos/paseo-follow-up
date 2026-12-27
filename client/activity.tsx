@@ -154,7 +154,7 @@ function Body({ theme, compact, p, cols, width, deps, jump, anchor }: { theme: T
   const c = theme.colors; const t = text(c, compact); const tr = useText();
   const since = Date.parse(p.cost.ai.from);
   const log = deps.log(since, compact);
-  const now = p.attention.length ? <Block id="now" key="now" anchor={anchor("now")} title="Right now" theme={theme} compact={compact}><RightNow theme={theme} compact={compact} p={p} jump={jump} openSources={() => deps.openSettings("brief")} /></Block> : null;
+  const now = p.attention.length ? <Block id="now" key="now" anchor={anchor("now")} title="Right now" theme={theme} compact={compact}><RightNow theme={theme} compact={compact} p={p} jump={jump} openSettings={deps.openSettings} /></Block> : null;
   const jobs = <Block id="jobs" key="jobs" title="Running and coming up" theme={theme} compact={compact} anchor={r => { anchor("jobs")(r); if (!p.attention.length) anchor("now")(r); }}><Jobs theme={theme} compact={compact} p={p} deps={deps} /></Block>;
   // Shown even when empty: a fresh install's page says nothing happened yet rather than dropping the section.
   const did = <Block id="did" key="did" anchor={anchor("did")} title="What it did" theme={theme} compact={compact}>
@@ -230,10 +230,10 @@ function Tiles({ theme, compact, p, jump }: { theme: Theme; compact: boolean; p:
   </View>;
 }
 
-function RightNow({ theme, compact, p, jump, openSources }: { theme: Theme; compact: boolean; p: Page; jump: (s: Section) => void; openSources: () => void }) {
-  return <View style={{ gap: 8 }}>{p.attention.map(a => <AttentionRow key={a.key} theme={theme} compact={compact} a={a} now={p.now} jump={jump} openSources={openSources} />)}</View>;
+function RightNow({ theme, compact, p, jump, openSettings }: { theme: Theme; compact: boolean; p: Page; jump: (s: Section) => void; openSettings: (category?: string) => void }) {
+  return <View style={{ gap: 8 }}>{p.attention.map(a => <AttentionRow key={a.key} theme={theme} compact={compact} a={a} now={p.now} jump={jump} openSettings={openSettings} />)}</View>;
 }
-function AttentionRow({ theme, compact, a, now, jump, openSources }: { theme: Theme; compact: boolean; a: Attention; now: number; jump: (s: Section) => void; openSources: () => void }) {
+function AttentionRow({ theme, compact, a, now, jump, openSettings }: { theme: Theme; compact: boolean; a: Attention; now: number; jump: (s: Section) => void; openSettings: (category?: string) => void }) {
   const c = theme.colors; const t = text(c, compact);
   const retry = useRpc(retryJobRpc); const cache = useQueryClient(); const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -241,15 +241,17 @@ function AttentionRow({ theme, compact, a, now, jump, openSources }: { theme: Th
   const act = async () => {
     if (!a.action) return;
     if (a.action.kind === "github") return jump("github");
-    if (a.action.kind === "sources") return openSources();
+    if (a.action.kind === "sources") return openSettings("brief");
+    if (a.action.kind === "settings") return openSettings("agents");
     if (a.action.kind === "retry" && a.action.job) {
       setBusy(true);
       try { const out = await retry({ job: a.action.job }); if (out.ok) toast.show(out.message, { variant: "success" }); else toast.error(out.message); await cache.invalidateQueries({ queryKey: ["follow-up", "plugin-activity"] }); }
       catch (e) { toast.error(errorText(e)); } finally { setBusy(false); }
     }
   };
-  return <View style={{ flexDirection: "row", alignItems: compact ? "flex-start" : "center", gap: compact ? 10 : 14, padding: 12, borderRadius: 8, backgroundColor: withAlpha(color, 0.08), borderLeftWidth: 3, borderLeftColor: color }}>
-    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+  // A phone has no room for the words beside the button.
+  return <View style={{ flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", gap: compact ? 10 : 14, padding: 12, borderRadius: 8, backgroundColor: withAlpha(color, 0.08), borderLeftWidth: 3, borderLeftColor: color }}>
+    <View style={{ ...(compact ? {} : { flex: 1 }), minWidth: 0, gap: 2 }}>
       <View style={{ flexDirection: "row", gap: 8, alignItems: "flex-start" }}>
         <View style={{ paddingTop: 2 }}><Icon name={a.tone === "failing" ? "OctagonAlert" : "CirclePause"} size={14} color={color} /></View>
         <Text style={[t.label, { flex: 1 }]}>{a.what}</Text>
@@ -386,6 +388,6 @@ function MachineCost({ theme, compact, p }: { theme: Theme; compact: boolean; p:
     {line("Follow-up's CPU", m.cpuPct !== null ? `${m.cpuPct}%` : "measuring", "Over the last minute, as a share of one core")}
     {m.paseoMemoryPct !== null && line("Paseo's memory", `${m.paseoMemoryPct}%`, "All of Paseo, of its limit. Background work pauses at 75%", m.paseoMemoryPct / 100, m.level !== "ok" ? amber(theme) : undefined)}
     {m.hostCpuPct !== null && line("Machine CPU", `${m.hostCpuPct}%`, "Every process on this machine")}
-    {line("Background work held today", open && m.heldTodayMs < 60_000 ? "just started" : heldWords(m.heldTodayMs), open ? `Held now, since ${dateText(new Date(open.from), [], { hour: "2-digit", minute: "2-digit", hour12: false })}` : undefined, undefined, open ? amber(theme) : undefined)}
+    {line("Paused for memory today", open && m.heldTodayMs < 60_000 ? "just started" : heldWords(m.heldTodayMs), open ? `Held now, since ${dateText(new Date(open.from), [], { hour: "2-digit", minute: "2-digit", hour12: false })}` : undefined, undefined, open ? amber(theme) : undefined)}
   </View>;
 }

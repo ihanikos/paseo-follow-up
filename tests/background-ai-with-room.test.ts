@@ -122,3 +122,15 @@ test("the whole line is in the developer's zone, with the weekday when it isn't 
   assert.equal(heldLine({ why, until: iso(2) }, NOW, "Asia/Jerusalem"), "Waiting: x. It continues at about 14:00.");
   assert.equal(heldLine({ why, until: iso(2), retry: true }, NOW, "Asia/Jerusalem"), "Waiting: x. No reset time is known; Follow-up checks again at about 14:00.");
 });
+
+test("a read of Smart Session that answers after its time is up changes nothing, the login's limits included", async t => {
+  const home = await tempDir(t, "ai-room-late-"); await mkdir(join(home, "plugin-data", "smart-session"), { recursive: true });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const waiting: ((answer: unknown) => void)[] = [];
+  const usage = new UsageReader(home, () => new Promise(resolve => { waiting.push(resolve); }), () => NOW);
+  const asked = async (n: number) => { while (waiting.length < n) await new Promise(r => setImmediate(r)); };
+  const late = usage.refresh(); await asked(1); t.mock.timers.tick(21_000); await late;
+  const next = usage.refresh(); await asked(2); waiting[1]!(zerosub(account("claude-main", FREE)).subscriptions); await next;
+  waiting[0]!(zerosub(account("claude-main", FULL)).subscriptions); for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
+  assert.deepEqual((await usage.withLogins()).logins.map(a => a.windows.map(w => w.pct)), [[12, 33]]);
+});

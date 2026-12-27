@@ -397,6 +397,23 @@ test("translator notes never ship: no note reaches the compiled client, every En
   assert.deepEqual(missing, [], "English the client lost with its notes");
 });
 
+test("a definition only the worker uses never ships: every contract and schema in the client is read there, and all it calls are in it (invariant 1420)", () => {
+  const uses = new Map<string, number>(); for (const [id] of shipped.matchAll(/(?<![\w$])[A-Za-z_$][\w$]*/g)) uses.set(id, (uses.get(id) ?? 0) + 1);
+  // Their names in the bundle: defineRpc is read off Paseo's module, lazySchema is the function that counts what it built.
+  const rpc = /([\w$]+) = [\w$]+\.defineRpc\b/.exec(shipped)?.[1], lazy = /function ([\w$]+)\([\w$]+\) \{(?:(?!\nfunction )[^])*?globalRegistry\.get\(/.exec(shipped)?.[1];
+  assert.ok(rpc && lazy, "both are in the client");
+  for (const [what, made] of [["contracts", rpc], ["schemas", lazy]] as const) {
+    const names = [...shipped.matchAll(/([\w$]+) = (?:\/\*[^*]*\*\/ ?)?([\w$]+)\(/g)].filter(m => m[2] === made).map(m => m[1]!);
+    assert.ok(names.length > 50, `${what} are found: ${names.length}`);
+    assert.deepEqual(names.filter(n => uses.get(n) === 1), [], `${what} nothing in the client reads`);
+  }
+  const contracts = new Map([...readFileSync(join(root, "shared/contracts.ts"), "utf8").matchAll(/export const (\w+) = defineRpc\(\{\s*name: "([^"]+)"/g)].map(m => [m[1]!, m[2]!]));
+  const client = readdirSync(join(root, "client")).filter(f => /\.tsx?$/.test(f)).map(f => readFileSync(join(root, "client", f), "utf8")).join("\n");
+  const called = [...contracts].filter(([name]) => new RegExp(`\\((?:\\w+, )?${name}\\b`).test(client));
+  assert.ok(called.length > 50, `calls are found: ${called.length} of ${contracts.size}`);
+  assert.deepEqual(called.filter(([, name]) => !compiled.includes(`"${name}"`)).map(([name]) => name), [], "a contract the client calls is missing");
+});
+
 test("stripping a table's notes leaves its English unchanged and only cuts notes", { timeout: 60_000 }, async () => {
   const root = fileURLToPath(new URL("..", import.meta.url));
   const out = await build({ entryPoints: [`${root}shared/i18n.ts`], bundle: true, format: "esm", platform: "neutral", write: false,

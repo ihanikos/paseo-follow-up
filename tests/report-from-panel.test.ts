@@ -211,7 +211,7 @@ test("the prompt and report_send carry the workspace id, never its title", async
 test("P3-14: one name, Report an issue, wherever the sheet is opened from", async () => {
   const sources = await Promise.all(["client/settings.tsx", "client/row-actions.ts", "shared/row-menu.ts", "index.client.tsx", "client/report-issue.tsx"].map(f => readFile(f, "utf8")));
   for (const s of sources) assert.doesNotMatch(s, /"[^"]*Report a bug[^"]*"/, "no label says Report a bug");
-  assert.match(sources[0], /<SettingsAction label=\{tr\("settings\.help\.reportAnIssue"\)\}/);
+  assert.match(sources[0], /<SubRow [^>]*label=\{tr\("settings\.help\.reportAnIssue"\)\}/);
   assert.match(sources[3], /title: textNow\(\)\("app\.index\.followUpReportAnIssueBugIdea"\)/);
   assert.match(sources[4], /<Modal title=\{tr\("app\.reportIssue\.reportAnIssue"\)\}/);
 

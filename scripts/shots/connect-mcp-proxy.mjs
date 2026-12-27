@@ -1,5 +1,5 @@
 // --only connect-mcp-proxy --mcp-proxy <checkout>: connecting through the MCP Proxy plugin on the connect card
-// (docs/morning-brief.md#setup-by-conversation), in the Assistant's chat and in Settings → Sources, desktop and phone:
+// (docs/morning-brief.md#setup-by-conversation), in the Assistant's chat and in Settings → Connections, desktop and phone:
 // not installable yet, the option, its install, ready, signing in, connected, and without Claude. The checkout is a real
 // MCP Proxy with the RPC Follow-up reads it by (its node_modules installed); it signs in at a stand-in tracker
 // (scripts/fake-oauth-mcp.mjs). Besides the pictures it proves both ways to sign in: in a Paseo browser tab, and in the
@@ -74,7 +74,7 @@ async function proxyShots({ shoot, call, cli, home }) {
       if (vp === PHONE) { await page.setViewportSize(PHONE); await visible(page.getByRole("button", { name: /^Assistant\. / })).click(); }
       await visible(page.getByTestId("follow-up-overseer-panel").getByTestId("follow-up-connect-tools")).waitFor({ timeout: 60_000 });
     },
-    settings: async (page, vp) => { await openSettingsAt(page, "brief", vp); await card(page).waitFor({ timeout: 60_000 }); },
+    settings: async (page, vp) => { await openSettingsAt(page, "brief", vp); await card(page).waitFor({ timeout: 60_000 }); const slack = card(page).getByTestId("slack-set-up").filter({ visible: true }); if (await slack.count()) await slack.first().click(); },
   };
   const desktopApp = async page => { await places.settings(page, DESKTOP); await page.addInitScript(DESKTOP_APP); };
   /** Settings as the person gets there, from Home: Paseo gives a settings page no browser, Home had one. */
@@ -148,7 +148,7 @@ async function proxyShots({ shoot, call, cli, home }) {
     return url;
   };
   const lastPage = async c => { await button(c, "The last page of the Linear sign-in didn't load").click(); const field = c.getByLabel("Paste its address", { exact: true }).last(); await field.waitFor(); return field; };
-  const green = async page => { await card(page).getByText("Read 23 issues", { exact: true }).waitFor({ timeout: 90_000 }); };
+  const green = async page => { await visible(card(page).getByText("Read 23 issues", { exact: true }).or(button(page, "Show Linear's settings"))).waitFor({ timeout: 90_000 }); };
   /** Signed out and gone from both, so the next way starts from nothing. */
   const reset = async () => {
     const on = (await call("follow.brief-sources", {})).sources.filter(s => s.on && /^MCP Proxy /.test(s.server ?? "")).map(s => [s.id, false]);
@@ -202,7 +202,7 @@ async function proxyShots({ shoot, call, cli, home }) {
     const kept = await promisify(execFile)("grep", ["-rlF", "--exclude-dir=node_modules", code, home]).then(r => r.stdout.trim(), e => { if (e.code === 1) return ""; throw e; });
     if (kept) throw new Error(`pasted: the one-time code is on disk in ${kept}`);
   });
-  await shots("connected", async c => { await c.getByText("Read 23 issues", { exact: true }).waitFor(); });
+  await shots("connected", async c => { await c.getByText("Read 23 issues", { exact: true }).waitFor(); }, { where: ["chat"] });
 
   // Signing in, as each place shows it: with Paseo's browser tab (desktop), and without one (a phone).
   await reset();

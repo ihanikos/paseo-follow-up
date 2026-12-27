@@ -12,7 +12,7 @@ import { STILL_NEEDED_KEY, STILL_NEEDED_MAX, STILL_NEEDED_SOURCE, stillNeededDay
  * But a task nobody touched for weeks usually outlived its reason and keeps its workspace from ever finishing. So:
  *
  * - A task is **quiet** when nothing changed on it for the setting's days (Settings → Agents → Ask about tasks
- *   untouched for, default 14): no agent write (`updatedAt`, which every status move goes through), no new ask
+ *   nobody touched for, default 14): no agent write (`updatedAt`, which every status move goes through), no new ask
  *   (`blockedAt`), no trigger that went out (`trigger.sentAt`), no outside wait, link or audit line, and no Keep
  *   (`kept`). Deploy-armed tasks count: an armed trigger that never fired is no change. A task saved before 2.9 has no
  *   time at all and is quiet from the start.

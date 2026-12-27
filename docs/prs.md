@@ -21,7 +21,7 @@
 - **Where the workflow is used.** `scopes.json` carries each agent's workflow, so the hook's and the tools'
   instructions match (`describeAction` in `server/mcp.mjs`). The engine words repairs per repository
   (`TaskWording` in `server/tasks.ts`).
-- **UI:** Settings → Pull requests → Shipping PRs (`client/shipping.tsx`). Tests: `tests/pr-workflow.test.ts`.
+- **UI:** Settings → Pull requests → How they ship (`client/shipping.tsx`). Tests: `tests/pr-workflow.test.ts`.
   End to end: `npm run test:github-mode`.
 
 ## Repositories, keys and links (GitHub and GitLab)
@@ -189,7 +189,7 @@ only, never a Settings choice): `glab mr create --fill --yes`, `glab mr update -
 request's unresolved discussions through `glab api`, and a checks line and polling nudge in glab's words
 (`checksLineFor`, `pollsGitlab`). `register_pr` takes the merge request's `url` in place of `repo` and `number`, and
 submissions count `glab mr create`'s URL line as ownership evidence (`server/submissions.ts`). Still GitHub-only, each
-said where its control would be: Graphite, merge queues and deploy checks (Settings → Shipping PRs' row: "aren't on
+said where its control would be: Graphite, merge queues and deploy checks (Settings → Pull requests → How they ship: "aren't on
 GitLab yet"), PR statistics ("PR statistics aren't on GitLab yet."), and reviewer suggestions. Guarded by `tests/gitlab-writes.test.ts`.
 
 ## Without GitHub (optional integration)
@@ -199,7 +199,10 @@ GitHub is optional (invariant 110, `works-without-github`). `GithubSetup` (`serv
 token (`gh auth token`), or an explicit `GH_TOKEN`/`GITHUB_TOKEN`. It checks once on first use; while off it looks
 again at most every `LOOK_MS` (30 s) with stat calls only, and checks again (one spawn) only when something that could
 turn it on changed: a `gh` on PATH, gh's `hosts.yml` (written by `gh auth login`), a token variable. A token GitHub
-later refuses (`invalidate`) checks once more. So nothing spawns, retries or logs while it's off, and installing gh and
+later refuses (`invalidate`) checks once more. gh says "no oauth token found" both when nobody is signed in and when
+its keyring can't be reached, so when it gives no token the setup reads `hosts.yml`: an account still named there is
+unknown, not signed out. GitHub stays on, PRs keep what was known, never-read ones say gh didn't hand over its login,
+and gh is asked again at most every `LOOK_MS`. So nothing spawns, retries or logs while it's off, and installing gh and
 signing in is picked up without a restart.
 
 - **Reads.** `githubApi()` takes the setup: while off every call (`graphql`, `rest`, `restAs`, `accounts`, `send`)
@@ -220,27 +223,102 @@ signing in is picked up without a restart.
 
 ### Signing in from Settings
 
-Settings → Pull requests → GitHub (`client/github-signin.tsx`, `server/github-signin.ts`, invariant 1304) signs this
-computer in with GitHub's one-time code. It is drawn only while no login works; the Pull requests card and setup's
+Settings → Connections → GitHub (`client/github-signin.tsx`, `server/github-signin.ts`, invariant 1304) signs this
+computer in with GitHub's one-time code. It is drawn only while no login works; the
+Pull requests card, Settings' Pull requests page and setup's
 GitHub row link to it.
 
 - **When.** `follow.github-signin` `read` looks at the login: none (`signed-out`), every one refused with a 401
   (`refused`: gh's active account, then the others), no `gh` (`missing`, with GitHub's install page), or a `GH_TOKEN`
-  GitHub refuses (`variable`: gh can't sign in over it, so it only says what to do). No answer from GitHub counts as on.
+  GitHub refuses (`variable`: gh can't sign in over it, so it only says what to do). A gh that has a login but gives no
+  token (`no-token`: a locked keyring, or its time limit) with no other account that works says to unlock the keyring
+  or sign in again in a terminal, with Check again and no Sign in. `keyring` false (`hasKeyring`: Linux without a session
+  bus address) says instead that Paseo can't reach the keyring, and what helps then. No answer from GitHub counts as on.
   A look is kept a minute and made only while the section is on screen.
 - **No waiting.** Every call answers at once with what is known; `looking` says gh and GitHub are still being asked, and
   the page reads again until they answered.
 - **The press.** `start` runs `gh auth login --hostname github.com --web` in the environment the reads use, takes the
   code out of what gh says, and nothing else: `gh` asks GitHub, keeps the token and exits. It asks for `repo`,
   `read:org` and `gist`, the least gh takes, and without `--git-protocol` leaves git's settings alone. A login that
-  works is never replaced; another account's login stays beside the new one.
+  works is never replaced; another account's login stays beside the new one. gh from 2.101 is told to keep the code off
+  the clipboard of the computer it runs on (`--clipboard=false`; an older gh may not know the flag, so a gh that doesn't say
+  its version isn't given it).
+- **A sign-in in a terminal meanwhile.** gh reads its list of accounts when it starts and writes all of it back at the end.
+  So while the code waits, `hosts.yml` is looked at every second; when it changed, our gh is stopped, and the row shows the
+  login there is now, or that the sign-in didn't finish. Once GitHub has said yes gh is never stopped, as it may be writing:
+  a terminal sign-in in the second or so before that can still be written over.
 - **The end.** Exit 0 ticks the row, forgets what was known of the accounts (`AccountReads.forget`) and reads the PRs.
   Otherwise the row says why (ran out, cancelled on GitHub, no connection, gh's own words without codes or tokens) with
   Try again. Cancel and the worker's stop end `gh`.
 - **Agents.** No tool reaches it and the code is in no view, log or status an agent reads.
 
+#### Another account
+
+Inside the GitHub row, once a login works: Add another account signs in one more, for Follow-up alone (invariant 1404,
+`server/github-accounts.ts`). Agents and the terminal keep the computer's own.
+
+- **Where it lives.** One gh folder for each account, `gh/<login>/` in Follow-up's data folder, with gh's normal storage: the
+  keyring, or a file in that folder where there is none. Its token is always asked of gh, the computer's own login first
+  where it has one for that account. Reads try the computer's
+  accounts first, also for an owner of the added account's name (`ownerOrder`). One the computer has as well counts as
+  the computer's.
+- **Writes.** A comment, review or merge on a repository only the added account can see is made as that account. While
+  one of the computer's accounts can see it, it is made as that one (`settle`).
+- **The computer's gh stays as it is.** gh's keyring has one entry that every gh folder shares, the active account's
+  token, which gh extensions read (`gh auth token --secure-storage`). A sign-in or sign-out in our folder changes it. So
+  right after each one `gh auth switch --user <the account active there now>` runs in the computer's own folder, which
+  writes it back. If that fails, the row says so with the command for the account active now, and goes once it worked.
+- **Signing out.** From 2.106 `gh auth logout` first asks GitHub to end the token. When that fails (no connection, or
+  GitHub ended it already) it keeps the login, so the same runs again with `--no-revoke`. It also has git forget its saved
+  login for github.com, which is the computer's, so in our folder git gets no credential helper to ask.
+  gh reports success also when it can't reach the keyring, and the login stays there. So nothing is signed out while gh gives
+  neither that account's token nor the computer's own; the account stays listed, and its row says why.
+- **Expiring logins.** From 2.108 gh's logins run out after some hours and gh renews them by itself, ours in our folder. One
+  GitHub refuses to renew gh deletes, and the row says to add it again. A locked keyring looks the same, so that is said only while gh
+  gives the computer's login from the keyring, or when ours was in the folder's file (`plain` in that folder, written when it was added).
+- **When not.** gh before 2.75.0 (its plain `gh auth token` could show the new account), a `GH_TOKEN` or
+  `GITHUB_TOKEN`, or an active account gh has no token for: nothing is started.
+- **An account the computer has** isn't added. gh keeps one token for each account in the keyring, so signing in to it
+  again leaves the computer with the new one. Where the login is in gh's file, the computer keeps its old one. The page says
+  it may be the new one, also when only a later try finds out; the line under the code says to switch accounts on
+  GitHub first. If the computer signs in later to one of ours, its row says so and Remove deletes only our folder. If the computer signs that account out, ours goes with it, and its row says to add it again.
+
+**When gh fails or the worker stops.** What is still to do is on disk, in `gh/`: `.new-…` is a sign-in, kept once an
+account is in it; `.old-…` is one to sign out and delete; `put-back.json` stays until neither is left and the computer's
+gh was switched back. Only gh's own "could not find key" means there is no account: an error, a config it can't read or
+no answer in time is never that. What is left is tried again at the worker's start, before the next Add, and while the page
+reads: one try at a time, the next 5 seconds after the last one ended, so with a gh that hangs a press waits for one try at
+most. The page keeps reading while anything is left. Once gh answers, every row ends with the computer's gh as it was and no login that nobody lists,
+but for the limits below.
+
+| Step | gh's command | gh says no, or gives no answer | The worker stops there | In the end |
+| --- | --- | --- | --- | --- |
+| Add | version, active account, its token | Nothing on disk. "Nothing was changed" | Nothing on disk | Not added |
+| Signed in | the account signed in; the computer's accounts | `.new`, note. The sign-in didn't finish; asked again | `.new`, note | Added |
+| | the active account; the switch back | `<login>`, note. Added, with the command | `<login>`, note | Added |
+| Cancel | the account signed in; the computer's accounts; its token; sign-out | `.old`, note. Nothing | `.old`, note | Signed out |
+| | the active account; the switch back | Note. The command | Note | Signed out |
+| Remove | the computer's accounts; the active account | `<login>`. Its row says nothing was removed | `<login>` | Still there |
+| | its token, then the sign-out | `<login>`. Its row says why. No token alone doesn't stop it | `.old`, note | Still there; signed out if the worker stopped |
+| | the switch back | Note. The command | Note | Signed out |
+
+A Cancel is honoured until the account moves to its own folder; after that the page shows the account. The added accounts stay
+listed, each with Remove, while the computer's own login is signed out or refused; only Add needs one that works.
+
+Known limits:
+
+- An account switch or a sign-in in a terminal in the moment between our look and our command (one start of `gh`) can be undone by it.
+- gh empties `hosts.yml` before it writes it. Read in that instant, the computer has no accounts, so removing one it has as well signs it out there too.
+- Where the computer's login is in gh's file and ours in a keyring that can't be reached, a sign-out leaves ours there: gh reports success, and nothing tells it from a login that is gone. The same while the computer is signed out: refusing then would keep an account that is really gone from ever being removed.
+- If the computer's last account is signed out in a terminal while the code waits, there is no account to switch back to, so the keyring's shared entry keeps the added account's token until the computer signs in again.
+- Two Follow-ups of one user (two Paseo homes) share the keyring: removing an account in one signs it out in the other.
+
+`tests/github-add-account-steps.test.ts` is that table, on a model of gh. `tests/github-add-account.test.ts` shows it with the real `gh` on a keyring of its own (`tests/support/gh-lab.ts`), comparing
+hashes: sign-in, removal, GitHub not ending the token, a login that runs out, a worker killed half way, a switch by the person meanwhile, a login kept in gh's file, and the
+same account signed in on the computer later. It skips where gh is missing or before 2.75, or without D-Bus or GNOME's keyring; `GH_LAB_BIN` runs it on another gh. CI's full run installs them; a draft's quick run doesn't.
+
 `tests/github-signin.test.ts` runs the real `gh`, in a temporary folder, against an invented GitHub.
-Review scene: `node scripts/screenshots.mjs --only github-signin` (and `github-signin-variable`).
+Review scene: `node scripts/screenshots.mjs --only github-signin` (and `github-signin-variable`, `github-signin-locked`, `github-signin-no-keyring`, each in a run of its own).
 
 Guarded by `tests/works-without-github.test.ts`, `tests/works-without-github-worker.test.ts` (the real worker with no
 gh) and `npm run test:no-gh` (a real daemon, gh missing and signed out).
@@ -282,10 +360,12 @@ own with that change, an existing one or a new one named after the difference, a
 the rule's. Setup's shipping step and the Needs-you "Let the agent merge" link use them. Without `repo`, `default`,
 `reviewComments` and `reviewFix` edit the rule's workflow for other repositories.
 
-**Settings** (Settings → Pull requests → Shipping PRs, `client/shipping.tsx`): Workflows, one fold each (Ship with, Merge
-method, Review, Review comments, Fix with; Rename, Duplicate, Delete, with Delete refused up front and the reason when
-the rule uses it), New repositories (the rule's two pickers and whose accounts count), then Repositories, each a
-workflow picker ("By the rule · Team review" first) with why and what it ships with. `pr_workflow` reads the same
+**Settings** (Settings → Pull requests → How they ship, `client/shipping.tsx`): the workflow for your own repositories
+and for everyone else's, each with what it does in one line; then only the repositories that ship differently (a workflow
+of their own, a merge queue, a deploy check), each a workflow picker ("By the rule · Team review" first) with why and
+what it ships with; a search that adds another; and Ways to ship, one fold with every workflow (Ship with, Merge method,
+Review, Review comments, Fix with; Rename, Duplicate, Delete, with Delete refused up front and the reason when the rule
+uses it) and Check again. `pr_workflow` reads the same
 (`workflows` with counts, `rule`, `logins`, rows with `workflow` and `workflowFrom`).
 
 ## Review mode
@@ -348,9 +428,18 @@ repositories. GitHub repositories make no Graphite calls.
 resolved once, like the developer's gh wrapper: an explicit `GH_TOKEN`/`GITHUB_TOKEN`, else the account
 `~/.config/gh/account-map` names for the owner (`gh auth token --user`, run on the real gh with a dead
 `DBUS_SESSION_BUS_ADDRESS` so no keyring daemon leaks), and it's resolved again after a 401. Writes (merge, retarget,
-reviewers) still run `gh`, with the token that repository's reads use (`tokenFor`). With no map line and several
-accounts signed in, an owner is read as them in a fixed order, the login equal to the owner first, and the first
-that can see it is kept for the owner; never gh's active account (invariant 394). `FOLLOW_UP_GITHUB_API` points the client at a fake for harness runs.
+reviewers) still run `gh`. `FOLLOW_UP_GITHUB_API` points the client at a fake for harness runs.
+
+**Several accounts signed in, and no map line for the owner** (invariant 394): never gh's active account. They have a
+fixed order, the login equal to the owner first, then by name; [added ones](#another-account) always last.
+- A read uses the account kept for its repository (at most `KEPT_MAX`). A repository not read yet starts with the
+  account last found for its owner, then goes through the others in order; the first that can see it is kept. Queries over several
+  repositories of an owner are one per account (`groups`), and a repository that came back empty is asked by itself next.
+- A write goes out as the first account in order that can see the repository (`settle`). When the reads found a later
+  one, the ones before it are asked first (`repos/<owner>/<name>`, at most every `PIN_REPROBE_MS`); the answer is kept for the
+  reads too. If GitHub doesn't say, a repository settled before keeps its account and the next write asks again; for any
+  other nothing is sent and the error says so. A write is never tried again as another account.
+  Seeing is all that is asked: on a public repository the first account writes, also when only a later one may merge.
 
 Every worker read shares that one client (`githubApi()`): PR polling, the deploy probe's ancestry compare
 (`server/deployments.ts`), Summary's PR read (`server/about.ts`), reviewer suggestions (`server/reviewer-config.ts`)
@@ -365,7 +454,7 @@ at a fake (`scripts/poll-cost.mjs --deploy-merged`).
 **Change-first reads** (`server/github.ts`, `shared/poll.ts`; invariant `github-reads-scale-with-change`). A full
 read costs about one GraphQL point per PR (15 PRs = 16 points), from the developer's 5000-point hourly budget that
 every agent, gt and other plugins share. So a due PR that was read in full before is first *probed*: one query per
-account for all its due PRs, across repositories, asking only scalars (`updatedAt`, head, state, base, draft,
+owner and account for all its due PRs, across repositories, asking only scalars (`updatedAt`, head, state, base, draft,
 mergeability, review decision, merge queue, auto-merge), unresolved thread ids and check counts by state
 (`checkRunCountsByState`, `statusContextCountsByState`). That is about three requests per PR, so 100 PRs cost 3
 points (measured with `rateLimit(dryRun:true)`). The full read runs only for PRs whose probe moved something it
@@ -527,7 +616,7 @@ every snapshot and Pull requests page row as `queue` {kind `none` | `github` | `
 
 | Source | How it's read | Reliability |
 | --- | --- | --- |
-| The developer's override | `pr-workflow.json` `repos[key].mergeQueue`, Settings → Shipping PRs → Repositories, `set_pr_workflow` `mergeQueue` | decides |
+| The developer's override | `pr-workflow.json` `repos[key].mergeQueue`, Settings → Pull requests → How they ship, `set_pr_workflow` `mergeQueue` | decides |
 | GitHub's merge queue | `repository.mergeQueue { id }` in the PR read (no extra request) | reliable |
 | A label queue | the rule on main and the PRs that landed there ([label queues](#label-queues)) | certain, or `other`: Merge isn't offered |
 | Graphite's queue | a label among `repository.labels(query: "queue")` that Graphite's description names, else one named like `merge-queue`; only for a repository that ships through Graphite | heuristic: Graphite has no public API for its queue settings |
@@ -670,7 +759,7 @@ Agents call `rerun_checks` (tracked PRs) or `pr_batch` `rerun_checks` (the page)
 ## The Pull requests page
 
 Since 2.8 Follow-up has a page of its own for pull requests: screen `prs`, opened from its sidebar row ("Follow-up: Pull requests",
-`enable_prs_sidebar_row`, switched in Settings → Chats & display → In the sidebar), Home's header icon, ⌘K "Follow-up: Pull requests" and agents'
+`enable_prs_sidebar_row`, switched in Settings → Display → Sidebar), Home's header icon, ⌘K "Follow-up: Pull requests" and agents'
 `pr_inbox`. One switch turns it off (`prs`, Settings → Pull requests; invariant 242): then the row, the icon
 and the ⌘K item go, ⌘K offers "Follow-up: PR stats" again and the worker reads nothing for it. It says "merge requests"
 where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
@@ -759,7 +848,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   `PrActions.inboxAct`, pinned to the head the row showed.
 - **Add reviewers in one click** (invariant 395, `add-reviewers-is-one-click-everywhere`; `shared/reviewer-preset.ts`).
   Every row on No reviewers yet knows whom its click asks and says where they came from in its word ("Rin Quill, asked
-  on #3095"): the repository's saved list (Settings → Pull requests → Reviewer lists), else the default list, else the people last asked on
+  on #3095"): the repository's saved list (Settings → Pull requests → Reviewers), else the default list, else the people last asked on
   that repository, from the developer's newest other PR on the page with reviewers or Follow-up's own record of a
   request (`lastAskedFromHistory` over the workspaces' PR actions, plus the page's own requests), whichever is newer,
   at most `RECENT_MAX`, never the author or the developer. The worker's read carries the lists it asks from
@@ -1186,7 +1275,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   chunks of 20 (`nodes(ids:)`, in parallel, each retried once), so no request runs into GitHub's 10 s timeout. A chunk
   that fails keeps its PRs' rows from the last read and the error line says so; under the reserve no chunk is read and
   the rows stay until GitHub's reset. About a point per PR (63 for 59 PRs; the one search cost 138).
-- **One review-requested search** (invariant 373): the ranker, the daily message and Settings → Sources' Retry read
+- **One review-requested search** (invariant 373): the ranker, the daily message and Settings → Connections' Retry read
   the page's search (`PrInbox.reviewRequests`), never one of their own: its copy while under 10 minutes old
   (`BADGE_MS`), else that same search once, joined with one in flight; Retry reads fresh. With the feature off, that
   read is GitHub only and never wakes the page or its badge (the copy is marked partial,
@@ -1245,7 +1334,8 @@ offered, and nothing about issues is read from GitHub (invariant 1012, `tests/is
 - **RPCs:** `follow.request-reviewers` (a pick for this PR, optionally remembered), `follow.reviewer-settings`,
   `follow.save-reviewers`, `follow.reviewer-suggestions`.
 - **Tools:** `add_reviewers`, `reviewer_settings`, `reviewer_suggestions`, `save_reviewers`.
-- **UI:** `client/reviewers.tsx` and `client/pr-controls.tsx`.
+- **UI:** `client/reviewers.tsx` (Settings → Pull requests → Reviewers: Everywhere, then only the repositories with a
+  list of their own, and a search that gives another one its own) and `client/pr-controls.tsx`.
 
 ## Deployments
 
@@ -1253,7 +1343,7 @@ offered, and nothing about issues is read from GitHub (invariant 1012, `tests/is
 entry in `pr-workflow.json` (`deployConfigSchema` in `shared/pr-workflow.ts`: GCP project, service label and name
 prefix, roles, registry, image path and names, an optional build-SHA env var). It is host settings, never code
 (invariant `public-code-carries-no-host-identifiers`): an agent sets or clears it with `set_pr_workflow` (`deploy`,
-planned and confirmed), `pr_workflow` returns it, and Settings → Pull requests → Shipping PRs → the repository's fold shows
+planned and confirmed), `pr_workflow` returns it, and Settings → Pull requests → How they ship → the repository's fold shows
 it read-only (Deploy check: Production · project, or Not set up). With no config there is no gcloud call.
 
 A fleet read (at most once a minute per configuration) is one Cloud Run services list, filtered by the configured label
@@ -1274,6 +1364,12 @@ them are one Home row, "The deploy check isn't working", whose Open Settings ope
 for agents) hides it until the check works again or its configuration changes, also over a gap with no reads. A PR already
 seen deployed stays deployed when a later read fails, so its tasks stay due. Only Cloud Run is read: a role that runs elsewhere
 reads as missing.
+
+**In a resting workspace too** (invariant 438.3, `a-resting-workspace-still-learns-its-deploy`,
+`server/resting-deploys.ts`). A resting workspace's PRs aren't read by the regular pass, so its unconfirmed deploys get
+their own look after it, every 5 minutes: each merged PR an open task waits for, and 10 of the others in turn, so a
+machine that sets up its first deploy check doesn't compare every old PR at once. It asks the deploy check and nothing
+else. A task that comes due is queued and waits for Send, or goes out once the workspace is in use again.
 
 **Is the merge in production** (invariant 438, `the-deploy-check-reads-no-diff`): one REST compare per (merge, serving
 commit), cached for good, from production to the merge, `compare/<prod>...<merge>?per_page=1`. Its diff is what the
@@ -1364,7 +1460,7 @@ task waits with "Deploy check not set up for owner/repo" without firing, errorin
 
 Send to Paseo is optional: a Paseo plugin (`send-to-paseo`, the local bridge) plus a Chrome extension. A developer who
 doesn't know it exists learns it in two places that draw the same card (`client/send-to-paseo.tsx`): setup's step ends
-with an optional "On the pull request" group, and Settings → Chats & display has an "On pull requests" section. The card
+with an optional "On the pull request" group, and Settings → Connections has its row under Works well with, which opens for it (without the picture). The card
 says what it gives in one line, shows Follow-up's own README picture of it (synthetic data, the theme's variant), and
 then two steps, each with its detected state (invariant 260, `send-to-paseo-setup-says-what-is-true`):
 

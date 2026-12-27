@@ -93,7 +93,7 @@ export type BriefRead = {
 export const readState = (r: Pick<BriefRead, "state">): SourceState => r.state === "read" ? "ok" : r.state === "skipped" ? "off" : r.state;
 
 /**
- * The brief's reads, from Settings → Sources' own rows at build time (each row keeps its last read): every source that
+ * The brief's reads, from Settings → Connections' own rows at build time (each row keeps its last read): every source that
  * is on, in the state its read ended in. Paseo is never one (it is always there). `failed` holds this build's own
  * failures by id, which win over a row's older read.
  */

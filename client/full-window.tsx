@@ -12,6 +12,9 @@ import { useReducedMotion } from "./motion";
  * translateZ(0)) moves and clips it. Nested layers are Modals too: react-native-web keeps a stack, so the topmost takes
  * the focus trap and Esc, and a viewer over the notes dialog closes before the notes.
  *
+ * On a phone the Modal starts at the very top of the screen, under the status bar: what a layer puts at the top starts
+ * below `useTopInset()` (client/kit.tsx, invariant 1405).
+ *
  * The layer's root fills the Modal with FILL (`position: absolute`, all four insets 0), never `position: fixed`;
  * tests/full-window.test.ts fails on a fixed full-window layer anywhere in the client.
  */

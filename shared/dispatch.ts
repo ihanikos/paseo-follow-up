@@ -390,7 +390,7 @@ export type WhereInput = {
   projects: readonly WhereProject[];
   /** The developer's or an agent's explicit choice for this dispatch. */
   picked?: string | null;
-  /** Team key -> project id (Settings -> New work, or saved by a pick in the ambiguous picker). */
+  /** Team key -> project id (Settings -> Dispatch, or saved by a pick in the ambiguous picker). */
   rules: Readonly<Record<string, string>>;
   /** Team key -> project id -> workspaces with that team's issue linked. */
   learned: Readonly<Record<string, Readonly<Record<string, number>>>>;

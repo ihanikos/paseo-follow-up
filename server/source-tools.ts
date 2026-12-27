@@ -32,7 +32,7 @@ import { EndpointUnreachable, type HttpMcpHost } from "./http-mcp";
  * a read goes to the one its server came from. The endpoint a developer set themselves still serves alone.
  *
  * Discovery is one `mcpproxy tools list --risk read` call (or the agent reader's lists), made the first time a reader needs a tool and again when
- * asked (Settings → Morning brief opening, Check sources again, the morning run): never on its own timer. It heals
+ * asked (Settings → Connections opening, Check sources again, the morning run): never on its own timer. It heals
  * itself: a reader that finds no server for its recipe asks again first (at most once per `MISS_REDISCOVER_MS`), so an
  * upstream that was down or still connecting at the first discovery is found once it's back; a failed discovery is
  * remembered for `FAILED_DISCOVERY_MS`, so a down mcpproxy isn't asked on every read.

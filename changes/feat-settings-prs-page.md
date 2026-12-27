@@ -1,0 +1,1 @@
+- Settings → Pull requests lists only the repositories you set differently, for how they ship, who reviews and statistics. A search adds another, and the ways to ship sit in one fold.

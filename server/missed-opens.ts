@@ -16,6 +16,8 @@ export class MissedOpens {
   private again = false;
   private tries = 0;
   private stopped = false;
+  /** `heldFor`: how long the connection still refuses every try (`sharedDaemon`), in ms; 0 when one may go out. */
+  constructor(private heldFor: () => number = () => 0) {}
   /** `follow` answers false while Paseo doesn't list the workspace or its agent. Only a DaemonConnectError means Paseo is away. */
   add(workspaceId: string, follow: () => Promise<boolean>): void {
     if (this.stopped) return;
@@ -30,9 +32,13 @@ export class MissedOpens {
     this.timer = null; this.tries = 0; void this.run();
   }
   stop(): void { this.stopped = true; this.missed.clear(); if (this.timer) clearTimeout(this.timer); this.timer = null; }
+  /**
+   * While a failed open holds the connection, the next try is when that hold ends: it backs off for everyone, and a
+   * second back-off beside it asked just before the end and waited a whole step more. Otherwise a back-off of its own.
+   */
   private schedule(): void {
     if (this.stopped || this.running || this.timer || !this.missed.size) return;
-    this.timer = setTimeout(() => { this.timer = null; void this.run(); }, Math.min(REOPEN_GAP_MS, FIRST_OPEN_RETRY_MS * 2 ** this.tries++));
+    this.timer = setTimeout(() => { this.timer = null; void this.run(); }, this.heldFor() || Math.min(REOPEN_GAP_MS, FIRST_OPEN_RETRY_MS * 2 ** this.tries++));
     this.timer.unref?.();
   }
   private async run(): Promise<void> {

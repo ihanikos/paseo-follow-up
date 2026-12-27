@@ -57,7 +57,7 @@ export const PERIOD_LABEL: Record<UsagePeriod, string> = { window: "This 5-hour 
 
 /**
  * Each feature's own on/off: the feature registry's switch (shared/features.mjs, `follow.set-feature`, the switch
- * Settings shows), or for Auto-send the default for newly tracked workspaces (Settings -> Following -> Auto-send).
+ * Settings shows), or for Auto-send the default for newly tracked workspaces (Settings -> Agents -> Send fixes to agents).
  */
 export type FeatureSwitch = { kind: "feature"; id: FeatureId } | { kind: "autosend-default" };
 export const SWITCH_OF: Partial<Record<Feature, FeatureSwitch>> = {
@@ -83,7 +83,7 @@ export type TipContext = {
 };
 /**
  * A tip's one click and its undo. `role`: Settings -> Agents' write (set_agent_setting) of the role's whole saved entry,
- * the one change merged in; `undo` is the entry before (null: it was the default). `compass`: Settings -> Compass's
+ * the one change merged in; `undo` is the entry before (null: it was the default). `compass`: Settings -> Connections's
  * daytime read (set_compass). `autosend`: each workspace's own Auto-send switch (set_follow_settings), set to `on` in
  * `workspaceIds`. It comes from the saved switches, not the click: with Auto-send off in every workspace that sent
  * repairs, the tip offers "Turn back on in N" on any load, not only as the undo right after "Turn off".

@@ -282,7 +282,7 @@ export default function contribute(host: PluginClientContext) {
   };
   const openItem = (key: string, extra: { question?: string; at?: string } = {}) => client.openScreen({ screenId: OVERVIEW, params: { item: key, ...(extra.question ? { question: extra.question } : {}), ...(extra.at ? { at: extra.at } : {}) } });
   // The row right above the repositories: Issue triage has a "Repositories" of its own, higher on the page, so that label lands there.
-  const openShipping = () => { openFold("shipping.repos"); openSettingAt(PRS_SETTINGS.aboveRepositories, openSettings, openFold); };
+  const openShipping = () => { openFold("shipping.add"); openSettingAt(PRS_SETTINGS.aboveRepositories, openSettings, openFold); };
   const homeDeps = { sources, openSettings, openShipping, openPanel, dockSide, openLog, openActivity, openQueue, openCatchUp, openStats, openPrs, openUsage, openHome: openOverview, openGroup, openItem, briefDeps, searchKey, newKey };
   // The Pull requests page (client/prs.tsx): its list, or Stats under its header switch.
   const PrsScreen = (props: PluginScreenProps) => {
@@ -404,7 +404,7 @@ export default function contribute(host: PluginClientContext) {
   const pressSearch = searchPress(client, { screenId: OVERVIEW, focus: extras.searchFocus, filter: extras.filterStep });
   if (actions) removers.push(followDisplayKeys(searchKey, newKey));
   // ⌘K "Follow-up: Search" opens Home and focuses its search; its title names the search-from-anywhere key
-  // (Settings → Display), re-listed when that key changes. The key itself is one global listener.
+  // (Settings → General), re-listed when that key changes. The key itself is one global listener.
   let removeSearch: (() => unknown) | null = null;
   const syncSearch = () => {
     void removeSearch?.();

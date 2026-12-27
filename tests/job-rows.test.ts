@@ -17,13 +17,13 @@ test("Settings renders the shared JobRows and nothing row-like of its own; setup
   for (const [name, s] of [["settings", settings]] as const) {
     const uses = [...s.matchAll(/<JobRows\b([^>]*)\/>/g)];
     assert.equal(uses.length, 1, `${name} renders JobRows once`);
-    // Only placement props may differ: which order, Settings' More, setup's preselect and one-line rows (Q161).
+    // Only placement props may differ: which order, what Settings adds, setup's preselect and one-line rows (Q161).
     const props = [...uses[0][1].matchAll(/(\w+)=/g)].map(m => m[1]).filter(p => !["theme", "compact", "order", "extra", "preselect", "brief"].includes(p));
     assert.deepEqual(props, [], `${name} passes no row content of its own`);
     assert.doesNotMatch(s, /label="Provider"|label="Model"|label="Effort"|"Recommended"|ROLE_NEED|function RoleCard|function JobRow\b/, `${name} builds no pickers, chip or need line itself`);
   }
   assert.match(settings, /order=\{SETTINGS_ORDER\}/);
-  for (const piece of ['label="Provider"', 'label="Model"', 'label="Effort"', '"Recommended"', "Use recommended", "row.need", "row.notice"]) assert.ok(shared.includes(piece), piece);
+  for (const piece of ['label="Provider"', 'label="Model"', 'label="Effort"', "Use recommended", "row.need", "row.notice"]) assert.ok(shared.includes(piece), piece);
 });
 
 const p = (id: string, models: { id: string; label?: string; description?: string; isDefault?: boolean; thinking?: string[] }[], available = true): CatalogProvider =>

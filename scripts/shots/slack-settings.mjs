@@ -1,4 +1,4 @@
-// --only slack-settings: Settings → Agents → Slack (docs/channels.md#slack), every step of its setup against a local
+// --only slack-settings: Settings → Connections → Slack (docs/channels.md#slack), every step of its setup against a local
 // fake Slack (tests/support/fake-slack.ts, every id, name and token invented): off (the switch alone, nothing read),
 // create (the name, the button that opens Slack), pressed (Create was: the app's icon), the two boxes (one good, one wrong), checking, the one-time code, a
 // wrong code, five of them, a code that ran out, tokens of two apps, another app's token over a working line (waiting with Change, then dropped), both boxes at once, connected (its Details, and the home-screen help before and after the first message), reconnecting, and a token revoked later. 1440 light and dark, and the phone (light too where the icon is the point).
@@ -39,7 +39,7 @@ const ICON = ["create", "pressed", "tokens", "code", "connected", "details"];
 const OTHER_BOT = `xoxb-1111111111-3333333333-${"k".repeat(24)}`;
 
 async function slackSettingsShots({ shoot, call, out }) {
-  const { DESKTOP, PHONE, clockFile, fail, openSettingsAt, setDaemonClock } = kit;
+  const { DESKTOP, PHONE, clockFile, fail, openSettingsAt, openSettingsRow, setDaemonClock } = kit;
   const { dmEvent, FAKE_DEVELOPER } = await import("../../tests/support/fake-slack.ts");
   const results = [];
   const visible = l => l.filter({ visible: true }).first();
@@ -60,26 +60,27 @@ async function slackSettingsShots({ shoot, call, out }) {
     }
     return boxes;
   };
-  const open = async (page, vp, waitFor) => {
-    await openSettingsAt(page, "agents", vp);
+  const open = async (page, vp, waitFor, closed = false) => {
+    await openSettingsAt(page, "connections", vp);
     const head = visible(page.getByText("Slack", { exact: true }));
     await head.waitFor({ timeout: 60_000 });
+    if (!closed) { const set = page.getByTestId("slack-set-up").filter({ visible: true }); if (await set.count()) await set.first().click(); else await openSettingsRow(page, "Slack"); }
     await visible(page.getByText(waitFor, { exact: false })).waitFor({ timeout: 30_000 });
     await head.evaluate(el => el.scrollIntoView({ block: "start" }));
     await page.waitForTimeout(600);
   };
   /** One state in every size. `marks`: what to look at. `act`: what a person does on the page first. `top`: what to scroll to, when it isn't the section's heading. */
-  const state = async (name, waitFor, marks, act, after, top = null) => {
+  const state = async (name, waitFor, marks, act, after, top = null, more = {}) => {
     for (const [device, vp, themes] of [["1440", DESKTOP, ["light", "dark"]], ["phone", PHONE, ICON.includes(name) ? ["light", "dark"] : ["dark"]]]) for (const theme of themes) {
       const shot = `slack-settings-${name}-${device}-${theme}`;
       await shoot(shot, vp, theme, async page => {
-        await open(page, vp, waitFor);
+        await open(page, vp, waitFor, name === "off" || name === "read-failed");
         if (act) await act(page);
         // The sections above may still have grown: the section's heading at the top again, whatever the step did.
         await (top ? id(top)(page) : visible(page.getByText("Slack", { exact: true }))).evaluate(el => el.scrollIntoView({ block: "start" }));
         await page.waitForTimeout(300);
         results.push({ shot, ok: !(await overflow(page)) && (name === "checking" || !(await leaks(page))), boxes: await pixels(page, marks) });
-      }, { noWide: true });
+      }, { noWide: true, ...more });
       if (after) await after();
     }
   };
@@ -94,7 +95,7 @@ async function slackSettingsShots({ shoot, call, out }) {
     await visible(page.getByTestId("slack-disconnect")).waitFor({ timeout: 10_000 });
   };
   try {
-    await state("off", "Slack line", [words("Turn it on to set it up")]);
+    await state("off", "Message your Assistant from Slack", [id("slack-row"), id("slack-set-up")]);
     if (fake.calls.length) fail("slack-settings: a Slack call while off");
     await call("follow.set-feature", { id: "slack", on: true });
     await state("create", "Create your Slack app", [id("slack-create"), id("slack-box-app"), id("slack-box-bot")]);
@@ -129,7 +130,7 @@ async function slackSettingsShots({ shoot, call, out }) {
     const both = await call("follow.slack-token", { box: "bot", text: fake.botToken });
     if (!both.paste.ok) fail(`slack-settings: the bot token was refused (${both.paste.problem})`);
     await until(async () => (await status()).transport.state === "connected" && (await status()).code?.state === "open", "connected, with a code");
-    await state("code", "Say hello", [id("slack-app-icon"), id("slack-status"), id("slack-code"), id("slack-code-open")]);
+    await state("code", "one step left", [id("slack-app-icon"), id("slack-row"), id("slack-code"), id("slack-code-open")]);
     const { code } = (await status()).code;
     fake.push("events_api", dmEvent(code === "AAAAAA" ? "BBBBBB" : "AAAAAA", { user: "U0STRANGER9" }));
     await until(async () => (await status()).code.left === 4, "the wrong code counted");
@@ -153,7 +154,7 @@ async function slackSettingsShots({ shoot, call, out }) {
     await until(async () => (await status()).user === FAKE_DEVELOPER, "the member known");
     await until(() => fake.posts().length > 0, "the first answer");
     await fs.writeFile(join(out, "first-answer.txt"), `${fake.posts().map(p => p.body.text).join("\n---\n")}\n`);
-    await state("connected", "It answers only you", [id("slack-status"), id("slack-open-dm")]);
+    await state("connected", "It answers only you", [id("slack-row"), id("slack-open-dm")]);
     await state("details", "It answers only you", [id("slack-app-icon"), words("Details"), id("slack-other-member")], details);
     await state("home", "It answers only you", [id("slack-home-screen")], async page => { await details(page); await visible(page.getByTestId("slack-home-copy")).waitFor({ timeout: 10_000 }); }, null, "slack-home-screen");
     // The two tokens come from two apps: both are good and the line is up, but the bot can't post in the app's DM.
@@ -189,16 +190,23 @@ async function slackSettingsShots({ shoot, call, out }) {
       await id("slack-box-app")(page).evaluate(el => el.scrollIntoView({ block: "start" }));
       results.push({ shot: "slack-settings-both-1440-light", ok: tokens.app === "kept" && tokens.bot === "kept" && !(await overflow(page)) && !(await leaks(page)), boxes: await pixels(page, [id("slack-box-app"), id("slack-box-bot")]) });
     }, { noWide: true });
+    // The page can't read the status: the row says so with a retry, and never offers to set Slack up again. The page's
+    // own question goes to a name the worker doesn't have, so what comes back is a real refusal, with plainer words.
+    await state("read-failed", "Couldn't read the Slack line", [id("slack-row"), id("slack-retry")], null, null, null, { ws: ws => {
+      const server = ws.connectToServer();
+      ws.onMessage(m => server.send(typeof m === "string" ? m.replaceAll("follow.slack-status", "follow.slack-gone") : m));
+      server.onMessage(m => ws.send(typeof m === "string" ? m.replace(/[^"\\]*follow\.slack-gone[^"\\]*/g, "Follow-up is restarting") : m));
+    } });
     // Reconnecting: Slack asks for a refresh and the next open fails.
     fake.fail("apps.connections.open", { error: "ratelimited" }, 5000);
     fake.disconnect("refresh_requested");
     await until(async () => (await status()).transport.state === "backoff", "backoff");
-    await state("backoff", "Reconnecting", [id("slack-status")]);
+    await state("backoff", "Reconnecting", [id("slack-row")]);
     // Revoked in Slack later (the backoff's queued failures cleared first, so Slack's answer is invalid_auth).
     fake.fail("apps.connections.open", {}, 0);
     fake.revoke();
     await until(async () => (await status()).transport.state === "unauthorized", "unauthorized");
-    await state("revoked", "Slack refused a token", [id("slack-status"), id("slack-box-app")]);
+    await state("revoked", "Slack refused a token", [id("slack-row"), id("slack-box-app")]);
   } finally {
     await fake.close();
     await fs.writeFile(join(out, "slack-settings.json"), JSON.stringify(results, null, 2));

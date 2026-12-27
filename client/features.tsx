@@ -1,17 +1,16 @@
 import { useText } from "./i18n";
-import { useSyncExternalStore, useState, type ReactNode } from "react";
+import { useSyncExternalStore } from "react";
 import { View } from "react-native";
 import { useLineRpc } from "./fleet";
 import type { LineHost } from "./assistant-host";
-import { SettingsCard, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
+import { useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { featuresRpc, setFeatureRpc } from "../shared/contracts";
 import { featureById, featureOn, type FeatureId, type FeatureState } from "../shared/features.mjs";
 import { displayValues } from "./display-store";
 import { subscribeDisplay } from "./display-store";
-import { errorText } from "./kit";
-import { LiveInside, useLiveCount } from "./live-inside";
-import { hoverWithinHandlers } from "../shared/hover-within";
+import { errorText, type Theme } from "./kit";
+import { SwitchRow } from "./settings-rows";
 
 /**
  * The screens' side of the feature registry (shared/features.mjs, invariant 242 one-switch-per-big-feature).
@@ -21,8 +20,7 @@ import { hoverWithinHandlers } from "../shared/hover-within";
  *   another device) shows or hides its surfaces on the next push, with no reload and no read of its own. Unknown is on
  *   (invariant 7).
  * - `FeatureSwitch`: the one header switch every feature's settings section draws, writing through `follow.set-feature`
- *   (the RPC the usage page and the agent action `set_feature` use). `FeatureBody` mutes the section's other settings
- *   under it while it's off; they stay editable, so a feature can be set up before it's turned on.
+ *   (the RPC the usage page and the agent action `set_feature` use). Off, the settings under it stay as they are and can still be changed.
  */
 export const featuresKey = ["follow-up", "features"];
 
@@ -62,39 +60,21 @@ export function useFeatures(host: LineHost | null = null) {
   return { query, change };
 }
 
-/** One feature's state from `useFeatures`, or its live Display value until that read lands. `host`: that host's switch, off until its read lands. */
-export function useFeature(id: FeatureId, host: LineHost | null = null): { state: FeatureState | null; on: boolean; busy: boolean; set: (on: boolean) => void } {
+/** One feature's state from `useFeatures`, or its live Display value until that read lands. `host`: that host's switch, off until its read lands. `unread`: nothing has said yet whether it is on. */
+export function useFeature(id: FeatureId, host: LineHost | null = null): { state: FeatureState | null; on: boolean; unread: boolean; busy: boolean; set: (on: boolean) => void } {
   const { query, change } = useFeatures(host);
   const here = useFeatureOn(id), live = host ? false : here;
   const state = query.data?.features?.find(f => f.id === id) ?? null;
   const pending = change.isPending && change.variables?.id === id ? change.variables.on : null;
-  return { state, on: pending ?? state?.on ?? live, busy: change.isPending, set: on => change.mutate({ id, on }) };
+  return { state, on: pending ?? state?.on ?? live, unread: query.isPending && (!!host || !displayValues()), busy: change.isPending, set: on => change.mutate({ id, on }) };
 }
 
 /**
  * The feature's switch, first in its settings section: its name, one line (what it does while on, what off stops while
  * off) and the switch. `label` overrides the row's words where the section already names the feature.
  */
-export function FeatureSwitch({ id, label, host }: { id: FeatureId; label?: string; host?: LineHost | null }) {
+export function FeatureSwitch({ id, label, host, look }: { id: FeatureId; label?: string; host?: LineHost | null; /** One row of a card, or an option of one (client/settings-rows.tsx). */ look: { theme: Theme; compact: boolean; lead?: boolean; /** Its name says it all. */ bare?: boolean } }) {
   const f = useFeature(id, host);
   const def = featureById(id)!;
-  return <SettingsCard testID={`feature-switch-${id}`}>
-    <SettingsSwitch label={label ?? def.label} hint={f.on ? def.does : def.off} value={f.on} disabled={f.busy} onValueChange={on => f.set(on)} />
-  </SettingsCard>;
-}
-
-/**
- * A feature's other settings, muted while it's off (still editable: they apply when it's on again). While anything
- * inside is live (a recording's bar, a focused field) the mute lifts, so a live control never looks disabled
- * (live-inside-lifts-the-mute, client/live-inside.ts); it comes back once that ends.
- */
-export function FeatureBody({ id, host, children }: { id: FeatureId; host?: LineHost | null; children: ReactNode }) {
-  const tr = useText();
-  const on = useFeature(id, host).on;
-  const inside = useLiveCount();
-  const [focused, setFocused] = useState(false);
-  const { onFocus, onBlur } = hoverWithinHandlers(() => undefined, setFocused);
-  const muted = !on && !inside.live && !focused;
-  return <View testID={`feature-body-${id}`} accessibilityHint={on ? undefined : tr("app.features.isOffTheseSettingsApplyWhenIt", { feature: featureById(id)!.label })}
-    {...({ onFocus, onBlur } as object)} style={muted ? { gap: 18, opacity: 0.5 } : { gap: 18 }}><LiveInside.Provider value={inside.raise}>{children}</LiveInside.Provider></View>;
+  return <SwitchRow theme={look.theme} compact={look.compact} lead={look.lead} testID={`feature-switch-${id}`} label={label ?? def.label} hint={look.bare ? undefined : f.on ? def.does : def.off} value={f.on} onChange={f.set} />;
 }

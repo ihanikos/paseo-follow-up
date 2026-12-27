@@ -1,0 +1,2 @@
+- Settings → Connections → GitHub can add another GitHub account. Only Follow-up uses it; your terminal and agents keep the computer's own.
+- Signing in to GitHub from Settings finds the one-time code with GitHub CLI 2.101 and newer too, where it was missed on a computer with a clipboard.

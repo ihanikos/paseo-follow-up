@@ -8,7 +8,7 @@
    turn re-arms it. The list comes at most
    once an hour, each task once, in the main agent's Stop hook and in `workspace_status` `nothingMoving`, never in a
    `sync_workspace` or `needs_you` reply; its words name each task with its evidence and ask for a move, never a halt.
-   Switch: Settings → Agents → One list of tasks nothing moves (`enable_task_nudges`, `set_feature`); off, the
+   Switch: Settings → Agents → Keep tasks moving → Tell the main agent about tasks nobody works on (`enable_task_nudges`, `set_feature`); off, the
    quiet hand-off line (`quiet-hand-offs-are-said-at-the-source`, `a-parked-hand-off-waits-for-its-wake`) comes back. 2026-12-16: the hand-off line fired dozens of
    times a day, nearly all for tasks whose builder was at work, whose CI was watched or whose PRs were still open, and
    rode every sync reply. A task waiting only on a PR queued to merge, its owner idle, gets no line in either path

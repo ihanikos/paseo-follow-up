@@ -39,8 +39,11 @@ const ROWS = {
   SettingsSwitch: "switch", SettingsSelect: "select", SettingsAction: "action", SettingsInput: "input", SettingsRow: "row",
   // client/kit.tsx's compact switch, where a settings screen uses it with a static label.
   Switch: "switch",
+  // client/settings-rows.tsx: one option of a row. `unlisted`: one thing's own, not a setting.
+  SubRow: "row", SwitchRow: "switch",
 };
-const SECTIONS = new Set(["SettingsSection", "Disclosure"]);
+/** Blocks with a heading; Disclosure and OpenRow are folds, opened by their `id`. */
+const SECTIONS = new Set(["SettingsSection", "Disclosure", "OpenRow"]);
 /** Rows that are states, not settings: a load error and its Retry or Reset, the loading line. */
 const STATE_ROW = /^(Couldn't|Could not|Try loading|Replace invalid|Use the default|Loading|Type a team key)\b/;
 /**
@@ -49,18 +52,22 @@ const STATE_ROW = /^(Couldn't|Could not|Try loading|Replace invalid|Use the defa
  */
 export const UNREAD_OK = {
   "client/shipping.tsx:row.repo": "a repository's own PR workflow; the section above it is the setting",
-  // Each workflow is a fold named by the developer under the "Workflows" heading: its rows are indexed in a section of
+  // Each workflow is a fold named by the developer under the "Ways to ship" heading: its rows are indexed in a section of
   // that name (a pick can't open a fold whose id is data, so it lands on the heading).
-  "client/shipping.tsx:w.name": { section: "Workflows", hintKey: "settings.hints.workflows" },
+  "client/shipping.tsx:w.name": { section: "Ways to ship", hintKey: "settings.hints.workflows" },
   "client/pr-stats-settings.tsx:row.repo": "a repository's PR statistics switch; PR statistics is the setting",
-  "client/settings.tsx:project.name": "a project's switch; Projects is the setting",
-  'client/settings.tsx:tr("settings.questions.stillNeededHidden", { date })': "only while the Still needed? row is hidden; Ask about tasks untouched for is the setting",
+  "client/agents-page.tsx:row.project.name": "a project's switch; Follow every workspace is the setting",
+  'client/agents-page.tsx:tr("settings.questions.stillNeededHidden", { date })': "only while the Still needed? row is hidden; Ask about tasks nobody touched for is the setting",
   "client/reviewers.tsx:repo": "a repository's reviewer list; Repositories is the setting",
   'client/new-settings.tsx:tr("settings.routing.issues", { team: rule.team })': "a team's rule; the rules section is the setting",
-  "client/new-settings.tsx:`${l.team} → ${l.project}`": "a learned team, shown under the rules",
+  'client/new-settings.tsx:tr("settings.routing.issues", { team: l.team })': "a learned team, among the rules",
+  "client/new-settings.tsx:row.name": "one action; What it offers is the setting",
   "client/new-settings.tsx:name": "a project's base branch; the bases section is the setting",
+  "client/compass-settings.tsx:source.label": "a picked source's own row; Another source is the setting",
+  "client/morning-brief-settings.tsx:undefined": "a source's own row, named by its product; its options are rows of their own",
+  "client/works-well.tsx:undefined": "a recommended plugin's row; Works well with is the section",
   // Only shown once another plugin's run file was seen; Progress is the one Follow-up reads (docs/outside-runs.md).
-  "client/agents.tsx:copy.label": { label: "Show Progress runs", hintKey: "settings.hints.progressRuns" },
+  "client/agents-page.tsx:copy.label": { label: "Show Progress runs", hintKey: "settings.hints.progressRuns" },
 };
 
 /**
@@ -309,7 +316,7 @@ export function buildSettingsIndex(root = ROOT) {
   };
 
   let settingsFile = null;
-  const entries = []; const unread = []; const seen = new Set(); const reached = new Set();
+  const entries = []; const unread = []; const seen = new Set(); const reached = new Set(); const placed = new Set();
   const where = (file, node) => `${relative(root, file.path)}:${file.sf.getLineAndCharacterOfPosition(node.getStart(file.sf)).line + 1}`;
   const add = entry => {
     const key = `${entry.category}|${entry.section ?? ""}|${entry.label}|${entry.kind}`;
@@ -366,9 +373,12 @@ export function buildSettingsIndex(root = ROOT) {
     const tag = tagName(el);
     const children = ts.isJsxElement(node) ? node.children : [];
     const walkAttrs = c => { for (const p of el.attributes.properties) ts.forEachChild(p, n => walk(file, n, c, stack)); };
+    // A row under one whose id is data names the fold it is in.
+    const inside = attr(el, "fold") && strings(file, attr(el, "fold"), ctx.env)?.[0];
+    if (inside && !ctx.folds.includes(inside)) ctx = { ...ctx, folds: [...ctx.folds, inside] };
     if (tag && SECTIONS.has(tag)) {
       const titles = strings(file, attr(el, "title"), ctx.env);
-      const fold = tag === "Disclosure" ? strings(file, attr(el, "id"), ctx.env)?.[0] ?? null : null;
+      const fold = tag !== "SettingsSection" ? strings(file, attr(el, "id"), ctx.env)?.[0] ?? null : null;
       const okTitle = !titles && UNREAD_OK[`${relative(root, file.path)}:${attr(el, "title")?.getText(file.sf)}`];
       if (!titles && okTitle && typeof okTitle === "object" && okTitle.section) {
         add({ kind: "section", category: ctx.category, label: okTitle.section, ...keyHint(okTitle.hintKey), section: ctx.section, folds: ctx.folds, options: [] });
@@ -387,6 +397,9 @@ export function buildSettingsIndex(root = ROOT) {
       for (const c of children) walk(file, c, inner, stack);
       return;
     }
+    // A fold named after what is in it is no setting of its own: its rows keep the section they are in.
+    if (tag === "MoreRow") { const inner = { ...ctx, folds: [...ctx.folds, strings(file, attr(el, "id"), ctx.env)[0]] }; for (const c of children) walk(file, c, inner, stack); return; }
+    if (attr(el, "unlisted") !== undefined) { walkAttrs(ctx); for (const c of children) walk(file, c, ctx, stack); return; }
     if (tag && ROWS[tag]) {
       const labelExpr = attr(el, "label");
       const labels = labelExpr === undefined ? null : strings(file, labelExpr, ctx.env);
@@ -396,7 +409,9 @@ export function buildSettingsIndex(root = ROOT) {
         if (!ok) unread.push({ at: where(file, el), what });
         else if (typeof ok === "object") add({ kind: ROWS[tag], category: ctx.category, label: ok.label, ...keyHint(ok.hintKey), section: ctx.section, folds: ctx.folds, options: [] });
       } else if (labels[0].trim() && !STATE_ROW.test(labels[0]) && (tag !== "Switch" || ctx.section)) {
-        add({ kind: ROWS[tag], category: ctx.category, label: labels[0], ...(labels.length > 1 ? { also: labels.slice(1) } : {}), ...hintOf(file, attr(el, "hint"), ctx.env), section: ctx.section, folds: ctx.folds, options: tag === "SettingsSelect" ? optionLabels(file, attr(el, "options"), ctx.env) : [] });
+        // A row that holds a switch is that switch, so "turn off …" finds it.
+        const holds = tag === "SubRow" && children.some(c => ts.isJsxSelfClosingElement(c) && tagName(c) === "Switch");
+        add({ kind: holds ? "switch" : ROWS[tag], category: ctx.category, label: labels[0], ...(labels.length > 1 ? { also: labels.slice(1) } : {}), ...hintOf(file, attr(el, "hint"), ctx.env), section: ctx.section, folds: ctx.folds, options: tag === "SettingsSelect" ? optionLabels(file, attr(el, "options"), ctx.env) : [] });
       }
       walkAttrs(ctx);
       for (const c of children) walk(file, c, ctx, stack);
@@ -413,6 +428,12 @@ export function buildSettingsIndex(root = ROOT) {
     // A component of the plugin's own: walk what it renders, in this place.
     if (tag && /^[A-Z]/.test(tag)) {
       const hit = lookup(file, tag);
+      // A service's row sits under Connected or under Add, whichever is so (`place`): one entry, under neither heading.
+      if (attr(el, "place") && hit) {
+        const key = `${ctx.category}|${tag}`;
+        if (placed.has(key)) return;
+        placed.add(key); ctx = { ...ctx, section: null, parentSection: null };
+      }
       for (const t of TABLES) if (t.drawnBy === tag && hit) {
         const obj = objectsOf(load(resolve(root, t.file)), ts.factory.createIdentifier(t.table))[0];
         if (!obj) throw new Error(`settings-index: no table ${t.table} in ${t.file}`);

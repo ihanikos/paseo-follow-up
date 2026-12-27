@@ -1,0 +1,1 @@
+- With several GitHub accounts signed in, Follow-up keeps the right one for each repository, not for each owner, and comments, reviews and merges never go out as an account it only guessed.

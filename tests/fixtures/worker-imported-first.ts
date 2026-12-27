@@ -18,5 +18,5 @@ test("a worker imported before its test's host starts", { timeout: 60_000 }, asy
   const get = handlers.get("follow.get") as Registered;
   await get.run(await get.input.parseAsync({ workspaceId: "ws-none" }), { paseo: {} }); // answers once start-up is over
   assert.ok(existsSync(join(paseoHome, "plugin-data", "follow-up", "tools-instance.json")), "the worker wrote its instance");
-  process.stderr.write(`WROTE ${JSON.stringify({ home, paseoHome })}\n`);
+  process.stderr.write(`WROTE ${JSON.stringify({ home, paseoHome, account: Object.keys(process.env).filter(k => /^(ANTHROPIC|OPENAI|CODEX|CLAUDE_CODE)_/.test(k)) })}\n`);
 });

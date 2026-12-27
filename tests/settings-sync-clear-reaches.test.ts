@@ -9,7 +9,7 @@ import { until } from "./support/until";
 
 /**
  * a-setting-is-cleared-only-when-its-entry-is-gone, the other half: a base branch or a team rule the developer clears in
- * Settings → New must still reach the other hosts, also while another stored project can't be told. The real worker, and
+ * Settings → Dispatch must still reach the other hosts, also while another stored project can't be told. The real worker, and
  * the RPC the screen calls (client/new-settings.tsx).
  */
 test("a base branch and a team rule cleared in Settings go to the other host", { timeout: 60_000 }, async t => {

@@ -13,14 +13,14 @@ export default {
   run: ({ shoot, call, seeded }) => featureSwitchShots({ shoot, call, seeded }),
 };
 
-/** enable_cards' switch in Settings → Chats & display ("Agent cards" before e8232b0a0). */
+/** enable_cards' switch in Settings → Display ("Agent cards" before e8232b0a0). */
 const CARDS_SWITCH = "Screenshots and reports from agents";
 
 /**
- * The 2.6 feature switches (`--only feature-switches`, settings-turn-features-off-for-agents): Settings → Chats & display →
- * Screenshots and reports from agents (enable_cards) and Questions you ask in chat, and Settings → Chats & display → Show Follow-up beside the chat, desktop 1440 and 390, light and dark;
+ * The 2.6 feature switches (`--only feature-switches`, settings-turn-features-off-for-agents): Settings → Display →
+ * Screenshots and reports from agents (enable_cards) and Questions you ask in chat, and Settings → Display → Show Follow-up beside a chat, desktop 1440 and 390, light and dark;
  * then each feature off: a workspace with cards shows none in Home's pane (desktop and phone), and with the chat setting
- * and Show Follow-up beside the chat off a sidebar row opens the chat alone (desktop: a phone never docks). Each shot
+ * and Show Follow-up beside a chat off a sidebar row opens the chat alone (desktop: a phone never docks). Each shot
  * fails on what the switch should have removed, and on sideways scroll.
  */
 async function featureSwitchShots({ shoot, call, seeded }) {
@@ -37,19 +37,20 @@ async function featureSwitchShots({ shoot, call, seeded }) {
     await shoot(`fs-settings-agents-${device}-${theme}`, size, theme, async page => {
       await page.setViewportSize(size); await openSettingsAt(page, "display", size);
       await vis(page, CARDS_SWITCH).waitFor({ timeout: 60_000 });
-      await vis(page, "In your chats").evaluate(el => el.scrollIntoView({ block: "start" }));
+      await vis(page, "Chats").evaluate(el => el.scrollIntoView({ block: "start" }));
       await page.waitForTimeout(600); await noSideways(page, "fs-settings-agents");
     });
     await shoot(`fs-settings-display-${device}-${theme}`, size, theme, async page => {
       await page.setViewportSize(size); await openSettingsAt(page, "display", size);
-      await vis(page, "Show Follow-up beside the chat").waitFor({ timeout: 60_000 });
-      await vis(page, "Opening from the sidebar and Home").evaluate(el => el.scrollIntoView({ block: "start" }));
+      await vis(page, "Show Follow-up beside a chat").waitFor({ timeout: 60_000 });
+      await vis(page, "Opening").evaluate(el => el.scrollIntoView({ block: "start" }));
       await page.waitForTimeout(600); await noSideways(page, "fs-settings-display");
     });
-    // Settings → Agents → With your agents: the Coordination tips switch (the how-to and the load line).
+    // Settings → Agents → Keep tasks moving: the tips switch (the how-to and the load line).
     await shoot(`fs-settings-coordination-${device}-${theme}`, size, theme, async page => {
       await page.setViewportSize(size); await openSettingsAt(page, "agents", size);
-      const sw = vis(page, "Coordination tips");
+      await kit.openSettingsRow(page, "Keep tasks moving");
+      const sw = vis(page, "Give tips to an agent that runs other agents");
       await sw.waitFor({ timeout: 60_000 });
       // The page still lays out after the label appears (a phone's tabs and search), so scroll until it holds on screen.
       for (let i = 0; i < 5; i++) {
@@ -64,7 +65,7 @@ async function featureSwitchShots({ shoot, call, seeded }) {
     await shoot(`fs-cards-off-settings-${device}-${theme}`, size, theme, async page => {
       await page.setViewportSize(size); await openSettingsAt(page, "display", size);
       await vis(page, CARDS_SWITCH).waitFor({ timeout: 60_000 });
-      await vis(page, "In your chats").evaluate(el => el.scrollIntoView({ block: "start" }));
+      await vis(page, "Chats").evaluate(el => el.scrollIntoView({ block: "start" }));
       await page.waitForTimeout(600);
     });
     await shoot(`fs-cards-off-home-${device}-${theme}`, size, theme, async page => {
@@ -75,7 +76,7 @@ async function featureSwitchShots({ shoot, call, seeded }) {
       await noSideways(page, "fs-cards-off-home");
     });
   }
-  // A sidebar row on the chat setting, Show Follow-up beside the chat off: the chat alone (a phone never docks).
+  // A sidebar row on the chat setting, Show Follow-up beside a chat off: the chat alone (a phone never docks).
   const shown = (page, place) => page.locator(`[data-testid="follow-up-view-${place}"]`).filter({ visible: true });
   for (const theme of ["light", "dark"]) {
     await set({ open_workspace_on: "chat", enable_dock_beside_chat: false });
@@ -84,7 +85,7 @@ async function featureSwitchShots({ shoot, call, seeded }) {
       await page.getByRole("button", { name: "Open", exact: true }).filter({ visible: true }).first().click();
       await page.getByText(spec.prompt).or(page.getByPlaceholder(/^Message the agent/)).filter({ visible: true }).first().waitFor({ timeout: 60_000 });
       await page.waitForTimeout(2000);
-      if (await shown(page, "panel").count()) throw new Error("fs-dock-off: the side panel docked with Show Follow-up beside the chat off");
+      if (await shown(page, "panel").count()) throw new Error("fs-dock-off: the side panel docked with Show Follow-up beside a chat off");
       if (await shown(page, "tab").count()) throw new Error("fs-dock-off: a chat open showed the tab");
       await noSideways(page, "fs-dock-off");
     });

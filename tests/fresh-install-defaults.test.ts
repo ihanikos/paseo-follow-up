@@ -37,16 +37,14 @@ test("Ask agents to state what they need stays on by default, and both surfaces 
   const BRIEF_NUDGE_HINT = english("settings.hints.briefNudge");
   assert.equal(displayPreferences.schema.parse({}).enable_brief_nudge !== false, true, "on unless turned off");
   // Settings gives the whole hint (settings.hints.briefNudge, shared/text/settings.ts); setup one sentence with its cost (BRIEF_NUDGE_SETUP_HINT).
-  for (const [f, hint] of [["client/display.tsx", String.raw`tr\("settings\.hints\.briefNudge"\)`], ["client/onboarding.tsx", "BRIEF_NUDGE_SETUP_HINT"]]) {
+  for (const [f, hint] of [["client/agents-page.tsx", String.raw`tr\("settings\.hints\.briefNudge"\)`], ["client/onboarding.tsx", "BRIEF_NUDGE_SETUP_HINT"]]) {
     const ui = await src(f);
-    const label = f === "client/display.tsx" ? String.raw`label=\{tr\("settings\.agents\.askAgentsToSayWhatTheyNeed"\)\}` : 'label="Ask agents to say what they need"';
+    const label = f === "client/agents-page.tsx" ? String.raw`label=\{tr\("settings\.agents\.askAgentsToSayWhatTheyNeed"\)\}` : 'label="Ask agents what they need from you"';
     assert.match(ui, new RegExp(`${label}[^\\n]*\\n?[^\\n]*hint=\\{${hint}\\}`), `${f}: the one copy`);
     assert.doesNotMatch(ui, /only get the instruction/);
   }
-  // Every provider is asked now (Claude Code and Codex at the turn's end, the rest by one message), and only when skipped.
-  assert.match(BRIEF_NUDGE_HINT, /only when it skipped that/);
-  assert.match(BRIEF_NUDGE_HINT, /Claude Code and Codex/);
-  assert.match(BRIEF_NUDGE_HINT, /other providers get one message/);
+  // Its cost, and that it comes only when the agent skipped it.
+  assert.match(BRIEF_NUDGE_HINT, /^One short extra turn when an agent stops without saying\.$/);
 });
 
 test("trust bypass starts off on a fresh install and keeps reading on for an upgrade; a saved value always wins (2.9)", async () => {
@@ -60,5 +58,5 @@ test("trust bypass starts off on a fresh install and keeps reading on for an upg
   assert.equal(trustBypassEnabled(displayPreferences.schema.parse({ enable_trust_bypass: false }), "existing"), false);
   // Every reader asks through it: the worker, Settings and setup, agents.
   assert.match(await src("index.server.ts"), /enabled: async \(\) => trustBypassEnabled\(await inboxSettings\(\), await onboarding\.init\(\)/);
-  for (const f of ["client/display.tsx", "client/onboarding.tsx", "server/agent-actions.ts"]) assert.match(await src(f), /trustBypassEnabled\(/, f);
+  for (const f of ["client/agents-page.tsx", "client/onboarding.tsx", "server/agent-actions.ts"]) assert.match(await src(f), /trustBypassEnabled\(/, f);
 });

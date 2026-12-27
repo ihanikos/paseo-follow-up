@@ -178,7 +178,7 @@ while a report is open, and marks what it showed.
 
 ## Reports to a workspace
 
-Settings → General → **Developer** has one setting, **Send Follow-up reports to**: GitHub issues (the default) or a
+Settings → General → Help holds **Send Follow-up reports to**, in a fold named by its value: GitHub issues (the default) or a
 workspace on this host that Follow-up follows (`State.reportWorkspaceId`; `follow.report-destination`,
 `follow.set-report-destination`; agents set it with `set_report_destination`, planned, whose dry run shows the
 current one). A workspace no longer followed, or archived, reads as GitHub, and the setting says so.

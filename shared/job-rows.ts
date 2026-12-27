@@ -7,7 +7,7 @@ import { NEW_NAME } from "./new-name";
  * One job row, as Settings → Agents shows it (client/job-rows.tsx renders it).
  * Everything a row says comes from here (tests/job-rows.test.ts).
  */
-export const SETTINGS_ORDER: readonly AgentRole[] = ["about", "overseer", "dispatch", "recovery", "ranker"];
+export const SETTINGS_ORDER: readonly AgentRole[] = ["overseer", "ranker", "about", "dispatch", "recovery"];
 
 type RoleView = AgentSettingsView["roles"][number];
 export type JobRowModel = {
@@ -138,7 +138,7 @@ export function jobsHeader(rows: readonly JobRowModel[], catalog: Catalog | null
   if (catalog?.providers.some(p => p.reason === "Still loading")) return { text: "Paseo is still checking your providers…", tone: "muted", action: null, differ: 0 };
   const unreached = catalog?.providers.filter(providerSettling) ?? [];
   if (unreached.length) return { text: `Paseo hasn't reached ${unreached.map(p => p.label).join(" or ")} yet, so these picks may change. Check again in a moment.`, tone: "muted", action: "check", differ: 0 };
-  // Recovery and New work copy another agent, so they never decide whether any provider is ready.
+  // Recovery and Dispatch copy another agent, so they never decide whether any provider is ready.
   const picks = rows.filter(r => !hasSame(r.role));
   if (picks.length && picks.every(r => !r.rec)) return { text: "No provider in Paseo is ready, so these helpers can't run yet. Following PRs and Needs you still work.", tone: "warning", action: "check", differ: 0 };
   const differ = rows.filter(r => r.rec && !r.recommended).length;

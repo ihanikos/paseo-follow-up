@@ -14,7 +14,7 @@ import { landedSettingsSchema, releaseSourceSchema, type LandedSettingsFile } fr
  * - `ranker`: AI priority, the ranker behind Home's Priority sort, a one-shot job.
  * - `overseer`: the long-lived Overseer agent in Paseo.
  * - `recovery`: the agent Follow-up starts to rebuild a workspace's tracking; "Same as main agent" by default.
- * - `dispatch`: "New work", the agent New starts for an action without its own; "Same as the Overseer" by default.
+ * - `dispatch`: "Dispatch", the agent Dispatch starts for an action without its own; "Same as the Overseer" by default.
  *
  * Every entry is optional and parsed on its own: a missing or invalid entry (or field) falls back to today's default,
  * so nothing changes for anyone who never opens the screen.
@@ -79,7 +79,7 @@ export type TaskUpdateSettingsFile = z.infer<typeof taskUpdateSettingsSchema>;
 export const taskUpdateSettings = (file: TaskUpdateSettingsFile | undefined | null) => ({ dryRun: file?.dry_run ?? true });
 /** `landed_closes`: landed work closes itself (shared/landed-closes.ts): dry run, settle time and release sources, only what differs from the defaults. */
 /** `agent_messages_per_hour`: the load threshold (docs/coordination.md section 3); absent means LOAD.agentMessagesPerHour. */
-export type AgentSettingsFile = { version: 1; roles: Partial<Record<AgentRole, SavedRole>>; enable_wait?: boolean; enable_outside_runs?: boolean; enable_coordination_tips?: boolean; enable_task_links?: boolean; enable_task_movers?: boolean; enable_task_nudges?: boolean; enable_landed_closes?: boolean; enable_turn_dispositions?: boolean; enable_parked_wakes?: boolean; enable_task_updates?: boolean; task_updates?: TaskUpdateSettingsFile; landed_closes?: LandedSettingsFile; turn_dispositions?: TurnDispositionSettingsFile; agent_messages_per_hour?: number };
+export type AgentSettingsFile = { version: 1; roles: Partial<Record<AgentRole, SavedRole>>; enable_wait?: boolean; enable_outside_runs?: boolean; enable_keep_tasks?: boolean; enable_coordination_tips?: boolean; enable_task_links?: boolean; enable_task_movers?: boolean; enable_task_nudges?: boolean; enable_landed_closes?: boolean; enable_turn_dispositions?: boolean; enable_parked_wakes?: boolean; enable_task_updates?: boolean; task_updates?: TaskUpdateSettingsFile; landed_closes?: LandedSettingsFile; turn_dispositions?: TurnDispositionSettingsFile; agent_messages_per_hour?: number };
 /** The load threshold's bounds: whole turns an hour. */
 export const agentMessagesPerHourSchema = lazySchema(() => z.number().int().min(1).max(200));
 export const EMPTY_AGENT_SETTINGS: AgentSettingsFile = { version: 1, roles: {} };
@@ -115,11 +115,11 @@ export const ROLE_DEFAULTS: Record<AgentRole, Omit<RoleConfig, "role" | "isDefau
 
 /** Each job's name and what it does: the one copy setup's step, Settings -> Agents and agent tools share. */
 export const ROLE_INFO: Record<AgentRole, { title: string; does: string }> = {
-  about: { title: "Summaries", does: "One sentence under each workspace's title saying what it's for." },
-  overseer: { title: "Assistant", does: "One agent you ask about all your workspaces, from Home's search. Starts only when you click Start on Home." },
-  recovery: { title: "Recovery", does: "Rebuilds a workspace's tracking when Follow-up lost track of it. Runs only when you ask." },
-  ranker: { title: "AI priority", does: "Sorts Home by what matters most, from the sources you connect (Linear, Slack, GitHub review requests). About hourly on workdays." },
-  dispatch: { title: NEW_WORK, does: `Starts the work you begin from ${NEW_NAME}, unless an action picks its own agent.` },
+  about: { title: "Summaries", does: "One line under each workspace's title, saying what it's for." },
+  overseer: { title: "Assistant", does: "Answers you about everything here, once you start it on Home." },
+  recovery: { title: "Recovery", does: "Rebuilds a lost workspace, when you ask." },
+  ranker: { title: "AI priority", does: "Puts Home in order, from the sources you connect." },
+  dispatch: { title: NEW_WORK, does: "Starts the work you ask for, unless an action picks its own agent." },
 };
 
 /**
@@ -153,6 +153,7 @@ export function parseAgentSettings(raw: unknown): { file: AgentSettingsFile; inv
   }
   const wait = raw && typeof raw === "object" ? (raw as { enable_wait?: unknown }).enable_wait : undefined;
   const outside = raw && typeof raw === "object" ? (raw as { enable_outside_runs?: unknown }).enable_outside_runs : undefined;
+  const keepTasks = raw && typeof raw === "object" ? (raw as { enable_keep_tasks?: unknown }).enable_keep_tasks : undefined;
   const tips = raw && typeof raw === "object" ? (raw as { enable_coordination_tips?: unknown }).enable_coordination_tips : undefined;
   const links = raw && typeof raw === "object" ? (raw as { enable_task_links?: unknown }).enable_task_links : undefined;
   const movers = raw && typeof raw === "object" ? (raw as { enable_task_movers?: unknown }).enable_task_movers : undefined;
@@ -165,7 +166,7 @@ export function parseAgentSettings(raw: unknown): { file: AgentSettingsFile; inv
   const landed = landedSettingsSchema.safeParse(raw && typeof raw === "object" ? (raw as { landed_closes?: unknown }).landed_closes : undefined);
   const turnDisp = turnDispositionSettingsSchema.safeParse(raw && typeof raw === "object" ? (raw as { turn_dispositions?: unknown }).turn_dispositions : undefined);
   const perHour = agentMessagesPerHourSchema.safeParse(raw && typeof raw === "object" ? (raw as { agent_messages_per_hour?: unknown }).agent_messages_per_hour : undefined);
-  return { file: { version: 1, roles, ...(typeof wait === "boolean" ? { enable_wait: wait } : {}), ...(typeof outside === "boolean" ? { enable_outside_runs: outside } : {}), ...(typeof tips === "boolean" ? { enable_coordination_tips: tips } : {}), ...(typeof links === "boolean" ? { enable_task_links: links } : {}), ...(typeof movers === "boolean" ? { enable_task_movers: movers } : {}), ...(typeof taskNudges === "boolean" ? { enable_task_nudges: taskNudges } : {}), ...(typeof landedOn === "boolean" ? { enable_landed_closes: landedOn } : {}), ...(typeof dispositions === "boolean" ? { enable_turn_dispositions: dispositions } : {}), ...(typeof parked === "boolean" ? { enable_parked_wakes: parked } : {}), ...(typeof updatesOn === "boolean" ? { enable_task_updates: updatesOn } : {}), ...(updates.success && updates.data && Object.keys(updates.data).length ? { task_updates: updates.data } : {}), ...(landed.success && landed.data && Object.keys(landed.data).length ? { landed_closes: landed.data } : {}), ...(turnDisp.success && turnDisp.data && Object.keys(turnDisp.data).length ? { turn_dispositions: turnDisp.data } : {}), ...(perHour.success ? { agent_messages_per_hour: perHour.data } : {}) }, invalid };
+  return { file: { version: 1, roles, ...(typeof wait === "boolean" ? { enable_wait: wait } : {}), ...(typeof outside === "boolean" ? { enable_outside_runs: outside } : {}), ...(typeof keepTasks === "boolean" ? { enable_keep_tasks: keepTasks } : {}), ...(typeof tips === "boolean" ? { enable_coordination_tips: tips } : {}), ...(typeof links === "boolean" ? { enable_task_links: links } : {}), ...(typeof movers === "boolean" ? { enable_task_movers: movers } : {}), ...(typeof taskNudges === "boolean" ? { enable_task_nudges: taskNudges } : {}), ...(typeof landedOn === "boolean" ? { enable_landed_closes: landedOn } : {}), ...(typeof dispositions === "boolean" ? { enable_turn_dispositions: dispositions } : {}), ...(typeof parked === "boolean" ? { enable_parked_wakes: parked } : {}), ...(typeof updatesOn === "boolean" ? { enable_task_updates: updatesOn } : {}), ...(updates.success && updates.data && Object.keys(updates.data).length ? { task_updates: updates.data } : {}), ...(landed.success && landed.data && Object.keys(landed.data).length ? { landed_closes: landed.data } : {}), ...(turnDisp.success && turnDisp.data && Object.keys(turnDisp.data).length ? { turn_dispositions: turnDisp.data } : {}), ...(perHour.success ? { agent_messages_per_hour: perHour.data } : {}) }, invalid };
 }
 
 /** The role as used. A provider that changed without a model drops the old model, thinking and mode. */

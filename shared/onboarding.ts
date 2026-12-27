@@ -201,21 +201,27 @@ export type Checks = z.infer<typeof checksSchema>;
 const fix = (text: string, command: string | null = null, settings: string | null = null, url: string | null = null) => ({ text, command, settings, ...(url ? { url } : {}) });
 
 /** `gh api user` on the daemon host: its login, or how it failed. */
-export type GhResult = { login: string } | { error: "missing" | "signed-out" | "network"; message: string };
+export type GhResult = { login: string } | { error: "missing" | "signed-out" | "no-token" | "network"; message: string };
 export function classifyGhError(error: unknown): GhResult {
-  const e = error as { code?: unknown; stderr?: unknown; message?: unknown };
+  const e = error as { code?: unknown; noToken?: unknown; stderr?: unknown; message?: unknown };
   const message = String(e?.stderr || e?.message || error || "").trim().slice(0, 200);
   if (e?.code === "ENOENT") return { error: "missing", message };
+  // gh has a login but gave no token (GithubAuthError.noToken): not signed out, whatever the words.
+  if (e?.noToken === true) return { error: "no-token", message };
   if (/auth login|not logged|logged in to no|HTTP 401|Bad credentials|authentication|GH_TOKEN/i.test(message)) return { error: "signed-out", message };
   return { error: "network", message };
 }
-export function ghCheck(r: GhResult): Check {
+/** `keyring`: whether Paseo can reach the keyring gh keeps a login in (hasKeyring, server/github-api.ts). */
+export function ghCheck(r: GhResult, keyring = true): Check {
   const label = "GitHub";
   if ("login" in r) return { id: "gh", label, state: "ok", detail: r.login ? `Signed in as ${r.login}` : "Signed in", fix: null };
   // Never a failure (works-without-github): without it, everything but GitHub's own parts works. Said as what it's for.
   const optional = `Needed for pull requests on GitHub: ${GITHUB_ADDS}. Everything else works without it.`;
   if (r.error === "missing") return { id: "gh", label, state: "off", detail: `The GitHub CLI isn't installed. ${optional}`, fix: fix("To turn it on, install the GitHub CLI on the computer running Paseo, then sign in there. Follow-up picks it up on its own.", GITHUB_LOGIN_COMMAND, null, GITHUB_CLI_URL) };
-  if (r.error === "signed-out") return { id: "gh", label, state: "off", detail: `The GitHub CLI isn't signed in. ${optional}`, fix: fix("To turn it on, sign in from Settings, or run this on the computer running Paseo. Follow-up picks it up on its own.", GITHUB_LOGIN_COMMAND, "reviewers") };
+  if (r.error === "signed-out") return { id: "gh", label, state: "off", detail: `The GitHub CLI isn't signed in. ${optional}`, fix: fix("To turn it on, sign in from Settings, or run this on the computer running Paseo. Follow-up picks it up on its own.", GITHUB_LOGIN_COMMAND, "brief") };
+  if (r.error === "no-token") return { id: "gh", label, state: "warn", detail: "The GitHub CLI didn't hand over its login, so pull requests aren't read.", fix: keyring
+    ? fix("Unlock the keyring on the computer running Paseo, then check again. Or sign in again there, in a terminal:", GITHUB_LOGIN_COMMAND)
+    : fix("Paseo runs without access to its computer's keyring. Start it with DBUS_SESSION_BUS_ADDRESS set, or run this on that computer, which keeps the login in a plain file:", `${GITHUB_LOGIN_COMMAND} --insecure-storage`) };
   return { id: "gh", label, state: "warn", detail: `Couldn't reach GitHub${r.message ? `: ${r.message}` : "."}`, fix: fix("Check that computer's network, then check again.") };
 }
 

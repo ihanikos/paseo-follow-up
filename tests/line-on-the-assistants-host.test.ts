@@ -79,8 +79,8 @@ test("what a line says while the Assistant is on another host: where to connect 
   const { Overseer } = await import("../server/overseer");
   let host: string | null = "dev-box";
   const overseer = new Overseer({ directory: "/nowhere", enabled: async () => true, fleet: { elsewhere: () => host } } as never);
-  assert.equal(await overseer.away("telegram"), "Your Assistant runs on dev-box now. Connect this bot there, in Follow-up's settings under Agents.");
-  assert.equal(await overseer.away("slack"), "Your Assistant runs on dev-box now. Connect Slack there, in Follow-up's settings under Agents.");
+  assert.equal(await overseer.away("telegram"), "Your Assistant runs on dev-box now. Connect this bot there, in Follow-up's settings under Connections.");
+  assert.equal(await overseer.away("slack"), "Your Assistant runs on dev-box now. Connect Slack there, in Follow-up's settings under Connections.");
   assert.equal(await overseer.away(), "The Assistant runs on dev-box. Ask it there.");
   host = null;
   assert.equal(await overseer.away("telegram"), null);

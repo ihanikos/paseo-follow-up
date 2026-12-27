@@ -4,6 +4,7 @@ import { clockWords, PERIODS, pctWords, tokenWords, usageStatsSchema, type Usage
 import { resourceLevels } from "./resources";
 import { lazySchema } from "./lazy-schema";
 import { dateText } from "./kept-intl";
+import { heldLine } from "./held";
 
 /**
  * Follow-up activity (docs/usage.md#activity): what Follow-up is doing behind the scenes, on one page. It answers, in
@@ -117,6 +118,12 @@ export function sinceWords(at: number, now: number): string {
 }
 const plural = (n: number, one: string, many = `${one}s`) => `${countWords(n)} ${n === 1 ? one : many}`;
 
+/** Background AI work an account's limit has held for a day or more (server/day-hold.ts). */
+export type AiHold = { since: number; why: string; until: string; /** No reset is known: `until` is when it is asked again. */ retry: boolean; /** The jobs that wait. */ jobs: readonly JobId[] };
+/** Why and until when, as sentences of their own: without the "Waiting:" a row starts with. */
+export const heldSentence = (h: Pick<AiHold, "why" | "until" | "retry">, now: number, timeZone?: string) =>
+  heldLine({ ...h, why: cap(h.why.replace(/^Waiting: /, "")) }, now, timeZone);
+
 export type ActivityInput = {
   period: UsagePeriod; now: number;
   jobs: readonly JobRun[];
@@ -124,6 +131,8 @@ export type ActivityInput = {
   on: Record<string, boolean>;
   ai: UsageStats; github: GithubUsageView | null;
   machine: Omit<Machine, "heldTodayMs" | "spans"> & { spans: readonly LevelSpan[] };
+  /** Holds of background AI work that have lasted a day. */
+  aiHolds?: readonly AiHold[];
   /** The period's own log lines' keys (`followUpLog`): `sent:` repairs, `answered:` and the rest. */
   log: readonly { key: string; at: string }[];
   workspaces: number;
@@ -149,15 +158,17 @@ export function followUpActivity(i: ActivityInput): ActivityPage {
   if (i.machine.level !== "ok") attention.push({ key: "machine", tone: "hold", since: memorySpan?.from ?? now,
     what: `Paseo is short on memory${i.machine.paseoMemoryPct !== null ? ` (${i.machine.paseoMemoryPct}%)` : ""}`,
     doing: i.machine.level === "critical" ? "Background work and extras are paused until memory comes back under 85%" : "Background work waits until Paseo's memory is under 75%", action: null });
+  for (const h of i.aiHolds ?? []) attention.push({ key: `ai:${h.since}:${h.jobs.join("+")}`, tone: "hold", since: h.since, what: "Background AI work is waiting",
+    doing: heldSentence(h, now).replace(/\.$/, ""), action: { kind: "settings", label: "Open Settings → Agents" } });
   for (const id of JOB_IDS) {
     const j = run(id);
     if (!isOn(id) || !j || !failing(j)) continue;
     attention.push({ key: `job:${id}`, tone: "failing", since: firstFailure(j), what: `${JOB_LABEL[id]} failing: ${j.failure ?? "no answer"}`,
       doing: j.nextAt && j.nextAt > now ? `Retrying at ${clock(j.nextAt)}` : "Retrying on the next pass",
-      action: id === "compass" || id === "morning" ? { kind: "sources", label: "Open Settings → Sources" } : { kind: "retry", label: "Retry", job: id } });
+      action: id === "compass" || id === "morning" ? { kind: "sources", label: "Open Settings → Connections" } : { kind: "retry", label: "Retry", job: id } });
   }
-  // By impact, not by tone: a pause of all background work, then a GitHub limit used up, then one job failing.
-  const rank = (a: Attention) => a.key === "machine" ? 0 : a.key.startsWith("github:") ? 1 : 2;
+  // By impact, not by tone: a pause of all background work, then of all its AI work, then a GitHub limit used up, then one job failing.
+  const rank = (a: Attention) => a.key === "machine" ? 0 : a.key.startsWith("ai:") ? 1 : a.key.startsWith("github:") ? 2 : 3;
   attention.sort((a, b) => rank(a) - rank(b) || a.since - b.since);
 
   const jobs: JobRow[] = JOB_IDS.filter(isOn).map(id => {
@@ -165,7 +176,7 @@ export function followUpActivity(i: ActivityInput): ActivityPage {
     const fail = failing(j);
     const last = !j || (j.lastOkAt === null && j.lastFailedAt === null) ? (j?.running ? "Running now" : "Not run yet")
       : fail ? `Failed ${agoWords(j.lastFailedAt!, now)}` : `Ran ${agoWords(j.lastOkAt!, now)}`;
-    const held = i.machine.level !== "ok" && id !== "updates" && id !== "waits" ? HOLD_LABEL.memory : j?.heldBy && j.heldBy !== "off" ? HOLD_LABEL[j.heldBy] : null;
+    const held = i.machine.level !== "ok" && id !== "updates" && id !== "waits" ? HOLD_LABEL.memory : i.aiHolds?.some(h => h.jobs.includes(id)) ? "waits: AI limit" : j?.heldBy && j.heldBy !== "off" ? HOLD_LABEL[j.heldBy] : null;
     return { id, label: JOB_LABEL[id], does: JOB_DOES[id], running: !!j?.running, last, lastTone: fail ? "failing" : "ok",
       next: j?.running ? null : j?.nextAt ? (j.nextAt <= now ? "due now" : `next ${inWords(j.nextAt, now)}`) : null, held, feature: JOB_FEATURE[id] ?? null };
   });
@@ -242,6 +253,7 @@ function firstFailure(j: JobRun): number {
 function headlineTitle(a: Attention, now: number): string {
   if (a.key.startsWith("github:")) return `GitHub is limiting Follow-up ${sinceWords(a.since, now)}`;
   if (a.key === "machine") return `Paused: Paseo is short on memory ${sinceWords(a.since, now)}`;
+  if (a.key.startsWith("ai:")) return `Background AI work has waited ${sinceWords(a.since, now)}`;
   return `${a.what.split(" failing:")[0]} failing ${sinceWords(a.since, now)}`;
 }
 /** The tile a section scrolls to (`?section=`): the page's index. */

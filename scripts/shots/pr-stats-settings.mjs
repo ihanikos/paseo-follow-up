@@ -13,37 +13,32 @@ export default {
   run: ({ shoot, call, home }) => prStatsSettingsShots({ shoot, call, home }),
 };
 
-/** pr-stats-settings only: Settings → Pull requests → PR statistics, its options fold and the opt-in sheet, both sizes and themes. */
+/** pr-stats-settings only: Settings → Pull requests → Statistics, its options fold and the opt-in sheet, both sizes and themes. */
 async function prStatsSettingsShots({ shoot, call, home }) {
   const { DESKTOP, DIALOG_FIT_SIZES, PHONE, clockFile, footerInView, only, openSettingsAt, until, writeDialogFit } = kit;
   const TALL = { width: DESKTOP.width, height: 1400 }, PHONE_TALL = { width: PHONE.width, height: 1800 };
   const section = async (page, vp) => {
     await page.setViewportSize(vp);
     await openSettingsAt(page, "prs", vp);
-    const heading = page.getByText("PR statistics", { exact: true }).filter({ visible: true }).first();
+    const heading = page.getByText("Statistics", { exact: true }).filter({ visible: true }).first();
     await heading.waitFor({ timeout: 30_000 });
     await page.getByText("example/docs", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
     await heading.evaluate(el => el.scrollIntoView({ block: "start" }));
     const body = await page.evaluate(() => document.body.innerText);
     const bad = body.match(/Something went wrong|Invalid input|Couldn't load PR statistics/i);
     if (bad) throw new Error(`pr-stats-settings: the page shows "${bad[0]}"`);
+    await kit.openSettingsFold(page, /GitHub's limit/);
     // No saved schedule in a Friday–Saturday-weekend zone: the Clock row names the zone's own week.
-    if (!body.includes("Sun–Thu 9–18, Africa/Cairo")) throw new Error("pr-stats-settings: the Clock row doesn't say the zone's week (Sun–Thu 9–18, Africa/Cairo)");
+    if (!await page.getByText(/Sun–Thu 9–18, Africa\/Cairo/).filter({ visible: true }).first().waitFor({ timeout: 10_000 }).then(() => true, () => false)) throw new Error("pr-stats-settings: the Clock row doesn't say the zone's week (Sun–Thu 9–18, Africa/Cairo)");
     if (vp.width === PHONE.width && await page.evaluate(() => document.documentElement.scrollWidth) > PHONE.width) throw new Error("pr-stats-settings: the phone page scrolls sideways");
   };
-  // PR statistics shares the Pull requests page with Reviewer lists (e8232b0a0), which has its own Add: press the one in
-  // the field's own row (the innermost block holding both), never the page's first.
-  const addRepo = async (page, repo) => {
-    const field = page.getByLabel("Another repository, owner/repo").filter({ visible: true }).first();
-    await field.fill(repo);
-    const add = page.getByRole("button", { name: /^Add/ });
-    await page.locator("div").filter({ has: field }).filter({ has: add }).last().locator(add).filter({ visible: true }).first().click();
-  };
+  const addRepo = (page, repo) => kit.addSettingsRepo(page, /^Another repository$/, repo);
   for (const theme of ["light", "dark"]) for (const [size, vp] of [["desktop", TALL], ["phone", PHONE_TALL]]) {
     await shoot(`pss-section-${size}-${theme}`, vp, theme, async page => { await section(page, vp); });
     await shoot(`pss-options-${size}-${theme}`, vp, theme, async page => {
       await section(page, vp);
-      const fold = page.getByRole("button", { name: /^example\/app options, 90 days · 4 people/ }).filter({ visible: true }).first();
+      // The last one: Reviewers above can have a row for the same repository.
+      const fold = page.getByRole("button", { name: /^(Show|Hide) example\/app's settings$/ }).filter({ visible: true }).last();
       await fold.click(); await page.getByText("History", { exact: true }).filter({ visible: true }).first().waitFor();
       // Nothing edited yet: both Saves are off (a Save that saves nothing is a dead invitation).
       const live = await page.getByRole("button", { name: "Save", exact: true }).filter({ visible: true }).evaluateAll(els => els.filter(e => e.getAttribute("aria-disabled") !== "true" && !e.hasAttribute("disabled")).length);
@@ -53,7 +48,7 @@ async function prStatsSettingsShots({ shoot, call, home }) {
     await shoot(`pss-clock-${size}-${theme}`, size === "phone" ? PHONE : DESKTOP, theme, async page => {
       await section(page, vp);
       await page.setViewportSize(size === "phone" ? PHONE : DESKTOP);
-      await page.getByText("All repositories", { exact: true }).filter({ visible: true }).first().evaluate(el => el.scrollIntoView({ block: "center" }));
+      await page.getByText("Count time as", { exact: true }).filter({ visible: true }).first().evaluate(el => el.scrollIntoView({ block: "center" }));
     });
     await shoot(`pss-optin-${size}-${theme}`, size === "phone" ? PHONE : DESKTOP, theme, async page => {
       await section(page, vp);

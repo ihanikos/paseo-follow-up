@@ -9,16 +9,16 @@ import { SPLIT_FIELDS, type SplitField } from "./split";
 
 export const SETTINGS_CATEGORIES = [
   // First and the default on a device that never picked one: setup, the installed version and its updates.
-  { id: "general", title: "General", icon: "Settings2", blurb: "Updates, setup, version" },
-  { id: "following", title: "Following", icon: "Radar", blurb: "Which workspaces, sending fixes" },
+  { id: "general", title: "General", icon: "Settings2", blurb: "Updates, setup, language, keys" },
+  // Was Sources, before that Morning brief: every tool Follow-up reads or writes to, and what sets your priorities. The
+  // id stays, so saved links and screen ids land here.
+  { id: "brief", title: "Connections", icon: "Plug", blurb: "GitHub, Slack, Telegram, the tools your day is read from" },
+  // Holds what Following held (which workspaces, sending fixes) since 2.11.
+  { id: "agents", title: "Agents", icon: "Bot", blurb: "Which workspaces, sending fixes, its own agents" },
   // Was Reviewers (2.9): everything about pull requests in one place. The id stays, so saved links and screen ids land here.
   { id: "reviewers", title: "Pull requests", icon: "GitPullRequest", blurb: "How they ship, reviewers, the PR page, stats" },
-  { id: "agents", title: "Agents", icon: "Bot", blurb: "What it does with your agents, its own agents" },
   { id: "new", title: NEW_WORK, icon: NEW_ICON, blurb: `${NEW_OF} actions, where work goes, bases` },
-  { id: "display", title: "Chats & display", icon: "Inbox", blurb: "What it adds to chats, where it shows" },
-  // Was Morning brief: the one place for what sets the developer's priorities (one-place-for-priority-inputs). The id
-  // stays, so saved links and screen ids land here.
-  { id: "brief", title: "Sources", icon: "Compass", blurb: "The tools your day is read from, what sets your priorities, this week's plan" },
+  { id: "display", title: "Display", icon: "Inbox", blurb: "What it adds to chats, where it shows" },
 ] as const;
 export type SettingsCategory = typeof SETTINGS_CATEGORIES[number]["id"];
 export const DEFAULT_CATEGORY: SettingsCategory = "general";
@@ -26,8 +26,11 @@ export const DEFAULT_CATEGORY: SettingsCategory = "general";
  * Where the Pull requests page's gear lands (invariant 427, `a-gear-lands-on-its-settings`): the settings index entry
  * holding the page's own settings, per view, revealed in its category like a Settings search pick.
  */
-export const PRS_SETTINGS = { list: "reviewers.pull-requests", stats: "reviewers.pr-statistics", queue: "reviewers.repositories.merge-queue", aboveRepositories: "reviewers.shipping-prs.other-repositories" } as const;
+export const PRS_SETTINGS = { list: "reviewers.pull-requests", stats: "reviewers.statistics", queue: "reviewers.how-they-ship.merge-queue", aboveRepositories: "reviewers.how-they-ship.everyone-else-s" } as const;
 export const isCategory = (v: unknown): v is SettingsCategory => typeof v === "string" && SETTINGS_CATEGORIES.some(c => c.id === v);
+/** Pages that moved into another one: a device's saved page and old links still open where their settings went. */
+const MOVED: Record<string, SettingsCategory> = { following: "agents" };
+export const categoryOf = (v: unknown): SettingsCategory | null => isCategory(v) ? v : typeof v === "string" && Object.hasOwn(MOVED, v) ? MOVED[v] : null;
 export const categoryTitle = (id: SettingsCategory) => SETTINGS_CATEGORIES.find(c => c.id === id)!.title;
 
 /**
@@ -79,11 +82,10 @@ export const localViewStorage: KeyValue = local;
 export const CATEGORY_KEY = "follow-up.settings.category";
 export const collapseKey = (id: string) => `follow-up.settings.fold.${id}`;
 export function readCategory(store: KeyValue = deviceStorage): SettingsCategory {
-  const v = store.get(CATEGORY_KEY);
-  return isCategory(v) ? v : DEFAULT_CATEGORY;
+  return categoryOf(store.get(CATEGORY_KEY)) ?? DEFAULT_CATEGORY;
 }
 /** Whether a category was ever picked on this device: then the phone reopens inside it, like desktop. */
-export const hasSavedCategory = (store: KeyValue = deviceStorage) => isCategory(store.get(CATEGORY_KEY));
+export const hasSavedCategory = (store: KeyValue = deviceStorage) => categoryOf(store.get(CATEGORY_KEY)) !== null;
 export const writeCategory = (id: SettingsCategory, store: KeyValue = deviceStorage) => store.set(CATEGORY_KEY, id);
 /** Open or closed as the developer left it; otherwise `fallback` (each section decides its own default). */
 export function readOpen(id: string, fallback: boolean, store: KeyValue = deviceStorage): boolean {
@@ -140,13 +142,6 @@ export const isViewKey = (key: string) => key === CATEGORY_KEY || key.startsWith
 
 const names = (list: readonly ReviewerEntry[], max = 3) => list.length <= max ? list.map(reviewerLabel).join(", ") : `${list.slice(0, max).map(reviewerLabel).join(", ")} +${list.length - max}`;
 /** Anything saved: then Reviewers starts collapsed, since it's set up. */
-export const reviewersConfigured = (config: Pick<ReviewerConfig, "defaults" | "repos">) => config.defaults.length > 0 || Object.values(config.repos).some(l => l.length > 0);
-/** The folded Repositories block: "3 own lists · 2 on the default". */
-export function reposSummary(repos: readonly string[], config: Pick<ReviewerConfig, "repos">): string {
-  const own = repos.filter(r => (config.repos[r] ?? []).length > 0).length;
-  const rest = repos.length - own;
-  return [own ? `${own} own list${own === 1 ? "" : "s"}` : "", rest ? `${rest} on the default` : ""].filter(Boolean).join(" · ") || "None yet";
-}
 /** One repository's collapsed line: its names, or what it falls back to. */
 export function repoSummary(list: readonly ReviewerEntry[], defaults: readonly ReviewerEntry[]): string {
   if (list.length) return names(list);
@@ -170,21 +165,8 @@ export function workspaceState(w: WorkspaceSetting): string {
   if (w.optedOut || !w.enable_tracking) return "Not followed";
   return (w.enable_auto_sends ? "Followed · sends repairs automatically" : "Followed · repairs wait for you") + (w.parked ? " · paused while resting" : w.dormant ? " · resting" : "");
 }
-/** "120 workspaces · 3 exceptions". */
-export function workspacesSummary(all: readonly WorkspaceSetting[], autoDefault: boolean): string {
-  const ex = all.filter(w => isException(w, autoDefault)).length;
-  return `${all.length} workspace${all.length === 1 ? "" : "s"} · ${ex ? `${ex} exception${ex === 1 ? "" : "s"}` : "no exceptions"}`;
-}
-/** "18 of 22 followed", "All 22 followed". */
-export function projectsSummary(projects: readonly { enable_default_tracking: boolean }[]): string {
-  const on = projects.filter(p => p.enable_default_tracking).length;
-  return on === projects.length ? `All ${projects.length} followed` : `${on} of ${projects.length} followed`;
-}
-/** Projects start folded past six; Workspaces start folded unless something is an exception. */
-export const projectsOpenByDefault = (count: number) => count <= 6;
-export const workspacesOpenByDefault = (exceptions: number) => exceptions > 0;
 /**
- * The Following tab's line: "Following every workspace · 3 exceptions · Fixes sent on their own in new workspaces". The default
+ * What Follow-up follows, in a line: "Following every workspace · 3 exceptions · Fixes sent on their own in new workspaces". The default
  * applies to workspaces followed from now on, so the line says so: an existing workspace keeps its own switch (P2-4).
  */
 export function followingSummary(d: { enable_follow_every: boolean; enable_auto_sends_default: boolean; workspaces: readonly WorkspaceSetting[] }): string {

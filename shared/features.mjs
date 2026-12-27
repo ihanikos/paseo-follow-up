@@ -10,7 +10,7 @@
 // its switch fails there. Off keeps every setting and every saved record; on again picks up where it was.
 
 /**
- * `store`: "display" is Settings → Chats & display's host document (the Display feed reaches every screen live);
+ * `store`: "display" is Settings → Display's host document (the Display feed reaches every screen live);
  * "agents" is agents.json (Settings → Agents). `field` is the key there; only an explicit false is off, except AI
  * priority, whose unset value is the install's default (`rankerEnabled`, fresh-installs-start-ranker-off).
  */
@@ -34,7 +34,7 @@ export const FEATURES = [
     ],
   },
   {
-    id: "prs", label: "Pull requests", category: "following", store: "display", field: "enable_prs", default: true,
+    id: "prs", label: "Pull requests", category: "reviewers", store: "display", field: "enable_prs", default: true,
     does: "One page of every open pull request you're on, by what each needs from you, with one-click Approve, Merge and Auto-merge: its sidebar row, Home's icon, ⌘K and the badge.",
     off: "Off: no page, sidebar row, icon, ⌘K item or badge, and nothing is searched on GitHub. Sections and read marks are kept; PR stats stays in Settings.",
     tools: ["pr_inbox", "pr_detail", "pr_patch", "pr_batch", "pr_send_to_agent", "pr_reply", "pr_resolve", "pr_review", "set_pr_sections"],
@@ -62,8 +62,8 @@ export const FEATURES = [
     // Shown as "Sources" (setup by conversation); `compass` stays the internal id. A fresh install starts off, written
     // once at its first start (server/source-setup.ts freshDefault), and turning a source on turns it on.
     id: "compass", label: "Sources", category: "brief", store: "display", field: "enable_compass", default: true,
-    does: "What sets your priorities: your connected tools (Slack, Linear, your calendar…), your Linear queue and the other inputs, read each workday and while Follow-up is open.",
-    off: "Off: nothing is read (no sources, queue sweep or inputs), no model calls, no notes, suggestions or Nobody's-on-it rows, and AI priority ranks from Paseo alone. Sources and notes are kept.",
+    does: "Your connected tools (Slack, Linear, your calendar…), read each workday and while Follow-up is open, set your priorities.",
+    off: "Off: no source is read and AI priority ranks from Paseo alone. Sources and notes are kept.",
     tools: ["compass_find", "read_compass", "compass_note", "why_suggested", "brief_chat_search"],
     gates: [
       { id: "compass:read", kind: "background", where: "index.server.ts", guards: ["compass.tick()", "linearQueue.tick()", "briefSources.tick()", "compass?.read(", "compass!.readWithin(", "compass!.find(", "briefSources!.set(", "linearQueue!.open()", "linearQueue!.sweepNow("], what: "the morning and daytime reads, the queue sweep, the inputs' daily check, Read now and the plan's read" },
@@ -72,7 +72,7 @@ export const FEATURES = [
       { id: "compass:note", kind: "background", where: "index.server.ts", guards: ["compass!.note(", "compass!.why("], what: "pinning, telling and explaining notes (compass_note, why_suggested)" },
       { id: "compass:panel", kind: "surface", where: "client/why-it-matters.tsx", what: "the panel's Why it matters" },
       { id: "compass:since", kind: "surface", where: "client/overseer-panel.tsx", what: "the Assistant panel's read of the queue (moving its since) and the message's link to the queue screen" },
-      { id: "compass:summary", kind: "surface", where: "client/settings.tsx", what: "Settings → Compass's line under the tab" },
+      { id: "compass:summary", kind: "surface", where: "client/settings.tsx", what: "Settings → Connections's line under the tab" },
     ],
   },
   {
@@ -88,7 +88,7 @@ export const FEATURES = [
   {
     // Off by default (niche-features rule; Tom 12-20, Q341: the Assistant on Slack, next to Telegram). Off: no Settings
     // section, no slack_* tools, and nothing of the line loads or is read, not even its files (invariant 1110).
-    id: "slack", label: "Slack line", category: "agents", store: "display", field: "enable_slack", default: false,
+    id: "slack", label: "Slack line", category: "brief", store: "display", field: "enable_slack", default: false,
     does: "Talk to your Assistant in a Slack DM. It's your own Slack app, and it answers only you.",
     off: "Off: nothing connects to Slack. Turn it on to set it up in three short steps, then talk to your Assistant in a Slack DM. Tokens you added stay.",
     tools: ["slack_status", "slack_act", "slack_send"],
@@ -125,7 +125,15 @@ export const FEATURES = [
     ],
   },
   {
-    id: "coordination", label: "Coordination tips", category: "agents", store: "agents", field: "enable_coordination_tips", default: true,
+    // One switch over the parts below (`part: "tasks"`): each keeps its own field, so a part someone turned off is still off when this comes back on.
+    id: "tasks", label: "Keep tasks moving", category: "agents", store: "agents", field: "enable_keep_tasks", default: true,
+    does: "Tells the main agent about tasks nobody works on, and says on each task what it waits for.",
+    off: "Off: agents get no messages about their tasks, and tasks stay open until an agent closes them.",
+    tools: [],
+    gates: [],
+  },
+  {
+    id: "coordination", label: "Give tips to an agent that runs other agents", category: "agents", part: "tasks", store: "agents", field: "enable_coordination_tips", default: true,
     does: "A main agent that runs a second agent gets one short how-to on splitting and checking the work. When most of its messages come from other agents, it hears who writes most.",
     off: "Off: no tips. Task owners, quiet hand-offs and the main agent's load are still followed.",
     tools: [],
@@ -136,7 +144,7 @@ export const FEATURES = [
     ],
   },
   {
-    id: "task-links", label: "Hand-offs link their task", category: "agents", store: "agents", field: "enable_task_links", default: true,
+    id: "task-links", label: "Link a new agent to the task it was given", category: "agents", part: "tasks", store: "agents", field: "enable_task_links", default: true,
     does: "A new agent whose first message names an open task's id is linked to it: it can register its PRs and update that task, and the task lists it.",
     off: "Off: no new links, no task tools for linked agents and no line about briefs without a task id. Links already made stay listed.",
     tools: [],
@@ -147,7 +155,7 @@ export const FEATURES = [
     ],
   },
   {
-    id: "task-movers", label: "What moves a task", category: "agents", store: "agents", field: "enable_task_movers", default: true,
+    id: "task-movers", label: "Say on each task what it waits for", category: "agents", part: "tasks", store: "agents", field: "enable_task_movers", default: true,
     does: "A task's line says what is moving it now: the agent at work below its owner, a PR's checks, your answer, or how long ago it stopped.",
     off: "Off: a task's line names only the agent recorded on it, as before.",
     tools: [],
@@ -156,7 +164,7 @@ export const FEATURES = [
     ],
   },
   {
-    id: "task-nudges", label: "One list of tasks nothing moves", category: "agents", store: "agents", field: "enable_task_nudges", default: true,
+    id: "task-nudges", label: "Tell the main agent about tasks nobody works on", category: "agents", part: "tasks", store: "agents", field: "enable_task_nudges", default: true,
     does: "The main agent hears, at most once an hour, the handed-off tasks nothing moves (no agent at work below them, no checks running or watched, no PR news it waits for), each with its evidence and each once.",
     off: "Off: the main agent hears quiet hand-offs as before, in its due tasks.",
     tools: [],
@@ -165,7 +173,7 @@ export const FEATURES = [
     ],
   },
   {
-    id: "task-updates", label: "Tell the main agent about task updates together", category: "agents", store: "agents", field: "enable_task_updates", default: true,
+    id: "task-updates", label: "Tell the main agent about task updates together", category: "agents", part: "tasks", store: "agents", field: "enable_task_updates", default: true,
     does: "When another agent updates a task, the main agent hears it in its next turn, one line per task. If it is idle, finished or stuck work reaches it in one message after 10 minutes. Starts in a dry run that only logs what it would say.",
     off: "Off: agents report by message as before, and the main agent hears only how many tasks were finished.",
     tools: [],
@@ -174,7 +182,7 @@ export const FEATURES = [
     ],
   },
   {
-    id: "landed-closes", label: "Close tasks whose PRs landed", category: "agents", store: "agents", field: "enable_landed_closes", default: true,
+    id: "landed-closes", label: "Close a task once its pull requests are merged", category: "agents", part: "tasks", store: "agents", field: "enable_landed_closes", default: true,
     does: "A task whose PRs all merged (or, where you named a release, were released) closes itself after a settle time, unless an agent on it is still at work or it waits on a question; a new PR or question reopens it. Starts in a dry run that only logs what it would close.",
     off: "Off: nothing is planned or closed; tasks stay open until an agent closes them.",
     tools: [],
@@ -183,7 +191,7 @@ export const FEATURES = [
     ],
   },
   {
-    id: "turn-dispositions", label: "Ask for a task when a request has none", category: "agents", store: "agents", field: "enable_turn_dispositions", default: true,
+    id: "turn-dispositions", label: "Turn a request into a task when an agent forgot", category: "agents", part: "tasks", store: "agents", field: "enable_turn_dispositions", default: true,
     does: "When you ask the main agent for something and its turn ends with no task, no question and no hand-off naming a task, Follow-up logs it (a dry run, on by default). With the dry run off, the agent hears one line once: record it as a task, or say the turn answered it.",
     off: "Off: nothing is logged or said at the end of the turn; requests become tasks only when the agent records them.",
     tools: [],
@@ -192,7 +200,7 @@ export const FEATURES = [
     ],
   },
   {
-    id: "parked-wakes", label: "Name what wakes a waiting task", category: "agents", store: "agents", field: "enable_parked_wakes", default: true,
+    id: "parked-wakes", label: "Say what will wake a waiting task", category: "agents", part: "tasks", store: "agents", field: "enable_parked_wakes", default: true,
     does: "Waiting tasks say when nothing will wake them, set times go to the owner, and \"later\" answers come back.",
     off: "Off: as before.",
     tools: [],
@@ -221,6 +229,8 @@ export const FEATURE_IDS = FEATURES.map(f => f.id);
  */
 export const FEATURE_CATEGORIES = [...new Set(FEATURES.map(f => f.category))];
 export const featureById = id => FEATURES.find(f => f.id === id) ?? null;
+/** The parts a switch is over: each has its own switch, and is off while this one is. */
+export const featureParts = id => FEATURES.filter(f => f.part === id);
 /** The feature a gate belongs to: the part before the colon. */
 export const featureOfGate = gate => featureById(String(gate).split(":")[0]);
 
@@ -232,6 +242,8 @@ export const featureOfGate = gate => featureById(String(gate).split(":")[0]);
 export function featureOn(id, values, install = null) {
   const f = featureById(id);
   if (!f) return true;
+  // A part is on only while the switch over it is.
+  if (f.part && !featureOn(f.part, values, install)) return false;
   const v = values?.[f.field];
   if (typeof v === "boolean") return v;
   if (f.default === "install") return install !== "fresh";

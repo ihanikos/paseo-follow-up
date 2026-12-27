@@ -66,7 +66,7 @@ export type MorningBriefDeps = {
 };
 
 /**
- * The brief's settings (Settings → Compass's When, and the plan card): the queue's settings and this week's plan. One
+ * The brief's settings (Settings → Connections's When, and the plan card): the queue's settings and this week's plan. One
  * file (`morning-brief.json`), Compass's settings beside them. The plan arrives from Compass: a source that posts the
  * plan shares a claude.ai artifact, Compass's read sees it and calls `recordPlan`, and its title is read at once. There
  * is no search of its own and no timer (the-brief-has-one-timer). Find it for me's person and channels (from an

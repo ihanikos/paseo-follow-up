@@ -1,0 +1,1 @@
+- Settings → Dispatch: drag an action to reorder it, or open its row to move, reset or delete it. Rules and bases list only what you set, and a row at the end of each adds another.

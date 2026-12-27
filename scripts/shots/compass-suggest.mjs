@@ -16,11 +16,11 @@ export default {
 /**
  * Compass PR 4 (`--only compass-suggest`, docs/compass.md#suggestions-issues-nobodys-on): Nobody's on it in Needs you
  * (a raise and a Compass ask side by side), New's My issues with Compass's suggestions first, the brief's one Since
- * block, and Settings → Compass → When with the daytime read. The queue is briefSinceQueue's; compass.json is seeded
+ * block, and Settings → Connections → What decides your order with the daytime read. The queue is briefSinceQueue's; compass.json is seeded
  * (readDay today, so no read replaces it). Fictional people and keys only.
  */
 async function compassSuggestShots({ shoot, call, home, seeded }) {
-  const { BASE, DESKTOP, PHONE, VIEW, briefSinceQueue, openHome, openSettingsAt } = kit;
+  const { BASE, DESKTOP, PHONE, VIEW, briefSinceQueue, openHome, openSettingsAt, openSettingsRow } = kit;
   const data = join(home, "plugin-data", "follow-up");
   const now = BASE + VIEW;
   const iso = t => new Date(t).toISOString();
@@ -81,12 +81,12 @@ async function compassSuggestShots({ shoot, call, home, seeded }) {
     // Desktop: select OPS-12 (an issue the fake Linear has) so the preview shows its actions and {why}.
     if (!phone) await dialog(page).getByRole("button", { name: /^OPS-12 Rotate/ }).first().click();
   });
-  // Settings → Compass → When: the morning read, then During the day and Issues nobody's on.
+  // Settings → Connections → What decides your order: the morning read, then During the day and Issues nobody's on.
   await each("when", async (page, phone, viewport) => {
     await openSettingsAt(page, "brief", viewport);
-    const h = page.getByText("During the day", { exact: true }).first();
+    const h = page.getByText("Read again while I work", { exact: true }).first();
     await h.waitFor({ timeout: 30_000 });
-    await page.getByText("When", { exact: true }).first().evaluate(e => e.scrollIntoView({ block: "start" }));
+    await page.getByText("What decides your order", { exact: true }).first().evaluate(e => e.scrollIntoView({ block: "start" }));
     if (phone) return undefined;
     const back = await page.getByText(/Back to plugins/).first().boundingBox().catch(() => null);
     const x = back ? Math.max(0, Math.floor(back.x) - 32) : 400;

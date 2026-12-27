@@ -10,6 +10,7 @@ import { buildSettingsIndex, renderSettingsHints, HINTS_OUT, OUT } from "../scri
 import { compiledClient } from "../scripts/client-size.mjs";
 import { SETTINGS_INDEX } from "../shared/settings-index.mjs";
 import { SETTINGS_HINTS } from "../shared/settings-hints.mjs";
+import { ASK_ITEMS_SYSTEM, ASK_PLAN_SYSTEM } from "../shared/ask";
 import { english, englishText, type TextResource } from "../shared/i18n";
 import { hintText, settingsIndex } from "../client/settings-hints";
 
@@ -86,5 +87,10 @@ test("the compiled client carries each settings hint once", { timeout: 240_000 }
   const twice = Object.entries(SETTINGS_HINTS).filter(([, hint]) => hint.length >= 40 && copies(client, hint) > 1);
   assert.deepEqual(twice.map(([id]) => id), [], "help text the compiled client ships twice");
   // The fix's own proof: a hint written in a screen alone is found, so the check above can fail.
-  assert.equal(copies(client, english("settings.hints.compassSources")), 1);
+  assert.equal(copies(client, english("settings.hints.connections")), 1);
+});
+
+test("a prompt only the worker sends isn't in the compiled client", async () => {
+  const code = await compiledClient(root);
+  for (const prompt of [ASK_PLAN_SYSTEM, ASK_ITEMS_SYSTEM]) assert.ok(!code.includes(prompt.slice(0, 40)), prompt.slice(0, 40));
 });

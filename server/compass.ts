@@ -29,7 +29,7 @@ export class CompassStore extends JsonFileStore<CompassFile> {
 }
 
 export type CompassDeps = {
-  /** morning-brief.json: Compass's settings live beside the brief's (Settings -> Morning brief, the Compass card). */
+  /** morning-brief.json: Compass's settings live beside the brief's (Settings -> Connections, the Compass card). */
   settings: MorningBriefStore;
   store: CompassStore;
   tools: SourceDirectory;
@@ -137,9 +137,14 @@ export type CompassView = {
   running: boolean;
 };
 
+/** The sources that are on and give notes. */
+const noted = (settings: CompassSettings) => settings.sources.filter(s => s.enabled && s.roles.some(r => ROLE_INFO[r].extracts));
+/** A place that becomes notes by rule, with no model. */
+const isByRule = (place: Pick<Place, "kind">) => place.kind === "calendar" || place.kind === "tracker";
+
 /** The enabled sources' held places that ask for room now (askAgainAt). */
-const heldPlaces = (settings: CompassSettings, file: Pick<CompassFile, "cursors">, now: number): string[] =>
-  settings.sources.filter(s => s.enabled).flatMap(s => s.places.map(placeKey)).filter(k => { const c = file.cursors[k]; return !!c?.heldUntil && askAgainAt(c.heldUntil, c.askedAt ?? c.readAt) <= now; });
+const heldPlaces = (settings: CompassSettings, file: Pick<CompassFile, "cursors">, now: number): Place[] =>
+  settings.sources.filter(s => s.enabled).flatMap(s => s.places).filter(p => { const c = file.cursors[placeKey(p)]; return !!c?.heldUntil && askAgainAt(c.heldUntil, c.askedAt ?? c.readAt) <= now; });
 
 /**
  * Compass (docs/compass.md): reads the places its sources name, by cursor in time order (compass-reads-only-what-was-named),
@@ -211,6 +216,9 @@ export class Compass {
     return this.view();
   }
 
+  /** Whether a source that is on has words a model turns into notes. */
+  async extracts(): Promise<boolean> { return noted(await this.settings()).some(s => s.places.some(p => !isByRule(p))); }
+
   /**
    * The worker's 15 s loop (the-brief-has-one-timer): the morning read once a workday after the sweep time, with the
    * sweep; then the daytime read every `cadence` (1, 2 or 4 h; Off: none) while an app client is open, on workdays
@@ -220,7 +228,7 @@ export class Compass {
   async tick(): Promise<CompassFile["lastRead"] | null> {
     if (this.reading || this.d.tight?.()) return null;
     const settings = await this.settings();
-    if (!settings.sources.some(s => s.enabled && s.roles.some(r => ROLE_INFO[r].extracts))) return null;
+    if (!noted(settings).length) return null;
     const clock = await this.d.clock();
     const now = this.now();
     const z = zoned(now, clock.timeZone);
@@ -234,14 +242,20 @@ export class Compass {
       }
     }
     // What waited for room goes on once there is some, and only that: the other places were read (held-is-not-failed).
-    const held = heldPlaces(settings, file, now), role = held.length ? await this.d.role() : null;
-    const hold = role && await this.d.jobs.hold({ provider: role.provider, model: role.model });
-    // Still none: the places say what holds them now, and nothing is read.
-    if (hold) await this.d.store.mutate(f => { for (const k of held) if (f.cursors[k]) Object.assign(f.cursors[k], { heldUntil: hold.until, heldRetry: !!hold.retry, error: hold.why, askedAt: new Date(now).toISOString() }); });
-    else if (held.length) {
+    const held = heldPlaces(settings, file, now), free: string[] = [];
+    // A calendar or tracker becomes notes by rule: only the agent reader's own Claude can hold one, never the notes' role.
+    for (const byRule of [false, true]) {
+      const keys = held.filter(p => isByRule(p) === byRule).map(placeKey);
+      if (!keys.length) continue;
+      const hold = byRule ? this.d.tools.host() === "agent" ? await this.d.tools.listingHold() : null : await this.d.role().then(r => this.d.jobs.hold({ provider: r.provider, model: r.model }));
+      // Still none: the places say what holds them now, and nothing is read.
+      if (hold) await this.d.store.mutate(f => { for (const k of keys) if (f.cursors[k]) Object.assign(f.cursors[k], { heldUntil: hold.until, heldRetry: !!hold.retry, error: hold.why, askedAt: new Date(now).toISOString() }); });
+      else free.push(...keys);
+    }
+    if (free.length) {
       // The hold is spent before the read, so one that ends early never comes round again on every tick.
-      await this.d.store.mutate(f => { for (const k of held) if (f.cursors[k]) f.cursors[k].heldUntil = null; });
-      return this.read("held", { only: held });
+      await this.d.store.mutate(f => { for (const k of free) if (f.cursors[k]) f.cursors[k].heldUntil = null; });
+      return this.read("held", { only: free });
     }
     const period = cadenceMs(settings.cadence);
     if (!period || !this.d.appOpen?.() || z.hour < COMPASS.dayStartHour || z.hour >= COMPASS.dayEndHour) return null;

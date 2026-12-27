@@ -31,6 +31,8 @@ export class GithubSetup {
   private checking: Promise<SetupState> | null = null;
   private print = "";
   private lookedAt = -Infinity;
+  /** The last check found an account gh names but whose token it can't reach (a keyring out of reach). */
+  private unreachable = false;
   private listeners = new Set<(state: SetupState) => void>();
   constructor(private deps: Deps = {}) {}
   private get env() { return this.deps.env ?? process.env; }
@@ -53,15 +55,27 @@ export class GithubSetup {
     return [...new Set(accounts)].slice(0, 8);
   }
   private explicit() { return !!(this.env.GH_TOKEN || this.env.GITHUB_TOKEN); }
+  private hostsPath() { const env = this.env; return join(env.GH_CONFIG_DIR || join(env.XDG_CONFIG_HOME || join(env.HOME || homedir(), ".config"), "gh"), "hosts.yml"); }
+  /** Changes with every write to gh's own file (a sign-in, a sign-out, a switch). */
+  hosts(): string { const s = this.stat(this.hostsPath()); return s ? `${s.mtimeMs} ${s.size}` : ""; }
+  /** Whether gh's own file names an active github.com account. `gh auth logout` takes the name out; a keyring out of reach doesn't. */
+  private named(): boolean {
+    let host = "";
+    for (const line of (this.deps.read ?? defaultRead)(this.hostsPath()).split(/\r?\n/)) {
+      const top = /^([^\s#][^:]*):/.exec(line);
+      if (top) host = top[1]!.replace(/["']/g, "");
+      else if (host === "github.com" && /^\s+user:\s*["']?[A-Za-z0-9]/.test(line)) return true;
+    }
+    return false;
+  }
   /** What could turn GitHub on: the binary, gh's hosts.yml (written by gh auth login) and a token env var. */
   private fingerprint(): string {
-    const env = this.env;
-    const config = env.GH_CONFIG_DIR || join(env.XDG_CONFIG_HOME || join(env.HOME || homedir(), ".config"), "gh");
-    const hosts = this.stat(join(config, "hosts.yml"));
+    const hosts = this.stat(this.hostsPath());
     const map = this.stat(this.mapPath());
     return JSON.stringify([this.binary(), this.explicit(), hosts ? [hosts.mtimeMs, hosts.size] : null, map ? [map.mtimeMs, map.size] : null]);
   }
   private async probe(): Promise<SetupState> {
+    this.unreachable = false;
     if (this.explicit()) return { on: true, explicit: true };
     const bin = this.binary();
     if (!bin) return { on: false, off: "missing" };
@@ -74,10 +88,13 @@ export class GithubSetup {
         .then(s => ({ token: s.trim() }), (error: unknown) => ({ error }));
       if ("token" in answer && answer.token) return { on: true, explicit: false };
       // A gh that never answered (timed out, killed) said nothing about signing in: unknown is not off (invariant 7),
-      // so GitHub stays on and its reads answer as they would; only a gh that ran and refused counts as signed out.
+      // so GitHub stays on and its reads answer as they would; only a gh that ran and refused can count as signed out.
       if ("error" in answer && hung(answer.error)) return { on: true, explicit: false };
     }
-    return { on: false, off: "signed-out" };
+    // gh says "no oauth token found" both when nobody is signed in and when its keyring can't be reached (no session bus,
+    // a keyring that fails at once). Its hosts.yml tells them apart: an account still named there is unknown, not off.
+    this.unreachable = this.named();
+    return this.unreachable ? { on: true, explicit: false } : { on: false, off: "signed-out" };
   }
   private set(next: SetupState) {
     const changed = JSON.stringify(next) !== JSON.stringify(this.state);
@@ -115,8 +132,15 @@ export class GithubSetup {
     if (!state.on) return state.off;
     return this.binary() ? null : "missing";
   }
-  /** A read found the token refused or gone: check again (once; a check in flight is shared). */
-  invalidate(): void { if (this.state?.on && !this.state.explicit) void this.check(); }
+  /**
+   * A read found the token refused or gone: check again (once; a check in flight is shared). While gh can't reach its
+   * login every read ends here, so an unchanged host is checked at most every LOOK_MS.
+   */
+  invalidate(): void {
+    if (!this.state?.on || this.state.explicit) return;
+    if (this.unreachable && this.now - this.lookedAt < LOOK_MS && this.fingerprint() === this.print) return;
+    void this.check();
+  }
   /** Called when the answer changes (the engine re-reads PRs at once when GitHub comes on). */
   onChange(listener: (state: SetupState) => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
 }

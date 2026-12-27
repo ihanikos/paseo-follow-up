@@ -274,3 +274,12 @@ test("coordination-lanes-follow-files: a PR's files are asked once per head, and
   assert.deepEqual(f.calls.filesAsked, ["acme/app0#1", "acme/app0#1"], "the probe saw the push: the full read asks");
   assert.deepEqual(stored[0].snapshot?.files, ["src/h2.ts"]);
 });
+
+test("a poll's probe asks for one owner's repositories apart when different accounts read them (invariant 394)", async () => {
+  const t = { now: clock }, { rows, prs } = fleet(4, 2), f = fakeGithub(rows), asked: string[][] = [];
+  const api: GithubApi = { ...f.api, groups: repos => repos.map(r => [r]), batch: (repos, query) => { asked.push(repos); return f.api.graphql(repos[0], query, {}); } };
+  const github = new Github(undefined, undefined, undefined, api, () => t.now);
+  await settle(github, prs, t);
+  assert.ok(asked.length && asked.every(r => r.length === 1) && new Set(asked.flat()).size === 2);
+  assert.equal(f.calls.fullPrs.length, 4, "each probe's answer reached its own pull requests: none was read again in full");
+});

@@ -13,6 +13,7 @@
  * The counts come from the inbox list the pill already polls (`subagents[id].states`, no extra request); the tree and
  * its lines from `follow.agent-tree` with `lines`, only while it is open, every 15 s. Nothing here wakes an agent.
  */
+import { Row } from "./settings-rows";
 import { useEffect, useMemo, useState, useSyncExternalStore, type ComponentType } from "react";
 import { View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -49,19 +50,15 @@ export const useReplaceOffer = (): Offer => useSyncExternalStore(offer.subscribe
 export const setReplaceOffer = (next: Offer) => offer.set(next);
 
 /**
- * Settings → Chats & display → In your chats: the one place the stand-in is offered for good (`agentsPillOfferShown`),
+ * Settings → Display → Chats: the one place the stand-in is offered for good (`agentsPillOfferShown`),
  * shown only on a Paseo that takes it and until the developer picked it. Paseo keeps the switch in its own settings and
  * gives plugins no way to set it, so the row names the place in Paseo's words.
  */
-export function AgentsPillSetup({ theme }: { theme: Theme }) {
-  const tr = useText(); const c = theme.colors;
+export function AgentsPillSetup({ theme, compact }: { theme: Theme; compact: boolean }) {
+  const tr = useText();
   const o = useReplaceOffer();
   if (!o.offered) return null;
-  const meta = { color: c.foregroundMuted, fontSize: 12, lineHeight: 17 } as const;
-  return <View testID="follow-up-agents-pill-setup" style={{ gap: 4, marginTop: 6, paddingHorizontal: 4 }}>
-    <Text accessibilityRole="header" style={{ color: c.foreground, fontSize: 13, lineHeight: 18, fontWeight: "600" }}>{tr("app.agentTree.replaceTitle")}</Text>
-    <Text style={meta}>{o.picked ? tr("app.agentTree.replaceOn") : tr("app.agentTree.replaceHint")}</Text>
-  </View>;
+  return <Row theme={theme} compact={compact} testID="follow-up-agents-pill-setup" title={tr("app.agentTree.replaceTitle")} line={o.picked ? tr("app.agentTree.replaceOn") : tr("app.agentTree.replaceHint")} />;
 }
 
 /** The tree's one-time line offering the stand-in: until picked or dismissed (kept per developer, `agents_pill_offer`). */

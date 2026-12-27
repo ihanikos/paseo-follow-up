@@ -42,7 +42,7 @@ export type SendDecision = {
 };
 
 /**
- * Past the active window (Settings → Following → Advanced, `activeWindowDays`): the main agent hasn't been in use that long
+ * Past the active window (Settings → Agents, in its fold, `activeWindowDays`): the main agent hasn't been in use that long
  * (no message from the developer and no work of its own: `recentlyUsed`, server/agent-load.ts), so a repair waits for
  * their Send (Q177). Loaded or not never decides this: that is Paseo's detail.
  */
@@ -84,7 +84,7 @@ export const autoSentLastHour = (ws: readonly (Pick<Workspace, "batches"> & Part
   ws.reduce((n, w) => n + w.batches.filter(b => b.automatic && !recoveryBatch(b) && b.sentAt && now - Date.parse(b.sentAt) < 3_600_000).length
     // A repair to the PR's own agent is always Auto-send's (shared/owner-repairs.ts); one on its way holds its place.
     + (w.ownerRepairs ?? []).filter(r => r.state === "sending" || r.sentAt && now - Date.parse(r.sentAt) < 3_600_000).length, 0);
-/** The most Follow-up-started turns running at once, machine-wide (Settings → Following → Advanced, `maxAutoSends`). */
+/** The most Follow-up-started turns running at once, machine-wide (Settings → Agents, in its fold, `maxAutoSends`). */
 export const DEFAULT_MAX_AUTO_SENDS = 2;
 export const MAX_AUTO_SENDS_RANGE = { min: 1, max: 10 } as const;
 /** After a send, how long the turn counts before Paseo has reported it running (the next refresh reads mainBusy). */

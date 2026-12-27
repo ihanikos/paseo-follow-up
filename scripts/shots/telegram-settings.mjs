@@ -1,4 +1,4 @@
-// --only telegram-settings: Settings → Agents → Telegram (docs/channels.md#settings-and-tools), every step of its setup
+// --only telegram-settings: Settings → Connections → Telegram (docs/channels.md#settings-and-tools), every step of its setup
 // against a local fake Telegram (tests/support/fake-telegram.ts, every id, name and token invented): the one row, the
 // steps, checking, a token refused, Telegram out of reach, the one-time code, a wrong code, used up, ran out, connected
 // (and its Details), one more person, reconnecting, another program on the bot, and a token revoked later. 1440 light
@@ -33,7 +33,7 @@ const ALICE = 7001, BOB = 7002, STRANGER = 6666;
 const NAMES = { [ALICE]: "Alice", [BOB]: "Bob", [STRANGER]: "Mallory" };
 
 async function telegramSettingsShots({ shoot, call, out }) {
-  const { DESKTOP, PHONE, clockFile, fail, openSettingsAt, setDaemonClock } = kit;
+  const { DESKTOP, PHONE, clockFile, fail, openSettingsAt, openSettingsRow, setDaemonClock } = kit;
   const results = [];
   let message = 1;
   const visible = l => l.filter({ visible: true }).first();
@@ -59,7 +59,7 @@ async function telegramSettingsShots({ shoot, call, out }) {
     for (const [device, vp, themes] of [["1440", DESKTOP, ["light", "dark"]], ["phone", PHONE, ["dark"]]]) for (const theme of themes) {
       const shot = `telegram-settings-${name}-${device}-${theme}`;
       await shoot(shot, vp, theme, async page => {
-        await openSettingsAt(page, "agents", vp);
+        await openSettingsAt(page, "connections", vp);
         await heading(page).waitFor({ timeout: 60_000 });
         if (act) await act(page);
         await visible(page.getByText(waitFor, { exact: false })).waitFor({ timeout: 30_000 });
@@ -79,20 +79,25 @@ async function telegramSettingsShots({ shoot, call, out }) {
   /** The steps are behind the row's button; each page opens on its own device's folds. */
   const steps = async page => {
     if (await page.getByTestId("telegram-steps").count()) return;
-    await visible(page.getByTestId("telegram-start")).getByText("Set up", { exact: true }).click();
+    await visible(page.getByRole("button", { name: "Set up: Telegram", exact: true })).click();
     await id("telegram-steps")(page).waitFor({ timeout: 10_000 });
   };
+  /** The row, opened by its button, whatever is inside. */
+  const row = page => visible(page.getByRole("button", { name: "Set up: Telegram", exact: true })).click();
+  /** The row of a bot that already answers someone, opened. */
+  const opened = page => openSettingsRow(page, "Telegram");
   const paste = (token, then) => async page => {
     await steps(page);
     await visible(page.getByLabel("Bot token")).fill(token);
     await words(then)(page).waitFor({ timeout: 15_000 });
   };
   const details = async page => {
+    await openSettingsRow(page, "Telegram");
     if (!(await page.getByTestId("telegram-disconnect").count())) await visible(page.getByTestId("telegram-connected")).getByText("Details", { exact: true }).click();
     await id("telegram-disconnect")(page).waitFor({ timeout: 10_000 });
   };
   try {
-    await state("start", "Talk to your Assistant on Telegram", [id("telegram-start")]);
+    await state("start", "Write or send voice notes from your phone", [id("telegram-row")]);
     if (fake.calls.length) fail("telegram-settings: a Telegram call before setup");
     await state("steps", "Make your bot", [id("telegram-botfather"), id("telegram-box")], { act: steps });
     await state("refused", "Telegram refused this token", [id("telegram-box")], { act: paste(WRONG, "Telegram refused this token") });
@@ -102,39 +107,39 @@ async function telegramSettingsShots({ shoot, call, out }) {
     fake.clear("getMe");
     const pasted = await call("follow.telegram-token", { text: fake.token });
     if (!pasted.paste.ok) fail(`telegram-settings: the token was refused (${pasted.paste.problem})`);
-    await state("code", "Waiting for you to press Start", [id("telegram-status"), id("telegram-pair-open"), id("telegram-code")]);
+    await state("code", "Waiting for you to press Start", [id("telegram-row"), id("telegram-pair-open"), id("telegram-code")], { act: row });
     const wrong = (await status()).pairing.code === "ZZZZZZ" ? "YYYYYY" : "ZZZZZZ";
     say(STRANGER, wrong);
     await until(async () => (await status()).code.left === 4, "the wrong code counted");
-    await state("wrong-code", "4 tries left", [words("A wrong code arrived")]);
+    await state("wrong-code", "4 tries left", [words("A wrong code arrived")], { act: row });
     for (let i = 0; i < 4; i++) say(STRANGER, wrong);
     await until(async () => (await status()).code.state === "used-up", "the code used up");
-    await state("used-up", "Five wrong codes", [words("Five wrong codes"), id("telegram-new-code")]);
+    await state("used-up", "Five wrong codes", [words("Five wrong codes"), id("telegram-new-code")], { act: row });
     await call("follow.telegram-act", { action: "pair" });
     const clock = JSON.parse(await fs.readFile(clockFile, "utf8"));
     await setDaemonClock(Math.round(clock.fake + (Date.now() - clock.real) * clock.rate) + 11 * 60_000);
     await until(async () => (await status()).code?.state === "gone", "the code ran out");
-    await state("expired", "That code ran out", [words("That code ran out"), id("telegram-new-code")]);
+    await state("expired", "That code ran out", [words("That code ran out"), id("telegram-new-code")], { act: row });
     say(ALICE, (await call("follow.telegram-act", { action: "pair" })).pairing.code);
     await until(async () => (await status()).paired.length === 1, "Alice paired");
-    await state("connected", "answers only Alice", [id("telegram-status"), id("telegram-open-chat")]);
+    await state("connected", "answers only Alice", [id("telegram-row"), id("telegram-open-chat")], { act: opened });
     await state("details", "Answers only", [id("telegram-more")], { act: details });
     await call("follow.telegram-act", { action: "pair" });
-    await state("someone", "Add someone", [id("telegram-code"), id("telegram-pair-open")]);
+    await state("someone", "Add someone", [id("telegram-code"), id("telegram-pair-open")], { act: opened });
     say(BOB, (await status()).pairing.code);
     await until(async () => (await status()).paired.length === 2, "Bob paired");
     fake.fail("getUpdates", 502, "Bad Gateway", 1000);
     await until(async () => (await status()).transport.failures > 1, "backoff");
-    await state("backoff", "Reconnecting to Telegram", [id("telegram-status")]);
+    await state("backoff", "Reconnecting to Telegram", [id("telegram-row")]);
     fake.clear("getUpdates");
     fake.fail("getUpdates", 409, "Conflict: terminated by other getUpdates request", 1000);
     await until(async () => (await status()).transport.state === "conflict", "another program on the bot");
-    await state("conflict", "Another program is reading", [id("telegram-status")]);
+    await state("conflict", "Another program is reading", [id("telegram-row")]);
     fake.clear("getUpdates");
     fake.fail("getUpdates", 401, "Unauthorized", 1000);
     await call("follow.telegram-token", { text: fake.token }); // wakes the poller at once instead of after the conflict's wait
     await until(async () => (await status()).transport.state === "unauthorized", "revoked");
-    await state("revoked", "Telegram refused the token", [id("telegram-status"), id("telegram-box")]);
+    await state("revoked", "Telegram refused the token", [id("telegram-row"), id("telegram-box")], { act: opened });
   } finally {
     await fake.close();
     await fs.writeFile(join(out, "telegram-settings.json"), JSON.stringify(results, null, 2));

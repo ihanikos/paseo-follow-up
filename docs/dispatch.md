@@ -163,7 +163,7 @@ developer's words; `brief`, `title`, `project`, `host`, `model` (an id, or `prov
 ## The dialog
 
 Every entry point goes through one path, `openNew` (`client/new.tsx`): Home's **+ Dispatch** (first in Home's header), the
-sidebar's **Dispatch** row, ⌘K **Follow-up: Dispatch…** (its title names the key) and **Dispatch from anywhere**, the Display setting
+sidebar's **Dispatch** row, ⌘K **Follow-up: Dispatch…** (its title names the key) and **Start work from anywhere**, the Display setting
 `new_shortcut` (⌘⇧N, ⌘⇧O or None). Unset, the key is ⌘⇧N in Paseo's desktop app and ⌘⇧O in a browser tab, because
 Chrome keeps Ctrl/Cmd+Shift+N for a new incognito window and never hands it to a page (`newShortcutPreset`,
 `shared/search-key.ts`); a pick wins everywhere. The key shares Search from anywhere's one capture listener
@@ -254,19 +254,20 @@ Settings → Dispatch has four sections. It reads `follow.dispatch-actions` and 
 opens and never polls; every change goes through `follow.set-dispatch-actions` and `follow.set-dispatch-settings`, the
 RPCs the agent tools `set_dispatch_actions` and `set_dispatch_settings` run.
 
-- **Actions**: every action in Dispatch's order, with its key (↵ for the first shown for an issue, ⌥↵ for the second), "PRs
-  only", "Edited" or "Added by an agent". Each row moves up or down and shows or hides; an edited built-in has Reset to
-  built-in, an added one has Delete (asked twice). Reset all to built-in restores the shipped list.
-- **Where work goes**: the no-team rule ("The project you used last" or "Ask which project"), each team's rule (change
-  it or remove it), Add a rule (a team key and a project), and each team whose history points at one project without a
+- **What it offers, in this order**: every action in Dispatch's order, with its key (⌘↵, ⌥↵ and ⌥⇧↵ for the first three shown for an issue, Ctrl and Alt off a Mac), "PRs
+  only", "Edited" or "Added". Each row drags to its place and shows or hides; open, it has Move up, Move down, and Reset to
+  built-in for an edited built-in or Delete (asked twice) for an added one. Reset all to built-in restores the shipped list.
+- **Where work goes**: the no-team rule ("The project I used last" or "Ask which project"), each team's rule (change
+  it or remove it), A Linear team (adds a rule: a team key and a project), and each team whose history points at one project without a
   rule, offered as "Make it a rule".
-- **Bases**: the base branch per project that can take a worktree; empty is the repository's default branch.
-- **Sidebar** (last, after the tab's real work): Dispatch in the sidebar, the Display switch
-  `enable_new_sidebar_row` (on by default; the same switch as Chats & display → In the sidebar, which this section points to), and while it's on, one line on hiding Paseo's own New workspace row ([below](#paseos-new-workspace)); agents change it with `set_display`.
+- **New branches start from**: a base branch per project that can take a worktree, each project with one of its own on a row, Another
+  project to add one; the rest start from the repository's default branch.
+- **Its sidebar row** switches in Settings → Display → Sidebar, where the last line points; there, while it's on,
+  the section's info tip says how to hide Paseo's own New workspace row ([below](#paseos-new-workspace)). Agents: `set_display`.
 
 The agent Dispatch starts for an action without its own is **Settings → Agents → Dispatch** (role `dispatch`). Its default
 is "Same as the Assistant": the Assistant's provider, model, mode and effort. A pick of its own is a normal row (provider,
-model, effort, permissions). The Dispatch-from-anywhere key is in Settings → Chats & display ([settings.md](settings.md)).
+model, effort, permissions). The Dispatch-from-anywhere key is in Settings → General → Keys ([settings.md](settings.md)).
 
 ### The sidebar row is optional
 

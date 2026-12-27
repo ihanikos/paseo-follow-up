@@ -10,14 +10,14 @@ Files: `shared/linear-queue.ts` (pure: the snapshot's schema, the clock, the dif
 (`LinearQueue`: the sweep, the store, the views), on top of Dispatch's Linear reader (`server/linear-issues.ts`,
 `shared/linear-issues.ts`; one reader, never a second one). Data: `linear-queue.json` ([data-files.md](data-files.md)).
 
-Phases 1 and 2 of the brief's upgrade are here: the queue, and [Settings → Morning brief](#settings) with the weekly
+Phases 1 and 2 of the brief's upgrade are here: the queue, and [Settings → Connections](#settings) with the weekly
 plan's link. The brief's "Since" block, the queue screen and the Needs-you item for an issue raised with no workspace
 build on Dispatch's dialog and actions; every source the proxy can reach and Ask for sources Follow-up doesn't know follow.
 
 ## The sweep
 
 - **Every Linear server** (`every-linear-server-feeds-the-queue`, invariant 1228): the sweep reads every server that
-  matches the Linear recipe and isn't turned off in Settings → Sources, side by side and in name order, so the order the
+  matches the Linear recipe and isn't turned off in Settings → Connections, side by side and in name order, so the order the
   host lists them in never matters. The recipe is the tools' shape, never a name: a `list_issues` that takes `assignee`
   and a `get_issue` that takes `id`, neither needing an input the sweep doesn't send (`sends`). A code host's
   `list_issues` that wants a repository isn't one. Their issues are one queue, which AI priority, Compass and the brief read as before.
@@ -28,7 +28,7 @@ build on Dispatch's dialog and actions; every source the proxy can reach and Ask
     leaves and the developer's user id are that server's. With several servers, Start… sends Dispatch the issue's link,
     which is read on the server that listed it (`serverOf`); a typed key still goes to the first server.
   - **One server fails:** the others refresh, and its issues stay as they were last read whole, never as "left". The
-    sweep says it is partial and names the server; Settings → Sources shows each server's own read. A server the host
+    sweep says it is partial and names the server; Settings → Connections shows each server's own read. A server the host
     stops listing is treated the same while it is still set up there (`SourceDirectory.configured`), for at most
     `QUEUE.logDays`. Turned off or removed, its issues go without a line each. A server's first whole read is where its
     changes start, so its issues aren't all "new".
@@ -115,7 +115,7 @@ built once they are all back (`DailyMessages.tick(round)`).
 
 ## The clock
 
-"07:00", "today" and "a workday" are in the developer's zone: Settings → Morning brief's zone when set, else the zone the developer's device reports (`follow.client-time-zone`), else the host's own. The workdays are the
+"07:00", "today" and "a workday" are in the developer's zone: Settings → Connections's zone when set, else the zone the developer's device reports (`follow.client-time-zone`), else the host's own. The workdays are the
 zone's usual week (Sunday to Thursday where the weekend is Friday and Saturday, from CLDR's week data; Monday to Friday
 elsewhere) unless Settings picks the days. The ranker's automatic runs use the same clock. Nothing names a fixed zone.
 
@@ -208,7 +208,7 @@ and no model call, the message is built from GitHub and the workspaces (`nothing
 (`day-asks`, `outside`, on the Summaries role's provider and model), never an Assistant turn. A new day's message (not a
 Regenerate of the same day) is offered to the Assistant's chat as a card (`daily-message`, id `day:<day>`), appended only
 while the Assistant is loaded (`DayTimeline`, the `BriefTimeline` rule); otherwise it waits for discovery's next update,
-never by a resume or a poll, and is dropped when the day changes or Cards in chats is off. Not started: no card.
+never by a resume or a poll, and is dropped when the day changes or Cards in the chat is off. Not started: no card.
 
 **The row.** The Assistant row (Home and the sidebar view) shows today's title while it is idle or not started, and the
 unread dot in ink (never the accent: green means running or finished in these lists; never amber: amber means needs
@@ -249,15 +249,15 @@ message and What's moving only. Section headers are Home's small caps.
 
 **The sources row** (`SourceStrip`, `client/source-strip.tsx`; invariant 472,
 `the-brief-shows-its-sources-and-evidence`): what the Assistant can read now. "The Assistant reads" (plain "Sources"
-while the Assistant is off), a chip per source (every one in Settings → Sources but Paseo, which is always there) with
+while the Assistant is off), a chip per source (every one in Settings → Connections but Paseo, which is always there) with
 its mark and its live state, then "+ Connect"; under it one status line: "All 6 live", or what isn't ("Slack isn't
 answering · Google Calendar needs a sign-in"). Live is the server's own health from the same discovery as Settings →
 Sources (`BriefSource.live`, no new reads or polling), so a source off in the brief whose server is fine is still live.
 **The row is one line** (Q277): every chip with its name while they all fit, marks only when they don't (a side panel,
-phones), then as many marks as fit and "+N", which opens Settings → Sources (`stripFit`). Phones put the label on the status
+phones), then as many marks as fit and "+N", which opens Settings → Connections (`stripFit`). Phones put the label on the status
 line. A chip opens that source's detail under the row, in place: today's brief (read at, or why it failed) and now
 (live, or what's wrong), what it adds, and its fix: Sign in with the Assistant
-(setup by conversation), Retry, Sources settings. No hover previews yet. Settings → Sources draws the same marks.
+(setup by conversation), Retry, Sources settings. No hover previews yet. Settings → Connections draws the same marks.
 
 A row that names a Home row (a main task, a Since-yesterday line, What's moving, an action item's workspace button)
 shows that row (invariant 387, `panelRowOpener`): in Home's detail pane beside the list, on a phone its own screen, and
@@ -292,7 +292,7 @@ it as "Today so far".
 | Turn on | Ready: what your day reads: a switch per source (on for what passed a test, with its tested line), Build today's message (sets the switches, regenerates today's message, finishes setup) | `set_compass` dry run of `inputs.on` only |
 
 **The connect card** (`shared/connect-tools.ts`, `server/connect-tools.ts`, `client/connect-tools.tsx`; invariant 1302,
-`the-connect-card-ticks-itself`) is one card, the same in the Assistant's chat and at the top of Settings → Sources, where
+`the-connect-card-ticks-itself`) is one card, the same in the Assistant's chat and at the top of Settings → Connections, where
 everything it starts also finishes. It has a row for Linear, Slack and the calendar, one for each other source that is on,
 and Something else.
 
@@ -378,7 +378,7 @@ meetings (`Ranker.calendarToday`; another day's are not today's). Nothing reads 
 
 ## Settings
 
-Settings → Sources (it was Settings → Compass, and before that Morning brief: [compass.md](compass.md#settings--compass-one-place-for-priority-inputs);
+Settings → Connections (it was Settings → Connections, and before that Morning brief: [compass.md](compass.md#settings--compass-one-place-for-priority-inputs);
 `client/morning-brief-settings.tsx`, `shared/morning-brief.ts`, `server/morning-brief.ts`), stored host-scoped in
 `morning-brief.json` ([data-files.md](data-files.md); not `brief.json`, the hooks' file).
 
@@ -407,9 +407,9 @@ ranker's for the day.
 registry once; the one host that had it ran it long ago, so the import is gone, and what it left (`importedAt`, and a
 person and channels the one-time move turns into a Compass source) still reads as before.
 
-**Linear queue and When:** which states count (Triage, Backlog, Todo, In Progress; at least one; behind the Linear
-queue row's chevron), the sweep time (When's "Morning read at"), "changes
-since" (your last read, or always your last workday: both stored points, invariant 77, so there is no "last 24 h"),
+**Linear queue and When:** which states count (Triage, Backlog, Todo, In Progress; at least one; behind Linear's
+row), the sweep time ("Read my sources"), "What changed counts
+from" (your last read, or always your last workday: both stored points, invariant 77, so there is no "last 24 h"),
 the time zone (blank: automatic) and the workdays (the zone's usual week until changed).
 
 **Agents** read and change all of it through `brief_settings` / `set_brief_settings`, `brief_plan` /
@@ -449,7 +449,7 @@ mcp list` ~8 s for 23 servers.
 
 ### The MCP endpoint
 
-In Settings → Sources → Connections, the MCP endpoint fold takes the address and the key itself, in a masked box
+In Settings → Connections → Another source, the MCP endpoint fold takes the address and the key itself, in a masked box
 (`follow.endpoint-key`, `server/endpoint-key.ts`). The key is checked at that address as it is pasted and kept only when
 it works, in Follow-up's own file (`mcp-endpoint/key-…`, mode 0600, a new name per key, so a session opened with the old
 one is never used again); its box is emptied with the answer, which never carries it. When nothing answered, the key stays
@@ -492,7 +492,7 @@ error.
 
 **Discovery:** the host's tool list (every read-only tool: its server, name, description and input schema) and its
 server list (each server's own state). The tool list is read the first time any reader
-needs a tool, and again only when Settings → Morning brief opens, on Check sources again, before a sweep when it is over 10 minutes
+needs a tool, and again only when Settings → Connections opens, on Check sources again, before a sweep when it is over 10 minutes
 old (another Linear server may have connected since) and once on a workday morning
 after the sweep time (`BriefSources.tick`, from the worker's loop: `the-brief-has-one-timer`). The RPCs answer at once
 from what is known; a check or a Retry runs after the reply and the card polls every 1.5 s until it's done.
@@ -509,6 +509,7 @@ arguments into the newer tool's, and its answer into the older JSON, so every re
 the older tools passes through untouched. The answer's `structuredContent` is read when the host passes it on, else its
 text: an outline, one space a level, with values neither quoted nor escaped. A page is found by `skip`, so an issue that
 leaves the queue mid-walk can move another past it: the sweep's lookup puts that one back, as any missed read.
+Its search is a filter: New's words each have to be in the title or the description, in any order (`wordsFilter`).
 
 | Recipe | Required tools | Adds | Default |
 | --- | --- | --- | --- |

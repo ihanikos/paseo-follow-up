@@ -1,0 +1,1 @@
+- Settings has six pages: General, Connections, Agents, Pull requests, Dispatch and Display. GitHub, Slack, Telegram and your sources are together in Connections; what Following held is in Agents.

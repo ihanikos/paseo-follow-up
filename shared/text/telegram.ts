@@ -3,8 +3,7 @@ import { texts } from "./define";
 
 export default texts(() => ({
   telegram: {
-    section: ["Telegram", "Settings → Agents. Heading of the Telegram section: talk to the Assistant in a Telegram chat."],
-    start: ["Talk to your Assistant on Telegram", "The section's one row before setup."],
+    section: ["Telegram", "Settings → Connections. Heading of the Telegram section: talk to the Assistant in a Telegram chat."],
     startHint: ["Write or send voice notes from your phone. You make a free bot of your own, in about two minutes.", "Under the section's one row, before setup."],
     startAction: ["Set up", "Button on that row: opens the setup steps."],
     status: {

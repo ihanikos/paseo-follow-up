@@ -16,7 +16,7 @@ loaded for an hour.
 - **Read from disk instead.** `server/transcript.ts` reads an unloaded agent's Chat section from the provider
   transcript on disk, read-only: the last 512 KB, never credentials.
 - **The active window.** `server/agent-load.ts` defines it (`workspaceActive`, `activeWindowMs`; default
-  `DEFAULT_ACTIVE_WINDOW_DAYS` = 3 days, Settings → Following → Advanced) and `conversationGone`. Dormant workspaces
+  `DEFAULT_ACTIVE_WINDOW_DAYS` = 3 days, Settings → Agents, in its fold) and `conversationGone`. Dormant workspaces
   get no observation, and Auto-send never targets a main agent not in use within the window. In use
   (`recentlyUsed`) is the developer's last message or the main agent's own work, `Workspace.mainUseAt` (invariant 1,
   `a-working-agent-is-in-use`): its own Follow-up calls (`OWN_USE_CALLS`), turns another agent or its schedule started
@@ -24,7 +24,7 @@ loaded for an hour.
   Follow-up's repair and recovery turns, and calls made in them, never count. `markInUse` writes at most once an hour
   (`USE_MARK_MS`), and nothing reads an agent to decide it. Loaded or not doesn't decide a send (Q177): a send resumes
   an unloaded agent, which is the point of sending.
-- **A few Auto-send turns at a time.** At most `maxAutoSends` (default 2, Settings → Following → Advanced) turns
+- **A few Auto-send turns at a time.** At most `maxAutoSends` (default 2, Settings → Agents, in its fold) turns
   Auto-send started run at once, machine-wide, so resuming many agents never floods Paseo (invariant 133). The rest
   wait, oldest first.
 - **Requested messages arrive.** A time trigger or `wait_for_checks` verdict resumes the agent even when its runtime
@@ -172,7 +172,7 @@ the Assistant, a recovery agent). Invariant 203 (`follow-up-model-use-is-bounded
   drops the baseline. Dormant, archived and stale workspaces were never auto-sent (invariant 1); a stale one's item keeps its own
   line (`STALE_REASON`, "this agent hasn't been in use lately") ahead of the baseline's. There is no "send every
   backlog" button: it would start every one of those turns at once, the burst this exists to stop.
-- **What a user can switch off.** Settings → Following → Auto-send for new workspaces (and each workspace's own switch),
+- **What a user can switch off.** Settings → Agents → Send fixes to agents (and each workspace's own switch),
   Settings → Agents → AI priority, and the Summaries daily cap. The Assistant runs only after its Start click.
 
 ### Which account a background job waits for

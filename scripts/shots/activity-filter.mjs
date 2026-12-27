@@ -14,7 +14,7 @@ export default {
 /**
  * Display's Active filter (`--only activity-filter`, invariant 294), review only: Home on Last month and the sidebar
  * view on Last week at once (each surface its own), Home on a 390 phone, the Display menu on its root and on the
- * Active page (desktop and phone), and Settings → Chats & display's two Active rows, light and dark, the full Paseo
+ * Active page (desktop and phone), and Settings → Display's two Active rows, light and dark, the full Paseo
  * window. Logs each surface's Active line and status counts; fails on sideways scroll.
  */
 async function activityFilterShots({ shoot: shootAny, call, seeded }) {
@@ -82,6 +82,7 @@ async function activityFilterShots({ shoot: shootAny, call, seeded }) {
       });
       await shoot(`af-build-settings-${w}-${theme}`, vp, theme, async page => {
         await page.setViewportSize(vp); await openSettingsAt(page, "display", vp);
+        await kit.openSettingsFold(page, /^How far back they go/);
         const row = visible(page.getByText("Home shows workspaces active", { exact: true }));
         await row.waitFor({ timeout: 60_000 }); await row.evaluate(el => el.scrollIntoView({ block: "center" })); await page.waitForTimeout(800);
         await report(page, `af-build-settings-${w}-${theme}`);

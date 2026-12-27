@@ -19,7 +19,7 @@ export default {
  */
 /**
  * loading-pr (invariant 819): the two Pull requests settings that drew a bare spinner or a "…" line, held loading by
- * withholding their reads past AfterDelay: the Settings → Pull requests category's PR statistics card,
+ * withholding their reads past AfterDelay: the Settings → Pull requests page's Statistics section,
  * its reviewer lists and the Turn on sheet while it counts the repository's PRs. 1440 and 390, light and dark. Run it on
  * the base commit too for the before shots.
  */
@@ -35,17 +35,15 @@ async function loadingPrShots({ shoot }) {
   const top = async (page, words) => { const el = page.getByText(words, { exact: true }).filter({ visible: true }).first(); await el.waitFor({ timeout: 30_000 }); await el.evaluate(e => e.scrollIntoView({ block: "start" })); };
   for (const theme of ["light", "dark"]) for (const [size, vp] of [["desktop", { width: DESKTOP.width, height: 900 }], ["phone", PHONE]]) {
     await shoot(`loading-pr-stats-${size}-${theme}`, vp, theme, async page => {
-      await page.setViewportSize(vp); await openSettingsAt(page, "reviewers", vp); await top(page, "PR statistics"); await page.waitForTimeout(HELD_MS);
+      await page.setViewportSize(vp); await openSettingsAt(page, "reviewers", vp); await top(page, "Statistics"); await page.waitForTimeout(HELD_MS);
     }, opts(/follow\.pr-stats-settings"/));
     await shoot(`loading-pr-reviewers-${size}-${theme}`, vp, theme, async page => {
-      await page.setViewportSize(vp); await openSettingsAt(page, "reviewers", vp); await top(page, "Reviewer lists"); await page.waitForTimeout(HELD_MS);
+      await page.setViewportSize(vp); await openSettingsAt(page, "reviewers", vp); await top(page, "Reviewers"); await page.waitForTimeout(HELD_MS);
     }, opts(/follow\.reviewer-settings"/));
     await shoot(`loading-pr-counting-${size}-${theme}`, vp, theme, async page => {
-      await page.setViewportSize(vp); await openSettingsAt(page, "reviewers", vp); await top(page, "PR statistics");
+      await page.setViewportSize(vp); await openSettingsAt(page, "reviewers", vp); await top(page, "Statistics");
       await page.getByText("example/docs", { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
-      await page.getByLabel("Another repository, owner/repo").filter({ visible: true }).first().fill("example/mobile");
-      // The reviewer lists above have their own Add; PR statistics' is the page's last.
-      await page.getByRole("button", { name: /^Add/ }).filter({ visible: true }).last().click();
+      await kit.addSettingsRepo(page, /^Another repository$/, "example/mobile");
       await page.getByText("Turn on PR stats for example/mobile?").filter({ visible: true }).first().waitFor();
       await page.waitForTimeout(HELD_MS);
     }, opts(/follow\.pr-stats-settings"[^]*"estimate":true/));

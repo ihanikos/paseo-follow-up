@@ -10,7 +10,7 @@ import {
   PLAN_WHO_MOVED, applyPlanChange, artifactLinks, briefSummary, effectivePlan, emptyMorningBrief, morningBriefFileSchema, parseChatRefs, planCard, planSettingsSchema, type PlanView,
 } from "../shared/morning-brief";
 
-// Settings → Compass: this week's plan (From Compass, a link, off; the one-time import; a plan arriving from Compass)
+// Settings → Connections: this week's plan (From Compass, a link, off; the one-time import; a plan arriving from Compass)
 // and the brief's settings. Fixtures are fictional (alice, #planning, #roadmap, made-up ids and artifact links).
 
 // Tuesday 2026-11-24, 09:30 in Jerusalem (07:30Z).

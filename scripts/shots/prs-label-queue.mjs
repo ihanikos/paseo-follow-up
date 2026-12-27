@@ -69,8 +69,6 @@ async function labelQueueShots({ shoot: shootAny, call }) {
   const settingsRow = async (page, vp, text) => {
     await page.setViewportSize(vp); await openSettingsAt(page, "reviewers", vp);
     const line = visible(page.getByText(text));
-    // Shipping PRs → Repositories folds when there are more than six.
-    if (!await line.waitFor({ timeout: 8_000 }).then(() => true, () => false)) { const fold = visible(page.getByText("Repositories", { exact: true })); await fold.scrollIntoViewIfNeeded(); await fold.click(); }
     await centre(page, line);
   };
   const half = vp => vp.width >= 768 ? { x: 400, y: 0, width: vp.width - 400, height: vp.height } : undefined;

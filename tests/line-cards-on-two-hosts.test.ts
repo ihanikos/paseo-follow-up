@@ -5,12 +5,14 @@ import assert from "node:assert/strict";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, create, createElement, theme, type Rendered, type TestNode } from "./support/render";
 import { testQueryClient } from "./support/query-client";
+import { serviceRow } from "./support/service-row";
+import { writeOpen } from "../shared/settings-nav";
 import { until } from "./support/until";
 import { ASSISTANT_FLEET_CONTRACT } from "../shared/assistant-host";
 import type { SlackStatus, TelegramStatus } from "../shared/channel";
 
-const { TelegramSettings } = await import("../client/telegram-settings");
-const { SlackSettings } = await import("../client/slack-settings");
+const TelegramSettings = serviceRow((await import("../client/telegram-settings")).TelegramSettings);
+const SlackSettings = serviceRow((await import("../client/slack-settings")).SlackSettings);
 const { resetAssistantHost, useAssistantFleet } = await import("../client/assistant-host");
 type Copy = import("../client/assistant-host").AssistantCopy;
 const { rpc, rpcCalls } = await import("./support/native/plugin-client.mjs" as string) as { rpc: { reply: (name: string, input: any) => unknown }; rpcCalls: { name: string; input: any }[] };
@@ -24,6 +26,7 @@ type Host = { telegram?: TelegramStatus; slack?: SlackStatus | null; fails?: boo
 
 async function screen(card: unknown, dev: Host | null, lap: Host) {
   resetAssistantHost(); rpcCalls.length = 0;
+  for (const id of ["brief.slack", "brief.slack:srv-lap", "brief.telegram", "brief.telegram:srv-lap"]) writeOpen(id, true);
   const calls: { host: string; name: string; input: any }[] = [];
   const answer = (host: string, h: Host) => async (name: string, input: any) => {
     if (name === "follow.fleet-facts") return { contract: ASSISTANT_FLEET_CONTRACT, assistant: null, sourcesSetUp: false, tracked: host === "dev-box" ? 9 : 1, fleet: null, retired: null };
@@ -55,9 +58,9 @@ async function screen(card: unknown, dev: Host | null, lap: Host) {
   const control = (label: RegExp) => every(n => typeof n.props.onPress === "function" && label.test(String(n.props.accessibilityLabel ?? n.props.title ?? n.props.actionLabel ?? "")));
   const press = async (label: RegExp) => { await seen(String(label), () => control(label).length > 0); await act(async () => { await control(label)[0]!.props.onPress(); }); };
   const box = () => every(n => typeof n.props.onChangeText === "function" && n.props.secureTextEntry)[0];
-  const flip = () => every(n => typeof n.props.onValueChange === "function")[0]!.props.onValueChange as (on: boolean) => void;
+  const flip = () => every(n => typeof n.props.onChange === "function" && n.props.accessibilityLabel === "Message your Assistant from Slack")[0]!.props.onChange as (on: boolean) => void;
   /** Opens the setup steps; the fold is kept from the test before. */
-  const steps = async () => { await seen("the card", () => !!box() || control(/^Set up$/).length > 0); if (!box()) await press(/^Set up$/); await seen("the box", () => !!box()); };
+  const steps = async () => { await seen("the card", () => !!box() || control(/^Set up: /).length > 0); if (!box()) await press(/^Set up: /); await seen("the box", () => !!box()); };
   return { calls, flip, steps, gone, titles, words, seen, control, press, box, says: (w: string | RegExp) => words().some(x => typeof w === "string" ? x === w : w.test(x)),
     async close() { await act(() => r.unmount()); resetAssistantHost(); } };
 }
@@ -101,7 +104,7 @@ test("a line laptop already had stays, under laptop's name; once dev-box has one
   const s = await screen(TelegramSettings, {}, lap);
   try {
     await s.seen("both", () => s.titles().length === 2);
-    assert.deepEqual(s.titles(), ["Telegram", "Telegram on laptop"]);
+    assert.deepEqual(s.titles().sort(), ["Telegram", "Telegram on laptop"], "laptop's works, so it is under Connected; dev-box's is still to add");
     assert.ok(s.says("Your Assistant runs on dev-box now, so what you write to it here waits. Connect Telegram on dev-box, then disconnect this one."));
     assert.equal(s.control(/^Disconnect on laptop$/).length, 0);
     assert.deepEqual(s.calls.filter(c => c.name !== "follow.telegram-status"), [], "nothing is disconnected or moved by itself");

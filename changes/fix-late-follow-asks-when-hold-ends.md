@@ -1,0 +1,1 @@
+- A workspace opened while Paseo takes long to start is now followed within about 14 seconds of Paseo being ready. In rare cases it took up to 25.

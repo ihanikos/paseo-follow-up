@@ -614,7 +614,7 @@ export default texts(() => ({
         "Workspace row menu action. Opens confirmation before transferring the goal, tasks, questions and Done to the named agent."],
       stopFollowing: ["Stop following…",
         "Workspace row menu action. Opens confirmation before Follow-up stops tracking this workspace; its history remains."],
-      stopFollowingFollowUpKeepsItsHistory: ["Stop following {{title}}? Follow-up keeps its history, and you can follow it again in Settings → Following.",
+      stopFollowingFollowUpKeepsItsHistory: ["Stop following {{title}}? Follow-up keeps its history, and you can follow it again in Settings → Agents.",
         "confirm in the workspace row actions menu and confirmation dialog.title. {{title}}: workspace, question or item title."],
       reportAnIssue: ["Report an issue…",
         "Control label or accessible name in the workspace row menu. Opens the issue report sheet for this workspace."],

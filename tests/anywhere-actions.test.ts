@@ -1,3 +1,4 @@
+import { english } from "../shared/i18n";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -111,7 +112,8 @@ test("keys-are-paseo-actions-on-0-20: the entry installs actions on 0.20 and the
   assert.match(entry, /actions \? installAnywhereActions\(actions,/);
   assert.match(entry, /: installSearchShortcut\(client, searchKey/);
   const display = await readFile(join(root, "client/display.tsx"), "utf8");
-  assert.match(display, /Settings → Shortcuts/);
+  assert.match(display, /\(searchOwned \|\| newOwned\) && <Row [^\n]*tr\("settings\.display\.changeTheKeyInPaseoSSettings"\)/, "a key Paseo owns says where it changes");
+  assert.equal(english("settings.display.changeTheKeyInPaseoSSettings"), "In Paseo's Settings → Shortcuts.");
   const badges = await readFile(join(root, "client/anywhere-actions.ts"), "utf8");
   assert.doesNotMatch(badges, /from "react-native"/, "kept free of react-native so this test can load it");
 });

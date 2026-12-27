@@ -29,6 +29,7 @@ import { wordsOrImages, type ImageRef } from "../shared/images";
 import type { ImageStore } from "./image-store";
 import { PASEO_UNREACHABLE, deliveryOf, type NewQueueItem, type QueueItem, type QueueItemInput } from "../shared/queue";
 import { recordSnapshot } from "./deployment-anchor";
+import { awaitedPrs, deployUnseen, RestingDeploys } from "./resting-deploys";
 import { askRefusal } from "../shared/reopen";
 import { pruneUnsent } from "./batch-archive";
 import { holdSuperseded, liftHold } from "../shared/status";
@@ -175,7 +176,7 @@ export class Engine {
   statusCheck: ((w: Workspace, now: number, inputs?: string) => Promise<void>) & { keep?(ids: ReadonlySet<string>): void } = async () => {};
   /** Background refreshes skipped while paused, for tests and the resource check. */
   skipped = 0;
-  constructor(readonly store: Store, private github: Pick<Github, "observe"> & Partial<Pick<Github, "waitUntil" | "off" | "onForgejo" | "keepTracked">>, private gateway: Gateway, private now = Date.now, private settleMs = 60_000, private nudgeMs = NUDGE_MS) {}
+  constructor(readonly store: Store, private github: Pick<Github, "observe"> & Partial<Pick<Github, "waitUntil" | "off" | "onForgejo" | "keepTracked" | "deployChecked">>, private gateway: Gateway, private now = Date.now, private settleMs = 60_000, private nudgeMs = NUDGE_MS) {}
   async recover(): Promise<void> {
     await this.store.mutate(state => {
       for (const w of state.workspaces) {
@@ -518,8 +519,39 @@ export class Engine {
   landedCloses: Pick<LandedCloses, "evaluate"> | null = null;
   /** The git part of `finished` (server/finish-git.ts): a few checkouts read after every pass, each at most every 10 min. */
   finishGit: { evaluate(): Promise<void> } | null = null;
+  private restingDeploys = new RestingDeploys();
+  /**
+   * Resting workspaces' unconfirmed deploys (a-resting-workspace-still-learns-its-deploy): only the deploy check is
+   * asked, a merged PR costs no read of its own and no agent is looked at. A task that waited for one is queued, and
+   * goes out on the developer's Send or once the workspace is in use again (never-wake-a-dormant-agent).
+   */
+  private async readRestingDeploys(): Promise<void> {
+    if (!this.github.deployChecked) return;
+    const { workspaces } = await this.store.snapshot();
+    const due = this.restingDeploys.due(workspaces, repo => this.github.deployChecked!(repo), this.now());
+    if (!due.length) return;
+    const seen = await this.github.observe(due, { background: true });
+    const answer = (p: Workspace["prs"][number]) => { const d = p.snapshot?.deployment; return JSON.stringify([p.snapshot?.mergeCommit, d?.state, d?.failing, !!d?.notSetUp]); };
+    const moved = (p: Workspace["prs"][number]) => { const o = seen.get(p.key); return !!o?.snapshot && deployUnseen(p) && (o.snapshot.deployment?.state === "deployed" || answer(p) !== answer({ ...p, ...o })); };
+    for (const { id } of workspaces.filter(w => w.dormant && w.enable_tracking && !w.archived && w.prs.some(moved))) {
+      if (this.stopped) return;
+      await this.store.mutateWorkspace(id, w => {
+        // A turn may have started meanwhile: then the regular pass has it.
+        if (!w.dormant || w.archived || !w.enable_tracking) return;
+        const landed = new Set<string>();
+        for (const p of w.prs) {
+          if (!moved(p)) continue;
+          const observed = seen.get(p.key)!;
+          p.error = observed.error; recordSnapshot(p, observed.snapshot!, this.now());
+          if (!deployUnseen(p)) landed.add(p.key);
+        }
+        if ([...awaitedPrs(w)].some(key => landed.has(key))) this.reconcile(w);
+      });
+    }
+  }
   private async afterPass(affected?: ReadonlySet<string>): Promise<void> {
     if (this.stopped) return;
+    if (!affected) await this.readRestingDeploys().catch(error => console.warn(`[follow-up] couldn't read resting workspaces' deploys: ${error instanceof Error ? error.message : String(error)}`));
     if (this.checkWatches) await this.checkWatches.evaluate(affected).catch(error => console.warn(`[follow-up] couldn't check the waits for checks: ${error instanceof Error ? error.message : String(error)}`));
     if (this.scheduledTasks && !this.stopped) await this.scheduledTasks.evaluate(affected).catch(error => console.warn(`[follow-up] couldn't send the scheduled tasks: ${error instanceof Error ? error.message : String(error)}`));
     if (this.stopClock && !this.stopped) await this.stopClock.evaluate();

@@ -75,10 +75,23 @@ export type RpcTool = {
   guard?: (args: Record<string, any>, caller: string) => string | null;
   /** A read's answer as the agent gets it, from the RPC's answer and the tool's arguments (bounding a list that grows). */
   view?: (out: any, args: Record<string, any>) => unknown;
+  /** What an agent never gets, taken out of every answer: the read, the dry run's `before` and the confirm's result. */
+  seen?: (out: any) => unknown;
   /** Its RPC does one thing once however often it runs with one input (a reply id): a failed confirm keeps its plan, so the same planId tries again. */
   again?: true;
   /** Arguments that are secrets (a row's field value): the dry run shows them as "(hidden)", never their text. */
   hidden?: readonly string[];
+};
+
+/**
+ * Whom a line answers is set by a person in Settings (a-person-sets-who-a-line-answers): an agent hears that a one-time
+ * code is open and where it shows, never the code or the link with it.
+ */
+const lineSeen = (name: "Telegram" | "Slack") => (out: any) => {
+  if (!out || typeof out !== "object") return out;
+  const { pairing: _pairing, code, ...rest } = out;
+  return { ...rest, code: code ? { state: code.state, left: code.left } : null,
+    ...(code ? { next: `${code.state === "open" ? "A one-time code is open" : "The one-time code no longer works; a new one is a press away"}. Only the developer sees it, in Follow-up's Settings → Connections → ${name}: whoever sends it is the one the line answers.` } : {}) };
 };
 
 /** pr_review's arguments as the pane's request: an agent's quote is the words alone (the server finds their place). */
@@ -91,14 +104,14 @@ const confirm = { planId: id.optional(), confirm: z.boolean().optional() };
 const none = z.strictObject({});
 
 export const RPC_TOOLS: readonly RpcTool[] = [
-  // Settings -> Following
+  // Settings -> Agents
   { name: "follow_settings", rpc: "follow.follow-settings", kind: "read", input: none },
   { name: "set_follow_settings", rpc: "follow.set-follow-settings", kind: "planned", before: { rpc: "follow.follow-settings" },
     input: z.strictObject({ enable_follow_every: z.boolean().optional(), enable_auto_sends_default: z.boolean().optional(), activeWindowDays: z.number().int().min(1).max(60).optional(),
       maxAutoSends: z.number().int().min(1).max(10).optional(), archive_review: archiveReviewSettingSchema.nullable().optional(),
       workspace: z.strictObject({ workspaceId: id, follow: z.boolean().optional(), enable_auto_sends: z.boolean().optional() }).optional(),
       workspaces: z.array(z.strictObject({ workspaceId: id, follow: z.boolean().optional(), enable_auto_sends: z.boolean().optional() })).max(SCALE.workspaces).optional(), ...confirm }) },
-  // Settings -> General -> Developer: where Follow-up's reports go (invariant 470)
+  // Settings -> General -> Help: where Follow-up's reports go (invariant 470)
   { name: "set_report_destination", rpc: "follow.set-report-destination", kind: "planned", before: { rpc: "follow.report-destination" },
     input: z.strictObject({ workspaceId: id.nullable().optional(), ...confirm }), toRpc: a => ({ workspaceId: a.workspaceId ?? null }) },
   // Finished workspaces leave (shared/finish.ts): Home's finish state and Archive N, the same handlers.
@@ -116,10 +129,10 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "project_settings", rpc: "follow.project-settings", kind: "read", input: none },
   { name: "set_project_tracking", rpc: "follow.set-project-tracking", kind: "planned", before: { rpc: "follow.project-settings" },
     input: z.strictObject({ projectId: id.optional(), enable_default_tracking: z.boolean().optional(), ...confirm }) },
-  // Settings -> Pull requests -> Shipping PRs (workflow, merge method and review fixes, per repository or the default)
+  // Settings -> Pull requests -> How they ship (workflow, merge method and review fixes, per repository or the default)
   { name: "pr_workflow", rpc: "follow.pr-workflow", kind: "read", input: z.strictObject({ refresh: z.boolean().optional() }) },
   { name: "set_pr_workflow", rpc: "follow.set-pr-workflow", kind: "planned", before: { rpc: "follow.pr-workflow" }, input: setPrWorkflowInputSchema.extend(confirm) },
-  // PR statistics (docs/pr-stats.md): the page's model, Settings -> PR statistics, and its writes. Turning a repository
+  // PR statistics (docs/pr-stats.md): the page's model, Settings -> Pull requests -> Statistics, and its writes. Turning a repository
   // on shows the estimate first (the dry run's `before`), like the opt-in sheet.
   // The Pull requests page (docs/prs.md#the-pull-requests-page): its sections, a PR's description, its batches and its
   // custom sections. pr_batch's dry run is the page's own plan (what runs, in what order, what is refused and why).
@@ -165,7 +178,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "retry_job", rpc: "follow.retry-job", kind: "planned", before: { rpc: "follow.plugin-activity", input: () => ({ period: "window" }) }, input: z.strictObject({ job: z.enum(JOB_IDS), ...confirm }) },
   { name: "pr_stats_settings", rpc: "follow.pr-stats-settings", kind: "read", input: z.strictObject({ repo: statsRepoName.optional(), estimate: z.boolean().optional() }) },
   { name: "set_pr_stats", rpc: "follow.set-pr-stats", kind: "planned", before: { rpc: "follow.pr-stats-settings", input: a => ({ ...(a.repo ? { repo: a.repo } : {}), estimate: a.enable === true }) }, input: setPrStatsInputSchema.extend(confirm) },
-  // Settings -> Pull requests -> Reviewer lists
+  // Settings -> Pull requests -> Reviewers
   { name: "reviewer_settings", rpc: "follow.reviewer-settings", kind: "read", input: none },
   { name: "reviewer_suggestions", rpc: "follow.reviewer-suggestions", kind: "read", input: z.strictObject({ repo }) },
   { name: "save_reviewers", rpc: "follow.save-reviewers", kind: "planned", before: { rpc: "follow.reviewer-settings" },
@@ -289,22 +302,22 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   // PR sheet: what the merge controls see (Send to Paseo, Graphite in Chrome)
   { name: "pr_controls", rpc: "follow.pr-control-status", kind: "read", input: z.strictObject({ workspaceId: id, prKey: prKeySchema() }) },
   { name: "browser_status", rpc: "follow.browser-status", kind: "read", input: none },
-  // Setup's Send to Paseo card and Settings -> Chats & display -> On pull requests (shared/send-to-paseo.ts)
+  // Setup's Send to Paseo card and Settings -> Connections -> Send to Paseo (shared/send-to-paseo.ts)
   { name: "send_to_paseo_status", rpc: "follow.send-to-paseo", kind: "read", input: z.strictObject({ fresh: z.boolean().optional() }) },
   { name: "set_up_send_to_paseo", rpc: "follow.set-up-send-to-paseo", kind: "planned", before: { rpc: "follow.send-to-paseo", input: () => ({}) },
     input: z.strictObject({ action: z.enum(["install", "turn-on"]).optional(), ...confirm }) },
-  // The Telegram channel (docs/channels.md): the bot from an attached secret's file, pairing, disconnect. Never the token.
-  { name: "telegram_status", rpc: "follow.telegram-status", kind: "read", input: none },
-  { name: "telegram_act", rpc: "follow.telegram-act", kind: "planned", before: { rpc: "follow.telegram-status" },
-    input: z.strictObject({ action: z.enum(["connect", "pair", "unpair", "disconnect", "redaction", "reactions", "questions"]).optional(), secret_file: z.string().trim().min(1).max(4096).optional(), who: z.string().trim().min(1).max(80).optional(), enable_redaction: z.boolean().optional(), enable_reactions: z.boolean().optional(), enable_questions: z.boolean().optional(), rules: z.array(redactionRuleSchema).max(REDACTION_RULES_MAX).optional(), ...confirm }) },
+  // The Telegram channel (docs/channels.md): the bot from an attached secret's file, unpairing, disconnect. Never the token or a code.
+  { name: "telegram_status", rpc: "follow.telegram-status", kind: "read", input: none, seen: lineSeen("Telegram") },
+  { name: "telegram_act", rpc: "follow.telegram-act", kind: "planned", before: { rpc: "follow.telegram-status" }, seen: lineSeen("Telegram"),
+    input: z.strictObject({ action: z.enum(["connect", "unpair", "disconnect", "redaction", "reactions", "questions"]).optional(), secret_file: z.string().trim().min(1).max(4096).optional(), who: z.string().trim().min(1).max(80).optional(), enable_redaction: z.boolean().optional(), enable_reactions: z.boolean().optional(), enable_questions: z.boolean().optional(), rules: z.array(redactionRuleSchema).max(REDACTION_RULES_MAX).optional(), ...confirm }) },
   // An agent's message to the developer, text and images (audited like every write; once per key, so a retry never sends twice).
   { name: "telegram_send", rpc: "follow.telegram-send", kind: "write", input: telegramSendInputSchema },
-  // The Slack channel (docs/channels.md#slack): two tokens from request_secrets' files, the one member, disconnect.
-  { name: "slack_status", rpc: "follow.slack-status", kind: "read", input: none },
-  { name: "slack_act", rpc: "follow.slack-act", kind: "planned", before: { rpc: "follow.slack-status" },
-    input: z.strictObject({ action: z.enum(["connect", "user", "name", "code", "disconnect"]).optional(), app_token_file: z.string().trim().min(1).max(4096).optional(), bot_token_file: z.string().trim().min(1).max(4096).optional(), user: z.string().trim().min(1).max(40).optional(), name: z.string().max(200).optional(), ...confirm }) },
+  // The Slack channel (docs/channels.md#slack): two tokens from request_secrets' files, the name, disconnect. Never a token or a code.
+  { name: "slack_status", rpc: "follow.slack-status", kind: "read", input: none, seen: lineSeen("Slack") },
+  { name: "slack_act", rpc: "follow.slack-act", kind: "planned", before: { rpc: "follow.slack-status" }, seen: lineSeen("Slack"),
+    input: z.strictObject({ action: z.enum(["connect", "name", "disconnect"]).optional(), app_token_file: z.string().trim().min(1).max(4096).optional(), bot_token_file: z.string().trim().min(1).max(4096).optional(), name: z.string().max(200).optional(), ...confirm }) },
   { name: "slack_send", rpc: "follow.slack-send", kind: "write", input: slackSendInputSchema },
-  // Works well with: setup's last step and Settings -> General (shared/works-well.ts)
+  // Works well with: setup's last step and Settings -> Connections (shared/works-well.ts)
   { name: "recommended_plugins", rpc: "follow.works-well", kind: "read", input: z.strictObject({ fresh: z.boolean().optional() }) },
   { name: "install_recommended", rpc: "follow.install-recommended", kind: "planned", before: { rpc: "follow.works-well", input: () => ({}) },
     input: z.strictObject({ pluginId: z.enum(WORKS_WELL_IDS).optional(), ...confirm }) },
@@ -330,7 +343,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "report_send", rpc: "follow.report-issue-send", kind: "planned", before: { rpc: "follow.report-issue-place", input: a => ({ ...(a.fromWorkspaceId ?? a.workspaceId ? { workspaceId: a.fromWorkspaceId ?? a.workspaceId } : {}) }) },
     input: z.strictObject({ kind: reportKindSchema.optional(), text: z.string().max(8000).optional(), error: z.string().max(2000).nullable().optional(), fromWorkspaceId: id.nullable().optional(), workspaceId: id.nullable().optional(), ...confirm }),
     guard: a => a.confirm || (a.kind && a.text !== undefined) ? null : "report_send: give kind (bug, feature or feedback) and text (the developer's words)." },
-  // Settings -> Permissions: trust bypass agents' approvals
+  // Settings -> Agents -> Approve prompts for agents with full access: trust bypass agents' approvals
   { name: "trust_bypass_status", rpc: "follow.trust-bypass", kind: "read", input: none },
   // New (docs/dispatch.md): what it lists, its recent starts and Undo, its actions and where work goes. `dispatch` itself
   // is AgentActions' own plan (a dry run that freezes what it would send).
@@ -345,7 +358,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   // The Morning brief's Linear queue (docs/morning-brief.md). An agent reads without `open`, so it never moves the
   // developer's "since" (a-change-is-against-what-you-last-saw).
   { name: "linear_queue", rpc: "follow.linear-queue", kind: "read", input: linearQueueInputSchema.omit({ open: true }) },
-  // Settings -> Morning brief: the queue's settings and this week's plan. set_brief_plan's dry run reads the new link's
+  // Settings -> Connections: the queue's settings and this week's plan. set_brief_plan's dry run reads the new link's
   // title first (brief_plan with link).
   { name: "brief_settings", rpc: "follow.brief-settings", kind: "read", input: none },
   { name: "set_brief_settings", rpc: "follow.set-brief-settings", kind: "planned", before: { rpc: "follow.brief-settings", input: () => ({}) }, input: queueChangeSchema.extend(confirm) },
@@ -385,12 +398,12 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   // Turn on Paseo's tools (tools-turn-on-waits-for-a-person): the agent's confirm only files an Approve in Needs you.
   "follow.turn-on-tools": { tools: ["turn_on_paseo_tools"] },
   "follow.recover": { tools: ["run_recovery"] },
-  // Settings -> Agents -> Telegram: the card's buttons are the tools the Assistant uses.
+  // Settings -> Connections → Telegram: the card's buttons are the tools the Assistant uses.
   "follow.telegram-status": { tools: ["telegram_status"] },
-  "follow.telegram-act": { tools: ["telegram_act"] },
-  // Settings -> Agents -> Slack: the status line and Connect/member/Disconnect are the same tools the Assistant uses.
+  "follow.telegram-act": { tools: ["telegram_act"], note: "Without pair: a person sets whom the line answers, in Settings (a-person-sets-who-a-line-answers)." },
+  // Settings -> Connections → Slack: the status line and Connect/member/Disconnect are the same tools the Assistant uses.
   "follow.slack-status": { tools: ["slack_status"] },
-  "follow.slack-act": { tools: ["slack_act"] },
+  "follow.slack-act": { tools: ["slack_act"], note: "Without user, code and connect's user: a person sets whom the line answers, in Settings (a-person-sets-who-a-line-answers)." },
   "follow.refresh": { tools: ["refresh"] },
   "follow.request-reviewers": { tools: ["add_reviewers"] },
   "follow.rerun-checks": { tools: ["rerun_checks"] },
@@ -511,7 +524,6 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.hide-still-needed": { tools: ["set_question_mode"], note: "The Still needed? row's x: still_needed_hide 2w, or still_needed_after never; its Undo is show. Hides the row, never a task." },
   "follow.answer-still-needed": { tools: ["keep_or_drop_task"], note: "The Still needed? row's Keep and Drop on one task (planned). The only way a quiet task is dropped." },
   "follow.waive-task": { tools: ["waive_task", "update_obligation"], note: "waive_task is the row's Not needed for any workspace (planned); a main agent waives its own task with update_obligation status waived." },
-  "follow.trust-bypass": { tools: ["trust_bypass_status", "display_settings"] },
   "settings.display": { tools: ["display_settings", "set_display"] },
   "settings.questions": { tools: ["question_settings", "set_question_mode"] },
   "follow.release-notes": { tools: ["release_notes"] },
@@ -539,10 +551,10 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.dispatch": { tools: ["dispatch"], note: "confirm=true with the dry run's plan id starts exactly what the preview showed." },
   "follow.dispatch-records": { tools: ["dispatch_records"], note: "The dialog's progress while a dispatch starts; Home's row reads the same records from the home feed." },
   "follow.dispatch-undo": { tools: ["dispatch_undo"], note: "Undo in the dialog, the toast and Home's row: cancel a queued dispatch or archive what it created, inside the window." },
-  "follow.dispatch-settings": { tools: ["dispatch_settings"], note: "The Project picker's list of projects, and Settings → New work's rules, bases and no-team rule." },
-  "follow.set-dispatch-settings": { tools: ["set_dispatch_settings"], note: "Changing From saves the base for that project; Settings → New work adds, changes and removes team rules, bases and the no-team rule, as set_dispatch_settings does." },
-  "follow.dispatch-actions": { tools: ["dispatch_actions"], note: "Settings → New work's Actions list: every action in New's order, shown or hidden; the Morning brief's Since lines show the first two." },
-  "follow.set-dispatch-actions": { tools: ["set_dispatch_actions"], note: "Settings → New work's move, show/hide, reset, delete and reset-all, the same changes set_dispatch_actions makes." },
+  "follow.dispatch-settings": { tools: ["dispatch_settings"], note: "The Project picker's list of projects, and Settings → Dispatch's rules, bases and no-team rule." },
+  "follow.set-dispatch-settings": { tools: ["set_dispatch_settings"], note: "Changing From saves the base for that project; Settings → Dispatch adds, changes and removes team rules, bases and the no-team rule, as set_dispatch_settings does." },
+  "follow.dispatch-actions": { tools: ["dispatch_actions"], note: "Settings → Dispatch's list of actions: every action in New's order, shown or hidden; the Morning brief's Since lines show the first two." },
+  "follow.set-dispatch-actions": { tools: ["set_dispatch_actions"], note: "Settings → Dispatch's move, show/hide, reset, delete and reset-all, the same changes set_dispatch_actions makes." },
   "follow.linear-queue": { tools: ["linear_queue"], note: "The brief's Since block, the queue screen and its raised Needs-you items. Only the developer's brief pane passes open (it marks the read \"since\" stands on), so linear_queue never moves it." },
   "follow.sweep-queue": { tools: ["regenerate_day"], note: "The queue screen's Sweep now; Regenerate (regenerate_day, old name sweep_queue) reads the queue again." },
   // The daily message: read it, Regenerate it (each action item's Open a workspace is dispatch).
@@ -565,7 +577,7 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
  * note says where an agent finds what the developer found.
  */
 export const VIEW_PARITY: Record<string, { tools: readonly string[]; note: string }> = {
-  "sidebar-view": { tools: ["use_sidebar_view"], note: "Use Follow-up's view (setup's In your sidebar and Settings → In the sidebar, Paseo 0.21+) calls Paseo's client.sidebarView.select on that device; Paseo keeps the choice per device, so there is no RPC. use_sidebar_view (planned, audited) writes Display sidebar_view_request and every open client switches once (invariant 801)." },
+  "sidebar-view": { tools: ["use_sidebar_view"], note: "Use Follow-up's view (setup's In your sidebar and Settings → Display → Sidebar, Paseo 0.21+) calls Paseo's client.sidebarView.select on that device; Paseo keeps the choice per device, so there is no RPC. use_sidebar_view (planned, audited) writes Display sidebar_view_request and every open client switches once (invariant 801)." },
   "catch-up": { tools: ["catch_up_deck", "answer_question", "dismiss_question", "dismiss_item", "brief_action", "inbox_act", "snooze", "snooze_workspace", "ask_context"], note: "Catch up deals Needs you one card at a time; moving between cards (Skip, Back, the phone's drag) changes only the developer's view, so it has no server state and no tool. catch_up_deck reads the same deck, and every act on a card is a tool: answer_question, brief_action, inbox_act, snooze and snooze_workspace (Later), ask_context (More context). A permission is Paseo's own respond_to_permission, which answers only the calling agent's own subagents (its descendants); any other agent's permission is the developer's." },
   "agent-peek": { tools: ["workspace_now"], note: "Resting on an agent's line shows a small live view of its chat; it changes nothing and has no server state. workspace_now gives the same line, Paseo's get_agent_activity the agent's recent activity, and Allow/Deny in it is Paseo's own respond_to_permission (an agent answers only its own subagents' prompts; any other is the developer's)." },
   "section-search": { tools: ["workspace_status", "list_prs"], note: "The panel's Pull requests, Tasks and Activity search filters lists an agent already reads whole: workspace_status returns the workspace's PRs (title, branch, failed checks), tasks with their evidence, questions with their answers, and the sends, merges and PR actions the timeline is drawn from; list_prs returns every tracked PR with its checks." },

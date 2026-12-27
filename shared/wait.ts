@@ -22,11 +22,11 @@ export const WAIT_HINT = "Agents keep working through long commands, checking at
 export const WAIT_STANDALONE_NOTE = "The separate Wait plugin is installed. Disable it to use Follow-up's built-in Wait.";
 export const WAIT_NO_TOOLS_NOTE = "Paseo's agent tools are off on this host (daemon.mcp in Paseo's config.json, or a provider's Paseo tools). Turn them on, then open a new session.";
 /**
- * Paseo 0.16 (reason `host`): the card leads with what the host does, shown whether the switch is on or off, and the
+ * Paseo 0.16 (reason `host`): the row says what the host does, shown whether the switch is on or off, and the
  * switch is named for what it still controls there: the hook's "background it, end the turn" guidance.
  */
 export const WAIT_HOST_NOTE = "Paseo runs background jobs itself. It shows them with Stop and wakes the agent when one finishes.";
-export const WAIT_HOST_TITLE = "Use Paseo background jobs";
+export const WAIT_HOST_TITLE = "Let long commands run in the background";
 /** The switch's label and hint for this host: Wait's own on Paseo 0.15, the host's on 0.16. */
 export function waitSwitchCopy(status: WaitStatus | null | undefined): { title: string; hint: string } {
   return status?.host ? { title: WAIT_HOST_TITLE, hint: english("settings.hints.waitHost") } : { title: WAIT_TITLE, hint: WAIT_HINT };

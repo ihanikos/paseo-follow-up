@@ -13,9 +13,8 @@ export default {
 };
 
 /**
- * More config options (`--only config-options`, off-means-fully-off): Settings → Chats & display (In your chats, Where it
- * shows) and Settings → Agents (Summaries with its switch and cost), all on and then off; Billing retries' chat with
- * the panel docked beside it (desktop) and alone (phone) with the pill and the chat's cards on, then Cards in chats and
+ * More config options (`--only config-options`, off-means-fully-off): Settings → Display (Chats) and Settings → Agents (Summaries with its switch and cost), all on and then off; Billing retries' chat with
+ * the panel docked beside it (desktop) and alone (phone) with the pill and the chat's cards on, then Cards in the chat and
  * the pill off; the panel's Spec, agent and recovery card with and without its Summary row; Home's row menu with and
  * without Rewrite summary; and the new workspace view docked beside the chat, on and off. Desktop 1440 and 390, light and dark. Each off shot fails on what the switch should remove,
  * and every shot on sideways scroll.
@@ -59,17 +58,19 @@ async function configOptionShots({ shoot, call, seeded }) {
       await set(values);
       await shoot(`cfg-settings-chats-${state}-${device}-${theme}`, size, theme, async page => {
         await page.setViewportSize(size); await openSettingsAt(page, "display", size);
-        await vis(page, "Cards in chats").waitFor({ timeout: 60_000 });
-        await vis(page, "In your chats").evaluate(el => el.scrollIntoView({ block: "start" }));
+        await vis(page, "Cards in the chat").waitFor({ timeout: 60_000 });
+        await vis(page, "Chats").evaluate(el => el.scrollIntoView({ block: "start" }));
         await page.waitForTimeout(600); await noSideways(page, "cfg-settings-chats");
       });
       await shoot(`cfg-settings-agents-${state}-${device}-${theme}`, size, theme, async page => {
         await page.setViewportSize(size); await openSettingsAt(page, "agents", size);
-        await page.getByText(/^Up to 6 short calls an hour/).filter({ visible: true }).first().waitFor({ timeout: 60_000 });
+        // What a job costs opens under its model.
+        await page.getByRole("button", { name: /^Summaries model: / }).filter({ visible: true }).first().click({ timeout: 60_000 });
+        await page.getByText(/Up to 6 short calls an hour/).filter({ visible: true }).first().waitFor({ timeout: 60_000 });
         await vis(page, "Summaries").evaluate(el => { el.scrollIntoView({ block: "start" }); for (let p = el.parentElement; p; p = p.parentElement) if (p.scrollHeight > p.clientHeight && getComputedStyle(p).overflowY !== "visible") { p.scrollTop -= 120; break; } });
         await page.waitForTimeout(600); await noSideways(page, "cfg-settings-agents");
       });
-      // Settings → Pull requests → Shipping PRs (2.9; Following before): set_pr_workflow without a repository changes the
+      // Settings → Pull requests → How they ship (2.9; Following before): set_pr_workflow without a repository changes the
       // rule's workflow for other repositories (shared/workflows.ts), so its fold shows Review comments in every choice
       // (Fix and reply, Fix only, Off), once per device and theme. Fix with (the command) follows it, and hides under Off.
       if (state === "on") for (const choice of ["reply", "fix", "off"]) {
@@ -80,8 +81,8 @@ async function configOptionShots({ shoot, call, seeded }) {
         const label = { reply: "Fix and reply", fix: "Fix only", off: "Off" }[choice];
         await shoot(`cfg-shipping-${choice}-${device}-${theme}`, size, theme, async page => {
           await page.setViewportSize(size); await openSettingsAt(page, "prs", size);
-          await vis(page, "Workflows").waitFor({ timeout: 60_000 });
-          const fold = page.getByRole("button", { name: new RegExp(`^${workflow.name}, `) }).filter({ visible: true }).first();
+          await vis(page, "How they ship").waitFor({ timeout: 60_000 }); await kit.openSettingsFold(page, /^Ways to ship/);
+          const fold = page.getByRole("button", { name: new RegExp(`^(Show|Hide) ${workflow.name}'s settings$`) }).filter({ visible: true }).first();
           if (await fold.getAttribute("aria-expanded") !== "true") await fold.click();
           await vis(page, "Review comments").waitFor();
           await fold.evaluate(el => el.scrollIntoView({ block: "start" }));
@@ -100,7 +101,7 @@ async function configOptionShots({ shoot, call, seeded }) {
         await page.getByPlaceholder(/^(Message the agent|Message, @files)/).filter({ visible: true }).first().waitFor({ timeout: 60_000 });
         await page.waitForTimeout(2500);
         if (state === "on") { await pill(page).first().waitFor({ timeout: 30_000 }); if (!await cards(page).count()) throw new Error("cfg-chat-on: no Follow-up card in the chat"); }
-        else { if (await pill(page).count()) throw new Error("cfg-chat-off: the pill shows with it off"); if (await cards(page).count()) throw new Error(`cfg-chat-off: a Follow-up card shows with Cards in chats off: ${await cards(page).first().innerText()}`); }
+        else { if (await pill(page).count()) throw new Error("cfg-chat-off: the pill shows with it off"); if (await cards(page).count()) throw new Error(`cfg-chat-off: a Follow-up card shows with Cards in the chat off: ${await cards(page).first().innerText()}`); }
         await noSideways(page, "cfg-chat");
       });
       await shoot(`cfg-panel-${state}-${device}-${theme}`, size, theme, async page => {
@@ -127,7 +128,7 @@ async function configOptionShots({ shoot, call, seeded }) {
         // The view is drawn: its index rows, or on a phone the Overview's Needs-you card (invariant 343).
         await askPlace(page);
         if (state === "off" && await pill(page).count()) throw new Error("cfg-newview-off: the pill shows with it off");
-        if (state === "off" && await cards(page).count()) throw new Error("cfg-newview-off: a Follow-up card shows with Cards in chats off");
+        if (state === "off" && await cards(page).count()) throw new Error("cfg-newview-off: a Follow-up card shows with Cards in the chat off");
         if (await page.getByText(/^Summary$|Writing a summary/).filter({ visible: true }).count() && state === "off") throw new Error("cfg-newview-off: a Summary shows");
         await noSideways(page, "cfg-newview");
       });

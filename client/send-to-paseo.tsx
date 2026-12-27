@@ -1,18 +1,22 @@
 import { Image, Platform, View } from "react-native";
 import { useRoutedRpc as useRpc } from "./fleet";
-import { Icon, copyText, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { sendToPaseoRpc, setUpSendToPaseoRpc } from "../shared/contracts";
 import { PAIRING_STEPS, SEND_TO_PASEO_COMMAND, SEND_TO_PASEO_EXTENSION_URL, SEND_TO_PASEO_IMAGE, SEND_TO_PASEO_PITCH, SEND_TO_PASEO_REPO_URL, sendToPaseoLine, sendToPaseoNext, sendToPaseoSteps, type SendToPaseoView, type StepMark } from "../shared/send-to-paseo";
-import { Button, IconButton, errorText, text, type Theme } from "./kit";
+import { Button, errorText, text, type Theme } from "./kit";
 import { openLink } from "./open-link";
 import { SkeletonText, Spinner, skeletonColor } from "./motion";
 import { Text } from "./text";
+import { useText } from "./i18n";
+import { openFold } from "./fold";
+import { InstallCommand } from "./works-well";
+import { OpenRow, SubBody } from "./settings-rows";
 import { isLight, raised, type Colors } from "./theme";
 
 /**
  * Send to Paseo on the pull request (invariant 260, shared/send-to-paseo.ts): one card, the same in setup's last group
- * and in Settings → Chats & display → On pull requests. What it gives in one line, one picture, then two steps, each
+ * and in Settings → Connections → Works well with. What it gives in one line, one picture, then two steps, each
  * with its own detected state: the plugin (one-click Install, or Turn on), then the Chrome extension and pairing.
  * Once it works, Settings shows only the quiet Working line.
  *
@@ -68,15 +72,6 @@ function Step({ theme, compact, n, mark, title, line, first, children }: { theme
   </View>;
 }
 
-/** A command to run, with Copy: the fallback when this Paseo can't install a plugin for Follow-up. */
-function Command({ theme, compact, command }: { theme: Theme; compact: boolean; command: string }) {
-  const c = theme.colors; const toast = useToast();
-  return <View style={{ flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", maxWidth: "100%", paddingLeft: 10, borderRadius: 6, backgroundColor: c.surface2 }}>
-    <Text selectable numberOfLines={1} style={{ flexShrink: 1, color: c.foreground, fontSize: 12, lineHeight: 17, fontFamily: mono }}>{command}</Text>
-    <IconButton theme={theme} compact={compact} icon="Copy" label={`Copy ${command}`} onPress={() => { void copyText(command).then(() => toast.show("Copied", { variant: "success" }), () => toast.error("Couldn't copy here")); }} />
-  </View>;
-}
-
 /** The picture: Follow-up's state on a GitHub PR (synthetic data), in the theme's own variant. */
 function Picture({ c, compact }: { c: Colors; compact: boolean }) {
   const img = SEND_TO_PASEO_IMAGE;
@@ -121,7 +116,7 @@ export function SendToPaseoCard({ theme, compact, quiet = false, picture = true,
             <Button theme={theme} compact={compact} kind="primary" icon="Download" title="Install" loading={run.isPending} accessibilityHint="Paseo installs send-to-paseo from npm and starts it. No restart." onPress={() => run.mutate("install")} />
             <Button theme={theme} compact={compact} kind="ghost" icon="ExternalLink" title="Source" accessibilityLabel="Send to Paseo's source on GitHub" onPress={() => open(SEND_TO_PASEO_REPO_URL)} />
           </View>
-          : <Command theme={theme} compact={compact} command={SEND_TO_PASEO_COMMAND} />)}
+          : <InstallCommand theme={theme} compact={compact} command={SEND_TO_PASEO_COMMAND} />)}
         {view?.state === "absent" && view.canInstall && <Text style={t.meta}>Or run <Text style={{ fontFamily: mono, color: c.foreground }}>{SEND_TO_PASEO_COMMAND}</Text> on the computer running Paseo.</Text>}
         {view?.state === "off" && view.disabled && <View style={{ flexDirection: "row" }}><Button theme={theme} compact={compact} kind="primary" icon="Power" title="Turn on" loading={run.isPending} onPress={() => run.mutate("turn-on")} /></View>}
       </Step>
@@ -138,4 +133,18 @@ export function SendToPaseoCard({ theme, compact, quiet = false, picture = true,
       </Step>
     </View>
   </View>;
+}
+
+/** Settings → Connections → Works well with: one row; Install is on it, and what is left to do in Chrome opens under it. */
+export function SendToPaseoRow({ theme, compact }: { theme: Theme; compact: boolean }) {
+  const tr = useText(); const toast = useToast(); const cache = useQueryClient();
+  const view = useSendToPaseo().data; const act = useRpc(setUpSendToPaseoRpc);
+  const run = useMutation({ mutationFn: () => act({ action: "install" }), onSuccess: v => cache.setQueryData(sendToPaseoKey, v), onError: e => toast.error(errorText(e)) });
+  const line = view ? sendToPaseoLine(view) : null, plain = !line || view!.state === "absent" && !view!.detail;
+  const busy = run.isPending || view?.state === "installing";
+  return <OpenRow theme={theme} compact={compact} id="brief.send" testID="send-to-paseo-row" title={tr("settings.connections.send")} line={plain ? tr("settings.connections.sendGives") : line!.text} tone={plain ? null : line!.tone === "success" ? "ok" : line!.tone === "warning" ? "warn" : null}
+    mark={<Icon name="Globe" size={15} color={theme.colors.foreground} />}
+    opener={(busy || view?.state === "absent" && view.canInstall) && <Button theme={theme} compact={compact} icon="Download" title={tr("onboarding.worksWell.install")} accessibilityLabel={`${tr("onboarding.worksWell.install")}: ${tr("settings.connections.send")}`} loading={busy} onPress={() => { openFold("brief.send"); run.mutate(); }} />}>
+    <SubBody theme={theme} compact={compact}><SendToPaseoCard theme={theme} compact={compact} quiet picture={false} /></SubBody>
+  </OpenRow>;
 }

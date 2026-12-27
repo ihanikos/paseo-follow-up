@@ -1,0 +1,1 @@
+- A task that waits for a deploy now comes due even when its workspace is resting. Before, a deploy that wasn't confirmed by then was never checked again.

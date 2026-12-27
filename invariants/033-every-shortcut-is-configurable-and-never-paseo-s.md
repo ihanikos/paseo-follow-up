@@ -18,9 +18,9 @@
    re-registered under the action's own binding id so a key changed in Paseo stays. None registers the action with no
    key. Dispatch off removes New's action, key and row (invariant 242). Each press does what the listener does (the
    sidebar filter first, `searchPress`). Wherever Follow-up names the key (Home's search chip, the sidebar filter's chip
-   and its "again" line, Home's + New, the sidebar's New row, Settings → Keyboard) it draws Paseo's `<Shortcut>` badge
+   and its "again" line, Home's + New, the sidebar's New row, Settings → General → Keys) it draws Paseo's `<Shortcut>` badge
    (`useKeyBadge`, `client/key-badge.tsx`), which follows the developer's change, and hover titles say "the search
-   key" instead of a combo; Settings → Keyboard shows the keys and says to change them in Paseo's Settings → Shortcuts.
+   key" instead of a combo; Settings → General → Keys shows the keys and says to change them in Paseo's Settings → Shortcuts.
    A key set to None keeps Follow-up's picker there, since Paseo 0.20.0's Settings → Shortcuts lists an action only once
    it has a key. Paseo's dispatcher takes a Mod combo before any page listener, inside a code editor too, as it does
    for its own keys, so there the editor-keeps-the-key rule above holds only on older Paseo. Older Paseo: everything

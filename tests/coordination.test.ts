@@ -30,7 +30,7 @@ test("coordination: workspace_status still says how big the work is", () => {
 
 test("coordination: the switch is one registry row, on by default, kept in agents.json", () => {
   const f = featureById("coordination")!;
-  assert.equal(f.label, "Coordination tips"); assert.equal(f.store, "agents"); assert.equal(f.field, "enable_coordination_tips");
+  assert.equal(f.label, "Give tips to an agent that runs other agents"); assert.equal(f.store, "agents"); assert.equal(f.field, "enable_coordination_tips");
   assert.equal(featureOn("coordination", {}), true, "unknown is not off");
   assert.equal(featureOn("coordination", { enable_coordination_tips: false }), false);
   assert.deepEqual(f.tools, [], "it takes no tool away: only the tip");

@@ -8,7 +8,7 @@ import type { Diagnostics, LocalDelivery, LocalReport } from "./report-issue";
 
 /**
  * Reports to a workspace on this host (invariants 470 and 471, docs/report-issue.md#reports-to-a-workspace).
- * Settings → General → Developer names one followed workspace (`State.reportWorkspaceId`); while it is set, the
+ * Settings → General → Help names one followed workspace (`State.reportWorkspaceId`); while it is set, the
  * kit's report_issue skips GitHub and hands its full local record here. It becomes a private task in that workspace
  * with a now trigger, so its main agent at send time gets it through the normal batch path (sent when it's free,
  * Needs you when it can't be). The record goes in a local file the task points at; nothing leaves the machine.
@@ -36,7 +36,7 @@ export function reportTarget(state: Pick<State, "workspaces" | "reportWorkspaceI
   return usable(w) ? { workspaceId: w.id, label: label(w) } : null;
 }
 
-/** Settings → General → Developer: the choice, whether it still works, and the workspaces it can name. */
+/** Settings → General → Help: the choice, whether it still works, and the workspaces it can name. */
 export function reportDestinationView(state: Pick<State, "workspaces" | "reportWorkspaceId">) {
   const target = reportTarget(state);
   const chosen = state.reportWorkspaceId ? state.workspaces.find(x => x.id === state.reportWorkspaceId) : undefined;
@@ -81,7 +81,7 @@ export async function deliverLocalReport(d: ReportLocalDeps, r: LocalReport): Pr
   const folder = join(d.dir, "reports", "local");
   const state = await d.snapshot();
   const target = reportTarget(state);
-  const gone = () => new Error(state.reportWorkspaceId ? "the workspace set in Settings → General → Developer is no longer followed, or was archived" : "no workspace is set for reports");
+  const gone = () => new Error(state.reportWorkspaceId ? "the workspace set in Settings → General → Help is no longer followed, or was archived" : "no workspace is set for reports");
   if (!target) throw gone();
   const plan = await d.mutateWorkspace(target.workspaceId, w => {
     if (!usable(w)) throw gone();

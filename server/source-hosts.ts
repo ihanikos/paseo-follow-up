@@ -65,6 +65,8 @@ export const VIEW_LIST_MS = 10_000;
 export const CLAUDE_AGAIN_MS = 24 * 60 * 60_000;
 /** A server only an older Pi lists: that Pi can't make a read without a model. */
 export const piTooOld = (): string => englishText().settings.sourceHosts.piTooOld;
+/** Two servers of one CLI whose names read alike there: neither can be read. */
+const sameName = (s: FoundServer, other: string): string => englishText().settings.sourceHosts.sameName.replaceAll("{{name}}", s.name).replaceAll("{{other}}", other).replaceAll("{{app}}", s.host === "pi" ? "Pi" : "Claude Code");
 /** The harnesses (Paseo provider ids) whose MCP servers the reader can list. */
 export const HARNESSES = ["claude", "codex", "pi"] as const;
 
@@ -248,9 +250,9 @@ export class AgentReader {
     const down = new Set(this.unchecked(servers).map(s => s.name));
     return [...servers, ...this.unchecked(servers)].map(s => {
       const listed = file.servers[s.name]; const held = down.has(s.name) ? undefined : this.listHeld.get(s.name);
-      const old = s.host === "pi" && this.piOld;
-      const note = old ? piTooOld() : held?.message ?? this.listErrors.get(s.name) ?? (listed ? (listed.tools.length ? null : "Only has tools that change things, so the brief stays away.") : FOUND_NOT_LISTED);
-      return { name: s.name, host: s.host, connector: s.connector, enabled: true, connected: s.state === "connected" && !down.has(s.name), ...(down.has(s.name) ? { unchecked: this.claudeDown! } : {}), ...(held ? { heldUntil: held.until, heldRetry: held.retry } : {}), authenticated: s.state !== "sign-in", oauth: s.state === "sign-in", quarantined: false,
+      const twin = this.twin(s); const old = !!twin || s.host === "pi" && this.piOld;
+      const note = twin ? sameName(s, twin) : old ? piTooOld() : held?.message ?? this.listErrors.get(s.name) ?? (listed ? (listed.tools.length ? null : "Only has tools that change things, so the brief stays away.") : FOUND_NOT_LISTED);
+      return { name: s.name, host: s.host, connector: s.connector, enabled: true, connected: s.state === "connected" && !down.has(s.name), ...(down.has(s.name) ? { unchecked: this.claudeDown! } : {}), ...(twin ? { sameName: note! } : {}), ...(held ? { heldUntil: held.until, heldRetry: held.retry } : {}), authenticated: s.state !== "sign-in", oauth: s.state === "sign-in", quarantined: false,
         action: old ? "pending" : s.state === "sign-in" ? "login" : s.state === "pending" ? "pending" : null, summary: note, listError: this.listErrors.get(s.name) ?? null, tools: listed?.tools.length ?? 0, listed: old || !!listed };
     });
   }
@@ -264,7 +266,7 @@ export class AgentReader {
    */
   async tools(opts: { fresh?: boolean; list: ListScope; trigger?: UsageTrigger }): Promise<ReadTool[]> {
     const all = await this.servers(opts.fresh);
-    const servers = all.filter(s => s.state === "connected" && !(s.host === "pi" && this.piOld));
+    const servers = all.filter(s => s.state === "connected" && !(s.host === "pi" && this.piOld) && !this.twin(s));
     const file = await this.d.store.read();
     const wanted = opts.list === "wanted" ? await this.d.wanted() : null;
     // The developer's Check sources again also lists again a server kept with no tools: an empty listing may be a turn
@@ -379,8 +381,15 @@ export class AgentReader {
    */
   private reachesAnother(host: FoundServer["host"], server: string, tool: string): boolean {
     if (host === "codex") return false;
-    const flat = (s: string, t: string) => host === "pi" ? piFlat(s, t) : toolPrefix(s) + t;
+    const flat = this.flat(host);
     return this.names[host].some(({ name: o }) => o !== server && flat(o, "").length >= flat(server, "").length && flat(server, tool).startsWith(flat(o, "")));
+  }
+  private flat(host: FoundServer["host"]) { return (s: string, t: string) => host === "pi" ? piFlat(s, t) : toolPrefix(s) + t; }
+  /** The other server of its CLI that no tool name tells from this one (`a.b` and `a_b`): its row says so before anyone turns it on, and no listing is spent on it. */
+  private twin(s: Pick<FoundServer, "host" | "name">): string | null {
+    if (s.host === "codex") return null;
+    const flat = this.flat(s.host);
+    return this.names[s.host].find(o => o.name !== s.name && flat(o.name, "") === flat(s.name, ""))?.name ?? null;
   }
   /**
    * One CLI's reads of a round, made by the CLI in one run with no model (a-read-needs-no-model). Only a Claude Code too

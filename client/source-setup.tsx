@@ -44,7 +44,7 @@ export function useSetupState(enabled = true): SetupStateView | null {
 }
 
 /**
- * Set up (the invite, Settings → Sources, New's Linear line, the message's footer): starts the Overseer if needed (the
+ * Set up (the invite, Settings → Connections, New's Linear line, the message's footer): starts the Overseer if needed (the
  * click is the consent), asks it to set up the developer's sources, then opens its panel.
  */
 export function useStartSetup(open: () => void = openOverseerPanel): { start: () => Promise<void>; starting: boolean } {

@@ -38,7 +38,7 @@ const until = async (what, read, ms = 60_000) => { const end = Date.now() + ms; 
 let daemon, client, browser;
 const failed = [];
 const step = async (what, run) => { try { const v = await run(); console.log(`ok: ${what}`); return v; } catch (error) { failed.push(what); console.log(`FAIL: ${what}: ${error?.message ?? error}`); return null; } };
-/** Home, Home by project, the sidebar view, a phone and Settings → Following, beside a workspace that has a project. */
+/** Home, Home by project, the sidebar view, a phone and Settings → Agents, beside a workspace that has a project. */
 async function renders({ api, call, config, agentId }) {
   await fs.mkdir(out, { recursive: true });
   const dir = join(root, "projects", "acme-app"); await fs.mkdir(dir, { recursive: true });
@@ -80,7 +80,7 @@ async function renders({ api, call, config, agentId }) {
       await goHome(page); await page.getByTestId("plugin-sidebar-view").first().getByText("Pricing questions").first().waitFor();
     });
     await shoot("settings-following-desktop-light", DESKTOP, "light", async page => {
-      await goHome(page); await page.goto(`${ORIGIN}/settings/hosts/${serverId}/plugins/follow-up/following`);
+      await goHome(page); await page.goto(`${ORIGIN}/settings/hosts/${serverId}/plugins/follow-up/agents`);
       await page.getByText("No project", { exact: true }).filter({ visible: true }).first().scrollIntoViewIfNeeded();
     });
   } finally { await fs.writeFile(join(out, "projectless.json"), JSON.stringify(shots, null, 2) + "\n"); }

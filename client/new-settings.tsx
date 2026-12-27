@@ -1,23 +1,23 @@
 import { SettingsSkeleton } from "./settings-skeleton";
 import { useText } from "./i18n";
-import { FeatureBody, FeatureSwitch } from "./features";
-import { useState } from "react";
+import { FeatureSwitch, useFeatureOn } from "./features";
+import { AddRow, Lined, MoreRow, OpenRow, Row, RowsCard, SubBody, SubRow } from "./settings-rows";
+import { RepoAdd } from "./repo-add";
+import { useRef, useState } from "react";
 import { PagedRows } from "./paged-list";
-import { NEW_ROW } from "../shared/new-name";
-import { useNewRowSetting } from "./new-entry";
 import { View } from "react-native";
 import { useRoutedRpc as useRpc } from "./fleet";
-import { Icon, SettingsAction, SettingsCard, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, SettingsAction, SettingsCard, SettingsSection, SettingsSelect, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Text } from "./text";
-import { Button, IconButton, SubmitScope, Switch, errorText, text, type Theme } from "./kit";
-import { raised } from "./theme";
+import { Button, IconButton, SubmitScope, Switch, errorText, type Theme } from "./kit";
 import { focusRing } from "./action-row";
 import { isMac } from "../shared/search-key";
 import { dispatchActionsRpc, dispatchSettingsRpc, setDispatchActionsRpc, setDispatchSettingsRpc } from "../shared/contracts";
 import type { z } from "zod";
 import type { DispatchAction, actionChangeSchema, settingsChangeSchema } from "../shared/dispatch";
-import { actionRows, learnedTeams, teamKey, type ActionRowModel, type SettingsView } from "../shared/new-settings";
+import { ACTION_KEYS, actionKeyLabel } from "../shared/new-view";
+import { actionRows, dropPlace, learnedTeams, projectLabels, teamKey, type ActionRowModel, type SettingsView } from "../shared/new-settings";
 import { NEW_NAME, NEW_OF, NEW_WORK } from "../shared/new-name";
 import { Field } from "./field";
 
@@ -30,41 +30,16 @@ const PICK = "__pick";
 const RESET_ALL = "__reset-all";
 
 /**
- * Settings → New work (docs/dispatch.md#settings): the actions New offers (order, show or hide, reset to built-in),
- * where work goes (team rules, the no-team rule) and the base per project. Read when the tab opens, never polled;
+ * Settings → Dispatch (docs/dispatch.md#settings): its one switch (invariant 242) and, while it is on, the actions it
+ * offers in their order, where work goes and the branch new work starts from. Read when the tab opens, never polled;
  * every change goes through the RPCs the agent tools run (set_dispatch_actions, set_dispatch_settings).
  */
-export function NewWorkCategory({ theme, compact, openAgents }: { theme: Theme; compact: boolean; openAgents?: () => void }) {
-  const tr = useText();
-  const t = text(theme.colors, compact);
-  // Dispatch's one switch leads the tab (invariant 242); everything under it is muted while it's off, and kept.
+export function NewWorkCategory({ theme, compact }: { theme: Theme; compact: boolean }) {
+  const look = { theme, compact }; const on = useFeatureOn("dispatch");
   return <>
-    <FeatureSwitch id="dispatch" />
-    <FeatureBody id="dispatch">
-    <ActionsSection theme={theme} compact={compact} />
-    <WhereSection theme={theme} compact={compact} />
-    <BasesSection theme={theme} compact={compact} />
-    <SidebarSection theme={theme} compact={compact} />
-    </FeatureBody>
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8, rowGap: 4, paddingHorizontal: 4 }}>
-      <Text style={t.meta}>{tr("settings.dispatch.agentIsSetInAgents", { dispatchPossessive: NEW_OF, dispatch: NEW_WORK })}</Text>
-      {openAgents && <Button theme={theme} compact={compact} kind="ghost" icon="ArrowRight" title={tr("settings.dispatch.openAgents")} accessibilityLabel={tr("settings.dispatch.openSettingsAgents")} onPress={openAgents} />}
-    </View>
+    <RowsCard theme={theme}><FeatureSwitch id="dispatch" look={{ ...look, lead: true }} /></RowsCard>
+    {on && <><ActionsSection {...look} /><WhereSection {...look} /><BasesSection {...look} /></>}
   </>;
-}
-
-/** The sidebar's New row, on or off (new-row-is-optional), and, while on, the tip about Paseo's own New workspace. */
-function SidebarSection({ theme, compact }: { theme: Theme; compact: boolean }) {
-  const tr = useText();
-  const t = text(theme.colors, compact);
-  const row = useNewRowSetting();
-  return <SettingsSection title={tr("settings.dispatch.sidebar")}>
-    <SettingsCard>
-      <SettingsSwitch label={NEW_ROW.label} hint={compact ? NEW_ROW.hint(null, null) : NEW_ROW.hint(row.key, isMac() ? "⌘K" : tr("settings.dispatch.ctrlK"))} value={row.value ?? true} disabled={row.value === null || row.saving} onValueChange={row.set} />
-    </SettingsCard>
-    {row.value !== false && <Text style={[t.meta, { paddingHorizontal: 4 }]}>{NEW_ROW.paseo}</Text>}
-    <Text style={[t.meta, { paddingHorizontal: 4 }]}>{NEW_ROW.allRows}</Text>
-  </SettingsSection>;
 }
 
 function useActions() {
@@ -78,7 +53,7 @@ function useNewSettings() {
 
 function ActionsSection({ theme, compact }: { theme: Theme; compact: boolean }) {
   const tr = useText();
-  const c = theme.colors; const t = text(c, compact);
+  const c = theme.colors;
   const query = useActions();
   const write = useRpc(setDispatchActionsRpc); const cache = useQueryClient(); const toast = useToast();
   const change = useMutation({
@@ -86,67 +61,91 @@ function ActionsSection({ theme, compact }: { theme: Theme; compact: boolean }) 
     onSuccess: (value, change) => cache.setQueryData<ActionsView>(newActionsKey, { actions: value.actions as DispatchAction[], edited: change.op !== "reset-all" }),
     onError: error => toast.error(errorText(error)),
   });
-  const info = tr("settings.actions.whatOffersForAnIssueALink", { dispatch: NEW_NAME });
+  // The keys only where the rows show them.
+  const info = compact ? tr("settings.actions.whatOffersForAnIssueALink", { dispatch: NEW_NAME })
+    : `${tr("settings.actions.whatOffersForAnIssueALink", { dispatch: NEW_NAME })} ${tr("settings.actions.itsKeys", { first: actionKeyLabel(ACTION_KEYS[0]!, isMac()), second: actionKeyLabel(ACTION_KEYS[1]!, isMac()), third: actionKeyLabel(ACTION_KEYS[2]!, isMac()) })}`;
   const rows = query.data ? actionRows(query.data.actions) : [];
+  const shown = rows.filter(r => !r.hidden), hidden = rows.filter(r => r.hidden);
+  /** A place among the shown ones, as the whole list's: hidden ones keep theirs between them. */
+  const placeOf = (i: number) => shown[i] ? rows.indexOf(shown[i]!) : null;
+  /** Each row's height as it is drawn now, open or closed. */
+  const heights = useRef<Record<string, number>>({});
+  const drop = (at: number, by: number) => { const all = shown.map(r => heights.current[r.id] ?? 0), to = dropPlace(all, at, by); if (to !== at && all.every(Boolean)) change.mutate({ op: "move", id: shown[at]!.id, to: placeOf(to)! }); };
   const [confirm, setConfirm] = useState<string | null>(null);
   const added = query.data?.actions.filter(a => !a.builtin).length ?? 0;
+  const look = { theme, compact };
+  const view = (row: ActionRowModel, i: number) => <ActionRowView key={row.id} {...look} row={row} at={i} count={shown.length} up={i > 0 ? placeOf(i - 1) : null} down={i >= 0 ? placeOf(i + 1) : null} busy={change.isPending}
+    confirming={confirm === row.id} onConfirm={v => setConfirm(v ? row.id : null)} drop={by => drop(i, by)} measured={h => { heights.current[row.id] = h; }} onChange={op => { setConfirm(null); change.mutate(op); }} />;
   return <SettingsSection title={tr("settings.actions.actions")} info={info}>
     {query.isPending && <SettingsSkeleton rows={2} control="none" c={c} label={tr("settings.actions.loadingActions", { dispatchPossessive: NEW_OF })} />}
     {query.error && <SettingsCard><SettingsAction label={tr("settings.actions.couldnTLoadActions", { dispatchPossessive: NEW_OF })} hint={errorText(query.error)} actionLabel={tr("settings.actions.retry")} onPress={() => void query.refetch()} /></SettingsCard>}
-    {query.data && <View style={{ ...raised(c), borderRadius: 10, backgroundColor: c.surface1, overflow: "hidden" }}>
-      {rows.map((row, i) => <ActionRowView key={row.id} row={row} first={i === 0} theme={theme} compact={compact} busy={change.isPending}
-        confirming={confirm === row.id} onConfirm={v => setConfirm(v ? row.id : null)}
-        onChange={op => { setConfirm(null); change.mutate(op); }} index={i} />)}
-    </View>}
-    {query.data && <Text style={[t.meta, { paddingHorizontal: 4 }]}>{tr("settings.actions.inTheFirstTwoShownGetAnd", { dispatch: NEW_NAME })}</Text>}
-    {/* Reset all removes added actions, so it asks in place first, like Delete. */}
-    {query.data?.edited && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-      {confirm === RESET_ALL
-        ? <>
-          <Button theme={theme} compact={compact} kind="danger" icon="RotateCcw" title={added ? tr("settings.actions.resetAndRemoveAdded", { added: added }) : tr("settings.actions.resetAll")} disabled={change.isPending} onPress={() => { setConfirm(null); change.mutate({ op: "reset-all" }); }} />
-          <Button theme={theme} compact={compact} kind="ghost" title={tr("settings.actions.keepThem")} onPress={() => setConfirm(null)} />
-        </>
-        : <Button theme={theme} compact={compact} icon="RotateCcw" title={tr("settings.actions.resetAllToBuiltIn")} disabled={change.isPending} onPress={() => setConfirm(RESET_ALL)} />}
-      <Text style={[t.meta, { flexShrink: 1 }]}>{added ? tr("settings.actions.resetEffect", { count: added }) : tr("settings.actions.restoresTheBuiltInOrderAndText2")}</Text>
-    </View>}
+    {query.data && <RowsCard theme={theme}>
+      {shown.map((row, i) => view(row, i))}
+      {hidden.length > 0 && <MoreRow {...look} id="dispatch.hidden" title={tr("settings.actions.hiddenOnes", { count: hidden.length, names: hidden.map(r => r.name).join(", ") })}>{hidden.map(row => view(row, -1))}</MoreRow>}
+      {/* Reset all removes added actions, so it asks in place first, like Delete. */}
+      {query.data.edited && <SubRow {...look} lead label={tr("settings.actions.resetAllToBuiltIn")} hint={added ? tr("settings.actions.resetEffect", { count: added }) : tr("settings.actions.restoresTheBuiltInOrderAndText2")}>
+        {confirm === RESET_ALL
+          ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            <Button {...look} kind="ghost" title={tr("settings.actions.keepThem")} onPress={() => setConfirm(null)} />
+            <Button {...look} kind="danger" title={added ? tr("settings.actions.resetAndRemoveAdded", { added: added }) : tr("settings.actions.resetAll")} disabled={change.isPending} onPress={() => { setConfirm(null); change.mutate({ op: "reset-all" }); }} />
+          </View>
+          : <Button {...look} title={tr("settings.actions.resetAll")} disabled={change.isPending} onPress={() => setConfirm(RESET_ALL)} />}
+      </SubRow>}
+    </RowsCard>}
   </SettingsSection>;
 }
 
-function ActionRowView({ row, first, index, theme, compact, busy, confirming, onConfirm, onChange }: {
-  row: ActionRowModel; first: boolean; index: number; theme: Theme; compact: boolean; busy: boolean; confirming: boolean;
-  onConfirm: (v: boolean) => void; onChange: (change: ActionChange) => void;
+/** One action. Its handle drags it on a computer (the arrow keys move it too); it opens to Move up, Move down, Reset and Delete, for a phone and a keyboard. */
+function ActionRowView({ row, up, down, at, count, theme, compact, busy, confirming, onConfirm, onChange, drop, measured }: {
+  row: ActionRowModel; /** Where one step up and down puts it; null at an end, and for a hidden one. */ up: number | null; down: number | null; at: number; count: number; theme: Theme; compact: boolean; busy: boolean; confirming: boolean;
+  onConfirm: (v: boolean) => void; onChange: (change: ActionChange) => void; /** Let go this far from its place. */ drop: (by: number) => void; measured: (height: number) => void;
 }) {
-  const tr = useText();
-  const c = theme.colors; const t = text(c, compact);
-  const tags = [row.key, row.scope, row.origin, row.hidden ? tr("settings.actions.hidden") : null].filter((x): x is string => !!x);
+  const tr = useText(); const look = { theme, compact };
+  const c = theme.colors;
   const alt = isMac() ? tr("settings.actions.option") : tr("settings.actions.alt");
   const spoken = (tag: string) => tag === "⌘↵" ? tr("settings.actions.enterIn", { modifier: isMac() ? tr("settings.actions.command") : tr("settings.actions.control"), dispatch: NEW_NAME }) : tag === "⌥↵" ? tr("settings.actions.enterIn", { modifier: alt, dispatch: NEW_NAME }) : tag === "⌥⇧↵" ? tr("settings.actions.shiftEnterIn", { modifier: alt, dispatch: NEW_NAME }) : tag;
-  const fg = row.hidden ? c.foregroundMuted : c.foreground;
-  return <View style={{ borderTopWidth: first ? 0 : 1, borderTopColor: c.border, paddingHorizontal: compact ? 12 : 16, paddingVertical: compact ? 10 : 12, gap: 8 }}>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-      <Icon name={row.icon} size={16} color={fg} />
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 6, rowGap: 2 }}>
-          <Text style={{ color: fg, fontSize: compact ? 15 : 13, fontWeight: "600" }}>{row.name}</Text>
-          {tags.map(tag => <View key={tag} accessible accessibilityLabel={spoken(tag)} style={{ borderRadius: 4, borderWidth: 1, borderColor: c.border, paddingHorizontal: 5, paddingVertical: 1 }}>
-            <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>{tag}</Text>
-          </View>)}
-        </View>
-        {!!row.description && <Text style={[t.meta, { color: c.foregroundMuted }]}>{row.description}</Text>}
-      </View>
-      <IconButton theme={theme} compact={compact} icon="ArrowUp" label={tr("settings.actions.moveUp", { action: row.name })} disabled={busy || row.first} onPress={() => onChange({ op: "move", id: row.id, to: index - 1 })} />
-      <IconButton theme={theme} compact={compact} icon="ArrowDown" label={tr("settings.actions.moveDown", { action: row.name })} disabled={busy || row.last} onPress={() => onChange({ op: "move", id: row.id, to: index + 1 })} />
-      <Switch theme={theme} compact={compact} label="" accessibilityLabel={tr("settings.actions.showIn", { action: row.name, dispatch: NEW_NAME })} value={!row.hidden} disabled={busy} onChange={on => onChange({ op: "hide", id: row.id, hidden: !on })} />
-    </View>
-    {(row.canReset || row.canDelete) && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, paddingLeft: 16 }}>
-      {row.canReset && <Button theme={theme} compact={compact} kind="ghost" icon="RotateCcw" title={tr("settings.actions.resetToBuiltIn")} disabled={busy} onPress={() => onChange({ op: "reset", id: row.id })} />}
-      {row.canDelete && (confirming
-        ? <>
-          <Button theme={theme} compact={compact} kind="danger" icon="Trash2" title={tr("settings.actions.deleteNamedAction", { action: row.name })} disabled={busy} onPress={() => onChange({ op: "delete", id: row.id })} />
-          <Button theme={theme} compact={compact} kind="ghost" title={tr("settings.actions.keepIt")} onPress={() => onConfirm(false)} />
-        </>
-        : <Button theme={theme} compact={compact} kind="ghost" icon="Trash2" title={tr("settings.actions.deleteAction")} disabled={busy} onPress={() => onConfirm(true)} />)}
-    </View>}
+  const step = (to: number | null) => { if (to !== null && !busy) onChange({ op: "move", id: row.id, to }); };
+  const [by, setBy] = useState(0);
+  return <View onLayout={e => measured(e.nativeEvent.layout.height)} style={by ? { transform: [{ translateY: by }], zIndex: 1, backgroundColor: c.surface2 } : undefined}>
+    <OpenRow {...look} id={`action.${row.id}`} title={row.name} mark={<Icon name={row.icon} size={15} color={c.foreground} />}
+      line={[row.description, compact ? row.scope : null, row.origin].filter(Boolean).join(" · ")} closed={at < 0 && !row.canReset && !row.canDelete}
+      controls={<>
+        {!compact && [row.key, row.scope].map(tag => tag && <View key={tag} accessible accessibilityLabel={spoken(tag)} style={{ borderRadius: 4, backgroundColor: c.surface2, paddingHorizontal: 6, paddingVertical: 2 }}>
+          <Text style={{ color: c.foregroundMuted, fontSize: 11 }}>{tag === row.key ? actionKeyLabel(row.key, isMac()) : tag}</Text>
+        </View>)}
+        {!compact && at >= 0 && count > 1 && <DragHandle theme={theme} label={tr("settings.actions.drag", { action: row.name })} step={d => step(d < 0 ? up : down)}
+          drag={y => setBy(y)} drop={y => { setBy(0); if (!busy) drop(y); }} />}
+        <Switch {...look} label="" accessibilityLabel={tr("settings.actions.showIn", { action: row.name, dispatch: NEW_NAME })} value={!row.hidden} disabled={busy} onChange={on => onChange({ op: "hide", id: row.id, hidden: !on })} />
+      </>}>
+      <SubBody {...look}><View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        {confirming ? <>
+          <Button {...look} kind="danger" title={tr("settings.actions.deleteNamedAction", { action: row.name })} disabled={busy} onPress={() => onChange({ op: "delete", id: row.id })} />
+          <Button {...look} kind="ghost" title={tr("settings.actions.keepIt")} onPress={() => onConfirm(false)} />
+        </> : <>
+          {at >= 0 && <Button {...look} icon="ArrowUp" title={tr("settings.actions.up")} accessibilityLabel={tr("settings.actions.moveUp", { action: row.name })} disabled={busy || up === null} onPress={() => step(up)} />}
+          {at >= 0 && <Button {...look} icon="ArrowDown" title={tr("settings.actions.down")} accessibilityLabel={tr("settings.actions.moveDown", { action: row.name })} disabled={busy || down === null} onPress={() => step(down)} />}
+          {row.canReset && <Button {...look} icon="RotateCcw" title={tr("settings.actions.resetToBuiltIn")} disabled={busy} onPress={() => onChange({ op: "reset", id: row.id })} />}
+          {row.canDelete && <Button {...look} icon="Trash2" title={tr("settings.actions.deleteAction")} disabled={busy} onPress={() => onConfirm(true)} />}
+        </>}
+      </View></SubBody>
+    </OpenRow>
+  </View>;
+}
+
+/** Six dots to drag a row by, on a pointer screen. Its own pointer capture, so the page never scrolls or selects under it. */
+function DragHandle({ theme, label, step, drag, drop }: { theme: Theme; label: string; step: (d: -1 | 1) => void; drag: (y: number) => void; drop: (y: number) => void }) {
+  const from = useRef<number | null>(null);
+  const end = (y: number | null) => { const at = from.current; from.current = null; if (at !== null) drop(y === null ? 0 : y - at); };
+  type P = { pointerId: number; clientY: number; button: number; preventDefault(): void; currentTarget: { setPointerCapture?(id: number): void } };
+  const web = {
+    tabIndex: 0,
+    onPointerDown: (e: P) => { if (e.button) return; e.preventDefault(); from.current = e.clientY; e.currentTarget.setPointerCapture?.(e.pointerId); },
+    onPointerMove: (e: P) => { if (from.current !== null) drag(e.clientY - from.current); },
+    onPointerUp: (e: P) => end(e.clientY), onPointerCancel: () => end(null),
+    onKeyDown: (e: { key: string; preventDefault(): void }) => { if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return; e.preventDefault(); step(e.key === "ArrowUp" ? -1 : 1); },
+  };
+  return <View {...(web as object)} accessible accessibilityRole="button" accessibilityLabel={label} style={{ width: 24, height: 28, alignItems: "center", justifyContent: "center", ...({ cursor: "grab", touchAction: "none" } as object) }}>
+    <Icon name="GripVertical" size={14} color={theme.colors.foregroundMuted} />
   </View>;
 }
 
@@ -162,7 +161,7 @@ function useSettingsChange() {
 /** Where work goes: a team's rule wins over what its past work learned; the no-team rule covers everything else. */
 function WhereSection({ theme, compact }: { theme: Theme; compact: boolean }) {
   const tr = useText();
-  const c = theme.colors; const t = text(c, compact);
+  const c = theme.colors;
   const query = useNewSettings(); const change = useSettingsChange();
   const [team, setTeam] = useState(""); const [project, setProject] = useState(PICK);
   const [removing, setRemoving] = useState<string | null>(null);
@@ -171,45 +170,39 @@ function WhereSection({ theme, compact }: { theme: Theme; compact: boolean }) {
   const projectOptions = (view?.projects ?? []).map(p => ({ value: p.id, label: p.name }));
   const key = teamKey(team);
   // The fields clear only once the rule is saved: a failed save keeps what was typed.
-  const add = () => change.mutate({ rules: { [key]: project } }, { onSuccess: () => { setTeam(""); setProject(PICK); } });
+  const add = (done: () => void) => change.mutate({ rules: { [key]: project } }, { onSuccess: () => { setTeam(""); setProject(PICK); done(); } });
+  const look = { theme, compact };
   return <SettingsSection title={tr("settings.routing.whereWorkGoes")} info={info}>
     {query.isPending && <SettingsSkeleton rows={2} control="select" c={c} label={tr("settings.routing.loadingWhereStartsWork", { dispatch: NEW_NAME })} />}
     {query.error && <SettingsCard><SettingsAction label={tr("settings.routing.couldnTLoadRules", { dispatchPossessive: NEW_OF })} hint={errorText(query.error)} actionLabel={tr("settings.routing.retry")} onPress={() => void query.refetch()} /></SettingsCard>}
-    {view && <>
-      <SettingsCard>
-        <SettingsSelect label={tr("settings.routing.everythingElse")} hint={tr("settings.routing.issuesFromATeamWithoutARule")} value={view.noTeam} disabled={change.isPending}
-          options={[{ value: "last", label: tr("settings.routing.theProjectYouUsedLast") }, { value: "ask", label: tr("settings.routing.askWhichProject") }]} onValueChange={noTeam => change.mutate({ noTeam })} />
-      </SettingsCard>
-      <SettingsCard>
-        <PagedRows items={view.rules} theme={theme} compact={compact} noun="rules" row={rule => <View key={rule.team}>
-          <SettingsSelect label={tr("settings.routing.issues", { team: rule.team })} hint={rule.project ? undefined : tr("settings.routing.thatProjectIsGonePickAnotherOr")}
+    {view && <RowsCard theme={theme}>
+      <PagedRows items={view.rules} theme={theme} compact={compact} noun="rules" row={rule => <Lined {...look} key={rule.team}>
+        <View style={{ flexDirection: "row", alignItems: "center" }}>
+          <View style={{ flex: 1, minWidth: 0 }}><SettingsSelect label={tr("settings.routing.issues", { team: rule.team })} hint={rule.project ? undefined : tr("settings.routing.thatProjectIsGonePickAnotherOr")}
             value={rule.project ? rule.projectId : PICK} disabled={change.isPending}
             options={[...(rule.project ? [] : [{ value: PICK, label: tr("settings.routing.pickAProject") }]), ...projectOptions]}
-            onValueChange={v => v !== PICK && change.mutate({ rules: { [rule.team]: v } })} />
+            onValueChange={v => v !== PICK && change.mutate({ rules: { [rule.team]: v } })} /></View>
           {/* Removing is its own control, asked twice in place; never an option hidden in the project list. */}
-          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8, paddingHorizontal: 12, paddingBottom: 8, marginTop: -4 }}>
-            {removing === rule.team
-              ? <>
-                <Button theme={theme} compact={compact} kind="ghost" title={tr("settings.routing.keep")} onPress={() => setRemoving(null)} />
-                <Button theme={theme} compact={compact} kind="danger" title={tr("settings.routing.removeSRule", { team: rule.team })} disabled={change.isPending} onPress={() => { setRemoving(null); change.mutate({ rules: { [rule.team]: null } }); }} />
-              </>
-              : <Button theme={theme} compact={compact} kind="ghost" title={tr("settings.routing.remove")} accessibilityLabel={tr("settings.routing.removeSRule", { team: rule.team })} disabled={change.isPending} onPress={() => setRemoving(rule.team)} />}
-          </View>
-        </View>} />
-        {!view.rules.length && <View style={{ paddingHorizontal: 16, paddingVertical: 12 }}><Text style={t.meta}>{tr("settings.routing.noTeamRulesYet")}{NEW_NAME}{tr("settings.routing.learnsFromWhereEachTeamSWork")}</Text></View>}
-        {/* Three native rows, never one row of nested fields: a select squeezed beside an input cuts "Pick a project". */}
-        <SettingsRow label={tr("settings.routing.addARule")} hint={tr("settings.routing.aLinearTeamSKeyLikeACME")}>
+          <View style={{ paddingRight: 10 }}><IconButton {...look} icon="Trash2" label={tr("settings.routing.removeSRule", { team: rule.team })} disabled={change.isPending} onPress={() => setRemoving(removing === rule.team ? null : rule.team)} /></View>
+        </View>
+        {removing === rule.team && <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8, paddingHorizontal: 12, paddingBottom: 10 }}>
+          <Button {...look} kind="ghost" title={tr("settings.routing.keep")} onPress={() => setRemoving(null)} />
+          <Button {...look} kind="danger" title={tr("settings.routing.removeSRule", { team: rule.team })} disabled={change.isPending} onPress={() => { setRemoving(null); change.mutate({ rules: { [rule.team]: null } }); }} />
+        </View>}
+      </Lined>} />
+      <PagedRows items={learnedTeams(view)} theme={theme} compact={compact} noun="teams" row={l => <SubRow {...look} key={l.team} lead label={tr("settings.routing.issues", { team: l.team })} hint={tr("settings.routing.learned", { count: l.count, project: l.project })}>
+        <Button {...look} title={tr("settings.routing.makeItARule")} disabled={change.isPending} onPress={() => change.mutate({ rules: { [l.team]: l.projectId } })} />
+      </SubRow>} />
+      <Lined {...look}><SettingsSelect label={tr("settings.routing.everythingElse")} value={view.noTeam} disabled={change.isPending}
+        options={[{ value: "last", label: tr("settings.routing.theProjectYouUsedLast") }, { value: "ask", label: tr("settings.routing.askWhichProject") }]} onValueChange={noTeam => change.mutate({ noTeam })} /></Lined>
+      <AddRow {...look} id="dispatch.team" label={tr("settings.routing.aLinearTeam")}>{done => <>
+        <SubRow {...look} label={tr("settings.routing.addARule")} hint={tr("settings.routing.aLinearTeamSKeyLikeACME")}>
           <TeamInput theme={theme} compact={compact} value={team} onChange={setTeam} />
-        </SettingsRow>
-        <SettingsSelect label={tr("settings.routing.itsProject")} value={project} options={[{ value: PICK, label: tr("settings.routing.pickAProject") }, ...projectOptions]} onValueChange={setProject} />
-        <SettingsAction label={!key ? tr("settings.routing.typeATeamKeyAndPickIts") : project === PICK ? tr("settings.routing.pickSProject", { team: key }) : tr("settings.routing.issues2", { team: key, project: projectOptions.find(o => o.value === project)?.label ?? project })}
-          actionLabel={tr("settings.routing.addRule")} disabled={!key || project === PICK || change.isPending} onPress={add} />
-      </SettingsCard>
-      <PagedRows items={learnedTeams(view)} theme={theme} compact={compact} noun="teams" row={l => <SettingsCard key={l.team}>
-        <SettingsAction label={`${l.team} → ${l.project}`} hint={tr("settings.routing.learnedWorkspacesStartedThere", { workspaceTotal: l.count, team: l.team })} actionLabel={tr("settings.routing.makeItARule")} disabled={change.isPending}
-          onPress={() => change.mutate({ rules: { [l.team]: l.projectId } })} />
-      </SettingsCard>} />
-    </>}
+        </SubRow>
+        <Lined {...look} sub><SettingsSelect label={tr("settings.routing.itsProject")} value={project} options={[{ value: PICK, label: tr("settings.routing.pickAProject") }, ...projectOptions]} onValueChange={setProject} /></Lined>
+        <SubBody {...look}><View style={{ flexDirection: "row" }}><Button {...look} kind="primary" title={tr("settings.routing.addRule")} disabled={!key || project === PICK || change.isPending} onPress={() => add(done)} /></View></SubBody>
+      </>}</AddRow>
+    </RowsCard>}
   </SettingsSection>;
 }
 
@@ -224,17 +217,23 @@ function TeamInput({ theme, compact, value, onChange }: { theme: Theme; compact:
 /** The base a new worktree starts from, per project; empty is the repository's default branch. */
 function BasesSection({ theme, compact }: { theme: Theme; compact: boolean }) {
   const tr = useText();
-  const c = theme.colors; const t = text(c, compact);
+  // A project picked here, or one whose branch was just cleared, stays until the page closes, so a branch can be typed.
+  const [added, setAdded] = useState<readonly string[]>([]);
   const query = useNewSettings(); const change = useSettingsChange();
   const view = query.data;
   if (!view) return null;
+  const look = { theme, compact };
+  const baseOf = (id: string) => view.bases.find(b => b.projectId === id)?.base ?? "";
   const worktrees = view.projects.filter(p => p.worktree);
+  const labels = projectLabels(worktrees), called = (p: (typeof worktrees)[number]) => labels.get(p.id)!;
+  const own = worktrees.filter(p => baseOf(p.id) || added.includes(p.id));
   return <SettingsSection title={tr("settings.bases.bases")} info={tr("settings.bases.theBranchANewWorktreeStartsFrom")}>
-    <SettingsCard>
-      <PagedRows items={worktrees} theme={theme} compact={compact} noun="projects" row={p => <BaseRow key={p.id} theme={theme} compact={compact} name={p.name} saved={view.bases.find(b => b.projectId === p.id)?.base ?? ""} busy={change.isPending}
-        onSave={(base, done) => change.mutate({ bases: { [p.id]: base || null } }, { onSuccess: done })} />} />
-      {!worktrees.length && <View style={{ paddingHorizontal: 16, paddingVertical: 12 }}><Text style={t.meta}>{tr("settings.bases.noProjectHereIsAGitRepository", { dispatch: NEW_NAME })}</Text></View>}
-    </SettingsCard>
+    <RowsCard theme={theme}>
+      <PagedRows items={own} theme={theme} compact={compact} noun="projects" row={p => <BaseRow key={p.id} theme={theme} compact={compact} name={called(p)} saved={baseOf(p.id)} busy={change.isPending}
+        onSave={(base, done) => { if (!base) setAdded(old => [...old, p.id]); change.mutate({ bases: { [p.id]: base || null } }, { onSuccess: done }); }} />} />
+      <Row {...look} title={tr(own.length ? "settings.bases.elsewhere" : "settings.bases.everywhere")} line={tr("settings.bases.defaultBranch")} />
+      <RepoAdd {...look} projects id="dispatch.base" label={tr("settings.bases.another")} repos={worktrees.filter(p => !own.includes(p)).map(called)} onPick={name => { const p = worktrees.find(x => called(x) === name); if (p) setAdded(old => [...old, p.id]); }} />
+    </RowsCard>
   </SettingsSection>;
 }
 
@@ -247,12 +246,12 @@ function BaseRow({ theme, compact, name, saved, busy, onSave }: { theme: Theme; 
   const dirty = draft !== null && draft.trim() !== saved;
   // The draft stays until the save lands: a failed save keeps what was typed.
   const save = () => { if (dirty) onSave(draft!.trim(), () => setDraft(null)); else setDraft(null); };
-  return <SettingsRow label={name}>
+  return <SubRow theme={theme} compact={compact} lead label={name}>
     <SubmitScope enabled={dirty && !busy} onSubmit={save} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       <Field value={value} onChangeText={setDraft} placeholder={tr("settings.bases.repositoryDefault")} placeholderTextColor={c.foregroundMuted} accessibilityLabel={tr("settings.bases.baseFor", { name: name })} autoCapitalize="none" autoCorrect={false}
         onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onSubmitEditing={save}
         style={{ minWidth: compact ? 140 : 180, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: focused ? c.accent : c.border, color: c.foreground, backgroundColor: c.surface0, fontSize: compact ? 15 : 13, fontFamily: "ui-monospace, Menlo, monospace" }} />
       {dirty && <Button theme={theme} compact={compact} kind="primary" shortcut title={tr("settings.bases.save")} disabled={busy} onPress={save} />}
     </SubmitScope>
-  </SettingsRow>;
+  </SubRow>;
 }

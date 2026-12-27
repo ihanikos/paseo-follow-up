@@ -76,7 +76,7 @@ async function shortcutShots({ shoot, seeded, call, out, billing }) {
     const label = mac ? (PASEO_ACTIONS ? "⇧⌘K" : "⌘⇧K") : "Ctrl+Shift+K";
     const options = mac ? { init: () => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }) } : {};
     await shoot(`shortcut-settings-${suffix}`, DESKTOP, theme, async page => {
-      await openSettingsAt(page, "display", DESKTOP);
+      await openSettingsAt(page, "general", DESKTOP);
       const row = page.getByText("Search from anywhere", { exact: true }).filter({ visible: true }).first();
       await row.waitFor(); await row.evaluate(el => el.scrollIntoView({ block: "center" }));
       return { x: 400, y: 0, width: DESKTOP.width - 400, height: DESKTOP.height };

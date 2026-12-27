@@ -203,7 +203,8 @@ A copy from Paseo's plugin list goes only to its own reviewed version (`goalOf`)
 Update sends it to that host's own copy (`follow.install-update`, which still waits for that host's quiet moment and
 keeps its watchdog and rollback); Update all, shown when two hosts or more are behind, does the same for each. Nothing
 is queued for an offline host: with Install automatically it catches up on its own timer. The mode and channel are
-the same on every host (invariant 481), so the section below the card reads "How every host updates".
+the same on every host (invariant 481), and so is Show What's new: the section below the card is this host's, "Updates on
+<host>", and each of the three rows says it is every host's.
 
 The card hands every copy what it saw (`follow.hosts-seen`, kept in `hosts-seen.json`, `server/hosts-seen.ts`),
 when it changed. `updates_status` carries it as `hosts` (with `asOf` and `stale` after a day); `install_update { host }`
