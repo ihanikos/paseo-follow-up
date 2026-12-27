@@ -768,7 +768,10 @@ export class Overseer {
     if (where.kind === "refused") throw new Error(where.message);
     if (where.kind === "other") { const { agent, ...rest } = input; return this.planRemote(paseo, where, { ...rest, ...(agent ? { agent } : {}), ...(args.project ? { projectId: project?.name ?? args.project } : {}) }, keys, [alsoLine(also, input.actionId), brief]); }
     const full = { ...input, ...(also.length ? { also } : {}), ...(brief ? { context: brief } : {}) };
-    let p = await dispatcher.preview(full, actor), words = note;
+    // What it would pick by itself: the card names only what was picked and differs. Unknown, it names each pick.
+    const { title: _t, base: _b, agent: _a, ...bare } = full, picked = args.title || args.base || full.agent;
+    const [planned, alone] = await Promise.all([dispatcher.preview(full, actor), picked ? dispatcher.preview(bare, DEVELOPER).catch(() => null) : null]);
+    let p = planned, words = note;
     // Only the developer's yes is missing: a card's press gives it. What they last said was about something else.
     if (p.gate && full.note) { words = null; delete full.note; p = await dispatcher.preview(full, actor); }
     // The card asks for the go-ahead, so the gate's own advice to ask in words goes.
@@ -777,9 +780,7 @@ export class Overseer {
     if (wanted && !project) blockers.unshift(`No project "${args.project}".`);
     const plan = { title: p.title, branch: p.branch, base: p.base?.name ?? null, project: p.where.projectName, ...(p.agent ? { agent: p.agent } : {}), firstMessage: p.instructions };
     const { note: _said, context: _brief, ...rest } = full;
-    // What the start would pick by itself: the card names only what was picked and differs. Unknown, it names each pick.
-    const { title: _t, base: _b, agent: _a, ...bare } = full;
-    const usual = args.title || args.base || full.agent ? await dispatcher.preview({ ...bare, projectId: p.where.projectId ?? undefined }, DEVELOPER).catch(() => null) : p;
+    const usual = picked ? alone : p;
     const own = [...(args.title && keys.length && usual?.title !== p.title ? ["name" as const] : []), ...(usual?.base?.name !== p.base?.name ? ["base" as const] : []), ...(usual?.agent !== p.agent ? ["agent" as const] : [])];
     // a-press-runs-its-plan: what the card names is picked now, so the press starts that and nothing else.
     const fresh: FrozenPlan = { id: randomUUID(), instructions: p.instructions, agent: p.agent ?? "", taken: p.taken ?? [], ...(args.pr === false ? { origin } : {}),
