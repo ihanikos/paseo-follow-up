@@ -52,6 +52,22 @@ test("a-stack-gets-a-name-in-words: one call names every stack, its names are ke
   assert.ok(!(await readFile(join(w.dir, "stack-names.json"), "utf8")).includes("saved tiles"), "no title is written down");
 });
 
+test("a-stack-gets-a-name-in-words: a stack keeps its name while it lands, with no new call", async t => {
+  const w = await world(t, { answer: () => JSON.stringify({ names: [{ stack: 1, name: "Orchard map" }] }) });
+  const [bottom, middle, top] = stack("acme-120", [...MAP, "Print the orchard map on one page"]) as [InboxPr, InboxPr, InboxPr];
+  const merged = (p: InboxPr): InboxPr => ({ ...p, state: "MERGED" });
+  await w.names.run([bottom, middle, top]);
+  for (const left of [[merged(bottom), middle, top], [{ ...middle, baseRef: "main" }, top], [merged({ ...middle, baseRef: "main" }), top]]) {
+    await w.names.run(left);
+    assert.deepEqual(await labels(w.names, left), ["Orchard map"]);
+  }
+  assert.equal(w.calls.length, 1);
+  await w.names.run([{ ...middle, baseRef: "main" }, top, pr({ number: next++, title: "Fold the printed map", headRef: "acme-120-3x", baseRef: top.headRef })]);
+  assert.equal(w.calls.length, 2, "a new PR in the stack asks again");
+  await w.names.run([bottom, middle].map(p => ({ ...p, repo: "example/other" })));
+  assert.equal(w.calls.length, 3, "another repository's stack takes no name from it");
+});
+
 test("a-stack-gets-a-name-in-words: Summaries off makes no call and shows no name of the model's", async t => {
   let on = true; const w = await world(t, { on: () => on }); const map = stack("acme-120", MAP);
   await w.names.run(map); on = false;

@@ -1224,7 +1224,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   on the row). It comes right after a name an agent registered in plain words, and before a registered slug
   ("acme-120-new-logo") and everything else above. The worker asks after its own 10-minute read, never because the page
   opened: the page shows the name it works out, and the model's takes its place on a later read. Kept in
-  stack-names.json until the stack's titles change; at most 40 calls a day, inside the hourly budget, and an hour's
+  stack-names.json until the stack gets a new title (PRs merged from the bottom keep it); at most 40 calls a day, inside the hourly budget, and an hour's
   wait after a failed call. `checkStackName` refuses a name that is too long, quoted, a branch, a copied title, holds a
   key or number no title has, or shares no word with the titles; that stack then keeps the page's own name.
 - **Copy stack** (the copy icon on a stack's quiet line in a section and on the pane's stack rail): Graphite's pasteable stack, one `[#N title](url) \`+a/-d\`` line per
