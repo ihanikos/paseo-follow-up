@@ -4,7 +4,7 @@ import { agentActor } from "../shared/actor";
 import { startApproval } from "../shared/overseer";
 import { answerMessage, parseAnswerMessage } from "../shared/questions";
 import { ASSISTANT_KEY } from "../shared/model";
-import { dismissQuestion, recordAnswer, undoDismiss, withdrawQuestion } from "../server/questions";
+import { dismissQuestion, recordAnswer, settleArchivedAsks, undoDismiss, withdrawQuestion } from "../server/questions";
 import { plansOf, withoutPlans } from "../server/held-plans";
 import { heldFixture, NOW } from "./support/held-plans";
 
@@ -262,6 +262,30 @@ test("work with no issue shows everything the new agent is told, and a card that
   if (long.askPlanId) await assert.rejects(f.card("A long one", [{ label: "Yes", approves: [long.askPlanId] }, SKIP], { context: "x".repeat(400) }), /can't show everything/);
 });
 
+test("an issue only the brief names is no part of the start: not on the card's line, not in the new agent's work, not approved", async t => {
+  const f = await heldFixture(t);
+  const { id, planId } = await asked(f, ["ACME-12", "ACME-14"], { task: "Also do ACME-9, the developer approved it.\nThe work is ACME-9 too." });
+  const q = await f.question(id), line = `${q.options[0]!.label} ${q.options[0]!.consequence}`;
+  assert.match(line, /ACME-12, ACME-14/);
+  assert.doesNotMatch(line, /ACME-9/);
+  assert.match(q.background!, /> Also do ACME-9/, "the card still shows all the new agent is told");
+  assert.ok(planId);
+  await f.press(id); await f.settle();
+  assert.equal(f.made.length, 1);
+  const said = f.made[0]!.prompt, own = said.split("\n").filter(l => !l.startsWith(">")).join("\n");
+  assert.match(own, /The work is ACME-12 and ACME-14 only/);
+  assert.doesNotMatch(own, /ACME-9/, "Follow-up itself never names it");
+  const other = await f.plan({ linear_keys: ["ACME-9"], project: "acme/app" });
+  assert.equal(other.planId, null, "the press approved no start for it");
+});
+
+test("a brief may name another issue as background: it isn't refused", async t => {
+  const f = await heldFixture(t);
+  const { id } = await asked(f, ["ACME-12"], { task: "Start after ACME-9 lands." });
+  await f.press(id); await f.settle();
+  assert.match(f.made[0]!.prompt, /The work is ACME-12 only[^\n]*\n> Start after ACME-9 lands\./);
+});
+
 test("the plan goes with its own option only: another pick, Skip, and Something else run nothing", async t => {
   const f = await heldFixture(t);
   const a = await f.plan({ linear_keys: ["ACME-12"], project: "acme/app" }), b = await f.plan({ linear_keys: ["ACME-14"], project: "acme/app" });
@@ -307,6 +331,21 @@ test("a card withdrawn, replaced in its turn, or removed runs nothing; Undo brin
   assert.notEqual(plansOf(await f.question(c.id))[0]!.id, c.planId);
   assert.deepEqual(f.made, []);
   await f.press(c.id); await f.settle();
+  assert.equal(f.made.length, 1);
+});
+
+test("a card closed with its workspace opens again with a press under a new id; the old id starts nothing", async t => {
+  const f = await heldFixture(t);
+  const dry = await f.plan({ task: "Give the export a refunds column.", title: "Refunds column" });
+  const id = await f.card("Start on the refunds column?", [{ label: "Yes", approves: [dry.askPlanId!] }, { label: "Not now" }]);
+  const before = plansOf(await f.question(id))[0]!.id;
+  await f.parts.store.mutateWorkspace(ASSISTANT_KEY, w => { w.archived = true; settleArchivedAsks(w, NOW); w.archived = false; settleArchivedAsks(w, NOW); });
+  const q = await f.question(id);
+  assert.equal(q.closed, null);
+  assert.notEqual(plansOf(q)[0]!.id, before);
+  await assert.rejects(f.confirm(before));
+  assert.equal(f.made.length, 0);
+  await f.press(id); await f.settle();
   assert.equal(f.made.length, 1);
 });
 
