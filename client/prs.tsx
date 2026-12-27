@@ -75,7 +75,7 @@ import {
   rowLabel, CUSTOM_MAX, SORTS, statusGlyphs, threadsTone, threadsWords, type Action, type BatchKind, type Column, type Glyph, type Inbox, type InboxPr,
   type Outcome, type PageNoun, type PrInboxView, type PrSections, type Row, type Section, type SectionPref, type Tone,
   offerOf, refuseWhy,
-  compactRef, rowSubLine, threadsShort, wideLayout, slackBefore, reviewersWidth, changesWidth, reviewerName, linkedRow,
+  compactRef, rowSubLine, threadsShort, wideLayout, slackBefore, facesWidth, reviewersWidth, changesWidth, reviewerName, linkedRow,
 } from "../shared/pr-inbox";
 import { STABLE_GUTTER } from "./scroll-gutter";
 import { IssuesView } from "./issue-triage";
@@ -957,7 +957,7 @@ function pageGrid(sections: readonly Section[], ctx: RowCtx, listWidth: number):
   const restAction = rows.some(r => !!ctx.outcomes[r.key] || r.restful && !!r.primary);
   const layout = wideLayout(listWidth, !ctx.inbox.oneRepo);
   const cols = pageColumns(sections).filter(k => k !== "action" || restAction);
-  const widths: Partial<Record<Column, number>> = { ...COL, action: actionWidth(rows, ctx), changes: changesWidth(rows.map(r => r.pr)), ...(layout.names ? { reviewers: REVIEWERS_NAMED } : {}) };
+  const widths: Partial<Record<Column, number>> = { ...COL, action: actionWidth(rows, ctx), changes: changesWidth(rows.map(r => r.pr)), reviewers: layout.names ? REVIEWERS_NAMED : Math.max(...rows.map(r => facesWidth(r.pr.reviewers.length)), COL.reviewers!) };
   // A row's fixed parts (the card's border, its padding, the lead, the drawn columns, the ⋯ and the gaps between them);
   // what is left past the title's cap goes before the actions (Spacer).
   const drawn = cols.filter(k => widths[k]);

@@ -767,6 +767,8 @@ export function wideLayout(listWidth: number, mixed: boolean): { titleMax: numbe
 const textWidth = (s: string) => [...s].reduce((n, ch) => n + (/[a-z0-9 .+\-\u2212]/.test(ch) && !/[mw]/.test(ch) ? 7.4 : 12), 0);
 /** The Reviewers cell with every drawn reviewer's first name whole (px): a disc, a gap and the name each, then "+N". */
 export const reviewersWidth = (names: readonly string[], more: number) => Math.ceil(names.reduce((n, x) => n + 24 + textWidth(x), 8 * Math.max(0, names.length - 1)) + (more ? 8 + textWidth(`+${more}`) : 0));
+/** What `n` reviewers take drawn as faces alone, three and then a whole "+N" (never less than the column's 72). */
+export const facesWidth = (n: number) => Math.ceil(Math.max(72, 23 * Math.min(3, n) + (n > 3 ? textWidth(`+${n - 3}`) : 0)));
 /** The Changes column: as wide as its longest "+6240 -3170", so it never breaks in two lines. */
 export const changesWidth = (prs: readonly Pick<InboxPr, "additions" | "deletions">[]) => Math.ceil(Math.max(72, ...prs.map(p => textWidth(`+${p.additions} −${p.deletions}`))));
 /**

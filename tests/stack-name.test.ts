@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildInbox, changesWidth, inboxForAgent, reviewersWidth, type InboxPr, type PrInboxView } from "../shared/pr-inbox";
+import { buildInbox, changesWidth, facesWidth, inboxForAgent, reviewersWidth, type InboxPr, type PrInboxView } from "../shared/pr-inbox";
 import { stackTip } from "../shared/pr-stacks";
 import { plainTitle, sharedPhrase, sharedPrefix, stackLabel } from "../shared/stack-name";
 import { NOW, pr } from "./support/inbox-pr";
@@ -68,6 +68,9 @@ test("prs-group-by-stack: the place's hover and pr_inbox say the same name", () 
 test("a roomy row's reviewers fit whole or draw as faces alone, and Changes is as wide as its longest count", () => {
   assert.ok(reviewersWidth(["Dana", "Rin", "Eli"], 0) <= 200, "three short names fit the column");
   assert.ok(reviewersWidth(["Dana", "Rin", "Ravi"], 1) > 200, "with a +1 they don't: the column grows into free room, else the row draws faces");
+  assert.equal(facesWidth(2), 72, "faces alone keep the column's old width");
+  assert.equal(facesWidth(3), 72);
+  assert.ok(facesWidth(4) >= 66 + 3 + 14 && facesWidth(15) > facesWidth(4), "three faces and a whole +1 or +12");
   assert.equal(changesWidth([{ additions: 140, deletions: 12 }]), 72);
   assert.ok(changesWidth([{ additions: 6240, deletions: 3170 }, { additions: 1, deletions: 0 }]) >= 81);
 });
