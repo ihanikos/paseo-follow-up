@@ -6,6 +6,7 @@
 //
 // Invariant 339 the-panel-says-each-thing-once: no Needs-you row here (Needs you is beside it; the message's Catch up
 // covers it), and no workspace twice (shared/overseer-panel.ts whatsMoving).
+import { useFirstWidth } from "./first-width";
 import { sendToAgent } from "../shared/send-behavior";
 import { useText } from "./i18n";
 import { isInvite } from "../shared/source-setup";
@@ -83,6 +84,7 @@ export function OverseerPanel(props: OverseerPanelProps) {
   const tr = useText();
   const { inbox, extras } = deps.sources;
   const [width, setWidth] = useState(0);
+  const box = useFirstWidth(compact ? 1 : width, setWidth);
   const onLayout = useCallback((e: LayoutChangeEvent) => setWidth(Math.round(e.nativeEvent.layout.width)), []);
   const side = panelLayout(width, compact) === "side";
 
@@ -213,7 +215,7 @@ export function OverseerPanel(props: OverseerPanelProps) {
     onSend={async (words, images) => { await sendToAgent(agent.handle!, words, images?.length ? { images } : undefined); inbox.refresh(); }} /> : null;
   const pad = compact ? 16 : 20;
 
-  if (side) return <View testID="follow-up-overseer-panel" onLayout={onLayout} style={{ flex: 1, backgroundColor: c.surface0 }}>
+  if (side) return <View ref={box} testID="follow-up-overseer-panel" onLayout={onLayout} style={{ flex: 1, backgroundColor: c.surface0 }}>
     {header}
     <View style={{ flex: 1, flexDirection: "row", minHeight: 0 }}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: pad, gap: 24, maxWidth: width >= 1700 ? Math.max(760, width - Math.min(560, Math.round(width * 0.42)) - 8) : 760, paddingBottom: 32 }}>{lead}{message}{moving}</ScrollView>
@@ -225,7 +227,7 @@ export function OverseerPanel(props: OverseerPanelProps) {
       </View>}
     </View>
   </View>;
-  return <View testID="follow-up-overseer-panel" onLayout={onLayout} style={{ flex: 1, backgroundColor: c.surface0 }}>
+  return <View ref={box} testID="follow-up-overseer-panel" onLayout={onLayout} style={{ flex: 1, backgroundColor: c.surface0 }}>
     <DockedPane compact={compact} header={header} scrollRef={setup ? convoScroll : undefined} style={{ flex: 1, backgroundColor: c.surface0 }} contentContainerStyle={{ padding: pad, gap: 24, paddingBottom: 32 }}
       dock={({ typingInContent }) => reply && !typingInContent && <View style={[{ borderTopWidth: 1, borderTopColor: c.border }, bottomInset(compact)]}>{reply}</View>}>
       {setup && chat ? <>

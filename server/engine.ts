@@ -34,7 +34,7 @@ import { awaitedPrs, deployUnseen, RestingDeploys } from "./resting-deploys";
 import { askRefusal } from "../shared/reopen";
 import { pruneUnsent } from "./batch-archive";
 import { holdSuperseded, liftHold } from "../shared/status";
-import { agentAnswered, autoSentLastHour, changeRequestOnly, noProgressSends, paceExempt, autoTurnsPerHour, DEFAULT_MAX_AUTO_SENDS, runningAutoTurns, changedNotGone, conditionId, holdEnded, holdsQueue, inProgressHolds, IN_PROGRESS_MAX_MS, isCapped, MAIN_WAIT, movedOnReason, personHeld, personPart, queueRetrying, QUIET_WAIT, readSince, repairWait, sendDecision, settleGoneParts, settleUnacknowledged, stillApplies, stuckRepair, UNACKNOWLEDGED_MS, type MainWait } from "../shared/send-decision";
+import { agentAnswered, noteWorkSeen, autoSentLastHour, changeRequestOnly, noProgressSends, paceExempt, autoTurnsPerHour, DEFAULT_MAX_AUTO_SENDS, runningAutoTurns, changedNotGone, conditionId, holdEnded, holdsQueue, inProgressHolds, IN_PROGRESS_MAX_MS, isCapped, MAIN_WAIT, movedOnReason, personHeld, personPart, queueRetrying, QUIET_WAIT, readSince, repairWait, sendDecision, settleGoneParts, settleUnacknowledged, stillApplies, stuckRepair, UNACKNOWLEDGED_MS, type MainWait } from "../shared/send-decision";
 import { isRepair } from "../shared/task-rows";
 import { endedWaits, endWaits, parkedOutside } from "../shared/person-wait";
 import { outsideQuestions, parseOutsideId, type OutsideRun } from "../shared/outside-run";
@@ -379,7 +379,7 @@ export class Engine {
       if (!untouched) this.observationWrites++;
       if (!untouched) await this.store.mutateWorkspace(original.id, w => {
         w.runtimeBusy = runtime.busy; w.runtimeReason = runtime.reason; w.taskAgents = runtime.taskAgents; if (runtime.taskMovers === false) w.taskMovers = false; else if (runtime.taskMovers === true) delete w.taskMovers; if (runtime.parkedWakes === false) w.parkedWakes = false; else delete w.parkedWakes;
-        w.backgroundBusy = runtime.backgroundBusy ?? false;
+        w.backgroundBusy = runtime.backgroundBusy ?? false; noteWorkSeen(w, this.now());
         w.mainBusy = repairWait(runtime);
         if (rerouted) { if (routed) w.prRoutes = routed; else delete w.prRoutes; }
         if ((w.githubWait?.until ?? null) !== githubWait) w.githubWait = githubWait ? { until: githubWait } : null;
@@ -777,16 +777,16 @@ export class Engine {
   outsideTurnStarted(agentId: string): void { this.outsideStarts.set(agentId, this.now()); }
   /**
    * An agent's turn ended: its workspace's run is read now (the agent may just have recorded an answer), and a
-   * delivered answer the file still shows open comes back once (outside-answers.ts comebacks).
+   * delivered answer the file still shows open comes back once (outside-answers.ts comebacks), unless the turn only compacted.
    */
-  async outsideTurnEnded(agentId: string): Promise<void> {
+  async outsideTurnEnded(agentId: string, compacted = false): Promise<void> {
     const startedAt = this.outsideStarts.get(agentId) ?? null;
     this.outsideStarts.delete(agentId);
     const w = (await this.store.snapshot()).workspaces.find(x => x.enable_tracking && !x.archived && (x.mainAgentId === agentId || x.contributorAgentIds?.includes(agentId)));
     if (!w || (!w.outsideRun && !this.gateway.outsideRun)) return;
     await this.applyOutside(w);
     const after = findWorkspace(await this.store.snapshot(), w.id);
-    if (!after.outsideAnswers?.some(a => a.answer.delivery.state === "sent")) return;
+    if (compacted || !after.outsideAnswers?.some(a => a.answer.delivery.state === "sent")) return;
     await this.store.mutateWorkspace(w.id, x => { comebacks(x, agentId, startedAt); });
   }
   /** The queue that carries answers; the worker attaches it (tests may leave it off: answers are then only recorded). */
@@ -1091,7 +1091,7 @@ export class Engine {
     // (a-person-part-leaves-with-its-task), and it stays gone if the condition comes back as new work.
     settleGoneParts(w);
     // A human-only outcome isn't a delivery that awaits GitHub: its still-open conditions are held as "person" at once.
-    // An in-progress answer holds its unchanged conditions while the agent's work runs (inProgressHolds), then they go
+    // An in-progress answer holds its unchanged conditions until the agent's work ends (inProgressHolds), then they go
     // out again like any unacknowledged condition, toward the same cap.
     // A sent Done check stays delivered once it settles, acknowledged or not, so it isn't queued again for the same
     // condition (a-settled-done-check-is-not-queued-again); Ask to finish again (a Retry) releases it.
@@ -1102,8 +1102,8 @@ export class Engine {
         // Invariant 305: an acknowledged answer to a thread-less change request settles that review until a newer one,
         // unless the developer handed it back since (Retry re-arms its sends, taskRetries).
         !b.unacknowledged && changeRequestOnly(t) && noProgressSends(w, t) > 0)
-        // Its wait on a person ended: it goes again, once the agent's own work on it is over.
-        .filter(t => !holdEnded(b, t.key) || inProgressHolds(w, b, this.now())).map(conditionId)));
+        // Its wait on a person ended: it goes again, once nobody in the workspace is at work on it.
+        .filter(t => !holdEnded(b, t.key) || (w.runtimeBusy || w.backgroundBusy) && inProgressHolds(w, b, this.now())).map(conditionId)));
     const completion = tasks.find(t => t.kind === "completion");
     const completionId = completion && conditionId(completion);
     const check = completionId ? w.batches.findLast(b => b.state !== "cancelled" && completionCheck(b) &&
@@ -1161,7 +1161,7 @@ export class Engine {
     return this.store.mutate(state => {
       const w = ownedWorkspace(state, agentId, workspaceId);
       w.runtimeBusy = runtime.busy; w.runtimeReason = runtime.reason; w.taskAgents = runtime.taskAgents; if (runtime.taskMovers === false) w.taskMovers = false; else if (runtime.taskMovers === true) delete w.taskMovers; if (runtime.parkedWakes === false) w.parkedWakes = false; else delete w.parkedWakes;
-      w.backgroundBusy = runtime.backgroundBusy ?? false;
+      w.backgroundBusy = runtime.backgroundBusy ?? false; noteWorkSeen(w, this.now());
       w.mainBusy = repairWait(runtime);
       if (runtime.archived) w.archived = true;
       for (const pr of w.prs) {
@@ -1225,13 +1225,19 @@ export class Engine {
       const carried = outcome === "in_progress" && waitingOn === undefined ? b.tasks.map(t => personPart({ ...w, batches: w.batches.filter(x => x !== b) }, t.key)?.text).find(Boolean) : undefined;
       const part = waitingOn?.trim() || carried;
       if (part && !isRecovery(b) && !completionCheck(b)) b.waitingOn = part; else delete b.waitingOn;
-      if (outcome === "in_progress") b.inProgress = true; else delete b.inProgress;
+      if (outcome === "in_progress") b.inProgress = true; else delete b.inProgress; delete b.workSeen;
       delete b.movedOn;
       if (outcome === "completed" && w.inventory) for (const task of b.tasks.filter(t => t.kind === "inventory"))
         w.inventory.syncedRevision = Math.max(w.inventory.syncedRevision, Number(task.fingerprint));
       return w;
     });
     return w;
+  }
+  /** An agent's wait for a PR's checks is over: so is what its in-progress answers about that PR were waiting for (Batch.workSeen). */
+  async waitEnded(x: { agentId: string; workspaceId: string; prKey: string }): Promise<void> {
+    const theirs = (w: Workspace) => w.batches.filter(b => !b.workSeen && (b.recipientAgentId ?? w.mainAgentId) === x.agentId && b.tasks.some(t => t.target === x.prKey) && inProgressHolds(w, b, this.now()));
+    const w = (await this.store.snapshot()).workspaces.find(w => w.id === x.workspaceId);
+    if (w && theirs(w).length) await this.store.mutateWorkspace(w.id, w => { for (const b of theirs(w)) b.workSeen = true; });
   }
   /** How long stop waits on a pass or recovery in flight (worker-stop-never-waits-on-a-stuck-pass); tests shorten it. */
   stopWaitMs = STOP_WAIT_MS;

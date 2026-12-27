@@ -31,6 +31,8 @@ export type MdBlock =
 
 export const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([\w+#.-]*)\s*$/;
 const HEADING = /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+\s*)?$/;
+/** Whether a block's source is a heading, by the parser's own rule: "   ## Tests" is one, "#hashtag" isn't. */
+export const isHeading = (source: string): boolean => HEADING.test(source.split("\n", 1)[0]!);
 const RULE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 const QUOTE = /^ {0,3}>\s?(.*)$/;

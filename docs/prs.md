@@ -839,14 +839,15 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   `DraftMark`).
   Each status icon (checks, review, merge) says what it is on hover, in its accessibility label and on a phone tap:
   its name, its state and the PR's counts (`statusTip`, invariant 485).
-- **Rows.** The title takes the free width up to `TITLE_MAX` and the page leaves out every column no row of a visible section fills
+- **Rows.** The title takes the free width, and the page leaves out every column no row of a visible section fills
   (`pageColumns`: one template for the whole page, so each column sits at the same x in every section; a section with nothing in a column leaves it blank).
-  One column header heads the page, held under the page header while the cards scroll, never one per card. A list
+  One column header heads the page, held under the page header while the cards scroll, never one per card. A folded
+  card shows five rows, and more where a desktop window has the height, the sections from the top first (`previews`). A list
   past `ROOMY_LIST` (2560) spends its width on real columns (`wideLayout`): each reviewer's first name beside their
-  face (every name whole, else the row draws its faces alone, `reviewersWidth`; below that, faces and a whole "+N", `facesWidth`; the column takes free width for them), and a Repository column when the page mixes repositories (the second line then leaves the repository out);
-  what is left past the title's cap goes before the action (`slackBefore`; with no action column, before the ⋯), so every column sits beside its title and the actions end at the card's right padding, the row edge to edge. The columns are Reviewers, Status, Changes (as wide as its longest count, `changesWidth`, so it stays on one line) and Updated, then the action; a stack's place (1/3) and the review threads ("2 open", `threadsShort`, counted as the pane's Conversation counts them; "3 resolved" once none is open) are sparse, so they ride on the row's meta line after its word, as on a phone. The second line names the author only on someone else's PR (`rowSubLine`: the developer's own PRs leave their name out, so the repository stays readable), and a narrow row (pane open, phone) keeps a short repository name before the number when the page mixes repositories ("web#318", `compactRef`). On a phone a title takes up to two lines. The Status column's three glyphs are checks, review and
+  face (up to five, every name whole, then "+N"; when three don't fit, the row draws its faces alone: `namedReviewers`, `facesWidth`), and a Repository column when the page mixes repositories (the second line then leaves the repository out);
+  and it keeps the action's column even when no row shows its action at rest, so a hovered row's button covers nothing. Its free room is shared so no single hole opens in a row (`shareRoom`): the title up to about 110 letters, then most of it to Reviewers and the same to each other column. These widths come from the list's width alone, so a filter or a refresh moves no column. The columns are Reviewers, Status, Changes (as wide as its longest count, `changesWidth`, so it stays on one line) and Updated, then the action; a stack's place (1/3) and the review threads ("2 open", `threadsShort`, counted as the pane's Conversation counts them; "3 resolved" once none is open) are sparse, so they ride on the row's meta line after its word, as on a phone. The second line names the author only on someone else's PR (`rowSubLine`: the developer's own PRs leave their name out, so the repository stays readable), and a narrow row (pane open, phone) keeps a short repository name before the number when the page mixes repositories ("web#318", `compactRef`). On a phone a title takes up to two lines. The Status column's three glyphs are checks, review and
   mergeable, each with its words (`statusGlyphs`) as its hover tip and in the row's accessibility label; the pane's
-  Status block says the same words (`paneFacts`), less what the pane's head says and the checks its Checks block (or folded Checks line) says. A review decision is said once, with who (`reviewWords`: "Changes requested by Dana", "Approved by Dana and Rin", "Review required from Kai"; the developer is "you", never their own name: "Needs your review", "Approved by you", the same in `pr_inbox`'s status), never again as a merge "Blocked" or on the reviewers line, which lists only the rest (`reviewersBesideWords`): the pane's Reviewers block and folded line keep the decision's own reviewers by name with no state word (`reviewerStateWord`), and every other state in full ("Changes requested"). A dot marks a PR updated since the developer last opened it
+  Status block says the same words (`paneFacts`), less what the pane's head says and the checks its Checks block (or folded Checks line) says. A review decision is said once, with who (`reviewWords`: "Changes requested by Dana", "Approved by Dana and Rin", "Review required from Kai", or how many approvals it still lacks when the forge says: "1 approval needed: you or Dana", `approvalsLeft`; the developer is "you", never their own name: "Needs your review", "Approved by you", the same in `pr_inbox`'s status), never again as a merge "Blocked" or on the reviewers line, which lists only the rest (`reviewersBesideWords`): the pane's Reviewers block and folded line keep the decision's own reviewers by name with no state word (`reviewerStateWord`), and every other state in full ("Changes requested"). A dot marks a PR updated since the developer last opened it
   (`pr-seen.json`, `follow.pr-seen`).
 - **Actions** (invariant 327): a row's primary (Approve, Merge, Add reviewers, Auto-merge, Ready for review; Open opens
   it on GitHub), shown at rest on every size the same way (Approve, Merge, Add reviewers and Send fix; the others on
@@ -978,8 +979,9 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   line totals (as on Graphite). A file row says +N in green and −N in red; one with no line changes (a pure rename, an
   image) says its change instead ("renamed", "added"). Names are in the UI font (patches stay monospace); desktop rows
   are dense (`ROW_TREE` 28, `ROW_LIST` 30) and phones keep 44 for touch. Description and Conversation keep a reading
-  width (`READING_MAX`, 760) while Files is drawn under the facts and reading row and takes the pane's whole width, so a patch uses a wide
-  window. The
+  width (`READING_MAX`, 760). A pane with room for it (2560, `TALK_MIN`) draws Conversation beside Description and then
+  the facts; one without, or a PR nobody has commented on, keeps the facts right beside the text. Files is drawn under the facts and reading row and takes the pane's whole width, so a patch uses a wide
+  window. From `COUNTS_BESIDE` (900) a row's counts stand beside its name instead of at the far end. The
   choice is the Display field `prs_files_view` (`list`, the default when absent, or `tree`), so it holds on every device
   and `set_display` sets it. From 4 files (`FILTER_FROM`) a "Filter files" field narrows both views by path words (case
   ignored, `a/b` matches across folders; "3 of 12"); in the tree it opens every folder that holds a match. The open
@@ -1004,10 +1006,11 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   On the web a row is plain elements, not react-native-web's. Patches are read a dozen at a time (`also`,
   `PATCHES_PER_READ`) from the one REST page the worker keeps, so the whole view costs GitHub what opening one file does.
   The bar between hunks says how many unchanged lines are left out, and a press puts them all in; where more than 40 are,
-  its two arrows show 20 from either end. After the last hunk the bar shows the next 20, since the file's length isn't
-  known before (`unfolding-reads-one-file-once`): `follow.pr-lines` reads that file whole at the PR's head once
+  its two arrows show 20 from either end. After the last hunk the bar shows the next 20 while the file's length isn't
+  known, and once a press has read the file it opens all the lines that are left (`unfolding-reads-one-file-once`): `follow.pr-lines` reads that file whole at the PR's head once
   (`repos/<repo>/contents/<path>`), keeps the last dozen, and answers with the patch with every line opened so far in place
-  (`server/unfold.ts`), coloured as the rest is. A read that fails says so on its bar, and a press tries again. A file's header has a **Viewed** box, GitHub's
+  (`server/unfold.ts`), coloured as the rest is. Right after a push GitHub's files page and the PR's read can be of two
+  heads, so a patch the files page names another commit for is checked against the file (`patchFits`, printable ASCII only, since GitHub may decode the rest otherwise); when they differ all is read again once, and if they still do the bar says to try again. A read that fails says so on its bar, and a press tries again. A file's header has a **Viewed** box, GitHub's
   own mark (`viewed-is-githubs-mark`, `follow.pr-viewed`): a tick folds the file and dims it in the tree, and shows on
   github.com too. A viewed file starts folded and its patch isn't read until it opens; one pushed to since reads "Changed
   since you viewed it" and is open again. The marks ride the pane's read, and are read again when the view opens or the
@@ -1034,6 +1037,19 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   on (invariant 328; off, it shows its status as before), keyed by the PR's head and newest thread
   (`subjectOfWorkspacePr`, `shared/pr-subject.ts`), the same read, cache and budget as the pane's. A GitLab merge
   request shows its description only, as in the pane.
+- **A PR's head and its text** (invariants 426, 479): under the title, the author's picture and name, then the branch in
+  monospace, which a press copies. The description, the conversation, reviews and pending comments share one reading
+  style (RichText's `reading` with `text().reading`): softened text, sections apart, bullets one can see, inline code
+  without a box.
+- **A PR page fills in what its reads already carry** (`tests/pr-view-facts-known.test.ts`). How many approvals a PR
+  still needs (`approvalsLeft`) is the strictest of GitHub's branch protection rule and its rulesets, which don't include
+  each other, less the approvals of people who can write. The people asked are named as enough ("you or Dana") only when
+  they are: with code owners required, or fewer people asked than approvals needed, the line says who was asked ("2
+  approvals needed, asked Dana"). With no number from the forge (GitLab's list has none), or enough approvals and a
+  review still required, the line stays "Review required from you and Dana". A linked Linear issue no workspace holds
+  takes its title from Linear's own comment on the PR (`linkbacksOf`: only Linear's app is believed; on a public
+  repository that comment has no title), else from the developer's kept Linear queue, at the same Linear address. Both
+  ride the page's own request, at the same cost (1 point; a list of 20 PRs costs the same too), and nothing new is read.
 - **A PR's text links what it names** (invariant 1447, `server/pr-text-links.ts`). In a PR's title, description and
   conversation, in the pane, the sheet and the hover preview, a bare `#12` is that repository's PR or issue, tracked or not
   (on GitLab `!12` is the merge request and `#12` the issue), and `ACME-12` opens its Linear issue when a linked item gives
@@ -1043,6 +1059,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   and when its read finds no PR the worker reads the issue (`issue` on the detail, one more point), the preview shows its title and words, and a press opens
   it on GitHub. A press made before that read opens the page as for any PR, and the page then shows the issue the same way with Open on GitHub (never a second window after the press: a popup blocker would swallow it). A six-digit `#112233` is a colour, unless the PR's own number is as long. These
   links wear the accent over a faint underline (`look`). A reply just sent links its refs on the next read. Review scene: `--only prs-text-links`.
+  In the title a link keeps the title's colour over a quiet underline, and takes the link look on hover and focus.
 - **PR links: a preview on hover, the page on a press** (invariants 461, 462; `shared/pr-link.ts`, `client/pr-link.tsx`, `client/pr-link-seam.tsx`).
   Every PR link in Follow-up goes through one wrapper: RichText's links (a PR URL, `owner/repo#N`, a tracked "#N"),
   Needs you's icon link and Open #N, a row's PR chip, a brief's links and Open PR, a workspace's PR resource lines and
@@ -1110,6 +1127,24 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   is pressed again (`landOn`). On a phone (no DOM to mark) the Pull requests pane scrolls the comment's block under its held line, both measured in the window (`RevealContext`, `scrollToView`, the same measure as the section jumps), and the card wears the accent outline; the labelled quote stays the fallback where no pane scroller is given (the workspace PR sheet, a link preview). A quote no longer in the description says so in a toast. Deleting a Pending comment (the card's trash) shows a toast whose **Undo** puts it back with its quote and context or its image and box, and its words, in its place (`restoreAct`). Esc in the composer closes it and keeps the words as a draft for that quote: selecting the same text again brings them back (`composeKey`, per PR and quote); Cancel clears them. Agents: `pr_review` (planned;
   its plan shows the exact review body, each thread's file and body (`threads`) and any refusal; an agent's quote must be in the description as written; refused where Review comments is Fix only or Off,
   like `pr_reply`), and `pr_detail` returns `review`. Image files in Files come later (the design's part 3).
+- **A review held for Undo** (invariant 1442, `a-held-review-goes-once`; `server/held-reviews.ts`). GitHub can't take a
+  review back, so op `hold` leaves it with the worker for `UNDO_MS` (8 s) and `undo` until then means it never went.
+  Closing the app, leaving the page or a plugin reload changes nothing: `pr-review-held.json` keeps it, and the next
+  worker sends it or keeps waiting what was left. Holding asks GitHub nothing. When it goes, it goes by the same path as
+  Submit, with one difference: **any** verdict, Comment too, is only for the commit seen (`head`); a push since sends
+  nothing. A review that didn't go (a push, GitHub's no, a closed PR) is `returned` with why, and its words are still the
+  PR's unsent review, which it never stopped being. When nobody knows whether GitHub took it (the worker was
+  killed, the connection broke, GitHub ran out of time), it stays `sending` for `LANDING_MS` (12 s: GitHub works on a
+  request for up to 10), then the worker looks for it there, and again (5 s, 30 s, 2 min, then every 10 min) until GitHub
+  answers. A reply on a thread is a review of the developer's too (COMMENTED, no words), so the newest one proves nothing:
+  `foundAmong` wants this very review, newer than what was there before, with its verdict (or dismissed), its words and its
+  commit, or in its own pending review. What it compares with (`before`, `since`, a hash of the `words`, `review`) is on
+  disk before the first write. Found: sent. Not found and nothing newer of theirs: not sent. Not found but something newer:
+  back with "it isn't clear whether this one arrived", its words kept. A worker that finds one cut off by the last worker
+  looks in the same read it sends from, and keeps the first try's `before`. GitHub's typed no (`UNPROCESSABLE`,
+  `FORBIDDEN`) needs no looking. One goes at a time. While one waits, a new verdict replaces it and every other change to that
+  review is refused; while it goes, everything is, and batch Approve skips the PR ("your review is being sent"). GitHub
+  only: a GitLab review is several writes and can't be looked up as one.
 - **Reviews on a GitLab merge request** (invariants 409, 410, 411; `server/gitlab-review.ts`, loaded on demand like the
   rest of GitLab, invariant 335): the same comments, box, review box and `pr_review`. The pane's one read is the MR, its
   approvals (`user_has_approved`), the developer's draft notes, and GitLab's version and user

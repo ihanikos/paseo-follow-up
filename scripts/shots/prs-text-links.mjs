@@ -1,6 +1,7 @@
 // --only prs-text-links: a pull request's words link what they name (invariant 1447): "#12", an issue's number, another
 // repository's PR and an issue key, in the title, the description and a comment; never in code. Then a hover on a PR and
-// on an issue. `--prs-text-links-before` shoots the same states and checks nothing (main's renders).
+// on an issue. `--prs-text-links-before` shoots the same states and checks nothing (main's renders); `--prs-text-links-title` shoots only the title's link and 2560 dark; `--prs-text-links-facts` only the facts column: how
+// many approvals it needs, and the linked issue's title from Linear's own comment.
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
 
@@ -31,13 +32,21 @@ const ISSUE = { title: "Failed webhooks are never sent again", url: "https://git
 
 async function textLinkShots({ shoot: shootAny, call }) {
   const { DESKTOP, PHONE, PRS_FIXTURE, argv, fail, openHome, out, scrollsSideways } = kit;
-  const before = argv.includes("--prs-text-links-before");
+  const before = argv.includes("--prs-text-links-before"), titleOnly = argv.includes("--prs-text-links-title"), factsOnly = argv.includes("--prs-text-links-facts");
   const shoot = (name, vp, theme, drive) => shootAny(name, vp, theme, async page => { page.keepPointer = true; await drive(page); }, { init: () => { try { localStorage.setItem("@paseo:plugin-execution-approval-bypass", "true"); } catch { /* none */ } } });
   const url = (params = {}) => `${kit.ORIGIN.replace(/\/$/, "")}/h/${kit.SERVER_ID}/plugin/follow-up/surface/prs?${new URLSearchParams({ ...Object.fromEntries(Object.entries(params).map(([k, v]) => [`param.${k}`, v])), "param.n": String(Date.now()) })}`;
   let N = 0;
-  PRS_FIXTURE.edit = open => { const p = open.find(x => x.title === OLD); if (p) { p.title = TITLE; N = p.number; } };
+  PRS_FIXTURE.edit = open => { const p = open.find(x => x.title === OLD); if (p) {
+    p.title = TITLE; N = p.number;
+    if (!factsOnly) return;
+    // One approval is enough of the two people asked, and its branch names an issue no workspace has linked.
+    p.headRefName = "dana/app-163-retry-limits"; p.baseRef = { refUpdateRule: { requiredApprovingReviewCount: 1, requiresCodeOwnerReviews: false }, rules: { nodes: [] } };
+    p.reviewRequests.nodes.push({ requestedReviewer: { __typename: "User", login: "rin-q", name: "Rin Quill" } });
+  } };
   await call("follow.pr-inbox", { fresh: true, wait: true });
-  PRS_FIXTURE.words = { number: N, body: BODY, issue: { number: 2188, ...ISSUE },
+  PRS_FIXTURE.words = { number: N, body: BODY,
+    linkbacks: [{ author: { __typename: "Bot", login: "linear-code" }, body: '<!-- linear-linkback -->\n<p><a href="https://linear.app/example/issue/APP-163/limit-retries">APP-163 Limit retries per endpoint</a></p>' }],
+    issue: { number: 2188, ...ISSUE },
     threads: [{ id: "PRRT_w1", path: "src/webhooks/retry.ts", line: 12, isResolved: false, isOutdated: false, viewerCanReply: true, viewerCanResolve: true, viewerCanUnresolve: true,
       comments: [{ id: "cw1", body: "Same backoff as #2201? If so, APP-163 can share it.", createdAt: new Date(Date.now() - 3600_000).toISOString(), url: `https://github.com/example/app/pull/${N}#discussion_w1`, author: { login: "rin-q", name: "Rin Quill" } }] }] };
   const view = await call("follow.pr-inbox", { fresh: true, wait: true });
@@ -52,7 +61,18 @@ async function textLinkShots({ shoot: shootAny, call }) {
   const gh = "https://github.com/example/app/pull/";
   const want = { ...Object.fromEntries(["#2205", "#2188", "#2201"].map(w => [w, gh + w.slice(1)])), "example/web#334": "https://github.com/example/web/pull/334" };
   const SIZES = [["1440", DESKTOP], ["2560", { width: 2560, height: 1300 }], ["phone", PHONE]];
-  for (const [size, theme] of [["1440", "light"], ["1440", "dark"], ["2560", "light"], ["phone", "light"], ["phone", "dark"]]) {
+  if (factsOnly) {
+    for (const [size, theme] of [["2560", "dark"], ["2560", "light"], ["1440", "light"], ["phone", "light"]]) {
+      const vp = SIZES.find(s => s[0] === size)[1], shot = `prs-text-links-facts-${size}-${theme}`;
+      await shoot(shot, vp, theme, async page => {
+        await open(page, vp); await page.mouse.move(2, 2);
+        const text = await page.locator("body").innerText();
+        results.push({ shot, overflow: await scrollsSideways(page), ok: before || text.includes("1 approval needed: you or Rin") && text.includes("APP-163") && (size === "phone" || text.includes("Limit retries per endpoint")) });
+      });
+    }
+    return done();
+  }
+  for (const [size, theme] of titleOnly ? [["2560", "dark"]] : [["2560", "light"], ["2560", "dark"], ["1440", "light"], ["1440", "dark"], ["phone", "light"], ["phone", "dark"]]) {
     const vp = SIZES.find(s => s[0] === size)[1]; const shot = `prs-text-links-${size}-${theme}`;
     await shoot(shot, vp, theme, async page => {
       await open(page, vp); await page.mouse.move(2, 2);
@@ -62,8 +82,21 @@ async function textLinkShots({ shoot: shootAny, call }) {
         && keys.length >= 4 && keys.every(l => /^https:\/\/linear\.app\/[^/]+\/issue\/APP-/.test(l[1])) && !words.includes("ZED-9") && !words.includes("#112233") && words.filter(w => w === "#2205").length === 1 });
     });
   }
+  // The title's key wears the title's colour until the pointer is on it, then the link look of the text below.
+  if (!before) for (const [size, vp, theme] of [["2560", SIZES[1][1], "dark"], ["1440", DESKTOP, "light"]]) {
+    const shot = `prs-text-links-title-hover-${size}-${theme}`;
+    await shoot(shot, vp, theme, async page => {
+      await open(page, vp); await page.mouse.move(2, 2);
+      const colour = l => l.evaluate(el => getComputedStyle(el).color);
+      const [title, inText] = ["APP-142", "#2205"].map(w => pane(page).locator("a", { hasText: w }).first());
+      const rest = await colour(title), link = await colour(inText);
+      await title.hover(); await page.waitForTimeout(400);
+      const hovered = await colour(title);
+      results.push({ shot, rest, hovered, link, ok: rest !== link && hovered === link });
+    });
+  }
   // Resting on a PR's number and on an issue's: the preview reads it then, and only then.
-  if (!before) for (const [what, word, said] of [["pr", "#2205", "Cache the plan lookup per request"], ["issue", "#2188", ISSUE.title]]) {
+  if (!before && !titleOnly) for (const [what, word, said] of [["pr", "#2205", "Cache the plan lookup per request"], ["issue", "#2188", ISSUE.title]]) {
     const shot = `prs-text-links-hover-${what}-1440-light`;
     await shoot(shot, SIZES[0][1], "light", async page => {
       await open(page, SIZES[0][1]);
@@ -75,7 +108,7 @@ async function textLinkShots({ shoot: shootAny, call }) {
     });
   }
   // An issue's number pressed before anything read it: our page shows the issue and a way to GitHub, and opens no window.
-  if (!before) for (const [size, vp] of [SIZES[0], SIZES[2]]) {
+  if (!before && !titleOnly) for (const [size, vp] of [SIZES[0], SIZES[2]]) {
     const shot = `prs-text-links-issue-${size}-light`;
     await shoot(shot, vp, "light", async page => {
       await open(page, vp);
@@ -87,8 +120,11 @@ async function textLinkShots({ shoot: shootAny, call }) {
       results.push({ shot, text: text.slice(0, 300), overflow: await scrollsSideways(page), ok: text.includes(ISSUE.title) && text.includes("Open on GitHub") && text.includes("Seen on three endpoints") && !/Conversation/i.test(text) && page.context().pages().length === windows });
     });
   }
-  PRS_FIXTURE.edit = null; PRS_FIXTURE.words = null;
-  await fs.writeFile(join(out, "prs-text-links.json"), JSON.stringify(results, null, 2));
-  const bad = results.filter(r => !r.ok || r.overflow);
-  if (bad.length) fail(`prs-text-links: ${JSON.stringify(bad)}`);
+  return done();
+  async function done() {
+    PRS_FIXTURE.edit = null; PRS_FIXTURE.words = null;
+    await fs.writeFile(join(out, "prs-text-links.json"), JSON.stringify(results, null, 2));
+    const bad = results.filter(r => !r.ok || r.overflow);
+    if (bad.length) fail(`prs-text-links: ${JSON.stringify(bad)}`);
+  }
 }

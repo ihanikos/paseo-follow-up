@@ -80,6 +80,19 @@ export function contrast(a: string, b: string): number | null {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+/**
+ * The foreground with `share` of `color` in it: a quieter tone of the theme for text one reads (invariant 479). The
+ * share backs off until it reads at 7:1 on the page ground; a colour it can't read leaves the foreground.
+ */
+export function quiet(color: string, c: Colors, share: number): string {
+  const a = channels(color), b = channels(c.foreground);
+  if (a && b) for (; share > 0.05; share -= 0.1) {
+    const mix = `rgb(${a.map((v, i) => Math.round(v * share + b[i]! * (1 - share))).join(", ")})`;
+    if (contrast(mix, c.surface0)! >= 7) return mix;
+  }
+  return c.foreground;
+}
+
 /** Text that reads on a filled color (a numbered box's badge): near-black on a light fill, white on a dark one. */
 export function inkOn(color: string): string {
   const rgb = channels(color); if (!rgb) return "#1b1b1b";

@@ -3,9 +3,10 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { WriteBehind } from "./write-behind";
-import { compactionOnly } from "./inbox-classifier";
+import { agentDid, compactionOnly } from "./inbox-classifier";
+import { compactionFailed } from "../shared/full-conversation";
 import { CONTEXT_ANSWER_MAX, CONTEXT_KEEP_MS, CONTEXT_MAX, CONTEXT_VERSION, contextFileSchema, plainAnswer, pruneContext, sameCard, type ContextFile, type ContextRequest, type ContextTarget, type ContextVia, type SentNote } from "../shared/catch-up";
-import { capturedAnswer, capturedChatAnswer, plainQuestion, developerWrote, migrateContext, newQuestionId } from "../shared/your-questions";
+import { capturedAnswer, capturedChatAnswer, plainQuestion, questionAt, developerWrote, migrateContext, newQuestionId } from "../shared/your-questions";
 
 export const CONTEXT_FILE = "context.json";
 
@@ -62,6 +63,12 @@ export function questionRecipient(workspaces: readonly TrackedLite[], input: { w
   if (!w?.mainAgentId) return { error: "Follow-up doesn't track this workspace, so no agent can answer in Your questions. Open its chat to ask there." };
   if (caller && caller === w.mainAgentId) return { error: "You can't ask yourself; explain it in your reply." };
   return { agentId: w.mainAgentId, workspaceId: w.id };
+}
+
+/** Whether these items hold the question's message with something the agent did after it. */
+function workedOn(items: readonly unknown[] | null, id: string): boolean {
+  const at = items ? questionAt(items, id) : -1;
+  return at >= 0 && items!.slice(at + 1).some(agentDid);
 }
 
 /**
@@ -227,12 +234,21 @@ export class ContextRequests {
    * `chat`. Turn-end capture: `items` are the turn's timeline items the worker already read for this turn end
    * (a-turn-s-timeline-is-read-once; any provider, no hook), and the agent's last message after the question is
    * stored as its answer, "from its chat". Without items (the turn couldn't be read) it stays `chat` with no answer:
-   * Open chat. Delivery, not the turn's start, is the test, so a prompt steered into a turn already running counts,
-   * and nothing in memory is lost on a restart. No reads of its own.
+   * Open chat. No reads of its own.
+   *
+   * a-turn-answers-only-what-it-had: a turn that began (`startedAt`) before the question left for the agent is its
+   * answer only when the items show the question in it and the agent did something after it. Otherwise the question
+   * waits for the next turn's end. `startedAt` null (not known, after a restart) or a turn that couldn't be read (null or
+   * no items): delivery alone is the test, as a question nobody closes is worse than one without its text. A question
+   * asked in the agent's own chat was typed in this very turn.
+   *
+   * `turn` as a function reads the turn's items, and is called only when such a question may have joined this turn.
    */
-  async turnEnded(agentId: string, items: readonly unknown[] | null = null): Promise<void> {
-    // a-compaction-is-not-a-finish: a turn that only compacted answered nothing; the question waits for the next turn.
-    if (items && compactionOnly(items)) return;
+  async turnEnded(agentId: string, turn: readonly unknown[] | null | (() => Promise<readonly unknown[] | null>) = null, startedAt: number | null = null): Promise<void> {
+    const mayHaveJoined = (r: ContextRequest) => r.via !== "chat" && startedAt !== null && startedAt < Date.parse(r.deliveredAt!);
+    const items = typeof turn !== "function" ? turn : (await this.owedBy(agentId)).some(mayHaveJoined) ? await turn().catch(() => null) : null;
+    // a-compaction-is-not-a-finish: a turn that only compacted, or tried to, answered nothing.
+    if (items && (compactionOnly(items) || compactionFailed(items))) return;
     // The developer wrote in this chat again: a chat question's answer settled before this turn was read there (D3).
     const before = this.lastTurnEnd.get(agentId);
     this.lastTurnEnd.set(agentId, this.now());
@@ -240,11 +256,16 @@ export class ContextRequests {
       const read = (await this.list()).filter(r => r.via === "chat" && r.askedOf === agentId && r.state !== "asking" && !r.readAt && r.settledAt && Date.parse(r.settledAt) <= before);
       for (const r of read) await this.read(r.id);
     }
-    const owed = (await this.list()).filter(r => r.state === "asking" && r.askedOf === agentId && r.deliveredAt && Date.parse(r.deliveredAt) <= this.now());
-    for (const r of owed) {
+    for (const r of await this.owedBy(agentId)) {
+      if (items?.length && mayHaveJoined(r) && !workedOn(items, r.id)) continue;
       const answer = r.via === "chat" ? capturedChatAnswer(items) : capturedAnswer(items, r.id);
       await this.update(r.id, x => x.state !== "asking" ? x : { ...x, state: "chat", answer, settledAt: new Date(this.now()).toISOString() });
     }
+  }
+
+  /** The questions that reached this agent and are still open. */
+  private async owedBy(agentId: string): Promise<ContextRequest[]> {
+    return (await this.list()).filter(r => r.state === "asking" && r.askedOf === agentId && r.deliveredAt && Date.parse(r.deliveredAt) <= this.now());
   }
 
   /**

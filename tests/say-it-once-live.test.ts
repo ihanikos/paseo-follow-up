@@ -64,8 +64,13 @@ test("message-rows-say-it-once: rows the agent is already on say Sent; the strip
   assert.equal(heldStrip(queued, clock)?.what, "2 repairs");
   assert.deepEqual(repairRows(queued, 20, clock).open.map(r => r.text), ["Queued", "Sent", "Sent"]);
   assert.equal(check("message-rows-say-it-once").check(queued, clock), null);
+  // An idle agent may be waiting for its checks: the hold and its words stay (a-changed-review-updates-never-cancels).
+  const waiting = { ...w, runtimeBusy: false };
+  assert.equal(messageStrip(waiting, clock)?.reason, ALREADY_ON_IT);
+  assert.deepEqual(repairRows(waiting, 20, clock).open.map(r => r.text), ["Sent", "Sent"]);
+  assert.equal(check("message-rows-say-it-once").check(waiting, clock), null);
   // Once the agent's work ends the hold lifts: no strip and no Sent rows.
-  const idle = { ...w, runtimeBusy: false };
+  const idle = { ...waiting, batches: w.batches.map(b => ({ ...b, workSeen: true })) };
   assert.equal(messageStrip(idle, clock), null);
   assert.deepEqual(repairRows(idle, 20, clock).open, []);
 });

@@ -372,10 +372,12 @@ export const batchSchema = lazySchema(() => z.object({
   holdEnded: z.array(z.object({ key: z.string().max(500), at: z.string(), why: z.string().max(500) })).optional(),
   /**
    * The agent acknowledged it in_progress: it (or its own subagent) is already working on it. Settled completed, not a
-   * failure; its unchanged conditions are not sent again while that work runs (inProgressHolds, shared/send-decision.ts),
-   * only once the workspace is quiet or the condition changes (invariant a-changed-review-updates-never-cancels).
+   * failure; its unchanged conditions are not sent again until that work ends or the condition changes
+   * (inProgressHolds, shared/send-decision.ts; invariant a-changed-review-updates-never-cancels).
    */
   inProgress: z.boolean().optional(),
+  /** After the in-progress answer, background work ran (noteWorkSeen) or the agent's wait for the PR's checks ended (waitEnded): once the workspace is quiet, the answer holds nothing. */
+  workSeen: z.boolean().optional(),
   /**
    * A sent batch whose conditions moved on after it went out: `changed` (the same task, new content on GitHub, which the
    * next message carries), `gone` (nothing it asked for still applies), `retried` (the developer sent it again) or

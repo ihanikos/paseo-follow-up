@@ -1,0 +1,1 @@
+- Pull requests: the page says how many approvals are still needed and from whom ("1 approval needed: you or Dana"), and a linked Linear issue shows its title.

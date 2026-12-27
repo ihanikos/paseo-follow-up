@@ -6,6 +6,7 @@ import type { MessageQueue, Resolution } from "./message-queue";
 import type { State, Workspace } from "../shared/model";
 import { routedVerdictText, toldState } from "../shared/coordination";
 import { repairAgentOf } from "../shared/owner-repairs";
+import { queueTask } from "../shared/send-decision";
 import { queueRepairer } from "./tasks";
 import { writeFileAtomic } from "./atomic-write";
 import { rollupReceipt, type RollupReceipt } from "../shared/turn-checks.mjs";
@@ -48,6 +49,8 @@ export class CheckWatches {
     /** When the PR's newest read that worked was asked, from the same reads; null: none yet. */
     readAt?: (prKey: string) => number | null;
     agent: (agentId: string) => Promise<WatchAgent>;
+    /** A wait is over, whether or not a message says so: what an in-progress answer waited for (Engine.waitEnded). */
+    ended?: (watch: CheckWatch) => Promise<void>;
     now?: () => number;
   }) {
     this.persist = new WriteBehind({ path: join(directory, WATCH_FILE), encode: v => JSON.stringify(v) });
@@ -175,11 +178,12 @@ export class CheckWatches {
     }
     // A wait that began or was cancelled while a message was being queued stays as that call left it.
     if (changed.size) this.save((await this.load()).flatMap(w => changed.has(w) ? changed.get(w) ?? [] : [w]));
+    for (const [watch, next] of changed) if (!next) await this.deps.ended?.(watch);
   }
   private async deliver(watch: CheckWatch, verdict: Verdict, w: Workspace | undefined): Promise<void> {
-    // A PR's own agent never gets the repair of a stuck queue (shared/owner-repairs.ts), so one it has says nothing of it.
+    // Another repair the PR's own agent has says nothing of a stuck queue.
     const stuck = verdict.kind === "queue-stuck";
-    if ((verdict.kind === "failed" || stuck) && w && coveredByRepair(stuck ? { ...w, ownerRepairs: undefined } : w, watch.agentId, watch.prKey, watch.createdAt)) { this.fired.push({ watch, verdict, sent: false, why: "repair" }); return; }
+    if ((verdict.kind === "failed" || stuck) && w && coveredByRepair(stuck ? { ...w, ownerRepairs: w.ownerRepairs?.filter(r => r.tasks.some(queueTask)) } : w, watch.agentId, watch.prKey, watch.createdAt)) { this.fired.push({ watch, verdict, sent: false, why: "repair" }); return; }
     if (!w || w.archived) { this.fired.push({ watch, verdict, sent: false, why: "workspace archived" }); return; }
     // Archived: the watch ends with nothing sent. Unknown keeps the message; the channel checks again when it goes.
     const agent = await this.deps.agent(watch.agentId).catch(() => null);
