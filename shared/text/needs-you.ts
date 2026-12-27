@@ -3,6 +3,10 @@ import { texts } from "./define";
 
 export default texts(() => ({
   needsYou: {
+    startIt: ["Start it",
+      "The button that sends an answer on a question card, while the picked option starts work: the press starts it at once. Takes the place of Send to agent."],
+    startItLabel: ["Start it: your {{question}} answer",
+      "Accessible name of Start it on a question card. {{question}}: the question's number, like Q4."],
     itemReply: {
       reply: ["Reply",
         "Reply on a Needs-you row or a shown card (Home, the panel, the sidebar, the phone). Quiet link; opens the reply field under the row."],

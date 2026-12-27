@@ -3,7 +3,7 @@ import { prState } from "./finished";
 import { checksState } from "./pr-status";
 import { searchRows } from "./search";
 import { sendingOf, type Sending } from "./sending";
-import { ANSWER_PREFIX, OTHER_LABEL, parseAnswerMessage, parseAnswersMessage } from "./questions";
+import { ANSWER_PREFIX, PRESS_LINE, OTHER_LABEL, parseAnswerMessage, parseAnswersMessage } from "./questions";
 import { onBehalfOf } from "./actor";
 import { ENVELOPE_SEPARATOR, envelopeParts } from "./queue";
 import { z } from "zod";
@@ -508,15 +508,18 @@ function answeredDecisions(text: string): AnsweredDecision[] | null {
   const parts = envelopeParts(text);
   if (!parts[0]?.trim().startsWith(ANSWER_PREFIX)) return null;
   const decisions: AnsweredDecision[] = [];
+  let pressed = false;
   for (const p of parts) {
     if (!p.trim().startsWith(ANSWER_PREFIX)) break;
     if (onBehalfOf(p)) return decisions;
+    // a-press-runs-its-plan: that press started its own plan, or approved it by its id. It never approves another start.
+    if (p.split("\n").some(l => l.startsWith(PRESS_LINE))) { pressed = true; if (p.includes(ENVELOPE_SEPARATOR)) break; continue; }
     const several = parseAnswersMessage(p);
     const one = several ? null : parseAnswerMessage(p);
     decisions.push(...several?.answers ?? (one ? [{ question: one.title, choice: one.choice, label: one.label, words: one.words }] : []));
     if (p.includes(ENVELOPE_SEPARATOR)) break;
   }
-  return decisions.length ? decisions : null;
+  return decisions.length || pressed ? decisions : null;
 }
 
 /** "Something else" in the developer's own words, or null for any other pick. */

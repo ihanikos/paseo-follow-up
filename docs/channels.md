@@ -401,6 +401,24 @@ Agents don't post their decisions on a line. The Assistant gets them and puts th
   question isn't tried again on the line, and stays in Needs you.
 - **Off is zero work.** Without a decision for a line the module is never loaded.
 
+A decision whose options start work (`a-press-runs-its-plan`, [ai-roles.md](ai-roles.md)) says what each one starts, in the
+worker's words (`startUnder`), on the lines below that option, or below the Assistant's own message (`startLines`). Its button is short
+("A. Start 1 workspace", `startButton`), because the whole line with the issues is in the message. A press here is the same
+press as the app's. One that couldn't be recorded says so, and never "Already answered".
+
+- **It starts at most what its message showed.** Each entry of `decisions.json` keeps, per option, which plans the
+  message showed (`starts`, their short ids), and `developerAnswer` checks them in the write that records the answer.
+  Fewer by now is fine. A plan the message didn't show, one that came back under a new id included, refuses the press
+  or the typed letter: nothing starts, the chat says so, the card goes out again once as it is now, in the same chat
+  and thread, and the old message ends with "This card has changed since, so nothing starts from here. It was sent
+  again as it is now." If it can't go out, the old message stays and the next press tries again. An entry from before
+  `starts` was kept counts only while the option's line is the same.
+- **A card that comes back** (its start in chat failed or was refused, [ai-roles.md](ai-roles.md)) goes out again where
+  its last message is, on Slack or Telegram, in that chat and thread (`lastOf`, `relayAgain` in `index.server.ts`),
+  whatever that line's `questions` setting says. One that never went to a line stays in Paseo.
+- **On a card that was sent again only its buttons count** in a Slack thread, and a bare letter on Telegram doesn't: the
+  letter may be for the older message.
+
 The Assistant's message with its buttons (`buttons-under-the-assistants-message`, `ChannelDecisions.put` in
 `server/telegram-decisions.ts`), the same on Slack and Telegram:
 
