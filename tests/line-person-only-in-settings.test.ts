@@ -2,11 +2,12 @@
 // tools can't set it, and no answer to an agent has the one-time code or the link with it. Every name, id and code is invented.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AgentActions, type AgentActionDeps } from "../server/agent-actions";
 import { actionTools } from "../server/mcp.mjs";
 import { TelegramChannel } from "../server/telegram";
+import { personFor } from "../server/telegram-people";
 import { slackActRpc, telegramActRpc } from "../shared/contracts";
 import { fakeTelegram } from "./support/fake-telegram";
 import { tempDir } from "./support/store-temp-dir";
@@ -60,6 +61,18 @@ test("no agent's call sets whom a line answers: refused at the dry run, and not 
   assert.deepEqual(offered("slack_act")[3].action!.enum, ["connect", "name", "disconnect"]); assert.ok(!("user" in offered("slack_act")[3]));
   // Settings' own calls keep them.
   assert.ok(telegramActRpc.input.parse({ action: "pair" })); assert.ok(slackActRpc.input.parse({ action: "code" })); assert.ok(slackActRpc.input.parse({ action: "user", user: "U0DANA" }));
+});
+
+test("no text sends an agent to an action that is gone: with nobody paired, telegram_send says where the developer pairs", async () => {
+  assert.throws(() => personFor(undefined, []), /Settings → Connections → Telegram/);
+  const gone = /telegram_act[\s`\\"'{:(]*(?:action[\s`\\"':]*)?pair\b|slack_act[\s`\\"'{:(]*(?:action[\s`\\"':]*)?(?:user|code)\b/;
+  for (const old of ['telegram_act { action: \\"pair\\" } makes a code', "`slack_act` `code`", "slack_act { action: \"user\" }"]) assert.match(old, gone);
+  assert.doesNotMatch("telegram_act { action: \"unpair\" }", gone);
+  const root = join(import.meta.dirname, ".."), files = ["index.server.ts"];
+  for (const dir of ["server", "shared", "skills", "docs"]) for (const f of await readdir(join(root, dir), { recursive: true })) if (/\.(ts|tsx|mjs|md)$/.test(f)) files.push(join(dir, f));
+  assert.ok(files.length > 200, "the scan finds the sources");
+  const named = (await Promise.all(files.map(async f => gone.test(await readFile(join(root, f), "utf8")) ? f : null))).filter(Boolean);
+  assert.deepEqual(named, []);
 });
 
 test("a bot an agent connected has its first code open in Settings; with somebody paired, none opens by itself", async t => {
