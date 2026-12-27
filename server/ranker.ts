@@ -6,7 +6,8 @@ import { z } from "zod";
 import { mkdir } from "node:fs/promises";
 import { atomic } from "./overseer";
 import { heldLine, type HeldWords } from "../shared/held";
-import { askAgainAt, claudeArgs, claudeRunner, type AiJobs, type RunInput } from "./ai-jobs";
+import { askAgainAt, claudeArgs, claudeRunner, heldBy, HeldError, type AiJobs, type RunInput } from "./ai-jobs";
+import { isBackground, type UsageTrigger } from "../shared/usage-record";
 import { NoSourceError, sourceDirectory, type SourceDirectory } from "./source-tools";
 import { chatJsonMessages, chatSearchArgs, parseEvents, parseMail, rangeArgs, type ChatQuery } from "../shared/brief-sources";
 import {
@@ -60,7 +61,8 @@ export type RankSources = {
   /** Open review requests (invariant 373: the Pull requests page's search, shared). `fresh`: Retry's read. */
   github(o?: { fresh?: boolean }): Promise<RankReview[]>;
   /** The CPO's plan, read once a day at most (the caller caches). Null when there's no plan to read. */
-  planning(url: string): Promise<RankPlanning | null>;
+  /** One model read of the plan, for whoever asked (`by`, the background by default). Only the ranker's `plan` calls it. */
+  planning(url: string, by?: UsageTrigger): Promise<RankPlanning | null>;
 };
 
 
@@ -123,6 +125,17 @@ export const planArgs = (input: RunInput) => {
   base[base.indexOf("--max-turns") + 1] = "4";
   return base;
 };
+
+/**
+ * What a background plan read needs left of the hour (one-plan-read-at-a-time), so that the ranking after it can still
+ * start: a job starts while the hour is under MODEL_CEILING, and a read (~55,000 tokens) then ends at ~90,000 at most.
+ * It isn't room for both in full. A ranking can cost as much as the read, so the two together can pass the hour's
+ * 120,000, and what comes after them waits for the next hour. Room for both (~110,000) would mean an almost empty hour,
+ * and the plan might never be read.
+ */
+export const PLAN_KEEPS = { tokens: 85_000, calls: 3 } as const;
+/** A plan read that never reached the model (Follow-up stopping, Claude Code's guard not proven): it cost nothing, so it isn't a try. */
+export class PlanNotReadError extends Error {}
 
 /** The Artifact tool needs CLAUDE_CODE_ARTIFACT=1, and Claude Code drops it when nonessential traffic is off. */
 export const PLAN_ENV = { CLAUDE_CODE_ARTIFACT: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "" };
@@ -190,12 +203,12 @@ export function liveRankSources(jobs: AiJobs, opts: { /** The source directory (
       if (!opts.reviews) throw new SourceOffError("GitHub");
       return opts.reviews(o);
     },
-    async planning(url) {
+    async planning(url, by = "background") {
       const model = (await opts.model?.()) ?? "sonnet";
-      const r = await jobs.run({ name: "rank-plan", outside: true, prompt: `Read this artifact with the Artifact tool (action "read"): ${url}\nThen reply with the JSON object.`, system: PLAN_SYSTEM, schema: planReplySchema, model,
+      const r = await jobs.run({ name: "rank-plan", trigger: by, keep: PLAN_KEEPS, outside: true, prompt: `Read this artifact with the Artifact tool (action "read"): ${url}\nThen reply with the JSON object.`, system: PLAN_SYSTEM, schema: planReplySchema, model,
         // Always Claude: the Artifact tool is Claude Code's.
         provider: "claude", runner: claudeRunner(opts.claude ?? "claude", planArgs, PLAN_ENV, ARTIFACT_READ), timeoutMs: 180_000, maxOutputChars: 20_000 });
-      if (!r.ok) throw new Error(r.error);
+      if (!r.ok) throw heldBy(r) ?? (r.reason === "stopped" || r.reason === "unguarded" ? new PlanNotReadError(r.error) : new Error(r.error));
       // A plan with nothing in it is a failed read (the model sometimes answers before reading), not an empty week.
       if (!r.value.items.length) throw new Error("The plan came back empty.");
       return { title: r.value.title, url, items: r.value.items.map(i => ({ level: i.level, title: i.title, keys: i.keys.filter(k => /^[A-Z][A-Z0-9]+-\d+$/.test(k)) })) };
@@ -223,6 +236,8 @@ export const rankerStateSchema = z.object({
   /** Each failed source's one-line error from the last run (Settings -> Connections shows it under the source). */
   errors: z.record(z.string(), z.string()).default({}),
   planning: z.object({ url: z.string(), at: z.string(), value: z.object({ title: z.string().nullable(), url: z.string().nullable(), items: z.array(z.object({ level: z.string(), title: z.string(), keys: z.array(z.string()) })) }) }).nullable(),
+  /** The last plan read that failed or came back empty: the background waits PLAN_AGAIN_MS before it reads that link again. */
+  planTried: z.object({ url: z.string(), at: z.string(), why: z.string() }).nullable().default(null),
   /**
    * The calendar this run read, kept for the daily brief's day line (the-brief-has-one-timer: the brief never reads a
    * calendar of its own). `day` is the developer's date it was read on; another day's events aren't today's.
@@ -230,7 +245,7 @@ export const rankerStateSchema = z.object({
   calendar: z.object({ day: z.string(), at: z.string(), events: z.array(z.object({ title: z.string(), start: z.string().nullable(), end: z.string().nullable().optional(), url: z.string().nullable(), guests: z.number().nullable().optional() })) }).nullable().default(null),
 });
 export type RankerState = z.infer<typeof rankerStateSchema>;
-const EMPTY: RankerState = { version: 1, lastHash: null, lastRunAt: null, lastModelAt: null, day: null, runsToday: 0, health: {}, notStarted: [], last: null, slackSince: null, errors: {}, planning: null, prev: {}, model: null, calendar: null };
+const EMPTY: RankerState = { version: 1, lastHash: null, lastRunAt: null, lastModelAt: null, day: null, runsToday: 0, health: {}, notStarted: [], last: null, slackSince: null, errors: {}, planning: null, planTried: null, prev: {}, model: null, calendar: null };
 
 export type RankTrigger = "schedule" | "manual" | "overseer";
 export type RankResult = {
@@ -262,6 +277,10 @@ export type RankerDeps = {
 };
 
 const PLAN_EVERY_MS = 24 * 3_600_000;
+/** After a plan read that failed or came back empty, the background tries that link again after this: each try costs as much as a read that works. */
+export const PLAN_AGAIN_MS = 4 * 3_600_000;
+/** `by`: who asked. `kept`: a plan read within the day will do. `retry`: read even just after a failed try. */
+type PlanAsk = { by: UsageTrigger; kept: boolean; retry: boolean };
 /** Unchanged inputs keep the last ranking; it is re-stamped before Home's 6-hour freshness runs out. */
 const RESTAMP_MS = 4 * 3_600_000;
 
@@ -280,18 +299,59 @@ export class Ranker {
   private clock(): Promise<Clock> { return this.d.clock?.() ?? Promise.resolve(clockFor(BRIEF_SETTINGS_DEFAULT, null)); }
   private get path() { return join(this.d.directory, "ranker.json"); }
   /**
-   * Read a plan now (Settings -> Connections, `set_brief_plan`'s dry run): one artifact read, kept as the ranker's
-   * plan for the day, so the next ranking doesn't read it again.
+   * The plan at a link, for Settings' title (`set_brief_plan`'s dry run too) and a plan Compass found. A person's press
+   * reads it now; the background takes the day's plan when there is one, and waits after a failed try.
    */
-  async readPlan(url: string): Promise<RankPlanning> {
-    const value = await this.d.sources.planning(url);
-    if (!value) throw new Error("The plan couldn't be read.");
-    await this.saving(async () => {
-      const s = await this.state();
-      await mkdir(this.d.directory, { recursive: true, mode: 0o700 });
-      await atomic(this.path, { ...s, planning: { url, at: new Date(this.now()).toISOString(), value } });
+  async readPlan(url: string, by: UsageTrigger = "background"): Promise<RankPlanning> {
+    const press = !isBackground(by);
+    return this.plan(url, { by, kept: !press, retry: press });
+  }
+  /** The plan reads going on now, by link. */
+  private planReads = new Map<string, Promise<RankPlanning>>();
+  /** Whether to read, join or take what is kept is decided by one caller at a time. */
+  private planTurn = inTurn();
+  /**
+   * The one way to a plan (one-plan-read-at-a-time): a read of the same link going on now is joined, never doubled.
+   * It is kept in ranker.json by the read itself, so a ranking has nothing of the plan to save.
+   */
+  private async plan(url: string, ask: PlanAsk): Promise<RankPlanning> {
+    const got = await this.planTurn(async (): Promise<{ value: RankPlanning } | { read: Promise<RankPlanning>; joined: boolean }> => {
+      const going = this.planReads.get(url);
+      if (going) return { read: going, joined: true };
+      const s = await this.state(), age = (at: string) => this.now() - Date.parse(at);
+      if (ask.kept && s.planning?.url === url && age(s.planning.at) < PLAN_EVERY_MS) return { value: s.planning.value };
+      if (!ask.retry && s.planTried?.url === url && age(s.planTried.at) >= 0 && age(s.planTried.at) < PLAN_AGAIN_MS) throw new Error(s.planTried.why);
+      const read = this.readPlanNow(url, ask.by).finally(() => { this.planReads.delete(url); });
+      this.planReads.set(url, read);
+      return { read, joined: false };
     });
-    return value;
+    if ("value" in got) return got.value;
+    try { return await got.read; }
+    // A press that joined a background read isn't held with it: it reads for itself.
+    catch (e) { if (got.joined && e instanceof HeldError && !isBackground(ask.by)) return this.plan(url, ask); throw e; }
+  }
+  private async readPlanNow(url: string, by: UsageTrigger): Promise<RankPlanning> {
+    const at = new Date(this.now()).toISOString();
+    try {
+      const value = await this.d.sources.planning(url, by);
+      if (!value) throw new Error("The plan couldn't be read.");
+      await this.keepPlan({ url, at, value });
+      return value;
+    } catch (e) {
+      if (!(e instanceof HeldError || e instanceof PlanNotReadError || e instanceof SourceOffError)) await this.keepPlan({ url, at, why: String((e as Error)?.message ?? e).replace(/\s+/g, " ").slice(0, 200) }).catch(() => undefined);
+      throw e;
+    }
+  }
+  /** Keep what a plan read brought, unless a later read's is there already (a slow read of last week's link). */
+  private keepPlan(read: { url: string; at: string } & ({ value: RankPlanning } | { why: string })): Promise<void> {
+    return this.saving(async () => {
+      const s = await this.state(), at = Date.parse(read.at);
+      // A time still to come (the clock was set back) is no later read.
+      const later = (kept: { at: string } | null) => !!kept && Date.parse(kept.at) > at && Date.parse(kept.at) <= this.now();
+      if (later("value" in read ? s.planning : s.planTried)) return;
+      await mkdir(this.d.directory, { recursive: true, mode: 0o700 });
+      await atomic(this.path, { ...s, ...("value" in read ? { planning: read, planTried: s.planTried?.url === read.url ? null : s.planTried } : { planTried: read }) });
+    });
   }
   /** Today's meetings as the last run read them (the daily brief's day line); null: no calendar read today. */
   async calendarToday(now = this.now()): Promise<{ at: string; events: NonNullable<RankerState["calendar"]>["events"] } | null> {
@@ -302,7 +362,7 @@ export class Ranker {
 
   /** New input that should reach today's rank (the morning's Ask items): the next scheduled tick runs once, cadence or not. */
   private dueNow = false;
-  /** ranker.json's writes, one after the other, each on the state it finds (a run's own on its start's, and it is the newest). */
+  /** ranker.json's writes, one after the other, each on the state it finds (a run's own on its start's, and it is the newest; the plan is always the file's). */
   private saving = inTurn();
   /** When a held ranking last asked for room without reading its sources. */
   private askedAt = "";
@@ -363,6 +423,8 @@ export class Ranker {
       try { const v = await fn(); health[source] = "ok"; return v; }
       catch (e) {
         if (e instanceof SourceOffError || e instanceof NoSourceError || isGithubOff(e)) { health[source] = "off"; return fallback; }
+        // The plan waits for room in the hour: nothing is wrong with it (held-is-not-failed), and the ranking goes on.
+        if (source === "planning" && e instanceof HeldError) return fallback;
         const line = String((e as Error)?.message ?? e).replace(/\s+/g, " ").slice(0, 200);
         health[source] = "failed"; errors[source] = line;
         (this.d.log ?? console.warn)(`[follow-up] ranker: ${source} read failed: ${line}`);
@@ -375,7 +437,7 @@ export class Ranker {
     const dayStart = started - (today.hour * 60 + today.minute) * 60_000 - (started % 60_000);
     const calendarDay = { start: new Date(dayStart).toISOString(), end: new Date(dayStart + windows.calendarDays * 86_400_000).toISOString(), timeZone: clock.timeZone };
     // The three outside reads are independent subprocesses (mcpproxy, gh), so they run side by side; the plan is
-    // cached for the day. Workstreams come from Follow-up's in-memory directory, no daemon request.
+    // kept for the day (`plan`). Workstreams come from Follow-up's in-memory directory, no daemon request.
     // The whole chat window every run, so equal inputs hash equal; the read time is kept for the log.
     const slackSince = started;
     // Back to the start of the last workday (a Monday reads Friday's asks), at least the setting, at most a week.
@@ -392,13 +454,12 @@ export class Ranker {
       this.d.sources.mail ? read("mail", () => this.d.sources.mail!(chatSince, started), [] as RankMessage[]) : Promise.resolve([] as RankMessage[]),
     ]);
     const url = await this.d.planningUrl?.().catch(() => null) ?? null;
-    let planning: RankPlanning | null = null; let planCache = s.planning;
+    let planning: RankPlanning | null = null;
     if (!url) health.planning = "off";
-    else if (s.planning && s.planning.url === url && started - Date.parse(s.planning.at) < PLAN_EVERY_MS) { planning = s.planning.value; health.planning = "ok"; }
     else {
-      planning = await read("planning", () => this.d.sources.planning(url), null);
-      if (planning) planCache = { url, at: new Date(started).toISOString(), value: planning };
-      else if (s.planning?.url === url) planning = s.planning.value; // keep yesterday's plan over none
+      const by = trigger === "schedule" ? "schedule" as const : trigger === "manual" ? "developer" as const : "agent" as const;
+      planning = await read("planning", () => this.plan(url, { by, kept: true, retry: trigger === "manual" }), null);
+      if (!planning) { const kept = (await this.state()).planning; if (kept?.url === url) planning = kept.value; } // an earlier plan over none
     }
     // The day line keeps each meeting's end; the ranking reads what it always read, so its input hash doesn't move.
     const withEnds = calendar as (RankEvent & { end?: string | null })[];
@@ -409,7 +470,7 @@ export class Ranker {
     const hash = rankKey(inputs, role);
     const inputsMs = this.now() - started;
     const last = (l: Partial<NonNullable<RankerState["last"]>> & { ok: boolean }): NonNullable<RankerState["last"]> => ({ trigger, costUsd: null, durationMs: this.now() - started, skipped: null, error: null, heldUntil: null, provider: role.provider, inputTokens: null, outputTokens: null, top: null, retried: false, timing: null, ...l });
-    const save = async (patch: Partial<RankerState>) => dryRun ? undefined : this.saving(async () => { await mkdir(this.d.directory, { recursive: true, mode: 0o700 }); await atomic(this.path, { ...s, day, runsToday, health, planning: planCache, calendar: calendarKept, slackSince, errors, lastRunAt: new Date(started).toISOString(), ...patch }); });
+    const save = async (patch: Partial<RankerState>) => dryRun ? undefined : this.saving(async () => { await mkdir(this.d.directory, { recursive: true, mode: 0o700 }); const { planning, planTried } = await this.state(); await atomic(this.path, { ...s, day, runsToday, health, planning, planTried, calendar: calendarKept, slackSince, errors, lastRunAt: new Date(started).toISOString(), ...patch }); });
 
     // Nothing from outside could be read (no logins, mcpproxy down, an isolated test daemon): a ranking would have
     // nothing to go on, so don't spend a model call. The next tick tries again at the cadence.
