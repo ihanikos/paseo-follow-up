@@ -930,12 +930,13 @@ for (const at of ["the check", "the dispatch's own check"]) test(`${at} hangs: i
   const d = f.parts.dispatch as unknown as { preview: (i: { source: string }, x: unknown) => Promise<unknown> }, was = d.preview.bind(d);
   let go = () => {}, n = 0; const gate = new Promise<void>(done => { go = done; });
   d.preview = async (i, x) => { if (i.source === "ACME-12" && ++n !== (at === "the check" ? 0 : 1)) await gate; return was(i, x); };
+  f.world.checkMs = 1500;
   await f.press(a.id); await f.press(b);
   await until(() => f.made.length === 1);
   assert.match(f.made[0]!.prompt, /ACME-77/);
   await until(async () => /took longer/.test((await f.question(a.id)).answer!.delivery.reason ?? ""));
   assert.equal(await f.due(a.id), true); assert.equal((await f.questions()).length, 2, "no card about it");
-  go(); d.preview = was; await f.settle();
+  f.world.checkMs = 20_000; go(); d.preview = was; await f.settle();
   assert.equal(f.made.length, 2);
   assert.equal((await f.questions()).length, 2);
 });
