@@ -131,7 +131,8 @@ export const questionSchema = lazySchema(() => z.object({
    * Closed without an answer: withdrawn by its agent, superseded, a task that moved on, or `dismissed` by the developer
    * (or an agent for them, `by` "agent:<id>"): it no longer matters, and the agent was sent nothing.
    */
-  closed: z.object({ at: z.string(), reason: z.string(), by: z.string().nullable(), dismissed: z.boolean().optional() }).nullable().default(null),
+  closed: z.object({ at: z.string(), reason: z.string(), by: z.string().nullable(), dismissed: z.boolean().optional(),
+    /** Follow-up closed it on a fact (shared/outdated-closes.ts), by this rule; Undo opens it again for a week. */ auto: z.string().optional() }).nullable().default(null),
   /** Which path created it (1.4.0-beta.25): ask_question, a needs_you decision, or a blocked task. Older records: null. */
   via: z.enum(["ask", "needs_you", "task"]).nullable().optional(),
   /**
@@ -193,9 +194,9 @@ export function taskQuestion<Q extends { id: string; taskId?: string | null; tas
  * null for Follow-up itself). Only an open ask closes: an answer stands, and a closed one keeps its first reason.
  * Returns whether it closed. No other code sets `closed`.
  */
-export function closeAsk(q: Pick<Question, "answer" | "closed">, how: { reason: string; by: string | null; at: string | number; dismissed?: true }): boolean {
+export function closeAsk(q: Pick<Question, "answer" | "closed">, how: { reason: string; by: string | null; at: string | number; dismissed?: true; auto?: string }): boolean {
   if (!isOpen(q)) return false;
-  q.closed = { at: typeof how.at === "number" ? new Date(how.at).toISOString() : how.at, reason: how.reason, by: how.by, ...(how.dismissed ? { dismissed: true } : {}) };
+  q.closed = { at: typeof how.at === "number" ? new Date(how.at).toISOString() : how.at, reason: how.reason, by: how.by, ...(how.dismissed ? { dismissed: true } : {}), ...(how.auto ? { auto: how.auto } : {}) };
   return true;
 }
 /** one-close-path: how every closed ask opens again (Undo, an unarchived workspace), the same ask with the same id. */
@@ -211,6 +212,9 @@ export const DISMISS_REASON = "Dismissed by the developer: it no longer matters.
  */
 export const ARCHIVED_REASON = "The workspace was archived.";
 export const isArchivedAsk = (q: Pick<Question, "closed">): boolean => q.closed?.reason === ARCHIVED_REASON;
+/** An ask Follow-up closed on a fact (shared/outdated-closes.ts), on its question and its card: "Closed by Follow-up · #12 merged". */
+export const CLOSED_BY_FOLLOW_UP = "Closed by Follow-up · ";
+export const closedByFollowUpLine = (reason: string) => `${CLOSED_BY_FOLLOW_UP}${reason.replace(/\.$/, "")}`;
 /**
  * A closed question's line on every surface: "Removed by you" (or "for you by an agent"), else why it was withdrawn.
  * Display only: the record stays `closed.dismissed`, and agents still read it as dismissed.
@@ -219,6 +223,7 @@ export function closedLine(q: Pick<Question, "answer" | "closed">): string {
   if (!q.closed) return "";
   if (isDismissed(q)) return q.closed.by?.startsWith("agent:") ? "Removed for you by an agent" : "Removed by you";
   if (isArchivedAsk(q)) return "Workspace archived";
+  if (q.closed.auto) return closedByFollowUpLine(q.closed.reason);
   return `Withdrawn: ${q.closed.reason}`;
 }
 

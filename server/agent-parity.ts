@@ -15,7 +15,7 @@ import { MAX_IMAGES } from "../shared/images";
 import { QUESTION_REF } from "../shared/outside-run";
 import { z } from "zod";
 import { REDACTION_RULES_MAX, redactionRuleSchema } from "../shared/channel";
-import { AGENT_ROLES, agentMessagesPerHourSchema, savedRoleSchema, taskUpdateSettingsSchema, turnDispositionSettingsSchema } from "../shared/agent-settings";
+import { AGENT_ROLES, agentMessagesPerHourSchema, savedRoleSchema, taskUpdateSettingsSchema, outdatedAskSettingsSchema, turnDispositionSettingsSchema } from "../shared/agent-settings";
 import { landedSettingsSchema } from "../shared/landed-closes";
 import { ONBOARDING_ACTIONS, stepSchema } from "../shared/onboarding";
 import { setPrWorkflowInputSchema } from "../shared/workflows";
@@ -185,7 +185,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
     input: z.strictObject({ repo: repo.nullable().optional(), reviewers: reviewerListSchema.optional(), ...confirm }), toRpc: a => ({ repo: a.repo ?? null, reviewers: a.reviewers }) },
   // Settings -> Agents
   { name: "set_agent_setting", rpc: "follow.set-agent-setting", kind: "planned", before: { rpc: "follow.agent-settings", input: () => ({}) },
-    input: z.strictObject({ role: z.enum(AGENT_ROLES).optional(), entry: savedRoleSchema.nullable().optional(), agent_messages_per_hour: agentMessagesPerHourSchema.nullable().optional(), landed_closes: landedSettingsSchema.nullable().optional(), turn_dispositions: turnDispositionSettingsSchema.nullable().optional(), task_updates: taskUpdateSettingsSchema.nullable().optional(), ...confirm }) },
+    input: z.strictObject({ role: z.enum(AGENT_ROLES).optional(), entry: savedRoleSchema.nullable().optional(), agent_messages_per_hour: agentMessagesPerHourSchema.nullable().optional(), landed_closes: landedSettingsSchema.nullable().optional(), turn_dispositions: turnDispositionSettingsSchema.nullable().optional(), task_updates: taskUpdateSettingsSchema.nullable().optional(), outdated_asks: outdatedAskSettingsSchema.nullable().optional(), ...confirm }) },
   { name: "set_wait_for_jobs", rpc: "follow.set-wait", kind: "planned", before: { rpc: "follow.agent-settings", input: () => ({}) },
     input: z.strictObject({ enable_wait: z.boolean().optional(), ...confirm }) },
   // The big features' switches (shared/features.mjs, invariant 242): the same RPC Settings and the usage page call.
@@ -286,7 +286,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   // one-row-for-old-tasks (shared/still-needed.ts): Home's Still needed? row, read, and its Keep or Drop on one task, planned.
   { name: "still_needed", rpc: "follow.still-needed", kind: "read", input: none },
   { name: "keep_or_drop_task", rpc: "follow.answer-still-needed", kind: "planned", before: { rpc: "follow.still-needed" },
-    input: z.strictObject({ workspaceId: id, obligationId: id, expectedRevision: z.number().int().nonnegative().optional(), answer: z.enum(["keep", "drop"]), note: z.string().trim().max(400).optional(), ...confirm }) },
+    input: z.strictObject({ workspaceId: id.optional(), obligationId: id.optional(), ask: z.string().min(1).max(300).optional(), expectedRevision: z.number().int().nonnegative().optional(), answer: z.enum(["keep", "drop", "undo"]), note: z.string().trim().max(400).optional(), ...confirm }) },
   // 985.5 (reopen-is-an-agent-tool): Reopen a done or waived task, such as one Follow-up closed because its PRs landed.
   // A write, not planned: reopening loses nothing and the next close is Follow-up's own again.
   { name: "reopen_task", rpc: "follow.reopen-task", kind: "write", input: z.strictObject({ workspaceId: id.optional(), obligationId: id }) },

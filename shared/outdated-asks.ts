@@ -26,12 +26,13 @@ export type OpenAsk = {
   /** Every repository its workspace works in: a bare "#12" means one only when there is one. */
   repos: readonly string[];
   archived: boolean;
-  taskDone: boolean;
+  /** Its task was dropped as not needed. Never for one marked done: that may leave its question standing. */
+  taskDropped: boolean;
 };
-export type AnsweredAsk = { id: string; title: string; body: readonly string[]; options: readonly string[]; links: readonly string[]; answeredAt: string; byDeveloper: boolean };
+export type AnsweredAsk = { id: string; /** As the reason names it: "Q3 in Parcel tracker". */ name?: string; title: string; body: readonly string[]; options: readonly string[]; links: readonly string[]; answeredAt: string; byDeveloper: boolean };
 /** `prs` by lower-case key; one that isn't there wasn't read. `quietDays`: Still needed?'s setting, null for Never. */
 export type AskFacts = { now: number; prs: ReadonlyMap<string, PrFact>; answered: readonly AnsweredAsk[]; quietDays: number | null };
-export type AskRule = "news" | "archived" | "task-done" | "pr-merged" | "answered-elsewhere" | "alike-elsewhere" | "repo-unsure" | "pr-unread" | "pr-open" | "pr-doubt" | "no-fact";
+export type AskRule = "news" | "archived" | "task-dropped" | "pr-merged" | "answered-elsewhere" | "alike-elsewhere" | "repo-unsure" | "pr-unread" | "pr-open" | "pr-doubt" | "no-fact";
 /** `doubt`: something it names is over, but not certainly the whole ask. */
 export type AskVerdict = { verdict: "close" | "still-needed" | "keep"; rule: AskRule; reason: string; doubt: boolean };
 
@@ -138,8 +139,8 @@ function judgeElsewhere(a: OpenAsk, f: AskFacts): AskVerdict | null {
     const theirs = absolute(b);
     if (theirs.size !== named.size || [...named].some(k => !theirs.has(k))) continue;
     if (words([a.title]) === words([b.title]) && words(a.body) === words(b.body) && words(a.options) === words(b.options))
-      return { verdict: "close", rule: "answered-elsewhere", reason: `The same question was answered as ${b.id}.`, doubt: false };
-    if (!alike && compareQuestions(shape(a), shape(b)) === "same") alike = b.id;
+      return { verdict: "close", rule: "answered-elsewhere", reason: `The same question was answered as ${b.name ?? b.id}.`, doubt: false };
+    if (!alike && compareQuestions(shape(a), shape(b)) === "same") alike = b.name ?? b.id;
   }
   return alike ? { verdict: "still-needed", rule: "alike-elsewhere", reason: `A question like it was answered as ${alike}.`, doubt: true } : null;
 }
@@ -149,7 +150,7 @@ export function judgeAsk(a: OpenAsk, f: AskFacts): AskVerdict {
   const close = (rule: AskRule, reason: string): AskVerdict => ({ verdict: "close", rule, reason, doubt: false });
   if (a.archived) return close("archived", "Its workspace is archived.");
   if (a.kind === "news") return close("news", "It reports what happened and asks for nothing.");
-  if (a.taskDone) return close("task-done", "Its task is done.");
+  if (a.taskDropped) return close("task-dropped", "Its task was dropped as not needed.");
   const prs = judgePrs(a, f); if (prs?.verdict === "close") return prs;
   const elsewhere = judgeElsewhere(a, f); if (elsewhere && (elsewhere.verdict === "close" || !a.held)) return elsewhere;
   const stays: AskVerdict = prs ?? { verdict: "keep", rule: "no-fact", reason: "Nothing Follow-up can read settles it.", doubt: false };

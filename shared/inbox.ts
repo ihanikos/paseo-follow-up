@@ -1,7 +1,7 @@
 import type { TreeCounts } from "./agent-tree";
 import { realPrError } from "./pr-error";
 import { z } from "zod";
-import { briefAsks, briefSchema, cardHoldsRow, BRIEF_KINDS, BRIEF_SOURCES, BRIEF_STATES, reviewersBriefPr, reviewersBriefWithdrawn } from "./brief";
+import { briefAsks, briefSchema, cardHoldsRow, closedByFollowUp, BRIEF_KINDS, BRIEF_SOURCES, BRIEF_STATES, reviewersBriefPr, reviewersBriefWithdrawn } from "./brief";
 import { dateFormat, dateText } from "./kept-intl";
 export { reviewersBriefPr, reviewersBriefWithdrawn };
 import { agentMergesKey, developerMerges } from "./pr-workflow";
@@ -184,7 +184,9 @@ export type InboxEvent =
   | { type: "facts_live"; live: Reason[]; /** PRs with a review request sent or in flight: their reviewers card was answered, not moved on. */ requested?: string[];
       /** The agent's PRs on workspaces the developer stopped following: a flag withdrawn for that may come back on following again (invariant 1142). */ unfollowed?: string[] }
   /** The agent's open ask whose linked PRs all ended (shared/brief.ts askExpired): its finish stops asking. */
-  | { type: "ask_ended"; briefId: string }
+  | { type: "ask_ended"; briefId: string; why?: string }
+  /** Undo on an ask Follow-up closed on a fact (server/outdated-asks.ts): its card and its flag are back. */
+  | { type: "ask_back"; briefId: string }
   /** `dismissed`: the developer's Dismiss, a sign-off that also remembers the brief's ask so it isn't flagged again. */
   | { type: "sign_off"; seq?: number; muteTurn?: boolean; dismissed?: boolean }
   | { type: "undo" }
@@ -473,6 +475,9 @@ export function reduce(prev: Entry, event: InboxEvent, now: string): Entry {
       if (!e.needs) e.snooze = null;
       break;
     }
+    case "ask_back":
+      if (closedByFollowUp(e.brief, event.briefId)) add(e, "finished", e.brief!.ask, `ask:${event.briefId}`, e.brief!.at);
+      break;
     case "pr_closed": // #10, and a "until this PR merges" snooze wakes here.
       if (!seen(e, event.dedupeKey)) {
         if (e.snooze?.until === `pr:${event.prKey}`) e.snooze = null;

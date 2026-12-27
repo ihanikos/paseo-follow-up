@@ -24,6 +24,7 @@ import type { ScheduledTasks } from "./scheduled-tasks";
 import type { StopClock } from "./stop-clock";
 import type { TaskUpdates } from "./task-updates";
 import type { LandedCloses } from "./landed-closes";
+import type { OutdatedAsks } from "./outdated-asks";
 import type { MessageQueue, Resolution, Target } from "./message-queue";
 import { wordsOrImages, type ImageRef } from "../shared/images";
 import type { ImageStore } from "./image-store";
@@ -517,6 +518,8 @@ export class Engine {
   taskUpdates: Pick<TaskUpdates, "evaluate"> | null = null;
   /** Landed work closes itself (server/landed-closes.ts): planned after every pass, at most every 5 min. */
   landedCloses: Pick<LandedCloses, "evaluate"> | null = null;
+  /** Asks a fact settled (server/outdated-asks.ts): planned after every pass, at most every 5 min. */
+  outdatedAsks: Pick<OutdatedAsks, "evaluate"> | null = null;
   /** The git part of `finished` (server/finish-git.ts): a few checkouts read after every pass, each at most every 10 min. */
   finishGit: { evaluate(): Promise<void> } | null = null;
   private restingDeploys = new RestingDeploys();
@@ -557,6 +560,7 @@ export class Engine {
     if (this.stopClock && !this.stopped) await this.stopClock.evaluate();
     if (this.taskUpdates && !this.stopped) await this.taskUpdates.evaluate();
     if (this.landedCloses && !this.stopped) await this.landedCloses.evaluate();
+    if (this.outdatedAsks && !this.stopped) await this.outdatedAsks.evaluate();
     if (this.finishGit && !this.stopped) await this.finishGit.evaluate().catch(error => console.warn(`[follow-up] couldn't read git for finished workspaces: ${error instanceof Error ? error.message : String(error)}`));
   }
   /**
