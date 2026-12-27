@@ -48,6 +48,7 @@ async function shots({ shoot }) {
     });
     await add(`older-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); await vis(page.getByText(/is an older version/)).waitFor({ timeout: 20_000 }); }, { ws: swap("in", '"undoById":true', '"undoXxId":true') });
     await add(`unsaved-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Limit login"); await key(page, "r"); await page.keyboard.type(words); await vis(page.getByText("Not saved yet")).waitFor({ timeout: 20_000 }); }, { ws: swap("out", '"op":"summary"', '"op":"summarx"') });
+    await add(`unread-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Limit login"); await key(page, "r"); await page.keyboard.type(words); await vis(page.getByText(/couldn't be read/)).waitFor({ timeout: 30_000 }); }, { ws: swap("out", '"method":"follow.pr-review","', '"method":"follow.pr-reviex","') });
     await add(`checks-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Email a link"); });
     await add(`keys-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await key(page, "s"); });
     await add(`sent-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await key(page, "a"); await page.waitForTimeout(500); await key(page, "a"); await page.getByTestId("follow-up-review-undo").waitFor({ state: "detached", timeout: 30_000 }); await page.waitForTimeout(3000); });

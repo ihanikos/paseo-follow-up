@@ -62,7 +62,7 @@ export function useReview(s: Pick<PrSubject, "key" | "repo" | "headSha">, enable
     if (out.sent) { void queryClient.invalidateQueries({ queryKey: ["follow-up", "pr-detail", s.key] }); void queryClient.invalidateQueries({ queryKey: BADGE_KEY }); }
     return out;
   };
-  return { on, review: on ? q.data : undefined, act };
+  return { on, review: on ? q.data : undefined, failed: q.isError, act };
 }
 
 // ---------- web: the selection, and the quotes drawn highlighted ----------

@@ -1164,7 +1164,9 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   are the PR's unsent review (op `summary`), saved a second after the last letter and when the box closes or another PR
   opens. The page keeps its own copy only until the worker has it (invariant 1465.3), one save at a time, so newer words
   from another device show and the last thing typed stays, an emptied box too. A save that fails is tried again (`ASK_MS`) and
-  the box says **Not saved yet** meanwhile. A PR on another computer whose Follow-up is older (its `ReviewView` has no
+  the box says **Not saved yet** meanwhile. What was typed and
+  what was sent but not confirmed is in one kept store that a view only reads (invariant 1465.3). When reading what waits
+  on a PR fails, the box says so and it is read again, also on a press. A PR on another computer whose Follow-up is older (its `ReviewView` has no
   `undoById`, invariant 1465.2) can be read but takes no verdict: one line says to update it, with a link to the PR's own page. The PR on screen never
   changes by itself: new commits show a line, and until a press shows them no verdict can be given, also when they came
   while a verdict waited or the PR was skipped (the commit looked at is remembered). Comments started on github.com would go

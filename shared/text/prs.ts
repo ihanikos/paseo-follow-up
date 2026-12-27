@@ -407,6 +407,7 @@ export default texts(() => ({
       notRead: ["Comments you started on GitHub would go too. Not read yet if there are any.", "In the box for the review's words, until it is known whether comments wait on GitHub."],
       older: ["Follow-up on this PR's computer is an older version. Update it there to review here.", "Under the title: another computer handles this PR, and its Follow-up can't hold a review for Undo yet. The PR can be read, not reviewed here."],
       olderOpen: ["Open its own page", "Link after that sentence: the PR's normal page, where a review can be sent."],
+      readFailed: ["This review couldn't be read. Trying again.", "In the box for the review's words, when reading what waits on the pull request fails; it is read again by itself and on a press."],
       unsaved: ["Not saved yet", "In the box for the review's words, while saving them fails; it is tried again by itself."],
       left: {
         merged: ["Merged", "Why a PR left the session's list."],
