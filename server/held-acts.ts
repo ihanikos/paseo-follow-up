@@ -1,4 +1,4 @@
-import { githubIssueUrl, prKeyOf, prKeyUrl } from "../shared/forge";
+import { githubIssueUrl, parsePrKey, prKeyOf, prKeyUrl } from "../shared/forge";
 import type { BatchKind } from "../shared/pr-inbox";
 import type { ReviewOp } from "../shared/pr-review";
 import type { Decision } from "../shared/issue-triage";
@@ -39,7 +39,7 @@ export const DECISION_CLOSES: Record<Decision, Act["reason"] | null> = { duplica
 async function labelVerb(keys: readonly string[], labels: readonly string[], at: ActContext): Promise<{ verb: Verb | null } | { stop: string }> {
   const has = (known: readonly string[]) => known.some(l => labels.some(x => x.toLowerCase() === l.toLowerCase()));
   let verb: Verb | null = null;
-  for (const repo of new Set(keys.map(k => k.slice(0, k.lastIndexOf("#"))))) {
+  for (const repo of new Set(keys.flatMap(k => parsePrKey(k)?.repo ?? []))) {
     const known = await at.mergeLabels(repo);
     if (!known) return { stop: `Follow-up couldn't read just now whether a label merges in ${repo}, so no label was added.` };
     if (has(known.fast)) return { verb: "fast-track" };
