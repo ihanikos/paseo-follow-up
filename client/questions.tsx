@@ -19,6 +19,7 @@ import { AnswerImages } from "./answer-images";
 import type { Workspace } from "../shared/model";
 import type { ListQuestion, ListWorkspace } from "../shared/list";
 import { CommandRow } from "./command-row";
+import { useText } from "./i18n";
 import { CopyText } from "./copy-text";
 import { OTHER, OTHER_LABEL, answerMarker, closedLine, isArchivedAsk, isDismissed, answerDraft, answerHeading, answerLabel, answerStatus, answerHasActions, resendTitle, isOpen, isOther, isDoneOnly, questionState, questionText, repeatsTitle, TASK_DONE, type Question, deferredNow } from "../shared/questions";
 import { ago } from "../shared/attention";
@@ -268,7 +269,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   const draft = answerDraft(q, { choice, words, noteOpen: noteShown, images: open ? img.images.length : 0 });
   // Put in chat and Copy carry words only, so an image alone (or the line that names it) is nothing to them.
   const plain = answerDraft(q, { choice, words, noteOpen: noteShown });
-  const caret = useCaret();
+  const caret = useCaret(); const tr = useText();
   const other = draft.own;
   const answer = draft.answer;
   // a-press-runs-its-plan: with a note or a picture nothing starts by itself, so the press only sends.
@@ -533,7 +534,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
       {carriedRow && <View onLayout={e => setCarriedWidth(e.nativeEvent.layout.width)}><CardAlert workspace={w} questionId={q.id} theme={theme} compact={compact} now={now} part="buttons" /></View>}
       {doneOnly && <Button shortcut={rowWidth >= DONE_HINT_MIN_WIDTH + (carriedRow ? carriedWidth + 8 : 0)} theme={theme} compact={compact} grow={compact && !carriedRow} kind={carriedRow ? "secondary" : "primary"} icon="Check" title="Done" accessibilityLabel={`Done: tell the agent you did ${q.id}`} accessibilityHint="Sends Done to the agent at once" disabled={run.isPending} onPress={done} />}
       {doneOnly && <NoteLink icon="Reply" label="Reply" a11y={`Reply to ${q.id}`} disabled={run.isPending} c={c} compact={compact} onPress={() => { setKept({ ...base, choice: OTHER, noteOpen: false }); }} />}
-      {open && !doneOnly && <WhyDisabled why={sendWhy} onWhy={() => sendWhy && toast.show(sendWhy, { variant: "info" })} grow={compact}><Button shortcut theme={theme} compact={compact} grow={compact} kind="primary" icon={starts ? "Play" : "Send"} title={starts ? "Start it" : "Send to agent"} accessibilityLabel={starts ? `Start it: your ${q.id} answer` : `Send your ${q.id} answer to the agent`} accessibilityHint={sendWhy ?? (compact ? `Puts your answer straight into the asking agent's chat, even mid-turn. Follow-up keeps it under ${q.id}.` : undefined)} disabled={!answer || run.isPending || !!img.blocked} onPress={() => quick("send")} /></WhyDisabled>}
+      {open && !doneOnly && <WhyDisabled why={sendWhy} onWhy={() => sendWhy && toast.show(sendWhy, { variant: "info" })} grow={compact}><Button shortcut theme={theme} compact={compact} grow={compact} kind="primary" icon={starts ? "Play" : "Send"} title={starts ? tr("needsYou.startIt") : "Send to agent"} accessibilityLabel={starts ? tr("needsYou.startItLabel", { question: q.id }) : `Send your ${q.id} answer to the agent`} accessibilityHint={sendWhy ?? (compact ? `Puts your answer straight into the asking agent's chat, even mid-turn. Follow-up keeps it under ${q.id}.` : undefined)} disabled={!answer || run.isPending || !!img.blocked} onPress={() => quick("send")} /></WhyDisabled>}
       {/* More context and the quiet ways out (Put in chat, Copy) are icons at the row's end, never rows of their own. */}
       {open && !doneOnly && <View style={{ flex: 1 }} />}
       {open && !doneOnly && moreContext && <MoreContextButton workspace={w} question={q} theme={theme} compact={compact} open={asking} onOpen={() => setAsking(true)} />}
