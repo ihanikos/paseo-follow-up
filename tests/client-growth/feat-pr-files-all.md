@@ -1,0 +1,4 @@
+raw: 13900
+gzip: 5600
+
+Files on the Pull requests page can show every diff in one scroll, side by side, with the file tree held beside them (the All view). The bytes are the view (`client/pr-files-all.tsx`: the pinned tree, the held headers, drawing only the rows near the screen, keeping the reader's place while diffs land), the rows and their heights worked out before they are drawn (`shared/diff-rows.ts`), the whole-width choice, and its words in the text layer. They must be in the client: it is what scrolls, and a pull request of a hundred files and 10,000 lines stays smooth only because the client knows how tall the undrawn part is. A plugin client is one bundle, so it can't be loaded on the first press of All. The colours stay the worker's work. Measured against main at b52c3434df: +17,609 raw / +6,739 gzip. The rest is room for other merges, which shift both numbers without a change here.

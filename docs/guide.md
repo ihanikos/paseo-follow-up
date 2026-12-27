@@ -226,13 +226,13 @@ Turning Summaries or AI priority off there stops it completely: no model calls, 
 
 | Helper | What it does | Runs on |
 | --- | --- | --- |
-| Summaries | One sentence under each workspace's title saying what it's for | Any provider Paseo has |
+| Summaries | One sentence under each workspace's title saying what it's for, and a short name for each stack on the Pull requests page | Any provider Paseo has |
 | AI priority | Sorts Home from Linear, Slack and review requests, about hourly on workdays, and only when something changed | Any provider Paseo has |
 | Assistant | One agent you ask about all your workspaces. Starts only when you click Start on Home | A Paseo agent, Claude by default |
 | Recovery | Rebuilds a workspace's tracking when Follow-up lost track of it. Runs only when you ask | The main agent's provider, or one you pick |
 
 Claude, Codex and Pi run a job directly. Other providers run it as a short hidden agent. A job that reads other
-people's words (AI priority, Compass, Ask, Summaries' linked items) runs only where it can have no tools at all:
+people's words (AI priority, Compass, Ask, Summaries' linked items and stack names) runs only where it can have no tools at all:
 Claude, Codex, Pi, or OpenCode with every tool denied. AI priority reads Linear and Slack through read-only tools and
 never posts anything.
 
