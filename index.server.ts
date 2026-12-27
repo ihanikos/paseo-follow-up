@@ -2945,7 +2945,7 @@ export default function contribute(host: PluginServerContext) {
   let prInboxMade: Promise<import("./server/pr-inbox").PrInbox> | null = null;
   let avatarsMade: Promise<import("./server/avatars").Avatars> | null = null;
   // The page's read marks and sections land their last write at stop (made only once the page was used).
-  const prInboxFile = { flush: async () => { await (await prInboxMade)?.flush(); await (await prReviewsMade)?.flush(); } };
+  const prInboxFile = { flush: async () => { await (await prInboxMade)?.flush(); await (await prReviewsMade)?.close(); } };
   // The screenshot harness's fake GitHub (FOLLOW_UP_GITHUB_API on loopback only) serves the signed description images
   // too, at /_signed/<host>/<path>, so the pane's thumbnails and the review's boxes render (docs/testing.md); a real host
   // fetches GitHub's signed link as always.
@@ -2961,7 +2961,7 @@ export default function contribute(host: PluginServerContext) {
   const prInbox = () => prInboxMade ??= import("./server/pr-inbox").then(({ PrInbox }) => prInboxKept = new PrInbox({
     dir: directory, api: githubApi(), repoApi: githubApi(), on: () => gate("prs:read"), fetchImage: harnessImages(),
     // Unsent review comments (invariant 385): read only once the page reads, from the drafts file.
-    reviews: { counts: async () => (await prReviews()).counts(), prune: async closed => (await prReviews()).prune(closed) },
+    reviews: { counts: async () => (await prReviews()).counts(), prune: async closed => (await prReviews()).prune(closed), pending: async () => (await prReviews()).held.pending() },
     // GitHub is listed while signed in. Never waits on gh (an-ack-never-waits-on-the-disk): the last-known answer,
     // unknown reads listable (invariant 7), and a first check starts in the background. A host with neither GitHub nor
     // a GitLab host isn't offered the page.
@@ -3079,6 +3079,13 @@ export default function contribute(host: PluginServerContext) {
       // host), loaded on the first GitLab review only (invariant 335).
       gitlab: () => gitlabReviewMade ??= Promise.all([import("./server/gitlab-review"), github.gitlabWriter()]).then(([m, lab]) => new m.GitlabReview(lab)) });
   });
+  // Reviews held for Undo by the worker before this one (`a-held-review-goes-once`): sent, or asked GitHub about, without
+  // the page being opened. Nothing loads while none is waiting.
+  void ready.then(async () => {
+    if (stopped || loadError) return;
+    const held = await readFile(join(directory, "pr-review-held.json"), "utf8").catch(() => "");
+    if (/"state":"(held|sending)"/.test(held) && !stopped) { await prInbox(); await (await prReviews()).held.start(); }
+  }).catch(() => undefined);
   let gitlabReviewMade: Promise<import("./server/gitlab-review").GitlabReview> | null = null;
   let prInboxKept: import("./server/pr-inbox").PrInbox | null = null;
   let issueTriageMade: Promise<import("./server/issue-triage").IssueTriage> | null = null;
@@ -5610,7 +5617,7 @@ export default function contribute(host: PluginServerContext) {
     gateway.directory.onAgentsChanged = () => {};
     gateway.directory.onWorkspacesRead = () => {}; workspaceStates.stop();
     clearInterval(reviewTimer); archiveReview.stop();
-    stopped = true; signInMade?.stop(); wait.close(); updater.stop(); pluginMove.stop(); governor.stop(); if (timer) clearTimeout(timer); if (aboutTimer) clearTimeout(aboutTimer); if (linkedTimer) clearTimeout(linkedTimer); if (titleTimer) clearTimeout(titleTimer); if (reportTimer) clearTimeout(reportTimer); aiJobs.stop(); inboundKept?.stop(); relayKept?.stop(); answersKept?.stop(); bundleKept?.stop(); owedKept?.stop(); void telegram.stop(); void slackKept?.stop(); slackInboundKept?.stop(); slackRelayKept?.stop(); slackVoicePool?.close(); voicePoolKept?.close(); dispatcher.stop(); heldPlans.stop(); ranker = null; if (inboxTimer) clearTimeout(inboxTimer); inbox.stop(); fullConversations.stop(); queue.stop(); rpcTiming.stop(); if (hookTimer) clearInterval(hookTimer); clearInterval(ghCommandsTimer); if (dueTimer) clearInterval(dueTimer); if (prsWarmTimer) clearTimeout(prsWarmTimer); memoryWatch?.stop(); displayOff?.(); usageWatch?.close(); removers.forEach(remove => remove());
+    stopped = true; void prReviewsMade?.then(r => r.held.stop(), () => undefined); signInMade?.stop(); wait.close(); updater.stop(); pluginMove.stop(); governor.stop(); if (timer) clearTimeout(timer); if (aboutTimer) clearTimeout(aboutTimer); if (linkedTimer) clearTimeout(linkedTimer); if (titleTimer) clearTimeout(titleTimer); if (reportTimer) clearTimeout(reportTimer); aiJobs.stop(); inboundKept?.stop(); relayKept?.stop(); answersKept?.stop(); bundleKept?.stop(); owedKept?.stop(); void telegram.stop(); void slackKept?.stop(); slackInboundKept?.stop(); slackRelayKept?.stop(); slackVoicePool?.close(); voicePoolKept?.close(); dispatcher.stop(); heldPlans.stop(); ranker = null; if (inboxTimer) clearTimeout(inboxTimer); inbox.stop(); fullConversations.stop(); queue.stop(); rpcTiming.stop(); if (hookTimer) clearInterval(hookTimer); clearInterval(ghCommandsTimer); if (dueTimer) clearInterval(dueTimer); if (prsWarmTimer) clearTimeout(prsWarmTimer); memoryWatch?.stop(); displayOff?.(); usageWatch?.close(); removers.forEach(remove => remove());
     // One deadline for every wait (worker-stop-never-waits-on-a-stuck-pass, server/teardown.ts): start-up and the work
     // in flight may be stuck on a daemon or CLI that never answers. Work that ends inside the deadline is saved; what
     // outlives it can't write, because the store closes before the lock is released. Nothing is awaited before
