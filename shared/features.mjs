@@ -134,12 +134,12 @@ export const FEATURES = [
   },
   {
     id: "coordination", label: "Give tips to an agent that runs other agents", category: "agents", part: "tasks", store: "agents", field: "enable_coordination_tips", default: true,
-    does: "A main agent that runs a second agent gets one short how-to on splitting and checking the work. When most of its messages come from other agents, it hears who writes most.",
+    does: "An agent that runs a second agent gets one short how-to on splitting and checking the work, and again after its chat was compacted. When most of a main agent's messages come from other agents, it hears who writes most.",
     off: "Off: no tips. Task owners, quiet hand-offs and the main agent's load are still followed.",
     tools: [],
     gates: [
       { id: "coordination:note", kind: "data", where: "index.server.ts", what: "the file several pieces of work change, in update_obligation's reply" },
-      { id: "coordination:how-to", kind: "data", where: "index.server.ts", what: "the how-to when a main agent runs a second agent" },
+      { id: "coordination:how-to", kind: "data", where: "index.server.ts", what: "the how-to when an agent runs a second agent" },
       { id: "coordination:load", kind: "data", where: "index.server.ts", what: "the load advice in sync_workspace's reply" },
     ],
   },

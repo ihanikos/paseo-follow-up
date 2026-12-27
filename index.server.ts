@@ -436,12 +436,12 @@ export default function contribute(host: PluginServerContext) {
   const doneStamp = firstRunStamp(join(directory, "rollup-done-since.json"));
   // 876.4: merges are said from here on, never the ones from before the update.
   const mergedStamp = firstRunStamp(join(directory, "rollup-merged-since.json"));
-  // the-how-to-comes-once: a main agent whose second agent starts work hears how to run agents, once (Coordination tips).
+  // the-how-to-comes-once: an agent whose second agent starts work hears how to run agents, once per context (Coordination tips).
   const howTo = new HowTo(directory, {
     snapshot: () => store.snapshot(), rows: () => gateway.agentRows(), on: () => gate("coordination:how-to"),
     facts: () => ({ updates: updateMode() === "live", links: taskLinksOn }), changed: () => { void store.snapshot().then(writeScopes).catch(() => undefined); },
   });
-  const writeScopes = scopeWriter(directory, { agent: w => prWorkflow.agentWorkflow(workspaceRepo(w), touchedRepos(w)), summary: state => workflowSummary([...knownRepos(state)].map(r => prWorkflow.agentMode(r))), runFile: w => gateway.outsideRuns?.file(w.id) ?? null, taskLinks: () => taskLinksOn, doneSince: async () => taskNudgesOn && updateMode() !== "live" ? doneStamp() : null, mergedSince: mergedStamp, taskUpdates: updateMode, howTo: w => howTo.text(w), dispositions: () => dispositionsOn ? (dispositionsDry ? "dry-run" : true) : false, nothingMoving: listOf });
+  const writeScopes = scopeWriter(directory, { agent: w => prWorkflow.agentWorkflow(workspaceRepo(w), touchedRepos(w)), summary: state => workflowSummary([...knownRepos(state)].map(r => prWorkflow.agentMode(r))), runFile: w => gateway.outsideRuns?.file(w.id) ?? null, taskLinks: () => taskLinksOn, doneSince: async () => taskNudgesOn && updateMode() !== "live" ? doneStamp() : null, mergedSince: mergedStamp, taskUpdates: updateMode, howTo: w => howTo.text(w), howToLeads: () => howTo.leads(), dispositions: () => dispositionsOn ? (dispositionsDry ? "dry-run" : true) : false, nothingMoving: listOf });
   // Every write: scopes for the hooks, then any open brief whose questions are now all settled resolves (every answer
   // path writes here, so one check covers them all; tests/stale-brief.test.ts).
   // Not awaited: onChanged runs inside the store's write queue, and resolving a brief can write the store again
