@@ -24,9 +24,11 @@ export function ClosedAsks({ theme, compact, onUndone, inset }: { theme: Theme; 
   const undo = (id: string, name: string) => void runAction({ label: tr("needsYou.dismiss.undo"), toast, run: () => answer({ ask: id, answer: "undo" }), success: r => r.text, failure: tr("needsYou.dismiss.couldnTBringBack", { name }),
     optimistic: () => { setBack(s => [...s, id]); return { confirm() {}, drop: () => setBack(s => s.filter(x => x !== id)) }; },
     onSuccess: () => { void list.refetch(); onUndone?.(); } }, `closed-ask:${id}`);
-  return <View style={{ marginLeft: inset }}>
+  // The fold pads its own row: its lines take the same edges, and on Home both are pulled out to line up with the tasks above.
+  const pad = compact ? 14 : 12;
+  return <View style={inset ? { borderTopWidth: 1, borderTopColor: c.border, paddingLeft: inset, paddingRight: 16 - pad } : { marginHorizontal: -pad }}><View style={{ marginTop: inset ? -1 : 0 }}>
     <FoldRow {...look} label={tr("app.stillNeeded.closedThisWeek", { n: closed.length })} open={open} onPress={() => setOpen(o => !o)} icon="CircleCheck" iconColor={c.foregroundMuted} />
-    {open && closed.map(x => <Line key={x.id} c={c} compact={compact} stacked={false} first label={x.title} title={x.title} meta={x.reason}
-      acts={<BarBtn c={c} compact={compact} small primary={false} disabled={false} b={{ name: tr("needsYou.dismiss.undo"), icon: "Undo2", key: null }} onPress={() => undo(x.id, x.title)} />} />)}
-  </View>;
+    {open && <View style={{ paddingHorizontal: pad, paddingBottom: inset ? 8 : 0 }}>{closed.map(x => <Line key={x.id} c={c} compact={compact} stacked={false} first label={x.title} title={x.title} meta={x.reason}
+      acts={<BarBtn c={c} compact={compact} small primary={false} disabled={false} b={{ name: tr("needsYou.dismiss.undo"), icon: "Undo2", key: null }} onPress={() => undo(x.id, x.title)} />} />)}</View>}
+  </View></View>;
 }
