@@ -818,7 +818,8 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   approved (or, with no requirement, someone else approved and no change request is open) it moves to Waiting on the
   author with "Approved by Dana" and no Approve at rest; the sidebar's count, `pr_inbox` and the review requests read
   the same rule.
-  A stack sits whole in its lowest open PR's section, head first and its base last (the order the pane's Stack rail
+  The developer's own stack sits whole in its lowest open PR's section, a colleague's PR always in its own (Group by
+  stack, below), head first and its base last (the order the pane's Stack rail
   and a stack card draw: bottom = next to merge), and each stacked row says its own state then the PR below it
   (`stackedWord`): "Ready · after #2220" in green only when it is approved, else "Needs review · after #2220" or
   "Checks failed · after #2220". A narrow row (pane open, phone) leaves out muted words that repeat its section, but
@@ -835,7 +836,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   (`pageColumns`: one template for the whole page, so each column sits at the same x in every section; a section with nothing in a column leaves it blank).
   One column header heads the page, held under the page header while the cards scroll, never one per card. A list
   past `ROOMY_LIST` (2560) spends its width on real columns (`wideLayout`): each reviewer's first name beside their
-  face (every name whole, else the row draws its faces alone, `reviewersWidth`; the column takes free width for them), and a Repository column when the page mixes repositories (the second line then leaves the repository out);
+  face (every name whole, else the row draws its faces alone, `reviewersWidth`; below that, faces and a whole "+N", `facesWidth`; the column takes free width for them), and a Repository column when the page mixes repositories (the second line then leaves the repository out);
   what is left past the title's cap goes before the action (`slackBefore`; with no action column, before the ⋯), so every column sits beside its title and the actions end at the card's right padding, the row edge to edge. The columns are Reviewers, Status, Changes (as wide as its longest count, `changesWidth`, so it stays on one line) and Updated, then the action; a stack's place (1/3) and the review threads ("2 open", `threadsShort`, counted as the pane's Conversation counts them; "3 resolved" once none is open) are sparse, so they ride on the row's meta line after its word, as on a phone. The second line names the author only on someone else's PR (`rowSubLine`: the developer's own PRs leave their name out, so the repository stays readable), and a narrow row (pane open, phone) keeps a short repository name before the number when the page mixes repositories ("web#318", `compactRef`). On a phone a title takes up to two lines. The Status column's three glyphs are checks, review and
   mergeable, each with its words (`statusGlyphs`) as its hover tip and in the row's accessibility label; the pane's
   Status block says the same words (`paneFacts`), less what the pane's head says and the checks its Checks block (or folded Checks line) says. A review decision is said once, with who (`reviewWords`: "Changes requested by Dana", "Approved by Dana and Rin", "Review required from Kai"; the developer is "you", never their own name: "Needs your review", "Approved by you", the same in `pr_inbox`'s status), never again as a merge "Blocked" or on the reviewers line, which lists only the rest (`reviewersBesideWords`): the pane's Reviewers block and folded line keep the decision's own reviewers by name with no state word (`reviewerStateWord`), and every other state in full ("Changes requested"). A dot marks a PR updated since the developer last opened it
@@ -1207,9 +1208,11 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   open in a stack, counting from the base · on #N · under #M", and "also #N in Returned to you" when the stack is
   split). J and K walk the rows in the order drawn. Stacks are base→head chains among the listed PRs (`stacksOf`), so
   Graphite and plain GitHub stacks read the same, each repository's on its own. Which section a stacked PR sits in is
-  `buildInbox`'s rule, the same on or off: an open PR follows its lowest open PR's section (so a PR still in review on
+  `buildInbox`'s rule, the same on or off: the developer's own open PR follows its lowest open PR's section (so a PR still in review on
   top of an approved base sits under Ready to merge, its Merge waiting for the PRs under it), unless either is
-  Returned to you or they belong to different people.
+  Returned to you or the lowest is a colleague's. A colleague's PR sits in its own section whatever its stack does: the ones that ask the
+  developer's review under Needs your review, the ones they reviewed under Waiting for author, each part of the stack
+  with its own line and where the rest is.
 - <a id="a-stacks-name"></a>**A stack's name** (invariant 1003, `shared/stack-name.ts`), the first of these that says something: the name its
   agent registered with register_pr; the title of the issue every open PR's branch names, when a workspace links that
   issue (`issue` on the row, from linked.json, no read of Linear); the words its branches share ("kai/web-totals" for

@@ -70,7 +70,7 @@ async function stackNameShots({ shoot: shootAny, call, home }) {
       const all = page.getByText(/^Show all \d+$/).filter({ visible: true }).first(); if (await all.count()) await all.click();
       await page.mouse.move(2, 2); await page.waitForTimeout(1200);
       const lines = await page.evaluate(() => [...document.querySelectorAll('[role="heading"][aria-label^="Stack "]')].map(n => { const r = n.getBoundingClientRect(), d = devicePixelRatio; return { name: n.getAttribute("aria-label"), x: Math.round(r.left * d), y: Math.round(r.top * d), w: Math.round(r.width * d), h: Math.round(r.height * d) }; }));
-      const cells = await page.evaluate(() => [...document.querySelectorAll("[data-pr-key] div")].filter(n => n.childElementCount === 0 && n.scrollWidth > n.clientWidth + 1 && n.textContent.length < 12).map(n => n.textContent));
+      const cells = await page.evaluate(() => [...document.querySelectorAll("[data-pr-key] div")].filter(n => n.childElementCount === 0 && n.textContent.length < 12 && (n.scrollWidth > n.clientWidth + 1 || n.textContent && getComputedStyle(n.parentElement).overflowX === "hidden" && n.getBoundingClientRect().right > n.parentElement.getBoundingClientRect().right + 1)).map(n => n.textContent));
       results.push({ shot, lines, cut: cells, overflow: await scrollsSideways(page) });
     });
   }

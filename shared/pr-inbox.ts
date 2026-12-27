@@ -394,7 +394,7 @@ export function stacksOf(prs: readonly InboxPr[]): Map<string, Stack> {
 /** The developer's PR has a change request they haven't answered yet (invariant 383). */
 export const changesAsk = (p: Pick<InboxPr, "decision" | "answered">) => p.decision === "changes" && !p.answered;
 
-/** The section a lone PR takes (a stack then takes its lowest open PR's, buildInbox). Null: nothing asks the developer. */
+/** The section a lone PR takes (the developer's own stack then takes its lowest open PR's, buildInbox). Null: nothing asks the developer. */
 const isLogin = (logins: readonly string[], login: string) => logins.some(l => l.toLowerCase() === login.toLowerCase());
 /** Someone other than the developer approved it (their latest review), named as the review words name them. */
 const othersApproved = (p: InboxPr, logins: readonly string[]) => p.reviewers.filter(r => r.state === "approved" && !isLogin(logins, r.login));
@@ -648,7 +648,7 @@ export type Inbox = { sections: Section[]; rows: Map<string, Row>; stacks: Map<s
   /** While searching: a row the search found by a field the row doesn't show says it ("Workspace - Billing retries"). */
   matchedBy?: Map<string, string> };
 
-/** Every section with its rows. A stack sits whole in the section of its lowest open PR, base first. */
+/** Every section with its rows. The developer's own stack sits whole in the section of its lowest open PR, base first; a colleague's PR always sits in its own. */
 export function buildInbox({ prs, logins, now, seen = {}, repo = null, sections: prefs = EMPTY_SECTIONS, customKeys = {}, customErrors = {}, reviewers = reviewerConfig(), lastAsked = {}, reviews = {} }: InboxInput): Inbox {
   const repos = [...new Set(prs.map(p => p.repo))].sort();
   const shown = repo ? prs.filter(p => p.repo === repo) : prs;
@@ -657,11 +657,12 @@ export function buildInbox({ prs, logins, now, seen = {}, repo = null, sections:
   for (const p of shown) {
     const s = stacks.get(prKey(p))!;
     const lowest = s.prs.find(x => x.state === "OPEN");
-    // An open PR in a stack follows its lowest open PR, unless that one isn't the developer's to act on the same way (a
-    // colleague's PR stacked on theirs keeps its own section) or it is itself returned with changes.
+    // The developer's own open PR in a stack follows its lowest open PR, which says what merges next, unless that one is
+    // a colleague's or either is returned with changes. A colleague's PR sits by what it asks of the developer, whatever
+    // its stack does (invariant 326): the ones still asking their review sat under Waiting for author.
     const own = sectionOf(p, logins, now);
     const lowestSection = lowest && lowest !== p ? sectionOf(lowest, logins, now) : null;
-    const section = placed(p, p.state === "OPEN" && lowestSection && mineOf(lowest!, logins) === mineOf(p, logins) && own !== null && own !== "returned" && lowestSection !== "returned"
+    const section = placed(p, p.state === "OPEN" && lowestSection && mineOf(p, logins) && mineOf(lowest!, logins) && own !== null && own !== "returned" && lowestSection !== "returned"
       // In a label queue the PRs above the label aren't in it: one of them never reads as merging with its base.
       && !(labelQueue(p.queue) && lowestSection === "merging" && own !== "merging") ? lowestSection : own);
     if (!section) continue;
@@ -768,6 +769,8 @@ export function wideLayout(listWidth: number, mixed: boolean): { titleMax: numbe
 const textWidth = (s: string) => [...s].reduce((n, ch) => n + (/[a-z0-9 .+\-\u2212]/.test(ch) && !/[mw]/.test(ch) ? 7.4 : 12), 0);
 /** The Reviewers cell with every drawn reviewer's first name whole (px): a disc, a gap and the name each, then "+N". */
 export const reviewersWidth = (names: readonly string[], more: number) => Math.ceil(names.reduce((n, x) => n + 24 + textWidth(x), 8 * Math.max(0, names.length - 1)) + (more ? 8 + textWidth(`+${more}`) : 0));
+/** What `n` reviewers take drawn as faces alone, three and then a whole "+N" (never less than the column's 72). */
+export const facesWidth = (n: number) => Math.ceil(Math.max(72, 23 * Math.min(3, n) + (n > 3 ? textWidth(`+${n - 3}`) : 0)));
 /** The Changes column: as wide as its longest "+6240 -3170", so it never breaks in two lines. */
 export const changesWidth = (prs: readonly Pick<InboxPr, "additions" | "deletions">[]) => Math.ceil(Math.max(72, ...prs.map(p => textWidth(`+${p.additions} −${p.deletions}`))));
 /**
