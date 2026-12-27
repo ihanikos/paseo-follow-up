@@ -9,7 +9,7 @@ import { z } from "zod";
 import type { ListPr as Pr, ListWorkspace as Workspace } from "./list";
 import { agentMergesKey } from "./pr-workflow";
 import { reviewersAsk } from "./reviewers";
-import { ANSWER_PREFIX, CONTINUE_LINES, NOT_AN_OPTION, OTHER_LABEL, answerLabel, answerTitle, answerWords, isArchivedAsk, isOther, repeatsTitle, type Question } from "./questions";
+import { CLOSED_BY_FOLLOW_UP, closedByFollowUpLine, ANSWER_PREFIX, CONTINUE_LINES, NOT_AN_OPTION, OTHER_LABEL, answerLabel, answerTitle, answerWords, isArchivedAsk, isOther, quietSchema, repeatsTitle, type Question, type Quiet } from "./questions";
 import { imageRefSchema } from "./images";
 import { numberOfKey, prRef, refsIn } from "./forge";
 import { lazySchema } from "./lazy-schema";
@@ -66,6 +66,8 @@ export const briefSchema = lazySchema(() => z.object({
   /** <= 140 chars. The one-liner on the card, the inbox row and the composer tooltip. */
   ask: z.string(),
   state: z.enum(BRIEF_STATES).default("open"),
+  /** Old, so it is asked about in Still needed? instead of Needs you (shared/outdated-closes.ts), with what is known about it. */
+  quiet: quietSchema.optional(),
   /** Decisions stored as Follow-up questions (tracked workspaces only). */
   questionIds: z.array(z.string()).default([]),
   at: z.string(),
@@ -442,6 +444,8 @@ export const RESOLVED = {
   factEnded: "No longer needed · the PR moved on",
   reviewersRequested: "Reviewers requested",
 } as const;
+/** A card whose ask Follow-up closed on a fact; only such a card takes its Undo. */
+export const closedByFollowUp = (b: Pick<Brief, "id" | "state" | "outcome"> | null | undefined, briefId: string): boolean => b?.id === briefId && b.state === "superseded" && !!b.outcome?.startsWith(CLOSED_BY_FOLLOW_UP);
 /** Allowed or denied in Paseo's own prompt, which doesn't say which: never "the agent kept going". */
 const PERMISSION_ANSWERED = "Permission answered";
 const OWN_OUTCOMES: readonly string[] = Object.values(RESOLVED);
@@ -536,7 +540,11 @@ export type BriefEvent =
   /** The PR facts a Follow-up card reported no longer hold (shared/inbox.ts FACT_REASONS): its card of these kinds closes. */
   | { type: "fact_ended"; kinds: BriefKind[]; /** PRs a review request went out for: an Add reviewers card on one ends "Reviewers requested". */ requested?: string[] }
   /** Every PR the agent's open Review or Action links has ended (askExpired): that ask closes. */
-  | { type: "ask_ended"; briefId: string };
+  | { type: "ask_ended"; briefId: string; /** Why Follow-up closed it on a fact (shared/outdated-closes.ts), as its card says it. */ why?: string }
+  /** Undo on an ask Follow-up closed that way: the same card, open again. */
+  | { type: "ask_back"; briefId: string }
+  /** Still needed? takes the ask over, or gives it back (null). */
+  | { type: "ask_quiet"; briefId: string; quiet: Quiet | null };
 
 
 /**
@@ -634,8 +642,18 @@ export function briefStep(prev: Brief | null, event: BriefEvent, now: string): {
       }
     case "ask_ended": {
       if (prev?.state !== "open" || prev.id !== event.briefId || prev.questionIds.length) return keep;
-      const b = collapse(prev, "superseded", RESOLVED.factEnded);
+      const b = collapse(prev, "superseded", event.why ? closedByFollowUpLine(event.why) : RESOLVED.factEnded);
       return { brief: b, appends: [b] };
+    }
+    case "ask_back": {
+      if (!closedByFollowUp(prev, event.briefId)) return keep;
+      const { beside: _closed, quiet: _old, ...was } = prev!; const b: Brief = { ...was, state: "open", outcome: null, outcomeAt: null };
+      return { brief: b, appends: [b] };
+    }
+    case "ask_quiet": {
+      if (prev?.state !== "open" || prev.id !== event.briefId) return keep;
+      const { quiet: _was, ...rest } = prev;
+      return { brief: event.quiet ? { ...rest, quiet: event.quiet } : rest, appends: [] };
     }
     case "facts":
       if (prev?.state !== "open" || prev.factsPr !== event.prKey || JSON.stringify(prev.facts) === JSON.stringify(event.facts.slice(0, 3))) return keep;

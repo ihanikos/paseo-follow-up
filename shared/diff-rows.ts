@@ -96,7 +96,7 @@ export function inBand(heights: readonly number[], top: number, from: number, to
 }
 
 type Range = readonly [number, number];
-const holds = (all: readonly Range[] | undefined, r: Range) => !!all?.some(x => x[0] === r[0] && x[1] === r[1]);
+const holds = (all: readonly Range[] | undefined, r: Range) => !!all?.some(x => x[0] <= r[0] && x[1] >= r[1]);
 /**
  * One press on a bar: asks for the file with every line open now (`now`), those still on their way (`waiting`) and
  * these. A press that fails leaves nothing behind for the next one to open. Null: a later press answered first, with

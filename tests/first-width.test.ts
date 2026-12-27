@@ -62,3 +62,14 @@ test("every page and pane that picks its layout from a measured width reads it f
   const bare = measures.filter(f => !ROWS.has(f.replace(".tsx", "")) && !readFileSync(new URL(f, dir), "utf8").includes("useFirstWidth("));
   assert.deepEqual(bare, [], "use useFirstWidth (client/first-width.ts), or add a row's file to ROWS");
 });
+
+test("the pull requests list reads its height with its width: the rows a tall window adds are there from the first paint", async () => {
+  let r!: ReturnType<typeof create>;
+  const Box = () => { const [size, set] = useState([0, 0]); return createElement("box", { ref: useFirstWidth(size[0]!, (w, h) => set([w, h])), size }); };
+  await act(async () => { r = create(createElement(Box, null), box(960)); });
+  assert.deepEqual((r.toJSON() as { props: { size: number[] } }).props.size, [960, 400]);
+  r.unmount();
+  const src = readFileSync(new URL("../client/prs.tsx", import.meta.url), "utf8");
+  assert.match(src, /const sized = \(w: number, h: number\) => \{ setWidth\(w\); setHeight\(h\); \}/);
+  assert.match(src, /useFirstWidth\(compact \? 1 : width, sized, rootRef\)/);
+});

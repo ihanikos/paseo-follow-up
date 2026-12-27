@@ -1,7 +1,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { earlierCompactWords } from "../shared/full-conversation";
-import { forwardNote, isAgentNote, messageSender, workItems, type MessageSender } from "../shared/message-sender";
+import { forwardNote, isAgentNote, isDelivered, messageSender, workItems, type MessageSender } from "../shared/message-sender";
 
 /**
  * Who sent the message that started a turn (design §2.4). Paseo's hooks carry no origin yet, so
@@ -82,15 +82,18 @@ export function finishedReply(items: readonly unknown[], saved: { at?: unknown; 
  * produced (no reply, reasoning, tool call, to-do list or error). The prompt (`/compact`, Smart Session's request, none
  * for a provider's own auto-compaction), plugins' cards and notifications aren't the agent's work. An empty read proves
  * nothing (the read may have failed), so it is never a compaction; neither is a tail that reaches an earlier turn's reply.
+ * A message that came in meanwhile, another agent's included (a tool call in the timeline), is not the agent's work either.
  * An earlier failed /compact's words, repeated behind this one that worked, aren't a reply (earlierCompactWords).
  */
 const AGENT_WORK = new Set(["assistant_message", "reasoning", "tool_call", "todo", "error"]);
+/** Something the agent itself did or said. */
+export const agentDid = (item: unknown): boolean => AGENT_WORK.has((item as { type?: string } | null)?.type ?? "") && !isDelivered(item);
 export function compactionOnly(items: readonly unknown[]): boolean {
   let compacted = false;
   for (const [i, item] of items.entries()) {
     const type = (item as { type?: unknown } | null)?.type;
     if (type === "compaction") compacted = true;
-    else if (typeof type === "string" && AGENT_WORK.has(type) && !earlierCompactWords(items, i)) return false;
+    else if (agentDid(item) && !earlierCompactWords(items, i)) return false;
   }
   return compacted;
 }

@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { diffRows, openMore } from "../shared/diff-rows";
-import { patchLines } from "../shared/pr-inbox";
-import { unfoldPatch, type LineRange } from "../server/unfold";
+import { ALL_PATCH_LINES, diffRows, openMore } from "../shared/diff-rows";
+import { OPEN_RANGES_MAX, patchLines } from "../shared/pr-inbox";
+import { openedRanges, patchFits, unfoldPatch, type LineRange } from "../server/unfold";
 
 // Opening the unchanged lines between hunks (invariant `unfolding-reads-one-file-once`); invented code only.
 const PATCH = "@@ -4,4 +4,5 @@ function a() {\n l4\n-was\n+l5\n+l6\n l7\n l8\n@@ -30,4 +31,4 @@ function b() {\n l31\n-x\n+l32\n l33\n l34";
@@ -76,4 +76,44 @@ test("unfolding-reads-one-file-once: presses that overlap all open, in whatever 
   f.sent[1]!.ok(); await two; f.sent[2]!.ok(); await f.settle();
   assert.equal(f.sent[3]!.open, "10,50,90", "asked again with what is drawn by now"); f.sent[3]!.ok(); await three;
   assert.equal(f.drawn(), "10,50,90");
+});
+
+test("opened lines that touch or overlap come back as one, so presses never add up to the ask's limit", async () => {
+  type R = readonly [number, number];
+  let drawn: readonly R[] = [], most = 0;
+  const press = async (r: R) => { const p = await openMore(new Set<R>(), r, () => drawn, async open => { most = Math.max(most, open.length); return { open: openedRanges(open, 20_000, ALL_PATCH_LINES) as R[] }; }); if (p) drawn = p.open; };
+  for (let n = 0; n < OPEN_RANGES_MAX * 2; n++) await press([1 + n * 2, 2 + n * 2]);
+  assert.deepEqual([drawn, most], [[[1, 2 * (OPEN_RANGES_MAX * 2)]], 2], "an ask is what is open and what was pressed");
+  drawn = [[1, 20]]; await press([15, 30]); assert.deepEqual(drawn, [[1, 30]], "overlapping");
+  await press([40, 50]); await press([31, 39]); assert.deepEqual(drawn, [[1, 50]], "the lines between join both");
+  // One stretch opens at most ALL_PATCH_LINES: a longer gap's rest is a range of its own and still opens.
+  drawn = []; await press([9, 9_000]); assert.deepEqual(drawn, [[9, 8 + ALL_PATCH_LINES]]);
+  await press([9 + ALL_PATCH_LINES, 9_000]); assert.deepEqual(drawn, [[9, 8 + ALL_PATCH_LINES], [9 + ALL_PATCH_LINES, 9_000]]);
+  assert.deepEqual(openedRanges([[50, 60], [3, 9]], 40, 5_000), [[3, 9]], "nothing past the file's end");
+});
+
+test("a press an earlier answer already covers asks for nothing more", async () => {
+  type R = readonly [number, number];
+  let drawn: readonly R[] = [[1, 40]]; let reads = 0;
+  // Meanwhile a newer answer drew one stretch that holds these lines and more this ask didn't have.
+  const p = await openMore(new Set<R>(), [50, 59], () => drawn, async open => { reads++; drawn = [[1, 90]]; return { open: open as R[] }; });
+  assert.equal(p, null); assert.equal(reads, 1);
+});
+
+test("a patch fits only the file it is of", () => {
+  assert.ok(patchFits(PATCH, TEXT));
+  assert.ok(patchFits("@@ -12,0 +13 @@\n+l13\n@@ -20 +20,0 @@\n-b\n\\ No newline at end of file", TEXT));
+  assert.ok(!patchFits(PATCH, ["pushed", ...TEXT]), "a line more above");
+  assert.ok(!patchFits(PATCH, TEXT.slice(0, 33)), "the file ends before the patch does");
+  assert.ok(!patchFits(PATCH, TEXT.map((l, i) => i === 31 ? "x" : l)), "an added line that isn't there");
+});
+
+test("how GitHub decoded a file never tells two heads apart, its lines do", () => {
+  const patch = "@@ -1,3 +1,4 @@\n const caf\u00e9 = 1;\n+const next = 2;\n const last = 3;";
+  const text = ["const caf\u00e9 = 1;", "const next = 2;", "const last = 3;"].join("\n");
+  const read = (b: Buffer) => b.toString("utf8").split("\n");
+  assert.ok(patchFits(patch, read(Buffer.from(text, "latin1"))), "Latin-1");
+  assert.ok(patchFits(patch, read(Buffer.from(`\ufeff${text}`))), "a byte order mark the patch doesn't have");
+  assert.ok(patchFits(patch, read(Buffer.from(text, "utf16le"))), "UTF-16");
+  assert.ok(!patchFits(patch, read(Buffer.from(text.replace("next", "other"), "latin1"))), "another head's line");
 });

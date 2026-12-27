@@ -84,7 +84,7 @@ says "Progress's file format changed, so Follow-up stopped reading it." It never
   "Answered in Progress". One decision is never answered twice.
 - **Delivered**, the ask leaves Needs you. If the agent's next turn ends and Progress still shows it open, it comes back
   once for that delivery: "Your Progress Q1 answer was sent; Progress still shows it open" (`comebacks`). Only a turn that
-  started after the Send counts. **Send again** there sends the recorded answer once more, its pictures included (from
+  started after the answer left counts, and never one that only compacted (`a-turn-answers-only-what-it-had`). **Send again** there sends the recorded answer once more, its pictures included (from
   `answer-images/`). A picture no longer kept stays out, and an answer that was only pictures is then refused, with why.
 - **Remove** hides it in Follow-up only and sends nothing (invariant 59); it is keyed by `askedAt`, so a re-ask comes back.
 - **Refusals.** Not open in Progress, answered there, already answered, or (for an agent) its own ask or its own

@@ -4,7 +4,7 @@ import { dateText } from "./kept-intl";
 export { mergeQueued } from "./pr-status";
 import { sendItems } from "./send-words";
 import { githubOffLine } from "./github-setup";
-import { ownerLine } from "./owner-line";
+import { openOwnerRepair, ownerLine } from "./owner-line";
 import { batchView, doneCheckLine, FINISH_LINE, perSnapshot, stuckLine, unconfirmedRefs } from "./status";
 import { deliveryStatus } from "./queue";
 import { sentence } from "./errors";
@@ -304,6 +304,10 @@ export function activeNeeds(w: Workspace, now = Date.now()): NeedItem[] {
   return workspaceSnoozed(w, items, now) ? [] : items;
 }
 
+const withoutQuiet = (w: Pick<Workspace, "questions">, items: NeedItem[]): NeedItem[] => {
+  const quiet = new Set(w.questions.flatMap(q => q.quiet ? [q.id] : []));
+  return quiet.size ? items.filter(i => !(i.kind === "question" && quiet.has(i.questionId))) : items;
+};
 /** What `eligibleNeeds` reads of an inbox row: whose it is, whether it is in Later and what its open brief links. */
 export type ParkingRow = { agentId: string; workspaceId: string | null; needs: { since: string } | null; snooze: { at: string } | null; brief?: { state: string; questionIds?: string[] } | null };
 
@@ -315,12 +319,13 @@ export type ParkingRow = { agentId: string; workspaceId: string | null; needs: {
  * - the main agent's row in Later carries the workspace's items, so they wait with it, except a question asked after
  *   that Later was set: a new ask is news, and it shows on its own (the parked items stay parked);
  * - another root agent's row in Later puts off the questions its open brief links, and nothing else.
+ * An old question Still needed? asks about (`Question.quiet`, shared/outdated-closes.ts) is in that row instead.
  * A question that waits for one Later is never dealt through another row's brief: a brief that links it is no card of
  * its own (`rowCards`). The workspace view still lists every open item, as before, under its own Later line.
  */
 export function eligibleNeeds(w: Workspace, rows: readonly ParkingRow[], now = Date.now(), all: NeedItem[] = needsYou(w, now)): NeedItem[] {
   // `all`: the workspace's needsYou, when the caller already has it (a-check-costs-linear-in-its-workspace: one pass).
-  const items = workspaceSnoozed(w, all, now) ? [] : all;
+  const items = workspaceSnoozed(w, all, now) ? [] : withoutQuiet(w, all);
   if (!items.length) return items;
   const later = rows.filter(r => r.workspaceId === w.id && r.needs && r.snooze);
   if (!later.length) return items;
@@ -367,7 +372,7 @@ export function carriedQuestions(w: Workspace, rows: readonly InboxRow[], now = 
  * `needsYou` run (`all`, returned too), so a pass over a workspace builds its items once.
  */
 export function workspaceNeeds(w: Workspace, rows: readonly InboxRow[], now = Date.now()): { all: NeedItem[]; items: NeedItem[]; carried: Map<string, NeedItem[]> } {
-  const all = needsYou(w, now);
+  const all = withoutQuiet(w, needsYou(w, now));
   const items = eligibleNeeds(w, rows, now, all);
   const by = carriedQuestions(w, rows, now, items);
   if (!by.size) return { all, items, carried: new Map() };
@@ -619,17 +624,17 @@ function computeAllNeeds(w: Workspace, now: number): NeedItem[] {
 }
 
 /**
- * The workspace's agent is on what the merge queue says about this PR (invariant 1235): its message is on the way or
- * with the agent, or the queue still has its time to try the fix. Not while the message waits for the developer, nor
+ * An agent is on what the merge queue says about this PR (invariant 1235), the main one or the PR's own: its message is
+ * on the way or with the agent, or the queue still has its time to try the fix. Not while the message waits for the developer, nor
  * once a fix didn't help: then the PR is the developer's.
  */
 export function queueFixing(w: Workspace, key: string, now = Date.now()): boolean {
   const id = `${QUEUE_TASK}${key}`;
   if (!w.enable_tracking || w.archived || w.heldTasks?.some(h => h.task.key === id)) return false;
+  if (w.ownerRepairs?.some(r => openOwnerRepair(r) && r.tasks.some(t => t.key === id))) return true;
   const batch = w.batches.findLast(b => b.tasks.some(t => t.key === id) && b.state !== "cancelled");
-  if (!batch) return false;
-  if (batch.state === "pending") return !w.hold && !w.goneAgent && !allNeeds(w, now).some(i => i.kind === "send" && i.batchId === batch.id);
-  return ["sending", "sent"].includes(batch.state) || queueRetrying(w, batch.tasks.find(t => t.key === id)!, now);
+  if (batch?.state === "pending") return !w.hold && !w.goneAgent && !allNeeds(w, now).some(i => i.kind === "send" && i.batchId === batch.id);
+  return !!batch && ["sending", "sent"].includes(batch.state) || queueRetrying(w, { key: id, target: key }, now);
 }
 /** Already in a label queue: the PRs above it join on their own, so it never holds their merge (invariant 1234). */
 const queuedBelow = (p: Pr): boolean => labelQueue(prQueue(p.snapshot)) && inQueue(prQueueState(p));

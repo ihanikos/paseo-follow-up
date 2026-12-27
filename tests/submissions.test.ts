@@ -155,6 +155,7 @@ test("automatic receipts preserve exclusions, explicit registrations and another
 test("the worker reads what a turn opened before it lets go of an agent in none of its workspaces", async () => {
   const source = await readFile(new URL("../index.server.ts", import.meta.url), "utf8");
   const end = source.slice(source.indexOf("const settled = stoppedPrompts.turnEnded(event.agent.id"));
-  const noted = end.indexOf("await noteOpened(store, event.agent.id, () => inboxDirectory.turnItems!("), gone = end.indexOf("if (!agentTrackedWorkspace(await store.snapshot(), event.agent.id))");
+  const noted = end.indexOf("await noteOpened(store, event.agent.id, turnRead)"), gone = end.indexOf("if (!agentTrackedWorkspace(await store.snapshot(), event.agent.id))");
   assert.ok(noted > 0 && noted < gone, "a helper that opened a PR is usually in none");
+  assert.match(end.slice(0, noted), /const turnRead = \(\) => inboxDirectory\.turnItems!\(event\.agent\.id, /, "from this turn's one read");
 });

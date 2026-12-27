@@ -28,7 +28,7 @@ import { sendingSchema } from "./sending";
 import { usageSchema } from "./usage";
 import { aboutViewSchema } from "./about";
 import { LINKED_KINDS, linkedItemSchema } from "./linked";
-import { AGENT_ROLES, agentMessagesPerHourSchema, agentSettingsViewSchema, savedRoleSchema, taskUpdateSettingsSchema, turnDispositionSettingsSchema } from "./agent-settings";
+import { AGENT_ROLES, agentMessagesPerHourSchema, agentSettingsViewSchema, savedRoleSchema, taskUpdateSettingsSchema, outdatedAskSettingsSchema, turnDispositionSettingsSchema } from "./agent-settings";
 import { prStatsInputSchema, prStatsOutputSchema, setPrStatsInputSchema, statsRepoName, statsSettingsViewSchema, statsStatusSchema } from "./pr-stats-settings";
 import { defineRpc, type PluginSubscriptionContract } from "@getpaseo/plugin";
 import { reviewActSchema, reviewPlanSchema, reviewResultSchema, reviewViewSchema } from "./pr-review";
@@ -66,7 +66,7 @@ import { IMAGE_TYPES, imageSupportSchema, imageTargetSchema, imageUploadsSchema 
 import { actionPlanSchema, actionResultSchema, browserCommandSchema, browserExchangeSchema, browserPrSchema, browserStatusSchema, prActionKind } from "./pr-actions";
 import { agentCommandSchema, COMMAND_SOURCES } from "./agent-commands";
 import { REVIEW_ACTIONS, archiveReviewSettingSchema, archiveReviewViewSchema } from "./archive-review";
-import { FIELD_VALUE_MAX, alertSchema, attentionSetInput, attentionSetOutput } from "./alerts";
+import { FIELD_VALUE_MAX, alertSchema, stillNeededAskSchema, attentionSetInput, attentionSetOutput } from "./alerts";
 import { GITHUB_REPO, prKeySchema, repoSchema } from "./forge";
 import { landedSettingsSchema } from "./landed-closes";
 import { AVATARS_PER_READ, avatarKeySchema } from "./avatars";
@@ -292,13 +292,20 @@ export const waiveTaskRpc = defineRpc({ name: "follow.waive-task", input: lazySc
  * and the row's Keep or Drop on one task (Keep: quiet for another period; Drop: waived with the note). The same function
  * Home's row and the agent's keep_or_drop_task call.
  */
-export const stillNeededTaskSchema = lazySchema(() => z.object({ workspaceId: idSchema, workspaceTitle: z.string(), obligationId: idSchema, revision: z.number().int().nonnegative(), title: z.string(), status: z.string(), quietSince: z.string().nullable(), quietDays: z.number().int().nonnegative() }));
-export const stillNeededRpc = defineRpc({ name: "follow.still-needed", input: lazySchema(() => z.object({})), output: lazySchema(() => z.object({ days: z.number().int().positive().nullable(), hiddenUntil: z.string().nullable(), tasks: z.array(stillNeededTaskSchema) })) });
+/** An old ask in the row, with all it says. */
+const saidAskSchema = lazySchema(() => stillNeededAskSchema.extend({ text: z.string() }));
+export const stillNeededTaskSchema = lazySchema(() => z.object({ workspaceId: idSchema, workspaceTitle: z.string(), obligationId: idSchema, revision: z.number().int().nonnegative(), title: z.string(), status: z.string(), quietSince: z.string().nullable(), quietDays: z.number().int().nonnegative(), /** The old ask about it, in the row with it. */ ask: saidAskSchema.optional() }));
+export const stillNeededRpc = defineRpc({ name: "follow.still-needed", input: lazySchema(() => z.object({})), output: lazySchema(() => z.object({ days: z.number().int().positive().nullable(), hiddenUntil: z.string().nullable(), tasks: z.array(stillNeededTaskSchema), asks: z.array(saidAskSchema).default([]),
+  /** What Follow-up closed on a fact in the last week (shared/outdated-closes.ts), newest first; answer undo with its id brings one back. */
+  closed: z.array(z.object({ id: z.string(), workspaceId: z.string().nullable(), title: z.string(), reason: z.string(), at: z.string() })).optional(),
+  /** Said instead of `closed` when that list can't be read. */
+  closedError: z.string().optional() })) });
 /** The row's x and its Undo (the-still-needed-row-can-be-hidden): hides or shows the row, never touches a task. `was`: the setting before, for Undo. */
 export const hideStillNeededRpc = defineRpc({ name: "follow.hide-still-needed", input: lazySchema(() => z.strictObject({ hide: z.enum(STILL_NEEDED_HIDES), after: z.enum(STILL_NEEDED_CHOICES).optional() })),
   output: lazySchema(() => z.object({ after: z.enum(STILL_NEEDED_CHOICES), hiddenUntil: z.string().nullable(), was: z.enum(STILL_NEEDED_CHOICES) })) });
-export const answerStillNeededRpc = defineRpc({ name: "follow.answer-still-needed", input: lazySchema(() => z.object({ workspaceId: idSchema, obligationId: idSchema, expectedRevision: z.number().int().nonnegative().optional(), answer: z.enum(["keep", "drop"]), note: z.string().trim().max(400).optional() })),
-  output: lazySchema(() => z.object({ ok: z.boolean(), answer: z.enum(["keep", "drop"]), title: z.string(), text: z.string(), left: z.number().int().nonnegative() })) });
+export const answerStillNeededRpc = defineRpc({ name: "follow.answer-still-needed", input: lazySchema(() => z.object({ workspaceId: idSchema.optional(), obligationId: idSchema.optional(), /** An old ask by its id in `asks`, or with undo one Follow-up closed, by its id in `closed`. */ ask: z.string().min(1).max(300).optional(), expectedRevision: z.number().int().nonnegative().optional(), answer: z.enum(["keep", "drop", "undo"]), note: z.string().trim().max(400).optional() })
+    .refine(i => !!i.ask || i.answer !== "undo" && !!i.workspaceId && !!i.obligationId, { message: "Give workspaceId and obligationId (a task) or ask (its id); undo takes ask." })),
+  output: lazySchema(() => z.object({ ok: z.boolean(), answer: z.enum(["keep", "drop", "undo"]), title: z.string(), text: z.string(), left: z.number().int().nonnegative() })) });
 
 // Narrow integration: no inventory, messages, paths, or credentials cross this RPC.
 export const prOwnerRpc = defineRpc({ name: "follow.pr-owner", input: lazySchema(() => z.strictObject({ repo: repoSchema, number: z.number().int().positive() })), output: lazySchema(() => z.object({ owner: z.object({ workspaceId: idSchema, agentId: idSchema }).nullable() })) });
@@ -587,10 +594,10 @@ export const agentSettingsRpc = defineRpc({ name: "follow.agent-settings", input
  * A role's saved entry, or the load threshold (`agent_messages_per_hour`, null for the default), or landed work
  * closing itself (`landed_closes`: dry_run, settle_hours, release_sources, merged onto what is saved; null for every default), a request with no task
  * (`turn_dispositions`: dry_run; false says the line to the agent), or task updates heard together (`task_updates`:
- * dry_run; false says them), or several.
+ * dry_run; false says them), or outdated asks closing (`outdated_asks`: dry_run; false closes them), or several.
  */
-export const setAgentSettingRpc = defineRpc({ name: "follow.set-agent-setting", input: lazySchema(() => z.strictObject({ role: z.enum(AGENT_ROLES).optional(), entry: savedRoleSchema.nullable().optional(), agent_messages_per_hour: agentMessagesPerHourSchema.nullable().optional(), landed_closes: landedSettingsSchema.nullable().optional(), turn_dispositions: turnDispositionSettingsSchema.nullable().optional(), task_updates: taskUpdateSettingsSchema.nullable().optional() })
-  .refine(i => i.role ? i.entry !== undefined : i.entry === undefined && (i.agent_messages_per_hour !== undefined || i.landed_closes !== undefined || i.turn_dispositions !== undefined || i.task_updates !== undefined), { message: "Give role with entry, agent_messages_per_hour, landed_closes, turn_dispositions, or task_updates." })), output: agentSettingsViewSchema });
+export const setAgentSettingRpc = defineRpc({ name: "follow.set-agent-setting", input: lazySchema(() => z.strictObject({ role: z.enum(AGENT_ROLES).optional(), entry: savedRoleSchema.nullable().optional(), agent_messages_per_hour: agentMessagesPerHourSchema.nullable().optional(), landed_closes: landedSettingsSchema.nullable().optional(), turn_dispositions: turnDispositionSettingsSchema.nullable().optional(), task_updates: taskUpdateSettingsSchema.nullable().optional(), outdated_asks: outdatedAskSettingsSchema.nullable().optional() })
+  .refine(i => i.role ? i.entry !== undefined : i.entry === undefined && (i.agent_messages_per_hour !== undefined || i.landed_closes !== undefined || i.turn_dispositions !== undefined || i.task_updates !== undefined || i.outdated_asks !== undefined), { message: "Give role with entry, agent_messages_per_hour, landed_closes, turn_dispositions, task_updates, or outdated_asks." })), output: agentSettingsViewSchema });
 /** Settings -> Agents -> Let long commands run in the background (1.4.0-beta.24). Applies to sessions opened afterwards. */
 export const setWaitRpc = defineRpc({ name: "follow.set-wait", input: lazySchema(() => z.strictObject({ enable_wait: z.boolean() })), output: agentSettingsViewSchema });
 /**

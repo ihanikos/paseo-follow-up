@@ -5,7 +5,7 @@ import { lazySchema } from "./lazy-schema";
 import { finishedBatch, finishedPr, finishedPrAction, finishedQuestion, finishedTask, prState, recordedSettled } from "./finished";
 import { isRepair } from "./send-words";
 import { recoveryBatch } from "./follow-up";
-import { IN_PROGRESS_MAX_MS } from "./send-decision";
+import { IN_PROGRESS_MAX_MS, queueTask } from "./send-decision";
 import { prUrl } from "./forge";
 import { replyRecorded, type Communication } from "./communication";
 import { lifecycleOnly } from "./follow-up";
@@ -143,9 +143,11 @@ const deployPending = (p: P) => p.snapshot?.state === "MERGED" && (p.snapshot.de
  * an entry already lite keeps its counts. Unchanged (same object) when nothing is settled.
  */
 export function liteHistory<X extends W>(whole: X): X & Lite {
-  // Repairs the PRs' own agents have (shared/owner-repairs.ts): the lists draw the open ones; settled ones only stop a second try.
+  // Repairs the PRs' own agents have (shared/owner-repairs.ts): the lists draw the open ones; settled ones only stop a second try,
+  // but for what a merge queue still says: whose turn that is hangs on its one try (invariant 1235).
   const theirs = (whole as { ownerRepairs?: OwnerRepair[] }).ownerRepairs;
-  const w = theirs?.some(r => !openOwnerRepair(r)) ? { ...whole, ownerRepairs: theirs.filter(openOwnerRepair) } : whole;
+  const drawn = (r: OwnerRepair) => openOwnerRepair(r) || r.tasks.some(t => queueTask(t) && whole.prs.some(p => p.key === t.target && !finishedPr(p)));
+  const w = theirs && !theirs.every(drawn) ? { ...whole, ownerRepairs: theirs.filter(drawn) } : whole;
   const liveTasks = w.obligations.filter(o => !finishedTask(o));
   const covers = new Set(liveTasks.flatMap(o => [(o as { coveredBy?: string }).coveredBy, ...w.questions.filter(q => q.taskId === o.id).map(q => q.id)]).filter((x): x is string => !!x));
   // A live task reads its question even once it's answered or closed (shared/questions.ts taskQuestion, waitsOnDeveloper).

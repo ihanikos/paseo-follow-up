@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Workspace } from "../shared/model";
 import { outsideAskId, outsideQuestions, parseOutsideId, runOpen, type OutsideAnswer, type OutsideQuestion, type OutsideRun } from "../shared/outside-run";
 import { progressAnswerText } from "../shared/progress-run.mjs";
-import { deliveryOf, type NewQueueItem, type QueueItem } from "../shared/queue";
+import { deliveryOf, leftAt, type NewQueueItem, type QueueItem } from "../shared/queue";
 import type { Resolution } from "./message-queue";
 import { answeredBy, type Actor } from "../shared/actor";
 import type { AnswerAction } from "./questions";
@@ -107,21 +107,21 @@ export function projectOutside(w: Workspace, item: QueueItem, now: number): bool
   const d = a.answer.delivery;
   const to = item.to ?? item.envelope?.to ?? d.to;
   if (d.state === state && d.reason === item.reason && (d.nextAt ?? null) === item.nextAt && d.to === to) return false;
-  a.answer.delivery = { ...d, state, to, reason: item.reason, nextAt: item.nextAt, at: d.state === state ? d.at : new Date(now).toISOString() };
+  a.answer.delivery = { ...d, state, to, reason: item.reason, nextAt: item.nextAt, at: d.state === state ? d.at : state === "sent" && leftAt(item) || new Date(now).toISOString() };
   return true;
 }
 
 /**
  * The comeback rule, at the end of `agentId`'s turn: a delivered answer whose ask the file still shows open, with no
- * answer given in the owner's UI, comes back once for that delivery. Only a turn that started after the developer's
- * Send counts (one Paseo held until the running turn ended, or one the answer itself started); a turn the answer was
+ * answer given in the owner's UI, comes back once for that delivery. Only a turn that started once the answer had left
+ * counts (a-turn-answers-only-what-it-had: one Paseo held until the running turn ended, or one the answer itself started); a turn the answer was
  * steered into is judged at the next turn's end. Returns whether anything came back.
  */
 export function comebacks(w: Workspace, agentId: string, turnStartedAt: number | null): boolean {
   let changed = false;
   for (const a of w.outsideAnswers ?? []) {
     const d = a.answer.delivery;
-    if (d.state !== "sent" || !d.messageId || a.comeback === d.messageId || (d.to && d.to !== agentId) || turnStartedAt === null || turnStartedAt <= Date.parse(a.answer.at)) continue;
+    if (d.state !== "sent" || !d.messageId || a.comeback === d.messageId || (d.to && d.to !== agentId) || turnStartedAt === null || turnStartedAt <= Date.parse(d.at)) continue;
     const q = outsideAsk(w, w.outsideRun, a.questionId);
     if (!q || q.askedAt !== a.askedAt || q.outside.answeredThere) continue;
     a.comeback = d.messageId;

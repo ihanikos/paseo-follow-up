@@ -15,7 +15,7 @@ import { MAX_IMAGES } from "../shared/images";
 import { QUESTION_REF } from "../shared/outside-run";
 import { z } from "zod";
 import { REDACTION_RULES_MAX, redactionRuleSchema } from "../shared/channel";
-import { AGENT_ROLES, agentMessagesPerHourSchema, savedRoleSchema, taskUpdateSettingsSchema, turnDispositionSettingsSchema } from "../shared/agent-settings";
+import { AGENT_ROLES, agentMessagesPerHourSchema, savedRoleSchema, taskUpdateSettingsSchema, outdatedAskSettingsSchema, turnDispositionSettingsSchema } from "../shared/agent-settings";
 import { landedSettingsSchema } from "../shared/landed-closes";
 import { ONBOARDING_ACTIONS, stepSchema } from "../shared/onboarding";
 import { setPrWorkflowInputSchema } from "../shared/workflows";
@@ -97,7 +97,7 @@ const lineSeen = (name: "Telegram" | "Slack") => (out: any) => {
 /** pr_review's arguments as the pane's request: an agent's quote is the words alone (the server finds their place). */
 const reviewArgs = (a: Record<string, any>) => ({ key: a.key, op: a.op, ...(a.quote ? { quote: { exact: a.quote, prefix: "", suffix: "" } } : {}),
   ...(a.image !== undefined ? { image: a.image } : {}), ...(a.box ? { box: a.box } : {}),
-  ...(a.body !== undefined ? { body: a.body } : {}), ...(a.id ? { id: a.id } : {}), ...(a.event ? { event: a.event } : {}), ...(a.summary !== undefined ? { summary: a.summary } : {}) });
+  ...(a.body !== undefined ? { body: a.body } : {}), ...(a.id ? { id: a.id } : {}), ...(a.event ? { event: a.event } : {}), ...(a.summary !== undefined ? { summary: a.summary } : {}), ...(a.head ? { head: a.head } : {}) });
 const id = z.string().trim().min(1).max(200);
 const repo = githubRepoSchema();
 const confirm = { planId: id.optional(), confirm: z.boolean().optional() };
@@ -160,7 +160,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "pr_review", rpc: "follow.pr-review-act", kind: "planned", before: { rpc: "follow.pr-review-plan", input: a => reviewArgs(a) },
     input: z.strictObject({ key: prKeySchema("Use owner/repo#number keys from pr_inbox."), op: z.enum(REVIEW_OPS), quote: z.string().trim().min(1).max(QUOTE_MAX).optional(),
       image: z.number().int().min(1).max(REVIEW_IMAGES_MAX).optional(), box: boxSchema.strict().optional(), body: z.string().trim().min(1).max(REPLY_MAX).optional(),
-      id: z.string().min(1).max(64).optional(), event: z.enum(REVIEW_EVENTS).optional(), summary: z.string().max(REPLY_MAX).optional(), ...confirm }), toRpc: a => reviewArgs(a) },
+      id: z.string().min(1).max(64).optional(), event: z.enum(REVIEW_EVENTS).optional(), summary: z.string().max(REPLY_MAX).optional(), head: z.string().trim().min(1).max(200).optional(), ...confirm }), toRpc: a => reviewArgs(a) },
   { name: "pr_batch", rpc: "follow.pr-batch", kind: "planned", before: { rpc: "follow.pr-batch-plan", input: a => ({ action: a.action, keys: a.keys, ...batchNames(a), by: "agent" }) },
     toRpc: a => ({ action: a.action, keys: a.keys, ...batchNames(a), by: "agent" }),
     input: z.strictObject({ action: z.enum(BATCH_ACTIONS), keys: z.array(prKeySchema("Use owner/repo#number keys from pr_inbox.")).min(1).max(BATCH_KEYS_MAX), reviewers: z.array(reviewerLoginSchema).min(1).max(MAX_REVIEWERS).optional(),
@@ -192,7 +192,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
     input: z.strictObject({ repo: repo.nullable().optional(), reviewers: reviewerListSchema.optional(), ...confirm }), toRpc: a => ({ repo: a.repo ?? null, reviewers: a.reviewers }) },
   // Settings -> Agents
   { name: "set_agent_setting", rpc: "follow.set-agent-setting", kind: "planned", before: { rpc: "follow.agent-settings", input: () => ({}) },
-    input: z.strictObject({ role: z.enum(AGENT_ROLES).optional(), entry: savedRoleSchema.nullable().optional(), agent_messages_per_hour: agentMessagesPerHourSchema.nullable().optional(), landed_closes: landedSettingsSchema.nullable().optional(), turn_dispositions: turnDispositionSettingsSchema.nullable().optional(), task_updates: taskUpdateSettingsSchema.nullable().optional(), ...confirm }) },
+    input: z.strictObject({ role: z.enum(AGENT_ROLES).optional(), entry: savedRoleSchema.nullable().optional(), agent_messages_per_hour: agentMessagesPerHourSchema.nullable().optional(), landed_closes: landedSettingsSchema.nullable().optional(), turn_dispositions: turnDispositionSettingsSchema.nullable().optional(), task_updates: taskUpdateSettingsSchema.nullable().optional(), outdated_asks: outdatedAskSettingsSchema.nullable().optional(), ...confirm }) },
   { name: "set_wait_for_jobs", rpc: "follow.set-wait", kind: "planned", before: { rpc: "follow.agent-settings", input: () => ({}) },
     input: z.strictObject({ enable_wait: z.boolean().optional(), ...confirm }) },
   // The big features' switches (shared/features.mjs, invariant 242): the same RPC Settings and the usage page call.
@@ -293,7 +293,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   // one-row-for-old-tasks (shared/still-needed.ts): Home's Still needed? row, read, and its Keep or Drop on one task, planned.
   { name: "still_needed", rpc: "follow.still-needed", kind: "read", input: none },
   { name: "keep_or_drop_task", rpc: "follow.answer-still-needed", kind: "planned", before: { rpc: "follow.still-needed" },
-    input: z.strictObject({ workspaceId: id, obligationId: id, expectedRevision: z.number().int().nonnegative().optional(), answer: z.enum(["keep", "drop"]), note: z.string().trim().max(400).optional(), ...confirm }) },
+    input: z.strictObject({ workspaceId: id.optional(), obligationId: id.optional(), ask: z.string().min(1).max(300).optional(), expectedRevision: z.number().int().nonnegative().optional(), answer: z.enum(["keep", "drop", "undo"]), note: z.string().trim().max(400).optional(), ...confirm }) },
   // 985.5 (reopen-is-an-agent-tool): Reopen a done or waived task, such as one Follow-up closed because its PRs landed.
   // A write, not planned: reopening loses nothing and the next close is Follow-up's own again.
   { name: "reopen_task", rpc: "follow.reopen-task", kind: "write", input: z.strictObject({ workspaceId: id.optional(), obligationId: id }) },
@@ -452,7 +452,7 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.set-pr-sections": { tools: ["set_pr_sections"] },
   "follow.pr-batch": { tools: ["pr_batch"] },
   "follow.pr-review": { tools: ["pr_detail"], note: "The pane's pending comments and summary; pr_detail returns them as review." },
-  "follow.pr-review-act": { tools: ["pr_review"], note: "Comment on selected description text, Edit, Delete, the review box's Summary, Submit and Discard review." },
+  "follow.pr-review-act": { tools: ["pr_review"], note: "Comment on selected description text, Edit, Delete, the review box's Summary, Submit and Discard review; a review held for Undo, and Undo." },
   "follow.pr-thread": { tools: ["pr_reply", "pr_resolve"], note: "The pane's Reply, Resolve and Unresolve on one review thread." },
   "follow.pr-stats": { tools: ["pr_stats"], note: "The page's leaderboard, a person's drill-down (person) and a refresh (fresh); pr_stats also returns the waiting-now list the page leaves out." },
   "follow.pr-stats-settings": { tools: ["pr_stats_settings"], note: "With estimate: true it is the opt-in sheet's numbers; set_pr_stats enable shows them as its dry run." },
@@ -531,7 +531,7 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.workspace-spec": { tools: ["set_workspace_spec"] },
   "follow.set-task-trigger": { tools: ["set_task_trigger", "update_obligation"] },
   "follow.hide-still-needed": { tools: ["set_question_mode"], note: "The Still needed? row's x: still_needed_hide 2w, or still_needed_after never; its Undo is show. Hides the row, never a task." },
-  "follow.answer-still-needed": { tools: ["keep_or_drop_task"], note: "The Still needed? row's Keep and Drop on one task (planned). The only way a quiet task is dropped." },
+  "follow.answer-still-needed": { tools: ["keep_or_drop_task"], note: "The Still needed? row's Keep and Drop on one task or ask (planned). The only way a quiet task is dropped." },
   "follow.waive-task": { tools: ["waive_task", "update_obligation"], note: "waive_task is the row's Not needed for any workspace (planned); a main agent waives its own task with update_obligation status waived." },
   "settings.display": { tools: ["display_settings", "set_display"] },
   "settings.questions": { tools: ["question_settings", "set_question_mode"] },

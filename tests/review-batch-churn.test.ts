@@ -1,4 +1,4 @@
-import { testStore, rm, fileTempDir } from "./support/store-temp-dir";
+import { testStore, rm, fileTempDir, trackPersistence } from "./support/store-temp-dir";
 import test from "node:test";
 import { queueEngine } from "./support/queue";
 import assert from "node:assert/strict";
@@ -13,6 +13,8 @@ import { violations, INVARIANTS } from "../shared/status-invariants";
 import { ALREADY_ON_IT, messageStrip, repairRows } from "../shared/task-rows";
 import { backgroundCount, isLive } from "../shared/agent-load";
 import { IN_PROGRESS_MAX_MS, sendDecision } from "../shared/send-decision";
+import { compact } from "../server/mcp.mjs";
+import { CheckWatches } from "../server/check-watches";
 import { clock, workspace, pr, snapshot } from "./fixtures";
 
 // 2026-11-23: in one workspace a review kept getting new comments and replies. Each new fingerprint made a new message,
@@ -126,6 +128,91 @@ test("in_progress: the same items aren't sent again while the agent's work runs;
   // The work ends and GitHub still shows the same review: it goes out again, toward the usual cap.
   f.runtime.busy = false; f.runtime.backgroundBusy = false;
   f.advance(60_000); await f.engine.tick(); f.advance(61_000); await f.engine.tick();
+  assert.equal(f.sends.length, 2);
+});
+
+test("in_progress: the turn that said so ending isn't the work ending; the same items wait for GitHub", async t => {
+  // 2026-12-27: an agent answered in_progress, waited for its checks and ended its turn. The same threads came back in
+  // one to three minutes with nothing changed on GitHub.
+  const f = await fixture(t, reviewed());
+  const first = await sendOne(f);
+  f.runtime.busy = true; f.runtime.mainBusy = "turn";
+  await f.engine.acknowledge("main-agent", first.id, "in_progress", IN_PROGRESS);
+  await f.engine.tick();
+  f.runtime.busy = false; f.runtime.mainBusy = null;
+  for (let i = 0; i < 20; i++) { f.advance(60_000); await f.engine.tick(); }
+  // It wakes for its checks, works a while and ends that turn too.
+  f.runtime.busy = true; f.runtime.mainBusy = "turn"; f.advance(60_000); await f.engine.tick();
+  f.runtime.busy = false; f.runtime.mainBusy = null;
+  for (let i = 0; i < 20; i++) { f.advance(60_000); await f.engine.tick(); }
+  let w = await f.get();
+  assert.equal(f.sends.length, 1, "nothing changed on GitHub");
+  assert.ok(!w.batches.some(b => b.state === "pending"), "nor queued");
+  assert.equal(messageStrip(w, f.now())?.reason, ALREADY_ON_IT);
+  assert.deepEqual(violations(w, f.now()), []);
+  // GitHub changes: a reply on the thread goes out as usual.
+  f.observe(PR, review([thread("t1", "2026-01-01T11:30:00Z")]));
+  await f.engine.tick(); f.advance(61_000); await f.engine.tick();
+  assert.equal(f.sends.length, 2, "the changed review goes out");
+});
+
+/** The agent answers in_progress, calls wait_for_checks on the PR and ends its turn; its checks run. */
+async function waitsForChecks(t: any) {
+  const running = { head: "h1", checksPending: true, checksRunning: true };
+  const f = await fixture(t, workspace({ enable_auto_sends: true, prs: [pr({ key: PR, repo: "acme/app", number: 12, snapshot: { ...review([T1]), ...running } })] }));
+  const dir = fileTempDir("follow-churn-watch-"); t.after(() => rm(dir, { recursive: true, force: true }));
+  const watches = trackPersistence(dir, new CheckWatches(dir, { snapshot: () => f.store.snapshot(), agent: async () => ({ status: "idle", archived: false, workspaceId: "workspace" }), quietSince: () => f.now() - 600_000, ended: x => f.engine.waitEnded(x), now: f.now }));
+  f.engine.checkWatches = watches;
+  const first = await sendOne(f);
+  await f.engine.acknowledge("main-agent", first.id, "in_progress", "Pushed; waiting for its checks.");
+  await watches.answered((await watches.add({ agentId: "main-agent", workspaceId: "workspace", prKey: PR, url: "", ms: 3 * 60 * 60_000 })).id, false);
+  for (let i = 0; i < 20; i++) { f.advance(60_000); await f.engine.tick(); }
+  assert.equal((await watches.list()).length, 1, "it still waits");
+  assert.equal(f.sends.length, 1, "nothing goes out while the checks run");
+  return { f, watches, running };
+}
+
+test("in_progress while waiting for checks: the checks finishing sends the items at once, not after two hours", async t => {
+  const { f, watches } = await waitsForChecks(t);
+  f.observe(PR, { ...review([T1]), head: "h1", checksPending: false, checksRunning: false });
+  await f.engine.tick(); assert.equal((await watches.list()).length, 0, "the wait ended");
+  f.advance(30_000); await f.engine.tick(); f.advance(61_000); await f.engine.tick();
+  assert.equal(f.sends.length, 2);
+});
+
+test("in_progress while waiting for checks: a new comment sends the items at once, with the checks still running", async t => {
+  const { f, watches, running } = await waitsForChecks(t);
+  f.observe(PR, { ...review([T1, thread("t2", "2026-01-01T11:30:00Z")]), ...running });
+  await f.engine.tick(); f.advance(61_000); await f.engine.tick();
+  assert.equal(f.sends.length, 2); assert.equal((await watches.list()).length, 1);
+});
+
+test("in_progress while another agent waits for the checks: that wait ending says nothing about this one's work", async t => {
+  const { f, watches, running } = await waitsForChecks(t);
+  await watches.cancel("main-agent");
+  await watches.answered((await watches.add({ agentId: "helper-agent", workspaceId: "workspace", prKey: PR, url: "", ms: 60 * 60_000 })).id, false);
+  await f.engine.tick(); f.observe(PR, { ...review([T1]), ...running, checksPending: false, checksRunning: false });
+  for (let i = 0; i < 4; i++) { f.advance(60_000); await f.engine.tick(); }
+  assert.equal((await watches.list()).length, 0); assert.equal(f.sends.length, 1);
+});
+
+test("acknowledge_batch's reply says in_progress for an in_progress answer, not how it is stored", async t => {
+  const f = await fixture(t, reviewed());
+  const first = await sendOne(f);
+  const reply = (w: Workspace) => (compact("acknowledge_batch", { batchId: first.id }, w) as { batch: { id: string; state: string; result: string } }).batch;
+  const w = await f.engine.acknowledge("main-agent", first.id, "in_progress", IN_PROGRESS);
+  assert.deepEqual(reply(w), { id: first.id, state: "in_progress", result: IN_PROGRESS });
+  const done = { ...w, batches: w.batches.map(({ inProgress: _, ...b }) => b) };
+  assert.equal(reply(done).state, "completed");
+});
+
+test("in_progress with no work ever seen lets the items go after IN_PROGRESS_MAX_MS", async t => {
+  const f = await fixture(t, reviewed());
+  const first = await sendOne(f);
+  await f.engine.acknowledge("main-agent", first.id, "in_progress", IN_PROGRESS);
+  f.advance(IN_PROGRESS_MAX_MS - 5 * 60_000); await f.engine.tick(); f.advance(61_000); await f.engine.tick();
+  assert.equal(f.sends.length, 1);
+  f.advance(5 * 60_000); await f.engine.tick(); f.advance(61_000); await f.engine.tick();
   assert.equal(f.sends.length, 2);
 });
 

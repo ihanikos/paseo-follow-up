@@ -35,7 +35,7 @@ import { changeRequestAnswer } from "../shared/pr-ownership";
 import { pendingOf } from "./pr-review";
 import { ALL_PATCH_LINES } from "../shared/diff-rows";
 import { changedRanges, highlightPatch } from "../shared/highlight";
-import { unfoldPatch, type LineRange } from "./unfold";
+import { openedRanges, patchFits, unfoldPatch, type LineRange } from "./unfold";
 import { REVIEW_STATE, type PendingReview, type ReviewEvent } from "../shared/pr-review";
 import { lastAsked as askedNow, mergeAsked, repoKey, reviewerConfig } from "../shared/reviewers";
 import { keysFromBranch } from "../shared/about";
@@ -421,7 +421,7 @@ export type PrInboxDeps = {
    * Unsent review comments per PR key (server/pr-review.ts, invariant 385): the rows' Submit review · N and Approve's
    * refusal; `prune` drops the reviews of PRs the list read merged.
    */
-  reviews?: { counts(): Promise<Record<string, number>>; prune(closed: string[]): Promise<void> };
+  reviews?: { counts(): Promise<Record<string, number>>; prune(closed: string[]): Promise<void>; /** PRs whose review waits for Undo or is being sent. */ pending?(): Promise<string[]> };
   /** linked.json (shared/linked.ts), for the pane's Linked (invariant 376): read only, never written here. */
   linkedFile?: () => Promise<LinkedFile>;
   /** The developer's Linear issues as the last sweep kept them (a file read): a linked issue's title when no workspace has it. */
@@ -486,7 +486,7 @@ export class PrInbox {
   /** Counts the Viewed marks sent, so a read that began before one never undoes it. */
   private marked = 0;
   /** Patches read when a file opens, by REST page, kept for the head they were read at (invariant 331). */
-  private patches = new Map<string, { head: string; pages: Map<number, Promise<Map<string, string | null>>> }>();
+  private patches = new Map<string, { head: string; pages: Map<number, Promise<Map<string, { patch: string | null; head: string | undefined }>>> }>();
   /** Files read whole for their unchanged lines, by repository, commit and path. */
   private texts = new Map<string, Promise<string[]>>();
   private seenStore: WriteBehind<Record<string, number>> | null = null;
@@ -1059,13 +1059,20 @@ export class PrInbox {
    * that label is the merge, so an agent adds it only to PRs agents merge (`mayLabel`: a No review repository), the ones under
    * them included. The developer's own click is never held.
    */
-  private async agentsPlan(plan: BatchPlan, inbox: ReturnType<typeof buildInbox>, by?: "agent"): Promise<BatchPlan> {
+  private async agentsPlan(asked: BatchPlan, inbox: ReturnType<typeof buildInbox>, by?: "agent"): Promise<BatchPlan> {
+    const plan = asked.action === "approve" ? await this.withoutHeld(asked) : asked;
     if (by !== "agent" || !["merge", "auto_merge", "fast_track"].includes(plan.action)) return plan;
     const held = new Set<string>();
     for (const r of plan.runs) if (blockedByDesign(inbox.rows.get(r.key)?.pr.queue) && !await this.d.agentMayMerge?.(r.key)) held.add(inbox.stacks.get(r.key)?.id ?? r.key);
     if (!held.size) return plan;
     const isHeld = (key: string) => held.has(inbox.stacks.get(key)?.id ?? key);
     return { ...plan, runs: plan.runs.filter(r => !isHeld(r.key)), first: plan.first.filter(k => !isHeld(k)), refused: [...plan.refused, ...plan.runs.filter(r => isHeld(r.key)).map(r => ({ key: r.key, why: AGENTS_ASK }))] };
+  }
+  /** A PR whose review waits for Undo gets that one, never an approval beside it (`a-held-review-goes-once`). */
+  private async withoutHeld(plan: BatchPlan): Promise<BatchPlan> {
+    const held = new Set(await this.d.reviews?.pending?.() ?? []);
+    if (!plan.runs.some(r => held.has(r.key))) return plan;
+    return { ...plan, runs: plan.runs.filter(r => !held.has(r.key)), first: plan.first.filter(k => !held.has(k)), refused: [...plan.refused, ...plan.runs.filter(r => held.has(r.key)).map(r => ({ key: r.key, why: "your review is being sent" }))] };
   }
   /**
    * Runs a batch: each run in order (a merge's stack base first), one stack after another; a failure stops only its
@@ -1236,11 +1243,11 @@ export class PrInbox {
    * review threads, in one request (invariant 329: 1 point measured, the same as the description alone). Kept per
    * head and per the list's update time, so a new comment reads again and an unchanged PR doesn't.
    */
-  async detail(key: string, o: { head?: string } = {}): Promise<PrDetail> {
+  async detail(key: string, o: { head?: string; /** Read from GitHub now, whatever is kept or on its way. */ again?: boolean } = {}): Promise<PrDetail> {
     // Invariant 807: a read of this PR already at GitHub answers this one too (a link's read with no head, then the
     // list's pane with the head, ~100 ms apart), unless it turns out to be another head's; never a second request.
     const joined = this.detailReads.get(key);
-    if (joined) {
+    if (joined && !o.again) {
       const d = await joined.catch(() => null);
       if (d && (!o.head || this.details.get(key)?.head === o.head)) return d;
     }
@@ -1266,7 +1273,7 @@ export class PrInbox {
   }
   /** Detail reads in flight, by PR key (`detail` joins them). */
   private readonly detailReads = new Map<string, Promise<PrDetail>>();
-  private async detailNow(key: string, o: { head?: string }): Promise<PrDetail> {
+  private async detailNow(key: string, o: { head?: string; again?: boolean }): Promise<PrDetail> {
     const lab = parsePrKey(key);
     // A merge request's pane is its description from the list; threads and files are GitHub's only for now (absent).
     if (lab && !isGithubRepo(lab.repo)) {
@@ -1293,7 +1300,7 @@ export class PrInbox {
     // The caller's head wins (invariant 377): the workspace can see a push the list hasn't read yet.
     // Invariant 443: GitHub's signature on a private image lasts 300 s, so a read holding one is kept only SIGNED_FRESH_MS.
     const signedFresh = !kept || cacheAge(this.now(), kept.at) < SIGNED_FRESH_MS || !Object.values(kept.value.images).some(signedImage);
-    if (kept && signedFresh && (!o.head || kept.head === o.head) && (known ? kept.head === known.headSha && kept.updatedAt === known.updatedAt && (settled || fresh) : fresh)) return this.queuedDetail({ ...kept.value, linked: await this.linkedOf(key, kept.branch, kept.closing) });
+    if (kept && !o.again && signedFresh && (!o.head || kept.head === o.head) && (known ? kept.head === known.headSha && kept.updatedAt === known.updatedAt && (settled || fresh) : fresh)) return this.queuedDetail({ ...kept.value, linked: await this.linkedOf(key, kept.branch, kept.closing) });
     const marked = this.marked;
     let reply: Node;
     try { reply = await withGithub({ path: "pr-details" }, () => this.d.repoApi.graphql(ref.repo, detailQuery(ref.number), ref.vars)); } catch (error) {
@@ -1462,24 +1469,26 @@ export class PrInbox {
       let reading = kept.pages.get(page);
       if (!reading) {
         reading = (async () => { const rows = await withGithub({ path: "pr-details" }, () => this.d.repoApi.rest!(ref.repo, `repos/${ref.repo}/pulls/${ref.number}/files?per_page=${FILES_PAGE}&page=${page}`));
-          return new Map((Array.isArray(rows) ? rows : []).filter((r: Node) => r && typeof r.filename === "string").map((r: Node) => [String(r.filename), typeof r.patch === "string" ? r.patch : null] as const)); })();
+          return new Map((Array.isArray(rows) ? rows : []).filter((r: Node) => r && typeof r.filename === "string").map((r: Node) => [String(r.filename), { patch: typeof r.patch === "string" ? r.patch as string : null, head: /[?&]ref=([0-9a-f]+)$/i.exec(String(r.contents_url))?.[1] }] as const)); })();
         const pages = kept.pages, mine = reading;
         pages.set(page, mine); mine.catch(() => { if (pages.get(page) === mine) pages.delete(page); });
       }
       const got = await reading;
       if (got.has(path)) {
-        const patch = got.get(path) ?? null;
+        const { patch, head: at } = got.get(path)!, of = at ? { head: at } : {};
         if (patch === null) return { key, path, patch, why: `${noun.site} shows no patch for this file (binary, or too large to show). Open it on ${noun.site}.` };
-        return { key, path, patch, why: null, ...patchMarks(path, patch, max) };
+        return { key, path, patch, why: null, ...patchMarks(path, patch, max), ...of };
       }
     }
     throw new Error(`${noun.site} didn't return ${path} for ${refOf(ref.repo, ref.number)}. Read the ${noun.short} again.`);
   }
   /**
    * One changed file's patch with the unchanged lines the developer opened (`unfolding-reads-one-file-once`): the file
-   * whole at the patch's own head, one REST read on the first ask and kept, so its other bars open without one.
+   * whole at the patch's own head, one REST read on the first ask and kept, so its other bars open without one. After a
+   * push GitHub's files page can be a head ahead of the kept detail (or behind it). It names its commit, so a patch of
+   * another head is checked against the file: when they differ both are dropped and all is read again, once.
    */
-  async lines(key: string, path: string, open: readonly LineRange[]): Promise<PrPatch> {
+  async lines(key: string, path: string, open: readonly LineRange[], again = false): Promise<PrPatch> {
     const { ref, noun, head } = await this.listed(key, path);
     const id = `${ref.repo}@${head}:${path}`;
     let reading = this.texts.get(id);
@@ -1495,10 +1504,17 @@ export class PrInbox {
       mine.catch(() => { if (this.texts.get(id) === mine) this.texts.delete(id); });
     }
     const [text, p] = await Promise.all([reading, this.patch(key, path, ALL_PATCH_LINES)]);
-    if (this.details.get(key)?.head !== head) return this.lines(key, path, open); // pushed to meanwhile: both at the new head
+    if (this.details.get(key)?.head !== head) return this.lines(key, path, open, again); // pushed to meanwhile: both at the new head
     if (p.patch === null) return p;
-    const patch = unfoldPatch(p.patch, text, open.map(([a, b]) => [a, Math.min(b, a + ALL_PATCH_LINES - 1)] as const));
-    return { ...p, patch, ...patchMarks(path, patch, Infinity), open: open.map(([a, b]): [number, number] => [a, b]), total: text.length };
+    if (p.head !== head && !patchFits(p.patch, text)) {
+      this.patches.delete(key); this.texts.delete(id);
+      if (again) throw new Error(`These lines can't be opened right now: ${noun.site} is still catching up with a push to this ${noun.short}. Try again in a moment.`);
+      await this.detail(key, { again: true });
+      return this.lines(key, path, open, true);
+    }
+    const opened = openedRanges(open, text.length, ALL_PATCH_LINES);
+    const patch = unfoldPatch(p.patch, text, opened);
+    return { ...p, patch, ...patchMarks(path, patch, Infinity), open: opened, total: text.length, head };
   }
   /** Several files' patches for the All view (`also`), whole up to ALL_PATCH_LINES: the same kept pages, no read of their own. One that can't be read says so and the rest come. */
   async severalPatches(key: string, paths: readonly string[]): Promise<PrPatch & { also: PrPatch[] }> {

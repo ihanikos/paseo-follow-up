@@ -186,8 +186,9 @@ Tests: `tests/main-claim.test.ts`, `tests/main-handover.test.ts`.
      as stuck (`stuckBatch`); Activity words it as updated, sent again or no longer needed, muted. Retry on an answered
      batch marks it `movedOn` `retried` instead of rewriting it `cancelled`. `acknowledge_batch` takes
      `outcome: "in_progress"` when the agent or its own subagent is already on it: the batch settles `completed` with
-     `inProgress`, and its unchanged conditions count as delivered while the workspace is busy (`inProgressHolds`, at
-     most `IN_PROGRESS_MAX_MS`, 2 h), so the same items are never sent again meanwhile. Other agents' work keeps a sent
+     `inProgress`, and its unchanged conditions count as delivered until background work seen after the answer, or the
+     agent's own `wait_for_checks` on that PR, ends (`workSeen`), or GitHub changes (`inProgressHolds`, at most `IN_PROGRESS_MAX_MS`, 2 h), so the same items are never
+     sent again meanwhile. The answering turn's own end doesn't count: it often waits for checks. Other agents' work keeps a sent
      message open at most `IN_PROGRESS_MAX_MS` after it went out, and an agent in `error` or `closed` reports no
      background work (`backgroundCount`), so a busy signal that can't clear never holds auto-sends. `healBatches`
      (in `recover()`, logged in counts only) relabels a churned "No longer needed" whose task a later batch carried,
@@ -639,7 +640,7 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     agent at work on it `turn`, or the agent marking it done itself `agent-closed`), which is what the 24 h shadow
     measures harm with. `agent_settings` shows the settings as `landedCloses` with the log's path.
   - **Old tasks ask "Still needed?"** (invariants `one-row-for-old-tasks` 1165, `tasks-are-never-dropped-silently`
-    1165.2; `shared/still-needed.ts`, `client/still-needed.tsx`). A task can wait weeks on purpose, so nothing drops one
+    1165.2; `shared/still-needed.ts`, `client/still-needed.tsx`, `client/still-needed-line.tsx`). A task can wait weeks on purpose, so nothing drops one
     by itself, but a task nobody touched for weeks usually outlived its reason and keeps its workspace from finishing.
     An open task with no change for the setting's days (Settings → Agents → Ask about tasks
     nobody touched for: 1 week, 2 weeks, 30 days, 60 days or Never; 2 weeks by default; the host document `questions`,
@@ -658,6 +659,7 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     `keep_or_drop_task` alike; `still_needed` reads the list (`follow.still-needed`). No answer leaves the task open and
     in the row; nothing here archives a workspace. The row's x (`follow.hide-still-needed`, 1165.3) hides the row for two
     weeks (`still_needed_hidden_until`, beside the setting) or sets Never; `stillNeededRow` then reads no task.
+    Old asks join the same row (1165.4, [needs-you.md](needs-you.md#old-tasks-still-needed)).
   - **A request becomes a task** (`every-developer-turn-has-a-disposition`, [hooks.md](hooks.md#a-request-with-no-task)). The line starts as a dry run (`turn_dispositions.dry_run`, on by default): logged to `turn-dispositions.jsonl`, never said; `agent_settings` shows it as `turnDispositions`.
     A main agent's turn that started with the developer's request and recorded nothing hears one line at its Stop hook;
     `update_obligation` `fromTurn` records the turn on the task (`turns`, at most 10), and `sync_workspace` `answered`
@@ -703,7 +705,8 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     any repair of an agent that is archived, gone, failed or not in use lately, and of a PR the main agent already has
     a message about. **One agent per PR**: while a condition either agent already tried on a PR is still open, new ones
     there are the main agent's too, and while the PR's agent has a repair the main agent's message carries nothing about
-    that PR. A wait that never clears ends after `IN_PROGRESS_MAX_MS` (2 h), unless the agent's own turn runs: the turn
+    that PR. What the PR's merge queue says goes with its other repairs and gets that one try only: the queue has ten
+    minutes to try the fix, then it is one Needs-you item (invariant 1235), never a message to the main agent. A wait that never clears ends after `IN_PROGRESS_MAX_MS` (2 h), unless the agent's own turn runs: the turn
     is freed and what is open is the main agent's. It counts in Auto-send's turns at once and hourly pace. Every status
     surface reads it like a repair with the main agent (`shared/owner-line.ts`: "1 repair queued for Docs", "Docs is
     working on 1 repair", Home's Sending, a calm stack bar). The Messages to the agent card shows a line

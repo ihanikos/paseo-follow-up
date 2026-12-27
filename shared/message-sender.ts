@@ -169,6 +169,14 @@ export function isAgentNote(item: unknown): boolean {
   return !!i && typeof i === "object" && i.type === "tool_call" && (i.name === "agent_message" || !!i.agentMessage || typeof i.callId === "string" && i.callId.startsWith("paseo-agent-message:"));
 }
 /**
+ * A message somebody sent the agent, in any shape Paseo keeps one: a user message, another agent's note, a schedule's
+ * prompt. The last two are tool calls in the timeline, and never the agent's own.
+ */
+export function isDelivered(item: unknown): boolean {
+  const i = item as { type?: unknown; name?: unknown; callId?: unknown } | null;
+  return i?.type === "user_message" || isAgentNote(item) || i?.type === "tool_call" && i.name === "heartbeat" && typeof i.callId === "string" && i.callId.startsWith("paseo-system:");
+}
+/**
  * An Assistant forward in Paseo's live projection (assistant-forwards-come-from-the-assistant): the Assistant sends the
  * developer's words with itself as the sender, so Paseo projects them as an agent note. Every reader that asks
  * `isAgentNote` asks this first and reads the forward as the user message it stands for (its text, and its delivery id
