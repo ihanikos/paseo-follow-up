@@ -4,7 +4,7 @@ import { z } from "zod";
 import { DEFAULT_SORT, isSortMode, SORT_MODES, type SortMode } from "./sort";
 import { ACTIVE_WINDOWS, activeWindows, homeViewSchema, parseHomeView, type ActiveWindow, type HomeView, type Surface } from "./home-arrange";
 import { DEFAULT_SEARCH_SHORTCUT, NEW_SHORTCUTS, SEARCH_SHORTCUTS } from "./search-key";
-import { FILES_VIEWS } from "./file-tree";
+import { SAVED_FILES_VIEWS } from "./file-tree";
 import { viewChoicesSchema } from "./view-choices";
 import { lazySchema } from "./lazy-schema";
 import { SPLIT_FIELDS, type SplitField } from "./split";
@@ -193,7 +193,7 @@ export const displayPreferences = defineSettings({
     sidebar_rows: z.enum(SIDEBAR_ROWS).optional(),
     // 2.8 (invariant 434): how the Pull requests pane lists a PR's changed files, "list" (the default when absent) or
     // "tree" (folders that fold). Its List / Tree switch writes it; set_display sets it.
-    prs_files_view: z.enum(FILES_VIEWS).optional(),
+    prs_files_view: z.enum(SAVED_FILES_VIEWS).optional(),
     // 2.9 (invariant 500): the view choices made on Follow-up's pages (the Pull requests page's repository and tab, PR
     // stats' period and sort, Follow-up activity's period), so a reload, an update or another device keeps them
     // (shared/view-choices.ts). A link's params never write here. set_display merges it; null forgets one.

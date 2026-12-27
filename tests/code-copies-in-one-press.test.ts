@@ -99,7 +99,7 @@ test("a fence in a card's text is code, with the same Copy", async () => {
  */
 const NO_COPY: Record<string, string> = {
   "client/brief.tsx": "an agent's error: its item's ⋯ menu has Copy error",
-  "client/pr-detail.tsx": "a PR's patch, line by line: a selection gives the lines, and the file opens on GitHub",
+  "client/pr-code.tsx": "a PR's patch, line by line: a selection gives the lines, and the file opens on GitHub",
   "client/question-context.tsx": "one line, the short path of a file that can't open here",
   "client/report-issue.tsx": "the error is already part of the report being written",
 };

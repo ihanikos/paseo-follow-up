@@ -990,8 +990,23 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   `marks` (runs: `k6_1f4`) and `changed` (`start,length`), one per drawn line, so the client ships no grammar; an
   older worker's reply draws plain. The lexer is line by line with each side's state (a block comment or multi-line
   string opened in context colours the lines under it on both sides; a hunk resets it); lines over 1000 characters stay
-  plain. What GitHub and Graphite have that this view doesn't yet: expanding context between hunks (needs the file's
-  contents), split view, line comments and Viewed marks. `pr_patch` stays plain text for agents.
+  plain. What GitHub and Graphite have that this page doesn't yet: expanding context between hunks (needs the file's
+  contents), line comments and Viewed marks. `pr_patch` stays plain text for agents.
+- <a id="all-files"></a>**All: every diff in one scroll** (`all-files-read-in-one-scroll`, `client/pr-files-all.tsx`, `shared/diff-rows.ts`): the
+  switch's third choice (saved as the view choice `prs_files`; `set_display` takes `prs_files_view: "all"`), as Graphite's Files page reads; List stays the default. The diffs stand
+  under each other in the tree's order. From 860 px (`TREE_FROM`) the file tree stands beside them, held at the top left
+  with a scroll of its own; the file in view is marked in it and kept in sight, and a press goes to a file at once. Old
+  and new stand side by side from 780 px of diff (`SPLIT_FROM`), else in one column; a new or deleted file always takes the whole width in one column, never beside an empty half; a button picks one column anywhere
+  (`prs_diff`). A file's header stays at the top while its diff scrolls and folds it on a press. Filter files narrows the
+  tree and the diffs. Beside the list a 1440 window leaves one column without the tree, so a button gives Files the whole page and puts the list
+  aside (`prs_files_width`, kept); Esc gives the list back for that visit without changing the choice, and the next Esc closes the PR.
+  Only the rows near the screen are drawn (10 at a time, `CHUNK_ROWS`); the rest is boxes of the height those rows will
+  have, worked out from the text and the column width, and the view holds the reader's place when a diff above lands.
+  On the web a row is plain elements, not react-native-web's. Patches are read a dozen at a time (`also`,
+  `PATCHES_PER_READ`) from the one REST page the worker keeps, so the whole view costs GitHub what opening one file does.
+  The bar between hunks says how many unchanged lines are left out and isn't a button. The view draws anywhere
+  `Files` does: what it needs from its page (the held line's height, the whole width) comes through `FilesRoomContext`,
+  and `patchAllKey` is where a page that reads ahead puts a patch. In the phone app a file's header scrolls with its diff.
 - **One PR detail** (invariant 377, `one-pr-detail`): the description, conversation, files and facts are one component,
   `PrDetailBody` (`client/pr-detail.tsx`), drawn by the pane and by the workspace view's PR sheet
   (`client/pr-sheet.tsx`, Home, the panel, the pill and the brief open it). Each brings its own facts: the pane its

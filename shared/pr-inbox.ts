@@ -297,7 +297,13 @@ export const prPatchSchema = lazySchema(() => z.object({ key: z.string(), path: 
   // Invariant 434: the worker's highlighting, one entry per drawn line (`patchLines`): its runs (`k6_1f4`, the kinds
   // in shared/highlight.ts) and its changed range (`start,length`, else ""). Absent: an older worker, or a language
   // Follow-up doesn't read; the client draws the line plain.
-  marks: z.array(z.string()).optional(), changed: z.array(z.string()).optional() }));
+  marks: z.array(z.string()).optional(), changed: z.array(z.string()).optional(),
+  // Asked for with others (`also`) and couldn't be read: why, so the rest still come.
+  error: z.string().optional() }));
+/** `also`: the other files the All view asked for in the same read; an older worker leaves it out and is asked again. */
+export const prPatchesSchema = lazySchema(() => prPatchSchema.extend({ also: z.array(prPatchSchema).optional() }));
+/** Files one patch read may answer: what is near a tall screen. */
+export const PATCHES_PER_READ = 12;
 export type PrPatch = z.infer<typeof prPatchSchema>;
 /** Lines of a patch the pane draws; the rest is a line saying how many, with the file on GitHub. */
 export const PATCH_LINES = 400;
@@ -1432,12 +1438,12 @@ export function fileName(path: string): { dir: string; name: string } {
   return i < 0 ? { dir: "", name: path } : { dir: path.slice(0, i + 1), name: path.slice(i + 1) };
 }
 export type PatchLine = { kind: "hunk" | "context" | "add" | "del" | "note"; text: string; old: number | null; new: number | null };
-/** A unified-diff patch as drawn lines, each with its old and new line numbers, cut at PATCH_LINES. */
-export function patchLines(patch: string): PatchLine[] {
+/** A unified-diff patch as drawn lines, each with its old and new line numbers, cut at `max` (PATCH_LINES; the All view asks for more). */
+export function patchLines(patch: string, max = PATCH_LINES): PatchLine[] {
   const out: PatchLine[] = [];
   let o = 0, n = 0;
   for (const raw of patch.split("\n")) {
-    if (out.length >= PATCH_LINES) break;
+    if (out.length >= max) break;
     const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
     if (hunk) { o = Number(hunk[1]); n = Number(hunk[2]); out.push({ kind: "hunk", text: raw, old: null, new: null }); continue; }
     const c = raw[0], text = raw.slice(1);
