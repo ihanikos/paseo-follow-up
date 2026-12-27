@@ -8,7 +8,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pressable, Text } from "./text";
 import { Button, errorText, IconButton, SubmitScope, text, focusRing, type Theme } from "./kit";
 import { inkOn, withAlpha, type Colors } from "./theme";
-import { RichText } from "./rich-text";
+import { HEADING_AIR, RichText } from "./rich-text";
 import { TextRole } from "./type-scale";
 import { Field } from "./field";
 import { FloatingSurface } from "./floating-surface";
@@ -226,7 +226,7 @@ export function ReviewDescription({ ctx, s, body, raw = body, shown = {}, style,
   const cards = (i: number) => [...placed.filter(p => p.block === i).map(p => <PendingCard key={p.cm.id} ctx={ctx} k={s.key} n={p.n} comment={p.cm} act={act} on={p === fp} />),
     ...sent.filter(x => x.block === i && thread).map(x => <View key={x.t.id}>{thread!(x.t, { gone: i < 0, on: x === ft })}</View>)];
   return <ImageCommentsContext.Provider value={imageComments}><View ref={root} collapsable={false} style={{ gap: 10, position: "relative" }}>
-    {blocks.map((b, i) => <View key={i} ref={v => { views.current[i] = v; }} collapsable={false} {...({ dataSet: { reviewBlock: String(i) } } as object)} style={{ gap: 8 }}>
+    {blocks.map((b, i) => <View key={i} ref={v => { views.current[i] = v; }} collapsable={false} {...({ dataSet: { reviewBlock: String(i) } } as object)} style={{ gap: 8, marginTop: i && /^#/.test(b.source) ? HEADING_AIR : 0 }}>
       {compact
         ? <Pressable accessibilityHint="Long-press to comment on it" delayLongPress={450} onLongPress={() => setOffer(i)}><RichText markdown={c} style={style} selectable={Platform.OS === "web"}>{swap(b.source)}</RichText></Pressable>
         : <RichText markdown={c} style={style} selectable>{swap(b.source)}</RichText>}

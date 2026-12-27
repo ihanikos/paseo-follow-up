@@ -13,7 +13,7 @@ import { Button, errorText, IconButton, Segmented, SubmitScope, type Segment, Sw
 import { isLight, mergedColor, readable, withAlpha, type Colors } from "./theme";
 import { usePagedList } from "./paged-list";
 import { ReviewerPicker } from "./reviewers";
-import { LinkedText, PrLinksProvider, RichText } from "./rich-text";
+import { FileRun, LinkedText, PrLinksProvider, RichText } from "./rich-text";
 import { scaleSize, useRoleScale } from "./type-scale";
 import { PrImagesContext } from "./text-image";
 import { Raisable } from "./raise-over";
@@ -663,7 +663,10 @@ export function PrHeadline({ theme, compact, p, title, now, detail }: { theme: T
   const c = theme.colors; const t = text(c, compact);
   return <>
     <Text selectable accessibilityRole="header" style={compact ? t.title : t.headline}><PrText c={c} detail={detail}><LinkedText>{p?.title ?? title}</LinkedText></PrText></Text>
-    {p && <Text selectable numberOfLines={2} style={t.meta}>{`${p.author.name} · ${p.headRef} → ${p.baseRef} · `}{p.files + p.additions + p.deletions > 0 && <>{`${p.files} files · `}<Text style={{ color: c.statusSuccess }}>{`+${p.additions}`}</Text>{" "}<Text style={{ color: c.statusDanger }}>{`−${p.deletions}`}</Text>{" · "}</>}{age(p, now)}</Text>}
+    {p && <View style={{ flexDirection: "row", gap: 8 }}>
+      <Disc theme={theme} name={p.author.name} login={p.author.login} repo={p.repo} size={20} />
+      <Text selectable numberOfLines={2} style={[t.meta, { flex: 1, minWidth: 0, lineHeight: 20 }]}><Text style={{ color: c.foreground }}>{p.author.name}</Text>{" · "}<FileRun file={p.headRef} what="branch" colors={c} codeSize={12}>{p.headRef}</FileRun>{` → ${p.baseRef} · `}{p.files + p.additions + p.deletions > 0 && <>{`${p.files} files · `}<Text style={{ color: c.statusSuccess }}>{`+${p.additions}`}</Text>{" "}<Text style={{ color: c.statusDanger }}>{`−${p.deletions}`}</Text>{" · "}</>}{age(p, now)}</Text>
+    </View>}
   </>;
 }
 

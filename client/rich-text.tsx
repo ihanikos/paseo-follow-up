@@ -79,7 +79,7 @@ export function LinkedText({ children }: { children: string }) {
  * Inline monospace chip for a local file:// link: shows short name + lines, hovers full path, clicks to copy. The one
  * file chip: RichText and agent cards (client/card-blocks.tsx) both draw it.
  */
-export function FileRun({ file, colors: c, codeSize, style, children }: { file: string; colors?: Colors; codeSize: number; style?: TextStyle; children: ReactNode }) {
+export function FileRun({ file, what = "path", colors: c, codeSize, style, children }: { file: string; /** What it copies, for a screen reader: a PR's "branch" too. */ what?: string; colors?: Colors; codeSize: number; style?: TextStyle; children: ReactNode }) {
   const copy = (e?: { preventDefault?: () => void; stopPropagation?: () => void }) => {
     e?.preventDefault?.(); e?.stopPropagation?.();
     void copyText(file).then(() => notice(`Copied ${file}`), () => undefined);
@@ -93,7 +93,7 @@ export function FileRun({ file, colors: c, codeSize, style, children }: { file: 
         },
       } as object
     : {};
-  return <Text accessibilityRole="button" accessibilityLabel={`Copy path ${file}`} accessibilityHint="Copies the file path"
+  return <Text accessibilityRole="button" accessibilityLabel={`Copy ${what} ${file}`} accessibilityHint={`Copies the ${what}`}
     {...webProps}
     onPress={copy}
     style={[style, { fontFamily: monoFamily, fontSize: codeSize, backgroundColor: tintOf(c, 0.16), borderRadius: 3, ...(Platform.OS === "web" ? { paddingHorizontal: 3, cursor: "pointer" } as TextStyle : null) }]}>
@@ -237,6 +237,8 @@ type MdProps = { style?: StyleProp<TextStyle>; linkColor?: string; selectable?: 
  * text around them (+3, +2, +1 px, line height scaled with it); h4-h6 keep the text's size.
  */
 export const HEADING_STEP = [3, 2, 1] as const;
+/** The room a heading in a pull request's text has over the gap between blocks, so it stands with what follows it. */
+export const HEADING_AIR = 8;
 export function headingStyle(level: number, base: StyleProp<TextStyle>): TextStyle {
   const flat = StyleSheet.flatten(base) ?? {};
   const step = HEADING_STEP[level - 1] ?? 0;
@@ -429,7 +431,7 @@ function renderBlocks(blocks: MdBlock[], budget: number, p: MdProps, muted = fal
         const n = spanLines(b.spans, p.thumbs && b.kind === "paragraph");
         const block = b.kind === "paragraph" ? SpanBlock({ spans: b.spans, textStyle: base, numberOfLines: bounded ? left : undefined, ...p }) : null;
         if (block) { out.push(<View key={i} style={{ minWidth: 0 }}>{block}</View>); if (n > left) cut = true; left -= n; break; }
-        out.push(<Text key={i} accessibilityRole={b.kind === "heading" ? "header" : undefined} style={[base, b.kind === "heading" ? headingStyle(b.level, base) : null]} numberOfLines={bounded ? left : undefined} selectable={p.selectable}><Spans spans={b.spans} {...p} /></Text>);
+        out.push(<Text key={i} accessibilityRole={b.kind === "heading" ? "header" : undefined} style={[base, b.kind === "heading" ? headingStyle(b.level, base) : null, p.prs?.look && i && b.kind === "heading" ? { marginTop: HEADING_AIR } : null]} numberOfLines={bounded ? left : undefined} selectable={p.selectable}><Spans spans={b.spans} {...p} /></Text>);
         if (n > left) cut = true;
         left -= n; break;
       }
@@ -447,7 +449,7 @@ function renderBlocks(blocks: MdBlock[], budget: number, p: MdProps, muted = fal
           const block = SpanBlock({ spans: it.spans, textStyle: base, numberOfLines: bounded ? left : undefined, ...p });
           // A task item: its box in place of the bullet (a numbered one keeps its number, the box after it).
           rows.push(<View key={j} style={{ flexDirection: "row", gap: 6, paddingLeft: it.depth * step, minWidth: 0 }}>
-            {it.task && !numbered(it.marker) ? null : <Text style={[base, { flexShrink: 0, minWidth: numbered(it.marker) ? numW : 10, fontVariant: ["tabular-nums"] }, c ? { color: c.foregroundMuted } : { opacity: 0.75 }]}>{it.marker}</Text>}
+            {it.task && !numbered(it.marker) ? null : <Text style={[base, { flexShrink: 0, minWidth: numbered(it.marker) ? numW : 10, fontVariant: ["tabular-nums"] }, c ? { color: p.prs?.look && !numbered(it.marker) ? c.foreground : c.foregroundMuted } : { opacity: 0.75 }]}>{it.marker}</Text>}
             {it.task ? <TaskBox done={it.task === "done"} colors={c} size={boxSize(p.style)} /> : null}
             {block ?? <Text style={[base, { flex: 1, minWidth: 0 }]} numberOfLines={bounded ? left : undefined} selectable={p.selectable}><Spans spans={it.spans} {...p} /></Text>}
           </View>);
