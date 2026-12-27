@@ -328,10 +328,12 @@ export class TelegramChannel {
     return { ok: true, retry: false, problem: null, fix: null };
   }
 
-  /** With nobody paired yet the one-time code opens by itself, so the card in Settings shows its next step. */
+  /**
+   * With nobody paired yet the one-time code opens by itself, so the card in Settings shows its next step. The bot is
+   * kept by now: a code that couldn't be written is logged, never a failed connect, and Settings can make one.
+   */
   private async firstCode(check: number): Promise<void> {
-    const p = await this.read();
-    if (!p.paired.length && !(this.shown && this.codeOpen(p))) await this.newCode(check);
+    try { await this.newCode(check); } catch (error) { this.o.log?.(`telegram: the bot is connected, but its first code wasn't written (${String((error as Error)?.message ?? error).slice(0, 99)})`); }
   }
 
   /** Delete the kept token and forget pairing; the poller stops. */
@@ -352,12 +354,16 @@ export class TelegramChannel {
     if (!await this.newCode()) throw new Error("Connect a Telegram bot first.");
     return this.status();
   }
-  /** False with no bot, or when `check` is given and no longer the one that decided the line. */
+  /**
+   * False with no bot. `check` is given for a code that opens by itself: false too when a newer check decided the line,
+   * somebody is paired or a code is open, all read under the lock, so it never replaces the one Settings just made.
+   */
   private newCode(check?: number): Promise<boolean> {
     const code = Array.from({ length: CODE_LENGTH }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join("");
     return this.locked(async () => {
       if (check !== undefined && check !== this.settled || !await this.token()) return false;
       const p = await this.read();
+      if (check !== undefined && (p.paired.length || this.shown && this.codeOpen(p))) return false;
       await this.save({ ...p, code: { hash: sha(code), expiresAt: this.now() + CODE_TTL_MS, tries: 0 } });
       this.shown = code; // only once the hash it matches is on disk
       return true;

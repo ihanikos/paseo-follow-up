@@ -397,9 +397,11 @@ test("telegram pairing: once someone is paired, a used-up or expired code gets a
 
 test("telegram pairing: the bot's own answers go through the redaction rules too", async t => {
   const { channel, said } = await byHand(t);
-  await channel.setRedaction({ enable_redaction: true, rules: [{ pattern: "Assistant", replace: "[helper]" }] });
+  await channel.setRedaction({ enable_redaction: true, rules: [{ pattern: "Follow-up", replace: "[helper]" }] });
   await channel.handle(update(1201, "/start", MALLORY));
-  assert.deepEqual(await said(1), [ASK.replaceAll("Assistant", "[helper]")]);
+  const redacted = ASK.replaceAll("Follow-up", "[helper]");
+  assert.notEqual(redacted, ASK, "the rule matches the answer");
+  assert.deepEqual(await said(1), [redacted]);
 });
 
 test("telegram pairing: a pairing answer still retrying never goes out through a bot connected meanwhile", async t => {

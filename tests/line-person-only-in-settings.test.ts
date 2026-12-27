@@ -88,3 +88,40 @@ test("a bot an agent connected has its first code open in Settings; with somebod
   const again = await channel.connect(file);
   assert.deepEqual([again.paired.length, again.pairing], [1, null]);
 });
+
+/** A connected bot with nobody paired, and the line's own steps to hold or fail. */
+async function connected(t: { after(fn: () => unknown): void }) {
+  const fake = await fakeTelegram(); t.after(() => fake.close());
+  const root = await tempDir(t, "tg-first-"), secrets = join(root, "secrets"), file = join(secrets, "TELEGRAM_BOT_TOKEN"), logs: string[] = [];
+  await mkdir(secrets, { recursive: true }); await writeFile(file, fake.token, { mode: 0o600 });
+  const make = () => {
+    const channel = new TelegramChannel({ directory: join(root, "telegram"), secretsDirectory: secrets, base: fake.base, onMessage: async () => undefined, log: l => logs.push(l), poll: { timeoutS: 1, backoff: { min: 20, max: 100 } } });
+    t.after(() => channel.stop());
+    return { channel, inner: channel as unknown as { save(p: { code?: unknown }): Promise<void>; firstCode(check: number): Promise<void> } };
+  };
+  return { make, file, logs };
+}
+
+// CodeRabbit on #1425 (review 6519114524).
+test("a code that opens by itself never replaces the one Settings is just writing", async t => {
+  const { make, file } = await connected(t);
+  await make().channel.connect(file);
+  const { channel, inner } = make(); // after a restart no code can be shown, so one may open by itself
+  const save = inner.save.bind(channel); let codes = 0;
+  inner.save = async p => { codes++; await save(p); };
+  const [shown] = await Promise.all([channel.pair(), inner.firstCode(0)]);
+  assert.equal(codes, 1, "only Settings' code was written");
+  await channel.handle({ update_id: 1, message: { message_id: 1, date: 1_700_000_000, chat: { id: 7001, type: "private" }, from: { id: 7001, is_bot: false, first_name: "Dana" }, text: shown.pairing!.code } } as never);
+  assert.equal((await channel.status()).paired.length, 1, "the code on screen still pairs");
+});
+
+test("a first code that can't be written isn't a failed connect: the bot is kept and Settings can make a code", async t => {
+  const { make, file, logs } = await connected(t);
+  const { channel, inner } = make(), save = inner.save.bind(channel);
+  inner.save = async p => { if (p.code) throw new Error("disk full"); await save(p); };
+  const status = await channel.connect(file);
+  assert.deepEqual([status.connected, status.pairing], [true, null]);
+  assert.ok(logs.some(l => /first code wasn't written \(disk full\)/.test(l)));
+  inner.save = save;
+  assert.ok((await channel.pair()).pairing?.code);
+});
