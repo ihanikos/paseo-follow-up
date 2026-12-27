@@ -80,6 +80,29 @@ test("prs-group-by-stack: a key every branch has stands in front when the titles
   assert.equal(named("acme-120-map", "acme-120-smoke", { stackName: "Harvest ACME-1201" }), "ACME-120: Harvest ACME-1201");
 });
 
+test("prs-group-by-stack: a word and a number that is no issue key is never taken for one", () => {
+  const named = (...of: [string, string][]) => nameOfStack(stack(...of));
+  assert.equal(named(["s1", "SHA-256 for tiles"], ["s2", "SHA-256 for labels"]), "SHA-256 for tiles");
+  assert.equal(named(["s1", "UTF-8 names in exports"], ["s2", "UTF-8 names in imports"]), "UTF-8 names");
+  assert.equal(named(["s1", "Hash the tiles (SHA-256)"], ["s2", "Check labels (SHA-256)"]), "Hash the tiles (SHA-256)");
+  assert.equal(named(["s1", "Mid-10 rows first"], ["s2", "Mid-10 labels"]), "Mid-10 rows first", "words, not capitals");
+  assert.equal(named(["s1", "ACME-120 Draw the map"], ["s2", "acme-120: Smoke test"]), "ACME-120: Draw the map");
+  assert.equal(plainTitle("SHA-256"), "SHA-256");
+  assert.equal(plainTitle("feat: UTF-8 names"), "UTF-8 names");
+  assert.equal(named(["kai/tiles-2-a", "Draw tiles"], ["kai/tiles-2-b", "Smoke test"]), "Draw tiles");
+  assert.equal(named(["kai/sha-256-a", "Draw tiles"], ["kai/sha-256-b", "Smoke test"]), "Draw tiles");
+  assert.equal(named(["kai/acme-120-map", "Draw tiles"], ["kai/acme-120-smoke", "Smoke test"]), "ACME-120: Draw tiles", "two digits or more need nothing else");
+});
+
+test("prs-group-by-stack: a branch's one-digit key counts once a title or a linked issue on the page has its letters", () => {
+  const two = stack(["kai/acme-7-map", "Draw tiles"], ["kai/acme-7-smoke", "Smoke test"]);
+  const labels = (more: InboxPr[]) => nameStacks([...two, ...more]).slice(0, 2).map(p => p.stackLabel);
+  const other = pr({ number: 5190, headRef: "kai/other", title: "Other" });
+  assert.deepEqual(labels([other]), ["Draw tiles", "Draw tiles"]);
+  assert.deepEqual(labels([{ ...other, title: "ACME-31: Other" }]), ["ACME-7: Draw tiles", "ACME-7: Draw tiles"]);
+  assert.deepEqual(labels([{ ...other, issue: { key: "ACME-31", title: "Other" } }]), ["ACME-7: Draw tiles", "ACME-7: Draw tiles"]);
+});
+
 test("prs-group-by-stack: the place's hover and pr_inbox say the same name", () => {
   const prs = nameStacks(stack(["acme-120-map", "Draw the map"], ["acme-120-smoke", "Smoke test"]).map(p => ({ ...p, decision: "approved" as const })));
   const inbox = buildInbox({ prs, logins: ["kai-dev"], now: NOW });
