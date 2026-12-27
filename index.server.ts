@@ -181,7 +181,7 @@ import { BriefTimeline } from "./server/brief-timeline";
 import { DailyMessages, DailyMessageStore, DayTimeline, type MessageGround } from "./server/daily-message";
 import { ASK_CANDIDATES_MAX, DAY_CARD_KIND, DAY_CARD_VERSION, askReplySchema, chatLabel, daySignal, liveDay, sourceErrorLine, withNeeds } from "./shared/daily-message";
 import { sinceBlock } from "./shared/brief-since";
-import { zoned } from "./shared/linear-queue";
+import { current as currentSweep, queueIssues, zoned } from "./shared/linear-queue";
 import { daemonDirectory, guardPath } from "./server/inbox-directory";
 import { fileSources } from "./server/inbox-classifier";
 import { daemonReopenGap, onBeforeSend, onDaemonConnect, onDaemonReconnect, openConnection, REOPEN_GAP_MS, sharedConnect, type OpeningAgent } from "./server/daemon";
@@ -2961,6 +2961,7 @@ export default function contribute(host: PluginServerContext) {
     reviewComments: repo => prWorkflow.reviewComments(repo),
     // The pane's Linked reads linked.json as it is (invariant 376): no Linear read of its own.
     linkedFile: () => linkedStore.read(),
+    linearQueue: async () => linearQueue ? queueIssues(currentSweep(await linearQueue.read())) : [],
     listable: () => { githubSetup().current().catch(() => undefined); return githubSetup().off() === null; },
     // Invariant 347: the GitLab hosts the developer works on are those of the repositories Follow-up follows (tracked
     // PRs and workspaces). The reader loads on the first list (invariant 335), so a GitHub-only host never loads it.

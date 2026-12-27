@@ -7,8 +7,9 @@
  * says when it is an issue. On GitLab "#12" is always an issue and "!12" a merge request.
  */
 import { linearKeyMatches } from "../shared/about";
+import { clipText } from "../shared/clip-text";
 import { forgeOf, prKeyOf, prUrl, refsIn, repoUrl } from "../shared/forge";
-import type { linearHome } from "../shared/linked";
+import { linearKey, type PrIssueLink, type linearHome } from "../shared/linked";
 import type { PrDetail } from "../shared/pr-inbox";
 
 type Words = Pick<PrDetail, "threads"> & Partial<Pick<PrDetail, "title" | "body" | "reviews">>;
@@ -28,6 +29,25 @@ export function prTextLinks(pr: { repo: string; number: number }, d: Words, link
       else out[ref] = lab ? `${repoUrl(pr.repo)}/-/issues/${n}` : issues.get(prKeyOf(pr.repo, n)) ?? prUrl(pr.repo, n);
     }
     if (linear) for (const { key } of linearKeyMatches(text, { teams: linear.teams })) out[key] = issues.get(key) ?? `${linear.base}/issue/${key}`;
+  }
+  return out;
+}
+
+/**
+ * The issues Linear's own comment links on a PR, with their titles: `<a href="https://linear.app/acme/issue/ACME-12/...">
+ * ACME-12 The title</a>`. On a public repository Linear leaves the title out, so there is none. Only Linear's app is
+ * believed: anyone can write a comment that looks like it. A title is another person's text: data, drawn as plain words.
+ */
+export function linkbacksOf(comments: readonly { author?: { __typename?: string; login?: string } | null; body?: string }[]): PrIssueLink[] {
+  const out: PrIssueLink[] = [];
+  for (const c of comments) {
+    if (c?.author?.__typename !== "Bot" || !/^linear(-code)?$/.test(c.author.login ?? "") || !c.body?.includes("linear-linkback")) continue;
+    for (const [, url, raw, words] of c.body.matchAll(/<a href="(https:\/\/linear\.app\/[\w-]+\/issue\/([A-Za-z0-9]+-\d+))[^"]*">([^<]*)<\/a>/g)) {
+      const key = linearKey(raw!); if (!key || out.some(i => i.key === key)) continue;
+      const said = words!.replace(/&(amp|lt|gt|quot|#39);/g, (_, e: string) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[e]!).trim();
+      const title = (said.toUpperCase().startsWith(key) ? said.slice(key.length) : said).replace(/^[\s:\u00b7-]+/, "").trim();
+      out.push({ kind: "linear", key, title: clipText(title, 200) || null, url: url!, status: null, tone: null });
+    }
   }
   return out;
 }

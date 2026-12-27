@@ -1,3 +1,4 @@
+import { useFirstWidth } from "./first-width";
 import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
 import { ActivityLink } from "./activity-link";
 import { DraftMark } from "./draft-mark";
@@ -255,6 +256,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: Pr
   /** Where a range select (⇧J/K, ⇧click) started, and what was selected then. */
   const range = useRef<{ anchor: string; base: string[] } | null>(null);
   const rootRef = useRef<View>(null);
+  useFirstWidth(compact ? 1 : width, setWidth, rootRef);
   /** Section edits made on the kept list: drawn at once, saved once the server's read lands. */
   const [heldOps, setHeldOps] = useState<readonly SectionOp[]>([]);
   const v = useMemo(() => query.data && heldOps.length ? { ...query.data, sections: heldOps.reduce(tryOp, query.data.sections) } : query.data, [query.data, heldOps]);
@@ -630,7 +632,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar }: Pr
   const openTarget = !compact && open && !inbox.rows.has(open) ? targetOf(open) : null;
   const openOnly = (open && !compact && (inbox.rows.has(open) || openTarget)) || null;
   if (!openOnly && v && !pageOffered(v)) return <View style={{ flex: 1, backgroundColor: c.surface0 }}>{header}<NothingToList theme={theme} compact={compact} noun={inbox.noun} /></View>;
-  if (!openOnly && listLoading) return <View style={{ flex: 1, backgroundColor: c.surface0 }} onLayout={onSize}>
+  if (!openOnly && listLoading) return <View ref={rootRef} style={{ flex: 1, backgroundColor: c.surface0 }} onLayout={onSize}>
     {listError ? <>{header}{listError}</> : <ListSkeleton theme={theme} header={header} column wide={width - COLUMN_W - 2 * LIST_PAD >= WIDE_LIST} label={loadingLabel} />}
     {toasts}
   </View>;
@@ -865,11 +867,12 @@ function ListColumn({ ctx, header, bar, empty, counts, sections, focusLine, add,
   /** Add section ends the cards (the sections column, which has it, isn't drawn: a PR is open). */ add: boolean }) {
   const { theme, inbox } = ctx; const c = theme.colors; const tr = useText();
   const [w, setW] = useState(0);
+  const box = useFirstWidth(w, setW);
   const wide = w >= WIDE_LIST;
   const grid = pageGrid(sections, ctx, w - 2 * LIST_PAD);
   // One column header for the page (fu-406), held under the page header while the cards scroll, never one per card.
   const heads = wide && !empty && sections.some(s => !s.folded && s.count > 0);
-  return <View style={{ flex: 1, minWidth: 0 }} onLayout={(e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width)}>
+  return <View ref={box} style={{ flex: 1, minWidth: 0 }} onLayout={(e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width)}>
     {header}
     {search}
     {counts && !empty && <View accessibilityLabel="Sections" style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 4, rowGap: 2, paddingHorizontal: 20, paddingBottom: 8 }}>
@@ -1768,8 +1771,9 @@ function StackRail({ ctx, row, prs, compact, onSwitch }: { ctx: RowCtx; row: Row
   // A narrow rail (a phone, a slim pane) puts each PR's pill under its title (invariant 448): side by side, the pill
   // took the row and cut titles to a few letters.
   const [w, setW] = useState(0);
+  const box = useFirstWidth(compact ? 1 : w, setW);
   const stacked = compact || (w > 0 && w < RAIL_STACK_BELOW);
-  return <View accessibilityLabel="Stack" onLayout={(e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width)} style={{ borderWidth: 1, borderColor: c.border, borderRadius: 8, paddingVertical: 6 }}>
+  return <View ref={box} accessibilityLabel="Stack" onLayout={(e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width)} style={{ borderWidth: 1, borderColor: c.border, borderRadius: 8, paddingVertical: 6 }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingBottom: 4 }}>
       <Icon name="Layers" size={13} color={c.foregroundMuted} />
       <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: c.foregroundMuted, fontSize: 13 }}>

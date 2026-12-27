@@ -115,7 +115,7 @@ export function PaneHeadSkeleton({ theme, compact, title, actions, action, waiti
   const hide = { opacity: shown ? 1 : 0 };
   return <View style={{ gap: 8 }}>
     {title && <View style={[{ height: compact ? 26 : 29, justifyContent: "center" }, hide]}><Skeleton width="58%" height={compact ? 15 : 16} color={b} /></View>}
-    <View style={[{ height: 17, justifyContent: "center" }, hide]}><Skeleton width="46%" height={9} color={b} /></View>
+    <View style={[{ height: 20, justifyContent: "center" }, hide]}><Skeleton width="46%" height={9} color={b} /></View>
     {actions && <View style={[{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, paddingTop: 2, minHeight: 32 }, action ? null : hide]}>
       {action ?? <>
         <Skeleton width={96} height={32} radius={6} color={b} />
