@@ -74,11 +74,25 @@ async function addShots({ shoot: shootAny, call, home }) {
       // Yourself first and checked, on your own PR; who is assigned already isn't offered.
       await note(`pr-add-assign-${size}-${theme}`, page, await vis(page.getByRole("checkbox", { name: "kai-dev", checked: true })).isVisible() && !await vis(page.getByText("rin-q", { exact: true })).isVisible().catch(() => false) && (size !== "2560" || await places(page) === at), { at, after: await places(page) });
     });
-    // A name typed in full or in part is the first row, over what the repository has.
-    if (size === "2560") await shoot(`pr-add-typed-${size}-${theme}`, vp, theme, async page => {
-      await open(page, vp); await labels(page); await page.keyboard.type("de", { delay: 60 }); await vis(page.getByText("needs design", { exact: true })).waitFor({ timeout: 20_000 }).catch(() => errors.push("no labels for a typed name")); await page.waitForTimeout(400);
-      const typed = await button(page, "Add de").boundingBox(), found = await button(page, "Add needs design").boundingBox();
-      await note(`pr-add-typed-${size}-${theme}`, page, !!typed && !!found && typed.y < found.y && await count(page, /^Add$/) === 0);
+    // Enter picks the marked row, the best match; what is typed is no row here, the whole list being read.
+    if (size === "2560") for (const [name, words] of [["typed", "de"], ["none", "zz"]]) await shoot(`pr-add-${name}-${size}-${theme}`, vp, theme, async page => {
+      await open(page, vp); await labels(page); await vis(page.getByText("needs design", { exact: true })).waitFor({ timeout: 20_000 }).catch(() => errors.push("no labels to type for"));
+      await page.keyboard.type(words, { delay: 60 }); await page.waitForTimeout(400);
+      const marked = await page.locator('[aria-selected="true"][aria-label^="Add "]').filter({ visible: true }).evaluateAll(els => els.map(e => e.getAttribute("aria-label"))), said = await count(page, "No label with that name");
+      await note(`pr-add-${name}-${size}-${theme}`, page, name === "typed" ? marked.join() === "Add needs design" && !said && !await button(page, "Add de").isVisible().catch(() => false) : !marked.length && said === 1, { marked, said });
+    });
+    if (size === "2560") await shoot(`pr-add-person-${size}-${theme}`, vp, theme, async page => {
+      await open(page, vp); await assign(page); await vis(page.getByText("dana-l", { exact: true })).waitFor({ timeout: 20_000 }).catch(() => errors.push("no people to type for"));
+      await page.keyboard.type("da", { delay: 60 }); await page.waitForTimeout(400);
+      const best = await button(page, "Add dana-l").boundingBox(), typed = await button(page, "Add da").boundingBox();
+      await note(`pr-add-person-${size}-${theme}`, page, !!best && !!typed && best.y < typed.y);
+    });
+    // The keyboard alone: Enter takes the match, and the field stays ready for the next.
+    if (size === "2560") await shoot(`pr-add-enter-${size}-${theme}`, vp, theme, async page => {
+      await open(page, vp); await labels(page); await vis(page.getByText("needs design", { exact: true })).waitFor({ timeout: 20_000 }).catch(() => errors.push("no labels for Enter"));
+      await page.keyboard.type("de", { delay: 60 }); await page.keyboard.press("Enter"); await page.keyboard.type("a", { delay: 60 }); await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter"); await page.waitForTimeout(400);
+      const picked = await page.getByRole("checkbox", { checked: true }).filter({ visible: true }).evaluateAll(els => els.map(e => e.getAttribute("aria-label")));
+      await note(`pr-add-enter-${size}-${theme}`, page, picked.join() === "needs design,area/webhooks", { picked });
     });
     const done = `pr-add-done-${size}-${theme}`;
     await shoot(done, vp, theme, async page => {

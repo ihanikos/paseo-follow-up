@@ -145,6 +145,7 @@ export default texts(() => ({
         "Pull requests page. Why a label wasn't put on or taken off a pull request; read after its number, so it starts in lower case."],
       "nobody": ["Nobody assigned", "Pull requests page, one PR's Assignees block and its folded line, when nobody is assigned."],
       "noLabels": ["No labels", "Pull requests page, one PR's Labels block and its folded line, when it has none."],
+      "noLabel": ["No label with that name", "Pull requests page. Under the field that finds a label to add, when the repository has none like what was typed."],
       "labelsOn": ["Labels added to {{pr}}", "Pull requests page. Toast with Undo. {{pr}} is a pull request's number, like #42, or a count, like 2 PRs."],
       "assignedTo": ["Assigned {{pr}}", "Pull requests page. Toast with Undo after people were assigned to a pull request. {{pr}} is its number, like #42, or a count, like 2 PRs."],
       "left": ["GitHub can't assign {{who}} here", "Pull requests page. Warning after some of the people picked were assigned and these weren't. {{who}} is a login, or several."],
