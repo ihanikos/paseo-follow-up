@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { agentActor } from "../shared/actor";
 import { heldFixture } from "./support/held-plans";
+import { until } from "./support/until";
 
 // a-press-is-remembered: a press on a card that holds no plan (an older one) counts until it is used or taken back, not
 // only while it is the newest message. Invented data only.
@@ -347,7 +348,7 @@ test("that a start on another host began is written later when it can't be writt
   let fails = 2;
   store.mutateWorkspace = (...a) => f.queued.length && fails-- > 0 ? Promise.reject(new Error("disk full")) : was(...a);
   await f.confirm(plan);
-  for (let i = 0; i < 200 && (await f.question("Q1")).used?.some(u => u.open); i++) await new Promise(done => setTimeout(done, 5));
+  await until(async () => !(await f.question("Q1")).used?.some(u => u.open));
   assert.deepEqual((await f.question("Q1")).used?.map(u => !!u.open), [false]);
   await f.restart(); await f.settle();
   assert.deepEqual(f.noticed, []);
