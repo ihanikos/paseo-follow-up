@@ -756,7 +756,6 @@ export function Facts({ ctx, row, state, compact, folded, detail }: { ctx: Facts
 const canTag = (ctx: FactsCtx, row: Row) => !ctx.readOnly && !!ctx.inbox?.rows.has(row.key) && refuseWhy("add_labels", row) === null;
 /** The page's one open picker (`picking`): a PR's key for its reviewers, with the kind after it for the others. */
 const pickOf = (key: string, kind: string) => kind === "reviewers" ? key : `${key} ${kind}`;
-const ADD_ICON = { reviewers: "UserPlus", assignees: "UserPlus", labels: "Tag" };
 const busyOn = (ctx: FactsCtx, row: Row) => ctx.outcomes[row.key]?.phase === "running";
 
 /** The + beside Reviewers, Labels or Assignees: opens and closes that block's picker. */
@@ -768,7 +767,7 @@ function PlusHere({ ctx, row, kind, compact }: { ctx: FactsCtx; row: Row; kind: 
 /** The picker in its block once its + is pressed; folded (no block head, so no +), the Add that opens it. */
 function PickHere({ ctx, row, kind, taken, compact, folded }: { ctx: FactsCtx; row: Row; kind: AddKind; taken?: readonly string[]; compact: boolean; folded: boolean }) {
   const tr = useText(); const { theme } = ctx, p = row.pr, me = p.author.login, people = kind === "reviewers";
-  if (ctx.picking !== pickOf(row.key, kind)) return folded ? <View style={{ alignSelf: "flex-start" }}><SmallButton theme={theme} compact={compact} title={tr("prs.add.add")} icon={ADD_ICON[kind]} disabled={busyOn(ctx, row)} onPress={() => ctx.setPicking(pickOf(row.key, kind))} /></View> : null;
+  if (ctx.picking !== pickOf(row.key, kind)) return folded ? <View style={{ alignSelf: "flex-start" }}><SmallButton theme={theme} compact={compact} title={tr("prs.add.add")} icon={kind === "labels" ? "Tag" : "UserPlus"} disabled={busyOn(ctx, row)} onPress={() => ctx.setPicking(pickOf(row.key, kind))} /></View> : null;
   // Assignees starts from the developer on their own PR: assigning yourself is what it is mostly opened for.
   return <ReviewerPicker key={`${row.key} ${kind}`} kind={kind} taken={kind === "labels" ? [...taken ?? [], ...joinsByLabel(p.queue) ? joinLabels(p.queue, true) : []] : taken} repo={p.repo} author={people ? me : null}
     suggested={people ? row.preset?.reviewers : kind === "assignees" && row.mine && !taken?.includes(me) ? [{ login: me, name: null }] : undefined} theme={theme} compact={compact} busy={busyOn(ctx, row)}

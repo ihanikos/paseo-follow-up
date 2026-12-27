@@ -73,7 +73,7 @@ function ReviewerChip({ r, theme, compact, onRemove }: { r: ReviewerEntry; theme
 function AddReviewer({ repo, theme, compact, taken, onAdd, kind = "reviewers" }: { kind?: AddKind; repo: string | null; theme: Theme; compact: boolean; taken: string[]; onAdd: (r: ReviewerEntry) => void }) {
   const c = theme.colors; const t = text(c);
   const suggestRead = useRpc(reviewerSuggestionsRpc); const tr = useText();
-  const labels = kind === "labels", tags = kind !== "reviewers";
+  const labels = kind === "labels", tags = kind !== "reviewers" && tr(`prs.add.${kind}`);
   const gitlab = !!repo && forgeOf(repo) === "gitlab";
   const [value, setValue] = useState("");
   const [focused, setFocused] = useState(false);
@@ -88,11 +88,11 @@ function AddReviewer({ repo, theme, compact, taken, onAdd, kind = "reviewers" }:
   const typed = !!q && fits && !taken.some(l => sameLogin(l, q));
   return <View style={{ gap: 6 }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      <Field accessibilityLabel={tags ? tr(`prs.add.${kind}`) : repo ? `Add a reviewer for ${repo}` : "Add a default reviewer"} value={value} placeholder={tags ? tr("prs.add.name") : "Login or org/team"} autoFocus={tags && !compact} placeholderTextColor={c.foregroundMuted}
+      <Field accessibilityLabel={tags || (repo ? `Add a reviewer for ${repo}` : "Add a default reviewer")} value={value} placeholder={tags ? tr("prs.add.name") : "Login or org/team"} autoFocus={!!tags && !compact} placeholderTextColor={c.foregroundMuted}
         autoCapitalize="none" autoCorrect={false} onFocus={() => { clearTimeout(closing.current); setFocused(true); setOpen(true); }} onBlur={() => { closing.current = setTimeout(() => setOpen(false), 150); }}
         onKeyPress={e => { if (e.nativeEvent.key === "Escape") setOpen(false); }} onChangeText={v => { setValue(v); setOpen(true); }} onSubmitEditing={() => { if (typed) add({ login: q, name: null }); }}
         style={{ flex: 1, minWidth: 0, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, color: c.foreground, fontSize: 13, backgroundColor: c.surface0 }} />
-      <Button theme={theme} compact={compact} icon="Plus" title="Add" disabled={!typed} accessibilityLabel={typed ? `Add ${q}` : tags ? tr(`prs.add.${kind}`) : "Add reviewer"} onPress={() => add({ login: q, name: null })} />
+      <Button theme={theme} compact={compact} icon="Plus" title="Add" disabled={!typed} accessibilityLabel={typed ? `Add ${q}` : tags || "Add reviewer"} onPress={() => add({ login: q, name: null })} />
     </View>
     {!!q && !fits && <Text style={[t.small, { color: c.statusWarning }]}>{gitlab ? "Use a GitLab username like jane.doe." : "Use a GitHub login like octocat, or a team as org/team."}</Text>}
     {gitlab && focused && !q && <Text style={t.small}>Suggestions aren't on GitLab yet. Type a username.</Text>}
@@ -171,7 +171,7 @@ export function ReviewerPicker({ repo, author, theme, compact, busy, onCancel, o
   onCancel: () => void; onRequest: (reviewers: ReviewerEntry[], remember: boolean) => void;
 }) {
   const c = theme.colors; const t = text(c);
-  const tr = useText(); const tags = kind !== "reviewers";
+  const tr = useText(); const tags = kind !== "reviewers" && tr(`prs.add.${kind}`);
   const settings = useReviewerSettings();
   const config = settings.data?.config;
   const saved = useMemo(() => config && !tags ? resolveReviewers(config, repo).reviewers : [], [config, repo]);
@@ -184,7 +184,7 @@ export function ReviewerPicker({ repo, author, theme, compact, busy, onCancel, o
   const picked = options.filter(r => checked.includes(r.login.toLowerCase()) && !isAuthor(r));
   const toggle = (r: ReviewerEntry) => setChecked(v => v.includes(r.login.toLowerCase()) ? v.filter(x => x !== r.login.toLowerCase()) : [...v, r.login.toLowerCase()]);
   const sameAsSaved = picked.length === saved.length && picked.every((r, i) => sameLogin(r.login, saved[i].login));
-  return <SubmitScope enabled={picked.length > 0 && !busy} onSubmit={() => onRequest(picked, remember && !sameAsSaved)} accessibilityRole="summary" accessibilityLabel={tags ? tr(`prs.add.${kind}`) : "Pick reviewers for this PR"} style={{ gap: 8 }}>
+  return <SubmitScope enabled={picked.length > 0 && !busy} onSubmit={() => onRequest(picked, remember && !sameAsSaved)} accessibilityRole="summary" accessibilityLabel={tags || "Pick reviewers for this PR"} style={{ gap: 8 }}>
     {!tags && !options.length && <Text style={t.meta}>{`No reviewers set for ${repo}. Add who to ask on this PR.`}</Text>}
     {options.map(r => {
       const on = checked.includes(r.login.toLowerCase()) && !isAuthor(r);
@@ -206,8 +206,8 @@ export function ReviewerPicker({ repo, author, theme, compact, busy, onCancel, o
       hint="Saves the checked reviewers as this repository's list." />}
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       <Button shortcut theme={theme} compact={compact} kind="primary" icon={kind === "labels" ? "Tag" : "UserPlus"} loading={busy} disabled={!picked.length || busy}
-        title={tags ? tr(`prs.add.${kind}`) : picked.length ? `Request ${picked.length === 1 ? reviewerLabel(picked[0]) : `${picked.length} reviewers`}` : "Request reviewers"}
-        accessibilityLabel={`${tags ? tr(`prs.add.${kind}`) : "Request"} ${picked.map(reviewerLabel).join(", ") || "nobody"}`} onPress={() => onRequest(picked, remember && !sameAsSaved)} />
+        title={tags || (picked.length ? `Request ${picked.length === 1 ? reviewerLabel(picked[0]) : `${picked.length} reviewers`}` : "Request reviewers")}
+        accessibilityLabel={`${tags || "Request"} ${picked.map(reviewerLabel).join(", ") || "nobody"}`} onPress={() => onRequest(picked, remember && !sameAsSaved)} />
       <Button theme={theme} compact={compact} kind="ghost" title="Cancel" disabled={busy} onPress={onCancel} />
     </View>
   </SubmitScope>;
