@@ -83,7 +83,7 @@
   `{ values: { prs_files_view: "tree" } }` ([prs](prs.md#the-pull-requests-page)).
 - **Choices kept on Follow-up's pages** are the Display field `view_choices` (invariant 500, `shared/view-choices.ts`,
   `client/view-choice.ts`): the Pull requests page's repository (`prs_repo`) and its List / Stats tab (`prs_view`), whether it hides
-  Paseo's own sidebar (`prs_sidebar`), PR
+  Paseo's own sidebar (`prs_sidebar`: `hidden`, the default, or `shown`), PR
   stats' period (`stats_period`) and sort (`stats_sort`), and Follow-up activity's period (`usage_period`). Each is
   absent until the developer picks one, saved on the host so a reload, an update or another device opens the page the
   way it was left. A link's own params (a repository, a period, a sort) apply to that visit only and never write here,
@@ -179,7 +179,7 @@
   when it is all read, and one fold for the rest. With sources off that is one row and nothing about them is read.
 - **Agents is two cards** (`client/agents-page.tsx`, `client/agents.tsx`). What Follow-up does by itself: which
   workspaces it follows (opens to the exceptions and a search; never a list of all of them), sending fixes, Keep tasks
-  moving (one switch; its nine parts open under it, and it says how many are off), asking agents, approving prompts and
+  moving (one switch; its eight parts open under it, and it says how many are off), asking agents, approving prompts and
   questions, then one fold whose title is the values inside. Follow-up's own agents: one row a job with its model and
   its switch; pressing the model opens the pickers, what the job needs and costs, and its limits.
 - **Pull requests lists only what differs** (`client/shipping.tsx`, `client/reviewers.tsx`, `client/pr-stats-settings.tsx`).
@@ -241,7 +241,7 @@ follow the Display feed, so a switch flipped anywhere takes effect live without 
 | Progress runs | agents.json `enable_outside_runs` | `progress:read` |
 | Issue triage (id `issues`) | Display `enable_issues`, top of its section in Settings → Pull requests; **off by default** | `issues:read` (the Issues tab's read, every decision and Undo: zero GitHub issue reads while off, invariant 1012), `issues:tab` (the tab); tools `triage_issues`, `decide_issue` ([prs.md](prs.md#issues)) |
 | Wait for background jobs | agents.json `enable_wait` | `wait:run` |
-| Keep tasks moving (id `tasks`) | agents.json `enable_keep_tasks`, its row in Settings → Agents | its nine parts (`part: "tasks"` in the registry: `coordination`, `task-links`, `task-movers`, `task-wakes`, `task-nudges`, `task-updates`, `landed-closes`, `turn-dispositions`, `parked-wakes`), each with its own field, switch and gates |
+| Keep tasks moving (id `tasks`) | agents.json `enable_keep_tasks`, its row in Settings → Agents | its eight parts (`part: "tasks"` in the registry: `coordination`, `task-links`, `task-movers`, `task-nudges`, `task-updates`, `landed-closes`, `turn-dispositions`, `parked-wakes`), each with its own field, switch and gates |
 | Tips to an agent that runs others (id `coordination`) | agents.json `enable_coordination_tips`, under Keep tasks moving | `coordination:note` (a file several pieces of work change, in `update_obligation`'s reply), `coordination:how-to` (the how-to when an agent runs a second agent), `coordination:load` (the load line in `sync_workspace`'s reply; task owners, quiet hand-offs and the load counts stay on, [workspaces.md](workspaces.md#tasks-obligations)) |
 
 - **One switch, one write path.** Settings (`FeatureSwitch`, the first card of the feature's section, with

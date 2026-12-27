@@ -50,7 +50,7 @@ async function agentsShots({ shoot, call, out }) {
   await call("follow.set-follow-settings", { maxAutoSends: 4 });
   const said = ["2 parts off", "1 changed", ...workspaces?.length ? [/set differently\.$/] : []];
   await state("changed", said);
-  await state("open", ["Search projects and workspaces", "Wake an agent whose task stopped", "Keep secrets I gave agents", /^Summaries written in the background for workspaces/], async page => {
+  await state("open", ["Search projects and workspaces", "Say on each task what it waits for", "Keep secrets I gave agents", /^Summaries written in the background for workspaces/], async page => {
     await openSettingsRow(page, "Follow every workspace");
     await openSettingsRow(page, "Keep tasks moving");
     await openSettingsFold(page, /^Fixes pause after/);

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { LATEST, MAINTENANCE, NO_NOTES, UNWRITTEN, VERIFIED, VERIFIED_BEFORE_NPM, compare, framed, gitSource, hasNotes, ownNotes, releaseBody, releaseNotes, sizedImages } from "../scripts/release-body.mjs";
+import { LATEST, MAINTENANCE, NO_NOTES, UNWRITTEN, VERIFIED, VERIFIED_BEFORE_NPM, compare, framed, gitSource, hasNotes, nextBeta, nextBetaBody, ownNotes, releaseBody, releaseNotes, sizedImages } from "../scripts/release-body.mjs";
 import { plan } from "../scripts/backfill-release-notes.mjs";
 import { LEGACY_PLUGIN_ID } from "../shared/legacy";
 import { rmSync, fileTempDir } from "./support/store-temp-dir";
@@ -72,6 +72,49 @@ test("a beta lists fragments added since the previous tag even when a later comm
   assert.match(source, /2 fragment\(s\) since v2\.6\.0-beta\.0/);
   assert.doesNotMatch(releaseNotes("v2.6.0-beta.1", src).notes, /Early work/, "a fragment added and folded before the previous tag belongs to that one");
   assert.match(releaseNotes("v2.6.0-beta.0", src).notes, /Early work, folded before beta\.0/, "and shows on the beta it was added for");
+});
+
+/** Main with one merged pull request, whose branch added a note, renamed it and only then merged. */
+function renamedInBranch(t: TestContext) {
+  const dir = fileTempDir("release-body-"); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const commit = (message: string, files: Record<string, string | null>) => {
+    for (const [path, content] of Object.entries(files)) {
+      if (content === null) rmSync(join(dir, path)); else { mkdirSync(join(dir, path, ".."), { recursive: true }); writeFileSync(join(dir, path), content); }
+    }
+    git(["add", "-A"]); git(["commit", "-q", "-m", message]);
+  };
+  git(["init", "-q", "-b", "main"]); git(["config", "user.email", "test@example.com"]); git(["config", "user.name", "Test"]); git(["config", "commit.gpgsign", "false"]);
+  commit("release", { "paseo-plugin.json": manifest(">=0.15.0"), "package.json": JSON.stringify({ version: "1.1.0-beta.0" }), "CHANGELOG.md": "# R\n", "changes/README.md": "rules" }); git(["tag", "v1.1.0-beta.0"]);
+  git(["checkout", "-q", "-b", "fix"]);
+  commit("a note", { "changes/fix-first-name.md": "- A first wording that never reached main.\n" });
+  commit("the note, renamed and reworded", { "changes/fix-first-name.md": null, "changes/fix-row.md": "- A row no longer flickers.\n" });
+  git(["checkout", "-q", "main"]); commit("other work", { "changes/fix-other.md": "- Undo works twice.\n" });
+  git(["merge", "-q", "--no-ff", "-m", "Merge fix", "fix"]);
+  return { git, commit, src: gitSource(git) };
+}
+
+// v2.12.0-beta.0 went to npm and then got no GitHub release: a pull request's branch had added a note and renamed it
+// before it merged. The renderer listed the first name too, found no text for it on main, and threw.
+test("a note renamed inside a merged branch: the beta lists the name that reached main, once, and renders", t => {
+  const { git, src } = renamedInBranch(t); git(["tag", "v1.1.0-beta.1"]);
+  assert.equal(releaseNotes("v1.1.0-beta.1", src).notes, "- Undo works twice.\n- A row no longer flickers.");
+});
+
+test("a-beta-page-renders-before-its-tag: --next renders the next beta from a commit without a tag", t => {
+  const { commit, src } = renamedInBranch(t);
+  const { tag, body } = nextBetaBody("HEAD", src);
+  assert.equal(tag, "v1.1.0-beta.1");
+  assert.match(body, /follow-up@1\.1\.0-beta\.1`/); assert.match(body, /## What's new\n\n- Undo works twice\.\n- A row no longer flickers\.\n/);
+  commit("an empty note", { "changes/fix-empty.md": "\n" });
+  assert.throws(() => nextBetaBody("HEAD", src), /changes\/fix-empty\.md: no bullets/, "a note that did reach main and has no text still fails");
+  assert.throws(() => nextBetaBody("HEAD", { ...src, tags: () => [] }), /Fetch the tags/, "a clone without tags fails, never passes on nothing");
+});
+
+test("a-beta-page-renders-before-its-tag: the version after this one, and CI renders its page in the tests job", () => {
+  assert.deepEqual(["2.12.0-beta.0", "2.12.0-beta.9", "2.11.0", "2.11.0-rc.0"].map(nextBeta), ["2.12.0-beta.1", "2.12.0-beta.10", "2.12.0-beta.0", "2.12.0-beta.0"]);
+  const job = readFileSync(".github/workflows/ci.yml", "utf8").split(/^  tests:$/m)[1]!.split(/^  \w[\w-]*:$/m)[0]!;
+  assert.match(job, /fetch-depth: 0/); assert.match(job, /\n      - name: [^\n]*\n        run: node scripts\/release-body\.mjs --next\n/, "on every run, drafts too (no `if`)");
 });
 
 test("a stable version and an rc (a major's or a minor's) carry the curated section, full changelog included; betas before fragments say so", t => {

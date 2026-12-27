@@ -8,6 +8,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { waitUntil } from "./harness.mjs";
+import { callIO } from "./agent-calls.mjs";
 import { arg, client, codexLog, codexModel, exec, hooks, idle, items, keepTranscripts, launches, log, pluginId, refresh, report, root, runChecks, transcript, turn } from "./agent-check-harness.mjs";
 
 const followUp = arg("--follow-up", "on") === "on";
@@ -25,7 +26,11 @@ const GOAL_STEP_TURNS = [
   "Step 2: add unslugify(slug), which turns hyphens into spaces and capitalizes the first letter (\"acme-slug\" becomes \"Acme slug\"), with two tests, and rerun the tests.",
 ];
 const TURNS = task === "goal-step" ? GOAL_STEP_TURNS : SLUG_TURNS;
-const followCalls = (agentId, from) => items(agentId).slice(from).filter(i => i.type === "tool_call").map(i => ({ name: String(i.name ?? ""), input: JSON.stringify(i.input ?? i.arguments ?? null).length, output: (typeof i.output === "string" ? i.output : JSON.stringify(i.output ?? i.result ?? null) ?? "").length, follow: /follow_|wait_/.test(String(i.name ?? "")), raw: /follow_/.test(String(i.name ?? "")) ? { input: i.input ?? i.arguments ?? null, output: typeof i.output === "string" ? i.output.slice(0, 3000) : JSON.stringify(i.output ?? i.result ?? null)?.slice(0, 3000) } : undefined }));
+const followCalls = (agentId, from) => items(agentId).slice(from).filter(i => i.type === "tool_call").map(i => {
+  const name = String(i.name ?? ""); const io = callIO(i);
+  const output = (typeof io.output === "string" ? io.output : JSON.stringify(io.output)) ?? "";
+  return { name, input: JSON.stringify(io.input).length, output: output.length, follow: /follow_|wait_/.test(name), raw: /follow_/.test(name) ? { input: io.input, output: output.slice(0, 3000) } : undefined };
+});
 async function runProvider(provider) {
   const r = report.providers[provider] = { followUp, turns: [] };
   const cwd = join(root, "projects", `acme-slug-${provider}`); await mkdir(join(cwd, "src"), { recursive: true });
