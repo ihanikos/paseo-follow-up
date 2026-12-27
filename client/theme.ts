@@ -88,7 +88,7 @@ export function quiet(color: string, c: Colors, share: number): string {
   const a = channels(color), b = channels(c.foreground);
   if (a && b) for (; share > 0.05; share -= 0.1) {
     const mix = `rgb(${a.map((v, i) => Math.round(v * share + b[i]! * (1 - share))).join(", ")})`;
-    if ((contrast(mix, c.surface0) ?? 0) >= 7) return mix;
+    if (contrast(mix, c.surface0)! >= 7) return mix;
   }
   return c.foreground;
 }

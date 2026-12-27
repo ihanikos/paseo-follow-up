@@ -93,7 +93,7 @@ export function FileRun({ file, what = "path", colors: c, codeSize, style, child
         },
       } as object
     : {};
-  return <Text accessibilityRole="button" accessibilityLabel={`Copy ${what} ${file}`} accessibilityHint={`Copies the ${what}`}
+  return <Text accessibilityRole="button" accessibilityLabel={`Copy ${what} ${file}`}
     {...webProps}
     onPress={copy}
     style={[style, { fontFamily: monoFamily, fontSize: codeSize, backgroundColor: tintOf(c, 0.16), borderRadius: 3, ...(Platform.OS === "web" ? { paddingHorizontal: 3, cursor: "pointer" } as TextStyle : null) }]}>
@@ -154,7 +154,7 @@ function RichTextBody({ children, style, linkColor, numberOfLines, selectable, p
   // An image (`![alt](src)`) is a thumbnail where the text has room for one, else an inline chip: never its raw link.
   const thumbs = !plain && !trail && (numberOfLines === undefined || numberOfLines >= THUMB_LINES);
   if (looksLikeMarkdown(children ?? "")) {
-    const p: MdProps = { style, linkColor, selectable, colors: markdown, prs, open, thumbs, plain, reading: !!reading };
+    const p: MdProps = { style, linkColor, selectable, colors: markdown, prs, open, thumbs, plain, reading };
     if (plain || trail || marks?.ranges.length || (!markdown && numberOfLines !== undefined && numberOfLines <= INLINE_LINES)) {
       return <InlineMarkdown source={children ?? ""} numberOfLines={numberOfLines} accessibilityRole={accessibilityRole} tooltip={tooltip} marks={marks} trail={trail} textRef={textRef} {...p} />;
     }
@@ -232,7 +232,7 @@ const preWrap: TextStyle = Platform.OS === "web" ? { whiteSpace: "pre-wrap", ove
 /** Roughly how many lines a paragraph takes, to spend `numberOfLines` across blocks (a guess; the last block clamps exactly). */
 const CHARS_PER_LINE = 60; // shared/turn-clamp.ts overflows() counts the same, so Show more and the cut agree
 
-type MdProps = { style?: StyleProp<TextStyle>; linkColor?: string; selectable?: boolean; colors: Colors | undefined; prs: KnownPrs | undefined; open: (url: string) => void; thumbs?: boolean; plain?: boolean; reading?: boolean };
+type MdProps = { style?: StyleProp<TextStyle>; linkColor?: string; selectable?: boolean; colors: Colors | undefined; prs: KnownPrs | undefined; open: (url: string) => void; thumbs?: boolean; plain?: boolean; reading?: Colors };
 
 /**
  * A heading's look (invariant 426, `headings-step-above-the-text`): semibold, and h1-h3 a small size step above the
@@ -243,7 +243,8 @@ export const HEADING_STEP = [3, 2, 1] as const;
 const READING_STEP = [6, 5, 3] as const;
 /** Between the blocks of text read in full, and what a heading there has above it on top of that: 30 px over it, 12 under. */
 export const READING_GAP = 12, HEADING_AIR = 18;
-export function headingStyle(level: number, base: StyleProp<TextStyle>, reading?: boolean): TextStyle {
+const gapOf = (p: MdProps) => p.reading ? READING_GAP : 6;
+export function headingStyle(level: number, base: StyleProp<TextStyle>, reading?: Colors): TextStyle {
   const flat = StyleSheet.flatten(base) ?? {};
   const step = (reading ? READING_STEP : HEADING_STEP)[level - 1] ?? 0;
   const size = typeof flat.fontSize === "number" ? flat.fontSize : 14;
@@ -277,7 +278,7 @@ function Spans({ spans, colors: c, linkColor, prs, open, style, plain, mark, rea
     ...(s.bold && !(plain && s.code) ? { fontWeight: "600" } : null),
     ...(s.italic ? { fontStyle: "italic" } : null),
     ...(s.strike ? { textDecorationLine: "line-through" } : null),
-    ...(s.code ? { fontFamily: monoFamily, fontSize: codeSize, ...(reading && c ? { color: quiet(c.accent, c, isLight(c) ? 0.6 : 0.3) } : { backgroundColor: tintOf(c, 0.16), borderRadius: 3, ...(Platform.OS === "web" ? { paddingHorizontal: 3 } : null) }) } : null),
+    ...(s.code ? { fontFamily: monoFamily, fontSize: codeSize, ...(reading ? { color: quiet(reading.accent, reading, isLight(reading) ? 0.6 : 0.3) } : { backgroundColor: tintOf(c, 0.16), borderRadius: 3, ...(Platform.OS === "web" ? { paddingHorizontal: 3 } : null) }) } : null),
   });
   // A link holding an image (invariant 422) is one link, one anchor and one tab stop: the image's glyph and every
   // word that shares its url, each in its own look, never an anchor per span.
@@ -404,7 +405,7 @@ function MarkdownText({ source, numberOfLines, ...p }: { source: string; numberO
   }
   // Several blocks: the caller's layout goes on this box once, and only its text style reaches the blocks inside.
   const { text, box } = splitStyle(p.style);
-  return <View style={[{ gap: p.reading ? READING_GAP : 6, minWidth: 0, alignSelf: "stretch" }, box]}>{renderBlocks(blocks, numberOfLines ?? Infinity, { ...p, style: text }).nodes}</View>;
+  return <View style={[{ gap: gapOf(p), minWidth: 0, alignSelf: "stretch" }, box]}>{renderBlocks(blocks, numberOfLines ?? Infinity, { ...p, style: text }).nodes}</View>;
 }
 
 const lines = (t: string) => t.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / CHARS_PER_LINE)), 0);
@@ -436,7 +437,7 @@ function renderBlocks(blocks: MdBlock[], budget: number, p: MdProps, muted = fal
         const n = spanLines(b.spans, p.thumbs && b.kind === "paragraph");
         const block = b.kind === "paragraph" ? SpanBlock({ spans: b.spans, textStyle: base, numberOfLines: bounded ? left : undefined, ...p }) : null;
         if (block) { out.push(<View key={i} style={{ minWidth: 0 }}>{block}</View>); if (n > left) cut = true; left -= n; break; }
-        out.push(<Text key={i} accessibilityRole={b.kind === "heading" ? "header" : undefined} style={[base, b.kind === "heading" ? [headingStyle(b.level, base, p.reading), p.reading && { color: c?.foreground, marginTop: i ? HEADING_AIR : 0 }] : null]} numberOfLines={bounded ? left : undefined} selectable={p.selectable}><Spans spans={b.spans} {...p} /></Text>);
+        out.push(<Text key={i} accessibilityRole={b.kind === "heading" ? "header" : undefined} style={[base, b.kind === "heading" ? [headingStyle(b.level, base, p.reading), p.reading && { color: p.reading.foreground, marginTop: i && HEADING_AIR }] : null]} numberOfLines={bounded ? left : undefined} selectable={p.selectable}><Spans spans={b.spans} {...p} /></Text>);
         if (n > left) cut = true;
         left -= n; break;
       }
@@ -455,7 +456,7 @@ function renderBlocks(blocks: MdBlock[], budget: number, p: MdProps, muted = fal
           const block = SpanBlock({ spans: it.spans, textStyle: base, numberOfLines: bounded ? left : undefined, ...p });
           // A task item: its box in place of the bullet (a numbered one keeps its number, the box after it).
           rows.push(<View key={j} style={{ flexDirection: "row", gap: 6, paddingLeft: it.depth * step, minWidth: 0 }}>
-            {it.task && !numbered(it.marker) ? null : <Text style={[base, { flexShrink: 0, minWidth: numbered(it.marker) ? numW : dotW, fontVariant: ["tabular-nums"] }, faint, p.reading && !numbered(it.marker) ? { fontSize: 17 } : null]}>{it.marker}</Text>}
+            {it.task && !numbered(it.marker) ? null : <Text style={[base, { flexShrink: 0, minWidth: numbered(it.marker) ? numW : dotW, fontVariant: ["tabular-nums"] }, faint, p.reading && !numbered(it.marker) && { fontSize: 17 }]}>{it.marker}</Text>}
             {it.task ? <TaskBox done={it.task === "done"} colors={c} size={boxSize(p.style)} /> : null}
             {block ?? <Text style={[base, { flex: 1, minWidth: 0 }]} numberOfLines={bounded ? left : undefined} selectable={p.selectable}><Spans spans={it.spans} {...p} /></Text>}
           </View>);
@@ -609,6 +610,6 @@ function Fold({ block: b, ...p }: { block: Extract<MdBlock, { kind: "details" }>
       <View style={{ marginTop: Math.round(size * 0.2) }}><Icon name={open ? "ChevronDown" : "ChevronRight"} size={size} color={c?.foregroundMuted ?? NEUTRAL} /></View>
       <Text style={[words, wrap, { fontWeight: "600", flexShrink: 1, minWidth: 0 }]}><Spans spans={b.summary} {...p} plain /></Text>
     </Pressable>
-    {open && b.blocks.length ? <View style={{ minWidth: 0, gap: p.reading ? READING_GAP : 6, paddingLeft: size + 4, borderLeftWidth: 0 }}>{renderBlocks(b.blocks, Infinity, p).nodes}</View> : null}
+    {open && b.blocks.length ? <View style={{ minWidth: 0, gap: gapOf(p), paddingLeft: size + 4 }}>{renderBlocks(b.blocks, Infinity, p).nodes}</View> : null}
   </View>;
 }
