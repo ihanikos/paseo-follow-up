@@ -590,6 +590,7 @@ export default function contribute(host: PluginServerContext) {
       const a = gateway.directory.cached(id) ?? (await gateway.directory.read({ fresh: "agents" })).agents.find(r => r.agent.id === id)?.agent;
       return a ? { status: a.status, archived: !!a.archivedAt, workspaceId: a.workspaceId ?? null } : null;
     },
+    ended: watch => engine.waitEnded(watch),
   });
   engine.checkWatches = checkWatches;
   // Scheduled tasks (a-scheduled-task-arrives-once-at-its-time): a task's time trigger goes out once, at its time,

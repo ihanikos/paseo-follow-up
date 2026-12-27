@@ -86,6 +86,15 @@ test("a-person-wait-ends-with-its-pr: a PR no workspace tracks is read with the 
   }
 });
 
+test("a-person-wait-ends-with-its-pr: an in_progress answer from an agent that went idle doesn't hold it back", async t => {
+  const f = await fixture(t, [tracked(RED, snapshot({ conflict: true })), tracked(GATE, snapshot())]);
+  await f.pass(); await f.answer("in_progress", "Did my side.", undefined, "Noor picks the migration number in #44");
+  for (let i = 0; i < 3; i++) await f.pass(60_000);
+  assert.equal(f.sends.length, 1, "nothing changed yet");
+  f.merge(GATE); await f.pass(60_000);
+  assert.equal(f.sends.length, 2); assert.match(f.sends[1]!, /#44 merged since/);
+});
+
 test("a-person-wait-ends-with-its-pr: a part left to a person ends the same way, whatever the outcome was", async t => {
   for (const outcome of ["completed", "blocked", "in_progress"] as const) {
     const f = await fixture(t, [tracked(RED, snapshot({ conflict: true })), tracked(GATE, snapshot())]);

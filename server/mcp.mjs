@@ -621,7 +621,7 @@ function compact(tool, input, result) {
   // updatedObligationId, excluded); an item it names that the reply no longer holds answers with what is known, never a throw.
   if (tool === "register_pr") { const key = result.registered ?? [input.repo, input.number].join("#"); const p = result.prs.find(p => p.key === key); return { workspaceId, pr: p ? { key: p.key, stack: p.stack, parent: p.parent, disposition: p.disposition } : { key, stack: input.stack } }; }
   if (tool === "update_obligation") return { workspaceId, obligation: result.obligations.find(o => o.id === result.updatedObligationId) ?? { id: result.updatedObligationId ?? input.id }, ...(result.note ? { note: result.note } : {}) };
-  if (tool === "acknowledge_batch") { const b = result.batches.find(b => b.id === input.batchId); return { workspaceId, batch: b ? { id: b.id, state: b.state, result: b.result } : { id: input.batchId } }; }
+  if (tool === "acknowledge_batch") { const b = result.batches.find(b => b.id === input.batchId); return { workspaceId, batch: b ? { id: b.id, state: b.inProgress ? "in_progress" : b.state, result: b.result } : { id: input.batchId } }; }
   if (tool === "exclude_stack") { const s = result.excluded; return { workspaceId, excludedStack: s ? { name: s.name, reason: s.reason, prs: s.prs.map(p => p.key), obligations: s.obligations.map(o => o.id) } : { name: input.stack, reason: input.reason } }; }
   return result;
 }
