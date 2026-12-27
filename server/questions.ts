@@ -126,7 +126,9 @@ export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode
   const said = corrected ? withLinks(corrected.links, input.links) : read();
   const own = [...said, ...was.filter(l => !said.some(x => "url" in x && x.url === l.url))];
   const links = [...own, ...find(own).links].slice(0, 10);
-  if (corrected) for (const o of options) if (!o.consequence) { const was = corrected.options.find(x => x.label === o.label)?.consequence; if (was) o.consequence = was; }
+  // Never what a start says of its plan (a-press-runs-its-plan): that is the worker's, of that one plan.
+  const starting = (plans: readonly unknown[] | undefined, letter: string) => !!plans?.some(p => (p as HeldPlan).letter === letter);
+  if (corrected) for (const o of options) if (!o.consequence && !starting(input.plans, o.letter)) { const was = corrected.options.find(x => x.label === o.label); if (was?.consequence && !starting(corrected.plans, was.letter)) o.consequence = was.consequence; }
   // What the worker wrote there was about the replaced card's plans (a-press-runs-its-plan).
   const background = input.background?.trim() || (corrected && ownWords(corrected)) || null;
   const question: Question = {

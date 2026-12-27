@@ -115,10 +115,10 @@ export async function heldFixture(t: T) {
     plan: async (args: Record<string, unknown>) => await it.overseer.act(paseo, it.assistant, "start_workspace", args) as Dry,
     confirm: async (planId: string) => { const out = await it.overseer.act(paseo, it.assistant, "start_workspace", { confirm: true, planId }) as { started: boolean; title: string }; return out; },
     /** needs_you, as index.server.ts records it. `previous`: the call this one replaces in the same turn. */
-    card: async (question: string, options: CardOption[], o: { context?: string; previous?: string[]; recommend?: number } = {}) => {
+    card: async (question: string, options: CardOption[], o: { context?: string; previous?: string[]; recommend?: number; /** The text the developer sends or pastes. */ text?: string } = {}) => {
       const decisions = withPlans([{ question, options, recommend: o.recommend ?? 0 }], o.context, id => it.overseer.frozenPlan(id));
       const arrived = await it.held.arrivals();
-      return it.store.mutateWorkspace(ASSISTANT_KEY, w => needsYouQuestions(w, it.assistant, { kind: "decision", ask: question, decisions, ...(o.context ? { context: o.context } : {}) }, "work-around", NOW, o.previous ? { createdIds: o.previous } : null, null, { arrived })).then(r => r.questionIds[0]!);
+      return it.store.mutateWorkspace(ASSISTANT_KEY, w => needsYouQuestions(w, it.assistant, { kind: "decision", ask: question, decisions, ...(o.context ? { context: o.context } : {}), ...(o.text ? { text: o.text } : {}) }, "work-around", NOW, o.previous ? { createdIds: o.previous } : null, null, { arrived })).then(r => r.questionIds[0]!);
     },
     press: (id: string, choice = "A", words?: string, actor: Actor = DEVELOPER, images: ImageRef[] = []) => it.engine.answer(ASSISTANT_KEY, id, choice, words, "send", actor, images),
     held: {
