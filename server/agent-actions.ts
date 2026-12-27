@@ -344,7 +344,8 @@ export const TOOL_INPUT = {
 /** One PR as an agent sees it: enough to decide "add reviewers on all" or "merge what's ready". */
 export function prRow(w: Workspace, p: Pr) {
   const s = p.snapshot;
-  const blockers = mergeBlockers(p);
+  // Unknown refuses no merge the page can run, but nothing here may call it ready (invariant 326).
+  const blockers = [...mergeBlockers(p), ...(s?.stackReview === "UNKNOWN" ? ["An unknown review (its stack's bottom PR wasn't read or has changes requested)"] : [])];
   return {
     key: p.key, workspaceId: w.id, workspace: w.title, stack: p.stack, parent: p.parent, title: s?.title ?? null, url: s?.url ?? null,
     state: realPrError(p.error) ? "unknown" : s?.state ?? "unknown", draft: !!s?.draft, error: p.error,

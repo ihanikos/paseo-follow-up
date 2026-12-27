@@ -162,8 +162,8 @@ export function mergeReady(pr: Pr, w: Pick<Workspace, "prActions">, now = Date.n
  * queue takes a PR earlier than that, but the developer is asked only for one that would land now: approved, its
  * required checks done.
  */
-export const workflowReady = (pr: Pr) => blockedByDesign(prQueue(pr.snapshot)) ? mergeBlockers(pr).length === 0 && githubApproved({ reviewDecision: pr.snapshot?.reviewDecision ?? "" }) && !pr.snapshot?.checksPending
-  : forgeMerges(pr.snapshot) ? mergeBlockers(pr).length === 0 : graphiteReady(pr.snapshot?.graphiteMergeStatus);
+export const workflowReady = (pr: Pr) => blockedByDesign(prQueue(pr.snapshot)) ? mergeBlockers(pr).length === 0 && githubApproved({ reviewDecision: "", ...pr.snapshot }) && pr.snapshot?.stackReview !== "UNKNOWN" && !pr.snapshot?.checksPending
+  : forgeMerges(pr.snapshot) ? mergeBlockers(pr).length === 0 && pr.snapshot?.stackReview !== "UNKNOWN" : graphiteReady(pr.snapshot?.graphiteMergeStatus);
 
 /** Why a pending batch cannot be sent right now, or null when Send is available. Mirrors the server's guards. */
 export function sendBlocker(w: Workspace, batch: Batch): string | null {
