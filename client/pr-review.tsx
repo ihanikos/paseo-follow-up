@@ -9,6 +9,7 @@ import { Pressable, Text } from "./text";
 import { Button, errorText, IconButton, SubmitScope, text, focusRing, type Theme } from "./kit";
 import { inkOn, withAlpha, type Colors } from "./theme";
 import { HEADING_AIR, READING_GAP, RichText } from "./rich-text";
+import { isHeading } from "../shared/markdown";
 import { TextRole } from "./type-scale";
 import { Field } from "./field";
 import { FloatingSurface } from "./floating-surface";
@@ -226,7 +227,7 @@ export function ReviewDescription({ ctx, s, body, raw = body, shown = {}, style,
   const cards = (i: number) => [...placed.filter(p => p.block === i).map(p => <PendingCard key={p.cm.id} ctx={ctx} k={s.key} n={p.n} comment={p.cm} act={act} on={p === fp} />),
     ...sent.filter(x => x.block === i && thread).map(x => <View key={x.t.id}>{thread!(x.t, { gone: i < 0, on: x === ft })}</View>)];
   return <ImageCommentsContext.Provider value={imageComments}><View ref={root} collapsable={false} style={{ gap: READING_GAP, position: "relative" }}>
-    {blocks.map((b, i) => <View key={i} ref={v => { views.current[i] = v; }} collapsable={false} {...({ dataSet: { reviewBlock: String(i) } } as object)} style={{ gap: 8, marginTop: i && /^#/.test(b.source) ? HEADING_AIR : 0 }}>
+    {blocks.map((b, i) => <View key={i} ref={v => { views.current[i] = v; }} collapsable={false} {...({ dataSet: { reviewBlock: String(i) } } as object)} style={{ gap: 8, marginTop: i && isHeading(b.source) ? HEADING_AIR : 0 }}>
       {compact
         ? <Pressable accessibilityHint="Long-press to comment on it" delayLongPress={450} onLongPress={() => setOffer(i)}><RichText reading={c} style={style} selectable={Platform.OS === "web"}>{swap(b.source)}</RichText></Pressable>
         : <RichText reading={c} style={style} selectable>{swap(b.source)}</RichText>}

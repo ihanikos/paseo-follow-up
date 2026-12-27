@@ -107,6 +107,20 @@ test("a title's link keeps the title's colour until the pointer or focus is on i
     await act(async () => holder[on]!()); assert.equal(colour(), "#20744a", on);
     await act(async () => holder[off]!()); assert.equal(colour(), "#18181b", off);
   }
+  // With both, either one leaving keeps the look: the pointer passing over a link that has the keyboard's focus.
+  for (const [first, second] of [["onMouseLeave", "onBlur"], ["onBlur", "onMouseLeave"]] as const) {
+    await act(async () => { holder.onFocus!(); holder.onMouseEnter!(); });
+    await act(async () => holder[first]!()); assert.equal(colour(), "#20744a", first);
+    await act(async () => holder[second]!()); assert.equal(colour(), "#18181b", second);
+  }
+});
+
+test("a heading's air follows the parser's own rule for a heading", async () => {
+  const { isHeading, parseMarkdown } = await import("../shared/markdown");
+  for (const [source, yes] of [["## Tests", true], ["   ## Tests", true], ["    ## Tests", false], ["#hashtag and words", false], ["####### seven", false], ["Words\n## later", false]] as const) {
+    assert.equal(isHeading(source), yes, source);
+    assert.equal(parseMarkdown(source)[0]!.kind === "heading", yes, `the parser agrees on ${source}`);
+  }
 });
 
 // ---------- 427 ----------

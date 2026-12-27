@@ -73,10 +73,10 @@ function LinkRun({ url, label, linkColor, open, rest, children }: { url: string;
 /** One line of plain words (a PR's title: no Markdown is read) with what it names linked: in `rest` until the pointer or focus is on it, then as a link. */
 export function LinkedText({ rest, children }: { rest: TextStyle; children: string }) {
   const open = useOpenLink();
-  const [on, setOn] = useState(-1);
-  const to = (i: number) => () => setOn(i);
+  // Kept apart: the pointer leaving a link that has the keyboard's focus (or focus leaving one under the pointer) keeps its look.
+  const [over, setOver] = useState(-1), [at, setAt] = useState(-1);
   return <>{linkify(children, useContext(PrLinks)).map((r, i) => r.url
-    ? <Text key={i} {...{ onMouseEnter: to(i), onMouseLeave: to(-1), onFocus: to(i), onBlur: to(-1) } as object}><LinkRun url={r.url} open={open} rest={on === i ? undefined : rest}>{r.text}</LinkRun></Text>
+    ? <Text key={i} {...{ onMouseEnter: () => setOver(i), onMouseLeave: () => setOver(-1), onFocus: () => setAt(i), onBlur: () => setAt(-1) } as object}><LinkRun url={r.url} open={open} rest={over === i || at === i ? undefined : rest}>{r.text}</LinkRun></Text>
     : r.text)}</>;
 }
 
