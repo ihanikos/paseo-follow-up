@@ -75,10 +75,11 @@ export const botText = {
   /** A button: the option line as the message shows it. */
   decisionButton: (o: { letter: string; label: string }, recommend?: string | null) => optionLine(o, recommend).slice(0, 60),
   /** The decision's message once it's settled: the question stays, the way to answer becomes who answered what. */
-  decided: (decision: string, how: { by: "here" | "telegram" | "paseo" | "agent"; letter: string | null; label: string | null; words?: string | null } | "closed" | "changed") => {
+  decided: (decision: string, how: { by: "here" | "telegram" | "paseo" | "agent"; letter: string | null; label: string | null; words?: string | null } | "closed" | "changed" | "changed elsewhere") => {
     const head = decision.slice(0, decision.lastIndexOf("\n") + 1);
     if (how === "closed") return `${head}Closed in Paseo.`;
     if (how === "changed") return `${head}This card has changed since, so nothing starts from here. It was sent again as it is now.`;
+    if (how === "changed elsewhere") return `${head}This card has changed since, so nothing starts from here. It is in Paseo as it is now.`;
     const where = how.by === "agent" ? "Answered" : "Answered in Paseo"; // an agent: the Assistant recorded the developer's words
     const choice = how.letter ? `<b>${esc(how.letter)}. ${esc(how.label ?? "")}</b>` : how.words ? `<i>${esc(how.words)}</i>` : null;
     if (how.by !== "paseo" && how.by !== "agent") return how.letter ? `${head}You chose ${choice}.` : `${head}You answered: ${choice}`;
@@ -93,6 +94,7 @@ export const botText = {
   /** a-press-runs-its-plan: the card starts something its message didn't say. */
   decisionStale: "That card has changed since, so nothing started. It was sent again as it is now.",
   decisionStaleUnsent: "That card has changed since, so nothing started. It couldn't be sent again: open it in Paseo.",
+  decisionStaleElsewhere: "That card has changed since, so nothing started. Open it in Paseo.",
   /** A bare letter while more than one decision is open in the chat: which one isn't guessed. */
   decisionWhich: (open: number) => `${open === 2 ? "Two" : open} decisions are open here. Reply to the one you're answering.`,
   decisionChanged: "That question has changed since. Press the option you mean on the new one, or reply to it.",

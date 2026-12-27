@@ -1,7 +1,7 @@
 import { textNow } from "./i18n";
 import { useEffect, useRef } from "react";
 import type { ToastApi } from "@getpaseo/plugin/client/ui";
-import { errorText, isMoot, sentence } from "../shared/errors";
+import { errorText, isMoot, isStale, sentence } from "../shared/errors";
 
 /**
  * Follow-up's one toast system, the part without React Native: the store, `runAction` and the question openers.
@@ -207,7 +207,7 @@ export async function runAction<T>(opts: ActionSpec<T>, key?: string): Promise<b
     if (opts.shownBy && await onScreen(opts.shownBy)) { opts.reopen?.(); return false; }
     if (opts.settled?.done()) return false;
     if (hasToastHost()) {
-      const actions: ToastAction[] = [{ label: textNow()("app.toastStore.retry"), onPress: () => void runAction(opts, key) }];
+      const actions: ToastAction[] = isStale(error) ? [] : [{ label: textNow()("app.toastStore.retry"), onPress: () => void runAction(opts, key) }];
       if (opts.open) actions.push({ kind: "open", label: textNow()("app.toastStore.open"), onPress: opts.open });
       // With Open, the toast is one line, as narrow as Paseo's own: the reason lives on the surface Open returns to.
       const id = pushToast("error", opts.open ? failure : `${sentence(failure)} ${sentence(reason)}`, actions);

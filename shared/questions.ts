@@ -157,6 +157,8 @@ export const questionSchema = lazySchema(() => z.object({
   text: z.string().max(TEXT_MAX).optional(),
   /** a-press-runs-its-plan: the starts its options run, the worker's own (server/held-plans.ts); no surface reads them. */
   plans: z.array(z.unknown()).optional(),
+  /** What the Assistant started on the developer's answer to it (a-press-is-remembered): the issue, or "" for work without one, and the start's id. `open`: that start can still fail, and the answer then counts again. */
+  used: z.array(z.object({ key: z.string(), by: z.string(), open: z.literal(true).optional() })).optional(),
   /**
    * Another plugin's ask (shared/outside-run.ts outsideQuestions), built at read and never stored: who owns it, its own
    * id, whether it was answered in that plugin's UI, and whether a sent answer came back as still open there.
@@ -216,7 +218,10 @@ export function reopenAsk(q: Pick<Question, "closed" | "plans">): void {
 }
 /** a-press-runs-its-plan: how a card that came back begins, with why its start in chat failed on that line. */
 export const CHAT_FAILED = "The start in chat failed: ";
-export const cameBack = (q: Pick<Question, "question">): string | null => q.question.startsWith(CHAT_FAILED) ? q.question.split("\n")[0]! : null;
+/** Above the question, or above the text on top of the options when the question leaves no room for it. */
+export const cameBack = (q: { question: string; background?: string | null }): string | null => [q.question, q.background ?? ""].find(t => t.startsWith(CHAT_FAILED))?.split("\n")[0] ?? null;
+/** The text under that line. */
+export const withoutReason = (text: string): string => text.startsWith(CHAT_FAILED) ? text.slice(`${text}\n`.indexOf("\n") + 1).trimStart() : text;
 /** one-close-path: the reason of a closed ask, once what closed it turned out otherwise. */
 export function closedBecause(q: Pick<Question, "closed">, reason: string): void { if (q.closed) q.closed.reason = reason; }
 /** The developer dismissed it (dismissing-a-question-sends-the-agent-nothing): closed, no answer, nothing sent. */

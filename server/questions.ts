@@ -7,8 +7,8 @@ import { prKeyUrl } from "../shared/forge";
 type NeedsYouLink = { label?: string; url?: string; path?: string; pr?: string; card?: string };
 import { DEVELOPER, actorBy, type Actor } from "../shared/actor";
 import { randomUUID } from "node:crypto";
-import { onePlanOneCard, onlyWhatItShowed, otherPlans, ownWords, pressPlans, recordedPlans, type Arrived, type FrozenPlan, type HeldPlan, type Shown } from "./held-plans";
-import { blockedOnDeveloper, type Workspace } from "../shared/model";
+import { onePlanOneCard, keepOwnWords, onlyWhatItShowed, otherPlans, ownWords, pressPlans, recordedPlans, type Arrived, type FrozenPlan, type HeldPlan, type Shown } from "./held-plans";
+import { ASSISTANT_KEY, blockedOnDeveloper, type Workspace } from "../shared/model";
 import { followUpObligations } from "../shared/follow-up";
 import { resolveTask } from "../shared/task-dup";
 import { clipText } from "../shared/clip-text";
@@ -130,15 +130,16 @@ export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode
   const starting = (plans: readonly unknown[] | undefined, letter: string) => !!plans?.some(p => (p as HeldPlan).letter === letter);
   if (corrected) for (const o of options) if (!o.consequence && !starting(input.plans, o.letter)) { const was = corrected.options.find(x => x.label === o.label); if (was?.consequence && !starting(corrected.plans, was.letter)) o.consequence = was.consequence; }
   // What the worker wrote there was about the replaced card's plans (a-press-runs-its-plan).
-  const background = input.background?.trim() || (corrected && ownWords(corrected)) || null;
+  const background = input.background?.trim() || (corrected && !input.plans?.length && ownWords(corrected)) || null;
   const question: Question = {
     id: nextQuestionId(w.questions), title: questionTitle(input.title), question: input.question.trim(), options, recommend,
     big: input.big?.trim() || corrected?.big || null, background, links,
     prKey: input.pr ? resolvePr(w, input.pr) : corrected?.prKey ?? null, taskId, taskRevision: null,
-    askedBy: agentId, askedAt: new Date(now).toISOString(), mode, answer: null, closed: null, via: corrected?.via ?? opts.via ?? "ask", ...(text ? { text } : {}), ...(input.plans?.length ? { plans: input.plans.map(p => input.background?.trim() ? p : { ...p, above: background?.length ?? 0 }) } : {}),
+    askedBy: agentId, askedAt: new Date(now).toISOString(), mode, answer: null, closed: null, via: corrected?.via ?? opts.via ?? "ask", ...(text ? { text } : {}), ...(input.plans?.length ? { plans: input.plans } : {}),
     // The developer put it off: a corrected text doesn't bring it back early.
     ...(corrected?.later ? { later: corrected.later } : {}),
   };
+  if (replace && !isDismissed(replace)) keepOwnWords(question, replace);
   w.questions.push(question);
   // 985.4: a question about a task Follow-up closed reopens it; the open question then moves it.
   reopenForQuestion(w, taskId, now);
@@ -275,6 +276,8 @@ export function developerAnswer(w: Workspace, id: string, choice: string, words:
   q.answer = { choice, ...(words?.trim() ? { words: words.trim() } : {}), at, ...(actor.kind === "agent" ? { by: "agent" as const, agentId: actor.agentId, agentTitle: actor.title } : { by: "developer" as const }),
     delivery: { state: "sending", to: null, messageId: randomUUID(), at, reason: null } };
   // a-press-runs-its-plan: in the same write as the answer, so a press is never recorded without its start.
+  // a-press-is-remembered: from here on, what is started on this answer is kept; one without it can't be remembered.
+  if (w.id === ASSISTANT_KEY && actor.kind === "developer") q.used = [];
   if (q.plans) pressPlans(w, q, actor, !words?.trim() && !opts.images);
   return q;
 }

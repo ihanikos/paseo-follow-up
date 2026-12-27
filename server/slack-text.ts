@@ -68,10 +68,11 @@ export const slackText = {
   decisionCopy: (text: string) => text,
   decisionButton: (o: { letter: string; label: string }, recommend?: string | null) => optionLine(o, recommend).slice(0, 75),
   /** The decision's message once it's settled: the question stays, the way to answer becomes who answered what. */
-  decided: (decision: string, how: { by: "here" | "paseo" | "agent"; letter: string | null; label: string | null; words?: string | null } | "closed" | "changed") => {
+  decided: (decision: string, how: { by: "here" | "paseo" | "agent"; letter: string | null; label: string | null; words?: string | null } | "closed" | "changed" | "changed elsewhere") => {
     const head = decision.slice(0, decision.lastIndexOf("\n") + 1);
     if (how === "closed") return `${head}Closed in Paseo.`;
     if (how === "changed") return `${head}This card has changed since, so nothing starts from here. It was sent again as it is now.`;
+    if (how === "changed elsewhere") return `${head}This card has changed since, so nothing starts from here. It is in Paseo as it is now.`;
     const where = how.by === "agent" ? "Answered" : "Answered in Paseo"; // an agent: the Assistant recorded the developer's words
     const choice = how.letter ? `*${esc(how.letter)}. ${esc(how.label ?? "")}*` : how.words ? `_${esc(how.words)}_` : null;
     if (how.by === "here") return how.letter ? `${head}You chose ${choice}.` : `${head}You answered: ${choice}`;
@@ -85,6 +86,7 @@ export const slackText = {
   /** a-press-runs-its-plan: the card starts something its message didn't say. */
   decisionStale: "That card has changed since, so nothing started. It was sent again as it is now.",
   decisionStaleUnsent: "That card has changed since, so nothing started. It couldn't be sent again: open it in Paseo.",
+  decisionStaleElsewhere: "That card has changed since, so nothing started. Open it in Paseo.",
   decisionWhich: (open: number) => `${open === 2 ? "Two" : open} decisions are open here. Tap the option you mean on the one you're answering.`,
   decisionChanged: "That question has changed since. Tap the option you mean on the new one.",
   decisionNoSuchOption: (letters: readonly string[]) => `That isn't one of its options (${letters.join(", ")}). Reply with one of them, or with your own answer.`,

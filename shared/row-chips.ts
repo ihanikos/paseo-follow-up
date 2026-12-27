@@ -20,6 +20,7 @@ import { isNewsOnly, type HeadlineKey } from "./headline";
 import { isDoneOnly, isOpen, TASK_DONE } from "./questions";
 import { sendButton } from "./send-words";
 import { optionWords } from "./option-label";
+import { isStale } from "./errors";
 
 export type RowChip =
   | { kind: "pick"; letter: string; label: string; recommended: boolean; /** What picking it means: the hover card of a cut chip reads it under the label. */ consequence?: string | null; /** Which starts it names (a-press-runs-its-plan), sent with the press. */ starts?: string }
@@ -217,3 +218,5 @@ export function chipSpoken(c: RowChip, target: RowChips["target"], t: Tr = engli
 
 /** One line for a row's signature, so a memoised row redraws when its chips change. */
 export const chipsSig = (r: RowChips | null | undefined): string => !r ? "" : `${r.target.kind}:${"questionId" in r.target ? r.target.questionId : ""}:${r.chips.map(c => c.kind === "pick" ? `${c.letter}${c.recommended ? "*" : ""}${c.label}${c.starts ?? ""}` : c.kind === "read" ? `read${c.hidden}` : c.kind === "send" ? `send${c.label}` : c.kind).join("|")}`;
+/** What a row offers under a pick that didn't go: Retry, or Open when the card changed, since the same press is refused every time. */
+export const afterRefusal = <R, O>(error: unknown, o: { retry: R; open: O }): { retry: R } | { open: O } => isStale(error) ? { open: o.open } : { retry: o.retry };
