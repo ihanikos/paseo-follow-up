@@ -1,0 +1,1 @@
+- When a merge queue can't merge a PR, the agent that opened the PR gets the fix, not the main agent. If that one try doesn't help, it comes to you.

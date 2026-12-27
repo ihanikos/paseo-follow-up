@@ -25,7 +25,8 @@
    own choices (setup's Updates step) pass `textRole="ui"` to the option row, and an estimate of how much agent text fits
    (the brief's Show more) reads the Content ratio (`useRoleScale`). On the Pull requests page, a PR's description, its reviews, thread comments, the developer's pending comments and
    the quoted lines they hang on are people's writing: they draw with `text().reading` (`client/kit.tsx`: 15, 16 on a
-   phone, Paseo's default Content size, line height 22 and 24) inside RichText, so they read at Paseo's chat size at the
+   phone, Paseo's default Content size, line height 22 and 24, the foreground softened by a tenth of the ground, never under 7:1: `quiet`,
+   `client/theme.ts`) inside RichText, so they read at Paseo's chat size at the
    default and follow Content size; the description's loading lines take that line height at the Content ratio
    (`client/pr-detail.tsx`, `client/prs-skeleton.tsx`), and Follow-up's labels (Description, Checks, Reviewers) stay
    on Interface. A host that sends no `content` or

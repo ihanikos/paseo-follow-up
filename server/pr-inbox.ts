@@ -11,7 +11,7 @@ import { cacheAge } from "../shared/cache-age";
 import { isGithubOff } from "../shared/github-setup";
 import { MAX_IMAGE_BYTES } from "../shared/images";
 import { GITHUB_IMAGE_HOSTS, PrImages, SIGNED_FRESH_MS, SIGNED_HOSTS, IMAGE_LIMIT_MS, fetchPublicImage, imageDataUrl, pairImages } from "./pr-images";
-import { prTextLinks } from "./pr-text-links";
+import { linkbacksOf, prTextLinks } from "./pr-text-links";
 import { mergedKey, samePrKey, changeNoun, forgeOf, gitlabUpload, gitlabUploadOfUrl, githubIssueUrl, isGithubRepo, NOT_ARCHIVED, parsePrKey, prKeyOf, refOf, prRef } from "../shared/forge";
 import type { Pr } from "../shared/model";
 import { checkSections, filtersChanged } from "../shared/pr-sections";
@@ -35,7 +35,7 @@ import { changeRequestAnswer } from "../shared/pr-ownership";
 import { pendingOf } from "./pr-review";
 import { ALL_PATCH_LINES } from "../shared/diff-rows";
 import { changedRanges, highlightPatch } from "../shared/highlight";
-import { unfoldPatch, type LineRange } from "./unfold";
+import { openedRanges, patchFits, unfoldPatch, type LineRange } from "./unfold";
 import { REVIEW_STATE, type PendingReview, type ReviewEvent } from "../shared/pr-review";
 import { lastAsked as askedNow, mergeAsked, repoKey, reviewerConfig } from "../shared/reviewers";
 import { keysFromBranch } from "../shared/about";
@@ -88,18 +88,35 @@ export { SIGNED_HOSTS } from "./pr-images";
 
 
 
+/**
+ * How many approvals the base branch asks for, in the reads already made (measured: no point more). GitHub says it in
+ * two places: a branch protection rule (`refUpdateRule`) and rulesets (`rules`), which don't include each other.
+ */
+const APPROVAL_RULES = `refUpdateRule { requiredApprovingReviewCount requiresCodeOwnerReviews }
+    rules(first: 20) { nodes { parameters { ... on PullRequestParameters { requiredApprovingReviewCount requireCodeOwnerReview } } } }`;
+/** The approvals a PR that needs review still lacks (InboxPr `needs`), or null when GitHub doesn't tell or counts them another way. */
+export function approvalsLeft(n: Node): NonNullable<InboxPr["needs"]> | null {
+  if (n.reviewDecision !== "REVIEW_REQUIRED") return null;
+  const rule = n.baseRef?.refUpdateRule;
+  const all: Node[] = [...(rule ? [{ count: rule.requiredApprovingReviewCount, owners: rule.requiresCodeOwnerReviews }] : []),
+    ...(n.baseRef?.rules?.nodes ?? []).map((r: Node) => ({ count: r?.parameters?.requiredApprovingReviewCount, owners: r?.parameters?.requireCodeOwnerReview }))];
+  const asked = Math.max(0, ...all.map(r => Number(r.count) || 0));
+  // Only someone who can write to the repository counts towards it.
+  const given = (n.latestReviews?.nodes ?? []).filter((r: Node) => r?.state === "APPROVED" && r.authorCanPushToRepository !== false).length;
+  return asked > given ? { left: asked - given, ...(all.some(r => r.owners) ? { owners: true } : {}) } : null;
+}
 const PR_FIELDS = `
   number title url state isDraft updatedAt mergedAt additions deletions changedFiles baseRefName headRefName headRefOid
   author { login ... on User { name } }
   repository { nameWithOwner viewerPermission defaultBranchRef { name } mergeQueue { id } queueLabels: labels(first: 10, query: "queue") { nodes { name description } } }
-  baseRef { associatedPullRequests(first: 5, states: [OPEN]) { nodes { number state } } ${MERGED_BASE_FIELDS} }
+  baseRef { ${APPROVAL_RULES} associatedPullRequests(first: 5, states: [OPEN]) { nodes { number state } } ${MERGED_BASE_FIELDS} }
   reviewDecision mergeStateStatus mergeable isInMergeQueue autoMergeRequest { enabledAt }
   mergeQueueEntry { position state }
   queueEvents: timelineItems(last: 6, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT, LABELED_EVENT, UNLABELED_EVENT]) { nodes { __typename ... on AddedToMergeQueueEvent { createdAt } ... on RemovedFromMergeQueueEvent { createdAt reason } ... on LabeledEvent { createdAt label { name } actor { __typename } } ... on UnlabeledEvent { createdAt label { name } actor { __typename } } } }
   commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 50) { ${CHECK_COUNTS} nodes {
     __typename ... on CheckRun { name status conclusion title detailsUrl databaseId startedAt ${CHECK_SOURCE} } ... on StatusContext { context state description targetUrl } } } } } } }
   reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login name } ... on Team { combinedSlug } ... on Bot { login } } } }
-  latestReviews(first: 20) { nodes { state submittedAt commit { oid } author { __typename login ... on User { name } } } }
+  latestReviews(first: 20) { nodes { state authorCanPushToRepository submittedAt commit { oid } author { __typename login ... on User { name } } } }
   reviewThreads(first: 50) { totalCount nodes { isResolved first: comments(first: 1) { nodes { author { login } } } comments(last: 1) { nodes { author { login } } } } }
   labels(first: 20) { nodes { name } }`;
 
@@ -124,6 +141,7 @@ export const detailsQuery = `query($ids: [ID!]!) {
  * same values), and GitHub refuses "631" for an `Int!`.
  */
 export const detailQuery = (number: number) => `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { pullRequest(number: ${Math.trunc(number)}) { id body bodyHTML headRefOid headRefName viewerDidAuthor
+  linkbacks: comments(first: 5) { nodes { author { __typename login } body } }
   reviews(states: [PENDING], first: 5) { nodes { id body viewerDidAuthor comments { totalCount } } }
   submitted: reviews(states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED], last: ${REVIEWS_PAGE}) { nodes { id body bodyHTML state url submittedAt author { login ... on User { name } } } }
   reviewThreads(first: ${THREADS_PAGE}) { ${THREAD_FIELDS} }
@@ -180,7 +198,7 @@ export function factsOf(pr: Node, queue: RepoQueue | null = null): Pick<PrDetail
     const url = c.detailsUrl ?? c.targetUrl;
     return { name: String(c.name ?? c.context ?? "check"), state: kind, url: typeof url === "string" && /^https:\/\//.test(url) ? url : null };
   });
-  return { assignees, closing, checks, checksTotal: Math.max(checks.length, (Number(rollup?.totalCount) || 0) - dropped) };
+  return { assignees, closing: [...closing, ...linkbacksOf(pr.linkbacks?.nodes ?? [])], checks, checksTotal: Math.max(checks.length, (Number(rollup?.totalCount) || 0) - dropped) };
 }
 
 /** The search: open PRs and merged ones since `since` (ids only, invariant 400), the review-requested keys and each custom section's keys. */
@@ -279,6 +297,7 @@ export function parsePrNode(n: Node, logins: readonly string[], requested: Reado
     }),
   }) : null;
   const decision = n.reviewDecision === "APPROVED" ? "approved" : n.reviewDecision === "CHANGES_REQUESTED" ? "changes" : n.reviewDecision === "REVIEW_REQUIRED" ? "required" : "none";
+  const needs = approvalsLeft(n);
   const blockedBy = merge === "BLOCKED" ? decision === "required" ? "Needs review" : decision === "changes" ? "Changes requested" : RULES_BLOCK : undefined;
   const pushedAt = ms(commit?.committedDate) || ms(n.updatedAt);
   return {
@@ -294,7 +313,7 @@ export function parsePrNode(n: Node, logins: readonly string[], requested: Reado
     threads: { resolved, total: Number(n.reviewThreads?.totalCount) || threads.length, fromOthers },
     reviewers, requested: mine ? null : ownRequest ? "you" : requested.has(key) ? team ?? "you" : null,
     yourReview: mine ? null : yourReview,
-    decision, ...(answered ? { answered } : {}),
+    decision, ...(needs ? { needs } : {}), ...(answered ? { answered } : {}),
     checks: { state: failed ? "failed" : running ? "running" : passed ? "passed" : "none", passed, failed, running, failedNames, ...(cancelledRuns.length ? { cancelledRuns: cancelledRuns.slice(0, 50) } : {}) },
     mergeable: n.mergeable === "CONFLICTING" || merge === "DIRTY" ? "conflicts" : merge === "BEHIND" ? "behind" : merge === "CLEAN" || merge === "HAS_HOOKS" || merge === "UNSTABLE" ? "clean" : "blocked",
     ...(blockedBy ? { blockedBy } : {}),
@@ -405,6 +424,8 @@ export type PrInboxDeps = {
   reviews?: { counts(): Promise<Record<string, number>>; prune(closed: string[]): Promise<void>; /** PRs whose review waits for Undo or is being sent. */ pending?(): Promise<string[]> };
   /** linked.json (shared/linked.ts), for the pane's Linked (invariant 376): read only, never written here. */
   linkedFile?: () => Promise<LinkedFile>;
+  /** The developer's Linear issues as the last sweep kept them (a file read): a linked issue's title when no workspace has it. */
+  linearQueue?: () => Promise<readonly { key: string; title: string; url: string | null }[]>;
   /** Follow-up's record of who it last asked per repository (invariant 395): Add reviewers' third source. */
   lastAsked?: () => LastAsked | Promise<LastAsked>;
   gitlab?: { hosts(): readonly string[] | Promise<readonly string[]>; list(host: string, since: number): Promise<{ login: string | null; prs: InboxPr[]; bodies: Record<string, string> }>;
@@ -465,7 +486,7 @@ export class PrInbox {
   /** Counts the Viewed marks sent, so a read that began before one never undoes it. */
   private marked = 0;
   /** Patches read when a file opens, by REST page, kept for the head they were read at (invariant 331). */
-  private patches = new Map<string, { head: string; pages: Map<number, Promise<Map<string, string | null>>> }>();
+  private patches = new Map<string, { head: string; pages: Map<number, Promise<Map<string, { patch: string | null; head: string | undefined }>>> }>();
   /** Files read whole for their unchanged lines, by repository, commit and path. */
   private texts = new Map<string, Promise<string[]>>();
   private seenStore: WriteBehind<Record<string, number>> | null = null;
@@ -1215,11 +1236,11 @@ export class PrInbox {
    * review threads, in one request (invariant 329: 1 point measured, the same as the description alone). Kept per
    * head and per the list's update time, so a new comment reads again and an unchanged PR doesn't.
    */
-  async detail(key: string, o: { head?: string } = {}): Promise<PrDetail> {
+  async detail(key: string, o: { head?: string; /** Read from GitHub now, whatever is kept or on its way. */ again?: boolean } = {}): Promise<PrDetail> {
     // Invariant 807: a read of this PR already at GitHub answers this one too (a link's read with no head, then the
     // list's pane with the head, ~100 ms apart), unless it turns out to be another head's; never a second request.
     const joined = this.detailReads.get(key);
-    if (joined) {
+    if (joined && !o.again) {
       const d = await joined.catch(() => null);
       if (d && (!o.head || this.details.get(key)?.head === o.head)) return d;
     }
@@ -1245,7 +1266,7 @@ export class PrInbox {
   }
   /** Detail reads in flight, by PR key (`detail` joins them). */
   private readonly detailReads = new Map<string, Promise<PrDetail>>();
-  private async detailNow(key: string, o: { head?: string }): Promise<PrDetail> {
+  private async detailNow(key: string, o: { head?: string; again?: boolean }): Promise<PrDetail> {
     const lab = parsePrKey(key);
     // A merge request's pane is its description from the list; threads and files are GitHub's only for now (absent).
     if (lab && !isGithubRepo(lab.repo)) {
@@ -1272,7 +1293,7 @@ export class PrInbox {
     // The caller's head wins (invariant 377): the workspace can see a push the list hasn't read yet.
     // Invariant 443: GitHub's signature on a private image lasts 300 s, so a read holding one is kept only SIGNED_FRESH_MS.
     const signedFresh = !kept || cacheAge(this.now(), kept.at) < SIGNED_FRESH_MS || !Object.values(kept.value.images).some(signedImage);
-    if (kept && signedFresh && (!o.head || kept.head === o.head) && (known ? kept.head === known.headSha && kept.updatedAt === known.updatedAt && (settled || fresh) : fresh)) return this.queuedDetail({ ...kept.value, linked: await this.linkedOf(key, kept.branch, kept.closing) });
+    if (kept && !o.again && signedFresh && (!o.head || kept.head === o.head) && (known ? kept.head === known.headSha && kept.updatedAt === known.updatedAt && (settled || fresh) : fresh)) return this.queuedDetail({ ...kept.value, linked: await this.linkedOf(key, kept.branch, kept.closing) });
     const marked = this.marked;
     let reply: Node;
     try { reply = await withGithub({ path: "pr-details" }, () => this.d.repoApi.graphql(ref.repo, detailQuery(ref.number), ref.vars)); } catch (error) {
@@ -1331,12 +1352,13 @@ export class PrInbox {
   }
   /**
    * The pane's Linked (invariant 376): the issues the PR closes, its branch's Linear keys and its workspace's linked
-   * issues, from linked.json (a file read, never a request). Read on every pane read, so a link made since shows.
+   * issues, from linked.json and the kept Linear queue (file reads, never a request). Read on every pane read, so a link made since shows.
    */
   private async linkedOf(key: string, branch: string, closing: PrIssueLink[]): Promise<PrIssueLink[]> {
     const file = await this.d.linkedFile?.().catch(() => null) ?? null;
     const workspace = await this.d.workspaceOf(key).catch(() => null);
-    return prIssueLinks({ file, workspace, branch, closing });
+    const queue = await this.d.linearQueue?.().catch(() => []) ?? [];
+    return prIssueLinks({ file, workspace, branch, closing, queue });
   }
   /**
    * The description and the developer's pending github.com review the pane last read (no request), for the review
@@ -1440,24 +1462,26 @@ export class PrInbox {
       let reading = kept.pages.get(page);
       if (!reading) {
         reading = (async () => { const rows = await withGithub({ path: "pr-details" }, () => this.d.repoApi.rest!(ref.repo, `repos/${ref.repo}/pulls/${ref.number}/files?per_page=${FILES_PAGE}&page=${page}`));
-          return new Map((Array.isArray(rows) ? rows : []).filter((r: Node) => r && typeof r.filename === "string").map((r: Node) => [String(r.filename), typeof r.patch === "string" ? r.patch : null] as const)); })();
+          return new Map((Array.isArray(rows) ? rows : []).filter((r: Node) => r && typeof r.filename === "string").map((r: Node) => [String(r.filename), { patch: typeof r.patch === "string" ? r.patch as string : null, head: /[?&]ref=([0-9a-f]+)$/i.exec(String(r.contents_url))?.[1] }] as const)); })();
         const pages = kept.pages, mine = reading;
         pages.set(page, mine); mine.catch(() => { if (pages.get(page) === mine) pages.delete(page); });
       }
       const got = await reading;
       if (got.has(path)) {
-        const patch = got.get(path) ?? null;
+        const { patch, head: at } = got.get(path)!, of = at ? { head: at } : {};
         if (patch === null) return { key, path, patch, why: `${noun.site} shows no patch for this file (binary, or too large to show). Open it on ${noun.site}.` };
-        return { key, path, patch, why: null, ...patchMarks(path, patch, max) };
+        return { key, path, patch, why: null, ...patchMarks(path, patch, max), ...of };
       }
     }
     throw new Error(`${noun.site} didn't return ${path} for ${refOf(ref.repo, ref.number)}. Read the ${noun.short} again.`);
   }
   /**
    * One changed file's patch with the unchanged lines the developer opened (`unfolding-reads-one-file-once`): the file
-   * whole at the patch's own head, one REST read on the first ask and kept, so its other bars open without one.
+   * whole at the patch's own head, one REST read on the first ask and kept, so its other bars open without one. After a
+   * push GitHub's files page can be a head ahead of the kept detail (or behind it). It names its commit, so a patch of
+   * another head is checked against the file: when they differ both are dropped and all is read again, once.
    */
-  async lines(key: string, path: string, open: readonly LineRange[]): Promise<PrPatch> {
+  async lines(key: string, path: string, open: readonly LineRange[], again = false): Promise<PrPatch> {
     const { ref, noun, head } = await this.listed(key, path);
     const id = `${ref.repo}@${head}:${path}`;
     let reading = this.texts.get(id);
@@ -1473,10 +1497,17 @@ export class PrInbox {
       mine.catch(() => { if (this.texts.get(id) === mine) this.texts.delete(id); });
     }
     const [text, p] = await Promise.all([reading, this.patch(key, path, ALL_PATCH_LINES)]);
-    if (this.details.get(key)?.head !== head) return this.lines(key, path, open); // pushed to meanwhile: both at the new head
+    if (this.details.get(key)?.head !== head) return this.lines(key, path, open, again); // pushed to meanwhile: both at the new head
     if (p.patch === null) return p;
-    const patch = unfoldPatch(p.patch, text, open.map(([a, b]) => [a, Math.min(b, a + ALL_PATCH_LINES - 1)] as const));
-    return { ...p, patch, ...patchMarks(path, patch, Infinity), open: open.map(([a, b]): [number, number] => [a, b]), total: text.length };
+    if (p.head !== head && !patchFits(p.patch, text)) {
+      this.patches.delete(key); this.texts.delete(id);
+      if (again) throw new Error(`These lines can't be opened right now: ${noun.site} is still catching up with a push to this ${noun.short}. Try again in a moment.`);
+      await this.detail(key, { again: true });
+      return this.lines(key, path, open, true);
+    }
+    const opened = openedRanges(open, text.length, ALL_PATCH_LINES);
+    const patch = unfoldPatch(p.patch, text, opened);
+    return { ...p, patch, ...patchMarks(path, patch, Infinity), open: opened, total: text.length, head };
   }
   /** Several files' patches for the All view (`also`), whole up to ALL_PATCH_LINES: the same kept pages, no read of their own. One that can't be read says so and the rest come. */
   async severalPatches(key: string, paths: readonly string[]): Promise<PrPatch & { also: PrPatch[] }> {

@@ -181,7 +181,7 @@ export function controlWorkspace(state: State, input: { workspaceId: string; rep
       else b.state = "cancelled";
     }
     // The copy is a new message: it carries none of the old one's outcome marks.
-    const { movedOn: _movedOn, inProgress: _inProgress, ...copy } = b;
+    const { movedOn: _movedOn, inProgress: _inProgress, workSeen: _workSeen, ...copy } = b;
     const next = { ...copy, ...(recoveryBatch(b) ? { enable_manual_recovery: true } : {}), id: randomUUID(), messageId: randomUUID(), state: "pending" as const, attempts: askAgain ? 1 : b.attempts + 1, createdAt: new Date(now).toISOString(), sentAt: null, settledAt: null, result: "", activityAt: null, acknowledgmentError: null };
     if (askAgain) {
       delete next.unacknowledged;

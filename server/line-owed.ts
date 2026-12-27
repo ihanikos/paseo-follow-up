@@ -64,7 +64,7 @@ type Owed = OwedMessage & {
 type Line = { key: string; line: ChannelId; chat: string | null; thread: string | null; text: string };
 type State = { version: 1; owed: Owed[]; outage: { at: number; told: ChannelId[] } | null; busy: string[]; done: string[]; /** Lines to say that aren't out yet. */ lines: Line[] };
 
-export type OwedTurnEnd = { agent: string; startedAt: number | null; endedAt: number; kind: "completed" | "failed" | "canceled"; why: string | null; provider: string | null; /** Paseo stopped it to make room for a message Follow-up had just sent (invariant 247). */ forSend?: boolean };
+export type OwedTurnEnd = { agent: string; startedAt: number | null; endedAt: number; kind: "completed" | "failed" | "canceled"; why: string | null; provider: string | null; /** It only compacted (a-compaction-is-not-a-finish). */ compacted?: boolean; /** Paseo stopped it to make room for a message Follow-up had just sent (invariant 247). */ forSend?: boolean };
 /** The queue's item for a key: whether it reached the chat, and when. Null: not in the queue (yet, or any more). */
 export type OwedItem = { state: "waiting" | "sent" | "cancelled" | "gone"; reason: string | null; leftAt: number | null; behind: boolean; to: string | null };
 
@@ -166,6 +166,7 @@ export class LineOwed {
   /** What a finished turn means for one message. */
   private ended(s: State, o: Owed, end: OwedTurnEnd): void {
     if (o.left === null || o.agent !== end.agent || o.left > end.endedAt) return;
+    if (end.compacted) return; // it answered nothing: the agent's next turn has the message
     // The turn that ran when it came, and never had it: its own comes next.
     if ((o.behind || end.forSend) && end.startedAt !== null && end.startedAt < o.left) return;
     if (end.kind === "completed") {
