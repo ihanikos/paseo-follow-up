@@ -69,6 +69,7 @@ async function open(t: TestContext, o: { /** The same app, the session opened ag
     off: (label: string) => !!buttons(label).at(-1)?.props.disabled,
     field: () => r.root.findAll(n => n.type === "TextInput")[0]?.props.value as string | undefined,
     type: async (v: string) => { const f = r.root.findAll(n => n.type === "TextInput")[0]; assert.ok(f, `a field in: ${texts()}`); await settle(() => f.props.onChangeText(v)); },
+    /** The open field's own way in: what was dictated lands a moment later. */ typing: () => r.root.findAll(n => n.type === "TextInput")[0]!.props.onChangeText as (v: string) => void,
     /** The page's copy of a PR's review, as its next read brings it. */
     fresh: async (key: string, v: ReviewView) => { await settle(() => client.setQueryData(["follow-up", "pr-review", key], v)); },
     toasts: () => toasts.toastsNow().map(x => x.message),
@@ -404,7 +405,7 @@ test("unsaved words here while another window's verdict is slow to go: once it w
 for (const state of ["held", "sending"] as const) test(`words typed before the first read, another window's review there is ${state}: its words go once, and are not joined to these`, async t => {
   const m = real(), slow = later<void>(); m.act({ key: A, op: "hold", event: "comment", head: "sha41", summary: "Said already.", hold: "other" }); m.has[A] = { ...m.has[A]!, state, left: state === "held" ? 8000 : 0 };
   const s = await open(t, { act: m.act, ask: k => slow.p.then(() => m.v(k)) }); await s.press("Comment"); await s.type("One more."); slow.ok(); await s.settle(); await s.settle(); await s.pass(4000);
-  assert.doesNotMatch(allMine(), /Said already/); m.has[A] = { ...m.has[A]!, state: "sent", left: 0 }; m.sum[A] = ""; await minutes(s, 8); assert.equal(m.sum[A], "One more.");
+  assert.doesNotMatch(allMine(), /Said already/); assert.equal(s.field(), "One more.", "the box stays open under the typing"); m.has[A] = { ...m.has[A]!, state: "sent", left: 0 }; m.sum[A] = ""; await minutes(s, 8); assert.equal(m.sum[A], "One more.");
 });
 test("the same words typed again before the first read are not doubled", async t => {
   const m = real(); m.sum[A] = "One thing."; let bad = true; const s = await open(t, { act: m.act, ask: k => bad ? lost() : m.v(k) });
@@ -421,6 +422,27 @@ test("a read of the review that works later, by itself, ends the line that it fa
   bad = false; await s.settle(() => { void s.client.refetchQueries({ queryKey: ["follow-up", "pr-review", A] }); }); assert.doesNotMatch(s.texts(), /couldn't be read/);
 });
 
+for (const net of ["slow", "lost"] as const) test(`left before a verdict was answered, back in and past its PR before the first ask is answered (${net}): its words go once and the PR is free again`, async t => {
+  const m = real(), w = onNet(m), s = await open(t, w); await s.press("Comment"); await s.type("One thing."); w.net = "slow"; await s.press("Comment"); await s.leave(); w.waits.length = 0; w.net = net;
+  const n = await open(t, { beside: s, ...w }); if (/2 of 2/.test(n.texts())) await n.press("Back (K)"); await n.press("Next"); await n.press("Back (K)"); await n.pass(1200); await n.press("Next"); assert.equal(m.log.length, 1, "nothing is saved while it is on its way");
+  w.ok(); await n.settle(); await n.pass(3000); m.send(A); await minutes(n, 3); if (/2 of 2/.test(n.texts())) await n.press("Back (K)"); assert.ok(!n.off("Comment"), n.texts()); assert.match(n.texts(), /Commented/); assert.equal(m.sum[A], "");
+});
+test("two views at once: one's verdict is on its way, so the other saves nothing and gives none; what is typed there meanwhile is saved alone once it went", async t => {
+  const m = real(), w = onNet(m), s = await open(t, w), n = await open(t, { beside: s, ...w }); await s.press("Comment"); await n.press("Comment"); await s.type("One thing."); const late = n.typing(); w.net = "slow"; await s.press("Comment");
+  assert.ok(n.off("Comment") && n.off("Approve")); assert.equal(n.field(), undefined, "its box closes too"); await n.settle(() => late("One thing. And one more.")); await n.pass(1500); assert.equal(m.log.length, 1); w.ok(); await n.settle(); await n.pass(1500); assert.equal(m.log.length, 1); m.send(A);
+  await minutes(n, 3); assert.equal(m.sum[A], "And one more."); assert.ok(!n.off("Approve"), n.texts()); await n.leave(); await minutes(s, 1); if (/2 of 2/.test(s.texts())) await s.press("Back (K)"); assert.ok(!s.off("Approve"), s.texts());
+});
+test("a save overtaken by its verdict arrives after the review went: its words aren't unsent ones, and what was typed since stays", async t => {
+  for (const more of ["", "And one more."]) { const m = real(), w = onNet(m), s = await open(t, w); await s.press("Comment"); await s.type("One thing."); w.net = "late"; await s.pass(1500); w.net = "ok"; const late = s.typing(); await s.press("Comment");
+    if (more) await s.settle(() => late(`One thing. ${more}`)); m.send(A); await minutes(s, 2); w.ok(); await s.settle(); await minutes(s, 1); assert.equal(m.sum[A], more); await s.leave(); t.mock.timers.reset(); t.mock.restoreAll(); }
+});
+for (const [what, left] of [["it never arrived", true], ["the worker has forgotten it", false]] as const) test(`a verdict the worker doesn't know (${what}): its PR is free again after one good answer, with its words, and it never goes later`, async t => {
+  const m = real(), w = onNet(m), s = await open(t, w); await s.press("Comment"); await s.type("One thing."); if (left) w.net = "lost"; await s.press("Comment"); await s.leave(); const id = holds(s.writes)[0]!.hold;
+  delete m.has[A]; m.sum[A] = ""; w.ok(); const n = await open(t, { again: true, ...w }); await n.pass(3000); if (/2 of 2/.test(n.texts())) await n.press("Back (K)"); assert.ok(!n.off("Comment"), n.texts());
+  if (left) { await n.press("Comment"); assert.equal(n.field(), "One thing."); await n.press("Close"); assert.equal(m.sum[A], "One thing."); }
+  m.act({ key: A, op: "hold", event: "comment", head: "sha41", summary: "One thing.", hold: id }); assert.equal(m.has[A], undefined, "arriving late, it is taken back already");
+});
+
 /**
  * The class of all of the above: typing, saving, sending, undoing, skipping, a view rebuilt and a connection that comes and
  * goes, in random orders with fixed seeds. In the end every word typed is with the worker or went out, and none is both.
@@ -433,7 +455,7 @@ test("in random orders no word is lost and none that went comes back", async t =
     const m = real(), w = onNet(m), out: string[] = [], typed: string[] = [], steps: string[] = [];
     if (early) { if (rnd(2)) { m.sum[A] = "w0."; typed.push("w0."); } w.net = nets[rnd(5)]!; steps.push(w.net); } let s = await open(t, w);
     const goes = () => { if (m.has[A]?.state === "held") out.push(m.sum[A] ?? ""); m.send(A); }, first = () => /1 of 2/.test(s.texts());
-    for (let i = 0; i < 14; i++) { const r = rnd(12), box = s.field() !== undefined;
+    for (let i = 0; i < 14; i++) { const r = rnd(13), box = s.field() !== undefined;
       if (r < 4 && first() && !/Not known yet|Taking back|New commits/.test(s.texts())) { if (!box) { if (s.off("Comment")) continue; await s.press("Comment"); } if (s.field() === undefined) continue; const word = `w${typed.length}.`; await s.type(`${s.field()} ${word}`.trim()); typed.push(word); steps.push(word); }
       else if (r === 4) { steps.push("pause"); await s.pass(1200); }
       else if (r === 5 && box) { steps.push("close"); await s.press("Close"); }
@@ -442,6 +464,9 @@ test("in random orders no word is lost and none that went comes back", async t =
       else if (r === 8) { steps.push("move"); await s.press(!first() ? "Back (K)" : /\| Next \|/.test(s.texts()) ? "Next" : "Skip"); }
       else if (r === 9) { const net = nets[rnd(5)]!; steps.push(net); if (net === "ok") { w.ok(); await s.settle(); } else w.net = net; }
       else if (r === 10) { steps.push("rebuilt"); await s.leave(); s = await open(t, { again: true, ...w }); }
+      else if (r === 12 && box && first()) { // a verdict, then away and back while it is on its way and the first ask waits or is lost
+        const [one, two] = [nets[rnd(5)]!, nets[1 + rnd(4)]!]; steps.push(`send ${one}, left, back ${two}`); w.net = one; await s.press("Comment"); await s.leave(); w.net = two; s = await open(t, { ...(rnd(2) ? { again: true } : { beside: s }), ...w });
+        for (let k = rnd(4); k > 0; k--) await s.press(!first() ? "Back (K)" : /\| Next \|/.test(s.texts()) ? "Next" : "Skip"); if (rnd(2)) await s.pass(1200); }
       else if (r === 11) { steps.push("goes"); goes(); await s.pass(2000); }
     }
     w.ok(); await s.settle(); await minutes(s, 8); await s.leave(); const z = await open(t, { again: true, ...w }); await minutes(z, 8); await z.leave();
