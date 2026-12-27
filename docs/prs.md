@@ -1046,7 +1046,9 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   each other, less the approvals of people who can write. The people asked are named as enough ("you or Dana") only when
   they are: with code owners required, or fewer people asked than approvals needed, the line says who was asked ("2
   approvals needed, asked Dana"). With no number from the forge (GitLab's list has none), or enough approvals and a
-  review still required, the line stays "Review required from you and Dana". A linked Linear issue no workspace holds
+  review still required, the line stays "Review required from you and Dana". GitHub has no number for a PR based on
+  another PR's branch, so `stackRules` takes it from the other PRs of the same read: down the stack to the branch it
+  lands on, or the default branch when a PR below isn't in the read. A linked Linear issue no workspace holds
   takes its title from Linear's own comment on the PR (`linkbacksOf`: only Linear's app is believed; on a public
   repository that comment has no title), else from the developer's kept Linear queue, at the same Linear address. Both
   ride the page's own request, at the same cost (1 point; a list of 20 PRs costs the same too), and nothing new is read.
