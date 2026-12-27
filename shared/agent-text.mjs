@@ -113,7 +113,7 @@ export function assistantAsksText(held, now) {
   if (!asks.length) return null;
   const age = at => { const m = Math.max(0, Math.round((now - Date.parse(at)) / 60_000)); return !Number.isFinite(m) ? "" : m < 1 ? " (now)" : m < 60 ? ` (${m}m)` : m < 1440 ? ` (${Math.round(m / 60)}h)` : ` (${Math.round(m / 1440)}d)`; };
   return [`Your open asks, as the developer sees them now (${asks.length}):`, ...asks.map(a => `- ${a.id ? `${a.id} ` : ""}${a.title}${age(a.at)}`),
-    "If their words answered one, or one no longer matters, close it: dismiss_question with workspaceId \"assistant\"."].join("\n");
+    "Don't ask any of these again. If their words answer one, do what it was about."].join("\n");
 }
 export const syncCall = "Call sync_workspace with a short summary; pass milestone when the milestone you're on changed.";
 /**
