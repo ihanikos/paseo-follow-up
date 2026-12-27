@@ -186,8 +186,9 @@ Tests: `tests/main-claim.test.ts`, `tests/main-handover.test.ts`.
      as stuck (`stuckBatch`); Activity words it as updated, sent again or no longer needed, muted. Retry on an answered
      batch marks it `movedOn` `retried` instead of rewriting it `cancelled`. `acknowledge_batch` takes
      `outcome: "in_progress"` when the agent or its own subagent is already on it: the batch settles `completed` with
-     `inProgress`, and its unchanged conditions count as delivered while the workspace is busy (`inProgressHolds`, at
-     most `IN_PROGRESS_MAX_MS`, 2 h), so the same items are never sent again meanwhile. Other agents' work keeps a sent
+     `inProgress`, and its unchanged conditions count as delivered until background work seen after the answer, or the
+     agent's own `wait_for_checks` on that PR, ends (`workSeen`), or GitHub changes (`inProgressHolds`, at most `IN_PROGRESS_MAX_MS`, 2 h), so the same items are never
+     sent again meanwhile. The answering turn's own end doesn't count: it often waits for checks. Other agents' work keeps a sent
      message open at most `IN_PROGRESS_MAX_MS` after it went out, and an agent in `error` or `closed` reports no
      background work (`backgroundCount`), so a busy signal that can't clear never holds auto-sends. `healBatches`
      (in `recover()`, logged in counts only) relabels a churned "No longer needed" whose task a later batch carried,
@@ -703,7 +704,8 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     any repair of an agent that is archived, gone, failed or not in use lately, and of a PR the main agent already has
     a message about. **One agent per PR**: while a condition either agent already tried on a PR is still open, new ones
     there are the main agent's too, and while the PR's agent has a repair the main agent's message carries nothing about
-    that PR. A wait that never clears ends after `IN_PROGRESS_MAX_MS` (2 h), unless the agent's own turn runs: the turn
+    that PR. What the PR's merge queue says goes with its other repairs and gets that one try only: the queue has ten
+    minutes to try the fix, then it is one Needs-you item (invariant 1235), never a message to the main agent. A wait that never clears ends after `IN_PROGRESS_MAX_MS` (2 h), unless the agent's own turn runs: the turn
     is freed and what is open is the main agent's. It counts in Auto-send's turns at once and hourly pace. Every status
     surface reads it like a repair with the main agent (`shared/owner-line.ts`: "1 repair queued for Docs", "Docs is
     working on 1 repair", Home's Sending, a calm stack bar). The Messages to the agent card shows a line

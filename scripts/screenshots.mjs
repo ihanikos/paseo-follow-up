@@ -7433,7 +7433,7 @@ function prsDetailReply(number) {
       files: { totalCount: files.length, pageInfo: { hasNextPage: false, endCursor: null }, nodes: files.map(([path, changeType, additions, deletions]) => ({ path, changeType, additions, deletions })) } } } } };
   }
   // prs-text-links: the scene's own description and thread, naming other PRs, an issue and issue keys.
-  if (PRS_FIXTURE.words?.number === number) return { data: { repository: { pullRequest: { ...prsRowFields(number), body: PRS_FIXTURE.words.body, bodyHTML: "", headRefOid: `7d1e${number}a`, submitted: prsSubmitted(number), ...prsFacts(number),
+  if (PRS_FIXTURE.words?.number === number) return { data: { repository: { pullRequest: { ...prsRowFields(number), body: PRS_FIXTURE.words.body, bodyHTML: "", linkbacks: { nodes: PRS_FIXTURE.words.linkbacks ?? [] }, headRefOid: `7d1e${number}a`, submitted: prsSubmitted(number), ...prsFacts(number),
     reviewThreads: { totalCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: PRS_FIXTURE.words.threads.map(t => ({ ...t, comments: { totalCount: t.comments.length, nodes: t.comments } })) },
     files: { totalCount: 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } } };
   if (PRS_FIXTURE.words?.issue.number === number) return { data: { repository: { pullRequest: null } }, errors: [{ type: "NOT_FOUND", message: `Could not resolve to a PullRequest with the number of ${number}.` }] };

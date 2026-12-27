@@ -80,11 +80,11 @@ test("every RichText on the PR page draws people's words with the reading style,
   }
   // The description, a sent review and the reviewer's own pending comments pass the reading style down.
   assert.match(detail, /<ReviewDescription [^>]*style=\{t\.reading\}/);
-  assert.match(detail, /<RichText markdown=\{c\} style=\{t\.reading\}>\{bodyMarkdown\(description\.body\)\}/);
+  assert.match(detail, /<RichText reading=\{c\} style=\{t\.reading\}>\{bodyMarkdown\(description\.body\)\}/);
   assert.match(detail, /<ReviewBodyView [^>]*style=\{tx\.reading\}/);
   // A thread comment (a description thread's first comment draws its words without the quote, invariant 1122).
-  assert.match(detail, /<RichText markdown=\{c\} style=\{tx\.reading\}>\{[^}]*bodyMarkdown\(m\.body\)\}/);
-  assert.match(review, /<RichText markdown=\{c\} style=\{t\.reading\}>\{cm\.body\}/);
+  assert.match(detail, /<RichText reading=\{c\} style=\{tx\.reading\}>\{[^}]*bodyMarkdown\(m\.body\)\}/);
+  assert.match(review, /<RichText reading=\{c\} style=\{t\.reading\}>\{cm\.body\}/);
 });
 
 test("the description's loading lines are the reading lines, at the Content ratio, so nothing jumps", async () => {

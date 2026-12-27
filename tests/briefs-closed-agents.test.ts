@@ -7,6 +7,7 @@ import { listEntries, OLDER_NOTE } from "../shared/list-entries";
 import { syncTaskQuestions } from "../server/questions";
 import { updateObligation } from "../server/obligations";
 import { closedFlagViolations } from "../shared/status-invariants";
+import { AgentActions } from "../server/agent-actions";
 import { clock, workspace } from "./fixtures";
 
 /**
@@ -118,4 +119,30 @@ test("briefs-from-closed-agents: next flagged (/ok next, Command Center) only op
   assert.equal(nextAfter(rows, "live", NOW, archived), null, "nothing Home shows is left, so there is no next");
   const shown = rows.filter(r => flagFate(r, NOW, archived.has(r.workspaceId ?? "")) === "show").map(r => r.agentId);
   assert.deepEqual(shown, ["live"], "next and Home agree on the rows");
+});
+
+test("agents-read-homes-own-list: inbox_list flags what Home's Needs you shows, and news or an old ask never", async () => {
+  const rows = [
+    row("ask", { status: "idle", kind: "action" }), row("failed", { status: "idle", reasons: ["error"] }),
+    row("done", { status: "idle" }), row("merged", { status: "idle", reasons: ["pr_merged"], days: 20 }),
+    row("old", { kind: "action", days: 5 }), row("gone", { days: 9 }), row("archived", { kind: "action", workspaceId: "w-off" }),
+    // Its workspace asks too, so its finish stays in Needs you on Home (every-item-counts), and here.
+    row("busy", { status: "idle", workspaceId: "w-busy" }),
+  ];
+  const off = { ...workspace(), id: "w-off", archived: true };
+  const busy = { ...workspace(), id: "w-busy", mainAgentId: "busy", enable_tracking: true, questions: [{ ...workspace().questions[0], id: "Q1", title: "Pick a plan", question: "Which plan?", options: [], links: [], recommend: null, askedBy: "busy", askedAt: at(0.1), mode: "work-around", answer: null, closed: null }] } as never;
+  const state = { version: 1, workspaces: [off, busy] };
+  const before = structuredClone(rows);
+  const actions = new AgentActions({ store: { snapshot: async () => state }, inbox: { list: async () => ({ enabled: true, rows }), noteAction: async () => { throw new Error("a read notes nothing"); } }, now: () => NOW } as never);
+  const home = buildHome({ rows, tracked: state.workspaces as never, paseo: [], now: NOW });
+  type Row = { agentId: string; flagged: boolean; group?: string };
+  const all = await actions.run("reader", "inbox_list", {}) as { rows: Row[]; updates: number; older: number };
+  for (const r of all.rows) assert.equal(r.flagged, groupOf(home, r.agentId) === "needs", `${r.agentId} on Home: ${groupOf(home, r.agentId)}`);
+  assert.deepEqual(all.rows.filter(r => r.flagged).map(r => r.agentId).sort(), ["ask", "busy", "failed"]);
+  assert.deepEqual(Object.fromEntries(all.rows.filter(r => r.group).map(r => [r.agentId, r.group])), { done: "updates", merged: "updates", old: "older" });
+  assert.deepEqual([all.updates, all.older], [2, 1]);
+  const only = await actions.run("reader", "inbox_list", { flagged_only: true }) as { rows: Row[]; updates: number; older: number };
+  assert.deepEqual(only.rows.map(r => r.agentId).sort(), ["ask", "busy", "failed"]);
+  assert.deepEqual([only.updates, only.older], [2, 1], "what it leaves out is counted");
+  assert.deepEqual(rows, before, "reading marks nothing as read");
 });

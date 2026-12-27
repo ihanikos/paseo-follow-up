@@ -68,6 +68,8 @@ export const inboxPrSchema = lazySchema(() => z.object({
     /** Checks whose newest run in this read was cancelled, required or not: `cancelledNames` keeps only these. */
     cancelledRuns: z.array(z.string()).optional() }),
   mergeable: z.enum(["clean", "conflicts", "behind", "blocked"]),
+  /** Approvals it still lacks, when the forge says how many it takes; `owners`: code owners must be among them, so not just anyone asked will do. */
+  needs: z.object({ left: z.number().int().positive(), owners: z.boolean().optional() }).optional(),
   /** GitHub's words for what blocks it, when it is blocked ("Needs 1 more approval"). */
   blockedBy: z.string().optional(),
   /** The developer can merge it (whoMerges is the developer). */
@@ -304,13 +306,13 @@ export const prPatchSchema = lazySchema(() => z.object({ key: z.string(), path: 
   marks: z.array(z.string()).optional(), changed: z.array(z.string()).optional(),
   // Asked for with others (`also`) and couldn't be read: why, so the rest still come.
   error: z.string().optional(),
-  // The All view's opened lines (`follow.pr-lines`): the unchanged lines now in the patch, by new line number, and the file's length.
-  open: z.array(z.tuple([z.number(), z.number()])).optional(), total: z.number().optional() }));
+  // The All view's opened lines (`follow.pr-lines`): the unchanged lines now in the patch, by new line number, the file's length, and the head both are of.
+  open: z.array(z.tuple([z.number(), z.number()])).optional(), total: z.number().optional(), head: z.string().optional() }));
 /** `also`: the other files the All view asked for in the same read; an older worker leaves it out and is asked again. */
 export const prPatchesSchema = lazySchema(() => prPatchSchema.extend({ also: z.array(prPatchSchema).optional() }));
 /** Files one patch read may answer: what is near a tall screen. */
 export const PATCHES_PER_READ = 12;
-/** Presses on one file's bars that are kept apart: at 20 lines each, 10,000 lines. */
+/** Stretches of one file's opened lines in one ask; the worker answers with those that touch as one (`openedRanges`), so presses never add up to it. */
 export const OPEN_RANGES_MAX = 500;
 export type PrPatch = z.infer<typeof prPatchSchema>;
 /** Lines of a patch the pane draws; the rest is a line saying how many, with the file on GitHub. */
@@ -852,9 +854,9 @@ export function pageColumns(sections: readonly Section[]): Column[] {
 /** `unknown`: a slot the forge's read didn't fill (a GitLab MR's pipeline or review): drawn blank, said nowhere. */
 export type Glyph = { kind: string; tone: Tone; words: string; what: "checks" | "review" | "merge"; unknown?: true };
 /** Reviewers' first names, two and then "+N": "Dana", "Dana and Rin", "Dana, Rin +1". */
-function whoNames(names: readonly string[]): string {
+function whoNames(names: readonly string[], word = "and"): string {
   const first = names.map(n => n.replace(/^@/, "").split(" ")[0]!);
-  if (first.length <= 2) return first.join(" and ");
+  if (first.length <= 2) return first.join(` ${word} `);
   return `${first.slice(0, 2).join(", ")} +${first.length - 2}`;
 }
 const isMe = (login: string, me: readonly string[]) => me.some(l => l.replace(/^@/, "").toLowerCase() === login.replace(/^@/, "").toLowerCase());
@@ -870,12 +872,18 @@ const reviewersIn = (p: InboxPr, state: InboxPr["reviewers"][number]["state"], m
  * developer (`me`, their logins) is "you", never their own name: "Needs your review", "Approved by you and Dana".
  */
 export function reviewWords(p: InboxPr, me: readonly string[] = []): string {
-  if (p.decision === "required") { const w = reviewersIn(p, "waiting", me); if (w.length === 1 && w[0] === "you") return "Needs your review"; }
+  if (p.decision === "required") { const w = reviewersIn(p, "waiting", me); if (w.length === 1 && w[0] === "you" && (p.needs?.left ?? 1) === 1) return "Needs your review"; }
   const by = (state: InboxPr["reviewers"][number]["state"]) => { const n = reviewersIn(p, state, me); return n.length ? whoNames(n) : ""; };
   switch (p.decision) {
     case "approved": { const w = by("approved"); return w ? `Approved by ${w}` : "Approved"; }
     case "changes": { const w = by("changes"); return w ? `Changes requested by ${w}` : "Changes requested"; }
-    case "required": { const w = by("waiting"); return w ? `Review required from ${w}` : "Review required"; }
+    case "required": {
+      const w = reviewersIn(p, "waiting", me), left = p.needs?.left;
+      if (!left) return w.length ? `Review required from ${whoNames(w)}` : "Review required";
+      // Anyone asked will do, or exactly these: named as the answer. Else (code owners, too few asked) only who was asked.
+      const enough = !p.needs!.owners && w.length >= left;
+      return `${left} ${left === 1 ? "approval" : "approvals"} needed${w.length ? `${enough ? ":" : ", asked"} ${whoNames(w, enough && w.length > left ? "or" : "and")}` : ""}`;
+    }
     case "unknown": return "";
     default: return "No review needed";
   }

@@ -50,7 +50,7 @@ import { QUESTION_MODES, QUESTION_MODE_RULES, DEFAULT_QUESTION_MODE, type Questi
 import { DEFAULT_SEARCH_SHORTCUT, NEW_SHORTCUTS, SEARCH_SHORTCUTS } from "../shared/search-key";
 import { DEFAULT_SORT, MENU_SORTS } from "../shared/sort";
 import { ACTIVE_WINDOWS, DEFAULT_HOME_VIEW, GROUPINGS, parseHomeView, SHOW_ITEMS } from "../shared/home-arrange";
-import { rowFlagHeadline } from "../shared/home";
+import { buildHome, rowFlagHeadline } from "../shared/home";
 import { SCALE } from "../shared/scale";
 import { boundDone, newestFirst, pageInput } from "../shared/paged";
 import { boundReply } from "./bounded-reply";
@@ -181,7 +181,7 @@ export function controlWorkspace(state: State, input: { workspaceId: string; rep
       else b.state = "cancelled";
     }
     // The copy is a new message: it carries none of the old one's outcome marks.
-    const { movedOn: _movedOn, inProgress: _inProgress, ...copy } = b;
+    const { movedOn: _movedOn, inProgress: _inProgress, workSeen: _workSeen, ...copy } = b;
     const next = { ...copy, ...(recoveryBatch(b) ? { enable_manual_recovery: true } : {}), id: randomUUID(), messageId: randomUUID(), state: "pending" as const, attempts: askAgain ? 1 : b.attempts + 1, createdAt: new Date(now).toISOString(), sentAt: null, settledAt: null, result: "", activityAt: null, acknowledgmentError: null };
     if (askAgain) {
       delete next.unacknowledged;
@@ -939,22 +939,28 @@ export class AgentActions {
     // Flagged, snoozed, running and signed-off-today rows (and your own) in full; quiet ones as the newest few and a count.
     // A helper's or delegated child's quiet finish is no ask on Home either (quietFinish, invariant 249): not flagged here.
     const quiet = (r: (typeof rows)[number]) => quietFinish(r, r.workspaceId ? tracked.get(r.workspaceId)?.mainAgentId : null);
-    const listed = rows.filter(r => !args.flagged_only || r.needs && !r.snooze && !quiet(r));
+    // agents-read-homes-own-list (281.2): Home itself says where each flag is. News is an update, a closed agent's old ask is in Older,
+    // and a flag Home shows nowhere is a quiet row: none of them is something the developer has to move.
+    const home = new Map(buildHome({ rows, tracked: state.workspaces.filter(w => w.enable_tracking), paseo: [], now, autoSendsHeld: held }).groups.flatMap(g => g.items.flatMap(s => s.key.startsWith("agent:") ? [[s.key.slice(6), g.id] as const] : [])));
+    const flagged = (r: (typeof rows)[number]) => home.get(r.agentId) === "needs";
+    const gone = (r: (typeof rows)[number]) => sectionOf(r, now) === "needs" && !home.has(r.agentId);
+    const listed = rows.filter(r => !args.flagged_only || flagged(r));
+    const count = (group: "updates" | "older") => rows.filter(r => r.agentId !== caller && home.get(r.agentId) === group).length;
     // Display's filters: rows outside them are marked, and the flagged ones counted, so "what needs me?" answers inside them.
     const filters = await this.d.filters?.().catch(() => null) ?? null;
     const outside = (r: (typeof rows)[number]) => !!filters && !!r.workspaceId && !filterKeeps(filters.view, filters.facts(r.workspaceId));
-    const outsideFilter = rows.filter(r => r.needs && !r.snooze && !quiet(r) && r.agentId !== caller && outside(r)).length;
-    const bounded = boundDone(listed, r => r.agentId !== caller && sectionOf(r, now) === null, { newestFirst: newestFirst(listed, r => Date.parse(r.lastActivityAt ?? "") || 0), hint: "inbox_list offset/limit pages these (newest first)", offset: args.offset, limit: args.limit });
-    return { enabled, you: caller, filter: filters ? filterOf(filters.view) : null, outsideFilter, quiet: bounded.done, rows: bounded.items.map(r => {
+    const outsideFilter = rows.filter(r => flagged(r) && r.agentId !== caller && outside(r)).length;
+    const bounded = boundDone(listed, r => r.agentId !== caller && (sectionOf(r, now) === null || gone(r)), { newestFirst: newestFirst(listed, r => Date.parse(r.lastActivityAt ?? "") || 0), hint: "inbox_list offset/limit pages these (newest first)", offset: args.offset, limit: args.limit });
+    return { enabled, you: caller, filter: filters ? filterOf(filters.view) : null, outsideFilter, updates: count("updates"), older: count("older"), quiet: bounded.done, rows: bounded.items.map(r => {
       // Home's Sending row rides its workspace's main agent: queued or sent, when and why, and whether send_repairs would go through.
       const w = r.workspaceId ? tracked.get(r.workspaceId) : undefined;
       // The same headline as Home's row (rowFlagHeadline, invariant 249).
-      const head = quiet(r) ? null : rowFlagHeadline(r, w, now);
+      const head = quiet(r) || gone(r) ? null : rowFlagHeadline(r, w, now), group = home.get(r.agentId);
       const sending = w && w.mainAgentId === r.agentId ? sendingOf(w, now, { held }) : null;
       // An outside run on this agent (docs/outside-runs.md): its work line and what it holds open for the developer.
       const run = w?.outsideRun && (w.outsideRun.agentId ?? w.mainAgentId) === r.agentId ? w.outsideRun : null;
       const outsideRun = run ? { plugin: run.plugin, work: runWork(run), openAsks: outsideQuestions(w!).filter(q => !q.outside.answeredThere).map(q => q.id), stuck: runOpen(run) ? run.stuck.length : 0 } : undefined;
-      return { agentId: r.agentId, title: r.title, workspace: r.workspaceTitle, workspaceId: r.workspaceId, status: r.status, flagged: !!head, headline: head?.label ?? null, ask: head?.line ?? null, prs: rowPrs(state, r, now), sending, ...(outsideRun ? { outsideRun } : {}),
+      return { agentId: r.agentId, title: r.title, workspace: r.workspaceTitle, workspaceId: r.workspaceId, status: r.status, flagged: !!head && flagged(r), ...(group === "updates" || group === "older" ? { group } : {}), headline: head?.label ?? null, ask: head?.line ?? null, prs: rowPrs(state, r, now), sending, ...(outsideRun ? { outsideRun } : {}),
         snoozedUntil: r.snooze ? (r.snooze as { until?: string }).until ?? "next-event" : null, enable_finish_flags: r.enable_finish_flags, self: r.agentId === caller, ...(outside(r) ? { outsideFilter: true } : {}) };
     }) };
   }
