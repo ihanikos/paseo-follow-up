@@ -151,13 +151,22 @@ function claimIn(w: Workspace, s: StartOf, how: string, at: string, by?: string)
     if (plansOf(q).some(p => p.state === "held") || !closeAsk(q, { at, reason: `Started ${how}.`, by: w.mainAgentId })) relabel(q);
   }
 }
-/** That start in chat came to nothing: what it used up is there again under ids nobody used, on its own card, with the reason. */
+/**
+ * That start in chat came to nothing: what it used up is there again under ids nobody used, on its own card, with the
+ * reason. On an answered card only the developer's own pick of that very option approves it; any other answer leaves
+ * the plan used up.
+ */
 function giveBackIn(w: Workspace, by: string, why: string | null): { q: Question; plans: HeldPlan[]; opened: boolean }[] {
   return w.questions.flatMap(q => {
     const back = (p: HeldPlan) => p.by === by;
     if (!plansOf(q).some(back)) return [];
     const which = plansOf(q).map(back), opened = q.closed?.reason === STARTED_IN_CHAT;
-    keep(q, plansOf(q).map(p => { if (!back(p)) return p; const { by: _by, outcome: _was, ...rest } = p; return { ...rest, id: p.id === by ? randomUUID() : p.id, state: q.answer ? "approved" as const : "held" as const }; }));
+    keep(q, plansOf(q).map(p => {
+      if (!back(p)) return p;
+      const { by: _by, outcome: _was, ...rest } = p;
+      if (q.answer && (q.answer.by !== "developer" || q.answer.choice !== p.letter)) return { ...rest, outcome: `${what(p)} didn't start in chat${why ? `: ${why}` : "."} The answer to ${q.id} doesn't start it either.` };
+      return { ...rest, id: p.id === by ? randomUUID() : p.id, state: q.answer ? "approved" as const : "held" as const };
+    }));
     if (opened) reopenAsk(q);
     relabel(q);
     if (why && !q.answer) q.question = clipText(`${CHAT_FAILED}${why}\n${q.question.startsWith(CHAT_FAILED) ? q.question.slice(q.question.indexOf("\n") + 1) : q.question}`, 2000);
@@ -296,9 +305,13 @@ export class HeldPlans {
     this.inChat.delete(id);
     if (!why || !back.length) return;
     this.d.asked(back.filter(b => b.opened).map(b => b.q));
-    this.d.tell(`Follow-up notice: ${[...new Set(back.flatMap(b => b.plans.map(what)))].join(", ")} didn't start: ${why} ${back.map(({ q, plans }) => q.answer
-      ? `The developer's approval on ${q.id} still stands: to try again, call start_workspace with confirm=true and planId=${plans.map(p => p.id).join(" or ")}.`
-      : `${q.id} is open again with the reason, so don't ask again.`).join(" ")}`);
+    this.d.tell(`Follow-up notice: ${[...new Set(back.flatMap(b => b.plans.map(what)))].join(", ")} didn't start: ${why} ${back.map(({ q, plans, opened }) => {
+      const approved = plans.filter(p => p.state === "approved").map(p => p.id);
+      return approved.length ? `The developer's approval on ${q.id} still stands: to try again, call start_workspace with confirm=true and planId=${approved.join(" or ")}.`
+        : q.answer ? `${q.id} doesn't offer it any more: its answer was something else.`
+        : q.closed ? `${q.id} is closed: ${sentence(q.closed.reason)} It can't start from it.`
+        : `${q.id} is ${opened ? "open again" : "still open and offers it again"}, with the reason, so don't ask again.`;
+    }).join(" ")}`);
   }
   /** Why this work can't start now: another start of it is on its way, or null. */
   private busy(s: StartOf, records: readonly DispatchRecord[]): string | null {
