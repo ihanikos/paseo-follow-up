@@ -299,11 +299,15 @@ export const prPatchSchema = lazySchema(() => z.object({ key: z.string(), path: 
   // Follow-up doesn't read; the client draws the line plain.
   marks: z.array(z.string()).optional(), changed: z.array(z.string()).optional(),
   // Asked for with others (`also`) and couldn't be read: why, so the rest still come.
-  error: z.string().optional() }));
+  error: z.string().optional(),
+  // The All view's opened lines (`follow.pr-lines`): the unchanged lines now in the patch, by new line number, and the file's length.
+  open: z.array(z.tuple([z.number(), z.number()])).optional(), total: z.number().optional() }));
 /** `also`: the other files the All view asked for in the same read; an older worker leaves it out and is asked again. */
 export const prPatchesSchema = lazySchema(() => prPatchSchema.extend({ also: z.array(prPatchSchema).optional() }));
 /** Files one patch read may answer: what is near a tall screen. */
 export const PATCHES_PER_READ = 12;
+/** Presses on one file's bars that are kept apart: at 20 lines each, 10,000 lines. */
+export const OPEN_RANGES_MAX = 500;
 export type PrPatch = z.infer<typeof prPatchSchema>;
 /** Lines of a patch the pane draws; the rest is a line saying how many, with the file on GitHub. */
 export const PATCH_LINES = 400;

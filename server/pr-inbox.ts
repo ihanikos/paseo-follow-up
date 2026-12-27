@@ -34,6 +34,7 @@ import { changeRequestAnswer } from "../shared/pr-ownership";
 import { pendingOf } from "./pr-review";
 import { ALL_PATCH_LINES } from "../shared/diff-rows";
 import { changedRanges, highlightPatch } from "../shared/highlight";
+import { unfoldPatch, type LineRange } from "./unfold";
 import { REVIEW_STATE, type PendingReview, type ReviewEvent } from "../shared/pr-review";
 import { lastAsked as askedNow, mergeAsked, repoKey, reviewerConfig } from "../shared/reviewers";
 import { keysFromBranch } from "../shared/about";
@@ -460,6 +461,8 @@ export class PrInbox {
   private details = new Map<string, { head: string; updatedAt: number; at: number; value: PrDetail; branch: string; closing: PrIssueLink[]; pending: PendingReview | null }>();
   /** Patches read when a file opens, by REST page, kept for the head they were read at (invariant 331). */
   private patches = new Map<string, { head: string; pages: Map<number, Promise<Map<string, string | null>>> }>();
+  /** Files read whole for their unchanged lines, by repository, commit and path. */
+  private texts = new Map<string, Promise<string[]>>();
   private seenStore: WriteBehind<Record<string, number>> | null = null;
   private seenValue: Record<string, number> | null = null;
   private sectionsValue: PrSections | null = null;
@@ -1346,12 +1349,8 @@ export class PrInbox {
     if (kept) kept.value = { ...kept.value, files: [...kept.value.files.filter(f => !page.files.some(n => n.path === f.path)), ...page.files], filesCursor: page.filesCursor };
     return page;
   }
-  /**
-   * One changed file's patch, read when the file opens (invariant 331, `pr-files-ride-the-description-read`): the REST
-   * files page that holds it (100 files a page, the same order as the list), read once for the PR's head and kept, so
-   * every other file on that page opens without a read. Only a file the PR's read listed; nothing is read otherwise.
-   */
-  async patch(key: string, path: string, max = PATCH_LINES): Promise<PrPatch> {
+  /** A changed file the PR's read listed, reading further file pages until it shows; anything else is refused unread. */
+  private async listed(key: string, path: string) {
     const ref = this.githubRef(key);
     let d = this.details.get(key)?.value ?? await this.detail(key);
     let index = d.files.findIndex(f => f.path === path);
@@ -1363,6 +1362,15 @@ export class PrInbox {
     if (index < 0) throw new Error(`That file isn't in ${refOf(ref.repo, ref.number)} any more. Read the ${noun.short} again.`);
     if (!this.d.repoApi.rest) throw new Error(`${noun.site} patches can't be read here.`);
     const head = this.details.get(key)!.head;
+    return { ref, d, index, noun, head };
+  }
+  /**
+   * One changed file's patch, read when the file opens (invariant 331, `pr-files-ride-the-description-read`): the REST
+   * files page that holds it (100 files a page, the same order as the list), read once for the PR's head and kept, so
+   * every other file on that page opens without a read. Only a file the PR's read listed; nothing is read otherwise.
+   */
+  async patch(key: string, path: string, max = PATCH_LINES): Promise<PrPatch> {
+    const { ref, d, index, noun, head } = await this.listed(key, path);
     let kept = this.patches.get(key);
     if (!kept || kept.head !== head) { kept = { head, pages: new Map() }; this.patches.set(key, kept); if (this.patches.size > 20) this.patches.delete(this.patches.keys().next().value!); }
     const last = Math.max(1, Math.ceil(Math.max(d.filesTotal, d.files.length) / FILES_PAGE));
@@ -1385,6 +1393,31 @@ export class PrInbox {
       }
     }
     throw new Error(`${noun.site} didn't return ${path} for ${refOf(ref.repo, ref.number)}. Read the ${noun.short} again.`);
+  }
+  /**
+   * One changed file's patch with the unchanged lines the developer opened (`unfolding-reads-one-file-once`): the file
+   * whole at the patch's own head, one REST read on the first ask and kept, so its other bars open without one.
+   */
+  async lines(key: string, path: string, open: readonly LineRange[]): Promise<PrPatch> {
+    const { ref, noun, head } = await this.listed(key, path);
+    const id = `${ref.repo}@${head}:${path}`;
+    let reading = this.texts.get(id);
+    if (!reading) {
+      const mine = reading = withGithub({ path: "pr-details" }, () => this.d.repoApi.rest!(ref.repo, `repos/${ref.repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${head}`)).then(v => {
+        const r = v as Node;
+        if (r?.encoding !== "base64" || typeof r.content !== "string") throw new Error(`${noun.site} doesn't send this file (too large, or not text). Open it on ${noun.site}.`);
+        const lines = Buffer.from(r.content, "base64").toString("utf8").split("\n");
+        if (lines.at(-1) === "") lines.pop();
+        return lines;
+      });
+      this.texts.set(id, mine); if (this.texts.size > TEXTS_KEPT) this.texts.delete(this.texts.keys().next().value!);
+      mine.catch(() => { if (this.texts.get(id) === mine) this.texts.delete(id); });
+    }
+    const [text, p] = await Promise.all([reading, this.patch(key, path, ALL_PATCH_LINES)]);
+    if (this.details.get(key)?.head !== head) return this.lines(key, path, open); // pushed to meanwhile: both at the new head
+    if (p.patch === null) return p;
+    const patch = unfoldPatch(p.patch, text, open.map(([a, b]) => [a, Math.min(b, a + ALL_PATCH_LINES - 1)] as const));
+    return { ...p, patch, ...patchMarks(path, patch, Infinity), open: open.map(([a, b]): [number, number] => [a, b]), total: text.length };
   }
   /** Several files' patches for the All view (`also`), whole up to ALL_PATCH_LINES: the same kept pages, no read of their own. One that can't be read says so and the rest come. */
   async severalPatches(key: string, paths: readonly string[]): Promise<PrPatch & { also: PrPatch[] }> {
@@ -1593,6 +1626,9 @@ async function readJson<T>(path: string, schema: z.ZodType<T>, fallback: T): Pro
   try { const parsed = schema.safeParse(JSON.parse(await readFile(path, "utf8"))); return parsed.success ? parsed.data : structuredClone(fallback); }
   catch { return structuredClone(fallback); }
 }
+
+/** Whole files kept for their unchanged lines. */
+const TEXTS_KEPT = 12;
 
 /**
  * A patch's colours and changed words, worked out here so the client ships no grammar (invariant 434): one entry per
