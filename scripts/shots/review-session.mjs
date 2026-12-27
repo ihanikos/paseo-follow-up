@@ -61,6 +61,24 @@ async function shots({ shoot }) {
       page.keepFocus = true;
       console.log(`[thread-keys] ${size} ${theme}\n${say.join("\n")}`);
     });
+    // Writing on the code, by hand and by keyboard, with a picture at every step; what became of it is printed.
+    await add(`code-${size}-${theme}`, vp, theme, async page => {
+      await start(page, vp); await goTo(page, "One invoice"); await vis(page.getByRole("button", { name: /^Go to src\/billing\/types\.ts/ })).click(); await page.waitForTimeout(1500);
+      const step = async name => { await page.waitForTimeout(500); await page.screenshot({ path: join(out, `code-${size}-${theme}-${name}.png`) }); };
+      const line = text => vis(page.locator('[data-path="src/billing/types.ts"] [data-ln^="new"]').filter({ hasText: text })), box = page.getByTestId("follow-up-line-box");
+      const say = async what => console.log(`[code] ${what}: ${JSON.stringify(await page.evaluate(() => ({ boxes: document.querySelectorAll('[data-testid="follow-up-line-box"]').length, on: document.querySelectorAll("[data-ln][data-on]").length, notes: document.querySelectorAll('[id^="follow-up-line-note:"]').length, typing: document.activeElement?.tagName, session: document.querySelector('[data-testid="follow-up-review-session"] [aria-current="true"]')?.getAttribute("aria-label") })))}`);
+      const from = await line("private readonly max").locator("[data-no]").boundingBox(), to = await line("BillingTypes7").locator("[data-no]").boundingBox();
+      await page.mouse.move(from.x + 20, from.y + 9); await page.mouse.down(); await page.mouse.move(to.x + 20, to.y + 9, { steps: 6 }); await say("dragging"); await page.mouse.up();
+      await box.waitFor(); await page.keyboard.type("Can this limit come from the settings, a and r are letters here."); await say("typing"); await step("1-write");
+      await page.keyboard.press("Control+g"); await page.waitForTimeout(300); await say("suggesting"); await step("2-suggest"); await page.keyboard.press("Control+g"); await page.waitForTimeout(200);
+      await page.keyboard.press("Control+Enter"); await box.waitFor({ state: "detached" }); await say("added");
+      await line("return false; // the caller").click(); await box.waitFor(); await page.keyboard.type("half a thought"); await line("this.pending.set").click(); await say("a stray press"); await page.keyboard.press("Escape"); await page.waitForTimeout(300); await say("Esc");
+      await line("return false; // the caller").click(); await page.waitForTimeout(400); console.log(`[code] again there: ${await box.locator("textarea").inputValue()}`); await page.keyboard.press("Control+Enter"); await box.waitFor({ state: "detached" });
+      for (const k of ["ArrowDown", "ArrowDown", "Shift+ArrowDown", "Shift+ArrowDown"]) await page.keyboard.press(k); await say("arrows"); await step("3-keyboard");
+      await page.keyboard.press("Escape"); await say("Esc"); for (const k of ["Shift+N", "Enter"]) { await page.keyboard.press(k); await page.waitForTimeout(700); } await say("Shift+N, Enter"); await page.keyboard.press("Escape"); await page.waitForTimeout(300);
+      await vis(page.getByRole("button", { name: /^Go to src\/billing\/totals\.ts/ })).click(); await page.waitForTimeout(1200); await page.keyboard.press("n"); await page.waitForTimeout(700); await page.keyboard.press("n"); await page.waitForTimeout(700); await page.keyboard.press("Enter"); await page.waitForTimeout(400); await page.keyboard.type("Then a test with two currencies too?"); await page.keyboard.press("Control+Enter"); await page.waitForTimeout(1200); await say("replied"); await step("4-waits");
+      await key(page, "r"); await page.getByTestId("follow-up-review-together").waitFor(); await page.keyboard.type("Two things about the limits."); page.keepFocus = true;
+    });
     await add(`threads-more-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); await vis(page.getByRole("button", { name: /^Go to web\/invoices\/list/ })).click(); await page.waitForTimeout(1500); });
     await add(`checks-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Email a link"); });
     await add(`keys-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await key(page, "s"); });
@@ -83,6 +101,10 @@ async function shots({ shoot }) {
       // A file is drawn once it is near: scrolled down until its thread is there.
       for (let i = 0; i < 40 && !await page.getByText(/Adding floats/).filter({ visible: true }).count(); i++) { await page.mouse.wheel(0, 300); await page.waitForTimeout(150); }
       await vis(page.getByText(/Adding floats/)).scrollIntoViewIfNeeded(); await page.waitForTimeout(1500); });
+    await add(`phone-code-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, /show the list/); await goTo(page, "Limit login"); await page.mouse.move(195, 500);
+      const line = page.locator('[data-ln]:has-text("+")').filter({ visible: true }); for (let i = 0; i < 20 && !await line.count(); i++) { await page.mouse.wheel(0, 300); await page.waitForTimeout(150); }
+      const at = await line.nth(3).boundingBox(); await page.mouse.move(at.x + 120, at.y + 8); await page.mouse.down(); await page.waitForTimeout(600); await page.mouse.up(); await page.waitForTimeout(900);
+      await vis(page.getByRole("button", { name: "One line more" })).click(); await page.waitForTimeout(500); await page.keyboard.type("Who clears this map?"); await page.waitForTimeout(600); page.keepFocus = true; });
     await add(`phone-list-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Approve"); await tap(page, "Skip"); await tap(page, /show the list/); });
     await add(`phone-writing-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Request changes"); await page.keyboard.type(words); });
   }

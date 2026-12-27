@@ -31,6 +31,8 @@ import {
 import type { PrSubject } from "../shared/pr-subject";
 import { DictatedField } from "./dictation";
 import { useText } from "./i18n";
+import { askLine } from "./thread-keys";
+import { placeOfNote } from "../shared/line-notes";
 import type { ReviewThread } from "../shared/pr-inbox";
 
 /**
@@ -188,6 +190,7 @@ export function ReviewDescription({ ctx, s, body, raw = body, shown = {}, style,
     ...(composing ? [composing.quote] : [])], focusQuote, c);
   useEffect(() => {
     if (!focus) return;
+    if (focus.id && !fp && !ft) return; // not on the description
     const block = fp ? fp.block : ft ? ft.block : focus.quote ? blockOfQuote(blocks, { exact: focus.quote, prefix: "", suffix: "" }) : -1;
     const el = (block < 0 ? doc()?.getElementById(`follow-up-review-${focus.id}`) : (root.current as Dom | null)?.querySelectorAll?.(`[data-review-block="${block}"]`)[0]) as
       { scrollIntoView?(o: object): void; animate?(k: object[], o: object): unknown } | null | undefined;
@@ -337,7 +340,7 @@ function Composer({ ctx, keep, quote, files, onAdd, onCancel, trimmable = false 
 }
 
 /** After a delete: a toast whose Undo puts the comment back as it was (its quote or box, its words; its place follows). */
-const undoable = (act: ReturnType<typeof useReview>["act"], cm: ReviewView["comments"][number], tr: ReturnType<typeof useText>) =>
+export const undoable = (act: ReturnType<typeof useReview>["act"], cm: ReviewView["comments"][number], tr: ReturnType<typeof useText>) =>
   pushToast("info", tr("prs.review.deleted"), [{ label: tr("prs.review.undo"), onPress: () => void act(restoreAct(cm)).catch(e => pushToast("error", errorText(e))) }]);
 /** A comment waiting to be sent, in place under its paragraph: its number, Pending, the words, Edit and Delete. */
 function PendingCard({ ctx, k, n, comment: cm, act, on }: { ctx: Ctx; k: string; n: number; comment: ReviewView["comments"][number]; act: ReturnType<typeof useReview>["act"]; on: boolean }) {
@@ -434,10 +437,10 @@ export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; 
     } catch (e) { pushToast("error", errorText(e)); }
     finally { setBusy(false); }
   };
-  const jump = (id: string) => { onClose(); landOn({ key: pr.key, id }); };
+  const jump = (cm: ReviewView["comments"][number]) => { const at = placeOfNote(cm); onClose(); if (at) askLine(pr.key, at); else landOn({ key: pr.key, id: cm.id }); };
   return <SubmitScope enabled={!busy && !why(event)} onSubmit={() => void submit()} compact={compact} style={{ gap: 12 }}>
     {comments.length > 0 && <View style={{ gap: 6 }}>
-      {comments.map((cm, i) => <Pressable key={cm.id} accessibilityRole="button" accessibilityLabel={`Comment ${i + 1}: ${cm.body}`} onPress={() => jump(cm.id)}
+      {comments.map((cm, i) => <Pressable key={cm.id} accessibilityRole="button" accessibilityLabel={`Comment ${i + 1}: ${cm.body}`} onPress={() => jump(cm)}
         style={st => ({ ...focusRing(focused(st), c, true), flexDirection: "row", gap: 8, padding: 8, borderRadius: 6, backgroundColor: hovered(st) ? c.surface1 : "transparent" })}>
         <Text style={{ color: c.foregroundMuted, fontSize: 12, fontWeight: "700", width: 14 }}>{String(i + 1)}</Text>
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>

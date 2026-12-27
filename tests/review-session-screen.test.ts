@@ -87,12 +87,12 @@ const FROM = Number(process.env.FROM ?? 0), SEEDS = Number(process.env.SEEDS ?? 
 const lost = () => { throw new Error("The connection was lost."); };
 
 test("Approve shows the comments that wait on the description before it sends them", async t => {
-  for (const waiting of [{ comments: [comment] }, { onGithub: 2 }]) {
+  for (const waiting of [{ comments: [comment] }, { onGithub: 2 }] as { comments?: ReviewView["comments"]; onGithub?: number }[]) {
     const s = await open(t, { ask: key => view(key, waiting) });
     await s.press("Approve");
     assert.equal(holds(s.writes).length, 0, "nothing is sent unseen");
     assert.notEqual(s.field(), undefined, "the box is open");
-    assert.match(s.texts(), /With [12] comments? on the description/);
+    assert.match(s.texts(), waiting.onGithub ? /With 2 comments you started on GitHub/ : /Goes out together.*“a line”.*Is this still true/);
     await s.press("Approve");
     assert.equal(holds(s.writes).length, 1);
     await s.leave(); t.mock.timers.reset(); t.mock.restoreAll();

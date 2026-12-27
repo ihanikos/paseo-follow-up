@@ -15,7 +15,9 @@ import { forgetKept, readKept, useKept, writeKept } from "./kept";
 import { keyIsMine, mayTakeFocus } from "./list-keys";
 import { OutOfSight } from "./pr-detail";
 import { KeysSheet } from "./catch-up";
-import { reviewKey, useReview } from "./pr-review";
+import { landOn, reviewKey, useReview } from "./pr-review";
+import { WaitCount } from "./pr-files-all";
+import { askLine } from "./thread-keys";
 import { RichText } from "./rich-text";
 import { STABLE_GUTTER } from "./scroll-gutter";
 import { pushToast } from "./toast-store";
@@ -25,7 +27,8 @@ import { fileTree } from "../shared/file-tree";
 import { refOf } from "../shared/forge";
 import { UNDO_MS } from "../shared/pr-undo";
 import { ago, checksUrl, checksWords, PATCHES_PER_READ, prKey, SORTS, stackLabel, type InboxPr, type PrDetail, type Row, type SortKey, type Stack } from "../shared/pr-inbox";
-import { going, NEW_COMMITS, reviewRefusal, type ReviewView } from "../shared/pr-review";
+import { placeOfNote, splitSuggestion } from "../shared/line-notes";
+import { commentWhere, going, NEW_COMMITS, oldCode, reviewRefusal, type ReviewView } from "../shared/pr-review";
 import { again, ASK_MS, askIn, back, decide, doneCount, forward, go, heard, leftWhy, locked, nextTodo, queueOrder, SESSION_KEYS, sessionPress, settled, showsFirst, startReview, synced, undoing, undone, type Mark, type ReviewSession, type Verdict } from "../shared/review-session";
 
 /**
@@ -300,7 +303,11 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const move = (f: (x: ReviewSession) => ReviewSession, sent = false) => { take(); if (!sent) save(); moved.current = gestureNow(); setBox(null); setList(false); setS(f); };
   const closeBox = () => { take(); save(); setBox(null); };
   useEffect(() => { if ((older || way) && box) closeBox(); }, [older, way]); // eslint-disable-line react-hooks/exhaustive-deps
-  const why = (v: Verdict) => row ? reviewRefusal({ key: row.key, event: v, mine: row.mine, open: row.pr.state === "OPEN", pinned: "", head: "", comments: review?.comments.length ?? 0, onGithub: review?.onGithub ?? 0, summary: words }) : "";
+  /** Comments whose lines are gone wait for a look: the worker sends nothing before that. */
+  const old = row && review?.key === at ? oldCode(review.comments, row.pr.headSha) : null;
+  /** The developer's comments on a PR that no verdict took along yet. */
+  const waits = (k: string) => { const m = s.marks[k]; return m && lookOf(m) in SAY ? 0 : client.getQueryData<ReviewView>(reviewKey(k))?.comments.length ?? all.get(k)?.reviewing ?? 0; };
+  const why = (v: Verdict) => row ? reviewRefusal({ key: row.key, event: v, mine: row.mine, open: row.pr.state === "OPEN", pinned: "", head: "", comments: review?.comments.length ?? 0, onGithub: review?.onGithub ?? 0, summary: words }) ?? old : "";
   const submit = (verdict: Verdict) => {
     take();
     if (!row || !at || pushed || older || shut) return;
@@ -404,9 +411,11 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     const hear = (e: KeyEv) => {
       const el = e.target; if (!keyIsMine(el as never, root.current as never, (globalThis as unknown as { document: never }).document, true)) return;
       const typing = !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || !!el.isContentEditable);
-      const k = sessionPress(e, { typing, box: !!box });
-      if (k === "close-box") { closeBox(); e.preventDefault(); e.stopPropagation(); return; }
-      if (k === "box") { e.preventDefault(); e.stopPropagation(); (root.current as unknown as Dom | null)?.querySelector("textarea")?.focus({}); return; }
+      // A comment or a reply being written on the PR is a box too: a letter pressed beside it is for it (`a-typed-letter-is-never-a-verdict`).
+      const field = (root.current as unknown as Dom | null)?.querySelector(box ? "textarea" : '[data-testid="follow-up-review-now"] textarea');
+      const k = sessionPress(e, { typing, box: !!box || !typing && !!field });
+      if (k === "close-box" && box) { closeBox(); e.preventDefault(); e.stopPropagation(); return; }
+      if (k === "box" || k === "close-box") { e.preventDefault(); e.stopPropagation(); field?.focus({}); return; }
       if (typing) return;
       // The keys window is read, not acted from: only its own key and Esc, which close it.
       if (keys && k !== "keys" && k !== "leave") { if (e.key.length === 1 && e.key !== " ") e.stopPropagation(); return; }
@@ -454,7 +463,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const total = s.order.length, done = doneCount(s);
   const place = at ? s.order.indexOf(at) + 1 : total;
   const queue = <Queue theme={theme} compact={compact} s={s} rows={seen.current} stacks={stacks} now={now} sort={sort} onSort={v => { onSort(v); setS(x => ({ ...x, order: [...x.order.filter(k => x.marks[k]), ...queueOrder([...seen.current.values()].filter(r => x.order.includes(r.key) && !x.marks[r.key]), v, stacks).map(r => r.key)] })); }}
-    onGo={k => move(x => go(x, k))} held={held} onUndo={undo} />;
+    onGo={k => move(x => go(x, k))} held={held} onUndo={undo} waits={waits} />;
   const pill = held.length > 0 && <UndoPill key={held[held.length - 1]} theme={theme} compact={compact} hold={holds.current.get(held[held.length - 1]!)!} refText={refText(seen.current.get(held[held.length - 1]!))} onUndo={() => undo()} />;
   const verdicts = (dock: boolean) => <View style={{ flexDirection: "row", alignItems: "center", gap: dock ? 8 : 6, ...(dock ? { flex: 1 } : {}) }}>
     {(Object.keys(SAY) as Verdict[]).map(v => <View key={v} style={dock ? { flex: v === "approve" ? 1.2 : 1 } : undefined}>
@@ -466,11 +475,12 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     <IconButton theme={theme} compact={compact} icon="ArrowLeft" label={tr("prs.session.prev")} disabled={place <= 1 && !!at} onPress={() => move(back)} />
     {at && <Button theme={theme} compact={compact} kind="ghost" title={tr(mark && mark.kind !== "failed" ? "prs.session.next" : "prs.session.skip")} icon="ArrowRight" keyHint={compact ? undefined : "J"} onPress={() => move(forward)} />}
   </View>;
-  const words_ = box && row && !older && <Words theme={theme} compact={compact} verdict={box} value={words} onChange={setWords} comments={comments} unsaved={unsaved.includes(row.key)} missed={missed === row.key} why={pushed ? tr("prs.session.newCommits") : review ? why(box) : missed === row.key ? null : tr("prs.session.notRead")} onSend={() => submit(box)} onClose={closeBox} />;
+  const words_ = box && row && !older && <Words theme={theme} compact={compact} verdict={box} value={words} onChange={setWords} comments={review && comments !== null ? review.comments : null} onGithub={review?.onGithub ? tr("prs.session.onGithub", { count: review.onGithub }) : null} old={old} onJump={cm => { const to = placeOfNote(cm); closeBox(); if (to) askLine(row.key, to); else landOn({ key: row.key, id: cm.id }); }} unsaved={unsaved.includes(row.key)} missed={missed === row.key} why={pushed ? tr("prs.session.newCommits") : review ? why(box) : missed === row.key ? null : tr("prs.session.notRead")} onSend={() => submit(box)} onClose={closeBox} />;
   const meta = row && mark?.kind !== "failed" && mark?.kind !== "unknown" && <Meta c={c} row={row} now={now} />;
   const checks = row && <Checks c={c} compact={compact} p={newer && !pushed ? newer.pr : row.pr} openLink={openLink} />;
   const status = row && <Status c={c} mark={mark} pushed={pushed} onShow={() => newer && look(newer)} onOpen={older ? () => { save(); onOpen(row.key); } : null} />;
-  const end = !at && <End theme={theme} compact={compact} s={s} rows={seen.current} onGo={k => move(x => go(x, k))} onAgain={() => move(again)} onExit={onExit} openLink={openLink} />;
+  const end = !at && <End theme={theme} compact={compact} s={s} rows={seen.current} onGo={k => move(x => go(x, k))} onAgain={() => move(again)} onExit={onExit} openLink={openLink} waits={waits} />;
+  const mine = row && <WaitCount c={c} n={waits(row.key)} />;
 
   if (compact) return <View ref={root} style={{ flex: 1, backgroundColor: c.surface0 }}>
     <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: 16, paddingRight: 8, borderBottomWidth: 1, borderBottomColor: c.border, minHeight: 52 }}>
@@ -483,7 +493,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     <Progress c={c} s={s} />
     {list ? queue : <>
       {row && <View style={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8, gap: 3 }}>
-        <Text numberOfLines={2} style={[t.title, { fontSize: 16, lineHeight: 21 }]}>{row.pr.title}</Text>{meta}{checks}{status}
+        <Text numberOfLines={2} style={[t.title, { fontSize: 16, lineHeight: 21 }]}>{row.pr.title}</Text>{meta}{mine}{checks}{status}
       </View>}
       <View ref={paneRef} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)} style={{ flex: 1, minHeight: 0 }}>{row ? width > 0 && panes(width) : end}{pill}</View>
       {row && (words_ || <View style={{ flexDirection: "row", borderTopWidth: 1, borderTopColor: c.border, paddingHorizontal: 16, paddingTop: 10, ...bottomInset(true) }}>{verdicts(true)}</View>)}
@@ -503,7 +513,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     <View ref={paneRef} style={{ flex: 1, minWidth: 0 }} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}>
       <View style={{ height: BAR_H, flexDirection: "row", alignItems: "center", gap: 16, paddingHorizontal: 20, borderBottomWidth: 1, borderBottomColor: c.border, zIndex: 5 }}>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          {row && <><View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}><Text accessibilityRole="header" numberOfLines={1} style={[t.title, { flexShrink: 1, fontSize: 15, lineHeight: 20 }]}>{row.pr.title}</Text>{checks}</View>
+          {row && <><View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}><Text accessibilityRole="header" numberOfLines={1} style={[t.title, { flexShrink: 1, fontSize: 15, lineHeight: 20 }]}>{row.pr.title}</Text>{mine}{checks}</View>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>{meta}{status}</View></>}
         </View>
         {arrows}
@@ -558,7 +568,7 @@ function Progress({ c, s }: { c: Colors; s: ReviewSession }) {
   return <View style={{ height: 2, backgroundColor: c.border }}><View style={{ height: 2, width: `${part * 1e2}%`, backgroundColor: c.accent }} /></View>;
 }
 
-function Queue({ theme, compact, s, rows, stacks, now, sort, onSort, onGo, held, onUndo }: { theme: Theme; compact: boolean; s: ReviewSession; rows: Map<string, Row>; stacks: Map<string, Stack>; now: number; sort: SortKey; onSort: (v: SortKey) => void; onGo: (k: string) => void; held: string[]; onUndo: (k: string) => void }) {
+function Queue({ theme, compact, s, rows, stacks, now, sort, onSort, onGo, held, onUndo, waits }: { theme: Theme; compact: boolean; s: ReviewSession; rows: Map<string, Row>; stacks: Map<string, Stack>; now: number; sort: SortKey; onSort: (v: SortKey) => void; onGo: (k: string) => void; held: string[]; onUndo: (k: string) => void; waits: (k: string) => number }) {
   const c = theme.colors; const tr = useText();
   const keys = Object.keys(SORTS) as SortKey[];
   const stackOf = (k: string | undefined) => { const st = k ? stacks.get(k) : undefined; return st && s.order.filter(x => stacks.get(x)?.id === st.id).length > 1 ? st : undefined; };
@@ -589,6 +599,7 @@ function Queue({ theme, compact, s, rows, stacks, now, sort, onSort, onGo, held,
               {held.includes(k) && <Pressable accessibilityRole="button" accessibilityLabel={tr("prs.session.undoOf", { ref: refText(r) })} hitSlop={compact ? 14 : 6} onPress={e => { e.stopPropagation(); onUndo(k); }}><Text style={{ color: c.foreground, fontSize: 11.5, lineHeight: 16, fontWeight: "600", textDecorationLine: "underline" }}>{tr("prs.session.undo")}</Text></Pressable>}</View>
               : <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 11.5, lineHeight: 16 }}>{r.pr.author.name.split(" ")[0]}{" · "}<Size c={c} row={r} />{` · ${ago(now - r.pr.pushedAt)}`}</Text>}
           </View>
+          <View style={{ paddingTop: 1 }}><WaitCount c={c} n={waits(k)} /></View>
         </Pressable>
       </View>;
     })}
@@ -611,14 +622,22 @@ function UndoPill({ theme, compact, hold, refText: ref_, onUndo }: { theme: Them
 }
 
 /** The words that go with the verdict, under its buttons and beside the code: the diff still scrolls while it is open. */
-function Words({ theme, compact, verdict, value, onChange, comments, unsaved, missed, why, onSend, onClose }: { theme: Theme; compact: boolean; verdict: Verdict; value: string; onChange: (v: string) => void; comments: number | null; unsaved: boolean; /** Reading what waits there failed. */ missed: boolean; why: string | null; onSend: () => void; onClose: () => void }) {
+function Words({ theme, compact, verdict, value, onChange, comments, onGithub, old, onJump, unsaved, missed, why, onSend, onClose }: { theme: Theme; compact: boolean; verdict: Verdict; value: string; onChange: (v: string) => void; /** What goes along; null: not known yet. */ comments: ReviewView["comments"] | null; onGithub: string | null; /** Why nothing can be sent yet. */ old: string | null; onJump: (cm: ReviewView["comments"][number]) => void; unsaved: boolean; /** Reading what waits there failed. */ missed: boolean; why: string | null; onSend: () => void; onClose: () => void }) {
   const c = theme.colors; const tr = useText(); const ask = tr(SAY[verdict][1]);
   return <SubmitScope enabled={!why} onSubmit={onSend} compact={compact} style={{ gap: 10, padding: compact ? 16 : 12, backgroundColor: c.surface0, borderColor: c.border,
     ...(compact ? { borderTopWidth: 1 } : { position: "absolute", top: BAR_H - 6, right: 20, width: 440, borderRadius: 10, zIndex: 20, ...floating(c) } as const) }}>
     <DictatedField theme={theme} compact={compact} multiline autoFocus value={value} onChangeText={onChange} placeholder={[ask]} accessibilityLabel={ask}
       style={{ minHeight: 96, borderWidth: 1, borderColor: c.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8, color: c.foreground, backgroundColor: c.surface0, fontSize: compact ? 16 : 14, lineHeight: 20, textAlignVertical: "top" }} />
+    {!!comments?.length && <View testID="follow-up-review-together" style={{ gap: 2 }}>
+      <Text style={{ color: c.foreground, fontSize: 12.5, fontWeight: "600", paddingBottom: 2 }}>{tr("prs.lines.together")}</Text>
+      <ScrollView style={{ maxHeight: compact ? 160 : 300 }}>{comments.map(cm => { const { words, code } = splitSuggestion(cm.body);
+        return <Pressable key={cm.id} accessibilityRole="button" onPress={() => onJump(cm)} style={x => ({ ...focusRing(focused(x), c, true), gap: 1, marginHorizontal: -6, paddingHorizontal: 6, paddingVertical: compact ? 8 : 5, borderRadius: 6, backgroundColor: hovered(x) ? c.surface1 : "transparent" })}>
+          <Text numberOfLines={1} ellipsizeMode="head" style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 16 }}>{cm.reply ? tr("prs.lines.reply") : commentWhere(cm)}</Text>
+          <Text numberOfLines={2} style={{ color: c.foreground, fontSize: 13, lineHeight: 18 }}>{words || code !== null && tr("prs.lines.suggested")}</Text>
+        </Pressable>; })}</ScrollView>
+    </View>}
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      <Text style={{ flex: 1, color: c.foregroundMuted, fontSize: 12 }}>{missed ? tr("prs.session.readFailed") : comments === null ? tr("prs.session.notRead") : comments ? tr("prs.session.withComments", { count: comments }) : ""}{unsaved && <Text style={{ color: c.statusWarning }}>{`${comments === 0 ? "" : " "}${tr("prs.session.unsaved")}`}</Text>}</Text>
+      <Text style={{ flex: 1, color: c.foregroundMuted, fontSize: 12 }}>{old ? <Text style={{ color: c.statusWarning }}>{old}</Text> : missed ? tr("prs.session.readFailed") : comments === null ? tr("prs.session.notRead") : onGithub ?? ""}{unsaved && <Text style={{ color: c.statusWarning }}>{`${comments && !onGithub ? "" : " "}${tr("prs.session.unsaved")}`}</Text>}</Text>
       <Button theme={theme} compact={compact} kind="ghost" title={tr("prs.session.close")} onPress={onClose} />
       <Button theme={theme} compact={compact} kind="primary" title={tr(SAY[verdict][0])} shortcut disabled={!!why} onPress={onSend} />
     </View>
@@ -626,8 +645,8 @@ function Words({ theme, compact, verdict, value, onChange, comments, unsaved, mi
 }
 
 /** The end: what was decided, by verdict, and the skipped ones one press away. */
-function End({ theme, compact, s, rows, onGo, onAgain, onExit, openLink }: { theme: Theme; compact: boolean; s: ReviewSession; rows: Map<string, Row>; onGo: (k: string) => void; onAgain: () => void; onExit: () => void; openLink: (u: string) => void }) {
-  const c = theme.colors; const t = text(c, compact); const tr = useText();
+function End({ theme, compact, s, rows, onGo, onAgain, onExit, openLink, waits }: { theme: Theme; compact: boolean; s: ReviewSession; rows: Map<string, Row>; onGo: (k: string) => void; onAgain: () => void; onExit: () => void; openLink: (u: string) => void; waits: (k: string) => number }) {
+  const c = theme.colors; const t = text(c, compact); const tr = useText(), held = s.order.filter(k => waits(k) > 0 && rows.has(k));
   const of = (...looks: Look[]) => s.order.filter(k => s.marks[k] && looks.includes(lookOf(s.marks[k]!)));
   const groups = (Object.keys(LOOK) as Look[]).map(look => ({ look, keys: of(look) })).filter(g => g.keys.length);
   const skipped = of("skipped").length, reviewed = of("approve", "request_changes", "comment").length;
@@ -638,6 +657,12 @@ function End({ theme, compact, s, rows, onGo, onAgain, onExit, openLink }: { the
         {skipped > 0 && <Button theme={theme} compact={compact} kind="primary" title={tr("prs.session.goThrough", { count: skipped })} keyHint={compact ? undefined : "↵"} onPress={onAgain} />}
         <Button theme={theme} compact={compact} kind={skipped ? "secondary" : "primary"} title={tr("prs.session.backToList")} keyHint={compact || skipped ? undefined : "↵"} onPress={onExit} />
       </View>
+      {held.length > 0 && <View testID="follow-up-review-end-waits" style={{ gap: 2 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 7, paddingBottom: 4 }}><Icon name="Clock" size={13} color={c.statusWarning} /><Text style={{ color: c.foreground, fontSize: 13, fontWeight: "600" }}>{tr("prs.lines.waitHere")}</Text></View>
+        {held.map(k => <Pressable key={k} accessibilityRole="button" onPress={() => onGo(k)} style={x => ({ ...focusRing(focused(x), c, true), flexDirection: "row", alignItems: "center", gap: 12, minHeight: compact ? 44 : 30, paddingLeft: 20, paddingRight: 8, borderRadius: 6, backgroundColor: hovered(x) ? c.surface1 : "transparent" })}>
+          <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: c.foreground, fontSize: 13 }}>{rows.get(k)!.pr.title}</Text><Text style={{ color: c.statusWarning, fontSize: 12.5 }}>{tr("prs.lines.waiting", { count: waits(k) })}</Text>
+        </Pressable>)}
+      </View>}
       {groups.map(({ look, keys }) => <View key={look} style={{ gap: 2 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 7, paddingBottom: 4 }}><LookIcon c={c} look={look} /><Text style={{ color: c.foreground, fontSize: 13, fontWeight: "600" }}>{tr(LOOK[look][2])}</Text><Text style={{ color: c.foregroundMuted, fontSize: 13 }}>{String(keys.length)}</Text></View>
         {keys.map(k => { const r = rows.get(k)!; const m = s.marks[k]!; return <Pressable key={k} accessibilityRole="button" accessibilityLabel={r.pr.title} onPress={() => look === "gone" ? openLink(r.pr.url) : onGo(k)}

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { Platform } from "react-native";
 import { keyIsMine } from "./list-keys";
 
@@ -30,6 +30,16 @@ export function landOn(id: string, color: string): void {
   el.style.outline = `2px solid ${color}`; el.style.outlineOffset = "-1px";
   el.addEventListener("blur", () => { el.style.outline = ""; }, { once: true });
 }
+
+/** Something in the code that was asked for elsewhere on the page, until the files' diffs have it on screen. */
+type Ask = { key: string; id: string };
+let ask: Ask | null = null; const hears = new Set<() => void>();
+const say = (a: Ask | null) => { ask = a; for (const f of [...hears]) f(); };
+/** Goes to a thread or an unsent comment in a PR's code. */
+export const askLine = (key: string, id: string) => say({ key, id });
+export const askDone = () => { if (ask) say(null); };
+/** What was asked for on this PR; a second press asks again. */
+export const useAsked = (key: string): Ask | null => { const a = useSyncExternalStore(f => { hears.add(f); return () => { hears.delete(f); }; }, () => ask, () => null); return a?.key === key ? a : null; };
 
 /** N and Shift N while the files are in front; never while typing. `touched`: the reader scrolls or presses. */
 export function useThreadSteps(page: () => unknown, step: (by: 1 | -1) => void, touched: () => void): void {

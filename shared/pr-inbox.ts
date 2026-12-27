@@ -878,7 +878,7 @@ function whoNames(names: readonly string[], word = "and"): string {
   if (first.length <= 2) return first.join(` ${word} `);
   return `${first.slice(0, 2).join(", ")} +${first.length - 2}`;
 }
-const isMe = (login: string, me: readonly string[]) => me.some(l => l.replace(/^@/, "").toLowerCase() === login.replace(/^@/, "").toLowerCase());
+export const isMe = (login: string, me: readonly string[]) => me.some(l => l.replace(/^@/, "").toLowerCase() === login.replace(/^@/, "").toLowerCase());
 /** Who is in a review state, the developer first as "you" (never their own name). */
 const reviewersIn = (p: InboxPr, state: InboxPr["reviewers"][number]["state"], me: readonly string[] = []) => {
   const there = p.reviewers.filter(r => r.state === state);
