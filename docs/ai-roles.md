@@ -283,7 +283,7 @@ it answers itself, bigger work goes to a new workspace.
   queued for another host isn't reported back. If the Assistant starts a subagent anyway (Claude Code's Agent, Paseo's
   `create_agent`, `paseo run`), the hook's PostToolUse adds one plain line pointing at `start_workspace` pr=false, at
   most once in 10 minutes (`assistantSubagentNudge`); nothing is blocked.
-- **One press starts it** (`a-press-runs-its-plan`, `server/held-plans.ts`). When only the developer's go-ahead is
+- **One press starts it** (invariant 1449, `a-press-runs-its-plan`, `server/held-plans.ts`). When only the developer's go-ahead is
   missing, `start_workspace`'s dry run gives an `askPlanId`. The Assistant puts it on an option of its card
   (`needs_you`, `approves: [askPlanId]`, up to ten), and the worker keeps the plan on the question (`question.plans`
   in `state.json`) with everything the card names already picked: project, base, branch, agent, title, the new agent's
