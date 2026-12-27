@@ -11,7 +11,7 @@ import { cacheAge } from "../shared/cache-age";
 import { isGithubOff } from "../shared/github-setup";
 import { MAX_IMAGE_BYTES } from "../shared/images";
 import { GITHUB_IMAGE_HOSTS, PrImages, SIGNED_FRESH_MS, SIGNED_HOSTS, IMAGE_LIMIT_MS, fetchPublicImage, imageDataUrl, pairImages } from "./pr-images";
-import { prTextLinks } from "./pr-text-links";
+import { linkbacksOf, prTextLinks } from "./pr-text-links";
 import { mergedKey, samePrKey, changeNoun, forgeOf, gitlabUpload, gitlabUploadOfUrl, githubIssueUrl, isGithubRepo, NOT_ARCHIVED, parsePrKey, prKeyOf, refOf, prRef } from "../shared/forge";
 import type { Pr } from "../shared/model";
 import { checkSections, filtersChanged } from "../shared/pr-sections";
@@ -87,18 +87,35 @@ export { SIGNED_HOSTS } from "./pr-images";
 
 
 
+/**
+ * How many approvals the base branch asks for, in the reads already made (measured: no point more). GitHub says it in
+ * two places: a branch protection rule (`refUpdateRule`) and rulesets (`rules`), which don't include each other.
+ */
+const APPROVAL_RULES = `refUpdateRule { requiredApprovingReviewCount requiresCodeOwnerReviews }
+    rules(first: 20) { nodes { parameters { ... on PullRequestParameters { requiredApprovingReviewCount requireCodeOwnerReview } } } }`;
+/** The approvals a PR that needs review still lacks (InboxPr `needs`), or null when GitHub doesn't tell or counts them another way. */
+export function approvalsLeft(n: Node): NonNullable<InboxPr["needs"]> | null {
+  if (n.reviewDecision !== "REVIEW_REQUIRED") return null;
+  const rule = n.baseRef?.refUpdateRule;
+  const all: Node[] = [...(rule ? [{ count: rule.requiredApprovingReviewCount, owners: rule.requiresCodeOwnerReviews }] : []),
+    ...(n.baseRef?.rules?.nodes ?? []).map((r: Node) => ({ count: r?.parameters?.requiredApprovingReviewCount, owners: r?.parameters?.requireCodeOwnerReview }))];
+  const asked = Math.max(0, ...all.map(r => Number(r.count) || 0));
+  // Only someone who can write to the repository counts towards it.
+  const given = (n.latestReviews?.nodes ?? []).filter((r: Node) => r?.state === "APPROVED" && r.authorCanPushToRepository !== false).length;
+  return asked > given ? { left: asked - given, ...(all.some(r => r.owners) ? { owners: true } : {}) } : null;
+}
 const PR_FIELDS = `
   number title url state isDraft updatedAt mergedAt additions deletions changedFiles baseRefName headRefName headRefOid
   author { login ... on User { name } }
   repository { nameWithOwner viewerPermission defaultBranchRef { name } mergeQueue { id } queueLabels: labels(first: 10, query: "queue") { nodes { name description } } }
-  baseRef { associatedPullRequests(first: 5, states: [OPEN]) { nodes { number state } } ${MERGED_BASE_FIELDS} }
+  baseRef { ${APPROVAL_RULES} associatedPullRequests(first: 5, states: [OPEN]) { nodes { number state } } ${MERGED_BASE_FIELDS} }
   reviewDecision mergeStateStatus mergeable isInMergeQueue autoMergeRequest { enabledAt }
   mergeQueueEntry { position state }
   queueEvents: timelineItems(last: 6, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT, LABELED_EVENT, UNLABELED_EVENT]) { nodes { __typename ... on AddedToMergeQueueEvent { createdAt } ... on RemovedFromMergeQueueEvent { createdAt reason } ... on LabeledEvent { createdAt label { name } actor { __typename } } ... on UnlabeledEvent { createdAt label { name } actor { __typename } } } }
   commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 50) { ${CHECK_COUNTS} nodes {
     __typename ... on CheckRun { name status conclusion title detailsUrl databaseId startedAt ${CHECK_SOURCE} } ... on StatusContext { context state description targetUrl } } } } } } }
   reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login name } ... on Team { combinedSlug } ... on Bot { login } } } }
-  latestReviews(first: 20) { nodes { state submittedAt commit { oid } author { __typename login ... on User { name } } } }
+  latestReviews(first: 20) { nodes { state authorCanPushToRepository submittedAt commit { oid } author { __typename login ... on User { name } } } }
   reviewThreads(first: 50) { totalCount nodes { isResolved first: comments(first: 1) { nodes { author { login } } } comments(last: 1) { nodes { author { login } } } } }
   labels(first: 20) { nodes { name } }`;
 
@@ -123,6 +140,7 @@ export const detailsQuery = `query($ids: [ID!]!) {
  * same values), and GitHub refuses "631" for an `Int!`.
  */
 export const detailQuery = (number: number) => `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { pullRequest(number: ${Math.trunc(number)}) { body bodyHTML headRefOid headRefName viewerDidAuthor
+  linkbacks: comments(first: 5) { nodes { author { __typename login } body } }
   reviews(states: [PENDING], first: 5) { nodes { id body viewerDidAuthor comments { totalCount } } }
   submitted: reviews(states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED], last: ${REVIEWS_PAGE}) { nodes { id body bodyHTML state url submittedAt author { login ... on User { name } } } }
   reviewThreads(first: ${THREADS_PAGE}) { ${THREAD_FIELDS} }
@@ -179,7 +197,7 @@ export function factsOf(pr: Node, queue: RepoQueue | null = null): Pick<PrDetail
     const url = c.detailsUrl ?? c.targetUrl;
     return { name: String(c.name ?? c.context ?? "check"), state: kind, url: typeof url === "string" && /^https:\/\//.test(url) ? url : null };
   });
-  return { assignees, closing, checks, checksTotal: Math.max(checks.length, (Number(rollup?.totalCount) || 0) - dropped) };
+  return { assignees, closing: [...closing, ...linkbacksOf(pr.linkbacks?.nodes ?? [])], checks, checksTotal: Math.max(checks.length, (Number(rollup?.totalCount) || 0) - dropped) };
 }
 
 /** The search: open PRs and merged ones since `since` (ids only, invariant 400), the review-requested keys and each custom section's keys. */
@@ -278,6 +296,7 @@ export function parsePrNode(n: Node, logins: readonly string[], requested: Reado
     }),
   }) : null;
   const decision = n.reviewDecision === "APPROVED" ? "approved" : n.reviewDecision === "CHANGES_REQUESTED" ? "changes" : n.reviewDecision === "REVIEW_REQUIRED" ? "required" : "none";
+  const needs = approvalsLeft(n);
   const blockedBy = merge === "BLOCKED" ? decision === "required" ? "Needs review" : decision === "changes" ? "Changes requested" : RULES_BLOCK : undefined;
   const pushedAt = ms(commit?.committedDate) || ms(n.updatedAt);
   return {
@@ -293,7 +312,7 @@ export function parsePrNode(n: Node, logins: readonly string[], requested: Reado
     threads: { resolved, total: Number(n.reviewThreads?.totalCount) || threads.length, fromOthers },
     reviewers, requested: mine ? null : ownRequest ? "you" : requested.has(key) ? team ?? "you" : null,
     yourReview: mine ? null : yourReview,
-    decision, ...(answered ? { answered } : {}),
+    decision, ...(needs ? { needs } : {}), ...(answered ? { answered } : {}),
     checks: { state: failed ? "failed" : running ? "running" : passed ? "passed" : "none", passed, failed, running, failedNames, ...(cancelledRuns.length ? { cancelledRuns: cancelledRuns.slice(0, 50) } : {}) },
     mergeable: n.mergeable === "CONFLICTING" || merge === "DIRTY" ? "conflicts" : merge === "BEHIND" ? "behind" : merge === "CLEAN" || merge === "HAS_HOOKS" || merge === "UNSTABLE" ? "clean" : "blocked",
     ...(blockedBy ? { blockedBy } : {}),
@@ -402,6 +421,8 @@ export type PrInboxDeps = {
   reviews?: { counts(): Promise<Record<string, number>>; prune(closed: string[]): Promise<void> };
   /** linked.json (shared/linked.ts), for the pane's Linked (invariant 376): read only, never written here. */
   linkedFile?: () => Promise<LinkedFile>;
+  /** The developer's Linear issues as the last sweep kept them (a file read): a linked issue's title when no workspace has it. */
+  linearQueue?: () => Promise<readonly { key: string; title: string; url: string | null }[]>;
   /** Follow-up's record of who it last asked per repository (invariant 395): Add reviewers' third source. */
   lastAsked?: () => LastAsked | Promise<LastAsked>;
   gitlab?: { hosts(): readonly string[] | Promise<readonly string[]>; list(host: string, since: number): Promise<{ login: string | null; prs: InboxPr[]; bodies: Record<string, string> }>;
@@ -1315,12 +1336,13 @@ export class PrInbox {
   }
   /**
    * The pane's Linked (invariant 376): the issues the PR closes, its branch's Linear keys and its workspace's linked
-   * issues, from linked.json (a file read, never a request). Read on every pane read, so a link made since shows.
+   * issues, from linked.json and the kept Linear queue (file reads, never a request). Read on every pane read, so a link made since shows.
    */
   private async linkedOf(key: string, branch: string, closing: PrIssueLink[]): Promise<PrIssueLink[]> {
     const file = await this.d.linkedFile?.().catch(() => null) ?? null;
     const workspace = await this.d.workspaceOf(key).catch(() => null);
-    return prIssueLinks({ file, workspace, branch, closing });
+    const queue = await this.d.linearQueue?.().catch(() => []) ?? [];
+    return prIssueLinks({ file, workspace, branch, closing, queue });
   }
   /**
    * The description and the developer's pending github.com review the pane last read (no request), for the review
