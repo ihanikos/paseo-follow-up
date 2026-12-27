@@ -65,7 +65,7 @@ test("a pull request's words have one reading style: sections apart, clear bulle
   const themes = {
     dark: { surface0: "#181b1a", foreground: "#fafafa", foregroundMuted: "#a1a5a4", accent: "#20744a", border: "#303432" },
     light: { surface0: "#ffffff", foreground: "#18181b", foregroundMuted: "#71717a", accent: "#20744a", border: "#e4e4e7" },
-    // A pale accent on a light ground can't carry code: its share backs off until it reads.
+    // A pale muted tone on a light ground: its share backs off until it reads.
     pale: { surface0: "#ffffff", foreground: "#18181b", foregroundMuted: "#a1a1aa", accent: "#ffd84d", border: "#e4e4e7" },
   };
   const source = "Opening words.\n\n## Testing\n\n- Ran `npm test`\n- Twice\n\n> Quoted words\n\n```\nnpm run check\n```";
@@ -85,12 +85,27 @@ test("a pull request's words have one reading style: sections apart, clear bulle
       assert.equal(head.fontSize, 20); assert.equal(head.marginTop, 18); assert.equal(head.color, c.foreground);
       assert.equal(list.gap, 8); assert.equal(bullet.fontSize, 17);
       assert.equal(code.backgroundColor, undefined, "no box behind inline code");
+      const [red, green, blue] = String(code.color).match(/\d+/g)!.map(Number);
+      assert.ok(Math.max(red!, green!, blue!) - Math.min(red!, green!, blue!) <= 10, `${name}: code is neutral, never a link's colour (${code.color})`);
       assert.match(String(code.fontFamily), /mono|Menlo/i);
       const own = (n: { children: unknown[] }): string => n.children.map(x => typeof x === "string" ? x : own(x as never)).join("");
       const quoted = flat(r.root.findAll(n => n.type === "Text" && own(n as never) === "Quoted words")[0]!.props.style);
       for (const [what, look] of [["code", code], ["bullet", bullet], ["quote", quoted]] as [string, Look][]) assert.ok(contrast(String(look.color), c.surface0)! >= 7, `${name}: ${what} reads at 7:1 (${look.color})`);
       assert.ok(r.root.findAll(n => typeof n.type === "string" && !!flat(n.props.style).borderWidth && !!flat(n.props.style).backgroundColor).length, "a code block keeps its box");
     }
+  }
+});
+
+test("a title's link keeps the title's colour until the pointer or focus is on it", async () => {
+  const { LinkedText, PrLinksProvider } = await import("../client/rich-text");
+  const known = Object.assign(new Map(), { words: { "APP-9": "https://linear.app/acme/issue/APP-9" }, look: { color: "#20744a" } });
+  const r = await render(ce(PrLinksProvider as never, { prs: known } as never, ce(LinkedText as never, { rest: { color: "#18181b" } } as never, "APP-9: Keep the filters")));
+  const colour = () => Object.assign({}, ...[r.root.findAll(n => typeof n.type === "string" && n.props.accessibilityRole === "link")[0]!.props.style].flat(5).filter(Boolean)).color;
+  const holder = r.root.findAll(n => typeof n.type === "string" && typeof n.props.onMouseEnter === "function")[0]!.props as unknown as Record<string, () => void>;
+  assert.equal(colour(), "#18181b");
+  for (const [on, off] of [["onMouseEnter", "onMouseLeave"], ["onFocus", "onBlur"]] as const) {
+    await act(async () => holder[on]!()); assert.equal(colour(), "#20744a", on);
+    await act(async () => holder[off]!()); assert.equal(colour(), "#18181b", off);
   }
 });
 

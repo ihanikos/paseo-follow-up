@@ -8,7 +8,7 @@ import { linkify, type KnownPrs } from "../shared/links";
 import { prLinkOf } from "../shared/pr-link";
 import { prLinkText } from "./pr-link-seam";
 import { highlightRuns, type Range } from "../shared/search";
-import { isLight, quiet, withAlpha, type Colors } from "./theme";
+import { quiet, withAlpha, type Colors } from "./theme";
 import { notice } from "./toast-store";
 import { FILE_LINK, hasImage, imageAt, looksLikeMarkdown, ownImage, parseInline, parseMarkdown, tableFits, taskGlyph, type MdAlign, type MdBlock, type MdSpan } from "../shared/markdown";
 import { ImageChip, InlinePicture, isBadge, PrImagesContext, prPicture, TextImage } from "./text-image";
@@ -56,9 +56,10 @@ export function splitStyle(style: StyleProp<TextStyle>): { text: TextStyle; box:
 }
 const textOf = (style: StyleProp<TextStyle>) => splitStyle(style).text;
 
-/** One link: underlined, an anchor on web (Tab reaches it, Enter opens it), opened through Paseo's one link opener. */
-function LinkRun({ url, label, linkColor, open, children }: { url: string; label?: string; linkColor?: string; open: (url: string) => void; children: ReactNode }) {
-  const look = [{ textDecorationLine: "underline" as const }, linkColor ? { color: linkColor } : null, useContext(PrLinks)?.look];
+/** One link (`rest`: its look in place of the text's link look, a title's quiet one): underlined, an anchor on web (Tab reaches it, Enter opens it), opened through Paseo's one link opener. */
+function LinkRun({ url, label, linkColor, open, rest, children }: { url: string; rest?: TextStyle; label?: string; linkColor?: string; open: (url: string) => void; children: ReactNode }) {
+  const { look: worn } = useContext(PrLinks) ?? {};
+  const look = [{ textDecorationLine: "underline" as const }, linkColor ? { color: linkColor } : null, rest ?? worn];
   // A PR's link previews it on hover and opens its page (invariants 461, 462): the one PR link wrapper.
   const PrLinkText = prLinkOf(url) ? prLinkText() : null;
   if (PrLinkText) return <PrLinkText url={url} label={label} look={look} open={open}>{children}</PrLinkText>;
@@ -69,10 +70,14 @@ function LinkRun({ url, label, linkColor, open, children }: { url: string; label
     style={look}>{children}</Text>;
 }
 
-/** One line of plain words (a PR's title: no Markdown is read) with what it names linked. */
-export function LinkedText({ children }: { children: string }) {
+/** One line of plain words (a PR's title: no Markdown is read) with what it names linked: in `rest` until the pointer or focus is on it, then as a link. */
+export function LinkedText({ rest, children }: { rest: TextStyle; children: string }) {
   const open = useOpenLink();
-  return <>{linkify(children, useContext(PrLinks)).map((r, i) => r.url ? <LinkRun key={i} url={r.url} open={open}>{r.text}</LinkRun> : r.text)}</>;
+  const [on, setOn] = useState(-1);
+  const to = (i: number) => () => setOn(i);
+  return <>{linkify(children, useContext(PrLinks)).map((r, i) => r.url
+    ? <Text key={i} {...{ onMouseEnter: to(i), onMouseLeave: to(-1), onFocus: to(i), onBlur: to(-1) } as object}><LinkRun url={r.url} open={open} rest={on === i ? undefined : rest}>{r.text}</LinkRun></Text>
+    : r.text)}</>;
 }
 
 /**
@@ -278,7 +283,7 @@ function Spans({ spans, colors: c, linkColor, prs, open, style, plain, mark, rea
     ...(s.bold && !(plain && s.code) ? { fontWeight: "600" } : null),
     ...(s.italic ? { fontStyle: "italic" } : null),
     ...(s.strike ? { textDecorationLine: "line-through" } : null),
-    ...(s.code ? { fontFamily: monoFamily, fontSize: codeSize, ...(reading ? { color: quiet(reading.accent, reading, isLight(reading) ? 0.6 : 0.3) } : { backgroundColor: tintOf(c, 0.16), borderRadius: 3, ...(Platform.OS === "web" ? { paddingHorizontal: 3 } : null) }) } : null),
+    ...(s.code ? { fontFamily: monoFamily, fontSize: codeSize, ...(reading ? { color: quiet(reading.foregroundMuted, reading, 0.5) } : { backgroundColor: tintOf(c, 0.16), borderRadius: 3, ...(Platform.OS === "web" ? { paddingHorizontal: 3 } : null) }) } : null),
   });
   // A link holding an image (invariant 422) is one link, one anchor and one tab stop: the image's glyph and every
   // word that shares its url, each in its own look, never an anchor per span.

@@ -4,7 +4,7 @@
    carries the level (`shared/markdown.ts`). Text read in full on a pull request (its description, conversation, reviews,
    comments and pending comments: RichText's `reading`, one style in one place) steps further: over 15 px text, 21, 20 and
    18 px in the full foreground, 30 px over a heading and 12 under it (`READING_GAP`, `HEADING_AIR`), 8 px between a list's
-   points with a 17 px bullet, and inline code in a quiet tone of the accent with no box behind it (a code block keeps its
+   points with a 17 px bullet, and inline code in a quiet neutral tone (never a link's colour) with no box behind it (a code block keeps its
    box). Rows and cards keep the small steps. 2026-12-12, the live review: a description's "## Testing" read as a
    bold line of body text. 2026-12-27, the developer:
    "something about the current PR page makes it harder on the eyes to read". Guarded by `tests/prs-design.test.ts`.
