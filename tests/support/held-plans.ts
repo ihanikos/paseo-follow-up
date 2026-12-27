@@ -26,7 +26,7 @@ export async function heldFixture(t: T) {
   const root = fileTempDir("follow-held-plans-");
   /** What the world looks like: each test changes it between the card and the press. */
   const world = { up: true, agent: "Claude", issues: {} as Record<string, string>, projects: [{ id: "p", name: "acme/app", repo: "acme/app", worktree: true, path: "/work/app" }],
-    /** The dispatcher can't read its records at the start. */ startFails: false, /** Runs as a workspace is being made: a crash or a failure goes here. */ creating: null as null | (() => Promise<void> | void), /** Paseo holds what is sent to the Assistant until its turn ends (`turnEnds`). */ midTurn: false, baseCommit: 1, line: "Pull request, when it's ready." };
+    /** The dispatcher can't read its records at the start. */ startFails: false, /** Runs as a workspace is being made: a crash or a failure goes here. */ creating: null as null | (() => Promise<void> | void), /** Paseo holds what is sent to the Assistant until its turn ends (`turnEnds`). */ midTurn: false, /** How long the check before a start may take. */ checkMs: 20_000, baseCommit: 1, line: "Pull request, when it's ready." };
   const made: { branch: string; base: string; prompt: string }[] = [], tail: unknown[] = [], asked: Question[] = [], noticed: string[] = [], handed: { dispatchId: string }[] = [];
   const later: unknown[] = [];
   const ledger: { agentId: string; messageId: string; at: string; by?: "developer" }[] = [];
@@ -79,7 +79,7 @@ export async function heldFixture(t: T) {
       onChange: () => held?.changed(),
     } as unknown as DispatchDeps);
     overseer.dispatcher = { preview: (i, a) => dispatch.preview(i as never, a), dispatch: (i, a) => dispatch.dispatch(i as never, a), projects: async () => world.projects };
-    held = new HeldPlans({ store, dispatch, send: id => engine.sendAnswer(ASSISTANT_KEY, id), asked: qs => { asked.push(...qs); }, tell: text => { noticed.push(text); }, handoffs: { started: async h => { handed.push(h); } }, now: () => NOW, retryMs: 5, checkMs: 60, arrived: async d => tail.some(m => (m as { messageId?: string }).messageId === d.messageId) });
+    held = new HeldPlans({ store, dispatch, send: id => engine.sendAnswer(ASSISTANT_KEY, id), asked: qs => { asked.push(...qs); }, tell: text => { noticed.push(text); }, handoffs: { started: async h => { handed.push(h); } }, now: () => NOW, retryMs: 5, get checkMs() { return world.checkMs; }, arrived: async d => tail.some(m => (m as { messageId?: string }).messageId === d.messageId) });
     engine.pressed = id => held!.run(id);
     overseer.held = held;
     // The worker's own order (index.server.ts): the answers left from before, then the dispatcher, then the presses.
