@@ -156,7 +156,7 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
     reading.current = true;
     try {
       const { also, ...first } = await read({ key: s.key, path: paths[0]!, ...(paths.length > 1 ? { also: paths.slice(1) } : {}) });
-      for (const p of [first, ...also ?? []]) client.setQueryData(cacheKey(p.path), p);
+      for (const p of [first, ...also ?? []]) if (p.error) failed.current.set(p.path, p.error); else client.setQueryData(cacheKey(p.path), p);
     } catch (error) { for (const p of paths) failed.current.set(p, errorText(error)); }
     reading.current = false;
     if (alive.current) redraw();

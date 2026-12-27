@@ -986,7 +986,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   plain. What GitHub and Graphite have that this page doesn't yet: expanding context between hunks (needs the file's
   contents), line comments and Viewed marks. `pr_patch` stays plain text for agents.
 - <a id="all-files"></a>**All: every diff in one scroll** (`all-files-read-in-one-scroll`, `client/pr-files-all.tsx`, `shared/diff-rows.ts`): the
-  switch's third choice (`prs_files_view: all`), as Graphite's Files page reads; List stays the default. The diffs stand
+  switch's third choice (saved as the view choice `prs_files`; `set_display` takes `prs_files_view: "all"`), as Graphite's Files page reads; List stays the default. The diffs stand
   under each other in the tree's order. From 860 px (`TREE_FROM`) the file tree stands beside them, held at the top left
   with a scroll of its own; the file in view is marked in it and kept in sight, and a press goes to a file at once. Old
   and new stand side by side from 780 px of diff (`SPLIT_FROM`), else in one column; a new or deleted file always takes the whole width in one column, never beside an empty half; a button picks one column anywhere

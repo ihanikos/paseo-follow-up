@@ -1,6 +1,6 @@
 434. **A PR's files show as a list or a tree, coloured by the worker** (`pr-files-tree-and-highlight`). The Pull
    requests pane's Files lists a PR's changed files as a list or a tree, the Display field `prs_files_view` (`list`
-   unless a read says `tree` or `all`, invariant 7; the pane's List / Tree / All switch and `set_display` write it, so an agent can
+   unless a read says `tree`, invariant 7, and All the view choice `prs_files` over it, invariant 1440; the pane's List / Tree / All switch and `set_display` write it, so an agent can
    too). The tree is one pure function (`fileTree`, `shared/file-tree.ts`): folders first, then files, by name; a chain
    of single-child folders is one row. A filter from `FILTER_FROM` files narrows both views alike (`filterFiles`) and
    opens the tree's folders that hold a match. A folder row carries no line totals; a file row is never silent about

@@ -33,7 +33,7 @@ import {
   issueStateWord, issueTone, limitLine, mergeWhenReadyShown, reviewerStateWord,
 } from "../shared/pr-inbox";
 import { fileTotals, type PrSubject } from "../shared/pr-subject";
-import { DEFAULT_FILES_VIEW, FILTER_FROM, fileTree, filesView, filterFiles, type FilesView, type TreeRow } from "../shared/file-tree";
+import { DEFAULT_FILES_VIEW, FILTER_FROM, fileTree, filesView, filesViewPatch, filterFiles, type FilesView, type TreeRow } from "../shared/file-tree";
 import { displayRpc, writeDisplay, type DisplayClient } from "../shared/display";
 import { displayValues, publishDisplay, subscribeDisplay } from "./display-store";
 import { QueryField } from "./home-chrome";
@@ -291,20 +291,20 @@ export function AnchorLine({ ctx, detail, active = "description", onJump, onHeig
 }
 
 /**
- * How the pane lists files (invariant 434): Display `prs_files_view`, live from the Display store, list until a read
- * says tree (unknown is the default, invariant 7). Setting it shows at once and saves to the host, so every device and
+ * How the pane lists files (invariant 434): Display's choice (`filesView`), live from the Display store, list until a read
+ * says otherwise (unknown is the default, invariant 7). Setting it shows at once and saves to the host, so every device and
  * an agent's display_settings read the same choice.
  */
 export function useFilesView(): [FilesView, (v: FilesView) => void] {
-  const stored = useSyncExternalStore(subscribeDisplay, () => filesView(displayValues()?.prs_files_view), () => DEFAULT_FILES_VIEW);
+  const stored = useSyncExternalStore(subscribeDisplay, () => filesView(displayValues()), () => DEFAULT_FILES_VIEW);
   const [mine, setMine] = useState<FilesView | null>(null);
   const read = useRpc(displayRpc.read); const write = useRpc(displayRpc.write);
   const toast = useToast();
   const set = (v: FilesView) => {
     setMine(v);
-    const now = displayValues(); if (now) publishDisplay({ ...now, prs_files_view: v });
+    const patch = filesViewPatch(v), now = displayValues(); if (now) publishDisplay({ ...now, ...patch(now) });
     const client: DisplayClient = { rpc: (contract, input) => (contract as unknown) === displayRpc.read ? read(input as never) : write(input as never) };
-    void writeDisplay(client, { prs_files_view: v }).then(ok => { if (!ok) toast.error("Couldn't save the files view. It resets when the pane reopens."); }).catch(e => toast.error(errorText(e)));
+    void writeDisplay(client, patch).then(ok => { if (!ok) toast.error("Couldn't save the files view. It resets when the pane reopens."); }).catch(e => toast.error(errorText(e)));
   };
   // A later push (another device, an agent's set_display) wins over this pane's own pick.
   useEffect(() => { setMine(null); }, [stored]);

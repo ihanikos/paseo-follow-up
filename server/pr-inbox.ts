@@ -1366,9 +1366,9 @@ export class PrInbox {
     }
     throw new Error(`${noun.site} didn't return ${path} for ${refOf(ref.repo, ref.number)}. Read the ${noun.short} again.`);
   }
-  /** Several files' patches for the All view (`also`), whole up to ALL_PATCH_LINES: the same kept pages, no read of their own. */
+  /** Several files' patches for the All view (`also`), whole up to ALL_PATCH_LINES: the same kept pages, no read of their own. One that can't be read says so and the rest come. */
   async severalPatches(key: string, paths: readonly string[]): Promise<PrPatch & { also: PrPatch[] }> {
-    const [first, ...also] = await Promise.all([...new Set(paths)].map(p => this.patch(key, p, ALL_PATCH_LINES)));
+    const [first, ...also] = await Promise.all([...new Set(paths)].map(path => this.patch(key, path, ALL_PATCH_LINES).catch((e: unknown): PrPatch => ({ key, path, patch: null, why: null, error: e instanceof Error ? e.message : String(e) }))));
     return { ...first!, also };
   }
   private githubRef(key: string) {

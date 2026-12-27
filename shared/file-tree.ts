@@ -1,13 +1,21 @@
 // The Pull requests pane's changed files as a tree or a list (invariant 434, `pr-files-tree-and-highlight`).
 import { compareText } from "./kept-intl";
 import type { PrFile } from "./pr-inbox";
+import { mergeViewChoices, viewChoice } from "./view-choices";
 
-/** How the pane lists a PR's changed files: one flat list (the default), folders that fold, or every diff under the last with the tree beside them (client/pr-files-all.tsx). Display `prs_files_view`. */
+/** How the pane lists a PR's changed files: one flat list (the default), folders that fold, or every diff under the last with the tree beside them (client/pr-files-all.tsx). */
 export const FILES_VIEWS = ["list", "tree", "all"] as const;
+/**
+ * What Display `prs_files_view` holds. 2.11 refuses the whole Display document over a value it doesn't know there, so a
+ * host still on it would take none of the developer's settings: All is the view choice `prs_files`, which it drops.
+ */
+export const SAVED_FILES_VIEWS = ["list", "tree"] as const;
 export type FilesView = typeof FILES_VIEWS[number];
 export const DEFAULT_FILES_VIEW: FilesView = "list";
 /** Unset or unreadable reads the list (invariant 7). */
-export const filesView = (v: unknown): FilesView => v === "tree" || v === "all" ? v : "list";
+export const filesView = (display: { prs_files_view?: unknown; view_choices?: unknown } | null | undefined): FilesView => viewChoice(display, "prs_files") ? "all" : display?.prs_files_view === "tree" ? "tree" : "list";
+/** What picking `v` writes into Display; All leaves the list or tree under it as it was. */
+export const filesViewPatch = (v: FilesView) => (display: Record<string, unknown>) => ({ ...(v === "all" ? {} : { prs_files_view: v }), view_choices: mergeViewChoices(display.view_choices, { prs_files: v === "all" ? v : null }) });
 /** The file filter shows from this many changed files: fewer read at a glance. */
 export const FILTER_FROM = 4;
 

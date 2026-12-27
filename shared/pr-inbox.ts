@@ -291,7 +291,9 @@ export const prPatchSchema = lazySchema(() => z.object({ key: z.string(), path: 
   // Invariant 434: the worker's highlighting, one entry per drawn line (`patchLines`): its runs (`k6_1f4`, the kinds
   // in shared/highlight.ts) and its changed range (`start,length`, else ""). Absent: an older worker, or a language
   // Follow-up doesn't read; the client draws the line plain.
-  marks: z.array(z.string()).optional(), changed: z.array(z.string()).optional() }));
+  marks: z.array(z.string()).optional(), changed: z.array(z.string()).optional(),
+  // Asked for with others (`also`) and couldn't be read: why, so the rest still come.
+  error: z.string().optional() }));
 /** `also`: the other files the All view asked for in the same read; an older worker leaves it out and is asked again. */
 export const prPatchesSchema = lazySchema(() => prPatchSchema.extend({ also: z.array(prPatchSchema).optional() }));
 /** Files one patch read may answer: what is near a tall screen. */

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chunkHeights, CHUNK_ROWS, diffRows, GAP_H, guessedHeight, inBand, LINE_H, wrappedLines } from "../shared/diff-rows";
 import { patchLines, PATCH_LINES } from "../shared/pr-inbox";
-import { filesView } from "../shared/file-tree";
+import { filesView, filesViewPatch } from "../shared/file-tree";
 import { filesAllFixture } from "../scripts/files-all-fixture.mjs";
 
 // The All view's rows and their heights (invariant `all-files-read-in-one-scroll`); invented code only.
@@ -56,8 +56,11 @@ test("chunks add up to their rows, and the band picks the ones it touches", () =
   assert.ok(guessedHeight(100, 0, "split") >= 100 * LINE_H + GAP_H);
 });
 
-test("prs_files_view takes all; anything else still reads the list (invariant 7)", () => {
-  assert.equal(filesView("all"), "all");
-  assert.equal(filesView("everything"), "list");
+test("All is its own saved choice; anything unknown still reads the list or tree (invariant 7)", () => {
+  assert.equal(filesView({ prs_files_view: "tree", view_choices: { prs_files: "all" } }), "all");
+  assert.equal(filesView({ prs_files_view: "tree", view_choices: { prs_files: "everything" } }), "tree");
+  const tree = { prs_files_view: "tree", view_choices: { prs_diff: "one" } };
+  assert.deepEqual(filesViewPatch("all")(tree), { view_choices: { prs_files: "all", prs_diff: "one" } }, "the tree under it stays");
+  assert.deepEqual(filesViewPatch("list")({ ...tree, ...filesViewPatch("all")(tree) }), { prs_files_view: "list", view_choices: { prs_diff: "one" } });
   assert.equal(patchLines(Array.from({ length: 900 }, () => "+x").join("\n")).length, PATCH_LINES, "the list's patch keeps its cut");
 });
