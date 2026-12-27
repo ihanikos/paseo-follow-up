@@ -78,7 +78,7 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   you, and says so in its `note` (`ARCHIVED_NEEDS_YOU_NOTE`).
 - **Briefs from closed agents** (`flagFate`, invariant `briefs-from-closed-agents`). Home decides at render, from facts
   it already holds, what a flag nobody may be waiting on does; nothing is stored or deleted, so `inbox_list` still lists
-  it. A flag **drops** when its workspace is archived (tracked `archived`) or gone from Paseo's workspace list (the row's
+  it, among its quiet rows. A flag **drops** when its workspace is archived (tracked `archived`) or gone from Paseo's workspace list (the row's
   `workspaceTitle` is null) and the agent isn't running, or when a closed agent's flag asks nothing: no brief that
   asks (no open brief, or kind `unknown`/`done`, or source `none`) and no question, and only `finished`, `pr_merged` or
   `pr_closed` reasons. A closed agent's real ask (action, decision, review, an error) with nothing new for 3 days
@@ -89,6 +89,9 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   row then carries. Live on 2026-11-22: 49 flagged rows; 19 drop (16 closed agents that asked nothing, 3 in archived
   or gone workspaces), 13 fold into Older, 17 stay. "Next" follows the same rule: Sign off & next, `/ok next` and the
   Command Center's Next needs-you (`nextAfter`) open only a row Home shows, never a dropped or Older one.
+- **Agents read Home's own list** (`agents-read-homes-own-list`, invariant 281.2). `inbox_list` builds Home and says where it
+  puts each flag: `flagged` is Needs you only, `group: "updates"` is news and `group: "older"` a closed agent's old ask, both also
+  counted (`updates`, `older`). `flagged_only` returns Needs you alone. Reading it marks nothing as read.
 - **Pure logic** is in `shared/inbox.ts`: the reducer, `REASONS` in urgency order (permission, error, paused, ci,
   review, reviewers, finished, pr_closed, pr_merged), snoozes (`next-event`, an ISO time, or `pr:<repo#n>`), finish flags, and
   undo. A registered PR that leaves OPEN (`prEndEvent`, shared by the worker and the invariants) flags `pr_merged`
