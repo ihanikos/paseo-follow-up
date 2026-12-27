@@ -1,13 +1,16 @@
 import { execFile } from "node:child_process";
-import { createHash, randomInt, timingSafeEqual } from "node:crypto";
-import { lstat, readFile, realpath, rm } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { createHash, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { lstat, readFile, realpath, rename, rm } from "node:fs/promises";
+import { dirname, join, resolve, sep } from "node:path";
 import { writeFileAtomic } from "./atomic-write";
 import { homeScreen } from "./slack-text";
 import { appKey, SlackSocket, type Envelope, type MayConnect, type SocketLike } from "./slack-socket";
-import { LineOwner } from "./line-owner";
+import { LineOwner, type Ownership } from "./line-owner";
+import type { PluginCallResult } from "./call-plugin/index";
+import { SLACK_PLUGIN, slackEditedSchema, slackFileSchema, slackPluginStatusSchema, slackSentSchema, type SlackDelivery, type SlackPluginStatus } from "../shared/slack-line";
 import { slackContent, type SlackContent } from "./slack-content";
-import { redactAll, SlackError, slackApi, worthRetry, SLACK_API, type SlackApi, type SlackAuth } from "./slack-api";
+import { redactAll, SlackError, slackApi, worthRetry, SLACK_API, type SlackApi, type SlackAuth, type SlackHistoryMessage } from "./slack-api";
 import { UnreadableVoice } from "./slack-voice";
 import { collect, PictureRefused } from "./line-images";
 import { TRANSPORT_OFF, type SlackPaste, type SlackStatus } from "../shared/channel";
@@ -36,6 +39,13 @@ import { appPages, cleanName, explainSlackError, readToken } from "../shared/sla
 export const APP_TOKEN_FILE = "app-token";
 export const BOT_TOKEN_FILE = "bot-token";
 const LINE_FILE = "line.json";
+/** This plugin in the record of who has the app. */
+const ME = "follow-up";
+/** Added to a token file's name once the Slack plugin has the app: nothing here finds it any more, an older version included. */
+const MOVED = ".moved";
+/** A file of a message the Slack plugin passed on: its id there, never an address. */
+const FILE_ID = /^[0-9a-f]{32}$/;
+const PLUGIN_NAME = "Slack for Paseo";
 const JOURNAL_FILE = "inbox.json";
 /** A send for a member who is no longer the line's: it never goes. */
 export class MemberChanged extends Error {
@@ -91,6 +101,10 @@ export type SlackChannelOptions = {
   secretsDirectory: string;
   /** Where the record of who has the app is (`plugin-data/slack-line`), the Slack plugin's too. Left out: always this line. */
   ownerDirectory?: string;
+  /** Asks the Slack plugin. Used only once the app was moved to it, or a record says it had it. */
+  call?: (rpc: string, input: unknown, timeoutMs: number) => Promise<PluginCallResult>;
+  /** Connected, with an owner record there: read back what came meanwhile. The first event waits until it returns. */
+  onGap?: () => Promise<void>;
   /** Whether this worker holds the lock (left out: yes). What is read before that isn't kept: the previous worker may still save. */
   mine?: () => boolean;
   base?: string;
@@ -174,10 +188,11 @@ export class SlackChannel {
   private readonly owner: LineOwner | null;
   constructor(private readonly o: SlackChannelOptions) {
     this.now = o.now ?? Date.now;
-    this.owner = o.ownerDirectory ? new LineOwner({ directory: o.ownerDirectory, me: "follow-up", now: this.now }) : null;
+    this.owner = o.ownerDirectory ? new LineOwner({ directory: o.ownerDirectory, me: ME, now: this.now }) : null;
     this.socket = new SlackSocket({
-      token: () => this.appToken(), may: () => this.may(), journalFile: join(o.directory, JOURNAL_FILE), log: o.log, now: this.now, open: o.open,
-      api: token => this.api(token), onEnvelope: envelope => this.handle(envelope), onHello: app => void this.hello(app), ...o.socket,
+      token: () => this.token(), may: () => this.may(), journalFile: join(o.directory, JOURNAL_FILE), log: o.log, now: this.now, open: o.open,
+      api: token => this.api(token), onEnvelope: envelope => this.handle(envelope), onHeld: () => this.putAside(),
+      onHello: (app, recorded) => { const said = this.hello(app); return recorded ? said.then(() => this.o.onGap?.()) : undefined; }, ...o.socket,
     });
   }
 
@@ -191,6 +206,151 @@ export class SlackChannel {
     return { ...await this.owner!.mayConnect(app, true), recorded: true };
   }
 
+  /** The app token to connect with. Keys put aside come back once the record gives the app to this line again. */
+  private async token(): Promise<string | null> {
+    const here = await this.appToken();
+    if (here || !this.owner) return here;
+    const { app } = await this.read();
+    if (!app || !await this.kept(APP_TOKEN_FILE + MOVED, APP_TOKEN_SHAPE) || !(await this.owner.mayConnect(app, false)).may) return null;
+    // Asked by the connection and by a status at once: whoever comes second finds them back already.
+    await this.locked(async () => { for (const f of [BOT_TOKEN_FILE, APP_TOKEN_FILE]) await rename(join(this.o.directory, f + MOVED), join(this.o.directory, f)).catch(error => { if (error?.code !== "ENOENT") throw error; }); });
+    return this.appToken();
+  }
+  /** Held, with nothing left to handle: once the app is settled elsewhere, its keys are put aside. */
+  private async putAside(): Promise<void> {
+    await this.locked(async () => {
+      const app = lineApp(await this.read(), await this.appToken()), o = app ? await this.owner!.read(app) : null;
+      if (o?.state !== "settled" || o.owner === ME) return;
+      // The app token first: without it nothing connects, whatever happens to the other one.
+      for (const f of [APP_TOKEN_FILE, BOT_TOKEN_FILE]) await rename(join(this.o.directory, f), join(this.o.directory, f + MOVED)).catch(error => { if (error?.code !== "ENOENT") throw error; });
+      this.pasted = {}; this.botRefused = null; this.undelivered = null;
+    });
+  }
+  /** The record already gives the app to this line, whatever its connection last saw. */
+  private async oursNow(): Promise<boolean> { const o = await this.ownership().catch(() => null); return !!o && (o.state === "settled" || o.state === "trial") && o.owner === ME; }
+  /** The Slack plugin has this line's app for good. Read only while there is no token here, so never on a line of its own. */
+  private async away(): Promise<boolean> {
+    if (!this.owner || await this.appToken()) return false;
+    const { app } = await this.read(), o = app ? await this.owner.read(app) : null;
+    return o?.state === "settled" && o.owner !== ME;
+  }
+  private async ask(rpc: string, input: Record<string, unknown>, timeoutMs: number): Promise<PluginCallResult> {
+    return this.o.call?.(rpc, { v: 1, ...input }, timeoutMs) ?? { status: "absent", reason: "not-installed" };
+  }
+  /** What the Slack plugin says of itself. "gone": it isn't there. "unknown": it runs without an answer or couldn't be asked, which is never "gone". */
+  private async plugin(): Promise<SlackPluginStatus | "gone" | "unknown"> {
+    const r = await this.ask("slack.status", {}, 4_000);
+    if (r.status !== "ok") return r.status === "absent" && r.reason === "not-installed" ? "gone" : "unknown";
+    const s = slackPluginStatusSchema.safeParse(r.value);
+    return s.success ? s.data : "unknown";
+  }
+  private async moved(l: Line): Promise<NonNullable<SlackStatus["moved"]>> {
+    const s = await this.plugin(), back = !!await this.kept(APP_TOKEN_FILE + MOVED, APP_TOKEN_SHAPE);
+    if (typeof s === "string") return { state: s, back };
+    return { state: !s.connected || s.app !== l.app ? "off" : s.chat === ME ? "on" : "other", back };
+  }
+
+  /** Why this line can't have `app` now, in words. Null: it can, and a record there is says so from here on. */
+  private async taken(app: string | null): Promise<{ problem: string; fix: string } | null> {
+    if (!this.owner || !app) return null;
+    const o = await this.owner.read(app);
+    if (o.state === "none" || (o.state === "settled" && o.owner === ME) || (await this.owner.mayConnect(app, true)).may) return null;
+    if (o.state !== "settled") return { problem: `This app is being moved to ${PLUGIN_NAME}.`, fix: "Try again in two minutes." };
+    const there = await this.plugin();
+    if (there === "unknown") return { problem: `${PLUGIN_NAME} didn't say whether it uses this app.`, fix: "Try again in a moment." };
+    if (there !== "gone" && there.connected && there.app === app) return { problem: `${PLUGIN_NAME} has this app.`, fix: "Move it back in its settings, or disconnect it there first." };
+    await this.owner.claim(app);
+    return null;
+  }
+
+  /** What the line has to give, for a move (server/slack-handover.ts); null while it has no app that works, or not any more. */
+  async holding(): Promise<{ app: string; team: { id: string; name: string }; bot: string; name: string | null; user: string | null; directory: string } | null> {
+    const l = await this.read(), token = await this.appToken(), app = lineApp(l, token);
+    if (!this.owner || !token || !await this.botToken() || !app || !l.team || !l.bot) return null;
+    if (l.app !== app) await this.hello(app); // the record and the keys put aside are found by it
+    return { app, team: l.team, bot: l.bot.userId, name: l.name, user: l.user, directory: this.o.directory };
+  }
+  async ownership(): Promise<Ownership> { const l = await this.read(), app = lineApp(l, await this.appToken()); return this.owner && app ? this.owner.read(app) : { state: "none" }; }
+  /** Closes the connection for good, then gives the app away until then. The line goes on, held, until that time is up. */
+  async give(to: string, ms: number): Promise<number> {
+    const { app } = (await this.holding())!;
+    await this.socket.stop();
+    try { return (await this.owner!.give(app, to, ms)).until; } finally { this.start(); }
+  }
+  /** While the app is tried here on its way back: it works, so it is this line's. */
+  async confirm(): Promise<void> {
+    const l = await this.read(), o = this.owner && l.app ? await this.owner.read(l.app) : null;
+    if (o?.state === "trial" && o.owner === ME) await this.owner!.confirm(l.app!);
+  }
+  /** Look at the record again now, unless the line is connected already. */
+  look(): void { this.start(); if (this.socket.status().state !== "connected") this.socket.wake(); }
+
+  /**
+   * What the Slack plugin passes on, as this line's own message or press. Only this line's app and member; anyone else only
+   * when the plugin itself says that is who chose this line (somebody new sent the code, or the app was never here).
+   */
+  async passedOn(d: SlackDelivery): Promise<{ message: SlackMessage } | { press: SlackPress }> {
+    if (!this.owner || (await this.owner.read(d.app)).state === "none") throw new Error("This app wasn't moved.");
+    const l = await this.read(), { user, team } = d.person;
+    const mine = l.app === d.app && l.team?.id === team;
+    if (!mine || l.user !== user) {
+      if (!mine && await this.appToken()) throw new Error("Follow-up has a Slack app of its own.");
+      const s = await this.plugin();
+      if (typeof s === "string" || s.app !== d.app || s.chat !== ME || s.person?.user !== user || s.person.team !== team || !MEMBER_ID.test(user) || !TEAM_ID.test(team)) throw new Error("These messages aren't for Follow-up.");
+      await this.locked(async () => {
+        const now = await this.read();
+        await this.save({ ...(mine ? now : { ...EMPTY, name: now.name, dropped: now.dropped, team: { id: team, name: now.team?.id === team ? now.team.name : "Slack" }, app: d.app, bot: { userId: "", key: appKey(d.app) } }), user, code: null });
+      });
+    }
+    if (d.kind === "press") return { press: { channel: "slack", key: d.id, dm: d.dm, ts: d.ts, user, value: d.value } };
+    const clip = d.clip?.sources[0] ? { id: d.clip.sources[0].at, url: d.clip.sources[0].at, size: d.clip.bytes, mimetype: d.clip.type, ...(d.clip.theirs ? { theirs: true as const } : {}) } : null;
+    return { message: { channel: "slack", key: `ts:${d.ts}`, dm: d.dm, ts: d.ts, threadTs: d.thread, user, text: d.text, at: d.at, forwards: d.forwards, undelivered: d.undelivered, cut: d.cut, pictures: d.pictures, clip } };
+  }
+
+  /** The Web API as far as the Slack plugin does it: this line's messages, sent and rewritten there. */
+  private via(l: Line): SlackApi {
+    const said = (r: PluginCallResult, what: string) => { if (r.status === "ok") return r.value; throw new SlackError(0, r.status === "absent" ? `${PLUGIN_NAME} isn't running.` : `${PLUGIN_NAME} didn't answer (${what}: ${r.reason}).`); };
+    const no = (r?: { code: string; words: string; retry: boolean }) => r?.retry ? new SlackError(0, r.words) : new SlackError(200, r?.code ?? "not_sent");
+    const none = async (): Promise<never> => { throw new SlackError(200, "not_available"); };
+    return {
+      postMessage: async a => {
+        const r = slackSentSchema.parse(said(await this.ask("slack.send", { key: `follow-up:${sha(a.key ?? randomUUID()).slice(0, 40)}`, person: `${l.team?.id}-${l.user}`, text: a.text.slice(0, 40_000), thread: a.thread_ts ?? null,
+          ...(a.blocks ? { blocks: a.blocks } : {}), ...(a.mrkdwn === false ? { plain: true } : {}) }, 25_000), "sending"));
+        if (!r.sent || !r.ts) throw no(r.refused);
+        return { channel: r.dm ?? a.channel, ts: r.ts };
+      },
+      update: async a => {
+        const r = slackEditedSchema.parse(said(await this.ask("slack.edit", { person: `${l.team?.id}-${l.user}`, ts: a.ts, text: a.text, ...(a.blocks ? { blocks: a.blocks } : {}) }, 25_000), "changing a message"));
+        if (r.edited) return { channel: a.channel, ts: a.ts };
+        // Sent from here, before the move.
+        const before = r.refused?.code === "not_ours" ? await this.kept(BOT_TOKEN_FILE + MOVED, BOT_TOKEN_SHAPE) : null;
+        if (before) return this.api(before).update(a);
+        throw no(r.refused);
+      },
+      authTest: none, connectionsOpen: none, history: none, replies: none,
+    };
+  }
+
+  /** A file of a passed-on message, from the copy the Slack plugin made on this computer. */
+  private async *fromPlugin(file: string, max: number, signal: AbortSignal | undefined, tooLarge: () => Error): AsyncGenerator<Uint8Array> {
+    for (;;) {
+      if (signal?.aborted) throw new Error("The download was stopped before it began.");
+      const r = await this.ask("slack.file", { file, max }, 28_000);
+      if (r.status !== "ok") throw new Error(`${PLUGIN_NAME} didn't hand the file over (${r.reason}).`);
+      const f = slackFileSchema.parse(r.value);
+      if (f.state === "loading") continue; // it answers after a while, so this is no busy loop
+      if (f.refused?.code === "too_large") throw tooLarge();
+      if (f.refused?.code === "missing_scope") throw new MissingFilesScope();
+      if (f.refused?.code === "no_access") throw new NoFileAccess();
+      if (f.state !== "ready" || !f.path) throw new Error(f.refused?.words ?? "It couldn't be fetched.");
+      const root = await realpath(join(dirname(this.o.ownerDirectory!), SLACK_PLUGIN)), path = await realpath(f.path);
+      if (!path.startsWith(root + sep)) throw new Error("That file isn't where the Slack plugin keeps them.");
+      let total = 0;
+      for await (const piece of createReadStream(path, { signal }) as AsyncIterable<Uint8Array>) { total += piece.length; if (total > max) throw tooLarge(); yield piece; }
+      return;
+    }
+  }
+
   /** The Web API for `token`. Only this module and the socket hold a token. */
   api(token: string): SlackApi { return slackApi({ token, base: this.o.base ?? process.env.FOLLOW_UP_SLACK_API ?? SLACK_API, fetch: this.o.fetch }); }
 
@@ -201,7 +361,8 @@ export class SlackChannel {
   async botToken(): Promise<string | null> { return this.kept(BOT_TOKEN_FILE, BOT_TOKEN_SHAPE); }
 
   /** The bot token's API as the rest of Follow-up gets it: what became of each new message is kept for the status. */
-  private sender(bot: string): SlackApi {
+  private async sender(bot: string | null): Promise<SlackApi> {
+    if (!bot) return this.via(await this.read());
     const api = this.api(bot);
     return { ...api, postMessage: async (args, signal) => {
       try {
@@ -222,18 +383,18 @@ export class SlackChannel {
    */
   async withApi<T>(fn: (api: SlackApi) => Promise<T>, member?: string | null): Promise<T | null> {
     const bot = await this.botToken();
-    if (!bot) return null;
-    const app = await this.appToken();
+    if (!bot && !await this.away()) return null;
+    const app = await this.appToken(), api = await this.sender(bot);
     try {
-      if (member === undefined) return await fn(this.sender(bot));
+      if (member === undefined) return await fn(api);
       // The request is dispatched (not awaited) under the lock: setUser waits for the dispatch, never for Slack.
       const sent = await this.locked(async () => {
         if ((await this.read()).user !== member) throw new MemberChanged();
-        return { request: fn(this.sender(bot)) };
+        return { request: fn(api) };
       });
       return await sent.request;
     } catch (error) {
-      if (error instanceof SlackError && error.unauthorized && bot === await this.botToken()) this.botRefused = error.code;
+      if (error instanceof SlackError && error.unauthorized && bot && bot === await this.botToken()) this.botRefused = error.code;
       if (error instanceof Error) { error.message = redactAll(error.message, [bot, app]); if (error.stack) error.stack = redactAll(error.stack, [bot, app]); throw error; }
       throw new Error(redactAll(String(error), [bot, app]));
     }
@@ -246,13 +407,15 @@ export class SlackChannel {
    */
   async *download(clip: SlackClip | Pick<SlackClip, "url" | "size">, max: number, signal?: AbortSignal, tooLarge = (): Error => new UnreadableVoice(`larger than ${Math.round(max / 1024 / 1024)} MB`)): AsyncGenerator<Uint8Array> {
     if (clip.size > max) throw tooLarge();
+    if (FILE_ID.test(clip.url)) return yield* this.fromPlugin(clip.url, max, signal, tooLarge);
     const url = new URL(clip.url);
     const apiHost = new URL(this.o.base ?? process.env.FOLLOW_UP_SLACK_API ?? SLACK_API).host;
     // The bot token goes only over HTTPS to Slack's file host. Plain HTTP only to the local fake (a loopback API base).
     const slackFile = (u: URL) => u.protocol === "https:" ? u.host === "files.slack.com"
       : u.protocol === "http:" && u.host === apiHost && LOOPBACK.test(u.hostname);
     if (!slackFile(url)) throw new NotSlackFile();
-    const bot = await this.botToken();
+    // A message from before a move keeps its address, and its key is only put aside.
+    const bot = await this.botToken() ?? await this.kept(BOT_TOKEN_FILE + MOVED, BOT_TOKEN_SHAPE);
     if (!bot) throw new Error("Slack isn't connected.");
     // Already over (its deadline passed, or the line stopped, while it waited its turn or the token was read): its event is gone.
     if (signal?.aborted) throw new Error("The download was stopped before it began.");
@@ -308,7 +471,7 @@ export class SlackChannel {
   }
 
   /** The connected app's key (the inbound state is per app), or null. */
-  async appKey(): Promise<string | null> { const t = await this.appToken(); return t ? appKey(t) : null; }
+  async appKey(): Promise<string | null> { const t = await this.appToken(); return t ? appKey(t) : await this.away() ? (await this.read()).bot!.key : null; }
 
   /** The one member and workspace the line answers, once both are set. */
   async developer(): Promise<{ user: string; team: string } | null> {
@@ -317,10 +480,14 @@ export class SlackChannel {
   }
 
   async status(): Promise<SlackStatus> {
+    await this.token(); // the app may be this line's again: its keys first, so it never reads as one that was never set up
     const l = await this.read();
     const app = await this.appToken(), bot = await this.botToken();
     const { held, ...transport } = this.socket.status();
-    const connected = !!app && !!bot && !!l.team && !held;
+    const moved: SlackStatus["moved"] | null = held && app && !await this.oursNow() ? { state: "moving", back: false } : await this.away() ? await this.moved(l) : null;
+    const own = !!app && !!bot && !!l.team;
+    // Couldn't ask the plugin: as it was, never "not connected".
+    const connected = own || moved?.state === "on" || moved?.state === "unknown";
     const refused = connected && transport.state === "unauthorized";
     const name = connected && !refused ? null : l.name ?? await (this.suggested ??= this.o.suggestName?.() ?? Promise.resolve(null)) ?? "";
     const appId = lineApp(l, app);
@@ -335,6 +502,7 @@ export class SlackChannel {
     const state = !open ? null : open.expiresAt <= this.now() || !this.shown ? "expired" : "open";
     const dm = connected ? await this.o.dm?.().catch(() => null) ?? null : null;
     return {
+      ...(moved ? { moved } : {}),
       connected, team: connected ? l.team : null, app: connected ? l.app : null, user: l.user,
       dmLink: connected ? slackDmLink(l.team?.id, l.app, dm) : null, homeScreen: connected ? homeScreen(slackChatLink(l.team?.id, dm)) : null, dmUrl: connected ? slackDmUrl(l.team?.id, appId) : null, dropped: l.dropped.count,
       aacVoice: aacVoice(connected ? this.o.ffmpeg?.() ?? null : null),
@@ -344,7 +512,7 @@ export class SlackChannel {
       answer: !connected ? null : this.undelivered ? { problem: `Slack didn't deliver the last answer (${this.undelivered}).`, fix: NOT_ITS_DM.has(this.undelivered) ? "Check that both tokens come from the same app." : null }
         : this.answerBy > this.now() ? "soon" : null,
       // The reason as the plain-words key Settings says (slackBackoffReason), or null: Slack's own words stay in lastError.
-      transport: connected ? { ...transport, reason: slackBackoffReason(transport.reason) } : { ...TRANSPORT_OFF, state: "off" },
+      transport: moved ? { ...TRANSPORT_OFF, state: moved.state === "moving" ? "backoff" : connected ? "connected" : "off" } : connected ? { ...transport, reason: slackBackoffReason(transport.reason) } : { ...TRANSPORT_OFF, state: "off" },
     };
   }
   /** Whether a pasted app token is the line's own app's: the kept token itself, or one that names the same app. */
@@ -373,6 +541,7 @@ export class SlackChannel {
     }
     if (auth && (!TEAM_ID.test(auth.team_id) || !auth.bot_id)) return no("not_allowed_token_type");
     if (auth?.scopes && BOT_SCOPES.some(s => !auth.scopes!.includes(s))) return no("missing_scope");
+    let not: { problem: string; fix: string } | null = null;
     const other = await this.locked(async (): Promise<SlackPaste["other"] | "disconnected"> => {
       if (since !== this.disconnects) return "disconnected";
       this.pasted = auth ? { ...this.pasted, bot: { token, auth } } : { ...this.pasted, app: { token, appId } };
@@ -387,6 +556,8 @@ export class SlackChannel {
       }
       const app = next.app?.token ?? (ownBot ? keptApp : null), bot = next.bot?.token ?? (ownApp ? keptBot : null);
       if (!app || !bot) return null;
+      const theirs = await this.taken(next.app?.appId ?? lineApp(l, keptApp));
+      if (theirs) { delete this.pasted[kind as "app" | "bot"]; not = theirs; return null; }
       const who = next.bot?.auth ?? { team: l.team!.name, team_id: l.team!.id, user_id: l.bot!.userId };
       // A new app token says nothing about the kept bot token: what Slack last said of it still stands.
       const still = next.bot ? null : { refused: this.botRefused, undelivered: this.undelivered };
@@ -395,6 +566,7 @@ export class SlackChannel {
       this.socket.wake();
       return foreign && otherApp(foreign);
     });
+    if (not) return { box: to, moved: to !== box, ok: false, retry: false, ...(not as { problem: string; fix: string }), other: null };
     if (other === "disconnected") return { box: to, moved: to !== box, ok: false, retry: false, problem: DISCONNECTED, fix: "Paste it again to connect.", other: null };
     return { box: to, moved: to !== box, ok: true, retry: false, problem: null, fix: null, other };
   }
@@ -412,6 +584,7 @@ export class SlackChannel {
     const same = l.team?.id === auth.team_id;
     await writeFileAtomic(join(this.o.directory, APP_TOKEN_FILE), app + "\n", { mode: 0o600, mkdir: true });
     await writeFileAtomic(join(this.o.directory, BOT_TOKEN_FILE), bot + "\n", { mode: 0o600, mkdir: true });
+    await this.dropAside();
     if (!same || l.bot?.key !== appKey(app)) await rm(join(this.o.directory, JOURNAL_FILE), { force: true });
     const member = user ?? (same ? l.user : null);
     const code = member ? null : this.newCode();
@@ -420,6 +593,8 @@ export class SlackChannel {
     this.shown = code?.code ?? null;
     this.pasted = {}; this.botRefused = null; this.undelivered = null; this.answerBy = 0;
   }
+
+  private async dropAside(): Promise<void> { for (const f of [APP_TOKEN_FILE, BOT_TOKEN_FILE]) await rm(join(this.o.directory, f + MOVED), { force: true }); }
 
   private newCode() {
     const code = Array.from({ length: CODE_LENGTH }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join("");
@@ -472,11 +647,22 @@ export class SlackChannel {
     try { await this.api(app).connectionsOpen(); } catch (error) { throw new Error(`Slack didn't accept the app-level token: ${redactAll(errorText(error), [app, bot])}. Make one under Basic Information, App-Level Tokens, with the connections:write scope.`); }
     await this.locked(async () => {
       if (since !== this.disconnects) throw new Error(DISCONNECTED);
+      const theirs = await this.taken(readToken(app).appId);
+      if (theirs) throw new Error(`${theirs.problem} ${theirs.fix}`);
       const l = await this.read();
       const kept = l.team?.id === auth.team_id && l.bot?.key === appKey(app) ? l.app : null;
       await this.keep(app, bot, auth, readToken(app).appId ?? kept, input.user);
     });
     this.socket.wake();
+    return this.status();
+  }
+
+  /** The app is the Slack plugin's, and that one is gone or doesn't use it: connect here again with the keys put aside. */
+  async connectAgain(): Promise<SlackStatus> {
+    if (!await this.away() || !await this.kept(APP_TOKEN_FILE + MOVED, APP_TOKEN_SHAPE)) throw new Error("Connect needs app_token_file and bot_token_file: the files request_secrets wrote for SLACK_APP_TOKEN and SLACK_BOT_TOKEN.");
+    const theirs = await this.taken((await this.read()).app);
+    if (theirs) throw new Error(`${theirs.problem} ${theirs.fix}`);
+    this.start(); this.socket.wake();
     return this.status();
   }
 
@@ -495,10 +681,14 @@ export class SlackChannel {
 
   /** Delete the kept tokens and the journal; the socket closes. The member is kept for a reconnect to the same workspace. */
   async disconnect(): Promise<SlackStatus> {
+    const o = this.owner && await this.appToken() ? await this.ownership() : null;
+    if (o?.state === "trial") throw new Error("Your Slack app is being moved right now. Try again in two minutes.");
+    if (await this.away() && ["on", "unknown"].includes((await this.moved(await this.read())).state)) throw new Error(`${PLUGIN_NAME} has your Slack app and passes your messages on here. Choose somebody else for them in its settings.`);
     this.disconnects++; // before the lock: a token still being checked is no longer wanted
     await this.locked(async () => {
       await rm(join(this.o.directory, APP_TOKEN_FILE), { force: true });
       await rm(join(this.o.directory, BOT_TOKEN_FILE), { force: true });
+      await this.dropAside();
       await rm(join(this.o.directory, JOURNAL_FILE), { force: true });
       const l = await this.read();
       await this.save({ ...EMPTY, name: l.name, user: l.user, team: l.team, dropped: l.dropped });
@@ -513,16 +703,24 @@ export class SlackChannel {
     return redactAll(text, [await this.appToken(), await this.botToken()]);
   }
 
+  /** Whether these words are the open one-time code, or the one that set the member: read back, that is never a message. */
+  private async isCode(code: string): Promise<boolean> { const { used, code: open } = await this.read(); return [used?.hash, open?.hash].some(h => !!h && sameHash(sha(code), h)); }
+
   private async hello(app: string | null): Promise<void> {
     if (!app || !APP_ID.test(app)) return;
     await this.locked(async () => { const l = await this.read(); if (l.app !== app) await this.save({ ...l, app }); }).catch(() => undefined);
+  }
+
+  /** A message from the DM's history, by the same rules as one that arrives. */
+  readBack(m: SlackHistoryMessage, dm: string): Promise<void> {
+    return this.read().then(l => this.handle({ type: "events_api", payload: { team_id: l.team?.id, event_id: `ts:${m.ts}`, event: { ...m, type: "message", channel: dm, channel_type: "im" } } }, true));
   }
 
   /**
    * One envelope from the socket's journal: the developer's DM or press goes on; everything else is counted and
    * dropped with no reply (the one-user rule). A throw leaves the envelope in the journal for another try.
    */
-  async handle(envelope: Envelope): Promise<void> {
+  async handle(envelope: Envelope, readBack = false): Promise<void> {
     const l = await this.read();
     const line = { user: l.user, team: l.team?.id ?? null };
     const p = envelope.payload ?? {};
@@ -535,8 +733,9 @@ export class SlackChannel {
       const sender = { user: e.user, team: e.team ?? p.team_id, im: e.channel_type === "im", bot: !!e.bot_id || e.subtype === "bot_message" };
       // The one-time code: a DM from a real member of the bot's own workspace (never an app's message, never someone from another workspace in a shared channel).
       const code = edit || !sender.im || sender.bot || e.app_id || e.bot_profile ? null : codeIn(e.text);
+      if (code && readBack && await this.isCode(code)) return;
       const home = line.team && [p.team_id, e.team, e.user_team, e.source_team].every(t => t === undefined || t === null || t === line.team) && !!(e.team ?? p.team_id);
-      if (code && home && typeof e.user === "string" && MEMBER_ID.test(e.user) && e.user !== "USLACKBOT") {
+      if (code && !readBack && home && typeof e.user === "string" && MEMBER_ID.test(e.user) && e.user !== "USLACKBOT") {
         const said = await this.tryCode(code, e.user);
         if (said === "member") return this.o.onPaired?.({ dm: String(e.channel), ts: String(e.ts), user: e.user });
         if (said === "wrong") return this.drop();

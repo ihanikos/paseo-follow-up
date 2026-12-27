@@ -206,6 +206,8 @@ test("pr-scale: prRefs and browserBatches", () => {
  * until someone decides which it is (invariant pr-scale-lists-batch-not-throw).
  */
 const FIXED_CAPS: Record<string, string> = {
+  "shared/slack-line.ts:seen:2000": "the last messages of one chat, not a workspace's: both sides keep and send 1,000 at most, plus the few still in the journal",
+  "shared/slack-line.ts:threads:50": "the newest 50 threads of one chat; the sender cuts to 50",
   "shared/archive-verdicts.ts:evidence:200": "one verdict's evidence lines in the reviewer's verdicts.json (at most EVIDENCE_MAX are kept): a file read once a run, it doesn't grow with a workspace",
   "shared/secret-requests.ts:secrets:SECRETS_PER_ASK": "one request_secrets call's secrets (at most 8): what the agent asks at once, not a list that grows with a workspace",
   "shared/secret-requests.ts:requests:500": "secret-requests.json: at most 300 open (MAX_OPEN, a new ask past it is refused) plus the newest 200 settled (KEEP_SETTLED)",

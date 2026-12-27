@@ -77,6 +77,7 @@ import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { activityPage, agentView, boundHistory } from "./shared/history";
 import * as rpc from "./shared/contracts";
+import { slackHandoverRpc, slackInRpc, SLACK_PLUGIN } from "./shared/slack-line";
 import { agentOpenWork, agentOpenWorkRpc, turnsGoOut } from "./shared/agent-open-work";
 import { LogRing } from "./server/report-issue/diagnostics";
 import { followUpReporter } from "./server/report-issue-adapter";
@@ -2613,6 +2614,8 @@ export default function contribute(host: PluginServerContext) {
     ffmpeg: () => slackFfmpegReady(), suggestName: gitFirstName,
     onPaired: async m => (await slackInbound()).greet(m),
     dm: async () => await slackInboundKept?.dm() ?? null, // a status read never builds the inbound part
+    call: (method, input, timeoutMs) => callPlugin(SLACK_PLUGIN, method, input, { timeoutMs }),
+    onGap: async () => (await slackHandover()).connected(),
   }));
   // Voice clips (docs/channels.md#slack-voice): ffmpeg for AAC, checked on first need and kept; a decoder pool of the line's own.
   let slackFfmpegMade: Promise<import("./server/slack-voice").Ffmpeg> | null = null;
@@ -2766,6 +2769,12 @@ export default function contribute(host: PluginServerContext) {
     }
     return went.includes("refused") ? "refused" : went.includes("sent") ? "sent" : "nothing"; // one of them that did go isn't put twice: `put` turns it down
   };
+  // The app can move to the Slack plugin and back (docs/channels.md#slack-moved): loaded only once the plugin asks, or is there.
+  let slackHandoverKept: import("./server/slack-handover").SlackHandover | null = null;
+  const slackHandover = async (): Promise<import("./server/slack-handover").SlackHandover> => {
+    const { SlackHandover } = await import("./server/slack-handover"), line = slackBuilt();
+    return slackHandoverKept ??= new SlackHandover({ line, inbound: slackInbound, call: (plugin, method, input, timeoutMs) => callPlugin(plugin, method, input, { timeoutMs }), log: telegramLog });
+  };
   /** Start or stop the line to match its switch: at start (once this worker is the one) and on every switch change. */
   let slackSyncing: Promise<void> = Promise.resolve();
   const slackSync = () => slackSyncing = slackSyncing.then(async () => {
@@ -2776,9 +2785,11 @@ export default function contribute(host: PluginServerContext) {
       if (existsSync(slackInboundFile)) void slackInbound().catch(() => undefined); // turned off meanwhile: it never started
       if (existsSync(slackDecisionsFile)) void slackDecisions();
       void slackRelayChanged().catch(error => telegramLog(`slack: an answer couldn't go back: ${String((error as Error)?.message ?? error).slice(0, 200)}`)); // work left from before
+      if (existsSync(join(dirname(directory), SLACK_PLUGIN))) void slackHandover().then(h => h.offer()).catch(() => undefined);
     } else if (slackKept) {
       // Off: everything the line built stops and is forgotten (a pending build never starts, the relay's timer ends).
       slackGeneration++;
+      slackHandoverKept?.stop(); slackHandoverKept = null;
       slackInboundKept?.stop(); slackInboundKept = null; slackInboundMade = null;
       slackRelayKept?.stop(); slackRelayKept = null; slackRelayMade = null;
       const line = slackKept; slackKept = null; slackMade = null;
@@ -2791,11 +2802,14 @@ export default function contribute(host: PluginServerContext) {
     if (!await gate("slack:run")) throw new Error(featureOffMessage("slack"));
     return (await slackChannel());
   };
+  // The Slack plugin's calls. With the line off there is nothing to move, and nothing of it is loaded.
+  handle(slackHandoverRpc, async input => { await requireReady(); if (await gate("slack:run")) { await slackOn(); return (await slackHandover()).answer(input); } return { has: false, app: null, team: null, given: null }; });
+  handle(slackInRpc, async input => { await requireReady(); await slackOn(); return (await slackHandover()).passedOn(input); });
   handle(rpc.slackStatusRpc, async () => (await slackOn()).status());
   handle(rpc.slackActRpc, async ({ action, app_token_file, bot_token_file, user, name }) => {
     await requireReady(); const line = await slackOn();
     if (action === "connect") {
-      if (!app_token_file || !bot_token_file) throw new Error("Connect needs app_token_file and bot_token_file: the files request_secrets wrote for SLACK_APP_TOKEN and SLACK_BOT_TOKEN.");
+      if (!app_token_file || !bot_token_file) return line.connectAgain(); // only once the app was moved; else it says what connect needs
       await lineGoesHere(line);
       const status = await line.connect({ app_token_file, bot_token_file, ...(user ? { user } : {}) });
       line.start();
@@ -5539,7 +5553,7 @@ export default function contribute(host: PluginServerContext) {
     gateway.directory.onAgentsChanged = () => {};
     gateway.directory.onWorkspacesRead = () => {}; workspaceStates.stop();
     clearInterval(reviewTimer); archiveReview.stop();
-    stopped = true; signInMade?.stop(); wait.close(); updater.stop(); pluginMove.stop(); governor.stop(); if (timer) clearTimeout(timer); if (aboutTimer) clearTimeout(aboutTimer); if (linkedTimer) clearTimeout(linkedTimer); if (titleTimer) clearTimeout(titleTimer); if (reportTimer) clearTimeout(reportTimer); aiJobs.stop(); inboundKept?.stop(); relayKept?.stop(); answersKept?.stop(); bundleKept?.stop(); owedKept?.stop(); void telegram.stop(); void slackKept?.stop(); slackInboundKept?.stop(); slackRelayKept?.stop(); slackVoicePool?.close(); voicePoolKept?.close(); dispatcher.stop(); ranker = null; if (inboxTimer) clearTimeout(inboxTimer); inbox.stop(); fullConversations.stop(); queue.stop(); rpcTiming.stop(); if (hookTimer) clearInterval(hookTimer); clearInterval(ghCommandsTimer); if (dueTimer) clearInterval(dueTimer); if (prsWarmTimer) clearTimeout(prsWarmTimer); memoryWatch?.stop(); displayOff?.(); usageWatch?.close(); removers.forEach(remove => remove());
+    stopped = true; signInMade?.stop(); wait.close(); updater.stop(); pluginMove.stop(); governor.stop(); if (timer) clearTimeout(timer); if (aboutTimer) clearTimeout(aboutTimer); if (linkedTimer) clearTimeout(linkedTimer); if (titleTimer) clearTimeout(titleTimer); if (reportTimer) clearTimeout(reportTimer); aiJobs.stop(); inboundKept?.stop(); relayKept?.stop(); answersKept?.stop(); bundleKept?.stop(); owedKept?.stop(); void telegram.stop(); void slackKept?.stop(); slackHandoverKept?.stop(); slackInboundKept?.stop(); slackRelayKept?.stop(); slackVoicePool?.close(); voicePoolKept?.close(); dispatcher.stop(); ranker = null; if (inboxTimer) clearTimeout(inboxTimer); inbox.stop(); fullConversations.stop(); queue.stop(); rpcTiming.stop(); if (hookTimer) clearInterval(hookTimer); clearInterval(ghCommandsTimer); if (dueTimer) clearInterval(dueTimer); if (prsWarmTimer) clearTimeout(prsWarmTimer); memoryWatch?.stop(); displayOff?.(); usageWatch?.close(); removers.forEach(remove => remove());
     // One deadline for every wait (worker-stop-never-waits-on-a-stuck-pass, server/teardown.ts): start-up and the work
     // in flight may be stuck on a daemon or CLI that never answers. Work that ends inside the deadline is saved; what
     // outlives it can't write, because the store closes before the lock is released. Nothing is awaited before

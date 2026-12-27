@@ -51,7 +51,8 @@ const undelivered = (s: SlackStatus) => typeof s.answer === "object" ? s.answer 
 
 /** The status line's words: one state, from the line's own status (never a token). */
 export function slackStatusLine(s: SlackStatus | null | undefined, tr: Tr): string {
-  if (!s || !s.connected) return tr("slack.status.off");
+  if (!s || !s.connected && !s.moved) return tr("slack.status.off");
+  if (s.moved) return tr(`slack.moved.line.${s.moved.state}`);
   const team = s.team?.name ?? "Slack";
   if (s.transport.state === "unauthorized" || s.tokens.why) return tr("slack.status.unauthorized");
   if (s.transport.state === "connected") return s.user && !undelivered(s) ? tr("slack.done", { team }) : tr("slack.status.connected", { team });
@@ -86,8 +87,9 @@ function SlackCard({ theme, compact, place, host, lead, reads }: { theme: Theme;
     queryFn: () => read({}),
     refetchInterval: q => {
       const s = q.state.data as SlackStatus | undefined;
-      if (!s?.connected) return false;
+      if (!s?.connected) return s?.moved ? POLL_MS : false;
       if (s.code?.state === "open" || s.answer === "soon" || (!s.transport.failures && s.transport.state !== "connected" && s.transport.state !== "unauthorized")) return SOON_MS;
+      if (s.moved) return POLL_MS;
       return s.transport.state === "backoff" || s.aacVoice === null ? POLL_MS : false;
     },
   });
@@ -113,26 +115,28 @@ function SlackCard({ theme, compact, place, host, lead, reads }: { theme: Theme;
   if (lead && !on) return null;
   const name = tr("slack.section"), offline = !!host && !host.rpc;
   // Under Add until it answers someone, or its messages are read: the steps never move away while they are followed.
-  const works = !!lead || !!reads?.on || !!s?.connected && (!!s.user || refused);
+  const moved = s?.moved ?? null, stuck = !!moved && ["off", "gone"].includes(moved.state), elsewhere = !!moved && ["other", "unknown"].includes(moved.state);
+  const works = !!lead || !!reads?.on || !!moved || !!s?.connected && (!!s.user || refused);
   // Before its first read, or its switch's, it is in neither, so it never stands under Add and then moves away from under a press.
   if (works !== (place === "connected") || !works && !offline && (on || feature.unread) && status.isPending && why === null) return null;
   const id = lead ? `brief.slack:${host!.hostId}` : "brief.slack";
   const failed = on && !offline && why !== null;
   // Connected and answering nobody yet: one step is left, so never a green dot.
   const unfinished = place === "add" && on && !!s?.connected;
-  const said = [on && s?.connected ? slackStatusLine(s, tr) : null, unfinished && s.transport.state === "connected" && tr("settings.connections.oneStepLeft"), reads?.line].filter(Boolean).join(" · ");
-  const spinning = !!s?.connected && !refused && !s.transport.failures && s.transport.state !== "connected";
+  const said = [on && (s?.connected || moved) ? slackStatusLine(s, tr) : null, unfinished && s.transport.state === "connected" && tr("settings.connections.oneStepLeft"), reads?.line].filter(Boolean).join(" · ");
+  const spinning = !!s?.connected && moved?.state !== "unknown" && !refused && !s.transport.failures && s.transport.state !== "connected";
   // With messages to read there too, the row opens on its two choices and turns neither on.
   const setUp = () => { openFold(id); if (!on && !reads) feature.set(true); };
   return <OpenRow theme={theme} compact={compact} id={id} testID="slack-row" title={lead ? tr("telegram.host.title", { app: name, host: host!.label }) : name}
     mark={<Icon icon={BRAND_ICONS.slack} size={15} color={c.foreground} />} line={offline ? tr("telegram.host.offline", { app: name, host: host!.label }) : failed ? tr("slack.readFailed", { why: why! }) : said || tr("settings.connections.slackGives")}
-    tone={offline || failed ? "warn" : !said ? null : refused || reads?.bad || lost || s?.transport.failures ? "warn" : spinning || unfinished ? null : "ok"}
+    tone={offline || failed ? "warn" : !said ? null : refused || reads?.bad || lost || stuck || s?.transport.failures ? "warn" : spinning || unfinished || elsewhere ? null : "ok"}
     controls={failed ? <Button theme={theme} compact={compact} title={tr("telegram.setup.retry")} loading={status.isFetching} onPress={() => void status.refetch()} testID="slack-retry" /> : spinning && <Spinner color={c.foregroundMuted} size={14} label={slackStatusLine(s, tr)} />}
     opener={place === "add" && !offline && !failed && <Button theme={theme} compact={compact} title={tr("telegram.startAction")} accessibilityLabel={`${tr("telegram.startAction")}: ${name}`} loading={feature.busy} onPress={setUp} testID="slack-set-up" />}>
     {host && !lead && !offline && <SubBody theme={theme} compact={compact}><LineOn kit={kit} host={host} app={name} /></SubBody>}
     {!offline && <FeatureSwitch id="slack" host={host} label={tr("settings.connections.slackLine")} look={{ theme, compact }} />}
     {on && !offline && <>
-      {s && !s.connected && !lead && <View testID="slack-steps">
+      {moved && <Moved kit={kit} moved={moved} dm={s!.dmUrl} busy={change.isPending} again={() => change.mutate({ action: "connect" })} />}
+      {s && !s.connected && !moved && !lead && <View testID="slack-steps">
         <Step kit={kit} n={1} title={tr(started ? "slack.setup.created" : "slack.setup.title")} hint={started ? null : tr("slack.setup.createHint")} state={started ? "done" : "now"}>
           {!started && s.setup && <CreateApp kit={kit} setup={s.setup} act={act} />}
           {(started || asked) && <AppIcon kit={kit} pages={s.tokens.pages} />}
@@ -140,7 +144,7 @@ function SlackCard({ theme, compact, place, host, lead, reads }: { theme: Theme;
         <Step kit={kit} n={2} title={tr("slack.setup.tokens")} hint={tr("slack.setup.tokensHint")} state="now">{tokens}</Step>
         <Step kit={kit} n={3} title={tr("slack.setup.you")} hint={tr("slack.setup.youLater")} state="later" />
       </View>}
-      {s?.connected && <View testID="slack-connected">
+      {s?.connected && !moved && <View testID="slack-connected">
         {lead && <Elsewhere kit={kit} lead={lead} host={host!} line={SLACK} app={name} busy={change.isPending} disconnect={() => change.mutate({ action: "disconnect" })} />}
         {lost && <SubBody theme={theme} compact={compact} testID="slack-undelivered">
           <Text accessibilityRole="alert" style={[t.meta, { color: readable(c.statusWarning, c) }]}>{lost.problem}{lost.fix ? ` ${lost.fix}` : ""}</Text>
@@ -203,6 +207,17 @@ export function Elsewhere({ kit: { theme, compact, t, tr }, lead, host, line, ap
   return <SubBody theme={theme} compact={compact} testID="line-elsewhere">
     <Text style={t.meta}>{tr(there ? "telegram.host.moved" : "telegram.host.move", { app, host: lead.label })}</Text>
     {there && <View style={{ flexDirection: "row" }}><Button theme={theme} compact={compact} title={tr("telegram.host.disconnect", { host: host.label })} loading={busy} onPress={disconnect} testID="line-disconnect-there" /></View>}
+  </SubBody>;
+}
+/** The app is the Slack plugin's (docs/channels.md#slack-moved): what that means for the messages, and the way back when it is gone. */
+function Moved({ kit: { theme, compact, t, tr }, moved, dm, busy, again }: { kit: Kit; moved: NonNullable<SlackStatus["moved"]>; dm: string | null; busy: boolean; again: () => void }) {
+  const back = moved.back && (moved.state === "off" || moved.state === "gone");
+  return <SubBody theme={theme} compact={compact} testID="slack-moved">
+    <Text style={t.meta}>{tr(`slack.moved.hint.${moved.state}`)}</Text>
+    {(back || dm && moved.state === "on") && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+      {back ? <Button theme={theme} compact={compact} title={tr("slack.moved.again")} loading={busy} onPress={again} testID="slack-connect-again" />
+        : <Button theme={theme} compact={compact} icon="ExternalLink" title={tr("slack.openDm")} onPress={() => openLinkQuietly(dm!)} testID="slack-open-dm" />}
+    </View>}
   </SubBody>;
 }
 const mono = (color: string) => ({ fontFamily: "monospace", fontSize: 12, lineHeight: 16, color }) as const;

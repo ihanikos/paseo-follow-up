@@ -138,6 +138,7 @@ export const slackStatusSchema = lazySchema(() => z.object({
   /** AAC clips (Slack's phone apps) need ffmpeg on the host: "ready", "needs-ffmpeg", or null before it was checked. */
   aacVoice: z.enum(["ready", "needs-ffmpeg"]).nullable().optional(),
   dmUrl: z.string().nullable(),
+  moved: z.object({ state: z.enum(["moving", "on", "other", "off", "gone", "unknown"]), back: z.boolean() }).optional(),
   setup: z.object({ name: z.string(), manifest: z.string(), link: z.string() }).nullable(),
   tokens: z.object({ app: z.enum(SLACK_BOX), bot: z.enum(SLACK_BOX), why: z.object({ problem: z.string(), fix: z.string() }).nullable(),
     pages: z.object({ appLevelTokens: z.string(), oauth: z.string(), install: z.string(), appHome: z.string() }) }),
@@ -160,6 +161,11 @@ export type SlackStatus = {
   aacVoice?: "ready" | "needs-ffmpeg" | null;
   /** The DM as a web link (opens in the browser or the Slack app). */
   dmUrl: string | null;
+  /**
+   * Only once the app is moved to the Slack plugin (docs/channels.md#slack-moved). `moving`: for two minutes at most. `on`: it passes the messages on here. `other`:
+   * somebody else gets them. `off`: it doesn't use the app. `gone`: it isn't there. `back`: the keys to connect here are kept.
+   */
+  moved?: { state: "moving" | "on" | "other" | "off" | "gone" | "unknown"; back: boolean };
   setup: { name: string; manifest: string; link: string } | null;
   /** The two boxes: whether each token is there, and why Slack refused one, in plain words; never a token. */
   tokens: { app: SlackBox; bot: SlackBox; why: { problem: string; fix: string } | null; pages: { appLevelTokens: string; oauth: string; install: string; appHome: string } };

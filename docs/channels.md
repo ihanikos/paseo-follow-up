@@ -562,6 +562,34 @@ other. The app can move to the Slack plugin (`paseo-slack`), so both read one sm
   creates it instead and connects again, also when the new one was removed or crashed.
 - **A record that can't be read connects nobody.** The status says so, and it is read again with backoff.
 
+### Slack: moved
+
+Slack for Paseo (`paseo-slack`, id `slack`) can hold the app instead, for Follow-up and other plugins. Its page moves the app
+there and back (invariant 1424, `slack-app-moves-whole`); without that plugin nothing here is loaded, asked or written.
+`shared/slack-line.ts` has the messages both sides send, `server/slack-handover.ts` (`SlackHandover`) this side of it.
+
+- **There.** The plugin asks `follow.slack-handover` to `give`: the connection closes, the record names the plugin for the
+  time it asked for, and the answer says which app, member and DM, where the tokens are, and which messages are handled
+  (each by its `ts`; one that is saved and not yet delivered counts, and is delivered from here). Asked again during the
+  same move, the answer is the same. It is given to the plugin `slack` only. Once the plugin confirmed the record and
+  nothing waits in the journal, the two tokens are renamed `*.moved`: kept for the way back, never connected with.
+- **A move that isn't confirmed** ends by itself (above) and the line connects with its own tokens.
+- **Then the plugin passes messages and presses on** to `follow.slack-in`, which answers once they are saved. They go the
+  way every DM goes. Only the line's own app and member count; another member only when the plugin itself says they chose
+  Follow-up (they sent the code there). The same message twice, by any way, is handled once (`stamps`).
+- **Answers go out through the plugin** (`slack.send`, `slack.edit`, `SlackChannel.via`), with one key for every try, so a
+  try whose answer got lost is never posted twice. A message sent before the move is still changed with the kept bot
+  token. A picture or voice clip is read from the copy the plugin made (`slack.file`), only inside its own folder.
+- **Back.** The plugin gives the record back and tells what it handled (`take`). The line connects, reads back and only
+  then confirms, so a way back that fails leaves the app with the plugin.
+- **Reading back** (`server/slack-read-back.ts`): after each connect with a record there, the DM and the newest 20 threads
+  are read from the last handled message, at most a day. A message that has the app's answer, the one-time code and what
+  the plugin still passes on stay out. Where to read from is saved before anything new is handled, so a restart goes on.
+- **What the card says** (`moved` in `slack_status`): moving, connected through the plugin, somebody else gets the
+  messages, the plugin isn't connected, isn't running, or didn't answer. A plugin that couldn't be asked is never called
+  gone. When it is gone or doesn't use the app, **Connect here again** (`slack_act` `connect` without files) takes the app
+  back with the kept tokens; while it uses the app, that and pasting the tokens again are refused with why.
+
 ### The tokens
 
 The worker takes them two ways and checks them the same: the bot token with `auth.test` (which names the workspace and
@@ -799,6 +827,6 @@ waits while it transcribes). The clip goes to text through the same dictation en
 ### Tests
 
 `tests/support/fake-slack.ts` is a local fake of Slack on 127.0.0.1: `auth.test`, `apps.connections.open`,
-`chat.postMessage` and `chat.update`, and a Socket Mode WebSocket (a minimal RFC 6455 server, no dependency) that
+`chat.postMessage`, `chat.update`, `conversations.history` and `conversations.replies`, and a Socket Mode WebSocket (a minimal RFC 6455 server, no dependency) that
 says hello, sends envelopes, records acks and can ask for a refresh, drop the socket, withhold hello or revoke the
 tokens. Tests and CI never call the real Slack; every id, name and token in them is invented.

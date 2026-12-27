@@ -44,7 +44,9 @@ export type SocketOptions = {
   /** One envelope; done once it returns. A throw leaves it pending for another try. */
   onEnvelope: (envelope: Envelope) => Promise<void>;
   /** Slack's hello: the app id it carries (the "open this DM" link needs it). */
-  onHello?: (appId: string | null) => void;
+  onHello?: (appId: string | null, recorded: boolean) => unknown;
+  /** Held, and everything taken before is handled: called again on every look. */
+  onHeld?: () => Promise<void>;
   journalFile: string;
   api?: (token: string) => SlackApi;
   open?: (url: string) => SocketLike;
@@ -60,6 +62,8 @@ export const MAX_TRIES = 5;
 export const STOP_WAIT_MS = 2_000;
 export const DONE_KEPT = 1000;
 export const HELLO_MS = 15_000;
+/** While another plugin has the app and something taken before is still being handled here. */
+const HELD_LOOK_MS = 1_000;
 
 type Entry = { key: string; envelope: Envelope; tries: number; state: "pending" | "failed"; at: number; error?: string };
 type Journal = { version: 1; app: string; entries: Entry[]; done: string[] };
@@ -108,6 +112,9 @@ export class SlackSocket {
     const entries = this.journal?.entries ?? [];
     return { pending: entries.filter(e => e.state === "pending").length, failed: entries.filter(e => e.state === "failed").length };
   }
+
+  /** What is saved and not handled yet. */
+  waiting(): Envelope[] { return (this.journal?.entries ?? []).filter(e => e.state === "pending").map(e => e.envelope); }
 
   start(): void {
     if (this.running) return;
@@ -165,7 +172,11 @@ export class SlackSocket {
       if (this.woken) { lastToken = null; continue; }
       if (!may.may) {
         this.status_ = { ...TRANSPORT_OFF, state: "off", held: true };
-        await this.idle(may.again === null ? undefined : this.until(may.again));
+        const left = this.journal?.entries.some(e => e.state === "pending");
+        if (!left) await this.o.onHeld?.().catch(error => { this.o.log?.(`slack: ${String((error as Error)?.message ?? error).slice(0, 200)}`); });
+        if (this.woken) { lastToken = null; continue; }
+        const again = may.again === null ? null : this.until(may.again);
+        await this.idle(left ? Math.min(again ?? HELD_LOOK_MS, HELD_LOOK_MS) : again ?? undefined);
         continue;
       }
       if (this.status_.held) this.status_ = { ...TRANSPORT_OFF, state: "backoff" };
@@ -243,7 +254,9 @@ export class SlackSocket {
         if (m.type === "hello") {
           hello = true; clearTimeout(helloTimer);
           this.status_ = { state: "connected", failures: 0, lastError: null, lastOkAt: (this.o.now ?? Date.now)(), retryInMs: null };
-          this.o.onHello?.(typeof m.connection_info?.app_id === "string" ? m.connection_info.app_id : null);
+          const said = this.o.onHello?.(typeof m.connection_info?.app_id === "string" ? m.connection_info.app_id : null, may.recorded);
+          // What it writes down about a gap has to be there before the first event after it is handled.
+          if (may.recorded && said) this.taking = this.taking.then(async () => { await said; }).catch(() => undefined);
           return;
         }
         if (m.type === "disconnect") { refresh = true; try { socket.close(1000); } catch { /* closed */ } return; }

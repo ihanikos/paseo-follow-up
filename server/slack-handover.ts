@@ -1,0 +1,112 @@
+import { backoffMs } from "../shared/channel";
+import { SLACK_PLUGIN, type SlackDelivery, type SlackHandoverAnswer, type SlackHandoverInput } from "../shared/slack-line";
+import type { PluginCallResult } from "./call-plugin/index";
+import type { SlackChannel } from "./slack";
+import type { SlackInbound } from "./slack-inbound";
+import { readBack } from "./slack-read-back";
+import { isTs } from "./slack-ts";
+
+/**
+ * The line's side of a move to the Slack plugin and back (docs/channels.md#slack-moved). The plugin asks; this closes the
+ * connection, writes the record, and answers with what the plugin needs to go on. Everything after that is the record's:
+ * a move the plugin never confirmed ends by itself, and this line connects again.
+ */
+export const SLACK_IN = "follow.slack-in", CHAT_LABEL = "Follow-up's Assistant";
+const NOTHING: SlackHandoverAnswer = { has: false, app: null, team: null, given: null };
+
+export type SlackHandoverOptions = {
+  line: SlackChannel; inbound: () => Promise<SlackInbound>;
+  call: (plugin: string, rpc: string, input: unknown, timeoutMs: number) => Promise<PluginCallResult>;
+  /** A step was reached (tests stop the process here). */
+  at?: (step: string) => void;
+  now?: () => number; retryMs?: number; log?: (line: string) => void;
+};
+
+export class SlackHandover {
+  private queue: Promise<unknown> = Promise.resolve();
+  private round = 0;
+  private stopped = false;
+  constructor(private readonly o: SlackHandoverOptions) {}
+  stop(): void { this.stopped = true; this.round++; }
+
+  answer(i: SlackHandoverInput): Promise<SlackHandoverAnswer> {
+    const run = this.queue.then(() => this.answerOne(i));
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async mine(): Promise<boolean> {
+    const o = await this.o.line.ownership();
+    return o.state === "none" || (o.state === "settled" && o.owner === "follow-up") || (o.state === "expired" && o.from === "follow-up");
+  }
+
+  private async answerOne(i: SlackHandoverInput): Promise<SlackHandoverAnswer> {
+    const { line } = this.o;
+    if (i.ask === "done" || i.ask === "back") { line.look(); return NOTHING; }
+    if (i.ask === "take") {
+      await (await this.o.inbound()).adopt(i.handled);
+      line.look();
+      return NOTHING;
+    }
+    const has = await line.holding();
+    if (!has) return NOTHING;
+    const known = { has: true, app: has.app, team: has.team, given: null };
+    if (i.ask === "look") return await this.mine() ? known : NOTHING;
+    if (i.to !== SLACK_PLUGIN) throw new Error("Follow-up gives its Slack app only to the Slack plugin.");
+    // Asked again: its first answer got lost, and the trial it began still runs.
+    const now = await line.ownership();
+    let until = now.state === "trial" && now.owner === i.to ? now.until : null;
+    if (until === null) {
+      if (!await this.mine()) return NOTHING;
+      this.round++; // nothing is read back for a connection that is over
+      until = await line.give(i.to, i.ms);
+      this.o.at?.("gave");
+    }
+    const inbound = await this.o.inbound(), handled = await inbound.handled();
+    // Taken and not yet passed on: it goes on from here, so the plugin must not bring it again.
+    const waiting = line.socket.waiting().map(e => String(e.payload?.event?.ts ?? "")).filter(isTs);
+    return { ...known, given: { directory: has.directory, until, bot: has.bot, name: has.name || null, person: has.user ? { user: has.user, dm: await inbound.dm() } : null,
+      handled: { ...handled, seen: [...new Set([...handled.seen, ...waiting])] }, chat: { rpc: SLACK_IN, label: CHAT_LABEL } } };
+  }
+
+  /** Connected with an owner record there. Returns once the gap is written down; it is read back meanwhile, and only then a move back is confirmed. */
+  async connected(): Promise<void> {
+    const round = ++this.round, inbound = await this.o.inbound();
+    const gap = await inbound.gap();
+    void this.readBack(round, inbound, gap).catch(error => this.o.log?.(`slack: reading back stopped: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
+  }
+  private async readBack(round: number, inbound: SlackInbound, gap: Awaited<ReturnType<SlackInbound["gap"]>>): Promise<void> {
+    const stopped = () => this.stopped || round !== this.round;
+    for (let failures = 0; gap && !stopped();) {
+      try {
+        const found = await this.o.line.withApi(api => readBack({ api, ...gap, known: ts => inbound.knowsMessage(ts), now: (this.o.now ?? Date.now)(), stopped, retryMs: this.o.retryMs }));
+        if (stopped()) return;
+        for (const m of found ?? []) await this.o.line.readBack(m, gap.dm);
+        await inbound.caughtUp(gap.mark);
+        break;
+      } catch (error) {
+        this.o.log?.(`slack: reading back failed: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
+        await new Promise<void>(resolve => { const t = setTimeout(resolve, backoffMs(++failures, { min: this.o.retryMs ?? 1_000, max: 60_000 })); (t as { unref?: () => void }).unref?.(); });
+      }
+    }
+    if (stopped()) return;
+    this.o.at?.("took");
+    await this.o.line.confirm();
+  }
+
+  /** A message or a press the plugin passes on: saved once this returns. */
+  async passedOn(d: SlackDelivery): Promise<{ saved: true }> {
+    const got = await this.o.line.passedOn(d), inbound = await this.o.inbound();
+    if ("press" in got) await inbound.press(got.press); else await inbound.message(got.message);
+    return { saved: true };
+  }
+
+  /** Tells the plugin that Follow-up takes messages, so it can be chosen there. A few tries: both may be starting. */
+  async offer(): Promise<void> {
+    for (let tries = 1; tries <= 4 && !this.stopped; tries++) {
+      const r = await this.o.call(SLACK_PLUGIN, "slack.take", { v: 1, plugin: "follow-up", label: CHAT_LABEL, chat: SLACK_IN }, 5_000);
+      if (r.status === "ok") return;
+      await new Promise<void>(resolve => { const t = setTimeout(resolve, backoffMs(tries, { min: this.o.retryMs ?? 5_000, max: 60_000 })); (t as { unref?: () => void }).unref?.(); });
+    }
+  }
+}

@@ -12,7 +12,7 @@ import { displayPreferences } from "../shared/display";
 import { SETTING_SCOPE } from "../shared/settings-sync";
 
 const root = join(import.meta.dirname, "..");
-const LAZY = ["server/slack.ts", "server/slack-socket.ts", "server/slack-api.ts"];
+const LAZY = ["server/slack.ts", "server/slack-socket.ts", "server/slack-api.ts", "server/slack-handover.ts", "server/slack-read-back.ts", "server/line-owner/index.ts"];
 
 function valueImports(source: string): string[] {
   const src = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
@@ -88,6 +88,17 @@ test("slack-off-means-zero: the line is built only behind its switch, and every 
   // A switch change starts or stops it, from Settings, set_feature or another device's Display write.
   assert.match(src, /if \(id === "slack"\) void slackSync\(\);/);
   assert.match(src, /displaySettings\.subscribe\(\(\) => \{ void displayFeed\.changed\(\); void slackSync\(\); \}\)/);
+});
+
+test("slack-off-means-zero: a move is answered with nothing while off, and nobody is asked unless the Slack plugin is there", async () => {
+  const src = await readFile(join(root, "index.server.ts"), "utf8");
+  // The switch is asked before anything of the line is loaded or built; off, the plugin hears there is no app to move.
+  assert.match(src, /handle\(slackHandoverRpc, async input => \{ await requireReady\(\); if \(await gate\("slack:run"\)\) \{ await slackOn\(\); return \(await slackHandover\(\)\)\.answer\(input\); \} return \{ has: false, app: null, team: null, given: null \}; \}\);/);
+  assert.match(src, /handle\(slackInRpc, async input => \{ await requireReady\(\); await slackOn\(\); return \(await slackHandover\(\)\)\.passedOn\(input\); \}\);/);
+  // Follow-up offers itself only where that plugin has a folder, and stops with the line.
+  assert.equal([...src.matchAll(/\.offer\(\)/g)].length, 1);
+  assert.match(src, /if \(existsSync\(join\(dirname\(directory\), SLACK_PLUGIN\)\)\) void slackHandover\(\)\.then\(h => h\.offer\(\)\)/);
+  assert.match(src, /slackGeneration\+\+;\n\s+slackHandoverKept\?\.stop\(\); slackHandoverKept = null;/);
 });
 
 test("slack-off-means-zero: Settings reads the line's status only while the switch is on", async () => {
