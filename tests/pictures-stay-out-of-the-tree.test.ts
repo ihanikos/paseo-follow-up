@@ -2,10 +2,10 @@
 // would carry them for good. They go to a ref of their own with `npm run evidence`.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
-import test, { after } from "node:test";
+import test from "node:test";
+import { fileTempDir } from "./support/store-temp-dir";
 // @ts-expect-error: a plain .mjs script, no types
 import { PICTURES, get, linkOf, list, plan, repoOf, store } from "../scripts/evidence.mjs";
 
@@ -32,8 +32,7 @@ test("the pictures that stay in the tree stay small", () => {
   assert.ok(mb < SCREENSHOTS_MAX_MB, `docs/screenshots/ is ${mb.toFixed(1)} MB, the most is ${SCREENSHOTS_MAX_MB}: every checkout carries it, so remove shots nothing shows any more`);
 });
 
-const tmp = mkdtempSync(join(tmpdir(), "evidence-test-"));
-after(() => rmSync(tmp, { recursive: true, force: true }));
+const tmp = fileTempDir("evidence-test-");
 const origin = join(tmp, "origin.git"), work = join(tmp, "work"), shots = join(tmp, "shots");
 git(tmp, "init", "-q", "--bare", "-b", "main", origin);
 git(tmp, "clone", "-q", origin, work);

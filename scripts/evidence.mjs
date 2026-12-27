@@ -8,7 +8,7 @@
 // worktree brings it along, and the links name the commit, so they never change. EVIDENCE_GIT is the git to push with
 // (default "git"), for a machine whose pushes go through a wrapper.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -107,7 +107,7 @@ function main(args) {
   for (const f of s.files) console.log(`${PICTURES.includes(extname(f).toLowerCase()) ? "!" : ""}[${basename(f, extname(f)).replace(/-/g, " ")}](${linkOf(s.repo, s.sha, f)})`);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   // Only git's own words, never the command: a remote's URL can hold a login.
   try { main(process.argv.slice(2)); } catch (e) { console.error(String(e.stderr || e.message).replace(/\/\/[^/@\s]+@/g, "//")); process.exitCode = 1; }
 }
