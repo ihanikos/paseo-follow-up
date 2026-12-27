@@ -139,7 +139,8 @@ export const reviewActSchema = lazySchema(() => z.object({
   /** add: the lines of code the comment is on (`head`: the commit read); edit: where they are now. */
   line: z.object({ ...linePlace(), code: z.array(z.string().max(2000)).max(CODE_KEPT).default([]) }).optional(),
   /** add: the thread it answers. */ reply: z.string().min(1).max(200).optional(),
-  /** add, edit: the comment's words. */ body: z.string().max(REPLY_MAX).optional(),
+  /** hold: the comments that were shown with it. One that isn't among them stops it. */ listed: z.array(z.string().max(64)).max(REVIEW_COMMENTS_MAX).optional(),
+  /** add, edit: the comment's words; an edit of only its `line` leaves them. */ body: z.string().max(REPLY_MAX).optional(),
   /** edit, remove: which comment. */ id: z.string().min(1).max(64).optional(),
   /** submit, hold: the verdict; summary: the review's top text (submit may carry it too). */
   event: z.enum(REVIEW_EVENTS).optional(), summary: z.string().max(SUMMARY_MAX).optional(),

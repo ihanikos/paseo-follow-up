@@ -14,11 +14,12 @@ const KEY = "acme/app#4417", HEAD = "c0ffee1", NEXT = "c0ffee2", BODY = "Caps ea
 type There = { id: string; body: string; path: string; line: number | null; from?: number; side?: string; reply?: string };
 /** GitHub: one pending review, which goes away with its last comment; a line it has no place for is an empty thread. */
 function hub() {
-  const g = { head: HEAD, pending: null as null | { id: string; commit?: string; comments: There[] }, sent: [] as { event: string; body: string; comments: There[] }[], n: 0, log: [] as string[], files: ["src/limiter.ts"],
+  const g = { head: HEAD, pending: null as null | { id: string; commit?: string; comments: There[] }, sent: [] as { id: string; event: string; body: string; comments: There[]; commit: string }[], n: 0, log: [] as string[], files: ["src/limiter.ts"],
     /** Runs before each write; "lost": it is done but the answer never comes. */ on: (_: string) => undefined as undefined | "lost" | "fail" };
   const api = checkedApi({ graphql: async (_r: string, q: string, v: Record<string, string>) => {
     if (!q.startsWith("mutation")) return { data: { repository: { pullRequest: { id: "PR_1", state: "OPEN", headRefOid: g.head, viewerDidAuthor: false, body: BODY,
       reviews: { nodes: g.pending ? [{ id: g.pending.id, body: "", viewerDidAuthor: true, commit: { oid: g.pending.commit ?? g.head }, comments: { totalCount: g.pending.comments.length, nodes: g.pending.comments.map(c => ({ ...c, replyTo: c.reply ? { id: "PRRC_first" } : null })) } }] : [] },
+      submitted: { nodes: g.sent.map((x, i) => ({ id: x.id, state: ({ APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED" } as Record<string, string>)[x.event] ?? "COMMENTED", submittedAt: new Date(Date.UTC(2027, 0, 5, 9, i)).toISOString(), viewerDidAuthor: true, url: `https://github.com/acme/app/pull/4417#${x.id}`, body: x.body, commit: { oid: x.commit } })), pageInfo: { hasPreviousPage: false } },
       files: { nodes: g.files.map(path => ({ path, changeType: "MODIFIED" })) } } } } };
     const op = /\{ (\w+)\(/.exec(q)![1]!; g.log.push(op); const how = g.on(op);
     if (how === "fail") return { errors: [{ message: "Something went wrong" }] };
@@ -30,7 +31,7 @@ function hub() {
     }
     if (op === "deletePullRequestReview") { const id = g.pending!.id; g.pending = null; return done({ pullRequestReview: { id } }); }
     if (!g.pending || g.pending.id !== v.review) return { errors: [{ type: "NOT_FOUND", message: "Could not resolve to a node" }] };
-    if (op === "submitPullRequestReview") { g.sent.push({ event: /event: (\w+)/.exec(q)![1]!, body: v.body!, comments: g.pending.comments }); const id = g.pending.id; g.pending = null; return done({ pullRequestReview: { id, url: "https://github.com/acme/app/pull/4417#r", state: "COMMENTED" } }); }
+    if (op === "submitPullRequestReview") { g.sent.push({ id: g.pending.id, event: /event: (\w+)/.exec(q)![1]!, body: v.body!, comments: g.pending.comments, commit: g.pending.commit ?? g.head }); const id = g.pending.id; g.pending = null; return done({ pullRequestReview: { id, url: "https://github.com/acme/app/pull/4417#r", state: "COMMENTED" } }); }
     const num = (k: string) => { const m = new RegExp(`\\b${k}: (\\d+)`).exec(q); return m ? Number(m[1]) : undefined; }, id = `PRRC_${++g.n}`;
     if (op === "addPullRequestReviewThreadReply") { g.pending.comments.push({ id, body: v.body!, path: "src/limiter.ts", line: 3, reply: v.thread! }); return done({ comment: { id } }); }
     const line = num("line"), from = num("startLine"); if (line && line > 40) return done({ thread: null });
@@ -138,4 +139,37 @@ test("the words for them, and putting a deleted one back", () => {
   assert.equal(oldCode([{ line }, {}], HEAD), null); assert.match(oldCode([{ line }, { line }], NEXT)!, /^2 comments are/);
   const cs: { line: typeof line; body: string; at: number; sentId?: string }[] = [{ line, body: "Hm.", at: 1 }], there = [{ id: "c1", body: "Hm.\r\n", path: "src/a.ts", line: 12, reply: false }];
   assert.equal(foundWaiting(cs, "R", there, "", [])[0]!.sentId, "c1"); assert.equal(foundWaiting(cs, "R", [{ ...there[0]!, line: 13 }], "", [])[0]!.sentId, undefined);
+});
+
+test("two changes at the same moment are both kept: two comments, and two that move after a push", async t => {
+  const s = await start(t); await Promise.all([s.code(12, "One."), s.code(13, "Two."), s.act({ op: "summary", summary: "All in all." })]); assert.deepEqual((await s.all()).map(c => c.body), ["One.", "Two."]); assert.equal((await s.w.r.view(KEY)).summary, "All in all.");
+  const [a, b] = [await s.id("One."), await s.id("Two.")], at = (line: number) => ({ path: "src/limiter.ts", side: "new" as const, line, code: ["const cap = 40;"] });
+  await Promise.all([s.act({ op: "edit", id: a, line: at(14), head: NEXT }), s.act({ op: "edit", id: b, line: at(15), head: NEXT })]); assert.deepEqual((await s.all()).map(c => [c.line!.line, c.line!.head]), [[14, NEXT], [15, NEXT]]);
+});
+test("a comment moved by a window with older words keeps the newer ones", async t => {
+  const s = await start(t); await s.code(12, "One."); const id = await s.id("One."); await s.act({ op: "edit", id, body: "One, better." });
+  await s.act({ op: "edit", id, line: { path: "src/limiter.ts", side: "new", line: 14, code: [] }, head: NEXT }); const [c] = await s.all(); assert.deepEqual([c!.body, c!.line!.line], ["One, better.", 14]);
+  assert.match(await s.no({ op: "edit", id }), /Write the comment/); assert.match(await s.no({ op: "edit", id, body: " ", line: { path: "a.ts", side: "new", line: 1, code: [] }, head: NEXT }), /Write the comment/);
+});
+test("written while Submit is sending: refused, so it stays in its box and never goes away with the review", async t => {
+  const s = await start(t); await s.code(12, "One."); const id = await s.id("One."); let said: Promise<string>[] = [];
+  s.g.on = op => { if (op === "addPullRequestReviewThread") said = [s.no({ op: "add", reply: "PRRT_kw1", body: "Late." }), s.no({ op: "edit", id, body: "Late." }), s.no({ op: "summary", summary: "Late." }), s.submit()]; return undefined; };
+  assert.equal(await s.submit(), "ok"); assert.equal(said.length, 4); for (const x of await Promise.all(said)) assert.match(x, /on its way/); assert.deepEqual(bodies(s.g), [["One."]]); await s.code(13, "After."); assert.equal((await s.all()).length, 1);
+});
+test("GitHub took the review but its answer was lost: the next Submit finds it and sends nothing", async t => {
+  const s = await start(t); await s.code(12, "One."); s.g.on = op => op === "submitPullRequestReview" ? "lost" : undefined; assert.match(await s.submit("approve"), /hang up/); s.g.on = () => undefined; assert.equal(s.g.sent.length, 1);
+  assert.equal(await s.submit("approve"), "ok"); assert.equal(s.g.sent.length, 1); assert.deepEqual(await s.all(), []);
+});
+test("written after a Submit that had arrived: kept, said, and only that goes with the next one", async t => {
+  const s = await start(t); await s.code(12, "One."); s.g.on = op => op === "submitPullRequestReview" ? "lost" : undefined; await s.submit(); s.g.on = () => undefined; await s.code(13, "Two.");
+  assert.match(await s.submit(), /arrived on the first try/); assert.deepEqual((await s.all()).map(c => c.body), ["Two."]); assert.equal(await s.submit(), "ok"); assert.deepEqual(bodies(s.g), [["One."], ["Two."]]);
+});
+test("a verdict given here after a Submit that had arrived doesn't send it again", async t => {
+  const s = await start(t); await s.code(12, "One."); s.g.on = op => op === "submitPullRequestReview" ? "lost" : undefined; await s.submit(); s.g.on = () => undefined;
+  assert.match(await s.no({ op: "hold", event: "comment", head: HEAD }), /arrived on the first try/); assert.deepEqual(await s.all(), []); assert.equal(s.g.sent.length, 1);
+});
+test("a verdict names the comments it was shown with: one added elsewhere since stops it", async t => {
+  const s = await start(t); await s.code(12, "One."); const listed = [await s.id("One.")]; await s.code(13, "From another window.");
+  assert.match(await s.no({ op: "hold", event: "approve", head: HEAD, listed: [] }), /added to this review since/); assert.match(await s.no({ op: "hold", event: "approve", head: HEAD, listed }), /added to this review since/);
+  assert.equal(await s.no({ op: "hold", event: "approve", head: HEAD, listed: (await s.all()).map(c => c.id) }), "ok"); await s.act({ op: "undo" });
 });
