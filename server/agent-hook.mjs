@@ -7,7 +7,7 @@ import { realpathSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 // One place for Follow-up's words and the one turn-end decision (shared/agent-text.mjs, shared/turn-checks.mjs).
 // scripts/build.mjs inlines both into hook-source.ts, so the copy in the data directory still imports nothing else.
-import { ownWorkspaceNudge, mentionsNewWorkspace, makesWorkspace, assistantSubagentNudge, startsSubagent, featuresOff, named, detachedNotice, quietInstruction, stopReason, nudgeReasonFor, syncBookkeeping, syncCall, checksLineFor, pollNudge, pollNudgeGitlab, workspaceText, demotedNotice, needsYouInstruction, actionInstruction, overseerInstruction, waitInstruction, backgroundWorkInstruction, runLineChange, stillOpenLine, openAskLine, unlinkedBriefLine, dispositionLine, taskUpdatesText, onlyForwarded, ownWords } from "../shared/agent-text.mjs";
+import { assistantAsksText, ownWorkspaceNudge, mentionsNewWorkspace, makesWorkspace, assistantSubagentNudge, startsSubagent, featuresOff, named, detachedNotice, quietInstruction, stopReason, nudgeReasonFor, syncBookkeeping, syncCall, checksLineFor, pollNudge, pollNudgeGitlab, workspaceText, demotedNotice, needsYouInstruction, actionInstruction, overseerInstruction, waitInstruction, backgroundWorkInstruction, runLineChange, stillOpenLine, openAskLine, unlinkedBriefLine, dispositionLine, taskUpdatesText, onlyForwarded, ownWords } from "../shared/agent-text.mjs";
 import { rollupReceipt, namedUpdates, unlinkedHandoff, isAskInput, isAgentReport, ownerBlock, readOnlyCall, pickNudges, nothingMovingBlock, closedBlock, turnEndDecision, reportCall, answerPrompt, developerPrompt, hasPartTool, sessionToolsFor, restartNoticeFor, dueBlock, bookkeepingTurn, treeFingerprint, runStat, TREE_GIT_TIMEOUT_MS, developerText, developerAsk, turnId, disposingCall, clearedTurn, pickDisposition, openWork, promisesLater, promptDone, freshUpdates, updatesReceipt } from "../shared/turn-checks.mjs";
 import { ProgressLog, progressLines, reduceProgressRun } from "../shared/progress-run.mjs";
 import { toolsUnproven, unprovenLine } from "../shared/turn-checks.mjs";
@@ -352,10 +352,13 @@ async function main() {
     const seenPath = join(directory, "hook-state", `overseer-seen-${agentId}.json`);
     const seen = await json(seenPath).catch(() => null);
     const { file } = await freshDigest(() => json(join(directory, "overseer-digest.json")).catch(() => null), seen);
-    if (!file || file.agentId !== agentId) return;
-    const digest = overseerDigest(file, seen);
-    await save(seenPath, { ...digest.seen, ...(file.builtAt ? { builtAt: file.builtAt } : {}) });
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: digest.text } }) + "\n");
+    const digest = file?.agentId === agentId ? overseerDigest(file, seen) : null;
+    if (digest) await save(seenPath, { ...digest.seen, ...(file.builtAt ? { builtAt: file.builtAt } : {}) });
+    // the-assistant-sees-its-open-asks: a file of its own, so it is current when the digest is old or skipped.
+    const open = await json(join(directory, "assistant-asks.json")).catch(() => null);
+    const asks = open?.agentId === agentId && Array.isArray(open.asks) ? assistantAsksText(open.asks, Date.now()) : null;
+    const text = [asks, digest?.text].filter(Boolean).join("\n\n");
+    if (text) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: text } }) + "\n");
     return;
   }
   // scopes.json is a few KB; this hook runs on every tool call. Older workers don't write it: read state.json.

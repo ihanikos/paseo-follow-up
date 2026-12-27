@@ -13,7 +13,8 @@ import type { FleetRecord, OutboxItem } from "../shared/assistant-host";
 import { z } from "zod";
 import { agentActor, DEVELOPER, type Actor } from "../shared/actor";
 import type { InboxRow } from "../shared/inbox";
-import type { State } from "../shared/model";
+import { assistantAsks, type State } from "../shared/model";
+import { assistantAlerts } from "../shared/attention";
 import type { Priority } from "../shared/priorities";
 import type { Brief } from "../shared/brief";
 import { flagHeadline } from "../shared/headline";
@@ -254,6 +255,7 @@ export class Overseer {
   /** The Assistant's folder: its agents' cwd. A data path, so it keeps its old name (assistantProjectName). */
   private get home() { return join(this.d.directory, "overseer-home"); }
   get digestPath() { return join(this.d.directory, "overseer-digest.json"); }
+  get asksPath() { return join(this.d.directory, "assistant-asks.json"); }
   private get clicksPath() { return join(this.d.directory, "overseer-card-clicks.json"); }
 
   /**
@@ -317,6 +319,7 @@ export class Overseer {
       const next: OverseerState = { version: 1, agentId: agent.id, workspaceId: workspace.id, startedAt: new Date(this.now()).toISOString(), generation: current.generation + 1, error: null,
         agent: { key: chosen.key, provider: chosen.provider.split("/")[0], model: chosen.provider.split("/").slice(1).join("/"), thinking: chosen.thinking, mode: chosen.mode } };
       await this.save(next);
+      await this.writeAsks().catch(() => undefined);
       await this.writeDigest().catch(() => undefined);
       // Off the reply path: follow.overseer-start awaits start(), and a stalled Paseo write must never hold it.
       this.nameLater(workspace.id, paseo, agent.id);
@@ -428,6 +431,8 @@ export class Overseer {
     const s = await this.state();
     if (!s.agentId) return "absent";
     if (!await this.d.enabled() || this.d.fleet?.elsewhere()) return "off";
+    // A worker's first check, before any ask changed: an install from before the file existed gets one.
+    await this.writeAsks().catch(() => undefined);
     if (await this.alive(paseo, s)) { this.nameLater(s.workspaceId, paseo, s.agentId); return "alive"; }
     const read = await this.steps(paseo, s.agentId, 12).catch(() => null);
     await this.start(paseo, handoffSummary(read?.steps ?? []));
@@ -540,9 +545,35 @@ export class Overseer {
     this.written = file.hash; this.writtenAt = at;
     return same ? "same" : "written";
   }
+  private asksWritten: string | null = null;
+  private asksTail: Promise<void> = Promise.resolve();
+  /**
+   * the-assistant-sees-its-open-asks: what "Asks you" shows (`assistantAsks`, `assistantAlerts`, the card's own source),
+   * for the hook to say at the start of every turn. A put-off ask carries when it is due (`from`) and a row when it ends
+   * (`until`), so the hook judges both at the moment it reads and never waits for a write here. One write at a time,
+   * each from the newest state. Small, so the resource governor never skips it.
+   */
+  writeAsks(): Promise<void> {
+    const run = this.asksTail.then(async () => {
+      const { agentId } = await this.state();
+      if (!agentId) return;
+      const state = await this.d.store.snapshot();
+      const file = { version: 1, agentId, asks: [
+        ...assistantAsks(state, Infinity).map(q => ({ id: q.id, title: q.title, at: q.askedAt, ...(q.later ? { from: q.later.until } : {}) })),
+        ...assistantAlerts(state, this.now()).map(a => ({ id: null, title: a.title, at: a.since, until: a.expiresAt })),
+      ] };
+      const text = JSON.stringify(file);
+      if (text === this.asksWritten) return;
+      await atomic(this.asksPath, file);
+      this.asksWritten = text;
+    });
+    this.asksTail = run.catch(() => undefined);
+    return run;
+  }
   /** Builds the digest for the Overseer's turn that just started; any other agent's turn builds nothing. */
   async turnStarted(agentId: string): Promise<"written" | "same" | "skipped"> {
     if ((await this.state()).agentId !== agentId) return "skipped";
+    await this.writeAsks().catch(() => undefined);
     return this.writeDigest({ turn: true });
   }
   /** The inbox tick's call: a build only once DIGEST_BACKSTOP_MS passed since the last, so a fallback is never older. */

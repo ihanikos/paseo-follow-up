@@ -245,6 +245,11 @@ it answers itself, bigger work goes to a new workspace.
     old one's last steps.
 - **Per-turn digest.** The worker writes `overseer-digest.json` at most once a minute, only on change, and not
   while background work is paused. The hook injects it at each UserPromptSubmit.
+- **Its open asks, every turn.** Before the digest, the same hook says each ask that "Asks you" shows: number, title and
+  age (`assistantAsksText`). The worker keeps them in `assistant-asks.json` (`Overseer.writeAsks`, from
+  `assistantAsks` and `assistantAlerts`, the card's own source), written when one changes, when a turn starts, and on the
+  10-minute check. It is not part of the digest, because the digest can be skipped or old. A put-off ask is in the file
+  with the time it is due, so the hook leaves it out until then without waiting for a write.
 - **Its tools** come through `follow.overseer-act`: `workstreams`, `agent_digest` (the transcript on disk for an
   unloaded agent, never its timeline), `route_candidates`, `send_to_agent`, `start_workspace` (dry run, then
   confirm; it runs as Dispatch's Create PR, or with `pr: false` as Do the work, [dispatch.md](dispatch.md); `provider`, `model` and `thinking` pick the new
