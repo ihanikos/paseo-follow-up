@@ -147,6 +147,8 @@ export class MessageQueue {
     try { file = queueFileSchema.parse(JSON.parse(await readFile(join(this.directory, QUEUE_FILE), "utf8"))); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`[follow-up] queue.json unreadable, starting empty: ${error instanceof Error ? error.message : String(error)}`); }
     for (const item of file.items) {
+      // A stopped task's wake an older version left waiting: nothing sends those any more.
+      if (item.kind === "wake") continue;
       if (item.state === "sending") Object.assign(item, { state: "uncertain", reason: "Follow-up reloaded mid-send", nextAt: this.iso() });
       else if (item.state === "failed" && !item.gone && !item.stopped) Object.assign(item, item.envelope ? { state: "uncertain", reason: UNKNOWN_REASON, nextAt: this.iso() } : { state: "queued", reason: null, nextAt: this.iso() });
       this.items.set(item.id, item);

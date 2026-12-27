@@ -4,14 +4,14 @@
 // mcpproxy and a fake model; fictional people only (Dana, Avi, acme).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AiJobs } from "../server/ai-jobs";
 import { CompassStore } from "../server/compass";
 import { MorningBriefStore } from "../server/morning-brief";
 import { RPC_TOOLS } from "../server/agent-parity";
 import { SETTINGS_CATEGORIES } from "../shared/settings-nav";
-import { emptyCompass, type CompassSettings } from "../shared/compass";
+import { COMPASS, emptyCompass, type CompassSettings } from "../shared/compass";
 import { compassSetSchema, matchPlan, moveToCompass, planSettingsSchema, type PlanSettings } from "../shared/morning-brief";
 import { inputLabel, inputRole } from "../shared/brief-sources";
 import { rm, testStore, fileTempDir } from "./support/store-temp-dir";
@@ -90,6 +90,42 @@ test("plans come from Compass on arrival: a plan source's newest claude.ai artif
     await compass.read("manual", { plans: true });
     assert.deepEqual(plans, [{ url: "https://claude.ai/artifact/bbbb-this-week", postedAt: "2026-11-23T18:05:00.000Z", where: "their DM", source: "s-moved1" }],
       "the newest of the source's own links, no share key; another person's link is not the plan");
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("a new plan is found after the day's reads are used, in a chat and in a doc; the words wait for tomorrow and none is lost", async () => {
+  const dir = fileTempDir("compass-full-");
+  try {
+    const link = (id: string) => `https://claude.ai/artifact/${id}`, w = { now: NOW };
+    const msgs: Msg[] = [{ by: DANA, name: "Dana", at: "2026-11-23T18:05:00Z", text: `This week's plan: ${link("bbbb-this-week")}` }];
+    const mcp = fakeMcpproxy({ tools: CHAT_TOOLS(), answer: () => historyText(msgs) }), model = fakeModel(() => ({ notes: [], retracts: [], nothing: true }));
+    const plans: string[] = [], store = testStore(CompassStore, dir), doc = join(dir, "week.md");
+    const compass = testCompass(dir, {
+      settings: testStore(MorningBriefStore, dir), store, tools: mcp.tools, jobs: new AiJobs({ runner: model.runner, logPath: join(dir, "ai-jobs.jsonl") }),
+      role: async () => ({ provider: "claude", model: "haiku", thinking: null, label: "Claude" }),
+      clock: async () => ({ timeZone: "UTC", workdays: ["Mon", "Tue", "Wed", "Thu", "Fri"] }), sweepAt: async () => "08:00",
+      index: async () => ({ workspaces: [], issueWorkspace: () => null }), now: () => w.now, newId: ids(),
+      onPlan: async f => { plans.push(f.url); return true; },
+    });
+    const who = { kind: "person" as const, person: { id: DANA, name: "Dana" } };
+    await writeFile(doc, `# Week\n\nThe plan: ${link("dddd-in-a-doc")}\n`);
+    await store.mutate(f => { f.day = { date: new Date(NOW).toISOString().slice(0, 10), extractions: COMPASS.extractionsPerDay }; });
+    const add = async (label: string, place: object, roles: string[]) => { await compass.set({ source: { label, who, places: [place], roles } } as never, "developer"); await compass.idle(); };
+    await add("Dana · notes", { kind: "conversation", sub: "channel", id: "C0NOTES01", name: "notes" }, ["priorities"]);
+    assert.equal(mcp.calls.length, 0, "a place that posts no plan isn't read for nothing");
+    await add("Dana · product", { kind: "conversation", sub: "dm", id: DANA, name: "Dana" }, ["priorities", "plan"]);
+    await add("Dana · week", (await compass.find("file", doc)).results[0].place!, ["priorities", "plan"]);
+    assert.deepEqual([...new Set(plans)].sort(), [link("bbbb-this-week"), link("dddd-in-a-doc")]); assert.equal(model.prompts.length, 0, "no model call past the day's");
+    const cursors = Object.values((await store.read()).cursors);
+    assert.equal(cursors.length, 3); for (const c of cursors) { assert.equal(c.status, "paused"); assert.match(c.error!, /^Paused until tomorrow: 25 reads today\.$/); assert.equal(c.at, null, "the cursor stays"); }
+    // A plan posted later the same day is found by the next read.
+    msgs.push({ by: DANA, name: "Dana", at: "2026-11-24T11:00:00Z", text: `New one: ${link("eeee-changed")}` });
+    w.now = Math.max(NOW, Date.parse("2026-11-24T12:00:00Z")); await store.mutate(f => { f.day = { date: new Date(w.now).toISOString().slice(0, 10), extractions: COMPASS.extractionsPerDay }; });
+    await compass.read("manual"); assert.ok(plans.includes(link("eeee-changed"))); assert.equal(model.prompts.length, 0);
+    // Tomorrow the words themselves are read, from where they stopped.
+    w.now += 24 * 3_600_000; await compass.read("manual");
+    const read = model.prompts.join("\n"); for (const id of ["bbbb-this-week", "eeee-changed", "dddd-in-a-doc"]) assert.ok(read.includes(id), id);
+    assert.ok(Object.values((await store.read()).cursors).every(c => c.status === "ok"));
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

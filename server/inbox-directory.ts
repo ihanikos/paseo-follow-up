@@ -26,8 +26,6 @@ const info = (a: Snapshot): AgentInfo => ({
  */
 export { TURN_PAGE, TURN_READ_CAP } from "./turn-timeline";
 /** How long the engine's and the inbox's handlers of one turn end share the read (they run on the same event). */
-/** Pages of 100 one read of a busy agent's recent entries may take. */
-const ENTRY_PAGES = 5;
 const TURN_READ_SHARE_MS = 10_000;
 
 export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(), connect: typeof withDaemon = withDaemon, timeline = new TurnTimeline(), now = Date.now): Directory {
@@ -103,23 +101,6 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
         if (!isLoaded(agent)) return [];
         const page = await client.fetchAgentTimeline(id, { direction: "tail", limit, projection: "canonical", timeout: 10_000 });
         return [...page.entries].sort((a, b) => a.seqStart - b.seqStart).map(e => e.item);
-      });
-    },
-    async liveEntries(id, since) {
-      return connect(async client => {
-        const agent = await shared.live(client, id);
-        if (!isLoaded(agent)) return null;
-        const entries: { item: unknown; seqStart: number; timestamp?: string }[] = [];
-        let cursor: { epoch: string; seq: number } | null = null;
-        for (let pages = 0; pages < ENTRY_PAGES; pages++) {
-          const page = await client.fetchAgentTimeline(id, { direction: cursor ? "before" : "tail", ...(cursor ? { cursor } : {}), limit: 100, projection: "canonical", timeout: 10_000 });
-          if (page.error) throw new Error(page.error);
-          entries.push(...page.entries);
-          const oldest = page.entries.reduce<string | null>((a, e) => e.timestamp && (!a || e.timestamp < a) ? e.timestamp : a, null);
-          if (!since || !page.hasOlder || !page.startCursor || !oldest || oldest < since) break;
-          cursor = page.startCursor;
-        }
-        return entries.sort((a, b) => a.seqStart - b.seqStart);
       });
     },
     async clearAttention(ids) { await connect(async client => { await client.clearAgentAttention?.(ids); }); },

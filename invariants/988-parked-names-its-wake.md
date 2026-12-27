@@ -4,7 +4,7 @@
    trigger that can no longer fire (`now`, merge or deploy with no PRs, a sent one, one on a task Follow-up doesn't
    follow) never counts as moving a task. A waiting task that names nothing (on its row a re-check date still ahead
    names a day, invariant 212) reads "Waiting on nothing named", not a
-   wait, and the stopped-task wake reaches its owner; `update_obligation` saves it with one note that teaches the
+   wait, and the main agent's list of tasks nothing moves names it; `update_obligation` saves it with one note that teaches the
    fields, never a refusal. A question answered only "later" keeps its place, leaves Needs you until the time it
    names (tomorrow 09:00 by default) and returns by itself, once; a picked option is always an answer. The switch
    `enable_parked_wakes` turns it all off. 2026-12-16: 18 asks sat as waiting or working with nothing that would move

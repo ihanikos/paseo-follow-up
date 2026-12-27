@@ -240,8 +240,6 @@ export const obligationSchema = lazySchema(() => z.object({
    * earliest a PR-made due fact nudges it again. ISO time.
    */
   recheckAt: z.string().optional(),
-  /** The re-check date an agent chose itself, while it is still `recheckAt`: only that one holds a wake (waitsNow). */
-  recheckChosen: z.string().optional(),
   /**
    * While blocked on the developer: when it became blocked with its current ask (ISO). Its card takes this as its asked
    * time, so a card made later (a-task-ask-is-always-answerable: at load, for a resting workspace) keeps the ask's age.

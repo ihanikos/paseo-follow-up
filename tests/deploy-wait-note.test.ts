@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { chmod, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { deployNoCheckNote, deployNotWorkingNote, WAKES_DRY_RUN_NOTE } from "../shared/agent-text.mjs";
+import { deployNoCheckNote, deployNotWorkingNote } from "../shared/agent-text.mjs";
 import { compact } from "../server/mcp.mjs";
 import { fakeServer, hangingHost, type Registered } from "./support/hanging-host";
 import { SHOP_DEPLOY, shopService } from "./support/shop-deploy";
@@ -15,7 +15,7 @@ import { FIXTURE } from "./support/sample-input";
  * that makes a task wait names what is wrong. Its own file: the host is made before anything imports the worker.
  * Every name is invented.
  */
-test("an agent that sets a task to wait for a deploy hears at once that the check doesn't work, and dry-run wakes say what they are about", { timeout: 120_000 }, async t => {
+test("an agent that sets a task to wait for a deploy hears at once that the check doesn't work", { timeout: 120_000 }, async t => {
   const host = await hangingHost(); t.after(() => host.close());
   // gcloud and Cloud Run are this test's own: only the api role runs.
   await writeFile(join(host.root, "bin", "gcloud"), "#!/bin/sh\necho invented-token\n"); await chmod(join(host.root, "bin", "gcloud"), 0o755);
@@ -44,7 +44,4 @@ test("an agent that sets a task to wait for a deploy hears at once that the chec
   const o = w.obligations.find((x: { title: string }) => x.title.startsWith("Tell the invented team"));
   const set = await call("follow.set-task-trigger", { workspaceId: w.id, obligationId: o.id, expectedRevision: o.revision, trigger: { event: "deploy", delayDays: 0 }, afterPrs: after });
   assert.equal(set.note, words, "set_task_trigger says it too");
-  // D: dry run is about tasks that stopped, never about tasks whose PRs reached their stage.
-  assert.match(WAKES_DRY_RUN_NOTE, /stopped/); assert.match(WAKES_DRY_RUN_NOTE, /merged or deployed/);
-  assert.equal((await call("follow.agent-settings", {})).taskWakes.about, WAKES_DRY_RUN_NOTE);
 });
