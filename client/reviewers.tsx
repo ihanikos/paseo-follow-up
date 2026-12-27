@@ -12,7 +12,7 @@ import { forgeOf, isGithubRepo } from "../shared/forge";
 import type { AddKind } from "../shared/pr-inbox";
 import { LABELS_READ, MAX_REVIEWERS, pickRows, isTeam, reviewerLoginFits, resolveReviewers, mergeAsked, reviewerConfig, reviewerLabel, sameLogin, setReviewerConfig, pickerStart, type ReviewerEntry } from "../shared/reviewers";
 import { noReviewReposVersion, onNoReviewRepos, setNoReviewRepos, setReviewRules, type ReviewRules } from "../shared/pr-workflow";
-import { Button, Switch, errorText, text, type Theme, SubmitScope } from "./kit";
+import { Button, Switch, errorText, text, type Theme, OWN_ENTER, SubmitScope } from "./kit";
 import { OpenRow, RowsCard, SubBody } from "./settings-rows";
 import { RepoAdd } from "./repo-add";
 import { SettingsSkeleton } from "./settings-skeleton";
@@ -100,7 +100,7 @@ function AddReviewer({ repo, theme, compact, taken, onAdd, kind = "reviewers" }:
     else if (down || k === "ArrowUp") { e.preventDefault?.(); setOpen(true); if (rows.length) setMoved(down ? (at + 1) % rows.length : (at > 0 ? at : rows.length) - 1); }
   };
   return <View style={{ gap: 6 }}>
-    <Field accessibilityLabel={tags || (repo ? `Add a reviewer for ${repo}` : "Add a default reviewer")} value={value} placeholder={tags ? tr("prs.add.name") : "Login or org/team"} autoFocus={!!tags && !compact} placeholderTextColor={c.foregroundMuted}
+    <Field {...(q || at >= 0 ? OWN_ENTER : {})} accessibilityLabel={tags || (repo ? `Add a reviewer for ${repo}` : "Add a default reviewer")} value={value} placeholder={tags ? tr("prs.add.name") : "Login or org/team"} autoFocus={!!tags && !compact} placeholderTextColor={c.foregroundMuted}
       autoCapitalize="none" autoCorrect={false} onFocus={() => { clearTimeout(closing.current); setFocused(true); setOpen(true); }} onBlur={() => { closing.current = setTimeout(() => setOpen(false), 150); }}
       onKeyPress={onKey as never} onChangeText={v => { setValue(v); setMoved(-1); setOpen(true); }} blurOnSubmit={false} onSubmitEditing={() => { const s = rows[at]; if (s) add(s); }}
       style={{ minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, color: c.foreground, fontSize: 13, backgroundColor: c.surface0 }} />

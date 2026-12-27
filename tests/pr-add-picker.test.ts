@@ -29,7 +29,7 @@ async function picker(t: import("node:test").TestContext, props: object, suggest
   return { asked, press,
     focus: async () => { await act(async () => { field().props.onFocus(); }); if (Array.isArray(suggestions)) await shown(Math.min(1, suggestions.length)); },
     enter: async () => { await act(async () => { field().props.onSubmitEditing(); }); },
-    names, shown,
+    names, shown, ownsEnter: () => field().props.dataSet?.ownEnter === "1",
     marked: () => { const [m] = drawn().filter(n => n.props["aria-selected"]); return m ? (m.props.accessibilityLabel as string).slice(4) : null; },
     key: async (key: string) => { await act(async () => { field().props.onKeyPress({ nativeEvent: { key }, preventDefault() {} }); }); },
     says: (words: string) => r.root.findAll(n => n.children.some(c => c === words)).length > 0,
@@ -123,6 +123,17 @@ test("the row Enter picks is marked, and the arrow keys move the mark round", as
   await p.key("ArrowUp"); assert.equal(p.marked(), "old docs");
   await p.enter(); await p.type("docs"); assert.equal(p.marked(), "docs", "typing starts from the best match again");
   await p.settle(); await p.press("Add labels old docs"); assert.deepEqual(p.asked, [["old docs"]]);
+});
+
+test("Enter is the field's own while it can pick, or waits for the names; in the empty field it sends what is picked", async t => {
+  const p = await picker(t, { kind: "labels" }, [label("docs")]);
+  await p.focus(); assert.equal(p.ownsEnter(), false);
+  await p.key("ArrowDown"); assert.equal(p.ownsEnter(), true, "an arrow key marked a row");
+  await p.type("do"); assert.equal(p.ownsEnter(), true); await p.enter(); assert.equal(p.ownsEnter(), false, "picked: the next Enter sends");
+  await p.type("zz"); assert.equal(p.ownsEnter(), true, "a name with no row never sends the rest");
+  const slow = await picker(t, { kind: "labels" }, new Promise<object>(() => {}));
+  await slow.focus(); await slow.type("do"); assert.equal(slow.ownsEnter(), true, "still reading");
+  assert.match(readFileSync(new URL("../client/kit.tsx", import.meta.url), "utf8"), /own: t\?\.getAttribute\?\.\("data-own-enter"\) === "1"/);
 });
 
 test("the reviewer fields in Settings are this same field", () => {
