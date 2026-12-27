@@ -94,16 +94,40 @@ export { SIGNED_HOSTS } from "./pr-images";
  */
 const APPROVAL_RULES = `refUpdateRule { requiredApprovingReviewCount requiresCodeOwnerReviews }
     rules(first: 20) { nodes { parameters { ... on PullRequestParameters { requiredApprovingReviewCount requireCodeOwnerReview } } } }`;
-/** The approvals a PR that needs review still lacks (InboxPr `needs`), or null when GitHub doesn't tell or counts them another way. */
-export function approvalsLeft(n: Node): NonNullable<InboxPr["needs"]> | null {
-  if (n.reviewDecision !== "REVIEW_REQUIRED") return null;
+type ApprovalRule = { asked: number; owners: boolean };
+/** The strictest approvals rule of a PR's base branch, or null when GitHub tells none. */
+function approvalRule(n: Node): ApprovalRule | null {
   const rule = n.baseRef?.refUpdateRule;
   const all: Node[] = [...(rule ? [{ count: rule.requiredApprovingReviewCount, owners: rule.requiresCodeOwnerReviews }] : []),
     ...(n.baseRef?.rules?.nodes ?? []).map((r: Node) => ({ count: r?.parameters?.requiredApprovingReviewCount, owners: r?.parameters?.requireCodeOwnerReview }))];
   const asked = Math.max(0, ...all.map(r => Number(r.count) || 0));
+  return asked ? { asked, owners: all.some(r => r.owners) } : null;
+}
+/** The approvals a PR that needs review still lacks (InboxPr `needs`), or null when GitHub doesn't tell or counts them another way. `trunk`: its stack's rule (stackRules), for a base with none of its own. */
+export function approvalsLeft(n: Node, trunk: ApprovalRule | null = null): NonNullable<InboxPr["needs"]> | null {
+  const rule = n.reviewDecision === "REVIEW_REQUIRED" ? approvalRule(n) ?? trunk : null; if (!rule) return null;
   // Only someone who can write to the repository counts towards it.
   const given = (n.latestReviews?.nodes ?? []).filter((r: Node) => r?.state === "APPROVED" && r.authorCanPushToRepository !== false).length;
-  return asked > given ? { left: asked - given, ...(all.some(r => r.owners) ? { owners: true } : {}) } : null;
+  return rule.asked > given ? { left: rule.asked - given, ...(rule.owners ? { owners: true } : {}) } : null;
+}
+/**
+ * GitHub gives no approvals rule for a PR based on another PR's branch. The other PRs of the same read do: down the
+ * stack to the branch it lands on, then what a PR into that branch says. A stack that goes on past this read lands on
+ * the default branch, as far as anyone can tell.
+ */
+export function stackRules(nodes: readonly Node[]): (n: Node) => ApprovalRule | null {
+  const rules = new Map<string, ApprovalRule>(), byHead = new Map<string, Node>();
+  const at = (n: Node, branch: unknown) => `${n?.repository?.nameWithOwner}:${branch}`;
+  for (const n of nodes) {
+    const rule = approvalRule(n); if (rule) rules.set(at(n, n.baseRefName), rule);
+    if (n?.state === "OPEN") byHead.set(at(n, n.headRefName), n);
+  }
+  return n => {
+    if (baseOpenPr(n) === null) return null;
+    const seen = new Set<Node>(); let low = n;
+    for (let below: Node | undefined; baseOpenPr(low) !== null && (below = byHead.get(at(low, low.baseRefName))) && !seen.has(below); low = below) seen.add(below);
+    return rules.get(at(low, baseOpenPr(low) === null ? low.baseRefName : low.repository.defaultBranchRef.name)) ?? null;
+  };
 }
 const PR_FIELDS = `
   number title url state isDraft updatedAt mergedAt additions deletions changedFiles baseRefName headRefName headRefOid
@@ -240,7 +264,7 @@ const baseOpenPr = (n: Node): number | null => {
  * One search node as the page's PR. `queue`: what is known of its repository's label queue (invariant 1234), whose own
  * check is its line, never one of the PR's checks. Logins are the developer's own (every gh account); `requested` the keys asked of them.
  */
-export function parsePrNode(n: Node, logins: readonly string[], requested: ReadonlySet<string>, queue: RepoQueue | null = null): InboxPr | null {
+export function parsePrNode(n: Node, logins: readonly string[], requested: ReadonlySet<string>, queue: RepoQueue | null = null, stackRule: ReturnType<typeof stackRules> = () => null): InboxPr | null {
   const key = keyOf(n); if (!key) return null;
   // A closed PR has no row (closed-prs-are-settled): the page lists open and merged PRs, and a closed one never reads as open.
   if (n.state === "CLOSED") return null;
@@ -297,7 +321,7 @@ export function parsePrNode(n: Node, logins: readonly string[], requested: Reado
     }),
   }) : null;
   const decision = n.reviewDecision === "APPROVED" ? "approved" : n.reviewDecision === "CHANGES_REQUESTED" ? "changes" : n.reviewDecision === "REVIEW_REQUIRED" ? "required" : "none";
-  const needs = approvalsLeft(n);
+  const needs = approvalsLeft(n, stackRule(n));
   const blockedBy = merge === "BLOCKED" ? decision === "required" ? "Needs review" : decision === "changes" ? "Changes requested" : RULES_BLOCK : undefined;
   const pushedAt = ms(commit?.committedDate) || ms(n.updatedAt);
   return {
@@ -445,6 +469,8 @@ export class PrInbox {
   private inflight: Promise<Cache> | null = null;
   /** Each account's last search answer: an account that fails a read keeps its rows and login from it (invariant 394). */
   private lastReplies = new Map<string, Node>();
+  /** What the last list's read says of a stacked PR's approvals (stackRules), for a pane's own read of one PR too. */
+  private stackRule: ReturnType<typeof stackRules> = () => null;
   /** The saved copy's load (once) and its writer (invariant 398). */
   private loaded: Promise<void> | null = null;
   private savedStore: WriteBehind<Saved> | null = null;
@@ -745,8 +771,10 @@ export class PrInbox {
       const logins = [...new Set(replies.map(r => r?.data?.viewer?.login).filter((l): l is string => typeof l === "string"))];
       const requested = new Set(replies.flatMap(r => (r?.data?.requested?.nodes ?? []).map(keyOf)).filter((k): k is string => !!k));
       const byKey = new Map<string, InboxPr>(); const reused = new Set<string>();
-      for (const r of replies) for (const n of [...r?.data?.open?.nodes ?? [], ...r?.data?.merged?.nodes ?? []]) {
-        const p = parsePrNode(n, logins, requested, this.d.labelQueues?.known(String(n?.repository?.nameWithOwner ?? "")) ?? null);
+      const nodes: Node[] = replies.flatMap(r => [...r?.data?.open?.nodes ?? [], ...r?.data?.merged?.nodes ?? []]);
+      this.stackRule = stackRules(nodes);
+      for (const n of nodes) {
+        const p = parsePrNode(n, logins, requested, this.d.labelQueues?.known(String(n?.repository?.nameWithOwner ?? "")) ?? null, this.stackRule);
         // Landing rewrites the head, and the new one has no check from the queue for a few seconds: its last line stays.
         const before = p && !p.queueCheck && labelQueue(p.queue) ? this.cache?.prs.find(x => x.number === p.number && x.repo === p.repo) : undefined;
         if (p && before?.queueCheck && before.headSha !== p.headSha) p.queueCheck = before.queueCheck;
@@ -1331,7 +1359,7 @@ export class PrInbox {
     const state = stateOf(pr.state);
     // Before the list's first read, the host's gh accounts stand in for its logins (local, no GitHub request).
     const logins = this.cache?.logins ?? await this.d.api.accounts().catch(() => [] as string[]);
-    const row = state && state !== "CLOSED" && pr.repository?.nameWithOwner ? parsePrNode(rowNode(pr), logins, new Set(known?.requested ? [key] : []), labels) : null;
+    const row = state && state !== "CLOSED" && pr.repository?.nameWithOwner ? parsePrNode(rowNode(pr), logins, new Set(known?.requested ? [key] : []), labels, this.stackRule) : null;
     // Its tracked workspace too, as the list's rows have (a local lookup): the pane's Open workspace and the workspace's
     // waiting line draw from the first frame instead of arriving with the list and moving the pane (invariant 807).
     if (row) await this.owner(row);

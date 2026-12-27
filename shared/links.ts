@@ -87,3 +87,6 @@ export const shortPrLinks = (text: string) => text.replace(/\[([^\][]*)\](\([^\s
   const p = /\s/.test(words ?? "") ? null : prOfUrl(words ?? all);
   return p ? `[${refOf(p.repo, p.number)}]${to ?? `(${all})`}` : all;
 });
+
+/** A PR's `words` for its title, without the bare numbers: "#10" there is nearly always a part's, never a PR (a-prs-text-links-what-it-names). */
+export const titleLinks = (words: KnownPrs["words"]): KnownPrs["words"] => words && Object.fromEntries(Object.entries(words).filter(([w]) => !/^[#!]/.test(w)));

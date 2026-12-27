@@ -14,6 +14,7 @@ import { Button, errorText, IconButton, Segmented, SubmitScope, type Segment, Sw
 import { isLight, mergedColor, readable, withAlpha, type Colors } from "./theme";
 import { usePagedList } from "./paged-list";
 import { ReviewerPicker } from "./reviewers";
+import { titleLinks } from "../shared/links";
 import { FileRun, LinkedText, PrLinksProvider, RichText } from "./rich-text";
 import { scaleSize, useRoleScale } from "./type-scale";
 import { PrImagesContext } from "./text-image";
@@ -68,9 +69,9 @@ const IMAGES_AT_ONCE = 4;
 const hovered = (s: unknown) => !!(s as { hovered?: boolean }).hovered;
 const focused = (s: unknown) => (s as { focused?: boolean }).focused;
 
-/** The PR's own words (its title, description, conversation): what they name is a link, in the accent (a-prs-text-links-what-it-names). */
-function PrText({ c, detail, children }: { c: Colors; detail: PrDetail | undefined; children: ReactNode }) {
-  const prs = useMemo(() => Object.assign(new Map(), { words: detail?.links, look: { color: readable(c.accent, c), textDecorationColor: withAlpha(c.accent, 0.5) } }), [detail, c]);
+/** The PR's own words (its title, description, conversation): what they name is a link, in the accent (a-prs-text-links-what-it-names). In the `title` only issue keys: "#10" there is a part's number. */
+function PrText({ c, detail, title, children }: { c: Colors; detail: PrDetail | undefined; title?: boolean; children: ReactNode }) {
+  const prs = useMemo(() => Object.assign(new Map(), { words: title ? titleLinks(detail?.links) : detail?.links, look: { color: readable(c.accent, c), textDecorationColor: withAlpha(c.accent, 0.5) } }), [detail, title, c]);
   return <PrLinksProvider prs={prs}>{children}</PrLinksProvider>;
 }
 
@@ -680,7 +681,7 @@ export function SmallButton({ theme, compact, title, onPress, kind = "secondary"
 export function PrHeadline({ theme, compact, p, title, now, detail }: { theme: Theme; compact: boolean; p: InboxPr | null; title: string; now: number; detail: PrDetail | undefined }) {
   const c = theme.colors; const t = text(c, compact);
   return <>
-    <Text selectable accessibilityRole="header" style={compact ? t.title : t.headline}><PrText c={c} detail={detail}><LinkedText rest={{ textDecorationColor: c.foregroundMuted }}>{p?.title ?? title}</LinkedText></PrText></Text>
+    <Text selectable accessibilityRole="header" style={compact ? t.title : t.headline}><PrText c={c} detail={detail} title><LinkedText rest={{ textDecorationColor: c.foregroundMuted }}>{p?.title ?? title}</LinkedText></PrText></Text>
     {p && <View style={{ flexDirection: "row", gap: 8 }}>
       <Disc theme={theme} name={p.author.name} login={p.author.login} repo={p.repo} size={20} />
       <Text selectable numberOfLines={2} style={[t.meta, { flex: 1, minWidth: 0, lineHeight: 20 }]}><Text style={{ color: c.foreground }}>{p.author.name}</Text>{" · "}<FileRun file={p.headRef} what="branch" colors={c} codeSize={12}>{p.headRef}</FileRun>{` → ${p.baseRef} · `}{p.files + p.additions + p.deletions > 0 && <>{`${p.files} files · `}<Text style={{ color: c.statusSuccess }}>{`+${p.additions}`}</Text>{"\u00a0"}<Text style={{ color: c.statusDanger }}>{`−${p.deletions}`}</Text>{" · "}</>}{age(p, now)}</Text>

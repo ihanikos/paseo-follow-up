@@ -2,7 +2,7 @@
 // issue it is linked to. Neither is claimed when the forge or Linear didn't say it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { approvalsLeft, detailQuery, detailsQuery } from "../server/pr-inbox";
+import { approvalsLeft, detailQuery, detailsQuery, parsePrNode, stackRules } from "../server/pr-inbox";
 import { linkbacksOf } from "../server/pr-text-links";
 import { emptyLinkedFile, prIssueLinks, type LinkedFile, type LinkedItem } from "../shared/linked";
 import { reviewWords, type InboxPr } from "../shared/pr-inbox";
@@ -53,6 +53,32 @@ test("no number is made up", () => {
   assert.equal(approvalsLeft({ reviewDecision: "REVIEW_REQUIRED" }), null, "a read without the fields");
   assert.equal(approvalsLeft(node({ rule: 1, owners: true, reviews: [["APPROVED", true]] })), null, "enough approvals and still required: something else is missing");
   assert.equal(approvalsLeft(node({ rule: 2, decision: "APPROVED" })), null);
+});
+
+// A PR as the list reads it: `on` is the open PR whose branch it is based on, which GitHub names.
+const inList = (number: number, base: string, o: Parameters<typeof node>[0] & { on?: number; repo?: string; trunk?: string; state?: string } = {}) => {
+  const n = node(o);
+  return { ...n, number, state: o.state ?? "OPEN", title: "Water the ferns", baseRefName: base, headRefName: `part-${number}`,
+    repository: { nameWithOwner: o.repo ?? "acme/garden", viewerPermission: "WRITE", defaultBranchRef: { name: o.trunk ?? "main" } },
+    reviewRequests: { nodes: [KAI, DANA].map(({ login, name }) => ({ requestedReviewer: { __typename: "User", login, name } })) },
+    baseRef: { ...n.baseRef, associatedPullRequests: { nodes: o.on ? [{ number: o.on, state: "OPEN" }] : [] } } };
+};
+const needsOf = (nodes: ReturnType<typeof inList>[]) => { const rule = stackRules(nodes); return Object.fromEntries(nodes.map(n => [n.number, parsePrNode(n, ME, new Set(), null, rule)?.needs ?? null])); };
+
+test("a stacked PR takes the number of the branch its stack lands on", () => {
+  const stack = [inList(51, "main", { rule: 1 }), inList(52, "part-51", { on: 51 }), inList(53, "part-52", { on: 52 })];
+  assert.deepEqual(needsOf(stack), { 51: { left: 1 }, 52: { left: 1 }, 53: { left: 1 } });
+  assert.equal(reviewWords(parsePrNode(stack[2]!, ME, new Set(), null, stackRules(stack))!, ME), "1 approval needed: you or Dana");
+  assert.deepEqual(needsOf([inList(60, "main", { rulesets: [2], decision: "APPROVED" }), inList(52, "part-51", { on: 51, reviews: [["APPROVED", true]] })])[52], { left: 1 }, "from any PR into the default branch when the one below isn't read, less its own approvals");
+  assert.deepEqual(needsOf([inList(51, "main", { rule: 1, owners: true }), inList(52, "part-51", { on: 51 })])[52], { left: 1, owners: true });
+  assert.deepEqual(needsOf([inList(51, "main", { rule: 2 }), inList(52, "part-51", { on: 51, rule: 1 })])[52], { left: 1 }, "a rule of its own base wins");
+});
+
+test("a stacked PR's number is never another branch's or another repository's", () => {
+  assert.equal(needsOf([inList(51, "release", {}), inList(52, "part-51", { on: 51 }), inList(60, "main", { rule: 1 })])[52], null, "its stack lands on release, which gave no number");
+  assert.equal(needsOf([inList(60, "main", { rule: 1, repo: "acme/shed" }), inList(52, "part-51", { on: 51 })])[52], null);
+  assert.equal(needsOf([inList(60, "main", { rule: 1 }), inList(52, "dev")])[52], null, "a branch of its own, not a stack");
+  assert.equal(needsOf([inList(61, "part-62", { on: 62 }), inList(62, "part-61", { on: 61 })])[61], null, "two PRs on each other end");
 });
 
 test("the number and Linear's comment ride the reads the page already makes", () => {
