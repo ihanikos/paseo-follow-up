@@ -1,6 +1,7 @@
 // --only pr-add: the + beside Reviewers, Labels and Assignees on a PR's page (invariant 1468). At 2560 (dark and light) and
 // 1440 the three blocks at rest, each picker open, what a press adds with its Undo, and Undo; on a phone the folded lines
-// with the labels picker open. `--pr-add-before` shoots only the facts at rest (the base's renders) and checks nothing.
+// with the labels picker open. `--pr-add-before` shoots only the facts at rest (the base's renders) and checks nothing;
+// `--pr-add-wide` shoots 2560 dark and the phone only.
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { waitUntil } from "../harness.mjs";
@@ -21,12 +22,14 @@ export default {
 
 async function addShots({ shoot: shootAny, call, home }) {
   const { DESKTOP, PHONE, PRS_FIXTURE, argv, fail, openHome, out, scrollsSideways } = kit;
-  const before = argv.includes("--pr-add-before"); const file = join(home, "gh-fixture.json");
+  const before = argv.includes("--pr-add-before"), wideOnly = argv.includes("--pr-add-wide"); const file = join(home, "gh-fixture.json");
   const { readFileSync, writeFileSync } = await import("node:fs");
   const kept = () => JSON.parse(readFileSync(file, "utf8"))[N]; const names = { "rin-q": "Rin Quill", "kai-dev": "Kai Doe", "dana-l": "Dana Lee" };
   const reset = async () => { const all = JSON.parse(readFileSync(file, "utf8")); Object.assign(all[N], { labels: ["billing"], assignees: ["rin-q"] }); writeFileSync(file, JSON.stringify(all)); await call("follow.pr-inbox", { fresh: true, wait: true }); };
   // The page's search and the pane's read show what the writes left, as GitHub's do.
-  PRS_FIXTURE.edit = open => { const p = open.find(x => x.number === N); if (p) p.labels.nodes = (kept().labels ?? []).map(name => ({ name })); };
+  // Two review bots asked before three people: the Reviewers column draws the people first.
+  const bots = ["tidy-bot", "lint-bot"].map(login => ({ requestedReviewer: { __typename: "Bot", login } }));
+  PRS_FIXTURE.edit = open => { const p = open.find(x => x.number === N); const asked = open.find(x => x.title === "Rename the billing contact field"); if (asked) asked.reviewRequests.nodes = [...bots, ...asked.reviewRequests.nodes.filter(r => r.requestedReviewer.__typename !== "Bot")]; if (p) p.labels.nodes = (kept().labels ?? []).map(name => ({ name })); };
   PRS_FIXTURE.assigned = n => n === N ? (kept().assignees ?? []).map(login => ({ login, name: names[login] })) : null;
   PRS_FIXTURE.rest = path => /\/labels\?/.test(path) ? LABELS.map(name => ({ name })) : /\/labels\//.test(path) ? { name: "found" } : /\/collaborators\?/.test(path) ? ["kai-dev", "rin-q", "dana-l", "omar-s"].map(login => ({ login, type: "User" })) : null;
   await call("follow.pr-inbox", { fresh: true, wait: true });
@@ -45,8 +48,10 @@ async function addShots({ shoot: shootAny, call, home }) {
   };
   const labels = page => pick(page, "Add labels", /^Labels: /), assign = page => pick(page, "Assign", /^Assignees: /);
   const count = (page, words) => page.getByText(words).filter({ visible: true }).count();
+  /** Where the parts of the page under the blocks sit: an open picker moves none of them at 2560. */
+  const places = page => page.evaluate(() => JSON.stringify([...document.querySelectorAll('[role="heading"]')].filter(h => /^(Reviewers|Assignees|Labels|Files|Conversation)/i.test(h.textContent ?? "") && h.getBoundingClientRect().height).map(h => [h.textContent, Math.round(h.getBoundingClientRect().top)])));
   const WIDE = { width: 2560, height: 1300 };
-  const rest = [["2560", WIDE, "dark"], ["2560", WIDE, "light"], ["1440", DESKTOP, "light"]];
+  const rest = [["2560", WIDE, "dark"], ...wideOnly ? [] : [["2560", WIDE, "light"], ["1440", DESKTOP, "light"]]];
   const note = (shot, page, ok, more) => scrollsSideways(page).then(overflow => { results.push({ shot, overflow, ok: before || ok, ...more }); });
   for (const [size, vp, theme] of rest) {
     const shot = `pr-add-${size}-${theme}`;
@@ -56,18 +61,38 @@ async function addShots({ shoot: shootAny, call, home }) {
       await note(shot, page, await all(["Add reviewers", "Add labels", "Assign"].map(n => button(page, n))) || await all([/^Reviewers: /, /^Labels: /, /^Assignees: /].map(name => vis(page.getByRole("button", { name })))));
     });
   }
-  if (!before) for (const [size, vp, theme] of [["2560", WIDE, "dark"], ["1440", DESKTOP, "light"]]) {
+  if (!before) for (const [size, vp, theme] of [["2560", WIDE, "dark"], ...wideOnly ? [] : [["1440", DESKTOP, "light"]]]) {
     await shoot(`pr-add-labels-${size}-${theme}`, vp, theme, async page => {
-      await open(page, vp); await labels(page);
+      await open(page, vp); const at = await places(page); await labels(page);
       await vis(page.getByText("needs design", { exact: true })).waitFor({ timeout: 20_000 }).catch(() => errors.push("no labels listed")); await page.waitForTimeout(500);
       // The + was pressed and the pointer still rests on it: its label is gone, not over the picker (invariant 1009).
       const tip = await page.evaluate(() => { const el = document.getElementById("follow-up-label-tip"); return !!el && el.style.opacity !== "0"; });
-      await note(`pr-add-labels-${size}-${theme}`, page, !tip && await vis(page.getByText("security", { exact: true })).isVisible(), { tip });
+      await note(`pr-add-labels-${size}-${theme}`, page, !tip && await vis(page.getByText("security", { exact: true })).isVisible() && (size !== "2560" || await places(page) === at), { tip, at, after: await places(page) });
     });
     await shoot(`pr-add-assign-${size}-${theme}`, vp, theme, async page => {
-      await open(page, vp); await assign(page); await vis(page.getByText("dana-l", { exact: true })).waitFor({ timeout: 20_000 }).catch(() => errors.push("no people listed")); await page.waitForTimeout(500);
+      await open(page, vp); const at = await places(page); await assign(page); await vis(page.getByText("dana-l", { exact: true })).waitFor({ timeout: 20_000 }).catch(() => errors.push("no people listed")); await page.waitForTimeout(500);
       // Yourself first and checked, on your own PR; who is assigned already isn't offered.
-      await note(`pr-add-assign-${size}-${theme}`, page, await vis(page.getByRole("checkbox", { name: "kai-dev", checked: true })).isVisible() && !await vis(page.getByText("rin-q", { exact: true })).isVisible().catch(() => false));
+      await note(`pr-add-assign-${size}-${theme}`, page, await vis(page.getByRole("checkbox", { name: "kai-dev", checked: true })).isVisible() && !await vis(page.getByText("rin-q", { exact: true })).isVisible().catch(() => false) && (size !== "2560" || await places(page) === at), { at, after: await places(page) });
+    });
+    // Enter picks the marked row, the best match; what is typed is no row here, the whole list being read.
+    if (size === "2560") for (const [name, words] of [["typed", "de"], ["none", "zz"]]) await shoot(`pr-add-${name}-${size}-${theme}`, vp, theme, async page => {
+      await open(page, vp); await labels(page); await vis(page.getByText("needs design", { exact: true })).waitFor({ timeout: 20_000 }).catch(() => errors.push("no labels to type for"));
+      await page.keyboard.type(words, { delay: 60 }); await page.waitForTimeout(400);
+      const marked = await page.locator('[aria-selected="true"][aria-label^="Add "]').filter({ visible: true }).evaluateAll(els => els.map(e => e.getAttribute("aria-label"))), said = await count(page, "No label with that name");
+      await note(`pr-add-${name}-${size}-${theme}`, page, name === "typed" ? marked.join() === "Add needs design" && !said && !await button(page, "Add de").isVisible().catch(() => false) : !marked.length && said === 1, { marked, said });
+    });
+    if (size === "2560") await shoot(`pr-add-person-${size}-${theme}`, vp, theme, async page => {
+      await open(page, vp); await assign(page); await vis(page.getByText("dana-l", { exact: true })).waitFor({ timeout: 20_000 }).catch(() => errors.push("no people to type for"));
+      await page.keyboard.type("da", { delay: 60 }); await page.waitForTimeout(400);
+      const best = await button(page, "Add dana-l").boundingBox(), typed = await button(page, "Add da").boundingBox();
+      await note(`pr-add-person-${size}-${theme}`, page, !!best && !!typed && best.y < typed.y);
+    });
+    // The keyboard alone: Enter takes the match, and the field stays ready for the next.
+    if (size === "2560") await shoot(`pr-add-enter-${size}-${theme}`, vp, theme, async page => {
+      await open(page, vp); await labels(page); await vis(page.getByText("needs design", { exact: true })).waitFor({ timeout: 20_000 }).catch(() => errors.push("no labels for Enter"));
+      await page.keyboard.type("de", { delay: 60 }); await page.keyboard.press("Enter"); await page.keyboard.type("a", { delay: 60 }); await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter"); await page.waitForTimeout(400);
+      const picked = await page.getByRole("checkbox", { checked: true }).filter({ visible: true }).evaluateAll(els => els.map(e => e.getAttribute("aria-label")));
+      await note(`pr-add-enter-${size}-${theme}`, page, picked.join() === "needs design,area/webhooks", { picked });
     });
     const done = `pr-add-done-${size}-${theme}`;
     await shoot(done, vp, theme, async page => {
@@ -90,7 +115,7 @@ async function addShots({ shoot: shootAny, call, home }) {
       await note(undone, page, shown && back && during === "rin-q,kai-dev" && kept().assignees.join() === "rin-q", { shown, back, during, after: kept().assignees });
     });
   }
-  for (const theme of ["light", "dark"]) {
+  for (const theme of wideOnly ? ["dark"] : ["light", "dark"]) {
     const shot = `pr-add-phone-${theme}`; await reset();
     await shoot(shot, PHONE, theme, async page => {
       await open(page, PHONE); const line = vis(page.getByRole("button", { name: /^Labels: / }));

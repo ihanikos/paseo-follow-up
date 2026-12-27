@@ -1053,8 +1053,13 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   repository that comment has no title), else from the developer's kept Linear queue, at the same Linear address. Both
   ride the page's own request, at the same cost (1 point; a list of 20 PRs costs the same too), and nothing new is read.
 - **A + beside Reviewers, Labels and Assignees** (invariant 1468, `tests/pr-add-labels-assignees.test.ts`). One picker
-  (`ReviewerPicker`, `kind`) under the block's head; folded and on a phone, each line's Add opens it, and Assignees and
-  Labels show there even when empty. Reviewers shows it on the developer's own open PR (`canAddReviewers`); Labels and
+  (`ReviewerPicker`, `kind`), floating over the page beside the text so nothing under it moves; folded and on a phone,
+  each line's Add opens it in its line, and Assignees and Labels show there even when empty. Its rows are the matches,
+  best first (`pickRows`: the exact name, then what starts with it, then a word in it, then anywhere), and Enter picks
+  the marked one, the top one until the arrow keys move it. That Enter is the field's own (`OWN_ENTER`: the form around
+  it would take it first); in the empty field Enter sends what is picked, and Cmd/Ctrl+Enter always does. What is typed is the last row, only when no row has exactly
+  that name and never while the names are still being read; a label that isn't in the repository's whole list is no row
+  ("No label with that name"). The reviewer lists in Settings use the same field. Reviewers shows it on the developer's own open PR (`canAddReviewers`); Labels and
   Assignees on any PR of the list in a GitHub repository they can write to. GitLab's have no + yet. The picker offers the
   repository's first 90 labels and its people, read when its field is used and kept ten minutes, without what the PR
   has; a label past those can be typed, and one the repository doesn't have is refused, never made. Assignees starts

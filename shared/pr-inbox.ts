@@ -594,7 +594,7 @@ export function wordOf(p: InboxPr, section: SectionId, parent: InboxPr | null, n
   if (p.checks.state === "running") return { text: "Checks running", tone: "muted" };
   if (!p.canMerge && p.decision === "approved") return { text: "Waits on maintainers", tone: "muted" };
   if (p.decision === "changes" && p.answered) return { text: waitingOnWords(reviewerOf(p, "changes") ?? ""), tone: "muted" };
-  const waiting = p.reviewers.filter(r => r.state === "waiting").map(firstName);
+  const waiting = peopleFirst(p.reviewers).filter(r => r.state === "waiting").map(firstName);
   return { text: waiting.length ? `Waiting on ${waiting.slice(0, 2).join(", ")}` : p.blockedBy ?? "Waiting on review", tone: "muted" };
 }
 
@@ -843,6 +843,8 @@ export function namedReviewers(names: readonly string[], width: number): number 
 }
 /** What `n` reviewers take drawn as faces alone, three and then a whole "+N" (never less than the column's 72). */
 export const facesWidth = (n: number) => Math.ceil(Math.max(72, 23 * Math.min(3, n) + (n > 3 ? textWidth(`+${n - 3}`) : 0)));
+/** The order reviewers show in where only a few fit (the Reviewers column, a row's and the pane's words): people, then teams, then review bots, so a bot never pushes a person into "+1". Each group keeps the forge's order. */
+export const peopleFirst = (rs: InboxPr["reviewers"]): InboxPr["reviewers"] => { const rank = (r: Reviewer) => r.bot ? 2 : r.team ? 1 : 0; return [...rs].sort((a, b) => rank(a) - rank(b)); };
 /** The Changes column: as wide as its longest "+6240 -3170", so it never breaks in two lines. */
 export const changesWidth = (prs: readonly Pick<InboxPr, "additions" | "deletions">[]) => Math.ceil(Math.max(72, ...prs.map(p => textWidth(`+${p.additions} −${p.deletions}`))));
 export type Column = typeof COLUMNS[number];
@@ -879,7 +881,7 @@ function whoNames(names: readonly string[], word = "and"): string {
 const isMe = (login: string, me: readonly string[]) => me.some(l => l.replace(/^@/, "").toLowerCase() === login.replace(/^@/, "").toLowerCase());
 /** Who is in a review state, the developer first as "you" (never their own name). */
 const reviewersIn = (p: InboxPr, state: InboxPr["reviewers"][number]["state"], me: readonly string[] = []) => {
-  const there = p.reviewers.filter(r => r.state === state);
+  const there = peopleFirst(p.reviewers).filter(r => r.state === state);
   const you = there.some(r => isMe(r.login, me));
   return [...(you ? ["you"] : []), ...there.filter(r => !isMe(r.login, me)).map(r => r.name ?? r.login)];
 };

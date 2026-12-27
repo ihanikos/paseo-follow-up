@@ -1,0 +1,2 @@
+- Pull requests: on a wide page the + beside Reviewers, Labels and Assignees opens over the page, so nothing moves. Enter picks the best match for what you typed; the arrow keys pick another.
+- The PR list names people first, then teams, then review bots. View all and the page's other links read well on dark.

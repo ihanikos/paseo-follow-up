@@ -4,7 +4,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { namedReviewers, PREVIEW, previews, shareRoom, wideLayout } from "../shared/pr-inbox";
+import { buildInbox, mergeState, namedReviewers, peopleFirst, PREVIEW, previews, reviewWords, shareRoom, wideLayout } from "../shared/pr-inbox";
+import { NOW, pr } from "./support/inbox-pr";
 import { PAGE } from "../shared/paged";
 import { prSheetFacts, prSheetWidth, SHEET_MAX, SHEET_WIDE_FROM } from "../shared/dialog-fit";
 
@@ -89,4 +90,19 @@ test("the wide sheet's facts column is wide enough for its states and leaves the
     assert.ok(facts >= 320 && facts <= 360, `${w}: facts ${facts}`);
     assert.ok(sheet - 2 * 20 - 24 - facts >= 420, `${w}: the reading keeps ${sheet - 64 - facts} px`);
   }
+});
+
+test("the Reviewers column shows people first, then teams, then review bots, each in the forge's order", () => {
+  const r = (login: string, o: object = {}) => ({ login, state: "waiting" as const, ...o });
+  const asked = [r("tidy-bot", { bot: true }), r("@acme/web", { team: true }), r("rin-q"), r("lint-bot", { bot: true }), r("dana-l")];
+  assert.deepEqual(peopleFirst(asked).map(x => x.login), ["rin-q", "dana-l", "@acme/web", "tidy-bot", "lint-bot"]);
+  assert.equal(asked[0]!.login, "tidy-bot", "the PR's own list is left as it was");
+});
+
+test("the row's and the pane's words name people before bots too", () => {
+  const bot = (login: string) => ({ login, bot: true, state: "waiting" as const }), person = (login: string, name: string) => ({ login, name, state: "waiting" as const });
+  const p = pr({ number: 31, decision: "required", reviewers: [bot("tidy-bot"), bot("lint-bot"), person("rin-q", "Rin Quill"), person("dana-l", "Dana Lee")] });
+  assert.equal(reviewWords(p), "Review required from Rin, Dana +2");
+  assert.equal(mergeState(buildInbox({ prs: [p], logins: ["kai-dev"], now: NOW }).rows.get("example/app#31")!).text, "Review required from Rin, Dana +2");
+  assert.equal(buildInbox({ prs: [p], logins: ["kai-dev"], now: NOW }).rows.get("example/app#31")!.word.text, "Waiting on Rin, Dana");
 });
