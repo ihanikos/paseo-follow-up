@@ -1,5 +1,5 @@
 // --only still-needed-asks: old asks join the "still needed?" row (invariant 1165.4, docs/needs-you.md#old-tasks-still-needed):
-// folded, opened with each ask whole, answered there. Each frame's parts to look at go
+// folded, opened with each ask whole, answered there, and the week's closes with Undo. Each frame's parts to look at go
 // to still-needed-asks.json.
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
@@ -34,7 +34,7 @@ async function asksShots({ shoot, call, seeded }) {
   const stepClock = async ms => { const c = JSON.parse(await fs.readFile(clockFile, "utf8")); await setDaemonClock(Math.round(c.fake + (Date.now() - c.real) * c.rate) + ms); };
   const docs = seeded.workspaces.find(w => w.key === "sna-docs");
   await until("the seeded asks", async () => { const { workspaces } = await call("follow.list", {}); return workspaces.some(w => w.questions?.length) && workspaces.some(w => w.obligations?.length); }, { tries: 240, every: 500 });
-  // A question whose task was then dropped: Follow-up closes it, so the row never asks about it.
+  // A question whose task was then dropped: Follow-up closes it, so it is in the week's list.
   const task = await call("follow.obligation", { agentId: docs.agentId, title: "Translate the guide", status: "waiting", evidence: "", enable_follow_up: false });
   const id = (task.obligations ?? task.workspace?.obligations).find(o => o.title === "Translate the guide").id;
   await call("follow.ask-question", { agentId: docs.agentId, title: "Which languages first?", question: "Which languages should the guide get first?", options: [], task: id });
@@ -47,9 +47,14 @@ async function asksShots({ shoot, call, seeded }) {
   await stepClock(21 * DAY);
   await call("follow.waive-task", { workspaceId: docs.workspaceId, obligationId: id, expectedRevision: (await call("follow.get", { workspaceId: docs.workspaceId })).workspace.obligations.find(o => o.id === id).revision, reason: "English only for now." });
   await call("follow.set-agent-setting", { outdated_asks: { dry_run: false } });
-  let listed = null;
-  await until("the old asks to move", async () => { await stepClock(DAY / 240); listed = await call("follow.still-needed", {}); return listed.asks.length >= 2 && listed.tasks.length >= 1 && listed.closed.length >= 1; }, { tries: 240, every: 250 })
-    .catch(e => { throw new Error(`${e.message}: ${JSON.stringify(listed)}`); });
+  // Six old asks are seeded. An agent whose state isn't read yet after the restart counts as loaded, so its ask moves on a later pass.
+  let listed = null, seen = "";
+  await until("every old ask to move", async () => {
+    await stepClock(DAY / 240); listed = await call("follow.still-needed", {});
+    const left = (await call("follow.inbox-list", {})).rows.filter(r => r.brief?.state === "open" && !r.brief.quiet && r.needs).map(r => `${r.workspaceTitle}: ${r.status}`).join(", ");
+    const now = `${listed.asks.length} asks moved; open cards left: ${left}`; if (now !== seen) log(`still-needed-asks: ${seen = now}`);
+    return listed.asks.length >= 6 && listed.tasks.length >= 1 && listed.closed.length >= 1;
+  }, { tries: 240, every: 250 }).catch(e => { throw new Error(`${e.message}: ${JSON.stringify(listed)}`); });
   log(`still-needed-asks: ${JSON.stringify(listed)}`);
   const said = `${listed.asks.length} asks and ${listed.tasks.length} task${listed.tasks.length === 1 ? "" : "s"}: still needed?`;
   const views = [["home-1440", DESKTOP], ["sidebar", SIDEBAR], ["phone-390", PHONE]];
@@ -80,6 +85,21 @@ async function asksShots({ shoot, call, seeded }) {
     if (view !== "sidebar") await see(root.getByText("Matches the pricing page; the receipt changes.")).waitFor({ timeout: 15_000 });
     await page.mouse.move(6, 6);
     await frame("open", [see(root.getByText(/asked 3 weeks ago/)), keep]);
+    const closed = see(root.getByRole("button", { name: /Closed by Follow-up this week/ })); await closed.click(); await closed.scrollIntoViewIfNeeded();
+    const undo = see(root.getByRole("button", { name: "Undo", exact: true })); await undo.scrollIntoViewIfNeeded(); await page.mouse.move(6, 6);
+    await frame("closed", [see(root.getByText("Its task was dropped as not needed.")), undo]);
+  }, { noWide: true });
+  // The same list in Settings, Agents, where it stands also with no row on Home.
+  for (const [view, size] of [views[0], views[2]]) for (const theme of ["light", "dark"]) await shoot(`still-needed-asks-settings-${view}-${theme}`, size, theme, async page => {
+    page.keepPointer = true; await page.clock.setFixedTime(JSON.parse(await fs.readFile(clockFile, "utf8")).fake);
+    await page.setViewportSize(DESKTOP); await kit.openSettingsAt(page, "agents", DESKTOP); await page.setViewportSize(size);
+    await kit.openSettingsFold(page, /^Fixes pause after/);
+    const list = page.getByRole("button", { name: /Closed by Follow-up this week/ }).filter({ visible: true }).first(); await list.waitFor({ timeout: 30_000 }); await list.click();
+    await page.getByRole("button", { name: "Undo", exact: true }).filter({ visible: true }).first().scrollIntoViewIfNeeded(); await page.mouse.move(6, 6); await page.waitForTimeout(500);
+    const dpr = await page.evaluate(() => devicePixelRatio), b = await list.boundingBox(), name = `settings-${view}-${theme}`;
+    if (await page.evaluate(() => document.documentElement.scrollWidth) > size.width) failures.push(`still-needed-asks: ${name} scrolls sideways`);
+    frames[name] = [[b.x, b.y, b.width, b.height].map(v => Math.max(0, Math.round(v * dpr))).join(",")];
+    await fs.writeFile(join(out, `still-needed-asks-${name}.png`), await page.screenshot());
   }, { noWide: true });
   await fs.writeFile(join(out, "still-needed-asks.json"), JSON.stringify(frames, null, 2));
 }

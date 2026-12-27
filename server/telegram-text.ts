@@ -67,17 +67,18 @@ export const botText = {
    * the card's word (app.optionList.recommended), and how to answer from here: a button, a letter, or own words
    * (the card's Something else).
    */
-  decision: (name: string, q: { title: string; question: string; options: readonly { letter: string; label: string }[]; recommend?: string | null; /** Linked cards it can't send: named, to open in Paseo. */ cards?: readonly string[]; /** The question with its links (an-ask-shows-its-links), and the pages it links without naming them. */ asked?: readonly TextRun[]; links?: readonly { url: string; label: string }[] }) =>
-    [`<b>${esc(name)}</b> needs a decision: <b>${esc(q.title)}</b>`, "", q.asked ? q.asked.map(r => r.url && r.url !== r.text ? link(r.url, r.text) : esc(r.text)).join("") : esc(q.question), ...(q.links?.length ? ["", ...q.links.map(l => link(l.url, l.label))] : []), ...(q.cards?.length ? ["", ...q.cards.map(c => `In Paseo: <b>${esc(c)}</b>`)] : []), ...(q.options.length ? ["", ...q.options.map(o => esc(optionLine(o, q.recommend)))] : []), "",
+  decision: (name: string, q: { title: string; question: string; options: readonly { letter: string; label: string; under?: string | null }[]; recommend?: string | null; /** Linked cards it can't send: named, to open in Paseo. */ cards?: readonly string[]; /** The question with its links (an-ask-shows-its-links), and the pages it links without naming them. */ asked?: readonly TextRun[]; links?: readonly { url: string; label: string }[] }) =>
+    [`<b>${esc(name)}</b> needs a decision: <b>${esc(q.title)}</b>`, "", q.asked ? q.asked.map(r => r.url && r.url !== r.text ? link(r.url, r.text) : esc(r.text)).join("") : esc(q.question), ...(q.links?.length ? ["", ...q.links.map(l => link(l.url, l.label))] : []), ...(q.cards?.length ? ["", ...q.cards.map(c => `In Paseo: <b>${esc(c)}</b>`)] : []), ...(q.options.length ? ["", ...q.options.flatMap(o => [esc(optionLine(o, q.recommend)), ...(o.under ? [esc(o.under)] : [])])] : []), "",
       q.options.length ? "Tap an option, or reply with its letter or your own answer." : "Reply to this message with your answer."].join("\n"),
   /** A decision's text to send, alone in its message (an-ask-carries-its-text). */
   decisionCopy: (text: string) => esc(text),
   /** A button: the option line as the message shows it. */
   decisionButton: (o: { letter: string; label: string }, recommend?: string | null) => optionLine(o, recommend).slice(0, 60),
   /** The decision's message once it's settled: the question stays, the way to answer becomes who answered what. */
-  decided: (decision: string, how: { by: "here" | "telegram" | "paseo" | "agent"; letter: string | null; label: string | null; words?: string | null } | "closed") => {
+  decided: (decision: string, how: { by: "here" | "telegram" | "paseo" | "agent"; letter: string | null; label: string | null; words?: string | null } | "closed" | "changed") => {
     const head = decision.slice(0, decision.lastIndexOf("\n") + 1);
     if (how === "closed") return `${head}Closed in Paseo.`;
+    if (how === "changed") return `${head}This card has changed since, so nothing starts from here. It was sent again as it is now.`;
     const where = how.by === "agent" ? "Answered" : "Answered in Paseo"; // an agent: the Assistant recorded the developer's words
     const choice = how.letter ? `<b>${esc(how.letter)}. ${esc(how.label ?? "")}</b>` : how.words ? `<i>${esc(how.words)}</i>` : null;
     if (how.by !== "paseo" && how.by !== "agent") return how.letter ? `${head}You chose ${choice}.` : `${head}You answered: ${choice}`;
@@ -87,6 +88,11 @@ export const botText = {
   decisionSent: (letter: string, label: string) => `Sent: ${letter}. ${label}`.slice(0, 190),
   decisionAlready: "Already answered.",
   decisionClosed: "That question is closed.",
+  /** The answer couldn't be recorded, and nobody else gave one. */
+  decisionFailed: "That didn't go through, so nothing was sent. Try again, or answer it in Paseo.",
+  /** a-press-runs-its-plan: the card starts something its message didn't say. */
+  decisionStale: "That card has changed since, so nothing started. It was sent again as it is now.",
+  decisionStaleUnsent: "That card has changed since, so nothing started. It couldn't be sent again: open it in Paseo.",
   /** A bare letter while more than one decision is open in the chat: which one isn't guessed. */
   decisionWhich: (open: number) => `${open === 2 ? "Two" : open} decisions are open here. Reply to the one you're answering.`,
   decisionChanged: "That question has changed since. Press the option you mean on the new one, or reply to it.",

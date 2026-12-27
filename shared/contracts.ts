@@ -351,7 +351,9 @@ export const answerQuestionRpc = defineRpc({ name: "follow.answer-question", inp
   /** The ask as the developer's surface showed it: a task card reworded since is refused, not answered (one-request-one-item). An agent's answer_question leaves it out. */
   asked: z.string().max(20000).optional(),
   /** The text to send that surface showed ("": none): replaced since, the answer is refused the same way (an-ask-carries-its-text). */
-  askedText: z.string().max(TEXT_MAX).optional() })), output: lazySchema(() => z.object({ workspace: workspaceSchema, question: questionSchema })) });
+  askedText: z.string().max(TEXT_MAX).optional(),
+  /** What the picked option said it starts (its `starts`): the developer's press on one that starts anything else, or without this, is refused (a-press-runs-its-plan). */
+  starts: z.string().max(2000).optional() })), output: lazySchema(() => z.object({ workspace: workspaceSchema, question: questionSchema })) });
 // Cards an agent shows the developer (shared/cards.ts, docs/cards.md). show is the agent's; the rest the view's, with agent parity.
 const cardOut = lazySchema(() => cardSchema.extend({ freshness: z.object({ kind: z.enum(["live", "updated", "stale", "old"]), label: z.string() }), summary: z.string(), contents: z.string(), question: z.string().nullable() }));
 export const showRpc = defineRpc({ name: "follow.show", input: lazySchema(() => z.object({ agentId: idSchema }).passthrough()), output: lazySchema(() => z.object({ workspaceId: idSchema.nullable(), id: z.string(), shown: z.boolean(), removed: z.boolean().optional(), blocks: z.number(), bytes: z.number(), notes: z.array(z.string()),
@@ -419,7 +421,7 @@ export const inboxActRpc = defineRpc({ name: "follow.inbox-act", input: lazySche
 })), output: lazySchema(() => z.object({ results: z.array(z.object({ agentId: z.string(), ok: z.boolean(), cameBack: z.boolean() })) })) });
 
 // The brief ("what you need to do"). needs_you comes from the agent's bridge; brief-action from the card.
-const needsYouOption = lazySchema(() => z.strictObject({ label: z.string(), consequence: z.string().optional() }));
+const needsYouOption = lazySchema(() => z.strictObject({ label: z.string(), consequence: z.string().optional(), /** The Assistant: plans a press runs (server/held-plans.ts). */ approves: z.array(z.string().max(100)).max(10).optional() }));
 export const needsYouRpc = defineRpc({ name: "follow.needs-you", input: lazySchema(() => z.strictObject({
   agentId: idSchema, ask: z.string(), kind: z.enum(["decision", "action", "review", "done"]),
   decisions: z.array(z.strictObject({ question: z.string(), options: z.array(needsYouOption).optional(), recommend: z.number().int().optional() })).optional(),
