@@ -111,7 +111,8 @@ export function PrsFleetRouter({ fleet, alone, children }: { fleet: PrsFleet | n
 }
 /**
  * The client of the copy of Follow-up on a host, for a view that knows no fleet: from the registry every copy joins
- * (`registerSettingsCopy`, on `globalThis`). `one`: the app runs one copy, so there is nowhere else to go.
+ * (`registerSettingsCopy`, on `globalThis`). `one`: one copy is running. That means "this is the only
+ * computer" only while this view's own isn't known: a copy that is gone leaves the registry too.
  */
 function copyOn(hostId: string): { one: boolean; rpc: SettingsCopy["rpc"] } {
   const copies = [...(globalThis as { __followUpSettingsCopies?: { copies: Map<string, SettingsCopy> } }).__followUpSettingsCopies?.copies.values() ?? []];
@@ -148,7 +149,7 @@ export function usePrRpc<C extends Parameters<typeof useRoutedRpc>[0]>(contract:
     const own = alone ?? notedHost(), host = at ?? (fleet ? fleet.hostForKey(key) : own);
     if (!host) return plain(input);
     const there = fleet || host === own || alone !== undefined ? null : copyOn(host);
-    const rpc = (fleet ? fleet.rpcOf(host) : host === own || there?.one ? (_: unknown, i: unknown) => plain(i) : there?.rpc) as Call | null | undefined;
+    const rpc = (fleet ? fleet.rpcOf(host) : host === own || !own && there?.one ? (_: unknown, i: unknown) => plain(i) : there?.rpc) as Call | null | undefined;
     if (!rpc) throw new HostAway(textNow()("prs.session.away"));
     const r = await rpc(contract, input);
     return contract as unknown === prReviewRpc ? { ...r as object, host } : withHost(r, host);

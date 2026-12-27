@@ -522,6 +522,12 @@ for (const own of [null, "harbor"]) {
     assert.deepEqual(c.calls, []); assert.equal(x.cached()?.host, "kiln"); assert.equal(x.cached()?.held?.state, "held"); assert.equal(c.harbor.log.length, 0);
   });
 }
+test("one copy is left and it isn't the one the review is on: the PR sheet refuses, though it could ask its own", async t => {
+  const c = twoComputers(); await c.hear(true); host.rpc.reply = (_n: string, i: Act) => { c.calls.push("harbor"); return i.op ? c.harbor.act(i) : c.harbor.v(i.key); }; const x = await outside(t, { own: "harbor", copies: { harbor: null } });
+  c.kiln.act(held7); await (await x.view(c.o.route())).shows("held"); const sheet = await x.view(null); c.calls.length = 0;
+  for (const a of [{ op: "submit", event: "approve" }, { op: "undo", hold: "h7" }, { op: "summary", summary: "More." }]) assert.match(await sheet.act(a as Act), /isn't connected/);
+  assert.deepEqual(c.calls, []); assert.equal(c.harbor.log.length, 0); assert.equal(x.cached()?.host, "kiln"); assert.equal(x.cached()?.held?.state, "held");
+});
 for (const undo of [true, false]) test(`the PR sheet asks about a review held on another computer${undo ? ", and takes it back," : ""} there, never on its own`, async t => {
   const c = twoComputers(); await c.hear(true); const lands = (h: "harbor" | "kiln") => async (_: unknown, i: Act) => { c.calls.push(`${h} ${i.op ?? "ask"}`); return i.op ? c.net[h].act(i) : c.net[h].ask(i.key); };
   host.rpc.reply = (_n: string, i: Act) => lands("harbor")(null, i); const x = await outside(t, { own: "harbor", copies: { harbor: lands("harbor"), kiln: lands("kiln") } });
