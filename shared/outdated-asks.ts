@@ -1,0 +1,159 @@
+import { forgeOf, NAMED_REF_IN_TEXT, parsePrKey, prKeyOf, prOfUrl, prRef } from "./forge";
+import { compareQuestions, normWords } from "./questions";
+
+/**
+ * Whether an open ask is outdated (docs/needs-you.md "No outdated asks"). Pure: it reads facts and says what it found;
+ * it closes nothing. An ask closes only on a fact that settles all of it. When in doubt it stays, since a lost ask costs
+ * more than an old row, so words are read by what they may be, never by what they mustn't hold.
+ */
+export type PrFact = { state: "OPEN" | "MERGED" | "CLOSED"; /** The forge's own time, never Follow-up's. */ endedAt: string | null; openedAt: string | null };
+export type OpenAsk = {
+  /** `<workspaceId>/<question id>` or the brief's, for the row that says why. */
+  id: string;
+  /** `news`: it only reports what happened (a turn that ended, a merge). */
+  kind: "news" | "question" | "action" | "review" | "decision";
+  title: string;
+  /** Everything else the developer reads on it: the question, its background, what each option leads to. */
+  body: readonly string[];
+  options: readonly string[];
+  /** PR keys and URLs. */
+  links: readonly string[];
+  askedAt: string;
+  /** Its agent runs or idles in Paseo, so its next turn can say whether it still needs this. */
+  agentLoaded: boolean;
+  /** Marked important, or about something that runs right now: it keeps its own row, however old. */
+  held: "important" | "running" | null;
+  /** Every repository its workspace works in: a bare "#12" means one only when there is one. */
+  repos: readonly string[];
+  archived: boolean;
+  taskDone: boolean;
+};
+export type AnsweredAsk = { id: string; title: string; body: readonly string[]; options: readonly string[]; links: readonly string[]; answeredAt: string; byDeveloper: boolean };
+/** `prs` by lower-case key; one that isn't there wasn't read. `quietDays`: Still needed?'s setting, null for Never. */
+export type AskFacts = { now: number; prs: ReadonlyMap<string, PrFact>; answered: readonly AnsweredAsk[]; quietDays: number | null };
+export type AskRule = "news" | "archived" | "task-done" | "pr-merged" | "answered-elsewhere" | "alike-elsewhere" | "repo-unsure" | "pr-unread" | "pr-open" | "pr-doubt" | "no-fact";
+/** `doubt`: something it names is over, but not certainly the whole ask. */
+export type AskVerdict = { verdict: "close" | "still-needed" | "keep"; rule: AskRule; reason: string; doubt: boolean };
+
+const TOKEN = "\u00a7";
+/** A hyphenated word that is no repository's name ("re-check #83"), as shared/change-refs.ts reads it. */
+const HYPHENED = /^(?:re|pre|post|un|non|co|auto|force|squash|fast|cherry)-|-(?:up|off|in|out|on|back|merge|check)$/i;
+
+/** The PRs a text names, and the text with each as one token. */
+function readRefs(text: string, repos: readonly string[]): { text: string; keys: string[]; bare: { text: string; sigil: string; number: string }[]; unsure: string[] } {
+  const keys: string[] = [], bare: { text: string; sigil: string; number: string }[] = [], unsure: string[] = [];
+  const known = (name: string) => { const n = name.toLowerCase(); const hits = repos.filter(r => r.toLowerCase() === n || r.toLowerCase().endsWith(`/${n}`)); return hits.length === 1 ? hits[0]! : null; };
+  const plain = text.replace(/https?:\/\/[^\s<>)\]]+/gi, url => {
+    const pr = prOfUrl(url.replace(/[.,;:!?'"]+$/, "")); if (!pr) return " (link) ";
+    keys.push(prKeyOf(pr.repo, pr.number).toLowerCase()); return ` ${TOKEN} `;
+  });
+  const out = plain.replace(new RegExp(NAMED_REF_IN_TEXT.source, "g"), (whole: string, name: string | undefined, gap: string | undefined, sigil: string, number: string) => {
+    const attached = !!name && gap === undefined;
+    const repo = name ? known(name) ?? (name.includes("/") && attached ? name : null) : null;
+    if (repo) { if ((forgeOf(repo) === "gitlab") === (sigil === "!")) keys.push(prKeyOf(repo, number).toLowerCase()); else unsure.push(whole); return ` ${TOKEN} `; }
+    // "other-repo #83" may name a repository nothing here knows, so its number says nothing.
+    if (attached || (name && /[-_/]/.test(name) && !HYPHENED.test(name))) { unsure.push(whole); return ` ${TOKEN} `; }
+    bare.push({ text: `${sigil}${number}`, sigil, number });
+    return `${name ? `${name}${gap}` : ""}${TOKEN}`;
+  });
+  return { text: out, keys, bare, unsure };
+}
+
+/** Every PR an ask names, by lower-case key, and the references whose repository isn't certain. */
+export function namedPrs(a: Pick<OpenAsk, "title" | "body" | "options" | "links" | "repos">): { keys: string[]; unsure: string[] } {
+  const read = readRefs([a.title, ...a.body, ...a.options].join("\n"), a.repos);
+  const keys = [...read.keys, ...linkedPrs(a.links)], unsure = [...read.unsure];
+  // Naming one other repository is enough for a bare number to mean that one.
+  const repos = new Set([...a.repos.map(r => r.toLowerCase()), ...keys.map(k => parsePrKey(k)?.repo ?? k)]);
+  for (const b of read.bare) {
+    const said = keys.filter(k => k.endsWith(`#${b.number}`));
+    if (new Set(said).size === 1) continue;
+    const only = repos.size === 1 ? [...repos][0]! : null;
+    if (only && (forgeOf(only) === "gitlab") === (b.sigil === "!")) keys.push(prKeyOf(only, b.number)); else unsure.push(b.text);
+  }
+  return { keys: [...new Set(keys)], unsure: [...new Set(unsure)] };
+}
+const linkedPrs = (links: readonly string[]) => links.flatMap(l => { const p = parsePrKey(l) ?? prOfUrl(l); return p ? [prKeyOf(p.repo, p.number).toLowerCase()] : []; });
+
+const VERB = "(?:re-?)?(?:squash(?:\\s*(?:and|&|-)\\s*|\\s+)merge|merge|approve|review|land|sign off(?: on)?)";
+const FILL = "(?:the|this|these|those|both|all|open|two|three|prs?|mrs?|pull requests?|merge requests?|stack|stacked)";
+const PRS = `(?:${FILL}\\s+)*${TOKEN}(?:\\s*(?:,\\s*and|,|and|&|\\+)\\s*(?:${FILL}\\s+)*${TOKEN})*`;
+const VERBS = `${VERB}(?:\\s*(?:,\\s*(?:and|then)|,|and|then|&)\\s*${VERB})*`;
+const THEM = "(?:it|them|this|(?:the|this|these) (?:prs?|mrs?|pull requests?|stack))";
+const DONE = "(?:approved|merged|reviewed|landed)";
+/** What may follow: when, a purpose, a title after ":" or in parentheses, a remark. `MORE` then refuses any second thing in it. */
+const TAIL = "(?:\\s+(?:now|today|please|on github))?(?:\\s+to (?:fix|unblock) [^;:.()\\n]+)?(?:\\s*(?:[:;.]\\s*[^\\n]+|\\([^()\\n]+\\)))?\\s*[.!?]*$";
+/**
+ * The whole ask is to merge, approve or review PRs: "Merge #12", "Get #12 approved, then merge it", "#12 is green;
+ * approve and merge". What isn't one of these shapes may ask for more.
+ */
+const ONLY_PRS = [
+  `^(?:please\\s+|(?:can|could|would) you\\s+(?:please\\s+)?)?${VERBS}\\s+(?:${PRS}|${THEM})${TAIL}`,
+  `^(?:please\\s+)?get\\s+${PRS}\\s+${DONE}(?:\\s*(?:,\\s*(?:and|then)|,|and|then|&)\\s*(?:${DONE}|${VERBS}\\s+${THEM}))*${TAIL}`,
+  `^${PRS}\\s+(?:is|are)\\s+(?:green|ready|approved)\\s*[:;,.]\\s*(?:please\\s+)?${VERBS}(?:\\s+${THEM})?${TAIL}`,
+].map(x => new RegExp(x, "i"));
+/** Any of these beside it may be a second thing to do, or one that waits for the merge. */
+const MORE = /\?|\b(?:then|after|afterwards|once|before|until|unless|when|while|also|plus|next|or|if|whether|which|what|please|needs?|should|must|want|deploy|release|publish|ship|run|rerun|rotate|tell|ask|say|send|reply|decide|pick|choose|confirm|verify|check|test|try|watch|make sure|let me|update|create|add|remove|delete|revert|enable|disable|turn|set|move|close|open|start|stop|write|read)\b/i;
+/** Answers a merge settles, whichever was meant. */
+const SETTLED_OPTION = /^(?:yes|no|(?:merge|approve|review)(?:d)?(?: it| them| now)?|not (?:yet|now)|wait|hold|later|skip|done)$/i;
+
+/** Whether the ask is nothing but "merge, approve or review these PRs". */
+function onlyAboutPrs(a: OpenAsk): boolean {
+  const title = readRefs(a.title, a.repos).text.replace(/\s+/g, " ").trim();
+  // "then" between its own verbs, a closing "?" and a "please" are part of the shape.
+  const said = title.replace(/\?+$/, "").replace(/\bplease\b/gi, "").replace(new RegExp(`\\bthen(?=\\s+${VERB}\\b)`, "gi"), "");
+  if (!ONLY_PRS.some(shape => shape.test(title)) || MORE.test(said)) return false;
+  if (a.links.length !== linkedPrs(a.links).length) return false;
+  return !a.body.some(b => normWords(b) !== normWords(a.title) && MORE.test(b)) && a.options.every(o => SETTLED_OPTION.test(normWords(o)));
+}
+
+function judgePrs(a: OpenAsk, f: AskFacts): AskVerdict | null {
+  const { keys, unsure } = namedPrs(a);
+  const keep = (rule: AskRule, reason: string, doubt = false): AskVerdict => ({ verdict: "keep", rule, reason, doubt });
+  if (unsure.length) return keep("repo-unsure", `It isn't certain which repository ${unsure.join(", ")} is in.`);
+  if (!keys.length) return null;
+  const read = keys.map(key => ({ ref: prRef(key), fact: f.prs.get(key) }));
+  const refs = (of: typeof read) => of.map(p => p.ref).join(", ");
+  const unread = read.filter(p => !p.fact); if (unread.length) return keep("pr-unread", `${refs(unread)} isn't read.`);
+  const open = read.filter(p => p.fact!.state === "OPEN"); if (open.length) return keep("pr-open", `${refs(open)} is open.`);
+  const closed = read.filter(p => p.fact!.state === "CLOSED"); if (closed.length) return keep("pr-doubt", `${refs(closed)} closed without merging; another PR may have replaced it.`, true);
+  const asked = Date.parse(a.askedAt), time = (t: string | null) => Date.parse(t ?? "");
+  if (read.some(p => time(p.fact!.openedAt) > asked)) return keep("pr-doubt", `${refs(read)} was opened after the ask, so the number may mean something else.`, true);
+  if (!onlyAboutPrs(a)) return keep("pr-doubt", `${refs(read)} merged, but it may ask for more than that.`, true);
+  // An ask made after the merge knew about it.
+  if (!read.every(p => Number.isFinite(time(p.fact!.endedAt))) || !read.some(p => time(p.fact!.endedAt) > asked)) return keep("pr-doubt", `${refs(read)} hadn't merged after the ask, as far as its times say.`, true);
+  return { verdict: "close", rule: "pr-merged", reason: `${refs(read)} merged.`, doubt: false };
+}
+
+const words = (list: readonly string[]) => list.map(normWords).filter(Boolean).join("\n");
+/** What an ask names whole, the same thing in every workspace: never a bare number. */
+const absolute = (a: Pick<OpenAsk, "title" | "body" | "options" | "links">) => new Set([...readRefs([a.title, ...a.body, ...a.options].join("\n"), []).keys, ...linkedPrs(a.links)]);
+
+function judgeElsewhere(a: OpenAsk, f: AskFacts): AskVerdict | null {
+  const named = absolute(a); if (!named.size) return null;
+  const shape = (x: Pick<OpenAsk, "title" | "body" | "options">) => ({ title: x.title, question: x.body.join("\n"), options: x.options.map(label => ({ label })) });
+  let alike: string | null = null;
+  for (const b of f.answered) {
+    if (b.id === a.id || !b.byDeveloper || !(Date.parse(b.answeredAt) > Date.parse(a.askedAt))) continue;
+    const theirs = absolute(b);
+    if (theirs.size !== named.size || [...named].some(k => !theirs.has(k))) continue;
+    if (words([a.title]) === words([b.title]) && words(a.body) === words(b.body) && words(a.options) === words(b.options))
+      return { verdict: "close", rule: "answered-elsewhere", reason: `The same question was answered as ${b.id}.`, doubt: false };
+    if (!alike && compareQuestions(shape(a), shape(b)) === "same") alike = b.id;
+  }
+  return alike ? { verdict: "still-needed", rule: "alike-elsewhere", reason: `A question like it was answered as ${alike}.`, doubt: true } : null;
+}
+
+const DAY = 86_400_000;
+export function judgeAsk(a: OpenAsk, f: AskFacts): AskVerdict {
+  const close = (rule: AskRule, reason: string): AskVerdict => ({ verdict: "close", rule, reason, doubt: false });
+  if (a.archived) return close("archived", "Its workspace is archived.");
+  if (a.kind === "news") return close("news", "It reports what happened and asks for nothing.");
+  if (a.taskDone) return close("task-done", "Its task is done.");
+  const prs = judgePrs(a, f); if (prs?.verdict === "close") return prs;
+  const elsewhere = judgeElsewhere(a, f); if (elsewhere && (elsewhere.verdict === "close" || !a.held)) return elsewhere;
+  const stays: AskVerdict = prs ?? { verdict: "keep", rule: "no-fact", reason: "Nothing Follow-up can read settles it.", doubt: false };
+  // Facts can't tell. A loaded agent hears about it in its next turn; one that isn't never will, so the developer is asked once.
+  const age = f.now - Date.parse(a.askedAt);
+  return !a.held && !a.agentLoaded && f.quietDays !== null && age >= f.quietDays * DAY ? { ...stays, verdict: "still-needed" } : stays;
+}
