@@ -378,7 +378,8 @@ export default texts(() => ({
     session: {
       start: ["Review {{count}}", "Review session on the Pull requests page (the PRs that need the developer's review, one after another). Button at the head of Needs your review that starts it. {{count}} is how many PRs wait."],
       title: ["Review", "Heading over that session's queue, and of its keys window."],
-      place: ["{{place}} of {{total}}", "Over the queue: how many are done of how many. On a phone: which PR is on screen of how many."],
+      place: ["{{place}} of {{total}}", "On a phone, over the PR: which one is on screen, of how many."],
+      doneOf: ["{{done}} of {{total}} done", "Over the queue on a computer: how many are reviewed, skipped or gone from the list, of how many."],
       showList: ["{{done}} of {{total}} done, show the list", "Screen-reader label of the phone's button that opens the queue."],
       leave: ["Leave", "Icon button on a phone: leaves the session for the list. It continues where it was."],
       backToListEsc: ["Back to the list (Esc)", "Icon button's label on a computer: leaves the session; Esc does the same."],

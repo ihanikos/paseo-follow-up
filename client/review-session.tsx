@@ -331,7 +331,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
       <View style={{ height: BAR_H, flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 10, paddingRight: 12 }}>
         <IconButton theme={theme} icon="ChevronLeft" label={tr("prs.session.backToListEsc")} onPress={onExit} />
         <Text accessibilityRole="header" style={[t.title, { flex: 1 }]}>{tr("prs.session.title")}</Text>
-        <Text testID="follow-up-review-count" style={{ color: c.foregroundMuted, fontSize: 13, fontVariant: ["tabular-nums"] }}>{tr("prs.session.place", { place: done, total })}</Text>
+        <Text testID="follow-up-review-count" style={{ color: c.foregroundMuted, fontSize: 13, fontVariant: ["tabular-nums"] }}>{tr("prs.session.doneOf", { done, total })}</Text>
         <IconButton theme={theme} icon="Keyboard" label={tr("prs.session.keys.show")} onPress={() => setKeys(v => !v)} />
       </View>
       <Progress c={c} s={s} />
