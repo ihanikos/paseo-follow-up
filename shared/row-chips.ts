@@ -99,7 +99,7 @@ export function rowChips(i: Input, t: Tr = english): RowChips | null {
  * Read. `charPx` estimates one character at the chip's type size; `chrome` is a pick's disc, padding and border
  * (`recChrome` with the recommended mark).
  */
-export type FitOpts = { charPx: number; chrome: number; recChrome: number; gap: number; maxLabel: number; floorChars: number; readPx: number; readMorePx: number; /** Lines the chips may wrap onto when every option then fits whole (2 on every surface). */ lines?: number };
+export type FitOpts = { charPx: number; chrome: number; recChrome: number; gap: number; maxLabel: number; floorChars: number; readPx: number; readMorePx: number; /** Lines the chips may wrap onto when every option then fits whole (2 on every surface). */ lines?: number; /** A phone: the first pick that starts work, cut on one line, has the row's width and its label two lines. */ tall?: boolean };
 type Pick = Extract<RowChip, { kind: "pick" }>;
 /**
  * A label's width at the average glyph (charPx), plus what wide glyphs ("%", "@", "M", "W", about 0.9 em) add: the
@@ -113,7 +113,27 @@ export const labelPx = (label: string, charPx: number): number => { const words 
  * estimate the line's arithmetic used. The average glyph undercounts capitals and wide glyphs, so a cap at it clipped
  * short labels ("CSV" drew "C…", "4%" drew "4.."). Only a label the fit cuts is capped.
  */
-export function fitChips(chips: readonly RowChip[], width: number, o: FitOpts): { chip: RowChip; max: number | null; brk?: boolean; whole?: true }[] {
+export function fitChips(chips: readonly RowChip[], width: number, o: FitOpts): FitChip[] {
+  const fit = fitLine(chips, width, o), first = o.tall ? chips.find((c): c is Pick => c.kind === "pick" && !!c.starts) : undefined;
+  if (!first || fit.some(f => f.chip === first && f.whole)) return fit;
+  const rest = fitLine(chips.filter(c => c !== first), width, { ...o, lines: 1 });
+  return [{ chip: first, max: null, tall: true, ...(twoLines(first.label, width - (first.recommended ? o.recChrome : o.chrome), o.charPx * WRAPPED) ? { whole: true as const } : {}) },
+    ...rest.map((f, i) => i ? f : { ...f, brk: true })];
+}
+type FitChip = { chip: RowChip; max: number | null; brk?: boolean; whole?: true; /** Over the row's width, its label on up to two lines (`whole`: all of it, and then nothing cuts it). */ tall?: true };
+/** `charPx` is wide on purpose, for labels that would be cut. Nothing cuts this one, so it takes a width nearer the drawn one: a wrong guess is a third line. */
+const WRAPPED = 0.85;
+/** Whether a label wraps onto two lines of `width` px at most: its words one after the other, as they are drawn. */
+function twoLines(label: string, width: number, charPx: number): boolean {
+  let lines = 1, x = 0;
+  for (const word of optionWords(label).split(/\s+/)) {
+    const w = labelPx(word, charPx);
+    if (w > width) return false;
+    if (x && x + charPx + w > width) { lines++; x = w; } else x += (x ? charPx : 0) + w;
+  }
+  return lines <= 2;
+}
+function fitLine(chips: readonly RowChip[], width: number, o: FitOpts): FitChip[] {
   const picks = chips.filter((c): c is Pick => c.kind === "pick");
   const hasRead = chips.some(c => c.kind === "read");
   if (!picks.length) return chips.map(chip => ({ chip, max: null }));

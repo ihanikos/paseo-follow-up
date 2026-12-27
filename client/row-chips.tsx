@@ -23,6 +23,8 @@ import { useReadAnswer } from "./your-questions";
 import { pushToast } from "./toast-store";
 import { afterRefusal, CHIP_HEIGHT, CHIP_LABEL_MAX, CHIP_ROW_GAP, CHIP_SLOP_DOWN, chipActs, chipLineTop, chipSpoken, chipsSig, fitChips, type RowChip, type RowChips } from "../shared/row-chips";
 import { questionPeekId } from "../shared/peek";
+import { questionDraftKey } from "../shared/question-draft";
+import { setDraft } from "./question-draft";
 import { ASSISTANT_KEY } from "../shared/assistant-key";
 import { assistantAsksWorkspace } from "./assistant-asks";
 import { usePeekClose, usePeekOpen, type PeekQuestion } from "./turn-view";
@@ -240,9 +242,11 @@ export const ChipLine = memo(function ChipLine({ s, theme, layout, onChip, ancho
   // Until the line is measured nothing is drawn in it (an estimate would be drawn invisible, then redrawn): the line
   // keeps one chip's height, so the row doesn't jump when the chips arrive.
   const fitted = width > 0
-    ? fitChips(r.chips, width, { charPx, chrome, recChrome: chrome + 5 + (size - 1), gap, maxLabel: Math.max(CHIP_LABEL_MAX[layout] * (touch ? 1.4 : 1), 24 * charPx), floorChars: 24, readPx, readMorePx: 3.5 * charPx, lines: 2 })
+    ? fitChips(r.chips, width, { charPx, chrome, recChrome: chrome + 5 + (size - 1), gap, maxLabel: Math.max(CHIP_LABEL_MAX[layout] * (touch ? 1.4 : 1), 24 * charPx), floorChars: 24, readPx, readMorePx: 3.5 * charPx, lines: 2, tall: touch })
     : [];
-  const read = () => {
+  // `picked`: a chip whose card says more opens it with that option picked, so the next press is Send. What was written there stays.
+  const read = (picked?: string) => {
+    if (picked && r.target.kind === "question") setDraft(questionDraftKey(r.target.workspaceId, r.target.questionId), { choice: picked });
     if (peekOpen && r.target.kind === "question") peekOpen(questionPeekId(r.target.workspaceId, r.target.questionId), anchor ?? (() => null));
     else onChip(s, READ);
   };
@@ -255,7 +259,7 @@ export const ChipLine = memo(function ChipLine({ s, theme, layout, onChip, ancho
     style={{ marginTop: top, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: gap, rowGap: rowGap / 2, // the break spacer adds a second gap: lines sit rowGap apart
  minHeight: height, minWidth: 0, alignSelf: "stretch", ...(fresh ? { opacity: 0.55 } : {}) }}>
     {fitted.flatMap((f, i) => {
-      const { chip, max, brk, whole } = f, acts = chipActs(f);
+      const { chip, max, brk, whole, tall } = f, acts = chipActs(f);
       if (brk) secondLine = true;
       const chipSlop = !wraps ? slop : secondLine ? { ...slop, top: rowGap / 2 } : { ...slop, bottom: rowGap / 2 };
       const spoken = chipSpoken(acts ? chip : READ, r.target, tr);
@@ -267,8 +271,8 @@ export const ChipLine = memo(function ChipLine({ s, theme, layout, onChip, ancho
       const quiet = link || reads;
       const own = chip.kind === "pick" ? elsOf(i) : null;
       const el = <Pressable key={i} ref={own ? ((n: unknown) => { own.row.current = n; }) as never : undefined} {...(own ? { dataSet: { followChip: "" } } as object : {})} accessibilityRole={link ? "link" : "button"} accessibilityLabel={spoken} hitSlop={chipSlop}
-        onPress={e => { const d = (e?.nativeEvent as { detail?: number } | undefined)?.detail; if ((d && d > 1) || !measured) return; if (chip.kind === "read" || !acts) { read(); return; } if (fresh) return; onChip(s, chip); }}
-        style={state => ({ ...chipRing((state as { focused?: boolean }).focused, c), flexDirection: "row", alignItems: "center", gap: 5, height, flexShrink: 0, ...(max && !whole ? { maxWidth: max } : {}), // a-whole-label-is-never-capped
+        onPress={e => { const d = (e?.nativeEvent as { detail?: number } | undefined)?.detail; if ((d && d > 1) || !measured) return; if (chip.kind === "read" || !acts) { read(chip.kind === "pick" ? chip.letter : undefined); return; } if (fresh) return; onChip(s, chip); }}
+        style={state => ({ ...chipRing((state as { focused?: boolean }).focused, c), flexDirection: "row", alignItems: "center", gap: 5, ...(tall ? { minHeight: height, width: "100%" as const, paddingVertical: 5 } : { height }), flexShrink: 0, ...(max && !whole ? { maxWidth: max } : {}), // a-whole-label-is-never-capped
           paddingLeft: chip.kind === "pick" ? 3 : quiet ? 4 : touch ? 12 : 9, paddingRight: quiet ? 4 : touch ? 12 : 9, ...(reads ? { marginLeft: touch ? 2 : 4 } : {}), borderRadius: height / 2,
           // A link out is navigation, not an answer: no pill, like the Needs-you card's quiet external-link icon.
           borderWidth: quiet ? 0 : 1, borderColor: withAlpha(c.foreground, chip.kind === "pick" && chip.recommended ? 0.5 : 0.28),
@@ -281,7 +285,7 @@ export const ChipLine = memo(function ChipLine({ s, theme, layout, onChip, ancho
               a cut label must never squeeze the disc (a Text shrinks where a View didn't). */}
           <Text style={{ flexShrink: 0, width: disc, height: disc, lineHeight: discLine, borderRadius: disc / 2, overflow: "hidden", textAlign: "center",
             backgroundColor: chip.recommended ? withAlpha(c.foreground, 0.14) : c.surface2, color: c.foreground, fontSize: size - 1, fontWeight: "600" }}>{chip.letter}</Text>
-          <OptionLabel plain markdown={c} textRef={(n: unknown) => { own!.text.current = n; }} numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: c.foreground, fontSize: size }}>{chip.label}</OptionLabel>
+          <OptionLabel plain markdown={c} textRef={(n: unknown) => { own!.text.current = n; }} numberOfLines={!tall ? 1 : whole ? undefined /* a third line shows, never a cut one */ : 2} style={{ ...(tall ? { flex: 1 } : { flexShrink: 1 }), minWidth: 0, color: c.foreground, fontSize: size }}>{chip.label}</OptionLabel>
           {/* The card's own mark (a thumb, as in "Recommended"): one vocabulary on both, never a colour. */}
           {/* flexShrink 0: a cut label must not squeeze the thumb. */}
           {chip.recommended && <View style={{ flexShrink: 0 }}><Icon name="ThumbsUp" size={size - 1} color={c.foregroundMuted} /></View>}

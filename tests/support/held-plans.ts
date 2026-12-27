@@ -27,7 +27,7 @@ export async function heldFixture(t: T) {
   let unstall = () => {}; t.after(() => unstall());
   const root = fileTempDir("follow-held-plans-");
   /** What the world looks like: each test changes it between the card and the press. */
-  const world = { up: true, agent: "Claude", issues: {} as Record<string, string>, projects: [{ id: "p", name: "acme/app", repo: "acme/app", worktree: true, path: "/work/app" }],
+  const world = { up: true, agent: "Claude", issues: {} as Record<string, string>, /** An issue whose workspace another one shares: its id. */ shared: {} as Record<string, string>, projects: [{ id: "p", name: "acme/app", repo: "acme/app", worktree: true, path: "/work/app" }],
     /** The dispatcher can't read its records at the start. */ startFails: false, /** Runs as a workspace is being made: a crash or a failure goes here. */ creating: null as null | (() => Promise<void> | void), /** Paseo holds what is sent to the Assistant until its turn ends (`turnEnds`). */ midTurn: false, /** What Paseo held is lost, or went to a chat that isn't the Assistant's any more. */ neverComes: false, /** How long the check before a start may take. */ checkMs: 20_000, /** What reading the Assistant's chat gives. */ chat: "reads" as "reads" | "fails" | "empty", /** Another host's start can't be queued. */ queueFails: false, baseCommit: 1, line: "Pull request, when it's ready." };
   const made: { branch: string; base: string; prompt: string }[] = [], tail: unknown[] = [], asked: Question[] = [], reopened: { question: Question; again: boolean }[] = [], noticed: string[] = [], handed: { dispatchId: string }[] = [], queued: unknown[] = [], reads: number[] = [];
   const later: unknown[] = [];
@@ -76,7 +76,7 @@ export async function heldFixture(t: T) {
     const dispatch = new DispatchService({
       store: testStore(DispatchStore, root), linear: { list: async () => ({ status: "ok", issues: [], at: NOW, more: false }), get: async (key: string) => ({ key, title: `Title of ${key}`, url: `https://linear.app/acme/issue/${key}`, team: "ACME", branchName: null, description: "" }), search: async () => ({ status: "ok", issues: [], at: NOW, more: false }) },
       projects: async () => world.projects, learned: async () => ({}), defaultBase: async () => "main",
-      existing: async (s: { key?: string | null }) => s.key && world.issues[s.key] ? { workspaceId: `ws-${s.key}`, title: world.issues[s.key]!, state: "tracked", projectId: "p", via: "linear" } : null,
+      existing: async (s: { key?: string | null }) => s.key && world.issues[s.key] ? { workspaceId: world.shared[s.key] ?? `ws-${s.key}`, title: world.issues[s.key]!, state: "tracked", projectId: "p", via: "linear" } : null,
       agent: async (action: { agent?: { model?: string } | null }) => ({ config: { provider: "claude" }, label: [world.agent, action.agent?.model].filter(Boolean).join(" ") }), multiplicity: async () => true, paseo: async () => world.up ? paseo : null, now: () => NOW,
       gate: async (actor: Actor, key: string | readonly string[] | null, actionId?: string | null) => await overseer.isAssistant(actor) ? overseer.newWorkspaceGate(paseo, key, actionId === "task") : null,
       claim: async (actor: Actor, start: never) => await overseer.isAssistant(actor) ? overseer.claimStart(paseo, start) : held!.stands((start as { id: string }).id),

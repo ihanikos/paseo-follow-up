@@ -18,6 +18,7 @@ import { AttachImageButton, ImageField, PICKER_ON, STILL_READING, useImageAttach
 import { AnswerImages } from "./answer-images";
 import type { Workspace } from "../shared/model";
 import type { ListQuestion, ListWorkspace } from "../shared/list";
+import { ASSISTANT_KEY } from "../shared/assistant-key";
 import { CommandRow } from "./command-row";
 import { useText } from "./i18n";
 import { CopyText } from "./copy-text";
@@ -61,7 +62,8 @@ import { Field } from "./field";
 import { STABLE_GUTTER } from "./scroll-gutter";
 import { hoverTitle } from "./hover-title";
 
-const who = (w: Pick<ListWorkspace, "mainAgentId">, agentId: string | null) => !agentId || agentId === w.mainAgentId ? "the main agent" : "a root session";
+/** Who asked, or who an answer goes to, in a card's own lines. */
+export const who = (w: Pick<ListWorkspace, "id" | "mainAgentId">, agentId: string | null) => w.id === ASSISTANT_KEY ? "the Assistant" : !agentId || agentId === w.mainAgentId ? "the main agent" : "a root session";
 
 /**
  * What the agent is doing while the question is open, in the developer's terms. `pending` is required, so every

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { DEVELOPER, type Actor } from "../shared/actor";
 import { clipText } from "../shared/clip-text";
-import { DISPATCH_PENDING, type DispatchRecord } from "../shared/dispatch";
+import { andList, DISPATCH_PENDING, type DispatchRecord } from "../shared/dispatch";
 import type { HandoffOrigin } from "../shared/handoff";
 import type { PressCard } from "../shared/overseer";
 import { lazySchema } from "../shared/lazy-schema";
@@ -106,12 +106,19 @@ function startLabel(plans: readonly Pick<HeldPlan, "view">[]): string {
   const list = plans.map(p => `${what(p)}${projects.size > 1 ? ` in ${p.view.project}` : ""}`).join(plans.some(p => p.view.keys.length > 1) ? "; " : ", ");
   return `Start ${several(plans.length)}${projects.size === 1 && plans[0]!.view.project ? ` in ${plans[0]!.view.project}` : ""}: ${list}`;
 }
+/** The workspaces its issues already have, each said once. `alone`: no other start on the option, so "both" is clear. */
+function takenLines(p: Pick<HeldPlan, "view" | "taken">, alone: boolean): string[] {
+  return [...new Set(p.taken.map(t => t.workspaceId))].map(id => {
+    const keys = p.taken.filter(t => t.workspaceId === id).map(t => t.key), all = alone && keys.length > 1 && keys.length === p.view.keys.length;
+    return `${all ? keys.length === 2 ? "Both" : `All ${keys.length}` : andList(keys)} already ${keys.length > 1 ? "have" : "has"} the workspace "${p.taken.find(t => t.workspaceId === id)!.title}".`;
+  });
+}
 function startConsequence(plans: readonly Pick<HeldPlan, "view" | "agent" | "taken" | "input">[]): string {
   return plans.flatMap(p => {
     const own = (k: HeldPlan["view"]["own"][number]) => p.view.own.includes(k);
     // The usual name, a new branch from the usual base and the usual agent go without saying. Anything else is named.
     const how = [own("name") && `named "${p.view.title}"`, !p.view.base ? p.input.workspace === "local" ? "in the project's own folder" : "on the PR's branch" : own("base") && `on a new branch from ${p.view.base}`, own("agent") && `with ${p.agent}`].filter(Boolean).join(", ");
-    return [...(how ? [`${plans.length > 1 ? `${what(p)}: ${how}` : how[0]!.toUpperCase() + how.slice(1)}.`] : []), ...p.taken.map(t => `${t.key} already has the workspace "${t.title}".`)];
+    return [...(how ? [`${plans.length > 1 ? `${what(p)}: ${how}` : how[0]!.toUpperCase() + how.slice(1)}.`] : []), ...takenLines(p, plans.length === 1)];
   }).join(" ");
 }
 /** Someone's words after a colon: one line goes on it, more lines are quoted one by one, so none reads as the worker's. */

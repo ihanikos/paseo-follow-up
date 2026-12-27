@@ -28,6 +28,23 @@ test("a chip that starts work acts only with its whole label on it; an ordinary 
   assert.notEqual(at(chipsOf(many.map(o => ({ label: o.label }))), 620).whole, true, "an ordinary label is still cut");
 });
 
+test("on a phone the first chip that starts work has the row's width and two lines; one that needs more opens the card", () => {
+  const phone: FitOpts = { ...LINE, charPx: 8.3, chrome: 41, recChrome: 58, gap: 10, readPx: 75, readMorePx: 29, tall: true };
+  const at = (options: { label: string; starts?: string }[], width = 300) => fitChips(chipsOf(options), width, phone);
+  const own = at([START, { label: "Leave it" }]);
+  assert.deepEqual(own.map(f => [f.chip.kind, !!f.tall, !!f.brk]), [["pick", true, false], ["pick", false, true], ["read", false, false]]);
+  assert.equal(own[0]!.whole, true); assert.equal(chipActs(own[0]!), true);
+  const four = at([{ label: "Start 1 workspace in app: APP-171, APP-190, APP-203, APP-164", starts: "1f2e3d4c" }, { label: "Leave it" }], 332);
+  assert.equal(chipActs(four[0]!), true, "drawn on two lines at a phone's width");
+  const long = at([{ ...START, label: `${START.label}, ACME-15, ACME-16, ACME-17, ACME-18, ACME-19` }, { label: "Leave it" }]);
+  assert.equal(long[0]!.tall, true); assert.equal(chipActs(long[0]!), false, "a third line: the card");
+  assert.equal(chipActs(at([{ ...START, label: "Start ACME-12 in acme/a-name-with-no-place-to-break-it" }, { label: "Leave it" }], 220)[0]!), false, "a word wider than the line");
+  assert.deepEqual(at([{ label: START.label }, { label: "Leave it" }]).map(f => !!f.tall), [false, false], "an ordinary answer is one line, as before");
+  assert.equal(at([START, { label: "Leave it" }], 1200).some(f => f.tall), false, "whole on one line already");
+  const two = at([START, { label: `${START.label}, ACME-15`, starts: "2f2e3d4c" }]);
+  assert.equal(two.filter(f => f.tall).length, 1, "never two of them");
+});
+
 test("a chip whose card says more about the start opens the card, however wide the row is", () => {
   const first = (options: { label: string; consequence?: string; starts?: string }[], more?: { question?: string; background?: string }) => fitChips(rowChips({ key: "question", agentId: null, workspaceId: "w", questions: [ask(options, more)] })!.chips, 1600, LINE)[0]!;
   const start = [START, { label: "Leave it" }], line = (consequence: string) => [{ ...START, consequence }, { label: "Leave it" }];
@@ -72,25 +89,32 @@ test("an ordinary ask and an action have chips there too; none while it works, w
   assert.equal(overseerRowState({ ...on, alerts: [{ title: "DEMO_TOKEN" }] }, null)?.chips, undefined);
 });
 
-test("pressing a cut chip that starts work opens the card, and never answers", { timeout: 120_000 }, async () => {
+test("pressing a cut chip that starts work opens the card with that option picked, and never answers", { timeout: 120_000 }, async () => {
   const { createElement } = await import("react");
   type Node = { props: Record<string, unknown> };
   const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => { root: { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void }; act: (f: () => Promise<void> | void) => Promise<void> };
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const { bundleClient, newProbe } = await import("./support/view-probe");
   (globalThis as { __viewProbe?: unknown }).__viewProbe = newProbe();
-  const m = await bundleClient(process.cwd(), "home-chips-start", `export { ChipLine } from "./client/row-chips";`) as Record<string, never>;
+  const m = await bundleClient(process.cwd(), "home-chips-start", `export { ChipLine } from "./client/row-chips"; export { getDraft, setDraft } from "./client/question-draft"; export { questionDraftKey } from "./shared/question-draft"; export { who } from "./client/questions";`) as Record<string, never>;
   const colors = new Proxy({}, { get: () => "#444444" }), theme = new Proxy({ colors }, { get: (o, k) => k in o ? o[k as "colors"] : colors });
-  for (const [width, kind] of [[640, "pick"], [165, "read"]] as const) {
+  const who = m.who as (w: { id: string; mainAgentId: string }, agent: string | null) => string;
+  assert.deepEqual([who({ id: ASSISTANT_KEY, mainAgentId: "a1" }, "a1"), who({ id: "w", mainAgentId: "a1" }, "a1")], ["the Assistant", "the main agent"]);
+  for (const [width, kind, layout] of [[640, "pick", "wide"], [165, "read", "wide"], [320, "pick", "touch"], [165, "read", "touch"]] as const) {
     const got: RowChip[] = [];
-    const s = { key: "overseer", workspaceId: `w-${width}`, chips: rowChips({ key: "question", agentId: null, workspaceId: "w", questions: [ask([START, { label: "Leave it" }])] }) };
+    const draft = () => (m.getDraft as (k: string) => { choice: string | null; words: string } | undefined)((m.questionDraftKey as (w: string, q: string) => string)("w", "Q1"));
+    (m.setDraft as (k: string, d: object) => void)((m.questionDraftKey as (w: string, q: string) => string)("w", "Q1"), { choice: null, words: "after lunch" });
+    const s = { key: "overseer", workspaceId: `w-${layout}-${width}`, chips: rowChips({ key: "question", agentId: null, workspaceId: "w", questions: [ask([START, { label: "Leave it" }])] }) };
     let r!: ReturnType<typeof create>;
-    await act(() => { r = create(createElement(m.ChipLine, { s, theme, layout: "wide", above: 16, onChip: (_: unknown, c: RowChip) => got.push(c) } as never)); });
+    await act(() => { r = create(createElement(m.ChipLine, { s, theme, layout, above: 16, onChip: (_: unknown, c: RowChip) => got.push(c) } as never)); });
     await act(() => { (r.root.findAll(n => typeof n.props.onLayout === "function")[0]!.props.onLayout as (e: unknown) => void)({ nativeEvent: { layout: { width, height: 24 } } }); });
     const first = r.root.findAll(n => typeof n.props.onPress === "function" && typeof n.props.accessibilityLabel === "string")[0]!;
     assert.equal(/Answer Q1 with A/.test(first.props.accessibilityLabel as string), kind === "pick", first.props.accessibilityLabel as string);
+    if (layout === "touch") assert.equal(r.root.findAll(n => n.props.numberOfLines === 1 && n.props.children === START.label).length, 0, "never one cut line on a phone");
     await act(() => { (first.props.onPress as (e: unknown) => void)({ nativeEvent: { detail: 1 } }); });
     assert.deepEqual(got.map(c => c.kind), [kind], `${width} px`);
+    assert.deepEqual([draft()?.choice ?? null, draft()?.words], [kind === "read" ? "A" : null, "after lunch"], "the option is picked there, and what was written stays");
+    (m.setDraft as (k: string, d: object) => void)((m.questionDraftKey as (w: string, q: string) => string)("w", "Q1"), { choice: null });
     await act(() => r.unmount());
   }
 });
