@@ -14,7 +14,7 @@ import { z } from "zod";
 import { realPrError } from "./pr-error";
 import { PAGE } from "./paged";
 import { changeNoun, copyLinks, forgeOf, prKeyOf, type ChangeNoun, type Forge, refOf, prRef } from "./forge";
-import { baseMergedStatus } from "./pr-actions";
+import { baseMergedStatus, landedReview } from "./pr-actions";
 import { waitingOnWords } from "./pr-ownership";
 import { hasReviewers, reviewerConfig, reviewerConfigSchema, type ReviewerConfig } from "./reviewers";
 import { NO_PRESET, lastAskedSchema, presetWords, reviewerPreset, type LastAsked, type ReviewerPreset } from "./reviewer-preset";
@@ -236,8 +236,10 @@ export type ReviewThread = z.infer<typeof reviewThreadSchema>;
  * first THREADS_PAGE review threads, in one request. `threadsCursor` pages the rest on ask.
  */
 export const FILE_CHANGES = ["added", "modified", "removed", "renamed", "copied", "changed"] as const;
+/** GitHub's own Viewed mark on a file, the developer's (invariant `viewed-is-githubs-mark`): "changed" once a push touched it since. Absent: this forge keeps none. */
+export const viewedSchema = lazySchema(() => z.union([z.boolean(), z.literal("changed")]));
 /** One changed file as the pane lists it and an agent reads it (pr_detail): its path, what changed and its +/-. */
-export const prFileSchema = lazySchema(() => z.object({ path: z.string(), change: z.enum(FILE_CHANGES), additions: z.number(), deletions: z.number() }));
+export const prFileSchema = lazySchema(() => z.object({ path: z.string(), change: z.enum(FILE_CHANGES), additions: z.number(), deletions: z.number(), viewed: viewedSchema.optional() }));
 export type PrFile = z.infer<typeof prFileSchema>;
 /** One check run or status on the PR's head, as the pane's View all lists it (invariant 376). */
 export const CHECK_STATES = ["failed", "running", "passed", "skipped"] as const;
@@ -297,7 +299,17 @@ export const prPatchSchema = lazySchema(() => z.object({ key: z.string(), path: 
   // Invariant 434: the worker's highlighting, one entry per drawn line (`patchLines`): its runs (`k6_1f4`, the kinds
   // in shared/highlight.ts) and its changed range (`start,length`, else ""). Absent: an older worker, or a language
   // Follow-up doesn't read; the client draws the line plain.
-  marks: z.array(z.string()).optional(), changed: z.array(z.string()).optional() }));
+  marks: z.array(z.string()).optional(), changed: z.array(z.string()).optional(),
+  // Asked for with others (`also`) and couldn't be read: why, so the rest still come.
+  error: z.string().optional(),
+  // The All view's opened lines (`follow.pr-lines`): the unchanged lines now in the patch, by new line number, and the file's length.
+  open: z.array(z.tuple([z.number(), z.number()])).optional(), total: z.number().optional() }));
+/** `also`: the other files the All view asked for in the same read; an older worker leaves it out and is asked again. */
+export const prPatchesSchema = lazySchema(() => prPatchSchema.extend({ also: z.array(prPatchSchema).optional() }));
+/** Files one patch read may answer: what is near a tall screen. */
+export const PATCHES_PER_READ = 12;
+/** Presses on one file's bars that are kept apart: at 20 lines each, 10,000 lines. */
+export const OPEN_RANGES_MAX = 500;
 export type PrPatch = z.infer<typeof prPatchSchema>;
 /** Lines of a patch the pane draws; the rest is a line saying how many, with the file on GitHub. */
 export const PATCH_LINES = 400;
@@ -408,12 +420,12 @@ export function landed(prs: readonly InboxPr[], logins: readonly string[]): Inbo
     if (!p.basePr || p.state !== "OPEN" || p.decision !== "none") return p;
     let root: InboxPr | undefined = p; const seen = new Set<InboxPr>();
     while (root?.basePr && !seen.has(root)) { seen.add(root); root = byKey.get(prKey({ repo: p.repo, number: root.basePr })); }
-    if (root?.decision === "none" && !root.basePr) return p;
     // The developer's own approval counts until they are asked again after a push (invariant 399).
     const mine = p.yourReview?.state === "approved" && (!p.requested || p.yourReview.at >= p.pushedAt);
     const approved = (mine || othersApproved(p, logins).length > 0) && !p.reviewers.some(r => r.state === "changes");
-    if (approved) return { ...p, decision: "approved" };
-    if (!root || root.basePr || root.decision !== "approved" && root.decision !== "required") return { ...p, decision: "unknown" };
+    const decision = landedReview(!root || root.basePr || root.decision === "unknown" ? null : root.decision, approved);
+    if (decision === "none") return p;
+    if (decision !== "required") return { ...p, decision };
     // GitHub calls it clean, for the merge into the branch below. It reads as a PR into the stack's branch does: blocked by its review.
     return { ...p, decision: "required", ...(p.mergeable === "clean" ? { mergeable: "blocked" as const, blockedBy: "Needs review" } : {}) };
   });
@@ -1432,12 +1444,12 @@ export function fileName(path: string): { dir: string; name: string } {
   return i < 0 ? { dir: "", name: path } : { dir: path.slice(0, i + 1), name: path.slice(i + 1) };
 }
 export type PatchLine = { kind: "hunk" | "context" | "add" | "del" | "note"; text: string; old: number | null; new: number | null };
-/** A unified-diff patch as drawn lines, each with its old and new line numbers, cut at PATCH_LINES. */
-export function patchLines(patch: string): PatchLine[] {
+/** A unified-diff patch as drawn lines, each with its old and new line numbers, cut at `max` (PATCH_LINES; the All view asks for more). */
+export function patchLines(patch: string, max = PATCH_LINES): PatchLine[] {
   const out: PatchLine[] = [];
   let o = 0, n = 0;
   for (const raw of patch.split("\n")) {
-    if (out.length >= PATCH_LINES) break;
+    if (out.length >= max) break;
     const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
     if (hunk) { o = Number(hunk[1]); n = Number(hunk[2]); out.push({ kind: "hunk", text: raw, old: null, new: null }); continue; }
     const c = raw[0], text = raw.slice(1);

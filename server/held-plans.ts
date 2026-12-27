@@ -6,7 +6,7 @@ import { DISPATCH_PENDING, type DispatchRecord } from "../shared/dispatch";
 import type { HandoffOrigin } from "../shared/handoff";
 import { lazySchema } from "../shared/lazy-schema";
 import { ASSISTANT_KEY, type State, type Workspace } from "../shared/model";
-import { QUESTION_ASK_TITLE_MAX, isOpen, nextQuestionId, questionTitle, type Question } from "../shared/questions";
+import { QUESTION_ASK_TITLE_MAX, closeAsk, isOpen, nextQuestionId, questionTitle, reopenAsk, type Question } from "../shared/questions";
 import type { DispatchInput } from "./dispatch";
 
 /**
@@ -131,8 +131,6 @@ export function pressPlans(q: Question, actor: Actor, bare: boolean): void {
   keep(q, plans.map(p => actor.kind !== "developer" ? { ...p, state: "spent" as const, outcome: "nothing started: only the developer's own press starts a plan." } : { ...p, state: bare ? "due" as const : "approved" as const }));
   if (isDue(q)) q.answer!.delivery.state = "queued";
 }
-/** A dismissed card opened again: the same starts under new ids, so an id used meanwhile is never on it. */
-export const renewPlans = (q: Question) => keep(q, plansOf(q).map(p => ({ ...p, id: randomUUID() })));
 
 /** The line the Assistant reads after the answer, or null for an answer that had no plan. */
 export function pressedLine(q: Pick<Question, "plans">): string | null {
@@ -365,11 +363,11 @@ export class HeldPlans {
       return w.questions.flatMap(q => {
         const plans = plansOf(q);
         if (!isOpen(q) || !plans.length || !(plans.some(p => p.id === start.id) || plans.every(p => sameWork(p, start)))) return [];
-        q.closed = { at, reason: IN_CHAT, by: w.mainAgentId };
+        closeAsk(q, { at, reason: IN_CHAT, by: w.mainAgentId });
         return [q.id];
       });
     });
-    return closed.length ? () => this.d.store.mutateWorkspace(ASSISTANT_KEY, w => { for (const q of w.questions) if (closed.includes(q.id) && q.closed?.reason === IN_CHAT && q.closed.at === at) q.closed = null; }) : null;
+    return closed.length ? () => this.d.store.mutateWorkspace(ASSISTANT_KEY, w => { for (const q of w.questions) if (closed.includes(q.id) && q.closed?.reason === IN_CHAT && q.closed.at === at) reopenAsk(q); }) : null;
   }
 }
 

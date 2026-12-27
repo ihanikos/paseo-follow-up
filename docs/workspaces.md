@@ -474,13 +474,18 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     This backstop is what the main agent hears only while One list of tasks nothing moves is off (or What moves a task
     is off for the workspace); on, the list below replaces it.
   - **How to run agents** (invariant 1224 `the-how-to-comes-once`, the Coordination tips switch, `coordination:how-to`;
-    `server/how-to.ts`, `howToText` in `shared/agent-text.mjs`). When a second agent a main agent started
-    (`parentAgentId`) is at work, that main agent gets one short text, once in its life: split by files, a task per
+    `server/how-to.ts`, `howToText` in `shared/agent-text.mjs`). When a second agent started
+    (`parentAgentId`) by a followed workspace's main agent, or by an agent below one, is at work, the one that started
+    it gets one short text, once per context: split by files, a task per
     agent with its id in the brief, brief the goal, how results come back, check the evidence, one lead per area, what
     to do with one that went idle. Checked only when an agent another agent started begins a turn, on the directory's
-    rows. The scope writer puts the text on the main agent's `scopes.json` entry (`howTo`); the hook says it after the
+    rows. The scope writer puts the text on the main agent's `scopes.json` entry (`howTo`), or for another
+    agent in the file's own `howTo` map, by agent; the hook says it after the
     next tool call or with the next prompt, and where no hook runs the next Follow-up tool result carries it. Both make
-    one receipt, `hook-state/how-to-<agent>.json`. It starts no turn, and isn't repeated after a compaction. It says
+    one receipt, `hook-state/how-to-<agent>.json`. It starts no turn. After a compaction or a clear the hook
+    drops the receipt (SessionStart's `source`), so the next start of one of its agents makes it due again; where no
+    hook runs it stays said. An agent that isn't the main agent can't record tasks and hears no task updates, so its
+    text says to put its own task's id in each brief and to ask for one message per finished job. It says
     only what is true now: "messages you only when it needs an answer" needs task updates live and Hand-offs link their
     task on; else it asks for one message per finished job. The hottest file is named when there is one.
   - **Lanes and hot files** (invariant `coordination-lanes-follow-files`, docs/coordination.md section 2). A task's
@@ -741,9 +746,9 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     - a turn end that already continues for something else (the Stop hook);
     - where no hook runs, its next Follow-up tool result, except updates newer than the running turn;
     - one message (queue kind `updates`), 10 minutes after the first unheard update with `wakeAt`, while it is idle. It
-      carries every unheard update. `wakeAt` is set only for work another agent handed over that is done, or stuck
-      (waiting or not started, with nothing named that moves it, `namedWake`); never for work still going, an agent's
-      own task or Follow-up's close.
+      carries every unheard update. `wakeAt` is set only for work another agent handed over that is done; never for
+      work still going or waiting (for a release, a review or its own check, which no fact says), an agent's own task or
+      Follow-up's close.
 
     An update during a turn the developer started waits for that turn's end like any other. Two receipts, each with one
     writer, say what was heard: the hook's `hook-state/updates-<workspace>.json` and the worker's

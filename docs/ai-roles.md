@@ -171,6 +171,12 @@ The Morning brief's Ask (docs/morning-brief.md#ask) runs on the Summaries role t
 reads of a server no recipe fits (weekly, or when its tools change), one turns the replies into at most 5 items. Every
 call and item is validated; the model runs nothing itself. Off until the developer previews and turns a source on.
 
+## Stack names
+
+The Pull requests page's stacks get a name in words from Summaries' agent, one background call for all that need one
+(`server/stack-names.ts`, [prs.md](prs.md#a-stacks-name)). Titles are other people's words, so the job is `outside`:
+it runs only on a provider with every tool off. Summaries off: no call, and the page names stacks itself.
+
 ## Rename title with AI
 
 A short workspace name from what Follow-up already stored, on Summaries' agent (Settings → Agents → Summaries, Claude

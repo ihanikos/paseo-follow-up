@@ -34,6 +34,8 @@ export type SplitProps = {
   testID?: string;
   /** The side pane's own testID (default `<testID>-side`), so a caller needs no wrapper view of its own. */
   sideTestID?: string;
+  /** The side pane has the whole width for now: the main side stays mounted, undrawn, and there is nothing to drag. */
+  full?: boolean;
   /** The main pane's testID, so a caller needs no wrapper view of its own. */
   mainTestID?: string;
 };
@@ -52,7 +54,7 @@ const HIT = 11;
  */
 export const firstWidth = (fraction: number): `${number}%` => `${Math.round(fraction * 1000) / 10}%`;
 
-export function ResizableSplit({ theme, main, side, fraction, defaultFraction, minSide, minMain, range, onCommit, label, testID, sideTestID, mainTestID }: SplitProps) {
+export function ResizableSplit({ theme, main, side, fraction, defaultFraction, minSide, minMain, range, onCommit, label, testID, sideTestID, mainTestID, full = false }: SplitProps) {
   const tr = useText();
   const c = theme.colors;
   const [total, setTotal] = useState(0);
@@ -131,7 +133,7 @@ export function ResizableSplit({ theme, main, side, fraction, defaultFraction, m
   };
 
   // Too narrow for both minimums: the divider has nowhere to go, so it is a plain border with no handle.
-  const fixed = total > 0 && maxW - minW < 2;
+  const fixed = full || total > 0 && maxW - minW < 2;
   // Dragging into a bound eases the grip back to its hover weight: the pane stopped, the drag didn't break.
   const atBound = dragging && (width <= minW || width >= maxW);
   // Keyboard focus keeps the line at hover weight; the accent ring on the grip carries it.
@@ -154,8 +156,8 @@ export function ResizableSplit({ theme, main, side, fraction, defaultFraction, m
   // The divider's views ride on the side pane (no wrapper of their own): absolutely placed over its left edge, drawn
   // after the main pane so they sit on top of it.
   return <View testID={testID} onLayout={(e: LayoutChangeEvent) => setTotal(e.nativeEvent.layout.width)} style={{ flex: 1, flexDirection: "row", minWidth: 0 }}>
-    <View testID={mainTestID} style={{ flex: 1, minWidth: 0, minHeight: 0 }}>{main}</View>
-    <View testID={sideTestID ?? (testID ? `${testID}-side` : undefined)} style={{ width: total ? width : firstWidth(chosen), minWidth: 0, ...(rest ? { borderLeftWidth: 1, borderLeftColor: c.border } : null) }}>
+    <View testID={mainTestID} style={full ? { display: "none" } : { flex: 1, minWidth: 0, minHeight: 0 }}>{main}</View>
+    <View testID={sideTestID ?? (testID ? `${testID}-side` : undefined)} style={{ width: full ? "100%" : total ? width : firstWidth(chosen), minWidth: 0, ...(rest && !full ? { borderLeftWidth: 1, borderLeftColor: c.border } : null) }}>
       {side}
       {/* A 2px line straddles the edge (-1..+1); the hit area is centred on it, so the line sits in its middle. */}
       {!rest && <View pointerEvents="none" style={{ position: "absolute", top: 0, bottom: 0, left: lineWidth === 2 ? -1 : 0, width: lineWidth, backgroundColor: lineColor, zIndex: 3 }} />}
