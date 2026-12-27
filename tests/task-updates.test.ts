@@ -23,7 +23,7 @@ import { tempDir, trackPersistence } from "./support/store-temp-dir";
 
 /**
  * the-task-is-the-report: the main agent hears each task update by another agent exactly once: at its next turn, at a
- * turn end that already continues, or, for finished or stuck work, in one message after ten idle minutes. The replay
+ * turn end that already continues, or, for finished work, in one message after ten idle minutes. The replay
  * at the end holds that across restarts, stopped turns, unconfirmed sends and a new main agent; all names are invented.
  */
 const MIN = 60_000;
@@ -47,13 +47,16 @@ test("the-task-is-the-report: another agent's update is news; the main agent's o
   assert.equal(w.obligations[0]!.unheard, undefined, "the main agent wrote it, so it knows");
 });
 
-test("the-task-is-the-report: only finished or stuck work that was handed over may start a turn", () => {
+test("the-task-is-the-report: only finished work that was handed over may start a turn, and a waiting task keeps its agent's word", () => {
   const w = kiln([task("aaaaaaaa-1"), task("bbbbbbbb-2"), task("cccccccc-3", { createdBy: "agent-3" }), task("dddddddd-4")], { prs: [pr()] });
   const wakes = (id: string) => !!w.obligations.find(o => o.id === id)!.unheard!.wakeAt;
   update(w, "aaaaaaaa-1", "agent-1", { status: "done", evidence: "Fired" }, clock); assert.ok(wakes("aaaaaaaa-1"));
   update(w, "bbbbbbbb-2", "agent-2", { status: "waiting", evidence: "No glaze left", recheck: iso(clock + 60 * MIN) }, clock);
-  assert.ok(wakes("bbbbbbbb-2"), "nothing named moves it: a re-check date wakes nobody");
-  assert.match(unheardUpdates(w).find(u => u.key.startsWith("bbbbbbbb"))!.line, /^Stuck: bbbbbbbb "Kiln job bbbbbbbb-2": No glaze left$/);
+  assert.ok(!wakes("bbbbbbbb-2"), "what it waits for may be a release or a review, which no fact says");
+  assert.match(unheardUpdates(w).find(u => u.key.startsWith("bbbbbbbb"))!.line, /^Waiting: bbbbbbbb "Kiln job bbbbbbbb-2": No glaze left$/);
+  // A mark an older version left on waiting work starts no turn either.
+  const older = kiln([task("eeeeeeee-5", { status: "waiting", evidence: "For the release", unheard: { at: iso(clock), by: "agent-5", wakeAt: iso(clock) } })]);
+  assert.equal(idleDueAt(unheardUpdates(older), null), null); assert.match(unheardUpdates(older)[0]!.line, /^Waiting: /);
   update(w, "cccccccc-3", "agent-3", { status: "done", evidence: "Own errand" }, clock); assert.ok(!wakes("cccccccc-3"), "its own task: nobody handed it over");
   update(w, "dddddddd-4", "agent-4", { status: "waiting", evidence: "In review", afterPrs: ["example/app#1"] }, clock); assert.ok(!wakes("dddddddd-4"), "an open PR moves it");
   const closed = w.obligations[3]!; closed.status = "done"; noteUpdate(w, closed, null, null, clock + MIN);
@@ -126,10 +129,10 @@ async function day(t: { after(fn: () => unknown): void }, seed: number, { faults
   const state = { version: 1, workspaces: [w] } as unknown as State;
   let written = unheardUpdates(w);
   /** What each update said, whether a later one replaced it unheard, when it was heard and by which way. */
-  const log = new Map<number, { at: number; wakes: boolean; id: string; replaced?: number; heard: { at: number; how: string; idle: number }[] }>();
+  const log = new Map<number, { at: number; wakes: boolean; id: string; replaced?: number; heard: { at: number; how: string; idle: number; to: string; unsure: boolean }[] }>();
   const agent = { id: "lead", status: "idle", archived: false, idleSince: clock, until: 0 };
   const chat: { to: string; id: string }[] = [];
-  const hear = (lines: readonly string[], how: string) => { if (/^- and \d+ more/.test(lines.at(-1) ?? "")) cut++; for (const l of lines) for (const m of l.matchAll(/step (\d+)/g)) log.get(Number(m[1]))!.heard.push({ at: now, how, idle: agent.status === "idle" ? now - Math.max(agent.idleSince, log.get(Number(m[1]))!.at) : 0 }); };
+  const hear = (lines: readonly string[], how: string, unsure = false) => { if (/^- and \d+ more/.test(lines.at(-1) ?? "")) cut++; for (const l of lines) for (const m of l.matchAll(/step (\d+)/g)) log.get(Number(m[1]))!.heard.push({ at: now, how, to: agent.id, unsure, idle: agent.status === "idle" ? now - Math.max(agent.idleSince, log.get(Number(m[1]))!.at) : 0 }); };
   const startTurn = async (how: string) => {
     hear(await hookSays(dir, written, now), how);
     Object.assign(agent, { status: "running", until: now + (1 + Math.floor(r() * 25)) * MIN });
@@ -147,7 +150,7 @@ async function day(t: { after(fn: () => unknown): void }, seed: number, { faults
         assert.equal(to, agent.id, "never to a replaced main agent");
         assert.notEqual(agent.status, "running", "never into a running turn");
         chat.push({ to, id: messageId }); turns++;
-        hear(text.split("\n"), "message");
+        hear(text.split("\n"), "message", roll < 0.3);
         await startTurn("prompt");
         if (roll < 0.3) throw new Error("no answer in time");
         return to;
@@ -203,17 +206,19 @@ async function day(t: { after(fn: () => unknown): void }, seed: number, { faults
   return { log, turns, cut };
 }
 
-for (const [seed, tasks, updates] of [[1, 6, 0.12], [2, 6, 0.12], [3, 6, 0.12], [4, 6, 0.12], [5, 30, 0.6]] as const) test(`the-task-is-the-report: over an invented day every update is heard exactly once (${seed}, ${tasks} tasks)`, async t => {
+for (const [seed, tasks, updates] of [[1, 6, 0.12], [2, 6, 0.12], [3, 6, 0.12], [4, 6, 0.12], [5, 30, 0.6], /* a restart as a heard task is updated again */ [75, 30, 0.6]] as const) test(`the-task-is-the-report: over an invented day every update is heard exactly once (${seed}, ${tasks} tasks)`, async t => {
   const { log, turns, cut } = await day(t, seed, { tasks, updates });
   if (tasks > UPDATES_SHOWN) assert.ok(cut > 5, `texts that couldn't name every task: ${cut}`);
   const all = [...log.entries()];
   assert.ok(all.length > 200 && turns > 10, `a real day: ${all.length} updates, ${turns} messages`);
   // A replaced update may still be heard in the moment it was replaced: scopes.json is written after the store.
-  for (const [n, u] of all) assert.ok(u.replaced ? !u.heard.length || u.heard.length === 1 && u.heard[0]!.at === log.get(u.replaced)!.at : u.heard.length === 1, `step ${n} (${u.id})${u.replaced ? ` replaced by ${u.replaced}` : ""}: ${JSON.stringify(u.heard)}`);
+  // Nor is a message whose answer was lost known to have arrived: a main agent that took over since then hears it too.
+  const once = (h: (typeof all)[0][1]["heard"]) => h.length === 1 || h.length === 2 && h[0]!.unsure && h[0]!.to !== h[1]!.to;
+  for (const [n, u] of all) assert.ok(u.replaced ? !u.heard.length || u.heard.length === 1 && u.heard[0]!.at === log.get(u.replaced)!.at : once(u.heard), `step ${n} (${u.id})${u.replaced ? ` replaced by ${u.replaced}` : ""}: ${JSON.stringify(u.heard)}`);
   for (const how of ["prompt", "turn-end", "message"]) assert.ok(all.some(([, u]) => u.heard[0]?.how === how), `heard by ${how}`);
 });
 
-test("the-task-is-the-report: over an invented day no finished or stuck work waits past ten idle minutes and a pass", async t => {
+test("the-task-is-the-report: over an invented day no finished work waits past ten idle minutes and a pass", async t => {
   const { log } = await day(t, 7, { faults: false });
   const waits = [...log.values()].filter(u => u.wakes && u.heard.length).map(u => u.heard[0]!.idle);
   assert.ok(waits.length > 50);

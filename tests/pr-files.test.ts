@@ -2,8 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tempDir, trackPersistence, fileTempDir } from "./support/store-temp-dir";
 import { checkedApi } from "./support/checked-graphql";
-import { PrInbox, detailQuery, type PrInboxDeps } from "../server/pr-inbox";
-import { filesForAgent, patchForAgent, patchLines, patchGutter, gutterDigits, hangingIndent, fileName, prDetailSchema, FILES_PAGE, PATCH_LINES, AGENT_PATCH_CHARS } from "../shared/pr-inbox";
+import { PrInbox, type PrInboxDeps } from "../server/pr-inbox";
+import { filesForAgent, patchForAgent, patchLines, patchGutter, gutterDigits, hangingIndent, fileName, prDetailSchema, prPatchesSchema, FILES_PAGE, PATCH_LINES, AGENT_PATCH_CHARS } from "../shared/pr-inbox";
 /** PrInbox saves under its data dir; never the working directory (invariant 498). */
 const DIR = fileTempDir("pr-files-");
 
@@ -49,7 +49,7 @@ test("pr-files-ride-the-description-read: the changed files come in the descript
   const d = await inbox.detail(KEY);
   assert.equal(calls.length, 1, "one request for the description, its threads and its files");
   assert.match(calls[0]!.query, new RegExp(`files\\(first: ${FILES_PAGE}\\)`));
-  assert.match(detailQuery(2140), /files\(first: 100\) \{ totalCount pageInfo \{ hasNextPage endCursor \} nodes \{ path additions deletions changeType \} \}/);
+  assert.match(calls[0]!.query, /\{ totalCount pageInfo \{ hasNextPage endCursor \} nodes \{ path additions deletions changeType viewerViewedState \} \}/);
   assert.doesNotMatch(calls[0]!.query, /patch/, "no patch rides the read");
   assert.deepEqual(d.files, [
     { path: "src/webhooks/retry.ts", change: "modified", additions: 12, deletions: 3 },
@@ -107,6 +107,34 @@ test("pr-files-patches-read-on-open: a patch is read when its file opens, a page
   assert.equal(calls.filter(c => c.kind === "rest").length, 2, "a new head reads its patch again");
 });
 
+test("all-files-read-in-one-scroll: a dozen patches at once, asked twice at the same time, cost one REST page", async t => {
+  const dir = await tempDir(t, "pr-files-");
+  const calls: Call[] = [];
+  const many = Array.from({ length: 100 }, (_, i) => fileNode(`src/f${String(i).padStart(3, "0")}.ts`));
+  const inbox = trackPersistence(dir, new PrInbox(deps({ calls, files: many, pages: { 1: many.map(f => restFile(f.path, "@@ -1 +1 @@\n-a\n+b")) } })));
+  await inbox.detail(KEY);
+  const paths = many.map(f => f.path);
+  const [a, b] = await Promise.all([inbox.severalPatches(KEY, paths.slice(0, 12)), inbox.severalPatches(KEY, paths.slice(12, 24))]);
+  assert.deepEqual([a.path, ...a.also!.map(p => p.path)], paths.slice(0, 12));
+  assert.deepEqual([b.path, ...b.also!.map(p => p.path)], paths.slice(12, 24));
+  for (let i = 24; i < 100; i += 12) await inbox.severalPatches(KEY, paths.slice(i, i + 12));
+  assert.equal(calls.filter(c => c.kind === "rest").length, 1, "100 files' patches are one GitHub read");
+});
+
+test("all-files-read-in-one-scroll: a file a new push dropped fails alone, and the others asked with it come", async t => {
+  const dir = await tempDir(t, "pr-files-");
+  const inbox = trackPersistence(dir, new PrInbox(deps({ calls: [] })));
+  for (const paths of [["src/webhooks/gone.ts", "src/webhooks/retry.ts"], ["src/webhooks/retry.ts", "src/webhooks/gone.ts"]]) {
+    const got = await inbox.severalPatches(KEY, paths), all = [got, ...got.also];
+    assert.deepEqual(all.map(p => p.path), paths);
+    const [gone, retry] = [all.find(p => p.path.endsWith("gone.ts"))!, all.find(p => p.path.endsWith("retry.ts"))!];
+    assert.equal(retry.patch, PATCH); assert.equal(retry.error, undefined);
+    assert.equal(gone.patch, null); assert.match(gone.error!, /isn't in .* any more/);
+    assert.deepEqual(prPatchesSchema.parse(got), got, "the reply carries it to the page");
+  }
+  await assert.rejects(inbox.patch(KEY, "src/webhooks/gone.ts"), /any more/, "one file on its own still throws");
+});
+
 test("a file past the first hundred reads its own page", async t => {
   const dir = await tempDir(t, "pr-files-");
   const calls: Call[] = [];
@@ -161,4 +189,34 @@ test("a wrapped diff line hangs under its own indent, tabs to the next stop", ()
   assert.deepEqual(hangingIndent("      "), { columns: 0, rest: "" }, "a blank line has nothing to hang");
   assert.deepEqual(hangingIndent(" ".repeat(60) + "deep", 4, 16), { columns: 16, rest: " ".repeat(44) + "deep" },
     "past the cap the rest keeps its spaces, so nothing of the line is lost");
+});
+
+test("unfolding-reads-one-file-once: opened lines come from one read of the file at the patch's head", async t => {
+  const dir = await tempDir(t, "pr-files-");
+  const calls: Call[] = []; let head = "abc1234", fails = false;
+  const text = ["export const base = 1;", ...Array.from({ length: 38 }, (_, i) => `const n${i + 2} = ${i};`), "  const delay = base;", "  const next = delay * 2;", "  return Math.min(next, cap);", "}", "// end"].join("\n") + "\n";
+  const d = deps({ calls, head: () => head });
+  const rest = d.repoApi.rest!;
+  d.repoApi.rest = async (repo, path, ...more) => {
+    if (!path.includes("/contents/")) return rest(repo, path, ...more);
+    calls.push({ kind: "rest", query: path });
+    if (fails) throw new Error("GitHub is away");
+    return path.includes("queue.ts") ? { encoding: "none", content: "" } : { encoding: "base64", content: Buffer.from(text).toString("base64") };
+  };
+  const inbox = trackPersistence(dir, new PrInbox(d));
+  const reads = () => calls.filter(c => c.query.includes("/contents/")).map(c => c.query);
+  const path = "src/webhooks/retry.ts";
+  fails = true; await assert.rejects(inbox.lines(KEY, path, [[30, 39]]), /GitHub is away/);
+  fails = false;
+  const [one, two] = await Promise.all([inbox.lines(KEY, path, [[30, 39]]), inbox.lines(KEY, path, [[30, 39], [44, 44]])]);
+  assert.deepEqual(reads(), Array(2).fill("repos/example/app/contents/src/webhooks/retry.ts?ref=abc1234"), "a failed read is asked again; every bar after it shares one");
+  assert.equal(calls.filter(c => /pulls\/2140\/files/.test(c.query)).length, 1, "the patch is the page already read");
+  const lines = patchLines(one.patch!, Infinity);
+  assert.deepEqual([lines[1]!.new, lines[1]!.text, one.total, one.open], [30, "const n30 = 28;", 44, [[30, 39]]]);
+  assert.equal(one.marks!.length, lines.length, "coloured line by line, the opened ones too"); assert.ok(one.marks![1]);
+  assert.equal(patchLines(two.patch!, Infinity).at(-1)!.text, "// end");
+  prPatchesSchema.parse(two);
+  await assert.rejects(inbox.lines(KEY, "src/webhooks/queue.ts", [[1, 9]]), /too large, or not text/);
+  await assert.rejects(inbox.lines(KEY, "src/elsewhere.ts", [[1, 9]]), /isn't in #2140/, "only a file the read listed");
+  assert.equal(reads().length, 3, "nothing is read for it");
 });

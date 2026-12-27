@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFile, writeFile, mkdir, rename, stat, appendFile } from "node:fs/promises";
+import { readFile, writeFile, mkdir, rename, stat, appendFile, rm } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -389,7 +389,11 @@ async function main() {
     await appendFile(join(directory, "task-updates.jsonl"), JSON.stringify({ at: new Date(now).toISOString(), dryRun: !live, how, workspaceId: workspace.id, agentId, keys: heard.map(u => u.key), text }) + "\n").catch(() => undefined);
     return live ? text : null;
   };
-  // the-how-to-comes-once: scopes.json carries it only while a second agent this main agent started made it due; the
+  // An agent below a main agent that runs agents itself (scopes.json `howTo`, by agent).
+  if (!howTo && typeof scopes?.howTo?.[agentId] === "string") howTo = scopes.howTo[agentId];
+  // Compacted or cleared: its context no longer has the text, so the next start of one of its agents makes it due again.
+  if (event.hook_event_name === "SessionStart" && ["compact", "clear"].includes(event.source) && /^[\w-]+$/.test(agentId)) await rm(join(directory, "hook-state", `how-to-${agentId}.json`), { force: true }).catch(() => undefined);
+  // the-how-to-comes-once: scopes.json carries it only while a second agent this agent started made it due; the
   // receipt is made first and only once (`wx`), so two tool calls that end together say it once.
   const sayHowTo = async () => howTo && /^[\w-]+$/.test(agentId) && await writeFile(join(directory, "hook-state", `how-to-${agentId}.json`), JSON.stringify({ at: new Date().toISOString(), by: "hook" }), { flag: "wx", mode: 0o600 }).then(() => true, () => false) ? howTo : null;
   // The brief nudge applies to root agents launched with FOLLOW_UP_BRIEF, tracked or not.
@@ -397,6 +401,7 @@ async function main() {
   const brief = provider ? await json(join(directory, "brief.json")).catch(() => null) : null;
   if (!workspace && !(brief?.enable_inbox && brief?.enable_brief_nudge) && !(native && env("ROOT") === "1")) {
     // Every other Claude session with Wait (subagents, untracked agents) still gets Wait's guidance, once per session.
+    if (["PostToolUse", "UserPromptSubmit"].includes(event.hook_event_name)) { const text = await sayHowTo(); if (text) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: event.hook_event_name, additionalContext: text } }) + "\n"); }
     if (event.hook_event_name === "SessionStart") { const extras = await waitExtras(); if (extras.length) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: extras.join("\n\n") } }) + "\n"); }
     return;
   }

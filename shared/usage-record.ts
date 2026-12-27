@@ -18,7 +18,7 @@ export const usageRowSchema = lazySchema(() => z.object({
   /** When the call started (ISO). */
   at: z.string(),
   kind: z.enum(["job", "agent-turn"]),
-  /** The job ("about", "rank", "rank-reasons", "rank-plan", "compass-extract", "ask-plan", "ask-items", "rename") or the turn ("auto-send", "overseer", "recovery", "stop-hook": the Stop hook's bookkeeping continuation). */
+  /** The job ("about", "rank", "rank-reasons", "rank-plan", "compass-extract", "ask-plan", "ask-items", "rename", "stack-names") or the turn ("auto-send", "overseer", "recovery", "stop-hook": the Stop hook's bookkeeping continuation). */
   name: z.string().min(1).max(40),
   trigger: z.enum(USAGE_TRIGGERS),
   provider: z.string().max(80),
