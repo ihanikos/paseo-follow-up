@@ -186,8 +186,9 @@ Tests: `tests/main-claim.test.ts`, `tests/main-handover.test.ts`.
      as stuck (`stuckBatch`); Activity words it as updated, sent again or no longer needed, muted. Retry on an answered
      batch marks it `movedOn` `retried` instead of rewriting it `cancelled`. `acknowledge_batch` takes
      `outcome: "in_progress"` when the agent or its own subagent is already on it: the batch settles `completed` with
-     `inProgress`, and its unchanged conditions count as delivered while the workspace is busy (`inProgressHolds`, at
-     most `IN_PROGRESS_MAX_MS`, 2 h), so the same items are never sent again meanwhile. Other agents' work keeps a sent
+     `inProgress`, and its unchanged conditions count as delivered until background work seen after the answer, or the
+     agent's own `wait_for_checks` on that PR, ends (`workSeen`), or GitHub changes (`inProgressHolds`, at most `IN_PROGRESS_MAX_MS`, 2 h), so the same items are never
+     sent again meanwhile. The answering turn's own end doesn't count: it often waits for checks. Other agents' work keeps a sent
      message open at most `IN_PROGRESS_MAX_MS` after it went out, and an agent in `error` or `closed` reports no
      background work (`backgroundCount`), so a busy signal that can't clear never holds auto-sends. `healBatches`
      (in `recover()`, logged in counts only) relabels a churned "No longer needed" whose task a later batch carried,

@@ -425,16 +425,21 @@ export function movedOnReason(w: Pick<Workspace, "prs">, b: Pick<Batch, "tasks">
   }
 }
 
-/** How long an agent's in-progress answer holds its unchanged conditions at most, so a busy signal that never clears can't hold them forever. */
+/** How long an agent's in-progress answer holds its unchanged conditions at most, so an answer nothing comes of can't hold them forever. */
 export const IN_PROGRESS_MAX_MS = 2 * 60 * 60_000;
 /**
- * The agent said it is already on this condition (Batch.inProgress) and its work hasn't settled: some agent in the
- * workspace is still at work (runtimeBusy, backgroundBusy) and the answer is under IN_PROGRESS_MAX_MS old. The same
+ * The agent said it is already on this condition (Batch.inProgress) and nothing shows that work is over: the answer is
+ * under IN_PROGRESS_MAX_MS old, and no background work or wait for checks seen since (Batch.workSeen) has ended. The turn that gave the
+ * answer always ends right after it, often to wait for checks, so a quiet workspace alone says nothing. The same
  * condition isn't sent again meanwhile; a changed one (a new fingerprint) is a new condition and goes out as usual.
  */
-export function inProgressHolds(w: Pick<Workspace, "runtimeBusy" | "backgroundBusy">, b: Pick<Batch, "state" | "inProgress" | "settledAt">, now: number): boolean {
+export function inProgressHolds(w: Pick<Workspace, "runtimeBusy" | "backgroundBusy">, b: Pick<Batch, "state" | "inProgress" | "settledAt" | "workSeen">, now: number): boolean {
   if (b.state !== "completed" || !b.inProgress || !b.settledAt) return false;
-  return (w.runtimeBusy || w.backgroundBusy) && now - Date.parse(b.settledAt) < IN_PROGRESS_MAX_MS;
+  return (!b.workSeen || w.runtimeBusy || w.backgroundBusy) && now - Date.parse(b.settledAt) < IN_PROGRESS_MAX_MS;
+}
+/** Marks the in-progress answers whose background work (a subagent, a job) is running now, so its end is known as one. */
+export function noteWorkSeen(w: Pick<Workspace, "runtimeBusy" | "backgroundBusy" | "batches">, now: number): void {
+  if (w.backgroundBusy) for (const b of w.batches) if (!b.workSeen && inProgressHolds(w, b, now)) b.workSeen = true;
 }
 
 /**

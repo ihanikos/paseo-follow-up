@@ -48,6 +48,8 @@ export class CheckWatches {
     /** When the PR's newest read that worked was asked, from the same reads; null: none yet. */
     readAt?: (prKey: string) => number | null;
     agent: (agentId: string) => Promise<WatchAgent>;
+    /** A wait is over, whether or not a message says so: what an in-progress answer waited for (Engine.waitEnded). */
+    ended?: (watch: CheckWatch) => Promise<void>;
     now?: () => number;
   }) {
     this.persist = new WriteBehind({ path: join(directory, WATCH_FILE), encode: v => JSON.stringify(v) });
@@ -175,6 +177,7 @@ export class CheckWatches {
     }
     // A wait that began or was cancelled while a message was being queued stays as that call left it.
     if (changed.size) this.save((await this.load()).flatMap(w => changed.has(w) ? changed.get(w) ?? [] : [w]));
+    for (const [watch, next] of changed) if (!next) await this.deps.ended?.(watch);
   }
   private async deliver(watch: CheckWatch, verdict: Verdict, w: Workspace | undefined): Promise<void> {
     // A PR's own agent never gets the repair of a stuck queue (shared/owner-repairs.ts), so one it has says nothing of it.
