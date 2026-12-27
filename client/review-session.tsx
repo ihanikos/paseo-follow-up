@@ -19,6 +19,7 @@ import { reviewKey, useReview } from "./pr-review";
 import { RichText } from "./rich-text";
 import { STABLE_GUTTER } from "./scroll-gutter";
 import { pushToast } from "./toast-store";
+import { useFirstWidth } from "./first-width";
 import { prDetailRpc, prPatchRpc, prReviewActRpc, prReviewRpc } from "../shared/contracts";
 import { fileTree } from "../shared/file-tree";
 import { refOf } from "../shared/forge";
@@ -66,6 +67,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const [box, setBox] = useState<Verdict | null>(null);
   const [drafts, setDrafts] = useKept<Record<string, string>>(WORDS, NONE);
   const [width, setWidth] = useState(0);
+  const paneRef = useFirstWidth(width, setWidth);
   const [list, setList] = useState(false);
   const [keys, setKeys] = useState(false);
   const holds = useRef(new Map<string, Hold>());
@@ -370,7 +372,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
       {row && <View style={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8, gap: 3 }}>
         <Text numberOfLines={2} style={[t.title, { fontSize: 16, lineHeight: 21 }]}>{row.pr.title}</Text>{mark?.kind !== "failed" && mark?.kind !== "unknown" && <Meta c={c} row={row} now={now} />}{checks}{status}
       </View>}
-      <View onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)} style={{ flex: 1, minHeight: 0 }}>{row ? width > 0 && panes(width) : end}{pill}</View>
+      <View ref={paneRef} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)} style={{ flex: 1, minHeight: 0 }}>{row ? width > 0 && panes(width) : end}{pill}</View>
       {row && (words_ || <View style={{ flexDirection: "row", borderTopWidth: 1, borderTopColor: c.border, paddingHorizontal: 16, paddingTop: 10, ...bottomInset(true) }}>{verdicts(true)}</View>)}
     </>}
   </View>;
@@ -385,7 +387,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
       <Progress c={c} s={s} />
       {queue}
     </View>
-    <View style={{ flex: 1, minWidth: 0 }} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}>
+    <View ref={paneRef} style={{ flex: 1, minWidth: 0 }} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}>
       <View style={{ height: BAR_H, flexDirection: "row", alignItems: "center", gap: 16, paddingHorizontal: 20, borderBottomWidth: 1, borderBottomColor: c.border, zIndex: 5 }}>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           {row && <><View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}><Text accessibilityRole="header" numberOfLines={1} style={[t.title, { flexShrink: 1, fontSize: 15, lineHeight: 20 }]}>{row.pr.title}</Text>{checks}</View>
