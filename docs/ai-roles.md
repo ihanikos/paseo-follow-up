@@ -373,7 +373,7 @@ it answers itself, bigger work goes to a new workspace.
     - *Used:* what was started on it is kept on the question (`used`), so it never starts the same issue twice. The list is
       written with the answer: one from before that has none, and never counts. A start on another host has no record
       here (`unrecorded`): when a restart cuts it off, the press stays used and the Assistant is told to look for it.
-    - *On another host* (`HeldPlans.landed`, `FleetStore.onEnd`): a start queued there is on its way, also after a restart, so the same work
+    - *On another host* (invariant 1474, `HeldPlans.landed`, `FleetStore.onEnd`): a start queued there is on its way, also after a restart, so the same work
       can't start here meanwhile. What it used up comes back only when nothing started for certain: that host's Dispatch
       refused it (its refusals say "Nothing started", `notStarted`, and it refuses only before it records anything), or it
       waited a day. The Assistant hears the reason, also when there was no press to give back. After a timeout, no answer or an
