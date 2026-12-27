@@ -47,6 +47,7 @@ export function sample(schema: any, key = ""): unknown {
     case "literal": return d.values?.[0] ?? d.value;
     case "enum": return Object.values(d.entries)[0];
     case "array": { const v = sample(d.element, key); return v === undefined ? [] : [v]; }
+    case "tuple": return (d.items as unknown[]).map(i => sample(i, key));
     case "record": return {};
     case "union": return sample(d.options[0], key);
     case "discriminatedUnion": return sample(d.options[0], key);

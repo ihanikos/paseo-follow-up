@@ -37,7 +37,7 @@ export const FEATURES = [
     id: "prs", label: "Pull requests", category: "reviewers", store: "display", field: "enable_prs", default: true,
     does: "One page of every open pull request you're on, by what each needs from you, with one-click Approve, Merge and Auto-merge: its sidebar row, Home's icon, ⌘K and the badge.",
     off: "Off: no page, sidebar row, icon, ⌘K item or badge, and nothing is searched on GitHub. Sections and read marks are kept; PR stats stays in Settings.",
-    tools: ["pr_inbox", "pr_detail", "pr_patch", "pr_batch", "pr_send_to_agent", "pr_reply", "pr_resolve", "pr_review", "set_pr_sections"],
+    tools: ["pr_inbox", "pr_detail", "pr_patch", "pr_batch", "pr_send_to_agent", "pr_reply", "pr_resolve", "pr_viewed", "pr_review", "set_pr_sections"],
     gates: [
       { id: "prs:read", kind: "background", where: "index.server.ts", what: "the page's search, the badge's read and the worker's warm read every 10 minutes (PrInbox asks it before every read)" },
       { id: "prs:sidebar", kind: "surface", where: "client/prs-entry.tsx", what: "the sidebar's Pull requests row" },

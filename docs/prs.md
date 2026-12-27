@@ -990,8 +990,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   `marks` (runs: `k6_1f4`) and `changed` (`start,length`), one per drawn line, so the client ships no grammar; an
   older worker's reply draws plain. The lexer is line by line with each side's state (a block comment or multi-line
   string opened in context colours the lines under it on both sides; a hunk resets it); lines over 1000 characters stay
-  plain. What GitHub and Graphite have that this page doesn't yet: expanding context between hunks (needs the file's
-  contents), line comments and Viewed marks. `pr_patch` stays plain text for agents.
+  plain. What GitHub and Graphite have that this page doesn't yet: line comments. `pr_patch` stays plain text for agents.
 - <a id="all-files"></a>**All: every diff in one scroll** (`all-files-read-in-one-scroll`, `client/pr-files-all.tsx`, `shared/diff-rows.ts`): the
   switch's third choice (saved as the view choice `prs_files`; `set_display` takes `prs_files_view: "all"`), as Graphite's Files page reads; List stays the default. The diffs stand
   under each other in the tree's order. From 860 px (`TREE_FROM`) the file tree stands beside them, held at the top left
@@ -1004,7 +1003,16 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   have, worked out from the text and the column width, and the view holds the reader's place when a diff above lands.
   On the web a row is plain elements, not react-native-web's. Patches are read a dozen at a time (`also`,
   `PATCHES_PER_READ`) from the one REST page the worker keeps, so the whole view costs GitHub what opening one file does.
-  The bar between hunks says how many unchanged lines are left out and isn't a button. The view draws anywhere
+  The bar between hunks says how many unchanged lines are left out, and a press puts them all in; where more than 40 are,
+  its two arrows show 20 from either end. After the last hunk the bar shows the next 20, since the file's length isn't
+  known before (`unfolding-reads-one-file-once`): `follow.pr-lines` reads that file whole at the PR's head once
+  (`repos/<repo>/contents/<path>`), keeps the last dozen, and answers with the patch with every line opened so far in place
+  (`server/unfold.ts`), coloured as the rest is. A read that fails says so on its bar, and a press tries again. A file's header has a **Viewed** box, GitHub's
+  own mark (`viewed-is-githubs-mark`, `follow.pr-viewed`): a tick folds the file and dims it in the tree, and shows on
+  github.com too. A viewed file starts folded and its patch isn't read until it opens; one pushed to since reads "Changed
+  since you viewed it" and is open again. The marks ride the pane's read, and are read again when the view opens or the
+  window gets focus, once a minute at most, since a mark made on github.com moves nothing else on the PR. A refused tick
+  goes back with a toast. Agents set it with `pr_viewed`, planned. The view draws anywhere
   `Files` does: what it needs from its page (the held line's height, the whole width) comes through `FilesRoomContext`,
   and `patchAllKey` is where a page that reads ahead puts a patch. In the phone app a file's header scrolls with its diff.
 - **One PR detail** (invariant 377, `one-pr-detail`): the description, conversation, files and facts are one component,
@@ -1257,6 +1265,15 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   when a workspace links that issue (`issue` on the row, from linked.json, no read of Linear); the words its branches
   share ("kai/web-totals" for kai/web-totals-1 and kai/web-totals-2, `sharedPrefix`); any other words its titles share;
   the bottom open PR's title without its key and commit kind (`plainTitle`). The rows keep their own titles. An issue key's letters never name a stack: a key is taken out whole, whatever its separator.
+  **In words** (invariant 1438, `server/stack-names.ts`, `shared/stack-ai-name.ts`): with Summaries on, one background
+  job on Summaries' agent names every stack that has no answer yet, from its PR titles and nothing else. It comes right after a name an agent registered in plain words, and before everything else
+  above; a registered slug ("acme-120-new-logo") also gives way to the words the titles share. The shared key goes in
+  front of it as of any name: the job gets the titles without their keys and is told so. A stack whose shared words are a
+  name by themselves (`sharedName`) isn't asked about. The worker asks after its own 10-minute read, never because the page
+  opened: the page shows the name it works out, and the model's takes its place on a later read. Kept in
+  stack-names.json until the stack gets a new title (PRs merged from the bottom keep it); at most 40 calls a day, inside the hourly budget, and an hour's
+  wait after a failed call. `checkStackName` refuses a name that is too long, quoted, a branch, a copied title, holds a
+  key or number no title has, or shares no word with the titles; that stack then keeps the page's own name.
 - **Copy stack** (the copy icon on a stack's quiet line in a section and on the pane's stack rail): Graphite's pasteable stack, one `[#N title](url) \`+a/-d\`` line per
   PR, head first as the rail draws it (`stackCopy`, `refOf`, so GitLab reads `!N`; `prUrl`; a title's `[`, `]`,
   backticks and backslashes escaped; the counts left out when unknown), with the same list as links in `text/html`
