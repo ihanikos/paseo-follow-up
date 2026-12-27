@@ -1,5 +1,5 @@
 // an-ask-closes-only-on-a-fact: what Follow-up closes by itself, the reason it gives, the week it is listed and its Undo.
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
@@ -11,7 +11,8 @@ import { briefSchema, type Brief } from "../shared/brief";
 import type { Workspace } from "../shared/model";
 import { openAsks, type AskCard, type AskClose, type PrRead } from "../shared/outdated-closes";
 import { closeAsk, closedLine, isOpen, questionSchema, type Question } from "../shared/questions";
-import { tempDir, testStore } from "./support/store-temp-dir";
+import { checkedApi } from "./support/checked-graphql";
+import { rm, tempDir, testStore } from "./support/store-temp-dir";
 import { clock, pr, snapshot, workspace } from "./fixtures";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -38,7 +39,7 @@ async function worker(t: TestContext, o: { workspaces: Workspace[]; cards?: AskC
 }
 
 test("it ships in dry run: what it would close is only logged, once", async t => {
-  assert.deepEqual(await new AgentSettingsStore(await tempDir(t, "agents-")).outdatedAskSettings(), { dryRun: true }, "on until somebody turns it off");
+  assert.deepEqual(await testStore(AgentSettingsStore, await tempDir(t, "agents-")).outdatedAskSettings(), { dryRun: true }, "on until somebody turns it off");
   const w = ws([ask("Q1", "Merge #12"), ask("Q2", "Check production after #12 merged")]);
   const before = structuredClone(w);
   const f = await worker(t, { workspaces: [w], dryRun: true });
@@ -230,7 +231,7 @@ test("a card closes with its reason and loses its flag; Undo brings both back, u
 
 test("the PR reader asks GitHub once per account and leaves out what it can't see", async () => {
   const queries: string[] = [];
-  const api = { groups: (repos: string[]) => [repos], graphql: async () => { throw new Error("one query is enough"); }, batch: async (_: string[], query: string) => { queries.push(query); return { data: { r0: { p12: { state: "MERGED", createdAt: ago(9), closedAt: ago(2) }, p13: null }, r1: null }, errors: [{ type: "NOT_FOUND" }] }; } };
+  const api = checkedApi({ groups: (repos: string[]) => [repos], graphql: async () => { throw new Error("one query is enough"); }, batch: async (_: string[], query: string) => { queries.push(query); return { data: { r0: { p12: { state: "MERGED", createdAt: ago(9), closedAt: ago(2) }, p13: null }, r1: null }, errors: [{ type: "NOT_FOUND" }] }; } });
   const read = await askPrReader(() => api as never)(["acme/app#12", "acme/app#13", "acme/site#4"]);
   assert.equal(queries.length, 1);
   assert.deepEqual([...read.found], [["acme/app#12", { state: "MERGED", endedAt: ago(2), openedAt: ago(9) }]]);
@@ -240,8 +241,8 @@ test("the PR reader asks GitHub once per account and leaves out what it can't se
 
 test("the PR reader keeps what the other accounts answered when one fails, whichever comes first", async () => {
   for (const down of ["acme/app", "acme/site"]) {
-    const api = { groups: (repos: string[]) => repos.map(r => [r]), graphql: async () => { throw new Error("one query is enough"); },
-      batch: async ([repo]: string[]) => { if (repo === down) throw new Error("bad credentials"); return { data: { r0: { p4: { state: "MERGED", createdAt: ago(9), closedAt: ago(2) } } } }; } };
+    const api = checkedApi({ groups: (repos: string[]) => repos.map(r => [r]), graphql: async () => { throw new Error("one query is enough"); },
+      batch: async ([repo]: string[]) => { if (repo === down) throw new Error("bad credentials"); return { data: { r0: { p4: { state: "MERGED", createdAt: ago(9), closedAt: ago(2) } } } }; } });
     const read = await askPrReader(() => api as never)(["acme/app#4", "acme/site#4"]);
     assert.deepEqual(read.failed, [`${down}#4`]);
     assert.deepEqual([...read.found.keys()], [down === "acme/app" ? "acme/site#4" : "acme/app#4"]);
