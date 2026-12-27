@@ -367,6 +367,7 @@ export default texts(() => ({
         "Second line of one task in the \"still needed?\" list: its workspace and how long nothing changed on it (\"2 weeks\")."],
       taskLabel: ["{{title}}, in {{workspace}}, no change for {{age}}",
         "Screen-reader name of one task in the \"still needed?\" list."],
+      closedThisWeek: ["Closed by Follow-up this week: {{n}}", "Opens the list of questions Follow-up closed because what they asked for happened, each with Undo."],
     },
     archiveReview: {
       title: ["Archive review", "Title of the Needs-you card with the weekly review of finished workspaces."],
