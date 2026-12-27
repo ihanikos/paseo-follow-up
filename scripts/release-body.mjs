@@ -1,4 +1,5 @@
-// The GitHub release body for a tag: `node scripts/release-body.mjs v2.0.1-beta.3` prints it.
+// The GitHub release body for a tag: `node scripts/release-body.mjs v2.0.1-beta.3` prints it; `--next` prints the one
+// the next beta would get from HEAD.
 // Every release (beta, rc, stable) has the same shape:
 //
 //   **Install:** `paseo plugin install npm:paseo-follow-up[@X]`
@@ -103,9 +104,11 @@ export function releaseNotes(tag, src) {
   const own = section(src.file(tag, "CHANGELOG.md"), version, { full: false }) ?? section(src.file(BETA_SECTIONS_REF, "CHANGELOG.md"), version, { full: false });
   if (own) return { notes: own, source: `CHANGELOG.md ${version}` };
   const prev = previousTag(src, version);
-  const names = prev ? src.added(prev, tag) : [];
-  const bullets = names.flatMap(name => fragmentBullets(name, src.file(tag, name) ?? src.lastSeen?.(prev, tag, name) ?? ""));
-  if (bullets.length) return { notes: bullets.map(b => `- ${b}`).join("\n"), source: `${names.length} fragment(s) since ${prev}` };
+  // A fragment with no text at the tag and none on the way there never reached it: a pull request's branch added it and
+  // renamed or dropped it before it merged (v2.12.0-beta.0). The name that did reach it is listed on its own.
+  const fragments = (prev ? src.added(prev, tag) : []).map(name => ({ name, text: src.file(tag, name) ?? src.lastSeen?.(prev, tag, name) ?? null })).filter(f => f.text !== null);
+  const bullets = fragments.flatMap(f => fragmentBullets(f.name, f.text));
+  if (bullets.length) return { notes: bullets.map(b => `- ${b}`).join("\n"), source: `${fragments.length} fragment(s) since ${prev}` };
   // Fragments start with the betas after 1.4.0-beta.29. Before that, a beta without its own section has no notes at all.
   const hadFragments = src.file(tag, "changes/README.md") !== null;
   return { notes: hadFragments ? MAINTENANCE : UNWRITTEN, source: hadFragments ? `no fragments since ${prev}` : "no notes source" };
@@ -154,6 +157,27 @@ export function releaseBody(tag, src, { notes = null, backfill = false } = {}) {
   const i = install(tag, src, { pinned: backfill });
   const verified = verifiedAtTag(tag, src) ? `\n\n${backfill ? VERIFIED_BEFORE_NPM : VERIFIED}` : "";
   return `**Install:** \`${i.cmd}\`\n\n## What's new\n\n${text}\n\n## Install\n\n${i.line}${verified}\n`;
+}
+
+/** The beta after `version`: the next number of its line, or the first beta of the next minor after a stable or an rc. */
+export function nextBeta(version) {
+  const beta = /^(\d+\.\d+\.\d+)-beta\.(\d+)$/.exec(version);
+  if (beta) return `${beta[1]}-beta.${+beta[2] + 1}`;
+  const m = SEMVER.exec(version);
+  if (!m) throw new Error(`Not a version: ${version}`);
+  return `${m[1]}.${+m[2] + 1}.0-beta.0`;
+}
+
+/**
+ * The body the next beta would get if it were tagged at `ref` now (a-beta-page-renders-before-its-tag): CI runs it on
+ * every pull request and push, so a note or a history the renderer can't take fails there. The page itself is written
+ * after npm has the version, when only a person can still fix it.
+ */
+export function nextBetaBody(ref, src) {
+  const tag = `v${nextBeta(JSON.parse(src.file(ref, "package.json") ?? "{}").version ?? "")}`;
+  if (!previousTag(src, tag.slice(1))) throw new Error(`${tag}: no earlier version tag here, so there is nothing to compare with. Fetch the tags (fetch-depth: 0).`);
+  const at = r => r === tag ? ref : r;
+  return { tag, body: releaseBody(tag, { ...src, file: (r, path) => src.file(at(r), path), added: (from, to) => src.added(from, at(to)), lastSeen: (from, to, path) => src.lastSeen(from, at(to), path) }) };
 }
 
 /** The sentences the frame replaces: the Paseo floor, the install id, install or update commands, generic check claims. */
@@ -205,9 +229,10 @@ export const framed = body => /^\*\*Install:\*\* `/.test(body ?? "") && /^## Wha
 const isMain = (() => { try { return !!process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; } })();
 if (isMain) {
   const tag = process.argv[2];
-  if (!tag) { console.error("Usage: node scripts/release-body.mjs <tag>"); process.exit(1); }
+  if (!tag) { console.error("Usage: node scripts/release-body.mjs <tag> | --next [ref]"); process.exit(1); }
   try {
     const git = args => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 24 });
-    process.stdout.write(releaseBody(tag, gitSource(git)));
+    if (tag === "--next") { const next = nextBetaBody(process.argv[3] ?? "HEAD", gitSource(git)); console.log(`The page ${next.tag} would get now:\n\n${next.body}`); }
+    else process.stdout.write(releaseBody(tag, gitSource(git)));
   } catch (e) { console.error(e.message); process.exit(1); }
 }
