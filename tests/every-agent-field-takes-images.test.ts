@@ -61,7 +61,7 @@ const NOT_AGENT_BOUND: Record<string, string> = {
   "pr-detail.tsx|{`Reply on ${threadWhere(t)}`}": "a reply on a review thread: it goes to GitHub as the developer, never to an agent",
   'your-questions.tsx|{tr("needsYou.yourQuestions.searchQuestionsAndAnswers")}': "a search over Your questions' history",
   'report-issue.tsx|{tr("app.reportIssue.describeIt")}': "Report an issue files a redacted report (GitHub or an agent): pasted images would skip its Redactor and screenshot consent (invariant 11)",
-  "reviewers.tsx|{tags ? tr(`prs.add.${kind}": "names of reviewers, assignees or labels: they go to GitHub, never to an agent",
+  "reviewers.tsx|{tags || (repo ? `Add a reviewer for ${repo}": "names of reviewers, assignees or labels: they go to GitHub, never to an agent",
   "agents-page.tsx|{tr(\"settings.workspaces.searchWorkspaces\")}": "a settings filter",
   "shipping.tsx|\"Skill or command for review comments\"": "a setting",
   "spec.tsx|\"Spec link\"": "a link",
