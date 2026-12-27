@@ -1229,7 +1229,10 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
 - <a id="a-stacks-name"></a>**A stack's name** (invariant 1003, `shared/stack-name.ts`): what all its PRs have in common. The
   issue key goes first ("ACME-120: Orchard map", `sharedKeys`): each key every title has, in the first title's order and
   spelling (only the first when they are long together); titles without one take the issue every PR is linked to, else
-  the key every branch has ("kai/acme-120-map" gives ACME-120). A key only some PRs have is left out, and one the name
+  the key every branch has ("kai/acme-120-map" gives ACME-120). A word and a number that is no issue isn't a key: known
+  ones ("SHA-256", "UTF-8", "phase-2", `NOT_KEY`), and in a title any not in capitals with only a space after it. Nothing in a branch tells an
+  issue from a counted part for certain, so its key with one digit ("kai/tiles-2-a") counts only when a title or a linked issue on
+  the page has the same letters; with two digits or more it always counts, so "kai/tiles-12-a" still gives TILES-12. A key only some PRs have is left out, and one the name
   already says isn't added again. After it comes the first of these that says something: the name its agent registered
   with register_pr; the words its titles share, when they are a name by themselves ("Brisk orchard 2" for "Brisk orchard
   2 #18 - tiles" and "Brisk orchard 2 #19 - labels", `sharedName`); the title of the issue every open PR's branch names,
