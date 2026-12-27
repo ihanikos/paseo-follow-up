@@ -513,7 +513,7 @@ background reads stop until the reset, so agents, gt and other plugins keep the 
 the account down to 100 left and agents' `gh` calls failed first); the developer's Refresh and foreground reads (agent
 tools) still read their own workspace. The workspace then carries `githubWait` (`{ until }`, from `Github.waitUntil`,
 set by the engine's pass), its Pull requests card says "GitHub limit low · updates again at <time>" and that its
-statuses may be behind (`githubWaitLine`, `shared/presentation.ts`; renders in `docs/evidence/github-wait/`, `scripts/screenshots.mjs --only panel --github-wait-review`), and `workspace_status` returns it as `githubWait`. Under 100, or when GitHub
+statuses may be behind (`githubWaitLine`, `shared/presentation.ts`; renders in [github-wait](https://github.com/tomgrin10/paseo-follow-up/tree/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/evidence/github-wait), `scripts/screenshots.mjs --only panel --github-wait-review`), and `workspace_status` returns it as `githubWait`. Under 100, or when GitHub
 answers with a rate limit (GraphQL's `RATE_LIMIT` or `RATE_LIMITED` error, or a 403/429 with `retry-after` or no
 remaining budget), nothing is read until the reset (10 minutes when GitHub doesn't say) and the last observations
 stand in instead of errors.
@@ -1034,6 +1034,15 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   on (invariant 328; off, it shows its status as before), keyed by the PR's head and newest thread
   (`subjectOfWorkspacePr`, `shared/pr-subject.ts`), the same read, cache and budget as the pane's. A GitLab merge
   request shows its description only, as in the pane.
+- **A PR's text links what it names** (invariant 1447, `server/pr-text-links.ts`). In a PR's title, description and
+  conversation, in the pane, the sheet and the hover preview, a bare `#12` is that repository's PR or issue, tracked or not
+  (on GitLab `!12` is the merge request and `#12` the issue), and `ACME-12` opens its Linear issue when a linked item gives
+  the Linear workspace's address and ACME is one of its teams (`linearHome`, `linearKeyMatches`). Never in code. The worker
+  works the addresses out from what it holds and sends them with the description's read (`links`, word to address); the client looks
+  each word up (`linkify`), so nothing is read before a hover or a press. GitHub numbers issues and PRs together: an unknown number is a PR link,
+  and when its read finds no PR the worker reads the issue (`issue` on the detail, one more point), the preview shows its title and words, and a press opens
+  it on GitHub. A press made before that read opens the page as for any PR, and the page then shows the issue the same way with Open on GitHub (never a second window after the press: a popup blocker would swallow it). A six-digit `#112233` is a colour, unless the PR's own number is as long. These
+  links wear the accent over a faint underline (`look`). A reply just sent links its refs on the next read. Review scene: `--only prs-text-links`.
 - **PR links: a preview on hover, the page on a press** (invariants 461, 462; `shared/pr-link.ts`, `client/pr-link.tsx`, `client/pr-link-seam.tsx`).
   Every PR link in Follow-up goes through one wrapper: RichText's links (a PR URL, `owner/repo#N`, a tracked "#N"),
   Needs you's icon link and Open #N, a row's PR chip, a brief's links and Open PR, a workspace's PR resource lines and

@@ -379,6 +379,10 @@ function linearBase(file: LinkedFile | null): string | null {
   }
   return null;
 }
+/** Where a Linear key in a PR's words lives: the workspace's address and its teams, when both are known. */
+export function linearHome(file: LinkedFile | null): { base: string; teams: string[] } | undefined {
+  const base = linearBase(file); return base ? { base, teams: knownTeams(file) } : undefined;
+}
 /**
  * What a PR is about, from what Follow-up already has (never a read of its own): the GitHub issues the PR closes (they
  * ride the pane's one request), the Linear keys in its branch, and the issues its workspace linked. A branch key reads

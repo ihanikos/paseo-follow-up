@@ -14,7 +14,7 @@ export default {
 /**
  * icon (follow-up-has-one-mark): every brand surface that draws FOLLOW_UP_ICON, cropped close so the glyph reads at its
  * real size: the sidebar row at 1x and 2x, the header button (with the Needs-you dot on the end dot), the panel tab, the
- * command center row, and the phone's sidebar drawer; light and dark. Committed to `docs/evidence/follow-up-icon/`.
+ * command center row, and the phone's sidebar drawer; light and dark. For the PR: docs/evidence.md.
  */
 async function iconShots({ shoot, billing }) {
   const { DESKTOP, PHONE, checkNeedDot, openChat, openHome } = kit;
