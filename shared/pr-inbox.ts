@@ -41,6 +41,8 @@ export const inboxPrSchema = lazySchema(() => z.object({
    * Retarget to that branch instead of Merge, and a merge is refused. Absent: a live base, or not read.
    */
   baseMerged: z.object({ number: z.number().int(), into: z.string() }).optional(),
+  /** The open PR whose branch it is based on (never the default branch): GitHub gives such a PR no review decision. */
+  basePr: z.number().int().optional(),
   /** Last push (ms). */
   pushedAt: z.number(),
   /** Last push, review or comment (ms): the Updated column. */
@@ -53,8 +55,8 @@ export const inboxPrSchema = lazySchema(() => z.object({
   requested: z.string().nullable(),
   /** The developer's own latest review on someone else's PR. */
   yourReview: z.object({ state: z.enum(["approved", "changes", "commented"]), at: z.number() }).nullable(),
-  /** GitHub's review decision. `none`: the repository needs no review. */
-  decision: z.enum(["approved", "changes", "required", "none"]),
+  /** GitHub's review decision. `none`: its base needs no review. `unknown`: stacked, and what its stack needs isn't known (`landed`). */
+  decision: z.enum(["approved", "changes", "required", "none", "unknown"]),
   /**
    * The developer answered the change request (invariant 383, `changeRequestAnswer` in shared/pr-ownership.ts): pushed
    * past the reviewed commit, asked the reviewer again, or replied on each of their threads. It then waits on them.
@@ -386,6 +388,30 @@ export function stacksOf(prs: readonly InboxPr[]): Map<string, Stack> {
   return byPr;
 }
 
+/**
+ * GitHub gives no review decision to a PR based on another PR's branch, only to the one into the protected branch. So a
+ * stacked PR takes the requirement of the branch its stack lands on (invariant 326): the stack's PR there needs or got an
+ * approval, so this one needs one too until somebody approved it. That PR not read, or asked for changes: unknown,
+ * which no reader may show as "No review needed" or "Ready". Every reader gets its rows through here (`buildInbox`).
+ */
+export function landed(prs: readonly InboxPr[], logins: readonly string[]): InboxPr[] {
+  if (!prs.some(p => p.basePr)) return [...prs];
+  const byKey = new Map(prs.map(p => [prKey(p), p]));
+  return prs.map(p => {
+    if (!p.basePr || p.state !== "OPEN" || p.decision !== "none") return p;
+    let root: InboxPr | undefined = p; const seen = new Set<InboxPr>();
+    while (root?.basePr && !seen.has(root)) { seen.add(root); root = byKey.get(prKey({ repo: p.repo, number: root.basePr })); }
+    if (root?.decision === "none" && !root.basePr) return p;
+    // The developer's own approval counts until they are asked again after a push (invariant 399).
+    const mine = p.yourReview?.state === "approved" && (!p.requested || p.yourReview.at >= p.pushedAt);
+    const approved = (mine || othersApproved(p, logins).length > 0) && !p.reviewers.some(r => r.state === "changes");
+    if (approved) return { ...p, decision: "approved" };
+    if (!root || root.basePr || root.decision !== "approved" && root.decision !== "required") return { ...p, decision: "unknown" };
+    // GitHub calls it clean, for the merge into the branch below. It reads as a PR into the stack's branch does: blocked by its review.
+    return { ...p, decision: "required", ...(p.mergeable === "clean" ? { mergeable: "blocked" as const, blockedBy: "Needs review" } : {}) };
+  });
+}
+
 /** The developer's PR has a change request they haven't answered yet (invariant 383). */
 export const changesAsk = (p: Pick<InboxPr, "decision" | "answered">) => p.decision === "changes" && !p.answered;
 
@@ -499,6 +525,7 @@ function stackedWord(p: InboxPr, parent: InboxPr): { text: string; tone: Tone } 
   const after = `after ${refOf(parent.repo, parent.number)}`;
   if (p.checks.state === "failed") return { text: `Checks failed · ${after}`, tone: "danger" };
   if (p.decision === "required") return { text: `Needs review · ${after}`, tone: "muted" };
+  if (p.decision === "unknown") return { text: `Waits on ${refOf(parent.repo, parent.number)}`, tone: "muted" };
   return { text: `Ready · ${after}`, tone: "approved" };
 }
 
@@ -533,6 +560,7 @@ export function wordOf(p: InboxPr, section: SectionId, parent: InboxPr | null, n
   if (p.checks.state === "failed") return { text: `Checks failed${p.checks.failedNames[0] ? `: ${p.checks.failedNames[0]}` : ""}`, tone: "danger" };
   if (p.checks.state !== "running" && p.checks.cancelledNames?.length) return { text: `Check cancelled: ${p.checks.cancelledNames[0]}`, tone: "warning" };
   if (parent) return { text: `Waits on ${refOf(parent.repo, parent.number)}`, tone: "muted" };
+  if (p.decision === "unknown" && p.basePr) return { text: `Waits on ${refOf(p.repo, p.basePr)}`, tone: "muted" };
   if (p.decision === "approved" && p.checks.state === "running") return { text: "Approved · checks running", tone: "approved" };
   if (p.checks.state === "running") return { text: "Checks running", tone: "muted" };
   if (!p.canMerge && p.decision === "approved") return { text: "Waits on maintainers", tone: "muted" };
@@ -544,10 +572,10 @@ export function wordOf(p: InboxPr, section: SectionId, parent: InboxPr | null, n
 /**
  * A PR in a stack is ready to merge on its own terms: the developer can merge it, it isn't a draft, its checks don't
  * fail or run, its review doesn't block, and it doesn't conflict. GitHub may still call it blocked while its base is
- * another PR's branch; that is the stack's order, which Merge N handles base first.
+ * another PR's branch; that is the stack's order, which Merge N handles base first. An unknown review holds no merge.
  */
 export function stackReady(p: InboxPr): boolean {
-  return p.state === "OPEN" && p.canMerge && !p.draft && !p.baseMerged && p.mergeable !== "conflicts" && (p.decision === "approved" || p.decision === "none")
+  return p.state === "OPEN" && p.canMerge && !p.draft && !p.baseMerged && p.mergeable !== "conflicts" && (p.decision === "approved" || p.decision === "none" || p.decision === "unknown")
     && p.checks.state !== "failed" && p.checks.state !== "running";
 }
 
@@ -603,6 +631,8 @@ function primaryOf(section: SectionId, p: InboxPr, n: number, asks = true, botto
   // An action the forge can't take here is absent (FORGE_ACTIONS): Approve reads Open, Ready for review nothing.
   if (section === "review" && !forgeActs(p.repo, "approve")) return { action: "open", label: "Open" };
   if (section === "drafts" && !forgeActs(p.repo, "ready")) return null;
+  // On an open PR that wasn't read: nothing says it's ready, but the merge into that branch works, so it stays offered.
+  if (section === "waiting" && n > 0 && bottom.decision === "unknown" && bottom.mergeable === "clean" && stackReady(p)) section = "ready";
   switch (section) {
     case "review": return { action: "approve", label: "Approve" };
     case "returned": return p.workspace && p.repair ? SEND_FIX : { action: "open", label: "Open" };
@@ -646,7 +676,7 @@ export type Inbox = { sections: Section[]; rows: Map<string, Row>; stacks: Map<s
 /** Every section with its rows. The developer's own stack sits whole in the section of its lowest open PR, base first; a colleague's PR always sits in its own. */
 export function buildInbox({ prs, logins, now, seen = {}, repo = null, sections: prefs = EMPTY_SECTIONS, customKeys = {}, customErrors = {}, reviewers = reviewerConfig(), lastAsked = {}, reviews = {} }: InboxInput): Inbox {
   const repos = [...new Set(prs.map(p => p.repo))].sort();
-  const shown = repo ? prs.filter(p => p.repo === repo) : prs;
+  const shown = landed(repo ? prs.filter(p => p.repo === repo) : prs, logins);
   const stacks = stacksOf(shown);
   const rows = new Map<string, Row>();
   for (const p of shown) {
@@ -665,7 +695,7 @@ export function buildInbox({ prs, logins, now, seen = {}, repo = null, sections:
     const i = open.indexOf(p);
     const parent = i > 0 ? open[i - 1]! : null;
     const stack = open.length > 1 && p.state === "OPEN" ? { at: i + 1, of: open.length, id: s.id } : null;
-    const n = section === "ready" || section === "waiting" && labelQueue(p.queue) ? mergeCount(p, stacks, now) : section === "merging" ? leavesWith(p, stacks).length : 1;
+    const n = section === "ready" || section === "waiting" && (labelQueue(p.queue) || open[0]?.decision === "unknown") ? mergeCount(p, stacks, now) : section === "merging" ? leavesWith(p, stacks).length : 1;
     const key = prKey(p);
     // Only a PR Add reviewers can take gets whom it would ask (the developer's own, open, ready, with nobody on it).
     const preset = mineOf(p, logins) && p.state === "OPEN" && !p.draft && !hasReviewers(p) && canAsk(p) ? reviewerPreset({ pr: p, prs, logins, config: reviewers, lastAsked }) : null;
@@ -708,7 +738,7 @@ export function linkedRow(p: InboxPr, logins: readonly string[], now: number): R
   const key = prKey(p);
   const built = buildInbox({ prs: [p], logins, now }).rows.get(key);
   if (built) return built;
-  return { key, pr: p, section: placed(p, p.state === "MERGED" ? "merging" : "waiting")!, mine: mineOf(p, logins), stack: null, parent: null, me: logins, preset: null,
+  return { key, pr: landed([p], logins)[0]!, section: placed(p, p.state === "MERGED" ? "merging" : "waiting")!, mine: mineOf(p, logins), stack: null, parent: null, me: logins, preset: null,
     word: { text: p.state === "MERGED" ? "Merged" : p.draft ? "Draft" : "Open", tone: "muted" }, primary: null, restful: true, unread: false };
 }
 
@@ -817,6 +847,7 @@ export function reviewWords(p: InboxPr, me: readonly string[] = []): string {
     case "approved": { const w = by("approved"); return w ? `Approved by ${w}` : "Approved"; }
     case "changes": { const w = by("changes"); return w ? `Changes requested by ${w}` : "Changes requested"; }
     case "required": { const w = by("waiting"); return w ? `Review required from ${w}` : "Review required"; }
+    case "unknown": return "";
     default: return "No review needed";
   }
 }
@@ -829,8 +860,8 @@ export function reviewGlyph(p: InboxPr, me: readonly string[] = []): Glyph {
     case "approved": return { what, kind: "approved", tone: "approved", words: reviewWords(p, me) };
     case "changes": return { what, kind: "changes", tone: "warning", words: reviewWords(p, me) };
     case "required": return { what, kind: "required", tone: "muted", words: reviewWords(p, me) };
-    // GitLab's list doesn't say whether approval is required: unknown, a blank slot, never "No review needed".
-    default: return forgeOf(p.repo) === "gitlab" ? { what, kind: "none", tone: "muted", words: "", unknown: true } : { what, kind: "none", tone: "muted", words: "No review needed" };
+    // GitLab's list doesn't say whether approval is required, nor GitHub on a stacked PR: a blank slot, never "No review needed".
+    default: return p.decision === "unknown" || forgeOf(p.repo) === "gitlab" ? { what, kind: "none", tone: "muted", words: "", unknown: true } : { what, kind: "none", tone: "muted", words: "No review needed" };
   }
 }
 export function checksGlyph(p: InboxPr): Glyph {
@@ -981,7 +1012,7 @@ export function refuseWhy(action: BatchKind, r: Row, picked?: readonly string[])
       if (p.queue?.kind === "other") return "merges another way here";
       if (labelQueue(p.queue)) return joinable(p) ? inQueue(inboxQueueState(p, Date.now())) ? "already in the merge queue" : null
         : p.draft ? "draft" : p.checks.state === "failed" ? "checks failed" : p.mergeable === "conflicts" ? "conflicts" : !p.canMerge ? "waits on maintainers" : "changes requested";
-      if (r.section === "ready") return null;
+      if (r.section === "ready" && p.decision !== "required" || r.primary?.action === "merge") return null;
       return p.draft ? "draft" : p.checks.state === "failed" ? "checks failed" : p.mergeable === "conflicts" ? "conflicts" : p.checks.state === "running" ? "checks running" : !p.canMerge ? "waits on maintainers" : p.decision === "changes" ? "changes requested" : p.decision === "required" ? "needs review" : "not ready";
     case "approve":
       if (r.mine) return `your own ${abbrOf(p.repo)}`;
@@ -991,7 +1022,7 @@ export function refuseWhy(action: BatchKind, r: Row, picked?: readonly string[])
     case "auto_merge":
       if (!r.mine) return theirs;
       if (blockedByDesign(p.queue)) return "merges through a queue";
-      return p.autoMerge ? "already on" : p.draft ? "draft" : r.section === "ready" ? "ready now" : null;
+      return p.autoMerge ? "already on" : p.draft ? "draft" : r.section === "ready" || r.primary?.action === "merge" ? "ready now" : null;
     case "ready":
       if (!r.mine) return theirs;
       return p.draft ? null : "not a draft";
@@ -1156,6 +1187,7 @@ export function mergeState(r: Row, now = Date.now()): { text: string; tone: Tone
   if (p.checks.state === "running") return { text: "Checks running", tone: "muted" };
   if (p.mergeable === "clean" && (p.decision === "approved" || p.decision === "none")) return { text: "Ready to merge", tone: "approved" };
   if (p.decision === "required") return { text: reviewWords(p, r.me), tone: "muted" };
+  if (p.decision === "unknown" && p.basePr) return { text: `Waits on ${refOf(p.repo, p.basePr)} below it`, tone: "muted" };
   return { text: "Blocked", tone: "muted" };
 }
 
@@ -1208,6 +1240,7 @@ export function railPill(p: InboxPr, parent: InboxPr | null, now = Date.now()): 
   if (p.checks.state === "failed") return { text: "Checks failed", tone: "danger" };
   if (!p.reviewers.length && p.decision === "required") return { text: "No reviewers", tone: "muted" };
   if (parent && parent.state === "OPEN") return p.decision === "approved" || p.decision === "none" ? { text: `Ready · after ${refOf(parent.repo, parent.number)}`, tone: "approved" } : { text: `Waits on ${refOf(parent.repo, parent.number)}`, tone: "muted" };
+  if (p.decision === "unknown" && p.basePr) return { text: `Waits on ${refOf(p.repo, p.basePr)}`, tone: "muted" };
   if ((p.decision === "approved" || p.decision === "none") && p.mergeable === "clean") return p.queue?.kind === "other" ? { text: otherWords(p.queue, p.queueCheck).text, tone: "muted" } : { text: "Ready to merge", tone: "approved" };
   return { text: "In review", tone: "muted" };
 }

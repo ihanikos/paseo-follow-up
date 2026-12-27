@@ -206,6 +206,13 @@ const RULES_BLOCK = "Required checks or rules";
 const keyOf = (n: Node) => n?.repository?.nameWithOwner && n?.number ? prKeyOf(n.repository.nameWithOwner, n.number) : null;
 const ms = (s: unknown) => typeof s === "string" ? Date.parse(s) || 0 : 0;
 
+/** The open PR whose branch this one is based on. Never for the default branch, which a release PR can have as its head. */
+const baseOpenPr = (n: Node): number | null => {
+  const trunk = n.repository?.defaultBranchRef?.name;
+  if (!trunk || n.baseRefName === trunk) return null;
+  return (n.baseRef?.associatedPullRequests?.nodes ?? []).find((p: Node) => typeof p?.number === "number" && p.number !== n.number && p.state === "OPEN")?.number ?? null;
+};
+
 /**
  * One search node as the page's PR. `queue`: what is known of its repository's label queue (invariant 1234), whose own
  * check is its line, never one of the PR's checks. Logins are the developer's own (every gh account); `requested` the keys asked of them.
@@ -276,6 +283,7 @@ export function parsePrNode(n: Node, logins: readonly string[], requested: Reado
     baseRef: String(n.baseRefName ?? ""), headRef: String(n.headRefName ?? ""), headSha: String(n.headRefOid ?? ""),
     // Its base is a merged PR's branch (invariant 1014): the one rule GitHub's full read uses too.
     ...(() => { const dead = n.state === "OPEN" ? mergedBase(n, n.repository?.defaultBranchRef?.name) : null; return dead ? { baseMerged: dead } : {}; })(),
+    ...(() => { const on = n.state === "OPEN" ? baseOpenPr(n) : null; return on ? { basePr: on } : {}; })(),
     pushedAt, updatedAt: ms(n.updatedAt) || pushedAt, ...(n.mergedAt ? { mergedAt: ms(n.mergedAt) } : {}),
     additions: Number(n.additions) || 0, deletions: Number(n.deletions) || 0, files: Number(n.changedFiles) || 0,
     threads: { resolved, total: Number(n.reviewThreads?.totalCount) || threads.length, fromOthers },

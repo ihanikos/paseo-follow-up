@@ -824,6 +824,10 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   (`stackedWord`): "Ready · after #2220" in green only when it is approved, else "Needs review · after #2220" or
   "Checks failed · after #2220". A narrow row (pane open, phone) leaves out muted words that repeat its section, but
   keeps one that names the PR below it (`narrowWord`), so a stacked row in Ready to merge still says it needs review.
+  GitHub gives a PR on another open PR's branch (`basePr`) no review decision, so `landed` gives it the one its stack
+  lands on: when the stack's PR into that branch needs or got an approval, the ones above need one until somebody
+  approved them, and read as blocked by it. When that PR isn't in what was read the review is `unknown`: a blank slot,
+  "Waits on" the PR below it, and the Merge into that branch stays. Merge N stops at the first PR nobody approved.
   An open draft sits in Drafts only, before every other rule (`placed`, invariant 485), so a draft with changes asked,
   open threads or auto-merge, a colleague's draft the developer reviewed, or a draft stacked on a ready base never
   shows in another section; a stack whose base is a draft sits in Drafts whole. Ready for review is the author's, so a

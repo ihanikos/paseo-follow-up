@@ -15,7 +15,7 @@ import { PRS_KEY } from "./prs-entry";
 import { Facts, PrDetailBody, PrHeadline, toneInk, useDescription, type FactsCtx } from "./pr-detail";
 import { PEEK_CLOSED, peekStep, peekWait } from "../shared/peek";
 import { browserTarget, linkPressGoes, prLinkOf, previewPlace, type LinkPress, type PrLinkTarget } from "../shared/pr-link";
-import { linkedRow, mergeState, type PrInboxView } from "../shared/pr-inbox";
+import { landed, linkedRow, mergeState, type PrInboxView } from "../shared/pr-inbox";
 import { subjectOfInbox, type PrSubject } from "../shared/pr-subject";
 import { changeNoun, refOf } from "../shared/forge";
 
@@ -281,7 +281,7 @@ function PreviewSheet({ theme, target, font, onClose }: { theme: Theme; target: 
 function useKnown(target: PrLinkTarget) {
   const cache = useQueryClient();
   const v = cache.getQueryData<PrInboxView>(PRS_KEY);
-  const pr = v?.prs.find(p => p.repo === target.repo && p.number === target.number) ?? null;
+  const pr = v ? landed(v.prs, v.logins).find(p => p.repo === target.repo && p.number === target.number) ?? null : null;
   return { pr, logins: v?.logins ?? [] };
 }
 
