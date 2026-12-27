@@ -26,7 +26,7 @@ import { refOf } from "../shared/forge";
 import { UNDO_MS } from "../shared/pr-undo";
 import { ago, checksUrl, PATCHES_PER_READ, prKey, SORTS, stackLabel, type InboxPr, type PrDetail, type Row, type SortKey, type Stack } from "../shared/pr-inbox";
 import { NEW_COMMITS, reviewRefusal, type ReviewView } from "../shared/pr-review";
-import { again, askIn, back, decide, doneCount, forward, go, heard, leftWhy, locked, nextTodo, queueOrder, SESSION_KEYS, sessionPress, settled, showsFirst, startReview, synced, undoing, undone, type Mark, type ReviewSession, type Verdict } from "../shared/review-session";
+import { again, ASK_MS, askIn, back, decide, doneCount, forward, go, heard, leftWhy, locked, nextTodo, queueOrder, SESSION_KEYS, sessionPress, settled, showsFirst, startReview, synced, undoing, undone, type Mark, type ReviewSession, type Verdict } from "../shared/review-session";
 
 /**
  * A review session (docs/prs.md, "A review session"): the PRs that need the developer's review, one after another. The
@@ -46,12 +46,19 @@ const WORDS = "review-session-words", HEADS = "review-session-heads", NONE: Reco
  * What this page knows of a PR's words that the worker may not, the one place that holds it: a view only reads it, so one
  * drawn again finds it all, and an old one has no copy to put back. `text`: typed, and not known to be with the worker.
  * `told`: what the worker may have instead: what it had, then every text sent since it last confirmed one. `blind`: typed
- * before the worker's own words were read, so they are put before it, never replaced by it.
+ * before the worker's own words were read, so they are put before it, never replaced by it. `way`: a verdict given here is on
+ * its way, from before it is sent until the worker said what became of it (`over`): no view saves that PR's words, all ask.
  */
-type Mine = { text?: string; told?: string[]; blind?: boolean };
+type Mine = { text?: string; told?: string[]; blind?: boolean; way?: Way };
+/** `id`: its hold, this page's own name for it. `words`: went with it. `undo`: being taken back. `why`: nobody answered it, or no. */
+type Way = { id: string; verdict: Verdict; words: string; at: number; undo?: true; why?: string };
 const NO_WORDS: Record<string, Mine> = {}, readers = new Set<() => void>();
 const allMine = () => readKept(WORDS, NO_WORDS);
-const keep = (key: string, m: Mine) => { const { [key]: _, ...rest } = allMine(); writeKept(WORDS, m.text === undefined && !m.told ? rest : { ...rest, [key]: m }, NO_WORDS); readers.forEach(f => f()); };
+const keep = (key: string, m: Mine) => { const { [key]: _, ...rest } = allMine(); writeKept(WORDS, m.text === undefined && !m.told && !m.way ? rest : { ...rest, [key]: m }, NO_WORDS); readers.forEach(f => f()); };
+/** What this page sent for a PR and hasn't heard back from, whichever view sent it. */
+const flights = new Map<string, Promise<unknown>>();
+/** The holds of the verdicts given here. */
+const given = new Set<string>();
 const readMine = (f: () => void) => { readers.add(f); return () => { readers.delete(f); }; };
 /**
  * The views of the session on screen, the one used last at the end; each entry takes up what is still open. Only `active`
@@ -69,7 +76,6 @@ const focused = (s: unknown) => (s as { focused?: boolean }).focused;
 
 /** A review Undo can still take back, until `until` by the gesture clock. `id`: the worker's name for it, this page's own. */
 type Hold = { id: string; verdict: Verdict; until: number };
-type Open = { id: string; verdict: Verdict; words?: string; why?: string };
 type Kept = ReviewSession & { savedAt: number };
 
 export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, prs, logins, onSeen, sort, onSort, openLink, onOpen, onExit, pane }: {
@@ -114,10 +120,8 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const client = useQueryClient();
   const readDetail = usePrRpc(prDetailRpc), readPatch = usePrRpc(prPatchRpc), write = usePrRpc(prReviewActRpc);
   const ask = usePrRpc(prReviewRpc);
-  // What the worker holds. `turns`: only the answer to the last thing done to a PR counts; `busy`: a write is on its way.
-  const turns = useRef(new Map<string, number>()), busy = useRef(new Set<string>()), asks = useRef(new Map<string, { timer: ReturnType<typeof setTimeout>; tries: number }>()), ways = useRef(new Map<string, Promise<unknown>>());
-  // `went`: the words last sent off with a verdict, and that hold's id. `open`: an Undo, or a verdict nobody answered, that isn't settled yet.
-  const went = useRef(new Map<string, { words: string; id: string }>()), open = useRef(new Map<string, Open>());
+  // What the worker holds. `turns`: only the answer to the last thing done to a PR counts.
+  const turns = useRef(new Map<string, number>()), asks = useRef(new Map<string, { timer: ReturnType<typeof setTimeout>; tries: number }>());
   /** A save is under way. */
   const saving = useRef(new Set<string>());
   const gone = useRef(false), me: Turn = useRef(() => undefined as void);
@@ -128,27 +132,21 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   /** The worker's answer. A read that began before it is stopped: it would put back what was there then. */
   const put = (key: string, v: ReviewView) => { void client.cancelQueries({ queryKey: reviewKey(key) }); client.setQueryData(reviewKey(key), v); };
   const turn = (key: string) => { const n = (turns.current.get(key) ?? 0) + 1; turns.current.set(key, n); clearTimeout(asks.current.get(key)?.timer); asks.current.delete(key); return n; };
-  /** In the order they were pressed, which `went` keeps: Undo takes back the last one, however late an earlier one is answered or sent. */
-  const show = () => { const p = [...went.current.keys()]; setHeld([...holds.current.keys()].sort((a, b) => p.indexOf(a) - p.indexOf(b))); };
+  /** In the order they were pressed, which `way` keeps: Undo takes back the last one, however late an earlier one is answered or sent. */
+  const show = () => { const at = (k: string) => allMine()[k]?.way?.at ?? 0; setHeld([...holds.current.keys()].sort((a, b) => at(a) - at(b))); };
   const drop = (key: string) => { if (holds.current.delete(key) && !gone.current) show(); };
   const hold = (key: string, h: Hold) => { holds.current.set(key, h); show(); };
   const later = (key: string, wait: number, tries: number, run: () => void) => {
     if (gone.current && tries > ASKS_AFTER) return;
     clearTimeout(asks.current.get(key)?.timer); asks.current.set(key, { tries, timer: setTimeout(() => { asks.current.delete(key); if (active === me) run(); }, wait) });
   };
-  const askLater = (key: string, wait: number, tries: number) => {
-    const mine = still(key);
-    later(key, wait, tries, () => {
-      drop(key);
-      ask({ key }).then(v => { if (mine()) { learn(key, v, tries); save(key); } }, () => { if (mine()) askLater(key, askIn(tries), tries + 1); });
-    });
-  };
+  const askLater = (key: string, wait: number, tries: number) => { const mine = still(key); later(key, wait, tries, () => { if (mine()) void follow(key, tries); }); };
   /** The worker's word on a PR's review: still Undo's, on its way (asked again), gone out, or back with why. */
   const learn = (key: string, v: ReviewView, tries = 0) => {
     put(key, v);
-    const h = v.held, w = went.current.get(key);
+    const h = v.held, m = allMine()[key]?.way;
     // Its own id is the proof that the worker has these words; any other review there says nothing about them.
-    if (w && h && h.state !== "returned" && h.id === w.id) forget(key, w.words);
+    if (m && h?.id === m.id) { if (h.state === "sent" || h.state === "returned") over(key, h.state === "sent"); else forget(key, m.words); }
     if (h?.state === "held") { if (!gone.current && v.undoById) hold(key, { id: h.id, verdict: h.event, until: gestureNow() + h.left });
       // Its 8 seconds are over and others go first: asked less and less often.
       askLater(key, h.left ? Math.max(h.left, 300) : askIn(tries), h.left ? 0 : tries + 1); }
@@ -160,17 +158,23 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   /** The words the worker had when it was last heard. */
   const known = (key: string) => client.getQueryData<ReviewView>(reviewKey(key))?.summary ?? "";
   /** The worker has these words, or had them last; anything typed since stays. `exact`: spaces count, as saved; a verdict's words went without the outer ones. */
-  const forget = (key: string, sent: string, exact = false) => { const text = allMine()[key]?.text; keep(key, text === undefined || (exact ? text : text.trim()) === sent ? {} : { text }); };
-  const join = (key: string, v: ReviewView) => { const m = allMine()[key]; if (m?.blind && !going(v)) keep(key, { text: v.summary === m.text ? m.text : [v.summary, m.text].filter(Boolean).join("\n\n") }); };
+  const forget = (key: string, sent: string, exact = false) => { const { text, way } = allMine()[key] ?? {}; keep(key, { ...(way ? { way } : {}), ...( text === undefined || (exact ? text : text.trim()) === sent ? {} : { text }) }); };
+  /** What became of the verdict on its way is known: the one place that ends it. `went`: its words did too, and only what was typed since is still unsent. */
+  const over = (key: string, went: boolean) => {
+    const { way, ...m } = allMine()[key] ?? {}; if (!way) return;
+    if (!went) { keep(key, m); return; }
+    const all = m.text?.trimStart(), rest = way.words && all?.startsWith(way.words) ? all.slice(way.words.length).trim() || undefined : m.text;
+    // A save the verdict overtook put its words there again: they are emptied.
+    const text = rest ?? (known(key) && m.told?.includes(known(key)) ? "" : undefined);
+    keep(key, text === undefined ? {} : { text });
+  };
+  const join = (key: string, v: ReviewView) => { const m = allMine()[key]; if (m?.blind && !m.way && !going(v)) keep(key, { text: v.summary === m.text ? m.text : [v.summary, m.text].filter(Boolean).join("\n\n") }); };
   const tell = (key: string, text: string) => { const m = allMine()[key]; keep(key, { ...m, told: [...new Set([...m?.told ?? [known(key)], text])] }); };
   // Back in a session: whatever was on its way when it was left has an answer by now, or is asked about again.
   me.current = () => {
     for (const k of new Set([...s.order, ...Object.keys(allMine())])) {
-      if (busy.current.has(k)) continue;
       const m = s.marks[k];
-      if (m?.kind === "sending") { turn(k); if (m.id) went.current.set(k, { words: m.words ?? "", id: m.id }); askLater(k, 0, 0); }
-      else if (m?.kind !== "undoing" && m?.kind !== "unknown") save(k);
-      else { turn(k); open.current.set(k, m); went.current.set(k, { words: m.words ?? "", id: m.id }); void settle(k).then(() => save(k)); }
+      if (allMine()[k]?.way || m?.kind !== "gone" && locked(m)) { turn(k); askLater(k, 0, 0); } else save(k);
     }
   };
   useEffect(() => {
@@ -226,6 +230,8 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const setWords = (v: string) => { if (!at) return; take(); const m = allMine()[at]; keep(at, { ...m, text: v, ...(!review && m?.text === undefined ? { blind: true } : {}) }); };
   useEffect(() => { if (at && review?.key === at) join(at, review); }, [at, review]); // eslint-disable-line react-hooks/exhaustive-deps
   const mark = at ? s.marks[at] : undefined;
+  // No verdict here now; also while one that another view gave is on its way.
+  const way = !!at && !!drafts[at]?.way, shut = locked(mark) || way;
   const moved = useRef(-GUARD_MS), atNow = useRef(at); atNow.current = at;
   const root = useRef<View>(null);
   /**
@@ -237,7 +243,10 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     if (!key) return;
     const there = client.getQueryData<ReviewView>(reviewKey(key)); if (there) join(key, there);
     const m = allMine()[key], text = m?.text;
-    if (text === undefined || active !== me || saving.current.has(key) || busy.current.has(key) || open.current.has(key) || holds.current.has(key)) return;
+    if (active !== me || saving.current.has(key)) return;
+    // Its verdict is on its way: asked about, by whoever sent it or else from here.
+    if (m?.way) { if (!asks.current.has(key) && !flights.has(key)) askLater(key, askIn(tries), tries); return; }
+    if (text === undefined) return;
     const failed = (yes: boolean) => { if (!gone.current) setUnsaved(u => u.includes(key) === yes ? u : yes ? [...u, key] : u.filter(k => k !== key)); };
     // The worker would refuse them: they go once that review went or came back, which is asked about.
     if (going(there)) { if (!asks.current.has(key)) askLater(key, askIn(tries), tries); return; }
@@ -247,7 +256,10 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     const head = seen.current.get(key)?.pr.headSha; if (there) { turn(key); tell(key, text); } const mine = still(key);
     saving.current.add(key);
     void (!there ? ask({ key }).then(v => { if (mine()) put(key, v); }) : write({ key, op: "summary", summary: text, ...(head ? { head } : {}) })).then(
-      out => { saving.current.delete(key); if (out && mine()) { turn(key); put(key, out.review); forget(key, text, true); failed(false); } save(key); },
+      out => { saving.current.delete(key); const h = out?.review.held;
+        // Overtaken by a verdict given here that went with these words: the worker has them as unsent again. Only what was typed since is.
+        if (out && !mine() && h?.state === "sent" && h.id !== there?.held?.id && given.has(h.id)) { put(key, out.review); keep(key, { text: "", ...allMine()[key] }); active?.current(); return; }
+        if (out && mine()) { turn(key); put(key, out.review); forget(key, text, true); failed(false); } save(key); },
       () => { saving.current.delete(key); if (!mine()) { save(key); return; } failed(true); later(key, askIn(tries), tries + 1, () => save(key, tries + 1)); });
   };
   const typed = at ? drafts[at]?.text : undefined;
@@ -256,56 +268,63 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   useEffect(() => () => saves.current(), []);
   const move = (f: (x: ReviewSession) => ReviewSession, sent = false) => { take(); if (!sent) save(); moved.current = gestureNow(); setBox(null); setList(false); setS(f); };
   const closeBox = () => { take(); save(); setBox(null); };
-  useEffect(() => { if (older && box) closeBox(); }, [older]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if ((older || way) && box) closeBox(); }, [older, way]); // eslint-disable-line react-hooks/exhaustive-deps
   const why = (v: Verdict) => row ? reviewRefusal({ key: row.key, event: v, mine: row.mine, open: row.pr.state === "OPEN", pinned: "", head: "", comments: review?.comments.length ?? 0, onGithub: review?.onGithub ?? 0, summary: words }) : "";
   const submit = (verdict: Verdict) => {
     take();
-    if (!row || !at || pushed || older || locked(mark)) return;
+    if (!row || !at || pushed || older || shut) return;
     if (!review) { setPressed(n => n + 1); return; }
     if (why(verdict)) { setBox(verdict); return; }
     if (stands(verdict)) { pushToast("info", tr("prs.session.already")); return; }
-    const key = at, summary = words.trim(), head = row.pr.headSha, id = newOneShot(); turn(key); const mine = still(key);
-    went.current.delete(key); went.current.set(key, { words: summary, id }); tell(key, summary); hold(key, { id, verdict, until: gestureNow() + UNDO_MS }); busy.current.add(key);
+    const key = at, summary = words.trim(), head = row.pr.headSha, id = newOneShot(); given.add(id); turn(key); const mine = still(key);
+    tell(key, summary); keep(key, { ...allMine()[key], way: { id, verdict, words: summary, at: gestureNow() } }); hold(key, { id, verdict, until: gestureNow() + UNDO_MS });
     move(x => decide(x, verdict, summary, id), true);
-    onWay(key, write({ key, head, op: "hold", hold: id, event: verdict, summary }).then(out => { if (mine()) learn(key, out.review); },
+    send(key, { key, head, op: "hold", hold: id, event: verdict, summary }).then(out => { if (mine()) { learn(key, out.review); save(key); } },
       // The worker said no, or its answer was lost on the way: then it may hold the review all the same.
-      (e: unknown) => { if (!mine()) return; open.current.set(key, { id, verdict, words: summary, why: errorText(e) }); return settle(key); }));
+      (e: unknown) => { if (!mine()) return; keep(key, { ...allMine()[key], way: { ...allMine()[key]!.way!, why: errorText(e) } }); void follow(key); });
   };
-  /** A write is on its way: nothing else is written for that PR until it is through, then what was typed meanwhile is saved. */
-  const onWay = (key: string, way: Promise<unknown>) => {
-    ways.current.set(key, way);
-    void way.finally(() => { if (ways.current.get(key) === way) { ways.current.delete(key); busy.current.delete(key); save(key); } });
+  const send = (key: string, input: Parameters<typeof write>[0]) => {
+    const it = write(input), end = () => { if (flights.get(key) === it) flights.delete(key); };
+    flights.set(key, it); void it.then(end, end); return it;
   };
   /**
-   * Settles an Undo, or a verdict nobody answered. An Undo names its hold, so it can be sent again until it is answered,
-   * and its answer is the proof either way: that review never goes, or it went. Until then nobody can give a verdict.
+   * Asks what became of a PR's verdict. The worker knows ours by its id. When it doesn't, or an Undo was pressed, the
+   * Undo that names it settles it: it can be sent again until it is answered, and its answer is the proof either way,
+   * that review never goes (also when it arrives later) or it went. Then what was typed meanwhile is saved.
    */
-  const settle = async (key: string, tries = 0): Promise<void> => {
-    const m = open.current.get(key), mine = still(key); if (!m) return;
-    const words = m.words ? { words: m.words } : {};
+  const follow = async (key: string, tries = 0): Promise<void> => {
+    const m = allMine()[key]?.way, mine = still(key), words = m?.words ? { words: m.words } : {};
     drop(key);
     try {
-      if (m.why !== undefined) { const v = await ask({ key }); if (!mine()) return; if (v.held?.id === m.id) { open.current.delete(key); learn(key, v); return; } }
-      const { review: v, undone: never = true } = await write({ key, op: "undo", hold: m.id }); if (!mine()) return;
-      open.current.delete(key); put(key, v);
-      const h = v.held, ours = h?.id === m.id;
-      if (!never) {
-        if (!ours || h.state !== "returned") pushToast("info", tr("prs.session.tooLate", { ref: refText(seen.current.get(key)) }));
-        if (ours) learn(key, v); else if (!gone.current) setS(x => settled(x, key, { kind: "sent", verdict: m.verdict, ...words }));
-        return;
+      if (!m?.undo) {
+        const v = await ask({ key }); if (!mine()) return;
+        if (!m || v.held?.id === m.id) { learn(key, v, tries); save(key); return; }
+        // Sent before the last view closed and not answered yet: it may be about to arrive.
+        if (flights.has(key) && tries < ASK_MS.length) { askLater(key, askIn(tries), tries + 1); return; }
       }
-      // Its words are the newest unless the worker has others by now, written on the PR's own page or elsewhere.
-      const has = allMine()[key];
-      if (v.summary && !has?.told?.includes(v.summary)) forget(key, m.words ?? ""); else if (m.words && has?.text === undefined) keep(key, { ...has, text: m.words });
-      if (gone.current) return;
-      setS(x => m.why !== undefined ? settled(x, key, { kind: "failed", verdict: m.verdict, ...words, why: m.why }) : undone(x, key));
-      // Another window's verdict waits there: that one is left alone, and shown.
-      if (h?.state === "held" || h?.state === "sending") learn(key, v);
-      else if (m.why === undefined && m.words && atNow.current === key) setBox(m.verdict);
+      const { review: v, undone: never = true } = await send(key, { key, op: "undo", hold: m.id }); if (!mine()) return;
+      put(key, v);
+      const h = v.held, ours = h?.id === m.id, told = m.undo || m.why !== undefined;
+      if (!never) {
+        if (told && (!ours || h.state !== "returned")) pushToast("info", tr("prs.session.tooLate", { ref: refText(seen.current.get(key)) }));
+        if (ours) { keep(key, { ...allMine()[key], way: { id: m.id, verdict: m.verdict, words: m.words, at: m.at } }); learn(key, v); }
+        else { over(key, true); if (!gone.current) setS(x => settled(x, key, { kind: "sent", verdict: m.verdict, ...words })); }
+      } else {
+        over(key, false);
+        // Its words are the newest unless the worker has others by now, written on the PR's own page or elsewhere.
+        const has = allMine()[key];
+        if (v.summary && !has?.told?.includes(v.summary)) forget(key, m.words); else if (m.words && has?.text === undefined) keep(key, { ...has, text: m.words });
+        if (!gone.current) {
+          setS(x => m.why !== undefined ? settled(x, key, { kind: "failed", verdict: m.verdict, ...words, why: m.why }) : undone(x, key));
+          // Another window's verdict waits there: that one is left alone, and shown.
+          if (going(v)) learn(key, v); else if (m.undo && m.words && atNow.current === key) setBox(m.verdict);
+        }
+      }
+      save(key);
     } catch {
       if (!mine()) return;
-      if (!gone.current) { setS(x => settled(x, key, { kind: "unknown", verdict: m.verdict, ...words, id: m.id, ...(m.why !== undefined ? { why: m.why } : {}) })); if (atNow.current === key) setBox(null); }
-      later(key, askIn(tries), tries + 1, () => { if (mine()) void settle(key, tries + 1).then(() => save(key)); });
+      if (m && (m.undo || m.why !== undefined) && !gone.current) { setS(x => settled(x, key, { kind: "unknown", verdict: m.verdict, ...words, id: m.id, ...(m.why !== undefined ? { why: m.why } : {}) })); if (atNow.current === key) setBox(null); }
+      askLater(key, askIn(tries), tries + 1);
     }
   };
   /** Approve on a commit the developer already approved, with nothing to add: it would only go a second time. A list read since may say it was dismissed. */
@@ -313,7 +332,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     && review.held.head === row?.pr.headSha && (!newer || newer.pr.yourReview?.state === "approved" || newer.pr.updatedAt <= review.held.at);
   /** A verdict's button or key: with words or comments waiting out of sight it shows them first, never sends them unseen. */
   const press = (verdict: Verdict) => {
-    if (!row || pushed || older || locked(mark) || gestureNow() - moved.current < GUARD_MS) return;
+    if (!row || pushed || older || shut || gestureNow() - moved.current < GUARD_MS) return;
     if (!box && !stands(verdict) && showsFirst(verdict, words, comments)) { setBox(verdict); return; }
     submit(verdict);
   };
@@ -322,13 +341,12 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     const h = key ? holds.current.get(key) : null; if (!key || !h || gestureNow() - undid.current < GUARD_MS) return;
     undid.current = gestureNow(); take();
     const m = s.marks[key], said = m && "words" in m && m.words || ""; turn(key);
-    const back = { id: h.id, verdict: h.verdict, ...(said ? { words: said } : {}) };
-    open.current.set(key, back); busy.current.add(key);
-    move(x => undoing(x, key, back)); atNow.current = key; onWay(key, settle(key));
+    keep(key, { ...allMine()[key], way: { id: h.id, verdict: h.verdict, words: said, at: gestureNow(), undo: true } });
+    move(x => undoing(x, key, { id: h.id, verdict: h.verdict, ...(said ? { words: said } : {}) })); atNow.current = key; void follow(key);
   };
   // One held, going or come back that this session doesn't know of: finished before the app was closed, or by an agent.
   useEffect(() => {
-    const h = review?.held; if (!at || !h || h.state === "sent" || s.marks[at] || busy.current.has(at) || open.current.has(at) || review.key !== at) return;
+    const h = review?.held; if (!at || !h || h.state === "sent" || s.marks[at] || drafts[at]?.way || review.key !== at) return;
     turn(at); learn(at, review);
   }, [at, review, s.marks]); // eslint-disable-line react-hooks/exhaustive-deps
   const skipped = s.order.filter(k => s.marks[k]?.kind === "skipped");
@@ -376,7 +394,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
       else if (k === "undo") undo(); else if (k === "keys") setKeys(v => !v);
       else if (k === "file") nextFile(1); else if (k === "file-back") nextFile(-1);
       else if (k === "enter") { if (failed.length || skipped.length) move(again); else onExit(); }
-      else if (k === "approve-words") { if (row && !pushed && !older && !locked(mark)) setBox("approve"); }
+      else if (k === "approve-words") { if (row && !pushed && !older && !shut) setBox("approve"); }
       else press(k);
     };
     web.addEventListener("keydown", hear, true);
@@ -409,7 +427,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const verdicts = (dock: boolean) => <View style={{ flexDirection: "row", alignItems: "center", gap: dock ? 8 : 6, ...(dock ? { flex: 1 } : {}) }}>
     {(["comment", "request_changes", "approve"] as Verdict[]).map(v => <View key={v} style={dock ? { flex: v === "approve" ? 1.2 : 1 } : undefined}>
       <Button theme={theme} compact={dock} grow={dock} kind={v === "approve" ? "primary" : "secondary"} icon={dock ? undefined : ICON[v]} title={tr(dock && v === "request_changes" ? "prs.session.changesShort" : `prs.session.verdict.${v}`)} accessibilityLabel={tr(`prs.session.verdict.${v}`)} keyHint={dock ? undefined : v === "approve" ? "A" : v === "comment" ? "C" : "R"}
-        disabled={pushed || older || locked(mark)} onPress={() => press(v)} />
+        disabled={pushed || older || shut} onPress={() => press(v)} />
     </View>)}
   </View>;
   const arrows = <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>

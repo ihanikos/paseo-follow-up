@@ -65,11 +65,12 @@ export function decide(s: ReviewSession, verdict: Verdict, words = "", id?: stri
 export const settled = (s: ReviewSession, key: string, m: Mark): ReviewSession => put(s, key, m);
 /**
  * What the worker says about a PR's review (`ReviewView.held`; absent: none waits, went or came back). One that was
- * taken back elsewhere is to do again; one that came back is too, with why. `words`: the PR's unsent text there.
+ * taken back elsewhere is to do again; one that came back is too, with why. `words`: the PR's unsent text there. A verdict
+ * given here and not answered yet is not settled by this: the screen calls it only once the worker knows that one or it is over.
  */
 export function heard(s: ReviewSession, key: string, held: Pick<HeldView, "state" | "event" | "why"> & { id?: string } | undefined, words = ""): ReviewSession {
   const was = s.marks[key]; const mine = was && "words" in was && was.words || words;
-  if (!held) return was?.kind === "sending" ? put(s, key, null) : s;
+  if (!held) return locked(was) && was!.kind !== "gone" ? put(s, key, null) : s;
   const said = { verdict: held.event, ...(mine ? { words: mine } : {}) };
   return put(s, key, held.state === "returned" ? { kind: "failed", ...said, why: held.why ?? "" } : { kind: held.state === "sent" ? "sent" : "sending", ...said, ...(held.id ? { id: held.id } : {}) });
 }

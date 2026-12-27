@@ -90,8 +90,11 @@ test("one nobody answered about, and one being taken back, isn't to do and isn't
   for (const kind of ["unknown", "undoing"] as const) {
     const s = settled(decide(four(), "comment", "One thing."), "a", { kind, verdict: "comment", words: "One thing.", id: "h1" });
     assert.equal(doneCount(s), 0); assert.equal(locked(s.marks.a), true); assert.equal(nextTodo(s, "d"), "b", "never opened for a second verdict");
-    assert.equal(heard(s, "a", undefined), s, "only the answer to its own Undo settles it");
+    // Told only once no verdict of this session is on its way there (the screen asks with the Undo that names it first).
+    assert.equal(heard(s, "a", undefined).marks.a, undefined, "the worker holds none: to do again, never locked for good");
   }
+  const left = settled(four(), "a", { kind: "gone", why: "merged" });
+  assert.equal(heard(left, "a", undefined), left, "one that left the list stays gone");
   for (const kind of ["failed", "sent", "skipped"]) assert.equal(locked({ kind } as never), false, kind);
 });
 test("a verdict shows first what would go with it unseen", () => {

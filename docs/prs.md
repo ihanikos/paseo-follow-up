@@ -1166,7 +1166,8 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   from another device show and the last thing typed stays, an emptied box too. A save that fails is tried again (`ASK_MS`) and
   the box says **Not saved yet** meanwhile. What was typed and
   what was sent but not confirmed is in one kept store that a view only reads (invariant 1465.3). A read that began before a save is dropped, and while a
-  review is held or on its way nothing is saved, only asked about. With two copies of the page open, the one used last
+  review is held or on its way nothing is saved, only asked about. A verdict given here is in that store from before it is sent until the worker says what became of it, so every view
+  asks about it and none saves its words; one the worker doesn't know is taken back by its id, and the PR is free again. With two copies of the page open, the one used last
   saves and asks; when it closes the other goes on. When reading what waits
   on a PR fails, the box says so and it is read again, also on a press. A PR on another computer whose Follow-up is older (its `ReviewView` has no
   `undoById`, invariant 1465.2) can be read but takes no verdict: one line says to update it, with a link to the PR's own page. The PR on screen never
