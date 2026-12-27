@@ -19,10 +19,10 @@ for (const [channel, text] of [["telegram", botText], ["slack", slackText]] as c
   // The line's own path sends one message per key.
   const open = () => new ChannelDecisions<string>({ directory, channel, text, bot: async () => "bot", cards: async () => [], name: async () => "Assistant", edit: async (_chat, id, words) => { edits.push({ id, words }); },
     send: async (_route, words, key, _by, buttons) => { const at = sent.findIndex(s => s.key === key); return `m${at >= 0 ? at + 1 : sent.push({ words, key, buttons: buttons.flat() })}`; },
-    answer: async (_w, id, choice, words) => { await f.press(id, choice, words); } });
+    answer: async (_w, id, choice, words, shown) => { await f.press(id, choice, words, undefined, [], shown); } });
   let line = open();
   const route = { chatId: "c1", bot: "bot" }, seen = async () => line.questionsChanged([{ id: ASSISTANT_KEY, questions: await f.questions() }]);
-  const forward = (q: Question, again?: string) => line.forward(route, "a1", ASSISTANT_KEY, q, again);
+  const forward = (q: Question, again?: boolean) => line.forward(route, "a1", ASSISTANT_KEY, q, again);
   const dry = await f.plan({ task: "Move the export's old settings page.", title: "Export settings page", project: "acme/app" });
   const id = await f.card("Move the export settings page?", [{ label: "Yes", approves: [dry.askPlanId!] }, { label: "Not now" }]);
   assert.equal(await forward(await f.question(id)), true);

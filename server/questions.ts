@@ -7,7 +7,7 @@ import { prKeyUrl } from "../shared/forge";
 type NeedsYouLink = { label?: string; url?: string; path?: string; pr?: string; card?: string };
 import { DEVELOPER, actorBy, type Actor } from "../shared/actor";
 import { randomUUID } from "node:crypto";
-import { onePlanOneCard, otherPlans, ownWords, pressPlans, recordedPlans, type Arrived, type FrozenPlan, type HeldPlan } from "./held-plans";
+import { onePlanOneCard, keepOwnWords, onlyWhatItShowed, otherPlans, ownWords, pressPlans, recordedPlans, type Arrived, type FrozenPlan, type HeldPlan, type Shown } from "./held-plans";
 import { blockedOnDeveloper, type Workspace } from "../shared/model";
 import { followUpObligations } from "../shared/follow-up";
 import { resolveTask } from "../shared/task-dup";
@@ -126,17 +126,20 @@ export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode
   const said = corrected ? withLinks(corrected.links, input.links) : read();
   const own = [...said, ...was.filter(l => !said.some(x => "url" in x && x.url === l.url))];
   const links = [...own, ...find(own).links].slice(0, 10);
-  if (corrected) for (const o of options) if (!o.consequence) { const was = corrected.options.find(x => x.label === o.label)?.consequence; if (was) o.consequence = was; }
+  // Never what a start says of its plan (a-press-runs-its-plan): that is the worker's, of that one plan.
+  const starting = (plans: readonly unknown[] | undefined, letter: string) => !!plans?.some(p => (p as HeldPlan).letter === letter);
+  if (corrected) for (const o of options) if (!o.consequence && !starting(input.plans, o.letter)) { const was = corrected.options.find(x => x.label === o.label); if (was?.consequence && !starting(corrected.plans, was.letter)) o.consequence = was.consequence; }
   // What the worker wrote there was about the replaced card's plans (a-press-runs-its-plan).
-  const background = input.background?.trim() || (corrected && ownWords(corrected)) || null;
+  const background = input.background?.trim() || (corrected && !input.plans?.length && ownWords(corrected)) || null;
   const question: Question = {
     id: nextQuestionId(w.questions), title: questionTitle(input.title), question: input.question.trim(), options, recommend,
     big: input.big?.trim() || corrected?.big || null, background, links,
     prKey: input.pr ? resolvePr(w, input.pr) : corrected?.prKey ?? null, taskId, taskRevision: null,
-    askedBy: agentId, askedAt: new Date(now).toISOString(), mode, answer: null, closed: null, via: corrected?.via ?? opts.via ?? "ask", ...(text ? { text } : {}), ...(input.plans?.length ? { plans: input.plans.map(p => input.background?.trim() ? p : { ...p, above: background?.length ?? 0 }) } : {}),
+    askedBy: agentId, askedAt: new Date(now).toISOString(), mode, answer: null, closed: null, via: corrected?.via ?? opts.via ?? "ask", ...(text ? { text } : {}), ...(input.plans?.length ? { plans: input.plans } : {}),
     // The developer put it off: a corrected text doesn't bring it back early.
     ...(corrected?.later ? { later: corrected.later } : {}),
   };
+  if (replace && !isDismissed(replace)) keepOwnWords(question, replace);
   w.questions.push(question);
   // 985.4: a question about a task Follow-up closed reopens it; the open question then moves it.
   reopenForQuestion(w, taskId, now);
@@ -237,6 +240,8 @@ export function developerAnswer(w: Workspace, id: string, choice: string, words:
   asked?: string;
   /** The text to send on the card they answered ("": none). It is replaced in place too, so Done never counts for a text they didn't see (an-ask-carries-its-text). */
   askedText?: string;
+  /** What the surface showed of the picked option's starts: one that starts anything else now is refused (a-press-runs-its-plan). */
+  shown?: Shown;
   /** Pictures sent with it: they add to the pick as a note does (a-press-runs-its-plan). */
   images?: number } = {}): Question {
   const q = w.questions.find(q => q.id === id);
@@ -266,6 +271,7 @@ export function developerAnswer(w: Workspace, id: string, choice: string, words:
   }
   choice = normalChoice(choice);
   if (!validChoice(q, choice, words)) throw new Error(choiceError(q, choice));
+  if (opts.shown && actor.kind === "developer") onlyWhatItShowed(q, choice, opts.shown);
   // An agent answering for the developer (answer_question) is recorded as that agent, never as the developer.
   q.answer = { choice, ...(words?.trim() ? { words: words.trim() } : {}), at, ...(actor.kind === "agent" ? { by: "agent" as const, agentId: actor.agentId, agentTitle: actor.title } : { by: "developer" as const }),
     delivery: { state: "sending", to: null, messageId: randomUUID(), at, reason: null } };

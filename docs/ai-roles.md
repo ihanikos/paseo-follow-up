@@ -295,11 +295,15 @@ it answers itself, bigger work goes to a new workspace.
   in `state.json`) with everything the card names already picked: project, base, branch, agent, title, the new agent's
   first message. The option's label and consequence are the worker's own words for that plan, the Assistant's are
   dropped, and what else goes to the new agent stands whole on that option when it is one short line, else in the
-  card's background, after its option's letter (refused over 4,000 characters, never cut). That part is made anew from the plans
+  card's background, after its option's letter (refused over 4,000 characters, never cut; a failed press that no card
+  can hold whole offers Plan it again). That part is made anew from the plans
   still on an open card whenever they change, after the Assistant's own words; a closed card keeps the text it had. The line names only what
   isn't the usual (`view.own`): a name that isn't made from the issue, a base that isn't the project's default, an agent
-  that isn't New's default. The app gets no plan, only `starts` on such an option (`withoutPlans`): while it is picked
+  that isn't New's default. The app gets no plan, only `starts` on such an option (`withoutPlans`: which plans, by short ids): while it is picked
   with no note, the card's button says "Start it" instead of "Send to agent".
+  - **At most what was shown.** A press gives `starts` back, from the app and from a message on a chat line
+    ([channels.md](channels.md)). When the option holds a plan that wasn't there, or the press doesn't say (an older
+    app), nothing is recorded and nothing starts (`onlyWhatItShowed`): the card is shown as it is now.
   - **The press.** `developerAnswer` records the answer and marks the picked option's plans `due` in one write; the
     other options' plans are used up. `HeldPlans.run` then reads Dispatch's preview again. Same agent, nothing that blocks it,
     no issue that got a workspace since: it dispatches with the plan's id as the dispatch's id, so a second try is the
@@ -331,7 +335,9 @@ it answers itself, bigger work goes to a new workspace.
     - *Given back:* a start in chat that was refused, failed, or has no record after a restart gives back what it used
       up (`plan.by`): the card opens again through `reopenAsk` with the reason on top, and the Assistant gets a
       message that says what became of the card. A card that came back goes to Slack or Telegram again, once each time
-      (`forward`'s `again`); its old message there starts nothing. Folded, it says why on one line. The text
+      (`forward`'s `again`); its old message there starts nothing. Folded, it says why on one line. The
+      reason never shortens the question: it is cut to the room left, or stands over the text above the options (`sayWhy`).
+      A card asked again with another plan and no context keeps the Assistant's own words from the one it replaces (`keepOwnWords`). The text
       above a card's options is only about what they still start. On a card that was answered, only a plan on the option the developer
       picked themselves comes back, as approved; after any other answer it stays used up. A write that fails is tried
       again on the timer. A start the developer cancelled gives nothing back, and the card says they cancelled it (its closing reason too, once every start on it was cancelled). A press that fails has its own new card instead.

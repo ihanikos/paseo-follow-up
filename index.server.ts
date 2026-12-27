@@ -568,7 +568,9 @@ export default function contribute(host: PluginServerContext) {
   /** Set once Telegram is wired below: a question asked there gets its answer back there (docs/channels.md#answers-come-back). */
   let relayChanged: (() => Promise<void>) | null = null;
   // Whether they belong on a line, and so are on their way to the Assistant (or straight there): nothing else tells of them.
-  let relayDecided: ((agentId: string, workspaceId: string, questions: readonly Question[], again?: string) => Promise<boolean>) | null = null;
+  let relayDecided: ((agentId: string, workspaceId: string, questions: readonly Question[]) => Promise<boolean>) | null = null;
+  /** The Assistant's card that came back (server/held-plans.ts): to the chat its last message is in. */
+  let relayAgain: ((agentId: string, workspaceId: string, questions: readonly Question[]) => Promise<void>) | null = null;
   // The Assistant's side reads first: what a line still owed from before an update is in the file the line's own side settles.
   contextRequests.onChange = () => { feeds.home(); void answersChanged().catch(error => console.warn(`[follow-up] an answer for the Assistant waits: ${String((error as Error)?.message ?? error).slice(0, 200)}`)).then(() => relayChanged?.()).catch(error => telegramLog(`telegram: an answer couldn't go back: ${String((error as Error)?.message ?? error).slice(0, 200)}`)); };
   // an-ack-never-waits-on-the-disk (server/write-behind.ts): these files save behind the reply; one still failing after
@@ -871,8 +873,8 @@ export default function contribute(host: PluginServerContext) {
     return bundleKept;
   });
   /** Agents opened decisions: to the line they were asked for on, else (work the Assistant handed over) a word to the Assistant that points at the card. */
-  const decisionsOpened = async (agentId: string, workspaceId: string, questions: readonly Question[], /** The Assistant's card that came back (server/held-plans.ts). */ again?: string): Promise<void> => {
-    const taken = await relayDecided?.(agentId, workspaceId, questions, again).catch(error => { console.warn(`[follow-up] a decision couldn't go to its line: ${String((error as Error)?.message ?? error).slice(0, 200)}`); return false; });
+  const decisionsOpened = async (agentId: string, workspaceId: string, questions: readonly Question[]): Promise<void> => {
+    const taken = await relayDecided?.(agentId, workspaceId, questions).catch(error => { console.warn(`[follow-up] a decision couldn't go to its line: ${String((error as Error)?.message ?? error).slice(0, 200)}`); return false; });
     if (!taken) await handoffs?.asked(workspaceId, questions).catch(() => undefined);
   };
   const answersChanged = async () => {
@@ -2241,10 +2243,10 @@ export default function contribute(host: PluginServerContext) {
     const told = secret ? await secretRequests.decline(secret).catch(() => null) : plugin ? await alerts.tellRemoved(plugin.source, plugin.key, workspaceId!).catch(() => null) : null;
     return told ? { ...out, note: told } : out;
   });
-  handle(rpc.answerQuestionRpc, async ({ workspaceId, questionId, choice, words, action, images, asked, askedText }, context) => {
+  handle(rpc.answerQuestionRpc, async ({ workspaceId, questionId, choice, words, action, images, asked, askedText, starts }, context) => {
     await requireReady();
     // Images go only with a send (Copy and Put in chat send nothing).
-    return withImages(action === "send" || action === "resend" ? images : undefined, refs => engine.answer(workspaceId, questionId, choice, words, action, actorOf(context), refs, asked, askedText), true);
+    return withImages(action === "send" || action === "resend" ? images : undefined, refs => engine.answer(workspaceId, questionId, choice, words, action, actorOf(context), refs, asked, askedText, { starts }), true);
   });
   handle(rpc.declareDoneRpc, async ({ agentId, summary }, { paseo }) => {
     await requireReady();
@@ -2471,7 +2473,7 @@ export default function contribute(host: PluginServerContext) {
     },
     edit: async (chatId, messageId, text, buttons) => (await telegramInbound()).edit(chatId, messageId, text, buttons), // a sent decision: someone is paired
     // Exactly as the card's send: the developer's answer, through the message queue to the agent that asked.
-    answer: async (workspaceId, questionId, choice, words) => { await engine.answer(workspaceId, questionId, choice, words, "send", DEVELOPER); },
+    answer: async (workspaceId, questionId, choice, words, shown) => { await engine.answer(workspaceId, questionId, choice, words, "send", DEVELOPER, [], undefined, undefined, shown); },
     name: workspaceName,
     cards: decisionCards, prs: decisionPrs,
     // Invariant 1077: the pictures on the cards the question points at (in its workspace), one album at most.
@@ -2655,7 +2657,7 @@ export default function contribute(host: PluginServerContext) {
     },
     edit: async (dm, ts, text, buttons) => (await slackInbound()).edit(dm, ts, text, buttons?.flat()),
     newest: async root => (await slackInbound()).newest(root),
-    answer: async (workspaceId, questionId, choice, words) => { await engine.answer(workspaceId, questionId, choice, words, "send", DEVELOPER); },
+    answer: async (workspaceId, questionId, choice, words, shown) => { await engine.answer(workspaceId, questionId, choice, words, "send", DEVELOPER, [], undefined, undefined, shown); },
     name: workspaceName,
   }));
   const slackQuestionsBefore = store.onChanged;
@@ -2703,12 +2705,12 @@ export default function contribute(host: PluginServerContext) {
   };
   // decisions-go-through-the-assistant: only what the developer asked for on a line, or every open one with Telegram's
   // questions setting on. The Assistant's own question needs no one to put it in words: it goes as it is.
-  relayDecided = async (agentId, workspaceId, questions, again) => {
+  relayDecided = async (agentId, workspaceId, questions) => {
     if (stopped || !questions.length) return false;
     const at = async (line: ChannelId, route: Promise<BundleRoute | null>) => { const r = await route; return r && { line, route: r }; };
     const to = await at("telegram", telegramAsked(agentId)) ?? await at("slack", slackAsked(agentId)) ?? await handedOverFrom(workspaceId) ?? await at("telegram", telegramOpen());
     if (!to) return false;
-    if (agentId === (await overseer?.state())?.agentId) for (const q of questions) await decisionDirect(to.line, to.route, agentId, workspaceId, q, again).catch(error => telegramLog(`${to.line}: a decision couldn't go out: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
+    if (agentId === (await overseer?.state())?.agentId) for (const q of questions) await decisionDirect(to.line, to.route, agentId, workspaceId, q).catch(error => telegramLog(`${to.line}: a decision couldn't go out: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
     else await (await decisionBundle()).add(questions.map(q => ({ ...to, agentId, workspaceId, questionId: q.id })));
     return true;
   };
@@ -2716,11 +2718,27 @@ export default function contribute(host: PluginServerContext) {
    * A decision on the line itself, with its buttons: the Assistant's own question, or no Assistant to put it in words.
    * Throws when it can't go now. With several people on Telegram and nobody known to have asked, it stays in Needs you.
    */
-  const decisionDirect = async (line: ChannelId, route: BundleRoute, agentId: string, workspaceId: string, q: DecisionRow, again?: string): Promise<void> => {
+  const decisionDirect = async (line: ChannelId, route: BundleRoute, agentId: string, workspaceId: string, q: DecisionRow, again?: boolean): Promise<void> => {
     if (line === "slack") { if (await gate("slack:run")) await (await slackDecisions()).forward(route as { chatId: string; bot: string; replyTo?: string | null }, agentId, workspaceId, q as Question, again); }
     else if (await telegram.botId() === route.bot) {
       const chatId = (await import("./server/telegram-people")).askersChat(route.chatId, await telegram.chats());
       if (chatId !== null) await (await telegramDecisions()).forward({ chatId, bot: route.bot, replyTo: route.replyTo as number | null | undefined }, agentId, workspaceId, q as Question, again);
+    }
+  };
+  // a-press-runs-its-plan: a card that came back goes where its last message is, whatever else that line forwards. One
+  // that never went to a line stays in Paseo.
+  relayAgain = async (agentId, workspaceId, questions) => {
+    if (stopped) return;
+    const lines = [
+      ...existsSync(decisionsFile) ? [{ line: "telegram" as const, of: telegramDecisions }] : [],
+      ...existsSync(slackDecisionsFile) && await gate("slack:run") ? [{ line: "slack" as const, of: slackDecisions }] : [],
+    ];
+    for (const q of questions) {
+      const sent = await Promise.all(lines.map(async l => { const last = await (await l.of()).lastOf(workspaceId, q.id).catch(() => null); return last ? [{ ...last, line: l.line }] : []; }));
+      const to = sent.flat().sort((a, b) => b.at - a.at)[0];
+      // As it is by now: the chat's message never says more than the card.
+      const now = to && questionHolders(await store.snapshot()).find(w => w.id === workspaceId)?.questions?.find(x => x.id === q.id);
+      if (now) await decisionDirect(to.line, to.route, agentId, workspaceId, now, true).catch(error => telegramLog(`${to.line}: a card that came back couldn't go out: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
     }
   };
   /** still-out-after-ten-minutes-it-goes-straight: what a notice for the Assistant carries, to the line itself. Once: the line's keys. */
@@ -3791,7 +3809,7 @@ export default function contribute(host: PluginServerContext) {
     arrived: async d => arrival({ to: d.to, assistant: (await overseer!.state()).agentId, sentAt: Date.parse(d.at), inChat: d.to && d.messageId ? await gateway.arrivedMessage(d.to, d.messageId, d.at, d.messageId) : null,
       turnStart: turnStartedAt.get(d.to ?? "") ?? null, endedTurn: endedTurnStart.get(d.to ?? "") ?? null, inTurn: d.to && turnsSeen.known(d.to) ? turnsSeen.open(d.to) : null }),
     tell: text => { void overseer?.state().then(s => { if (s.agentId) enqueueMessage(s.agentId, text, randomUUID()); }).catch(() => undefined); },
-    asked: (questions, again) => { void overseer?.state().then(s => s.agentId ? decisionsOpened(s.agentId, ASSISTANT_KEY, questions, again) : undefined).catch(() => undefined); },
+    asked: (questions, again) => { void overseer?.state().then(s => s.agentId ? again ? relayAgain?.(s.agentId, ASSISTANT_KEY, questions) : decisionsOpened(s.agentId, ASSISTANT_KEY, questions) : undefined).catch(() => undefined); },
     log: line => console.warn(`[follow-up] ${line}`),
   });
   engine.pressed = id => heldPlans.run(id);

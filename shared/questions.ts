@@ -64,7 +64,7 @@ export function questionState(q: Pick<Question, "mode" | "big" | "recommend">): 
 const text = lazySchema(() => z.string().trim().min(1));
 const httpUrl = lazySchema(() => z.string().url().refine(v => /^https?:\/\//i.test(v), "Use an HTTP or HTTPS link"));
 export const questionOptionSchema = lazySchema(() => z.object({ letter: z.string().regex(/^[A-Z]$/), label: text.max(200), consequence: z.string().trim().max(600).optional(),
-  /** Picking it starts work (a-press-runs-its-plan): said by the worker when the question leaves it, never stored. */ starts: z.literal(true).optional() }));
+  /** Picking it starts work (a-press-runs-its-plan): which starts, said by the worker when the question leaves it, never stored. A press gives it back. */ starts: z.string().optional() }));
 // card: a card the asking agent showed in the workspace view (shared/cards.ts); the question card points at it.
 export const questionLinkSchema = lazySchema(() => z.object({ url: httpUrl.optional(), path: z.string().trim().min(1).max(1000).optional(), card: z.string().trim().min(1).max(40).optional(), label: z.string().trim().max(200).optional() })
   .refine(link => [link.url, link.path, link.card].filter(Boolean).length === 1, "Give a link, a file path or a card id"));
@@ -218,7 +218,10 @@ export function reopenAsk(q: Pick<Question, "closed" | "plans">): void {
 }
 /** a-press-runs-its-plan: how a card that came back begins, with why its start in chat failed on that line. */
 export const CHAT_FAILED = "The start in chat failed: ";
-export const cameBack = (q: Pick<Question, "question">): string | null => q.question.startsWith(CHAT_FAILED) ? q.question.split("\n")[0]! : null;
+/** Above the question, or above the text on top of the options when the question leaves no room for it. */
+export const cameBack = (q: { question: string; background?: string | null }): string | null => [q.question, q.background ?? ""].find(t => t.startsWith(CHAT_FAILED))?.split("\n")[0] ?? null;
+/** The text under that line. */
+export const withoutReason = (text: string): string => text.startsWith(CHAT_FAILED) ? text.slice(`${text}\n`.indexOf("\n") + 1).trimStart() : text;
 /** one-close-path: the reason of a closed ask, once what closed it turned out otherwise. */
 export function closedBecause(q: Pick<Question, "closed">, reason: string): void { if (q.closed) q.closed.reason = reason; }
 /** The developer dismissed it (dismissing-a-question-sends-the-agent-nothing): closed, no answer, nothing sent. */
