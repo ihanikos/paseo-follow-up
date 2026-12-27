@@ -17,17 +17,16 @@ const toasts = await import("../client/toast-store");
 
 const A = "example/app#41", B = "example/app#42";
 type Act = { key: string; op: string; event?: HeldView["event"]; summary?: string; head?: string; hold?: string };
-const view = (key: string, o: Partial<ReviewView> = {}): ReviewView => ({ key, summary: "", head: "", comments: [], onGithub: 0, ...o });
+const view = (key: string, o: Partial<ReviewView> = {}): ReviewView => ({ key, summary: "", head: "", comments: [], onGithub: 0, undoById: true, ...o });
 const held = (o: Partial<HeldView> = {}): HeldView => ({ id: "h1", state: "held", event: "approve", head: "sha41", at: NOW, left: 8000, ...o });
 const comment = { id: "c1", body: "Is this still true?", found: true, at: NOW, quote: { exact: "a line", before: "", after: "" } } as unknown as ReviewView["comments"][number];
 /** A promise the test ends itself. */
 const later = <T,>() => { let ok!: (v: T) => void, no!: (e: Error) => void; const p = new Promise<T>((a, b) => { ok = a; no = b; }); return { p, ok, no }; };
 
-async function open(t: TestContext, o: { prs?: InboxPr[]; act?: (a: Act) => unknown; ask?: (key: string) => unknown } = {}) {
-  forgetKept();
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  let clock = 10_000; t.mock.method(performance, "now", () => clock);
-  const writes: Act[] = [], asked: string[] = [], seen: string[] = [], details: string[] = []; let reads = 0;
+async function open(t: TestContext, o: { /** The same app, the session opened again. */ again?: boolean; prs?: InboxPr[]; act?: (a: Act) => unknown; ask?: (key: string) => unknown } = {}) {
+  if (!o.again) { forgetKept(); t.mock.timers.enable({ apis: ["setTimeout"] }); }
+  let clock = o.again ? 900_000 : 10_000; if (o.again) t.mock.restoreAll(); t.mock.method(performance, "now", () => clock);
+  const writes: Act[] = [], asked: string[] = [], seen: string[] = [], details: string[] = [], opened: string[] = []; let reads = 0;
   const worker = { act: o.act ?? (a => ({ review: view(a.key, a.op === "hold" ? { held: held({ id: a.hold, event: a.event }) } : {}) })), ask: o.ask ?? (key => view(key)) };
   host.rpc.reply = (name, input) => {
     if (name === "follow.pr-review-act") { writes.push(input); return worker.act(input); }
@@ -43,7 +42,7 @@ async function open(t: TestContext, o: { prs?: InboxPr[]; act?: (a: Act) => unkn
   const tree = (prs: InboxPr[]) => {
     const inbox = buildInbox({ now: NOW, logins: ["kai-dev"], prs });
     const rows = inbox.sections.find(s => s.id === "review")!.rows;
-    return createElement(QueryClientProvider, { client }, createElement(ReviewSessionScreen, { theme, compact: true, now: NOW, rows, stacks: inbox.stacks, all: inbox.rows, prs, logins: ["kai-dev"], onSeen: (k: string) => { seen.push(k); }, sort: "updated", onSort() {}, openLink() {}, onExit() {}, pane: () => null }));
+    return createElement(QueryClientProvider, { client }, createElement(ReviewSessionScreen, { theme, compact: true, now: NOW, rows, stacks: inbox.stacks, all: inbox.rows, prs, logins: ["kai-dev"], onSeen: (k: string) => { seen.push(k); }, sort: "updated", onSort() {}, openLink() {}, onOpen(k: string) { opened.push(k); }, onExit() {}, pane: () => null }));
   };
   const prs = o.prs ?? [pr({ number: 41, ...asks, updatedAt: NOW - 1e6 }), pr({ number: 42, ...asks, updatedAt: NOW - 2e6 })];
   /** `first`, drawn; then everything it set going, until it rests. */
@@ -59,11 +58,12 @@ async function open(t: TestContext, o: { prs?: InboxPr[]; act?: (a: Act) => unkn
   const texts = () => { const out: string[] = []; const walk = (n: TestNode | string) => { if (typeof n === "string") out.push(n); else n.children.forEach(walk); }; walk(r.root); return out.join(" | "); };
   const buttons = (label: string) => r.root.findAll(n => n.type === "Pressable" && n.props.accessibilityLabel === label);
   return {
-    worker, writes, asked, seen, details, settle, leave, texts, get reads() { return reads; },
+    worker, writes, asked, seen, details, opened, settle, leave, texts, get reads() { return reads; },
     /** Time passes: the page's clock and its timers. */
     pass: async (ms: number) => { clock += ms; await settle(() => t.mock.timers.tick(ms)); },
     /** `after`: how long since the last thing (a finger is 600 ms). */
     press: async (label: string, at: "first" | "last" = "last", after = 600) => { clock += after; const b = buttons(label).at(at === "last" ? -1 : 0); assert.ok(b, `a button "${label}" in: ${texts()}`); await settle(() => { if (!b.props.disabled) b.props.onPress({ stopPropagation() {} }); }); },
+    link: async (words: string) => { const l = r.root.findAll(n => n.type === "Text" && n.props.accessibilityRole === "link" && n.children.includes(words))[0]; assert.ok(l, `a link "${words}" in: ${texts()}`); await settle(() => l.props.onPress()); },
     off: (label: string) => !!buttons(label).at(-1)?.props.disabled,
     field: () => r.root.findAll(n => n.type === "TextInput")[0]?.props.value as string | undefined,
     type: async (v: string) => { const f = r.root.findAll(n => n.type === "TextInput")[0]; assert.ok(f, `a field in: ${texts()}`); await settle(() => f.props.onChangeText(v)); },
@@ -277,6 +277,66 @@ test("with its keys window open no key is a verdict; Shift+A opens nothing at th
   await key("k"); await key("A", true); assert.equal(s.field(), undefined, "one on its way");
   await key("j"); await key("a"); assert.equal(holds(s.writes).length, 2); await key("A", true); assert.equal(s.field(), undefined, "the end");
   await s.leave();
+});
+
+/** An older Follow-up on the PR's computer. 2.11.0 knows no hold; the first beta with one takes no id, so its Undo takes back whatever waits. */
+const olderWorker = (kind: "no hold" | "hold without ids") => { const m = real(); const strip = (v: ReviewView): ReviewView => { const { undoById: _, ...rest } = v; return rest; };
+  return { m, ask: (k: string) => strip(m.v(k)), act: (a: Act) => { if (kind === "no hold" && (a.op === "hold" || a.op === "undo")) throw new Error("Invalid enum value."); return { review: strip(m.act({ ...a, hold: "theirs" } as Act).review) }; } }; };
+for (const kind of ["no hold", "hold without ids"] as const) test(`a PR handled by a computer with an older Follow-up (${kind}) is read here and reviewed on its own page`, async t => {
+  const o = olderWorker(kind); const s = await open(t, { ask: o.ask, act: o.act });
+  assert.match(s.texts(), /is an older version/); for (const v of ["Approve", "Request changes", "Comment"]) { assert.ok(s.off(v), v); await s.press(v); }
+  assert.equal(s.field(), undefined, "no box"); await s.pass(600_000); assert.deepEqual(s.writes, []); assert.doesNotMatch(s.texts(), /Not known yet/);
+  await s.link("Open its own page"); assert.deepEqual(s.opened, [A]);
+  await s.press("Skip"); assert.match(s.texts(), /2 of 2/, "going on works");
+});
+test("a review another window holds there offers no Undo here: that Follow-up would take back whatever waits", async t => {
+  const o = olderWorker("hold without ids"); o.m.act({ key: A, op: "hold", event: "approve", head: "sha41", hold: "theirs" } as Act);
+  const s = await open(t, { ask: o.ask, act: o.act }); assert.doesNotMatch(s.texts(), /Undo/); assert.match(s.texts(), /Approved/);
+});
+test("until the first read is back it isn't an older one, and nothing is sent; words typed meanwhile are kept", async t => {
+  const slow = later<void>(); const o = olderWorker("no hold"); const s = await open(t, { ask: k => slow.p.then(() => o.ask(k)), act: o.act });
+  assert.doesNotMatch(s.texts(), /older version/); await s.press("Comment"); await s.type("One thing."); await s.press("Comment"); assert.equal(holds(s.writes).length, 0);
+  slow.ok(); await s.settle(); await s.settle(); assert.match(s.texts(), /older version/); assert.equal(s.field(), undefined); assert.equal(o.m.sum[A], "One thing.", "on its own page");
+});
+
+test("words once saved follow the worker: newer ones from another window are shown, and closing writes nothing", async t => {
+  const { m, s } = await openReal(t); await s.press("Comment"); await s.type("Old words"); await s.pass(1500); assert.equal(m.sum[A], "Old words");
+  m.sum[A] = "Newer words from the phone"; const n = s.writes.length;
+  await s.press("Close"); assert.equal(m.sum[A], "Newer words from the phone", "not read here yet"); assert.equal(s.writes.length, n);
+  await s.press("Comment"); await s.type("Old words, more"); await s.pass(1500); m.sum[A] = "Newer still"; const then = s.writes.length;
+  await s.fresh(A, m.v(A)); assert.equal(s.field(), "Newer still", "read while the box is open"); await s.press("Close");
+  assert.equal(m.sum[A], "Newer still"); assert.equal(s.writes.length, then);
+});
+test("a save that fails says so by the box and is tried again until it is through", async t => {
+  const { m, s } = await openReal(t); await s.press("Comment"); await s.type("Old words"); s.worker.act = lost; await s.pass(1500);
+  assert.match(s.texts(), /Not saved yet/); const n = s.writes.length; await s.pass(60_000); assert.ok(s.writes.length > n, "again"); assert.match(s.texts(), /Not saved yet/);
+  s.worker.act = m.act; await s.pass(60_000); assert.equal(m.sum[A], "Old words"); assert.doesNotMatch(s.texts(), /Not saved yet/); assert.equal(s.field(), "Old words");
+});
+test("a save that fails as the box closes is tried again too, also after leaving", async t => {
+  const { m, s } = await openReal(t); await s.press("Comment"); await s.type("Old words"); s.worker.act = lost; await s.press("Close"); await s.leave();
+  s.worker.act = m.act; await s.pass(60_000); assert.equal(m.sum[A], "Old words");
+});
+for (const [what, theirs, shown] of [["others there by now stay", "Newer words from its own page", "Newer words from its own page"], ["none there: they are back", "", "First"], ["what was there before them: they are back", "Fir", "First"]] as const) test(`an Undo nobody answered, then its answer; ${what}`, async t => {
+  const { m, s } = await openReal(t); await s.press("Comment"); await s.type("Fir"); await s.pass(1500); await s.type("First");
+  s.worker.act = lost; s.worker.ask = lost; await s.press("Comment"); await s.press("Back (K)");
+  m.sum[A] = theirs; s.worker.act = m.act; s.worker.ask = k => m.v(k); await s.pass(60_000); await s.pass(60_000);
+  await s.press("Comment"); assert.equal(s.field(), shown); await s.pass(1500); await s.press("Close"); assert.equal(m.sum[A], shown);
+});
+test("left while the answer to a verdict was lost, and it went: back in, its words aren't unsent ones", async t => {
+  const { m, s } = await openReal(t, { onAct: (m, a) => { m.act(a); return new Promise(() => undefined); } });
+  await comments(s, "One thing."); await s.leave(); m.send(A);
+  const n = await open(t, { again: true, ask: k => m.v(k), act: m.act }); await n.settle(); await n.press("Back (K)"); assert.match(n.texts(), /Commented/);
+  await n.press("Comment"); assert.equal(n.field(), ""); await n.press("Close"); assert.equal(m.sum[A], "");
+});
+test("a line deleted while its slow save was on its way stays deleted", async t => {
+  const slow = later<void>(); let first = true;
+  const { m, s } = await openReal(t, { onAct: (m, a) => { if (!first) return m.act(a); first = false; return slow.p.then(() => m.act(a)); } });
+  await s.press("Comment"); await s.type("A wrong line"); await s.pass(1500); await s.type(""); await s.press("Close");
+  slow.ok(); await s.settle(); await s.settle(); assert.equal(m.sum[A], ""); await s.press("Comment"); assert.equal(s.field(), "");
+});
+test("a review that waits behind a slow one is asked about less and less often", async t => {
+  const { m, s } = await openReal(t); await s.press("Approve"); m.has[A] = { ...m.has[A]!, left: 0 }; await s.pass(8000); const n = s.asked.length;
+  for (let i = 0; i < 40; i++) await s.pass(300); assert.ok(s.asked.length - n <= 5, `${s.asked.length - n} times in 12 seconds`); assert.match(s.texts(), /Undo/);
 });
 
 test("leaving the session right after a verdict: the list is read again once the review went", async t => {

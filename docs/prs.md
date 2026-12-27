@@ -1162,7 +1162,10 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   the review never goes (**Not sent**, or to do again) or that it went (a toast says so, and its words don't come back).
   Approve on a commit already approved from here, with nothing written, says so and sends nothing. Words typed and not sent
   are the PR's unsent review (op `summary`), saved a second after the last letter and when the box closes or another PR
-  opens; the page then drops its own copy, so it never covers newer words from another device. The PR on screen never
+  opens. The page keeps its own copy only until the worker has it (invariant 1465.3), one save at a time, so newer words
+  from another device show and the last thing typed stays, an emptied box too. A save that fails is tried again (`ASK_MS`) and
+  the box says **Not saved yet** meanwhile. A PR on another computer whose Follow-up is older (its `ReviewView` has no
+  `undoById`, invariant 1465.2) can be read but takes no verdict: one line says to update it, with a link to the PR's own page. The PR on screen never
   changes by itself: new commits show a line, and until a press shows them no verdict can be given, also when they came
   while a verdict waited or the PR was skipped (the commit looked at is remembered). Comments started on github.com would go
   along, and until the worker read the PR it isn't known whether there are any (`unread`): Approve opens the box, which says so. A PR that left the list says why only as far as it is known (`leftWhy`). A verdict with words or comments waiting

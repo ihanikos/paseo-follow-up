@@ -149,7 +149,7 @@ export class PrReviews {
     const pending = kept?.pending; const ours = pending ? (d?.comments ?? []).filter(c => c.sent === pending.id).length : 0;
     const view = reviewView(key, d, description ?? kept?.body ?? null, pending ? Math.max(0, pending.comments - ours) : await this.labDrafts(key, d));
     const held = await this.held.view(key);
-    return { ...view, ...(!kept && isGithubRepo(parsePrKey(key)?.repo ?? "") ? { unread: true } : {}), ...(held ? { held } : {}) };
+    return { ...view, undoById: true, ...(!kept && isGithubRepo(parsePrKey(key)?.repo ?? "") ? { unread: true } : {}), ...(held ? { held } : {}) };
   }
   /**
    * On a GitLab host before 19.7, publishing sends every draft the developer has on the merge request, so the review box

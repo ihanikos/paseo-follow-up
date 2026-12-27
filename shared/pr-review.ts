@@ -107,6 +107,8 @@ export const reviewViewSchema = lazySchema(() => z.object({
   onGithub: z.number(),
   /** GitHub wasn't read for this PR yet, so `onGithub` isn't known. */ unread: z.boolean().optional(),
   /** A review held for Undo, on its way, or what became of it. */ held: heldViewSchema.optional(),
+  /** This worker holds a review for Undo and takes back the one an Undo names. Absent: an older Follow-up, whose PRs a review session only shows. */
+  undoById: z.boolean().optional(),
 }));
 export type ReviewView = z.infer<typeof reviewViewSchema>;
 

@@ -8,7 +8,8 @@ import type { HeldView } from "./pr-review";
 
 export type Verdict = "approve" | "request_changes" | "comment";
 export type Mark =
-  | { kind: "sending" | "sent"; verdict: Verdict; words?: string }
+  /** `id`: its hold, the proof of which review the worker speaks of. */
+  | { kind: "sending" | "sent"; verdict: Verdict; words?: string; id?: string }
   | { kind: "failed"; verdict: Verdict; words?: string; why: string }
   /** `id`: the hold it is about. undoing: its Undo is on its way. unknown: nobody answered; `why`: what holding it said (absent: its Undo). */
   | { kind: "undoing"; verdict: Verdict; words?: string; id: string }
@@ -56,9 +57,9 @@ export function back(s: ReviewSession): ReviewSession {
 export const go = (s: ReviewSession, key: string): ReviewSession => s.order.includes(key) ? { ...s, at: key } : s;
 
 /** A verdict on the PR on screen: it leaves at once, its review follows after the Undo window. */
-export function decide(s: ReviewSession, verdict: Verdict, words = ""): ReviewSession {
+export function decide(s: ReviewSession, verdict: Verdict, words = "", id?: string): ReviewSession {
   if (!s.at) return s;
-  const marked = put(s, s.at, { kind: "sending", verdict, ...(words ? { words } : {}) });
+  const marked = put(s, s.at, { kind: "sending", verdict, ...(words ? { words } : {}), ...(id ? { id } : {}) });
   return { ...marked, at: nextTodo(marked, s.at) };
 }
 export const settled = (s: ReviewSession, key: string, m: Mark): ReviewSession => put(s, key, m);
@@ -66,11 +67,11 @@ export const settled = (s: ReviewSession, key: string, m: Mark): ReviewSession =
  * What the worker says about a PR's review (`ReviewView.held`; absent: none waits, went or came back). One that was
  * taken back elsewhere is to do again; one that came back is too, with why. `words`: the PR's unsent text there.
  */
-export function heard(s: ReviewSession, key: string, held: Pick<HeldView, "state" | "event" | "why"> | undefined, words = ""): ReviewSession {
+export function heard(s: ReviewSession, key: string, held: Pick<HeldView, "state" | "event" | "why"> & { id?: string } | undefined, words = ""): ReviewSession {
   const was = s.marks[key]; const mine = was && "words" in was && was.words || words;
   if (!held) return was?.kind === "sending" ? put(s, key, null) : s;
   const said = { verdict: held.event, ...(mine ? { words: mine } : {}) };
-  return put(s, key, held.state === "returned" ? { kind: "failed", ...said, why: held.why ?? "" } : { kind: held.state === "sent" ? "sent" : "sending", ...said });
+  return put(s, key, held.state === "returned" ? { kind: "failed", ...said, why: held.why ?? "" } : { kind: held.state === "sent" ? "sent" : "sending", ...said, ...(held.id ? { id: held.id } : {}) });
 }
 /** When to ask the worker again about a review whose 8 seconds are over: soon at first, then once a minute. */
 export const ASK_MS = [1_500, 2_000, 4_000, 8_000, 15_000, 30_000, 60_000] as const;

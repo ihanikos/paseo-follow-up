@@ -605,7 +605,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
   const header = <PageHeader ctx={ctx} sidebar={sidebar} group={view === "list" && on ? { on: grouped, set: setGrouped } : null} view={view} meta={metaLine(v, now)} warn={!!v?.error || !!v?.waitUntil} repo={repo} onRepo={setRepo} deps={deps} statsRepos={statsRepos} issueRepos={issueRepos}
     selecting={selecting} onSelecting={() => { setSelecting(s => !s); clearSelection(); }} refreshing={refreshing || !!v?.reading} onRefresh={refresh} onSearch={openSearch} onKeys={listOn && Platform.OS === "web" ? () => setKeysOpen(o => !o) : undefined} />;
   if (session && v) return <View style={{ flex: 1, backgroundColor: c.surface0 }}>
-    <ReviewSessionScreen theme={theme} compact={compact} now={now} rows={toReview} stacks={inbox.stacks} all={inbox.rows} prs={v.prs} logins={v.logins} onSeen={seenInSession} sort={reviewSection?.sort ?? "updated"} onSort={sort => savePref("review", { sort })} openLink={openLink} onExit={leaveSession}
+    <ReviewSessionScreen theme={theme} compact={compact} now={now} rows={toReview} stacks={inbox.stacks} all={inbox.rows} prs={v.prs} logins={v.logins} onSeen={seenInSession} sort={reviewSection?.sort ?? "updated"} onSort={sort => savePref("review", { sort })} openLink={openLink} onOpen={key => { leaveSession(); openRow(key); }} onExit={leaveSession}
       pane={(row, width, queue) => <PrPane key={row.key + row.pr.headSha} ctx={ctx} row={row} width={width} phone={compact} session={queue} onSwitch={queue.go} />} />
     {toasts}
   </View>;

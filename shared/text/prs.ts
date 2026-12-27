@@ -405,6 +405,9 @@ export default texts(() => ({
       tooLate: ["Too late to undo: your review on {{ref}} went out.", "Toast after Undo, when the review was already sent or being sent. {{ref}} is the PR, e.g. \"app #12\"."],
       already: ["You already approved this commit", "Toast when Approve is pressed on a PR the developer approved, with no new commits and nothing written."],
       notRead: ["Comments you started on GitHub would go too. Not read yet if there are any.", "In the box for the review's words, until it is known whether comments wait on GitHub."],
+      older: ["Follow-up on this PR's computer is an older version. Update it there to review here.", "Under the title: another computer handles this PR, and its Follow-up can't hold a review for Undo yet. The PR can be read, not reviewed here."],
+      olderOpen: ["Open its own page", "Link after that sentence: the PR's normal page, where a review can be sent."],
+      unsaved: ["Not saved yet", "In the box for the review's words, while saving them fails; it is tried again by itself."],
       left: {
         merged: ["Merged", "Why a PR left the session's list."],
         closed: ["Closed", "Why a PR left the session's list."],
