@@ -333,7 +333,7 @@ test("merged-stays-merged: the pane says merged throughout when the workspace le
   const dir = await tempDir(t, "merged-page-"); let reads = 0;
   const f = page(dir, { mergedAt: async () => new Map(reads++ ? [] : [[KEYS[0]!, NOW]]) });
   const row = { ...inboxPr({ number: 5120 }), repo: "example/app" };
-  Object.assign(f.inbox, { detailNow: async (key: string) => ({ key, state: "OPEN", pr: row }) });
+  Object.assign(f.inbox, { detailNow: async (key: string) => ({ key, state: "OPEN", pr: row, linked: [], threads: [] }) });
   const d = await f.inbox.detail(KEYS[0]!);
   assert.deepEqual([d.state, d.pr?.state], ["MERGED", "MERGED"]);
   await f.inbox.close();
@@ -351,7 +351,7 @@ test("merged-stays-merged: a workspace's merge stays on the page after that work
 test("merged-stays-merged: a merge the pane read found is saved: a restart opens on it merged", async t => {
   const dir = await tempDir(t, "merged-page-"); const f = page(dir);
   await f.inbox.read({ wait: true });
-  Object.assign(f.inbox, { detailNow: async (key: string) => ({ key, state: "MERGED" }) });
+  Object.assign(f.inbox, { detailNow: async (key: string) => ({ key, state: "MERGED", linked: [], threads: [] }) });
   await f.inbox.detail(KEYS[0]!); await f.inbox.close();
   const again = page(dir);
   assert.equal(stateOf(await again.inbox.read(), 5120), "MERGED"); assert.equal(again.seen.searches, 0);

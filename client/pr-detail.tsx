@@ -11,10 +11,10 @@ import { AfterDelay, SkeletonText, skeletonColor } from "./motion";
 import { PRS_KEY } from "./prs-entry";
 import { Pressable, Text } from "./text";
 import { Button, errorText, IconButton, Segmented, SubmitScope, type Segment, Switch, text, focusRing, type Theme } from "./kit";
-import { isLight, mergedColor, withAlpha, type Colors } from "./theme";
+import { isLight, mergedColor, readable, withAlpha, type Colors } from "./theme";
 import { usePagedList } from "./paged-list";
 import { ReviewerPicker } from "./reviewers";
-import { RichText } from "./rich-text";
+import { LinkedText, PrLinksProvider, RichText } from "./rich-text";
 import { scaleSize, useRoleScale } from "./type-scale";
 import { PrImagesContext } from "./text-image";
 import { Raisable } from "./raise-over";
@@ -65,6 +65,12 @@ const IMAGES_AT_ONCE = 4;
 const hovered = (s: unknown) => !!(s as { hovered?: boolean }).hovered;
 const focused = (s: unknown) => (s as { focused?: boolean }).focused;
 
+/** The PR's own words (its title, description, conversation): what they name is a link, in the accent (a-prs-text-links-what-it-names). */
+function PrText({ c, detail, children }: { c: Colors; detail: PrDetail | undefined; children: ReactNode }) {
+  const prs = useMemo(() => Object.assign(new Map(), { words: detail?.links, look: { color: readable(c.accent, c), textDecorationColor: withAlpha(c.accent, 0.5) } }), [detail, c]);
+  return <PrLinksProvider prs={prs}>{children}</PrLinksProvider>;
+}
+
 /**
  * The detail's body: the facts (folded above the reading in a narrow box, a column beside it when wide), the stack
  * rail when there is one, then Description, Conversation and Files. Without a read (`description.enabled` false) it is
@@ -83,14 +89,15 @@ export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, 
   const [w, setW] = useState(initialWidth);
   const box = useFirstWidth(compact ? 1 : w, setW);
   const wide = !compact && w >= WIDE_DETAIL;
-  const github = forgeOf(s.repo) === "github";
+  // An issue's number (a hover on "#12"): its words to read, nothing to review.
+  const github = forgeOf(s.repo) === "github" && !description.detail?.issue;
   // Reviews on the description work on both forges (invariants 384, 410); Conversation and Files are GitHub's for now.
   const reviewable = github || forgeOf(s.repo) === "gitlab";
   const threadAct = useThreadAct(s, description.queryKey);
   // Invariant 443: every image in the PR's words draws from what the daemon read, fitted to the column.
   // Each section is a Raisable (client/raise-over.tsx): what draws past one (the selection's Comment button) takes
   // clicks over the sections after it.
-  const reading = description.enabled ? <PrImagesContext.Provider value={description.shown ?? {}}><Raisable style={{ flex: 1, minWidth: 0, gap: 18 }}>
+  const reading = description.enabled ? <PrText c={c} detail={description.detail}><PrImagesContext.Provider value={description.shown ?? {}}><Raisable style={{ flex: 1, minWidth: 0, gap: 18 }}>
     {description.detail?.limitedUntil && description.detail.limitedUntil > ctx.now ? <Text testID="follow-up-pr-limit" style={[t.body, { color: c.foregroundMuted, maxWidth: READING_MAX }]}>{limitLine(description.detail.limitedUntil)}</Text> : null}
     <Raisable viewRef={anchors?.description} style={{ maxWidth: READING_MAX }}><Block theme={theme} label="Description" action={edit ? <IconButton theme={theme} compact={compact} icon="Pencil" label={edit.label} onPress={() => ctx.openLink(edit.url)} /> : undefined}>
       {description.body ? reviewable && description.detail ? <ReviewDescription ctx={ctx} s={s} body={description.body} raw={description.detail.body} shown={description.shown ?? {}} style={t.reading}
@@ -104,7 +111,7 @@ export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, 
     </Block></Raisable>
     {/* Threads and files are GitHub's only for now: a merge request's detail has its description (absent, not empty). */}
     {description.detail && github && <Raisable viewRef={anchors?.conversation} style={{ maxWidth: READING_MAX }}><Conversation ctx={ctx} s={s} detail={description.detail} queryKey={description.queryKey} shown={description.shown} /></Raisable>}
-  </Raisable></PrImagesContext.Provider> : null;
+  </Raisable></PrImagesContext.Provider></PrText> : null;
   // Files sits under the row, not in the reading column, so beside the facts it still spans the pane's whole width:
   // a patch uses a wide window, the prose keeps its reading width (invariant 434).
   const files = description.enabled && description.detail && github
@@ -225,7 +232,7 @@ export function Conversation({ ctx, s, detail, queryKey, shown = {} }: { ctx: De
     setPaging(true);
     try {
       const page = await read({ key: s.key, after: detail.threadsCursor });
-      queryClient.setQueryData<PrDetail>(queryKey, d => d ? { ...d, threads: [...d.threads.filter(x => !page.threads.some(n => n.id === x.id)), ...page.threads], threadsCursor: page.threadsCursor, images: { ...d.images, ...page.images } } : d);
+      queryClient.setQueryData<PrDetail>(queryKey, d => d ? { ...d, threads: [...d.threads.filter(x => !page.threads.some(n => n.id === x.id)), ...page.threads], threadsCursor: page.threadsCursor, images: { ...d.images, ...page.images }, links: { ...d.links, ...page.links } } : d);
     } catch (error) { toast.error(`Couldn't read more threads: ${errorText(error)}`); }
     finally { setPaging(false); }
   };
@@ -655,10 +662,10 @@ export function SmallButton({ theme, compact, title, onPress, kind = "secondary"
  * A PR's title and the line under it (author, branches, files and lines, age): the Pull requests pane's head and the
  * hover preview's (invariant 461), one component. `p` absent (a closed PR, which has no list row): its title alone.
  */
-export function PrHeadline({ theme, compact, p, title, now }: { theme: Theme; compact: boolean; p: InboxPr | null; title: string; now: number }) {
+export function PrHeadline({ theme, compact, p, title, now, detail }: { theme: Theme; compact: boolean; p: InboxPr | null; title: string; now: number; detail: PrDetail | undefined }) {
   const c = theme.colors; const t = text(c, compact);
   return <>
-    <Text selectable accessibilityRole="header" style={compact ? t.title : t.headline}>{p?.title ?? title}</Text>
+    <Text selectable accessibilityRole="header" style={compact ? t.title : t.headline}><PrText c={c} detail={detail}><LinkedText>{p?.title ?? title}</LinkedText></PrText></Text>
     {p && <Text selectable numberOfLines={2} style={t.meta}>{`${p.author.name} · ${p.headRef} → ${p.baseRef} · `}{p.files + p.additions + p.deletions > 0 && <>{`${p.files} files · `}<Text style={{ color: c.statusSuccess }}>{`+${p.additions}`}</Text>{" "}<Text style={{ color: c.statusDanger }}>{`−${p.deletions}`}</Text>{" · "}</>}{age(p, now)}</Text>}
   </>;
 }

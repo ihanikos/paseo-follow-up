@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { DraftMark } from "./draft-mark";
 import { isOpenDraft, prGlyph } from "../shared/pr-glyph";
-import { Platform, View, useWindowDimensions } from "react-native";
+import { Platform, View, useWindowDimensions, type StyleProp, type TextStyle } from "react-native";
 import { AfterDelay, Skeleton, skeletonColor } from "./motion";
 import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
@@ -58,10 +58,13 @@ export function pressOf(e: unknown): LinkPress | null {
   return n && typeof n === "object" ? { button: n.button, metaKey: n.metaKey, ctrlKey: n.ctrlKey, shiftKey: n.shiftKey } : null;
 }
 
+/** The "#12"s a read found to be issues, by key: a press on one opens the forge (which takes its PR address to the issue). */
+export const issues = new Set<string>();
+
 /** A press on a PR link: its page in the Pull requests tab, or `browser()` (what the link did before). */
 export function pressPrLink(target: PrLinkTarget, e: unknown, browser: () => void) {
   closeOpen?.();
-  if (openPage && linkPressGoes(pressOf(e), featureOnNow("prs")) === "page") { noteLinkPush(); openPage(target); }
+  if (openPage && !issues.has(target.key) && linkPressGoes(pressOf(e), featureOnNow("prs")) === "page") { noteLinkPush(); openPage(target); }
   else browser();
 }
 
@@ -187,7 +190,7 @@ export function usePrLink(url: string | null | undefined, node: { current: unkno
  * A PR link run inside rendered text (RichText's `LinkRun`): an anchor on web (Tab reaches it, middle-click opens the
  * browser natively), the press and the preview from `usePrLink`.
  */
-export function PrLinkText({ url, label, linkColor, open, children }: { url: string; label?: string; linkColor?: string; open: (url: string) => void; children: ReactNode }) {
+export function PrLinkText({ url, label, look, open, children }: { url: string; label?: string; look?: StyleProp<TextStyle>; open: (url: string) => void; children: ReactNode }) {
   const node = useRef<unknown>(null);
   const link = usePrLink(url, node, () => open(url));
   return <>
@@ -196,7 +199,7 @@ export function PrLinkText({ url, label, linkColor, open, children }: { url: str
       {...(Platform.OS === "web" ? { href: url, hrefAttrs: { target: "_blank", rel: "noopener noreferrer" } } : {})}
       onPress={(e: { preventDefault?: () => void; stopPropagation?: () => void }) => { e?.preventDefault?.(); e?.stopPropagation?.(); if (link) link.onPress(e); else open(url); }}
       onLongPress={link?.onLongPress}
-      style={[{ textDecorationLine: "underline" }, linkColor ? { color: linkColor } : null]}>{children}</Text>
+      style={look}>{children}</Text>
     {link?.preview}
   </>;
 }
@@ -296,6 +299,8 @@ function PreviewBody({ theme, compact, target, onLeave }: { theme: Theme; compac
   const subject: PrSubject = known.pr ? subjectOfInbox(known.pr, known.logins) : { key: target.key, repo: target.repo, number: target.number, url: target.url, headSha: "", updatedAt: 0 };
   const description = useDescription(subject);
   const p = known.pr ?? description.detail?.pr ?? null;
+  const issue = description.detail?.issue;
+  if (issue) issues.add(target.key);
   const row = p ? linkedRow(p, known.logins, now) : null;
   const state = row ? mergeState(row) : description.detail?.state === "CLOSED" ? { text: "Closed", tone: "muted" as const } : null;
   const site = browserTarget(target, null);
@@ -305,15 +310,15 @@ function PreviewBody({ theme, compact, target, onLeave }: { theme: Theme; compac
   const ctx: FactsCtx = { theme, compact, now, openLink, outcomes: {}, act: () => undefined, picking: null, setPicking: () => undefined, pickReviewers: () => undefined, refresh: () => undefined, refreshing: false, readOnly: true };
   return <>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-      <Icon name={prGlyph(p ?? description.detail)} size={13} color={c.foregroundMuted} />
+      <Icon name={issue ? "CircleDot" : prGlyph(p ?? description.detail)} size={13} color={c.foregroundMuted} />
       <Text selectable numberOfLines={1} style={[t.meta, { flexShrink: 1, minWidth: 0 }]}>{`${target.repo} ${refOf(target.repo, target.number)}`}</Text>
       {isOpenDraft(p) && <DraftMark muted={c.foregroundMuted} fontSize={t.meta.fontSize} />}
       <View style={{ flex: 1 }} />
-      {openPage && <View style={{ flexShrink: 0 }}><Button theme={theme} compact={compact} kind="ghost" icon="PanelRightOpen" title="Open full page" onPress={() => { onLeave(); noteLinkPush(); openPage?.(target); }} /></View>}
+      {openPage && !issue && <View style={{ flexShrink: 0 }}><Button theme={theme} compact={compact} kind="ghost" icon="PanelRightOpen" title="Open full page" onPress={() => { onLeave(); noteLinkPush(); openPage?.(target); }} /></View>}
       <IconButton theme={theme} compact={compact} icon="ExternalLink" label={`Open on ${site.site}`} onPress={() => { onLeave(); openLink(site.url); }} />
     </View>
     {/* Invariant 819: an unread title is its line in skeleton (the headline's height), never "Reading #N…". */}
-    {p || description.detail?.title || !description.loading ? <PrHeadline theme={theme} compact={compact} p={p} title={description.detail?.title ?? refOf(target.repo, target.number)} now={now} />
+    {p || description.detail?.title || !description.loading ? <PrHeadline theme={theme} compact={compact} p={p} title={description.detail?.title ?? refOf(target.repo, target.number)} now={now} detail={description.detail} />
       : <View accessible accessibilityLabel={`Reading ${refOf(target.repo, target.number)}`} style={{ height: compact ? 23 : 29, justifyContent: "center" }}><AfterDelay><Skeleton width="62%" height={compact ? 14 : 16} color={skeletonColor(c)} /></AfterDelay></View>}
     {state && !draftSaid && <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
       <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: toneInk(c, state.tone) }} />
