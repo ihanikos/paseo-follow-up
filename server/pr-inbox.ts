@@ -11,7 +11,8 @@ import { cacheAge } from "../shared/cache-age";
 import { isGithubOff } from "../shared/github-setup";
 import { MAX_IMAGE_BYTES } from "../shared/images";
 import { GITHUB_IMAGE_HOSTS, PrImages, SIGNED_FRESH_MS, SIGNED_HOSTS, IMAGE_LIMIT_MS, fetchPublicImage, imageDataUrl, pairImages } from "./pr-images";
-import { mergedKey, samePrKey, changeNoun, forgeOf, gitlabUpload, gitlabUploadOfUrl, isGithubRepo, NOT_ARCHIVED, parsePrKey, prKeyOf, refOf, prRef } from "../shared/forge";
+import { prTextLinks } from "./pr-text-links";
+import { mergedKey, samePrKey, changeNoun, forgeOf, gitlabUpload, gitlabUploadOfUrl, githubIssueUrl, isGithubRepo, NOT_ARCHIVED, parsePrKey, prKeyOf, refOf, prRef } from "../shared/forge";
 import type { Pr } from "../shared/model";
 import { checkSections, filtersChanged } from "../shared/pr-sections";
 import {
@@ -29,7 +30,7 @@ import { WriteBehind } from "./write-behind";
 import { afterWrite, writeSlot, WRITE_KEEP_MS } from "../shared/pr-undo";
 import { MERGED_BASE_FIELDS, mergedBase } from "../shared/pr-actions";
 import type { InboxAction } from "./pr-actions";
-import { PR_ISSUES_MAX, prIssueLinks, type LinkedFile, type PrIssueLink } from "../shared/linked";
+import { PR_ISSUES_MAX, linearHome, prIssueLinks, type LinkedFile, type PrIssueLink } from "../shared/linked";
 import { changeRequestAnswer } from "../shared/pr-ownership";
 import { pendingOf } from "./pr-review";
 import { ALL_PATCH_LINES } from "../shared/diff-rows";
@@ -1207,9 +1208,14 @@ export class PrInbox {
       const d = await joined.catch(() => null);
       if (d && (!o.head || this.details.get(key)?.head === o.head)) return d;
     }
-    const read = this.detailNow(key, o).then(d => this.mergedDetail(d));
+    const read = this.detailNow(key, o).then(d => this.mergedDetail(d)).then(async d => ({ ...d, links: await this.textLinks(key, d, d.linked) }));
     this.detailReads.set(key, read);
     try { return await read; } finally { if (this.detailReads.get(key) === read) this.detailReads.delete(key); }
+  }
+  /** What each ref in these words links to (invariant 1446), from linked.json and the PR's own repository: no request. */
+  private async textLinks(key: string, words: Parameters<typeof prTextLinks>[1], linked: PrIssueLink[]): Promise<Record<string, string>> {
+    const pr = parsePrKey(key);
+    return pr ? prTextLinks(pr, words, linked, linearHome(await this.d.linkedFile?.().catch(() => null) ?? null)) : {};
   }
   /** The pane's read with a merge it was too early for (merged-stays-merged). */
   private async mergedDetail(d: PrDetail): Promise<PrDetail> {
@@ -1260,7 +1266,11 @@ export class PrInbox {
       throw error;
     }
     const pr = reply?.data?.repository?.pullRequest;
-    if (!pr) throw new Error(`${changeNoun([ref.repo]).site} didn't return ${refOf(ref.repo, ref.number)}.`);
+    if (!pr) {
+      const issue = await this.issueOf(ref);
+      if (issue) return { key, ...issue, images: {}, threads: [], threadsTotal: 0, threadsCursor: null, reviews: [], files: [], filesTotal: 0, filesCursor: null, assignees: [], linked: [], checks: [], checksTotal: 0 };
+      throw new Error(`${changeNoun([ref.repo]).site} didn't return ${refOf(ref.repo, ref.number)}.`);
+    }
     const threads = threadsOf(pr.reviewThreads);
     const reviews = reviewsOf(pr.submitted);
     const labels = this.d.labelQueues?.known(ref.repo) ?? null;
@@ -1287,6 +1297,12 @@ export class PrInbox {
     this.details.set(key, { head: String(pr.headRefOid ?? ""), updatedAt: known?.updatedAt ?? row?.updatedAt ?? ms(pr.updatedAt), at: this.now(), value, branch, closing, pending: pendingOf(pr) });
     if (this.details.size > 50) this.details.delete(this.details.keys().next().value!);
     return this.queuedDetail(value);
+  }
+  /** GitHub numbers issues and PRs together, so a "#12" someone pointed at may be an issue: read only once it is no PR. */
+  private async issueOf(ref: { repo: string; number: number; vars: Record<string, string> }): Promise<{ title: string; body: string; issue: string } | null> {
+    const reply = await withGithub({ path: "pr-details" }, () => this.d.repoApi.graphql(ref.repo, issueQuery(ref.number), ref.vars));
+    const i = reply?.data?.repository?.issue;
+    return i ? { title: String(i.title ?? ""), body: String(i.body ?? ""), issue: String(i.url ?? githubIssueUrl(ref.repo, ref.number)) } : null;
   }
   /**
    * The pane's row with its repository's queue resolved like the list's (`withQueues`, invariant 829), on every return,
@@ -1323,7 +1339,7 @@ export class PrInbox {
     if (this.cache) this.markStale({ prs: this.withReviewed(this.cache.prs, this.cache.logins) });
   }
   /** The next page of a PR's review threads, on ask only (the pane's "Show more", pr_detail's threads_after). */
-  async threadsPage(key: string, after: string): Promise<Pick<PrDetail, "threads" | "threadsTotal" | "threadsCursor" | "images">> {
+  async threadsPage(key: string, after: string): Promise<Pick<PrDetail, "threads" | "threadsTotal" | "threadsCursor" | "images" | "links">> {
     const ref = this.githubRef(key);
     const reply = await withGithub({ path: "pr-details" }, () => this.d.repoApi.graphql(ref.repo, threadsQuery(ref.number), { ...ref.vars, after }));
     const pr = reply?.data?.repository?.pullRequest;
@@ -1333,7 +1349,7 @@ export class PrInbox {
     this.images.learn(images);
     const kept = this.details.get(key);
     if (kept) kept.value = { ...kept.value, images: { ...kept.value.images, ...images }, threads: [...kept.value.threads.filter(t => !page.threads.some(n => n.id === t.id)), ...page.threads], threadsCursor: page.threadsCursor };
-    return { ...page, images };
+    return { ...page, images, links: await this.textLinks(key, page, kept?.value.linked ?? []) };
   }
   /** The next page of a PR's changed files, on ask only (the pane's "Show more files", pr_detail's files_after). */
   async filesPage(key: string, after: string): Promise<Pick<PrDetail, "files" | "filesTotal" | "filesCursor">> {
@@ -1517,6 +1533,7 @@ export class PrInbox {
 const FILE_FIELDS = "totalCount pageInfo { hasNextPage endCursor } nodes { path additions deletions changeType }";
 const THREAD_FIELDS = `totalCount pageInfo { hasNextPage endCursor } nodes { id isResolved isOutdated path line viewerCanReply viewerCanResolve viewerCanUnresolve
       comments(first: ${THREAD_COMMENTS}) { totalCount nodes { id body bodyHTML createdAt url author { login ... on User { name } } } } }`;
+const issueQuery = (number: number) => `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { issue(number: ${Math.trunc(number)}) { title body url } } }`;
 const filesQuery = (number: number) => `query($owner: String!, $name: String!, $filesAfter: String!) { repository(owner: $owner, name: $name) { pullRequest(number: ${Math.trunc(number)}) {
   files(first: ${FILES_PAGE}, after: $filesAfter) { ${FILE_FIELDS} } } } }`;
 const threadsQuery = (number: number) => `query($owner: String!, $name: String!, $after: String!) { repository(owner: $owner, name: $name) { pullRequest(number: ${Math.trunc(number)}) {

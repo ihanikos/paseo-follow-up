@@ -7431,6 +7431,11 @@ function prsDetailReply(number) {
     return { data: { repository: { pullRequest: { body: PRS_IMAGES_BODY, bodyHTML: PRS_IMAGES_HTML, headRefOid: `7d1e${number}a`, reviewThreads: prsImagesThreads(), submitted: prsImagesReview(), ...prsFacts(number),
       files: { totalCount: files.length, pageInfo: { hasNextPage: false, endCursor: null }, nodes: files.map(([path, changeType, additions, deletions]) => ({ path, changeType, additions, deletions })) } } } } };
   }
+  // prs-text-links: the scene's own description and thread, naming other PRs, an issue and issue keys.
+  if (PRS_FIXTURE.words?.number === number) return { data: { repository: { pullRequest: { ...prsRowFields(number), body: PRS_FIXTURE.words.body, bodyHTML: "", headRefOid: `7d1e${number}a`, submitted: prsSubmitted(number), ...prsFacts(number),
+    reviewThreads: { totalCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: PRS_FIXTURE.words.threads.map(t => ({ ...t, comments: { totalCount: t.comments.length, nodes: t.comments } })) },
+    files: { totalCount: 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } } };
+  if (PRS_FIXTURE.words?.issue.number === number) return { data: { repository: { pullRequest: null } }, errors: [{ type: "NOT_FOUND", message: `Could not resolve to a PullRequest with the number of ${number}.` }] };
   const id = `5c1f0e2a-${number}`;
   const body = prsBody(number);
   const html = number === 2210 || number === 2205 ? `<p>…</p><img src="https://private-user-images.githubusercontent.com/1/${id}.png?jwt=fixture-signed" alt="${number === 2210 ? "Delivery log with retries" : "Plan queries per request, before and after"}">` : "<p>A short change.</p>";
@@ -7708,6 +7713,7 @@ function prsHandle({ path, body }) {
   if (PRS_FIXTURE.detect && /\blanded:pullRequests\(/.test(body.query)) return { status: 200, body: { data: { repository: PRS_FIXTURE.detect } } };
   // prs-limit (invariant 438): GitHub's GraphQL limit, as it answers it (HTTP 200, RATE_LIMITED, x-ratelimit-reset).
   if (PRS_LIMIT_RESET && /\bbodyHTML\b/.test(body.query)) return { status: 200, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.floor(PRS_LIMIT_RESET / 1000)), "x-ratelimit-resource": "graphql" }, body: { errors: [{ type: "RATE_LIMITED", message: "API rate limit already exceeded for user ID 1." }] } };
+  if (PRS_FIXTURE.words && /\bissue\(number:/.test(body.query)) return { status: 200, body: { data: { repository: { issue: PRS_FIXTURE.words.issue } } } };
   if (/\bbodyHTML\b/.test(body.query)) return { status: 200, body: prsDetailReply(Number(/pullRequest\(number: (\d+)\)/.exec(body.query)?.[1])) };
   if (/\bmutation\b/.test(body.query) && /addPullRequestReviewThread\(/.test(body.query)) return { status: 200, body: prsReviewWrite(body.query, body.variables) };
   if (/\bmutation\b/.test(body.query) && /ReviewThread/.test(body.query)) return { status: 200, body: prsThreadWrite(body.query, body.variables) };

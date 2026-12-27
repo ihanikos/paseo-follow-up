@@ -63,7 +63,7 @@ import { GROUP_STACK, connectStacks, railLinks, stackCounts, stackElsewhere } fr
 import { ANCHOR_GAP, ANCHOR_H, AnchorLine, Disc, Facts, PrHeadline, GLYPH_ICON, MONO, PrDetailBody, PaneRerun, scrollToView, SmallButton, toneInk, warnInk, useDescription, type Anchor, type DetailAnchors, type Measured } from "./pr-detail";
 import { subjectOfInbox, type PrSubject } from "../shared/pr-subject";
 import { browserTarget, fallbackShown, FALLBACK_MS, keyCopyLinks, PR_FROM_LINK, prLinkOf, type PrLinkTarget } from "../shared/pr-link";
-import { canGoBack, goBack } from "./pr-link";
+import { canGoBack, goBack, issues } from "./pr-link";
 import type { Description } from "./pr-detail";
 import { useFilesView } from "./pr-detail";
 import { ReviewButton, RevealContext, useQuoting } from "./pr-review";
@@ -1615,7 +1615,7 @@ function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, forge
       {!read && <MoreButton ctx={ctx} row={row} shown always />}
       {onClose && <IconButton theme={theme} icon="X" label="Close the pane (Esc)" onPress={onClose} />}
     </View>
-    <PrHeadline theme={theme} compact={compact} p={p} title={p.title} now={now} />
+    <PrHeadline theme={theme} compact={compact} p={p} title={p.title} now={now} detail={description.detail} />
     {!phone && <ActionsRow ctx={ctx} row={row} state={state} />}
   </View>;
   const rail = stack && stack.prs.length > 1 ? <StackRail ctx={ctx} row={row} prs={stack.prs} compact={compact} onSwitch={onSwitch} /> : null;
@@ -1892,6 +1892,9 @@ function LinkedPane({ ctx, room, target, via, logins, width, phone, onSwitch, on
   useEffect(() => { setWaited(false); const id = setTimeout(() => setWaited(true), FALLBACK_MS); return () => clearTimeout(id); }, [target.key]);
   const d = description.detail;
   const back = !phone && canGoBack();
+  // The number is an issue's: it opens on the forge, and the page goes back to where the press was.
+  const issue = d?.issue;
+  useEffect(() => { if (issue) { issues.add(target.key); ctx.openLink(issue); if (back) goBack(); } }, [issue]);
   if (d?.pr) return <PrPane ctx={ctx} room={room} row={linkedRow(d.pr, logins.length ? logins : d.logins ?? [], now)} width={width} phone={phone} onSwitch={onSwitch} onClose={onClose} read={description} forge={forge} back={back} copyPulse={copyPulse} links={keyCopyLinks(target.key, via) ?? undefined} />;
   const failed = !!description.error;
   const fallback = fallbackShown({ loaded: !!d, failed, waited: waited ? FALLBACK_MS : 0 });
@@ -1911,7 +1914,7 @@ function LinkedPane({ ctx, room, target, via, logins, width, phone, onSwitch, on
         {onClose && <IconButton theme={theme} icon="X" label="Close the pane (Esc)" onPress={onClose} />}
       </View>
       {d ? <>
-        <PrHeadline theme={theme} compact={phone} p={null} title={d.title ?? `${changeNoun([target.repo]).One} ${ref}`} now={now} />
+        <PrHeadline theme={theme} compact={phone} p={null} title={d.title ?? `${changeNoun([target.repo]).One} ${ref}`} now={now} detail={d} />
         {d.state === "CLOSED" && <Text style={[t.meta, { fontWeight: "600" }]}>Closed</Text>}
       </> : <PaneHeadSkeleton theme={theme} compact={phone} title actions={!phone || fallback} action={openForge} waiting={!phone && !!ctx.waitingForPr?.(target.key)} />}
     </View>
