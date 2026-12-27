@@ -1,8 +1,10 @@
-import type { Alert } from "./alerts";
+import type { Alert, StillNeededAsk } from "./alerts";
 import type { Obligation, Workspace } from "./model";
 import { finishedPr, finishedTask, prState } from "./finished";
 import { closable } from "./landed-closes";
-import { STILL_NEEDED_KEY, STILL_NEEDED_MAX, STILL_NEEDED_SOURCE, stillNeededDays, type StillNeededValues } from "./still-needed-setting";
+import { isOpen, type Question } from "./questions";
+import type { Brief } from "./brief";
+import { quietAge, STILL_NEEDED_KEY, STILL_NEEDED_MAX, STILL_NEEDED_SOURCE, stillNeededDays, type StillNeededValues } from "./still-needed-setting";
 
 /**
  * Old tasks ask "Still needed?" (docs/workspaces.md "Old tasks ask Still needed?"; invariants
@@ -24,6 +26,11 @@ import { STILL_NEEDED_KEY, STILL_NEEDED_MAX, STILL_NEEDED_SOURCE, stillNeededDay
  * - Tasks that already close on their own are left alone: while Landed work closes itself writes (not its dry run), a
  *   task it may close (closable, every PR merged) is not asked about.
  *
+ * Old asks join the same row (old-asks-join-still-needed, shared/outdated-closes.ts): the worker marks an open question
+ * or an agent's card nobody answered for the same days `quiet`, which takes it out of Needs you, and the row asks about it,
+ * whole and answerable, until it is answered, kept (back in Needs you) or dropped. An ask about a task in the row is
+ * shown once, with that task.
+ *
  * Pure: the worker (index.server.ts) adds the row to Home's alerts and runs Keep and Drop (server/obligations.ts).
  */
 
@@ -37,6 +44,8 @@ export type StillNeededTask = {
   quietSince: string | null;
   /** Whole days quiet, for the row's age ("3 weeks"). */
   quietDays: number;
+  /** The old ask about this task: it is answered here, and Keep and Drop take it along. */
+  ask?: StillNeededAsk;
 };
 
 const time = (iso: string | null | undefined): number | null => { const t = iso ? Date.parse(iso) : NaN; return Number.isFinite(t) ? t : null; };
@@ -76,25 +85,66 @@ export function quietTasks(workspaces: readonly Workspace[], opts: { days: numbe
   return out.sort((a, b) => b.quietDays - a.quietDays || a.workspaceTitle.localeCompare(b.workspaceTitle) || a.title.localeCompare(b.title));
 }
 
-/** "3 tasks: still needed?" (one: "1 task: still needed?"). */
-export const stillNeededTitle = (n: number) => `${n} ${n === 1 ? "task" : "tasks"}: still needed?`;
+type QuietAsk = StillNeededAsk & { workspaceTitle: string; quietDays: number; taskId: string | null };
+/** An ask in the row, with what sorts and counts it. */
+export type RowAsk = Omit<QuietAsk, "taskId">;
+/** The marked asks, oldest first. `cards`: the closed agents' cards Needs you leaves to the row (withoutQuietAsk). */
+export function quietAsks(workspaces: readonly Workspace[], cards: readonly { agentId: string; title: string; brief: Brief }[], now: number): QuietAsk[] {
+  const says = (workspaceTitle: string, at: string, known: { why?: string }) => {
+    const quietDays = Math.max(0, Math.floor((now - (time(at) ?? now)) / DAY));
+    return { workspaceTitle, quietDays, where: `${workspaceTitle} · asked ${quietAge(quietDays)} ago${known.why ? `\n${known.why}` : ""}` };
+  };
+  return [
+    ...workspaces.flatMap(w => !w.enable_tracking || w.archived ? [] : w.questions.flatMap(q => q.quiet && isOpen(q)
+      ? [{ id: `${w.id}/${q.id}`, workspaceId: w.id, agentId: q.askedBy ?? w.mainAgentId ?? null, questionId: q.id, title: q.title, ...says(w.title, q.askedAt, q.quiet), taskId: q.taskId ?? null }] : [])),
+    // A card made of questions is in the row as those.
+    ...cards.flatMap(({ agentId, title, brief: b }) => b.quiet && b.state === "open" && !b.questionIds.length
+      ? [{ id: `card:${agentId}/${b.id}`, workspaceId: b.workspaceId, agentId, questionId: null, title: b.ask, ...says(title, b.askedAt ?? b.at, b.quiet), taskId: null }] : []),
+  ].sort((a, b) => b.quietDays - a.quietDays || a.workspaceTitle.localeCompare(b.workspaceTitle) || a.title.localeCompare(b.title));
+}
+/** All an ask says, for `still_needed`: the Assistant goes through the list with the developer without opening each. */
+export function askSays(a: Pick<StillNeededAsk, "id" | "workspaceId" | "agentId" | "questionId">, workspaces: readonly Workspace[], cards: readonly { agentId: string; brief: Brief }[]): string {
+  const option = (o: { letter: string; label: string; consequence?: string | null }) => `${o.letter}. ${o.label}${o.consequence ? ` (${o.consequence})` : ""}`;
+  const q = a.questionId ? workspaces.find(w => w.id === a.workspaceId)?.questions.find(x => x.id === a.questionId) : null, b = q ? null : cards.find(c => a.id === `card:${c.agentId}/${c.brief.id}`)?.brief;
+  return (q ? [q.question, q.background, ...q.options.map(option), q.command, q.text] : b ? [b.ask, b.context, ...b.decisions.flatMap(d => [d.question, ...d.options.map(option)]), b.command, b.text] : []).filter(Boolean).join("\n");
+}
+/**
+ * One row for both: an ask about a listed task goes with the task. While asks move (`live`), a task whose own question
+ * still stands in Needs you (its agent is there, or it is marked important) isn't asked about twice.
+ */
+export function joinAsks(tasks: readonly StillNeededTask[], asks: readonly QuietAsk[], workspaces: readonly Workspace[], live: boolean): { tasks: StillNeededTask[]; asks: RowAsk[] } {
+  const own = (q: Question, t: StillNeededTask) => q.taskId === t.obligationId && q.taskRevision != null && isOpen(q) && !q.quiet;
+  const listed = live ? tasks.filter(t => !workspaces.find(w => w.id === t.workspaceId)?.questions.some(q => own(q, t))) : tasks;
+  const taken = new Set<string>();
+  const joined = listed.map(t => {
+    const found = asks.find(a => a.taskId === t.obligationId && a.workspaceId === t.workspaceId); if (!found) return t;
+    taken.add(found.id); const { taskId: _task, ...ask } = found; return { ...t, ask };
+  });
+  return { tasks: joined, asks: asks.filter(a => !taken.has(a.id)).map(({ taskId: _task, ...a }) => a) };
+}
+
+/** "3 tasks: still needed?", "5 asks: still needed?", "5 asks and 3 tasks: still needed?". */
+export const stillNeededTitle = (tasks: number, asks = 0) =>
+  `${[[asks, "ask"], [tasks, "task"]].filter(([n], i) => n || (i && !asks)).map(([n, word]) => `${n} ${word}${n === 1 ? "" : "s"}`).join(" and ")}: still needed?`;
 
 /**
  * The one Needs-you row (one-row-for-old-tasks), or null with no quiet task. It carries the tasks (at most
  * STILL_NEEDED_MAX) for its expand; it never expires while the tasks stay quiet (the worker builds it on every read).
  */
-export function stillNeededAlert(tasks: readonly StillNeededTask[], opts: { days: number; now: number }): Alert | null {
-  if (!tasks.length) return null;
-  const oldest = tasks.reduce((a, b) => (b.quietDays > a.quietDays ? b : a));
-  const sinceMs = oldest.quietSince ? Date.parse(oldest.quietSince) + opts.days * DAY : opts.now;
-  const where = new Set(tasks.map(t => t.workspaceId)).size;
+export function stillNeededAlert(tasks: readonly StillNeededTask[], opts: { days: number; now: number }, asks: readonly RowAsk[] = []): Alert | null {
+  const all = [...asks, ...tasks];
+  if (!all.length) return null;
+  const oldest = all.reduce((a, b) => (b.quietDays > a.quietDays ? b : a));
+  const sinceMs = "quietSince" in oldest && oldest.quietSince ? Date.parse(oldest.quietSince) + opts.days * DAY : opts.now - Math.max(0, oldest.quietDays - opts.days) * DAY;
+  const where = new Set(all.map(t => t.workspaceId)).size;
   return {
     source: STILL_NEEDED_SOURCE, key: STILL_NEEDED_KEY, workspaceId: null, agentId: null,
-    title: stillNeededTitle(tasks.length),
-    detail: `No change for ${opts.days}+ days${where > 1 ? ` in ${where} workspaces` : ""}. Keep or drop each; nothing goes without your answer.`,
+    title: stillNeededTitle(tasks.length, asks.length),
+    detail: `No change for ${opts.days}+ days${where > 1 ? ` in ${where} workspaces` : ""}. ${asks.length ? "Answer, keep" : "Keep"} or drop each; nothing goes without your answer.`,
     severity: "warning", action: null,
     since: new Date(Math.min(sinceMs, opts.now)).toISOString(), expiresAt: new Date(opts.now + DAY).toISOString(), failed: null,
-    tasks: tasks.slice(0, STILL_NEEDED_MAX).map(t => ({ workspaceId: t.workspaceId, workspaceTitle: t.workspaceTitle, obligationId: t.obligationId, revision: t.revision, title: t.title, quietDays: t.quietDays })),
+    tasks: tasks.slice(0, STILL_NEEDED_MAX).map(t => ({ workspaceId: t.workspaceId, workspaceTitle: t.workspaceTitle, obligationId: t.obligationId, revision: t.revision, title: t.title, quietDays: t.quietDays, ...(t.ask ? { ask: t.ask } : {}) })),
+    ...(asks.length ? { asks: asks.slice(0, STILL_NEEDED_MAX) } : {}),
   };
 }
 
@@ -102,20 +152,21 @@ export function stillNeededAlert(tasks: readonly StillNeededTask[], opts: { days
 export const dropEvidence = (note: string | undefined, days: number | null) =>
   note?.trim() ? `Dropped (still needed? no): ${note.trim()}` : days === null ? "Dropped: not needed any more." : `Dropped: not needed any more (no change for ${days}+ days).`;
 
+export type StillNeededRead = { workspaces: readonly Workspace[]; landedLive: boolean; /** The closed agents' cards marked old, and whether old asks move (not their dry run). */ cards?: Parameters<typeof quietAsks>[1]; asksLive?: boolean };
 /**
  * The row's list for a setting: with "never" (days null) nothing is read and the list is empty, so there is no row and
- * tasks are left alone as before the setting; otherwise `load` reads the tasks once and `quietTasks` picks the quiet
- * ones. The worker's row, `still_needed` and Keep/Drop's count all read through this.
+ * tasks are left alone as before the setting; otherwise `load` reads once, `quietTasks` picks the quiet tasks and
+ * `quietAsks` the asks marked old. The worker's row, `still_needed` and Keep/Drop's count all read through this.
  */
-export async function stillNeededList(days: number | null, now: number, load: () => Promise<{ workspaces: readonly Workspace[]; landedLive: boolean }>): Promise<{ days: number | null; tasks: StillNeededTask[] }> {
-  if (days === null) return { days, tasks: [] };
-  const { workspaces, landedLive } = await load();
-  return { days, tasks: quietTasks(workspaces, { days, now, landedLive }) };
+export async function stillNeededList(days: number | null, now: number, load: () => Promise<StillNeededRead>): Promise<{ days: number | null; tasks: StillNeededTask[]; asks: RowAsk[] }> {
+  if (days === null) return { days, tasks: [], asks: [] };
+  const { workspaces, landedLive, cards = [], asksLive = false } = await load();
+  return { days, ...joinAsks(quietTasks(workspaces, { days, now, landedLive }), quietAsks(workspaces, cards, now), workspaces, asksLive) };
 }
 
 /** Home's row for the setting, or null: hidden (its x) or off (Never) reads no task; new quiet tasks never end a hide early. */
-export async function stillNeededRow(values: StillNeededValues, now: number, load: () => Promise<{ workspaces: readonly Workspace[]; landedLive: boolean }>): Promise<Alert | null> {
+export async function stillNeededRow(values: StillNeededValues, now: number, load: () => Promise<StillNeededRead>): Promise<Alert | null> {
   if (values.still_needed_hidden_until) return null;
-  const { days, tasks } = await stillNeededList(stillNeededDays(values.still_needed_after), now, load);
-  return days === null ? null : stillNeededAlert(tasks, { days, now });
+  const { days, tasks, asks } = await stillNeededList(stillNeededDays(values.still_needed_after), now, load);
+  return days === null ? null : stillNeededAlert(tasks, { days, now }, asks);
 }

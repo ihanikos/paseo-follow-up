@@ -7,6 +7,7 @@ export { reviewersBriefPr, reviewersBriefWithdrawn };
 import { agentMergesKey, developerMerges } from "./pr-workflow";
 import { parsePrKey, refOf, prRef, KEY_PREFIX_SOURCE } from "./forge";
 import { lazySchema } from "./lazy-schema";
+import type { Quiet } from "./questions";
 import { LOAD_TURNS_MAX } from "./coordination";
 
 /**
@@ -187,6 +188,8 @@ export type InboxEvent =
   | { type: "ask_ended"; briefId: string; why?: string }
   /** Undo on an ask Follow-up closed on a fact (server/outdated-asks.ts): its card and its flag are back. */
   | { type: "ask_back"; briefId: string }
+  /** Still needed? takes the agent's old ask over, or gives it back (null): its card alone changes, the flag stays. */
+  | { type: "ask_quiet"; briefId: string; quiet: Quiet | null }
   /** `dismissed`: the developer's Dismiss, a sign-off that also remembers the brief's ask so it isn't flagged again. */
   | { type: "sign_off"; seq?: number; muteTurn?: boolean; dismissed?: boolean }
   | { type: "undo" }
@@ -695,7 +698,8 @@ export const inboxRowSchema = lazySchema(() => z.object({
   enable_finish_flags: z.boolean(),
   /** The open or collapsed brief's one-liner, so every surface says the same thing (section 4). */
   brief: z.object({ kind: z.enum(BRIEF_KINDS), source: z.enum(BRIEF_SOURCES), state: z.enum(BRIEF_STATES), ask: z.string(), questionIds: z.array(z.string()).optional(), at: z.string().optional(),
-    /** An add-reviewers brief's PR, so the client withdraws it with the PR's reviewers flag (`withoutWithdrawnAsks`). */ prKey: z.string().optional() }).nullable().optional(),
+    /** An add-reviewers brief's PR, so the client withdraws it with the PR's reviewers flag (`withoutWithdrawnAsks`). */ prKey: z.string().optional(),
+    /** Still needed? asks about it (Brief.quiet). */ quiet: z.boolean().optional() }).nullable().optional(),
   /** When the agent's current turn started, if the worker saw it start (status invariant running-is-not-stale). */
   turnStartedAt: z.string().nullable().optional(),
   /** Paseo 0.16: the agent's live background work (shells, tasks); absent means none or a 0.15 host. */
@@ -746,6 +750,11 @@ export function sectionOf(row: InboxRow, now: number): Section | null {
 // 2026-11-22, live: 49 agents flagged in Needs you, 42 of them closed. A closed agent's "No ask stated" or "finished"
 // flag asked nothing and nobody was left to read an answer; two sat in workspaces archived 13 days before.
 
+/**
+ * A closed agent's row as the lists of asks read it (old-asks-join-still-needed): without the card Still needed? asks about
+ * and the finish that brought it, so its other reasons (red checks, a merge) speak for the row and the ask shows once. Its workspace's own view reads the card.
+ */
+export const withoutQuietAsk = <R extends Pick<InboxRow, "status" | "brief" | "needs">>(row: R): R => row.brief?.quiet && row.status === "closed" ? { ...row, brief: null, needs: withoutReasons(row.needs, ["finished"]) } : row;
 /** A closed agent's ask folds into Home's Older group after this long without a new flag or brief. */
 export const OLDER_AFTER_MS = 3 * 24 * 3_600_000;
 /** Flags that report, never ask: with no asking brief, a closed agent flagged only for these asks nothing. */
@@ -755,6 +764,7 @@ export type FlagFate = "show" | "drop" | "older";
  * Invariant briefs-from-closed-agents: what Needs you does with a flagged agent that can't be waiting on the developer.
  * - drop: its workspace is archived or gone from Paseo's list (and the agent isn't running), or the agent is closed
  *   and its flag asks nothing (no brief that asks, no question, only finished or PR-closed/merged flags);
+ *   An old ask Still needed? took over counts as none here;
  * - older: the agent is closed and nothing new came for 3 days; Home folds it into Older, and it comes back the
  *   moment the agent runs again or a new flag comes;
  * - show: everything else, including every running or idle agent's ask.
@@ -765,7 +775,8 @@ export function flagFate(row: Pick<InboxRow, "status" | "needs" | "brief" | "wor
   if (!row.needs || ["running", "initializing"].includes(row.status)) return "show";
   if (row.workspaceId && (archivedWorkspace || row.workspaceTitle === null)) return "drop";
   if (row.status !== "closed") return "show";
-  const b = row.brief?.state === "open" ? row.brief : null;
+  // An old ask is asked about in Still needed? (shared/outdated-closes.ts): here the flag stands on its other reasons.
+  const b = row.brief?.state === "open" && !row.brief.quiet ? row.brief : null;
   const asks = !!b && (!!b.questionIds?.length || (b.source !== "none" && b.kind !== "done" && b.kind !== "unknown"));
   if (!asks && row.needs.reasons.every(r => REPORT_REASONS.includes(r.reason))) return "drop";
   const last = Math.max(...row.needs.reasons.map(r => Date.parse(r.at)), b?.at ? Date.parse(b.at) : 0);

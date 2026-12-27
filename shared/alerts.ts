@@ -95,6 +95,13 @@ export type AttentionSetInput = z.infer<typeof attentionSetInput>;
 export const attentionSetOutput = lazySchema(() => z.object({ accepted: z.number().int(), expiresAt: z.string() }));
 
 /** One item as Follow-up keeps it. `since` is when it first came (a resend keeps it); `failed`, the button's last failure. */
+/** An old ask in the Still needed? row (shared/still-needed.ts), by its id in shared/outdated-closes.ts: a workspace's question or an agent's card. */
+export const stillNeededAskSchema = lazySchema(() => z.object({
+  id: z.string(), workspaceId: z.string().nullable(), agentId: z.string().nullable(), questionId: z.string().nullable(), title: z.string(),
+  /** What is under its title, in the worker's words: "Parcels · asked 3 weeks ago", and what is known about it on a line of its own. */
+  where: z.string(),
+}));
+export type StillNeededAsk = z.infer<typeof stillNeededAskSchema>;
 export const alertSchema = lazySchema(() => z.object({
   source: pluginIdSchema, key: z.string().max(120),
   workspaceId: z.string().max(200).nullable(), agentId: z.string().max(200).nullable(),
@@ -112,7 +119,9 @@ export const alertSchema = lazySchema(() => z.object({
    * Follow-up's own Still needed? row only (shared/still-needed.ts, one-row-for-old-tasks): the quiet tasks its expand
    * lists, each with Keep and Drop. Never set from another plugin's call (applySet builds no such field).
    */
-  tasks: z.array(z.object({ workspaceId: z.string().max(200), workspaceTitle: z.string().max(2000), obligationId: z.string().max(200), revision: z.number().int().nonnegative(), title: z.string().max(2000), quietDays: z.number().int().nonnegative(), repliedAt: z.string().optional() })).max(50).optional(),
+  tasks: z.array(z.object({ workspaceId: z.string().max(200), workspaceTitle: z.string().max(2000), obligationId: z.string().max(200), revision: z.number().int().nonnegative(), title: z.string().max(2000), quietDays: z.number().int().nonnegative(), repliedAt: z.string().optional(), ask: stillNeededAskSchema.optional() })).max(50).optional(),
+  /** The same row's old asks (old-asks-join-still-needed), each drawn whole. */
+  asks: z.array(stillNeededAskSchema).max(50).optional(),
   /** Follow-up's own weekly archive review only (shared/archive-review.ts): the card. Never set from another plugin's call. */
   review: archiveReviewViewSchema.optional(),
 }));

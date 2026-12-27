@@ -21,14 +21,15 @@ const ws = (questions: Question[], over: Partial<Workspace> = {}) => workspace({
 const card = (title: string, over: Partial<Brief> = {}): AskCard => ({ agentId: "main-agent", loaded: true, brief: briefSchema.parse({ id: "brief:t1", source: "agent", kind: "action", ask: title, at: ago(5), workspaceId: "workspace", sourceLine: null, ...over }) });
 const merged = (days = 2): Omit<PrRead, "readAt"> => ({ state: "MERGED", endedAt: ago(days), openedAt: ago(9) });
 
-async function worker(t: TestContext, o: { workspaces: Workspace[]; cards?: AskCard[]; prs?: Record<string, Omit<PrRead, "readAt">>; dryRun?: boolean; loaded?: boolean }) {
+async function worker(t: TestContext, o: { workspaces: Workspace[]; cards?: AskCard[]; prs?: Record<string, Omit<PrRead, "readAt">>; dryRun?: boolean; loaded?: boolean; quietTasks?: Set<string>; later?: Set<string> }) {
   const dir = await tempDir(t, "outdated-asks-");
   const reads: string[][] = [], w = { now: clock, dryRun: o.dryRun ?? false, prs: { "acme/app#12": merged(), ...o.prs } as Record<string, Omit<PrRead, "readAt">>, fail: false, down: [] as string[] };
   const cards = o.cards ?? [];
   const find = (c: AskClose) => o.workspaces.find(x => x.id === c.workspaceId)!;
   const make = () => new OutdatedAsks(dir, {
-    snapshot: async () => ({ workspaces: o.workspaces }), settings: async () => ({ dryRun: w.dryRun }), quietDays: async () => 14, now: () => w.now,
-    cards: async () => ({ cards, loaded: () => o.loaded ?? true, running: new Set<string>() }),
+    snapshot: async () => ({ workspaces: o.workspaces }), settings: async () => ({ dryRun: w.dryRun }), quiet: async () => ({ days: 14, tasks: o.quietTasks ?? new Set() }), now: () => w.now,
+    cards: async () => ({ cards, loaded: () => o.loaded ?? true, running: new Set<string>(), later: o.later ?? new Set() }),
+    mark: async m => { const c = m.briefId && cards.find(x => x.brief.id === m.briefId), q = o.workspaces.find(x => x.id === m.workspaceId)?.questions.find(x => x.id === m.questionId); const on = c ? c.brief : q; if (on) { if (m.quiet) on.quiet = m.quiet; else delete on.quiet; } },
     readPrs: async keys => { reads.push([...keys]); if (w.fail) throw new Error("offline"); const failed = keys.filter(k => w.down.some(d => k.startsWith(d))); return { failed, found: new Map(keys.flatMap(k => w.prs[k] && !failed.includes(k) ? [[k, w.prs[k]!] as const] : [])) }; },
     close: async c => { const q = find(c)?.questions.find(x => x.id === c.questionId); return !!q && closeAsk(q, { at: c.at, reason: c.reason, by: null, auto: c.rule }); },
     reopen: async c => { undoDismiss(find(c), c.questionId!); },
@@ -162,15 +163,16 @@ test("PRs that can't be read close nothing, and are asked for again an hour late
   assert.equal(isOpen(w.questions[0]!), false);
 });
 
-test("which asks it looks at: not a blocked task's own, one a done task left, a card made of questions, or an archived workspace's", () => {
+test("which asks it looks at: a blocked task's own only to move with it, one a done task left, a card made of questions, or an archived workspace's", () => {
   const task = (id: string, status: string) => ({ id, title: "Name the parcel page", status, kind: "agent", revision: 1, afterPrs: [], evidence: null }) as never;
   const w = ws([ask("Q1", "Merge #12"), ask("Q2", "Merge #12", { taskId: "t1", taskRevision: 1 }), ask("Q3", "Which name?", { taskId: "t2" }), ask("Q4", "Which color?", { taskId: "t3" })],
     { obligations: [task("t1", "blocked"), task("t2", "done"), task("t3", "waived")] });
   const off = ws([ask("Q1", "Merge #12")], { id: "off", archived: true }), quiet = ws([ask("Q1", "Merge #12")], { id: "quiet", enable_tracking: false });
   const cards = [card("Merge #12"), card("Pick one", { id: "brief:q", questionIds: ["Q1"] }), card("Done", { id: "brief:d", kind: "done" }), card("Merge #12", { id: "brief:off", workspaceId: "off" })];
   const found = openAsks([w, off, quiet], cards, () => true, new Set(["workspace"]));
-  assert.deepEqual(found.map(a => a.id), ["workspace/Q1", "workspace/Q3", "workspace/Q4", "card:main-agent/brief:t1"]);
-  assert.deepEqual(found.map(a => a.taskDropped), [false, false, true, false], "a done task may leave its question standing; one dropped takes it along");
+  assert.deepEqual(found.map(a => a.id), ["workspace/Q1", "workspace/Q2", "workspace/Q3", "workspace/Q4", "card:main-agent/brief:t1"]);
+  assert.deepEqual(found.map(a => a.taskDropped), [false, false, false, true, false], "a done task may leave its question standing; one dropped takes it along");
+  assert.deepEqual(found.map(a => a.mirror), [false, true, false, false, false]);
   assert.ok(found.every(a => a.held === "running"));
   assert.equal(openAsks([ws([ask("Q1", "Merge #12")], { important: { at: ago(1), by: "developer" } })], [], () => true, new Set())[0]!.held, "important");
 });
@@ -182,6 +184,52 @@ test("a question whose task was marked done stays; one whose task was dropped as
   await f.asks.pass();
   assert.equal(isOpen(w.questions[0]!), true);
   assert.equal(closedLine(w.questions[1]!), "Closed by Follow-up · Its task was dropped as not needed");
+});
+
+const old = (id: string, over: Record<string, unknown> = {}) => ask(id, "Pick a color", { askedAt: ago(20), ...over });
+const moved = (w: Workspace) => w.questions.filter(q => q.quiet).map(q => q.id);
+
+test("an old ask nobody is on moves to Still needed?, and back when its agent is there again or the dry run is on", async t => {
+  const w = ws([old("Q1"), ask("Q2", "Pick a size"), old("Q3", { title: "Check production after #12 merged" })]);
+  const f = await worker(t, { workspaces: [w], dryRun: true, loaded: false, prs: { "acme/app#12": { ...merged(), openedAt: ago(30) } } });
+  await f.asks.pass(); assert.deepEqual(moved(w), [], "only logged in the dry run");
+  f.w.dryRun = false; await f.asks.pass();
+  assert.deepEqual(moved(w), ["Q1", "Q3"]);
+  assert.ok(w.questions.every(isOpen), "moved, never closed");
+  assert.equal(w.questions[0]!.quiet!.why, undefined); assert.match(w.questions[2]!.quiet!.why!, /^#12 merged, but/);
+  f.w.dryRun = true; await f.asks.pass(); assert.deepEqual(moved(w), [], "turned back on, every ask is back in Needs you");
+  const back = await worker(t, { workspaces: [ws([old("Q1", { quiet: { at: ago(1) } })])], loaded: true });
+  await back.asks.pass(); assert.equal((await back.log())[0]!.event, "kept");
+});
+
+test("important, about something running, or in Later: it never moves by age", async t => {
+  const cases: [Partial<Workspace>, Record<string, unknown>, Set<string>][] = [[{ important: { at: ago(1), by: "developer" } } as never, {}, new Set()], [{ runtimeBusy: true }, {}, new Set()],
+    [{}, { later: { until: ago(-2), at: ago(1), by: "developer" } }, new Set()], [{}, {}, new Set(["main-agent"])], [{ snooze: { until: ago(-2), at: ago(1), keys: [] } }, {}, new Set()]];
+  for (const [over, q, later] of cases) {
+    const w = ws([old("Q1", q)], over), f = await worker(t, { workspaces: [w], loaded: false, later });
+    await f.asks.pass(); assert.deepEqual(moved(w), []);
+  }
+});
+
+test("Keep puts it back in Needs you, and it is asked about again after another period", async t => {
+  const w = ws([old("Q1")]), f = await worker(t, { workspaces: [w], loaded: false });
+  await f.asks.pass(); await f.asks.keep("workspace/Q1");
+  assert.deepEqual(moved(w), [], "at once"); await f.make().pass(); assert.deepEqual(moved(w), [], "after a restart too");
+  // A pass that doesn't see it (unfollowed for a while) doesn't forget the Keep.
+  w.enable_tracking = false; await f.make().pass(clock + 5 * DAY); w.enable_tracking = true;
+  await f.make().pass(clock + 13 * DAY); assert.deepEqual(moved(w), []);
+  await f.asks.pass(clock + 14 * DAY); assert.deepEqual(moved(w), ["Q1"]);
+});
+
+test("a blocked task's own question moves only with its task and never closes alone; a card of questions moves with all of them or not at all", async t => {
+  const w = ws([old("Q1", { title: "Merge #12", taskId: "t1", taskRevision: 1 }), old("Q2", { taskId: "t2", taskRevision: 1 }), old("Q3", { taskId: "t3", taskRevision: 1 }), old("Q4")]);
+  const cards = [card("Two things", { id: "brief:a", questionIds: ["Q2", "Q4"] }), card("One is new", { id: "brief:b", questionIds: ["Q3", "Q4"] }), card("Pick a color", { id: "brief:c", at: ago(20) })].map(c => ({ ...c, loaded: false }));
+  const f = await worker(t, { workspaces: [w], cards, loaded: false, quietTasks: new Set(["workspace/t1", "workspace/t2"]) });
+  await f.asks.pass();
+  assert.ok(isOpen(w.questions[0]!)); assert.deepEqual(moved(w), ["Q1"], "Q3 stays, so the cards that share a question with it stay whole"); assert.equal(w.questions[0]!.quiet!.why, undefined, "nothing worth saying is known");
+  assert.deepEqual(cards.map(c => !!c.brief.quiet), [false, false, true]);
+  cards.splice(1, 1); await f.asks.pass();
+  assert.deepEqual(moved(w), ["Q1", "Q2", "Q4"]); assert.deepEqual(cards.map(c => !!c.brief.quiet), [true, true]);
 });
 
 test("an ask its agent withdrew meanwhile isn't listed as closed by Follow-up", async t => {

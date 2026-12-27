@@ -109,6 +109,8 @@ export const questionTitle = (title: string) => { const t = title.trim(); return
 export const QUESTION_TITLE_MAX = 300;
 export const QUESTION_ASK_TITLE_MAX = 120;
 
+export const quietSchema = lazySchema(() => z.object({ at: z.string(), why: z.string().optional() }));
+export type Quiet = z.infer<typeof quietSchema>;
 export const questionSchema = lazySchema(() => z.object({
   /** Follow-up's own are "Q<n>"; "Progress Q1" is an outside run's ask drawn as a question (shared/outside-run.ts), never stored here. */
   id: z.string().regex(/^(?:Progress )?Q\d+$/),
@@ -141,6 +143,8 @@ export const questionSchema = lazySchema(() => z.object({
    * ("developer", or "agent:<id>" for answer_question).
    */
   later: z.object({ until: z.string(), at: z.string(), by: z.string().nullable() }).nullable().optional(),
+  /** Old, so it is asked about in Still needed? instead of Needs you (shared/outdated-closes.ts), with what is known about it. */
+  quiet: quietSchema.optional(),
   /**
    * A blocked task's card that asks the developer to do something and report back ("Share the page with alice and tell
    * me when they've picked"), not to decide: one Done option (TASK_DONE), never "write the decision" (one-ask-one-item).
