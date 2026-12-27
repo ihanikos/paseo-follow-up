@@ -181,23 +181,27 @@ export function fieldNotes(input) {
   return [input?.trigger ? triggerNote : null, input?.communication ? communicationNote : null, input?.touches ? touchesNote : null].filter(Boolean);
 }
 /**
- * How to run agents (docs/coordination.md, the "coordination" switch in shared/features.mjs; the-how-to-comes-once): what a
- * main agent hears once, when a second agent it started is at work. It says only what is true now: `links`: an agent whose
+ * How to run agents (docs/coordination.md, the "coordination" switch in shared/features.mjs; the-how-to-comes-once): what an
+ * agent hears once per context, when a second agent it started is at work. It says only what is true now: `links`: an agent whose
  * brief names a task can write that task and register its PRs; `updates`: the main agent hears task updates by itself.
- * Without both, an agent that sent no message would never be heard. `file`: the file most open work changes, or null.
+ * Without both, an agent that sent no message would never be heard. `file`: the file most open work changes, or null. `lead`:
+ * it isn't the main agent, so it can't record tasks and hears no task updates: its agents write to it.
  */
-export function howToText({ updates, links, file = null }) {
+export function howToText({ updates, links, file = null, lead = false }) {
+  const heard = updates && links && !lead;
   return [
     "You now run more than one agent. What works:",
     "- Split only work that doesn't touch the same files. Otherwise do it yourself, one piece after another.",
     file ? `- ${file}` : null,
-    `- Record a task for each agent and put its id in the brief.${links ? " It then updates that task and registers its own PRs." : ""}`,
+    // Only a main agent records tasks.
+    !lead ? `- Record a task for each agent and put its id in the brief.${links ? " It then updates that task and registers its own PRs." : ""}`
+      : links ? "- If your work has a Follow-up task, put its id in each brief, so that agent can register its own PRs." : null,
     "- Brief the goal, the limits and what to hand back. Leave the method to the agent.",
-    updates && links
+    heard
       ? "- Ask for results in the task, with evidence. You hear them from there; it messages you only when it needs an answer."
       : "- Ask for one message when it is done or needs an answer, with the evidence, not for progress reports.",
     "- Check the evidence (the diff, the test output), not the summary.",
-    "- If an area needs several agents, give it one lead that starts them and checks their work.",
+    lead ? null : "- If an area needs several agents, give it one lead that starts them and checks their work.",
     "- An agent that went idle without finishing: read its last turn, then resume it or take the task back.",
     "The developer's own instructions win.",
   ].filter(Boolean).join("\n");
