@@ -36,7 +36,7 @@ import { modelName, resolveAgentPick, type AgentPick, type Catalog } from "../sh
 import { refOf } from "../shared/forge";
 import { linearKey } from "../shared/linked";
 import { developerTurns } from "./start-workspace";
-import { cardBrief, usedUp, type FrozenPlan, type HeldPlans, type StartOf, type UsedPress } from "./held-plans";
+import { cardBrief, usedUp, type FrozenPlan, type AskedStart, type HeldPlans, type UsedPress } from "./held-plans";
 
 type AgentSnapshot = LoadSignals & { id: string; workspaceId?: string | null; archivedAt?: string | null; title?: string | null; labels?: Record<string, string> };
 /** The slice of the plugin's Paseo API the Overseer uses. Typed loosely so tests can pass a fake. */
@@ -722,7 +722,7 @@ export class Overseer {
   /** Set by the worker once New's dispatch exists: start_workspace then runs as `dispatch` with Create PR. */
   dispatcher: OverseerDispatch | null = null;
   /** The starts on its cards (server/held-plans.ts), set by the worker: confirm goes there first. */
-  held: Pick<HeldPlans, "confirm" | "onCard" | "presses" | "claim" | "approvedOn"> | null = null;
+  held: Pick<HeldPlans, "confirm" | "onCard" | "presses" | "claim" | "begun" | "approvedOn"> | null = null;
   /** A dry run's plan for a card's option (needs_you `approves`), or a refusal that says what to do. */
   frozenPlan(planId: string): FrozenPlan {
     const plan = this.plans.get(planId);
@@ -768,7 +768,7 @@ export class Overseer {
    * through Dispatch): what it stands on is read again and used up in one write of the store (HeldPlans.claim). No claim,
    * no start. Returns how to give it back when nothing started after all.
    */
-  async claimStart(paseo: OverseerPaseo, start: StartOf): Promise<(() => Promise<void>) | null> {
+  async claimStart(paseo: OverseerPaseo, start: AskedStart): Promise<(() => Promise<void>) | null> {
     const s = await this.known();
     if (!this.held || !s.agentId) return null;
     const { refusal, presses } = await this.grounds(paseo, s.agentId, start.ask, !!start.handoff);
@@ -776,9 +776,11 @@ export class Overseer {
     return this.held.claim(start, presses);
   }
   /** `work`, on a claimed start; what was claimed is given back when it fails. */
-  private async claimed<T>(paseo: OverseerPaseo, start: StartOf, work: () => Promise<T>): Promise<T> {
+  private async claimed<T>(paseo: OverseerPaseo, start: AskedStart, work: () => Promise<T>): Promise<T> {
     const giveBack = await this.claimStart(paseo, start);
-    return work().catch(async error => { await giveBack?.().catch(() => undefined); throw error; });
+    const out = await work().catch(async error => { await giveBack?.().catch(() => undefined); throw error; });
+    if (giveBack) await this.held!.begun(start.id).catch(() => undefined);
+    return out;
   }
 
   /** The developer's messages in this chat, newest first, as far back as a press is remembered. */
@@ -824,8 +826,10 @@ export class Overseer {
       input: { ...rest, projectId: p.where.projectId, ...(p.base ? { base: p.base.name } : {}), ...(p.branch ? { branch: p.branch } : {}), ...(p.workspace ? { workspace: p.workspace } : {}), ...(key || args.title ? { title: p.title } : {}), ...(p.agentPick?.own ? { agent: p.agentPick.own } : {}) },
       view: { title: p.title, project: p.where.projectName, base: p.base?.name ?? null, branch: p.branch, keys, own, brief: cardBrief({ keys, brief, task: args.task ?? "", note: words }) } };
     // Planned again just as it stands on an open card: that plan, so there is never a second one for the same work.
-    const onCard = await this.held?.onCard(fresh) ?? null;
+    const { same: onCard = null, near = "" } = await this.held?.onCard(fresh) ?? {};
     const frozen = onCard ? { ...fresh, id: onCard.id } : fresh, id = frozen.id;
+    // Approved with a note already: only reading that note is missing, which confirm sees to.
+    if (onCard?.approved && p.gate) blockers.splice(blockers.indexOf(p.gate), 1);
     const planId = blockers.length ? null : id, askPlanId = p.gate && blockers.length === 1 ? id : null;
     if (planId || askPlanId) this.plans.set(id, { expiresAt: this.now() + 10 * 60_000, frozen, run: async () => {
       const out = await dispatcher.dispatch({ ...full, id, expectHash: p.hash }, actor);
@@ -833,7 +837,7 @@ export class Overseer {
       if (args.pr === false) await this.d.handoffs?.started({ dispatchId: out.dispatchId, title: out.record.title, origin }).catch(() => undefined);
       return { started: true, dispatchId: out.dispatchId, title: out.record.title, branch: out.record.branch, project: out.record.projectName, note: args.pr === false ? handoffNote(out.record.title, origin) : STARTING_NOTE };
     } });
-    return { dryRun: true, planId, plan, ...(p.taken?.length ? { existing: p.taken } : {}), blockers, ...(askPlanId ? { askPlanId } : {}), next: askPlanId ? onCard ? `This plan is on ${onCard.questionId}'s card already, waiting for the developer's press. Don't ask again.` : ASK_NEXT : planId ? `Call start_workspace with confirm=true and planId=${planId}. Then tell the developer in one line.` : "Blocked; resolve the blockers first." };
+    return { dryRun: true, planId, plan, ...(p.taken?.length ? { existing: p.taken } : {}), blockers, ...(askPlanId ? { askPlanId } : {}), next: askPlanId ? onCard ? `This plan is on ${onCard.questionId}'s card already, waiting for the developer's press. Don't ask again.` : ASK_NEXT + near : planId ? `${onCard?.approved ? `The developer approved this on ${onCard.questionId} already, with a note: read it first. If it still stands: c` : "C"}all start_workspace with confirm=true and planId=${planId}. Then tell the developer in one line.${near}` : "Blocked; resolve the blockers first." };
   }
 
   /** What a start works from: its issues (the first is the source), the Assistant's brief and the developer's words. */

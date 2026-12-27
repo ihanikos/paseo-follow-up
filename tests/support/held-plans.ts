@@ -2,7 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Engine, type Gateway } from "../../server/engine";
 import { DispatchService, DispatchStore, type DispatchDeps } from "../../server/dispatch";
-import { HeldPlans, isDue, withPlans } from "../../server/held-plans";
+import { HeldPlans, isDue, plansOf, withPlans } from "../../server/held-plans";
 import { Overseer, type OverseerPaseo } from "../../server/overseer";
 import { needsYouQuestions } from "../../server/questions";
 import { Store } from "../../server/store";
@@ -28,7 +28,7 @@ export async function heldFixture(t: T) {
   const world = { up: true, agent: "Claude", issues: {} as Record<string, string>, projects: [{ id: "p", name: "acme/app", repo: "acme/app", worktree: true, path: "/work/app" }],
     /** The dispatcher can't read its records at the start. */ startFails: false, /** Runs as a workspace is being made: a crash or a failure goes here. */ creating: null as null | (() => Promise<void> | void), baseCommit: 1,
     /** What reading the Assistant's chat gives. */ chat: "reads" as "reads" | "fails" | "empty", /** Another host's start can't be queued. */ queueFails: false, line: "Pull request, when it's ready." };
-  const made: { branch: string; base: string; prompt: string }[] = [], tail: unknown[] = [], asked: Question[] = [], handed: { dispatchId: string }[] = [], queued: unknown[] = [];
+  const made: { branch: string; base: string; prompt: string }[] = [], tail: unknown[] = [], asked: Question[] = [], noticed: string[] = [], handed: { dispatchId: string }[] = [], queued: unknown[] = [];
   const ledger: { agentId: string; messageId: string; at: string; by?: "developer" }[] = [];
   const agents: Record<string, string> = {};
   let n = 0;
@@ -79,7 +79,7 @@ export async function heldFixture(t: T) {
       onChange: () => held?.changed(),
     } as unknown as DispatchDeps);
     overseer.dispatcher = { preview: (i, a) => dispatch.preview(i as never, a), dispatch: (i, a) => dispatch.dispatch(i as never, a), projects: async () => world.projects };
-    held = new HeldPlans({ store, dispatch, send: id => engine.sendAnswer(ASSISTANT_KEY, id), asked: qs => { asked.push(...qs); }, handoffs: { started: async h => { handed.push(h); } }, now: () => NOW, retryMs: 5 });
+    held = new HeldPlans({ store, dispatch, send: id => engine.sendAnswer(ASSISTANT_KEY, id), asked: qs => { asked.push(...qs); }, tell: text => { noticed.push(text); }, handoffs: { started: async h => { handed.push(h); } }, now: () => NOW, retryMs: 5 });
     engine.pressed = id => held!.run(id);
     overseer.held = held;
     // The worker's own order (index.server.ts): the answers left from before, then the dispatcher, then the presses.
@@ -100,10 +100,12 @@ export async function heldFixture(t: T) {
   };
   const questions = async () => (await it.store.snapshot()).assistant!.questions;
   return {
-    world, made, asked, handed, queued, tail, settle, questions,
+    world, made, asked, noticed, handed, queued, tail, settle, questions,
     get parts() { return it; },
     /** The file that says who the Assistant is can't be read any more. */
     losesAssistant: () => writeFile(join(root, "overseer.json"), "{ cut off"),
+    /** What every plan of a card is now. */
+    states: async (id: string) => plansOf((await questions()).find(q => q.id === id)!).map(p => p.state),
     question: async (id: string) => (await questions()).find(q => q.id === id)!,
     due: async (id: string) => isDue((await questions()).find(q => q.id === id)!),
     /** The developer's last chat message, which the gate reads. */
@@ -120,6 +122,8 @@ export async function heldFixture(t: T) {
       /** The runs in flight, though a press may still be due. */
       settled: async () => { await it.held.settle(); },
       /** The next start isn't recorded: its file can't be written. */
+      /** The worker dies between the claim and the record: resolves when it is there. */
+      stallNext: () => new Promise<void>(reached => { (it.dispatch as unknown as { d: { store: { mutate: unknown } } }).d.store.mutate = () => { reached(); return new Promise(() => undefined); }; }),
       refuseNext: () => { const store = (it.dispatch as unknown as { d: { store: { mutate: unknown } } }).d.store, was = store.mutate; store.mutate = async () => { store.mutate = was; throw new Error("disk full"); }; },
     },
     /** What the Assistant was told, newest last. */

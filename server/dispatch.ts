@@ -15,7 +15,7 @@ import {
   undoable, usesBody, validateAction, builtinAction,
   type ActionAgent, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type WhereProject,
 } from "../shared/dispatch";
-import type { StartOf } from "./held-plans";
+import type { AskedStart } from "./held-plans";
 import type { LinearIssue } from "../shared/linear-issues";
 import { issueId } from "../shared/linear-queue";
 import { resolveAgentPick, type Catalog } from "../shared/agent-settings";
@@ -99,7 +99,7 @@ export type DispatchDeps = {
    * Right before a start is recorded, for every caller: throws when this work is starting already; else what the start
    * settles is settled in one write (server/held-plans.ts). Returns how to give it back when nothing was recorded.
    */
-  claim?(actor: Actor, start: StartOf): Promise<(() => Promise<void>) | null>;
+  claim?(actor: Actor, start: AskedStart): Promise<(() => Promise<void>) | null>;
   /** After the agent starts: link the source, set the goal. Best effort. */
   afterCreate?(record: DispatchRecord, source: DispatchSource, action: DispatchAction): Promise<void>;
   /** Pasted images on disk (server/image-store.ts). Absent (tests): images are refused. */
