@@ -1347,6 +1347,15 @@ Each Keep or Drop goes to the host that owns the task's workspace. What counts a
 list with `still_needed` and answer with `keep_or_drop_task` (planned); the setting is `set_question_mode`
 `still_needed_after`, and hiding is its `still_needed_hide` (`2w`, or `show` to bring the row back).
 
+## No outdated asks
+
+`judgeAsk` (`shared/outdated-asks.ts`) says whether an open ask is settled: close, move to Still needed?, or keep, always
+with the reason. Pure, and nothing uses it yet. It closes only on a fact that settles the whole ask: every PR it names
+merged, one of them after it was asked; its task done; its workspace archived; the very same question answered
+elsewhere; or it is only news. In doubt it keeps: "Check production after #12 merged", a PR closed without merging, a number two
+repositories could mean, a PR nobody read. Age alone moves an ask to Still needed?, and never one marked important or
+about something running.
+
 ## The weekly archive review
 
 Off by default; [workspaces.md](workspaces.md#the-weekly-archive-review) has the run and the rules. The card is a
