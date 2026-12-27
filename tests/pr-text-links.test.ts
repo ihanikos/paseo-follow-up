@@ -1,4 +1,4 @@
-// Invariant 1446 (`a-prs-text-links-what-it-names`): in a pull request's own words a bare "#12" is that repository's, an
+// Invariant 1447 (`a-prs-text-links-what-it-names`): in a pull request's own words a bare "#12" is that repository's, an
 // issue key goes where Follow-up knows it lives, and nothing is read for it until a hover or a press.
 import { test } from "node:test";
 import assert from "node:assert/strict";

@@ -1,4 +1,4 @@
-// --only prs-text-links: a pull request's words link what they name (invariant 1446): "#12", an issue's number, another
+// --only prs-text-links: a pull request's words link what they name (invariant 1447): "#12", an issue's number, another
 // repository's PR and an issue key, in the title, the description and a comment; never in code. Then a hover on a PR and
 // on an issue. `--prs-text-links-before` shoots the same states and checks nothing (main's renders).
 import * as fs from "node:fs/promises";

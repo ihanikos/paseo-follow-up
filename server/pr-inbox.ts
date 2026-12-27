@@ -1212,7 +1212,7 @@ export class PrInbox {
     this.detailReads.set(key, read);
     try { return await read; } finally { if (this.detailReads.get(key) === read) this.detailReads.delete(key); }
   }
-  /** What each ref in these words links to (invariant 1446), from linked.json and the PR's own repository: no request. */
+  /** What each ref in these words links to (invariant 1447), from linked.json and the PR's own repository: no request. */
   private async textLinks(key: string, words: Parameters<typeof prTextLinks>[1], linked: PrIssueLink[]): Promise<Record<string, string>> {
     const pr = parsePrKey(key);
     return pr ? prTextLinks(pr, words, linked, linearHome(await this.d.linkedFile?.().catch(() => null) ?? null)) : {};

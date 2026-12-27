@@ -1,4 +1,4 @@
-1446. **A PR's text links what it names** (`a-prs-text-links-what-it-names`). In a pull request's own words (its title,
+1447. **A PR's text links what it names** (`a-prs-text-links-what-it-names`). In a pull request's own words (its title,
    description and conversation, wherever `PrDetailBody` or `PrHeadline` draws them) a bare "#12" links to that
    repository's PR or issue whether or not Follow-up tracks it, "!12" to its GitLab merge request, and an issue key
    to its issue when Follow-up knows where that team's issues live; an unknown key, code and a colour stay words. The worker

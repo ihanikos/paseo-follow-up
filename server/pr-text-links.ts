@@ -1,5 +1,5 @@
 /**
- * Where the refs in a pull request's words go (a-prs-text-links-what-it-names, invariant 1446): each "#12", "!12" and
+ * Where the refs in a pull request's words go (a-prs-text-links-what-it-names, invariant 1447): each "#12", "!12" and
  * "ACME-12" its title, description and conversation name, with its address. Worked out here, once per read and from what
  * Follow-up already holds (no request); the client only looks a word up (`linkify`, shared/links.ts). Pure.
  *

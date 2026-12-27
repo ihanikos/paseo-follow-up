@@ -266,7 +266,7 @@ export const prDetailSchema = lazySchema(() => z.object({
   // pane's one request; `linked` adds the branch's Linear keys and the workspace's linked issues from linked.json.
   assignees: z.array(prPersonSchema).default([]),
   linked: z.array(prIssueSchema).default([]),
-  // Invariant 1446: what each "#12" and issue key in the PR's words links to. `issue`: the number is no PR but this issue, whose title and body these are.
+  // Invariant 1447: what each "#12" and issue key in the PR's words links to. `issue`: the number is no PR but this issue, whose title and body these are.
   links: z.record(z.string(), z.string()).optional(), issue: z.string().optional(),
   checks: z.array(prCheckSchema).default([]), checksTotal: z.number().default(0),
   threads: z.array(reviewThreadSchema).default([]), threadsTotal: z.number().default(0), threadsCursor: z.string().nullable().default(null),
