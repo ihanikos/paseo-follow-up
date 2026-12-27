@@ -39,7 +39,7 @@ test("the keys: one each, none with ⌘ but ⌘Z, and the keys window lists ever
   assert.equal(sessionKey({ key: "z", metaKey: true }), "undo");
   const listed = SESSION_KEYS.map(([k]) => k).join(" ");
   for (const k of ["A", "⇧A", "C", "R", "Z", "J", "K", "F", "⇧F", "S", "Esc"]) assert.ok(listed.includes(k), `${k} is in the window`);
-  for (const [, what] of SESSION_KEYS) assert.ok(!english(`prs.session.keys.${what}`).startsWith("prs."), what);
+  for (const [, what] of SESSION_KEYS) assert.ok(!english(what).startsWith("prs."), what);
 });
 
 test("a verdict or a skip opens the next one; skipped ones come back at the end", () => {

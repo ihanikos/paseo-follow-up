@@ -131,8 +131,8 @@ export function sessionPress(e: Parameters<typeof sessionKey>[0], at: { typing: 
   if (at.box) return e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey ? "box" : null;
   return sessionKey(e);
 }
-/** The session's keys as its keys window lists them. */
+/** The session's keys as its keys window lists them, each with its words' key. */
 export const SESSION_KEYS = [
-  ["A", "approve"], ["⇧A", "approveWords"], ["C", "comment"], ["R", "changes"], ["Z", "undo"],
-  ["J / →", "skip"], ["K / ←", "back"], ["F / ⇧F", "file"], ["Space", "scroll"], ["S", "keys"], ["Esc", "leave"],
+  ["A", "prs.session.verdict.approve"], ["⇧A", "prs.session.keys.approveWords"], ["C", "prs.session.verdict.comment"], ["R", "prs.session.verdict.request_changes"], ["Z", "prs.session.keys.undo"],
+  ["J / →", "prs.session.keys.skip"], ["K / ←", "prs.session.keys.back"], ["F / ⇧F", "prs.session.keys.file"], ["Space", "prs.session.keys.scroll"], ["S", "prs.session.keys.keys"], ["Esc", "prs.session.backToList"],
 ] as const;
