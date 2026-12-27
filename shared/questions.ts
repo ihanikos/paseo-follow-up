@@ -216,7 +216,7 @@ export const DISMISS_REASON = "Dismissed by the developer: it no longer matters.
  */
 export const ARCHIVED_REASON = "The workspace was archived.";
 export const isArchivedAsk = (q: Pick<Question, "closed">): boolean => q.closed?.reason === ARCHIVED_REASON;
-/** An ask Follow-up closed on a fact (shared/outdated-closes.ts), on its question and its card: "Closed by Follow-up · #12 merged". */
+/** An ask Follow-up closed on a fact (shared/outdated-closes.ts), on its question and its card: "Closed by Follow-up", a middle dot, "#12 merged". */
 export const CLOSED_BY_FOLLOW_UP = "Closed by Follow-up · ";
 export const closedByFollowUpLine = (reason: string) => `${CLOSED_BY_FOLLOW_UP}${reason.replace(/\.$/, "")}`;
 /**

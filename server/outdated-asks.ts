@@ -2,6 +2,7 @@ import { appendFile, readFile, rename, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { parsePrKey, prKeyOf } from "../shared/forge";
 import type { State } from "../shared/model";
+import { realPrError } from "../shared/pr-error";
 import { answeredAsks, askOfId, emptyOutdatedBook, openAsks, outdatedBookSchema, planOutdated, prsToRead, type AskCard, type AskClose, type AskLine, type AskMark, type OutdatedBook, type PrRead } from "../shared/outdated-closes";
 import { writeFileAtomic } from "./atomic-write";
 import type { GithubApi } from "./github-api";
@@ -79,7 +80,7 @@ export class OutdatedAsks {
       const [{ dryRun }, quiet, state, found, book] = await Promise.all([this.deps.settings(), this.deps.quiet(), this.deps.snapshot(), this.deps.cards(), this.read()]);
       const asks = openAsks(state.workspaces, found.cards, found.loaded, found.running, found.later, now);
       // A PR some workspace tracks and just saw open needs no read of its own.
-      const trackedOpen = new Set(state.workspaces.filter(w => w.enable_tracking && !w.archived).flatMap(w => w.prs.flatMap(p => p.snapshot?.complete && p.snapshot.state === "OPEN" && !p.error ? [p.key.toLowerCase()] : [])));
+      const trackedOpen = new Set(state.workspaces.filter(w => w.enable_tracking && !w.archived).flatMap(w => w.prs.flatMap(p => p.snapshot?.complete && p.snapshot.state === "OPEN" && !realPrError(p.error) ? [p.key.toLowerCase()] : [])));
       for (const [k, at] of this.unread) if (now - at >= OUTDATED_READ_RETRY_MS) this.unread.delete(k);
       const due = prsToRead(asks, book, new Set([...trackedOpen, ...this.unread.keys()]), now);
       const prs = { ...book.prs };
