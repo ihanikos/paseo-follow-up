@@ -145,8 +145,21 @@ export const autoMergeAllowed = (s: Pick<Snapshot, "prWorkflow" | "repoMerge"> |
 export const viaGraphite = (pr: { repo: string; snapshot: Pick<Snapshot, "prWorkflow"> | null }) => forgeOf(pr.repo) === "github" && pr.snapshot?.prWorkflow !== "github";
 /** GitHub merges these; UNSTABLE means only optional checks failed, HAS_HOOKS that pre-receive hooks run. */
 export const GITHUB_MERGEABLE = ["CLEAN", "HAS_HOOKS", "UNSTABLE"];
-/** Approval in GitHub mode: approved, or the repository requires no review (GitHub reports no decision). */
-export const githubApproved = (s: Pick<Snapshot, "reviewDecision">) => s.reviewDecision === "APPROVED" || s.reviewDecision === "";
+export type Review = "approved" | "changes" | "required" | "none";
+/**
+ * The review of a PR on another open PR's branch, which GitHub gives no decision (invariant 326). `root`: the decision of
+ * the PR that lands its stack, null when not read; `approved`: somebody approved this one. The page's rows (`landed`)
+ * and the tracked snapshots (`stackReview`) both ask here.
+ */
+export function landedReview(root: Review | null, approved: boolean): Exclude<Review, "changes"> | "unknown" {
+  if (root === "none") return "none";
+  return approved ? "approved" : root === "approved" || root === "required" ? "required" : "unknown";
+}
+/**
+ * Approval in GitHub mode: approved, or no review required (GitHub reports no decision), except on a stacked PR whose
+ * stack's branch requires one (`stackReview`). Unknown refuses nothing: `workflowReady` keeps it from being offered.
+ */
+export const githubApproved = (s: Pick<Snapshot, "reviewDecision" | "stackReview">) => s.reviewDecision === "APPROVED" || s.reviewDecision === "" && s.stackReview !== "REVIEW_REQUIRED";
 /** Says why GitHub won't merge yet, naming the cause and the fix. Null when GitHub reports it mergeable. */
 export function githubBlocker(s: Snapshot): string | null {
   const state = s.mergeStateStatus ?? "UNKNOWN";
