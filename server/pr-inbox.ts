@@ -1116,7 +1116,7 @@ export class PrInbox {
    * "running" with the batch's id, the writes run after the reply, one batch after another, and the rows and the Undo
    * follow the outcomes (a-page-batch-replies-once-queued). Without it (an agent's pr_batch) it waits for the answers.
    */
-  async batch(action: BatchKind, keys: readonly string[], reviewers?: string[], o: { ack?: boolean; by?: "agent"; onSettled?: (results: { key: string; state: string; result: string }[]) => void } = {}): Promise<{ results: { key: string; state: string; result: string; reviewers?: string[]; undo?: boolean }[]; refused: BatchPlan["refused"]; batch: string; boot: string }> {
+  async batch(action: BatchKind, keys: readonly string[], reviewers?: string[], o: { ack?: boolean; by?: "agent"; only?: readonly string[]; onSettled?: (results: { key: string; state: string; result: string }[]) => void } = {}): Promise<{ results: { key: string; state: string; result: string; reviewers?: string[]; undo?: boolean }[]; refused: BatchPlan["refused"]; batch: string; boot: string }> {
     if (!BATCH_ACTIONS.includes(action)) throw new Error(`Unknown action ${action}.`);
     const adds = addsNames(action) || tagsPr(action) || action === "remove_reviewers";
     if (reviewers?.length && !adds) throw new Error("Reviewers go only with add_reviewers or remove_reviewers.");
@@ -1125,6 +1125,7 @@ export class PrInbox {
     const v = await this.actingCopy();
     const inbox = buildInbox({ ...inboxInputOf(v, this.now()), prs: this.withWrites(v.prs) });
     const plan = await this.agentsPlan(batchPlan(action, keys, inbox, reviewers), inbox, o.by);
+    if (o.only && plan.runs.some(r => !o.only!.some(k => samePrKey(k, r.key)))) throw new Error("The stack changed since this was checked, so nothing ran. Run the dry run again.");
     const batch = `b${++this.batchSeq}-${this.now()}`;
     for (const r of plan.runs) this.claims.set(r.key, batch);
     if (!o.ack) return { ...(await this.runBatch(action, plan, inbox, reviewers, batch, o.by)), batch, boot: this.boot };

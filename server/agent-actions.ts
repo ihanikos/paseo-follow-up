@@ -289,7 +289,7 @@ export type AgentActionDeps = {
   /** request_secrets (server/secret-requests.ts): one Needs-you row per secret the caller asks for. */
   secrets?: { ask(caller: string, args: Record<string, any>): Promise<unknown> };
   /** the-assistant-acts-on-their-word (server/their-word-gate.ts): the Assistant's merges, posts, closes and archives run only on the developer's own words. */
-  theirWord?: { applies(caller: string): Promise<boolean>; run(caller: string, act: Act, work: () => Promise<unknown>): Promise<unknown>; workspace(id: string): Promise<{ title: string; url: string | null }> };
+  theirWord?: { applies(caller: string): Promise<boolean>; run(caller: string, act: Act, work: (saw: (answer: unknown) => void) => Promise<unknown>): Promise<unknown>; workspace(id: string): Promise<{ title: string; url: string | null }> };
   /** start_workspace (server/start-workspace.ts): the developer asked an agent for a new workspace. */
   startWorkspace?: Pick<StartWorkspace, "start">;
   now?: () => number;
@@ -467,12 +467,12 @@ export class AgentActions {
   }
 
   /** What a tool that merges, posts, closes or archives runs: for the Assistant only on the developer's word, read right now. Every other caller's runs as it is. */
-  private async onTheirWord(caller: string, tool: AgentTool, args: unknown, work: (input?: unknown) => Promise<unknown>): Promise<unknown> {
+  private async onTheirWord(caller: string, tool: AgentTool, args: unknown, work: (input?: unknown, saw?: (answer: unknown) => void) => Promise<unknown>): Promise<unknown> {
     const gate = this.d.theirWord, build = HELD[tool];
     if (!gate || !build || !await gate.applies(caller)) return work();
     const actor = agentActor(caller, await this.d.agentTitle?.(caller).catch(() => null));
     const { act, input } = await build(args, { call: (method, i) => this.d.rpc!.call(method, i, actor), workspace: id => gate.workspace(id) });
-    return act ? gate.run(caller, act, () => work(input)) : work(input);
+    return act ? gate.run(caller, act, saw => work(input, saw)) : work(input);
   }
 
   /** A tool that is one developer RPC: reads run it; writes run it and are noted; planned writes dry-run first. */
@@ -518,9 +518,9 @@ export class AgentActions {
         next: `Only when the developer asked for this: call ${t.name} with confirm=true and planId=${planId} within 5 minutes to send them the request.` };
     }
     // Invariant 264: the confirm answers with what changed against the read just before it ran, never the whole config.
-    const planId = this.plan(caller, t.name as AgentTool, () => this.onTheirWord(caller, t.name as AgentTool, checked, async (now = checked) => {
+    const planId = this.plan(caller, t.name as AgentTool, () => this.onTheirWord(caller, t.name as AgentTool, checked, async (now = checked, saw) => {
       const was = t.before ? await readBefore().catch(() => null) : undefined;
-      const out = await this.d.rpc!.call(t.rpc, now, actor); await this.note(caller, caller, t.name);
+      const out = await this.d.rpc!.call(t.rpc, now, actor); saw?.(out); await this.note(caller, caller, t.name);
       return confirmedResult(t.name, was, seen(out));
     }));
     // The plan names the images by name and size, never their bytes.

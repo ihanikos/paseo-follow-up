@@ -6,6 +6,7 @@ import { ASSISTANT_KEY, type Workspace } from "../shared/model";
 import { answersOf } from "../shared/overseer";
 import { closeAsk, isOpen, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, TASK_DONE, type Question, type QuestionMode } from "../shared/questions";
 import { bareRef } from "../shared/forge";
+import { THREAD_MARK } from "../shared/agent-text.mjs";
 import { TEXT_MAX } from "../shared/ask-text";
 import { writeFileAtomic } from "./atomic-write";
 import { agentDid, type Sources } from "./inbox-classifier";
@@ -42,22 +43,27 @@ export async function theirMessages(read: (limit: number) => Promise<readonly En
     from = turn && (turn.id || turn.at !== null) ? entries.findLastIndex(e => agentDid(e.item) && earlier(e)) + 1 : entries.findLastIndex(e => isPrompt(e.item));
     if (from > 0 || entries.length < limit) break;
   }
+  // A prompt of this turn can stand before the last line of the answer before it. The id is this turn's only while the
+  // chat's newest entry has it: a turn that began without one leaves the last turn's here.
+  const running = turn?.id && entries.at(-1)?.turnId === turn.id ? turn.id : null;
   const out: Said[] = [];
   let said = "", talking = false;
   for (const [i, e] of entries.entries()) {
     const item = e.item as { type?: string; text?: unknown; messageId?: string; clientMessageId?: string } | null;
     if (item?.type === "assistant_message" && typeof item.text === "string") { said = talking ? `${said}\n${item.text}` : item.text; talking = true; continue; }
     talking = false;
-    if (i < from || !isPrompt(item)) continue;
+    if (!isPrompt(item) || (i < from && !(running && e.turnId === running))) continue;
     const text = await theirOwn(item as PromptItem, Date.parse(e.timestamp ?? "") || now, agentId, sources);
     if (!text) continue;
     const id = item!.messageId ?? item!.clientMessageId ?? `seq-${e.seqStart}`, answers = answersOf(text);
-    if (!answers) { out.push({ id, text: text.replace(/^\[voice \d+:\d\d\] /gm, ""), before: said }); continue; }
+    if (!answers) { out.push({ id, text: text.replace(/^\[voice \d+:\d\d\] /gm, ""), before: aboutAnother((item as { text: string }).text) ? "" : said }); continue; }
     // A pick isn't their words, so it allows nothing; one that says no still takes back what they said before it.
     for (const a of answers) out.push(a.typed ? { id: `${id}:${a.id}`, text: a.typed, before: questionOf(a.id) ?? a.question } : { id: `${id}:${a.id}`, text: a.picked, before: "", picked: true });
   }
   return out;
 }
+/** On a line, under another agent's message or quoting an older one: "yes" and "it" are about that, not the Assistant's last message. */
+const aboutAnother = (raw: string): boolean => raw.split("\n").some(l => l.startsWith(THREAD_MARK) && /^A reply to: |\(agent [^)]*\) sent the developer this/.test(l.slice(THREAD_MARK.length)));
 const isPrompt = (item: unknown): boolean => {
   const i = item as { type?: string; text?: unknown } | null;
   if (i?.type !== "user_message" || typeof i.text !== "string") return false;
@@ -65,7 +71,7 @@ const isPrompt = (item: unknown): boolean => {
   return !(sender.kind === "system" && sender.source === "harness");
 };
 
-const DO: Record<Verb, string> = { merge: "Merge", "merge-when-ready": "Merge when ready:", "fast-track": "Fast-track", approve: "Approve", unapprove: "Take back your approval of", review: "Send your review of", reply: "Reply on", close: "Close", archive: "Archive", report: "File" };
+const DO: Record<Verb, string> = { merge: "Merge", "merge-when-ready": "Merge when ready:", "fast-track": "Fast-track", approve: "Approve", unapprove: "Take back your approval of", review: "Send your review of", "request-changes": "Request changes on", reply: "Reply on", close: "Close", archive: "Archive", report: "File" };
 const WHAT: Record<Target["kind"], [string, string]> = { pr: ["pull request", "pull requests"], issue: ["issue", "issues"], workspace: ["workspace", "workspaces"], report: ["report", "reports"] };
 const REASON = { completed: "as completed", not_planned: "as not planned", duplicate: "as a duplicate" } as const;
 /** "Merge acme/app#12", "Archive 3 workspaces". */
@@ -80,7 +86,6 @@ export function whyLine(act: Act, covers: readonly Cover[]): string {
   const names = (cs: readonly Cover[]) => cs.length > 4 ? `${cs.slice(0, 3).map(c => c.target.name).join(", ")} and ${cs.length - 3} more` : cs.map(c => c.target.name).join(", ");
   return whys.map(w => `${names(missing.filter(c => c.why === w))}: ${w}`).join(" ");
 }
-const sameKeys = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every(k => b.includes(k));
 const awaitsOf = (act: Act) => ({ verb: act.verb, targets: act.targets.map(t => t.key), ...(act.reason ? { reason: act.reason } : {}), ...(act.of ? { of: act.of } : {}) });
 const textOf = (act: Act) => act.texts?.length ? act.texts.join("\n\n---\n\n") : null;
 const waits = (q: Question, act: Act) => q.awaits?.verb === act.verb && q.awaits.reason === act.reason && q.awaits.of === act.of && (q.text ?? null) === cut(textOf(act));
@@ -105,10 +110,18 @@ export type WordDeps = {
 };
 
 const messageOf = (e: unknown) => e instanceof Error ? e.message : String(e);
-/** A run that says it changed nothing. */
-const failedAll = (out: unknown) => (out as { state?: unknown } | null)?.state === "failed";
-/** The targets one batch reply says didn't go. */
-const failedKeys = (out: unknown): string[] => { const r = (out as { results?: unknown } | null)?.results; return Array.isArray(r) ? r.flatMap((x: { key?: unknown; state?: unknown }) => x.state === "failed" && typeof x.key === "string" ? [x.key] : []) : []; };
+/** Others may see it although no answer came, so their words are never used for it twice. */
+const POSTS = new Set<Verb>(["approve", "unapprove", "review", "request-changes", "reply", "report"]);
+/** What a run's own answer says of each target: it went, it didn't, or nobody can tell. */
+function wentOf(out: unknown, act: Act): Map<string, "went" | "failed" | "unknown"> {
+  const said = (state: unknown) => state === "failed" ? "failed" as const : state === "uncertain" || state === "running" ? "unknown" as const : "went" as const;
+  const o = (out ?? {}) as { state?: unknown; results?: unknown; refused?: unknown; outcomes?: unknown }, each = new Map<string, "went" | "failed" | "unknown">(), rows = (x: unknown) => (Array.isArray(x) ? x : []) as Record<string, unknown>[];
+  for (const r of rows(o.refused)) each.set(String(r.key).toLowerCase(), "failed");
+  for (const r of rows(o.results)) each.set(String(r.key).toLowerCase(), said(r.state));
+  for (const r of rows(o.outcomes)) each.set(String(r.workspaceId).toLowerCase(), r.outcome === "archived" ? "went" : "failed");
+  const listed = Array.isArray(o.results) || Array.isArray(o.outcomes);
+  return new Map(act.targets.map(t => [t.key, each.get(t.key.toLowerCase()) ?? (listed ? "unknown" : said(o.state))]));
+}
 
 export class TheirWord {
   private used: Used[] | null = null;
@@ -119,8 +132,11 @@ export class TheirWord {
   private now() { return this.d.now?.() ?? Date.now(); }
   applies(caller: string): Promise<boolean> { return this.d.applies(caller); }
 
-  /** Runs `work` when the developer said so, each of their messages once per target; otherwise a card, and nothing runs. */
-  async run(caller: string, act: Act, work: () => Promise<unknown>): Promise<unknown> {
+  /**
+   * Runs `work` when the developer said so, each of their messages once per target; otherwise a card, and nothing runs.
+   * `saw`: the run's own answer, when what it returns is a shorter one.
+   */
+  async run(caller: string, act: Act, work: (saw: (answer: unknown) => void) => Promise<unknown>): Promise<unknown> {
     let covers: Cover[];
     try {
       const questions = (await this.d.store.snapshot()).assistant?.questions ?? [];
@@ -137,15 +153,15 @@ export class TheirWord {
       return covers.map(c => ({ ...c, by: null, why: "Follow-up couldn't save just now that this runs once." }));
     });
     if (claimed.some(c => !c.by)) return this.refuse(caller, act, claimed);
-    let out: unknown;
-    try { out = await work(); } catch (error) {
+    let out: unknown, answer: { is: unknown } | null = null;
+    try { out = await work(is => { answer = { is }; }); } catch (error) {
       // What was posted may be there all the same, so those words are never used twice.
-      if (!act.texts?.length) await this.giveBack(covers, act).catch(() => undefined);
+      if (!POSTS.has(act.verb)) await this.giveBack(covers, act).catch(() => undefined);
       throw error;
     }
-    const failed = failedAll(out) ? act.targets.map(t => t.key) : failedKeys(out);
+    const went = wentOf(answer ? (answer as { is: unknown }).is : out, act), only = (as: string) => act.targets.map(t => t.key).filter(k => went.get(k) === as), failed = only("failed");
     if (failed.length && !act.texts?.length) await this.giveBack(covers.filter(c => failed.includes(c.target.key)), act).catch(() => undefined);
-    await this.settle(act, act.targets.map(t => t.key).filter(k => !failed.includes(k))).catch(() => undefined);
+    await this.settle(act, only("went")).catch(() => undefined);
     return out;
   }
 
@@ -182,7 +198,7 @@ export class TheirWord {
     const mode = await this.d.mode(), keys = act.targets.map(t => t.key), at = new Date(this.now()).toISOString(), why = whyLine(act, covers);
     const id = await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => {
       const open = w.questions.filter(q => isOpen(q) && waits(q, act));
-      const same = open.find(q => sameKeys(q.awaits!.targets, keys));
+      const same = open.find(q => keys.every(k => q.awaits!.targets.includes(k)));
       if (same) return same.id;
       const q = wordCard(act, covers, { id: nextQuestionId(w.questions), askedBy: caller, at, mode });
       for (const old of open) if (old.awaits!.targets.every(k => keys.includes(k))) closeAsk(old, { at, reason: `${q.id} asks about all of it.`, by: null });
@@ -192,11 +208,11 @@ export class TheirWord {
     return { ran: false, card: id, why, next: `Nothing ran. ${id} is in Needs you with it, and the developer does it from there with a press. Tell them in one line that the card is there. Don't ask them to say or type it again, and don't call this again for it.` };
   }
 
-  /** It ran: the cards that waited for exactly that close. */
+  /** It went: the cards that waited for exactly that, with the same text and reason, close. */
   private async settle(act: Act, done: readonly string[]): Promise<void> {
     if (!done.length || !(await this.d.store.snapshot()).assistant?.questions.some(q => isOpen(q) && q.awaits)) return;
     const at = new Date(this.now()).toISOString();
-    await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => { for (const q of w.questions) if (isOpen(q) && q.awaits?.verb === act.verb && q.awaits.targets.every(k => done.includes(k))) closeAsk(q, { at, reason: "Done on your word.", by: null, auto: "word" }); });
+    await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => { for (const q of w.questions) if (isOpen(q) && waits(q, act) && q.awaits!.targets.every(k => done.includes(k))) closeAsk(q, { at, reason: "Done on your word.", by: null, auto: "word" }); });
   }
 
   /** After an engine pass, every few minutes: a card closes once everything it waits for is over. Never holds the engine. */
@@ -229,7 +245,7 @@ function wordCard(act: Act, covers: readonly Cover[], at: { id: string; askedBy:
   const more = n > 5 ? `All of them: ${names.join(", ")}` : null;
   return {
     id: at.id, title: questionTitle(clipText(actTitle(act), QUESTION_ASK_TITLE_MAX)),
-    question: clipText([n > 1 ? `${list}.` : null, whyLine(act, covers), `Open ${n === 1 ? "it" : "each"} to do it.`].filter(Boolean).join(" "), 1900),
+    question: clipText([n > 1 ? `${list}.` : null, whyLine(act, covers), act.where ? `It goes to ${act.where}.` : null, `Open ${n === 1 ? "it" : "each"} to do it.`].filter(Boolean).join(" "), 1900),
     options: [{ ...TASK_DONE }], recommend: null, big: null, background: more ? clipText(more, 3900) : null,
     links: act.targets.flatMap(t => t.url ? [{ url: t.url, label: clipText(`Open ${t.name}`, 200) }] : []).slice(0, CARDS_LINKS_MAX),
     prKey: null, taskId: null, taskRevision: null, askedBy: at.askedBy, askedAt: at.at, mode: at.mode, answer: null, closed: null, via: "needs_you", need: "action",

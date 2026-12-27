@@ -49,17 +49,22 @@ export const HELD: Partial<Record<AgentTool, Build>> = {
     // What runs: a merge brings the pull requests under it along.
     const plan = await at.call("follow.pr-batch-plan", a) as { runs: { key: string }[] };
     const keys = [...new Set(plan.runs.map(r => r.key))];
-    return { act: keys.length ? { verb, targets: keys.map(prTarget), ...(a.keys.length === 1 ? { top: a.keys[0] } : {}) } : null };
+    return { act: keys.length ? { verb, targets: keys.map(prTarget), ...(a.keys.length === 1 ? { top: a.keys[0] } : {}) } : null, input: { ...a, only: keys } };
   },
   pr_review: async (a: { key: string; op: ReviewOp; event?: string }, at) => {
     if (!REVIEW_SENDS[a.op]) return { act: null };
-    const plan = await at.call("follow.pr-review-plan", { ...a, op: "submit" }) as { refused?: string | null; event?: string; body?: string; threads?: { body: string }[] };
+    const plan = await at.call("follow.pr-review-plan", { ...a, op: "submit" }) as { refused?: string | null; event?: string; body?: string; threads?: { body: string }[]; onGithub?: number };
     // Refused: it says why itself, and sends nothing.
     if (plan.refused) return { act: null };
     const texts = [plan.body, ...(plan.threads ?? []).map(t => t.body)].flatMap(t => t?.trim() ? [t] : []);
-    return { act: { verb: (plan.event ?? a.event) === "approve" ? "approve" : "review", targets: [prTarget(a.key)], ...(texts.length ? { texts } : {}) } };
+    const event = plan.event ?? a.event, waiting = plan.onGithub ?? 0;
+    return { act: { verb: event === "approve" ? "approve" : event === "request_changes" ? "request-changes" : "review", targets: [prTarget(a.key)], ...(texts.length ? { texts } : {}),
+      ...(waiting ? { unseen: `${waiting === 1 ? "A comment that waits" : `${waiting} comments that wait`} on GitHub would go along, and ${waiting === 1 ? "it isn't" : "they aren't"} shown here.` } : {}) } };
   },
-  pr_reply: async (a: { key: string; body: string }) => ({ act: { verb: "reply", targets: [prTarget(a.key)], texts: [a.body] } }),
+  pr_reply: async (a: { key: string; thread: string; body: string }, at) => {
+    const plan = await at.call("follow.pr-thread-plan", { key: a.key, thread: a.thread, action: "reply", body: a.body }).catch(() => null) as { where?: string } | null;
+    return { act: { verb: "reply", targets: [prTarget(a.key)], texts: [a.body], ...(plan?.where ? { where: plan.where } : {}) } };
+  },
   decide_issue: async (a: { repo: string; number: number; decision: Decision; duplicateOf?: number; undo?: boolean }) => {
     const reason = a.undo ? null : DECISION_CLOSES[a.decision], key = prKeyOf(a.repo, a.number);
     return { act: reason ? { verb: "close", targets: [{ kind: "issue", key, name: key, url: githubIssueUrl(a.repo, a.number) }], reason, ...(a.duplicateOf ? { of: a.duplicateOf } : {}) } : null };

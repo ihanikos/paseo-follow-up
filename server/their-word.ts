@@ -7,15 +7,18 @@ import { clipText } from "../shared/clip-text";
  * turn, oldest first, and says for each target which message allows it. server/their-word-gate.ts reads the chat, uses
  * the words up and makes the card.
  *
- * A clause counts only when it is an instruction and nothing else: the act's own verb, then what it is about. Any word
- * outside that is something this can't judge, and unsure is always a card.
+ * A sentence counts only when every part of it can be read: an instruction with the act's own verb and what it is about,
+ * a yes, or thanks. One part that can't, and the whole sentence allows nothing; after an instruction it takes it back.
+ * Unsure is always a card.
  */
-export type Verb = "merge" | "merge-when-ready" | "fast-track" | "approve" | "unapprove" | "review" | "reply" | "close" | "archive" | "report";
+export type Verb = "merge" | "merge-when-ready" | "fast-track" | "approve" | "unapprove" | "review" | "request-changes" | "reply" | "close" | "archive" | "report";
 export type Target = { kind: "pr" | "issue" | "workspace" | "report"; /** owner/repo#12, a workspace's id, a report's plan. */ key: string; name: string; url?: string };
 export type Act = {
   verb: Verb; targets: readonly Target[];
   /** The target the others come along with: naming it and its stack covers them. */ top?: string;
   /** Every text that gets posted, whole. */ texts?: readonly string[];
+  /** What goes along and can't be shown here, in one sentence: it is always a card. */ unseen?: string;
+  /** Where the text goes, for the card. */ where?: string;
   /** Why an issue closes. */ reason?: "completed" | "not_planned" | "duplicate"; /** The issue it repeats. */ of?: number;
 };
 /** One message of theirs, with the Assistant's last message before it. `picked`: an option's words, not theirs: it can only take back. */
@@ -23,18 +26,19 @@ export type Said = { id: string; text: string; before: string; picked?: true };
 export type Known = {
   /** Every workspace's title, on every host. */ workspaces: readonly { key: string; title: string }[];
   /** Every pull request known here. */ prs: readonly string[];
+  /** Not every one could be read, so a number alone may be another one's. */ partial?: boolean;
 };
 export type Cover = { target: Target; /** The message that allows it. */ by: string | null; why: string };
 
 const VERBS: readonly [RegExp, Verb][] = [
-  [/^(?:turn on|enable|set) (?:auto-?merge|merge[- ]when[- ]ready)(?: (?:for|on))?\b/, "merge-when-ready"],
+  [/^(?:turn on|enable|set|use) auto-?merge(?: (?:for|on))?\b/, "merge-when-ready"],
   [/^auto-?merge\b/, "merge-when-ready"],
   [/^fast-?track\b/, "fast-track"],
   [/^(?:merge|land)\b/, "merge"],
   [/^(?:unapprove|(?:remove|take back) (?:my|the) approval (?:on|of|from))\b/, "unapprove"],
   [/^approve\b/, "approve"],
   [/^(?:send|submit|post) (?:my|the|a|this|that) (?:review|comments?)(?: (?:on|to|for))?\b/, "review"],
-  [/^request changes(?: on)?\b/, "review"],
+  [/^request changes(?: on)?\b/, "request-changes"],
   [/^(?:reply|comment|answer)(?: (?:to|on))?\b/, "reply"],
   [/^(?:post|send) (?:my|the|a|this|that) reply(?: (?:to|on))?\b/, "reply"],
   [/^close\b/, "close"],
@@ -42,54 +46,63 @@ const VERBS: readonly [RegExp, Verb][] = [
   [/^(?:file|report|send) (?:the|this|that|my|a) (?:report|issue|bug)\b/, "report"],
   [/^(?:file|report)(?= (?:it|this|that)\b|$)/, "report"],
 ];
-/** The verbs an earlier message of the Assistant offered, wherever they stand in it. */
-const OFFERS: readonly [RegExp, Verb][] = [
-  [/\b(?:auto-?merge|merge[- ]when[- ]ready)\b/g, "merge-when-ready"], [/\bfast-?track/g, "fast-track"], [/\bmerg(?:e|ing)\b|\bland(?:ing)?\b/g, "merge"],
-  [/\bunapprove|\btake back (?:my|your|the) approval/g, "unapprove"], [/\bapprov(?:e|ing)\b/g, "approve"], [/\breview\b|\brequest(?:ing)? changes\b/g, "review"],
-  [/\brepl(?:y|ying)\b|\bcomment(?:ing)?\b/g, "reply"], [/\bclos(?:e|ing)\b/g, "close"], [/\barchiv(?:e|ing)\b/g, "archive"], [/\breport\b|\bfil(?:e|ing)\b/g, "report"],
-];
-const OPENER = /^(?:ok(?:ay)?|yes|yep|yeah|yup|sure|great|cool|perfect|thanks|thank you|please|pls|also|now|just|go ahead and|go on and|go ahead|you can|you may|feel free to|let'?s|can you|could you|would you|will you|i want you to|i'?d like you to|assistant)\b[\s,:]*/;
-const POLITE = /^(?:(?:ok(?:ay)?|yes|great|thanks|please|also|now)\b[\s,]*)*(?:can|could|would|will) you\b/;
+const OPENER = /^(?:ok(?:ay)?|yes|yep|yeah|yup|sure|great|cool|perfect|thanks|thank you|please|pls|also|now|just|go ahead and|go on and|go ahead|you can|you may|feel free to|let'?s|can you|could you|i want you to|i'?d like you to|assistant)\b[\s,:]*/;
+/** "Can you" asks for it; "would you" and "will you" ask what it thinks. */
+const POLITE = /^(?:(?:ok(?:ay)?|yes|great|thanks|please|also|now)\b[\s,]*)*(?:can|could) you\b/;
+const words = (s: string) => new Set(s.split(" "));
 /** What may stand around the names: nothing here can change what is asked. */
-const PLAIN = new Set("the this that these those them it both all of prs pr pull request requests issue issues workspace workspaces thread threads number please pls now today too also as well thanks thank you for me asap right away".split(" "));
+const PLAIN = words("the this that these those them it both all of prs pr pull request requests issue issues workspace workspaces number please pls now today too also as well thanks thank you for me asap right away");
 const POINTS = /^(?:it|this|that|these|those|them|both|all)$/;
 const MANY = /\b(?:them|these|those|both|all|prs|requests|issues|workspaces)\b/;
 const YES = /^(?:yes|yep|yeah|yup|sure|go ahead|go for it|do it|please do)$/;
+/** Said beside an order, these change nothing about it. */
+const KIND = words("thanks thank you thx ty cheers great good nice cool perfect awesome ok okay sure please pls now asap a lot so much very lgtm hi hey hello too also");
+const PRAISE = /^(?:(?:\u0001\d+\u0001|it|this|that|they|these|those|both|everything|all)(?:'s|'re| is| are)? ?)*(?:looks? |all )?(?:good|great|fine|green|ready|approved|nice|done|perfect)(?: to (?:me|go)| now)?$/;
+const EASY = /,?\s*\b(?:(?:there'?s )?no need to ask(?: me)?|without asking(?: me)?|no rush|no worries|no hurry)\b/g;
 const NO = /\b(?:no|nope|nah|not|never|don'?t|do not|doesn'?t|isn'?t|won'?t|can'?t|cannot|shouldn'?t|wait|hold|stop|cancel|skip|leave|forget|undo|yet)\b/;
 /** What makes an instruction hang on something else. */
 const HANGS = /\b(?:if|when|once|unless|until|till|before|after|while|but|only|except|first|later|tomorrow|tonight|soon|maybe|perhaps|assuming|provided|as long as|instead|without)\b/;
+/** A question that asks for a time, and one that takes something back or into their own hands. */
+const ASKS_WHEN = /^(?:when|how long) (?:is|are|was|were|will|does|do|did|can)\b/, DOUBTS = /^(?:or|actually|hmm+|sorry|oops)\b|\b(?:let me|i'?ll|i will|i can|myself|a (?:minute|min|sec|second|moment))\b/;
+/** A no that is only about what it names: "don't archive Login", "not #13 yet". */
+const ONLY_THAT = /^(?:(?:and|but|please|pls|also|ok|okay) )*(?:don'?t|do not|never|not|leave|skip)\b(.*)$/;
 const READY = /\s*,?\s*\b(?:when|once|as soon as|after|if) (?:(?:(?:it|they|that|everything|all)(?:'s|'re| is| are)|(?:the |all )?(?:checks?|ci|tests?)(?: is| are| have)?) ?)?(?:(?:all|pass(?:es|ed)?|green|ready|done|approved|and|goes|go|turns?)\b ?)+\s*$/;
-const TELL_ME = /\s*(?:,|\band\b)?\s*\b(?:tell|let|ping|message|notify) me\b.*$/;
-const STACK = /\b(?:and |with )?(?:(?:its|the|that|this|whole|full|entire) )*(?:stack|downstack)\b/;
+const TELL_ME = /\s*(?:,|\band\b)?\s*\b(?:(?:tell|ping|message|notify) me|let me know)\b(?!.*(?:,|\b(?:and|or|but|before|first|unless|until|till)\b))(.*)$/;
+const STACK = /\b(?:and|with|plus) (?:(?:its|the|that|this|whole|full|entire) )*(?:stack|downstack)\b|(?<=\b(?:merge|land) )(?:(?:the|that|this|its) )?(?:whole|full|entire) (?:stack|downstack)(?: (?:of|for|under))?\b/;
 const REASONS: readonly [RegExp, NonNullable<Act["reason"]>][] = [
   [/\bas (?:a )?duplicate(?: of)?\b/, "duplicate"], [/\bas (?:not planned|won'?t (?:fix|do)|wontfix)\b/, "not_planned"], [/\bas (?:done|completed?|fixed)\b/, "completed"],
 ];
 
 /** The words that say what to do. A title made of nothing else ("Merge", "Wait") is no name in a sentence: it would hide them. */
-const SAYS = new Set("merge land fast-track approve unapprove reply comment answer post send submit review close archive file report no nope not never don't wait hold stop cancel skip leave forget undo yet yes yep yeah sure ok okay go ahead do on".split(" "));
-/** How the Assistant offers to do something itself: a yes answers that, never a question about something else. */
-const OFFERED = /(?:^|[,;:] )(?:(?:so|then|ok|okay|now|and)\b,? )*(?:(?:shall|should|can|may|could) (?:i|we) |(?:do you )?want me to |would you like me to )?(?:go ahead and |now )?/g;
+const SAYS = words("merge land fast-track approve unapprove reply comment answer post send submit review close archive file report no nope not never don't wait hold stop cancel skip leave forget undo yet yes yep yeah sure ok okay go ahead do on");
+/** How the Assistant offers to do something itself. */
+const LEAD = /(?:^|[,;:\u2013-] ?)(?:(?:so|then|ok|okay|now|and)\b,? )*(?:(?:shall|should|can|may|could) (?:i|we)|(?:do you )?want me to|would you like me to) /g;
+/** Signs that say nothing about the order. Any other ("stop", a thumb down) can't be read. */
+const SIGNS = /[\u{1F680}\u{1F44D}\u{1F64F}\u{1F389}\u{1F64C}\u{1F4AA}\u{1F525}\u{1F600}-\u{1F60A}\u{1F642}\u{1F3FB}-\u{1F3FF}\u2705\u2764\uFE0F]|:(?:rocket|\+1|thumbsup|pray|tada|white_check_mark|fire|heart):/gu;
 
 const flat = (s: string) => s.replace(/\u2019/g, "'").replace(/\s+/g, " ").trim();
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 type Ref = { kind: "number"; repo: string | null; number: number } | { kind: "workspace"; title: string };
 const TOKEN = /\u0001(\d+)\u0001/g;
 const tokensIn = (s: string) => [...s.matchAll(TOKEN)].map(m => Number(m[1]));
+const titlesOf = (known: Known) => new Set(known.workspaces.map(w => flat(w.title).toLowerCase()));
 
 /** The names in a text, each put in as a token, so a title with "and" in it is one name. */
 function named(raw: string, known: Known): { text: string; refs: Ref[] } {
   const refs: Ref[] = [], put = (r: Ref) => ` \u0001${refs.push(r) - 1}\u0001 `;
   let text = raw.replace(/\u2019/g, "'").replace(/\b(prs?|issues?)#(?=\d)/gi, "$1 #");
   text = text.replace(/https?:\/\/[^\s/]+\/([\w.-]+(?:\/[\w.-]+)+?)\/(?:-\/)?(?:pull|issues|merge_requests)\/(\d+)[^\s,;)]*/gi, (_, repo: string, n: string) => put({ kind: "number", repo: repo.toLowerCase(), number: Number(n) }));
-  const titles = [...new Set(known.workspaces.map(w => flat(w.title).toLowerCase()))].filter(t => t.length > 2 && !t.split(" ").every(w => PLAIN.has(w) || SAYS.has(w))).sort((a, b) => b.length - a.length);
-  for (const title of titles) text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}\\u0001-])${escape(title).replace(/ /g, "\\s+")}(?![\\p{L}\\p{N}-])`, "giu"), () => put({ kind: "workspace", title }));
+  const titles = [...titlesOf(known)].filter(t => t.length > 2 && !t.split(" ").every(w => PLAIN.has(w) || SAYS.has(w))).sort((a, b) => b.length - a.length);
+  // One that says no or names a condition ("After the release") is a name only where "archive" names it.
+  for (const title of titles) text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}\\u0001/#-])${escape(title).replace(/ /g, "\\s+")}(?![\\p{L}\\p{N}/#-])`, "giu"), (m: string, at: number, whole: string) =>
+    (NO.test(title) || HANGS.test(title)) && !/\barchive\s+(?:(?:the|my|workspace)\s+)*$/i.test(whole.slice(0, at)) ? m : put({ kind: "workspace", title }));
   // "acme/app#12", "#12", "PR #12"; a word glued to it ("app#12") names a repository this can't be sure of.
   text = text.replace(NAMED_REF_IN_TEXT, (_, name: string | undefined, gap: string | undefined, _sigil: string, n: string) => {
     const repo = name && !gap ? name.toLowerCase() : null;
     return `${repo ? "" : `${name ?? ""}${gap ?? ""}`}${put({ kind: "number", repo, number: Number(n) })}`;
   });
   // "merge 12", "PR 12": never a count ("merge 2 PRs").
-  text = text.replace(/\b(prs?|pull requests?|issues?|merge|land|approve|close) (\d+)(?![\w.%-])(?!\s+(?:prs?|pull|issues?|workspaces?|of|more|approvals?)\b)/gi, (_, w: string, n: string) => `${w} ${put({ kind: "number", repo: null, number: Number(n) })}`);
+  text = text.replace(/\b(prs?|pull requests?|issues?|merge|land|approve|close|number) (\d+)(?![\w.%-])(?!\s+(?:prs?|pull|issues?|workspaces?|of|more|approvals?)\b)/gi, (_, w: string, n: string) => `${w} ${put({ kind: "number", repo: null, number: Number(n) })}`);
   return { text, refs };
 }
 
@@ -101,60 +114,102 @@ export function quoted(text: string): string[] {
   for (const m of text.matchAll(/:\s+/g)) { const rest = text.slice(m.index + m[0].length); out.push(rest, rest.split(/\n\s*\n/)[0]!); }
   return out.map(flat).filter(Boolean);
 }
-const withoutQuotes = (text: string) => text.replace(/```[\s\S]*?```|`[^`\n]+`|"[^"]*"|\u201c[^\u201d]*\u201d/g, " ").replace(/^\s*>.*$/gm, " ");
-/** A reply's words come after its colon, and say nothing about what to do. */
-const POSTS = /^((?:[^:\n]{0,40}\b)?(?:reply|comment|answer|post|send|approve|request changes|submit)\b[^:\n]{0,160}):\s[\s\S]*$/i;
+/** Somebody else's words, or a text: only that there is some is left of it. */
+const QUOTE = "\u0002";
+const withoutQuotes = (text: string, mark: string) => text.replace(/```[\s\S]*?```|`[^`\n]+`|"[^"]*"|\u201c[^\u201d]*\u201d/g, ` ${mark} `).replace(/^\s*>.*$/gm, mark);
+/** What a reply, a review or an approval says comes after its colon, to the end of the message. */
+const POSTS = /^((?:[^:\n]{0,40}\b)?(?:reply|comment|answer|post|send|approve|request changes|submit)\b[^:\n]{0,160}):\s([\s\S]*)$/im;
+/** That text without the marks around it. */
+const bare = (text: string) => flat(text.trim().replace(/^```[^\n]*\n([\s\S]*?)\n?```$/, "$1").replace(/^\s*>\s?/gm, "")).replace(/^(?:"([^"]*)"|\u201c([^\u201d]*)\u201d|`([^`]*)`)$/, (_, a?: string, b?: string, c?: string) => a ?? b ?? c ?? "");
+/** Each sentence of a text, with what ends it. */
+const sentences = (text: string) => [...text.replace(/https?:\/\/\S*[\w/]/g, " ").replace(/:(?=\S)/g, " ").replace(/\u2026/g, "...").matchAll(/((?:[^.!?;:\n]|\.(?!\s|\.|$))*)([.!?;:\n]+|$)/g)].filter(m => m[0]).map(m => ({
+  s: flat(m[1]!.replace(/^\s*(?:[-*\u2022]|\d+[.)])\s+/, "").replace(/\*\*|__/g, "")).toLowerCase(), end: m[2]! }));
 
-type Event =
-  | { kind: "say"; verb: Verb | null; refs: Ref[]; points: boolean; many: boolean; stack: boolean; reason: Act["reason"] | null; of: number | null; said: Said }
-  | { kind: "no"; refs: Ref[]; said: Said };
+type Order = { verb: Verb; refs: Ref[]; /** "it", "them" or no name at all. */ points: boolean; many: boolean; stack: boolean; reason: Act["reason"] | null; of: number | null };
+type Sentence = { kind: "read"; orders: Order[]; yes: boolean } | { kind: "no"; /** Only about these; [] for all. */ refs: Ref[]; hangs: boolean } | { kind: "unclear" };
+const UNCLEAR: Sentence = { kind: "unclear" };
 
-function read(said: Said, known: Known): Event[] {
-  const cut = withoutQuotes(said.text.replace(POSTS, "$1"));
-  const { text, refs } = named(cut, known);
-  const events: Event[] = [], of = (s: string) => tokensIn(s).map(i => refs[i]!);
-  let onlyYes = true, yes = false, told = false, next = false;
-  for (const m of text.replace(/https?:\/\/\S*[\w/]/g, " ").replace(/:(?=\S)/g, " ").matchAll(/([^.!?;:\n]|\.(?!\s|$))+([.!?;:\n]*)/g)) {
-    let s = flat(m[0].replace(/[.!?;:\n]+$/, "").replace(/^\s*[-*\u2022]\s+/, "").replace(/\*\*|__/g, "")).toLowerCase();
-    // What comes after "Dana asked:" may be somebody else's words, to the end of the message: it can only take back.
-    told ||= next; next = m[2]!.includes(":");
-    if (!s) continue;
-    const asks = m[2]!.includes("?") && !POLITE.test(s);
-    s = s.replace(TELL_ME, "").trim();
-    if (!s) continue;
-    let reason: Act["reason"] | null = null, dup: number | null = null;
-    for (const [re, r] of REASONS) if (re.test(s)) {
-      reason = r;
-      // The issue it repeats is no target of its own.
-      if (r === "duplicate") { const at = s.search(re), after = tokensIn(s.slice(at)); const ref = refs[after[0] ?? -1]; dup = ref?.kind === "number" ? ref.number : null; s = s.slice(0, at).trim(); }
-      else s = flat(s.replace(re, " "));
-      break;
-    }
-    const ready = READY.test(s); if (ready) s = s.replace(READY, "").trim();
-    if (NO.test(s) || (HANGS.test(s) && !asks)) { events.push({ kind: "no", refs: of(s), said }); onlyYes = false; continue; }
-    if (asks || told) { onlyYes = false; continue; }
-    const stack = STACK.test(s); if (stack) s = flat(s.replace(STACK, " "));
-    let current: Extract<Event, { kind: "say" }> | null = null;
-    for (const raw of s.split(/,|&|\band then\b|\bthen\b|\band\b/)) {
-      let piece = raw.trim();
-      if (!piece) continue;
-      if (YES.test(piece.replace(/,? please$/, ""))) { yes = true; continue; }
-      for (let was = ""; was !== piece;) { was = piece; piece = piece.replace(OPENER, ""); }
-      if (!piece) continue;
-      if (YES.test(piece)) { yes = true; continue; }
-      const verb = VERBS.find(([re]) => re.test(piece)), rest = verb ? piece.replace(verb[0], "") : piece;
-      const words = rest.replace(TOKEN, " ").split(/\s+/).filter(Boolean);
-      // A name with something glued on ("#12's parent") is another thing.
-      const plain = words.every(w => PLAIN.has(w)) && !/\u0001'/.test(rest);
-      if (!plain) { current = null; onlyYes = false; continue; }
-      if (verb) {
-        onlyYes = false;
-        current = { kind: "say", verb: ready && verb[1] === "merge" ? "merge-when-ready" : verb[1], refs: of(rest), points: words.some(w => POINTS.test(w)) || !words.length, many: MANY.test(rest), stack, reason, of: dup, said };
-        events.push(current);
-      } else if (tokensIn(rest).length) { onlyYes = false; if (current) current.refs.push(...of(rest)); }
-    }
+/** One sentence, whole: what it orders, a no, or nothing this can judge. */
+function sentence(given: string, refs: readonly Ref[]): Sentence {
+  const of = (x: string) => tokensIn(x).map(i => refs[i]!);
+  let s = flat(given.replace(/\b(turn on|enable|set|use) (?:the )?(?:auto-?merge|merge[- ]when[- ]ready)\b/g, "$1 auto-merge").replace(EASY, " "));
+  s = flat(s.replace(TELL_ME, (m, tail: string) => NO.test(tail) ? m : ""));
+  let reason: Act["reason"] | null = null, dup: number | null = null;
+  for (const [re, r] of REASONS) if (re.test(s)) {
+    reason = r;
+    // The issue it repeats is no target of its own.
+    if (r === "duplicate") { const at = s.search(re), ref = of(s.slice(at))[0]; dup = ref?.kind === "number" ? ref.number : null; s = s.slice(0, at).trim(); }
+    else s = flat(s.replace(re, " "));
+    break;
   }
-  if (yes && onlyYes) events.push({ kind: "say", verb: null, refs: [], points: true, many: true, stack: false, reason: null, of: null, said });
+  const ready = READY.test(s); if (ready) s = s.replace(READY, "").trim();
+  if (NO.test(s) || HANGS.test(s)) {
+    const rest = ONLY_THAT.exec(s)?.[1]?.replace(TOKEN, " ").split(/[\s,]+/).filter(Boolean), about = of(s);
+    return { kind: "no", refs: about.length && rest?.every(w => PLAIN.has(w) || SAYS.has(w) || w === "and") ? about : [], hangs: HANGS.test(s) };
+  }
+  const stack = STACK.test(s); if (stack) s = flat(s.replace(STACK, " "));
+  const orders: Order[] = []; let yes = false, current: Order | null = null;
+  for (const raw of s.split(/,|&|\band then\b|\bthen\b|\band\b/)) {
+    let piece = raw.trim();
+    if (!piece) continue;
+    if (YES.test(piece.replace(/,? please$/, ""))) { yes = true; continue; }
+    if (PRAISE.test(piece)) { current = null; continue; }
+    for (let was = ""; was !== piece;) { was = piece; piece = piece.replace(OPENER, ""); }
+    if (!piece || piece.split(" ").every(w => KIND.has(w))) continue;
+    if (YES.test(piece)) { yes = true; continue; }
+    const verb = VERBS.find(([re]) => re.test(piece)), rest = verb ? piece.replace(verb[0], "") : piece;
+    const around = rest.replace(TOKEN, " ").split(/\s+/).filter(Boolean), about = of(rest);
+    // A name with something glued on ("#12's parent") is another thing.
+    if (/\u0001'/.test(rest) || !around.every(w => PLAIN.has(w) || (w === "thread" && verb?.[1] === "reply"))) return UNCLEAR;
+    if (verb) orders.push(current = { verb: ready && verb[1] === "merge" ? "merge-when-ready" : verb[1], refs: about, points: around.some(w => POINTS.test(w)) || !around.length, many: MANY.test(rest), stack, reason, of: dup });
+    else if (about.length && current) current.refs.push(...about);
+    else return UNCLEAR;
+  }
+  // Only a workspace is archived, and nothing else is done to one; a reason is for closing.
+  const fits = (o: Order) => o.refs.every(r => (r.kind === "workspace") === (o.verb === "archive"));
+  if (!orders.every(fits) || ((reason || stack || ready) && !orders.length) || (reason && !orders.some(o => o.verb === "close"))) return UNCLEAR;
+  return { kind: "read", orders, yes };
+}
+
+/** What they named themselves since the Assistant last wrote, for "it"; `unclear`: something was said that may be about anything. */
+type Talk = { before: string; own: Ref[]; unclear: boolean };
+type Event =
+  | ({ kind: "say"; said: Said; own: Ref[]; unclear: boolean; /** What they wrote to be posted. */ text: string | null } & (Order | { verb: null }))
+  | { kind: "no"; refs: Ref[]; /** It couldn't be read, so it may be a no. */ unsure: boolean; said: Said };
+
+function read(said: Said, known: Known, talk: Talk): Event[] {
+  const post = POSTS.exec(said.text), titles = titlesOf(known);
+  // A title in quotes is still that name.
+  const own = (post ? `${said.text.slice(0, post.index)}${post[1]!.replace(/\s+with(?: (?:this|these|that|the following))?$/i, "")}` : said.text).replace(/"([^"\n]+)"|\u201c([^\u201d\n]+)\u201d/g, (m, a?: string, b?: string) => titles.has(flat(a ?? b ?? "").toLowerCase()) ? a ?? b! : m);
+  const { text, refs } = named(withoutQuotes(own, QUOTE).replace(SIGNS, " "), known);
+  const events: Event[] = [], no = (unsure: boolean, about: Ref[] = []) => { events.push({ kind: "no", refs: about, unsure, said }); };
+  /** `lost`: an earlier line can't be read, so whose words come after it isn't sure either. */
+  let onlyYes = true, yes = false, told = false, lost = false, lostHere = false;
+  for (const { s, end } of sentences(text)) {
+    const named = tokensIn(s).map(i => refs[i]!), asks = end.includes("?") && !POLITE.test(s);
+    const unclear = () => { no(true); onlyYes = false; talk.unclear = true; };
+    const one = s ? sentence(s, refs) : null;
+    if (one) {
+      // What comes after "Dana asked:" may be somebody else's words, to the end of the message: it can only take back.
+      if (told) { if (one.kind === "no") no(false, one.refs); else unclear(); }
+      else if (s === QUOTE) { no(true); talk.unclear = true; }
+      else if (one.kind === "no" && !(asks && ASKS_WHEN.test(s))) { no(false, one.refs); onlyYes = false; talk.unclear = true; if (one.hangs) lost = true; }
+      else if (asks || (one.kind === "unclear" && end.includes("?"))) { if (DOUBTS.test(s)) no(true); onlyYes = false; talk.unclear = true; }
+      else if (one.kind !== "read") { unclear(); lostHere = true; }
+      else {
+        if (one.orders.length) onlyYes = false;
+        yes ||= one.yes;
+        const about = [...talk.own, ...named];
+        if (!lost) for (const o of one.orders) events.push({ kind: "say", said, own: about, unclear: talk.unclear, text: null, ...o });
+      }
+      talk.own.push(...named);
+    }
+    told ||= end.includes(":");
+    if (end.includes("\n")) { lost ||= lostHere; lostHere = false; }
+  }
+  const last = events.findLast(e => e.kind === "say");
+  if (post && last?.kind === "say") last.text = bare(post[2]!);
+  if (yes && onlyYes) events.push({ kind: "say", verb: null, said, own: [...talk.own], unclear: talk.unclear, text: null });
   return events;
 }
 
@@ -171,44 +226,55 @@ function is(ref: Ref, t: Target, known: Known, before: string): boolean | null {
   // "#12" alone is clear only while one thing here has that number.
   const same = new Set(known.prs.map(k => k.toLowerCase()).filter(k => parsePrKey(k)?.number === ref.number && k !== t.key.toLowerCase()));
   if (same.size) return null;
-  if (t.kind === "pr" && known.prs.some(k => k.toLowerCase() === t.key.toLowerCase())) return true;
+  if (!known.partial && t.kind === "pr" && known.prs.some(k => k.toLowerCase() === t.key.toLowerCase())) return true;
   const shown = named(before, { workspaces: [], prs: [] }).refs.filter(r => r.kind === "number" && r.number === ref.number && r.repo);
   return shown.length > 0 && shown.every(r => r.kind === "number" && r.repo === at.repo.toLowerCase()) ? true : null;
 }
 
-/** Whether a text asks one question, and it is whether the Assistant should do this act and no other. */
-function offers(text: string, verb: Verb): boolean {
-  const asked = [...withoutQuotes(text).replace(/https?:\/\/\S+/g, " ").matchAll(/(?:[^.!?\n]|\.(?!\s|$))+(\?)?/g)].filter(m => m[1]);
+/** Whether a text asks one question, and it is whether the Assistant should do this act and nothing else. */
+function offers(before: string, verb: Verb, known: Known): boolean {
+  const { text, refs } = named(withoutQuotes(before.replace(/\[([^\]\n]+)\]\([^)\s]*\)/g, "$1"), " "), known);
+  const all = sentences(text), asked = all.filter(x => x.end.includes("?") && x.s);
   if (asked.length !== 1) return false;
-  let s = flat(asked[0]![0].replace(/\?$/, "")).toLowerCase();
-  const ready = READY.test(s); if (ready) s = s.replace(READY, "").trim();
-  if (NO.test(s) || HANGS.test(s)) return false;
-  let left = s; const every = new Set<Verb>();
-  for (const [re, v] of OFFERS) left = left.replace(re, () => { every.add(v); return " "; });
-  if (every.size > 1) return false;
-  return [...s.matchAll(OFFERED)].some(m => { const v = VERBS.find(([re]) => re.test(s.slice(m.index + m[0].length)))?.[1]; return !!v && (ready && v === "merge" ? "merge-when-ready" : v) === verb; });
+  // "Dana asks: shall I merge it?" is Dana's question; "acme/app#12: merge it?" is the Assistant's.
+  const intro = all[all.indexOf(asked[0]!) - 1];
+  if (intro?.end.includes(":") && !intro.s.replace(TOKEN, " ").split(" ").every(w => !w || PLAIN.has(w))) return false;
+  const s = asked[0]!.s, leads = [...s.matchAll(LEAD)];
+  if (leads.length > 1 || (!leads.length && /\byou\b/.test(s))) return false;
+  const start = leads.length ? leads[0]!.index + leads[0]![0].length : 0;
+  // What stands before "shall I" is about it, not a condition.
+  if (sentence(s.slice(0, start), refs).kind === "no") return false;
+  const one = sentence(flat(s.slice(start).replace(/^(?:(?:just|now|go ahead and) )+/, "").replace(/ with (?:this|these|that)$/, "").replace(/\([^()]*\)/g, m => NO.test(m) || HANGS.test(m) ? m : " ")), refs);
+  return one.kind === "read" && !one.yes && one.orders.length === 1 && one.orders[0]!.verb === verb;
 }
 
-/** Whether the Assistant's last message named exactly what the act is about, and for a bare yes the act itself. */
+/** Whether "it" or a bare yes is exactly what the act is about: what they named themselves, else what the Assistant's last message named. */
 function pointsAt(e: Extract<Event, { kind: "say" }>, act: Act, known: Known): boolean {
+  if (e.unclear || (act.targets.length > 1 && e.verb !== null && !e.many)) return false;
+  const all = (refs: readonly Ref[], before: string) => refs.length > 0 && refs.every(r => act.targets.some(t => is(r, t, known, before))) && act.targets.every(t => refs.some(r => is(r, t, known, before)));
+  if (e.own.length) return e.verb !== null && all(e.own, e.said.before);
   let before = e.said.before;
   for (const t of act.texts ?? []) before = before.split("\n").map(l => l.replace(/^\s*>\s?/, "")).join("\n").replace(t, " ");
-  if (!before.trim() || (act.targets.length > 1 && !e.many)) return false;
-  if (e.verb === null && !offers(before, act.verb)) return false;
+  if (!before.trim() || (e.verb === null && !offers(before, act.verb, known))) return false;
   if (act.targets.every(t => t.kind === "report")) return true;
   const kind = act.targets[0]!.kind === "workspace" ? "workspace" : "number";
-  const refs = named(before, known).refs.filter(r => r.kind === kind);
-  return refs.length > 0 && refs.every(r => act.targets.some(t => is(r, t, known, before))) && act.targets.every(t => refs.some(r => is(r, t, known, before)));
+  return all(named(before, known).refs.filter(r => r.kind === kind), before);
 }
 
-const DOES: Record<Verb, string> = { merge: "merge it", "merge-when-ready": "merge it when it's ready", "fast-track": "fast-track it", approve: "approve it", unapprove: "take back your approval", review: "send this review", reply: "post this reply", close: "close it", archive: "archive it", report: "file it" };
+const DOES: Record<Verb, string> = { merge: "merge it", "merge-when-ready": "merge it when it's ready", "fast-track": "fast-track it", approve: "approve it", unapprove: "take back your approval", review: "send this review", "request-changes": "request changes", reply: "post this reply", close: "close it", archive: "archive it", report: "file it" };
 export const NOT_SAID = (v: Verb) => `You haven't said to ${DOES[v]}.`;
 
 /** Which of their messages allows each target, or why none does. The order they wrote in decides: a later no takes it back. */
 export function coveredBy(messages: readonly Said[], act: Act, known: Known): Cover[] {
-  const events = messages.flatMap(m => read(m, known).filter(e => !m.picked || e.kind === "no"));
+  let talk: Talk | null = null;
+  const events = messages.flatMap(m => {
+    if (m.picked) return read(m, known, { before: "", own: [], unclear: false }).filter(e => e.kind === "no" && !e.unsure);
+    if (talk?.before !== m.before) talk = { before: m.before, own: [], unclear: false };
+    return read(m, known, talk!);
+  });
   const one = (target: Target): Cover => {
     let by: Said | null = null, why = NOT_SAID(act.verb);
+    if (act.unseen) return { target, by, why: act.unseen };
     for (const e of events) {
       if (e.kind === "no") {
         if (e.refs.length && !e.refs.some(r => is(r, target, known, e.said.before) !== false)) continue;
@@ -216,14 +282,15 @@ export function coveredBy(messages: readonly Said[], act: Act, known: Known): Co
         by = null; continue;
       }
       if (e.verb !== null && e.verb !== act.verb) continue;
-      const hits = e.refs.map(r => is(r, target, known, e.said.before));
+      const order = e.verb === null ? null : e, about = order?.refs ?? [];
+      const hits = about.map(r => is(r, target, known, e.said.before));
       const top = act.top ? act.targets.find(t => t.key === act.top) : undefined;
-      const names = hits.includes(true) || (e.stack && !!top && e.refs.some(r => is(r, top, known, e.said.before) === true));
+      const names = hits.includes(true) || (!!order?.stack && !!top && about.some(r => is(r, top, known, e.said.before) === true));
       if (!names && hits.includes(null)) { why = target.kind === "workspace" ? "Several workspaces have this name." : "Several repositories may have this number."; continue; }
-      if (!names && (e.refs.length || !e.points || !pointsAt(e, act, known))) continue;
-      if (act.verb === "close" && (act.reason ?? "completed") !== (e.verb === null ? act.reason ?? "completed" : e.reason ?? "completed")) { why = "You haven't said to close it for this reason."; continue; }
-      if (act.reason === "duplicate" && act.of !== undefined && e.verb !== null && e.of !== act.of) { why = "You haven't said which issue it repeats."; continue; }
-      if ((act.texts ?? []).some(t => ![...quoted(e.said.text), ...quoted(e.said.before)].includes(flat(t)))) { why = "You haven't seen this text."; continue; }
+      if (!names && (about.length || (order && !order.points) || !pointsAt(e, act, known))) continue;
+      if (act.verb === "close" && order && (act.reason ?? "completed") !== (order.reason ?? "completed")) { why = "You haven't said to close it for this reason."; continue; }
+      if (act.reason === "duplicate" && act.of !== undefined && order && order.of !== act.of) { why = "You haven't said which issue it repeats."; continue; }
+      if ((e.text !== null && !(act.texts ?? []).some(t => flat(t) === e.text)) || (act.texts ?? []).some(t => ![...quoted(e.said.text), ...quoted(e.said.before)].includes(flat(t)))) { why = "You haven't seen this text."; continue; }
       by = e.said;
     }
     return { target, by: by?.id ?? null, why };

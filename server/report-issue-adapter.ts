@@ -3,6 +3,7 @@ import { withGithub } from "./github-usage";
 import type { LogRing } from "./report-issue/diagnostics";
 import { reportPrompt as kitReportPrompt } from "./report-issue/session";
 import type { RestSend } from "./github-api";
+import { cacheAge } from "../shared/cache-age";
 import { summary, type State, type Workspace } from "../shared/model";
 import { checksState } from "../shared/pr-status";
 import type { Resources } from "../shared/resources";
@@ -259,7 +260,7 @@ export function gated(kit: Pick<Reporter, "run">, gate: ReportGate, now: () => n
       }
       const out = await kit.run(caller, raw);
       if (typeof out.planId === "string" && typeof out.body === "string") {
-        for (const [id, s] of shown) if (now() - s.at > SHOWN_MS) shown.delete(id);
+        for (const [id, s] of shown) if (cacheAge(now(), s.at) > SHOWN_MS) shown.delete(id);
         const mark = /\s*<!-- report:(\w+) -->\s*$/.exec(out.body), body = mark ? out.body.slice(0, mark.index) : out.body, on = a.fields?.comment_on;
         const title = typeof out.title === "string" ? out.title : String(out.action ?? "a comment");
         shown.set(out.planId, { at: now(), report: { id: mark?.[1] ?? out.planId, title, body, url: on ? githubIssueUrl(REPORT_REPO, on) : newIssueUrl(REPORT_REPO, title, body, (out.labels as string[] | undefined) ?? []).url } });

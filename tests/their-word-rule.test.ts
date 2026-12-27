@@ -120,3 +120,91 @@ test("an issue closes for the reason they gave", () => {
   assert.deepEqual(by(say("close #34"), close("completed")), [null], "no repository");
   assert.deepEqual(by(say("close #34", "acme/app#34 is done."), close("completed")), ["m1"]);
 });
+
+// ---------- a whole sentence, or nothing ----------
+
+const titled = (...titles: string[]): Known => ({ ...KNOWN, workspaces: titles.map((title, i) => ({ key: `t${i}`, title })) });
+const gets = (said: Said[], act: Act, known = KNOWN) => coveredBy(said, act, known).every(c => c.by);
+const archive = (key: string, name: string): Act => ({ verb: "archive", targets: [ws(key, name)] });
+
+test("one part that can't be read, and the whole sentence allows nothing", () => {
+  for (const text of ["Dana wants to rebase and merge #12", "Dana asked me to review and merge #12", "Alice will test it and merge #12", "the plan is to rebase, test, and merge #12", "I'll rebase and merge #12", "Dana said, merge #12", "per Dana, merge #12",
+    "how do I rebase and merge #12", "is it safe to rebase and merge #12", "who is going to review and merge #12", "ask Dana and merge #12", "get Dana's OK and merge #12", "run the tests and merge #12", "tell Dana, then merge #12", "fix the typo and merge #12",
+    "Bob - merge #12", "should I merge #12", "I already rebased and merged #12", "merge #12 or #13", "merge the \"docs\" #12", "merge #12, Login", "merge #12 \u{1F6D1}", "could you merge #12 or is it blocked?", "when Dana is back. Merge #12."])
+    assert.equal(gets(say(text), merge(12)), false, text);
+  for (const text of ["would you merge #12?", "will you merge #12?"]) assert.equal(gets(say(text), merge(12)), false, text);
+  for (const text of ["could you merge #12?", "#12 looks good, merge it", "#12 looks good. merge it", "Merge #12, thanks!", "merge #12 \u{1F680}", "merge #12 :rocket:", "merge number 12", "merge #12, no need to ask", "merge #12 without asking", "great, thanks. merge #12 and let me know when it's in"])
+    assert.equal(gets(say(text), merge(12)), true, text);
+});
+
+test("a pasted chat: a line that can't be read before the order makes it a card", () => {
+  for (const text of ["Dana\n  10:32 AM\nmerge #12", "Dana  10:32\nmerge #12\nBob  10:33\nno idea", "Dana [10:32 AM]\nmerge #12", "Bob\nmerge #12", "I read it all\nmerge #12", "#12\nmerge #12", "after the release\nmerge #12"])
+    assert.equal(gets(say(text), merge(12)), false, text);
+  for (const text of ["ok\nmerge #12", "thanks!\n\nmerge #12", "is #13 green?\nmerge #12", "> It has a review.\n\nmerge #12", "merge #13\nmerge #12"]) assert.equal(gets(say(text), merge(12)), true, text);
+});
+
+test("after an order, anything that isn't known to be harmless takes it back", () => {
+  for (const next of ["hang on", "never mind", "nevermind", "nvm", "scratch that", "let me look at it first", "let me check", "I'll do it myself", "on second thought", "abort", "pause", "ignore that", "I changed my mind", "oops, wrong one", "I meant #13", "sorry, #13", "no, #13", "\u05dc\u05d0", "\u05e8\u05d2\u05e2, \u05dc\u05d0", "or should Dana look at it?", "can you give me a minute?", "\u{1F6D1}"]) {
+    assert.equal(gets(say(["merge #12", next]), merge(12)), false, next);
+    assert.equal(gets(say(`merge #12. ${next}`), merge(12)), false, `${next}, in one message`);
+  }
+  for (const text of ["merge #12, let me check first", "merge #12... let me think", "merge #12, or let me do it", "merge #12, tell me before you do", "merge #12 and tell me first"]) assert.equal(gets(say(text), merge(12)), false, text);
+  for (const next of ["thanks", "great, thank you!", "ok", "is #13 green too?", "what's next?", "looks good", "merge #13", "don't archive Login", "let me know when it's in", "no rush", "\u{1F44D}"]) assert.equal(gets(say(["merge #12", next]), merge(12)), true, next);
+});
+
+test("it is what they named themselves, before anything the Assistant named", () => {
+  const green = "acme/app#12 is green.";
+  for (const text of ["what about #13? merge it", "#13 looks good. merge it", "I looked at #13, merge it", "Dana finished #13. go ahead and merge it", "what about the docs one? merge it"]) assert.equal(gets(say(text, green), merge(12)), false, text);
+  assert.equal(gets(say(["what about #13?", "merge it"], green).map(m => ({ ...m, before: green })), merge(12)), false, "over two messages");
+  assert.equal(gets(say("#13 looks good. merge it", green), merge(13)), true);
+  assert.equal(gets(say("Login is done, archive it", "Refunds export is finished."), archive("w1", "Refunds export")), false);
+  assert.equal(gets(say("Login is done, archive it", "Refunds export is finished."), archive("w3", "Login")), true);
+});
+
+test("a yes answers a question that is the order itself, word by word", () => {
+  const ask = (before: string, act: Act = merge(12)) => gets(say("yes", before), act);
+  for (const before of ["Merge conflicts in acme/app#12, want me to fix them?", "Merge queue is stuck on acme/app#12, should I ask Dana?", "Merge conflict in acme/app#12, shall I rebase?", "Want me to merge main into acme/app#12?", "Shall I merge the fix into acme/app#12?", "Should I ask Dana, or merge acme/app#12?",
+    "Do you want me to look at acme/app#12, merge conflicts and all?", "Can you merge acme/app#12?", "Should I merge acme/app#12 into the release branch?", "Dana asks: should I merge acme/app#12?", "Shall I merge acme/app#12 (after Dana's review)?", "Shall I merge acme/app#12 (and acme/app#13)?"]) assert.equal(ask(before), false, before);
+  for (const before of ["Approve button on acme/app#12 is missing, should I look into it?", "Shall I approve Dana's request to look at acme/app#12?"]) assert.equal(ask(before, { verb: "approve", targets: [pr(12)] }), false, before);
+  for (const before of ["Archive of Refunds export failed, should I look why?", "Want me to archive the logs of Refunds export?"]) assert.equal(ask(before, archive("w1", "Refunds export")), false, before);
+  assert.equal(ask("Want me to close the thread on acme/app#34?", { verb: "close", targets: [{ kind: "issue", key: "acme/app#34", name: "acme/app#34" }], reason: "completed" }), false);
+  for (const before of ["acme/app#12 is green, shall I merge it?", "Should I go ahead and merge [acme/app#12](https://github.com/acme/app/pull/12)?", "Shall I merge **acme/app#12** (Refunds column)?", "acme/app#12: merge it?"]) assert.equal(ask(before), true, before);
+  assert.equal(ask("Shall I turn on merge when ready for acme/app#12?", { verb: "merge-when-ready", targets: [pr(12)] }), true);
+  assert.equal(ask("Shall I archive Refunds export?", archive("w1", "Refunds export")), true);
+});
+
+test("a title never hides a condition or a no, and is no part of a repository's name", () => {
+  for (const [title, text] of [["After the release", "merge #12 after the release"], ["Wait for Dana", "merge #12, wait for Dana"], ["When Dana is back", "merge #12 when Dana is back"]] as const) assert.equal(gets(say(text), merge(12), titled(title)), false, text);
+  for (const [title, next] of [["Stop the deploy", "stop the deploy"], ["Not ready for release", "not ready for release"]] as const) assert.equal(gets(say(["merge #12", next]), merge(12), titled(title)), false, next);
+  assert.equal(gets(say("archive Stop the deploy"), archive("t0", "Stop the deploy"), titled("Stop the deploy")), true, "what the verb names");
+  for (const title of ["app", "acme", "Please merge"]) assert.equal(gets(say("please merge acme/app#12"), merge(12), titled(title)), true, title);
+  assert.equal(gets(say("archive Fix #12"), archive("t0", "Fix #12"), titled("Fix #12")), true);
+  assert.equal(gets(say("archive \"Refunds export\""), archive("w1", "Refunds export")), true);
+});
+
+test("merge when ready by its own name, and a stack only as a whole", () => {
+  const ready: Act = { verb: "merge-when-ready", targets: [pr(12)] }, stack: Act = { verb: "merge", top: "acme/app#14", targets: [pr(12), pr(13), pr(14)] };
+  assert.equal(gets(say("turn on merge when ready for #12"), ready), true);
+  assert.equal(gets(say("turn on merge when ready", "acme/app#12 is waiting for checks."), ready), true);
+  assert.equal(gets(say("don't turn on merge when ready for #12"), ready), false);
+  for (const text of ["merge #14 of the stack", "merge #14 in the stack", "merge the bottom of the stack #14"]) assert.equal(gets(say(text), stack), false, text);
+  assert.equal(gets(say("merge the whole stack of #14"), stack), true);
+});
+
+test("a review goes as the kind they said, with only what they saw", () => {
+  const review = (verb: Act["verb"], more: Partial<Act> = {}): Act => ({ verb, targets: [pr(12)], ...more });
+  assert.equal(gets(say("submit my review on #12"), review("review")), true);
+  assert.equal(gets(say("submit my review on #12"), review("request-changes")), false);
+  assert.equal(gets(say("request changes on #12"), review("request-changes")), true);
+  assert.equal(gets(say("request changes on #12"), review("review")), false);
+  assert.match(coveredBy(say("submit my review on #12"), review("review", { unseen: "3 comments on GitHub go along." }), KNOWN)[0]!.why, /3 comments/);
+  assert.equal(gets(say("approve #12: only once Dana has read it"), review("approve")), false, "what stands after the colon counts");
+  assert.equal(gets(say("approve #12: Nice."), review("approve", { texts: ["Nice."] })), true);
+  assert.equal(gets(say("reply on #12: Thanks!\n\nBut wait for Dana"), review("reply", { texts: ["Thanks!"] })), false);
+});
+
+test("a number alone is unclear while the list of pull requests couldn't be read", () => {
+  assert.equal(gets(say("merge #12"), merge(12), { ...KNOWN, partial: true }), false);
+  assert.equal(gets(say("merge acme/app#12"), merge(12), { ...KNOWN, partial: true }), true);
+  assert.equal(gets(say("merge #12", "acme/app#12 is green."), merge(12), { ...KNOWN, partial: true }), true);
+});

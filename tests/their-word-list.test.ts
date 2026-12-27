@@ -29,6 +29,7 @@ test("a merge names every pull request that goes along", async () => {
   const act = await actOf("pr_batch", { action: "merge", keys: ["acme/app#13"] }, plan);
   assert.deepEqual([act!.verb, act!.targets.map(t => t.key), act!.top], ["merge", ["acme/app#12", "acme/app#13"], "acme/app#13"]);
   assert.equal((await actOf("pr_batch", { action: "auto_merge", keys: ["acme/app#13"] }, plan))!.verb, "merge-when-ready");
+  assert.deepEqual((await HELD.pr_batch!({ action: "merge", keys: ["acme/app#13"] }, at(plan))).input, { action: "merge", keys: ["acme/app#13"], only: ["acme/app#12", "acme/app#13"] }, "and no other joins after the check");
   assert.equal(await actOf("pr_batch", { action: "ready", keys: ["acme/app#13"] }), null);
 });
 
@@ -52,4 +53,13 @@ test("a review carries every text it posts, and archiving every finished one nam
   assert.equal((await actOf("dispatch_undo", { dispatchId: "d1" }, { "follow.dispatch-records": { records: [{ id: "d1", state: "created", workspaceId: "w1" }] } }))!.targets[0]!.key, "w1");
   assert.equal(await actOf("decide_issue", { repo: "acme/app", number: 34, decision: "completed", undo: true }), null);
   assert.equal((await actOf("decide_issue", { repo: "acme/app", number: 34, decision: "duplicate", duplicateOf: 30 }))!.of, 30);
+});
+
+test("a review's kind is in the act, and comments that wait on GitHub are told", async () => {
+  const plan = (more: object) => ({ "follow.pr-review-plan": { refused: null, body: "", threads: [], onGithub: 0, ...more } });
+  const verb = async (event: string) => (await actOf("pr_review", { key: "acme/app#12", op: "submit", event }, plan({ event, body: "Rename this." })))!.verb;
+  assert.deepEqual([await verb("comment"), await verb("request_changes"), await verb("approve")], ["review", "request-changes", "approve"]);
+  assert.match((await actOf("pr_review", { key: "acme/app#12", op: "submit", event: "comment" }, plan({ event: "comment", onGithub: 3 })))!.unseen!, /3 comments/);
+  assert.equal((await actOf("pr_review", { key: "acme/app#12", op: "submit", event: "approve" }, plan({ event: "approve" })))!.unseen, undefined);
+  assert.equal((await actOf("pr_reply", { key: "acme/app#12", thread: "T9", body: "Fixed." }, { "follow.pr-thread-plan": { where: "src/app.ts, line 4", refused: null } }))!.where, "src/app.ts, line 4");
 });

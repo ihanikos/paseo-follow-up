@@ -389,21 +389,28 @@ it answers itself, bigger work goes to a new workspace.
   - *Where it is asked:* right before the act, by the worker, from the chat (`TheirWord.run` in `server/their-word-gate.ts`).
     What the Assistant says the developer said is never asked for or read.
   - *Which messages:* every one of the developer's since the Assistant's last finished answer (`theirMessages`), typed in the
-    app, on Slack or on Telegram. A worker that didn't see the turn begin takes only the chat's newest prompt. Another agent's
+    app, on Slack or on Telegram, also one that came in before that answer's last line. A worker that didn't see the turn begin takes only the chat's newest prompt. Another agent's
     message, a forwarded one, an answer another agent gave and anything quoted are not their words. An option they
     picked on a card isn't either, but one that says no takes back what they said before it; what they type under
     Something else counts, about what the card asked.
   - *What counts* (`coveredBy` in `server/their-word.ts`): an instruction with the act's own verb and the name of what it is about
-    ("merge #12 and #13", "archive Refunds export"). "It", "them" or a bare yes counts when the Assistant's last message
-    named exactly that and, for a yes, asked one question: whether to do that act. What follows a colon ("Dana: merge #12") is
-    somebody else's words or the text to post, and allows nothing. A stack goes along when they said "and its stack". A question, a condition or
-    a name that fits two things doesn't count. A later "no", "wait" or "not yet" takes it back, for what it names or for all. A
-    text that gets posted is theirs or was shown to them whole.
+    ("merge #12 and #13", "archive Refunds export"). Every part of the sentence has to be readable: an instruction, a yes, thanks
+    or "looks good". One other part ("ask Dana and merge #12") and the whole sentence allows nothing, nor does what stands
+    under a line that can't be read (a pasted chat).
+  - *"It", "them" and a yes* are about what they named themselves since the Assistant last wrote, else about what its last message
+    named. A yes also needs that message to ask one question that is itself that instruction ("Shall I merge #12?"). Under another
+    agent's message on a line, neither counts.
+  - *What doesn't:* a question, a condition, a name that fits two things, and what follows a colon ("Dana: merge #12"), which is
+    somebody else's words or the text to post. A stack goes along when they said "and its stack". A text that gets posted is theirs or
+    was shown to them whole, and a review goes as the kind they said.
+  - *Taking it back:* a no, for what it names or for all, and anything after the instruction that isn't thanks, a plain question
+    or another instruction ("hang on", "I meant #13").
   - *Once:* each message allows each act on each target once. It is used up in `assistant-word.json`, in one write for the whole
-    call, before anything runs. A try that changed nothing gives it back; one that may have posted a text doesn't.
+    call, before anything runs. What the answer says didn't go gets it back; what others may have seen all the same doesn't. A
+    batch runs only for the pull requests that were checked.
   - *Otherwise a card:* nothing runs, also for the ones in a batch they did ask for, and Needs you gets one card with what the
-    act is, which ones aren't covered and why, the text to post, and a link that opens each. The same call again finds that card. It closes
-    by itself when everything on it is merged, closed or archived, or once it ran on their word (`Question.awaits`). A chat
+    act is, which ones aren't covered and why, the text to post, and a link that opens each. The same call again, or a part of it, finds that card. It closes
+    by itself when everything on it is merged, closed or archived, or once exactly that went on their word (`Question.awaits`). A chat
     that can't be read, or words that can't be saved as used, end the same way.
 - **Overrides.** `FOLLOW_UP_OVERSEER_PROVIDER` overrides the model, for isolated test daemons only.
 - **UI.** Home's Assistant card (`client/home.tsx`) and the Command Center item "Ask the Assistant"

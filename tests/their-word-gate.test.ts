@@ -187,7 +187,7 @@ test("the tools: the Assistant's merge waits for their word, another agent's run
     store: { snapshot: async () => state, mutate: async () => undefined },
     prActions: { prepare: async (_w: string, key: string) => ({ id: "p1", target: key, prs: [{ key, title: "Refunds", blockers: [] }], blockers: [], expiresAt: new Date(NOW + 60_000).toISOString() }), confirm: async () => { merged.push("acme/app#12"); return { state: "submitted", result: "Merged." }; } },
     inbox: { noteAction: async () => undefined }, engine: {}, now: () => NOW,
-    theirWord: { applies: async (c: string) => f.gate().applies(c), run: (c: string, a: Act, work: () => Promise<unknown>) => f.gate().run(c, a, work), workspace: async (id: string) => ({ title: id, url: null }) },
+    theirWord: { applies: async (c: string) => f.gate().applies(c), run: (c: string, a: Act, work: (saw: (answer: unknown) => void) => Promise<unknown>) => f.gate().run(c, a, work), workspace: async (id: string) => ({ title: id, url: null }) },
   } as unknown as AgentActionDeps);
   const call = async (caller: string) => { const plan = await actions.run(caller, "merge", { pr: "acme/app#12" }) as { planId: string }; return await actions.run(caller, "merge", { confirm: true, planId: plan.planId }) as { ran?: boolean; card?: string }; };
   f.w.chat = [{ user: "is #12 green?" }];
@@ -226,4 +226,103 @@ test("a report: the Assistant's confirm is a card with the text and a link that 
   f.w.chat = [{ assistant: `Shall I file this?\n\n\`\`\`\n${BODY}\n\`\`\`` }, { user: "yes" }].map((l, i) => i ? l : { ...l, turn: "t1" });
   await reporter.run(ME, confirm);
   assert.deepEqual(filed, ["a-7 p1", `${ME} p1`]);
+});
+
+const reply = (text: string): Act => ({ verb: "reply", targets: [pr(12)], texts: [text] });
+const refunds: Act = { verb: "archive", targets: [{ kind: "workspace", key: "w1", name: "Refunds export" }] };
+
+test("only what the answer says went is done: anything else keeps its card and its words", async t => {
+  for (const outcome of ["blocked", "skipped", "failed"]) {
+    const f = await world(t);
+    f.deps.known = async () => ({ workspaces: [{ key: "w1", title: "Refunds export" }], prs: [] as string[] }) as never; f.restart();
+    f.w.chat = [{ user: "what's left?" }]; await f.run(refunds);
+    f.w.chat.push({ user: "archive Refunds export" });
+    await f.run(refunds, async () => ({ outcomes: [{ workspaceId: "w1", title: "Refunds export", outcome, line: "Uncommitted changes." }], line: "" }));
+    assert.equal((await f.cards()).filter(isOpen).length, 1, outcome);
+    await f.run(refunds, async () => ({ outcomes: [{ workspaceId: "w1", title: "Refunds export", outcome: "archived", line: null }], line: "" }));
+    assert.deepEqual((await f.cards()).filter(isOpen), [], `${outcome}, and then archived`);
+  }
+});
+
+test("the answer is read before it is shortened for the Assistant", async t => {
+  const f = await world(t);
+  f.w.chat = [{ user: "how is it?" }]; await f.run(merge(13));
+  f.w.chat.push({ user: "merge #12, #13 and #14" });
+  const results = [12, 13, 14].map(n => ({ key: `acme/app#${n}`, state: n === 13 ? "failed" : "submitted", result: "" }));
+  await f.gate().run(ME, merge(12, 13, 14), async saw => { saw({ results }); return { done: true, changed: [] }; });
+  assert.equal((await f.cards()).filter(isOpen).length, 1);
+  await f.run(merge(13));
+  assert.deepEqual(f.w.ran, ["acme/app#13"], "its words still count");
+});
+
+test("a pull request the answer leaves out didn't go, and one nobody can tell of keeps its card and not its words", async t => {
+  const f = await world(t);
+  f.w.chat = [{ user: "how is it?" }]; await f.run(merge(12)); await f.run(merge(13));
+  f.w.chat.push({ user: "merge #12 and #13" });
+  await f.run(merge(12, 13), async () => ({ results: [{ key: "acme/app#13", state: "uncertain", result: "No answer." }], refused: [{ key: "acme/app#12", why: "Draft" }] }));
+  assert.equal((await f.cards()).filter(isOpen).length, 2);
+  assert.match((await f.run(merge(13))).why!, /You said it once/);
+  assert.deepEqual(await f.run(merge(12)), { state: "submitted" });
+});
+
+test("a card closes only for its own text", async t => {
+  const f = await world(t);
+  f.w.chat = [{ user: "tell them" }]; await f.run(reply("Please add a test."));
+  f.w.chat.push({ user: "reply on #12: Thanks!" }); await f.run(reply("Thanks!"));
+  assert.deepEqual((await f.cards()).map(q => isOpen(q)), [true]);
+  f.w.chat.push({ user: "reply on #12: Please add a test." }); await f.run(reply("Please add a test."));
+  assert.deepEqual((await f.cards()).map(q => isOpen(q)), [false]);
+});
+
+test("a part of what an open card holds is on that card already", async t => {
+  const f = await world(t);
+  f.w.chat = [{ user: "how is it?" }];
+  const all = await f.run(merge(12, 13));
+  assert.equal((await f.run(merge(12))).card, all.card);
+  assert.equal((await f.cards()).filter(isOpen).length, 1);
+});
+
+test("an approval whose answer never came isn't sent again on the same word", async t => {
+  const f = await world(t), approve: Act = { verb: "approve", targets: [pr(12)] };
+  f.w.chat = [{ user: "approve #12" }];
+  await assert.rejects(f.run(approve, async () => { throw new Error("GitHub gave no answer."); }));
+  assert.equal((await f.run(approve)).ran, false);
+});
+
+test("what they wrote in this turn counts, also when it came in before the last answer ended", async t => {
+  const f = await world(t);
+  f.w.chat = [{ user: "how is #13?", turn: "t1" }, { user: "merge #12", turn: "t2" }, { assistant: "#13 is green.", turn: "t1" }, { tool: true, turn: "t2" }];
+  assert.deepEqual(await f.run(merge(12)), { state: "submitted" });
+  f.w.chat[1]!.turn = "t1"; f.w.chat[1]!.id = "older";
+  assert.equal((await f.run(merge(12))).ran, false);
+});
+
+test("a turn that began without an id leaves the last one's: what that answered doesn't count again", async t => {
+  const f = await world(t);
+  f.w.turn = { id: "t1", at: NOW - 60_000 + 2 };
+  f.w.chat = [{ assistant: "Hi.", turn: "t0" }, { user: "merge #12", turn: "t1" }, { assistant: "It has a conflict, so I left it.", turn: "t1" }, { user: "what's new?", turn: "t2" }, { tool: true, turn: "t2" }];
+  assert.equal((await f.run(merge(12))).ran, false);
+});
+
+test("under another agent's message, a yes and an it are about that", async t => {
+  const f = await world(t), thread = (text: string) => ({ id: "1700000000.000100", words: "Payments", posts: [{ label: "Payments", agentId: "a-7", workspace: "w7", text, told: false }] });
+  const slack = (item: object) => channelInput({ channel: "slack", name: "", items: [{ kind: "text", text: "", at: NOW, ...item } as never] });
+  const green = { assistant: "acme/app#12 is green. Shall I merge it?", turn: "t1" };
+  for (const [text, post] of [["merge it", "#13 is green."], ["yes", "Shall I merge #13?"]] as const) { f.w.chat = [green, { user: slack({ text, thread: thread(post) }), id: text }]; assert.equal((await f.run(merge(12))).ran, false, text); }
+  f.w.chat = [green, { user: channelInput({ channel: "telegram", name: "", items: [{ kind: "text", text: "yes", at: NOW, thread: { id: null, words: "Shall I merge #13?", posts: [] } } as never] }), id: "tg" }];
+  assert.equal((await f.run(merge(12))).ran, false, "an older message they quote");
+  f.w.chat = [green, { user: slack({ text: "merge #12", thread: thread("#13 is green.") }), id: "named" }];
+  assert.deepEqual(await f.run(merge(12)), { state: "submitted" });
+  f.w.chat = [green, { user: slack({ text: "yes", thread: { id: "1700000000.000200", words: "what's up", posts: [] } }), id: "own" }];
+  assert.deepEqual(await f.run(merge(12)), { state: "submitted" }, "their own thread");
+});
+
+test("a card says where a reply goes, and what goes along unseen", async t => {
+  const f = await world(t);
+  f.w.chat = [{ user: "tell them" }];
+  await f.run({ ...reply("Fixed."), where: "src/app.ts, line 4" });
+  await f.run({ verb: "review", targets: [pr(13)], unseen: "3 comments that wait on GitHub go along, and they aren't shown here." });
+  const [one, two] = await f.cards();
+  assert.match(one!.question, /src\/app\.ts, line 4/);
+  assert.match(two!.question, /3 comments that wait on GitHub go along/);
 });

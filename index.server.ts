@@ -173,6 +173,7 @@ import { RepliedOpen, stillOpenAfterReply } from "./server/replied-open";
 import { turnIdOf, ourSendCanceled } from "./shared/status";
 import { answerStillNeeded, reopenTask, updateObligation, waiveTask } from "./server/obligations";
 import { LandedCloses, releaseReader } from "./server/landed-closes";
+import { readFailedEmpty, type PrInboxView } from "./shared/pr-inbox";
 import { TheirWord } from "./server/their-word-gate";
 import { askPrReader, OutdatedAsks } from "./server/outdated-asks";
 import { FinishGitReader, restoreMcpConfig } from "./server/finish-git";
@@ -3164,7 +3165,7 @@ export default function contribute(host: PluginServerContext) {
   handle(rpc.prSectionsRpc, async () => (await prInbox()).sections());
   handle(rpc.setPrSectionsRpc, async input => (await prInbox()).setSections(input));
   handle(rpc.prBatchPlanRpc, async ({ action, keys, reviewers, by }) => { await requireReady(); return (await prInbox()).plan(action, keys, reviewers, by); });
-  handle(rpc.prBatchRpc, async ({ action, keys, reviewers, card, ack, by }) => {
+  handle(rpc.prBatchRpc, async ({ action, keys, reviewers, card, ack, by, only }) => {
     await requireReady();
     // A press on one of the Assistant's cards: kept for its next turn with GitHub's answers (docs/assistant-cards.md).
     // Queued (ack), it is recorded once its writes ran, so the line never says "running"; refused PRs go with it.
@@ -3172,7 +3173,7 @@ export default function contribute(host: PluginServerContext) {
       if (card && overseer) void overseer.recordCardClick({ card, at: new Date().toISOString(), action, keys, ...(reviewers?.length ? { reviewers } : {}), results: [...results.map(r => ({ key: r.key, state: r.state, result: r.result })), ...refused.map(r => ({ key: r.key, state: "refused", result: r.why }))] }).catch(() => undefined);
     };
     let refused: { key: string; why: string }[] = [];
-    const out = await (await prInbox()).batch(action, keys, reviewers, { ack, ...(by ? { by } : {}), ...(ack && card ? { onSettled: results => record(results, refused) } : {}) });
+    const out = await (await prInbox()).batch(action, keys, reviewers, { ack, ...(by ? { by } : {}), ...(only ? { only } : {}), ...(ack && card ? { onSettled: results => record(results, refused) } : {}) });
     refused = out.refused;
     if (!ack) record(out.results, out.refused);
     else if (!out.results.length) record([], out.refused);
@@ -4424,10 +4425,12 @@ export default function contribute(host: PluginServerContext) {
     read: async (agentId, limit) => (await api!.agents.ref(agentId).timeline.refetch({ direction: "tail", limit, projection: "canonical" })).entries,
     turn: id => turnsSeen.open(id) ? { id: startedTurns.get(id) ?? null, at: turnStartedAt.get(id) ?? null } : null,
     known: async () => {
-      const [state, rows, page] = await Promise.all([store.snapshot(), gateway.directory.read(), rpcBridge.call("follow.pr-inbox", {}).catch(() => null) as Promise<{ prs?: { repo: string; number: number }[] } | null>]);
+      const [state, rows, page] = await Promise.all([store.snapshot(), gateway.directory.read(), rpcBridge.call("follow.pr-inbox", {}).catch(() => null) as Promise<PrInboxView | null>]);
       return {
         workspaces: [...rows.workspaces.map(w => ({ key: w.id, title: (w as { title?: string | null }).title || w.name || "" })), ...fleet.hostRows().flatMap(h => h.rows.map(r => ({ key: `${h.hostId}:${r.workspaceId}`, title: r.title })))],
         prs: [...new Set([...state.workspaces.flatMap(w => w.prs.map(p => p.key)), ...(page?.prs ?? []).map(p => prKeyOf(p.repo, p.number))])],
+        // Not read, or not yet: another repository can have the same number.
+        ...(!page || readFailedEmpty(page) || (page.at === null && page.reading) ? { partial: true } : {}),
       };
     },
     holder: async agentId => (await assistantHolder(await wordAgent(agentId), currentAssistant, store))!,
