@@ -1198,7 +1198,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   `sortRows(…, blocks)`; ties fall to that PR's key, never the order the read came in). Off, Updated and Waiting
   longest already keep a stack whole the same way, and Title and Changes sort row by row. A block of two or more rows
   opens with one quiet line (`StackCaption`): the rail starts there and runs down through the block, the line names the
-  stack (`stackLabel` in `shared/stack-name.ts`, below; the same name in the place's hover, `pr_inbox`'s `stackName` and the
+  stack (`nameStacks` in `shared/stack-name.ts`, below: the worker names it once and every PR of it carries `stackLabel`; the same name in the place's hover, `pr_inbox`'s `stackName` and the
   pane's Stack header), says where the stack's other PRs sit when some are in another section ("+1 in Returned to
   you", hover "#12 in Returned to you", `stackElsewhere`, `elsewhereCue`) and offers Copy stack. A stack with one PR
   in a section is a plain row with its place. The row's own Merge N still merges the ready run from the base. Every

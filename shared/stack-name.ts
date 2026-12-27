@@ -6,12 +6,12 @@
  * its branches by issue has stacks whose branches share nothing but "acme-120-", and cutting the digits off that left
  * "acme". So a key is taken out whole, and what is left names the stack only when it is words.
  */
-import { refOf } from "./forge";
-import type { InboxPr } from "./pr-inbox";
+import { REF_SOURCE, refOf } from "./forge";
+import { prKey, stacksOf, type InboxPr } from "./pr-inbox";
 
 /** What an issue key is alone, with any separator or none: "acme-120", "ACME_120", "acme120". Never "v2" or "Phase 2". */
 const BARE_KEY = /^[\p{L}][\p{L}\p{N}]{0,9}(?:[-_/.#]\d+|\d{2,})$/u;
-const KEY = "[\\p{L}][\\p{L}\\p{N}]{0,9}[-_#]\\d+|#\\d+";
+const KEY = `[\\p{L}][\\p{L}\\p{N}]{0,9}[-_#]\\d+|${REF_SOURCE}`;
 /** The same at the start of a title: "ACME-120: ...", "[ACME-120] ...", "acme_120 - ...", "ACME-120, ACME-121: ...", "#412: ...". */
 const LEADING_KEY = new RegExp(`^[[(]?(${KEY})[\\])]?(?:\\s*[:,/&+|\\u2013\\u2014-]\\s*|\\s+|$)`, "u");
 /** A key in brackets further on: "feat(ACME-120): ...", "Smoke test (ACME-120)". */
@@ -35,7 +35,7 @@ const isNumber = (s: string | undefined) => !!s && /^\d+$/.test(s);
  * The stack's name: what all its PRs have in common, first the issue key ("ACME-120: ..."), then a name: its agent's,
  * else the words its titles share, else its issue's title, else its branches' shared words, else the bottom open PR's title.
  */
-export function stackLabel(prs: readonly InboxPr[]): string {
+export function nameOfStack(prs: readonly InboxPr[]): string {
   const open = prs.filter(p => p.state === "OPEN");
   const live = open.length ? open : prs;
   const keys = sharedKeys(prs);
@@ -44,6 +44,15 @@ export function stackLabel(prs: readonly InboxPr[]): string {
   const titles = live.map(p => plainTitle(p.title));
   const name = sharedName(prs) ?? issueOf(live)?.title ?? sharedPrefix(prs.map(p => p.headRef)) ?? sharedPhrase(titles) ?? titles.find(Boolean) ?? "";
   return withKeys(keys, name) || (live[0] ? refOf(live[0].repo, live[0].number) : "");
+}
+/** The page's rows, each PR of a stack with its stack's name. Worked out here once, by the worker: the page only shows it. */
+export function nameStacks(prs: readonly InboxPr[]): InboxPr[] {
+  const stacks = stacksOf(prs); const names = new Map<string, string>();
+  return prs.map(p => {
+    const s = stacks.get(prKey(p)); if (!s || s.prs.length < 2) return p;
+    if (!names.has(s.id)) names.set(s.id, nameOfStack(s.prs));
+    return { ...p, stackLabel: names.get(s.id)! };
+  });
 }
 const issueOf = (prs: readonly InboxPr[]) => { const issue = prs[0]?.issue; return issue && prs.every(p => p.issue?.key === issue.key) ? issue : undefined; };
 /** The words every title of the stack starts with, when they are a name by themselves: nothing is left to word. */

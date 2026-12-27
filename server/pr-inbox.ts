@@ -36,6 +36,7 @@ import { changedRanges, highlightPatch } from "../shared/highlight";
 import { REVIEW_STATE, type PendingReview, type ReviewEvent } from "../shared/pr-review";
 import { lastAsked as askedNow, mergeAsked, repoKey, reviewerConfig } from "../shared/reviewers";
 import { keysFromBranch } from "../shared/about";
+import { nameStacks } from "../shared/stack-name";
 import { ownAsked, type LastAsked } from "../shared/reviewer-preset";
 
 /**
@@ -646,7 +647,7 @@ export class PrInbox {
     this.persisting = this.persist(this.cache).catch(() => undefined);
     return this.cache;
   }
-  /** The issue each PR's branch names, with its title when a workspace links it (linked.json, a file read): what a stack of one issue is called (`stackLabel`). */
+  /** The issue each PR's branch names, with its title when a workspace links it (linked.json, a file read): what a stack of one issue is called (`nameOfStack`). */
   private async issuesOf(prs: readonly InboxPr[]): Promise<void> {
     const file = await this.d.linkedFile?.().catch(() => null) ?? null;
     const titles = new Map(Object.values(file?.workspaces ?? {}).flatMap(w => w.items.flatMap(i => i.kind === "linear" && i.title?.trim() ? [[i.key, i.title.trim()] as const] : [])));
@@ -799,7 +800,7 @@ export class PrInbox {
     // Nothing waits past here: the outcomes and the reply's place in the order are one moment's. Except when a newer
     // search landed meanwhile: this reply keeps the place it started at, so one built on that search is never dropped for it.
     const turn = c && this.cache?.ask !== c.ask ? started : ++this.replies;
-    return { ...v, prs, outcomes: Object.fromEntries(this.outcomes), turn: { [this.boot]: turn }, ...whom, ...Object.keys(reviews).length ? { reviews } : {} };
+    return { ...v, prs: nameStacks(prs), outcomes: Object.fromEntries(this.outcomes), turn: { [this.boot]: turn }, ...whom, ...Object.keys(reviews).length ? { reviews } : {} };
   }
   private learnMerged(prs: readonly InboxPr[]) { for (const p of prs) if (p.state === "MERGED") this.merged.set(mergedKey(prKeyOf(p.repo, p.number)), p.mergedAt ?? this.now()); }
   private keepMerged(prs: InboxPr[], also?: ReadonlyMap<string, number>): InboxPr[] {

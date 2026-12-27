@@ -1,7 +1,7 @@
 1003. **A stack reads as one, grouped or not** (`prs-group-by-stack`). On the Pull requests page every row of a stack
    shows it: a stack sits head first in its section, each of its rows joins the stacked rows beside it on a rail
    (`railLinks`, `shared/pr-stacks.ts`), and its place ("2/3") names its stack and neighbours on hover (`stackTip`). A
-   stack has one name everywhere (`stackLabel`, `shared/stack-name.ts`; the line over its block, the hover, the pane's
+   stack has one name everywhere (`stackLabel` on its rows, from the worker's `nameStacks`, `shared/stack-name.ts`; the line over its block, the hover, the pane's
    Stack header, `pr_inbox`'s `stackName`): what all its PRs share in
    their titles, the issue key first ("ACME-120: Orchard map"), on every kind of name and never twice; then the name its
    agent registered, else the words its titles share, else its issue's title, else the words its branches share, else its

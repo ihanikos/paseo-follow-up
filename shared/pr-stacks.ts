@@ -14,8 +14,7 @@
  */
 import { refOf } from "./forge";
 import { english, type Tr } from "./i18n";
-import { stackLabel } from "./stack-name";
-import { SECTION_IDS, prKey, sortRows, type Inbox, type InboxPr, type Row, type Section } from "./pr-inbox";
+import { SECTION_IDS, prKey, sortRows, stackLabel, type Inbox, type InboxPr, type Row, type Section } from "./pr-inbox";
 
 /** The `prs_group` view choice's value that joins each stack's PRs inside their sections (absent: the flat list). */
 export const GROUP_STACK = "stack";

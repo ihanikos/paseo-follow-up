@@ -21,7 +21,6 @@ import { NO_PRESET, lastAskedSchema, presetWords, reviewerPreset, type LastAsked
 import { filterItems } from "./search";
 import { blockedByDesign, hasLabel, inQueue, labelQueue, lineMoves, otherWords, queueButton, queueStuck, queueCheckSchema, queueEntrySchema, queueEventSchema, queueState, queueWords, removeButton, repoQueueSchema, statusOnly, type QueueState } from "./merge-queue";
 import { lazySchema } from "./lazy-schema";
-import { stackLabel } from "./stack-name";
 import { dateText } from "./kept-intl";
 
 /** The page's name before any read, and in Settings (the feature's own name; the settings index reads static labels). */
@@ -89,7 +88,9 @@ export const inboxPrSchema = lazySchema(() => z.object({
   host: z.string().optional(),
   /** The stack name its agent registered (register_pr's `stack`): the stack's name on the page (invariant 1003). */
   stackName: z.string().max(120).optional(),
-  /** The issue its branch names and that issue's title, when a workspace links it: a stack of one issue takes that title (`stackLabel`). */
+  /** Its stack's one name, worked out by the worker over the whole stack (`nameStacks`, shared/stack-name.ts); absent off a stack. */
+  stackLabel: z.string().optional(),
+  /** The issue its branch names and that issue's title, when a workspace links it: a stack of one issue takes that title (`nameOfStack`). */
   issue: z.object({ key: z.string(), title: z.string().max(200) }).optional(),
   /**
    * Its workspace has a repair queued about it (invariant 397): how many of the queued message's repairs are about this
@@ -388,6 +389,9 @@ export function stacksOf(prs: readonly InboxPr[]): Map<string, Stack> {
   for (const s of out.values()) for (const p of s.prs) byPr.set(prKey(p), s);
   return byPr;
 }
+
+/** A stack's name as the worker sent it; from a worker that sent none, its lowest PR's title. */
+export const stackLabel = (prs: readonly InboxPr[]): string => prs.find(p => p.stackLabel)?.stackLabel ?? prs[0]?.title ?? "";
 
 /** The developer's PR has a change request they haven't answered yet (invariant 383). */
 export const changesAsk = (p: Pick<InboxPr, "decision" | "answered">) => p.decision === "changes" && !p.answered;
