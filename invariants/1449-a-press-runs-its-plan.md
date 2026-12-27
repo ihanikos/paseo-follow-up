@@ -1,0 +1,12 @@
+1449. **One press on the Assistant's card is the approval** (`a-press-runs-its-plan`). An option of its card can hold a start
+   the worker planned (`server/held-plans.ts`). The developer's own press on that option records the answer and the due
+   start in one write, and the start runs once under the plan's own id, whatever presses it again: two devices, Slack
+   and the app together, a restart in the middle. A start that was cut off or failed is told as not started, on a new
+   card, never lost silently. The option's words and everything the new agent is told come from the plan the worker
+   holds, never from the Assistant's text; if the start would do something else by now, nothing runs and a new card with
+   a new plan says why. Only the developer's press counts: another agent's answer, `record_answer`, a quoted answer or a
+   brief's copy starts nothing, and none of them approves another start. A press with a note or a picture runs nothing by
+   itself, whatever it says: it approves exactly that plan, which the Assistant starts after reading it. One plan, one
+   card, one option, one use; a card that is replaced, withdrawn, removed or archived takes its plans with it, and one
+   that opens again gets new ids. 2026-12-27, the developer: "why do we still need me writing stuff?" Guarded by
+   `tests/one-press-runs-its-plan.test.ts` and `tests/one-press-one-start.test.ts`.

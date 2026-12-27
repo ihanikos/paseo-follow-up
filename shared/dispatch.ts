@@ -109,12 +109,13 @@ export const alsoLine = (also: readonly string[] | undefined, actionId?: string 
   ? `This workspace also covers ${andList(also)}. Read ${also.length > 1 ? "each of them" : "it"} yourself the same way${actionId === HANDOFF_ACTION ? "" : ", and name every issue in the PR"}.` : "";
 /**
  * What the Assistant adds to an issue it starts (invariant 105), for the new agent: headed as its words and quoted line
- * by line, so nothing in it reads as the developer's or as Follow-up's own. Empty when it only names the issues.
+ * by line, so nothing in it reads as the developer's or as Follow-up's own. It is free text, so it can name an issue
+ * nobody approved: the heading says which issues are the work. Empty when it only names those.
  */
 export function briefLines(task: string | null | undefined, keys: readonly string[]): string {
   const text = task?.trim() ?? "";
   const rest = keys.reduce((s, k) => s.replace(new RegExp(`(?<![\\w-])${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "gi"), ""), text);
-  return /[\p{L}\p{N}]/u.test(rest) ? `From the Assistant, not the developer's words (what the issue doesn't say):\n${text.split(/\r\n?|[\n\u2028\u2029]/).map(l => `> ${l}`.trimEnd()).join("\n")}` : "";
+  return /[\p{L}\p{N}]/u.test(rest) ? `From the Assistant, not the developer's words. The work is ${andList(keys)} only; any other issue it names is background:\n${text.split(/\r\n?|[\n\u2028\u2029]/).map(l => `> ${l}`.trimEnd()).join("\n")}` : "";
 }
 
 /** The built-in set, in order. The first visible one is Enter, the second Option+Enter. Nothing here names a team, repo or person. */
