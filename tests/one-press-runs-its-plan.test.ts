@@ -1075,3 +1075,24 @@ test("the closing reason says that the developer cancelled only when every start
   assert.equal(card.closed, null);
   assert.equal(card.options[0]!.label, "Start 1 workspace in acme/app: ACME-14");
 });
+
+test("a corrected card says of each start only what its own plan says", async t => {
+  const long = `Move the old page.\n${"Keep the old totals. ".repeat(30)}`, question = "Start ACME-12 with this text?";
+  for (const [one, two] of [["Start with the parser.", undefined], ["Start with the parser.", long], ["Start with the parser.", "Start with the footer."], [undefined, "Start with the parser."]]) {
+    const f = await heldFixture(t), after = { label: "Skip" };
+    const ask = async (task: string | undefined, text: string, skip: typeof after & { consequence?: string }) => f.question(await f.card(question, [{ label: "Yes", approves: [(await f.plan({ linear_keys: ["ACME-12"], project: "acme/app", ...(task ? { task } : {}) })).askPlanId!] }, skip], { text }));
+    await ask(one, "First draft.", { ...after, consequence: "It stays on the list." });
+    const fresh = await heldFixture(t), alone = await fresh.question(await fresh.card(question, [{ label: "Yes", approves: [(await fresh.plan({ linear_keys: ["ACME-12"], project: "acme/app", ...(two ? { task: two } : {}) })).askPlanId!] }, after]));
+    const q = await ask(two, "Second draft.", after);
+    assert.equal(q.text, "Second draft.");
+    assert.deepEqual(q.options[0], alone.options[0], "as on a card that corrects nothing");
+    assert.equal(q.options[1]!.consequence, "It stays on the list.", "the Assistant's own words come along");
+  }
+});
+
+test("an option that no longer starts anything doesn't say what the start was told", async t => {
+  const f = await heldFixture(t), question = "Start ACME-12 with this text?";
+  const first = await f.question(await f.card(question, [{ label: "Yes", approves: [(await f.plan({ linear_keys: ["ACME-12"], project: "acme/app", task: "Start with the parser." })).askPlanId!] }, SKIP], { text: "First draft." }));
+  const q = await f.question(await f.card(question, [{ label: first.options[0]!.label }, SKIP], { text: "Second draft." }));
+  assert.equal(q.plans, undefined); assert.equal(q.options[0]!.consequence, undefined);
+});
