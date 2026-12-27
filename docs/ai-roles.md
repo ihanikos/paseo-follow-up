@@ -366,7 +366,8 @@ it answers itself, bigger work goes to a new workspace.
       ACME-12") ends it. A note that names an issue they didn't pick ("after ACME-14 is merged", "ACME-14 instead")
       isn't clear, so the pick doesn't count. It approves the other issue only when it asks for its start in words
       the gate takes in chat ("start ACME-14 instead").
-    - *What ends it:* a plain refusal ("not now", "let's not", "park it"), typed words that name the issue and don't ask for
+    - *What ends it:* a plain refusal in any clause ("not now", "let's not", "thanks, but no"; one about another issue, "don't
+      start ACME-14", is that issue's), typed words that name the issue and don't ask for
       its start, or a card that offered the same start where they picked something else or that they dismissed
       (`saysNo`, `noSince`, read from the questions' record). In one message, a no wins over a yes. An answer about a
       detail of the issue ends nothing. The refusal quotes what ended it (`endedLine`).
@@ -380,11 +381,14 @@ it answers itself, bigger work goes to a new workspace.
       older host's error nobody knows: the press stays used, and the Assistant is told to look on that host before it
       asks again. The limit: once that host has recorded the start, a failure there is shown there and isn't reported here.
     - A start that failed gives the press back, and the notice says "still counts" only when the next dry run would accept it (`stillCounts`).
-    - The new agent gets that answer's note. A plan approved with a note ends the same way, in the dry run and the
+    - The new agent gets the note of every press the start stands on, once each, in the order they were written (`notesFor`),
+      looked up by the key the gate asks about (a GitHub issue's too). What the developer said last goes along only when
+      it asks for that issue by name, or for work that no press approves. A plan approved with a note ends the same way, in the dry run and the
       confirm alike (`approvalEnded`), and once more right before its start is recorded (`HeldPlans.stands`): one taken
       back while it was checked starts nothing, and no new card asks for it. When the chat can't be read there, nobody
       can tell, so nothing starts and the usual card comes back. One start_workspace call reads the chat once
-      (`Overseer.once`), and the claim reads it anew, so a "not now" in between counts.
+      (`Overseer.once`), their last message and their earlier presses off the same read (`chatNow`), and the claim reads
+      it anew, so a "not now" in between counts.
   - A card that is replaced, withdrawn or removed takes its plans with it (Undo gives them new ids), and a start the
     developer asked for in chat closes the card that offered it.
 - **What it can't do:** merge, archive or post anywhere.

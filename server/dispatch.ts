@@ -153,7 +153,7 @@ export const checked = <T>(check: Promise<T>, ms: number): Promise<T> => withDea
 const withAgent = (action: DispatchAction, pick: ActionAgent | null | undefined): DispatchAction => pick ? { ...action, agent: pick } : action;
 
 /** The source's key of either kind (a Linear key, or a GitHub issue's or PR's owner/repo#N, invariant 417) with a start's other issues. */
-const askedKeys = (source: DispatchSource, also: readonly string[]): string | readonly string[] | null => {
+export const askedKeys = (source: DispatchSource, also: readonly string[]): string | readonly string[] | null => {
   const ref = source.kind === "text" ? null : source.key ?? null;
   return also.length ? [...ref ? [ref] : [], ...also] : ref;
 };

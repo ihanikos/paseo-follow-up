@@ -469,7 +469,7 @@ function offersWorkspace(proposal: string): boolean {
   return asksForNewWorkspace(c) || DOES_THIS_THERE.test(c);
 }
 /** "No", "never mind", "hold off": takes back an earlier request, so nothing older than it counts. */
-const TAKES_BACK = /^(?:no\b(?! (?:need to ask|problem|rush))|nope|nah|never ?mind|cancel|stop|wait|hold (?:off|on)|don'?t|do not|not (?:yet|now)|forget (?:it|that))/;
+const TAKES_BACK = /^(?:no\b(?! (?:need to ask|problem|rush|notes))|nope|nah|never ?mind|cancel|stop|wait|hold (?:off|on)|don'?t|do not|not (?:yet|now)|forget (?:it|that))/;
 
 /**
  * The message in which the developer asked an ordinary agent for a new workspace (any-agent-starts-a-workspace), or
@@ -632,15 +632,20 @@ export function asksForWork(message: string | null | undefined): boolean {
 
 /** Plain refusals that name no issue, at the start of any clause (a-press-is-remembered). Kept to these: anything vaguer names the issue, or it isn't one. */
 const PLAIN_NO = /^(?:(?:ok(?:ay)?|actually|hmm+|oh|and|please|thanks|sorry)\b[\s,]*)*(?:on second thoughts?,? (?:no\b|not\b|let'?s not\b)|let'?s not\b|park (?:it|this|that)\b|(?:i(?:'?ve| have)? )?changed my mind\b|i'?ll do (?:it|this|that) myself\b|skip (?:it|this|that)(?:$|,| for now\b| please\b))/;
-/** Whether what they typed puts this start off or says no to it: a plain refusal, or words that name its issue and don't ask for its start. */
+/** What a plain no can come after, in its own clause: "thanks, no". */
+const BEFORE_NO = /^(?:(?:ok(?:ay)?|actually|hmm+|oh|and|but|please|thanks|sorry)\b[\s,]*)+/;
+/** Whether what they typed puts this start off or says no to it: a plain refusal in any clause ("thanks, but no"; one about a named issue is that issue's), or words that name its issue and don't ask for its start. */
 function takesBack(typed: string, key: string | null, teams?: Teams): boolean {
   const message = typed.replace(/\u2019/g, "'"), parts = clauses(message);
-  if (putOff(message) || parts.some(c => PLAIN_NO.test(c)) || TAKES_BACK.test((parts[0] ?? "").replace(/^(?:ok(?:ay)?|actually|hmm+|oh|and|but|please)\b[\s,]*/, ""))) return true;
+  if (putOff(message) || parts.some(c => PLAIN_NO.test(c))) return true;
+  if (parts.map(c => c.replace(BEFORE_NO, "")).some((c, i) => TAKES_BACK.test(c) && (!i || !anyKey(c.split(",")[0]!, teams)))) return true;
   return !!key && names(message, startKeyOf(key), teams);
 }
+const typedKeys = (typed: string, teams?: Teams) => [...startKeys([typed], teams), ...linearKeysIn([typed], { teams, anyCase: true })];
+const anyKey = (typed: string, teams?: Teams) => typedKeys(typed, teams).length > 0;
 /** Whether typed words name this issue without asking for its start. */
 function names(typed: string, k: string, teams?: Teams): boolean {
-  if (![...startKeys([typed], teams), ...linearKeysIn([typed], { teams, anyCase: true })].some(x => sameStart(startKeyOf(x), k))) return false;
+  if (!typedKeys(typed, teams).some(x => sameStart(startKeyOf(x), k))) return false;
   const asked = startApproval(typed, null, teams);
   return !asked?.keys?.some(x => sameStart(x, k)) || asked.declined.some(x => sameStart(x, k));
 }
@@ -683,7 +688,7 @@ export type PressCard = {
 };
 /** What says a press doesn't stand: the note on it, words the developer typed later, or another card that offered the same start. */
 type Since = { wrote: string } | { added: string } | { picked: string; on: string } | { dismissed: string };
-export type Remembered = { kind: "press"; id: string; message: string; once: boolean } | { kind: "ended"; id: string; since: Since } | { kind: "used" | "old" | /** It named several issues, and the pick doesn't say which. */ "unclear"; id: string };
+export type Remembered = { kind: "press"; id: string; message: string; /** Which of `turns` it is. */ turn: number; once: boolean } | { kind: "ended"; id: string; since: Since } | { kind: "used" | "old" | /** It named several issues, and the pick doesn't say which. */ "unclear"; id: string };
 
 const holds = (keys: readonly string[], k: string | null) => k ? keys.some(x => sameStart(startKeyOf(x), k)) : !keys.length;
 /** Whether some option of a card starts this (`k` null: work without an issue). */
@@ -750,7 +755,7 @@ export function rememberedPress(turns: readonly AskTurn[], key: string | null, c
     if (once ? c.used.length : c.used.some(x => sameStart(startKeyOf(x), k!))) return { kind: "used", id: c.id };
     if (press.words && !otherWords(press) && noteEnds(press.words, k, picked, teams)) since = { added: press.words };
     since ??= noSince(c.id, k, cards, teams);
-    return since ? { kind: "ended", id: c.id, since } : { kind: "press", id: c.id, message, once };
+    return since ? { kind: "ended", id: c.id, since } : { kind: "press", id: c.id, message, turn: i, once };
   }
   return unclear ? { kind: "unclear", id: unclear } : null;
 }
@@ -790,6 +795,23 @@ export function developerNote(message: string | null | undefined, key: string | 
   }).map(f => withoutKeys(f, teams).replace(/\s+/g, " ").replace(/^[\s:,&-]+|[\s:,&-]+$/g, "").replace(/^(and|also|then|but)\s+/i, "").trim())
     .filter(f => /[a-z]/i.test(f) && !/^(and|or|for|these|those|them|both|all|please|thanks|thank you|asap|now)$/i.test(f));
   return kept.length ? kept.join(". ") : null;
+}
+
+/**
+ * The same for a start on several approvals (a-press-is-remembered): each issue's note comes from the message that
+ * approves it, once, in the order they were written. An issue that stands on an earlier press takes that press's note,
+ * and what they said last goes along only when it asks for that issue by name, or for work that no press approves.
+ */
+export function notesFor(keys: readonly (string | null)[], turn: { message: string | null; proposal: string }, turns: readonly AskTurn[], cards: readonly PressCard[], teams?: Teams): string | null {
+  const now = startApproval(turn.message, turn.proposal, teams);
+  const from = keys.map(k => {
+    const press = rememberedPress(turns, k, cards, teams), covers = !!now && approvalCovers(now, k);
+    const byName = covers && !!k && !!now.keys?.some(x => sameStart(x, startKeyOf(k)));
+    return press?.kind === "press" && !byName ? { k, message: press.message, turn: press.turn, press: true, covers } : { k, message: turn.message, turn: -1, press: false, covers };
+  });
+  const onPress = from.some(f => f.press);
+  const notes = from.filter(f => f.press || f.covers || !onPress).sort((a, b) => b.turn - a.turn).map(f => developerNote(f.message, f.k, teams));
+  return [...new Set(notes.filter(Boolean))].join("\n") || null;
 }
 
 /** Whether an approval covers a start with this key: a Linear key or a GitHub ref (null: work with neither). */
