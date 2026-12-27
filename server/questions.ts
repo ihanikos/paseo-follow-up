@@ -7,7 +7,7 @@ import { prKeyUrl } from "../shared/forge";
 type NeedsYouLink = { label?: string; url?: string; path?: string; pr?: string; card?: string };
 import { DEVELOPER, actorBy, type Actor } from "../shared/actor";
 import { randomUUID } from "node:crypto";
-import { onePlanOneCard, otherPlans, pressPlans, type FrozenPlan, type HeldPlan } from "./held-plans";
+import { onePlanOneCard, otherPlans, pressPlans, recordedPlans, type FrozenPlan, type HeldPlan } from "./held-plans";
 import { blockedOnDeveloper, type Workspace } from "../shared/model";
 import { followUpObligations } from "../shared/follow-up";
 import { resolveTask } from "../shared/task-dup";
@@ -177,8 +177,8 @@ export function recordAnswer(w: Workspace, agentId: string, id: string, choice: 
   if (isOther(choice) && !validChoice(q, choice, words)) throw new Error(`${choiceError(q, choice)} Pass what the developer said as words.`);
   const at = new Date(now).toISOString();
   q.answer = { choice, ...(words?.trim() ? { words: words.trim() } : {}), at, by: "agent", delivery: { state: "recorded", to: agentId, messageId: null, at, reason: null } };
-  // a-press-runs-its-plan: an agent saying what the developer picked is no press.
-  delete q.plans;
+  // a-press-runs-its-plan: an agent saying what the developer picked is no press. What wasn't picked can't start at all.
+  recordedPlans(q);
   return q;
 }
 
@@ -268,7 +268,7 @@ export function developerAnswer(w: Workspace, id: string, choice: string, words:
   q.answer = { choice, ...(words?.trim() ? { words: words.trim() } : {}), at, ...(actor.kind === "agent" ? { by: "agent" as const, agentId: actor.agentId, agentTitle: actor.title } : { by: "developer" as const }),
     delivery: { state: "sending", to: null, messageId: randomUUID(), at, reason: null } };
   // a-press-runs-its-plan: in the same write as the answer, so a press is never recorded without its start.
-  if (q.plans) pressPlans(q, actor, !words?.trim() && !opts.images);
+  if (q.plans) pressPlans(w, q, actor, !words?.trim() && !opts.images);
   return q;
 }
 

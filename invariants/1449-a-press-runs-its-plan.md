@@ -7,8 +7,10 @@
    a new plan says why. Only the developer's press counts: another agent's answer, `record_answer`, a quoted answer or a
    brief's copy starts nothing, and none of them approves another start. A press with a note or a picture runs nothing by
    itself, whatever it says: it approves exactly that plan, which the Assistant starts after reading it, and that start
-   ends as a press does. The same work starts once whichever way it was asked for: every start the Assistant makes
-   settles the cards in one write before it is recorded, and is refused while a press for that work is on its way. When
+   ends as a press does. The same work starts once whichever way it was asked for: every press and every start the
+   Assistant makes passes one claim, in one write, that uses up each plan it covers whatever became of its card, and is
+   refused while a start that shares an issue is on its way. A card closes only when everything it offers has started,
+   and a start in chat that fails gives its card back with the reason. A plan whose card is closed never starts. When
    Follow-up can't read who the Assistant is, no agent's start goes through; the developer's own do. A
    press that can't run yet says why on its card and is tried again. One plan, one
    card, one option, one use; a card that is replaced, withdrawn, removed or archived takes its plans with it, and one
