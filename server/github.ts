@@ -23,7 +23,7 @@ import { pushRestricted, type LabelQueues } from "./label-queues";
 import type { QueueNext } from "./queue-next";
 import { withQueueRead, type QueueReads } from "./queue-reads";
 import type { Gitlab } from "./gitlab";
-import { MERGED_BASE_FIELDS, mergedBase } from "../shared/pr-actions";
+import { landedReview, MERGED_BASE_FIELDS, mergedBase, type Review } from "../shared/pr-actions";
 import { mergeUnread, supersedes } from "./deployment-anchor";
 const exec = promisify(execFile);
 type Node = Record<string, any>;
@@ -699,8 +699,40 @@ export class Github {
    */
   private withSettledQueues(result: Map<string, Observation>, prs: readonly Pr[]): Map<string, Observation> {
     this.withSettings(result);
+    this.withStackReviews(result);
     this.withStandings(result, prs);
     return result;
+  }
+  /**
+   * The review each stacked PR's stack asks for (`stackReview`), over every PR known: GitHub answers it only for the PR
+   * into the protected branch, and that one can change with no change on the PRs above it.
+   */
+  private withStackReviews(result: Map<string, Observation>): void {
+    if (![...result.values()].some(v => v.snapshot?.baseIsPr || v.snapshot?.stackReview)) return;
+    // The read on record wins over this tick's: `remember` keeps a newer one when an older read lands late.
+    const known = new Map<string, Snapshot>();
+    for (const [key, { snapshot: s }] of [...result, ...this.last]) if (s) known.set(key.toLowerCase(), s);
+    const below = (key: string, s: Snapshot) => s.basePr ? known.get(prKeyOf(repoOfKey(key), s.basePr).toLowerCase()) : undefined;
+    const word: Record<string, Review> = { APPROVED: "approved", CHANGES_REQUESTED: "changes", REVIEW_REQUIRED: "required", "": "none" };
+    // Each branch's landing PR once, so a long stack is one pass (invariant a-check-costs-linear-in-its-workspace).
+    const roots = new Map<Snapshot, Review | null>();
+    const rootOf = (key: string, s: Snapshot): Review | null => {
+      const path: Snapshot[] = []; let q: Snapshot | undefined = s;
+      while (q?.baseIsPr && !roots.has(q) && !path.includes(q)) { path.push(q); q = below(key, q); }
+      const root = !q ? null : roots.has(q) ? roots.get(q)! : q.baseIsPr ? null : word[q.reviewDecision] ?? null;
+      for (const p of path) roots.set(p, root);
+      return root;
+    };
+    for (const [key, value] of result) {
+      const s = value.snapshot; if (!s) continue;
+      const own = s.state === "OPEN" && s.baseIsPr && !s.reviewDecision && forgeOf(repoOfKey(key)) === "github";
+      const review = own ? landedReview(rootOf(key, s), !!s.approvedByAnyone) : "none";
+      const stackReview = review === "none" ? undefined : ({ approved: "APPROVED", required: "REVIEW_REQUIRED", unknown: "UNKNOWN" } as const)[review];
+      // Before the first full read by this version nobody knows whether it was approved: not a reason to refuse yet.
+      const next = stackReview === "REVIEW_REQUIRED" && s.approvedByAnyone === undefined ? "UNKNOWN" : stackReview;
+      if (next === s.stackReview) continue;
+      const { stackReview: _, ...rest } = s; result.set(key, { ...value, snapshot: next ? { ...rest, stackReview: next } : rest });
+    }
   }
   /**
    * What one PR's own read can't say about its merge queue (invariants 1234, 1234.2): that a PR above it in the stack
@@ -928,8 +960,9 @@ export class Github {
           if (broken.has("defaultBranchRef")) throw new Error("Default branch unavailable");
           const cut = await this.readRest(repo, group.flatMap((p, i) => { const data = repository[`p${i}`]; return data?.state === "OPEN" && !broken.has(`p${i}`) ? [{ p, data }] : []; }));
           const trunk: string = repository.defaultBranchRef.name;
-          const stacked = (data: Node) => data.baseRefName !== trunk &&
-            data.baseRef?.associatedPullRequests?.nodes.some((parent: Node) => parent.state === "OPEN" && parent.number !== data.number && parent.headRefName === data.baseRefName && parent.headRepository?.nameWithOwner?.toLowerCase() === repo.toLowerCase());
+          const parentOf = (data: Node): Node | undefined => data.baseRefName === trunk ? undefined :
+            data.baseRef?.associatedPullRequests?.nodes.find((parent: Node) => parent.state === "OPEN" && parent.number !== data.number && parent.headRefName === data.baseRefName && parent.headRepository?.nameWithOwner?.toLowerCase() === repo.toLowerCase());
+          const stacked = (data: Node) => !!parentOf(data);
           // Ruleset checks: inline from GraphQL's Ref.rules; REST only for a branch whose rules didn't come back whole.
           const trunkRules = rulesBroken.has("defaultBranchRef") ? null : ruleChecks(repository.defaultBranchRef);
           const rules = new Map<string, Promise<string[]>>();
@@ -958,7 +991,16 @@ export class Github {
             snapshot.queue = queue;
             if (!data.files) { const kept = keptFiles(p.snapshot, data); if (kept) snapshot.files = kept; }
             // Whether the base is another open PR's branch: a stack may land on a base no PR owns (invariant 419).
-            if (data.baseRefName !== trunk && data.baseRef?.associatedPullRequests) snapshot.baseIsPr = !!stacked(data);
+            if (data.baseRefName !== trunk && data.baseRef?.associatedPullRequests) snapshot.baseIsPr = stacked(data);
+            if (snapshot.baseIsPr) snapshot.basePr = parentOf(data)!.number;
+            if (snapshot.baseIsPr && !snapshot.reviewDecision) {
+              // Somebody asked again counts as waiting, as on the page (invariant 399); GitHub leaves them out of latestReviews too.
+              const again = new Set((data.reviewRequests?.nodes ?? []).flatMap((r: Node) => r.requestedReviewer?.login ?? []));
+              const said = (data.latestReviews?.nodes ?? []).filter((r: Node) => r.author?.login !== data.author?.login && !again.has(r.author?.login)).map((r: Node) => r.state);
+              // With more reviews than one page, only a request for changes settles it: the rest may hold one, or an approval.
+              if (said.includes("CHANGES_REQUESTED")) snapshot.approvedByAnyone = false;
+              else if (!data.latestReviews?.pageInfo?.hasNextPage) snapshot.approvedByAnyone = said.includes("APPROVED");
+            }
             // Or a merged PR's branch, which a merge must never land in (invariant 1014).
             if (open && !snapshot.baseIsPr) { const dead = mergedBase(data, trunk); if (dead) snapshot.baseMerged = dead; }
             const print = fingerprint(data);

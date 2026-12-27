@@ -1890,7 +1890,8 @@ function LinkedPane({ ctx, room, target, via, logins, width, phone, onSwitch, on
     const [waited, setWaited] = useState(false);
   useEffect(() => { setWaited(false); const id = setTimeout(() => setWaited(true), FALLBACK_MS); return () => clearTimeout(id); }, [target.key]);
   const d = description.detail;
-  const forge = d?.issue ? { url: d.issue, site: "GitHub" } : browserTarget(target, via === "graphite" ? "graphite" : via === "github" ? "github" : null);
+  const site = browserTarget(target, d?.issue || via === "github" ? "github" : via === "graphite" ? "graphite" : null);
+  const forge = d?.issue ? { ...site, url: d.issue } : site;
   const back = !phone && canGoBack();
   // The number is an issue's: its title and words, as its preview shows them, and the way to it on GitHub.
   if (d?.issue) issues.add(target.key);

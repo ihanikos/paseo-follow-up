@@ -828,6 +828,9 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   lands on: when the stack's PR into that branch needs or got an approval, the ones above need one until somebody
   approved them, and read as blocked by it. When that PR isn't in what was read the review is `unknown`: a blank slot,
   "Waits on" the PR below it, and the Merge into that branch stays. Merge N stops at the first PR nobody approved.
+  A tracked PR has the same answer in its snapshot (`stackReview`, set after each read by `Github.withStackReviews` from
+  every PR known; both use `landedReview`), so Home, the panel, a merge plan, `list_prs` and an agent's wake wait for
+  "A missing approval" on a stacked PR nobody approved. Unknown is never offered on Home nor ready in `list_prs`, and never refuses a merge.
   An open draft sits in Drafts only, before every other rule (`placed`, invariant 485), so a draft with changes asked,
   open threads or auto-merge, a colleague's draft the developer reviewed, or a draft stacked on a ready base never
   shows in another section; a stack whose base is a draft sits in Drafts whole. Ready for review is the author's, so a
