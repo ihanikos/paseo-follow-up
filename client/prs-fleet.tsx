@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
 import { textNow } from "./i18n";
 import { useRoutedRpc } from "./fleet";
+import { notedHost } from "./last-known";
+import type { SettingsCopy } from "./settings-host";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { prBatchRpc, prInboxRpc, prReviewRpc, prSeenRpc, setPrSectionsRpc } from "../shared/contracts";
 import { mergeInboxViews, mergedBoot, splitByOwner } from "../shared/prs-fleet";
@@ -107,6 +109,14 @@ export function PrsFleetRouter({ fleet, alone, children }: { fleet: PrsFleet | n
   const route = useMemo(() => ({ fleet, alone }), [fleet, alone]);
   return <RouterContext.Provider value={route}>{children}</RouterContext.Provider>;
 }
+/**
+ * The client of the copy of Follow-up on a host, for a view that knows no fleet: from the registry every copy joins
+ * (`registerSettingsCopy`, on `globalThis`). `one`: the app runs one copy, so there is nowhere else to go.
+ */
+function copyOn(hostId: string): { one: boolean; rpc: SettingsCopy["rpc"] } {
+  const copies = [...(globalThis as { __followUpSettingsCopies?: { copies: Map<string, SettingsCopy> } }).__followUpSettingsCopies?.copies.values() ?? []];
+  return { one: copies.length < 2, rpc: copies.find(c => c.knownHost() === hostId)?.rpc };
+}
 /** Nothing was sent: the host it is for isn't connected. */
 export class HostAway extends Error {}
 /** The host a PR's calls go to now; undefined: not known (one host). */
@@ -125,6 +135,8 @@ export const withHost = <T,>(reply: T, host: string): T => {
  * The fleet's routed `useRpc` (fleet-sources-route-to-the-owner), sent to the PR's owner while the page is merged
  * over several hosts (inputs that name a PR: `key`, or a check added to repairs). `at`: only that host, whoever owns the
  * PR by the newest read of the list, which may have missed a host or been made without it (a-review-stays-on-its-computer).
+ * Outside the page (a workspace's PR sheet, a PR link's preview) no router says which hosts there are: a call is this
+ * copy's own, but one for another host goes to the copy there or nowhere, and every answer still says whose it is.
  */
 export function usePrRpc<C extends Parameters<typeof useRoutedRpc>[0]>(contract: C): (input: Parameters<ReturnType<typeof useRoutedRpc<RpcIn<C>, RpcOut<C>>>>[0], at?: string) => ReturnType<ReturnType<typeof useRoutedRpc<RpcIn<C>, RpcOut<C>>>> {
   const plain = useRoutedRpc(contract) as unknown as (input: unknown) => Promise<unknown>;
@@ -133,9 +145,10 @@ export function usePrRpc<C extends Parameters<typeof useRoutedRpc>[0]>(contract:
     const named = input as { key?: unknown; repairCheck?: { prKey?: unknown } } | null;
     const key = named?.key ?? named?.repairCheck?.prKey;
     if (typeof key !== "string") return plain(input);
-    const host = at ?? (fleet ? fleet.hostForKey(key) : alone);
-    if (host === undefined) return plain(input);
-    const rpc = fleet ? fleet.rpcOf(host) as unknown as Call | null : host === alone ? (_: unknown, i: unknown) => plain(i) : null;
+    const own = alone ?? notedHost(), host = at ?? (fleet ? fleet.hostForKey(key) : own);
+    if (!host) return plain(input);
+    const there = fleet || host === own || alone !== undefined ? null : copyOn(host);
+    const rpc = (fleet ? fleet.rpcOf(host) : host === own || there?.one ? (_: unknown, i: unknown) => plain(i) : there?.rpc) as Call | null | undefined;
     if (!rpc) throw new HostAway(textNow()("prs.session.away"));
     const r = await rpc(contract, input);
     return contract as unknown === prReviewRpc ? { ...r as object, host } : withHost(r, host);

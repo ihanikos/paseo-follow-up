@@ -29,7 +29,7 @@ const comment = { id: "c1", body: "Is this still true?", found: true, at: NOW, q
 const later = <T,>() => { let ok!: (v: T) => void, no!: (e: Error) => void; const p = new Promise<T>((a, b) => { ok = a; no = b; }); return { p, ok, no }; };
 
 async function open(t: TestContext, o: { /** The same app, the session opened again. */ again?: boolean; /** A second view beside this one, in the same app. */ beside?: { client: ReturnType<typeof testQueryClient>; clock: { now: number } }; prs?: InboxPr[]; act?: (a: Act) => unknown; ask?: (key: string) => unknown; detail?: () => unknown;
-  /** Over several computers: the page's router, as it is now. */ route?: () => { fleet: ReturnType<typeof createPrsFleet>; alone: string } } = {}) {
+  /** Over several computers: the page's router, as it is now. */ route?: () => { fleet: ReturnType<typeof createPrsFleet>; alone: string | undefined } } = {}) {
   if (!o.again && !o.beside) { forgetKept(); t.mock.timers.enable({ apis: ["setTimeout"] }); }
   const clock = o.beside?.clock ?? { now: o.again ? 900_000 : 10_000 }; if (o.again) t.mock.restoreAll(); if (!o.beside) t.mock.method(performance, "now", () => clock.now);
   const writes: Act[] = [], asked: string[] = [], seen: string[] = [], details: string[] = [], opened: string[] = []; let reads = 0;
@@ -485,6 +485,55 @@ test("the PR's own page takes a held review back on its computer too, or says th
   const rest = (there: boolean) => until(async () => { await act(async () => { await new Promise(r => setImmediate(r)); }); return (page.review?.held?.state === "held") === there; }, "the page's own read"); let r!: Rendered; await act(async () => { r = create(tree(), { createNodeMock: () => ({}) }); }); t.after(() => act(() => r.unmount())); await rest(true);
   await x.join(false, { prs: [], update: async () => { await act(async () => r.update(tree())); } }); await assert.rejects(page.act({ op: "undo" }), /isn't connected/); assert.equal(x.kiln.has[A]?.state, "held");
   await x.join(true, { prs: [], update: async () => { await act(async () => r.update(tree())); } }); await x.hear(false); await act(async () => { await page.act({ op: "undo", hold: "h7" }); }); await rest(false); assert.equal(x.kiln.has[A], undefined); assert.equal(x.harbor.log.length, 0);
+});
+/**
+ * The PR sheet of a workspace and a PR link's preview use the page's cached review but are drawn outside its router
+ * (`route` null). `own`: the computer this copy of Follow-up is on; `copies`: every copy the app runs, as each registers.
+ */
+async function outside(t: TestContext, o: { own: string | null; copies: Record<string, unknown> }) {
+  const { useReview, reviewKey } = await import("../client/pr-review"), { registerSettingsCopy } = await import("../client/settings-host"), { noteLastKnownHost, notedHost } = await import("../client/last-known");
+  noteLastKnownHost(o.own); assert.equal(notedHost(), o.own, "a name once known stays: tests without one come first");
+  for (const [h, rpc] of Object.entries(o.copies)) t.after(registerSettingsCopy({ workspaceIds: () => [], subscribe: () => () => undefined, knownHost: () => h, open: () => undefined, rpc: rpc as never }).remove);
+  const client = testQueryClient({ defaultOptions: { queries: { retry: false } } }), rest = async () => { for (let i = 0; i < 6; i++) await act(async () => { await new Promise(r => setImmediate(r)); }); };
+  const view = async (route: object | null) => {
+    let page!: ReturnType<typeof useReview>, r!: Rendered; const Page = () => { page = useReview({ key: A, repo: "example/app", headSha: "sha41" }); return null; };
+    await act(async () => { r = create(createElement(QueryClientProvider, { client }, route ? createElement(PrsFleetRouter as never, route, createElement(Page, null)) : createElement(Page, null)), { createNodeMock: () => ({}) }); }); t.after(() => act(() => r.unmount())); await rest();
+    return { get review() { return page.review; }, get failed() { return page.failed; }, shows: (state: string | undefined) => until(async () => { await rest(); return page.review?.held?.state === state; }, `the view shows ${state}`), act: async (a: Omit<Act, "key">) => { let why = "ok"; await act(async () => { await page.act(a as never).catch((e: Error) => { why = e.message; }); }); await rest(); return why; } };
+  };
+  return { client, view, cached: () => client.getQueryData<ReviewView & { host?: string }>(reviewKey(A)), again: async () => { await act(async () => { await client.refetchQueries({ queryKey: reviewKey(A) }); }); await rest(); } };
+}
+const held7: Act = { key: A, op: "hold", event: "approve", head: "sha41", hold: "h7" };
+test("one computer whose name is unknown for a moment: the words and the verdict still go", async t => {
+  const m = real(); let alone: string | undefined = "harbor"; const s = await open(t, { act: m.act, ask: k => m.v(k), route: () => ({ fleet: null, alone }) }); await s.press("Comment"); await s.type("One thing.");
+  alone = undefined; await s.update(s.prs); await s.pass(1500); assert.equal(m.sum[A], "One thing."); await s.press("Comment"); await s.settle(); assert.equal(m.has[A]?.state, "held");
+});
+for (const own of [null, "harbor"]) {
+  for (const state of ["held", "sending"] as const) test(`one computer${own ? "" : " whose name isn't known yet"}: a review the page saw ${state} is asked about and changed from the PR sheet as before`, async t => {
+    const m = real(); host.rpc.reply = (n: string, i: Act) => n === "follow.pr-review-act" ? m.act(i) : m.v(i.key); const x = await outside(t, { own, copies: { harbor: null } });
+    m.act(held7); m.has[A] = { ...m.has[A]!, state }; await (await x.view({ fleet: null, alone: "harbor" })).shows(state);
+    const sheet = await x.view(null), saves = async () => { assert.equal(await sheet.act({ op: "summary", summary: "More." }), "ok"); assert.equal(m.sum[A], "More."); }; await x.again(); assert.equal(sheet.failed, false); assert.equal(x.cached()?.host, "harbor");
+    if (state === "held") { assert.equal(await sheet.act({ op: "undo", hold: "h7" }), "ok"); await sheet.shows(undefined); return saves(); }
+    m.has[A] = { ...m.has[A]!, state: "sent", left: 0 }; await x.again(); await sheet.shows("sent"); assert.equal(sheet.failed, false); await saves();
+  });
+  test(`the PR sheet refuses what is for a computer it can't reach, and keeps what it knew${own ? "" : " (its own not known yet)"}`, async t => {
+    const c = twoComputers(); await c.hear(true); host.rpc.reply = (_n: string, i: Act) => { c.calls.push("harbor"); return i.op ? c.harbor.act(i) : c.harbor.v(i.key); }; const x = await outside(t, { own, copies: { harbor: null, linden: null } });
+    c.kiln.act(held7); await (await x.view(c.o.route())).shows("held"); const sheet = await x.view(null); c.calls.length = 0;
+    for (const a of [{ op: "summary", summary: "More." }, { op: "submit", event: "approve" }, { op: "undo", hold: "h7" }]) assert.match(await sheet.act(a as Act), /isn't connected/);
+    assert.deepEqual(c.calls, []); assert.equal(x.cached()?.host, "kiln"); assert.equal(x.cached()?.held?.state, "held"); assert.equal(c.harbor.log.length, 0);
+  });
+}
+for (const undo of [true, false]) test(`the PR sheet asks about a review held on another computer${undo ? ", and takes it back," : ""} there, never on its own`, async t => {
+  const c = twoComputers(); await c.hear(true); const lands = (h: "harbor" | "kiln") => async (_: unknown, i: Act) => { c.calls.push(`${h} ${i.op ?? "ask"}`); return i.op ? c.net[h].act(i) : c.net[h].ask(i.key); };
+  host.rpc.reply = (_n: string, i: Act) => lands("harbor")(null, i); const x = await outside(t, { own: "harbor", copies: { harbor: lands("harbor"), kiln: lands("kiln") } });
+  c.kiln.act(held7); await (await x.view(c.o.route())).shows("held"); const sheet = await x.view(null); c.calls.length = 0;
+  await x.again(); assert.equal(sheet.failed, false); if (undo) { assert.equal(await sheet.act({ op: "undo", hold: "h7" }), "ok"); assert.equal(c.kiln.has[A], undefined); }
+  else { c.kiln.send(A); await x.again(); await sheet.shows("sent"); }
+  assert.deepEqual(c.calls, ["kiln ask", undo ? "kiln undo" : "kiln ask"]); assert.equal(c.harbor.log.length, 0);
+});
+test("a held review the PR sheet read or gave first says which computer it is on, so the page goes there for it", async t => {
+  const c = twoComputers(); await c.hear(true); host.rpc.reply = (_n: string, i: Act) => i.op ? c.harbor.act(i) : c.harbor.v(i.key); const x = await outside(t, { own: "harbor", copies: { harbor: null, linden: null } });
+  const sheet = await x.view(null); assert.equal(await sheet.act({ op: "hold", event: "approve", head: "sha41", hold: "h7" }), "ok"); assert.equal(x.cached()?.host, "harbor"); await x.again(); assert.equal(x.cached()?.host, "harbor");
+  const page = await x.view(c.o.route()); c.calls.length = 0; assert.equal(await page.act({ op: "undo", hold: "h7" }), "ok"); assert.deepEqual(c.calls.filter(l => l.startsWith("kiln")), []); assert.equal(c.harbor.has[A], undefined);
 });
 for (const [sent, late, stays] of [["Fix this", "Fix this.", "Fix this."], ["I think", "I thinking it over again.", "I thinking it over again."], ["Fix this", "Fix this\nAnd that.", "And that."], ["Fix this", "Fix this", ""]] as const) test(`typed after the verdict, "${sent}" then ${JSON.stringify(late)}: only whole words that went are cut off`, async t => {
   const m = real(), w = onNet(m), s = await open(t, w); await s.press("Comment"); await s.type(sent); const type = s.typing(); await s.press("Comment"); await s.settle(() => type(late)); m.send(A); await minutes(s, 3); assert.equal(m.sum[A], stays);
