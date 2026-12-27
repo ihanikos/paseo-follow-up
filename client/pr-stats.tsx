@@ -1,3 +1,4 @@
+import { useFirstWidth } from "./first-width";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useRoutedRpc } from "./fleet";
 import { useKept } from "./kept";
@@ -260,12 +261,13 @@ function Avatar({ theme, login }: { theme: Theme; login: string }) {
 function DesktopTable({ theme, rows, max, sort, onSort, onPerson }: { theme: Theme; rows: Person[]; max: Record<SortKey, number>; sort: SortKey; onSort: (k: SortKey) => void; onPerson: (login: string) => void }) {
   const c = theme.colors; const t = text(c);
   const [width, setWidth] = useState(0);
+  const box = useFirstWidth(width, setWidth);
   // The table's border is 1 px on each side; the columns lay out inside it.
   const g = statsColumns(Math.max(0, width - 2));
   const pad = STATS_TABLE.pad;
   // Too narrow for every column (a narrow window or pane): the phone's list, measured the same way so it can come back.
-  if (width > 0 && !g.fits) return <View onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}><PhoneTable theme={theme} rows={rows} max={max} sort={sort} onSort={onSort} onPerson={onPerson} /></View>;
-  return <View role="table" onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)} style={{ borderWidth: 1, borderColor: c.border, borderRadius: 10, backgroundColor: c.surface1, overflow: "hidden" }}>
+  if (width > 0 && !g.fits) return <View ref={box} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}><PhoneTable theme={theme} rows={rows} max={max} sort={sort} onSort={onSort} onPerson={onPerson} /></View>;
+  return <View ref={box} role="table" onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)} style={{ borderWidth: 1, borderColor: c.border, borderRadius: 10, backgroundColor: c.surface1, overflow: "hidden" }}>
     <View role="row" style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: pad, minHeight: 36, borderBottomWidth: 1, borderBottomColor: c.border }}>
       <Text role="columnheader" style={[t.meta, { width: g.person, flexShrink: 0 }]}>Person</Text>
       {COLUMNS.map(col => {

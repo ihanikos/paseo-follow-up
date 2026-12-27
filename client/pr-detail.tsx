@@ -1,3 +1,4 @@
+import { useFirstWidth } from "./first-width";
 import { Children, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { usePrRpc } from "./prs-fleet";
 import { hoverTitle } from "./hover-title";
@@ -80,6 +81,7 @@ export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, 
   // The description's loading lines are its reading lines at the Content ratio, so nothing jumps when it lands.
   const readingLine = scaleSize(t.reading.lineHeight, useRoleScale("content"));
   const [w, setW] = useState(initialWidth);
+  const box = useFirstWidth(compact ? 1 : w, setW);
   const wide = !compact && w >= WIDE_DETAIL;
   const github = forgeOf(s.repo) === "github";
   // Reviews on the description work on both forges (invariants 384, 410); Conversation and Files are GitHub's for now.
@@ -110,7 +112,7 @@ export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, 
   const beside = wide && !!reading;
   // The facts keep one parent and key across the breakpoint, so what they hold (the sheet's reviewer picker) stays
   // mounted through a resize: only the row's direction changes (beside: the reading first, the facts on the right).
-  return <View testID="follow-up-pr-detail" style={{ gap: 16 }} onLayout={(e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width)}>
+  return <View ref={box} testID="follow-up-pr-detail" style={{ gap: 16 }} onLayout={(e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width)}>
     {beside && rail}
     <View style={beside ? { flexDirection: "row-reverse", gap: 24, alignItems: "flex-start" } : { gap: 16 }}>
       <View key="facts" style={beside ? { width: factsWidth } : undefined}>{facts(beside || wide)}</View>
@@ -326,6 +328,7 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
   const [closed, setClosed] = useKept<readonly string[]>(`prs:${s.key}:folders-closed`, []);
   const inputRef = useRef<TextInput | null>(null);
   const [width, setWidth] = useState(0);
+  const box = useFirstWidth(width, setWidth);
   const [diff, setDiff] = useViewChoice<"split" | "one">("prs_diff", "split");
   const room = useContext(FilesRoomContext);
   const more = async () => {
@@ -354,7 +357,7 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
   const nothing = typed && !shown.length ? <Text style={{ paddingHorizontal: 10, paddingVertical: 10, color: c.foregroundMuted, fontSize: 12.5 }}>{`No file matches “${query.trim()}”${detail.filesCursor ? " in the files read so far" : ""}.`}</Text> : null;
   const all = view === "all";
   const sides = width - (width >= TREE_FROM ? TREE_W + 16 : 0) >= SPLIT_FROM;
-  return <View accessibilityLabel="Files" testID="follow-up-pr-files" style={{ gap: 8 }} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}>
+  return <View ref={box} accessibilityLabel="Files" testID="follow-up-pr-files" style={{ gap: 8 }} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
       <View style={{ flex: 1, minWidth: 120, flexDirection: "row", alignItems: "baseline", gap: 8 }}>
         <Text accessibilityRole="header" style={{ color: c.foregroundMuted, fontSize: 11, lineHeight: 15, fontWeight: "600", letterSpacing: 0.5, textTransform: "uppercase" }}>Files</Text>
