@@ -189,7 +189,6 @@ export function TasksRow({ theme, compact }: Look) {
   const part = { ...look, bare: true };
   return <OpenRow {...look} id="agents.tasks" testID="feature-switch-tasks" title={title} line={off ? tr("settings.agents.partsOff", { count: off }) : tr("settings.agents.tasksHint")} closed={!known}
     controls={<Switch {...look} label="" accessibilityLabel={title} value={tasks.on} onChange={tasks.set} />}>
-    <FeatureSwitch id="task-wakes" look={part} />
     <FeatureSwitch id="task-nudges" look={part} />
     <FeatureSwitch id="task-updates" look={part} />
     <FeatureSwitch id="landed-closes" look={part} />

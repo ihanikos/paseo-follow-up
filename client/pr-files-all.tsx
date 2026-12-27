@@ -17,7 +17,7 @@ import { changeNoun } from "../shared/forge";
 import type { PrSubject } from "../shared/pr-subject";
 import type { TreeRow } from "../shared/file-tree";
 import { fileName, gutterDigits, hangingIndent, patchLines, PATCHES_PER_READ, type PatchLine, type PrFile, type PrPatch } from "../shared/pr-inbox";
-import { ALL_PATCH_LINES, CHUNK_ROWS, chunkHeights, diffRows, GAP_H, guessedHeight, inBand, LINE_H, type DiffLayout, type DiffRow } from "../shared/diff-rows";
+import { ALL_PATCH_LINES, CHUNK_ROWS, chunkHeights, diffRows, GAP_H, guessedHeight, inBand, LINE_H, openMore, type DiffLayout, type DiffRow } from "../shared/diff-rows";
 
 /**
  * Files' All view (invariant `all-files-read-in-one-scroll`): every file's diff under the last one, as Graphite's Files
@@ -37,6 +37,8 @@ export const FilesRoomContext = createContext<FilesRoom>({ held: 0 });
 
 const WEB = Platform.OS === "web";
 export const TREE_W = 248;
+/** No browser scroll anchoring: the view holds the reader's place itself. */
+const STILL = { overflowAnchor: "none" } as object;
 const TREE_GAP = 16, TREE_ROW = 26, HEAD_H = 38, FILE_GAP = 12, PAD_END = 8;
 /** The tree stands beside the diffs from this width; two sides from this width of diff (about 48 columns each: a 1440 window with Paseo's
  *  own sidebar open still reads side by side once Files has the whole page). */
@@ -110,14 +112,13 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
   const [screen, setScreen] = useState(0);
   const failed = useRef(new Map<string, string>());
   const drawn = useRef(new Map<string, Drawn>());
-  /** Puts unchanged lines into a file's patch: the worker sends it whole with every line opened so far (`asked`: also those still on their way). */
+  /** Puts unchanged lines into a file's patch: the worker sends it whole with every line opened so far (also those still on their way). */
   const readLines = usePrRpc(prLinesRpc);
-  const asked = useRef(new Map<string, [number, number][]>());
+  const waiting = useRef(new Map<string, Set<readonly [number, number]>>());
   const openLines = async (path: string, from: number, to: number) => {
-    const open: [number, number][] = [...asked.current.get(path) ?? patchOf(path)?.open ?? [], [from, to]];
-    asked.current.set(path, open);
-    const p = await readLines({ key: s.key, path, open });
-    if (open.length <= (patchOf(path)?.open?.length ?? 0)) return; // a later press answered first, with these in it
+    let mine = waiting.current.get(path); if (!mine) waiting.current.set(path, mine = new Set());
+    const p = await openMore(mine, [from, to], () => patchOf(path)?.open, open => readLines({ key: s.key, path, open: open as [number, number][] }));
+    if (!p) return;
     client.setQueryData(cacheKey(path), p); patches.current.set(path, p);
     if (alive.current) redraw();
   };
@@ -158,7 +159,7 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
       const d = plan(f), body = bodyOf(f, d), mine = top;
       const near = mine < to + DRAW_AHEAD && mine + HEAD_H + body > from - DRAW_AHEAD;
       const [a, b] = d && near && body ? inBand(d.heights, mine + HEAD_H, from - DRAW_AHEAD, to + DRAW_AHEAD) : [0, 0];
-      if (mine <= from + room.held + 1) at = f.path;
+      if (mine <= from + room.held + FILE_GAP) at = f.path; // the gap forgives fractions of a pixel that add up over a long diff
       top += HEAD_H + body + 2 + FILE_GAP;
       return { f, d, body, near, a, b, wanted: mine < to + READ_AHEAD && top > from - READ_AHEAD };
     });
@@ -200,15 +201,15 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
   };
   /**
    * The reader's place: the piece of the file under the held line, and where it stands. A draw that changes heights
-   * above it (diffs landing) puts it back before the frame shows. The browser's own scroll anchoring stands down when a
-   * box around the anchor changes height, which is just what a landing diff does.
+   * above it (diffs landing) puts it back before the frame shows. The browser's own scroll anchoring is off here (`STILL`):
+   * it moves the page for some of those heights and not others, and its move reads as the reader's own scroll.
    */
   const hold = useRef<{ box: Dom; el: Dom; top: number; boxTop: number; scroll: number } | null>(null);
   const note = (path: string | null) => {
     const sc = scroller.current, box = dom(path && boxes.current.get(path));
     hold.current = null;
     if (!sc || !box) return;
-    const line = edge(sc) + room.held + 1, boxTop = box.getBoundingClientRect().top;
+    const line = edge(sc) + room.held + FILE_GAP, boxTop = box.getBoundingClientRect().top;
     if (boxTop > line) return; // above the files: the page's own content leads
     let el = box, top = boxTop;
     for (let i = 1; i < box.children.length; i++) { const y = box.children[i]!.getBoundingClientRect().top; if (y > line + HEAD_H) break; el = box.children[i]!; top = y; }
@@ -272,8 +273,8 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
       why={d ? null : patchOf(f.path)?.why ?? null} error={failed.current.get(f.path) ?? null} url={s.url} site={changeNoun([s.repo]).site} onFold={fold} onView={view} onRetry={retry} boxRef={boxRef} />)}
     {more}
   </View>;
-  if (!beside) return <View style={{ gap: 8 }}>{filter}{diffs}</View>;
-  return <View style={{ flexDirection: "row", gap: TREE_GAP, alignItems: "flex-start" }}>
+  if (!beside) return <View style={{ gap: 8, ...STILL }}>{filter}{diffs}</View>;
+  return <View style={{ flexDirection: "row", gap: TREE_GAP, alignItems: "flex-start", ...STILL }}>
     <View style={{ width: TREE_W, gap: 8, ...(WEB ? { position: "sticky", top: room.held + 8, maxHeight: Math.max(240, screen - room.held - 16) } as object : {}) }}>
       {filter}
       <PinnedTree ctx={ctx} rows={tree} marks={marks} closed={closed} current={current ?? placed.at} onFolder={onFolder} onFile={jump} />
@@ -354,16 +355,14 @@ const FileDiff = memo(function FileDiff({ ctx, file: f, drawn: d, body, near, fr
         <Button theme={theme} compact={compact} kind="ghost" icon="RotateCw" title={tr("common.retry")} onPress={onRetry} />
       </View>
         : why ? <Text style={{ color: c.foregroundMuted, fontSize: 12.5, lineHeight: 26 }} numberOfLines={1}>{why}</Text>
-        : <AfterDelay><SkeletonText lines={Math.min(10, Math.max(1, Math.floor((body - 16) / LINE_H)))} lineHeight={LINE_H} color={skeletonColor(c)} widths={["42%", "58%", "36%", "64%", "50%", "28%"]} label={tr("prs.files.reading")} /></AfterDelay>}
+        : <AfterDelay><SkeletonText lines={Math.min(10, Math.max(1, Math.floor((body - 16) / LINE_H)))} lineHeight={LINE_H} color={skeletonColor(c)} widths={["58%", "36%", "64%"]} label={tr("prs.files.reading")} /></AfterDelay>}
     </View>}
   </View>;
 });
 
 /** An empty side, hatched so it reads as nothing there and never as blank lines. The stripes meet from row to row. */
-const hatch = (c: Colors): object => WEB ? { backgroundImage: `repeating-linear-gradient(135deg, ${withAlpha(c.foreground, isLight(c) ? 0.07 : 0.06)} 0px, ${withAlpha(c.foreground, isLight(c) ? 0.07 : 0.06)} 1px, transparent 1px, transparent ${LINE_H * Math.SQRT1_2 / 2}px)` } : { backgroundColor: withAlpha(c.foreground, 0.04) };
+const hatch = (c: Colors): object => { const ink = withAlpha(c.foreground, isLight(c) ? 0.07 : 0.06); return WEB ? { backgroundImage: `repeating-linear-gradient(135deg, ${ink} 0px, ${ink} 1px, transparent 1px, transparent ${LINE_H * Math.SQRT1_2 / 2}px)` } : { backgroundColor: ink }; };
 
-/** The patch's syntax colours, with a comment's grey (and light's function purple) that still reads at 4.5:1 on the tints here. */
-const INK = { get light() { return { ...SYNTAX.light, c: "#57606a", f: "#6639ba" }; }, get dark() { return { ...SYNTAX.dark, c: "#a3acb6" }; } };
 /**
  * A row's boxes. On the web they are plain elements that inherit the chunk's font: a screen of side-by-side code is
  * thousands of them, and react-native-web's View and Text each cost several times a plain one to mount mid-scroll.
@@ -399,25 +398,26 @@ function Gap({ c, r, height, open }: { c: Colors; r: DiffRow & { kind: "gap" }; 
 /** CHUNK_ROWS rows. Says its real height back, so the box that stands in for it later is exactly as tall. */
 const Chunk = memo(function Chunk({ c, d, index, compact }: { c: Colors; d: Drawn; index: number; compact: boolean }) {
   const light = isLight(c);
-  const palette = light ? INK.light : INK.dark;
-  const ink = { add: c.statusSuccess, del: c.statusDanger } as const;
+  const palette = light ? SYNTAX.light : SYNTAX.dark;
+  const ink: Record<string, string | undefined> = { add: c.statusSuccess, del: c.statusDanger };
   const cap = hangCap(d.cols);
   const start = index * CHUNK_ROWS;
+  const code = { fontFamily: MONO, fontSize: 12, lineHeight: LINE_H };
   const empty = { flex: 1, ...hatch(c) };
   const line = (i: number, side: "old" | "new" | "both") => {
-    const l = d.lines[i]!; const tone = l.kind === "add" || l.kind === "del" ? ink[l.kind] : null;
+    const l = d.lines[i]!; const tone = ink[l.kind];
     const paint = linePainter(l.text, d.patch.marks?.[i], d.patch.changed?.[i], palette, tone ? withAlpha(tone, light ? 0.3 : 0.42) : null);
     const number = side === "both" ? compact || d.sole ? `${l.new ?? l.old}` : `${pad(l.old, d)} ${pad(l.new, d)}` : `${side === "old" ? l.old : l.new}`;
     const said = `${number} ${l.kind === "add" ? "+" : l.kind === "del" ? "−" : " "}`, num = { width: d.gutter, paddingRight: 10, textAlign: "right", color: tone ?? c.foregroundMuted } as const;
     return el(side, { ...SIDE, backgroundColor: tone ? withAlpha(tone, light ? 0.12 : 0.2) : undefined },
       WEB ? createElement("div", { key: "n", "aria-hidden": true, style: { ...num, fontFamily: MONO, flexShrink: 0, boxSizing: "border-box", whiteSpace: "pre", userSelect: "none" } } as never, said)
-        : <Text key="n" accessibilityElementsHidden importantForAccessibility="no" style={{ ...num, fontFamily: MONO, fontSize: 12, lineHeight: LINE_H }}>{said}</Text>,
+        : <Text key="n" accessibilityElementsHidden importantForAccessibility="no" style={{ ...num, ...code }}>{said}</Text>,
       WEB ? webCode(l.text, cap, paint) : <CodeText key="code" text={l.text} code cap={cap} color={c.foreground} paint={paint} />);
   };
   return <View style={WEB ? { contain: "content", fontSize: d.size, lineHeight: d.lineH, color: c.foreground, tabSize: 4, userSelect: "text" } as object : undefined} onLayout={e => { const h = e.nativeEvent.layout.height; if (Math.abs(h - d.heights[index]!) > 0.5) d.heights[index] = h; }}>
     {d.rows.slice(start, start + CHUNK_ROWS).map((r, k) => {
       if (r.kind === "gap") return <Gap key={`gap${r.from}`} c={c} r={r} height={GAP_H * d.lineH / LINE_H} open={d.open} />;
-      if (r.kind === "note") return <Text key={k} style={{ paddingLeft: d.gutter, fontFamily: MONO, fontSize: 12, lineHeight: LINE_H, color: c.foregroundMuted }} numberOfLines={1}>{d.lines[r.line]!.text}</Text>;
+      if (r.kind === "note") return <Text key={k} style={{ ...code, paddingLeft: d.gutter, color: c.foregroundMuted }} numberOfLines={1}>{d.lines[r.line]!.text}</Text>;
       if (d.layout === "one") return el(k, ROW, line(r.new ?? r.old!, "both"));
       return el(k, ROW, r.old === null ? el("old", empty) : line(r.old, "old"), el("edge", { width: 1, backgroundColor: c.border }), r.new === null ? el("new", empty) : line(r.new, "new"));
     })}

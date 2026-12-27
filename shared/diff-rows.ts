@@ -94,3 +94,20 @@ export function inBand(heights: readonly number[], top: number, from: number, to
   while (b < heights.length && y < to) y += heights[b++]!;
   return [a, b];
 }
+
+type Range = readonly [number, number];
+const holds = (all: readonly Range[] | undefined, r: Range) => !!all?.some(x => x[0] === r[0] && x[1] === r[1]);
+/**
+ * One press on a bar: asks for the file with every line open now (`now`), those still on their way (`waiting`) and
+ * these. A press that fails leaves nothing behind for the next one to open. Null: a later press answered first, with
+ * these in it.
+ */
+export async function openMore<P extends { open?: Range[] }>(waiting: Set<Range>, r: Range, now: () => readonly Range[] | undefined, read: (open: Range[]) => Promise<P>): Promise<P | null> {
+  const has = now() ?? [], open = [...has, ...[...waiting].filter(w => !holds(has, w)), r];
+  waiting.add(r);
+  let p: P;
+  try { p = await read(open); } finally { waiting.delete(r); }
+  // Drawn meanwhile: lines this answer doesn't have. They stay, and these are asked for with them.
+  if ((now() ?? []).every(x => holds(open, x))) return p;
+  return holds(now(), r) ? null : openMore(waiting, r, now, read);
+}

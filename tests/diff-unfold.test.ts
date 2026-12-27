@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { diffRows } from "../shared/diff-rows";
+import { diffRows, openMore } from "../shared/diff-rows";
 import { patchLines } from "../shared/pr-inbox";
 import { unfoldPatch, type LineRange } from "../server/unfold";
 
@@ -42,4 +42,38 @@ test("an insertion and a removal with nothing beside them open too", () => {
   const lines = patchLines(unfoldPatch(patch, TEXT, [[1, 12], [14, 25]]));
   assert.deepEqual(gaps(lines, 25), []);
   assert.deepEqual(lines.flatMap(l => l.old ? [l.old] : []), Array.from({ length: 25 }, (_, i) => i + 1));
+});
+
+/** Presses on one file's bars over a reader each test answers by hand; `drawn` is what the page shows. */
+function presses() {
+  const waiting = new Set<readonly [number, number]>(), sent: { open: string; ok: () => void; no: () => void }[] = [];
+  let drawn: readonly (readonly [number, number])[] | undefined;
+  const say = (open?: readonly (readonly [number, number])[]) => (open ?? []).map(r => r[0]).join();
+  const press = async (from: number) => {
+    const p = await openMore(waiting, [from, from + 9], () => drawn, open => new Promise<{ open: (readonly [number, number])[] }>((res, rej) => sent.push({ open: say(open), ok: () => res({ open }), no: () => rej(new Error("HTTP 502")) })));
+    if (p) drawn = p.open;
+  };
+  return { press, sent, drawn: () => say(drawn), settle: () => new Promise(r => setImmediate(r)) };
+}
+
+test("unfolding-reads-one-file-once: a press that failed leaves nothing for the next one to open", async () => {
+  const f = presses();
+  const a = f.press(10); f.sent[0]!.no(); await assert.rejects(a, /502/);
+  const b = f.press(50); assert.equal(f.sent[1]!.open, "50", "only what was pressed"); f.sent[1]!.ok(); await b;
+  const again = f.press(10); assert.equal(f.sent[2]!.open, "50,10", "the same bar again, once"); f.sent[2]!.ok(); await again;
+  assert.equal(f.drawn(), "50,10");
+});
+
+test("unfolding-reads-one-file-once: presses that overlap all open, in whatever order they answer or fail", async () => {
+  const late = presses();
+  const a = late.press(10), b = late.press(50); assert.equal(late.sent[1]!.open, "10,50");
+  late.sent[1]!.ok(); await b; late.sent[0]!.ok(); await a;
+  assert.equal(late.drawn(), "10,50", "the older answer never closes the newer one's lines");
+  // The first fails while the second, which asked for it too, is out; a third asked without it.
+  const f = presses();
+  const one = f.press(10), two = f.press(50); f.sent[0]!.no(); await assert.rejects(one);
+  const three = f.press(90); assert.equal(f.sent[2]!.open, "50,90");
+  f.sent[1]!.ok(); await two; f.sent[2]!.ok(); await f.settle();
+  assert.equal(f.sent[3]!.open, "10,50,90", "asked again with what is drawn by now"); f.sent[3]!.ok(); await three;
+  assert.equal(f.drawn(), "10,50,90");
 });

@@ -127,7 +127,7 @@ export const FEATURES = [
   {
     // One switch over the parts below (`part: "tasks"`): each keeps its own field, so a part someone turned off is still off when this comes back on.
     id: "tasks", label: "Keep tasks moving", category: "agents", store: "agents", field: "enable_keep_tasks", default: true,
-    does: "Wakes an agent whose task stopped, and closes a task once its pull requests are merged.",
+    does: "Tells the main agent about tasks nobody works on, and says on each task what it waits for.",
     off: "Off: agents get no messages about their tasks, and tasks stay open until an agent closes them.",
     tools: [],
     gates: [],
@@ -161,16 +161,6 @@ export const FEATURES = [
     tools: [],
     gates: [
       { id: "task-movers:rows", kind: "data", where: "index.server.ts", what: "what moves each task, read with the agent list, and the lines that say it" },
-    ],
-  },
-  {
-    id: "task-wakes", label: "Wake an agent whose task stopped", category: "agents", part: "tasks", store: "agents", field: "enable_task_wakes", default: true,
-    does: "When nothing has moved a task for a while, the agent nearest above it hears it once, with the task, then one level up if nothing moves. The same for an agent on no task that went idle without a word, and an agent whose background job was lost hears that. At most a few such messages an agent an hour.",
-    off: "Off: no such messages and nothing planned. Tasks still say what moves them.",
-    tools: [],
-    gates: [
-      { id: "task-wakes:send", kind: "background", where: "index.server.ts", what: "planning the wakes after each pass (stopped tasks, quiet agents, lost jobs), and sending them once dry run is off" },
-      { id: "task-wakes:ladder", kind: "data", where: "index.server.ts", what: "the agents above a task's owner, read with the agent list" },
     ],
   },
   {

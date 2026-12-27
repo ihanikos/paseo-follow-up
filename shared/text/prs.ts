@@ -83,6 +83,12 @@ export default texts(() => ({
       graphiteCopied: ["Graphite link to {{ref}} copied",
         "The same toast in a repository that ships through Graphite, where the key copies the PR's Graphite page. {{ref}} as above."],
     },
+    leave: {
+      to: ["Back to {{place}}",
+        "Pull requests page's header, at the left, while Paseo's sidebar is closed: leaves the page for where the developer came from. {{place}} is a workspace's name, or 'Home'."],
+      back: ["Back", "The same button when that place has no short name."],
+      home: ["Home", "{{place}} in 'Back to {{place}}': Follow-up's Home page."],
+    },
     display: {
       button: ["Display",
         "Pull requests page's header: tooltip and screen-reader name of the button that opens the page's Display menu, and the menu's own name."],

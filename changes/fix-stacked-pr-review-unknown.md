@@ -1,0 +1,1 @@
+- Pull requests: a PR stacked on another one no longer reads "No review needed" or "Ready" when nobody approved it. It needs a review whenever the branch its stack lands on does.

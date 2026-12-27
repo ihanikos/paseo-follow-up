@@ -137,9 +137,11 @@ async function filesAllShots({ shoot }) {
       await shoot(`prs-files-all-far-${size}-${theme}`, vp, theme, async page => {
         await open(page, vp);
         await wide(page, true); await filesTop(page);
-        const landed = await jump(page, FAR);
+        // A near file under a long one, then a far one: each lands and stays, whatever loads above it.
+        const near = await jump(page, "src/billing/reader.ts"), landed = await jump(page, FAR);
+        for (const j of [near, landed]) if (j.drift > 1) throw new Error(`${j.path} moved ${j.drift} px after the jump: ${j.tops}`);
         await page.mouse.move(vp.width - 400, 600); await page.mouse.wheel(0, 420); await page.waitForTimeout(500);
-        results.push({ shot: `far-${size}-${theme}`, landed, ...await facts(page) });
+        results.push({ shot: `far-${size}-${theme}`, near, landed, ...await facts(page) });
       }, { noWide: true });
     }
     await shoot(`prs-files-all-phone-${theme}`, PHONE, theme, async page => {
@@ -192,7 +194,8 @@ async function filesAllShots({ shoot }) {
     const sidebar = () => page.evaluate(() => [...document.querySelectorAll('[data-testid="menu-button"]')].filter(b => b.getClientRects().length > 0).map(b => b.getAttribute("aria-expanded")).join());
     const row = page.getByRole("menuitem", { name: "Hide Paseo's sidebar on this page" }), said = [await sidebar()];
     await visible(page.getByRole("button", { name: "Display", exact: true })).click(); await row.waitFor();
-    said.push(await row.getAttribute("aria-selected")); await row.click(); await row.waitFor({ state: "hidden" });
+    said.push(await row.getAttribute("aria-selected")); if (said[0] === "false") await page.keyboard.press("Escape"); else await row.click(); // hidden by default since 2.12
+    await row.waitFor({ state: "hidden" });
     for (let i = 0; i < 40 && await sidebar() !== "false"; i++) await page.waitForTimeout(100);
     said.push(await sidebar()); console.log(`[prs-files-all] sidebar ${JSON.stringify(said)}`);
     if (said[2] !== "false") throw new Error("Paseo's sidebar stayed open");
