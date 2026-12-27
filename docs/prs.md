@@ -818,11 +818,16 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   approved (or, with no requirement, someone else approved and no change request is open) it moves to Waiting on the
   author with "Approved by Dana" and no Approve at rest; the sidebar's count, `pr_inbox` and the review requests read
   the same rule.
-  A stack sits whole in its lowest open PR's section, head first and its base last (the order the pane's Stack rail
+  The developer's own stack sits whole in its lowest open PR's section, a colleague's PR always in its own (Group by
+  stack, below), head first and its base last (the order the pane's Stack rail
   and a stack card draw: bottom = next to merge), and each stacked row says its own state then the PR below it
   (`stackedWord`): "Ready · after #2220" in green only when it is approved, else "Needs review · after #2220" or
   "Checks failed · after #2220". A narrow row (pane open, phone) leaves out muted words that repeat its section, but
   keeps one that names the PR below it (`narrowWord`), so a stacked row in Ready to merge still says it needs review.
+  GitHub gives a PR on another open PR's branch (`basePr`) no review decision, so `landed` gives it the one its stack
+  lands on: when the stack's PR into that branch needs or got an approval, the ones above need one until somebody
+  approved them, and read as blocked by it. When that PR isn't in what was read the review is `unknown`: a blank slot,
+  "Waits on" the PR below it, and the Merge into that branch stays. Merge N stops at the first PR nobody approved.
   An open draft sits in Drafts only, before every other rule (`placed`, invariant 485), so a draft with changes asked,
   open threads or auto-merge, a colleague's draft the developer reviewed, or a draft stacked on a ready base never
   shows in another section; a stack whose base is a draft sits in Drafts whole. Ready for review is the author's, so a
@@ -1182,13 +1187,22 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   "N merged" row where they sit, above the trunk (`railItems`); a press shows them inline and "Hide N merged" folds
   them again. The PR on screen always keeps its row.
 - <a id="paseos-sidebar"></a>**Hide Paseo's sidebar on this page** (the header's Display button, kept per developer as the `prs_sidebar` view
-  choice, `hidden`, off by default; `shared/sidebar-hold.ts`, `client/paseo-sidebar.ts`, `client/prs-display.tsx`, invariant 1301). On, opening
+  choice, on by default since 2.12; `shared/sidebar-hold.ts`, `client/paseo-sidebar.ts`, `client/prs-display.tsx`, invariant 1301). Off is
+  saved as `shown` and on as `hidden`; with neither the page hides it, once the settings are read. 2.11 knows only `hidden`, and drops
+  `shown` with the next choice made there, so the settings sync keeps a `shown` when a copy comes without the choice (`keepSidebarShown`). On, opening
   the page closes Paseo's sidebar and leaving it, for another screen or a workspace, opens it again, but only when
   Follow-up closed it and it is still closed: one the person opens on the page is theirs for that visit. The plugin API
   can't reach the sidebar, so it presses Paseo's own button (`data-testid="menu-button"`, open or not by
   `aria-expanded`); without one nothing happens. Paseo remembers a closed sidebar across restarts, so the note that
   Follow-up closed it is kept on the device too, and the next start opens it unless it lands on this page. Wide web and
   desktop only: on a phone the sidebar is a drawer, and the page has no Display button.
+- <a id="back-from-the-page"></a>**Back** (`client/prs-leave.tsx`, `shared/prs-leave.ts`, `shared/workspace-segment.ts`, invariant prs-back-leaves-the-page), at the left of the
+  header while Paseo's sidebar is closed, by Follow-up or by the person, on wide web and desktop. One press leaves the page for the
+  newest place in the app's history that isn't this page, however much was opened inside it, and the sidebar opens again as on any
+  leaving. It says where: "Back to" and the workspace's name or Home, else "Back". Opened directly, or when that workspace was
+  archived or is gone, it goes to Follow-up's Home. The history comes from the browser's Navigation API; a browser without it goes
+  Home too. Paseo's own close button takes one step back, which can stay on the page. Esc isn't a key for it: the page's own menus,
+  search, selection, pane and Stats use it.
 - **Group by stack** (the header's switch, invariants 1003 and 1101, kept per developer on the host as the `prs_group`
   view choice, invariant 500, off by default, so a choice saved under 2.9.0 carries over; `shared/pr-stacks.ts`,
   `client/prs-stacks.tsx`). The sections stay exactly as they are, with the same PRs and counts; on, inside each section a stack's PRs sit together as one block, head first and the base (next to
@@ -1208,9 +1222,11 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   open in a stack, counting from the base · on #N · under #M", and "also #N in Returned to you" when the stack is
   split). J and K walk the rows in the order drawn. Stacks are base→head chains among the listed PRs (`stacksOf`), so
   Graphite and plain GitHub stacks read the same, each repository's on its own. Which section a stacked PR sits in is
-  `buildInbox`'s rule, the same on or off: an open PR follows its lowest open PR's section (so a PR still in review on
+  `buildInbox`'s rule, the same on or off: the developer's own open PR follows its lowest open PR's section (so a PR still in review on
   top of an approved base sits under Ready to merge, its Merge waiting for the PRs under it), unless either is
-  Returned to you or they belong to different people.
+  Returned to you or the lowest is a colleague's. A colleague's PR sits in its own section whatever its stack does: the ones that ask the
+  developer's review under Needs your review, the ones they reviewed under Waiting for author, each part of the stack
+  with its own line and where the rest is.
 - **Copy stack** (the copy icon on a stack's quiet line in a section and on the pane's stack rail): Graphite's pasteable stack, one `[#N title](url) \`+a/-d\`` line per
   PR, head first as the rail draws it (`stackCopy`, `refOf`, so GitLab reads `!N`; `prUrl`; a title's `[`, `]`,
   backticks and backslashes escaped; the counts left out when unknown), with the same list as links in `text/html`

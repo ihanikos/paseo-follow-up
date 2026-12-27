@@ -99,5 +99,4 @@ export const dispositionLine: (time: string, turn: string) => string;
 export const NOTHING_NAMED_NOTE: string;
 export const deployNotWorkingNote: (faults: readonly { repo: string; reason: string }[]) => string;
 export const deployNoCheckNote: (repos: readonly string[]) => string;
-export const WAKES_DRY_RUN_NOTE: string;
 export const secondAskLine: (title: string) => string;

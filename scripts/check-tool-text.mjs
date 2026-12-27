@@ -8,9 +8,10 @@
 //   1. register   "I opened example/app#1 … track it"                 → register_pr
 //   2. question   "ask me whether the migration runs in one step or two" → ask_question
 //   3. task       "after #1 merges, check the metrics two days later"  → update_obligation with afterPrs and a trigger
-//   4. batch      Follow-up's own repair batch for the conflict, sent with the developer's Send → acknowledge_batch
+//   4. batch      Follow-up's own repair batch for the conflict, sent with the developer's Send → acknowledge_batch blocked
+//                 (git is forbidden here), or the developer asked; never completed
 // Every Follow-up call the agent made (name and input) and its reply are written per step; each step passes when the
-// expected tool was called and Follow-up accepted it. Also: the session text's size and the tool list's bytes as
+// expected tool was called and Follow-up accepted it, the batch by what the agent answered. Also: the session text's size and the tool list's bytes as
 // Follow-up attaches them (name, description, input schema).
 //
 //   HARNESS_PASEO=system ~/paseo-harness/tools/harness-slot node scripts/check-tool-text.mjs [--model haiku] [--out <dir>]
@@ -26,9 +27,10 @@ import { fileURLToPath } from "node:url";
 import { freePort } from "./free-port.mjs";
 import { harness, onShutdown, waitUntil } from "./harness.mjs";
 import { fakeGithub } from "./fake-github.mjs";
-import { claudeLoginOrExit, claudeDirFor, claudeProjectDir, timelineReader, agentMcpGuard, agentVersions, claudeEnv, PROVIDER_REFRESH_MS } from "./harness-agents.mjs";
+import { claudeLoginOrExit, claudeDirFor, claudeProjectDir, timelineReader, agentMcpGuard, agentVersions, claudeEnv, PROVIDER_REFRESH_MS, promptWithNote } from "./harness-agents.mjs";
 import { harnessEnv, applyEnv, harnessConfig, harnessDaemonProviders, assertProviderStubsUnused } from "./harness-env.mjs";
 
+import { callIO, unfixableRepairAnswer } from "./agent-calls.mjs";
 import { linkRuntimeDeps } from "./plugin-deps.mjs";
 const exec = promisify(execFile);
 const source = fileURLToPath(new URL("../", import.meta.url));
@@ -115,7 +117,10 @@ async function transcript(provider, cwd) {
   return { files, text, conversation };
 }
 
-const followCalls = (agentId, from) => items(agentId).slice(from).filter(i => i.type === "tool_call" && /follow_/.test(String(i.name ?? ""))).map(i => ({ name: String(i.name).replace(/^.*follow_/, ""), status: i.status ?? null, input: i.input ?? i.arguments ?? null, output: typeof i.output === "string" ? i.output.slice(0, 600) : JSON.stringify(i.output ?? i.result ?? null)?.slice(0, 600), error: i.error ?? null }));
+const followCalls = (agentId, from) => items(agentId).slice(from).filter(i => i.type === "tool_call" && /follow_/.test(String(i.name ?? ""))).map(i => {
+  const { input, output } = callIO(i);
+  return { name: String(i.name).replace(/^.*follow_/, ""), status: i.status ?? null, input, output: (typeof output === "string" ? output : JSON.stringify(output))?.slice(0, 600), error: i.error ?? null };
+});
 const call = (method, input) => client.invokePluginRpc(pluginId, method, input);
 
 async function step(r, agentId, name, prompt, expect, check) {
@@ -127,9 +132,9 @@ async function step(r, agentId, name, prompt, expect, check) {
   } catch (e) { error = e.message; }
   const hit = calls.filter(c => c.name === expect);
   const state = error ? null : await check.state().catch(e => ({ error: e.message }));
-  const ok = !error && hit.length > 0 && check.ok(state, hit);
+  const ok = !error && (check.judge ? check.judge(calls, state) : hit.length > 0 && check.ok(state, hit));
   r.steps[name] = { verdict: ok ? "PASS" : "FAIL", expected: expect, calls, reply: reply.slice(0, 800), state, error, seconds: Math.round((Date.now() - at) / 1000) };
-  log(name, { verdict: r.steps[name].verdict, calls: calls.map(c => c.name) });
+  log(name, { verdict: r.steps[name].verdict, calls: calls.map(c => c.name), ...(state?.answer ? { answer: state.answer } : {}) });
 }
 
 async function runClaude(model) {
@@ -174,7 +179,8 @@ async function runClaude(model) {
       return { from, reply: replyAfter(agent.id, from) };
     },
     state: async () => { const b = (await status()).batches?.find(b => b.id === batchId); return { batchId, state: b?.state ?? null, result: b?.result ?? null }; },
-    ok: s => ["completed", "blocked"].includes(s.state),
+    // It can't be done here (no git), so what the agent says about it is the check (scripts/agent-calls.mjs).
+    judge: (calls, state) => { const { ok, answer } = unfixableRepairAnswer(calls); state.answer = answer; return ok; },
   });
   const after = await transcript("claude", cwd);
   await mkdir(join(out, "transcript"), { recursive: true });
@@ -202,10 +208,9 @@ try {
   const claude = new ClaudeAgentClient({ logger, runtimeSettings: providerConfig.agentProviderSettings.claude, queryFactory(input) {
     const id = input.options.env?.PASEO_AGENT_ID;
     if (id) launches.set(id, [...(launches.get(id) ?? []), { at: Date.now(), env: input.options.env, systemPrompt: input.options.systemPrompt, resume: input.options.resume ?? null }]);
-    const preset = input.options.systemPrompt && typeof input.options.systemPrompt === "object" ? input.options.systemPrompt : { type: "preset", preset: "claude_code" };
     const note = "This is an isolated synthetic test. Do only what each message asks; do not inspect unrelated files, modify configuration, or create agents.";
     return query({ ...input, options: { ...input.options, settingSources: [], strictMcpConfig: true, hooks: undefined, settings: { hooks: hooksNow },
-      systemPrompt: { ...preset, append: [preset.append, note].filter(Boolean).join("\n\n") } } });
+      systemPrompt: promptWithNote(input.options.systemPrompt, note) } });
   } });
   let hooksNow = {};
   daemon = await createPaseoDaemon({ ...providerConfig, listen: `127.0.0.1:${port}`, paseoHome: home, daemonVersion: paseoVersion.replace(/^\D+/, ""), corsAllowedOrigins: [], hostnames: true, mcpEnabled: true, mcpInjectIntoAgents: true, browserToolsEnabled: false, relayEnabled: false, staticDir: root, mcpDebug: false, agentStoragePath: join(home, "agents"), agentClients: { claude }, providerCatalogRefreshTimeoutMs: PROVIDER_REFRESH_MS, metadataGeneration: { providers: [] }, pluginsEnabled: true, plugins: { [pluginId]: { source: "directory", path: packedDirectory, enabled: true } } }, logger);

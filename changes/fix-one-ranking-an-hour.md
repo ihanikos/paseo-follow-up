@@ -1,0 +1,3 @@
+- AI priority no longer ranks again and again within minutes when Compass finds new notes in several places. New notes within an hour of a ranking now share the next one, so more of the hour's AI budget is left for other work.
+- What your sources have for you in the morning also joins the next ranking, up to an hour later. Re-rank now still ranks at once.
+- A new weekly plan posted in your sources is now found also on a day when Compass has used up its reads.

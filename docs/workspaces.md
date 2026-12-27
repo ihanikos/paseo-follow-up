@@ -582,82 +582,29 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     reads idle with `jobEnded` and its row "Stopped 20m ago · Render pass idle, its job ended". `workspace_status`
     carries `moving`: each working or waiting task's row, its movers and `stoppedSince` (agent parity). Off: the rows
     name only the recorded agent, as before, and nothing extra is read.
-  - **When nothing moves a task, its owner hears it** (invariants 982 `a-stopped-task-wakes-its-owner`, 1222,
-    `a-wake-never-reaches-an-archived-or-held-agent`, `wakes-are-capped-per-agent`; switch `enable_task_wakes`, feature
-    `task-wakes`, gates `task-wakes:send` and `task-wakes:ladder`, on by default, and dry run on by default).
-    `shared/task-wakes.ts` `planWakes` holds the rules, `server/task-wakes.ts` the worker's side; it reads What moves a
-    task, so it does nothing while that switch is off. After each engine pass (at most once a minute) every working or
-    waiting task whose `taskBacking` has been stopped for `stop_minutes` (15; Follow-up's own first-seen stamp, never
-    Paseo's `updatedAt`) gets one wake to the lowest agent on its ladder (`wakeLadder`): the agent that started the
-    idle leaf (usually the coordinator), or the leaf itself when it is the task's agent, then up Paseo's
-    `parentAgentId` to the main agent. Nothing moving `escalate_minutes` (30) after a wake sends the next step up; after
-    the main agent's step, nothing more for that stop. A task that moves again keeps its place on the ladder until it
-    has moved for `escalate_minutes`, so a woken agent's turn that leaves nothing behind never restarts the first wake.
-    An archived agent is skipped (the wake goes one level up); an agent inside a Session Guard hold, or one the
-    directory hasn't answered for yet, gets nothing until that ends. Each agent gets at most `per_hour` (3) wakes an
-    hour; one wake lists every task due for that agent, and tasks over the cap wait and fold into its next one. When a
-    workspace has open tasks and nothing moves any of them, its main agent gets one list (`nothing-moves`) of those it
-    hasn't heard of in their current stop, at most once per `nothing_moves_hours` (2); the tasks it names count as the
-    main agent's step. **A task that waits isn't stopped** (`waitsNow`, `a-waiting-task-is-not-stopped`): no wake while
-    its open PRs need nothing from their author (no failed or cancelled checks, no conflict, no review that asks for a
-    fix, no draft under a task still "working", none its agent merges itself and could now), or until the re-check date its agent chose (`recheckChosen`; the
-    default one, on nearly every task, doesn't count). Its row and the list below still read it as before. The words name each task, how
-    long nothing moved it and its idle agent, and ask to pick it back up (continue it, hand it on, record `waitsFor`
-    or a trigger, or mark it done); they never tell an agent to halt. The worker reads the agents above each owner and
-    the main agent into `taskAgents` with the same directory snapshot (`wakeLadderIds`, gate `task-wakes:ladder`).
-    **Dry run** (`task_wakes.dry_run`, on by default): every wake is planned and logged but nothing is sent. Every wake
-    (whom, its tasks, the exact words) and the first reason each due wake waits (`archived`, `held`, `capped`,
-    `unknown`, `top`, or what it waits for: `pr`, `date`) is appended to `task-wakes.jsonl` either way; the book is `task-wakes.json`, and turning dry
-    run off starts a fresh book. Dry run holds back only these wakes, which are about tasks that stopped: a task whose PRs reached
-    their stage, a trigger and a batch go out as usual, and `workspace_status` (`wakesNote`) and `agent_settings`
-    (`taskWakes.about`) say so. Live, each wake is one `wake` queue message: it waits for a running turn to end,
-    cancels for an archived agent or when every task it names moved again or closed; a closed agent is reopened by the
-    send (owed work, as for a scheduled task). The thresholds and dry run are `set_agent_setting` `task_wakes` (agent
-    parity; `agent_settings` shows them as `taskWakes` with the log's path), and `workspace_status` carries `wakes`:
-    each such task's stop time, ladder step, last wake (with `dryRun`) and why a due one waits. A logged wake keeps its
-    task's status and each open PR's draft state, checks, conflict, whether its review asks for something and whether its agent could merge it.
-  - **An agent on no task that goes quiet is heard about** (invariants 1222.2 `an-agent-that-goes-quiet-is-heard`,
-    1222.3 `a-lost-job-is-heard-by-its-agent`; `shared/quiet-agents.ts` `planQuiet` the rules, `server/task-wakes.ts` the
-    worker's side). Planned in the same pass as the wakes above, with their switch, dry run, minutes and hourly cap.
-    - *Quiet:* an agent another agent started, seen at work, then without a turn for `stop_minutes`. It counts only when
-      its starter asked for the work last, and got no message and no task update (or when it was cut off mid-work), and
-      nothing in the starter's timeline since shows it heard: no finish notice, no call about that agent. The starter
-      hears once; if it runs no turn for `escalate_minutes`, the next agent up hears once; then nobody. An agent that something
-      will bring back is not quiet: a job, an agent it awaits or one below it at work, a
-      heartbeat, a permission, its own open question, a check watch, a Session Guard pause. Nor is one an open task
-      covers (its own, or of an agent above it below the main agent), or a workspace's main agent.
-    - *Lost job:* any agent of a followed workspace that was idle on background jobs, whose jobs are gone for five
-      minutes with no turn after them, gets one message itself; a turn before that message goes cancels it. Paseo keeps the count in memory, so a restart ends them
-      without a word. At most five such messages a pass, because each opens an agent.
-    - *Reads:* agents come from the directory's rows. Only an agent that just went quiet, and its starter (then, and
-      once more when it is due), have their timelines read: loaded ones only, three at a time, never waited for by the
-      pass. One that isn't loaded counts as quiet; one whose read fails goes behind the others and is given up on after
-      three tries (`unread` in the log).
-    - The log gets each message and, for every quiet agent that wasn't news, why (`quiet-settled`). `workspace_status`
-      shows them as `quietAgents`.
   - **One list of tasks nothing moves** (invariants `a-nudge-checks-the-leaf-first`, `a-recheck-holds-a-nudge-once`;
     switch `enable_task_nudges`, feature `task-nudges`, gate `task-nudges:list`, on by default). It replaces the
     "Hand-off quiet" due line, which rode every `sync_workspace` and `needs_you` reply, checked only the owner, and was
-    re-armed or re-parked by any write. `shared/task-nudges.ts` `nothingMovingList` holds the rule; the wake pass
-    (`server/task-wakes.ts`, at most once a minute) builds each workspace's list and the scope writer puts it on the
+    re-armed or re-parked by any write. `shared/task-nudges.ts` `nothingMovingList` holds the rule; the worker's pass
+    (`server/stop-clock.ts`, at most once a minute) builds each workspace's list and the scope writer puts it on the
     main agent's `scopes.json` entry as `nothingMoving`. A handed-off working or waiting task is on it only when, at
     the leaf first: What moves a task says nothing moves it (no agent at work at any depth below its owner or linked
     agents, no running checks or merge queue, no open question, check-back, Guard hold or outside wait); no live check
     watch (`wait_for_checks`) by one of those agents or on one of its PRs; its open `afterPrs` had news (merged,
     closed, failing checks, a conflict, or green with nobody on it; a PR still running or not read yet is the wait);
-    a `waiting` task's first future re-check date in this stop has passed (the wake book's `recheckHold`, set once
-    per stop: a later re-check write never moves it; PR news ends it); the wake book's own stop clock (`stoppedAt`)
-    is `COORDINATION.handoffQuietMinutes` (30) old; and no live wake about this stop went out inside
-    `escalate_minutes` (the wake already told the agent nearest the task). The key is the task and `stoppedAt`, so
+    a `waiting` task's first future re-check date in this stop has passed (the stop clock's `recheckHold`, set once
+    per stop: a later re-check write never moves it; PR news ends it); and Follow-up's own stop clock
+    (`shared/stop-clock.ts` `stoppedAt`, never Paseo's `updatedAt`; kept in `task-wakes.json`) is
+    `COORDINATION.handoffQuietMinutes` (30) old. The key is the task and `stoppedAt`, so
     neither a write nor an idle turn re-arms it. The Stop hook says the list at most once an hour, each key once
     (`pickNothingMoving`, receipt `hook-state/nothing-moving-<agent>.json`, at most 10 lines a list; the rest wait for
     the next hour): "Follow-up: 2 open tasks have nothing moving them (you hear each one once):", one line per task
     with its evidence ("nothing has moved it since 15:40 UTC; Builder Fen is idle; PR example/app#12 is green and
     nobody is on it."), then one ask to pick it up, hand it on, record what it waits for or mark it done. The words
     never tell an agent to halt. `workspace_status` carries the same lines as `nothingMoving` (agent parity), and the
-    quiet hand-offs leave the due list that `sync_workspace` and `needs_you` replies carry. With Wake a task's owner
-    off, the wake pass still keeps each task's stop clock (`planWakes` `clockOnly`), and plans no wake. Off: the
-    backstop above, as before.
+    quiet hand-offs leave the due list that `sync_workspace` and `needs_you` replies carry.
+    Nothing starts a turn for a stopped task ([coordination.md](coordination.md#why-a-stopped-task-wakes-nobody)). Off:
+    the backstop above, as before, and no clock is kept.
   - **Landed work closes itself** (invariants `landed-work-closes-itself`, `a-close-notice-reaches-its-owner-without-waking-it`,
     `done-on-a-closed-task-is-a-no-op`, `a-new-pr-or-question-reopens-a-closed-task`, `reopen-is-an-agent-tool`,
     `a-release-stage-task-closes-on-the-release`; switch `enable_landed_closes`, feature `landed-closes`, gate
@@ -720,8 +667,8 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     `waitsFor` link, an open PR in `afterPrs`, or an open question; on the row a re-check date still ahead names a day
     (invariant 212), though the note below ignores it, since a re-check wakes nobody. What moves a task counts a trigger only by that
     rule, so a dead trigger no longer reads "Check-back set". A waiting task that names nothing and that nothing moves
-    reads "Waiting on nothing named · <agent> idle" (`nothingNamedLine`) and is a gap the stopped-task wake above
-    reaches; `update_obligation` on such a task saves it and adds one note (`NOTHING_NAMED_NOTE`) that teaches
+    reads "Waiting on nothing named · <agent> idle" (`nothingNamedLine`) and is a gap, which the list
+    above names when it was handed off; `update_obligation` on such a task saves it and adds one note (`NOTHING_NAMED_NOTE`) that teaches
     `waitsFor` and `trigger`. A time trigger goes to the task's owner (`workingAgentId`, else its nearest parent that
     isn't archived, else the main agent; `server/scheduled-tasks.ts`), waits out the owner's Session Guard hold, and
     falls back to the main agent when the owner was archived after it was queued. A deferred question comes back
