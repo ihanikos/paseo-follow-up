@@ -17,7 +17,7 @@ import { changeNoun } from "../shared/forge";
 import type { PrSubject } from "../shared/pr-subject";
 import type { TreeRow } from "../shared/file-tree";
 import { fileName, gutterDigits, hangingIndent, patchLines, PATCHES_PER_READ, type PatchLine, type PrFile, type PrPatch } from "../shared/pr-inbox";
-import { ALL_PATCH_LINES, CHUNK_ROWS, chunkHeights, diffRows, GAP_H, guessedHeight, inBand, LINE_H, type DiffLayout, type DiffRow } from "../shared/diff-rows";
+import { ALL_PATCH_LINES, CHUNK_ROWS, chunkHeights, diffRows, GAP_H, guessedHeight, inBand, LINE_H, openMore, type DiffLayout, type DiffRow } from "../shared/diff-rows";
 
 /**
  * Files' All view (invariant `all-files-read-in-one-scroll`): every file's diff under the last one, as Graphite's Files
@@ -101,14 +101,13 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
   const [screen, setScreen] = useState(0);
   const failed = useRef(new Map<string, string>());
   const drawn = useRef(new Map<string, Drawn>());
-  /** Puts unchanged lines into a file's patch: the worker sends it whole with every line opened so far (`asked`: also those still on their way). */
+  /** Puts unchanged lines into a file's patch: the worker sends it whole with every line opened so far (also those still on their way). */
   const readLines = usePrRpc(prLinesRpc);
-  const asked = useRef(new Map<string, [number, number][]>());
+  const waiting = useRef(new Map<string, Set<readonly [number, number]>>());
   const openLines = async (path: string, from: number, to: number) => {
-    const open: [number, number][] = [...asked.current.get(path) ?? patchOf(path)?.open ?? [], [from, to]];
-    asked.current.set(path, open);
-    const p = await readLines({ key: s.key, path, open });
-    if (open.length <= (patchOf(path)?.open?.length ?? 0)) return; // a later press answered first, with these in it
+    let mine = waiting.current.get(path); if (!mine) waiting.current.set(path, mine = new Set());
+    const p = await openMore(mine, [from, to], () => patchOf(path)?.open, open => readLines({ key: s.key, path, open: open as [number, number][] }));
+    if (!p) return;
     client.setQueryData(cacheKey(path), p); patches.current.set(path, p);
     if (alive.current) redraw();
   };
