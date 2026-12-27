@@ -378,7 +378,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   // Compass (docs/compass.md): the sources that set the developer's priorities. compass_find is the only way an agent
   // learns a place id; set_compass and read_compass are planned (the dry run shows Compass as it is now).
   { name: "compass", rpc: "follow.compass", kind: "read", input: z.strictObject({ workspace: z.string().min(1).max(200).optional() }) },
-  { name: "compass_find", rpc: "follow.compass-find", kind: "read", input: z.strictObject({ kind: z.enum(["people", "channels"]), query: z.string().trim().min(1).max(100) }) },
+  { name: "compass_find", rpc: "follow.compass-find", kind: "read", input: z.strictObject({ kind: z.enum(["people", "channels", "docs", "file", "trackers", "calendars"]), query: z.string().trim().min(1).max(1_000) }) },
   { name: "set_compass", rpc: "follow.set-compass", kind: "planned", before: { rpc: "follow.compass", input: () => ({}) }, input: compassSetSchema.extend(confirm) },
   // A note by hand: pin, edit, unpin, or Tell the agent (compass-reaches-an-agent-only-by-a-click: a tell is planned, so
   // an agent's tell needs the developer's confirm, like the click). why_suggested reads the notes behind a ranking.

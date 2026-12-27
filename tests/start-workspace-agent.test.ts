@@ -115,7 +115,8 @@ test("the tool lists take the pick", () => {
   const start = mcp.split("\n").find(l => l.includes('["start_workspace", "Start a new workspace with an agent'))!; // the Assistant's
   for (const k of ["provider: string", "model: string", "thinking: string"]) assert.ok(start.includes(k), k);
   const dispatch = mcp.split("\n").find(l => l.includes('["dispatch", "Start work like New'))!;
-  assert.match(dispatch, /agent: \{ type: "object"/);
+  assert.match(dispatch, /agent: dispatchAgent\b/);
+  assert.match(mcp, /const dispatchAgent = \{ type: "object"/);
 });
 
 // A partial pick keeps the configured rest (CodeRabbit on #689): the pick is laid over the configured agent before
