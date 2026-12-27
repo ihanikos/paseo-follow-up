@@ -53,8 +53,14 @@ const NO_WORDS: Record<string, Mine> = {}, readers = new Set<() => void>();
 const allMine = () => readKept(WORDS, NO_WORDS);
 const keep = (key: string, m: Mine) => { const { [key]: _, ...rest } = allMine(); writeKept(WORDS, m.text === undefined && !m.told ? rest : { ...rest, [key]: m }, NO_WORDS); readers.forEach(f => f()); };
 const readMine = (f: () => void) => { readers.add(f); return () => { readers.delete(f); }; };
-/** The newest view of the session: an older one, drawn anew or left, does nothing more once there is another. */
-let newest = 0;
+/**
+ * The views of the session on screen, the one used last at the end; each entry takes up what is still open. Only `active`
+ * writes and asks: the last one, also after it was left, until another is drawn or used, or is there when it closes.
+ */
+type Turn = { current: () => void };
+const views: Turn[] = []; let active: Turn | null = null;
+/** That review waits or is on its way there, its words with it: the worker takes no others until it went or came back. */
+const going = (v: ReviewView | undefined) => v?.held?.state === "held" || v?.held?.state === "sending";
 const QUEUE_W = 288, BAR_H = 64;
 const ICON: Record<Verdict, string> = { approve: "Check", request_changes: "FileDiff", comment: "MessageSquare" };
 type Tr = ReturnType<typeof useText>;
@@ -114,9 +120,13 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const went = useRef(new Map<string, { words: string; id: string }>()), open = useRef(new Map<string, Open>());
   /** A save is under way. */
   const saving = useRef(new Set<string>());
-  const gone = useRef(false), me = useRef(0);
+  const gone = useRef(false), me: Turn = useRef(() => undefined as void);
   /** Whether the last thing done to a PR still is, in the newest view: only then its answer counts. */
-  const still = (key: string) => { const n = turns.current.get(key); return () => me.current === newest && turns.current.get(key) === n; };
+  const still = (key: string) => { const n = turns.current.get(key); return () => active === me && turns.current.get(key) === n; };
+  /** This view is used: it is the one that writes and asks from now on. */
+  const take = () => { if (active === me) return; const i = views.indexOf(me); if (i >= 0) views.splice(i, 1); views.push(me); active = me; me.current(); };
+  /** The worker's answer. A read that began before it is stopped: it would put back what was there then. */
+  const put = (key: string, v: ReviewView) => { void client.cancelQueries({ queryKey: reviewKey(key) }); client.setQueryData(reviewKey(key), v); };
   const turn = (key: string) => { const n = (turns.current.get(key) ?? 0) + 1; turns.current.set(key, n); clearTimeout(asks.current.get(key)?.timer); asks.current.delete(key); return n; };
   /** In the order they were pressed, which `went` keeps: Undo takes back the last one, however late an earlier one is answered or sent. */
   const show = () => { const p = [...went.current.keys()]; setHeld([...holds.current.keys()].sort((a, b) => p.indexOf(a) - p.indexOf(b))); };
@@ -124,7 +134,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const hold = (key: string, h: Hold) => { holds.current.set(key, h); show(); };
   const later = (key: string, wait: number, tries: number, run: () => void) => {
     if (gone.current && tries > ASKS_AFTER) return;
-    clearTimeout(asks.current.get(key)?.timer); asks.current.set(key, { tries, timer: setTimeout(() => { if (me.current === newest) run(); }, wait) });
+    clearTimeout(asks.current.get(key)?.timer); asks.current.set(key, { tries, timer: setTimeout(() => { asks.current.delete(key); if (active === me) run(); }, wait) });
   };
   const askLater = (key: string, wait: number, tries: number) => {
     const mine = still(key);
@@ -135,7 +145,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   };
   /** The worker's word on a PR's review: still Undo's, on its way (asked again), gone out, or back with why. */
   const learn = (key: string, v: ReviewView, tries = 0) => {
-    client.setQueryData(reviewKey(key), v);
+    put(key, v);
     const h = v.held, w = went.current.get(key);
     // Its own id is the proof that the worker has these words; any other review there says nothing about them.
     if (w && h && h.state !== "returned" && h.id === w.id) forget(key, w.words);
@@ -151,19 +161,22 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const known = (key: string) => client.getQueryData<ReviewView>(reviewKey(key))?.summary ?? "";
   /** The worker has these words, or had them last; anything typed since stays. `exact`: spaces count, as saved; a verdict's words went without the outer ones. */
   const forget = (key: string, sent: string, exact = false) => { const text = allMine()[key]?.text; keep(key, text === undefined || (exact ? text : text.trim()) === sent ? {} : { text }); };
-  const join = (key: string, v: ReviewView) => { const m = allMine()[key]; if (m?.blind) keep(key, { text: [v.summary, m.text].filter(Boolean).join("\n\n") }); };
+  const join = (key: string, v: ReviewView) => { const m = allMine()[key]; if (m?.blind && !going(v)) keep(key, { text: v.summary === m.text ? m.text : [v.summary, m.text].filter(Boolean).join("\n\n") }); };
   const tell = (key: string, text: string) => { const m = allMine()[key]; keep(key, { ...m, told: [...new Set([...m?.told ?? [known(key)], text])] }); };
   // Back in a session: whatever was on its way when it was left has an answer by now, or is asked about again.
-  useEffect(() => {
-    gone.current = false; me.current = ++newest;
+  me.current = () => {
     for (const k of new Set([...s.order, ...Object.keys(allMine())])) {
+      if (busy.current.has(k)) continue;
       const m = s.marks[k];
       if (m?.kind === "sending") { turn(k); if (m.id) went.current.set(k, { words: m.words ?? "", id: m.id }); askLater(k, 0, 0); }
       else if (m?.kind !== "undoing" && m?.kind !== "unknown") save(k);
       else { turn(k); open.current.set(k, m); went.current.set(k, { words: m.words ?? "", id: m.id }); void settle(k).then(() => save(k)); }
     }
+  };
+  useEffect(() => {
+    gone.current = false; take();
     // Left: the last ones are still asked about, so the list behind shows them gone as soon as they are.
-    return () => { gone.current = true; };
+    return () => { gone.current = true; views.splice(views.indexOf(me), 1); const next = views[views.length - 1]; if (active === me && next) { active = next; next.current(); } };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The next PR is drawn out of sight once it is read, so a verdict only swaps it in (web).
@@ -201,16 +214,16 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const [missed, setMissed] = useState<string | null>(null), [pressed, setPressed] = useState(0);
   const unread = review ? !!review.unread && review.key === at : noRead;
   useEffect(() => {
-    if (!at || !row || !unread) return;
-    let on = true, tries = 0, timer: ReturnType<typeof setTimeout> | undefined; const mine = still(at);
-    const read = () => void (review ? readDetail({ key: at, head: row.pr.headSha }) : Promise.resolve()).then(() => ask({ key: at })).then(
-      v => { if (on && mine()) client.setQueryData(reviewKey(at), v); if (on) setMissed(null); },
-      () => { if (!on) return; setMissed(at); if (box) timer = setTimeout(read, askIn(tries++)); });
+    if (!at || !row || !unread) { setMissed(null); return; }
+    let on = true, tries = 0, timer: ReturnType<typeof setTimeout> | undefined, mine = still(at);
+    const read = () => { mine = still(at); void (review ? readDetail({ key: at, head: row.pr.headSha }) : Promise.resolve()).then(() => ask({ key: at })).then(
+      v => { if (!on) return; setMissed(null); if (mine()) put(at, v); else if (active === me) read(); },
+      () => { if (!on) return; setMissed(at); if (box) timer = setTimeout(read, askIn(tries++)); }); };
     read();
     return () => { on = false; clearTimeout(timer); };
   }, [at, unread, !review, box === null, pressed]); // eslint-disable-line react-hooks/exhaustive-deps
   const words = at ? drafts[at]?.text ?? review?.summary ?? "" : "";
-  const setWords = (v: string) => { if (!at) return; const m = allMine()[at]; keep(at, { ...m, text: v, ...(!review && m?.text === undefined ? { blind: true } : {}) }); };
+  const setWords = (v: string) => { if (!at) return; take(); const m = allMine()[at]; keep(at, { ...m, text: v, ...(!review && m?.text === undefined ? { blind: true } : {}) }); };
   useEffect(() => { if (at && review?.key === at) join(at, review); }, [at, review]); // eslint-disable-line react-hooks/exhaustive-deps
   const mark = at ? s.marks[at] : undefined;
   const moved = useRef(-GUARD_MS), atNow = useRef(at); atNow.current = at;
@@ -221,26 +234,32 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
    * at a time: what was typed meanwhile, an emptied box too, goes after it, so the last thing typed is what stays.
    */
   const save = (key = at, tries = 0) => {
-    const m = key ? allMine()[key] : undefined, text = m?.text;
-    if (!key || text === undefined || me.current !== newest || saving.current.has(key) || busy.current.has(key) || open.current.has(key) || holds.current.has(key)) return;
+    if (!key) return;
+    const there = client.getQueryData<ReviewView>(reviewKey(key)); if (there) join(key, there);
+    const m = allMine()[key], text = m?.text;
+    if (text === undefined || active !== me || saving.current.has(key) || busy.current.has(key) || open.current.has(key) || holds.current.has(key)) return;
     const failed = (yes: boolean) => { if (!gone.current) setUnsaved(u => u.includes(key) === yes ? u : yes ? [...u, key] : u.filter(k => k !== key)); };
+    // The worker would refuse them: they go once that review went or came back, which is asked about.
+    if (going(there)) { if (!asks.current.has(key)) askLater(key, askIn(tries), tries); return; }
     // After a save nobody answered it isn't known what the worker has.
     if (text === known(key) && !m!.told) { forget(key, text, true); failed(false); return; }
-    const head = seen.current.get(key)?.pr.headSha, mine = still(key);
-    saving.current.add(key); if (!m!.blind) tell(key, text);
-    void (m!.blind ? ask({ key }).then(v => { join(key, v); }) : write({ key, op: "summary", summary: text, ...(head ? { head } : {}) })).then(
-      out => { saving.current.delete(key); if (out && mine()) { client.setQueryData(reviewKey(key), out.review); forget(key, text, true); failed(false); } save(key); },
+    // A write makes every read that began before its answer an old one. What the worker has is read before the first.
+    const head = seen.current.get(key)?.pr.headSha; if (there) { turn(key); tell(key, text); } const mine = still(key);
+    saving.current.add(key);
+    void (!there ? ask({ key }).then(v => { if (mine()) put(key, v); }) : write({ key, op: "summary", summary: text, ...(head ? { head } : {}) })).then(
+      out => { saving.current.delete(key); if (out && mine()) { turn(key); put(key, out.review); forget(key, text, true); failed(false); } save(key); },
       () => { saving.current.delete(key); if (!mine()) { save(key); return; } failed(true); later(key, askIn(tries), tries + 1, () => save(key, tries + 1)); });
   };
   const typed = at ? drafts[at]?.text : undefined;
   useEffect(() => { if (!box || typed === undefined) return; const x = setTimeout(() => save(at), SAVE_MS); return () => clearTimeout(x); }, [typed, at, box === null]); // eslint-disable-line react-hooks/exhaustive-deps
   const saves = useRef(save); saves.current = save;
   useEffect(() => () => saves.current(), []);
-  const move = (f: (x: ReviewSession) => ReviewSession, sent = false) => { if (!sent) save(); moved.current = gestureNow(); setBox(null); setList(false); setS(f); };
-  const closeBox = () => { save(); setBox(null); };
+  const move = (f: (x: ReviewSession) => ReviewSession, sent = false) => { take(); if (!sent) save(); moved.current = gestureNow(); setBox(null); setList(false); setS(f); };
+  const closeBox = () => { take(); save(); setBox(null); };
   useEffect(() => { if (older && box) closeBox(); }, [older]); // eslint-disable-line react-hooks/exhaustive-deps
   const why = (v: Verdict) => row ? reviewRefusal({ key: row.key, event: v, mine: row.mine, open: row.pr.state === "OPEN", pinned: "", head: "", comments: review?.comments.length ?? 0, onGithub: review?.onGithub ?? 0, summary: words }) : "";
   const submit = (verdict: Verdict) => {
+    take();
     if (!row || !at || pushed || older || locked(mark)) return;
     if (!review) { setPressed(n => n + 1); return; }
     if (why(verdict)) { setBox(verdict); return; }
@@ -268,7 +287,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     try {
       if (m.why !== undefined) { const v = await ask({ key }); if (!mine()) return; if (v.held?.id === m.id) { open.current.delete(key); learn(key, v); return; } }
       const { review: v, undone: never = true } = await write({ key, op: "undo", hold: m.id }); if (!mine()) return;
-      open.current.delete(key); client.setQueryData(reviewKey(key), v);
+      open.current.delete(key); put(key, v);
       const h = v.held, ours = h?.id === m.id;
       if (!never) {
         if (!ours || h.state !== "returned") pushToast("info", tr("prs.session.tooLate", { ref: refText(seen.current.get(key)) }));
@@ -301,7 +320,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const undid = useRef(-GUARD_MS);
   const undo = (key = held[held.length - 1]) => {
     const h = key ? holds.current.get(key) : null; if (!key || !h || gestureNow() - undid.current < GUARD_MS) return;
-    undid.current = gestureNow();
+    undid.current = gestureNow(); take();
     const m = s.marks[key], said = m && "words" in m && m.words || ""; turn(key);
     const back = { id: h.id, verdict: h.verdict, ...(said ? { words: said } : {}) };
     open.current.set(key, back); busy.current.add(key);
