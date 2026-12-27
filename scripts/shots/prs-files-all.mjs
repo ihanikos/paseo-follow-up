@@ -207,6 +207,47 @@ async function filesAllShots({ shoot }) {
     await open(page, W1440); await wide(page, true); await filesTop(page); await jump(page, "src/audit/queue.ts"); await page.waitForTimeout(400);
     results.push({ shot: "new-file", ...await facts(page) });
   }, { noWide: true });
+  // The unchanged lines between hunks: the bars at rest, twenty from an arrow, the rest, and the file's end; the line under
+  // the held header stays where it is while lines open below it (invariant `unfolding-reads-one-file-once`).
+  const SMALL = "src/audit/audit-writer.ts", BIG = "src/audit/index.ts", UNREAD = "src/billing/reader.ts"; // the fake GitHub has no contents for the last
+  const file = (page, path) => page.getByTestId("follow-up-pr-file").filter({ visible: true }).filter({ has: page.locator(`[role="button"][aria-label^="${path},"]`) });
+  const bars = (page, path) => file(page, path).getByRole("button", { name: /unchanged line|More lines below|Couldn't read/ });
+  const said = async (page, path) => (await bars(page, path).allInnerTexts()).map(t => t.split("\n")[0]);
+  const headTop = (page, path) => file(page, path).evaluate(e => Math.round(e.getBoundingClientRect().top));
+  /** Presses `button`, waits for that file's bars to change, and says what they read then and how far its header moved. */
+  const press = async (page, path, button) => {
+    await button.scrollIntoViewIfNeeded(); await page.waitForTimeout(200);
+    const was = (await said(page, path)).join(), top = await headTop(page, path), t0 = Date.now();
+    await button.click();
+    for (let i = 0; i < 200 && (await said(page, path)).join() === was; i++) await page.waitForTimeout(25);
+    const ms = Date.now() - t0, now = await said(page, path);
+    if (now.join() === was) throw new Error(`the press changed nothing: ${was}`);
+    await page.waitForTimeout(300);
+    return { bars: now, ms, moved: await headTop(page, path) - top };
+  };
+  const at = async (page, path) => { await filesTop(page); if (await page.getByTestId("follow-up-pr-files-pinned").filter({ visible: true }).count()) await jump(page, path); await bars(page, path).first().waitFor(); await page.waitForTimeout(300); };
+  await shoot("prs-files-all-unfold-1440-light", W1440, "light", async page => {
+    await open(page, W1440); await wide(page, true); await at(page, SMALL);
+    const seen = { rest: await said(page, SMALL) };
+    seen.end = await press(page, SMALL, bars(page, SMALL).last());
+    seen.all = await press(page, SMALL, bars(page, SMALL).first());
+    await at(page, SMALL); results.push({ shot: "unfold-1440-light", ...seen, ...await facts(page) });
+  }, { noWide: true });
+  await shoot("prs-files-all-unfold-2560-dark", W2560, "dark", async page => {
+    await open(page, W2560); await wide(page, true); await at(page, BIG);
+    const seen = { rest: await said(page, BIG) };
+    seen.up = await press(page, BIG, file(page, BIG).getByRole("button", { name: "Show the 20 lines above" }).first());
+    seen.down = await press(page, BIG, file(page, BIG).getByRole("button", { name: "Show the next 20 lines" }).first());
+    results.push({ shot: "unfold-2560-dark", ...seen, ...await facts(page) });
+  }, { noWide: true });
+  await shoot("prs-files-all-unfold-failed-1440-light", W1440, "light", async page => {
+    await open(page, W1440); await wide(page, true); await at(page, UNREAD);
+    results.push({ shot: "unfold-failed", ...await press(page, UNREAD, bars(page, UNREAD).first()), ...await facts(page) });
+  }, { noWide: true });
+  await shoot("prs-files-all-unfold-phone-dark", PHONE, "dark", async page => {
+    await open(page, PHONE); await at(page, SMALL);
+    results.push({ shot: "unfold-phone-dark", all: await press(page, SMALL, bars(page, SMALL).first()), ...await facts(page) });
+  }, { noWide: true });
   await shoot("prs-files-all-timing", W2560, "dark", async page => {
     await open(page, W2560);
     await wide(page, true); await filesTop(page);

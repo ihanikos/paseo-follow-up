@@ -36,7 +36,7 @@ test("every line of every patch is drawn once on its side, in both layouts", () 
 
 test("a new file and an insertion hide what they hide: nothing, and the line inserted after", () => {
   assert.equal(diffRows(patchLines("@@ -0,0 +1,2 @@\n+a\n+b"), "split").some(r => r.kind === "gap"), false);
-  assert.deepEqual(diffRows(patchLines("@@ -12,0 +13 @@\n+a"), "split")[0], { kind: "gap", line: 0, hidden: 12, where: "" });
+  assert.deepEqual(diffRows(patchLines("@@ -12,0 +13 @@\n+a"), "split")[0], { kind: "gap", line: 0, from: 1, hidden: 12, where: "" });
 });
 
 test("a line's wraps: at a space, under its indent, and inside a word longer than the column", () => {

@@ -190,3 +190,33 @@ test("a wrapped diff line hangs under its own indent, tabs to the next stop", ()
   assert.deepEqual(hangingIndent(" ".repeat(60) + "deep", 4, 16), { columns: 16, rest: " ".repeat(44) + "deep" },
     "past the cap the rest keeps its spaces, so nothing of the line is lost");
 });
+
+test("unfolding-reads-one-file-once: opened lines come from one read of the file at the patch's head", async t => {
+  const dir = await tempDir(t, "pr-files-");
+  const calls: Call[] = []; let head = "abc1234", fails = false;
+  const text = ["export const base = 1;", ...Array.from({ length: 38 }, (_, i) => `const n${i + 2} = ${i};`), "  const delay = base;", "  const next = delay * 2;", "  return Math.min(next, cap);", "}", "// end"].join("\n") + "\n";
+  const d = deps({ calls, head: () => head });
+  const rest = d.repoApi.rest!;
+  d.repoApi.rest = async (repo, path, ...more) => {
+    if (!path.includes("/contents/")) return rest(repo, path, ...more);
+    calls.push({ kind: "rest", query: path });
+    if (fails) throw new Error("GitHub is away");
+    return path.includes("queue.ts") ? { encoding: "none", content: "" } : { encoding: "base64", content: Buffer.from(text).toString("base64") };
+  };
+  const inbox = trackPersistence(dir, new PrInbox(d));
+  const reads = () => calls.filter(c => c.query.includes("/contents/")).map(c => c.query);
+  const path = "src/webhooks/retry.ts";
+  fails = true; await assert.rejects(inbox.lines(KEY, path, [[30, 39]]), /GitHub is away/);
+  fails = false;
+  const [one, two] = await Promise.all([inbox.lines(KEY, path, [[30, 39]]), inbox.lines(KEY, path, [[30, 39], [44, 44]])]);
+  assert.deepEqual(reads(), Array(2).fill("repos/example/app/contents/src/webhooks/retry.ts?ref=abc1234"), "a failed read is asked again; every bar after it shares one");
+  assert.equal(calls.filter(c => /pulls\/2140\/files/.test(c.query)).length, 1, "the patch is the page already read");
+  const lines = patchLines(one.patch!, Infinity);
+  assert.deepEqual([lines[1]!.new, lines[1]!.text, one.total, one.open], [30, "const n30 = 28;", 44, [[30, 39]]]);
+  assert.equal(one.marks!.length, lines.length, "coloured line by line, the opened ones too"); assert.ok(one.marks![1]);
+  assert.equal(patchLines(two.patch!, Infinity).at(-1)!.text, "// end");
+  prPatchesSchema.parse(two);
+  await assert.rejects(inbox.lines(KEY, "src/webhooks/queue.ts", [[1, 9]]), /too large, or not text/);
+  await assert.rejects(inbox.lines(KEY, "src/elsewhere.ts", [[1, 9]]), /isn't in #2140/, "only a file the read listed");
+  assert.equal(reads().length, 3, "nothing is read for it");
+});

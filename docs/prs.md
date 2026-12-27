@@ -983,8 +983,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   `marks` (runs: `k6_1f4`) and `changed` (`start,length`), one per drawn line, so the client ships no grammar; an
   older worker's reply draws plain. The lexer is line by line with each side's state (a block comment or multi-line
   string opened in context colours the lines under it on both sides; a hunk resets it); lines over 1000 characters stay
-  plain. What GitHub and Graphite have that this page doesn't yet: expanding context between hunks (needs the file's
-  contents), line comments and Viewed marks. `pr_patch` stays plain text for agents.
+  plain. What GitHub and Graphite have that this page doesn't yet: line comments and Viewed marks. `pr_patch` stays plain text for agents.
 - <a id="all-files"></a>**All: every diff in one scroll** (`all-files-read-in-one-scroll`, `client/pr-files-all.tsx`, `shared/diff-rows.ts`): the
   switch's third choice (saved as the view choice `prs_files`; `set_display` takes `prs_files_view: "all"`), as Graphite's Files page reads; List stays the default. The diffs stand
   under each other in the tree's order. From 860 px (`TREE_FROM`) the file tree stands beside them, held at the top left
@@ -997,7 +996,11 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   have, worked out from the text and the column width, and the view holds the reader's place when a diff above lands.
   On the web a row is plain elements, not react-native-web's. Patches are read a dozen at a time (`also`,
   `PATCHES_PER_READ`) from the one REST page the worker keeps, so the whole view costs GitHub what opening one file does.
-  The bar between hunks says how many unchanged lines are left out and isn't a button. The view draws anywhere
+  The bar between hunks says how many unchanged lines are left out, and a press puts them all in; where more than 40 are,
+  its two arrows show 20 from either end. After the last hunk the bar shows the next 20, since the file's length isn't
+  known before (`unfolding-reads-one-file-once`): `follow.pr-lines` reads that file whole at the PR's head once
+  (`repos/<repo>/contents/<path>`), keeps the last dozen, and answers with the patch with every line opened so far in place
+  (`server/unfold.ts`), coloured as the rest is. A read that fails says so on its bar, and a press tries again. The view draws anywhere
   `Files` does: what it needs from its page (the held line's height, the whole width) comes through `FilesRoomContext`,
   and `patchAllKey` is where a page that reads ahead puts a patch. In the phone app a file's header scrolls with its diff.
 - **One PR detail** (invariant 377, `one-pr-detail`): the description, conversation, files and facts are one component,

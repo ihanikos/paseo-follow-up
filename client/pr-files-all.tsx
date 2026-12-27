@@ -3,16 +3,16 @@ import { Platform, View, type LayoutChangeEvent, type NativeScrollEvent, type Na
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePrRpc } from "./prs-fleet";
-import { AfterDelay, SkeletonText, skeletonColor } from "./motion";
+import { AfterDelay, SkeletonText, skeletonColor, Spinner } from "./motion";
 import { Pressable, Text } from "./text";
-import { Button, errorText, focusRing } from "./kit";
+import { Button, errorText, focusRing, IconButton } from "./kit";
 import { isLight, withAlpha, type Colors } from "./theme";
 import { useKept } from "./kept";
 import { useText } from "./i18n";
 import { STABLE_GUTTER } from "./scroll-gutter";
 import { scaleSize, useTypeScale } from "./type-scale";
 import { CHANGE_ICON, ChangeCounts, changeTone, CodeText, linePainter, MONO, SYNTAX, type DetailCtx } from "./pr-code";
-import { prPatchRpc } from "../shared/contracts";
+import { prLinesRpc, prPatchRpc } from "../shared/contracts";
 import { changeNoun } from "../shared/forge";
 import type { PrSubject } from "../shared/pr-subject";
 import type { TreeRow } from "../shared/file-tree";
@@ -43,6 +43,8 @@ const TREE_GAP = 16, TREE_ROW = 26, HEAD_H = 38, FILE_GAP = 12, PAD_END = 8;
 export const TREE_FROM = 860, SPLIT_FROM = 780;
 /** Drawn past the screen's edges, and read ahead of it (px). */
 const DRAW_AHEAD = 700, READ_AHEAD = 2400;
+/** Lines an arrow on a bar opens. */
+const SOME = 20;
 
 /** A 12 px monospace column's width, measured once. */
 let column = 0;
@@ -70,7 +72,8 @@ function scrollerOf(el: Dom): Dom {
 /** Where the query cache keeps a file's whole patch: what is put there is drawn with no read (a page that reads ahead). */
 export const patchAllKey = (s: { key: string; headSha?: string | null }, path: string) => ["follow-up", "pr-patch-all", s.key, s.headSha, path] as const;
 
-type Drawn = { patch: PrPatch; layout: DiffLayout; /** A new or deleted file: one side, one number. */ sole: boolean; cols: number; lineH: number; /** The code's font size. */ size: number; width: number; digits: number; lines: PatchLine[]; rows: DiffRow[]; heights: number[]; gutter: number; cut: number };
+type Drawn = { patch: PrPatch; layout: DiffLayout; /** A new or deleted file: one side, one number. */ sole: boolean; cols: number; lineH: number; /** The code's font size. */ size: number; width: number; digits: number; open: OpenLines; lines: PatchLine[]; rows: DiffRow[]; heights: number[]; gutter: number; cut: number };
+type OpenLines = (from: number, to: number) => Promise<void>;
 const sum = (a: readonly number[], from = 0, to = a.length) => { let n = 0; for (let i = from; i < to; i++) n += a[i]!; return n; };
 
 export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, closed, onFolder, more }: {
@@ -98,6 +101,17 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
   const [screen, setScreen] = useState(0);
   const failed = useRef(new Map<string, string>());
   const drawn = useRef(new Map<string, Drawn>());
+  /** Puts unchanged lines into a file's patch: the worker sends it whole with every line opened so far (`asked`: also those still on their way). */
+  const readLines = usePrRpc(prLinesRpc);
+  const asked = useRef(new Map<string, [number, number][]>());
+  const openLines = async (path: string, from: number, to: number) => {
+    const open: [number, number][] = [...asked.current.get(path) ?? patchOf(path)?.open ?? [], [from, to]];
+    asked.current.set(path, open);
+    const p = await readLines({ key: s.key, path, open });
+    if (open.length <= (patchOf(path)?.open?.length ?? 0)) return; // a later press answered first, with these in it
+    client.setQueryData(cacheKey(path), p); patches.current.set(path, p);
+    if (alive.current) redraw();
+  };
 
   const cacheKey = (path: string) => patchAllKey(s, path);
   // Read out of the query cache once a file: a scroll asks for every file's, every frame.
@@ -114,12 +128,14 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
     const patch = patchOf(f.path); if (!patch?.patch) return null;
     const was = drawn.current.get(f.path);
     if (was && was.patch === patch && was.layout === layout && was.lineH === lineH && was.width === diffW) return was;
-    const lines = was?.patch === patch ? was.lines : patchLines(patch.patch, ALL_PATCH_LINES);
+    // With lines opened it is drawn whole: the worker bounds what an ask adds.
+    const max = patch.open ? Infinity : ALL_PATCH_LINES, cut = Math.max(0, patch.patch.split("\n").length - max);
+    const lines = was?.patch === patch ? was.lines : patchLines(patch.patch, max);
     const digits = Math.max(gutterDigits(lines, "old"), gutterDigits(lines, "new"));
     const gutter = Math.ceil((layout === "one" && !compact && !sole ? 2 * digits + 1 : digits) * colW) + 34;
     const cols = Math.floor(((layout === "split" ? diffW / 2 : diffW) - gutter - PAD_END) / colW);
-    const rows = diffRows(lines, layout);
-    const next = { patch, layout, sole, cols, lineH, size: scaleSize(12, ratio), width: diffW, digits, lines, rows, gutter, heights: chunkHeights(rows, lines, cols, hangCap(cols)).map(h => h * lineH / LINE_H), cut: Math.max(0, patch.patch.split("\n").length - ALL_PATCH_LINES) };
+    const rows = diffRows(lines, layout, sole || cut ? undefined : patch.total ?? null);
+    const next: Drawn = { open: (from, to) => openLines(f.path, from, to), patch, layout, sole, cols, lineH, size: scaleSize(12, ratio), width: diffW, digits, lines, rows, gutter, heights: chunkHeights(rows, lines, cols, hangCap(cols)).map(h => h * lineH / LINE_H), cut };
     drawn.current.set(f.path, next);
     return next;
   };
@@ -334,9 +350,26 @@ function webCode(text: string, cap: number, paint: ReturnType<typeof linePainter
     columns && !whole ? createElement("span", { key: "lead", style: { fontFamily: MONO, display: "inline-block", verticalAlign: "top", width: w, marginLeft: `-${w}`, overflow: "hidden", whiteSpace: "pre" } }, text.slice(0, at)) : null,
     ...[paint ? paint(whole ? 0 : at, text.length) : whole ? text : rest].flat(), text ? null : " ");
 }
+/** The bar over unchanged lines the patch leaves out: a press shows them all; where many are, its arrows show some from either end. */
+function Gap({ c, r, height, open }: { c: Colors; r: DiffRow & { kind: "gap" }; height: number; open: OpenLines }) {
+  const tr = useText();
+  const [state, setState] = useState<{ error?: string } | null>(null); // {}: reading
+  const end = r.from + (r.hidden ?? SOME) - 1, many = r.hidden !== null && r.hidden > 2 * SOME, busy = !!state && !state.error;
+  const show = (from: number, to: number) => { if (!busy) { setState({}); open(from, to).then(() => setState(null), e => setState({ error: errorText(e) })); } };
+  const arrow = (icon: string, label: string, from: number) => many && <IconButton theme={{ colors: c } as DetailCtx["theme"]} icon={icon} label={label} onPress={() => show(from, from + SOME - 1)} />;
+  return <View style={{ height, overflow: "hidden", flexDirection: "row", alignItems: "center", backgroundColor: withAlpha(c.foregroundMuted, isLight(c) ? 0.08 : 0.1) }}>
+    {r.from > 1 && arrow("ArrowDown", tr("prs.files.downLines", { count: SOME }), r.from)}
+    {r.line >= 0 && arrow("ArrowUp", tr("prs.files.upLines", { count: SOME }), end - SOME + 1)}
+    <Pressable accessibilityRole="button" onPress={() => show(r.from, end)} style={s => ({ ...focusRing((s as { focused?: boolean }).focused, c, true), flex: 1, minWidth: 0, height, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, backgroundColor: (s as { hovered?: boolean }).hovered ? withAlpha(c.foreground, 0.05) : undefined })}>
+      {busy ? <Spinner color={c.foregroundMuted} /> : <Icon name="ChevronsUpDown" size={12} color={c.foregroundMuted} />}
+      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 12, color: state?.error ? c.statusDanger : c.foregroundMuted }}>{state?.error ? tr("prs.files.failed", state as { error: string }) : r.hidden ? tr("prs.files.unchanged", { count: r.hidden }) : tr("prs.files.below")}</Text>
+      {!!r.where && <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, textAlign: "right", fontFamily: MONO, fontSize: 11.5, color: c.foregroundMuted }}>{r.where}</Text>}
+    </Pressable>
+  </View>;
+}
 /** CHUNK_ROWS rows. Says its real height back, so the box that stands in for it later is exactly as tall. */
 const Chunk = memo(function Chunk({ c, d, index, compact }: { c: Colors; d: Drawn; index: number; compact: boolean }) {
-  const light = isLight(c); const tr = useText();
+  const light = isLight(c);
   const palette = light ? INK.light : INK.dark;
   const ink = { add: c.statusSuccess, del: c.statusDanger } as const;
   const cap = hangCap(d.cols);
@@ -354,10 +387,7 @@ const Chunk = memo(function Chunk({ c, d, index, compact }: { c: Colors; d: Draw
   };
   return <View style={WEB ? { contain: "content", fontSize: d.size, lineHeight: d.lineH, color: c.foreground, tabSize: 4, userSelect: "text" } as object : undefined} onLayout={e => { const h = e.nativeEvent.layout.height; if (Math.abs(h - d.heights[index]!) > 0.5) d.heights[index] = h; }}>
     {d.rows.slice(start, start + CHUNK_ROWS).map((r, k) => {
-      if (r.kind === "gap") return <View key={k} style={{ height: GAP_H * d.lineH / LINE_H, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 10, backgroundColor: withAlpha(c.foregroundMuted, light ? 0.08 : 0.1) }}>
-        <Text style={{ fontSize: 12, color: c.foregroundMuted }}>{tr("prs.files.unchanged", { count: r.hidden })}</Text>
-        {!!r.where && <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, textAlign: "right", fontFamily: MONO, fontSize: 11.5, color: c.foregroundMuted }}>{r.where}</Text>}
-      </View>;
+      if (r.kind === "gap") return <Gap key={`gap${r.from}`} c={c} r={r} height={GAP_H * d.lineH / LINE_H} open={d.open} />;
       if (r.kind === "note") return <Text key={k} style={{ paddingLeft: d.gutter, fontFamily: MONO, fontSize: 12, lineHeight: LINE_H, color: c.foregroundMuted }} numberOfLines={1}>{d.lines[r.line]!.text}</Text>;
       if (d.layout === "one") return el(k, ROW, line(r.new ?? r.old!, "both"));
       return el(k, ROW, r.old === null ? el("old", empty) : line(r.old, "old"), el("edge", { width: 1, backgroundColor: c.border }), r.new === null ? el("new", empty) : line(r.new, "new"));

@@ -7,7 +7,7 @@
    and asks at the same time share that read. Nothing scrolls sideways (invariant 155). The view, one or two columns and
    the whole width are kept (invariant 500), All never as a value of Display `prs_files_view`: 2.11 refuses the whole
    document over it, which stops settings sync to a host still on 2.11. One file that can't be read fails alone; Esc gives the list back first and changes no saved choice. A bar of
-   unchanged lines doesn't look like a button while it isn't one. 2026-12-27, Tom: "Add an option to see all the files
+   unchanged lines is a button (`unfolding-reads-one-file-once`). 2026-12-27, Tom: "Add an option to see all the files
    expanded, like graphite does" / "I want to make the transition from graphite easy on the eyes" / "the files on the
    top left are sorta pinned and always shown, while the user scrolls down". Guarded by `tests/diff-rows.test.ts` (rows,
    wrapping and heights over a hundred invented files), `tests/pr-files.test.ts` (one GitHub read for a hundred patches) and the
