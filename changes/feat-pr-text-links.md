@@ -1,1 +1,1 @@
-- Pull requests: #123 and issue keys like ACME-12 in a pull request's title, description and comments are links. Hover to preview the pull request, click to open it.
+- Pull requests: the pull requests and issues that a title, description or comment names are links. Hover to preview a pull request, click to open it.
