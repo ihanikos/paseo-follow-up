@@ -10,7 +10,7 @@ import { ourLine, type ImageRef, type ImageUpload } from "../shared/images";
 import type { Actor } from "../shared/actor";
 import { actorBy } from "../shared/actor";
 import {
-  ACTIONS_MAX, alsoLine, KIND_WORD, LIST_SHOWN, RECORDS_MAX, UNDO_WINDOW_MS, actionsFor, baseReason, branchFor, dispatchFileSchema, dispatchRecordSchema,
+  ACTIONS_MAX, DISPATCH_PENDING, alsoLine, KIND_WORD, LIST_SHOWN, RECORDS_MAX, UNDO_WINDOW_MS, actionsFor, baseReason, branchFor, dispatchFileSchema, dispatchRecordSchema,
   effectiveActions, emptyDispatchFile, linearSource, parseSource, recentRecords, renderAction, resolveWhere, retryDelay, textHash, titleFor,
   undoable, usesBody, validateAction, builtinAction,
   type ActionAgent, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type WhereProject,
@@ -126,6 +126,12 @@ export type DispatchInput = {
   context?: string;
   /** More Linear keys for the same workspace, approved, listed to the agent and linked like the source's. */
   also?: readonly string[];
+  /**
+   * a-press-runs-its-plan (server/held-plans.ts), never from an RPC or a tool's input. `id`: the record's id, so a start
+   * with an id that has a record is that one, never a second. `instructions`: sent as they are, not rendered again.
+   */
+  id?: string;
+  instructions?: string;
   start?: DispatchRecord["start"];
 };
 
@@ -254,7 +260,7 @@ export class DispatchService {
       title: source.title !== source.key ? source.title : "", url: source.url, key: source.key ?? "", body: source.body, words: source.kind === "text" ? source.body : "", kind: KIND_WORD[source.kind],
       team: source.team, repo, base: base?.name ?? "", branch: branch ?? (pr ? `the PR's branch` : ""), why,
     }, input.note) : "";
-    const instructions = rendered && [rendered, alsoLine(also, action?.id), input.context].filter(Boolean).join("\n\n");
+    const instructions = input.instructions ?? (rendered && [rendered, alsoLine(also, action?.id), input.context].filter(Boolean).join("\n\n"));
     // The source's key of either kind: a Linear key, or a GitHub issue's or PR's owner/repo#N (invariant 417).
     const ref = source.kind === "linear" || source.kind === "issue" || source.kind === "pr" ? source.key ?? null : null;
     const gate = await this.d.gate?.(actor, also.length ? [...ref ? [ref] : [], ...also] : ref, action?.id ?? null).catch(() => null);
@@ -269,7 +275,7 @@ export class DispatchService {
     const others = await Promise.all(also.map(async key => ({ key, ws: await this.d.existing(parseSource(key)).catch(() => null) })));
     const taken = [...existing && source.key ? [{ key: source.key, ws: existing }] : [], ...others].flatMap(o => o.ws ? [{ key: o.key, workspaceId: o.ws.workspaceId, title: o.ws.title }] : []);
     return {
-      ...(taken.length ? { taken } : {}), ...(also.length ? { also } : {}),
+      ...(taken.length ? { taken } : {}), ...(gate ? { gate } : {}), ...(also.length ? { also } : {}),
       source, action: action ? { id: action.id, name: action.name } : null,
       actions: offered.map(a => ({ id: a.id, name: a.name, icon: a.icon, description: a.description })),
       where, base, branch, title, workspace, takesWorktree, agent: agent.label,
@@ -286,12 +292,14 @@ export class DispatchService {
    * that had none is saved as the team's rule (asked once per team).
    */
   async dispatch(input: DispatchInput & { expectHash?: string }, actor: Actor = { kind: "developer" }): Promise<{ dispatchId: string; record: DispatchRecord; plan: DispatchPlan }> {
+    const before = input.id ? await this.record(input.id) : null;
     const plan = await this.preview({ ...input, images: input.images ?? [] }, actor);
+    if (before) return { dispatchId: before.id, record: before, plan };
     if (plan.blockers.length) throw new Error(plan.blockers.join(" "));
     if (input.expectHash && input.expectHash !== plan.hash) throw new Error("What this would send changed since the dry run. Run the dry run again.");
     const file = await this.d.store.read();
     const action = effectiveActions(file.actions).find(a => a.id === plan.action!.id)!;
-    const id = randomUUID();
+    const id = input.id ?? randomUUID();
     if (input.images?.length && !this.d.images) throw new Error("This host can't keep pasted images.");
     const images = input.images?.length ? await this.d.images!.save(input.images) : [];
     const record: DispatchRecord = dispatchRecordSchema.parse({
@@ -302,15 +310,20 @@ export class DispatchService {
       attempts: 0, nextTryAt: null, undoUntil: null, ...(input.start ? { start: input.start } : {}),
     });
     const dropped: ImageRef[] = [];
-    await this.d.store.mutate(f => {
+    const first = await this.d.store.mutate(f => {
+      // Two presses at once: the first one's record stands, and only it starts.
+      if (f.records[id]) return false;
       f.records[id] = record;
       if (!input.start) f.lastProjectId = record.projectId;
       const team = plan.source.team;
       if (team && !input.start && plan.where.how === "picked" && !f.rules[team]) f.rules[team] = record.projectId;
       const keep = new Set(recentRecords(f.records, RECORDS_MAX).map(r => r.id));
-      for (const key of Object.keys(f.records)) if (!keep.has(key)) { dropped.push(...f.records[key]!.images ?? []); delete f.records[key]; }
+      // One still on its way is never dropped: what waits on it would read "no record" as "never started".
+      for (const key of Object.keys(f.records)) if (!keep.has(key) && !DISPATCH_PENDING.includes(f.records[key]!.state)) { dropped.push(...f.records[key]!.images ?? []); delete f.records[key]; }
+      return true;
     }).catch(async error => { await this.d.images?.remove(images); throw error; });
     if (dropped.length) await this.d.images?.remove(dropped);
+    if (!first) return { dispatchId: id, record: (await this.record(id))!, plan };
     this.d.onChange?.();
     this.kick(id, plan.source, action);
     return { dispatchId: id, record: this.view(record), plan };
@@ -332,6 +345,11 @@ export class DispatchService {
     const r = (await this.d.store.read()).records[id];
     return r ? this.view(r) : null;
   }
+
+  /** A dispatch's record as it stands, or null when there is none. */
+  async record(id: string): Promise<DispatchRecord | null> { const r = (await this.d.store.read()).records[id]; return r ? this.view(r) : null; }
+  /** Whether Paseo and its projects can be read now: a check made while they can't says nothing about the work. */
+  async reachable(): Promise<boolean> { return !!await this.d.paseo().catch(() => null) && !!await this.d.projects().catch(() => null); }
 
   /** Image ids a record still needs (its prompt not sent yet): the worker's start sweeps the rest. */
   async imageIds(): Promise<string[]> {

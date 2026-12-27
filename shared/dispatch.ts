@@ -565,6 +565,8 @@ export const baseReason = (saved: boolean, detected: boolean) => saved ? "Saved 
 // ---------- records and the file ----------
 
 export const DISPATCH_STATES = ["queued", "creating", "starting", "created", "failed", "undone", "cancelled"] as const;
+/** Not over yet: it may still make a workspace. */
+export const DISPATCH_PENDING: readonly string[] = ["queued", "creating", "starting"];
 /** One dispatch, from the click to the agent's first message (dispatch.json). Home's row and the dialog read it. */
 export const dispatchRecordSchema = lazySchema(() => z.object({
   id: z.string().min(1).max(80),
@@ -670,6 +672,8 @@ export type DispatchPlan = {
   /** The issues it starts with that a live workspace already has, by key. */
   taken?: { key: string; workspaceId: string; title: string }[];
   blockers: string[];
+  /** The blocker that is only this caller's missing go-ahead (the Assistant's gate); it is in `blockers` too. */
+  gate?: string;
 };
 /** What New lists when it opens (follow.dispatch-sources). */
 /**
