@@ -1,0 +1,1 @@
+- When a start you approved is refused on another host, or waits there for a day, the Assistant hears why and your approval counts again. If nobody can tell whether it started, the Assistant looks there before it asks you again.

@@ -180,8 +180,12 @@ export const outboxItemSchema = lazySchema(() => z.object({
    * `text` names the work. Pasted images never queue (they stay on the host they were pasted on).
    */
   dispatch: dispatchInputSchema.omit({ images: true }).optional(),
+  /** What a start_workspace dispatch is about (server/held-plans.ts StartOf): its end gives back or settles what it used up. An older version's item has none. */
+  start: z.object({ id: z.string(), keys: z.array(z.string()), projectId: z.string().nullable(), title: z.string() }).optional(),
 }));
 export type OutboxItem = z.infer<typeof outboxItemSchema>;
+/** How a queued item ended: handed over, or not, with the other host's error (null: it waited too long). */
+export type OutboxEnd = { ok: true } | { ok: false; error: string | null };
 /** Due items go out; expired ones are dropped and reported back to the Assistant. */
 export function splitOutbox(items: readonly OutboxItem[], now: number): { due: OutboxItem[]; expired: OutboxItem[] } {
   const due: OutboxItem[] = [], expired: OutboxItem[] = [];

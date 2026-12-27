@@ -8,7 +8,7 @@ import { tempDir, testStore } from "./support/store-temp-dir";
 // Invented data only.
 
 const NOW = Date.parse("2026-11-23T09:00:00.000Z");
-async function setup(t: { after(fn: () => unknown): void }) {
+async function setup(t: { after(fn: () => unknown): void }, more: Partial<DispatchDeps> = {}) {
   const dir = await tempDir(t, "one-start-");
   const made: string[] = [];
   let up = true;
@@ -16,6 +16,7 @@ async function setup(t: { after(fn: () => unknown): void }) {
     store: testStore(DispatchStore, dir), linear: { list: async () => ({ status: "ok", issues: [], at: NOW, more: false }), get: async () => null, search: async () => ({ status: "ok", issues: [], at: NOW, more: false }) },
     projects: async () => [{ id: "p", name: "acme-app", repo: "acme/app", worktree: true, path: "/work/app" }], learned: async () => ({}), existing: async () => null, defaultBase: async () => "main",
     agent: async () => ({ config: { provider: "claude" }, label: "Claude" }), multiplicity: async () => true, now: () => NOW,
+    ...more,
     paseo: async () => up ? { workspaces: { create: async () => ({ id: `w${made.length + 1}`, agents: { create: async (a: { prompt: string }) => { made.push(a.prompt); return { id: "a" }; } } }), archive: async () => undefined } } : null,
   } as unknown as DispatchDeps;
   const service = new DispatchService(deps);
@@ -41,4 +42,12 @@ test("a start still on its way keeps its record however many come after it", asy
   for (let i = 0; i < RECORDS_MAX + 2; i++) { const { dispatchId } = await f.service.dispatch({ source: `Work ${i}`, projectId: "p" }); await f.service.settle(); await f.service.cancel(dispatchId); }
   assert.equal((await f.service.record("plan-1"))?.state, "queued");
   assert.equal(await f.service.reachable(), false);
+});
+
+test("once it is recorded, old pictures that can't be removed don't make a start look refused", async t => {
+  const image = { id: "picture-one", mimeType: "image/png", bytes: 4, name: "a.png" };
+  const f = await setup(t, { images: { save: async () => [image], read: async () => [], remove: async (images: readonly unknown[]) => { if (images.length) throw new Error("disk full"); } } as never });
+  for (let i = 0; i < RECORDS_MAX; i++) { const { dispatchId } = await f.service.dispatch({ source: `Work ${i}`, projectId: "p" }); await f.service.settle(); if (!i) await (f.service as unknown as { d: DispatchDeps }).d.store.mutate(file => { file.records[dispatchId]!.images = [image] as never; file.records[dispatchId]!.at = new Date(NOW - 60_000).toISOString(); }); }
+  const { dispatchId } = await f.service.dispatch(plan); await f.service.settle();
+  assert.equal((await f.service.record(dispatchId))?.state, "created");
 });

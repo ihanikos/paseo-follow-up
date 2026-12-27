@@ -347,6 +347,8 @@ it answers itself, bigger work goes to a new workspace.
   - **A press never waits without a word.** When the starts can't be read or a run breaks, the card says why
     (`delivery.reason`), it is logged, and it is tried again on a timer. Presses start one after another, so the check
     before each has a limit (`CHECK_MS`): when it runs out nothing was recorded, and the plan stays due under its id.
+  - **The same work on two cards:** a press on one closes the other ("Started from Q1."). When that start came to nothing, the
+    other card says so instead, with the reason and the new card's number (`unclaimIn`). It stays closed.
   - **What isn't a press:** another agent's `answer_question`, `record_answer`, an answer quoted in chat, a brief's
     copy of the question (refused). The start gate never reads such an answer as approval for another start.
   - **A press on a card without a plan** (invariant 1453, `a-press-is-remembered`, `rememberedPress`) approves its issues until it is used
@@ -371,7 +373,13 @@ it answers itself, bigger work goes to a new workspace.
     - *Used:* what was started on it is kept on the question (`used`), so it never starts the same issue twice. The list is
       written with the answer: one from before that has none, and never counts. A start on another host has no record
       here (`unrecorded`): when a restart cuts it off, the press stays used and the Assistant is told to look for it.
-      A start that failed gives the press back, and the notice says "still counts" only when the next dry run would accept it (`stillCounts`).
+    - *On another host* (`HeldPlans.landed`, `FleetStore.onEnd`): a start queued there is on its way, also after a restart, so the same work
+      can't start here meanwhile. What it used up comes back only when nothing started for certain: that host's Dispatch
+      refused it (its refusals say "Nothing started", `notStarted`, and it refuses only before it records anything), or it
+      waited a day. The Assistant hears the reason, also when there was no press to give back. After a timeout, no answer or an
+      older host's error nobody knows: the press stays used, and the Assistant is told to look on that host before it
+      asks again. The limit: once that host has recorded the start, a failure there is shown there and isn't reported here.
+    - A start that failed gives the press back, and the notice says "still counts" only when the next dry run would accept it (`stillCounts`).
     - The new agent gets that answer's note. A plan approved with a note ends the same way, in the dry run and the
       confirm alike (`approvalEnded`), and once more right before its start is recorded (`HeldPlans.stands`): one taken
       back while it was checked starts nothing, and no new card asks for it. When the chat can't be read there, nobody

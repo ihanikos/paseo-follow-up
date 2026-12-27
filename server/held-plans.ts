@@ -6,6 +6,8 @@ import { andList, DISPATCH_PENDING, type DispatchRecord } from "../shared/dispat
 import type { HandoffOrigin } from "../shared/handoff";
 import type { PressCard } from "../shared/overseer";
 import { lazySchema } from "../shared/lazy-schema";
+import type { OutboxEnd, OutboxItem } from "../shared/assistant-host";
+import { errorText, refusalOf } from "../shared/errors";
 import { ASSISTANT_KEY, type State, type Workspace } from "../shared/model";
 import { CHAT_FAILED, QUESTION_ASK_TITLE_MAX, withoutReason, closeAsk, closedBecause, isDismissed, isOpen, nextQuestionId, questionTitle, reopenAsk, type Question } from "../shared/questions";
 import { CHECK_MS, CheckTookTooLong, checked, type DispatchInput } from "./dispatch";
@@ -249,6 +251,15 @@ function claimIn(w: Workspace, s: StartOf, how: string, at: string, by?: string)
     if (plansOf(q).some(p => p.state === "held") || !closeAsk(q, { at, reason: `Started ${how}.`, by: w.mainAgentId })) relabel(q);
   }
 }
+/** Its press claimed that work on other cards too (`claimIn`) and it didn't start: they say so, and stay used up. */
+function unclaimIn(w: Workspace, from: string, p: HeldPlan, why: string): void {
+  const was = `started from ${from}.`;
+  for (const q of w.questions) {
+    if (q.id === from || !plansOf(q).some(x => x.outcome?.endsWith(` was ${was}`) && covers(startOf(p), startOf(x)))) continue;
+    keep(q, plansOf(q).map(x => x.outcome?.endsWith(` was ${was}`) && covers(startOf(p), startOf(x)) ? { ...x, outcome: `${what(x)} was to start from ${from}, and didn't: ${why}` } : x));
+    if (q.closed?.reason === `S${was.slice(1)}` && !plansOf(q).some(x => x.outcome?.endsWith(` was ${was}`))) closedBecause(q, `It was to start from ${from}, and didn't: ${why}`);
+  }
+}
 /** The answers a start in chat stands on, used up in the claim's write: of two starts on one press the second is refused. */
 function usePresses(w: Workspace, start: StartOf, presses: readonly UsedPress[]): void {
   for (const p of presses) {
@@ -407,6 +418,8 @@ export type HeldPlansDeps = {
   /** Why an approval with a note doesn't stand any more, read anew, or null while it does. */
   ended(questionId: string, keys: readonly string[]): Promise<{ why: string; /** Nobody can tell. */ lost: boolean } | null>;
   handoffs?: { started(input: { dispatchId: string; title: string; origin: HandoffOrigin }): Promise<void> };
+  /** The starts that still wait for another host (server/fleet.ts outbox). */
+  elsewhere?(): Promise<readonly OutboxItem[]>;
   now?(): number;
   log?(line: string): void;
   retryMs?: number;
@@ -427,7 +440,7 @@ export class HeldPlans {
   private again = new Set<string>();
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Starts in chat that can still fail: what each one is about, or null when it is from before a restart. */
-  private inChat = new Map<string, StartOf | null>();
+  private inChat = new Map<string, StartOf & { /** It waits for that host. */ host?: string } | null>();
   private ending = new Set<Promise<void>>();
   /** Plans whose confirm hasn't replied that they wait: its reply says that they started. */
   private confirming = new Set<string>();
@@ -445,6 +458,7 @@ export class HeldPlans {
     try {
       await ready();
       this.opened = true;
+      for (const i of await this.d.elsewhere?.() ?? []) if (i.start) this.inChat.set(i.start.id, { ...i.start, branch: null, host: i.hostLabel });
       const questions = (await this.d.store.snapshot()).assistant?.questions ?? [];
       for (const by of questions.flatMap(openStarts)) if (!this.inChat.has(by)) this.inChat.set(by, null);
       await Promise.all([...questions.filter(isDue).map(q => this.run(q.id)), ...[...this.inChat.keys()].map(id => this.settleChat(id))]);
@@ -481,6 +495,24 @@ export class HeldPlans {
   async begun(id: string): Promise<void> {
     await this.over(id, false).catch(error => { this.d.log?.(`a start in chat (${id}): ${line(error)}`); this.after(id, () => this.begun(id)); });
   }
+  /** Queued for another host: on its way until `landed`, also after a restart (`open`). */
+  waits(id: string, host: string): void { const s = this.inChat.get(id); if (s) s.host = host; }
+  /**
+   * That host's Dispatch took it, refused it, or it waited too long there. Only a refusal that says so, or the long wait,
+   * means that nothing started, and gives back what it used up. After anything else nobody knows, and it stays used.
+   */
+  async landed(item: OutboxItem, end: OutboxEnd): Promise<void> {
+    const s = item.start;
+    if (!s) return;
+    if (end.ok) return this.begun(s.id);
+    const why = end.error === null ? `it waited a day for ${item.hostLabel} and never got there.` : refusalOf(end.error) && `${item.hostLabel} refused it: ${sentence(refusalOf(end.error)!)}`;
+    const named = s.keys.join(", ") || `"${clipText(s.title, 80)}"`;
+    try {
+      if (why) return await this.giveBack(s.id, why, named);
+      await this.over(s.id, false);
+      this.d.tell(`Follow-up notice: nobody knows whether ${named} started on ${item.hostLabel}: ${sentence(line(errorText(end.error)))} Look for it on ${item.hostLabel} before anything else. If it isn't there, ask the developer again on a card.`);
+    } catch (error) { this.d.log?.(`a start on ${item.hostLabel} (${s.id}): ${line(error)}`); this.after(s.id, () => this.landed(item, end)); }
+  }
   private async over(id: string, off: boolean): Promise<void> {
     if (await this.used(id)) await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => settleIn(w, id, off));
     this.inChat.delete(id);
@@ -492,12 +524,13 @@ export class HeldPlans {
     if (on.length) this.d.tell(`Follow-up notice: a start of what ${on.join(" and ")} asked about was cut off when Follow-up restarted, and it can't tell whether it started. Look for it before anything else. If it isn't there, ask the developer again on a card.`);
   }
   /** `why` null: it was refused before it began, and the tool's reply says so. */
-  private async giveBack(id: string, why: string | null): Promise<void> {
+  private async giveBack(id: string, why: string | null, /** What to say it was when nothing comes back: it stood on their own words. */ named?: string): Promise<void> {
     const back = await this.used(id) ? await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => giveBackIn(w, id, why)) : [];
     this.inChat.delete(id);
     // Its old message on a line closed with it, so it goes out again, whether or not the start had begun.
     const opened = back.filter(b => b.opened).map(b => b.q);
     if (opened.length) this.d.asked(opened, true);
+    if (why && named && !back.length) this.d.tell(`Follow-up notice: ${named} didn't start: ${why} If the developer still wants it, run start_workspace's dry run again.`);
     if (!why || !back.length) return;
     const counts = new Map(await Promise.all(back.filter(b => !b.plans.length).map(async ({ q, keys }) =>
       [q.id, (await Promise.all(keys.map(k => this.d.counts(q.id, k || null).catch(() => false)))).every(Boolean)] as const)));
@@ -518,7 +551,7 @@ export class HeldPlans {
   /** Why this work can't start now: another start of it is on its way, or null. */
   private busy(s: StartOf, records: readonly DispatchRecord[]): string | null {
     const going = [...[...this.inChat.values()].filter(x => !!x), ...records.filter(r => DISPATCH_PENDING.includes(r.state)).map(recordOf)].find(x => x.id !== s.id && overlaps(x, s));
-    return going ? `${s.keys.filter(k => going.keys.includes(k)).join(", ") || `"${clipText(s.title, 80)}"`} is starting already.` : null;
+    return going ? `${s.keys.filter(k => going.keys.includes(k)).join(", ") || `"${clipText(s.title, 80)}"`} ${"host" in going && going.host ? `waits for ${going.host} already: it starts there the next time the app is open with both hosts online.` : "is starting already."}` : null;
   }
   /** Tests: every run in flight. */
   async settle(): Promise<void> { while (this.running.size || this.ending.size) await Promise.all([...this.running.values(), ...this.ending]); }
@@ -622,6 +655,7 @@ export class HeldPlans {
       const at = new Date(this.now()).toISOString();
       const next = failed.length ? retryCard(w, q, failed, again, at) : null;
       if (next) w.questions.push(next);
+      for (const e of ended) if (!e.started) unclaimIn(w, id, e.p, `${e.why}${next ? ` The developer has a new card about it, ${next.id}.` : ""}`);
       keep(q, plansOf(q).map(p => {
         const e = ended.find(e => e.p.id === p.id);
         if (!e) return p;

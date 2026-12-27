@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { lazySchema } from "../shared/lazy-schema";
-import { fleetRecordSchema, OUTBOX_MAX, outboxItemSchema, RETIRED_LINE_MS, retiredLine, runsOneHostJobs, splitOutbox, withHostRows, type FleetRecord, type HostRows, type OutboxItem } from "../shared/assistant-host";
+import { fleetRecordSchema, OUTBOX_MAX, outboxItemSchema, RETIRED_LINE_MS, retiredLine, runsOneHostJobs, splitOutbox, withHostRows, type FleetRecord, type HostRows, type OutboxEnd, type OutboxItem } from "../shared/assistant-host";
 import type { WorkstreamRow } from "../shared/overseer";
 import { atomic } from "./overseer";
 
@@ -37,6 +37,8 @@ export class FleetStore {
   private loaded: Promise<void> | null = null;
   /** Writes go one after another and never hold a reply (an-ack-never-waits-on-the-disk). */
   private writing: Promise<void> = Promise.resolve();
+  /** Told of each item that left the outbox, once the file says so: what it does then can't meet the same item again. */
+  onEnd: ((item: OutboxItem, end: OutboxEnd) => Promise<void>) | null = null;
   constructor(private d: { directory: string; now?: () => number }) {}
   private now() { return this.d.now?.() ?? Date.now(); }
   private get path() { return join(this.d.directory, "fleet.json"); }
@@ -50,6 +52,11 @@ export class FleetStore {
   }
   private save() { const value = this.file; this.writing = this.writing.then(() => atomic(this.path, value)).catch(error => console.warn(`[follow-up] fleet.json: ${String((error as Error)?.message ?? error)}`)); }
   private saveRows() { const value = { version: 1 as const, hosts: this.rows }; this.writing = this.writing.then(() => atomic(this.rowsPath, value)).catch(() => undefined); }
+  private async ended(items: readonly OutboxItem[], end: (item: OutboxItem) => OutboxEnd): Promise<void> {
+    if (!this.onEnd || !items.length) return;
+    await this.flush();
+    for (const item of items) await this.onEnd(item, end(item));
+  }
   /** Waits for writes in flight (stop, tests). */
   flush(): Promise<void> { return this.writing; }
 
@@ -122,10 +129,10 @@ export class FleetStore {
    * A dispatch for another host (dispatch-starts-on-the-chosen-host, invariant 505): kept until the app starts it
    * through that host's own copy. Same cap and day-long expiry as a send.
    */
-  async queueDispatch(host: { hostId: string; label: string }, input: NonNullable<OutboxItem["dispatch"]>, text: string): Promise<OutboxItem> {
+  async queueDispatch(host: { hostId: string; label: string }, input: NonNullable<OutboxItem["dispatch"]>, text: string, start?: OutboxItem["start"]): Promise<OutboxItem> {
     await this.load();
     if (this.file.outbox.length >= OUTBOX_MAX) throw new Error(`${OUTBOX_MAX} items already wait for other hosts; open ${host.label} so they go, then try again.`);
-    const item: OutboxItem = { id: randomUUID(), hostId: host.hostId, hostLabel: host.label, agentId: "", text, at: this.now(), dispatch: input };
+    const item: OutboxItem = { id: randomUUID(), hostId: host.hostId, hostLabel: host.label, agentId: "", text, at: this.now(), dispatch: input, ...(start ? { start } : {}) };
     this.file = { ...this.file, outbox: [...this.file.outbox, item] };
     this.save();
     return item;
@@ -134,16 +141,17 @@ export class FleetStore {
   async due(): Promise<OutboxItem[]> {
     await this.load();
     const { due, expired } = splitOutbox(this.file.outbox, this.now());
-    if (expired.length) { this.file = { ...this.file, outbox: due, expired: [...expired, ...this.file.expired].slice(0, EXPIRED_KEEP) }; this.save(); }
+    if (expired.length) { this.file = { ...this.file, outbox: due, expired: [...expired, ...this.file.expired].slice(0, EXPIRED_KEEP) }; this.save(); await this.ended(expired, () => ({ ok: false, error: null })); }
     return due;
   }
   async ack(delivered: readonly string[], failed: readonly { id: string; error: string }[] = []): Promise<void> {
     await this.load();
     const gone = new Set([...delivered, ...failed.map(f => f.id)]);
     if (!gone.size) return;
-    const dropped = this.file.outbox.filter(i => failed.some(f => f.id === i.id));
+    const out = this.file.outbox.filter(i => gone.has(i.id)), why = new Map(failed.map(f => [f.id, f.error])), dropped = out.filter(i => why.has(i.id));
     this.file = { ...this.file, outbox: this.file.outbox.filter(i => !gone.has(i.id)), expired: [...dropped, ...this.file.expired].slice(0, EXPIRED_KEEP) };
     this.save();
+    await this.ended(out, i => why.has(i.id) ? { ok: false, error: why.get(i.id)! } : { ok: true });
   }
   outbox(): readonly OutboxItem[] { return this.file.outbox; }
   expired(): readonly OutboxItem[] { return this.file.expired; }

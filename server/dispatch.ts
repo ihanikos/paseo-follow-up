@@ -342,7 +342,8 @@ export class DispatchService {
       for (const key of Object.keys(f.records)) if (!keep.has(key) && !DISPATCH_PENDING.includes(f.records[key]!.state)) { dropped.push(...f.records[key]!.images ?? []); delete f.records[key]; }
       return true;
     }).catch(async error => { await giveBack?.().catch(() => undefined); return refused(error); });
-    if (dropped.length) await this.d.images?.remove(dropped);
+    // It is recorded: from here on nothing may throw, or a start that runs would read as refused (shared/errors.ts notStarted).
+    if (dropped.length) await this.d.images?.remove(dropped).catch(error => this.d.log?.(`old pictures: ${errorLine(error)}`));
     if (!first) return { dispatchId: id, record: (await this.record(id))!, plan };
     this.d.onChange?.();
     this.kick(id, plan.source, action);
