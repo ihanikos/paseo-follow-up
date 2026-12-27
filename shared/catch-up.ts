@@ -4,7 +4,7 @@
 // workspace, its return) is a pure state machine here, so the client, the agent tool and the tests agree.
 import { z } from "zod";
 import type { HomeModel, Workstream } from "./home";
-import type { InboxRow } from "./inbox";
+import { withoutQuietAsk, type InboxRow } from "./inbox";
 import { workspaceNeeds, type NeedItem } from "./attention";
 import type { ListWorkspace as Workspace } from "./list";
 import { briefAsks, repairBriefPrs } from "./brief";
@@ -108,7 +108,7 @@ export function needsSource(rows: readonly InboxRow[], workspace: (id: string) =
   const memo = new Map<string, ReturnType<typeof workspaceNeeds>>();
   const needsOf = (id: string) => { const w = workspace(id); if (!w) return null; let e = memo.get(id); if (!e) memo.set(id, e = workspaceNeeds(w, rows, now)); return e; };
   return {
-    rows,
+    rows: rows.map(withoutQuietAsk),
     items: id => needsOf(id)?.items ?? [],
     carried: (id, agentId) => needsOf(id)?.carried.get(agentId) ?? [],
     open: id => needsOf(id)?.all ?? [],

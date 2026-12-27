@@ -513,7 +513,7 @@ background reads stop until the reset, so agents, gt and other plugins keep the 
 the account down to 100 left and agents' `gh` calls failed first); the developer's Refresh and foreground reads (agent
 tools) still read their own workspace. The workspace then carries `githubWait` (`{ until }`, from `Github.waitUntil`,
 set by the engine's pass), its Pull requests card says "GitHub limit low · updates again at <time>" and that its
-statuses may be behind (`githubWaitLine`, `shared/presentation.ts`; renders in `docs/evidence/github-wait/`, `scripts/screenshots.mjs --only panel --github-wait-review`), and `workspace_status` returns it as `githubWait`. Under 100, or when GitHub
+statuses may be behind (`githubWaitLine`, `shared/presentation.ts`; renders in [github-wait](https://github.com/tomgrin10/paseo-follow-up/tree/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/evidence/github-wait), `scripts/screenshots.mjs --only panel --github-wait-review`), and `workspace_status` returns it as `githubWait`. Under 100, or when GitHub
 answers with a rate limit (GraphQL's `RATE_LIMIT` or `RATE_LIMITED` error, or a 403/429 with `retry-after` or no
 remaining budget), nothing is read until the reset (10 minutes when GitHub doesn't say) and the last observations
 stand in instead of errors.
@@ -1034,6 +1034,15 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   on (invariant 328; off, it shows its status as before), keyed by the PR's head and newest thread
   (`subjectOfWorkspacePr`, `shared/pr-subject.ts`), the same read, cache and budget as the pane's. A GitLab merge
   request shows its description only, as in the pane.
+- **A PR's text links what it names** (invariant 1447, `server/pr-text-links.ts`). In a PR's title, description and
+  conversation, in the pane, the sheet and the hover preview, a bare `#12` is that repository's PR or issue, tracked or not
+  (on GitLab `!12` is the merge request and `#12` the issue), and `ACME-12` opens its Linear issue when a linked item gives
+  the Linear workspace's address and ACME is one of its teams (`linearHome`, `linearKeyMatches`). Never in code. The worker
+  works the addresses out from what it holds and sends them with the description's read (`links`, word to address); the client looks
+  each word up (`linkify`), so nothing is read before a hover or a press. GitHub numbers issues and PRs together: an unknown number is a PR link,
+  and when its read finds no PR the worker reads the issue (`issue` on the detail, one more point), the preview shows its title and words, and a press opens
+  it on GitHub. A press made before that read opens the page as for any PR, and the page then shows the issue the same way with Open on GitHub (never a second window after the press: a popup blocker would swallow it). A six-digit `#112233` is a colour, unless the PR's own number is as long. These
+  links wear the accent over a faint underline (`look`). A reply just sent links its refs on the next read. Review scene: `--only prs-text-links`.
 - **PR links: a preview on hover, the page on a press** (invariants 461, 462; `shared/pr-link.ts`, `client/pr-link.tsx`, `client/pr-link-seam.tsx`).
   Every PR link in Follow-up goes through one wrapper: RichText's links (a PR URL, `owner/repo#N`, a tracked "#N"),
   Needs you's icon link and Open #N, a row's PR chip, a brief's links and Open PR, a workspace's PR resource lines and
@@ -1101,6 +1110,24 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   is pressed again (`landOn`). On a phone (no DOM to mark) the Pull requests pane scrolls the comment's block under its held line, both measured in the window (`RevealContext`, `scrollToView`, the same measure as the section jumps), and the card wears the accent outline; the labelled quote stays the fallback where no pane scroller is given (the workspace PR sheet, a link preview). A quote no longer in the description says so in a toast. Deleting a Pending comment (the card's trash) shows a toast whose **Undo** puts it back with its quote and context or its image and box, and its words, in its place (`restoreAct`). Esc in the composer closes it and keeps the words as a draft for that quote: selecting the same text again brings them back (`composeKey`, per PR and quote); Cancel clears them. Agents: `pr_review` (planned;
   its plan shows the exact review body, each thread's file and body (`threads`) and any refusal; an agent's quote must be in the description as written; refused where Review comments is Fix only or Off,
   like `pr_reply`), and `pr_detail` returns `review`. Image files in Files come later (the design's part 3).
+- **A review held for Undo** (invariant 1442, `a-held-review-goes-once`; `server/held-reviews.ts`). GitHub can't take a
+  review back, so op `hold` leaves it with the worker for `UNDO_MS` (8 s) and `undo` until then means it never went.
+  Closing the app, leaving the page or a plugin reload changes nothing: `pr-review-held.json` keeps it, and the next
+  worker sends it or keeps waiting what was left. Holding asks GitHub nothing. When it goes, it goes by the same path as
+  Submit, with one difference: **any** verdict, Comment too, is only for the commit seen (`head`); a push since sends
+  nothing. A review that didn't go (a push, GitHub's no, a closed PR) is `returned` with why, and its words are still the
+  PR's unsent review, which it never stopped being. When nobody knows whether GitHub took it (the worker was
+  killed, the connection broke, GitHub ran out of time), it stays `sending` for `LANDING_MS` (12 s: GitHub works on a
+  request for up to 10), then the worker looks for it there, and again (5 s, 30 s, 2 min, then every 10 min) until GitHub
+  answers. A reply on a thread is a review of the developer's too (COMMENTED, no words), so the newest one proves nothing:
+  `foundAmong` wants this very review, newer than what was there before, with its verdict (or dismissed), its words and its
+  commit, or in its own pending review. What it compares with (`before`, `since`, a hash of the `words`, `review`) is on
+  disk before the first write. Found: sent. Not found and nothing newer of theirs: not sent. Not found but something newer:
+  back with "it isn't clear whether this one arrived", its words kept. A worker that finds one cut off by the last worker
+  looks in the same read it sends from, and keeps the first try's `before`. GitHub's typed no (`UNPROCESSABLE`,
+  `FORBIDDEN`) needs no looking. One goes at a time. While one waits, a new verdict replaces it and every other change to that
+  review is refused; while it goes, everything is, and batch Approve skips the PR ("your review is being sent"). GitHub
+  only: a GitLab review is several writes and can't be looked up as one.
 - **Reviews on a GitLab merge request** (invariants 409, 410, 411; `server/gitlab-review.ts`, loaded on demand like the
   rest of GitLab, invariant 335): the same comments, box, review box and `pr_review`. The pane's one read is the MR, its
   approvals (`user_has_approved`), the developer's draft notes, and GitLab's version and user

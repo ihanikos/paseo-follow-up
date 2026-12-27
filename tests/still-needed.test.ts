@@ -175,7 +175,7 @@ test("Never turns it off: no row, no task read, and tasks are left alone", async
   let reads = 0;
   const load = async () => { reads++; return { workspaces: [w], landedLive: false }; };
   const off = await stillNeededList(stillNeededDays(stillNeededOf("never")), clock, load);
-  assert.deepEqual(off, { days: null, tasks: [] });
+  assert.deepEqual(off, { days: null, tasks: [], asks: [] });
   assert.equal(reads, 0, "Never reads no task");
   assert.equal(w.obligations[0]!.status, "waiting", "the task is untouched");
   const on = await stillNeededList(stillNeededDays(stillNeededOf(undefined)), clock, load);

@@ -16,6 +16,7 @@ import {
   type ActionAgent, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type WhereProject,
 } from "../shared/dispatch";
 import type { AskedStart } from "./held-plans";
+import { withDeadline } from "./delivery";
 import type { LinearIssue } from "../shared/linear-issues";
 import { issueId } from "../shared/linear-queue";
 import { resolveAgentPick, type Catalog } from "../shared/agent-settings";
@@ -140,6 +141,12 @@ export type DispatchInput = {
   instructions?: string;
   start?: DispatchRecord["start"];
 };
+
+/** How long a held start's check may take (server/held-plans.ts): longer than its Linear, GitHub and Paseo reads one after another. */
+export const CHECK_MS = 60_000;
+/** The check before a start took too long. Nothing was recorded: it only reads, and a late answer is dropped. */
+export class CheckTookTooLong extends Error {}
+export const checked = <T>(check: Promise<T>, ms: number): Promise<T> => withDeadline(check, ms, "late").catch(error => { throw error instanceof Error && error.message === "late" ? new CheckTookTooLong(`the check before the start took longer than ${ms / 1e3} s.`) : error; });
 
 /** The action with this dispatch's own agent pick laid over its own. */
 const withAgent = (action: DispatchAction, pick: ActionAgent | null | undefined): DispatchAction => pick ? { ...action, agent: pick } : action;
@@ -301,9 +308,9 @@ export class DispatchService {
    * confirmed plan) refuses a dispatch whose instructions changed since the dry run. A pick of a project for a team
    * that had none is saved as the team's rule (asked once per team).
    */
-  async dispatch(input: DispatchInput & { expectHash?: string }, actor: Actor = { kind: "developer" }): Promise<{ dispatchId: string; record: DispatchRecord; plan: DispatchPlan }> {
+  async dispatch(input: DispatchInput & { expectHash?: string }, actor: Actor = { kind: "developer" }, /** Gives up on its own check after this, before anything is recorded (CheckTookTooLong). */ checkMs?: number): Promise<{ dispatchId: string; record: DispatchRecord; plan: DispatchPlan }> {
     const before = input.id ? await this.record(input.id) : null;
-    const plan = await this.preview({ ...input, images: input.images ?? [] }, actor);
+    const check = this.preview({ ...input, images: input.images ?? [] }, actor), plan = await (checkMs ? checked(check, checkMs) : check);
     if (before) return { dispatchId: before.id, record: before, plan };
     if (plan.blockers.length) throw new Error(plan.blockers.join(" "));
     if (input.expectHash && input.expectHash !== plan.hash) throw new Error("What this would send changed since the dry run. Run the dry run again.");
@@ -311,16 +318,17 @@ export class DispatchService {
     const action = effectiveActions(file.actions).find(a => a.id === plan.action!.id)!;
     const id = input.id ?? randomUUID();
     if (input.images?.length && !this.d.images) throw new Error("This host can't keep pasted images.");
-    const giveBack = await this.d.claim?.(actor, { id, keys: [...plan.source.kind === "linear" && plan.source.key ? [plan.source.key] : [], ...plan.also ?? []], projectId: plan.where.projectId, branch: plan.branch, title: plan.title, ask: askedKeys(plan.source, plan.also ?? []), handoff: action.id === HANDOFF_ACTION });
-    const refused = async (error: unknown) => { await giveBack?.().catch(() => undefined); throw error; };
-    const images = input.images?.length ? await this.d.images!.save(input.images).catch(refused) : [];
-    const record: DispatchRecord = dispatchRecordSchema.parse({
+    const images = input.images?.length ? await this.d.images!.save(input.images) : [];
+    const refused = async (error: unknown) => { await this.d.images?.remove(images); throw error; };
+    // Built before the claim: one that can't be recorded claims nothing.
+    const record = await Promise.resolve().then((): DispatchRecord => dispatchRecordSchema.parse({
       id, at: this.iso(), by: actorBy(actor), source: { kind: plan.source.kind, key: plan.source.key, title: clipText(plan.source.title, 500), url: plan.source.url }, ...(plan.also ? { also: plan.also } : {}),
       actionId: action.id, actionName: action.name, projectId: plan.where.projectId!, projectName: plan.where.projectName!, workspace: plan.workspace,
       base: plan.base?.name ?? null, branch: plan.branch, prNumber: plan.source.kind === "pr" ? plan.source.number : null, title: plan.title, nameFrom: paseoNamesFrom({ kind: plan.source.kind, words: plan.source.body, typedTitle: input.title, images: images.length }), agentLabel: plan.agent, agent: input.agent ? plan.agentPick.own ?? input.agent : null,
       promptHash: plan.hash, prompt: plan.instructions, images, ...(ourLine(plan.source.body, images) ? { imagesOnly: true } : {}), state: "queued", step: "Waiting to start", workspaceId: null, agentId: null, error: null, leftBehind: null,
       attempts: 0, nextTryAt: null, undoUntil: null, ...(input.start ? { start: input.start } : {}),
-    });
+    })).catch(refused);
+    const giveBack = await this.d.claim?.(actor, { id, keys: [...plan.source.kind === "linear" && plan.source.key ? [plan.source.key] : [], ...plan.also ?? []], projectId: plan.where.projectId, branch: plan.branch, title: plan.title, ask: askedKeys(plan.source, plan.also ?? []), handoff: action.id === HANDOFF_ACTION }).catch(refused);
     const dropped: ImageRef[] = [];
     const first = await this.d.store.mutate(f => {
       // Two presses at once: the first one's record stands, and only it starts.
@@ -333,7 +341,7 @@ export class DispatchService {
       // One still on its way is never dropped: what waits on it would read "no record" as "never started".
       for (const key of Object.keys(f.records)) if (!keep.has(key) && !DISPATCH_PENDING.includes(f.records[key]!.state)) { dropped.push(...f.records[key]!.images ?? []); delete f.records[key]; }
       return true;
-    }).catch(async error => { await this.d.images?.remove(images); return refused(error); });
+    }).catch(async error => { await giveBack?.().catch(() => undefined); return refused(error); });
     if (dropped.length) await this.d.images?.remove(dropped);
     if (!first) return { dispatchId: id, record: (await this.record(id))!, plan };
     this.d.onChange?.();

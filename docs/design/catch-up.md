@@ -5,7 +5,7 @@ phase 1 prototype, drawn with Follow-up's own components and synthetic data (`sc
 catch-up`), and still show its working name, "Go through". The shipped words are Catch up's.
 
 Renders of the shipped screen (driven through the real flow by `scripts/screenshots.mjs --only catch-up`) are in
-[`catch-up/shipped/`](catch-up/shipped/).
+[`catch-up/shipped/`](https://github.com/tomgrin10/paseo-follow-up/tree/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/shipped/).
 
 The developer asked for a mode on Follow-up Home where they go through everything that needs them, one item at a time,
 mainly on the phone: read the card, act, next card, act, next card. The rhythm matters most. Every card carries what
@@ -46,14 +46,14 @@ The synthetic deck (17 cards from 12 workspaces), on a phone, in the order Go th
 
 | | | | |
 | --- | --- | --- | --- |
-| ![00](catch-up/cu-deck-00-phone-light.png) | ![01](catch-up/cu-deck-01-phone-light.png) | ![02](catch-up/cu-deck-02-phone-light.png) | ![03](catch-up/cu-deck-03-phone-light.png) |
-| ![04](catch-up/cu-deck-04-phone-light.png) | ![05](catch-up/cu-deck-05-phone-light.png) | ![06](catch-up/cu-deck-06-phone-light.png) | ![07](catch-up/cu-deck-07-phone-light.png) |
-| ![08](catch-up/cu-deck-08-phone-light.png) | ![09](catch-up/cu-deck-09-phone-light.png) | ![10](catch-up/cu-deck-10-phone-light.png) | ![11](catch-up/cu-deck-11-phone-light.png) |
-| ![12](catch-up/cu-deck-12-phone-light.png) | ![13](catch-up/cu-deck-13-phone-light.png) | ![14](catch-up/cu-deck-14-phone-light.png) | ![15](catch-up/cu-deck-15-phone-light.png) |
+| ![00](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-deck-00-phone-light.png) | ![01](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-deck-01-phone-light.png) | ![02](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-deck-02-phone-light.png) | ![03](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-deck-03-phone-light.png) |
+| ![04](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-deck-04-phone-light.png) | ![05](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-deck-05-phone-light.png) | ![06](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-deck-06-phone-light.png) | ![07](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-deck-07-phone-light.png) |
+| ![08](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-deck-08-phone-light.png) | ![09](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-deck-09-phone-light.png) | ![10](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-deck-10-phone-light.png) | ![11](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-deck-11-phone-light.png) |
+| ![12](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-deck-12-phone-light.png) | ![13](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-deck-13-phone-light.png) | ![14](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-deck-14-phone-light.png) | ![15](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-deck-15-phone-light.png) |
 
 ## The card
 
-![Question card, phone, light](catch-up/cu-question-a-phone-light.png)
+![Question card, phone, light](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-question-a-phone-light.png)
 
 Top to bottom:
 
@@ -80,7 +80,7 @@ The Chat section aren't on the card (they would load an unloaded agent; Open cha
 
 | A. One card (recommended) | B. Answer sheet |
 | --- | --- |
-| ![A](catch-up/cu-question-a-phone-light.png) | ![B](catch-up/cu-question-b-phone-light.png) |
+| ![A](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-question-a-phone-light.png) | ![B](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-question-b-phone-light.png) |
 
 - **A. One card.** Everything scrolls as one card; the deck's moves sit in a bar at the bottom. Reads top to bottom
   like the question dialog the developer already knows. Long options push Send down a scroll.
@@ -94,7 +94,7 @@ Recommended: A. Most cards are short; one scroll for a long one is cheaper than 
 
 | Queue rail (recommended) | One column |
 | --- | --- |
-| ![rail](catch-up/cu-rail-desktop-dark.png) | ![one column](catch-up/cu-norail-desktop-dark.png) |
+| ![rail](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-rail-desktop-dark.png) | ![one column](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-norail-desktop-dark.png) |
 
 The rail lists every card under its workspace, the current one marked amber, done ones checked and struck through,
 skipped ones with a corner arrow; a click jumps. It is the progress, the map and Back in one, and desktop has the room. In phase 2 the rail sits in a `ResizableSplit` like Home's pane (`side-panes-are-resizable`); the prototype draws it at a fixed 300 px.
@@ -119,7 +119,7 @@ to explain" action as a planned/confirmed tool.
 
 ### More context
 
-![more context](catch-up/cu-more-phone-light.png)
+![more context](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-more-phone-light.png)
 
 Picked: **the Assistant inline plus Ask the agent**, both shipped, to try in the beta.
 
@@ -142,7 +142,7 @@ Picked: **the Assistant inline plus Ask the agent**, both shipped, to try in the
 
 | Assistant answer on the card | Asked the agent: the card waits |
 | --- | --- |
-| ![overseer](catch-up/cu-overseer-phone-light.png) | ![asked](catch-up/cu-asked-phone-dark.png) |
+| ![overseer](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-overseer-phone-light.png) | ![asked](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-asked-phone-dark.png) |
 
 With the Assistant off, More context offers only Ask the agent.
 
@@ -164,7 +164,7 @@ With the Assistant off, More context offers only Ask the agent.
 
 | New item arrived | Handled elsewhere | Finished |
 | --- | --- | --- |
-| ![arrived](catch-up/cu-arrived-phone-light.png) | ![gone](catch-up/cu-gone-phone-light.png) | ![finished](catch-up/cu-finished-phone-light.png) |
+| ![arrived](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-arrived-phone-light.png) | ![gone](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-gone-phone-light.png) | ![finished](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-finished-phone-light.png) |
 
 ## Gestures and keys
 
@@ -190,7 +190,7 @@ scrolls the field above it and the moves hide (the detail pane already does this
 No collisions: option letters stop at H and the moves use J to W. Home's own keys (j/k, Enter, /) aren't mounted while
 the mode is on screen, ⌘⇧K stays Search from anywhere, and nothing takes a modified key Paseo binds (`PASEO_BOUND`).
 
-![keys](catch-up/cu-keys-desktop-dark.png)
+![keys](https://raw.githubusercontent.com/tomgrin10/paseo-follow-up/b52c3434dfd5d9addcb54ed5b5b7b237a56fc4c7/docs/design/catch-up/cu-keys-desktop-dark.png)
 
 ## Speed
 

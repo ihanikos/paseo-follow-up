@@ -5,7 +5,7 @@ import { startApproval } from "../shared/overseer";
 import { answerMessage, parseAnswerMessage } from "../shared/questions";
 import { ASSISTANT_KEY } from "../shared/model";
 import { dismissQuestion, recordAnswer, settleArchivedAsks, undoDismiss, withdrawQuestion } from "../server/questions";
-import { plansOf, withoutPlans } from "../server/held-plans";
+import { arrival, plansOf, withoutPlans } from "../server/held-plans";
 import { heldFixture, NOW } from "./support/held-plans";
 
 // a-press-runs-its-plan: one press on the Assistant's card is the approval. The worker holds the plan, says what it does
@@ -815,4 +815,262 @@ test("the notice of a start in chat that failed says what became of the card: op
   assert.match(h.noticed[0]!, new RegExp(`${gone.id} is closed: Dismissed`));
   await h.parts.store.mutateWorkspace(ASSISTANT_KEY, w => { undoDismiss(w, gone.id); });
   assert.deepEqual((await h.states(gone.id)), ["held", "held"], "Undo brings both starts back");
+});
+
+// ---------- what the Assistant hasn't read yet, asking again, and starts that hang ----------
+
+const WORK = [["work without an issue", { task: TASK, title: "Refunds column" }, { task: `${TASK} Test it.`, title: "Refunds column" }, GO], ["an issue", { linear_keys: ["ACME-12"] }, { linear_keys: ["ACME-12"], task: "Start with the parser." }, "start ACME-12 in a new workspace"]] as const;
+const until = async (done: () => boolean | Promise<boolean>) => { while (!await done()) await new Promise(next => setImmediate(next)); };
+
+for (const [what, mine, other, go] of WORK) for (const [how, words, says] of [["a press that ran", undefined, /started .*Don't start it again/], ["a note", "not now, hold off", /added something/]] as const) test(`${how} on ${what} the Assistant hasn't read: its own plan for that work is refused until then`, async t => {
+  for (const held of [false, true]) {
+    const f = await heldFixture(t);
+    const card = await f.plan({ ...mine, project: "acme/app" }), id = await f.card("Something is free. Shall it begin?", [{ label: "Yes", approves: [card.askPlanId!] }, SKIP]);
+    f.typed(go);
+    const plan = await f.plan({ ...other, project: "acme/app" });
+    // Not sent yet, or sent and held by Paseo until the turn ends: unread both times.
+    if (held) f.world.midTurn = true; else f.parts.q.queue.stop();
+    await f.press(id, "A", words);
+    if (held) { await f.settle(); assert.equal((await f.question(id)).answer!.delivery.state, "sent"); }
+    else if (!words) await until(async () => (await f.states(id))[0] === "spent");
+    const made = f.made.length;
+    await assert.rejects(f.confirm(plan.planId!), new RegExp(`${id}.*${says.source}`));
+    assert.equal(f.made.length, made);
+    if (!held) continue;
+    if (words) await assert.rejects(f.confirm(card.askPlanId!), /hasn't reached you yet/);
+    f.turnEnds();
+    if (words) { await f.confirm(card.askPlanId!); await f.settle(); assert.equal(f.made.length, 1); }
+    else { f.typed(go); assert.ok((await f.plan({ ...other, project: "acme/app" })).planId, "they asked for it again after that"); }
+  }
+});
+
+test("an answer that could never be delivered refuses no start for good", async t => {
+  const f = await heldFixture(t);
+  const { id } = await askedWork(f);
+  f.typed(GO);
+  const other = await again(f);
+  await f.press(id, "A", "use the small fixture"); await f.settle();
+  await f.parts.store.mutateWorkspace(ASSISTANT_KEY, w => { w.questions.find(q => q.id === id)!.answer!.delivery.state = "failed"; });
+  f.typed(GO);
+  await f.confirm(other.planId!); await f.settle();
+  assert.equal(f.made.length, 1);
+});
+
+test("a note that said no: the same work can go on a new card, which takes the approval over", async t => {
+  for (const [, args] of WORK) {
+    const f = await heldFixture(t);
+    const first = await f.plan({ ...args, project: "acme/app" }), id = await f.card("Something is free. Shall it begin?", [{ label: "Yes", approves: [first.askPlanId!] }, SKIP]);
+    await f.press(id, "A", "not now, hold off"); await f.settle();
+    const dry = await f.plan({ ...args, project: "acme/app" });
+    assert.equal(dry.planId, first.askPlanId); assert.equal(dry.askPlanId, first.askPlanId, "both ways are offered");
+    assert.match(dry.next, /note.*approves: \[askPlanId\]/);
+    const next = await f.card("Is now a good moment?", [{ label: "Yes", approves: [dry.askPlanId!] }, SKIP]);
+    assert.deepEqual([await f.states(id), await f.states(next)], [["spent"], ["held"]]);
+    assert.notEqual(plansOf(await f.question(next))[0]!.id, first.askPlanId);
+    await assert.rejects(f.confirm(first.askPlanId!), new RegExp(`asked again on ${next}`));
+    await assert.rejects(f.card("And a third time?", [{ label: "Yes", approves: [dry.askPlanId!] }, SKIP]), /already on/);
+    await f.press(next); await f.settle();
+    assert.equal(f.made.length, 1);
+    assert.doesNotMatch(f.made[0]!.prompt, /hold off/);
+  }
+});
+
+test("asked for in chat after a note that said no: a fresh plan without that note, and the approval is used up", async t => {
+  const f = await heldFixture(t);
+  const { id, planId } = await askedWork(f);
+  await f.press(id, "A", "not now, hold off"); await f.settle();
+  f.typed(GO);
+  const dry = await f.plan({ task: TASK, title: "Refunds column", project: "acme/app" });
+  assert.ok(dry.planId); assert.notEqual(dry.planId, planId);
+  await f.confirm(dry.planId!); await f.settle();
+  assert.equal(f.made.length, 1);
+  assert.doesNotMatch(f.made[0]!.prompt, /hold off/);
+  assert.deepEqual(await f.states(id), ["spent"]);
+});
+
+test("a card that can't be given back at first is tried again, without a restart", async t => {
+  const f = await heldFixture(t);
+  const { id, planId } = await askedWork(f);
+  f.typed(GO);
+  const store = f.parts.store as unknown as { mutateWorkspace: (...a: unknown[]) => Promise<unknown> }, was = store.mutateWorkspace;
+  f.world.creating = () => { f.world.creating = null; store.mutateWorkspace = async () => { store.mutateWorkspace = was; throw new Error("disk full"); }; throw new Error("no space left"); };
+  await f.confirm(planId);
+  await until(async () => !(await f.question(id)).closed);
+  assert.equal(f.noticed.length, 1);
+  await f.press(id); await f.settle();
+  assert.equal(f.made.length, 1);
+});
+
+test("neither the start nor its give-back can be written: the card comes back without a restart, and the work can start", async t => {
+  const f = await heldFixture(t);
+  const { id, planId } = await askedWork(f);
+  f.typed(GO);
+  const other = await again(f);
+  type Writes = { mutate: unknown; mutateWorkspace: (...a: unknown[]) => Promise<unknown> };
+  const records = (f.parts.dispatch as unknown as { d: { store: Writes } }).d.store, cards = f.parts.store as unknown as Writes, was = [records.mutate, cards.mutateWorkspace] as const;
+  let failed = 0; const full = async () => { failed++; throw new Error("disk full"); };
+  records.mutate = async () => { records.mutate = was[0]; cards.mutateWorkspace = async () => { cards.mutateWorkspace = was[1]; return full(); }; return full(); };
+  await assert.rejects(f.confirm(planId), /disk full/);
+  assert.equal(failed, 2, "both writes failed");
+  await until(async () => !(await f.question(id)).closed);
+  assert.deepEqual([await f.states(id), f.noticed], [["held"], []], "the tool's reply said why already");
+  await f.confirm(other.planId!); await f.settle();
+  assert.equal(f.made.length, 1);
+});
+
+test("no card at all: two plans for the same work confirmed at once start it once", async t => {
+  const f = await heldFixture(t);
+  f.typed(GO);
+  const a = await f.plan({ task: TASK, title: "Refunds column", project: "acme/app" }), b = await again(f);
+  const both = await Promise.allSettled([f.confirm(a.planId!), f.confirm(b.planId!)]); await f.settle();
+  assert.deepEqual(both.map(r => r.status).sort(), ["fulfilled", "rejected"]);
+  assert.match(String((both.find(r => r.status === "rejected") as PromiseRejectedResult).reason), /is starting already/);
+  assert.equal(f.made.length, 1);
+});
+
+test("a start in chat the developer cancelled: the card stays closed and says that, never that it started", async t => {
+  const f = await heldFixture(t);
+  const { id, planId } = await askedWork(f);
+  f.typed(GO);
+  f.world.up = false;
+  await f.confirm(planId); await f.parts.dispatch.settle();
+  await f.parts.dispatch.cancel(planId); f.world.up = true; await f.settle();
+  assert.ok((await f.question(id)).closed);
+  assert.equal(plansOf(await f.question(id))[0]!.outcome, "The developer cancelled the start of \"Refunds column\".");
+  assert.deepEqual([f.noticed, f.made], [[], []]);
+  await assert.rejects(f.confirm(planId), /The developer cancelled/);
+});
+
+for (const at of ["the check", "the dispatch's own check"]) test(`${at} hangs: it holds up no other press, says why, and starts once when it answers`, async t => {
+  const f = await heldFixture(t);
+  const a = await asked(f, ["ACME-12"]), dry = await f.plan({ linear_keys: ["ACME-77"], project: "acme/app" }), b = await f.card("Another thing entirely?", [{ label: "Yes", approves: [dry.askPlanId!] }, SKIP]);
+  const d = f.parts.dispatch as unknown as { preview: (i: { source: string }, x: unknown) => Promise<unknown> }, was = d.preview.bind(d);
+  let go = () => {}, n = 0; const gate = new Promise<void>(done => { go = done; });
+  d.preview = async (i, x) => { if (i.source === "ACME-12" && ++n !== (at === "the check" ? 0 : 1)) await gate; return was(i, x); };
+  f.world.checkMs = 1500;
+  await f.press(a.id); await f.press(b);
+  await until(() => f.made.length === 1);
+  assert.match(f.made[0]!.prompt, /ACME-77/);
+  await until(async () => /took longer/.test((await f.question(a.id)).answer!.delivery.reason ?? ""));
+  assert.equal(await f.due(a.id), true); assert.equal((await f.questions()).length, 2, "no card about it");
+  f.world.checkMs = 20_000; go(); d.preview = was; await f.settle();
+  assert.equal(f.made.length, 2);
+  assert.equal((await f.questions()).length, 2);
+});
+
+test("a start that can't be recorded as it stands claims nothing", async t => {
+  const f = await heldFixture(t);
+  const { id } = await askedWork(f);
+  f.typed(GO);
+  const plan = await again(f);
+  const projects = f.world.projects;
+  f.world.projects = [{ ...projects[0]!, name: `acme/${"a".repeat(220)}` }];
+  await assert.rejects(f.confirm(plan.planId!));
+  assert.deepEqual([(await f.question(id)).closed, await f.states(id)], [null, ["held"]]);
+  f.world.projects = projects;
+  await f.press(id); await f.settle();
+  assert.equal(f.made.length, 1);
+});
+
+// ---------- a noted plan on its way, an answer that never comes, and what the replies say ----------
+
+for (const [what, mine, other, go] of WORK) test(`a noted plan that is starting refuses a start in chat for the same work: ${what}`, async t => {
+  const f = await heldFixture(t);
+  const card = await f.plan({ ...mine, project: "acme/app" }), id = await f.card("Something is free. Shall it begin?", [{ label: "Yes", approves: [card.askPlanId!] }, SKIP]);
+  await f.press(id, "A", "use the small fixture"); await f.settle();
+  f.typed(go);
+  const plan = await f.plan({ ...other, project: "acme/app" });
+  const d = f.parts.dispatch as unknown as { preview: (i: unknown, a?: { kind: string }) => Promise<unknown> }, was = d.preview.bind(d);
+  let on = () => {}; const gate = new Promise<void>(done => { on = done; });
+  d.preview = async (i, a) => { if (a?.kind === "developer") await gate; return was(i, a); };
+  const first = f.confirm(card.askPlanId!); await until(() => f.due(id));
+  await assert.rejects(f.confirm(plan.planId!), new RegExp(`pressed ${id}.*starting already`));
+  on(); await first; await f.settle();
+  assert.equal(f.made.length, 1);
+});
+
+test("the same plan confirmed twice at once, and its start fails: the card comes back with the reason", async t => {
+  const f = await heldFixture(t);
+  const { id, planId } = await askedWork(f);
+  f.typed(GO);
+  f.world.creating = async () => { f.world.creating = null; throw new Error("no space left"); };
+  const both = await Promise.allSettled([f.confirm(planId), f.confirm(planId)]); await f.settle();
+  assert.equal(both.filter(r => r.status === "fulfilled").length, 1);
+  assert.equal((await f.question(id)).closed, null);
+  assert.equal(f.noticed.length, 1);
+  await f.press(id); await f.settle();
+  assert.equal(f.made.length, 1);
+});
+
+test("an answer that never comes refuses no start in chat; its own plan is asked again on a card", async t => {
+  const f = await heldFixture(t);
+  const { id, planId } = await askedWork(f);
+  f.world.midTurn = true;
+  await f.press(id, "A", "use the small fixture"); await f.settle();
+  f.world.neverComes = true;
+  await assert.rejects(f.confirm(planId), /never reached you.*on a card/);
+  const dry = await f.plan({ task: TASK, title: "Refunds column", project: "acme/app" });
+  const next = await f.card("Is now a good moment?", [{ label: "Yes", approves: [dry.askPlanId!] }, SKIP]);
+  assert.deepEqual([await f.states(id), await f.states(next)], [["spent"], ["held"]]);
+  f.typed(GO);
+  await f.confirm((await again(f)).planId!); await f.settle();
+  assert.equal(f.made.length, 1);
+});
+
+test("whether a held answer arrived: the chat says it, and the turns only when the chat can't be read", () => {
+  const at = { to: "a1", assistant: "a1", sentAt: 10, turnStart: 9, endedTurn: null, inTurn: true };
+  assert.equal(arrival({ ...at, inChat: true }), "read");
+  assert.equal(arrival({ ...at, inChat: false }), "waits");
+  assert.equal(arrival({ ...at, inChat: false, turnStart: 11 }), "waits", "a later turn began, and the chat doesn't have it");
+  assert.equal(arrival({ ...at, inChat: false, turnStart: 12, endedTurn: 11 }), "never", "a turn that began after it ended too");
+  assert.equal(arrival({ ...at, inChat: false, turnStart: 12, endedTurn: 9 }), "waits", "the turn it waited for ended");
+  assert.equal(arrival({ ...at, inChat: null }), "waits");
+  assert.equal(arrival({ ...at, inChat: null, turnStart: 11 }), "read");
+  assert.equal(arrival({ ...at, inChat: null, inTurn: false }), "read");
+  assert.equal(arrival({ ...at, inChat: null, inTurn: null }), "waits", "nothing can be read");
+  assert.equal(arrival({ ...at, assistant: "a2", inChat: true }), "never", "it went to a chat that isn't the Assistant's any more");
+});
+
+test("a go-ahead in chat after a note: the reply says that the new agent doesn't get the note", async t => {
+  const f = await heldFixture(t);
+  const { id } = await askedWork(f);
+  await f.press(id, "A", "use the small fixture"); await f.settle();
+  f.typed(GO);
+  for (const dry of [await f.plan({ task: TASK, title: "Refunds column", project: "acme/app" }), await again(f)]) {
+    assert.ok(dry.planId);
+    assert.match(dry.next, new RegExp(`added a note on ${id}.*put it in task`));
+  }
+  assert.doesNotMatch((await f.plan({ task: "Something else.", title: "Another thing", project: "acme/app" })).next, /added a note/);
+});
+
+test("an approval whose note is still on its way can't be taken over by a new card", async t => {
+  const f = await heldFixture(t);
+  const { id, planId } = await askedWork(f);
+  f.world.midTurn = true;
+  await f.press(id, "A", "yes, and use the small fixture"); await f.settle();
+  await assert.rejects(f.card("Is now a good moment?", [{ label: "Yes", approves: [planId] }, SKIP]), new RegExp(`answered ${id}.*Read it first`));
+  assert.deepEqual([await f.states(id), (await f.questions()).length], [["approved"], 1]);
+  f.turnEnds();
+  await f.confirm(planId); await f.settle();
+  assert.equal(f.made.length, 1);
+});
+
+test("the closing reason says that the developer cancelled only when every start on the card was", async t => {
+  const f = await heldFixture(t);
+  const { id, planId } = await askedWork(f);
+  f.typed(GO); f.world.up = false;
+  await f.confirm(planId); await f.parts.dispatch.settle(); await f.parts.dispatch.cancel(planId); f.world.up = true; await f.settle();
+  assert.equal((await f.question(id)).closed!.reason, "The developer cancelled the start.");
+  const g = await heldFixture(t);
+  const x = await g.plan({ linear_keys: ["ACME-12"], project: "acme/app" }), y = await g.plan({ linear_keys: ["ACME-14"], project: "acme/app" });
+  const both = await g.card("Start both?", [{ label: "Yes", approves: [x.askPlanId!, y.askPlanId!] }, SKIP]);
+  g.typed("start ACME-12 and ACME-14 in new workspaces"); g.world.up = false;
+  await g.confirm(x.askPlanId!); await g.confirm(y.askPlanId!); await g.parts.dispatch.settle();
+  await g.parts.dispatch.cancel(x.askPlanId!); await g.held.settled();
+  assert.equal((await g.question(both)).closed!.reason, "Started in chat.", "ACME-14 is still on its way");
+  g.world.creating = () => { throw new Error("no space left"); }; g.world.up = true;
+  (g.parts.dispatch as unknown as { kick(id: string, source: null, action: null): void }).kick(y.askPlanId!, null, null); await g.settle();
+  const card = await g.question(both);
+  assert.equal(card.closed, null);
+  assert.equal(card.options[0]!.label, "Start 1 workspace in acme/app: ACME-14");
 });

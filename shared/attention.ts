@@ -304,6 +304,10 @@ export function activeNeeds(w: Workspace, now = Date.now()): NeedItem[] {
   return workspaceSnoozed(w, items, now) ? [] : items;
 }
 
+const withoutQuiet = (w: Pick<Workspace, "questions">, items: NeedItem[]): NeedItem[] => {
+  const quiet = new Set(w.questions.flatMap(q => q.quiet ? [q.id] : []));
+  return quiet.size ? items.filter(i => !(i.kind === "question" && quiet.has(i.questionId))) : items;
+};
 /** What `eligibleNeeds` reads of an inbox row: whose it is, whether it is in Later and what its open brief links. */
 export type ParkingRow = { agentId: string; workspaceId: string | null; needs: { since: string } | null; snooze: { at: string } | null; brief?: { state: string; questionIds?: string[] } | null };
 
@@ -315,12 +319,13 @@ export type ParkingRow = { agentId: string; workspaceId: string | null; needs: {
  * - the main agent's row in Later carries the workspace's items, so they wait with it, except a question asked after
  *   that Later was set: a new ask is news, and it shows on its own (the parked items stay parked);
  * - another root agent's row in Later puts off the questions its open brief links, and nothing else.
+ * An old question Still needed? asks about (`Question.quiet`, shared/outdated-closes.ts) is in that row instead.
  * A question that waits for one Later is never dealt through another row's brief: a brief that links it is no card of
  * its own (`rowCards`). The workspace view still lists every open item, as before, under its own Later line.
  */
 export function eligibleNeeds(w: Workspace, rows: readonly ParkingRow[], now = Date.now(), all: NeedItem[] = needsYou(w, now)): NeedItem[] {
   // `all`: the workspace's needsYou, when the caller already has it (a-check-costs-linear-in-its-workspace: one pass).
-  const items = workspaceSnoozed(w, all, now) ? [] : all;
+  const items = workspaceSnoozed(w, all, now) ? [] : withoutQuiet(w, all);
   if (!items.length) return items;
   const later = rows.filter(r => r.workspaceId === w.id && r.needs && r.snooze);
   if (!later.length) return items;
@@ -367,7 +372,7 @@ export function carriedQuestions(w: Workspace, rows: readonly InboxRow[], now = 
  * `needsYou` run (`all`, returned too), so a pass over a workspace builds its items once.
  */
 export function workspaceNeeds(w: Workspace, rows: readonly InboxRow[], now = Date.now()): { all: NeedItem[]; items: NeedItem[]; carried: Map<string, NeedItem[]> } {
-  const all = needsYou(w, now);
+  const all = withoutQuiet(w, needsYou(w, now));
   const items = eligibleNeeds(w, rows, now, all);
   const by = carriedQuestions(w, rows, now, items);
   if (!by.size) return { all, items, carried: new Map() };

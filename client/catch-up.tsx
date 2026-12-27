@@ -613,12 +613,14 @@ function PermissionCard({ s, theme, compact, onDone }: { s: DeckCard["s"]; theme
     onRespond={r => { void agent.handle?.respondToPermission({ requestId: p.id, response: r as never }); onDone(); }} />)}</View>;
 }
 
-function BriefAsk({ s, theme, compact, deps, onDismissed }: { s: DeckCard["s"]; theme: Theme; compact: boolean; deps: CatchUpDeps; onDismissed?: () => void }) {
+export function BriefAsk({ s, theme, compact, deps, onDismissed, row = false }: { /** In the Still needed? row, which has its own frame and Drop. */ row?: boolean; s: Pick<DeckCard["s"], "agentId" | "line">; theme: Theme; compact: boolean; deps: Pick<CatchUpDeps, "briefDeps">; onDismissed?: () => void }) {
   const read = useRpc(inboxBriefRpc);
   const brief = useQuery({ queryKey: ["follow-up", "home-brief", s.agentId, "catch-up"], queryFn: () => read({ agentId: s.agentId! }), enabled: !!s.agentId });
   const b = liveBrief(brief.data?.brief);
   if (!b) return <Text style={text(theme.colors, compact).ask}>{s.line}</Text>;
-  return <BriefCard {...({ embedded: true, item: { data: b }, theme, layout: { compact }, agentId: s.agentId, deps: deps.briefDeps, onDismissed } as unknown as Parameters<typeof BriefCard>[0])} />;
+  const card = <BriefCard {...({ embedded: true, item: { data: b }, theme, layout: { compact }, agentId: s.agentId, deps: deps.briefDeps, onDismissed, ...(row ? { bare: true, dismissAt: "host" } : {}) } as unknown as Parameters<typeof BriefCard>[0])} />;
+  // Bare, the card keeps its inner padding: pulled back, its words line up with the questions around it.
+  return row ? <View style={{ marginHorizontal: compact ? -14 : -16, marginVertical: -10 }}>{card}</View> : card;
 }
 
 export function Finished({ theme, compact, stats, empty, onHome, onSkipped, filtered = null }: { theme: Theme; compact: boolean; stats: ReturnType<typeof statsOf>; empty: boolean; onHome: () => void; onSkipped: () => void;

@@ -110,6 +110,8 @@ export const questionTitle = (title: string) => { const t = title.trim(); return
 export const QUESTION_TITLE_MAX = 300;
 export const QUESTION_ASK_TITLE_MAX = 120;
 
+export const quietSchema = lazySchema(() => z.object({ at: z.string(), why: z.string().optional() }));
+export type Quiet = z.infer<typeof quietSchema>;
 export const questionSchema = lazySchema(() => z.object({
   /** Follow-up's own are "Q<n>"; "Progress Q1" is an outside run's ask drawn as a question (shared/outside-run.ts), never stored here. */
   id: z.string().regex(/^(?:Progress )?Q\d+$/),
@@ -132,7 +134,8 @@ export const questionSchema = lazySchema(() => z.object({
    * Closed without an answer: withdrawn by its agent, superseded, a task that moved on, or `dismissed` by the developer
    * (or an agent for them, `by` "agent:<id>"): it no longer matters, and the agent was sent nothing.
    */
-  closed: z.object({ at: z.string(), reason: z.string(), by: z.string().nullable(), dismissed: z.boolean().optional() }).nullable().default(null),
+  closed: z.object({ at: z.string(), reason: z.string(), by: z.string().nullable(), dismissed: z.boolean().optional(),
+    /** Follow-up closed it on a fact (shared/outdated-closes.ts), by this rule; Undo opens it again for a week. */ auto: z.string().optional() }).nullable().default(null),
   /** Which path created it (1.4.0-beta.25): ask_question, a needs_you decision, or a blocked task. Older records: null. */
   via: z.enum(["ask", "needs_you", "task"]).nullable().optional(),
   /**
@@ -141,6 +144,8 @@ export const questionSchema = lazySchema(() => z.object({
    * ("developer", or "agent:<id>" for answer_question).
    */
   later: z.object({ until: z.string(), at: z.string(), by: z.string().nullable() }).nullable().optional(),
+  /** Old, so it is asked about in Still needed? instead of Needs you (shared/outdated-closes.ts), with what is known about it. */
+  quiet: quietSchema.optional(),
   /**
    * A blocked task's card that asks the developer to do something and report back ("Share the page with alice and tell
    * me when they've picked"), not to decide: one Done option (TASK_DONE), never "write the decision" (one-ask-one-item).
@@ -198,9 +203,9 @@ export function taskQuestion<Q extends { id: string; taskId?: string | null; tas
  * null for Follow-up itself). Only an open ask closes: an answer stands, and a closed one keeps its first reason.
  * Returns whether it closed. No other code sets `closed`.
  */
-export function closeAsk(q: Pick<Question, "answer" | "closed">, how: { reason: string; by: string | null; at: string | number; dismissed?: true }): boolean {
+export function closeAsk(q: Pick<Question, "answer" | "closed">, how: { reason: string; by: string | null; at: string | number; dismissed?: true; auto?: string }): boolean {
   if (!isOpen(q)) return false;
-  q.closed = { at: typeof how.at === "number" ? new Date(how.at).toISOString() : how.at, reason: how.reason, by: how.by, ...(how.dismissed ? { dismissed: true } : {}) };
+  q.closed = { at: typeof how.at === "number" ? new Date(how.at).toISOString() : how.at, reason: how.reason, by: how.by, ...(how.dismissed ? { dismissed: true } : {}), ...(how.auto ? { auto: how.auto } : {}) };
   return true;
 }
 /**
@@ -211,6 +216,11 @@ export function reopenAsk(q: Pick<Question, "closed" | "plans">): void {
   q.closed = null;
   if (q.plans) q.plans = q.plans.map(p => ({ ...p as object, id: crypto.randomUUID() }));
 }
+/** a-press-runs-its-plan: how a card that came back begins, with why its start in chat failed on that line. */
+export const CHAT_FAILED = "The start in chat failed: ";
+export const cameBack = (q: Pick<Question, "question">): string | null => q.question.startsWith(CHAT_FAILED) ? q.question.split("\n")[0]! : null;
+/** one-close-path: the reason of a closed ask, once what closed it turned out otherwise. */
+export function closedBecause(q: Pick<Question, "closed">, reason: string): void { if (q.closed) q.closed.reason = reason; }
 /** The developer dismissed it (dismissing-a-question-sends-the-agent-nothing): closed, no answer, nothing sent. */
 export const isDismissed = (q: Pick<Question, "answer" | "closed">) => !q.answer && !!q.closed?.dismissed;
 export const DISMISS_REASON = "Dismissed by the developer: it no longer matters.";
@@ -220,6 +230,9 @@ export const DISMISS_REASON = "Dismissed by the developer: it no longer matters.
  */
 export const ARCHIVED_REASON = "The workspace was archived.";
 export const isArchivedAsk = (q: Pick<Question, "closed">): boolean => q.closed?.reason === ARCHIVED_REASON;
+/** An ask Follow-up closed on a fact (shared/outdated-closes.ts), on its question and its card: "Closed by Follow-up", a middle dot, "#12 merged". */
+export const CLOSED_BY_FOLLOW_UP = "Closed by Follow-up · ";
+export const closedByFollowUpLine = (reason: string) => `${CLOSED_BY_FOLLOW_UP}${reason.replace(/\.$/, "")}`;
 /**
  * A closed question's line on every surface: "Removed by you" (or "for you by an agent"), else why it was withdrawn.
  * Display only: the record stays `closed.dismissed`, and agents still read it as dismissed.
@@ -228,6 +241,7 @@ export function closedLine(q: Pick<Question, "answer" | "closed">): string {
   if (!q.closed) return "";
   if (isDismissed(q)) return q.closed.by?.startsWith("agent:") ? "Removed for you by an agent" : "Removed by you";
   if (isArchivedAsk(q)) return "Workspace archived";
+  if (q.closed.auto) return closedByFollowUpLine(q.closed.reason);
   return `Withdrawn: ${q.closed.reason}`;
 }
 

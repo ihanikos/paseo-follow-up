@@ -348,7 +348,7 @@ type AgentsStore = {
   setWait(on: boolean): Promise<unknown>; setOutsideRuns(on: boolean): Promise<unknown>; setKeepTasks(on: boolean): Promise<unknown>; setCoordinationTips(on: boolean): Promise<unknown>;
   setTaskLinks(on: boolean): Promise<unknown>; setTaskMovers(on: boolean): Promise<unknown>; setAgentMessagesPerHour(value: number | null): Promise<unknown>;
   setParkedWakes(on: boolean): Promise<unknown>; setTurnDispositions(on: boolean): Promise<unknown>; setLandedCloses(on: boolean): Promise<unknown>; setTaskNudges(on: boolean): Promise<unknown>; setTaskUpdates(on: boolean): Promise<unknown>;
-  setTurnDispositionSettings(change: never): Promise<unknown>; setLandedCloseSettings(change: never): Promise<unknown>; setTaskUpdateSettings(change: never): Promise<unknown>;
+  setTurnDispositionSettings(change: never): Promise<unknown>; setLandedCloseSettings(change: never): Promise<unknown>; setTaskUpdateSettings(change: never): Promise<unknown>; setOutdatedAskSettings(change: never): Promise<unknown>;
 };
 /** Each feature switch in agents.json (absent means on, so only a false is synced) and the store's setter for it. */
 const AGENT_SWITCHES = {
@@ -363,6 +363,7 @@ const AGENT_OBJECTS = {
   turn_dispositions: "setTurnDispositionSettings",
   landed_closes: "setLandedCloseSettings",
   task_updates: "setTaskUpdateSettings",
+  outdated_asks: "setOutdatedAskSettings",
 } as const satisfies Record<string, keyof AgentsStore>;
 /** `after`: the switches were written past `follow.set-feature`, so the worker's own copies of them are read again. */
 export function agentsAdapter(store: AgentsStore, after?: () => Promise<void> | void): SyncAdapter {

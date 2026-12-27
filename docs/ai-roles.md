@@ -295,7 +295,8 @@ it answers itself, bigger work goes to a new workspace.
   in `state.json`) with everything the card names already picked: project, base, branch, agent, title, the new agent's
   first message. The option's label and consequence are the worker's own words for that plan, the Assistant's are
   dropped, and what else goes to the new agent stands whole on that option when it is one short line, else in the
-  card's background, after its option's letter (refused over 4,000 characters, never cut). The line names only what
+  card's background, after its option's letter (refused over 4,000 characters, never cut). That part is made anew from the plans
+  still on an open card whenever they change, after the Assistant's own words; a closed card keeps the text it had. The line names only what
   isn't the usual (`view.own`): a name that isn't made from the issue, a base that isn't the project's default, an agent
   that isn't New's default. The app gets no plan, only `starts` on such an option (`withoutPlans`): while it is picked
   with no note, the card's button says "Start it" instead of "Send to agent".
@@ -312,30 +313,40 @@ it answers itself, bigger work goes to a new workspace.
   - **A press with a note or a picture** runs nothing by itself, whatever the note says. It approves exactly that plan:
     the Assistant reads the note, then confirms the plan by its id, and the note goes along. It runs and ends as a
     bare press does: a failure gives the new card and a message, and the plan is never called started. It can't be
-    confirmed before the answer reached the Assistant (delivery `sent`). While it waits (Paseo is away) the card says
+    confirmed before the Assistant has the answer. If it says no, the same plan can go on a new card, which takes the
+    approval over ("asked again on Q5") without the old note; a go-ahead in chat gets a fresh plan without it too, and the dry run's reply says which note it leaves out. A note
+    still on its way can't be passed over by a new card; one that never comes can't be confirmed, only asked again. While it waits (Paseo is away) the card says
     why, and once it starts after a "waits" reply, a message says so.
   - **One piece of work, one start.** Every start of a held plan and every start the Assistant makes passes one claim
     (`claimIn`), in the write that makes it certain: the press itself, the confirm of a noted plan, or right before a
     start in chat is recorded (Dispatch's `claim`). A start the developer makes in New is never claimed or refused.
     - *Refused:* another start on its way that shares one issue is enough (with no issue: the same project and the same
-      branch or name). A plan whose card is closed, or that was passed over, never starts; the refusal says why.
+      branch or name). So does an answer about that work the Assistant doesn't have yet: queued, sending, retrying, or
+      held by Paseo until its turn ends. For a held one the chat decides (`arrival`); a new turn counts only when the
+      chat can't be read. One that never comes refuses nothing: it failed, went to a chat that isn't the Assistant's any
+      more, or isn't there after a turn that began since has ended too. A plan whose card is closed, or that was passed over, never starts; the refusal says why.
     - *Used up:* only what the start covers whole, on an open card, an approved one or a closed one. A card with
       nothing left to start closes ("Started in chat.", "Started from Q4."); one that offers more stays, and its option
       says what started and starts the rest.
     - *Given back:* a start in chat that was refused, failed, or has no record after a restart gives back what it used
       up (`plan.by`): the card opens again through `reopenAsk` with the reason on top, and the Assistant gets a
-      message that says what became of the card. On a card that was answered, only a plan on the option the developer
-      picked themselves comes back, as approved; after any other answer it stays used up. A press that fails has its own new card instead.
+      message that says what became of the card. A card that came back goes to Slack or Telegram again, once each time
+      (`forward`'s `again`); its old message there starts nothing. Folded, it says why on one line. The text
+      above a card's options is only about what they still start. On a card that was answered, only a plan on the option the developer
+      picked themselves comes back, as approved; after any other answer it stays used up. A write that fails is tried
+      again on the timer. A start the developer cancelled gives nothing back, and the card says they cancelled it (its closing reason too, once every start on it was cancelled). A press that fails has its own new card instead.
     - *The dry run* that equals a plan on an open or approved card gives back that plan's id and names the card. With no
       issue it also names any other such card in the project, since reworded work can't be told apart by its text.
   - **A press never waits without a word.** When the starts can't be read or a run breaks, the card says why
-    (`delivery.reason`), it is logged, and it is tried again on a timer.
+    (`delivery.reason`), it is logged, and it is tried again on a timer. Presses start one after another, so the check
+    before each has a limit (`CHECK_MS`): when it runs out nothing was recorded, and the plan stays due under its id.
   - **What isn't a press:** another agent's `answer_question`, `record_answer`, an answer quoted in chat, a brief's
     copy of the question (refused). The start gate never reads such an answer as approval for another start.
   - **A press on a card without a plan** (invariant 1453, `a-press-is-remembered`, `rememberedPress`) approves its issues until it is used
     or taken back, whatever the developer says in between: the gate looks through their last 20 messages, and a "not
     now", a Skip or a "not ACME-14" ends it. What was started on it is kept on the question (`used`), so it never starts
-    the same issue twice. A pick that named no issue stands for one start, and once they said something else since,
+    the same issue twice. A start on another host has no record here (`unrecorded`): when a restart cuts it off,
+    the press stays used and the Assistant is told to look for it. A pick that named no issue stands for one start, and once they said something else since,
     only for work without an issue. The new agent gets that answer's note. A plan approved with a note is refused the
     same way once they took it back.
   - A card that is replaced, withdrawn or removed takes its plans with it (Undo gives them new ids), and a start the

@@ -7,7 +7,7 @@ import { prKeyUrl } from "../shared/forge";
 type NeedsYouLink = { label?: string; url?: string; path?: string; pr?: string; card?: string };
 import { DEVELOPER, actorBy, type Actor } from "../shared/actor";
 import { randomUUID } from "node:crypto";
-import { onePlanOneCard, otherPlans, pressPlans, recordedPlans, type FrozenPlan, type HeldPlan } from "./held-plans";
+import { onePlanOneCard, otherPlans, ownWords, pressPlans, recordedPlans, type Arrived, type FrozenPlan, type HeldPlan } from "./held-plans";
 import { blockedOnDeveloper, type Workspace } from "../shared/model";
 import { followUpObligations } from "../shared/follow-up";
 import { resolveTask } from "../shared/task-dup";
@@ -127,11 +127,13 @@ export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode
   const own = [...said, ...was.filter(l => !said.some(x => "url" in x && x.url === l.url))];
   const links = [...own, ...find(own).links].slice(0, 10);
   if (corrected) for (const o of options) if (!o.consequence) { const was = corrected.options.find(x => x.label === o.label)?.consequence; if (was) o.consequence = was; }
+  // What the worker wrote there was about the replaced card's plans (a-press-runs-its-plan).
+  const background = input.background?.trim() || (corrected && ownWords(corrected)) || null;
   const question: Question = {
     id: nextQuestionId(w.questions), title: questionTitle(input.title), question: input.question.trim(), options, recommend,
-    big: input.big?.trim() || corrected?.big || null, background: input.background?.trim() || corrected?.background || null, links,
+    big: input.big?.trim() || corrected?.big || null, background, links,
     prKey: input.pr ? resolvePr(w, input.pr) : corrected?.prKey ?? null, taskId, taskRevision: null,
-    askedBy: agentId, askedAt: new Date(now).toISOString(), mode, answer: null, closed: null, via: corrected?.via ?? opts.via ?? "ask", ...(text ? { text } : {}), ...(input.plans?.length ? { plans: input.plans } : {}),
+    askedBy: agentId, askedAt: new Date(now).toISOString(), mode, answer: null, closed: null, via: corrected?.via ?? opts.via ?? "ask", ...(text ? { text } : {}), ...(input.plans?.length ? { plans: input.plans.map(p => input.background?.trim() ? p : { ...p, above: background?.length ?? 0 }) } : {}),
     // The developer put it off: a corrected text doesn't bring it back early.
     ...(corrected?.later ? { later: corrected.later } : {}),
   };
@@ -209,11 +211,11 @@ export function dismissQuestion(w: Workspace, id: string, actor: Actor, now: num
   return q;
 }
 
-/** Undo: a dismissed question opens again as it was. Only a dismissal can be undone this way. */
+/** Undo: a question the developer dismissed, or Follow-up closed on a fact, opens again as it was. Nothing else can be undone this way. */
 export function undoDismiss(w: Workspace, id: string): Question {
   const q = w.questions.find(q => q.id === id);
   if (!q) throw new Error(`No question ${id} in this workspace.`);
-  if (!isDismissed(q)) throw new Error(`${id} isn't dismissed, so there is nothing to undo.`);
+  if (!isDismissed(q) && !(q.closed?.auto && !q.answer)) throw new Error(`${id} isn't dismissed, so there is nothing to undo.`);
   reopenAsk(q);
   return q;
 }
@@ -488,7 +490,7 @@ export function mergedDecisionsNote(merged: readonly MergedDecision[]): string |
 }
 
 export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: string; ask?: string; context?: string; text?: string; decisions?: NeedsYouDecision[]; questions?: string[]; links?: NeedsYouLink[] }, mode: QuestionMode, now: number,
-  previous: { createdIds?: string[]; questionIds?: string[] } | null, turnStartedAt: number | null = null, opts: { actionCard?: boolean; /** False with agent cards off. */ canShow?: boolean } = {}): { questionIds: string[]; createdIds: string[]; decisions: NeedsYouDecision[]; dismissed: string[]; /** Open questions the ask only pointed at (invariant 302): the brief is them. */ pointed: string[]; /** Decisions that made no card of their own, or closed another: the call's reply names each (mergedDecisionsNote). */ merged: MergedDecision[] } {
+  previous: { createdIds?: string[]; questionIds?: string[] } | null, turnStartedAt: number | null = null, opts: { actionCard?: boolean; /** False with agent cards off. */ canShow?: boolean; /** What became of the answers Paseo held (HeldPlans.arrivals). */ arrived?: Arrived } = {}): { questionIds: string[]; createdIds: string[]; decisions: NeedsYouDecision[]; dismissed: string[]; /** Open questions the ask only pointed at (invariant 302): the brief is them. */ pointed: string[]; /** Decisions that made no card of their own, or closed another: the call's reply names each (mergedDecisionsNote). */ merged: MergedDecision[] } {
   const questionIds: string[] = [], createdIds: string[] = [], decisions: NeedsYouDecision[] = [], dismissed: string[] = [], pointed: string[] = [], merged: MergedDecision[] = [];
   const asked: { d: NeedsYouDecision; id: string }[] = [];
   for (const id of call.questions ?? []) {
@@ -574,7 +576,7 @@ export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: 
     const q = w.questions.find(q => q.id === id);
     if (q && !questionIds.includes(id) && q.via !== "ask") closeAsk(q, { at: now, reason: "Replaced by a newer needs_you call.", by: agentId });
   }
-  if ((call.decisions ?? []).some(d => d.options?.some(o => o.plans?.length))) onePlanOneCard(w);
+  if ((call.decisions ?? []).some(d => d.options?.some(o => o.plans?.length))) onePlanOneCard(w, opts.arrived);
   // A near one this call just closed (the last call of a turn wins) is no second card.
   return { questionIds, createdIds, decisions, dismissed, pointed, merged: merged.filter(m => m.how !== "near" || w.questions.some(q => q.id === m.of && isOpen(q))) };
 }
