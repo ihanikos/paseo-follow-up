@@ -100,9 +100,10 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const went = useRef(new Map<string, { words: string; id: string }>()), open = useRef(new Map<string, Open>());
   const gone = useRef(false);
   const turn = (key: string) => { const n = (turns.current.get(key) ?? 0) + 1; turns.current.set(key, n); clearTimeout(asks.current.get(key)?.timer); asks.current.delete(key); return n; };
-  const drop = (key: string) => { if (holds.current.delete(key) && !gone.current) setHeld([...holds.current.keys()]); };
-  // In the order they were pressed: Undo takes back the last one, so an answer that comes late leaves its place alone.
-  const hold = (key: string, h: Hold) => { holds.current.set(key, h); setHeld([...holds.current.keys()]); };
+  /** In the order they were pressed, which `went` keeps: Undo takes back the last one, however late an earlier one is answered or sent. */
+  const show = () => { const p = [...went.current.keys()]; setHeld([...holds.current.keys()].sort((a, b) => p.indexOf(a) - p.indexOf(b))); };
+  const drop = (key: string) => { if (holds.current.delete(key) && !gone.current) show(); };
+  const hold = (key: string, h: Hold) => { holds.current.set(key, h); show(); };
   const later = (key: string, wait: number, tries: number, run: () => void) => {
     if (gone.current && tries > ASKS_AFTER) return;
     clearTimeout(asks.current.get(key)?.timer); asks.current.set(key, { tries, timer: setTimeout(run, wait) });
@@ -205,7 +206,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     if (stands(verdict)) { pushToast("info", tr("prs.session.already")); return; }
     const key = at, summary = words.trim(), head = row.pr.headSha, id = newOneShot(), n = turn(key);
     const mine = () => turns.current.get(key) === n;
-    holds.current.delete(key); hold(key, { id, verdict, until: gestureNow() + UNDO_MS }); busy.current.add(key); went.current.set(key, { words: summary, id });
+    went.current.delete(key); went.current.set(key, { words: summary, id }); hold(key, { id, verdict, until: gestureNow() + UNDO_MS }); busy.current.add(key);
     move(x => decide(x, verdict, summary), true);
     onWay(key, write({ key, head, op: "hold", hold: id, event: verdict, summary }).then(out => { if (mine()) learn(key, out.review); },
       // The worker said no, or its answer was lost on the way: then it may hold the review all the same.

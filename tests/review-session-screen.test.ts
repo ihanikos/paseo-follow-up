@@ -213,6 +213,10 @@ test("Undo takes back the review pressed last, though an earlier one was answere
   const B = s.prs[1]!; await s.press("Approve"); await s.press("Approve"); slow.ok(0); await s.settle();
   await s.press("Undo"); assert.deepEqual(Object.keys(m.has), [A], `#${B.number} was pressed last`);
 });
+test("Undo takes back the review pressed last, though an earlier one waits its turn past its 8 seconds", async t => {
+  const { m, s } = await openReal(t); await s.press("Approve"); await s.pass(1000); await s.press("Approve"); await s.pass(7200);
+  assert.equal(m.has[A]?.state, "held", "still waits for its turn"); await s.press("Undo", "last", 10); assert.deepEqual(Object.keys(m.has), [A]);
+});
 test("Undo pressed twice quickly takes back one review", async t => {
   const { m, s } = await openReal(t); await s.press("Approve"); await s.press("Approve"); await s.press("Undo"); await s.press("Undo", "last", 150);
   assert.deepEqual(Object.keys(m.has), [A]);
