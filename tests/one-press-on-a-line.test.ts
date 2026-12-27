@@ -124,3 +124,23 @@ test("the app is told which options start work, and never the plans", async t =>
   assert.equal(out.plans, undefined);
   assert.equal(q.options[0]!.starts, undefined, "said when it is shown, never kept");
 });
+
+test("above the options stands only what is still to be started, and all of it again when the start fails", async t => {
+  for (const context of [undefined, "Two small ones came in.\n\nWith A or without."]) {
+    const f = await heldFixture(t);
+    const x = await f.plan({ linear_keys: ["ACME-12"], project: "acme/app", task: "Start with the parser." }), y = await f.plan({ linear_keys: ["ACME-14"], project: "acme/app", task: "Keep the old totals." });
+    const id = await f.card("Start both?", [{ label: "Yes", approves: [x.askPlanId!, y.askPlanId!] }, { label: "Not now" }], context ? { context } : {});
+    const before = await f.question(id);
+    assert.match(before.background!, /Start with the parser/); assert.match(before.background!, /Keep the old totals/);
+    f.typed("start ACME-12 in a new workspace");
+    let fail = () => {}; const begun = new Promise<void>(reached => { f.world.creating = () => { reached(); return new Promise((_done, no) => { fail = () => no(new Error("no space left")); }); }; });
+    await f.confirm(x.askPlanId!);
+    const half = await f.question(id);
+    assert.equal(half.background ?? null, context ?? null, "the one left says what it is told on its own option");
+    assert.match(half.options[0]!.consequence!, /^ACME-12 was started in chat\..*Keep the old totals\.$/);
+    await begun; fail(); await f.settle();
+    const back = await f.question(id);
+    assert.equal(back.background, before.background);
+    assert.deepEqual(back.options, before.options);
+  }
+});

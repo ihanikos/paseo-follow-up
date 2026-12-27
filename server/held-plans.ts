@@ -6,7 +6,7 @@ import { DISPATCH_PENDING, type DispatchRecord } from "../shared/dispatch";
 import type { HandoffOrigin } from "../shared/handoff";
 import { lazySchema } from "../shared/lazy-schema";
 import { ASSISTANT_KEY, type State, type Workspace } from "../shared/model";
-import { QUESTION_ASK_TITLE_MAX, closeAsk, closedBecause, isOpen, nextQuestionId, questionTitle, reopenAsk, type Question } from "../shared/questions";
+import { CHAT_FAILED, QUESTION_ASK_TITLE_MAX, closeAsk, closedBecause, isOpen, nextQuestionId, questionTitle, reopenAsk, type Question } from "../shared/questions";
 import { CHECK_MS, CheckTookTooLong, checked, type DispatchInput } from "./dispatch";
 
 /**
@@ -198,8 +198,9 @@ function claimIn(w: Workspace, s: StartOf, how: string, at: string, by?: string)
   for (const q of w.questions) {
     const taken = (p: HeldPlan) => (p.state === "held" || p.state === "approved") && covers(s, startOf(p));
     if (!plansOf(q).some(taken)) continue;
+    const was = told(q);
     keep(q, plansOf(q).map(p => taken(p) ? { ...p, state: "spent" as const, outcome: `${what(p)} was started ${how}.`, ...(by ? { by } : {}) } : p));
-    if (plansOf(q).some(p => p.state === "held") || !closeAsk(q, { at, reason: `Started ${how}.`, by: w.mainAgentId })) relabel(q);
+    if (plansOf(q).some(p => p.state === "held") || !closeAsk(q, { at, reason: `Started ${how}.`, by: w.mainAgentId })) relabel(q, was);
   }
 }
 /**
@@ -211,7 +212,7 @@ function giveBackIn(w: Workspace, by: string, why: string | null): { q: Question
   return w.questions.flatMap(q => {
     const back = (p: HeldPlan) => p.by === by;
     if (!plansOf(q).some(back)) return [];
-    const which = plansOf(q).map(back), opened = q.closed?.reason === STARTED_IN_CHAT || q.closed?.reason === CANCELLED;
+    const which = plansOf(q).map(back), opened = q.closed?.reason === STARTED_IN_CHAT || q.closed?.reason === CANCELLED, was = told(q);
     keep(q, plansOf(q).map(p => {
       if (!back(p)) return p;
       const { by: _by, outcome: _was, ...rest } = p;
@@ -219,23 +220,26 @@ function giveBackIn(w: Workspace, by: string, why: string | null): { q: Question
       return { ...rest, id: p.id === by ? randomUUID() : p.id, state: q.answer ? "approved" as const : "held" as const };
     }));
     if (opened) reopenAsk(q);
-    relabel(q);
+    relabel(q, was);
     if (why && !q.answer) q.question = clipText(`${CHAT_FAILED}${why}\n${q.question.startsWith(CHAT_FAILED) ? q.question.slice(q.question.indexOf("\n") + 1) : q.question}`, 2000);
     return [{ q, plans: plansOf(q).filter((_p, i) => which[i]), opened }];
   });
 }
-const STARTED_IN_CHAT = "Started in chat.", CANCELLED = "The developer cancelled the start.", CHAT_FAILED = "The start in chat failed: ";
+const STARTED_IN_CHAT = "Started in chat.", CANCELLED = "The developer cancelled the start.";
 const cancelled = (p: HeldPlan) => `The developer cancelled the start of ${what(p)}.`;
 /** That start in chat is over: what it used up is gone for good, and says so when the developer cancelled it. */
 function settleIn(w: Workspace, by: string, off: boolean): void {
   for (const q of w.questions) if (plansOf(q).some(p => p.by === by)) {
     keep(q, plansOf(q).map(p => { if (p.by !== by) return p; const { by: _by, ...rest } = p; return off ? { ...rest, outcome: cancelled(p) } : rest; }));
-    if (off && !q.closed) relabel(q);
+    if (off && !q.closed) relabel(q, told(q));
     if (q.closed?.reason === STARTED_IN_CHAT && plansOf(q).every(p => p.outcome === cancelled(p))) closedBecause(q, CANCELLED);
   }
 }
-/** An open card's options say what they still start. */
-function relabel(q: Question): void {
+/** What stands above the options for the starts still on them (`withPlans`): what each new agent is told that isn't on its option. */
+const told = (q: Question) => q.options.flatMap(o => { const left = plansOf(q).filter(p => p.letter === o.letter && p.state === "held"); return left.length ? [startOption(left, o.letter).more] : []; }).filter(Boolean).join("\n\n");
+/** An open card says what it still starts: its options, and the text above them (`was`: that text's end before the change). */
+function relabel(q: Question, was: string): void {
+  if (!q.answer && (q.background ?? "").endsWith(was)) q.background = [(q.background ?? "").slice(0, -was.length || undefined).trimEnd(), told(q)].filter(Boolean).join("\n\n") || null;
   if (!q.answer) for (const o of q.options) {
     const plans = plansOf(q).filter(p => p.letter === o.letter), left = plans.filter(p => p.state === "held"), gone = plans.filter(p => p.state === "spent");
     if (!plans.length) continue;

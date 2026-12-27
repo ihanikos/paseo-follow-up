@@ -209,6 +209,9 @@ export function reopenAsk(q: Pick<Question, "closed" | "plans">): void {
   q.closed = null;
   if (q.plans) q.plans = q.plans.map(p => ({ ...p as object, id: crypto.randomUUID() }));
 }
+/** a-press-runs-its-plan: how a card that came back begins, with why its start in chat failed on that line. */
+export const CHAT_FAILED = "The start in chat failed: ";
+export const cameBack = (q: Pick<Question, "question">): string | null => q.question.startsWith(CHAT_FAILED) ? q.question.split("\n")[0]! : null;
 /** one-close-path: the reason of a closed ask, once what closed it turned out otherwise. */
 export function closedBecause(q: Pick<Question, "closed">, reason: string): void { if (q.closed) q.closed.reason = reason; }
 /** The developer dismissed it (dismissing-a-question-sends-the-agent-nothing): closed, no answer, nothing sent. */
