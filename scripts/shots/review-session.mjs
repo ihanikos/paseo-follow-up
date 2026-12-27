@@ -28,7 +28,9 @@ async function shots({ shoot }) {
   /** One word of the frames changed on the way, as long as before: what an older worker leaves out, or a save it refuses. */
   const swap = (side, from, to) => ws => {
     const server = ws.connectToServer(), other = m => typeof m === "string" ? m.replaceAll(from, to) : Buffer.from(m.toString("latin1").replaceAll(from, to), "latin1");
-    ws.onMessage(m => server.send(side === "out" ? other(m) : m)); server.onMessage(m => ws.send(side === "in" ? other(m) : m));
+    // The app's offer to take answers compressed is taken out, so they pass here as text. The page's own code passes here too: swap a whole `"field":value`, never a bare name.
+    const plain = m => typeof m === "string" ? m.replaceAll('"deflate-raw"', '"deflate-off"') : m;
+    ws.onMessage(m => server.send(plain(side === "out" ? other(m) : m))); server.onMessage(m => ws.send(side === "in" ? other(m) : m));
   };
   const words = "The counts live in memory, so each server keeps its own and a restart clears them. Can they go in the shared cache?";
 
@@ -44,7 +46,7 @@ async function shots({ shoot }) {
       PUSHED.add(6131); await page.keyboard.press("Control+Enter");
       await vis(page.getByText("Not sent", { exact: true })).waitFor({ timeout: 30_000 }); await goTo(page, "Limit login"); await page.waitForTimeout(500); PUSHED.delete(6131);
     });
-    await add(`older-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); }, { ws: swap("in", "undoById", "undoXxId") });
+    await add(`older-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); await vis(page.getByText(/is an older version/)).waitFor({ timeout: 20_000 }); }, { ws: swap("in", '"undoById":true', '"undoXxId":true') });
     await add(`unsaved-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Limit login"); await key(page, "r"); await page.keyboard.type(words); await vis(page.getByText("Not saved yet")).waitFor({ timeout: 20_000 }); }, { ws: swap("out", '"op":"summary"', '"op":"summarx"') });
     await add(`checks-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Email a link"); });
     await add(`keys-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await key(page, "s"); });
