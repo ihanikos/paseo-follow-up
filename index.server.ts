@@ -3706,6 +3706,7 @@ export default function contribute(host: PluginServerContext) {
     return new Map([...holders].map(([key, h]) => [key, { ...h, projectId: projectOf.get(h.workspaceId) ?? null }]));
   };
   const dispatchStore = new DispatchStore(directory);
+  const NO_CHAT = "Paseo can't be reached, so Follow-up can't check that the developer asked for this.";
   const dispatcher = new DispatchService({
     featureGate: id => gate(id),
     store: dispatchStore,
@@ -3782,10 +3783,14 @@ export default function contribute(host: PluginServerContext) {
     // The Overseer's own dispatch needs the developer's ask or approval, as start_workspace always did.
     gate: async (actor, key, actionId) => {
       if (!overseer || !await overseer.isAssistant(actor)) return null;
-      if (!api) throw new Error("Paseo can't be reached, so Follow-up can't check that the developer asked for this.");
+      if (!api) throw new Error(NO_CHAT);
       return overseer.newWorkspaceGate(api as unknown as OverseerPaseo, key, actionId === HANDOFF_ACTION);
     },
-    claim: async (actor, start) => await overseer?.isAssistant(actor) ? heldPlans.claim(start) : null,
+    claim: async (actor, start) => {
+      if (!overseer || !await overseer.isAssistant(actor)) return heldPlans.stands(start.id);
+      if (!api) throw new Error(NO_CHAT);
+      return overseer.claimStart(api as unknown as OverseerPaseo, start);
+    },
     afterCreate: async (record, source) => {
       if (!record.workspaceId) return;
       const ref = source.kind === "linear" ? source.key : source.url;
@@ -3803,6 +3808,8 @@ export default function contribute(host: PluginServerContext) {
   const heldPlans: HeldPlans = new HeldPlans({
     store, dispatch: dispatcher, handoffs: { started: h => handoffs?.started(h) ?? Promise.resolve() },
     send: questionId => engine.sendAnswer(ASSISTANT_KEY, questionId),
+    counts: async (questionId, key) => !!api && await overseer!.stillCounts(api as unknown as OverseerPaseo, questionId, key),
+    ended: async (questionId, keys) => api ? overseer!.approvalGone(api as unknown as OverseerPaseo, questionId, keys) : null,
     arrived: async d => arrival({ to: d.to, assistant: (await overseer!.state()).agentId, sentAt: Date.parse(d.at), inChat: d.to && d.messageId ? await gateway.arrivedMessage(d.to, d.messageId, d.at, d.messageId) : null,
       turnStart: turnStartedAt.get(d.to ?? "") ?? null, endedTurn: endedTurnStart.get(d.to ?? "") ?? null, inTurn: d.to && turnsSeen.known(d.to) ? turnsSeen.open(d.to) : null }),
     tell: text => { void overseer?.state().then(s => { if (s.agentId) enqueueMessage(s.agentId, text, randomUUID()); }).catch(() => undefined); },

@@ -6,7 +6,8 @@
    holds, never from the Assistant's text; if the start would do something else by now, nothing runs and a new card with
    a new plan says why. A press starts at most
    what the card or the chat message it was made on showed: when there is more by then, a start that came back included, nothing
-   starts and the card is shown, or sent, as it is now. What a new agent is told is never cut there. A card that comes back goes
+   starts and the card is shown, or sent, as it is now. What a new agent is told is never cut there,
+   nor is the question by a reason on top of it, and the Assistant's own words stay when it asks again without any. A card that comes back goes
    again to the chat its last message is in. Only the developer's press counts: another agent's answer, `record_answer`, a quoted answer or a
    brief's copy starts nothing, and none of them approves another start. A press with a note or a picture runs nothing by
    itself, whatever it says: it approves exactly that plan, which the Assistant starts after reading it, and that start
