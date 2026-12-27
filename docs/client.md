@@ -1205,7 +1205,11 @@ room, so on a wrapped row a centre press can land on a chip; the title line open
 A chip that starts work (`starts`, the Assistant's cards) starts it only when its label says all that the card would have
 said before the press (`chipActs`, invariant 1472, `a-chip-starts-what-it-says`): the label is drawn whole, its option has no line under it,
 the card has no text above its options, and its question only repeats the title. Else a press opens the card
-with that option already picked (its draft, client/question-draft.ts), so the next press is Start it; opening sends nothing. The label
+with that option already picked (its draft, client/question-draft.ts), so the next press is Start it; opening sends nothing.
+When the Assistant's chat or panel on screen shows that question already, no second card opens: `showAsk`
+(`client/ask-in-sight.ts`) scrolls to the card there, with the option picked, and puts the focus on its Start it. In sight
+means the list it scrolls in is drawn and on top; a closed, hidden or covered chat, another chat, or one without the
+question opens the card, and so does the phone app. The label
 takes the room it needs in `fitChips`. On a phone the first such chip that doesn't fit one line has the row's whole
 width and two lines (`tall`), and one that is judged to fit is drawn without a line limit, so it is never cut; a longer label opens the card. An ordinary option's chip answers as before. The Assistant's own row
 (`OverseerRow`, `overseerRowState`) has its first open ask's chips, on Home and in the sidebar view: the same `ChipLine`,

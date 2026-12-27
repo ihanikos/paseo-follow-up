@@ -25,6 +25,7 @@ import { afterRefusal, CHIP_HEIGHT, CHIP_LABEL_MAX, CHIP_ROW_GAP, CHIP_SLOP_DOWN
 import { questionPeekId } from "../shared/peek";
 import { questionDraftKey } from "../shared/question-draft";
 import { setDraft } from "./question-draft";
+import { showAsk } from "./ask-in-sight";
 import { ASSISTANT_KEY } from "../shared/assistant-key";
 import { assistantAsksWorkspace } from "./assistant-asks";
 import { usePeekClose, usePeekOpen, type PeekQuestion } from "./turn-view";
@@ -246,7 +247,8 @@ export const ChipLine = memo(function ChipLine({ s, theme, layout, onChip, ancho
     : [];
   // `picked`: a chip whose card says more opens it with that option picked, so the next press is Send. What was written there stays.
   const read = (picked?: string) => {
-    if (picked && r.target.kind === "question") setDraft(questionDraftKey(r.target.workspaceId, r.target.questionId), { choice: picked });
+    // The chat that shows this card already, in sight, takes the pick there: never a second card beside it.
+    if (picked && r.target.kind === "question") { const key = questionDraftKey(r.target.workspaceId, r.target.questionId); setDraft(key, { choice: picked }); if (showAsk(key)) return; }
     if (peekOpen && r.target.kind === "question") peekOpen(questionPeekId(r.target.workspaceId, r.target.questionId), anchor ?? (() => null));
     else onChip(s, READ);
   };
