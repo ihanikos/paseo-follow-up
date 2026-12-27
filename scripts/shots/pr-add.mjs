@@ -59,7 +59,9 @@ async function addShots({ shoot: shootAny, call, home }) {
     await shoot(`pr-add-labels-${size}-${theme}`, vp, theme, async page => {
       await open(page, vp); await labels(page);
       await vis(page.getByText("needs design", { exact: true })).waitFor({ timeout: 20_000 }).catch(() => errors.push("no labels listed")); await page.waitForTimeout(500);
-      await note(`pr-add-labels-${size}-${theme}`, page, await vis(page.getByText("security", { exact: true })).isVisible());
+      // The + was pressed and the pointer still rests on it: its label is gone, not over the picker (invariant 1009).
+      const tip = await page.evaluate(() => { const el = document.getElementById("follow-up-label-tip"); return !!el && el.style.opacity !== "0"; });
+      await note(`pr-add-labels-${size}-${theme}`, page, !tip && await vis(page.getByText("security", { exact: true })).isVisible(), { tip });
     });
     await shoot(`pr-add-assign-${size}-${theme}`, vp, theme, async page => {
       await open(page, vp); await assign(page); await vis(page.getByText("dana-l", { exact: true })).waitFor({ timeout: 20_000 }).catch(() => errors.push("no people listed")); await page.waitForTimeout(500);
