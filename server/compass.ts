@@ -65,7 +65,7 @@ export type CompassDeps = {
   appOpen?: () => boolean;
   /** Issue titles and links the queue's snapshot already holds, so a suggestion names its issue (no read of its own). */
   issues?: () => Promise<ReadonlyMap<string, { title: string; url: string | null }>>;
-  /** Notes changed: AI priority's next tick runs once (Ranker.markDue) and the feeds push. */
+  /** Notes changed: AI priority ranks with them, at most once an hour (Ranker.markDue), and the feeds push. */
   onChange?: () => void;
   now?: () => number;
   newId?: () => string;
@@ -145,6 +145,9 @@ const isByRule = (place: Pick<Place, "kind">) => place.kind === "calendar" || pl
 /** The enabled sources' held places that ask for room now (askAgainAt). */
 const heldPlaces = (settings: CompassSettings, file: Pick<CompassFile, "cursors">, now: number): Place[] =>
   settings.sources.filter(s => s.enabled).flatMap(s => s.places).filter(p => { const c = file.cursors[placeKey(p)]; return !!c?.heldUntil && askAgainAt(c.heldUntil, c.askedAt ?? c.readAt) <= now; });
+
+/** A place whose words wait because the day's extractions are used. */
+const PAUSED = { status: "paused" as const, error: `Paused until tomorrow: ${COMPASS.extractionsPerDay} reads today.` };
 
 /**
  * Compass (docs/compass.md): reads the places its sources name, by cursor in time order (compass-reads-only-what-was-named),
@@ -336,7 +339,10 @@ export class Compass {
     const clock = await this.d.clock();
     const today = zoned(now, clock.timeZone).day;
     const used = file.day?.date === today ? file.day.extractions : 0;
-    if (used >= COMPASS.extractionsPerDay) { await setCursor({ status: "paused", error: `Paused until tomorrow: ${COMPASS.extractionsPerDay} reads today.` }); return 0; }
+    // The day's extractions are used: its words wait for tomorrow. A place whose people post the plan is still read, since
+    // finding a link takes no model (a-new-plan-is-found-past-the-day-s-reads).
+    const full = used >= COMPASS.extractionsPerDay;
+    if (full && !(source.roles.includes("plan") && this.d.onPlan)) { await setCursor(PAUSED); return 0; }
     if (place.kind === "doc") return this.readDocPlace(source, place, settings, index, cursor, setCursor, { used, today, clock });
 
     const since = cursor?.at ? Date.parse(cursor.at) : now - COMPASS.firstReadDays * 86_400_000;
@@ -388,9 +394,11 @@ export class Compass {
       await setCursor({ status, at: new Date(newest).toISOString(), error: note ?? kept });
       return 0;
     }
+    // The cursor stays, so tomorrow's read takes these words.
+    if (full) { await setCursor(PAUSED); return 0; }
     const r = await this.extract(source, key, items, settings, index, { used, today, clock, once: source.who.kind === "anyone" });
     if (r.failed) { await setCursor({ ...unread(r.held, r.failed), at: r.cursorAt > since ? new Date(r.cursorAt).toISOString() : cursor?.at ?? null }); return r.made; }
-    await setCursor({ status: r.all ? status : "paused", at: new Date(r.all ? newest : r.cursorAt).toISOString(), error: r.all ? note : `Paused until tomorrow: ${COMPASS.extractionsPerDay} reads today.` });
+    await setCursor({ ...(r.all ? { status, error: note } : PAUSED), at: new Date(r.all ? newest : r.cursorAt).toISOString() });
     return r.made;
   }
 
@@ -480,11 +488,12 @@ export class Compass {
     // Blocks still in the doc stay remembered; ones gone from it are forgotten (the hashes are bounded).
     const keep = (done: Set<string>) => blocks.map(b => b.hash).filter(h => seen.has(h) || done.has(h)).slice(-COMPASS.docBlocks);
     if (!items.length) { await setCursor({ status: "ok", at, hash, stat, seen: keep(new Set()) }); return 0; }
+    if (o.used >= COMPASS.extractionsPerDay) { await setCursor(PAUSED); return 0; }
     const r = await this.extract(source, placeKey(place), items, settings, index, o);
     const doneHashes = new Set(fresh.filter((_, i) => r.done.has(`d${i + 1}`)).map(b => b.hash));
     if (r.failed) { await setCursor({ ...unread(r.held, r.failed), seen: keep(doneHashes) }); return r.made; }
     // Not every block was read (the day's cap): the hash stays unset, so the next read takes the rest.
-    await setCursor({ status: r.all ? "ok" : "paused", at, hash: r.all ? hash : null, stat: r.all ? stat : null, seen: keep(doneHashes), error: r.all ? null : `Paused until tomorrow: ${COMPASS.extractionsPerDay} reads today.` });
+    await setCursor({ ...(r.all ? { status: "ok" as const } : PAUSED), at, hash: r.all ? hash : null, stat: r.all ? stat : null, seen: keep(doneHashes) });
     return r.made;
   }
 

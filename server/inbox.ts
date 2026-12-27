@@ -270,8 +270,6 @@ export interface Directory {
   tail(id: string, limit: number): Promise<unknown[]>;
   /** A tail read off a turn: re-checks the agent is loaded with a fresh fetch first (never wakes one). */
   liveTail?(id: string, limit: number): Promise<unknown[]>;
-  /** The same with each entry's time, oldest first: the last page, or back to `since` (a few pages at most). Null when the agent isn't loaded. */
-  liveEntries?(id: string, since: string | null): Promise<{ item: unknown; timestamp?: string }[] | null>;
   /** The ended turn's items, oldest first, read once per turn end and shared with the engine (inbox-directory.ts). */
   turnItems?(id: string, turnId: string | null): Promise<unknown[]>;
   /** A turn start's read: what's new since the agent's last read, normally the prompt (a-turn-s-timeline-is-read-once). */

@@ -199,7 +199,6 @@ function applyUpdate(w: Workspace, input: Update): Obligation {
     if (text) existing.text = text; else delete existing.text;
     if (pastLinks.length) existing.pastLinks = pastLinks; else delete existing.pastLinks;
     if (recheckAt) existing.recheckAt = recheckAt; else delete existing.recheckAt;
-    if (recheck !== undefined && recheckAt) existing.recheckChosen = recheckAt; else if (existing.recheckChosen !== recheckAt) delete existing.recheckChosen;
     if (finishedAt) existing.finishedAt = finishedAt; else delete existing.finishedAt;
     if (blockedAt) existing.blockedAt = blockedAt; else delete existing.blockedAt;
     if (status !== "waived") delete existing.waivedBy;
@@ -211,7 +210,7 @@ function applyUpdate(w: Workspace, input: Update): Obligation {
     else if (input.waitsFor && input.waitsFor !== existing.waitsFor?.url) existing.waitsFor = { url: input.waitsFor, at: new Date().toISOString() };
     return existing;
   }
-  const added = { ...record, ...(recheckAt ? { recheckAt, ...(recheck !== undefined ? { recheckChosen: recheckAt } : {}) } : {}), ...(finishedAt ? { finishedAt } : {}), ...(blockedAt ? { blockedAt } : {}), ...(ask ? { ask } : {}), ...(needWithCommand ? { need: needWithCommand } : {}), ...(command ? { command } : {}), ...(links.length ? { links } : {}), ...(text ? { text } : {}), ...(pointed && ask ? { coveredBy: pointed.id } : {}), ...(input.caller ? { createdBy: input.caller } : {}), ...(input.note ? { note: input.note } : {}), ...(input.touches?.length ? { touches: [...new Set(input.touches)] } : {}), ...(input.waitsFor ? { waitsFor: { url: input.waitsFor, at: new Date().toISOString() } } : {}), id: randomUUID(), revision: 0 };
+  const added = { ...record, ...(recheckAt ? { recheckAt } : {}), ...(finishedAt ? { finishedAt } : {}), ...(blockedAt ? { blockedAt } : {}), ...(ask ? { ask } : {}), ...(needWithCommand ? { need: needWithCommand } : {}), ...(command ? { command } : {}), ...(links.length ? { links } : {}), ...(text ? { text } : {}), ...(pointed && ask ? { coveredBy: pointed.id } : {}), ...(input.caller ? { createdBy: input.caller } : {}), ...(input.note ? { note: input.note } : {}), ...(input.touches?.length ? { touches: [...new Set(input.touches)] } : {}), ...(input.waitsFor ? { waitsFor: { url: input.waitsFor, at: new Date().toISOString() } } : {}), id: randomUUID(), revision: 0 };
   w.obligations.push(added); return added;
 }
 

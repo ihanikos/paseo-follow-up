@@ -134,7 +134,8 @@ key is its issue, its workspace by the one predicate Dispatch reads), and the ca
   scheduled read joins the one going).
 - **Caps** (`COMPASS`): 8 sources, 5 places each, 25 model calls a day for all of Compass, 40 messages and 8 k
   characters a call, 60 live notes, 64 KB a doc, 15 notes a tracker place and 10 a calendar. A cap reached says so on
-  the place ("Paused until tomorrow"), never silently.
+  the place ("Paused until tomorrow"), never silently. A place of a source with Posts the plan is still read then, for a
+  new plan's link only, which takes no model (invariant 1427, `a-new-plan-is-found-past-the-day-s-reads`).
 - **Held for room** (`held-is-not-failed`, invariant 1308.2): a scheduled read past the hourly AI budget
   ([usage](usage.md)) keeps the place's cursor and says when it goes on (`heldUntil`); the loop then reads only the held
   places. It isn't a failed read and uses none of the day's model calls.
@@ -176,7 +177,8 @@ after the note ends.
   went.
 - **AI priority** reads the live notes (`Compass.forRanker`, at most 20, soonest first) as its COMPASS section, with
   rules for how strong each role and strength is. A note's reason line names Compass as its source
-  (`PRIORITY_SOURCES` `compass`). New notes mark the ranker due once (`Ranker.markDue`).
+  (`PRIORITY_SOURCES` `compass`). New notes mark the ranker due (`Ranker.markDue`): those within
+  an hour of the last ranking share the next one (invariant 1308.4, `changes-share-one-ranking`).
 
 ## On screen
 

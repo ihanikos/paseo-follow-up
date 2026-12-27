@@ -77,7 +77,6 @@ export const FIELD_PLACE: Record<string, string | string[] | { none: string }> =
   "feature.coordination": "agents.keep-tasks-moving.give-tips-to-an-agent-that-runs-other-agents",
   "feature.task-links": "agents.keep-tasks-moving.link-a-new-agent-to-the-task-it-was-given",
   "feature.task-movers": "agents.keep-tasks-moving.say-on-each-task-what-it-waits-for",
-  "feature.task-wakes": "agents.keep-tasks-moving.wake-an-agent-whose-task-stopped",
   "feature.task-nudges": "agents.keep-tasks-moving.tell-the-main-agent-about-tasks-nobody-works-on",
   "feature.task-updates": "agents.keep-tasks-moving.tell-the-main-agent-about-task-updates-together",
   "feature.landed-closes": "agents.keep-tasks-moving.close-a-task-once-its-pull-requests-are-merged",
@@ -107,7 +106,6 @@ export const FIELD_PLACE: Record<string, string | string[] | { none: string }> =
   "role.renameWords": "agents.follow-up-s-own-agents.rename-title-with-ai-words",
   "role.renameChars": "agents.follow-up-s-own-agents.rename-title-with-ai-characters",
   "set_agent_setting.agent_messages_per_hour": { none: "a threshold of the task checks: agents tune it, the switch has the row" },
-  "set_agent_setting.task_wakes": { none: "a threshold of the task checks: agents tune it, the switch has the row" },
   "set_agent_setting.landed_closes": { none: "a threshold of the task checks: agents tune it, the switch has the row" },
   "set_agent_setting.turn_dispositions": { none: "a threshold of the task checks: agents tune it, the switch has the row" },
   "set_agent_setting.task_updates": { none: "a threshold of the task checks: agents tune it, the switch has the row" },
@@ -243,7 +241,6 @@ export const MOVED: Record<string, string> = {
   "agents.with-your-agents.coordination-tips": "agents.keep-tasks-moving.give-tips-to-an-agent-that-runs-other-agents",
   "agents.with-your-agents.hand-offs-link-their-task": "agents.keep-tasks-moving.link-a-new-agent-to-the-task-it-was-given",
   "agents.with-your-agents.what-moves-a-task": "agents.keep-tasks-moving.say-on-each-task-what-it-waits-for",
-  "agents.with-your-agents.wake-a-task-s-owner-when-nothing-moves-it": "agents.keep-tasks-moving.wake-an-agent-whose-task-stopped",
   "agents.with-your-agents.one-list-of-tasks-nothing-moves": "agents.keep-tasks-moving.tell-the-main-agent-about-tasks-nobody-works-on",
   "agents.with-your-agents.tell-the-main-agent-about-task-updates-together": "agents.keep-tasks-moving.tell-the-main-agent-about-task-updates-together",
   "agents.with-your-agents.close-tasks-whose-prs-landed": "agents.keep-tasks-moving.close-a-task-once-its-pull-requests-are-merged",
@@ -369,4 +366,9 @@ export const MOVED: Record<string, string> = {
   "display.keyboard": "general.keys",
   "display.keyboard.search-from-anywhere": "general.keys.search-from-anywhere",
   "display.keyboard.dispatch-from-anywhere": "general.keys.start-work-from-anywhere",
+};
+
+/** Settings removed on the developer's word since then, and when. */
+export const REMOVED: Record<string, string> = {
+  "agents.with-your-agents.wake-a-task-s-owner-when-nothing-moves-it": "2026-12-27, a-stopped-task-wakes-nobody",
 };

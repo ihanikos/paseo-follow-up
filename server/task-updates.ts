@@ -9,8 +9,9 @@ import { idleDueAt, unheardUpdates, type TaskUpdate, type UpdateMode } from "../
 import { writeFileAtomic } from "./atomic-write";
 import type { MessageQueue, Resolution } from "./message-queue";
 import { REPLACED_MS } from "./stopped-prompts";
-import type { WakeAgent } from "./task-wakes";
 
+/** What the channel needs to know about the agent when the message goes: nothing here loads it. */
+export type UpdateAgent = { status: string; archived: boolean } | null;
 /** One pass a minute at most: the wait is ten minutes, and the engine ticks far more often. */
 export const UPDATE_PASS_GAP_MS = 60_000;
 export const UPDATE_LOG = "task-updates.jsonl";
@@ -46,7 +47,7 @@ export class TaskUpdates {
   constructor(private directory: string, private deps: {
     snapshot: () => Promise<State>;
     mode: () => Promise<UpdateMode>;
-    agent: (agentId: string) => Promise<WakeAgent>;
+    agent: (agentId: string) => Promise<UpdateAgent>;
     /** Drops the marks of these heard updates from state.json; `null` drops every mark (the switch went off). */
     clear: (workspaceId: string, heard: ReadonlySet<string> | null) => Promise<void>;
     now?: () => number;
@@ -143,7 +144,7 @@ export class TaskUpdates {
       resolve: async (item): Promise<Resolution> => {
         const workspaceId = item.ref.workspaceId!, agentId = item.ref.agentId!;
         const w = (await this.deps.snapshot()).workspaces.find(x => x.id === workspaceId);
-        let agent: WakeAgent;
+        let agent: UpdateAgent;
         try { agent = await this.deps.agent(agentId); }
         catch { return { defer: "Paseo unreachable" }; }
         if (!agent || agent.archived) return { cancel: "The agent was archived, so the task updates weren't sent." };
@@ -161,7 +162,7 @@ export class TaskUpdates {
     });
   }
   /** Claims a message's updates just before it goes, or says why it doesn't go any more. */
-  private async claim(item: QueueItem, w: Workspace | undefined, agent: WakeAgent): Promise<string | null> {
+  private async claim(item: QueueItem, w: Workspace | undefined, agent: UpdateAgent): Promise<string | null> {
     if (!agent || agent.archived) return "The agent was archived, so the task updates weren't sent.";
     if (!w || w.archived || w.mainAgentId !== item.ref.agentId) return "The workspace was archived or has another main agent, which hears them.";
     if (await this.deps.mode() !== "live") return "Task updates were turned off.";
