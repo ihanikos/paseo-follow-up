@@ -309,10 +309,11 @@ export class DispatchService {
    * confirmed plan) refuses a dispatch whose instructions changed since the dry run. A pick of a project for a team
    * that had none is saved as the team's rule (asked once per team).
    */
-  async dispatch(input: DispatchInput & { expectHash?: string }, actor: Actor = { kind: "developer" }, /** Gives up on its own check after this, before anything is recorded (CheckTookTooLong). */ checkMs?: number): Promise<{ dispatchId: string; record: DispatchRecord; plan: DispatchPlan }> {
+  async dispatch(input: DispatchInput & { expectHash?: string }, actor: Actor = { kind: "developer" }, /** Gives up on its own check after this, before anything is recorded (CheckTookTooLong). */ checkMs?: number): Promise<{ dispatchId: string; record: DispatchRecord; /** Null for a start that was recorded before. */ plan: DispatchPlan | null }> {
+    // First of all: what would refuse it now (Dispatch turned off, its project gone) says nothing about one that started.
     const before = input.id ? await this.record(input.id) : null;
+    if (before) return { dispatchId: before.id, record: before, plan: null };
     const check = this.preview({ ...input, images: input.images ?? [] }, actor), plan = await (checkMs ? checked(check, checkMs) : check);
-    if (before) return { dispatchId: before.id, record: before, plan };
     // The Assistant's gate can refuse because this very work was started: that says nothing for certain.
     if (plan.blockers.length) throw new (actor.kind === "developer" ? Refused : Error)(plan.blockers.join(" "));
     if (input.expectHash && input.expectHash !== plan.hash) throw new Refused("What this would send changed since the dry run. Run the dry run again.");

@@ -20,7 +20,7 @@ import { meters as usageMeters } from "./shared/usage";
 import { writeFileAtomic } from "./server/atomic-write";
 import { pathToFileURL } from "node:url";
 import { newestActivity } from "./shared/home-arrange";
-import { notStarted, plainError } from "./shared/errors";
+import { handedOver, notStarted, plainError } from "./shared/errors";
 import { TranscriptTitleLookup, TranscriptTitleStore, trackedTitleTranscripts } from "./server/transcript-titles";
 import { fillLinkedTitles, fillWorkspaceTitles, localTitles, workspaceNeedsTitles, type TitleIndex } from "./shared/local-titles";
 import { settleWithin, stopWorker } from "./server/teardown";
@@ -3903,7 +3903,7 @@ export default function contribute(host: PluginServerContext) {
   handle(rpc.dispatchSourcesRpc, async ({ fresh, query }) => { await requireReady(); return dispatcher.sources({ fresh, query }); });
   handle(rpc.dispatchPreviewRpc, async (input, context) => { await requireReady(); seen(context.paseo); return dispatcher.preview(input, actorOf(context)); });
   // What it refuses says that nothing started: the app carries it to the host that asked (server/fleet.ts).
-  handle(rpc.dispatchRpc, async (input, context) => { try { await requireReady(); seen(context.paseo); return await dispatcher.dispatch(input, actorOf(context)); } catch (error) { throw notStarted(error); } });
+  handle(rpc.dispatchRpc, async ({ handed, ...input }, context) => { try { await requireReady(); seen(context.paseo); return await dispatcher.dispatch(handed ? { ...input, id: handedOver(handed) } : input, actorOf(context)); } catch (error) { throw notStarted(error); } });
   handle(rpc.dispatchRecordsRpc, async () => { await requireReady(); return { records: await dispatcher.records() }; });
   handle(rpc.dispatchUndoRpc, async ({ dispatchId }, context) => { await requireReady(); seen(context.paseo); return dispatcher.undo(dispatchId); });
   handle(rpc.dispatchActionsRpc, async () => { await requireReady(); return dispatcher.actions(); });
@@ -4106,7 +4106,7 @@ export default function contribute(host: PluginServerContext) {
     const on = await overseerOn().catch(() => true);
     const sources = anySourceOn((await morningBriefStore.read().catch(() => null))?.sources.on ?? {});
     return { contract: ASSISTANT_FLEET_CONTRACT, assistant: s.agentId && on && oneHost() ? { agentId: s.agentId, workspaceId: s.workspaceId, startedAt: s.startedAt } : null,
-      sourcesSetUp: sources, tracked: (await store.snapshot()).workspaces.filter(w => w.enable_tracking).length, fleet: fleet.record(), retired: fleet.retired() };
+      sourcesSetUp: sources, tracked: (await store.snapshot()).workspaces.filter(w => w.enable_tracking).length, fleet: fleet.record(), retired: fleet.retired(), startsOnce: true };
   });
   handle(rpc.setFleetRpc, async (input, { paseo }) => {
     await requireReady(); seen(paseo);
@@ -4137,7 +4137,7 @@ export default function contribute(host: PluginServerContext) {
     enqueueMessage(agentId, text, id, by);
     return { queued: true };
   });
-  handle(rpc.fleetOutboxAckRpc, async ({ delivered, failed }) => { await requireReady(); await fleet.ack(delivered, failed ?? []); return { ok: true }; });
+  handle(rpc.fleetOutboxAckRpc, async ({ delivered, failed, trying }) => { await requireReady(); await fleet.ack(delivered, failed ?? [], trying ?? []); return { ok: true }; });
   handle(rpc.assistantHostRpc, async () => {
     await requireReady(); await fleet.load();
     const r = fleet.record();

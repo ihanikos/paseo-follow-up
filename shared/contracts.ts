@@ -477,7 +477,7 @@ export const fleetRowsRpc = defineRpc({ name: "follow.fleet-rows", input: lazySc
   output: lazySchema(() => z.object({ outbox: z.array(outboxItemSchema) })) });
 /** The owning host's side of a queued send: put on its own message queue (invariant 36), like the Assistant's forwards. */
 export const fleetDeliverRpc = defineRpc({ name: "follow.fleet-deliver", input: lazySchema(() => z.object({ id: z.string().min(1).max(100), agentId: idSchema, text: z.string().min(1).max(20_000), by: z.enum(["developer"]).optional() })), output: lazySchema(() => z.object({ queued: z.boolean() })) });
-export const fleetOutboxAckRpc = defineRpc({ name: "follow.fleet-outbox-ack", input: lazySchema(() => z.object({ delivered: z.array(z.string()).max(OUTBOX_MAX), failed: z.array(z.object({ id: z.string(), error: z.string().max(500) })).max(OUTBOX_MAX).optional() })), output: lazySchema(() => z.object({ ok: z.boolean() })) });
+export const fleetOutboxAckRpc = defineRpc({ name: "follow.fleet-outbox-ack", input: lazySchema(() => z.object({ delivered: z.array(z.string()).max(OUTBOX_MAX), failed: z.array(z.object({ id: z.string(), error: z.string().max(500) })).max(OUTBOX_MAX).optional(), /** About to be handed over: from here on only an answer says that it didn't start. */ trying: z.array(z.string()).max(OUTBOX_MAX).optional() })), output: lazySchema(() => z.object({ ok: z.boolean() })) });
 export const assistantHostViewSchema = lazySchema(() => z.object({
   /** False with one host (or an app that never told this copy): everything runs here, as before. */
   multiHost: z.boolean(),
@@ -828,7 +828,7 @@ const followLineSchema = lazySchema(() => z.object({ question: z.object({ id: z.
 const dispatchIdInput = lazySchema(() => z.strictObject({ dispatchId: idSchema }));
 export const dispatchSourcesRpc = defineRpc({ name: "follow.dispatch-sources", input: lazySchema(() => z.strictObject({ fresh: z.boolean().optional(), query: z.string().trim().min(1).max(200).optional() })), output: lazySchema(() => z.unknown()) });
 export const dispatchPreviewRpc = defineRpc({ name: "follow.dispatch-preview", input: dispatchInputSchema, output: lazySchema(() => z.unknown()) });
-export const dispatchRpc = defineRpc({ name: "follow.dispatch", input: lazySchema(() => dispatchInputSchema.extend({ expectHash: z.string().max(40).optional() })), output: lazySchema(() => z.unknown()) });
+export const dispatchRpc = defineRpc({ name: "follow.dispatch", input: lazySchema(() => dispatchInputSchema.extend({ expectHash: z.string().max(40).optional(), /** The outbox item another host queued it under (facts `startsOnce`): the same one again starts nothing more. */ handed: z.string().min(1).max(70).optional() })), output: lazySchema(() => z.unknown()) });
 export const dispatchRecordsRpc = defineRpc({ name: "follow.dispatch-records", input: lazySchema(() => z.strictObject({})), output: lazySchema(() => z.object({ records: z.array(dispatchRecordSchema) })) });
 export const dispatchUndoRpc = defineRpc({ name: "follow.dispatch-undo", input: dispatchIdInput, output: dispatchRecordSchema });
 export const dispatchActionsRpc = defineRpc({ name: "follow.dispatch-actions", input: lazySchema(() => z.strictObject({})), output: lazySchema(() => z.object({ actions: z.array(dispatchActionSchema), edited: z.boolean() })) });

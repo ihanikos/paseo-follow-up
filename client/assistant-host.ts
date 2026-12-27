@@ -155,7 +155,8 @@ type Queued = { id: string; hostId: string; agentId: string; text: string; by?: 
 /**
  * Delivers `from`'s queued items through each target host's own copy and acks them back to `from`. A send goes on that
  * host's message queue (`follow.fleet-deliver`); a dispatch starts there through its own `follow.dispatch`
- * (dispatch-starts-on-the-chosen-host, invariant 505) and is acked at once, so a later failed ack can't start it twice.
+ * (dispatch-starts-on-the-chosen-host, invariant 505) under the item's own id, so a lost ack or a second device can't
+ * start it twice, and is acked at once. An older host takes no id.
  * An offline or gone target keeps its items queued (they expire after a day).
  */
 async function deliver(from: AssistantCopy, items: readonly Queued[], copies: readonly AssistantCopy[]): Promise<void> {
@@ -166,7 +167,10 @@ async function deliver(from: AssistantCopy, items: readonly Queued[], copies: re
     const owner = copies.find(c => c.hostId === item.hostId && c.online && c !== from);
     if (!owner) continue;
     if (item.dispatch) {
-      const ok = await call(owner)(dispatchRpc, item.dispatch).then(() => true, (e: unknown) => { failed.push({ id: item.id, error: reason(e) }); return false; });
+      // Said before it goes: when no answer comes back, the wait for one never counts as "it didn't start".
+      if (!await call(from)(fleetOutboxAckRpc, { delivered: [], trying: [item.id] }).then(() => true, () => false)) continue;
+      const once = shared().facts.get(item.hostId)?.facts?.startsOnce;
+      const ok = await call(owner)(dispatchRpc, once ? { ...item.dispatch, handed: item.id } : item.dispatch).then(() => true, (e: unknown) => { failed.push({ id: item.id, error: reason(e) }); return false; });
       if (ok) await call(from)(fleetOutboxAckRpc, { delivered: [item.id] }).catch(() => undefined);
       continue;
     }

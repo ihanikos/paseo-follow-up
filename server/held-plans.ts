@@ -505,12 +505,12 @@ export class HeldPlans {
     const s = item.start;
     if (!s) return;
     if (end.ok) return this.begun(s.id);
-    const why = end.error === null ? `it waited a day for ${item.hostLabel} and never got there.` : refusalOf(end.error) && `${item.hostLabel} refused it: ${sentence(refusalOf(end.error)!)}`;
+    const why = end.error === null ? item.tried ? null : `it waited a day for ${item.hostLabel} and never got there.` : refusalOf(end.error) && `${item.hostLabel} refused it: ${sentence(refusalOf(end.error)!)}`;
     const named = s.keys.join(", ") || `"${clipText(s.title, 80)}"`;
     try {
       if (why) return await this.giveBack(s.id, why, named);
       await this.over(s.id, false);
-      this.d.tell(`Follow-up notice: nobody knows whether ${named} started on ${item.hostLabel}: ${sentence(line(errorText(end.error)))} Look for it on ${item.hostLabel} before anything else. If it isn't there, ask the developer again on a card.`);
+      this.d.tell(`Follow-up notice: nobody knows whether ${named} started on ${item.hostLabel}: ${end.error === null ? "it was handed over there and no answer came back." : sentence(line(errorText(end.error)))} Look for it on ${item.hostLabel} before anything else. If it isn't there, ask the developer again on a card.`);
     } catch (error) { this.d.log?.(`a start on ${item.hostLabel} (${s.id}): ${line(error)}`); this.after(s.id, () => this.landed(item, end)); }
   }
   private async over(id: string, off: boolean): Promise<void> {

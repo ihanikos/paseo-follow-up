@@ -53,6 +53,8 @@ const NOT_STARTED = "Nothing started: ";
  * handed over a second time. A timeout, a lost connection or an older host never says it either.
  */
 export const notStarted = (error: unknown): Error => { const why = errorText(error), bare = why.startsWith(NOT_STARTED) ? why.slice(NOT_STARTED.length) : why; return new Error(error instanceof Refused ? NOT_STARTED + bare : bare); };
+/** The record's id for a start that another host queued under `id`: the same item again finds it, and it is never a plan's own id. */
+export const handedOver = (id: string): string => `handed:${id}`;
 /** Why Dispatch refused, or null when the error doesn't say that nothing started. */
 export const refusalOf = (error: string): string | null => { const why = errorText(error); return why.startsWith(NOT_STARTED) ? why.slice(NOT_STARTED.length) : null; };
 

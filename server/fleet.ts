@@ -144,8 +144,9 @@ export class FleetStore {
     if (expired.length) { this.file = { ...this.file, outbox: due, expired: [...expired, ...this.file.expired].slice(0, EXPIRED_KEEP) }; this.save(); await this.ended(expired, () => ({ ok: false, error: null })); }
     return due;
   }
-  async ack(delivered: readonly string[], failed: readonly { id: string; error: string }[] = []): Promise<void> {
+  async ack(delivered: readonly string[], failed: readonly { id: string; error: string }[] = [], trying: readonly string[] = []): Promise<void> {
     await this.load();
+    if (this.file.outbox.some(i => trying.includes(i.id) && !i.tried)) { this.file = { ...this.file, outbox: this.file.outbox.map(i => trying.includes(i.id) ? { ...i, tried: true } : i) }; this.save(); await this.flush(); }
     const gone = new Set([...delivered, ...failed.map(f => f.id)]);
     if (!gone.size) return;
     const out = this.file.outbox.filter(i => gone.has(i.id)), why = new Map(failed.map(f => [f.id, f.error])), dropped = out.filter(i => why.has(i.id));
