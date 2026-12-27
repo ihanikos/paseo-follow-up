@@ -6,7 +6,7 @@ import { OTHER, questionText, replacedBy } from "../shared/questions";
 import { clipText } from "../shared/clip-text";
 import { linkify, type TextRun } from "../shared/links";
 import { askPrs } from "../shared/presentation";
-import { startButton, startLines } from "./held-plans";
+import { startButton, startLines, startUnder } from "./held-plans";
 import { botText } from "./telegram-text";
 import type { OutPicture } from "./telegram-pictures";
 
@@ -46,7 +46,7 @@ export type DecisionRoute<C extends number | string = number> = { chatId: C; bot
 
 /** What the line says about a decision: Telegram's HTML by default (server/telegram-text.ts), Slack's mrkdwn (server/slack-text.ts). */
 export type DecisionText = {
-  decision: (name: string, q: { title: string; question: string; options: readonly { letter: string; label: string }[]; recommend?: string | null; cards?: readonly string[]; asked?: readonly TextRun[]; links?: readonly { url: string; label: string }[] }) => string;
+  decision: (name: string, q: { title: string; question: string; options: readonly { letter: string; label: string; /** What stands on the lines below it. */ under?: string | null }[]; recommend?: string | null; cards?: readonly string[]; asked?: readonly TextRun[]; links?: readonly { url: string; label: string }[] }) => string;
   /** The text to send, alone in its message so it can be copied or forwarded as it is. */
   decisionCopy: (text: string) => string;
   decisionButton: (o: { letter: string; label: string }, recommend?: string | null) => string;
@@ -180,7 +180,7 @@ export class TelegramDecisions<C extends number | string = number> {
       const known = askPrs(this.o.prs ? await this.o.prs(workspaceId).catch(() => []) : [], q.links ?? []);
       const links = questionText(q.question, q.links ?? [], false, known.changes).below.flatMap(l => l.url ? [{ url: l.url, label: l.label?.trim() || l.url }] : []);
       const name = await this.o.name(workspaceId);
-      const text = (marked ? `${this.text.straight(name)}\n` : "") + this.text.decision(name, { title: q.title, question: q.question, options, recommend: q.recommend ?? null, cards, asked: [...linkify(q.question, known), ...startLines(q, true).map(l => ({ text: `\n\n${l}` }))], links });
+      const text = (marked ? `${this.text.straight(name)}\n` : "") + this.text.decision(name, { title: q.title, question: q.question, options: q.options.map(o => ({ ...o, under: startUnder(q, o.letter) })), recommend: q.recommend ?? null, cards, asked: linkify(q.question, known), links });
       const buttons = options.map(o => [{ text: this.button(o, q.recommend), data: `qa:${token}:${o.letter}` }]);
       const messageId = await this.withAlbum(album.pictures, with_ => this.o.send(route, text, key, agentId, buttons, with_));
       if (messageId === null) return "refused";

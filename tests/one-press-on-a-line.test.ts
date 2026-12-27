@@ -26,7 +26,7 @@ for (const [channel, text] of LINES) {
   };
   const says = (words: string) => {
     assert.equal(words.match(/A\. Start 1 workspace in acme\/app: ACME-12, ACME-14/g)?.length, 1, "what A starts, said once");
-    assert.match(words, /It is also told, in the Assistant's words: Footer/);
+    assert.match(words, /A\. Start 1 workspace in acme\/app: ACME-12, ACME-14 \(Recommended\)\nIt is also told, in the Assistant's words: Footer/, "right under the option it is about");
     assert.doesNotMatch(words, /[Nn]amed|on a new branch|with Claude|The new agent/, "the usual name, branch and agent go without saying");
     assert.doesNotMatch(words, /not the developer's words|is background/, "the heading is for the new agent, not for the developer");
     assert.match(words, /Footer &lt;first&gt;\./, "the brief too, as text");

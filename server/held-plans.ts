@@ -99,22 +99,20 @@ function startOption(plans: readonly Pick<HeldPlan, "view" | "agent" | "taken" |
 }
 
 /**
- * What each option that starts work starts, for a chat line: its buttons are cut short and the message above them can be
- * the Assistant's own. A long brief is cut there, and says that the card has the rest. `listed`: the message lists the
- * options themselves, so the line only adds what the option's own words don't say.
+ * What a press on an option starts beside its label, for a chat line, or null for an option that starts nothing or says
+ * it all. A long brief is cut there, and says that the card has the rest.
  */
-export function startLines(q: { plans?: unknown[]; options: readonly { letter: string }[]; recommend?: string | null }, listed = false): string[] {
-  const plans = plansOf(q).filter(p => p.state === "held");
-  return q.options.flatMap(o => {
-    const of = plans.filter(p => p.letter === o.letter);
-    if (!of.length) return [];
-    const more = of.length > 1 ? startBackground(of, o.letter) : of[0]!.view.brief, cut = clipText(more, 700);
-    const how = startConsequence(of), told = more ? `${cut}${cut === more ? "" : "\nThe rest is on its card in Paseo."}` : "";
-    if (listed) return how || told ? [[how || of.length < 2 ? `With ${o.letter}:` : "", how, how && told ? `\n${told}` : told].filter(Boolean).join(" ").replace(/ \n/g, "\n")] : [];
-    return [`${o.letter}. ${startLabel(of)}${q.recommend === o.letter ? " (Recommended)" : ""}.${how ? ` ${how}` : ""}${told ? `\n${told}` : ""}`];
-  });
+export function startUnder(q: { plans?: unknown[] }, letter: string): string | null {
+  const of = plansOf(q).filter(p => p.state === "held" && p.letter === letter);
+  if (!of.length) return null;
+  const more = of.length > 1 ? startBackground(of, letter) : of[0]!.view.brief, cut = clipText(more, 700);
+  return [startConsequence(of), cut, cut === more ? "" : "The rest is on its card in Paseo."].filter(Boolean).join("\n") || null;
 }
-
+/** The whole line of each option that starts work, for a message whose own words can be the Assistant's. */
+export const startLines = (q: { plans?: unknown[]; options: readonly { letter: string }[]; recommend?: string | null }): string[] => q.options.flatMap(o => {
+  const of = plansOf(q).filter(p => p.state === "held" && p.letter === o.letter);
+  return of.length ? [[`${o.letter}. ${startLabel(of)}${q.recommend === o.letter ? " (Recommended)" : ""}`, startUnder(q, o.letter)].filter(Boolean).join("\n")] : [];
+});
 /** What a chat's button says for an option that starts work: short, because the line with the issues is in the message. */
 export const startButton = (q: { plans?: unknown[] }, letter: string) => { const n = plansOf(q).filter(p => p.state === "held" && p.letter === letter).length; return n ? `Start ${several(n)}` : null; };
 
