@@ -7,9 +7,10 @@
  *
  *   held -> sending -> sent, or returned (with why; the words are still the PR's unsent review).
  *
- * Sent once, never twice: `sending` is on disk before GitHub is asked, together with the newest review the developer
- * already had there. When it isn't known whether GitHub took one (the worker stopped or the connection broke in the
- * middle), it asks GitHub whether a newer one is there before it does anything else, and asks again until it knows.
+ * Sent once, never twice: `sending` is on disk before GitHub is asked, together with what tells this review from the
+ * developer's others there (a reply on a thread is a review too). When it isn't known whether GitHub took one (the worker
+ * stopped or the connection broke in the middle), it stays `sending` until GitHub can't be working on it any more, then
+ * GitHub is asked whether this very review is there, and asked again until it answers.
  */
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
@@ -19,22 +20,31 @@ import { WriteBehind } from "./write-behind";
 import { UNDO_MS } from "../shared/pr-undo";
 import { heldReviewSchema, heldView, type HeldFile, type HeldReview, type HeldView, type ReviewEvent } from "../shared/pr-review";
 
-/** What GitHub says about a review whose sending was cut off. */
+/** What GitHub says about a review whose sending was cut off. `why`: nobody can tell, so it goes back with that. */
 export type Arrived = { sent: true; url: string | null } | { sent: false; why?: string };
+/** What finds this review among the developer's others there. The first is saved right before the first write, `review` alone once it is known. */
+export type Mark = Partial<Pick<HeldReview, "before" | "since" | "words" | "review">>;
+/** GitHub couldn't be asked whether an earlier try arrived, so nothing was written. */
+export class NotAsked extends Error {}
+/** GitHub answered no: there is nothing to look for. */
+export class Refused extends Error {}
 export type HeldReviewsDeps = {
   dir: string;
   now: () => number;
   timers?: Timers;
-  /** Sends one review. It calls `writing` with the developer's newest review there (null: none), and waits for it, right before its first write. */
-  send: (h: HeldReview, writing: (before: string | null) => Promise<void>) => Promise<{ url: string | null; comments: number }>;
+  /**
+   * Sends one review. It calls `writing`, and waits for it, right before its first write. One that was being sent before
+   * (`before` is there) is looked for first, in the same read: found, it is the answer and nothing is written.
+   */
+  send: (h: HeldReview, writing: (mark: Mark) => Promise<void>) => Promise<{ url: string | null; comments?: number }>;
   /** Whether a review that was being sent is on GitHub. Throws while GitHub can't be asked. */
   arrived: (h: HeldReview) => Promise<Arrived>;
 };
 /** How long an answer about a sent review is kept, for a page that comes back to it, and how many. */
 export const SETTLED_KEEP_MS = 24 * 60 * 60_000;
 export const SETTLED_KEEP = 200;
-/** After a start, the last worker's request may still be landing: ask GitHub this much later. */
-export const LANDING_MS = 3_000;
+/** GitHub ends a request after 10 seconds, so one nobody saw the end of (a start, a broken connection) may land until then: ask this much later. */
+export const LANDING_MS = 12_000;
 /** Waits between questions to a GitHub that doesn't answer whether it has the review. The last one repeats. */
 export const ASK_AGAIN_MS = [5_000, 30_000, 2 * 60_000, 10 * 60_000];
 export const ON_ITS_WAY = "This review is already on its way to GitHub.";
@@ -49,7 +59,8 @@ export class HeldReviews {
   /** One send at a time, so a fast session never writes to GitHub in parallel. */
   private tail: Promise<void> = Promise.resolve();
   private busy = new Set<string>();
-  private asks = new Map<string, { at: number; tries: number }>();
+  /** When to look next for one that was cut off. `failed`: what sending said; absent when a worker before this one was sending it. */
+  private asks = new Map<string, { at: number; tries: number; failed?: string }>();
   private stopped = false;
   constructor(private d: HeldReviewsDeps) {
     this.timers = d.timers ?? realTimers;
@@ -136,8 +147,10 @@ export class HeldReviews {
     const h = this.value?.[key];
     // Undone or replaced while it stood in line; a stopped worker leaves it to the next one.
     if (this.stopped || !h || h.id !== id) return;
-    if (h.state === "held") return this.send(h);
-    if (h.state === "sending") return this.ask(h, null);
+    const failed = this.asks.get(key)?.failed;
+    if (h.state === "sending" && failed !== undefined) return this.ask(h, failed);
+    // One the last worker was sending goes now, unless the read before it finds it there.
+    if (h.state === "held" || h.state === "sending") return this.send(h);
   }
   private async send(h: HeldReview) {
     let writing = false;
@@ -145,33 +158,34 @@ export class HeldReviews {
     // From here Undo says it's too late. On disk it is still `held` until GitHub is about to be asked.
     this.value = { ...this.value, [h.key]: now };
     try {
-      const out = await this.d.send(h, async before => {
-        // A worker told to stop before the write leaves it held on disk: the next one sends it.
-        if (this.stopped) throw new Stopped();
-        this.put(h.key, { ...now, before }); await this.store.flush(); writing = true;
+      const out = await this.d.send(h, async mark => {
+        // A worker told to stop before the write leaves it on disk as it was: the next one sends it.
+        if (this.stopped && !writing) throw new Stopped();
+        this.put(h.key, { ...this.value![h.key]!, ...mark }); await this.store.flush(); writing = true;
       });
-      this.put(h.key, { ...now, state: "sent", at: this.d.now(), url: out.url, comments: out.comments });
+      this.asks.delete(h.key);
+      this.put(h.key, { ...now, state: "sent", at: this.d.now(), url: out.url, ...(out.comments !== undefined ? { comments: out.comments } : {}) });
     } catch (e) {
       if (e instanceof Stopped) { this.value = { ...this.value, [h.key]: h }; return; }
-      if (!writing) { this.back(now, message(e)); return; }
-      await this.ask(this.value![h.key]!, message(e));
+      if (e instanceof NotAsked) { this.later(h.key); return; }
+      // A second try may be refused because the first arrived after all, so that is looked up.
+      if (!writing || (e instanceof Refused && h.before === undefined)) { this.back(now, message(e)); return; }
+      this.asks.set(h.key, { at: this.d.now() + LANDING_MS, tries: 0, failed: message(e) });
     }
   }
+  /** GitHub didn't say whether it has it: ask again, a little later each time. */
+  private later(key: string) {
+    const last = this.asks.get(key); const tries = last?.tries ?? 0;
+    this.asks.set(key, { ...last, at: this.d.now() + ASK_AGAIN_MS[Math.min(tries, ASK_AGAIN_MS.length - 1)]!, tries: tries + 1 });
+  }
   private back(h: HeldReview, why: string) { this.asks.delete(h.key); this.put(h.key, { ...h, state: "returned", at: this.d.now(), why: why.slice(0, 500) }); }
-  /** Whether GitHub has it. `failed`: what sending said; null when a worker before this one was sending it. */
-  private async ask(h: HeldReview, failed: string | null) {
+  /** Whether GitHub has one whose sending failed with `failed`: sent if so, else back with why. */
+  private async ask(h: HeldReview, failed: string) {
     let there: Arrived;
-    try { there = await this.d.arrived(h); }
-    catch {
-      const tries = this.asks.get(h.key)?.tries ?? 0;
-      this.asks.set(h.key, { at: this.d.now() + ASK_AGAIN_MS[Math.min(tries, ASK_AGAIN_MS.length - 1)]!, tries: tries + 1 });
-      return;
-    }
+    try { there = await this.d.arrived(h); } catch { this.later(h.key); return; }
     this.asks.delete(h.key);
     if (there.sent) this.put(h.key, { ...h, state: "sent", at: this.d.now(), url: there.url });
-    else if (there.why ?? failed) this.back(h, (there.why ?? failed)!);
-    // It never left the last worker: this one sends it.
-    else if (!this.stopped) await this.send(h);
+    else this.back(h, there.why ?? failed);
   }
 
   /** No send starts from here on. */

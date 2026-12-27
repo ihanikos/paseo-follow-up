@@ -1081,10 +1081,16 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   worker sends it or keeps waiting what was left. Holding asks GitHub nothing. When it goes, it goes by the same path as
   Submit, with one difference: **any** verdict, Comment too, is only for the commit seen (`head`); a push since sends
   nothing. A review that didn't go (a push, GitHub's no, a closed PR) is `returned` with why, and its words are still the
-  PR's unsent review, which it never stopped being. `sending` and the id of the developer's newest review there
-  (`viewerLatestReview`) are on disk before the first write, so when nobody knows whether GitHub took it (the worker was
-  killed, the connection broke), the worker asks GitHub for a newer one first, and again (5 s, 30 s, 2 min, then every
-  10 min) until it knows. One goes at a time. While one waits, a new verdict replaces it and every other change to that
+  PR's unsent review, which it never stopped being. When nobody knows whether GitHub took it (the worker was
+  killed, the connection broke, GitHub ran out of time), it stays `sending` for `LANDING_MS` (12 s: GitHub works on a
+  request for up to 10), then the worker looks for it there, and again (5 s, 30 s, 2 min, then every 10 min) until GitHub
+  answers. A reply on a thread is a review of the developer's too (COMMENTED, no words), so the newest one proves nothing:
+  `foundAmong` wants this very review, newer than what was there before, with its verdict (or dismissed), its words and its
+  commit, or in its own pending review. What it compares with (`before`, `since`, a hash of the `words`, `review`) is on
+  disk before the first write. Found: sent. Not found and nothing newer of theirs: not sent. Not found but something newer:
+  back with "it isn't clear whether this one arrived", its words kept. A worker that finds one cut off by the last worker
+  looks in the same read it sends from, and keeps the first try's `before`. GitHub's typed no (`UNPROCESSABLE`,
+  `FORBIDDEN`) needs no looking. One goes at a time. While one waits, a new verdict replaces it and every other change to that
   review is refused; while it goes, everything is, and batch Approve skips the PR ("your review is being sent"). GitHub
   only: a GitLab review is several writes and can't be looked up as one.
 - **Reviews on a GitLab merge request** (invariants 409, 410, 411; `server/gitlab-review.ts`, loaded on demand like the

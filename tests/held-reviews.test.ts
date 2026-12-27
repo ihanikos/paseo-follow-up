@@ -21,30 +21,42 @@ const SEEN = "a1b2c3d4";
 const BODY = "Retries a failed upload three times.";
 const HOLD: ReviewAct = { key: KEY, op: "hold", event: "request_changes", summary: "Please cap the wait.", head: SEEN };
 
-type Sent = { id: string; state: string; commit: string; body: string };
-/** GitHub's side of one PR: `reviews` is what it took. `cut`: it takes the review but the answer never arrives. */
+type Sent = { id: string; state: string; commit: string; body: string; at?: number };
+/**
+ * GitHub's side of one PR: `reviews` is what it took. `cut`: it takes the review but the answer never arrives. `late`: the
+ * answer never arrives and the review only does when `land()` runs. `reply()`: the developer answers a thread there.
+ */
 function github(o: { head?: string; state?: string; files?: number } = {}) {
   const hub = { head: o.head ?? SEEN, state: o.state ?? "OPEN", reviews: [] as Sent[], threads: [] as string[], pending: null as string | null,
-    refuse: "", cut: false, lost: false, down: false, onWrite: null as (() => Promise<void>) | null, onRead: null as (() => unknown) | null, reads: 0 };
+    refuse: "", why: "" as string, cut: false, late: false, land: () => {}, clock: 0,
+    /** Every review gets the next second, in the order GitHub took them. */ take: (r: Sent) => { hub.reviews.push({ ...r, at: ++hub.clock }); },
+    reply: () => hub.take({ id: `PRR_reply${hub.clock}`, state: "COMMENTED", commit: SEEN, body: "" }), others: 0,
+    lost: false, down: false, onWrite: null as (() => Promise<void>) | null, onRead: null as (() => unknown) | null, reads: 0 };
   const STATE: Record<string, string> = { APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED" };
   const api = checkedApi({ graphql: async (_repo: string, query: string, variables: Record<string, string>) => {
     if (hub.down) throw new Error("connect ECONNREFUSED");
     if (!/mutation/.test(query)) {
       hub.reads++; await hub.onRead?.();
-      const last = hub.reviews.at(-1);
+      const iso = (s: number) => new Date(NOW + s * 1e3).toISOString();
+      const others = Array.from({ length: hub.others }, (_, i) => ({ id: `PRR_bot${i}`, state: "COMMENTED", submittedAt: iso(hub.clock + 1 + i), viewerDidAuthor: false }));
+      // As GitHub: the words and the commit come only when the query asks for them.
+      const all = [...hub.reviews.map(r => ({ id: r.id, state: r.state, submittedAt: iso(r.at ?? 0), viewerDidAuthor: true,
+        ...(/submitted:.*url body commit/.test(query) ? { body: r.body, commit: { oid: r.commit }, url: `https://github.com/acme/app/pull/512#${r.id}` } : {}) })), ...others];
       return { data: { repository: { pullRequest: { id: "PR_512", state: hub.state, headRefOid: hub.head, viewerDidAuthor: false, body: BODY,
-        viewerLatestReview: last ? { id: last.id, state: last.state, url: `https://github.com/acme/app/pull/512#${last.id}` } : null,
+        submitted: { pageInfo: { hasPreviousPage: all.length > 50 }, nodes: all.slice(-50) },
         reviews: { nodes: hub.pending ? [{ id: hub.pending, body: "", viewerDidAuthor: true, comments: { totalCount: hub.threads.length } }] : [] },
         files: { nodes: Array.from({ length: o.files ?? 0 }, (_, i) => ({ path: `src/f${i}.ts`, changeType: "MODIFIED" })) } } } } };
     }
     await hub.onWrite?.();
     if (hub.lost) throw new Error("socket hang up");
-    if (hub.refuse) return { errors: [{ message: hub.refuse }] };
+    if (hub.refuse) return { errors: [{ message: hub.refuse, ...(hub.why ? { type: hub.why } : {}) }] };
     if (query.includes("addPullRequestReviewThread(")) { hub.threads.push(variables.body!); return { data: { addPullRequestReviewThread: { thread: { id: "T" } } } }; }
     const event = /event: (\w+)/.exec(query)?.[1];
     if (!event) { hub.pending = "PRR_pending"; return { data: { addPullRequestReview: { pullRequestReview: { id: hub.pending } } } }; }
-    const review: Sent = { id: `PRR_${hub.reviews.length + 1}`, state: STATE[event]!, commit: /commitOID: "(\w+)"/.exec(query)?.[1] ?? "", body: variables.body! };
-    hub.reviews.push(review); hub.pending = null;
+    const pending = hub.pending;
+    const review: Sent = { id: pending ?? `PRR_${hub.reviews.length + 1}`, state: STATE[event]!, commit: /commitOID: "(\w+)"/.exec(query)?.[1] ?? (pending ? SEEN : ""), body: variables.body! };
+    if (hub.late) { hub.land = () => { hub.take(review); hub.pending = null; }; throw new Error("socket hang up"); }
+    hub.take(review); hub.pending = null;
     if (hub.cut) throw new Error("socket hang up");
     const answer = { pullRequestReview: { id: review.id, url: `https://github.com/acme/app/pull/512#${review.id}`, state: review.state } };
     return { data: { addPullRequestReview: answer, submitPullRequestReview: answer } };
@@ -115,7 +127,7 @@ for (const event of ["comment", "approve", "request_changes"] as const) test(`ne
 
 test("GitHub says no, or the PR was closed: it comes back with GitHub's words and its own", async t => {
   const g = github(); const w = worker(await tempDir(t, "held-"), g);
-  g.hub.refuse = "Something went wrong";
+  g.hub.refuse = "Something went wrong"; g.hub.why = "UNPROCESSABLE";
   await w.r.act(HOLD, DEVELOPER); await w.pass();
   assert.equal((await w.held())!.state, "returned"); assert.match((await w.held())!.why!, /Something went wrong/);
   assert.equal((await w.r.view(KEY)).summary, "Please cap the wait.");
@@ -156,17 +168,17 @@ test("the mark is on disk before GitHub is asked, and a mark that can't be saved
 });
 
 /** What a worker killed in the middle of sending leaves on disk. */
-async function killedWhileSending(dir: string, g: ReturnType<typeof github>) {
+async function killedWhileSending(dir: string, g: ReturnType<typeof github>, act: ReviewAct = HOLD) {
   const w = worker(dir, g); let left = "";
   g.hub.onWrite = async () => { left = await readFile(join(dir, "pr-review-held.json"), "utf8"); g.hub.onWrite = null; };
-  await w.r.act(HOLD, DEVELOPER); await w.r.flush();
+  await w.r.act(act, DEVELOPER); await w.r.flush();
   const drafts = await readFile(join(dir, "pr-review-drafts.json"), "utf8");
   await w.pass(); await w.r.close();
   await writeFile(join(dir, "pr-review-held.json"), left); await writeFile(join(dir, "pr-review-drafts.json"), drafts);
 }
 test("killed after GitHub took it: the next worker finds it there and sends nothing", async t => {
   const dir = await tempDir(t, "held-"); const g = github();
-  g.hub.reviews.push({ id: "PRR_old", state: "CHANGES_REQUESTED", commit: "0ld", body: "Last week's." });
+  g.hub.take({ id: "PRR_old", state: "CHANGES_REQUESTED", commit: "0ld", body: "Last week's." });
   await killedWhileSending(dir, g);
   assert.equal(g.hub.reviews.length, 2);
   const next = worker(dir, g, { after: 60_000 }); await next.r.held.start();
@@ -183,27 +195,122 @@ test("killed before GitHub got it: the next worker sends it, once", async t => {
 test("another review of the developer's arrived meanwhile: this one comes back instead of going on top of it", async t => {
   const dir = await tempDir(t, "held-"); const g = github();
   g.hub.lost = true; await killedWhileSending(dir, g); g.hub.lost = false;
-  g.hub.reviews.push({ id: "PRR_web", state: "APPROVED", commit: SEEN, body: "" });
+  g.hub.take({ id: "PRR_web", state: "APPROVED", commit: SEEN, body: "" });
   const next = worker(dir, g, { after: 60_000 }); await next.r.held.start(); await next.pass();
-  assert.equal(g.hub.reviews.length, 1); assert.match((await next.held())!.why!, /in the meantime/);
+  assert.equal(g.hub.reviews.length, 1); assert.match((await next.held())!.why!, /newer review of yours/);
+  assert.equal((await next.r.view(KEY)).summary, "Please cap the wait.");
 });
 
 test("the answer got lost: GitHub is asked before anything is said, and asked again while it's away", async t => {
   const g = github(); const w = worker(await tempDir(t, "held-"), g);
   g.hub.cut = true; await w.r.act(HOLD, DEVELOPER); await w.pass();
+  assert.equal((await w.held())!.state, "sending", "it may still be landing, and Undo is over"); assert.equal(await w.pass(), LANDING_MS);
   assert.equal(g.hub.reviews.length, 1); assert.equal((await w.held())!.state, "sent", "it was there");
   const g2 = github(); const w2 = worker(await tempDir(t, "held-"), g2);
   g2.hub.cut = true; g2.hub.onWrite = async () => { g2.hub.onWrite = null; g2.hub.down = true; };
-  await w2.r.act(HOLD, DEVELOPER); await w2.pass();
+  await w2.r.act(HOLD, DEVELOPER); await w2.pass(); await w2.pass();
   assert.equal((await w2.held())!.state, "sending", "nobody knows yet, so nothing is claimed");
   for (const ms of [...ASK_AGAIN_MS, ASK_AGAIN_MS.at(-1)!]) assert.equal(await w2.pass(), ms);
   g2.hub.down = false; await w2.pass();
   assert.equal(g2.hub.reviews.length, 1); assert.equal((await w2.held())!.state, "sent");
   // It never arrived: back with its words, not sent again on its own.
   const g3 = github(); const w3 = worker(await tempDir(t, "held-"), g3);
-  g3.hub.lost = true; await w3.r.act(HOLD, DEVELOPER); await w3.pass();
+  g3.hub.lost = true; await w3.r.act(HOLD, DEVELOPER); await w3.pass(); await w3.pass();
   assert.equal(g3.hub.reviews.length, 0); assert.match((await w3.held())!.why!, /socket hang up/);
   assert.equal((await w3.r.view(KEY)).summary, "Please cap the wait.");
+});
+
+// 2026-12-27, review of #1442: a reply on a thread is a review of the developer's too (COMMENTED, no words).
+const restarted = async (dir: string, g: ReturnType<typeof github>) => { const w = worker(dir, g, { after: 60_000 }); await w.r.held.start(); return w; };
+test("cut off and not there, but the developer replied on a thread meanwhile: a held Comment isn't taken for sent, and keeps its words", async t => {
+  const comment: ReviewAct = { ...HOLD, event: "comment" };
+  // The connection broke.
+  const g = github(); const w = worker(await tempDir(t, "held-"), g);
+  g.hub.lost = true; await w.r.act(comment, DEVELOPER); await w.pass(); g.hub.lost = false; g.hub.reply();
+  await w.pass();
+  assert.deepEqual([(await w.held())!.state, g.hub.reviews.length], ["returned", 1]); assert.match((await w.held())!.why!, /isn't clear whether this one arrived/);
+  assert.equal((await w.r.view(KEY)).summary, "Please cap the wait."); assert.deepEqual(w.sent, []);
+  // The worker was killed.
+  const dir = await tempDir(t, "held-"); const g2 = github();
+  g2.hub.lost = true; await killedWhileSending(dir, g2, comment); g2.hub.lost = false; g2.hub.reply();
+  const next = await restarted(dir, g2); await next.pass();
+  assert.deepEqual([(await next.held())!.state, g2.hub.reviews.length], ["returned", 1]);
+  assert.equal((await next.r.view(KEY)).summary, "Please cap the wait.");
+});
+test("cut off but there, and a reply came after it: it is sent, not given back", async t => {
+  const g = github(); const w = worker(await tempDir(t, "held-"), g);
+  g.hub.cut = true; await w.r.act({ ...HOLD, event: "approve" }, DEVELOPER); await w.pass(); g.hub.reply(); await w.pass();
+  assert.equal((await w.held())!.state, "sent"); assert.match((await w.held())!.url!, /PRR_1$/); assert.equal((await w.r.view(KEY)).summary, "");
+  const dir = await tempDir(t, "held-"); const g2 = github();
+  await killedWhileSending(dir, g2, { ...HOLD, event: "approve" }); g2.hub.reply();
+  const next = await restarted(dir, g2); await next.pass();
+  assert.equal((await next.held())!.state, "sent"); assert.equal(g2.hub.reviews.length, 2);
+});
+test("only this very review counts: not one with other words, on another commit, or from before", async t => {
+  for (const other of [{ body: "Something else." }, { commit: "0ld0ld0" }, { state: "APPROVED" }]) {
+    const g = github(); const w = worker(await tempDir(t, "held-"), g);
+    g.hub.lost = true; await w.r.act(HOLD, DEVELOPER); await w.pass();
+    g.hub.take({ id: "PRR_web", state: "CHANGES_REQUESTED", commit: SEEN, body: "Please cap the wait.", ...other }); await w.pass();
+    assert.equal((await w.held())!.state, "returned", JSON.stringify(other)); assert.equal((await w.r.view(KEY)).summary, "Please cap the wait.");
+  }
+  // The same words on the same commit from before it was sent: not this one. GitHub never got it, so it goes now.
+  const dir = await tempDir(t, "held-"); const g = github();
+  g.hub.take({ id: "PRR_same", state: "CHANGES_REQUESTED", commit: SEEN, body: "Please cap the wait." });
+  g.hub.lost = true; await killedWhileSending(dir, g); g.hub.lost = false;
+  const next = await restarted(dir, g); await next.pass();
+  assert.equal(g.hub.reviews.length, 2); assert.equal((await next.held())!.state, "sent");
+  // GitHub dismissed it, or changed its line ends: still this one.
+  const g2 = github(); const w2 = worker(await tempDir(t, "held-"), g2);
+  g2.hub.cut = true; await w2.r.act({ ...HOLD, summary: "One.\nTwo." }, DEVELOPER); await w2.pass();
+  Object.assign(g2.hub.reviews[0]!, { state: "DISMISSED", body: "One.\r\nTwo.\r\n" }); await w2.pass();
+  assert.equal((await w2.held())!.state, "sent");
+  // More reviews by others since than one read holds: nobody can tell.
+  const g3 = github(); const w3 = worker(await tempDir(t, "held-"), g3);
+  g3.hub.cut = true; await w3.r.act(HOLD, DEVELOPER); await w3.pass(); g3.hub.others = 60; await w3.pass();
+  assert.match((await w3.held())!.why!, /isn't clear/); assert.equal((await w3.r.view(KEY)).summary, "Please cap the wait.");
+});
+test("with comments on the description it is told by its own pending review: an empty reply isn't it", async t => {
+  const text = descriptionText(BODY); const at = text.indexOf("three times");
+  for (const landed of [false, true]) {
+    const g = github({ files: 2 }); const w = worker(await tempDir(t, "held-"), g);
+    await w.r.act({ key: KEY, op: "add", quote: quoteOf(text, at, at + 11), body: "Why three?", head: SEEN }, DEVELOPER);
+    let writes = 0; g.hub.onWrite = async () => { if (++writes === 3) g.hub[landed ? "cut" : "lost"] = true; };
+    await w.r.act({ ...HOLD, event: "comment", summary: "" }, DEVELOPER); await w.pass(); g.hub.reply(); await w.pass();
+    assert.equal((await w.held())!.state, landed ? "sent" : "returned"); assert.equal((await w.r.view(KEY)).comments.length, landed ? 0 : 1);
+  }
+});
+test("GitHub takes it 10 seconds later: nothing is asked or said before 12, then it is there, once", async t => {
+  assert.ok(LANDING_MS >= 12_000, "GitHub works on a request for up to 10 seconds");
+  const g = github(); const w = worker(await tempDir(t, "held-"), g);
+  g.hub.late = true; await w.r.act(HOLD, DEVELOPER); await w.pass(); const reads = g.hub.reads;
+  assert.deepEqual([(await w.held())!.state, w.timers.pending], ["sending", [LANDING_MS]]);
+  await assert.rejects(w.r.act(HOLD, DEVELOPER), /already on its way/); assert.equal(g.hub.reads, reads);
+  g.hub.land(); await w.pass();
+  assert.equal(g.hub.reviews.length, 1); assert.equal((await w.held())!.state, "sent");
+  // GitHub's own time limit is no refusal either: its answer has no type.
+  const g2 = github(); const w2 = worker(await tempDir(t, "held-"), g2);
+  g2.hub.refuse = "Something went wrong while executing your query."; await w2.r.act(HOLD, DEVELOPER); await w2.pass();
+  assert.deepEqual([(await w2.held())!.state, w2.timers.pending], ["sending", [LANDING_MS]]);
+});
+test("a second try looks in the read right before its write, and still knows what was there before the first", async t => {
+  const dir = await tempDir(t, "held-"); const g = github(); g.hub.take({ id: "PRR_old", state: "COMMENTED", commit: "0ld", body: "Hm." });
+  g.hub.late = true; await killedWhileSending(dir, g); g.hub.late = false;
+  const next = await restarted(dir, g); const reads = g.hub.reads;
+  // It lands just as the worker reads: the last read before a write has it, so nothing is written.
+  g.hub.onRead = () => { g.hub.onRead = null; g.hub.land(); };
+  await next.pass();
+  assert.equal(g.hub.reads, reads + 1, "one read answers both"); assert.equal(g.hub.reviews.length, 2); assert.equal((await next.held())!.state, "sent");
+  // Cut off twice: the second try keeps the first one's "before", so the first is found when it lands last.
+  const dir2 = await tempDir(t, "held-"); const g2 = github(); g2.hub.take({ id: "PRR_old", state: "COMMENTED", commit: "0ld", body: "Hm." });
+  g2.hub.late = true; await killedWhileSending(dir2, g2); const land = g2.hub.land;
+  const second = await restarted(dir2, g2); g2.hub.late = false; g2.hub.lost = true; await second.pass();
+  assert.equal((await second.onDisk()).before, "PRR_old"); land(); await second.pass();
+  assert.equal(g2.hub.reviews.length, 2); assert.equal((await second.held())!.state, "sent");
+  // GitHub away at that read: it stays on its way, and is asked again.
+  const dir3 = await tempDir(t, "held-"); const g3 = github();
+  await killedWhileSending(dir3, g3); const third = await restarted(dir3, g3); g3.hub.down = true; await third.pass();
+  assert.deepEqual([(await third.held())!.state, third.timers.pending], ["sending", [ASK_AGAIN_MS[0]]]);
+  g3.hub.down = false; await third.pass(); assert.equal(g3.hub.reviews.length, 1); assert.equal((await third.held())!.state, "sent");
 });
 
 test("stopped between the read and the write: still held, and the next worker sends it", async t => {
@@ -220,7 +327,7 @@ test("comments on the description go with it, each once, after a failure too", a
   const g = github({ files: 2 }); const w = worker(await tempDir(t, "held-"), g);
   const text = descriptionText(BODY); const at = text.indexOf("three times");
   await w.r.act({ key: KEY, op: "add", quote: quoteOf(text, at, at + 11), body: "Why three?", head: SEEN }, DEVELOPER);
-  let writes = 0; g.hub.onWrite = async () => { if (++writes === 3) g.hub.refuse = "Try again"; };
+  let writes = 0; g.hub.onWrite = async () => { if (++writes === 3) { g.hub.refuse = "Try again"; g.hub.why = "FORBIDDEN"; } };
   await w.r.act(HOLD, DEVELOPER); await w.pass();
   assert.equal((await w.held())!.state, "returned"); assert.equal((await w.r.view(KEY)).comments.length, 1); assert.equal(g.hub.threads.length, 1);
   g.hub.refuse = ""; g.hub.onWrite = null;

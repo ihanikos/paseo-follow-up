@@ -13,9 +13,9 @@ import { withGithub } from "./github-usage";
 import { cacheAge } from "../shared/cache-age";
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { WriteBehind } from "./write-behind";
-import { ABOUT_TO_GO, HeldReviews, ON_ITS_WAY, type Arrived } from "./held-reviews";
+import { ABOUT_TO_GO, HeldReviews, NotAsked, ON_ITS_WAY, Refused, type Arrived, type Mark } from "./held-reviews";
 import type { Timers } from "./delivery";
 import { actorBy, type Actor } from "../shared/actor";
 import { forgeOf, parsePrKey, isGithubRepo, prRef } from "../shared/forge";
@@ -30,8 +30,10 @@ import type { ReviewComments as ReviewCommentsMode } from "../shared/pr-workflow
 
 /** The PR as Submit reads it, once: never guessed from the list. */
 export type PrForReview = { id: string; open: boolean; head: string; mine: boolean | undefined; body: string; pending: PendingReview | null;
-  /** The developer's newest submitted review there: a newer one later says a held review arrived. */ latest?: { id: string; state: string; url: string | null } | null;
+  /** The newest reviews submitted there, anyone's, oldest first (GitHub only); `more`: there are older ones. */ reviews?: { all: SubmittedReview[]; more: boolean };
   /** Its changed files in diff order (the first page): where each comment's thread sits. Empty on GitLab. */ files: DiffFile[] };
+/** A review on GitHub. A reply on a thread is one too, with no words. `body` and `commit` only when asked for. */
+export type SubmittedReview = { id: string; state: string; at: string; mine: boolean; url: string | null; body?: string; commit?: string };
 /** What PrReviews needs of server/gitlab-review.ts, loaded on demand (invariant 335). */
 export type GitlabReviewer = Pick<import("./gitlab-review").GitlabReview, "read" | "submit">;
 /** How long a GitLab read for the review box's "you started on GitLab" line is kept. */
@@ -54,7 +56,9 @@ export type PrReviewsDeps = {
   gitlab?: () => Promise<GitlabReviewer>;
 };
 
-export const reviewQuery = (number: number) => `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { pullRequest(number: ${Math.trunc(number)}) { id state headRefOid viewerDidAuthor body viewerLatestReview { id state url }
+/** `words`: the submitted reviews' words and commits too, to look for one whose sending was cut off. */
+export const reviewQuery = (number: number, words = false) => `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { pullRequest(number: ${Math.trunc(number)}) { id state headRefOid viewerDidAuthor body
+  submitted: reviews(states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED], last: 50) { pageInfo { hasPreviousPage } nodes { id state submittedAt viewerDidAuthor${words ? " url body commit { oid }" : ""} } }
   reviews(states: [PENDING], first: 5) { nodes { id body viewerDidAuthor comments { totalCount } } }
   files(first: 100) { nodes { path changeType } } } } }`;
 // The commit and the verdict are written into the query text (RepoApi.graphql sends string values only): the commit a
@@ -73,10 +77,32 @@ export function pendingOf(pr: Node | undefined): PendingReview | null {
   return n ? { id: n.id, comments: Number(n.comments?.totalCount) || 0, body: String(n.body ?? "") } : null;
 }
 
-/** The developer's newest review there that isn't pending, which `viewerLatestReview` may be. */
-function latestOf(pr: Node): PrForReview["latest"] {
-  const r = pr.viewerLatestReview;
-  return r && typeof r.id === "string" && r.state !== "PENDING" ? { id: r.id, state: String(r.state), url: typeof r.url === "string" ? r.url : null } : null;
+/** The submitted reviews in the order they were submitted: one started long ago may have gone last. */
+function submittedOf(pr: Node): NonNullable<PrForReview["reviews"]> {
+  const all = ((pr.submitted?.nodes ?? []) as Node[]).filter(r => r && typeof r.id === "string").map((r: Node): SubmittedReview => ({
+    id: r.id, state: String(r.state), at: String(r.submittedAt ?? ""), mine: r.viewerDidAuthor === true, url: typeof r.url === "string" ? r.url : null,
+    ...(typeof r.body === "string" ? { body: r.body } : {}), ...(typeof r.commit?.oid === "string" ? { commit: r.commit.oid } : {}) }));
+  return { all: all.sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0), more: pr.submitted?.pageInfo?.hasPreviousPage === true };
+}
+/** The words of a review as a short hash; GitHub may trim them or change their line ends. */
+const wordsHash = (body: string) => createHash("sha256").update(body.replace(/\r\n?/g, "\n").trim()).digest("hex").slice(0, 32);
+const CANT_TELL = "There is a newer review of yours on this PR, so it isn't clear whether this one arrived. Look there before you send it again.";
+/**
+ * Whether the held review `h` is among the reviews there: one of the developer's, newer than what was there right before
+ * it was sent, with its verdict and its words, in its pending review or on its commit. Anything else of theirs that is
+ * newer (a reply on a thread, a review on github.com) proves nothing either way.
+ */
+export function foundAmong(h: HeldReview, reviews: PrForReview["reviews"]): Arrived {
+  const { all, more } = reviews ?? { all: [], more: true };
+  const newer = all.filter(r => r.mine && r.id !== h.before && r.at >= (h.since ?? ""));
+  // GitHub may dismiss an approval by itself once commits follow it.
+  const word = { approved: "APPROVED", changes: "CHANGES_REQUESTED", commented: "COMMENTED" }[REVIEW_STATE[h.event]];
+  const hit = newer.find(r => (r.state === word || r.state === "DISMISSED") && r.body !== undefined && wordsHash(r.body) === h.words
+    && (h.review === undefined ? r.commit === h.head : r.id === h.review));
+  if (hit) return { sent: true, url: hit.url };
+  // More reviews since than one read holds: it may be among those not read.
+  const unread = more && (all[0]?.at ?? "") > (h.since ?? "");
+  return newer.length || unread ? { sent: false, why: CANT_TELL } : { sent: false };
 }
 const without = (all: ReviewDrafts, key: string): ReviewDrafts => { const next = { ...all }; delete next[key]; return next; };
 
@@ -93,7 +119,7 @@ export class PrReviews {
     this.held = new HeldReviews({ dir: d.dir, now: this.now, ...(d.timers ? { timers: d.timers } : {}), arrived: h => this.arrived(h),
       send: async (h, writing) => {
         const draft = (await this.all())[h.key] ?? { summary: h.summary, head: h.head, comments: [], at: this.now() };
-        const { sent } = await this.submit({ key: h.key, op: "submit", event: h.event, summary: h.summary, head: h.head }, draft, writing);
+        const { sent } = await this.submit({ key: h.key, op: "submit", event: h.event, summary: h.summary, head: h.head }, draft, { h, writing });
         return { url: sent?.url ?? null, comments: sent?.comments ?? 0 };
       } });
   }
@@ -158,7 +184,7 @@ export class PrReviews {
     return mode === "reply" ? null
       : `Review comments for ${repo} are left to people (Settings → Pull requests → How they ship → Review comments: ${mode === "fix" ? "Fix only" : "Off"}), so an agent doesn't write or send a review there.`;
   }
-  private async read(key: string): Promise<PrForReview> {
+  private async read(key: string, words = false): Promise<PrForReview> {
     const ref = parsePrKey(key);
     if (ref && forgeOf(ref.repo) === "gitlab") {
       if (!this.d.gitlab) throw new Error("Reviews on GitLab merge requests aren't available on this host.");
@@ -168,10 +194,10 @@ export class PrReviews {
     }
     if (!ref || !isGithubRepo(ref.repo)) throw new Error("Not a pull request key.");
     const [owner, name] = ref.repo.split("/");
-    const reply = await withGithub({ path: "pr-details" }, () => this.d.graphql(ref.repo, reviewQuery(ref.number), { owner: owner!, name: name! }));
+    const reply = await withGithub({ path: "pr-details" }, () => this.d.graphql(ref.repo, reviewQuery(ref.number, words), { owner: owner!, name: name! }));
     const pr = reply?.data?.repository?.pullRequest;
     if (!pr || typeof pr.id !== "string") throw new Error(reply?.errors?.[0]?.message ?? `GitHub didn't return ${prRef(key)}.`);
-    return { id: pr.id, open: pr.state === "OPEN", head: String(pr.headRefOid ?? ""), mine: typeof pr.viewerDidAuthor === "boolean" ? pr.viewerDidAuthor : undefined, body: String(pr.body ?? ""), pending: pendingOf(pr), latest: latestOf(pr),
+    return { id: pr.id, open: pr.state === "OPEN", head: String(pr.headRefOid ?? ""), mine: typeof pr.viewerDidAuthor === "boolean" ? pr.viewerDidAuthor : undefined, body: String(pr.body ?? ""), pending: pendingOf(pr), reviews: submittedOf(pr),
       files: (pr.files?.nodes ?? []).filter((f: Node) => f && typeof f.path === "string").map((f: Node) => ({ path: f.path, change: String(f.changeType ?? "").toLowerCase() === "deleted" ? "removed" : "changed" })) };
   }
 
@@ -298,30 +324,36 @@ export class PrReviews {
     return { review: await this.view(a.key) };
   }
 
-  /** Whether a held review whose sending was cut off is on GitHub: a newer review of the developer's than right before it. */
+  /** Whether a held review whose sending was cut off is on GitHub. Its words go only when that very review is there. */
   private async arrived(h: HeldReview): Promise<Arrived> {
     const repo = parsePrKey(h.key)!.repo;
     await withGithub({ path: "pr-actions" }, () => this.d.settle?.(repo));
-    const pr = await this.read(h.key);
-    if (!pr.latest || pr.latest.id === h.before) return { sent: false };
-    // GitHub may dismiss an approval by itself once commits follow it.
-    const word = { approved: "APPROVED", changes: "CHANGES_REQUESTED", commented: "COMMENTED" }[REVIEW_STATE[h.event]];
-    if (pr.latest.state !== word && pr.latest.state !== "DISMISSED") return { sent: false, why: "You reviewed this PR on GitHub in the meantime, so this review wasn't sent." };
-    this.save(without(await this.all(), h.key)); this.d.sent?.(h.key, h.event);
-    return { sent: true, url: pr.latest.url };
+    const there = foundAmong(h, (await this.read(h.key, true)).reviews);
+    if (there.sent) await this.gone(h);
+    return there;
   }
-  /** `writing`: a held review's. It runs right before the first write, which waits for it. */
-  private async submit(a: ReviewAct, draft: ReviewDraft, writing?: (before: string | null) => Promise<void>): Promise<ReviewResult> {
+  private async gone(h: HeldReview) { this.save(without(await this.all(), h.key)); this.d.sent?.(h.key, h.event); }
+  /** `held`: a held review's. Its `writing` runs right before the first write, which waits for it. */
+  private async submit(a: ReviewAct, draft: ReviewDraft, held?: { h: HeldReview; writing: (mark: Mark) => Promise<void> }): Promise<ReviewResult> {
     const at = parsePrKey(a.key)!.repo;
-    if (forgeOf(at) !== "gitlab") await withGithub({ path: "pr-actions" }, () => this.d.settle?.(at));
-    const pr = await this.read(a.key);
+    /** An earlier try nobody saw the end of: this read, the last one before the write, says whether it is there. */
+    const again = held?.h.before !== undefined ? held.h : null;
+    const first = async () => {
+      if (forgeOf(at) !== "gitlab") await withGithub({ path: "pr-actions" }, () => this.d.settle?.(at));
+      return this.read(a.key, !!again);
+    };
+    const pr = again ? await first().catch(e => { throw new NotAsked((e as Error).message); }) : await first();
+    if (again) {
+      const there = foundAmong(again, pr.reviews);
+      if (there.sent) { await this.gone(again); return { review: await this.view(a.key), sent: { event: again.event, comments: draft.comments.length, url: there.url } }; }
+      if (there.why) throw new Error(there.why);
+    }
     const event: ReviewEvent = a.event ?? "comment";
     const summary = a.summary ?? draft.summary;
     const pinned = a.head ?? draft.head ?? pr.head;
     const theirs = this.theirs(pr, draft.comments);
-    const why = reviewRefusal({ key: a.key, event, mine: pr.mine, open: pr.open, pinned: pinned || pr.head, head: pr.head, comments: draft.comments.length, onGithub: theirs, summary, exact: !!writing });
+    const why = reviewRefusal({ key: a.key, event, mine: pr.mine, open: pr.open, pinned: pinned || pr.head, head: pr.head, comments: draft.comments.length, onGithub: theirs, summary, exact: !!held });
     if (why) throw new Error(why);
-    await writing?.(pr.latest?.id ?? null);
     if (forgeOf(parsePrKey(a.key)!.repo) === "gitlab") {
       // Invariant 410: draft notes, one publish with the verdict's state, then Approve pinned to the head seen.
       const mr = await this.gitlabRead(a.key, false);
@@ -337,13 +369,19 @@ export class PrReviews {
     const threaded = pr.files.length > 0 && draft.comments.length > 0;
     const body = reviewBody(summary, threaded ? [] : draft.comments, pr.body, pr.pending?.body);
     const ask = (query: string, variables: Record<string, string>) => withGithub({ path: "pr-actions" }, () => this.d.graphql(repo, query, variables));
+    /** GitHub's own no is an answer; anything else (its time limit too) leaves open whether it took it. */
+    const no = (reply: Node, text: string) => NO.has(reply?.errors?.[0]?.type) ? new Refused(text) : new Error(text);
+    // A second try keeps the first one's "before": the first may still turn up.
+    await held?.writing({ words: wordsHash(body), ...(pr.pending ? { review: pr.pending.id } : threaded ? { review: null } : {}),
+      ...(again ? {} : { before: pr.reviews?.all.findLast(r => r.mine)?.id ?? null, since: pr.reviews?.all.at(-1)?.at ?? null }) });
     let review: Node | undefined;
     if (threaded) {
       let pendingId = pr.pending?.id ?? "";
       if (!pendingId) {
         const started = await ask(startPending(pinned || pr.head), { pr: pr.id });
         pendingId = started?.data?.addPullRequestReview?.pullRequestReview?.id ?? "";
-        if (!pendingId) throw new Error(`GitHub didn't take the review: ${started?.errors?.[0]?.message ?? "no answer"}`);
+        if (!pendingId) throw no(started, `GitHub didn't take the review: ${started?.errors?.[0]?.message ?? "no answer"}`);
+        await held?.writing({ review: pendingId });
       }
       // Each thread is marked on its comment once added, so a retry after a failure never adds it twice.
       for (const c of inDescriptionOrder(draft.comments, pr.body)) {
@@ -351,22 +389,22 @@ export class PrReviews {
         const file = threadFile(c, pr.files)!;
         const out = await ask(addThread, { review: pendingId, path: file.path, body: threadBody(c, file, c.image ? imageIn(pr.body, c.image)?.index : undefined) });
         if (!out?.data?.addPullRequestReviewThread?.thread) {
-          throw new Error(`GitHub didn't take the comment on ${file.path}: ${out?.errors?.[0]?.message ?? "no answer"}. Nothing is lost; Submit again to finish.`);
+          throw no(out, `GitHub didn't take the comment on ${file.path}: ${out?.errors?.[0]?.message ?? "no answer"}. Nothing is lost; Submit again to finish.`);
         }
         this.mark(a.key, c.id, pendingId);
         // A held one may be picked up by another worker, which reads the mark from disk.
-        if (writing) await this.store?.flush();
+        if (held) await this.store?.flush();
       }
       const done = await ask(submitPending(GITHUB_EVENT[event]), { review: pendingId, body });
       review = done?.data?.submitPullRequestReview?.pullRequestReview;
-      if (!review) throw new Error(`GitHub didn't take the review: ${done?.errors?.[0]?.message ?? "no answer"}. Nothing is lost; Submit again to finish.`);
+      if (!review) throw no(done, `GitHub didn't take the review: ${done?.errors?.[0]?.message ?? "no answer"}. Nothing is lost; Submit again to finish.`);
     } else {
       const reply = pr.pending
         ? await ask(submitPending(GITHUB_EVENT[event]), { review: pr.pending.id, body })
         : await ask(addReview(pinned || pr.head, GITHUB_EVENT[event]), { pr: pr.id, body });
       review = reply?.data?.[pr.pending ? "submitPullRequestReview" : "addPullRequestReview"]?.pullRequestReview;
       // A failure keeps everything and says what GitHub said.
-      if (!review) throw new Error(`GitHub didn't take the review: ${reply?.errors?.[0]?.message ?? "no answer"}`);
+      if (!review) throw no(reply, `GitHub didn't take the review: ${reply?.errors?.[0]?.message ?? "no answer"}`);
     }
     this.save(without(await this.all(), a.key));
     this.d.sent?.(a.key, event);
@@ -382,6 +420,8 @@ export class PrReviews {
   async close() { await this.held.close(); await this.flush().catch(() => undefined); }
 }
 
+/** The error types with which GitHub refuses a request, as opposed to failing at it. */
+const NO = new Set(["UNPROCESSABLE", "FORBIDDEN", "NOT_FOUND", "INSUFFICIENT_SCOPES"]);
 const imagesWord = (body: string) => { const n = descriptionImages(body).length; return n ? `${n} ${n === 1 ? "image" : "images"}` : "no images"; };
 const noImage = (n: number, body: string) => `The description has no image ${n} (it has ${imagesWord(body)}; count them from 1 in pr_detail's body).`;
 const short = (s: string) => { const f = fold(s); return f.length > 60 ? `${f.slice(0, 60)}…` : f; };

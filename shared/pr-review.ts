@@ -78,8 +78,11 @@ export const heldReviewSchema = lazySchema(() => z.object({
   /** The commit the developer saw. The review goes to that one or not at all. */ head: z.string().min(1).max(200),
   /** When it was held; once settled, when it settled. */ at: z.number(), sendAt: z.number(), state: z.enum(HELD_STATES),
   by: z.string().max(200), byName: z.string().max(200).optional(),
-  /** The developer's newest review on the PR right before this one's first write (null: none); absent until then. */
+  /** The developer's newest review on the PR right before this one's first write (null: none); absent until then. A send that is tried again keeps the first. */
   before: z.string().max(200).nullable().optional(),
+  /** When anyone's newest review there was submitted, at that same moment (null: there were none). */ since: z.string().max(40).nullable().optional(),
+  /** A hash of the exact words sent. */ words: z.string().max(64).optional(),
+  /** The pending review it goes in, once GitHub gave it an id (null: not started yet); absent for one that goes whole. */ review: z.string().max(200).nullable().optional(),
   why: z.string().max(2000).optional(), url: z.string().max(2000).nullable().optional(), comments: z.number().optional(),
 }));
 export type HeldReview = z.infer<typeof heldReviewSchema>;
