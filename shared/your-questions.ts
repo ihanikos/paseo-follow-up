@@ -2,7 +2,7 @@
 // it. One request type with Catch up's More context (`contextRequestSchema`, shared/catch-up.ts): a More context ask is
 // a question about a card, a free question has `cardKey: null`. Pure, so the worker, the client and the tests agree.
 import { filterWithLayouts, layoutHint } from "./layout-swap/index.mjs";
-import { messageSender, workItems } from "./message-sender";
+import { agentNoteId, isAgentNote, messageSender, workItems } from "./message-sender";
 import { ago } from "./attention";
 import { CHANNEL_NAMES } from "./channel-id";
 import { CONTEXT_ANSWER_MAX, CONTEXT_VERSION, contextFileSchema, plainAnswer, type ContextFile, type ContextRequest } from "./catch-up";
@@ -74,6 +74,16 @@ export function migrateContext(raw: unknown): { file: ContextFile; migrated: boo
   return { file: { version: CONTEXT_VERSION, notes: file.notes, requests: file.requests.map(r => r.state === "asking" || r.readAt ? r : { ...r, readAt: r.settledAt ?? r.askedAt }) }, migrated: true };
 }
 
+/** Where the question's own message is in these items, -1 when it isn't. Sent by an agent, it is a note, not a user message. */
+export function questionAt(items: readonly unknown[], requestId: string): number {
+  const own = mentionsId(requestId);
+  return items.findLastIndex(i => {
+    if (agentNoteId(i) === requestId) return true;
+    const m = i as { type?: unknown; text?: unknown; agentMessage?: { text?: unknown } } | null;
+    const text = m?.type === "user_message" ? m.text : isAgentNote(i) ? m?.agentMessage?.text : null;
+    return typeof text === "string" && own.test(text);
+  });
+}
 /**
  * Turn-end capture: the agent's answer when it ended its turn without `context_reply`. The last assistant message after
  * the question's own message in the turn's items (the items the worker already read for the turn end; no read of its
@@ -83,8 +93,7 @@ export function migrateContext(raw: unknown): { file: ContextFile; migrated: boo
 export function capturedAnswer(items: readonly unknown[] | null, requestId: string): string | null {
   if (!items) return null;
   const work = workItems(items) as { type?: unknown; text?: unknown }[];
-  const own = mentionsId(requestId);
-  const at = work.findLastIndex(i => i?.type === "user_message" && typeof i.text === "string" && own.test(i.text));
+  const at = questionAt(work, requestId);
   if (at < 0) return null;
   const text = plainAnswer(finalMessage(work.slice(at + 1))).slice(0, CONTEXT_ANSWER_MAX);
   return text || null;

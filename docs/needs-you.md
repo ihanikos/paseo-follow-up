@@ -642,10 +642,13 @@ Catch up deals Needs you one card at a time: act, next, act, next. Design and th
   `catch_up_deck` gives each card's `sent`, so an agent reads the same mark. 2026-11-17, the developer: show a "sent
   to the agent" mark in the card's footer and its context panel, and send added context straight to the agent that
   owns the item. Guarded by `tests/catch-up-sent.test.ts`.
-- **An ask always ends.** The ask records when it was delivered (`deliveredAt`: the queue's settle for the main
-  agent), and the first turn end after that without a `context_reply` settles it as `chat`,
-  so a prompt steered into a turn already running counts. After a worker restart, an ask still open is re-derived
-  from the queue's record and the cached agent list (delivered to an idle agent: `chat`; a send that failed for good:
+- **An ask always ends.** The ask records when its message left (`deliveredAt`, `leftAt` in `shared/queue.ts`), and the
+  first turn that had it and ends without a `context_reply` settles it as `chat`
+  (`a-turn-answers-only-what-it-had`). A turn already running when the message left counts only if its items show the
+  message with the agent's work after it (`workedOn`); a turn that only compacted never counts. When a turn's start isn't
+  known (after a worker restart) or the turn can't be read, its end counts, without the answer's text. A recovery batch's
+  turn, and one of an agent whose workspace isn't followed any more, is read only when a question may have joined it.
+  After a worker restart, an ask still open is re-derived from the queue's record and the cached agent list (delivered to an idle agent: `chat`; a send that failed for good:
   `failed`), never by waking anyone. The prompt carries who asked (`by`): the developer, or the agent that called
   `ask_context`.
 
@@ -714,8 +717,8 @@ about a card (`cardKey`), a free question has `cardKey: null`. Design: `DESIGN.m
   folds it; the link shows only when the text is clipped (measured, not guessed). No backstop guesses unrecorded
   questions (the harness measures recall, docs/testing.md).
 - **The answer, reliably** (`your-question-always-gets-its-answer`): `context_reply {requestId, text}` first (≤4000
-  chars, a corrected reply wins). Else **turn-end capture**: the first turn end after delivery takes the agent's final
-  message after the question's own message in that turn (`capturedAnswer`): its last assistant message, joined with
+  chars, a corrected reply wins). Else **turn-end capture**: the end of the first turn that had it takes the agent's final
+  message after the question's own message in that turn (`capturedAnswer`; `questionAt` finds it, an agent's question too): its last assistant message, joined with
   the Codex pieces right before it (Codex sends one reply as several messages, each after the first led by a `---`
   line Paseo adds), each without that line (`finalMessage`); a chat question's capture does the same, from the items the worker already
   read for the turn end (`a-turn-s-timeline-is-read-once`; `agent.turn_ended` on every provider, no hook), and marks it
@@ -965,7 +968,7 @@ card beside a question list.
   agent nobody messages kept its stale "No ask stated" flag for hours (2026-11-13). `rowViolations` checks it.
 - **A compaction is not a finish** (`a-compaction-is-not-a-finish`, AGENTS.md invariant 130). A turn that only
   compacted (`compactionOnly`, `server/inbox-classifier.ts`: a compaction item and no reply, reasoning, tool call, to-do
-  list or error) ends without a turn_end event or a brief step (`Inbox.turnEnded`), and on a provider without hooks
+  list or error; a message that came in meanwhile isn't the agent's work, `isDelivered`) ends without a turn_end event or a brief step (`Inbox.turnEnded`), and on a provider without hooks
   without a turn-end check (`TurnEnd.turnEnded`, `server/turn-end.ts`); a developer's `/compact` starts the turn as
   automation, so it answers nothing (`isCompactCommand`, `shared/status.ts`). The open brief and its flag stay as they
   were. An earlier failed `/compact`'s words, repeated behind one that worked (`earlierCompactWords`), aren't a reply.

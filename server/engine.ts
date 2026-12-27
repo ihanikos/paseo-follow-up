@@ -773,16 +773,16 @@ export class Engine {
   outsideTurnStarted(agentId: string): void { this.outsideStarts.set(agentId, this.now()); }
   /**
    * An agent's turn ended: its workspace's run is read now (the agent may just have recorded an answer), and a
-   * delivered answer the file still shows open comes back once (outside-answers.ts comebacks).
+   * delivered answer the file still shows open comes back once (outside-answers.ts comebacks), unless the turn only compacted.
    */
-  async outsideTurnEnded(agentId: string): Promise<void> {
+  async outsideTurnEnded(agentId: string, compacted = false): Promise<void> {
     const startedAt = this.outsideStarts.get(agentId) ?? null;
     this.outsideStarts.delete(agentId);
     const w = (await this.store.snapshot()).workspaces.find(x => x.enable_tracking && !x.archived && (x.mainAgentId === agentId || x.contributorAgentIds?.includes(agentId)));
     if (!w || (!w.outsideRun && !this.gateway.outsideRun)) return;
     await this.applyOutside(w);
     const after = findWorkspace(await this.store.snapshot(), w.id);
-    if (!after.outsideAnswers?.some(a => a.answer.delivery.state === "sent")) return;
+    if (compacted || !after.outsideAnswers?.some(a => a.answer.delivery.state === "sent")) return;
     await this.store.mutateWorkspace(w.id, x => { comebacks(x, agentId, startedAt); });
   }
   /** The queue that carries answers; the worker attaches it (tests may leave it off: answers are then only recorded). */
