@@ -87,7 +87,7 @@ function Runs({ runs, ctx, style }: { runs: Run[]; ctx: BlockCtx; style: object 
     if (r.file) return <FileRun key={i} file={r.file} colors={c} codeSize={12} style={s}>{r.text}</FileRun>;
     // A PR's link previews it and opens it in Pull requests (invariants 461, 462), through the one wrapper.
     const PrText = r.url && prLinkOf(r.url) ? prLinkText() : null;
-    if (r.url && PrText) return <PrText key={i} url={r.url} linkColor={c.foreground} open={u => open(u, ctx)}>{r.text}</PrText>;
+    if (r.url && PrText) return <PrText key={i} url={r.url} look={{ color: c.foreground, textDecorationLine: "underline" }} open={u => open(u, ctx)}>{r.text}</PrText>;
     // A link shows where it goes: its own words, then the address in muted text, before anyone taps it.
     if (r.url) return <Text key={i} accessibilityRole="link" accessibilityHint={`Opens ${shownAddress(r.url)} in your browser`} onPress={() => open(r.url!, ctx)}
       style={[s, { color: c.foreground, textDecorationLine: "underline" }]}>{r.text}{r.text !== r.url ? <Text style={{ color: c.foregroundMuted, textDecorationLine: "none" }}>{` (${shownAddress(r.url)})`}</Text> : null}</Text>;

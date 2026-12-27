@@ -58,14 +58,21 @@ const textOf = (style: StyleProp<TextStyle>) => splitStyle(style).text;
 
 /** One link: underlined, an anchor on web (Tab reaches it, Enter opens it), opened through Paseo's one link opener. */
 function LinkRun({ url, label, linkColor, open, children }: { url: string; label?: string; linkColor?: string; open: (url: string) => void; children: ReactNode }) {
+  const look = [{ textDecorationLine: "underline" as const }, linkColor ? { color: linkColor } : null, useContext(PrLinks)?.look];
   // A PR's link previews it on hover and opens its page (invariants 461, 462): the one PR link wrapper.
   const PrLinkText = prLinkOf(url) ? prLinkText() : null;
-  if (PrLinkText) return <PrLinkText url={url} label={label} linkColor={linkColor} open={open}>{children}</PrLinkText>;
+  if (PrLinkText) return <PrLinkText url={url} label={label} look={look} open={open}>{children}</PrLinkText>;
   return <Text accessibilityRole="link" accessibilityLabel={label ?? `Open ${typeof children === "string" ? children : url}`} accessibilityHint="Opens in your browser"
     // Web: an anchor, so Tab reaches it and Enter opens it; the click opens it through Paseo, not this page.
     {...(Platform.OS === "web" ? { href: url, hrefAttrs: { target: "_blank", rel: "noopener noreferrer" } } : {})}
     onPress={(e: { preventDefault?: () => void; stopPropagation?: () => void }) => { e?.preventDefault?.(); e?.stopPropagation?.(); open(url); }}
-    style={[{ textDecorationLine: "underline" }, linkColor ? { color: linkColor } : null]}>{children}</Text>;
+    style={look}>{children}</Text>;
+}
+
+/** One line of plain words (a PR's title: no Markdown is read) with what it names linked. */
+export function LinkedText({ children }: { children: string }) {
+  const open = useOpenLink();
+  return <>{linkify(children, useContext(PrLinks)).map((r, i) => r.url ? <LinkRun key={i} url={r.url} open={open}>{r.text}</LinkRun> : r.text)}</>;
 }
 
 /**
