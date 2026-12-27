@@ -295,6 +295,8 @@ it answers itself, bigger work goes to a new workspace.
     no issue that got a workspace since: it dispatches with the plan's id as the dispatch's id, so a second try is the
     same start. New commits on the base, or a reworded action, change nothing. The answer goes to the Assistant once
     the dispatch's record says how it ended ("What this press did: …").
+  - **The Assistant's brief** may name other issues. The card's line lists only the approved ones, and `briefLines`
+    tells the new agent that the work is those only.
   - **It didn't start** (something changed, it failed, or a restart cut it off): the developer gets a new card with the
     reason and a new plan, or Plan it again when none can be made. The old plan is used up. While Paseo is away the
     press stays due and is tried again; at the worker's start, `HeldPlans.open` picks up what was due.
