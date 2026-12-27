@@ -599,7 +599,7 @@ function Queue({ theme, compact, s, rows, stacks, now, sort, onSort, onGo, held,
               {held.includes(k) && <Pressable accessibilityRole="button" accessibilityLabel={tr("prs.session.undoOf", { ref: refText(r) })} hitSlop={compact ? 14 : 6} onPress={e => { e.stopPropagation(); onUndo(k); }}><Text style={{ color: c.foreground, fontSize: 11.5, lineHeight: 16, fontWeight: "600", textDecorationLine: "underline" }}>{tr("prs.session.undo")}</Text></Pressable>}</View>
               : <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 11.5, lineHeight: 16 }}>{r.pr.author.name.split(" ")[0]}{" · "}<Size c={c} row={r} />{` · ${ago(now - r.pr.pushedAt)}`}</Text>}
           </View>
-          <View style={{ paddingTop: 1 }}><WaitCount c={c} n={waits(k)} /></View>
+          {waits(k) > 0 && <View style={{ paddingTop: 1 }}><WaitCount c={c} n={waits(k)} /></View>}
         </Pressable>
       </View>;
     })}

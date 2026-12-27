@@ -55,7 +55,8 @@ export function useLinePress(root: { current: unknown }, on: LineWriting | null,
   useEffect(() => {
     if (!WEB || !on) return;
     let st = page.document.getElementById("follow-up-lines"); if (!st) { const s = page.document.createElement("style"); s.id = "follow-up-lines"; page.document.head.appendChild(s); st = s; }
-    st.textContent = `[data-ln][data-on]{box-shadow:inset 3px 0 ${accent};background-image:linear-gradient(${tint},${tint})!important}[data-write] [data-no]{cursor:pointer;position:relative}`
+    // Paseo's page sets a font on every field.
+    st.textContent = `#follow-up-line-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace!important}[data-ln][data-on]{box-shadow:inset 3px 0 ${accent};background-image:linear-gradient(${tint},${tint})!important}[data-write] [data-no]{cursor:pointer;position:relative}`
       + `@media(hover:hover){[data-write] [data-ln]:hover>[data-no]::before{content:"+";position:absolute;right:3px;width:16px;text-align:center;border-radius:4px;background:${accent};color:#fff}}@media(hover:none){[data-write] [data-ln]{user-select:none;-webkit-touch-callout:none}}`;
   }, [!on, accent, tint]);
   useEffect(() => {

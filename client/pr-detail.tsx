@@ -427,7 +427,7 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
     {detail.filesCursor && <View style={{ alignSelf: "flex-start" }}>
       <Button theme={theme} compact={compact} kind="ghost" icon="ChevronsDown" title={`Show more files · ${total - detail.files.length}`} loading={paging} onPress={() => void more()} />
     </View>}
-    {!compact && <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{`To comment on a line of code, use ${changeNoun([s.repo]).site} for now.`}</Text>}
+    {!compact && changeNoun([s.repo]).site !== "GitHub" && <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{`To comment on a line of code, use ${changeNoun([s.repo]).site} for now.`}</Text>}
   </View>;
 }
 

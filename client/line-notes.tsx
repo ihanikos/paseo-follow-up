@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, View } from "react-native";
-import { Icon, Modal } from "@getpaseo/plugin/client/ui";
+import { Icon } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePrRpc } from "./prs-fleet";
 import { Pressable, Text } from "./text";
-import { Button, errorText, focusRing, IconButton, isMac, submitHint, SubmitScope, text } from "./kit";
+import { bottomInset, Button, errorText, focusRing, IconButton, isMac, submitHint, SubmitScope, text } from "./kit";
 import { withAlpha, type Colors } from "./theme";
-import { DialogFrame } from "./dialog-frame";
+import { KeyboardRoom, ScrollView } from "./keyboard";
+import { Layer } from "./layer";
+import { STABLE_GUTTER } from "./scroll-gutter";
 import { DictatedField } from "./dictation";
 import { useText } from "./i18n";
 import { readKept, useKept, writeKept } from "./kept";
@@ -113,7 +115,8 @@ export function useLineNotes({ ctx, s, review, act, files, open: may }: { ctx: D
     /** What stands on no line: comments on files that left the PR, and a phone's box. */
     rest: on ? <>
       {strays.length > 0 && <View style={{ gap: 8 }}><Text style={{ color: ctx.theme.colors.foregroundMuted, fontSize: 12.5 }}>{tr("prs.lines.noFile")}</Text>{strays.map(card)}</View>}
-      {box && compact && <Modal title={fileName(box.line.path).name} open onOpenChange={o => { if (!o) setBox(null); }}>{boxed(box)}</Modal>}
+      {/* The code stays in view over it; a press there puts the box away with its words. */}
+      {box && compact && <Layer animationType="none" onRequestClose={() => setBox(null)}><KeyboardRoom compact theme={ctx.theme}><Pressable accessibilityRole="button" accessibilityLabel={tr("common.close")} onPress={() => setBox(null)} style={{ flex: 1 }} />{boxed(box)}</KeyboardRoom></Layer>}
     </> : null,
   };
 }
@@ -180,10 +183,10 @@ export function WaitingReply({ ctx, n, act }: { ctx: DetailCtx; n: Mine; act: Ac
     <Waits c={c}><TextButton c={c} title={tr("prs.lines.edit")} onPress={() => setWords(n.body)} /><TextButton c={c} title={tr("prs.lines.delete")} onPress={() => drop(act, n, tr)} /></Waits></View>;
 }
 
-function LineField({ ctx: { theme, compact }, value, onChange, placeholder, onEscape, code }: { ctx: DetailCtx; value: string; onChange: (v: string) => void; placeholder: string; onEscape: () => void; code?: boolean }) {
+function LineField({ ctx: { theme, compact }, value, onChange, placeholder, onEscape, code, autoFocus = true }: { ctx: DetailCtx; autoFocus?: boolean; value: string; onChange: (v: string) => void; placeholder: string; onEscape: () => void; code?: boolean }) {
   const c = theme.colors;
-  return <DictatedField theme={theme} compact={compact} multiline autoFocus spellCheck={!code} value={value} onChangeText={onChange} placeholder={[placeholder]} accessibilityLabel={placeholder} onKeyPress={e => { if (e.nativeEvent.key === "Escape") onEscape(); }}
-    style={{ minHeight: code ? 44 : 72, borderWidth: 1, borderColor: c.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8, color: c.foreground, backgroundColor: c.surface0, fontSize: compact ? 16 : code ? 12.5 : 14, lineHeight: 20, textAlignVertical: "top", ...(code ? { fontFamily: MONO } : {}) }} />;
+  return <DictatedField theme={theme} compact={compact} multiline autoFocus={autoFocus} nativeID={code ? "follow-up-line-code" : undefined} spellCheck={!code} value={value} onChangeText={onChange} placeholder={[placeholder]} accessibilityLabel={placeholder} onKeyPress={e => { if (e.nativeEvent.key === "Escape") onEscape(); }}
+    style={{ minHeight: 72, ...(code ? { height: 20 + 20 * Math.min(16, Math.max(2, value.split("\n").length)) } : {}), borderWidth: 1, borderColor: c.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8, color: c.foreground, backgroundColor: c.surface0, fontSize: compact ? 16 : code ? 12.5 : 14, lineHeight: 20, textAlignVertical: "top", ...(code ? { fontFamily: MONO } : {}) }} />;
 }
 /** The buttons under words that will wait for the review. */
 export function Foot({ ctx: { theme, compact }, title, off, busy, onCancel, onGo }: { ctx: DetailCtx; title: string; off: boolean; busy: boolean; onCancel: () => void; onGo: () => void }) {
@@ -235,11 +238,11 @@ function LineBox({ ctx, k, box, act, note, lost, onClose, grow }: { ctx: DetailC
     {lost && <Text style={{ color: c.statusWarning, fontSize: 12.5 }}>{tr("prs.files.codeGone")}</Text>}
     {(lost || compact && covered && d.code === null) && l.code.length > 0 && <View style={{ borderRadius: 6, overflow: "hidden" }}><Code c={c} lines={l.code} /></View>}
     {d.code !== null && <View style={{ gap: 4 }}><Text style={{ color: c.foregroundMuted, fontSize: 12.5 }}>{tr("prs.lines.shouldBe")}</Text><LineField ctx={ctx} code value={d.code} onChange={code => setD({ ...d, code })} placeholder={tr("prs.lines.nothing")} onEscape={onClose} /></View>}
-    <LineField key={d.code === null ? "a" : "b"} ctx={ctx} value={d.words} onChange={words => setD({ ...d, words })} placeholder={tr(d.code === null ? "prs.session.ask.comment" : "prs.lines.why")} onEscape={onClose} />
+    <LineField key={d.code === null ? "a" : "b"} autoFocus={d.code === null} ctx={ctx} value={d.words} onChange={words => setD({ ...d, words })} placeholder={tr(d.code === null ? "prs.session.ask.comment" : "prs.lines.why")} onEscape={onClose} />
   </View>;
   const foot = <Foot ctx={ctx} title={tr(box.id ? "prs.lines.save" : "prs.lines.add")} off={off} busy={busy} onCancel={cancel} onGo={go} />;
   const scope = (inner: ReactNode) => <SubmitScope enabled={!off && !busy} onSubmit={go} compact={compact} style={{ gap: 8 }}>{inner}</SubmitScope>;
-  if (compact) return <DialogFrame compact pinOnPhone footer={<View style={{ padding: 16, paddingTop: 8 }}>{foot}</View>} scope={scope} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8 }}>{body}</DialogFrame>;
+  if (compact) return <View testID="follow-up-line-box" style={{ paddingHorizontal: 16, paddingTop: 8, borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.surface0, ...bottomInset(true) }}>{scope(<><ScrollView style={[STABLE_GUTTER, { maxHeight: 360 }]} contentContainerStyle={{ padding: 3 }} keyboardShouldPersistTaps="handled">{body}</ScrollView>{foot}</>)}</View>;
   return <View testID="follow-up-line-box" style={{ padding: 12, borderWidth: 1, borderColor: c.accent, borderRadius: 8, backgroundColor: c.surface0 }}>{scope(<>{body}{foot}</>)}</View>;
 }
 
