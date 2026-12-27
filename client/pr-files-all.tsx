@@ -119,7 +119,8 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
     let mine = waiting.current.get(path); if (!mine) waiting.current.set(path, mine = new Set());
     const p = await openMore(mine, [from, to], () => patchOf(path)?.open, open => readLines({ key: s.key, path, open: open as [number, number][] }));
     if (!p) return;
-    client.setQueryData(cacheKey(path), p); patches.current.set(path, p);
+    // Kept under the head it is of: the worker may have read a push this page hasn't.
+    client.setQueryData(patchAllKey({ ...s, headSha: p.head ?? s.headSha }, path), p); patches.current.set(path, p);
     if (alive.current) redraw();
   };
 
