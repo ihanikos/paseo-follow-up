@@ -338,6 +338,10 @@ export class HeldPlans {
         : `${q.id} is ${opened ? "open again" : "still open and offers it again"}, with the reason, so don't ask again.`;
     }).join(" ")}`);
   }
+  /** A start that was refused after its claim. When this can't be written either, it is tried again on the timer. */
+  private async unclaim(id: string): Promise<void> {
+    await this.giveBack(id, null).catch(error => { this.d.log?.(`a refused start (${id}): ${line(error)}`); this.after(id, () => this.unclaim(id)); });
+  }
   /** Why this work can't start now: another start of it is on its way, or null. */
   private busy(s: StartOf, records: readonly DispatchRecord[]): string | null {
     const going = [...[...this.inChat.values()].filter(x => !!x), ...records.filter(r => DISPATCH_PENDING.includes(r.state)).map(recordOf)].find(x => x.id !== s.id && overlaps(x, s));
@@ -541,7 +545,7 @@ export class HeldPlans {
         claimIn(w, start, "in chat", new Date(this.now()).toISOString(), start.id);
       });
     } catch (error) { this.inChat.delete(start.id); throw error; }
-    return () => this.giveBack(start.id, null);
+    return () => this.unclaim(start.id);
   }
 }
 
