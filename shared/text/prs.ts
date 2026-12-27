@@ -401,6 +401,10 @@ export default texts(() => ({
       notSentWhy: ["Not sent: {{why}}", "Under the title of such a PR. {{why}} is a sentence, GitHub's or ours."],
       unknown: ["Not known yet", "A review whose sending or Undo nobody answered (the connection was down), in the queue and at the end. It is asked again until it is known."],
       unknownWhy: ["Not known yet if this review was sent. Checking again.", "Under the title of such a PR."],
+      undoing: ["Taking it back", "A review whose Undo is on its way to being confirmed, in the queue and under the title. No verdict can be given meanwhile."],
+      tooLate: ["Too late to undo: your review on {{ref}} went out.", "Toast after Undo, when the review was already sent or being sent. {{ref}} is the PR, e.g. \"app #12\"."],
+      already: ["You already approved this commit", "Toast when Approve is pressed on a PR the developer approved, with no new commits and nothing written."],
+      notRead: ["Comments you started on GitHub would go too. Not read yet if there are any.", "In the box for the review's words, until it is known whether comments wait on GitHub."],
       left: {
         merged: ["Merged", "Why a PR left the session's list."],
         closed: ["Closed", "Why a PR left the session's list."],

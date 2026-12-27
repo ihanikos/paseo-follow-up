@@ -10,8 +10,9 @@ export type Verdict = "approve" | "request_changes" | "comment";
 export type Mark =
   | { kind: "sending" | "sent"; verdict: Verdict; words?: string }
   | { kind: "failed"; verdict: Verdict; words?: string; why: string }
-  /** Nobody answered whether the worker has it. `why`: what holding it said (absent: its Undo); `before`: the review it knew before. */
-  | { kind: "unknown"; verdict: Verdict; words?: string; why?: string; before?: string }
+  /** `id`: the hold it is about. undoing: its Undo is on its way. unknown: nobody answered; `why`: what holding it said (absent: its Undo). */
+  | { kind: "undoing"; verdict: Verdict; words?: string; id: string }
+  | { kind: "unknown"; verdict: Verdict; words?: string; id: string; why?: string }
   | { kind: "skipped" } | { kind: "gone"; why: string };
 /** `at`: the PR on screen; null once the end is on screen. */
 export type ReviewSession = { order: string[]; at: string | null; marks: Record<string, Mark> };
@@ -28,8 +29,8 @@ export function queueOrder(rows: readonly Row[], sort: SortKey, stacks: Map<stri
 
 /** Still to do: nothing decided, or a review that didn't go. */
 const todo = (s: ReviewSession, k: string) => { const m = s.marks[k]; return !m || m.kind === "failed"; };
-/** No verdict now: one is on its way, or nobody knows yet whether it is, or the PR left the list. */
-export const locked = (m: Mark | undefined) => m?.kind === "sending" || m?.kind === "unknown" || m?.kind === "gone";
+/** No verdict now: one is on its way or being taken back, or nobody knows yet whether it is, or the PR left the list. */
+export const locked = (m: Mark | undefined) => m?.kind === "sending" || m?.kind === "undoing" || m?.kind === "unknown" || m?.kind === "gone";
 /** A verdict opens the box first when something would go out with it unseen: words, comments, or it isn't read yet what waits. */
 export const showsFirst = (verdict: Verdict, words: string, comments: number | null) => verdict !== "approve" || !!words.trim() || comments !== 0;
 export const startReview = (keys: readonly string[], at?: string | null): ReviewSession => ({ order: [...keys], at: at && keys.includes(at) ? at : keys[0] ?? null, marks: {} });
@@ -63,14 +64,11 @@ export function decide(s: ReviewSession, verdict: Verdict, words = ""): ReviewSe
 export const settled = (s: ReviewSession, key: string, m: Mark): ReviewSession => put(s, key, m);
 /**
  * What the worker says about a PR's review (`ReviewView.held`; absent: none waits, went or came back). One that was
- * taken back elsewhere is to do again; one that came back is too, with why. `words`: the PR's unsent text there. One
- * nobody answered about is settled here too: the worker never got it when all it knows is the review from before.
+ * taken back elsewhere is to do again; one that came back is too, with why. `words`: the PR's unsent text there.
  */
-export function heard(s: ReviewSession, key: string, held: Pick<HeldView, "state" | "event" | "why"> & { id?: string } | undefined, words = ""): ReviewSession {
+export function heard(s: ReviewSession, key: string, held: Pick<HeldView, "state" | "event" | "why"> | undefined, words = ""): ReviewSession {
   const was = s.marks[key]; const mine = was && "words" in was && was.words || words;
-  if (was?.kind === "unknown" && was.why !== undefined && (!held || held.id !== undefined && held.id === was.before))
-    return put(s, key, { kind: "failed", verdict: was.verdict, ...(was.words ? { words: was.words } : {}), why: was.why });
-  if (!held) return was?.kind === "sending" || was?.kind === "unknown" ? put(s, key, null) : s;
+  if (!held) return was?.kind === "sending" ? put(s, key, null) : s;
   const said = { verdict: held.event, ...(mine ? { words: mine } : {}) };
   return put(s, key, held.state === "returned" ? { kind: "failed", ...said, why: held.why ?? "" } : { kind: held.state === "sent" ? "sent" : "sending", ...said });
 }
@@ -78,8 +76,9 @@ export function heard(s: ReviewSession, key: string, held: Pick<HeldView, "state
 export const ASK_MS = [1_500, 2_000, 4_000, 8_000, 15_000, 30_000, 60_000] as const;
 export const askIn = (tries: number) => ASK_MS[Math.min(tries, ASK_MS.length - 1)]!;
 
-/** Undo brings its PR back on screen as it was. */
-export const undone = (s: ReviewSession, key: string): ReviewSession => ({ ...put(s, key, null), at: key });
+/** Undo brings its PR back on screen at once; it is to do again once the worker said the review never goes. */
+export const undoing = (s: ReviewSession, key: string, m: { verdict: Verdict; words?: string; id: string }): ReviewSession => ({ ...put(s, key, { kind: "undoing", ...m }), at: key });
+export const undone = (s: ReviewSession, key: string): ReviewSession => put(s, key, null);
 
 /** Skipped ones again, in the queue's order. */
 export function again(s: ReviewSession): ReviewSession {
@@ -88,14 +87,15 @@ export function again(s: ReviewSession): ReviewSession {
   return { ...next, at: next.order.find(k => todo(next, k)) ?? null };
 }
 
-/** What GitHub says now: a PR that came goes last, one that left is marked, nothing on screen moves. */
+/** What GitHub says now: a PR that came goes last, one that left is marked, one that is back is to do; nothing on screen moves. */
 export function synced(s: ReviewSession, live: readonly string[], why: (key: string) => string): ReviewSession {
   const now = new Set(live); const marks = { ...s.marks }; let changed = false;
   for (const k of s.order) if (!now.has(k) && (!marks[k] || marks[k]!.kind === "skipped")) { marks[k] = { kind: "gone", why: why(k) }; changed = true; }
+    else if (now.has(k) && marks[k]?.kind === "gone") { delete marks[k]; changed = true; }
   const more = live.filter(k => !s.order.includes(k));
   return changed || more.length ? { ...s, marks, order: [...s.order, ...more] } : s;
 }
-export const doneCount = (s: ReviewSession) => s.order.filter(k => s.marks[k] && s.marks[k]!.kind !== "failed" && s.marks[k]!.kind !== "unknown").length;
+export const doneCount = (s: ReviewSession) => s.order.filter(k => s.marks[k] && !["failed", "undoing", "unknown"].includes(s.marks[k]!.kind)).length;
 
 /** Why a PR that left the list needs no review any more, in what is known of it; null: only that it left. */
 export type LeftWhy = "merged" | "closed" | "draft" | "byYou" | "approved" | "notAsked";

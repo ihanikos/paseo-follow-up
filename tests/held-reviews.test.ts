@@ -390,3 +390,38 @@ test("batch Approve skips a PR whose review waits or is going, until it settles"
   await w.r.act({ key: KEY, op: "undo" }, DEVELOPER);
   assert.deepEqual((await plan()).runs, [KEY, "acme/app#513"]);
 });
+
+test("an Undo names its hold: it stops that one even before it arrives, and never another window's", async t => {
+  const g = github(); const w = worker(await tempDir(t, "held-"), g); const undo = (hold: string) => w.r.act({ key: KEY, op: "undo", hold }, DEVELOPER);
+  assert.equal((await undo("mine")).undone, true, "not here yet");
+  await w.r.act({ key: KEY, op: "summary", summary: "Typed since", head: SEEN }, DEVELOPER);
+  await w.r.act({ ...HOLD, hold: "mine" }, DEVELOPER);
+  assert.equal(await w.held(), null); assert.equal((await w.r.view(KEY)).summary, "Typed since", "the stopped one's words replace nothing");
+  await w.r.act({ ...HOLD, event: "approve", summary: "", hold: "first" }, DEVELOPER); await w.r.act({ ...HOLD, hold: "second" }, DEVELOPER);
+  const out = await undo("first"); assert.equal(out.undone, true); assert.equal(out.review.held?.id, "second");
+  await w.pass(); assert.deepEqual(g.hub.reviews.map(r => r.state), ["CHANGES_REQUESTED"]);
+  assert.equal((await undo("second")).undone, false, "it went");
+  await w.r.act({ ...HOLD, hold: "third" }, DEVELOPER); assert.equal((await undo("second")).undone, false, "it went, whatever waits now"); assert.equal((await w.held())?.id, "third");
+  assert.equal((await undo("third")).undone, true); assert.equal((await undo("third")).undone, true, "asked again: the same answer"); assert.equal(g.hub.reviews.length, 1);
+});
+test("an Undo that names its hold and comes while it is sent: too late, no error", async t => {
+  const g = github(); const w = worker(await tempDir(t, "held-"), g); let out: unknown;
+  await w.r.act({ ...HOLD, hold: "mine" }, DEVELOPER);
+  g.hub.onWrite = async () => { out = await w.r.act({ key: KEY, op: "undo", hold: "mine" }, DEVELOPER); }; await w.pass();
+  assert.equal((out as { undone: boolean }).undone, false); assert.equal(g.hub.reviews.length, 1);
+});
+test("the same approval of the same commit goes once; new words, a new commit or a dismissed one go again", async t => {
+  const g = github(); const w = worker(await tempDir(t, "held-"), g); const a: ReviewAct = { key: KEY, op: "hold", event: "approve", summary: "", head: SEEN };
+  await w.r.act(a, DEVELOPER); await w.pass();
+  await assert.rejects(w.r.act(a, DEVELOPER), /already approved this commit/); assert.match((await w.r.plan(a, agentActor("agent-7", "Reviewer"))).refused!, /already approved/);
+  await w.r.act({ ...a, summary: "And thanks." }, DEVELOPER); await w.pass(); assert.equal(g.hub.reviews.length, 2);
+  g.hub.head = "b2c3d4e5"; await w.r.act({ ...a, head: "b2c3d4e5" }, DEVELOPER); await w.pass(); assert.equal(g.hub.reviews.length, 3);
+  (w.r as unknown as { d: { approved: () => boolean } }).d.approved = () => false;
+  await w.r.act({ ...a, head: "b2c3d4e5" }, DEVELOPER); await w.pass(); assert.equal(g.hub.reviews.length, 4);
+});
+test("what waits on GitHub isn't known until the PR was read there", async t => {
+  const g = github(); const w = worker(await tempDir(t, "held-"), g); const d = (w.r as unknown as { d: { kept?: unknown } }).d;
+  assert.equal((await w.r.view(KEY)).unread, true);
+  d.kept = () => ({ body: BODY, pending: { id: "P", body: "", comments: 2 } });
+  const v = await w.r.view(KEY); assert.deepEqual([v.unread, v.onGithub], [undefined, 2]);
+});

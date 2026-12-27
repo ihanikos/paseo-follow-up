@@ -1153,10 +1153,17 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   with why, to do again with its words. After the 8 seconds the page asks `follow.pr-review` (a local read, no GitHub)
   after 1.5 s and then less and less often (`ASK_MS`) until it settles; a session opened again asks about whatever was on
   its way, and one that was left is asked about a few times more, so the list behind loses the PR as soon as its review
-  went. When nobody answers a verdict or its Undo (no connection), the PR reads **Not known yet** and takes no verdict
-  until the worker says what it has: a second review could go otherwise. Words typed and not sent are the PR's unsent review (op `summary`), saved when the box closes or another PR
-  opens. The PR on screen never changes by itself: new commits show a line, and until a press shows them no verdict can be
-  given. A PR that left the list says why only as far as it is known (`leftWhy`). A verdict with words or comments waiting
+  went. Undo is sent at once and names the hold it takes back (`hold`, the page's own id), so it never waits for the
+  hold's answer, stops one that arrives after it, and never takes back another window's; until the worker answered, the PR
+  reads **Taking it back**. When nobody answers a verdict or its Undo (no connection), the PR reads **Not known yet** and
+  takes no verdict. That is settled by the same Undo, sent again until it is answered: its answer (`undone`) proves that
+  the review never goes (**Not sent**, or to do again) or that it went (a toast says so, and its words don't come back).
+  Approve on a commit already approved from here, with nothing written, says so and sends nothing. Words typed and not sent
+  are the PR's unsent review (op `summary`), saved a second after the last letter and when the box closes or another PR
+  opens; the page then drops its own copy, so it never covers newer words from another device. The PR on screen never
+  changes by itself: new commits show a line, and until a press shows them no verdict can be given, also when they came
+  while a verdict waited or the PR was skipped (the commit looked at is remembered). Comments started on github.com would go
+  along, and until the worker read the PR it isn't known whether there are any (`unread`): Approve opens the box, which says so. A PR that left the list says why only as far as it is known (`leftWhy`). A verdict with words or comments waiting
   shows them in the box first. The PR drawn ahead isn't marked read and loads no image until it is on screen
   (`OutOfSight`); one on screen for a second is read. The keys are the page's only while it is in front, with no menu or
   dialog over it (`keyIsMine`, `client/list-keys.ts`, the lists' own guard). Checks that failed or run stand beside the title and stop nothing. With the box open a letter is always text

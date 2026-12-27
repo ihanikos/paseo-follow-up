@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { again, askIn, ASK_MS, back, decide, doneCount, forward, go, heard, leftWhy, locked, nextTodo, queueOrder, SESSION_KEYS, sessionKey, sessionPress, settled, showsFirst, startReview, synced, undone, type ReviewSession } from "../shared/review-session";
+import { again, askIn, ASK_MS, back, decide, doneCount, forward, go, heard, leftWhy, locked, nextTodo, queueOrder, SESSION_KEYS, sessionKey, sessionPress, settled, showsFirst, startReview, synced, undoing, undone, type ReviewSession } from "../shared/review-session";
 import { buildInbox } from "../shared/pr-inbox";
 import { NEW_COMMITS } from "../shared/pr-review";
 import { english } from "../shared/i18n";
@@ -66,6 +66,7 @@ test("the list changes under a session: what's on screen stays, new ones go last
   assert.equal(s.at, "b"); assert.deepEqual(s.order, ["a", "b", "c", "d", "e"]);
   assert.deepEqual(s.marks, { a: { kind: "gone", why: "gone a" }, c: { kind: "gone", why: "gone c" } });
   assert.equal(synced(s, ["e", "b", "d"], () => ""), s, "nothing new, nothing redrawn");
+  assert.deepEqual(synced(s, ["a", "e", "b", "d"], () => "").marks, { c: s.marks.c }, "missing from one read only: to do again");
   const sent = heard(decide(four(), "approve"), "a", { state: "sent", event: "approve" });
   assert.equal(synced(sent, ["b", "c", "d"], () => "x").marks.a?.kind, "sent", "a reviewed one leaves the list and stays Approved");
 });
@@ -85,17 +86,12 @@ test("one the session doesn't know of (the app was closed): the PR's unsent word
   assert.equal(heard(s, "c", undefined), s);
   assert.equal(heard(decide(s, "approve"), "a", undefined).marks.a, undefined, "taken back elsewhere: to do again");
 });
-test("one nobody answered about isn't to do and isn't done; what the worker says later settles it", () => {
-  const why = "The connection was lost.";
-  const s = settled(decide(four(), "comment", "One thing."), "a", { kind: "unknown", verdict: "comment", words: "One thing.", why, before: "old" });
-  assert.equal(doneCount(s), 0); assert.equal(locked(s.marks.a), true); assert.equal(nextTodo(s, "d"), "b", "never opened for a second verdict");
-  const failed = { kind: "failed", verdict: "comment", words: "One thing.", why };
-  assert.deepEqual(heard(s, "a", undefined).marks.a, failed, "it never arrived");
-  assert.deepEqual(heard(s, "a", { id: "old", state: "sent", event: "approve" }).marks.a, failed, "the worker only knows the review from before");
-  assert.equal(heard(s, "a", { id: "new", state: "sent", event: "comment" }).marks.a?.kind, "sent");
-  const undo = settled(s, "a", { kind: "unknown", verdict: "comment", words: "One thing." });
-  assert.equal(heard(undo, "a", undefined).marks.a, undefined, "an Undo that arrived: to do again");
-  assert.equal(heard(undo, "a", { id: "new", state: "held", event: "comment" }).marks.a?.kind, "sending", "one that didn't");
+test("one nobody answered about, and one being taken back, isn't to do and isn't done", () => {
+  for (const kind of ["unknown", "undoing"] as const) {
+    const s = settled(decide(four(), "comment", "One thing."), "a", { kind, verdict: "comment", words: "One thing.", id: "h1" });
+    assert.equal(doneCount(s), 0); assert.equal(locked(s.marks.a), true); assert.equal(nextTodo(s, "d"), "b", "never opened for a second verdict");
+    assert.equal(heard(s, "a", undefined), s, "only the answer to its own Undo settles it");
+  }
   for (const kind of ["failed", "sent", "skipped"]) assert.equal(locked({ kind } as never), false, kind);
 });
 test("a verdict shows first what would go with it unseen", () => {
@@ -125,7 +121,9 @@ test("the PR drawn ahead loads no image until it is on screen", async () => {
   assert.match(await src("client/pr-detail.tsx"), /enabled: enabled && !unseen && !!detail\.data/);
 });
 test("Undo brings the PR back as it was", () => {
-  const s = undone(decide(decide(four(), "approve"), "approve"), "a");
+  const back = undoing(decide(decide(four(), "approve"), "approve"), "a", { verdict: "approve", id: "h1" });
+  assert.equal(back.at, "a"); assert.equal(locked(back.marks.a), true, "no verdict until the worker said it never goes");
+  const s = undone(back, "a");
   assert.equal(s.at, "a"); assert.equal(s.marks.a, undefined); assert.equal(s.marks.b?.kind, "sending");
 });
 test("the worker is asked less and less often, never in a tight loop", () => {

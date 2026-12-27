@@ -9,8 +9,9 @@ import { floating, isLight, withAlpha, type Colors } from "./theme";
 import { BADGE_KEY, PRS_KEY } from "./prs-entry";
 import { DictatedField } from "./dictation";
 import { gestureNow } from "./gesture-clock";
+import { newOneShot } from "./one-shot";
 import { useText } from "./i18n";
-import { readKept, useKept } from "./kept";
+import { forgetKept, readKept, useKept } from "./kept";
 import { keyIsMine, mayTakeFocus } from "./list-keys";
 import { OutOfSight } from "./pr-detail";
 import { KeysSheet } from "./catch-up";
@@ -24,7 +25,7 @@ import { refOf } from "../shared/forge";
 import { UNDO_MS } from "../shared/pr-undo";
 import { ago, checksUrl, PATCHES_PER_READ, prKey, SORTS, stackLabel, type InboxPr, type PrDetail, type Row, type SortKey, type Stack } from "../shared/pr-inbox";
 import { NEW_COMMITS, reviewRefusal, type ReviewView } from "../shared/pr-review";
-import { again, askIn, back, decide, doneCount, forward, go, heard, leftWhy, locked, nextTodo, queueOrder, SESSION_KEYS, sessionPress, settled, showsFirst, startReview, synced, undone, type Mark, type ReviewSession, type Verdict } from "../shared/review-session";
+import { again, askIn, back, decide, doneCount, forward, go, heard, leftWhy, locked, nextTodo, queueOrder, SESSION_KEYS, sessionPress, settled, showsFirst, startReview, synced, undoing, undone, type Mark, type ReviewSession, type Verdict } from "../shared/review-session";
 
 /**
  * A review session (docs/prs.md, "A review session"): the PRs that need the developer's review, one after another. The
@@ -37,15 +38,18 @@ const GUARD_MS = 500;
 const KEEP_MS = 12 * 3600_000;
 /** After leaving, the worker is asked this often at most: what comes later the list's own read shows. */
 const ASKS_AFTER = 5;
-const WORDS = "review-session-words", NONE: Record<string, string> = {};
+/** Words in an open box are saved with the worker this long after the last letter. */
+const SAVE_MS = 1e3;
+const WORDS = "review-session-words", HEADS = "review-session-heads", NONE: Record<string, string> = {};
 const QUEUE_W = 288, BAR_H = 64;
 const ICON: Record<Verdict, string> = { approve: "Check", request_changes: "FileDiff", comment: "MessageSquare" };
 type Tr = ReturnType<typeof useText>;
 const hovered = (s: unknown) => !!(s as { hovered?: boolean }).hovered;
 const focused = (s: unknown) => (s as { focused?: boolean }).focused;
 
-/** A review Undo can still take back, until `until` by the gesture clock. */
-type Hold = { verdict: Verdict; until: number };
+/** A review Undo can still take back, until `until` by the gesture clock. `id`: the worker's name for it, this page's own. */
+type Hold = { id: string; verdict: Verdict; until: number };
+type Open = { id: string; verdict: Verdict; words?: string; why?: string };
 type Kept = ReviewSession & { savedAt: number };
 
 export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, prs, logins, onSeen, sort, onSort, openLink, onExit, pane }: {
@@ -58,7 +62,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const [kept, setKept] = useKept<Kept | null>("review-session", null);
   const tr = useText();
   const left = (k: string) => tr(`prs.session.left.${leftWhy(prs.find(p => prKey(p) === k), logins) ?? "gone"}`);
-  const [s, setS] = useState<ReviewSession>(() => kept && Date.now() - kept.savedAt < KEEP_MS && nextTodo(kept, null) ? synced(kept, live, left) : startReview(live));
+  const [s, setS] = useState<ReviewSession>(() => kept && Date.now() - kept.savedAt < KEEP_MS && nextTodo(kept, null) ? synced(kept, live, left) : (forgetKept(HEADS), startReview(live)));
   const [box, setBox] = useState<Verdict | null>(null);
   const [drafts, setDrafts] = useKept<Record<string, string>>(WORDS, NONE);
   const [width, setWidth] = useState(0);
@@ -66,13 +70,17 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const [keys, setKeys] = useState(false);
   const holds = useRef(new Map<string, Hold>());
   const [held, setHeld] = useState<string[]>([]);
-  // The PR on screen holds still while it is read; the others follow the list. One that left keeps its last copy.
+  // The commit each PR was looked at on: one pushed to since says so whenever it is back on screen, and waits for a look.
+  const [heads, setHeads] = useKept<Record<string, string>>(HEADS, NONE);
+  // The PR on screen holds still while it is read, and one looked at keeps the commit it was read on; the others follow
+  // the list. One that left keeps its last copy.
   const seen = useRef(new Map<string, Row>());
-  for (const r of rows) { const was = seen.current.get(r.key); if (!was || r.key !== s.at && (was.pr.headSha !== r.pr.headSha || was.pr.updatedAt !== r.pr.updatedAt)) seen.current.set(r.key, r); }
-  const [shown, setShown] = useState<Record<string, Row>>({});
-  const at = s.at; const row = at ? shown[at] ?? seen.current.get(at) ?? null : null;
+  for (const r of rows) { const was = seen.current.get(r.key); if (!was || r.key !== s.at && (was.pr.headSha !== r.pr.headSha ? !heads[r.key] : was.pr.updatedAt !== r.pr.updatedAt)) seen.current.set(r.key, r); }
+  const at = s.at; const row = at ? seen.current.get(at) ?? null : null;
   const newer = at ? all.get(at) : undefined;
-  const pushed = !!row && !!newer && newer.pr.headSha !== row.pr.headSha;
+  const pushed = !!row && !!newer && newer.pr.headSha !== (heads[row.key] ?? row.pr.headSha);
+  const look = (r: Row) => { seen.current.set(r.key, r); setHeads(h => ({ ...h, [r.key]: r.pr.headSha })); };
+  useEffect(() => { if (row && !heads[row.key]) look(row); }, [at, !row]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { setKept({ ...s, savedAt: Date.now() }); }, [s]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setS(x => synced(x, live, left)); }, [live, all]);
@@ -86,26 +94,30 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const ask = usePrRpc(prReviewRpc);
   // What the worker holds. `turns`: only the answer to the last thing done to a PR counts; `busy`: a write is on its way.
   const turns = useRef(new Map<string, number>()), busy = useRef(new Set<string>()), asks = useRef(new Map<string, { timer: ReturnType<typeof setTimeout>; tries: number }>()), ways = useRef(new Map<string, Promise<unknown>>());
-  // `went`: the words last sent off with a verdict, and the review the worker knew before it. `lost`: nobody answered yet whether they arrived.
-  const went = useRef(new Map<string, { words: string; before?: string }>()), lost = useRef(new Set<string>());
+  // `went`: the words last sent off with a verdict, and that hold's id. `open`: an Undo, or a verdict nobody answered, that isn't settled yet.
+  const went = useRef(new Map<string, { words: string; id: string }>()), open = useRef(new Map<string, Open>());
   const gone = useRef(false);
   const turn = (key: string) => { const n = (turns.current.get(key) ?? 0) + 1; turns.current.set(key, n); clearTimeout(asks.current.get(key)?.timer); asks.current.delete(key); return n; };
   const drop = (key: string) => { if (holds.current.delete(key) && !gone.current) setHeld([...holds.current.keys()]); };
   const hold = (key: string, h: Hold) => { holds.current.delete(key); holds.current.set(key, h); setHeld([...holds.current.keys()]); };
+  const later = (key: string, wait: number, tries: number, run: () => void) => {
+    if (gone.current && tries > ASKS_AFTER) return;
+    clearTimeout(asks.current.get(key)?.timer); asks.current.set(key, { tries, timer: setTimeout(run, wait) });
+  };
   const askLater = (key: string, wait: number, tries: number) => {
-    if (gone.current && tries > ASKS_AFTER) return; const n = turns.current.get(key);
-    clearTimeout(asks.current.get(key)?.timer);
-    asks.current.set(key, { tries, timer: setTimeout(() => {
+    const n = turns.current.get(key);
+    later(key, wait, tries, () => {
       drop(key);
       ask({ key }).then(v => { if (turns.current.get(key) === n) learn(key, v, tries); }, () => { if (turns.current.get(key) === n) askLater(key, askIn(tries), tries + 1); });
-    }, wait) });
+    });
   };
   /** The worker's word on a PR's review: still Undo's, on its way (asked again), gone out, or back with why. */
   const learn = (key: string, v: ReviewView, tries = 0) => {
-    client.setQueryData(reviewKey(key), v); lost.current.delete(key);
+    client.setQueryData(reviewKey(key), v);
     const h = v.held, w = went.current.get(key);
-    if (w && h && h.state !== "returned" && h.id !== w.before) forget(key, w.words);
-    if (h?.state === "held") { if (!gone.current) hold(key, { verdict: h.event, until: gestureNow() + h.left }); askLater(key, Math.max(h.left, 300), 0); }
+    // Its own id is the proof that the worker has these words; any other review there says nothing about them.
+    if (w && h && h.state !== "returned" && h.id === w.id) forget(key, w.words);
+    if (h?.state === "held") { if (!gone.current) hold(key, { id: h.id, verdict: h.event, until: gestureNow() + h.left }); askLater(key, Math.max(h.left, 300), 0); }
     else { drop(key); if (h?.state === "sending") askLater(key, askIn(tries), tries + 1); }
     if (!gone.current) setS(x => heard(x, key, h, v.summary));
     if (h?.state !== "sent" && h?.state !== "returned") return;
@@ -118,9 +130,9 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   useEffect(() => {
     gone.current = false;
     for (const k of s.order) {
-      const m = s.marks[k]; if (m?.kind !== "sending" && m?.kind !== "unknown") continue;
-      if (m.kind === "unknown") { lost.current.add(k); went.current.set(k, { words: m.words ?? "", before: m.before }); }
-      turn(k); askLater(k, 0, 0);
+      const m = s.marks[k];
+      if (m?.kind === "sending") { turn(k); askLater(k, 0, 0); }
+      if (m?.kind === "undoing" || m?.kind === "unknown") { turn(k); open.current.set(k, m); went.current.set(k, { words: m.words ?? "", id: m.id }); void settle(k); }
     }
     // Left: the last ones are still asked about, so the list behind shows them gone as soon as they are.
     return () => { gone.current = true; };
@@ -136,10 +148,10 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
       let k = at;
       for (let i = 0; i < 2 && k; i++) {
         k = nextTodo(s, k); const r = k && k !== at ? seen.current.get(k) : null; if (!r || stop) return;
-        // What waits on it, so its Approve needs no box when nothing does.
-        void client.prefetchQuery({ queryKey: reviewKey(r.key), queryFn: () => ask({ key: r.key }), staleTime: 30_000 });
         const p = r.pr; const queryKey = ["follow-up", "pr-detail", prKey(p), p.headSha, p.updatedAt];
         await client.prefetchQuery({ queryKey, queryFn: () => readDetail({ key: r.key, head: p.headSha }), staleTime: 5 * 60_000 });
+        // What waits on it, so its Approve needs no box when nothing does. After the detail: the worker knows only then what waits on GitHub.
+        if (stop) return; void client.prefetchQuery({ queryKey: reviewKey(r.key), queryFn: () => ask({ key: r.key }), staleTime: 30_000 });
         const d = client.getQueryData<PrDetail>(queryKey); if (!d || stop) return;
         const patchKey = (path: string) => ["follow-up", "pr-patch-all", r.key, p.headSha, path];
         const files = fileTree(d.files, undefined, "").flatMap(x => x.kind === "file" ? [x.file.path] : []).slice(0, PATCHES_PER_READ).filter(path => !client.getQueryData(patchKey(path)));
@@ -153,18 +165,32 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { review } = useReview({ key: at ?? "example/none#0", repo: row?.pr.repo ?? "", headSha: row?.pr.headSha ?? "" }, !!row);
-  const comments = review ? review.comments.length + review.onGithub : null;
+  // Not known until the worker read this PR from GitHub: comments started there would go with any verdict.
+  const comments = review && !review.unread ? review.comments.length + review.onGithub : null;
+  useEffect(() => {
+    if (!at || !row || !review?.unread || review.key !== at) return;
+    let on = true; const n = turns.current.get(at);
+    readDetail({ key: at, head: row.pr.headSha }).then(() => ask({ key: at })).then(v => { if (on && turns.current.get(at) === n) client.setQueryData(reviewKey(at), v); }, () => undefined);
+    return () => { on = false; };
+  }, [at, review?.unread, box === null]); // eslint-disable-line react-hooks/exhaustive-deps
   const words = at ? drafts[at] ?? review?.summary ?? "" : "";
   const setWords = (v: string) => { if (at) setDrafts(d => ({ ...d, [at]: v })); };
   const mark = at ? s.marks[at] : undefined;
-  const moved = useRef(-GUARD_MS), atNow = useRef(at); atNow.current = at;
+  const moved = useRef(-GUARD_MS), atNow = useRef(at), boxNow = useRef(box); atNow.current = at; boxNow.current = box;
   const root = useRef<View>(null);
-  /** Words typed and not sent are the PR's unsent review, on every device and on its own page too; never while they may have gone. */
-  const save = (key = at) => {
-    const summary = key ? draftOf(key) : undefined, was = key ? client.getQueryData<ReviewView>(reviewKey(key))?.summary : ""; if (!key || summary === undefined || summary === (was ?? "") || busy.current.has(key) || lost.current.has(key)) return;
-    const head = seen.current.get(key)?.pr.headSha;
-    void write({ key, op: "summary", summary, ...(head ? { head } : {}) }).then(out => client.setQueryData(reviewKey(key), out.review), () => undefined);
+  /**
+   * Words typed and not sent are the PR's unsent review, on every device and on its own page too; never while they may
+   * have gone. Once saved the copy here is dropped, so it never covers newer words from elsewhere; `keep`: the box is open on it.
+   */
+  const save = (key = at, keep = false) => {
+    const summary = key ? draftOf(key) : undefined; if (!key || summary === undefined || busy.current.has(key) || open.current.has(key)) return;
+    const saved = () => { if (!keep) setDrafts(d => { if (d[key] !== summary) return d; const n = { ...d }; delete n[key]; return n; }); };
+    if (summary === (client.getQueryData<ReviewView>(reviewKey(key))?.summary ?? "")) { saved(); return; }
+    const head = seen.current.get(key)?.pr.headSha, n = turns.current.get(key);
+    void write({ key, op: "summary", summary, ...(head ? { head } : {}) }).then(out => { if (turns.current.get(key) !== n) return; client.setQueryData(reviewKey(key), out.review); saved(); }, () => undefined);
   };
+  const typed = at ? drafts[at] : undefined;
+  useEffect(() => { if (!box || typed === undefined) return; const x = setTimeout(() => save(at, true), SAVE_MS); return () => clearTimeout(x); }, [typed, at, box === null]); // eslint-disable-line react-hooks/exhaustive-deps
   const saves = useRef(save); saves.current = save;
   useEffect(() => () => saves.current(), []);
   const move = (f: (x: ReviewSession) => ReviewSession, sent = false) => { if (!sent) save(); moved.current = gestureNow(); setBox(null); setList(false); setS(f); };
@@ -173,52 +199,71 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const submit = (verdict: Verdict) => {
     if (!row || !at || pushed || locked(mark)) return;
     if (why(verdict)) { setBox(verdict); return; }
-    const key = at, summary = words.trim(), head = row.pr.headSha, before = review?.held?.id, n = turn(key);
+    if (stands(verdict)) { pushToast("info", tr("prs.session.already")); return; }
+    const key = at, summary = words.trim(), head = row.pr.headSha, id = newOneShot(), n = turn(key);
     const mine = () => turns.current.get(key) === n;
-    hold(key, { verdict, until: gestureNow() + UNDO_MS }); busy.current.add(key); went.current.set(key, { words: summary, before });
+    hold(key, { id, verdict, until: gestureNow() + UNDO_MS }); busy.current.add(key); went.current.set(key, { words: summary, id });
     move(x => decide(x, verdict, summary), true);
-    const way = write({ key, head, op: "hold", event: verdict, summary }).then(out => { if (mine()) learn(key, out.review); },
+    onWay(key, write({ key, head, op: "hold", hold: id, event: verdict, summary }).then(out => { if (mine()) learn(key, out.review); },
       // The worker said no, or its answer was lost on the way: then it may hold the review all the same.
-      (e: unknown) => unsure(key, n, { kind: "unknown", verdict, words: summary, why: errorText(e), ...(before ? { before } : {}) }));
-    onWay(key, way);
+      (e: unknown) => { if (!mine()) return; open.current.set(key, { id, verdict, words: summary, why: errorText(e) }); return settle(key); }));
   };
   /** A write is on its way: nothing else is written for that PR until it is through, then what was typed meanwhile is saved. */
   const onWay = (key: string, way: Promise<unknown>) => {
     ways.current.set(key, way);
-    void way.finally(() => { if (ways.current.get(key) === way) { ways.current.delete(key); busy.current.delete(key); if (!holds.current.has(key)) save(key); } });
+    void way.finally(() => { if (ways.current.get(key) === way) { ways.current.delete(key); busy.current.delete(key); if (!holds.current.has(key)) save(key, atNow.current === key && !!boxNow.current); } });
   };
-  /** A write nobody answered: what the worker says now decides, and until it says anything no verdict can be given. */
-  const unsure = async (key: string, n: number, m: Mark) => {
-    const v = await ask({ key }).catch(() => null); if (turns.current.get(key) !== n) return v;
-    drop(key); if (!gone.current) { setS(x => settled(x, key, m)); if (!v && atNow.current === key) setBox(null); }
-    if (v) learn(key, v); else { lost.current.add(key); askLater(key, askIn(0), 1); }
-    return v;
+  /**
+   * Settles an Undo, or a verdict nobody answered. An Undo names its hold, so it can be sent again until it is answered,
+   * and its answer is the proof either way: that review never goes, or it went. Until then nobody can give a verdict.
+   */
+  const settle = async (key: string, tries = 0): Promise<void> => {
+    const m = open.current.get(key), n = turns.current.get(key); if (!m) return;
+    const mine = () => turns.current.get(key) === n, words = m.words ? { words: m.words } : {};
+    drop(key);
+    try {
+      if (m.why !== undefined) { const v = await ask({ key }); if (!mine()) return; if (v.held?.id === m.id) { open.current.delete(key); learn(key, v); return; } }
+      const { review: v, undone: never = true } = await write({ key, op: "undo", hold: m.id }); if (!mine()) return;
+      open.current.delete(key); client.setQueryData(reviewKey(key), v);
+      const h = v.held, ours = h?.id === m.id;
+      if (!never) {
+        if (!ours || h.state !== "returned") pushToast("info", tr("prs.session.tooLate", { ref: refText(seen.current.get(key)) }));
+        if (ours) learn(key, v); else if (!gone.current) setS(x => settled(x, key, { kind: "sent", verdict: m.verdict, ...words }));
+        return;
+      }
+      if (m.words) setDrafts(d => d[key] === undefined ? { ...d, [key]: m.words! } : d);
+      if (gone.current) return;
+      setS(x => m.why !== undefined ? settled(x, key, { kind: "failed", verdict: m.verdict, ...words, why: m.why }) : undone(x, key));
+      // Another window's verdict waits there: that one is left alone, and shown.
+      if (h?.state === "held" || h?.state === "sending") learn(key, v);
+      else if (m.why === undefined && m.words && atNow.current === key) setBox(m.verdict);
+    } catch {
+      if (!mine()) return;
+      if (!gone.current) { setS(x => settled(x, key, { kind: "unknown", verdict: m.verdict, ...words, id: m.id, ...(m.why !== undefined ? { why: m.why } : {}) })); if (atNow.current === key) setBox(null); }
+      later(key, askIn(tries), tries + 1, () => { if (mine()) void settle(key, tries + 1).then(() => { if (!open.current.has(key) && !holds.current.has(key)) save(key); }); });
+    }
   };
+  /** Approve on a commit the developer already approved, with nothing to add: it would only go a second time. A list read since may say it was dismissed. */
+  const stands = (verdict: Verdict) => verdict === "approve" && !words.trim() && !comments && review?.held?.state === "sent" && review.held.event === "approve"
+    && review.held.head === row?.pr.headSha && (!newer || newer.pr.yourReview?.state === "approved" || newer.pr.updatedAt <= review.held.at);
   /** A verdict's button or key: with words or comments waiting out of sight it shows them first, never sends them unseen. */
   const press = (verdict: Verdict) => {
     if (!row || pushed || locked(mark) || gestureNow() - moved.current < GUARD_MS) return;
-    if (!box && showsFirst(verdict, words, comments)) { setBox(verdict); return; }
+    if (!box && !stands(verdict) && showsFirst(verdict, words, comments)) { setBox(verdict); return; }
     submit(verdict);
   };
+  const undid = useRef(-GUARD_MS);
   const undo = (key = held[held.length - 1]) => {
-    const h = key ? holds.current.get(key) : null; if (!key || !h) return;
-    const m = s.marks[key], said = m && "words" in m && m.words || "", n = turn(key), before = ways.current.get(key);
-    drop(key); busy.current.add(key);
-    if (said) setDrafts(d => ({ ...d, [key]: said }));
-    move(x => undone(x, key));
-    if (said) setBox(h.verdict);
-    onWay(key, (async () => {
-      await before;
-      try { const out = await write({ key, op: "undo" }); if (turns.current.get(key) === n) client.setQueryData(reviewKey(key), out.review); }
-      catch (e) {
-        const v = await unsure(key, n, { kind: "unknown", verdict: h.verdict, words: said });
-        if (v?.held && v.held.state !== "returned" && turns.current.get(key) === n) pushToast("error", errorText(e));
-      }
-    })());
+    const h = key ? holds.current.get(key) : null; if (!key || !h || gestureNow() - undid.current < GUARD_MS) return;
+    undid.current = gestureNow();
+    const m = s.marks[key], said = m && "words" in m && m.words || ""; turn(key);
+    const back = { id: h.id, verdict: h.verdict, ...(said ? { words: said } : {}) };
+    open.current.set(key, back); busy.current.add(key);
+    move(x => undoing(x, key, back)); atNow.current = key; onWay(key, settle(key));
   };
   // One held, going or come back that this session doesn't know of: finished before the app was closed, or by an agent.
   useEffect(() => {
-    const h = review?.held; if (!at || !h || h.state === "sent" || s.marks[at] || busy.current.has(at) || review.key !== at) return;
+    const h = review?.held; if (!at || !h || h.state === "sent" || s.marks[at] || busy.current.has(at) || open.current.has(at) || review.key !== at) return;
     turn(at); learn(at, review);
   }, [at, review, s.marks]); // eslint-disable-line react-hooks/exhaustive-deps
   const skipped = s.order.filter(k => s.marks[k]?.kind === "skipped");
@@ -248,6 +293,8 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
       if (k === "close-box") { closeBox(); e.preventDefault(); e.stopPropagation(); return; }
       if (k === "box") { e.preventDefault(); e.stopPropagation(); (root.current as unknown as Dom | null)?.querySelector("textarea")?.focus({}); return; }
       if (typing) return;
+      // The keys window is read, not acted from: only its own key and Esc, which close it.
+      if (keys && k !== "keys" && k !== "leave") return;
       // Space reads on, wherever focus is: on a verdict's button after a click it would press it again for the next PR.
       const page = e.key === " " ? (e.shiftKey ? -1 : 1) : e.key === "PageDown" ? 1 : e.key === "PageUp" ? -1 : 0;
       if (page && !e.metaKey && !e.ctrlKey && !e.altKey && !(e.key === " " && el?.matches?.(":focus-visible") && el.getAttribute?.("role") === "button")) {
@@ -264,7 +311,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
       else if (k === "undo") undo(); else if (k === "keys") setKeys(v => !v);
       else if (k === "file") nextFile(1); else if (k === "file-back") nextFile(-1);
       else if (k === "enter") { if (failed.length || skipped.length) move(again); else onExit(); }
-      else if (k === "approve-words") setBox("approve");
+      else if (k === "approve-words") { if (row && !pushed && !locked(mark)) setBox("approve"); }
       else press(k);
     };
     web.addEventListener("keydown", hear, true);
@@ -304,9 +351,9 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     <IconButton theme={theme} compact={compact} icon="ArrowLeft" label={tr("prs.session.prev")} disabled={place <= 1 && !!at} onPress={() => move(back)} />
     {at && <Button theme={theme} compact={compact} kind="ghost" title={tr(mark && mark.kind !== "failed" ? "prs.session.next" : "prs.session.skip")} icon="ArrowRight" keyHint={compact ? undefined : "J"} onPress={() => move(forward)} />}
   </View>;
-  const words_ = box && row && <Words theme={theme} compact={compact} verdict={box} value={words} onChange={setWords} comments={comments ?? 0} why={why(box)} onSend={() => submit(box)} onClose={closeBox} />;
+  const words_ = box && row && <Words theme={theme} compact={compact} verdict={box} value={words} onChange={setWords} comments={comments} why={pushed ? tr("prs.session.newCommits") : why(box)} onSend={() => submit(box)} onClose={closeBox} />;
   const checks = row && <Checks c={c} compact={compact} p={newer && !pushed ? newer.pr : row.pr} openLink={openLink} />;
-  const status = row && <Status c={c} mark={mark} pushed={pushed} onShow={() => newer && setShown(x => ({ ...x, [newer.key]: newer }))} />;
+  const status = row && <Status c={c} mark={mark} pushed={pushed} onShow={() => newer && look(newer)} />;
   const end = !at && <End theme={theme} compact={compact} s={s} rows={seen.current} onGo={k => move(x => go(x, k))} onAgain={() => move(again)} onExit={onExit} openLink={openLink} />;
 
   if (compact) return <View ref={root} style={{ flex: 1, backgroundColor: c.surface0 }}>
@@ -379,16 +426,16 @@ function Checks({ c, compact, p, openLink }: { c: Colors; compact: boolean; p: I
 }
 const Size = ({ c, row }: { c: Colors; row: Row }) => <><Text style={{ color: c.statusSuccess }}>{`+${row.pr.additions}`}</Text>{" "}<Text style={{ color: c.statusDanger }}>{`−${row.pr.deletions}`}</Text></>;
 
-const tone = (c: Colors, m: Mark | undefined) => !m || m.kind === "skipped" || m.kind === "gone" ? c.foregroundMuted : m.kind === "unknown" ? c.statusWarning : m.kind === "failed" ? c.statusDanger : m.verdict === "approve" ? c.statusSuccess : m.verdict === "request_changes" ? c.statusWarning : c.foregroundMuted;
-const markIcon = (m: Mark) => m.kind === "skipped" ? "CornerDownRight" : m.kind === "gone" ? "GitMerge" : m.kind === "failed" ? "CircleAlert" : m.kind === "unknown" ? "CircleHelp" : ICON[m.verdict];
-const markWords = (m: Mark, tr: Tr) => m.kind === "skipped" ? tr("prs.session.skipped") : m.kind === "gone" ? m.why : m.kind === "failed" ? tr("prs.session.notSent") : m.kind === "unknown" ? tr("prs.session.unknown") : tr(`prs.session.done.${m.verdict}`);
+const tone = (c: Colors, m: Mark | undefined) => !m || m.kind === "skipped" || m.kind === "gone" || m.kind === "undoing" ? c.foregroundMuted : m.kind === "unknown" ? c.statusWarning : m.kind === "failed" ? c.statusDanger : m.verdict === "approve" ? c.statusSuccess : m.verdict === "request_changes" ? c.statusWarning : c.foregroundMuted;
+const markIcon = (m: Mark) => m.kind === "skipped" ? "CornerDownRight" : m.kind === "gone" ? "GitMerge" : m.kind === "failed" ? "CircleAlert" : m.kind === "undoing" ? "Undo2" : m.kind === "unknown" ? "CircleHelp" : ICON[m.verdict];
+const markWords = (m: Mark, tr: Tr) => m.kind === "skipped" ? tr("prs.session.skipped") : m.kind === "gone" ? m.why : m.kind === "failed" ? tr("prs.session.notSent") : m.kind === "undoing" ? tr("prs.session.undoing") : m.kind === "unknown" ? tr("prs.session.unknown") : tr(`prs.session.done.${m.verdict}`);
 
 /** What became of the PR on screen, beside its facts; nothing while it waits for a verdict. */
 function Status({ c, mark, pushed, onShow }: { c: Colors; mark: Mark | undefined; pushed: boolean; onShow: () => void }) {
   const tr = useText();
   return <>
     {mark && <View style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1 }}><Icon name={markIcon(mark)} size={12} color={tone(c, mark)} /><Text numberOfLines={2} style={{ flexShrink: 1, color: tone(c, mark), fontSize: 12, lineHeight: 16, fontWeight: "600" }}>{mark.kind === "failed" ? mark.why === NEW_COMMITS ? mark.why : tr("prs.session.notSentWhy", { why: mark.why }) : mark.kind === "unknown" ? tr("prs.session.unknownWhy") : markWords(mark, tr)}</Text></View>}
-    {pushed && <Pressable accessibilityRole="button" onPress={onShow}><Text style={{ color: c.statusWarning, fontSize: 12, fontWeight: "600" }}>{tr("prs.session.newCommits")}</Text></Pressable>}
+    {pushed && <Pressable accessibilityRole="button" accessibilityLabel={tr("prs.session.newCommits")} onPress={onShow}><Text style={{ color: c.statusWarning, fontSize: 12, fontWeight: "600" }}>{tr("prs.session.newCommits")}</Text></Pressable>}
   </>;
 }
 
@@ -451,14 +498,14 @@ function UndoPill({ theme, compact, hold, refText: ref_, onUndo }: { theme: Them
 }
 
 /** The words that go with the verdict, under its buttons and beside the code: the diff still scrolls while it is open. */
-function Words({ theme, compact, verdict, value, onChange, comments, why, onSend, onClose }: { theme: Theme; compact: boolean; verdict: Verdict; value: string; onChange: (v: string) => void; comments: number; why: string | null; onSend: () => void; onClose: () => void }) {
+function Words({ theme, compact, verdict, value, onChange, comments, why, onSend, onClose }: { theme: Theme; compact: boolean; verdict: Verdict; value: string; onChange: (v: string) => void; comments: number | null; why: string | null; onSend: () => void; onClose: () => void }) {
   const c = theme.colors; const tr = useText(); const ask = tr(`prs.session.ask.${verdict}`);
   return <SubmitScope enabled={!why} onSubmit={onSend} compact={compact} style={{ gap: 10, padding: compact ? 16 : 12, backgroundColor: c.surface0, borderColor: c.border,
     ...(compact ? { borderTopWidth: 1 } : { position: "absolute", top: BAR_H - 6, right: 20, width: 440, borderRadius: 10, zIndex: 20, ...floating(c) } as const) }}>
     <DictatedField theme={theme} compact={compact} multiline autoFocus value={value} onChangeText={onChange} placeholder={[ask]} accessibilityLabel={ask}
       style={{ minHeight: 96, borderWidth: 1, borderColor: c.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8, color: c.foreground, backgroundColor: c.surface0, fontSize: compact ? 16 : 14, lineHeight: 20, textAlignVertical: "top" }} />
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      <Text style={{ flex: 1, color: c.foregroundMuted, fontSize: 12 }}>{comments ? tr("prs.session.withComments", { count: comments }) : ""}</Text>
+      <Text style={{ flex: 1, color: c.foregroundMuted, fontSize: 12 }}>{comments === null ? tr("prs.session.notRead") : comments ? tr("prs.session.withComments", { count: comments }) : ""}</Text>
       <Button theme={theme} compact={compact} kind="ghost" title={tr("prs.session.close")} onPress={onClose} />
       <Button theme={theme} compact={compact} kind="primary" title={tr(`prs.session.verdict.${verdict}`)} shortcut disabled={!!why} onPress={onSend} />
     </View>
@@ -471,7 +518,7 @@ function End({ theme, compact, s, rows, onGo, onAgain, onExit, openLink }: { the
   const of = (f: (m: Mark) => boolean) => s.order.filter(k => s.marks[k] && f(s.marks[k]!));
   const groups: { name: string; m: Mark; keys: string[] }[] = [
     ...(["approve", "request_changes", "comment"] as Verdict[]).map(v => ({ name: tr(`prs.session.done.${v}`), m: { kind: "sent", verdict: v } as Mark, keys: of(m => (m.kind === "sent" || m.kind === "sending") && m.verdict === v) })),
-    { name: tr("prs.session.unknown"), m: { kind: "unknown" } as Mark, keys: of(m => m.kind === "unknown") },
+    { name: tr("prs.session.unknown"), m: { kind: "unknown" } as Mark, keys: of(m => m.kind === "unknown" || m.kind === "undoing") },
     { name: tr("prs.session.notSent"), m: { kind: "failed" } as Mark, keys: of(m => m.kind === "failed") },
     { name: tr("prs.session.skipped"), m: { kind: "skipped" } as Mark, keys: of(m => m.kind === "skipped") }, { name: tr("prs.session.leftList"), m: { kind: "gone", why: "" } as Mark, keys: of(m => m.kind === "gone") },
   ].filter(g => g.keys.length);

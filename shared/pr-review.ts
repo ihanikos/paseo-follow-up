@@ -105,6 +105,7 @@ export const reviewViewSchema = lazySchema(() => z.object({
   comments: z.array(reviewCommentSchema.extend({ found: z.boolean() })),
   /** Comments the developer started on github.com (their pending review there), sent along on Submit. */
   onGithub: z.number(),
+  /** GitHub wasn't read for this PR yet, so `onGithub` isn't known. */ unread: z.boolean().optional(),
   /** A review held for Undo, on its way, or what became of it. */ held: heldViewSchema.optional(),
 }));
 export type ReviewView = z.infer<typeof reviewViewSchema>;
@@ -123,6 +124,8 @@ export const reviewActSchema = lazySchema(() => z.object({
   event: z.enum(REVIEW_EVENTS).optional(), summary: z.string().max(SUMMARY_MAX).optional(),
   /** The head the caller shows (the pane's row): Approve and Request changes are pinned to it, and all of a hold. */
   head: z.string().max(200).optional(),
+  /** hold: the caller's own id for it. undo: the hold it takes back, whichever waits now; without it, the one that waits. */
+  hold: z.string().min(1).max(64).optional(),
 }));
 export type ReviewAct = z.infer<typeof reviewActSchema>;
 /** What a review change would do (the dry run of pr_review). For submit, `body` is exactly what GitHub gets. */
@@ -137,7 +140,8 @@ export const reviewPlanSchema = lazySchema(() => z.object({
 }));
 export type ReviewPlan = z.infer<typeof reviewPlanSchema>;
 /** `warning`: what didn't go though the rest did (GitLab: the comments published, the approval refused). */
-export const reviewResultSchema = lazySchema(() => z.object({ review: reviewViewSchema, sent: z.object({ event: z.enum(REVIEW_EVENTS), comments: z.number(), url: z.string().nullable(), warning: z.string().optional() }).optional() }));
+export const reviewResultSchema = lazySchema(() => z.object({ review: reviewViewSchema, sent: z.object({ event: z.enum(REVIEW_EVENTS), comments: z.number(), url: z.string().nullable(), warning: z.string().optional() }).optional(),
+  /** An undo that named its hold: true, that one never goes (also when it hasn't arrived yet); false, too late or it came back. */ undone: z.boolean().optional() }));
 export type ReviewResult = z.infer<typeof reviewResultSchema>;
 
 // ---------- quotes ----------
@@ -469,6 +473,7 @@ export type ReviewFacts = {
   comments: number; onGithub: number; summary: string;
   /** Any verdict only on the commit seen (a held review, sent while the developer already reads the next PR). */ exact?: boolean;
 };
+export const APPROVED_ALREADY = "You already approved this commit.";
 export const NEW_COMMITS = "Commits were pushed since you looked, so your review wasn't sent.";
 /** Why a review can't be sent like this, in plain words; null when it can. */
 export function reviewRefusal(f: ReviewFacts): string | null {
@@ -524,7 +529,7 @@ export function reviewForAgent(v: ReviewView) {
       ...(c.image ? { image: c.image.index, alt: c.image.alt, ...(c.image.box ? { box: c.image.box, area: areaWords(c.image.box) } : { area: "the whole image" }) } : {}),
       body: c.body.length > 1500 ? `${c.body.slice(0, 1500)}…` : c.body, by: c.by,
       ...(c.found ? {} : { gone: c.image ? `This image (${c.image.alt}) isn't in the description anymore; it still sends with its image.` : "This text isn't in the description anymore; it still sends with its quote." }) })),
-    summary: v.summary, onGithub: v.onGithub,
+    summary: v.summary, onGithub: v.onGithub, ...(v.unread ? { onGithubKnown: false } : {}),
     ...(v.held ? { held: { state: v.held.state, event: v.held.event, ...(v.held.state === "held" ? { undoLeftMs: v.held.left } : {}), ...(v.held.why ? { why: v.held.why } : {}), ...(v.held.url ? { url: v.held.url } : {}) } } : {}),
   };
 }
