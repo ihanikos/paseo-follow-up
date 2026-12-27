@@ -40,12 +40,14 @@ export const heldPlanSchema = lazySchema(() => z.object({
    * starts it by its id with the note taken in. spent: it ran, didn't start, or was never the developer's press.
    */
   state: z.enum(["held", "due", "approved", "spent"]),
+  /** Approved with a note and then confirmed: the note is in `instructions`, and the tool's reply told that it starts. */
+  noted: z.literal(true).optional(),
   /** What became of it, for the message to the Assistant. */
   outcome: z.string().optional(),
 }));
 export type HeldPlan = z.infer<typeof heldPlanSchema>;
 /** A plan as the dry run froze it, before it is on a card. */
-export type FrozenPlan = Omit<HeldPlan, "letter" | "state" | "outcome">;
+export type FrozenPlan = Omit<HeldPlan, "letter" | "state" | "outcome" | "noted">;
 
 /** A question's plans; one that can't be read is left out, so it never runs. */
 export const plansOf = (q: Pick<Question, "plans">): HeldPlan[] => (q.plans ?? []).flatMap(p => { const r = heldPlanSchema.safeParse(p); return r.success ? [r.data] : []; });
@@ -167,8 +169,9 @@ export const renewPlans = (q: Question) => keep(q, plansOf(q).map(p => ({ ...p, 
 export function pressedLine(q: Pick<Question, "plans">): string | null {
   const plans = plansOf(q);
   const approved = plans.filter(p => p.state === "approved");
-  if (approved.length) return `nothing started yet, because the developer added something. Read it first. If it still stands, it approves exactly ${approved.map(p => `plan ${p.id} (${what(p)})`).join(" and ")}: call start_workspace with confirm=true and that planId, and their note goes along. Don't ask again. If it says no, or asks for something else, don't start it.`;
-  return [...new Set(plans.flatMap(p => p.outcome ? [p.outcome] : []))].join(" ") || null;
+  const ended = [...new Set(plans.flatMap(p => p.outcome ? [p.outcome] : []))].join(" ");
+  if (approved.length) return `${ended ? `${ended} ${approved.length > 1 ? "The others" : "The other"}: ` : ""}nothing started yet, because the developer added something. Read it first. If it still stands, it approves exactly ${approved.map(p => `plan ${p.id} (${what(p)})`).join(" and ")}: call start_workspace with confirm=true and that planId, and their note goes along. Don't ask again. If it says no, or asks for something else, don't start it.`;
+  return ended || null;
 }
 
 // ---------- the run ----------
@@ -189,6 +192,13 @@ export type HeldPlansDeps = {
 };
 
 const PASEO_AWAY = "Paseo can't be reached, so nothing started yet. It starts when Paseo is back.";
+const NOT_READY = "Follow-up can't read its starts yet, so nothing started yet. It tries again by itself.";
+/** What a start is about, to tell whether a card offers the same work. */
+export type StartOf = { id: string; keys: readonly string[]; projectId: string | null; branch: string | null; title: string };
+/** Whether a plan is the work of that start: the same plan, one of its issues, or with no issue its project and name. */
+const sameWork = (p: HeldPlan, s: StartOf) => p.id === s.id || (p.view.keys.length || s.keys.length ? p.view.keys.some(k => s.keys.includes(k))
+  : p.input.projectId === s.projectId && ((!!s.branch && p.view.branch === s.branch) || p.view.title === s.title));
+const IN_CHAT = "Started in chat.";
 const line = (error: unknown) => (error instanceof Error ? error.message : String(error)).split("\n")[0]!.slice(0, 300);
 const sentence = (text: string) => /[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`;
 
@@ -204,11 +214,22 @@ export class HeldPlans {
   private now() { return this.d.now?.() ?? Date.now(); }
   private async question(id: string): Promise<Question | undefined> { return (await this.d.store.snapshot()).assistant?.questions.find(q => q.id === id); }
 
-  /** After the dispatcher settled what a restart cut off: what was due runs, and what finished is told. */
-  async open(): Promise<void> {
-    this.opened = true;
-    const due = ((await this.d.store.snapshot()).assistant?.questions ?? []).filter(isDue);
-    await Promise.all(due.map(q => this.run(q.id)));
+  /**
+   * After the dispatcher settled what a restart cut off (`ready`): what was due runs, and what finished is told. When
+   * it can't, every due card says so and it is tried again: a press never waits without a word.
+   */
+  async open(ready: () => Promise<void> = async () => undefined): Promise<void> {
+    try {
+      await ready();
+      this.opened = true;
+      const due = ((await this.d.store.snapshot()).assistant?.questions ?? []).filter(isDue);
+      await Promise.all(due.map(q => this.run(q.id)));
+    } catch (error) {
+      this.d.log?.(`pressed plans can't start: ${line(error)}`);
+      this.opened = false;
+      this.after("open", () => this.open(ready));
+      for (const q of (await this.d.store.snapshot().catch(() => null))?.assistant?.questions ?? []) if (isDue(q)) await this.say(q.id, NOT_READY).catch(() => undefined);
+    }
   }
   stop() { this.stopped = true; for (const t of this.timers.values()) clearTimeout(t); this.timers.clear(); }
   /** A dispatch moved: a due question may be finished. */
@@ -218,20 +239,26 @@ export class HeldPlans {
 
   /** Starts a question's due plans and, once each has started or failed, sends the answer. One run a question at a time. */
   run(id: string): Promise<void> {
-    if (!this.opened || this.stopped) return Promise.resolve();
+    if (this.stopped) return Promise.resolve();
+    if (!this.opened) return this.say(id, NOT_READY).catch(() => undefined);
     this.waiting.add(id);
     const going = this.running.get(id);
     if (going) { this.again.add(id); return going; }
     const run = (async () => {
       do { this.again.delete(id); await this.step(id); } while (this.again.has(id) && !this.stopped);
-    })().catch(error => { this.d.log?.(`a pressed plan (${id}): ${line(error)}`); this.later(id); }).finally(() => this.running.delete(id));
+    })().catch(async error => {
+      this.d.log?.(`a pressed plan (${id}): ${line(error)}`);
+      this.later(id);
+      await this.say(id, `Nothing is known to have started yet: ${sentence(line(error))} It tries again by itself.`).catch(() => undefined);
+    }).finally(() => this.running.delete(id));
     this.running.set(id, run);
     return run;
   }
-  private later(id: string) {
+  private later(id: string) { this.after(id, () => this.run(id)); }
+  private after(id: string, work: () => Promise<void>) {
     if (this.stopped) return;
     clearTimeout(this.timers.get(id));
-    const t = setTimeout(() => { this.timers.delete(id); void this.run(id); }, this.d.retryMs ?? 30_000);
+    const t = setTimeout(() => { this.timers.delete(id); void work(); }, this.d.retryMs ?? 30_000);
     t.unref?.();
     this.timers.set(id, t);
   }
@@ -298,12 +325,14 @@ export class HeldPlans {
         const said = e.started ? `started ${what(p)}${p.view.project ? ` in ${p.view.project}` : ""}. ${e.why ?? "Don't start it again."}` : `${what(p)} didn't start: ${e.why}${next ? ` The developer has a new card about it, ${next.id}.` : ""}`;
         return { ...p, state: "spent" as const, outcome: said };
       }));
-      q.answer.delivery = { ...q.answer.delivery, state: "queued", reason: null };
-      return next;
+      // One with a note was answered and told already: only what the Assistant can't know yet is a message of its own.
+      const noted = ended.some(e => e.p.noted), told = noted && ended.every(e => e.started && !e.why);
+      q.answer.delivery = { ...q.answer.delivery, ...(told ? {} : { state: "queued" as const }), ...(noted && !told ? { messageId: randomUUID() } : {}), reason: null };
+      return { next, told };
     });
     this.waiting.delete(id);
-    await this.d.send(id);
-    if (made) this.d.asked([made]);
+    if (made && !made.told) await this.d.send(id);
+    if (made?.next) this.d.asked([made.next]);
   }
   /** The same starts as new plans, as they would run now; null when one of them can't. */
   private async fresh(plans: HeldPlan[]): Promise<HeldPlan[] | null> {
@@ -311,40 +340,67 @@ export class HeldPlans {
     for (const p of plans) {
       const now = await this.d.dispatch.preview(inputOf(p), DEVELOPER).catch(() => null);
       if (!now || now.blockers.length) return null;
-      const { outcome: _was, ...rest } = p;
+      const { outcome: _was, noted: _noted, ...rest } = p;
       out.push({ ...rest, id: randomUUID(), letter: "A", state: "held", agent: now.agent ?? "", taken: now.taken ?? [] });
     }
     return startLabel(out).length <= 200 && startConsequence(out).length <= 600 ? out : null;
   }
 
   /**
-   * start_workspace's confirm for a plan that is on a card, or null when it is on none. Pressed with a note: it starts
-   * as the developer's, with the note. On an open card: the gate decides as for any start (`as` is the Assistant), and
-   * the card closes. Pressed or used: refused.
+   * start_workspace's confirm for a plan that is on a card, or null when it is on none. Approved with a note: it becomes
+   * due with the note in its first message, and runs and ends as a bare press does. On an open card: the gate decides as
+   * for any start (`as` is the Assistant). Pressed or used: refused. `waits`: approved, and not started yet.
    */
-  async confirm(planId: string, as: Actor): Promise<Started | null> {
+  async confirm(planId: string, as: Actor): Promise<Started | { waits: string } | null> {
     const q = ((await this.d.store.snapshot()).assistant?.questions ?? []).find(q => !q.closed && plansOf(q).some(p => p.id === planId));
     const p = q && plansOf(q).find(p => p.id === planId);
     if (!q || !p) return null;
-    if (p.state === "due") throw new Error(`The developer pressed ${q.id}, so this plan is starting already. Its answer tells you how it went.`);
-    if (p.state === "spent") throw new Error(`This plan was used: ${p.outcome ?? "it ran."}`);
-    const differs = await this.differs(p);
-    if (differs) throw new Error(`Nothing started, because this plan would do something else now. ${differs} Run the dry run again and put the new plan on a card.`);
-    const note = p.state === "approved" ? q.answer?.words?.trim() : null;
-    const out = await this.d.dispatch.dispatch({ ...inputOf(p), ...(note ? { instructions: `${p.instructions}\n\nThe developer added:\n${quote(note)}` } : {}) }, p.state === "approved" ? DEVELOPER : as);
-    if (p.origin !== undefined) await this.d.handoffs?.started({ dispatchId: p.id, title: p.view.title, origin: p.origin as HandoffOrigin }).catch(() => undefined);
+    if (p.state === "held") {
+      const differs = await this.differs(p);
+      if (differs) throw new Error(`Nothing started, because this plan would do something else now. ${differs} Run the dry run again and put the new plan on a card.`);
+      const out = await this.d.dispatch.dispatch(inputOf(p), as);
+      if (p.origin !== undefined) await this.d.handoffs?.started({ dispatchId: p.id, title: p.view.title, origin: p.origin as HandoffOrigin }).catch(() => undefined);
+      return out;
+    }
     await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => {
-      const now = w.questions.find(x => x.id === q.id);
-      if (now?.answer) keep(now, plansOf(now).map(x => x.id === planId && x.state === "approved" ? { ...x, state: "spent" as const, outcome: `started ${what(x)}.` } : x));
+      const now = w.questions.find(x => x.id === q.id), at = now && plansOf(now).find(x => x.id === planId);
+      if (!now || at?.state === "due") throw new Error(`The developer pressed ${q.id}, so this plan is starting already. Its answer tells you how it went.`);
+      if (at?.state !== "approved") throw new Error(`This plan was used: ${at?.outcome ?? "it ran."}`);
+      const note = now.answer?.words?.trim();
+      const said = note ? { instructions: `${at.instructions}\n\nThe developer added:\n${quote(note)}`, view: { ...at.view, brief: [at.view.brief, `And in the developer's words:\n${quote(note)}`].filter(Boolean).join("\n") } } : {};
+      keep(now, plansOf(now).map(x => x.id === planId ? { ...x, ...said, state: "due" as const, noted: true as const } : x));
     });
-    await this.startedInChat([planId], p.view.keys);
-    return out;
+    await this.run(q.id);
+    const after = await this.question(q.id), ended = after && plansOf(after).find(x => x.id === planId), record = await this.d.dispatch.record(planId);
+    if (ended?.state === "spent" && record?.state !== "created") throw new Error(`Nothing runs: ${ended.outcome}`);
+    return record ? { dispatchId: planId, record } : { waits: after?.answer?.delivery.reason ?? PASEO_AWAY };
   }
-  /** Started on the developer's word in chat: a card that offers only that has nothing left to ask. */
-  async startedInChat(ids: readonly string[], keys: readonly string[]): Promise<void> {
-    const over = (q: Question) => { const plans = plansOf(q); return isOpen(q) && plans.length > 0 && (plans.some(p => ids.includes(p.id)) || plans.every(p => p.view.keys.some(k => keys.includes(k)))); };
-    if (!(await this.d.store.snapshot()).assistant?.questions.some(over)) return;
-    await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => { for (const q of w.questions) if (over(q)) q.closed = { at: new Date(this.now()).toISOString(), reason: "Started in chat.", by: w.mainAgentId }; });
+
+  /** The open card that offers exactly this start, so the same dry run gives back its plan, never a second one. */
+  async onCard(plan: FrozenPlan): Promise<{ questionId: string; id: string } | null> {
+    for (const q of (await this.d.store.snapshot()).assistant?.questions ?? []) if (isOpen(q)) for (const p of plansOf(q)) if (sign([p]) === sign([{ ...plan, letter: p.letter, state: "held" }])) return { questionId: q.id, id: p.id };
+    return null;
+  }
+
+  /**
+   * a-press-runs-its-plan: every start the Assistant makes passes here before it is recorded (Dispatch's `claim`), in
+   * one write. A press for the same work that is on its way refuses it; an open card that offers nothing else is closed.
+   * Returns how to give the cards back when the start is refused after all.
+   */
+  async claim(start: StartOf): Promise<(() => Promise<void>) | null> {
+    if (!(await this.d.store.snapshot()).assistant?.questions.some(q => q.plans)) return null;
+    const at = new Date(this.now()).toISOString();
+    const closed = await this.d.store.mutateWorkspace(ASSISTANT_KEY, w => {
+      const pressed = w.questions.find(q => !q.closed && plansOf(q).some(p => p.state === "due" && p.id !== start.id && sameWork(p, start)));
+      if (pressed) throw new Error(`The developer pressed ${pressed.id}, so this work is starting already. Its answer tells you how it went.`);
+      return w.questions.flatMap(q => {
+        const plans = plansOf(q);
+        if (!isOpen(q) || !plans.length || !(plans.some(p => p.id === start.id) || plans.every(p => sameWork(p, start)))) return [];
+        q.closed = { at, reason: IN_CHAT, by: w.mainAgentId };
+        return [q.id];
+      });
+    });
+    return closed.length ? () => this.d.store.mutateWorkspace(ASSISTANT_KEY, w => { for (const q of w.questions) if (closed.includes(q.id) && q.closed?.reason === IN_CHAT && q.closed.at === at) q.closed = null; }) : null;
   }
 }
 

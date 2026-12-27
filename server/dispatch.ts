@@ -15,6 +15,7 @@ import {
   undoable, usesBody, validateAction, builtinAction,
   type ActionAgent, type DispatchPlan, type ExistingWorkspace, type SourceRoute, type DispatchAction, type DispatchFile, type DispatchRecord, type DispatchSource, type WhereProject,
 } from "../shared/dispatch";
+import type { StartOf } from "./held-plans";
 import type { LinearIssue } from "../shared/linear-issues";
 import { issueId } from "../shared/linear-queue";
 import { resolveAgentPick, type Catalog } from "../shared/agent-settings";
@@ -94,6 +95,11 @@ export type DispatchDeps = {
    * the Assistant's handoff, which the developer's own request covers).
    */
   gate?(actor: Actor, key: string | readonly string[] | null, actionId?: string | null): Promise<string | null>;
+  /**
+   * Right before a start is recorded, for every caller: throws when this work is starting already; else what the start
+   * settles is settled in one write (server/held-plans.ts). Returns how to give it back when nothing was recorded.
+   */
+  claim?(actor: Actor, start: StartOf): Promise<(() => Promise<void>) | null>;
   /** After the agent starts: link the source, set the goal. Best effort. */
   afterCreate?(record: DispatchRecord, source: DispatchSource, action: DispatchAction): Promise<void>;
   /** Pasted images on disk (server/image-store.ts). Absent (tests): images are refused. */
@@ -301,7 +307,9 @@ export class DispatchService {
     const action = effectiveActions(file.actions).find(a => a.id === plan.action!.id)!;
     const id = input.id ?? randomUUID();
     if (input.images?.length && !this.d.images) throw new Error("This host can't keep pasted images.");
-    const images = input.images?.length ? await this.d.images!.save(input.images) : [];
+    const giveBack = await this.d.claim?.(actor, { id, keys: [...plan.source.kind === "linear" && plan.source.key ? [plan.source.key] : [], ...plan.also ?? []], projectId: plan.where.projectId, branch: plan.branch, title: plan.title });
+    const refused = async (error: unknown) => { await giveBack?.().catch(() => undefined); throw error; };
+    const images = input.images?.length ? await this.d.images!.save(input.images).catch(refused) : [];
     const record: DispatchRecord = dispatchRecordSchema.parse({
       id, at: this.iso(), by: actorBy(actor), source: { kind: plan.source.kind, key: plan.source.key, title: clipText(plan.source.title, 500), url: plan.source.url }, ...(plan.also ? { also: plan.also } : {}),
       actionId: action.id, actionName: action.name, projectId: plan.where.projectId!, projectName: plan.where.projectName!, workspace: plan.workspace,
@@ -321,7 +329,7 @@ export class DispatchService {
       // One still on its way is never dropped: what waits on it would read "no record" as "never started".
       for (const key of Object.keys(f.records)) if (!keep.has(key) && !DISPATCH_PENDING.includes(f.records[key]!.state)) { dropped.push(...f.records[key]!.images ?? []); delete f.records[key]; }
       return true;
-    }).catch(async error => { await this.d.images?.remove(images); throw error; });
+    }).catch(async error => { await this.d.images?.remove(images); return refused(error); });
     if (dropped.length) await this.d.images?.remove(dropped);
     if (!first) return { dispatchId: id, record: (await this.record(id))!, plan };
     this.d.onChange?.();
@@ -448,7 +456,8 @@ export class DispatchService {
    */
   async start(): Promise<void> {
     await this.d.store.mutate(f => {
-      for (const r of Object.values(f.records)) if (r.state === "creating" || r.state === "starting") {
+      // One this worker is running itself was not cut off: a start that couldn't be read is read again later.
+      for (const r of Object.values(f.records)) if ((r.state === "creating" || r.state === "starting") && !this.running.has(r.id)) {
         f.records[r.id] = { ...r, state: "failed", error: "Follow-up restarted while this was starting.", leftBehind: r.workspaceId ? "Check Paseo's sidebar: the workspace may be there without its agent." : "Check Paseo's sidebar before starting it again.", prompt: null, images: [] };
       }
     });
