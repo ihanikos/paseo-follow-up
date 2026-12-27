@@ -32,10 +32,12 @@ const atOf = (e: El | null | undefined): At | null => {
 };
 
 export function useLinePress(root: { current: unknown }, on: LineWriting | null, o: { /** A file's patch as drawn. */ lines: (path: string) => readonly PatchLine[] | undefined; /** The part of the screen code is read in. */ screen: () => Rect;
-  scroll: (by: number) => void; /** ↑ and ↓ are this page's to walk with. */ walks: boolean; compact: boolean; accent: string; tint: string }): { clear: () => void } {
+  scroll: (by: number) => void; /** ↑ and ↓ are this page's to walk with. */ walks: boolean; compact: boolean; accent: string; tint: string }): { /** `away`: the reader went to another place. */ clear: (away?: boolean) => void } {
   const now = useRef({ on, o }); now.current = { on, o };
   /** Chosen and not written on yet: from where, to where. */
   const cur = useRef<{ from: At; to: At; p: Picked } | null>(null);
+  /** Where the last box opened: the arrows go on from there. */
+  const seat = useRef<At | null>(null);
   const pick = (a: At, b: At): Picked | null => { const lines = now.current.o.lines(a.path); return lines ? pickLines(a.path, lines, a.side === "both" ? sideOf(lines, a.i, b.i) : a.side, a.i, b.i) : null; };
   const paint = () => {
     const el = root.current as El | null; if (!WEB || !el) return;
@@ -46,15 +48,15 @@ export function useLinePress(root: { current: unknown }, on: LineWriting | null,
       if (at.path === p.path && (at.side === "both" || at.side === p.side) && n != null && n >= (p.from ?? p.line) && n <= p.line) x.setAttribute("data-on", "");
     }
   };
-  const set = (from: At, to = from) => { const p = pick(from, to); if (p) { cur.current = { from, to, p }; paint(); } return p; };
-  const clear = () => { if (cur.current) { cur.current = null; paint(); } };
+  const set = (from: At, to = from) => { const p = pick(from, to); if (p) { seat.current = to; cur.current = { from, to, p }; paint(); } return p; };
+  const clear = (away = false) => { if (away) seat.current = null; if (cur.current) { cur.current = null; paint(); } };
   useLayoutEffect(paint);
   const { accent, tint } = o;
   useEffect(() => {
     if (!WEB || !on) return;
     let st = page.document.getElementById("follow-up-lines"); if (!st) { const s = page.document.createElement("style"); s.id = "follow-up-lines"; page.document.head.appendChild(s); st = s; }
     st.textContent = `[data-ln][data-on]{box-shadow:inset 3px 0 ${accent};background-image:linear-gradient(${tint},${tint})!important}[data-write] [data-no]{cursor:pointer;position:relative}`
-      + `@media(hover:hover){[data-write] [data-ln]:hover>[data-no]::before{content:"+";position:absolute;left:5px;width:16px;text-align:center;border-radius:4px;background:${accent};color:#fff}}@media(hover:none){[data-write] [data-ln]{user-select:none;-webkit-touch-callout:none}}`;
+      + `@media(hover:hover){[data-write] [data-ln]:hover>[data-no]::before{content:"+";position:absolute;right:3px;width:16px;text-align:center;border-radius:4px;background:${accent};color:#fff}}@media(hover:none){[data-write] [data-ln]{user-select:none;-webkit-touch-callout:none}}`;
   }, [!on, accent, tint]);
   useEffect(() => {
     const el = root.current as (El & Page) | null; if (!WEB || !on || !el) return;
@@ -77,7 +79,7 @@ export function useLinePress(root: { current: unknown }, on: LineWriting | null,
       const at = atOf(e.target); if (!at || e.button || now.current.o.compact || !near(e, 4)) return;
       // Text was selected by a drag or a double press: that is reading, not writing.
       if (e.detail > 1 || page.getSelection()?.isCollapsed === false) return;
-      go(pick(at, at));
+      const p = pick(at, at); if (p) seat.current = at; go(p);
     };
     const stop = () => { clearTimeout(held); if (drag) { drag = null; clear(); } };
     el.addEventListener("pointerdown", down); page.addEventListener("pointermove", move); page.addEventListener("pointerup", up); page.addEventListener("pointercancel", stop);
@@ -97,9 +99,9 @@ export function useLinePress(root: { current: unknown }, on: LineWriting | null,
       return out;
     };
     const walk = (e: Ev): boolean => {
-      const step = e.key === "ArrowDown" ? 1 : -1, all = stops(), { top, bottom } = now.current.o.screen(), was = cur.current;
+      const step = e.key === "ArrowDown" ? 1 : -1, all = stops(), { top, bottom } = now.current.o.screen(), was = cur.current, sat = was?.to ?? seat.current;
       const thread = page.document.activeElement?.closest('[id^="follow-up-line-"]') ?? null, t = thread?.getBoundingClientRect();
-      let i = was ? all.findIndex(x => x.at.path === was.to.path && x.at.i === was.to.i) : -1;
+      let i = sat && !thread ? all.findIndex(x => x.at.path === sat.path && x.at.i === sat.i && (!!was || x.r.top >= top && x.r.bottom <= bottom)) : -1;
       if (i >= 0) i += step;
       else if (step > 0) i = all.findIndex(x => x.r.top >= (t ? t.bottom - 1 : top));
       else for (let k = all.length - 1; k >= 0 && i < 0; k--) if (all[k]!.r.bottom <= (t ? t.top + 1 : bottom)) i = k;

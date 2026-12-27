@@ -63,8 +63,10 @@ async function shots({ shoot }) {
     });
     // Writing on the code, by hand and by keyboard, with a picture at every step; what became of it is printed.
     await add(`code-${size}-${theme}`, vp, theme, async page => {
-      await start(page, vp); await goTo(page, "One invoice"); await vis(page.getByRole("button", { name: /^Go to src\/billing\/types\.ts/ })).click(); await page.waitForTimeout(1500);
+      await start(page, vp); await goTo(page, "One invoice");
       const step = async name => { await page.waitForTimeout(500); await page.screenshot({ path: join(out, `code-${size}-${theme}-${name}.png`) }); };
+      await page.getByTestId("follow-up-pr-last-time").filter({ visible: true }).first().scrollIntoViewIfNeeded(); await step("0-last-time");
+      await vis(page.getByRole("button", { name: /^Go to src\/billing\/types\.ts/ })).click(); await page.waitForTimeout(1500);
       const line = text => vis(page.locator('[data-path="src/billing/types.ts"] [data-ln^="new"]').filter({ hasText: text })), box = page.getByTestId("follow-up-line-box");
       const say = async what => console.log(`[code] ${what}: ${JSON.stringify(await page.evaluate(() => ({ boxes: document.querySelectorAll('[data-testid="follow-up-line-box"]').length, on: document.querySelectorAll("[data-ln][data-on]").length, notes: document.querySelectorAll('[id^="follow-up-line-note:"]').length, typing: document.activeElement?.tagName, session: document.querySelector('[data-testid="follow-up-review-session"] [aria-current="true"]')?.getAttribute("aria-label") })))}`);
       const from = await line("private readonly max").locator("[data-no]").boundingBox(), to = await line("BillingTypes7").locator("[data-no]").boundingBox();
@@ -75,9 +77,18 @@ async function shots({ shoot }) {
       await line("return false; // the caller").click(); await box.waitFor(); await page.keyboard.type("half a thought"); await line("this.pending.set").click(); await say("a stray press"); await page.keyboard.press("Escape"); await page.waitForTimeout(300); await say("Esc");
       await line("return false; // the caller").click(); await page.waitForTimeout(400); console.log(`[code] again there: ${await box.locator("textarea").inputValue()}`); await page.keyboard.press("Control+Enter"); await box.waitFor({ state: "detached" });
       for (const k of ["ArrowDown", "ArrowDown", "Shift+ArrowDown", "Shift+ArrowDown"]) await page.keyboard.press(k); await say("arrows"); await step("3-keyboard");
-      await page.keyboard.press("Escape"); await say("Esc"); for (const k of ["Shift+N", "Enter"]) { await page.keyboard.press(k); await page.waitForTimeout(700); } await say("Shift+N, Enter"); await page.keyboard.press("Escape"); await page.waitForTimeout(300);
+      await page.keyboard.press("Escape"); await say("Esc"); for (const k of ["n", "Enter"]) { await page.keyboard.press(k); await page.waitForTimeout(700); } await say("n, Enter"); await page.keyboard.press("Escape"); await page.waitForTimeout(300);
       await vis(page.getByRole("button", { name: /^Go to src\/billing\/totals\.ts/ })).click(); await page.waitForTimeout(1200); await page.keyboard.press("n"); await page.waitForTimeout(700); await page.keyboard.press("n"); await page.waitForTimeout(700); await page.keyboard.press("Enter"); await page.waitForTimeout(400); await page.keyboard.type("Then a test with two currencies too?"); await page.keyboard.press("Control+Enter"); await page.waitForTimeout(1200); await say("replied"); await step("4-waits");
       await key(page, "r"); await page.getByTestId("follow-up-review-together").waitFor(); await page.keyboard.type("Two things about the limits."); page.keepFocus = true;
+    });
+    // A push while a comment waits: the review comes back, the comment goes along with its line, and then it can be sent.
+    await add(`code-pushed-${size}-${theme}`, vp, theme, async page => {
+      await start(page, vp); await goTo(page, "Limit login"); const line = page.locator('[data-testid="follow-up-review-now"] [data-ln^="new"]').filter({ hasText: /\w{4}/ });
+      await line.nth(2).click(); await page.getByTestId("follow-up-line-box").waitFor(); await page.keyboard.type("Who clears this map?"); await page.keyboard.press("Control+Enter"); await vis(page.locator('[id^="follow-up-line-note:"]')).waitFor();
+      await key(page, "r"); await page.keyboard.type(words); await page.waitForTimeout(200); PUSHED.add(6131); await page.keyboard.press("Control+Enter");
+      await vis(page.getByText("Not sent", { exact: true })).waitFor({ timeout: 30_000 }); await goTo(page, "Limit login"); const show = page.getByRole("button", { name: /^New commits came in/ }).filter({ visible: true }); if (await show.count()) await show.first().click();
+      await ready(page); await vis(page.locator('[id^="follow-up-line-note:"]')).waitFor({ timeout: 20_000 }); await page.waitForTimeout(1500); await key(page, "r"); await page.waitForTimeout(800); PUSHED.delete(6131); page.keepFocus = true;
+      console.log(`[code] pushed: ${JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('[id^="follow-up-line-note:"],[data-testid="follow-up-review-together"]')].map(x => x.innerText.replace(/\s+/g, " "))))}`);
     });
     await add(`threads-more-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); await vis(page.getByRole("button", { name: /^Go to web\/invoices\/list/ })).click(); await page.waitForTimeout(1500); });
     await add(`checks-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Email a link"); });
@@ -97,15 +108,15 @@ async function shots({ shoot }) {
     const tap = async (page, name) => { await vis(page.getByRole("button", { name })).click(); await page.waitForTimeout(700); };
     await add(`phone-start-${theme}`, PHONE, theme, page => start(page, PHONE));
     await add(`phone-undo-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Approve"); await ready(page); });
-    await add(`phone-threads-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, /show the list/); await goTo(page, "One invoice"); await page.mouse.move(195, 500);
+    await add(`phone-threads-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, /\d+ of \d+ done$/); await goTo(page, "One invoice"); await page.mouse.move(195, 500);
       // A file is drawn once it is near: scrolled down until its thread is there.
       for (let i = 0; i < 40 && !await page.getByText(/Adding floats/).filter({ visible: true }).count(); i++) { await page.mouse.wheel(0, 300); await page.waitForTimeout(150); }
       await vis(page.getByText(/Adding floats/)).scrollIntoViewIfNeeded(); await page.waitForTimeout(1500); });
-    await add(`phone-code-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, /show the list/); await goTo(page, "Limit login"); await page.mouse.move(195, 500);
+    await add(`phone-code-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, /\d+ of \d+ done$/); await goTo(page, "Limit login"); await page.mouse.move(195, 500);
       const line = page.locator('[data-ln]:has-text("+")').filter({ visible: true }); for (let i = 0; i < 20 && !await line.count(); i++) { await page.mouse.wheel(0, 300); await page.waitForTimeout(150); }
       const at = await line.nth(3).boundingBox(); await page.mouse.move(at.x + 120, at.y + 8); await page.mouse.down(); await page.waitForTimeout(600); await page.mouse.up(); await page.waitForTimeout(900);
       await vis(page.getByRole("button", { name: "One line more" })).click(); await page.waitForTimeout(500); await page.keyboard.type("Who clears this map?"); await page.waitForTimeout(600); page.keepFocus = true; });
-    await add(`phone-list-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Approve"); await tap(page, "Skip"); await tap(page, /show the list/); });
+    await add(`phone-list-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Approve"); await tap(page, "Skip"); await tap(page, /\d+ of \d+ done$/); });
     await add(`phone-writing-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Request changes"); await page.keyboard.type(words); });
   }
 

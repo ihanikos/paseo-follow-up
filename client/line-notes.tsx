@@ -39,6 +39,8 @@ const EMPTY: Draft = { words: "", code: null };
 const WEB = Platform.OS === "web";
 const draftKey = (k: string, b: Box) => b.id ? `pr-review:edit-line:${b.id}` : `pr-review:${k}:line:${b.line.path}|${b.line.side}|${b.line.line}`;
 const typedIn = (k: string, b: Box | null) => { const d = b && readKept<Draft | null>(draftKey(k, b), null); return !!d && (!!d.words.trim() || d.code !== null); };
+type Key = { key: string; metaKey: boolean; ctrlKey: boolean; preventDefault(): void };
+type Keys = { addEventListener(t: "keydown", f: (e: Key) => void): void; removeEventListener(t: "keydown", f: (e: Key) => void): void };
 type Dom = { getBoundingClientRect(): { top: number; bottom: number }; scrollIntoView(o: object): void };
 const web = globalThis as unknown as { document: { querySelectorAll(q: string): ArrayLike<Dom> }; visualViewport?: { addEventListener(t: "resize", f: () => void): void; removeEventListener(t: "resize", f: () => void): void } };
 
@@ -206,6 +208,13 @@ function LineBox({ ctx, k, box, act, note, lost, onClose, grow }: { ctx: DetailC
   // Only the code as it is now can be replaced, and only where all of it was kept.
   const may = l.side === "new" && !lost && l.code.every(x => x.length < 2000), flip = () => { if (may) setD({ ...d, code: d.code === null ? was : null }); };
   const at = useRef<View>(null), [covered, setCovered] = useState(!WEB);
+  // Heard on the page's own element: a text field keeps its keys from the views around it.
+  const flipNow = useRef(flip); flipNow.current = flip;
+  useEffect(() => {
+    const me = at.current as unknown as Keys | null; if (!WEB || !me) return;
+    const hear = (e: Key) => { if (e.key.toLowerCase() === "g" && (isMac() ? e.metaKey : e.ctrlKey)) { e.preventDefault(); flipNow.current(); } };
+    me.addEventListener("keydown", hear); return () => me.removeEventListener("keydown", hear);
+  }, []);
   // Opened near the screen's end it comes up whole. A phone's sheet covers the page: its lines go up over it, and are repeated in it only when it or the keyboard still hides them.
   useEffect(() => {
     if (!WEB) return;
@@ -231,8 +240,7 @@ function LineBox({ ctx, k, box, act, note, lost, onClose, grow }: { ctx: DetailC
   const foot = <Foot ctx={ctx} title={tr(box.id ? "prs.lines.save" : "prs.lines.add")} off={off} busy={busy} onCancel={cancel} onGo={go} />;
   const scope = (inner: ReactNode) => <SubmitScope enabled={!off && !busy} onSubmit={go} compact={compact} style={{ gap: 8 }}>{inner}</SubmitScope>;
   if (compact) return <DialogFrame compact pinOnPhone footer={<View style={{ padding: 16, paddingTop: 8 }}>{foot}</View>} scope={scope} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8 }}>{body}</DialogFrame>;
-  return <View testID="follow-up-line-box" {...(WEB ? { onKeyDown: (e: { key: string; metaKey: boolean; ctrlKey: boolean; preventDefault(): void }) => { if (e.key.toLowerCase() === "g" && (isMac() ? e.metaKey : e.ctrlKey)) { e.preventDefault(); flip(); } } } : {}) as object}
-    style={{ padding: 12, borderWidth: 1, borderColor: c.accent, borderRadius: 8, backgroundColor: c.surface0 }}>{scope(<>{body}{foot}</>)}</View>;
+  return <View testID="follow-up-line-box" style={{ padding: 12, borderWidth: 1, borderColor: c.accent, borderRadius: 8, backgroundColor: c.surface0 }}>{scope(<>{body}{foot}</>)}</View>;
 }
 
 /** What the developer wrote on this PR's code before: which got an answer, and whether its lines are still the same. */

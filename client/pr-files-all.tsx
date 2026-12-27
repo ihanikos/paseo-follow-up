@@ -298,7 +298,7 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
   };
   useThreadSteps(() => dom(root.current)?.closest('[data-testid="follow-up-prs-page"]') ?? scroller.current, by => {
     const all = spots(), on = goal.current?.id ?? threadOn(), to = stepThread(all, on, band.current.from + room.held + HEAD_H, by); if (!to) return;
-    goal.current = to; lines.clear(); const f = files.find(x => x.path === to.path)!; if (shut(f)) setFold(to.path, false); redraw();
+    goal.current = to; lines.clear(true); const f = files.find(x => x.path === to.path)!; if (shut(f)) setFold(to.path, false); redraw();
   }, () => { goal.current = null; });
   // What was asked for elsewhere on the page (a verdict's list, "What you wrote last time") is gone to the same way.
   const asked = useAsked(s.key), found = asked && threads.find(t => t.id === asked.id), there = found && files.find(f => f.path === found.path);
