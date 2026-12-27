@@ -161,7 +161,7 @@ test("agent parity: the row's read, Keep and Drop, and the setting are tools; Ke
   assert.ok(PLANNED_TOOLS.includes("keep_or_drop_task" as never));
   assert.ok(PLANNED_TOOLS.includes("set_question_mode" as never), "the setting's tool is planned");
   assert.deepEqual((PARITY["follow.answer-still-needed"] as { tools: string[] }).tools, ["keep_or_drop_task"]);
-  assert.deepEqual((PARITY["follow.still-needed"] as { tools: string[] }).tools, ["still_needed"]);
+  assert.equal(PARITY["follow.still-needed"], undefined, "an agent-only read: no button calls it, the row carries its list");
   for (const name of ["still_needed", "keep_or_drop_task"]) {
     assert.ok(actionTools.some((t: unknown[]) => t[0] === name), `${name} is an action`);
     assert.equal(TOOL_PRESENTATION[name as keyof typeof TOOL_PRESENTATION], "routine");
