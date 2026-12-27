@@ -161,6 +161,16 @@ export const claudeDirFor = login => () => login ?? process.env.CLAUDE_CONFIG_DI
 export const PROVIDER_REFRESH_MS = 30_000;
 
 /**
+ * A real agent's system prompt in a check: what Paseo opens it with, plus the check's own note at the end. Follow-up's
+ * session text travels in that prompt (server/session-prompt.ts) and its hook then leaves it out, so a check that
+ * writes a prompt of its own drives an agent that was never told how to use Follow-up.
+ */
+export function promptWithNote(systemPrompt, note) {
+  const preset = systemPrompt && typeof systemPrompt === "object" ? systemPrompt : { type: "preset", preset: "claude_code", ...(typeof systemPrompt === "string" && systemPrompt ? { append: systemPrompt } : {}) };
+  return { ...preset, append: [preset.append, note].filter(Boolean).join("\n\n") };
+}
+
+/**
  * The agent's Paseo MCP refused, named (`a-protocol-mismatch-fails-fast`). 2026-11-27 (#358's Wait run): the pinned
  * claude CLI (2.1.300) asked the harness Paseo (0.15.4) for MCP protocol 2026-07-28, the daemon logged "Agent MCP
  * transport error" (the MCP SDK's "Bad Request: Unsupported protocol version: 2026-07-28 (supported versions:

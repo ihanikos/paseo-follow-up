@@ -315,6 +315,12 @@ helper ([resources.md](resources.md)).
   and `check-wait-for-checks` print it as their SKIP, and `--live` makes it a FAIL); an `ANTHROPIC_API_KEY` (CI's
   secret) needs no login dir. Transcripts move from the login's `projects/` into the run's evidence.
   `tests/harness-agents.test.ts` fails on a script that reads a live dir.
+- **A real agent keeps Follow-up's session text** (`a-real-agent-check-keeps-the-session-text`). Follow-up's text for a
+  session travels in the system prompt Paseo opens it with, and the hook leaves out what went there. A check adds its own
+  note with `promptWithNote` (`scripts/harness-agents.mjs`), never a prompt of its own: `check-wait-for-checks` and
+  `check-wait` replaced it, so their agent was never told about `wait_for_checks` and polled GitHub first in every run.
+  `check-wait-for-checks` also asserts the agent was told. `tests/harness-agents.test.ts` fails on a script that writes a
+  prompt by hand.
 - **The harness's Claude login lasts a year** (`a-harness-login-lasts`, invariant 983). `harness-claude-login.sh` keeps a
   `claude setup-token` token in `~/paseo-harness/logins/claude/setup-token` (mode 600, never a link). `harnessEnv` with
   `real: ["claude"]` puts a small `claude` first on the run's PATH; it reads the token only for an agent whose

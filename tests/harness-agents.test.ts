@@ -7,7 +7,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 const agents = await import(resolve("scripts/harness-agents.mjs"));
-const { harnessLogin, NoHarnessLogin, claudeLoginOrExit, timelineReader, agentMcpMismatch, agentMcpGuard, AgentMcpMismatch } = agents;
+const { harnessLogin, NoHarnessLogin, claudeLoginOrExit, timelineReader, agentMcpMismatch, agentMcpGuard, AgentMcpMismatch, promptWithNote } = agents;
 
 const scratch = (t: { after: (fn: () => void) => void }) => { const dir = fileTempDir("harness-agents-"); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; };
 
@@ -223,4 +223,23 @@ test("check-wait keeps agent evidence on failure and names a refused login", asy
   const source = await readFile("scripts/check-wait.mjs", "utf8");
   assert.match(source, /keepAgentEvidence\(root,/);
   assert.match(source, /agentAuthFailure\(/);
+});
+
+test("a-real-agent-check-keeps-the-session-text: Follow-up's part of the system prompt stays, the check's note comes last", () => {
+  const given = { type: "preset", preset: "claude_code", append: "Follow-up's text", excludeDynamicSections: true };
+  assert.deepEqual(promptWithNote(given, "A note."), { ...given, append: "Follow-up's text\n\nA note." });
+  assert.deepEqual(promptWithNote("Follow-up's text", "A note."), { type: "preset", preset: "claude_code", append: "Follow-up's text\n\nA note." });
+  assert.deepEqual(promptWithNote(undefined, "A note."), { type: "preset", preset: "claude_code", append: "A note." });
+});
+
+test("a-real-agent-check-keeps-the-session-text: no script writes an agent's system prompt by hand", async () => {
+  const offenders: string[] = []; let users = 0;
+  for (const name of (await readdir("scripts")).filter(n => /\.(mjs|ts)$/.test(n) && n !== "harness-agents.mjs")) {
+    const text = await readFile(join("scripts", name), "utf8");
+    if (/preset:\s*["']claude_code["']/.test(text)) offenders.push(name);
+    const set = [...text.matchAll(/systemPrompt: ([^\n]{0,60})/g)].map(m => m[1]!);
+    if (/queryFactory\(input\)/.test(text) && /\.\.\.input\.options,[\s\S]{0,600}?systemPrompt:/.test(text)) { users++; if (!set.some(v => v.startsWith("promptWithNote(input.options.systemPrompt, "))) offenders.push(`${name}: a prompt without Follow-up's text`); }
+  }
+  assert.deepEqual(offenders, []);
+  assert.ok(users >= 5, `the guard sees the real-agent checks (${users})`);
 });
