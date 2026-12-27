@@ -4,7 +4,7 @@ import { agentActor } from "../shared/actor";
 import { startApproval } from "../shared/overseer";
 import { answerMessage, parseAnswerMessage } from "../shared/questions";
 import { ASSISTANT_KEY } from "../shared/model";
-import { dismissQuestion, recordAnswer, undoDismiss, withdrawQuestion } from "../server/questions";
+import { dismissQuestion, recordAnswer, settleArchivedAsks, undoDismiss, withdrawQuestion } from "../server/questions";
 import { plansOf, withoutPlans } from "../server/held-plans";
 import { heldFixture, NOW } from "./support/held-plans";
 
@@ -307,6 +307,21 @@ test("a card withdrawn, replaced in its turn, or removed runs nothing; Undo brin
   assert.notEqual(plansOf(await f.question(c.id))[0]!.id, c.planId);
   assert.deepEqual(f.made, []);
   await f.press(c.id); await f.settle();
+  assert.equal(f.made.length, 1);
+});
+
+test("a card closed with its workspace opens again with a press under a new id; the old id starts nothing", async t => {
+  const f = await heldFixture(t);
+  const dry = await f.plan({ task: "Give the export a refunds column.", title: "Refunds column" });
+  const id = await f.card("Start on the refunds column?", [{ label: "Yes", approves: [dry.askPlanId!] }, { label: "Not now" }]);
+  const before = plansOf(await f.question(id))[0]!.id;
+  await f.parts.store.mutateWorkspace(ASSISTANT_KEY, w => { w.archived = true; settleArchivedAsks(w, NOW); w.archived = false; settleArchivedAsks(w, NOW); });
+  const q = await f.question(id);
+  assert.equal(q.closed, null);
+  assert.notEqual(plansOf(q)[0]!.id, before);
+  await assert.rejects(f.confirm(before));
+  assert.equal(f.made.length, 0);
+  await f.press(id); await f.settle();
   assert.equal(f.made.length, 1);
 });
 

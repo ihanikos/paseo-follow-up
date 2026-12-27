@@ -370,7 +370,7 @@ export function settleArchivedAsks(w: Workspace, now: number): boolean {
   let changed = false;
   for (const q of w.questions) {
     if (w.archived && isOpen(q)) { q.closed = { at: new Date(now).toISOString(), reason: ARCHIVED_REASON, by: null }; changed = true; }
-    else if (!w.archived && isArchivedAsk(q)) { q.closed = null; changed = true; }
+    else if (!w.archived && isArchivedAsk(q)) { q.closed = null; renewPlans(q); changed = true; }
   }
   return changed;
 }
