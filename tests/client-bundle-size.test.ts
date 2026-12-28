@@ -35,10 +35,11 @@ import { tempDir } from "./support/store-temp-dir";
  * after train/2.12-b3c (4dc75e20) 2,559,314 / 817,538; gzip set to main + CAP_HEADROOM, raw left as it was; the same
  * day, for the review session (invariant 1465), landing in one train with it: main 3481bc34 with fix/pr-title-links and
  * feat/review-session 2,610,614 / 834,898, gzip set to 20,000 over 819,548 (main when the session was agreed), raw to that sum + 16,384;
- * 2026-12-28, for commenting on a line of code (invariant 1465.6), landing in one train with it: main 7c95b612 with the session, the
- * threads on their lines, their keys, the writing and Home's button 2,659,572 / 853,595, gzip set to 856,000, raw by the same factor.
+ * 2026-12-28, for commenting on a line of code (invariant 1465.6), landing in one train with it: main cfa703ec with the threads on
+ * their lines, their keys, the writing, words kept on disk (2,576 gzip, estimated at 1,000) and a tidying (-267) 2,671,956 / 858,281,
+ * gzip set to 858,500, raw by the same factor.
  */
-export const CLIENT_BUDGET = { raw: 2_678_478, gzip: 856_000 };
+export const CLIENT_BUDGET = { raw: 2_686_300, gzip: 858_500 };
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const shipped: string = await buildClientEntry();
