@@ -152,10 +152,9 @@ test("approvesNewWorkspace: an agent's message, notification, schedule or forwar
   for (const [name, text] of Object.entries(NOT_DEVELOPER)) {
     if (name === "ANSWER") continue;
     assert.equal(await plan([user(text)]), null, `${name} must not approve a new workspace`);
-    // It takes nothing back either: what the developer asked for before it still stands (a-request-counts-until-it-is-done).
-    assert.ok(await plan([user("yes, start a new workspace"), user(text)]), `${name} after the developer's yes leaves it standing`);
-    // After something of theirs that asks for nothing, it still adds nothing.
-    assert.equal(await plan([user("How is the release going?"), user(text)]), null, `${name} after a question of theirs must not approve`);
+    // Harness wrappers aren't a prompt: the developer's yes before one still stands. Anyone else's prompt replaces it.
+    if (name === "HARNESS") assert.ok(await plan([user("yes, start a new workspace"), user(text)]), "a system reminder after the developer's yes");
+    else assert.equal(await plan([user("yes, start a new workspace"), user(text)]), null, `${name} after an older yes must not approve`);
   }
   assert.equal(await plan([{ type: "tool_call", name: "agent_message", agentMessage: { event: "message", sender: { id: "x" }, text: "yes" } }]), null, "projected agent message");
   // A "Follow-up answer" approves only when the ledger says the developer clicked it.

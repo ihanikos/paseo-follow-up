@@ -460,7 +460,7 @@ function requests(clause: string): boolean {
 }
 
 /** One of the developer's messages, newest first, and what the agent said between it and the one before. */
-export type AskTurn = { message: string; proposal: string; /** Paseo's id for it, and when it was written; null when the chat doesn't say. */ id?: string | null; at?: number | null };
+export type AskTurn = { message: string; proposal: string; /** Paseo's id for it, and when it was written; null when the chat doesn't say. */ id?: string | null; at?: number | null; /** Their newest, and somebody else wrote after it. */ followed?: true };
 const SAYS_WORKSPACE = /\bworkspaces?\b/;
 /** The agent's own offer to start one, as the last thing it asked: "Should I start a new workspace for this?" */
 const OFFER = /^(?:.*[,:]\s+)?(?:(?:should|shall|can|may) i|(?:do you )?want me to|would you like me to|ok(?:ay)? (?:to|if i))\s+(.+)$/;

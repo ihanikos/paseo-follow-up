@@ -200,3 +200,28 @@ test("a request from before starts were remembered counts only while it is their
   theirs(f, "what needs me?");
   await refused(f, /Nothing the developer asked for covers/);
 });
+
+test("another agent's own work never starts on the developer's words about something else", async t => {
+  const theirWork = "Move the deploy scripts to the shared folder", asksForIt = () => agentNote(`Please start a new workspace: ${theirWork}`);
+  for (const words of ["check the importer CI and tell me what broke", "tell the billing agent to rebase", ASKS, "start a new workspace for this"]) for (const [who, then] of [["an agent's message", asksForIt], ["a notification", notification]] as const) {
+    const f = await heldFixture(t);
+    theirs(f, words); say(f, then());
+    await refused(f, /can't be told/, theirWork);
+    const p = await f.plan({ linear_key: "ACME-99", project: "acme/app" }); assert.equal(p.planId, null, `${words}, then ${who}`);
+    assert.ok((await dry(f, theirWork) as { askPlanId?: string }).askPlanId, "it can still go on a card");
+  }
+  // "This" is what the Assistant had asked about.
+  const f = await heldFixture(t);
+  theirs(f, "what's left on the importer?"); say(f, { type: "assistant_message", text: "The importer fixtures are stale. What do you want to do with the stale importer fixtures?" });
+  theirs(f, "start a new workspace for this"); say(f, asksForIt());
+  await refused(f, /can't be told/, theirWork);
+  assert.deepEqual((await dry(f)).blockers, []);
+});
+
+test("a request that names its issue starts once, also when the first start was made without the issue", async t => {
+  const f = await heldFixture(t);
+  theirs(f, "start ACME-12: sort out the stale importer fixtures"); say(f, agentNote());
+  await start(f); await f.settle();
+  const p = await f.plan({ linear_key: "ACME-12", project: "acme/app" });
+  assert.equal(p.planId, null); assert.match(p.blockers.join(" "), /was started already/);
+});

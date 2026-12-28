@@ -10,8 +10,8 @@ import {
 
 /**
  * a-request-counts-until-it-is-done (docs/ai-roles.md): which of the developer's own messages asked for a start of the
- * Assistant's, and which of them a start has used up. Their newest message counts as it always did, whoever wrote after
- * it. An older one counts while nothing took it back, no start used it, and it is about this very work: it names the
+ * Assistant's, and which of them a start has used up. Their newest message counts as it always did while nobody wrote
+ * after it. Any other counts while nothing took it back, no start used it, and it is about this very work: it names the
  * issue, or it shares its words with the task. When that can't be told, it doesn't count and the start goes on a card.
  */
 
@@ -22,7 +22,7 @@ const FILLER = new Set(("a an the this that these those it its them they and or 
 const word = (w: string) => w.replace(/['\u2019]s$/, "").replace(/^(\p{L}{3,})s$/u, "$1");
 /** What a text is about, as words to compare. */
 export function workWords(text: string): string[] {
-  return [...new Set((text.toLowerCase().match(/[\p{L}\p{N}]+(?:['\u2019][\p{L}]+)?/gu) ?? []).map(word).filter(w => w.length > 1 && !FILLER.has(w)))];
+  return [...new Set((text.toLowerCase().match(/[\p{L}\p{N}]+(?:['\u2019][\p{L}]+)?/gu) ?? []).filter(w => !FILLER.has(w)).map(word).filter(w => w.length > 1 && !FILLER.has(w)))];
 }
 /** "Workspaces for these", "one for the docs and another for the tests": one message that asks for more than one start. */
 const SEVERAL = /\bwork(?:space|tree)s\b|\bagents\b|\b(?:both|each)\b|\band (?:another|a (?:second|separate|new)|one (?:for|to))\b/i;
@@ -76,11 +76,11 @@ export function requestFor(turns: readonly AskTurn[], key: string | null, o: Ask
     if (dropped) { since = { dismissed: dropped.id }; break; }
     const a = startApproval(message, turn.proposal, o.teams), covers = !!a && approvalCovers(a, k);
     const named = covers && !!k && !!a!.keys?.some(x => sameStart(x, k)), offered = a?.via === "yes" && offersWorkspace(turn.proposal);
-    if (named) return o.took(turn).some(u => u.key && sameStart(u.key, k!)) ? { kind: "used" } : { kind: "open", turn, index, named, words: [], alone: false };
+    if (named) return o.took(turn).some(u => u.key ? sameStart(u.key, k!) : a!.keys!.length === 1 && !several(message)) ? { kind: "used" } : { kind: "open", turn, index, named, words: [], alone: false };
     // "Forget it" is an instruction too, and asks for nothing.
     const left = clauses(message, true).filter(c => !endsRequest(c, k, o.teams)).join(". ");
     if (k ? covers && !a!.keys : o.handoff ? asksForWork(message) && asksForWork(left) || offered : covers) {
-      const plain = plainlyAsks(message) || offered, { words, shared, fits, all } = about(offered ? `${message} ${lastQuestion(turn.proposal)}` : message);
+      const plain = plainlyAsks(message) || offered, { words, shared, fits, all } = about(offered || !workWords(message).length ? `${message} ${lastQuestion(turn.proposal)}` : message);
       const took = o.took(turn), more = several(message);
       // One message that asks for several starts: each of them once.
       const spent = took.length > 0 && !(more && (k ? took.every(u => u.key && !sameStart(u.key, k)) : words.some(w => took.every(u => !u.words.includes(w)))));
@@ -102,6 +102,8 @@ export function requestFor(turns: readonly AskTurn[], key: string | null, o: Ask
       return same.every(s => s.words.join(" ") === best.words.join(" ")) ? it(best) : { kind: "unclear" };
     }
     if (newest) {
+      // Somebody else wrote since, maybe about work of their own: theirs has to say that it is this one.
+      if (newest.turn.followed) return used.some(s => s.fits && before(newest, s)) ? { kind: "used" } : { kind: "unclear" };
       if (used.some(s => s.fits && before(newest, s))) return { kind: "used" };
       return open.some(s => s.index && s.plain && s.shared >= newest.shared) ? { kind: "unclear" } : it(newest);
     }
