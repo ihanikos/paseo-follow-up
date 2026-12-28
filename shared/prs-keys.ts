@@ -9,16 +9,17 @@ import { prRef } from "./forge";
 import { english } from "./i18n";
 import { copyLinkLabel } from "./pr-menu";
 
-export type PrsKeyAction = "search" | "walk" | "edge" | "section" | "open" | "select" | "extend" | "merge" | "approve" | "comment" | "box" | "close" | "clear" | "copy" | "keys";
+export type PrsKeyAction = "search" | "walk" | "review" | "edge" | "section" | "open" | "select" | "extend" | "merge" | "approve" | "comment" | "box" | "close" | "clear" | "copy" | "keys";
 
 /**
  * Every key the page handles, in the sheet's order. `combos` in Paseo's spelling, checked against PASEO_BOUND
  * (tests/prs-keys.test.ts); `when` is the state the key works in, and the sheet lists a key only then.
  */
-export const PRS_KEYS: readonly { key: string; what: string; action: PrsKeyAction; combos: readonly string[]; when?: "rows" | "sections" | "pane" | "target" | "selection" | "merge" | "approve" | "quote" | "image" }[] = [
+export const PRS_KEYS: readonly { key: string; what: string; action: PrsKeyAction; combos: readonly string[]; when?: "rows" | "review" | "sections" | "pane" | "target" | "selection" | "merge" | "approve" | "quote" | "image" }[] = [
   { key: "↑ ↓ / J K", what: "Move through the list", action: "walk", combos: ["ArrowUp", "ArrowDown", "J", "K"], when: "rows" },
   { key: "Home / End", what: "First or last row", action: "edge", combos: ["Home", "End"], when: "rows" },
   { key: "G", what: "Next section", action: "section", combos: ["G"], when: "sections" },
+  { key: "R", what: "Review the PRs that wait for you", action: "review", combos: ["R"], when: "review" },
   { key: "↵ / O", what: "Open it in the pane", action: "open", combos: ["Enter", "O"], when: "rows" },
   { key: "X", what: "Select it", action: "select", combos: ["X"], when: "rows" },
   { key: "⇧J ⇧K", what: "Extend the selection", action: "extend", combos: ["Shift+J", "Shift+K"], when: "rows" },
@@ -40,7 +41,7 @@ export const PRS_KEYS: readonly { key: string; what: string; action: PrsKeyActio
 ];
 
 /** The page's own keys, past the shared walk: what a key does, or null (another control's, or nothing). */
-export type PrsKey = "search" | "select" | "extend-next" | "extend-prev" | "merge" | "approve" | "section" | "esc";
+export type PrsKey = "search" | "select" | "extend-next" | "extend-prev" | "merge" | "approve" | "section" | "review" | "esc";
 
 /**
  * Which page key an event is. Plain keys only (Shift for the two extends); never with ⌘, Ctrl or Alt, which stay
@@ -55,6 +56,7 @@ export function prsKey(e: ListKeyEvent, typing: boolean): PrsKey | null {
     case "m": return "merge";
     case "a": return "approve";
     case "g": return "section";
+    case "r": return "review";
     case "Escape": return "esc";
     default: return null;
   }
@@ -111,6 +113,7 @@ export function keyBatch(action: "merge" | "approve", targets: readonly string[]
 export type PrsKeysState = {
   rows: number; sections: number; pane: boolean; selected: number;
   merge: BatchAction | null; approve: BatchAction | null;
+  /** How many PRs a review session has; absent or 0: no session. */ review?: number;
   /** Text is selected in the pane's description: C comments on it. */ quote?: boolean;
   /** A description image is open in the pane's viewer: B draws a box on it. */ image?: boolean;
   /** The cursor's row when nothing is selected (M and A name it). */
@@ -127,6 +130,7 @@ export function prsKeysSheet(s: PrsKeysState): { title: string; keys: { key: str
     switch (k.when) {
       case undefined: return true;
       case "rows": return s.rows > 0;
+      case "review": return !!s.review;
       case "sections": return s.sections > 1;
       case "pane": return s.pane;
       case "target": return s.pane || !!s.cursor;

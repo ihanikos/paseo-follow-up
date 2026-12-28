@@ -1,0 +1,2 @@
+- Review all your pull requests in one go: press Review on Needs your review, or R. Approve, ask for changes, comment or skip, and the next one opens right away.
+- Pressed the wrong button? Undo takes a review back for 8 seconds, also after the next pull request opened.

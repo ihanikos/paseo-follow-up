@@ -1,5 +1,5 @@
 import { useFirstWidth } from "./first-width";
-import { Children, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { Children, createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { usePrRpc } from "./prs-fleet";
 import { hoverTitle } from "./hover-title";
 import { Image, Platform, View, type LayoutChangeEvent, type TextInput } from "react-native";
@@ -141,12 +141,15 @@ export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, 
   </View>;
 }
 
+/** True around a PR drawn ahead of its turn (a review session): what only a reader needs, its images, isn't read yet. */
+export const OutOfSight = createContext(false);
 /**
  * The PR's description with its images: GitHub signs an attachment's address only in its rendered HTML
  * (server/pr-inbox.ts `signedImages`), so each image the body names loads through follow.pr-image as a data URL and
  * the body draws it in place. An image that doesn't load stays a link chip (invariant 185).
  */
 export function useDescription(s: PrSubject, enabled = true): Description {
+  const unseen = useContext(OutOfSight);
   const read = usePrRpc(prDetailRpc); const image = useRpc(prImageRpc);
   const client = useQueryClient();
   const queryKey = ["follow-up", "pr-detail", s.key, s.headSha, s.updatedAt] as const;
@@ -157,7 +160,7 @@ export function useDescription(s: PrSubject, enabled = true): Description {
     placeholderData: () => keptDetail(client, s.key) });
   const images = useQuery({
     queryKey: ["follow-up", "pr-images", s.key, detail.data ? Object.values(detail.data.images).join("|") : ""],
-    enabled: enabled && !!detail.data && Object.keys(detail.data.images).length > 0, staleTime: 30 * 60_000,
+    enabled: enabled && !unseen && !!detail.data && Object.keys(detail.data.images).length > 0, staleTime: 30 * 60_000,
     queryFn: async () => {
       const pairs = Object.entries((detail.data as PrDetail).images).slice(0, IMAGES_MAX);
       const loaded: (readonly [string, string])[] = [];
@@ -344,7 +347,7 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
   const queryClient = useQueryClient(); const toast = useToast();
   const read = usePrRpc(prDetailRpc);
   const [paging, setPaging] = useState(false);
-  const [view, setView] = useFilesView();
+  const [kept, setView] = useFilesView();
   const [query, setQuery] = useKept(`prs:${s.key}:files-filter`, "");
   const [closed, setClosed] = useKept<readonly string[]>(`prs:${s.key}:folders-closed`, []);
   const inputRef = useRef<TextInput | null>(null);
@@ -352,6 +355,7 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
   const box = useFirstWidth(width, setWidth);
   const [diff, setDiff] = useViewChoice<"split" | "one">("prs_diff", "split");
   const room = useContext(FilesRoomContext);
+  const view = room.all ? "all" : kept;
   const more = async () => {
     if (!detail.filesCursor) return;
     setPaging(true);
@@ -386,7 +390,7 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
       </View>
       {all && sides && !compact && <IconButton theme={theme} icon={diff === "one" ? "Columns2" : "Rows2"} label={tr(diff === "one" ? "prs.files.twoSides" : "prs.files.oneColumn")} onPress={() => setDiff(diff === "one" ? "split" : "one")} />}
       {(all || room.full) && room.setFull && <IconButton theme={theme} icon={room.full ? "Minimize2" : "Maximize2"} label={tr(room.full ? "prs.files.showList" : "prs.files.wholeWidth")} onPress={() => room.setFull!(!room.full)} />}
-      <ViewSwitch theme={theme} compact={compact} value={view} onChange={setView} />
+      {!room.all && <ViewSwitch theme={theme} compact={compact} value={view} onChange={setView} />}
     </View>
     {all ? width > 0 && <FilesAll key={s.headSha} ctx={ctx} s={s} files={inOrder} tree={rows!} filter={filter} layout={diff} width={width} closed={closedSet} onFolder={toggleFolder} more={nothing} /> : <>{filter}
     <View testID={view === "tree" ? "follow-up-pr-files-tree" : "follow-up-pr-files-list"} style={{ borderWidth: 1, borderColor: c.border, borderRadius: 8, overflow: "hidden" }}>
@@ -399,7 +403,7 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
     {detail.filesCursor && <View style={{ alignSelf: "flex-start" }}>
       <Button theme={theme} compact={compact} kind="ghost" icon="ChevronsDown" title={`Show more files · ${total - detail.files.length}`} loading={paging} onPress={() => void more()} />
     </View>}
-    {!compact && <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{`Line comments are on ${changeNoun([s.repo]).site} for now.`}</Text>}
+    {!compact && <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{`Comments on a line of code are on ${changeNoun([s.repo]).site} for now.`}</Text>}
   </View>;
 }
 

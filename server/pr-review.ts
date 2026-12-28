@@ -21,7 +21,7 @@ import { actorBy, type Actor } from "../shared/actor";
 import { forgeOf, parsePrKey, isGithubRepo, prRef } from "../shared/forge";
 import { REPLY_MAX } from "../shared/pr-inbox";
 import {
-  GITHUB_EVENT, REVIEW_COMMENTS_MAX, QUOTE_MAX, areaWords, descriptionThreads, threadFile, threadBody, imageIn, type DiffFile, descriptionImages, descriptionText, fitBox, gitlabPlanBody, locateQuote, quoteOf, reviewBody, reviewDraftsFileSchema, reviewRefusal, reviewView, fold, inDescriptionOrder,
+  APPROVED_ALREADY, GITHUB_EVENT, REVIEW_COMMENTS_MAX, QUOTE_MAX, areaWords, descriptionThreads, threadFile, threadBody, imageIn, type DiffFile, descriptionImages, descriptionText, fitBox, gitlabPlanBody, locateQuote, quoteOf, reviewBody, reviewDraftsFileSchema, reviewRefusal, reviewView, fold, inDescriptionOrder,
   REVIEW_STATE, type HeldReview, type PendingReview, type ReviewAct, type ReviewDraft, type ReviewDrafts, type ReviewEvent, type ReviewPlan, type ReviewResult, type ReviewView,
 } from "../shared/pr-review";
 
@@ -48,6 +48,8 @@ export type PrReviewsDeps = {
   settle?: (repo: string) => Promise<unknown>;
   /** The description the pane last read (no request); null when none is kept. */
   kept?: (key: string) => { body: string; pending: PendingReview | null } | null;
+  /** Whether the list says the developer's approval stands (dismissed or changed since: false); undefined: not on the list. */
+  approved?: (key: string) => boolean | undefined;
   /** The repository's Review comments setting (invariant 245): an agent's review runs only under "reply". */
   reviewComments?: (repo: string) => ReviewCommentsMode;
   /** After a review is sent: the pane's kept read and the list read again. */
@@ -147,7 +149,7 @@ export class PrReviews {
     const pending = kept?.pending; const ours = pending ? (d?.comments ?? []).filter(c => c.sent === pending.id).length : 0;
     const view = reviewView(key, d, description ?? kept?.body ?? null, pending ? Math.max(0, pending.comments - ours) : await this.labDrafts(key, d));
     const held = await this.held.view(key);
-    return held ? { ...view, held } : view;
+    return { ...view, undoById: true, ...(!kept && isGithubRepo(parsePrKey(key)?.repo ?? "") ? { unread: true } : {}), ...(held ? { held } : {}) };
   }
   /**
    * On a GitLab host before 19.7, publishing sends every draft the developer has on the merge request, so the review box
@@ -256,20 +258,31 @@ export class PrReviews {
   /** While a review waits or is going, it is the one that goes: nothing changes under it. A new verdict replaces one that waits. */
   private async heldRefusal(a: ReviewAct): Promise<string | null> {
     const h = await this.held.get(a.key);
-    if (a.op === "undo") return h?.state === "held" ? null : h?.state === "sending" ? ON_ITS_WAY : "No review is waiting to be sent on this PR.";
+    if (a.op === "undo") return a.hold ? null : h?.state === "held" ? null : h?.state === "sending" ? ON_ITS_WAY : "No review is waiting to be sent on this PR.";
     if (h?.state === "sending") return ON_ITS_WAY;
+    if (a.op === "hold" && await this.approvedAlready(a, h)) return APPROVED_ALREADY;
     return h?.state === "held" && a.op !== "hold" && a.op !== "submit" ? ABOUT_TO_GO : null;
+  }
+
+  /** The same approval of the same commit with nothing to say: it went from here, and as far as the list knows it still stands. */
+  private async approvedAlready(a: ReviewAct, h: HeldReview | null): Promise<boolean> {
+    if (h?.state !== "sent" || a.event !== "approve" || h.event !== "approve" || a.head !== h.head) return false;
+    const d = (await this.all())[a.key];
+    return !(a.summary ?? d?.summary ?? "").trim() && !d?.comments.length && !this.d.kept?.(a.key)?.pending?.comments && this.d.approved?.(a.key) !== false;
   }
 
   /** Runs one change: the pane's buttons at once, pr_review once confirmed. */
   async act(a: ReviewAct, actor: Actor): Promise<ReviewResult> {
     const blocked = this.agentBlocked(a.key, actor);
     if (blocked) throw new Error(blocked);
+    // Its Undo came first: nothing of it is kept, words typed since least of all.
+    if (a.op === "hold" && a.hold && this.held.isTaken(a.hold)) return { review: await this.view(a.key) };
     const all = await this.all();
     const d = all[a.key];
     const local = this.localRefusal(a, d) ?? await this.heldRefusal(a);
     if (local) throw new Error(local);
-    const draft: ReviewDraft = d ?? { summary: "", head: a.head ?? "", comments: [], at: this.now() };
+    // As it is now: something else may have changed it since the first look.
+    const draft: ReviewDraft = (this.value ?? all)[a.key] ?? { summary: "", head: a.head ?? "", comments: [], at: this.now() };
     const put = (next: ReviewDraft | null) => { const n = { ...(this.value ?? all) }; if (next && (next.comments.length || next.summary.trim())) n[a.key] = next; else delete n[a.key]; this.save(n); };
     switch (a.op) {
       case "add": {
@@ -314,12 +327,14 @@ export class PrReviews {
         // What can be said without asking GitHub is said now; the rest when it is sent.
         const why = reviewRefusal({ key: a.key, event, mine: undefined, open: true, pinned: a.head!, head: a.head!, comments: draft.comments.length, onGithub: this.d.kept?.(a.key)?.pending?.comments ?? 0, summary });
         if (why) throw new Error(why);
+        // Undone while the above was looked up: whatever was written since stays as it is.
+        if (a.hold && this.held.isTaken(a.hold)) break;
         // The words are the PR's unsent review until GitHub has them, so Undo and a failure have nothing to put back.
         put({ ...draft, summary, at: this.now() });
-        await this.held.hold({ key: a.key, event, head: a.head!, summary, by: actorBy(actor), ...(actor.kind === "agent" && actor.title ? { byName: actor.title } : {}) });
+        await this.held.hold({ key: a.key, event, head: a.head!, summary, ...(a.hold ? { id: a.hold } : {}), by: actorBy(actor), ...(actor.kind === "agent" && actor.title ? { byName: actor.title } : {}) });
         break;
       }
-      case "undo": await this.held.undo(a.key); break;
+      case "undo": { const undone = await this.held.undo(a.key, a.hold); return { review: await this.view(a.key), ...(a.hold ? { undone } : {}) }; }
     }
     return { review: await this.view(a.key) };
   }
