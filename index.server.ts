@@ -4908,6 +4908,8 @@ export default function contribute(host: PluginServerContext) {
     candidates: async () => (await finishModel()).rows.filter(r => r.finished).map(r => ({ w: r.w, title: r.title })),
     workspace: async id => (await store.snapshot()).workspaces.find(w => w.id === id) ?? null,
     agents: async (id, fresh) => (await gateway.directory.read(fresh ? { fresh: "agents" } : undefined)).agents.map(r => r.agent).filter(a => a.workspaceId === id),
+    // Metadata only, never a load. Paseo also answers to the start of an id and to a title.
+    agent: id => withDaemon(async client => { const a = (await client.fetchAgent(id))?.agent; return a?.id === id ? a : null; }),
     cwds: id => gateway.workspaceCwds.get(id) ?? [],
     readGit: w => finishGit.read(w),
     restoreMcp: id => restoreMcpConfig(gateway.workspaceCwds.get(id) ?? []),

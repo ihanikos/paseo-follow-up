@@ -83,7 +83,8 @@ export type RecoveryRole = { same: boolean; provider: string; model: string | nu
 /**
  * Applies Settings → Agents' "recovery" role to the main agent's copied configuration. "Same as main agent" (the
  * default) changes nothing. Another provider drops everything provider-specific (model, mode, effort, features,
- * provider options) and keeps the system prompt and the preapproved tools.
+ * provider options) and keeps the system prompt, the preapproved tools and, before Paseo 0.23, the main agent's MCP
+ * servers.
  */
 export function applyRecoveryRole(main: Pick<Agent, "provider" | "model">, config: Config, role: RecoveryRole | null): { provider: string; model: string | null; config: Config } {
   if (!role || role.same) return { provider: main.provider, model: main.model ?? null, config };
