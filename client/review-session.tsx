@@ -14,6 +14,7 @@ import { useText } from "./i18n";
 import { forgetKept, readKept, useKept, writeKept } from "./kept";
 import { keyIsMine, mayTakeFocus } from "./list-keys";
 import { Disc, OutOfSight } from "./pr-detail";
+import { railLine } from "./prs-stacks";
 import { KeysSheet } from "./catch-up";
 import { whenWordsCame } from "./kept-device";
 import { adopt, allMine, goOn, keep, readMine, stillThere, tooOld, typedHere, type Mine } from "./review-words";
@@ -32,7 +33,7 @@ import { UNDO_MS } from "../shared/pr-undo";
 import { ago, checksUrl, checksWords, PATCHES_PER_READ, prKey, SORTS, stackLabel, type InboxPr, type PrDetail, type Row, type SortKey, type Stack } from "../shared/pr-inbox";
 import { placeOfNote, splitSuggestion } from "../shared/line-notes";
 import { commentWhere, going, NEW_COMMITS, oldCode, reviewRefusal, type ReviewView } from "../shared/pr-review";
-import { again, ASK_MS, askIn, back, decide, doneCount, forward, go, heard, leftWhy, locked, nextTodo, queueOrder, SESSION_KEYS, sessionPress, settled, showsFirst, startReview, synced, todo, undoing, undone, type Mark, type ReviewSession, type Verdict } from "../shared/review-session";
+import { again, ASK_MS, askIn, back, decide, doneCount, forward, go, heard, joined, leftWhy, locked, nextTodo, queueOrder, SESSION_KEYS, sessionPress, settled, showsFirst, startReview, synced, todo, undoing, undone, type Mark, type ReviewSession, type Verdict } from "../shared/review-session";
 
 /**
  * A review session (docs/prs.md, "A review session"): the PRs that need the developer's review, one after another. The
@@ -97,7 +98,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const [kept, setKept] = useKept<Kept | null>("review-session", null);
   const tr = useText();
   const left = (k: string) => tr(`prs.session.left.${leftWhy(prs.find(p => prKey(p) === k), logins) ?? "gone"}`);
-  const [s, setS] = useState<ReviewSession>(() => kept && Date.now() - kept.savedAt < KEEP_MS && nextTodo(kept, null) ? synced(kept, live, left) : (forgetKept(HEADS), forgetKept(ROWS), startReview(live)));
+  const [s, setS] = useState<ReviewSession>(() => kept && Date.now() - kept.savedAt < KEEP_MS && nextTodo(kept, null) ? synced(kept, live, left, stacks) : (forgetKept(HEADS), forgetKept(ROWS), startReview(live)));
   const [box, setBox] = useState<Verdict | null>(null);
   const drafts = useSyncExternalStore(readMine, allMine, allMine);
   const [unsaved, setUnsaved] = useState<readonly string[]>([]);
@@ -120,7 +121,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   useEffect(() => { if (row && !heads[row.key]) look(row); }, [at, !row]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { setKept({ ...s, savedAt: Date.now() }); writeKept(ROWS, seen.current, NO_ROWS); }, [s]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { setS(x => synced(x, live, left)); }, [live, all]);
+  useEffect(() => { setS(x => synced(x, live, left, stacks)); }, [live, all]);
 
   // On screen for a second is read, as opening it from the list is.
   const see = useRef(onSeen); see.current = onSeen;
@@ -482,7 +483,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, ...(r === row ? {} : { visibility: "hidden" }) } as object}><OutOfSight.Provider value={r.key !== lit}>{paneOf(r, w)}</OutOfSight.Provider></View>);
   const total = s.order.length, done = doneCount(s);
   const place = at ? s.order.indexOf(at) + 1 : total;
-  const queue = <Queue theme={theme} compact={compact} s={s} rows={seen.current} stacks={stacks} now={now} sort={sort} onSort={v => { onSort(v); setS(x => ({ ...x, order: [...x.order.filter(k => x.marks[k]), ...queueOrder([...seen.current.values()].filter(r => x.order.includes(r.key) && !x.marks[r.key]), v, stacks).map(r => r.key)] })); }}
+  const queue = <Queue theme={theme} compact={compact} s={s} rows={seen.current} stacks={stacks} now={now} sort={sort} onSort={v => { onSort(v); setS(x => ({ ...x, order: joined(x.order.filter(k => x.marks[k]), queueOrder([...seen.current.values()].filter(r => x.order.includes(r.key) && !x.marks[r.key]), v, stacks).map(r => r.key), stacks) })); }}
     onGo={k => move(x => go(x, k))} held={held} onUndo={undo} waits={waits} />;
   const pill = held.length > 0 && <UndoPill key={held[held.length - 1]} theme={theme} compact={compact} hold={holds.current.get(held[held.length - 1]!)!} refText={refText(seen.current.get(held[held.length - 1]!))} onUndo={() => undo()} />;
   const verdicts = (dock: boolean) => <View style={{ flexDirection: "row", alignItems: "center", gap: dock ? 8 : 6, ...(dock ? { flex: 1 } : {}) }}>
@@ -591,7 +592,7 @@ function Progress({ c, s }: { c: Colors; s: ReviewSession }) {
 
 function Queue({ theme, compact, s, rows, stacks, now, sort, onSort, onGo, held, onUndo, waits }: { theme: Theme; compact: boolean; s: ReviewSession; rows: Map<string, Row>; stacks: Map<string, Stack>; now: number; sort: SortKey; onSort: (v: SortKey) => void; onGo: (k: string) => void; held: string[]; onUndo: (k: string) => void; waits: (k: string) => number }) {
   const c = theme.colors; const tr = useText();
-  const keys = Object.keys(SORTS) as SortKey[], small = { color: c.foregroundMuted, fontSize: 11.5, lineHeight: 16 };
+  const keys = Object.keys(SORTS) as SortKey[], small = { color: c.foregroundMuted, fontSize: 11.5, lineHeight: 16 }, pad = compact ? 10 : 7;
   const stackOf = (k: string | undefined) => { const st = k ? stacks.get(k) : undefined; return st && s.order.filter(x => stacks.get(x)?.id === st.id).length > 1 ? st : undefined; };
   return <ScrollView style={[STABLE_GUTTER, { flex: 1 }]} contentContainerStyle={{ paddingVertical: 6, paddingBottom: 48 }}>
     <Pressable accessibilityRole="button" accessibilityLabel={tr("prs.session.order", { order: SORTS[sort] })} onPress={() => onSort(keys[(keys.indexOf(sort) + 1) % keys.length]!)}
@@ -607,12 +608,12 @@ function Queue({ theme, compact, s, rows, stacks, now, sort, onSort, onGo, held,
           <Icon name="Layers" size={11} color={c.foregroundMuted} /><Text numberOfLines={1} style={{ flex: 1, color: c.foregroundMuted, fontSize: 11.5, fontWeight: "600" }}>{stackLabel(st.prs)}</Text>
         </View>}
         <Pressable accessibilityRole="button" accessibilityLabel={`${r.pr.title}${m ? `, ${markWords(m, tr)}` : ""}`} aria-current={on ? "true" : undefined} onPress={() => onGo(k)}
-          style={x => ({ ...focusRing(focused(x), c, true), flexDirection: "row", gap: 9, marginHorizontal: 8, paddingHorizontal: 8, paddingVertical: compact ? 10 : 7, borderRadius: 7, marginBottom: last ? 8 : 0,
+          style={x => ({ ...focusRing(focused(x), c, true), flexDirection: "row", gap: 9, marginHorizontal: 8, paddingHorizontal: 8, paddingVertical: pad, borderRadius: 7, marginBottom: last ? 8 : 0,
             backgroundColor: on ? withAlpha(c.foreground, isLight(c) ? 0.08 : 0.12) : hovered(x) ? withAlpha(c.foreground, 0.05) : "transparent" })}>
           <View style={{ width: 14, alignItems: "center", paddingTop: 2 }}>
-            {st && !first && <View style={{ position: "absolute", top: -7, height: 7, width: 1, backgroundColor: c.border }} />}
+            {st && !first && <View style={{ position: "absolute", top: -pad, height: pad + 1, ...railLine(c) }} />}
             {m ? <LookIcon c={c} look={lookOf(m)} /> : <View style={{ width: 8, height: 8, marginTop: 3, borderRadius: 4, borderWidth: 1.5, borderColor: on ? c.foreground : withAlpha(c.foregroundMuted, 0.6), backgroundColor: on ? c.foreground : "transparent" }} />}
-            {st && !last && <View style={{ position: "absolute", top: 19, bottom: -7, width: 1, backgroundColor: c.border }} />}
+            {st && !last && <View style={{ position: "absolute", top: 17, bottom: -pad, ...railLine(c) }} />}
           </View>
           <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
             <Text numberOfLines={2} style={{ color: m && !on ? c.foregroundMuted : c.foreground, fontSize: compact ? 15 : 13, lineHeight: compact ? 20 : 17 }}>{r.pr.title}</Text>
