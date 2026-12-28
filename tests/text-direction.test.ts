@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { register } from "node:module";
+import { createElement } from "react";
 import { readsAs } from "../shared/text-direction";
 
 test("a-paragraph-reads-by-its-letters: the share of its letters decides, not the first one", () => {
@@ -16,4 +18,27 @@ test("a-paragraph-reads-by-its-letters: code and paths don't outvote the words",
 
 test("a-paragraph-reads-by-its-letters: a text without Hebrew or Arabic gets no direction of ours", () => {
   for (const text of ["", "The fern is green.", "12:30", "Größe und Maß"]) assert.equal(readsAs(text), null);
+});
+
+test("a-paragraph-reads-by-its-letters: an answer option's label and consequence start on one side, the letter stays", async () => {
+  register("./support/native/hooks.mjs", import.meta.url);
+  type Node = { type: unknown; props: { style?: unknown }; children: unknown[] };
+  const { create, act } = await import("react-test-renderer" as string) as { create: (el: unknown) => { root: { findAll(f: (n: Node) => boolean): Node[] }; unmount(): void }; act: (f: () => void) => Promise<void> };
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const { OptionRow } = await import("../client/option-list");
+  const flat = (n: Node) => Object.assign({}, ...[n.props.style].flat(Infinity as 1)) as Record<string, unknown>;
+  /** The side of the label, the side of the consequence, and which way the label's row runs. */
+  const drawn = async (label: string, consequence: string) => {
+    let r!: ReturnType<typeof create>;
+    await act(() => { r = create(createElement(OptionRow, { c: {} as never, letter: "A", label, consequence, recommended: true, selected: false, disabled: false, compact: false, onPress: () => {} })); });
+    const text = (words: string) => flat(r.root.findAll(n => n.type === "Text" && n.children.includes(words))[0]!).textAlign;
+    const rows = r.root.findAll(n => n.type === "View" && flat(n).flexWrap === "wrap").map(n => flat(n).flexDirection);
+    const all = [text(label), text(consequence), rows[0], text("A")];
+    await act(() => r.unmount());
+    return all;
+  };
+  assert.deepEqual(await drawn("לחכות למחר", "נשארה בדיקה אחת."), ["right", "right", "row-reverse", undefined]);
+  assert.deepEqual(await drawn("Split", "העמוד נכנס היום, והתמונות בנפרד."), ["right", "right", "row-reverse", undefined]);
+  assert.deepEqual(await drawn("למחוק", "Removes the page and its pictures."), ["left", "left", "row", undefined]);
+  assert.deepEqual(await drawn("Close it", "Nothing changes."), [undefined, undefined, "row", undefined], "an English option as before");
 });

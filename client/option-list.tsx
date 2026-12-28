@@ -11,6 +11,7 @@ import { useMediaQuery } from "./hover-within";
 import { Spinner } from "./motion";
 import { withAlpha, type Colors } from "./theme";
 import { optionMetrics } from "../shared/option-rows";
+import { readsAs } from "../shared/text-direction";
 
 /**
  * The answer options, on every surface that shows them (shared/option-rows.ts): one grouped list with hairline
@@ -49,6 +50,9 @@ export function OptionRow({ c, letter, own = false, textRole, label, consequence
   const tr = useText();
   const fine = useFinePointer();
   const m = optionMetrics({ compact, dense, fine, still });
+  // The label and the consequence start on one side, the one their words read from together (a-paragraph-reads-by-its-letters).
+  const way = readsAs(`${label} ${consequence ?? ""}`), rtl = way === "rtl";
+  const edge = way && { textAlign: rtl ? "right" as const : "left" as const };
   const name = a11yLabel ?? `${letter ? `${letter}. ` : ""}${optionWords(label)}${recommended ? tr("app.optionList.recommendedSuffix") : ""}${consequence ? `. ${optionWords(consequence)}` : ""}`;
   const mark = selected && check && !own ? <Icon name="Check" size={m.boxed ? 12 : 14} color={m.boxed ? c.accentForeground : c.accent} />
     : own ? <Icon name="PenLine" size={m.boxed ? 11 : 13} color={selected ? (m.boxed ? c.accentForeground : c.accent) : c.foregroundMuted} />
@@ -66,14 +70,14 @@ export function OptionRow({ c, letter, own = false, textRole, label, consequence
         ? <View style={{ width: 20, height: 20, marginTop: 0, borderRadius: 5, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: selected ? c.accent : c.border, backgroundColor: selected ? c.accent : c.surface1 }}>{mark}</View>
         : <View style={{ width: 14, height: m.labelLine, alignItems: "center", justifyContent: "center" }}>{mark}</View>)}
       <View style={{ flex: 1, minWidth: 0, justifyContent: "center" }}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8 }}>
+        <View style={{ flexDirection: rtl ? "row-reverse" : "row", flexWrap: "wrap", alignItems: "center", columnGap: 8 }}>
           {/* Something else is Follow-up's own label (Interface size); a lettered option is the agent's words (Content). */}
-          <OptionLabel textRole={textRole ?? (own ? "ui" : undefined)} linkColor={c.foreground} style={{ color: muted ? c.foregroundMuted : c.foreground, fontSize: compact ? 14 : 13, lineHeight: m.labelLine, fontWeight: muted ? "400" : "600" }}>{label}</OptionLabel>
+          <OptionLabel textRole={textRole ?? (own ? "ui" : undefined)} linkColor={c.foreground} style={[{ color: muted ? c.foregroundMuted : c.foreground, fontSize: compact ? 14 : 13, lineHeight: m.labelLine, fontWeight: muted ? "400" : "600" }, edge]}>{label}</OptionLabel>
           {recommended && <Text style={{ color: c.foregroundMuted, fontSize: 11, lineHeight: 15, fontWeight: "600" }}>{tr("app.optionList.recommended")}</Text>}
           {!!tag && tagBusy && <Spinner size={11} color={c.foregroundMuted} />}
           {!!tag && <Text accessibilityLiveRegion="polite" style={{ color: c.foregroundMuted, fontSize: 11, lineHeight: 15, fontWeight: "600" }}>{tag}</Text>}
         </View>
-        {!!consequence && <RichText selectable={copyable} textRole={textRole} linkColor={c.foreground} numberOfLines={consequenceLines} style={{ color: c.foregroundMuted, fontSize: m.consequenceSize, lineHeight: m.consequenceLine }}>{consequence}</RichText>}
+        {!!consequence && <RichText selectable={copyable} textRole={textRole} linkColor={c.foreground} numberOfLines={consequenceLines} style={[{ color: c.foregroundMuted, fontSize: m.consequenceSize, lineHeight: m.consequenceLine }, edge]}>{consequence}</RichText>}
         {below}
       </View>
       {aside}
