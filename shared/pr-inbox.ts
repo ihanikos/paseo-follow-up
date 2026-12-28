@@ -980,10 +980,10 @@ export function reviewerStateWord(r: InboxPr["reviewers"][number], p: InboxPr): 
   return r.state === "approved" ? "Approved" : r.state === "changes" ? "Changes requested" : r.state === "commented" ? "Commented" : "Requested";
 }
 export const threadsTone = (p: InboxPr): Tone => p.threads.total > p.threads.resolved && p.threads.fromOthers ? "warning" : "muted";
-/** "2 open - 1 resolved": threads said the way the pane's Conversation says them (row label, pr_inbox). */
-export const threadsWords = (p: InboxPr) => { const open = p.threads.total - p.threads.resolved; return [open ? `${open} open` : "", p.threads.resolved ? `${p.threads.resolved} resolved` : ""].filter(Boolean).join(" · "); };
-/** The row's thread count: the open ones ("2 open"), as the pane's jump line counts them; "3 resolved" once none is open. */
-export const threadsShort = (p: InboxPr) => { const open = p.threads.total - p.threads.resolved; return open ? `${open} open` : `${p.threads.resolved} resolved`; };
+/** A PR's comment threads in words, the same on every row, head and in Conversation: "3 of 4 comments resolved". */
+export const threadsWords = ({ threads: t }: Pick<InboxPr, "threads">) => `${t.resolved} of ${t.total} ${t.total === 1 ? "comment" : "comments"} resolved`;
+/** And as it is drawn: resolved of all, "3/4". */
+export const threadsShort = ({ threads: t }: Pick<InboxPr, "threads">) => `${t.resolved}/${t.total}`;
 
 /** The row's words for a screen reader. */
 export function rowLabel(r: Row, now: number): string {
@@ -1461,12 +1461,9 @@ export function threadRefusal(t: ReviewThread, action: ThreadAction): string | n
   if (action === "resolve") return t.resolved || t.canResolve ? null : "Only someone with write access can resolve this thread.";
   return !t.resolved || t.canUnresolve ? null : "Only someone with write access can unresolve this thread.";
 }
-/** "2 open - 5 resolved", the Conversation block's count. */
+/** The Conversation block's count: every thread of the PR, as its row counts them, also those that stand elsewhere on the page. */
 export function conversationCount(threads: readonly ReviewThread[], total: number, reviews = 0): string {
-  const open = threads.filter(t => !t.resolved).length;
-  const resolved = threads.length - open;
-  const parts = [reviews ? `${reviews} ${reviews === 1 ? "review" : "reviews"}` : "", open ? `${open} open` : "", resolved ? `${resolved} resolved` : "", total > threads.length ? `${total - threads.length} more` : ""].filter(Boolean);
-  return parts.join(" · ") || "No comments";
+  return [reviews ? `${reviews} ${reviews === 1 ? "review" : "reviews"}` : "", total ? threadsWords({ threads: { resolved: threads.filter(t => t.resolved).length, total, fromOthers: false } }) : ""].filter(Boolean).join(" · ") || "No comments";
 }
 
 /** Comments an agent reads per open thread, and the longest comment it reads whole (every-tool-reply-is-bounded). */

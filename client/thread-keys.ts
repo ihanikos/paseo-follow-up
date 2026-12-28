@@ -43,6 +43,8 @@ let ask: Ask | null = null; const hears = new Set<() => void>();
 const say = (a: Ask | null) => { ask = a; for (const f of [...hears]) f(); };
 /** Goes to a thread or an unsent comment in a PR's code; `write`: to go on writing in its open box. */
 export const askLine = (key: string, id: string, write = false, put?: object) => say({ key, id, write, ...(put ? { put } : {}) });
+/** Asks for the first thread that isn't resolved, wherever it stands: the pane knows (client/prs.tsx). */
+export const FIRST_OPEN = "first-open";
 export const askDone = () => { if (ask) say(null); };
 /** What was asked for on this PR; a second press asks again. */
 export const useAsked = (key: string): Ask | null => { const a = useSyncExternalStore(f => { hears.add(f); return () => { hears.delete(f); }; }, () => ask, () => null); return a?.key === key ? a : null; };

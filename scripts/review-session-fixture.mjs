@@ -155,10 +155,10 @@ export function queueEdit(open, { node, check, people: { kai } }) {
   const n = (num, title, who, hours, more = {}) => node({ n: num, title, author: by[who], hours, pushed: hours + 0.3, asked: [kai], ...size(num), ...more,
     ...(MET.has(num) ? { decision: "APPROVED", merge: "BLOCKED", reviews: [[{ __typename: "User", login: by.rin[0], name: by.rin[1] }, "APPROVED", 0.1]], checks: [check("test", "RUNNING"), check("lint"), check("build")] } : {}) });
   const mine = [
-    n(6110, "Retry failed webhook deliveries with backoff", "dana", 2), n(6115, "Show the plan limit on the usage page", "omar", 27), n(318, "Keyboard focus ring on the settings tabs", "rin", 5, { repo: "example/web" }),
+    n(6110, "Retry failed webhook deliveries with backoff", "dana", 2), n(6115, "Show the plan limit on the usage page", "omar", 27), n(318, "Keyboard focus ring on the settings tabs", "rin", 5, { repo: "example/web", threads: [[true, "omar-s"], [true, "omar-s"]] }),
     n(6141, "Add a table for exports", "ines", 3.4, { head: "ines/csv-exports-1" }), n(6142, "Write exports a page at a time", "ines", 3.3, { base: "ines/csv-exports-1", head: "ines/csv-exports-2" }),
     n(6143, "Exports page in settings", "ines", 3.2, { base: "ines/csv-exports-2", head: "ines/csv-exports-3" }), n(6144, "Email a link when an export is ready", "ines", 3.1, { base: "ines/csv-exports-3", head: "ines/csv-exports-4", checks: [check("test", "FAILURE"), check("lint"), check("build")] }),
-    n(6131, "Limit login tries per address", "omar", 7), n(6126, "One invoice total per currency", "dana", 9, { decision: "CHANGES_REQUESTED", reviews: [[kai, "CHANGES_REQUESTED", 50]], threads: [[false, "kai-dev"]] }),
+    n(6131, "Limit login tries per address", "omar", 7), n(6126, "One invoice total per currency", "dana", 9, { decision: "CHANGES_REQUESTED", reviews: [[kai, "CHANGES_REQUESTED", 50]], threads: [[false, "kai-dev"], [false, "rin-q"], [true, "rin-q"], [false, "rin-q"], [false, "omar-s"], [false, "rin-q"]] }),
     n(6133, "Rebuild the search index in one pass", "rin", 12), n(6135, "Region step in the setup guide", "ines", 20), n(341, "Say when the first invoice comes", "omar", 30, { repo: "example/web" }),
   ];
   const mineToo = new Set(mine.map(x => x.title));

@@ -1,0 +1,2 @@
+- A review's Summary you type on a PR's page stays until it is saved, also when the connection drops or the app closes. If another window or an agent saved other words meanwhile, you see both texts.
+- A reply that was slow to send no longer stays in its box when you open the PR again, so it can't be sent twice by mistake.

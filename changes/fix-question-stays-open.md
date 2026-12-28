@@ -1,0 +1,2 @@
+- Your questions: a question to an agent stays open until the agent has really had it. A compacted chat, a stopped turn or one that can't be read no longer shows it as answered.
+- A question to an agent that is archived or deleted closes at once. The Assistant says when an agent it asked was stopped.
