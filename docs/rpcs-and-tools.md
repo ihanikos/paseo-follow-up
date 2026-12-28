@@ -130,8 +130,8 @@ leaves out what wasn't there, so its saves still replace: the worker's RPC bridg
   other too is refused with what it has now.
 - **The dry run** lists every value that will change, old and new, under `changes` where one call can move fields it
   doesn't name (a reset, another provider, another model, a part cleared). For a role that is both how it runs on this computer and what
-  is saved for it. A plan link says its
-  `mode` too.
+  is saved for it. A plan link says its `mode` too. One gap: for a role nobody picked a provider for, a provider that
+  comes or goes between the dry run and the confirm can make the save write another model or mode than was listed.
 
 `tests/a-change-keeps-what-it-does-not-name.test.ts` changes each field of each settings tool through the real worker. A
 new tool or field without a case there fails.

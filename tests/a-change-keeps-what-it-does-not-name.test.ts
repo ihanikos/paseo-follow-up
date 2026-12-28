@@ -212,6 +212,7 @@ test("a change keeps every saved field it doesn't name, in every settings tool",
   await cleared("set_dispatch_actions", upsert({ model: null }), [{ at: "tidy.agent.model", before: "m-1", after: null }, { at: "tidy.agent.thinking", before: "low", after: null }], tidy, { provider: "claude", mode: "plan" }, "the effort was that model's");
   await start(PICK);
   await assert.rejects(act("set_dispatch_actions", upsert({ provider: null })), /Name the mode too: "Tidy" is set to "plan" now, which goes with claude/);
+  await assert.rejects(act("set_dispatch_actions", { change: { op: "upsert", action: { ...ACTION, name: "Sweep", agent: { provider: null } } } }), /"Tidy" is set to "plan" now/, "by the name it has");
   await cleared("set_dispatch_actions", upsert({ provider: null, mode: "plan" }), [{ at: "tidy.agent.provider", before: "claude", after: null }, { at: "tidy.agent.model", before: "m-1", after: null }, { at: "tidy.agent.thinking", before: "low", after: null }], tidy, { mode: "plan" });
   await start({ provider: "claude", model: "m-1", mode: "bypassPermissions" });
   await cleared("set_dispatch_actions", upsert({ provider: null }), [{ at: "tidy.agent", before: { provider: "claude", model: "m-1", mode: "bypassPermissions" }, after: null }], tidy, null, "nothing of its own is left: New's own agent");
@@ -289,6 +290,14 @@ test("a change keeps every saved field it doesn't name, in every settings tool",
   await assert.rejects(act("set_agent_setting", { role: "dispatch", entry: { model: "c-2" } }), /Name the provider too: claude isn't on this computer, so the dispatch agent runs on codex/);
   await set("set_agent_setting", { role: "recovery", entry: null });
   await assert.rejects(act("set_agent_setting", { role: "recovery", entry: { same: false, mode: "read-only" } }), /Name the provider too: claude isn't on this computer, so the recovery agent runs on codex/);
+
+  // Where the role runs has no mode of its own: Claude's full access, saved without a provider, doesn't go along.
+  await set("set_agent_setting", { role: "overseer", entry: null }); await call("follow.set-agent-setting", { role: "overseer", entry: { mode: "bypassPermissions" } });
+  providers = [{ provider: "opencode", status: "ready", label: "OpenCode", models: [{ id: "o-1", label: "O 1", isDefault: true }, { id: "o-2", label: "O 2" }] }]; await call("follow.agent-settings", { catalog: true, fresh: true });
+  assert.deepEqual([(await over()).provider, (await over()).mode], ["opencode", null]);
+  assert.ok((await plan("set_agent_setting", { role: "overseer", entry: { provider: "opencode", model: "o-2" } })).some(c => c.at === "overseer.mode" && c.before === "bypassPermissions" && c.after === null), "the mode that goes is said");
+  await set("set_agent_setting", { role: "overseer", entry: { provider: "opencode", model: "o-2" } });
+  assert.deepEqual([(await over()).model, (await over()).mode, (await saves("overseer")).mode ?? null], ["o-2", null, null]);
 
   // Any change over anything saved, with Claude and without it: the dry run says all that the save does and nothing else,
   // what is saved goes only by name or as said, and a refusal says what to name.

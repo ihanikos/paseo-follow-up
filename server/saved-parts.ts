@@ -44,7 +44,7 @@ export function roleAfter(file: AgentSettingsFile, role: AgentRole, entry: Saved
   const held = !!saved.mode && !FULL_TRUST_MODES.has(saved.mode) && entry.mode === undefined;
   if (entry.provider === undefined) throw new Error(`Name the provider${held ? " and the mode" : ""} too: ${own.provider} isn't on this computer, so ${what} runs on ${provider}, and a model, an effort or a mode without a provider would not be used.${held ? ` The mode is set to "${saved.mode}" now.` : ""}`);
   if (own.same || held || entry.provider !== provider) return over(saved, entry, own, what);
-  return over({ ...saved, provider, model, thinking, ...(mode ? { mode } : {}) }, entry, runs, what);
+  return over({ ...saved, provider, model, thinking, mode }, entry, runs, what);
 }
 /** The file as a change of a role that clears its provider finds it: what the role runs on then is what its other picks go with. */
 export const providerCleared = (file: AgentSettingsFile, role: AgentRole, entry: SavedRole): AgentSettingsFile => {
@@ -63,7 +63,7 @@ function withoutProvider(file: AgentSettingsFile, role: AgentRole, { provider: _
 const PICKS = ["provider", "model", "thinking", "mode"] as const;
 /** An action of New after an agent's change: its agent is the one part a call can name in part. null: New's own agent. */
 export const actionAfter = <T extends AgentOf<DispatchAction>>(prior: AgentOf<DispatchAction> | null | undefined, action: T): T =>
-  action.agent ? { ...action, agent: ownAgent(whole(over(prior?.agent ?? {}, action.agent, prior?.agent ?? {}, `"${action.name}"`))) } : action;
+  action.agent ? { ...action, agent: ownAgent(whole(over(prior?.agent ?? {}, action.agent, prior?.agent ?? {}, `"${prior?.name ?? action.name}"`))) } : action;
 const ownAgent = <T extends object>(agent: T): T | null => Object.keys(agent).length ? agent : null;
 type AgentOf<A extends DispatchAction> = { [K in "agent" | "name"]: A[K] };
 
