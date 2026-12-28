@@ -41,6 +41,20 @@ export const repoKey = (repo: string) => repo.trim().toLowerCase();
 /** What a person reads: the display name, else the login. Teams read as their full org/team slug. */
 export const reviewerLabel = (r: ReviewerEntry) => r.name || r.login;
 export const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+/** How many of a repository's labels the picker reads: fewer than this back is every one it has. */
+export const LABELS_READ = 90;
+/**
+ * The picker's rows for what is typed, the best match first since Enter picks it: the exact name, then names that start
+ * with it, then a word in them, then anywhere, each in the list's order. `typed`: what was typed, as the last row,
+ * unless a row has exactly that name.
+ */
+export function pickRows<T extends { login: string; name: string | null }>(list: readonly T[], q: string, typed: T | null, max: number): T[] {
+  const w = q.toLowerCase();
+  const far = (n: string | null) => { const s = n?.toLowerCase() ?? "", at = s.indexOf(w); return !n || at < 0 ? 9 : s === w ? 0 : !at ? 1 : s.split(/[^\p{L}\p{N}]+/u).some(x => x.startsWith(w)) ? 2 : 3; };
+  const rows = list.map(s => ({ s, d: Math.min(far(s.login), far(s.name)) })).filter(x => !q || x.d < 9);
+  if (q) rows.sort((a, b) => a.d - b.d);
+  return [...rows.slice(0, max).map(x => x.s), ...typed && rows[0]?.d !== 0 ? [typed] : []];
+}
 
 /** One entry per login (case-insensitive), in order, at most MAX_REVIEWERS. */
 export function cleanList(list: readonly ReviewerEntry[]): ReviewerEntry[] {

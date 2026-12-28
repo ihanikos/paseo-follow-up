@@ -121,7 +121,10 @@ never creates again blind, which could make a second workspace.
   Only keys the developer's latest message approved pass: named in a chat request, proposed by the Assistant before a
   "yes" or "start them", or answered New workspace on its card. Its note is the
   developer's own words (`developerNote`: their message minus the keys and the request), never the Assistant's summary
-  of the issue.
+  of the issue. `start_workspace` takes `linear_keys`: the first is the source, the others (`also` on the input and the
+  record) are named to the new agent, linked to the workspace, and each needs its own approval. `task` beside keys is the
+  Assistant's brief, at most 2,000 characters, headed as its words and quoted (`briefLines`); the dry run's `existing`
+  lists the issues a live workspace already has. To another host both go in the note, which an older copy understands.
 - `a-failed-dispatch-leaves-nothing-behind`: see above.
 - `new-reads-nothing-while-closed`: Linear is read only when Dispatch asks; the one timer is a queued dispatch's retry.
   Settings → Dispatch reads Dispatch's own settings once when the tab opens, never Linear.
@@ -317,7 +320,10 @@ Agents: `dispatch` and `start_workspace` take `host` (a label or id); the dry ru
 host). A worker can't reach another host, so another host's dispatch is planned without a preview (that host's own
 Dispatch picks the rest; `projectId` may be a project's name there) and, once confirmed, queued in `fleet.json`'s
 outbox. The app's courier (`runCourier`, invariant 478) starts it through that host's own `follow.dispatch` the next
-time the app is open with both online, acking it at once; this host's own queue rides on `follow.fleet-rows-out`.
+time the app is open with both online, acking it at once. The item's own id goes along (`handed`) to a host whose facts say
+it takes one (`startsOnce`), and that host records the start under it: when the ack gets lost, or two devices hand the
+item over at the same moment, the first record stands and nothing more starts, whatever Dispatch would refuse by then.
+One it refused stays refused (`refused` in `dispatch.json`). While that host's facts can't be read the item waits. An older host takes no id and can still start it twice. This host's own queue rides on `follow.fleet-rows-out`.
 Pasted images never queue. An unknown host is refused with the hosts, and nothing starts.
 
 ## Agent tools

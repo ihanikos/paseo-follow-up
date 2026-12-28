@@ -9,6 +9,11 @@ export const REPORT_LINE: string;
 export const stopReason: string;
 export function stillOpenLine(ids: readonly string[]): string;
 export function openAskLine(ids: readonly string[]): string;
+type HeldAsk = { id: string | null; title: string; at: string; from?: string; until?: string; options?: readonly string[] };
+export function shownAsks(held: unknown, now: number): HeldAsk[];
+export function touchedAsksLine(touched: readonly string[], left: readonly string[]): string | null;
+/** The Assistant's open asks for its turn's start, as "Asks you" shows them at `now`. Null without any. */
+export function assistantAsksText(held: readonly { id: string | null; title: string; at: string; from?: string; until?: string }[], now: number): string | null;
 export function restartToolsLine(names: readonly string[]): string;
 export const nudgeReason: string;
 export const nudgeTaskClause: string;

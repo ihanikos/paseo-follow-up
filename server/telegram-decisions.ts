@@ -2,10 +2,11 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic-write";
-import { OTHER, questionText, replacedBy } from "../shared/questions";
+import { OTHER, cameBack, questionText, replacedBy, underTitle } from "../shared/questions";
 import { clipText } from "../shared/clip-text";
 import { linkify, type TextRun } from "../shared/links";
 import { askPrs } from "../shared/presentation";
+import { CardChanged, startButton, startLines, startUnder, startsOf, type Shown } from "./held-plans";
 import { botText } from "./telegram-text";
 import type { OutPicture } from "./telegram-pictures";
 
@@ -33,6 +34,10 @@ export type DecisionQuestion = {
   text?: string;
   /** What it points at; a card's pictures go with it (`pictures`). */
   links?: readonly { card?: string; url?: string; label?: string }[];
+  /** The starts its options run (a-press-runs-its-plan): said in the message. */
+  plans?: unknown[];
+  /** Not on a line, but for why a card came back when that stands there (`cameBack`). */
+  background?: string | null;
 };
 
 /**
@@ -43,14 +48,20 @@ export type DecisionRoute<C extends number | string = number> = { chatId: C; bot
 
 /** What the line says about a decision: Telegram's HTML by default (server/telegram-text.ts), Slack's mrkdwn (server/slack-text.ts). */
 export type DecisionText = {
-  decision: (name: string, q: { title: string; question: string; options: readonly { letter: string; label: string }[]; recommend?: string | null; cards?: readonly string[]; asked?: readonly TextRun[]; links?: readonly { url: string; label: string }[] }) => string;
+  decision: (name: string, q: { title: string; question: string; options: readonly { letter: string; label: string; /** What stands on the lines below it. */ under?: string | null }[]; recommend?: string | null; cards?: readonly string[]; asked?: readonly TextRun[]; links?: readonly { url: string; label: string }[]; /** Sent again (`forward`'s `again`). */ again?: boolean }) => string;
   /** The text to send, alone in its message so it can be copied or forwarded as it is. */
   decisionCopy: (text: string) => string;
   decisionButton: (o: { letter: string; label: string }, recommend?: string | null) => string;
-  decided: (decision: string, how: { by: "here" | "paseo" | "agent"; letter: string | null; label: string | null; words?: string | null } | "closed") => string;
+  decided: (decision: string, how: { by: "here" | "paseo" | "agent"; letter: string | null; label: string | null; words?: string | null } | "closed" | /** The card changed and went out again, here or in another chat. */ "changed" | "changed elsewhere") => string;
   decisionSent: (letter: string, label: string) => string;
   decisionAlready: string;
   decisionClosed: string;
+  decisionFailed: string;
+  /** A press or a letter on a message whose card starts something else by now: nothing started, and the card was sent again, or couldn't be. */
+  decisionStale: string;
+  decisionStaleUnsent: string;
+  /** The same on a message in another chat or thread than the one the card went to. */
+  decisionStaleElsewhere: string;
   escaped: (text: string) => string;
   /** The line over one that goes here because the Assistant is still out. */
   straight: (name: string) => string;
@@ -69,7 +80,8 @@ type Open<C> = {
   workspaceId: string; questionId: string; agentId: string;
   /** The message as first sent (before the filter), so the settled one is the same words with its ending changed. */
   text: string;
-  options: { letter: string; label: string }[];
+  /** `start`: the button's short words on an option that starts work. `starts`: which starts the message showed there. */
+  options: { letter: string; label: string; start?: string; starts?: string }[];
   at: number;
   settled: number | null;
   /** The question that took this one's place, once it closed that way. */
@@ -78,7 +90,7 @@ type Open<C> = {
    * Under a message of the Assistant's (`put`): that message's key, the same on each decision it asks, in order.
    * `text` is then its words (and what they point at) alone, and `outcome` the line that says how this one ended.
    */
-  put?: string; title?: string; recommend?: string | null; outcome?: string; closed?: true;
+  put?: string; /** A card sent again (`forward`'s `again`), by the starts it showed. */ again?: string; /** Its card went out again, with other starts. */ stale?: true | "elsewhere"; title?: string; recommend?: string | null; outcome?: string; closed?: true;
   /** The message couldn't be rewritten when this one ended: a press tries again. */
   unsaid?: true;
 };
@@ -119,7 +131,7 @@ export type DecisionsOptions<C extends number | string = number> = {
   /** Rewrite a sent message (filtered), keeping only these buttons (none: all go). */
   edit: (chatId: C, messageId: C, text: string, buttons?: Button[][]) => Promise<void>;
   /** Record the developer's answer, as the card's send does (Engine.answer): a letter, or OTHER with their words. Throws when it can't (already answered). */
-  answer: (workspaceId: string, questionId: string, choice: string, words?: string) => Promise<void>;
+  answer: (workspaceId: string, questionId: string, choice: string, words?: string, /** What the message said the option starts: one that starts anything else throws CardChanged. */ shown?: Shown) => Promise<void>;
   /** The workspace's name, for "<name> needs a decision". */
   name: (workspaceId: string) => Promise<string>;
   now?: () => number;
@@ -146,9 +158,9 @@ export class TelegramDecisions<C extends number | string = number> {
   private readonly line: string;
   constructor(private readonly o: DecisionsOptions<NoInfer<C>>) { this.now = o.now ?? Date.now; this.text = o.text ?? botText; this.line = o.channel ?? "telegram"; }
 
-  /** One message per question (the key), with a button per option. False: it doesn't go (settled, there already, or filtered). Throws when it can't go now; tried again, it goes once. */
-  forward(route: DecisionRoute<C>, agentId: string, workspaceId: string, q: DecisionQuestion): Promise<boolean> {
-    return this.post(route, agentId, workspaceId, q, false).then(r => r === "sent");
+  /** One message per question (the key), and one more each time the card has other starts (`again`: it came back, or a press found it changed), with a button per option. False: it doesn't go (settled, there already, or filtered). Throws when it can't go now; tried again, it goes once. */
+  forward(route: DecisionRoute<C>, agentId: string, workspaceId: string, q: DecisionQuestion, again?: boolean): Promise<boolean> {
+    return this.post(route, agentId, workspaceId, q, false, again).then(r => r === "sent");
   }
   /**
    * The same because the Assistant is still out (still-out-after-ten-minutes-it-goes-straight), and saying so. "nothing":
@@ -157,31 +169,65 @@ export class TelegramDecisions<C extends number | string = number> {
    * again, it goes once.
    */
   straight(route: DecisionRoute<C>, agentId: string, workspaceId: string, q: DecisionQuestion): Promise<Went> { return this.post(route, agentId, workspaceId, q, true); }
-  private post(route: DecisionRoute<C>, agentId: string, workspaceId: string, q: DecisionQuestion, marked: boolean): Promise<Went> {
-    return this.locked(async () => {
-      const s = await this.read();
-      const here = s.open.filter(x => x.workspaceId === workspaceId && x.questionId === q.id);
-      if (here.length && this.unsaved) await this.save(s);
-      // Straight: what counts is this bot's, as in `put`. Open under the one the line had before, nobody sees it here.
-      const seen = marked ? here.filter(x => x.bot === route.bot) : [];
-      if (seen.some(x => !x.put && x.settled === null)) return "sent";
-      if (here.length || q.answer || q.closed) return marked && !seen.length && !q.answer && !q.closed ? "refused" : "nothing";
-      const options = q.options.map(o => ({ letter: o.letter, label: o.label }));
-      const key = `decision:${workspaceId}:${q.id}`;
-      const token = this.o.token?.() ?? handle(key, workspaceId, q.id);
-      const album = await this.album(workspaceId, q);
-      const cards = [...await this.unsent(workspaceId, q), ...album.left, ...await this.copy(route, q, `${key}:text`, agentId)];
-      // an-ask-shows-its-links: what the words name is a link in them; every other page the question links stands under it.
-      const known = askPrs(this.o.prs ? await this.o.prs(workspaceId).catch(() => []) : [], q.links ?? []);
-      const links = questionText(q.question, q.links ?? [], false, known.changes).below.flatMap(l => l.url ? [{ url: l.url, label: l.label?.trim() || l.url }] : []);
-      const name = await this.o.name(workspaceId);
-      const text = (marked ? `${this.text.straight(name)}\n` : "") + this.text.decision(name, { title: q.title, question: q.question, options, recommend: q.recommend ?? null, cards, asked: linkify(q.question, known), links });
-      const buttons = options.map(o => [{ text: this.text.decisionButton(o, q.recommend), data: `qa:${token}:${o.letter}` }]);
-      const messageId = await this.withAlbum(album.pictures, with_ => this.o.send(route, text, key, agentId, buttons, with_));
-      if (messageId === null) return "refused";
-      await this.keep(s, [{ token, chatId: route.chatId, bot: route.bot, messageId, ...(this.o.threadOf ? { thread: this.o.threadOf(route, messageId) } : {}), workspaceId, questionId: q.id, agentId, text, options, at: this.now(), settled: null }]);
-      return "sent";
-    });
+  private post(route: DecisionRoute<C>, agentId: string, workspaceId: string, q: DecisionQuestion, marked: boolean, again?: boolean): Promise<Went> {
+    return this.locked(() => this.postNow(route, agentId, workspaceId, q, marked, again));
+  }
+  private async postNow(route: DecisionRoute<C>, agentId: string, workspaceId: string, q: DecisionQuestion, marked: boolean, anew?: boolean): Promise<Went> {
+    const s = await this.read(), again = anew ? startsKey(q) : undefined;
+    const here = s.open.filter(x => x.workspaceId === workspaceId && x.questionId === q.id);
+    if (here.length && this.unsaved) await this.save(s);
+    // Straight: what counts is this bot's, as in `put`. Open under the one the line had before, nobody sees it here.
+    const seen = marked ? here.filter(x => x.bot === route.bot) : [];
+    if (seen.some(x => !x.put && x.settled === null)) return "sent";
+    if ((again ? here.some(x => x.again === again) : here.length) || q.answer || q.closed) return marked && !seen.length && !q.answer && !q.closed ? "refused" : "nothing";
+    const options = optionsOf(q);
+    const key = `decision:${workspaceId}:${q.id}${again ? `:${again}` : ""}`;
+    const token = this.o.token?.() ?? handle(key, workspaceId, q.id);
+    const album = await this.album(workspaceId, q);
+    const cards = [...await this.unsent(workspaceId, q), ...album.left, ...await this.copy(route, q, `${key}:text`, agentId)];
+    // an-ask-shows-its-links: what the words name is a link in them; every other page the question links stands under it.
+    const known = askPrs(this.o.prs ? await this.o.prs(workspaceId).catch(() => []) : [], q.links ?? []);
+    // a-card-that-came-back says why above its question, and the question only when it says more than the title.
+    const back = cameBack(q), said = back ? underTitle(q.question, q.title) : q.question;
+    const question = back && !said.startsWith(back) ? [back, said].filter(Boolean).join("\n") : said;
+    const links = questionText(question, q.links ?? [], false, known.changes).below.flatMap(l => l.url ? [{ url: l.url, label: l.label?.trim() || l.url }] : []);
+    const name = await this.o.name(workspaceId);
+    const text = (marked ? `${this.text.straight(name)}\n` : "") + this.text.decision(name, { title: q.title, question, options: q.options.map(o => ({ ...o, under: startUnder(q, o.letter) })), recommend: q.recommend ?? null, cards, asked: linkify(question, known), links, ...(again ? { again: true } : {}) });
+    const buttons = options.map(o => [{ text: this.button(o, q.recommend), data: `qa:${token}:${o.letter}` }]);
+    const messageId = await this.withAlbum(album.pictures, with_ => this.o.send(route, text, key, agentId, buttons, with_));
+    if (messageId === null) return "refused";
+    await this.keep(s, [{ token, chatId: route.chatId, bot: route.bot, messageId, ...(this.o.threadOf ? { thread: this.o.threadOf(route, messageId) } : {}), workspaceId, questionId: q.id, agentId, text, options, at: this.now(), settled: null, ...(again ? { again } : {}) }]);
+    // a-press-runs-its-plan: what its older messages showed is over, whether or not the line saw the card close.
+    if (again) await this.endStale(s, here.filter(x => x.settled === null && x.bot === route.bot), s.open.at(-1)!);
+    return "sent";
+  }
+  /** `now`: the message that has the card as it is. Only one place gets it; a message elsewhere points at Paseo. */
+  private async endStale(s: State<C>, old: readonly Open<C>[], now: Open<C>): Promise<void> {
+    const how = (x: Open<C>) => x.stale === true ? "changed" as const : "changed elsewhere" as const;
+    for (const x of old) { x.settled = this.now(); x.stale = samePlace(x, now) || "elsewhere"; if (x.put) x.outcome = this.outcome(how(x)); }
+    if (old.length) await this.save(s);
+    for (const x of old) if (x.put) await this.redraw(s, x); else await this.o.edit(x.chatId, x.messageId, this.text.decided(x.text, how(x))).catch(error => this.o.log?.(`${this.line}: a decision's message couldn't be updated: ${why(error)}`));
+    if (old.some(x => x.put)) await this.save(s);
+  }
+  /**
+   * a-press-runs-its-plan: a press starts at most what its message showed. The card starts something else by now, so
+   * nothing did: it goes out again once, where that message is, unless a message here shows it as it is. When it can't
+   * go, the old message stays, so a press tries again.
+   */
+  private async sendAnew(s: State<C>, x: Open<C>, q: DecisionQuestion): Promise<string> {
+    const shown = () => s.open.find(y => y !== x && y.settled === null && y.bot === x.bot && y.workspaceId === x.workspaceId && y.questionId === x.questionId && shows(y, q));
+    if (!shown()) await this.postNow({ chatId: x.chatId, bot: x.bot, replyTo: threadUnder(x) }, x.agentId, x.workspaceId, q, false, true).catch(error => this.o.log?.(`${this.line}: a changed decision couldn't go out again: ${why(error)}`));
+    const now = shown();
+    if (!now) return this.text.decisionStaleUnsent;
+    if (x.settled === null) await this.endStale(s, [x], now);
+    return this.stale(x);
+  }
+  private stale(x: Open<C>): string { return x.stale === "elsewhere" ? this.text.decisionStaleElsewhere : this.text.decisionStale; }
+  /** Where a question's last message here went, by the bot that is connected now: a card that comes back goes there. */
+  async lastOf(workspaceId: string, questionId: string): Promise<{ at: number; route: DecisionRoute<C> } | null> {
+    const bot = await this.o.bot();
+    const x = (await this.read()).open.filter(x => x.bot === bot && x.workspaceId === workspaceId && x.questionId === questionId).reduce<Open<C> | null>((a, b) => a && a.at > b.at ? a : b, null);
+    return x && { at: x.at, route: { chatId: x.chatId, bot: x.bot, replyTo: threadUnder(x) } };
   }
 
   /** Cards a question links whose pictures don't go along: named, so nothing it points at is missing. */
@@ -239,6 +285,8 @@ export class TelegramDecisions<C extends number | string = number> {
         : s.open.some(x => !x.put && x.settled === null && x.bot === route.bot && x.workspaceId === workspaceId && x.questionId === questionId) ? [`${questionId} in ${workspaceId} is on this line already, with its buttons.`] : []);
       if (gone.length) throw new Error(`Nothing was sent: ${gone.join(" ")} Send it again without ${gone.length > 1 ? "them" : "it"}.`);
       const asks = items.filter((x, i) => items.findIndex(y => y.workspaceId === x.workspaceId && y.questionId === x.questionId) === i).map(x => ({ ...x, question: x.question! }));
+      // a-press-runs-its-plan: under the Assistant's words, what a press starts, in the worker's.
+      const starts = asks.flatMap(({ question: q }, i) => startLines(q).map(l => this.text.escaped(asks.length > 1 ? `${i + 1}${l}` : l)));
       const missing: string[] = [], pictures: OutPicture[] = [];
       for (const { workspaceId, questionId, question: q } of asks) {
         missing.push(...await this.unsent(workspaceId, q), ...await this.copy(route, q, `${key}:text:${workspaceId}:${questionId}`, by));
@@ -248,11 +296,11 @@ export class TelegramDecisions<C extends number | string = number> {
         pictures.push(...album.pictures);
       }
       const now = this.now();
-      const words = [text.trim(), ...(missing.length ? [missing.map(m => this.text.escaped(`In Paseo: ${m}`)).join("\n")] : []), ""].join("\n\n");
+      const words = [text.trim(), ...starts, ...(missing.length ? [missing.map(m => this.text.escaped(`In Paseo: ${m}`)).join("\n")] : []), ""].join("\n\n");
       const open = asks.map(({ workspaceId, questionId, question: q }): Open<C> => ({
         token: handle(key, workspaceId, questionId),
         chatId: route.chatId, bot: route.bot, messageId: route.chatId, workspaceId, questionId, agentId: by, text: words,
-        options: q.options.map(o => ({ letter: o.letter, label: o.label })), at: now, settled: null, put: key, title: q.title, recommend: q.recommend ?? null,
+        options: optionsOf(q), at: now, settled: null, put: key, title: q.title, recommend: q.recommend ?? null,
       }));
       const drawn = this.draw(open);
       const messageId = await this.withAlbum(pictures, with_ => this.o.send(route, drawn.text, key, by, drawn.buttons, with_));
@@ -263,6 +311,7 @@ export class TelegramDecisions<C extends number | string = number> {
     });
   }
 
+  private button(o: Open<C>["options"][number], recommend?: string | null) { return this.text.decisionButton({ letter: o.letter, label: o.start ?? o.label }, o.start ? null : recommend); }
   /** A message of `put`'s as it stands: its words, how each decision ended, and the buttons of those still open. */
   private draw(asks: readonly Open<C>[]): { text: string; buttons: Button[][] } {
     const many = asks.length > 1, words = asks[0]!.text;
@@ -271,7 +320,7 @@ export class TelegramDecisions<C extends number | string = number> {
       text: (many ? words + asks.map(line).join("\n") : words + (asks[0]!.outcome ?? "")).trimEnd(),
       buttons: asks.flatMap((x, i) => x.settled !== null ? [] : x.options.map(o => {
         const n = many ? `${i + 1}` : "";
-        return [{ text: this.text.decisionButton({ letter: n + o.letter, label: o.label }, x.recommend ? n + x.recommend : null), data: `qa:${x.token}:${o.letter}` }];
+        return [{ text: this.button({ ...o, letter: n + o.letter }, x.recommend ? n + x.recommend : null), data: `qa:${x.token}:${o.letter}` }];
       })),
     };
   }
@@ -302,6 +351,7 @@ export class TelegramDecisions<C extends number | string = number> {
     const letter = LETTER.exec(text)?.[1]?.toUpperCase();
     // A reply belongs to the message it replies to: a decision's, or (anything else) not ours. In a thread (Slack) only
     // an option's letter is an answer.
+    if (letter && await this.staleHere(chatId, replyTo)) return true;
     if (this.assistants(open, replyTo)) return !!letter && !!await this.meant(chatId, replyTo, letter);
     if (replyTo !== null) {
       const here = open.filter(x => replyKey(x) === replyTo);
@@ -318,11 +368,13 @@ export class TelegramDecisions<C extends number | string = number> {
   async typed(chatId: C, replyTo: C | null, text: string): Promise<string | null> {
     const open = await this.openIn(chatId);
     const letter = LETTER.exec(text)?.[1]?.toUpperCase() ?? null;
+    const stale = letter && await this.staleHere(chatId, replyTo);
+    if (stale) return this.stale(stale);
     // Claimed as the letter of one the Assistant asked: that one's, or it ended a moment ago and the line says so.
     const under = open.filter(x => replyKey(x) === replyTo);
     if (replyTo !== null && (under.length ? under.some(x => x.put) : (await this.read()).open.some(x => x.put && x.chatId === chatId && replyKey(x) === replyTo))) {
-      const x = letter && await this.meant(chatId, replyTo, letter), told = x ? await this.choose(chatId, y => y.token === x.token, letter) : under.length ? this.text.decisionChanged : this.text.decisionAlready;
-      return x && told === this.text.decisionSent(letter, x.options.find(o => o.letter === letter)!.label) ? null : told;
+      const x = letter && await this.meant(chatId, replyTo, letter), told = x ? await this.pick(chatId, x, letter) : under.length ? this.text.decisionChanged : this.text.decisionAlready;
+      return told;
     }
     const here = replyTo !== null ? open.filter(x => replyKey(x) === replyTo) : [];
     // Two open in one thread (Slack): a letter there could be either, so the line asks which (a button says it).
@@ -331,7 +383,7 @@ export class TelegramDecisions<C extends number | string = number> {
     // The same once one took the other's place: the letter may be for the one the developer read (an-ask-carries-its-text).
     if (replied?.thread !== undefined && letter && await this.tookPlace(replied)) return this.text.decisionChanged;
     if (replied) {
-      if (letter && replied.options.some(o => o.letter === letter)) { await this.choose(chatId, x => x.token === replied.token, letter); return null; }
+      if (letter && replied.options.some(o => o.letter === letter)) return this.pick(chatId, replied, letter);
       if (letter && replied.options.length) return this.text.decisionNoSuchOption(replied.options.map(o => o.letter));
       await this.choose(chatId, x => x.token === replied.token, OTHER, text.trim());
       return null;
@@ -340,8 +392,16 @@ export class TelegramDecisions<C extends number | string = number> {
     if (replyTo !== null || !letter || !offering.length) return null;
     if (open.length > 1) return this.text.decisionWhich(open.length);
     if (await this.tookPlace(offering[0])) return this.text.decisionChanged;
-    await this.choose(chatId, x => x.token === offering[0].token, letter);
-    return null;
+    return this.pick(chatId, offering[0]!, letter);
+  }
+  /** A typed letter: what the line says back, or nothing once it went (the message shows it). */
+  private async pick(chatId: C, x: Open<C>, letter: string): Promise<string | null> {
+    const told = await this.choose(chatId, y => y.token === x.token, letter);
+    return told === this.text.decisionSent(letter, x.options.find(o => o.letter === letter)!.label) ? null : told;
+  }
+  /** A reply to a message whose card went out again since (Telegram: on a threaded line the new one is in that thread). */
+  private async staleHere(chatId: C, replyTo: C | null): Promise<Open<C> | null> {
+    return replyTo === null ? null : (await this.read()).open.find(x => x.stale && x.thread === undefined && x.chatId === chatId && x.messageId === replyTo) ?? null;
   }
 
   /**
@@ -380,12 +440,14 @@ export class TelegramDecisions<C extends number | string = number> {
       if (!option && letter !== OTHER) return null;
       if (x.settled !== null) {
         if (x.unsaid && await this.redraw(s, x)) { await this.save(s); return null; } // the line under the message says it now
-        return x.closed ? this.text.decisionClosed : this.text.decisionAlready;
+        return x.stale ? this.stale(x) : x.closed ? this.text.decisionClosed : this.text.decisionAlready;
       }
-      try { await this.o.answer(x.workspaceId, x.questionId, letter, words); } catch (error) {
+      try { await this.o.answer(x.workspaceId, x.questionId, letter, words, option && { starts: option.starts, label: option.label }); } catch (error) {
+        if (error instanceof CardChanged) return this.sendAnew(s, x, error.question);
         // Answered or closed in Paseo a moment ago: the store's change updates the message.
         this.o.log?.(`${this.line}: a decision's answer wasn't taken: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
-        return this.text.decisionAlready;
+        const because = String((error as Error)?.message ?? error);
+        return /already answered/.test(because) ? this.text.decisionAlready : /withdrawn|dismissed|was closed/.test(because) ? this.text.decisionClosed : this.text.decisionFailed;
       }
       // The Assistant may have put it again in a later message: both say it, and neither keeps its buttons.
       const same = s.open.filter(y => y.settled === null && y.put && y.bot === x.bot && y.workspaceId === x.workspaceId && y.questionId === x.questionId);
@@ -402,7 +464,7 @@ export class TelegramDecisions<C extends number | string = number> {
 
   /** How one ended, as a line of its own; the developer's own words cut to a line. */
   private outcome(how: Parameters<DecisionText["decided"]>[1]): string {
-    return this.text.decided("", how === "closed" ? how : { ...how, label: how.label && clipText(how.label, TITLE_MAX), words: how.words && clipText(how.words.replace(/\s+/g, " ").trim(), TITLE_MAX) });
+    return this.text.decided("", typeof how === "string" ? how : { ...how, label: how.label && clipText(how.label, TITLE_MAX), words: how.words && clipText(how.words.replace(/\s+/g, " ").trim(), TITLE_MAX) });
   }
 
   /** Whether a message here is read by `put`'s rule: it answers something the Assistant asked, or could. */
@@ -424,7 +486,8 @@ export class TelegramDecisions<C extends number | string = number> {
 
   /** Whether this decision took the place of one that also went to this chat (in its thread, on a threaded line). */
   private async tookPlace(x: Open<C>): Promise<boolean> {
-    return (await this.read()).open.some(o => o.replacedBy === x.questionId && o.workspaceId === x.workspaceId && o.chatId === x.chatId && o.bot === x.bot && o.thread === x.thread);
+    // Its own older message counts too: what a card sent again starts is what changed.
+    return (await this.read()).open.some(o => (o.replacedBy === x.questionId || !!x.again && o.questionId === x.questionId && o.at < x.at) && o.workspaceId === x.workspaceId && o.chatId === x.chatId && o.bot === x.bot && o.thread === x.thread);
   }
 
   private async openIn(chatId: C): Promise<Open<C>[]> {
@@ -458,6 +521,16 @@ const why = (error: unknown) => String((error as Error)?.message ?? error).slice
 /** A decision's button handle: from the message's key, so one sent just before a crash is known again. */
 const handle = (key: string, workspaceId: string, questionId: string) => createHash("sha256").update(JSON.stringify([key, workspaceId, questionId])).digest("hex").slice(0, 12);
 /** An answer in a few words, for the Assistant. */
+const optionsOf = (q: DecisionQuestion) => q.options.map(o => { const start = startButton(q, o.letter); return { letter: o.letter, label: o.label, ...(start ? { start, starts: startsOf(q as Startable, o.letter) } : {}) }; });
+type Startable = Parameters<typeof startsOf>[0];
+/** Whether a message shows exactly what each option starts now. */
+const shows = <C>(x: Open<C>, q: DecisionQuestion) => q.options.every(o => (x.options.find(y => y.letter === o.letter)?.starts ?? "") === startsOf(q as Startable, o.letter));
+/** One state of a card, by the starts on it: it is sent again once for each. */
+const startsKey = (q: DecisionQuestion) => createHash("sha256").update(q.options.map(o => startsOf(q as Startable, o.letter)).join(";")).digest("hex").slice(0, 12);
+/** Whether both are in one chat and thread. */
+const samePlace = <C>(a: Open<C>, b: Open<C>) => a.chatId === b.chatId && threadUnder(a) === threadUnder(b);
+/** The thread a message is in, to send another there; null for one that began its own. */
+const threadUnder = <C>(x: Open<C>): C | null => x.thread === undefined || x.thread === x.messageId ? null : x.thread;
 const said = (q: DecisionQuestion) => { const o = q.options.find(o => o.letter === q.answer!.choice); return o ? `${o.letter}. ${o.label}` : clipText(q.answer!.words ?? q.answer!.choice, TITLE_MAX); };
 /** What a reply to this decision carries: its thread's root on a threaded line, else its own id. */
 const replyKey = <C>(x: Open<C>): C => x.thread ?? x.messageId;

@@ -148,10 +148,11 @@ test("every tool the Assistant lists that acts on the caller's own workspace ask
   const { toolList, withOverseer } = await import("../server/mcp.mjs" as string) as { toolList(...a: unknown[]): [string, string, string][]; withOverseer(...a: unknown[]): [string, string, string][] };
   // Tools with a call of their own (the rest go through agent-act or overseer-act, which name their target), plus request_secrets.
   const own = withOverseer(toolList(false, false, true, true, true), true, true).filter(t => !["follow.agent-act", "follow.overseer-act", "local.find-action"].includes(t[2])).map(t => t[0]).sort();
-  assert.deepEqual(own, ["needs_you", "show_card"], "a new one: resolve the caller with server/assistant-caller.ts and add it here");
+  assert.deepEqual(own, ["needs_you", "record_answer", "show_card", "withdraw_question"], "a new one: resolve the caller with server/assistant-caller.ts and add it here");
   const source = readFileSync(new URL("../index.server.ts", import.meta.url), "utf8");
   const part = (from: string) => { const at = source.indexOf(from); assert.ok(at > 0, from); return source.slice(at, at + 1800); };
-  for (const from of ["handle(rpc.needsYouRpc,", "handle(rpc.showRpc,", "const askSecrets = "]) assert.match(part(from), /assistant(?:Caller|Holder)\(\w+, currentAssistant/, from);
+  for (const from of ["handle(rpc.needsYouRpc,", "handle(rpc.showRpc,", "const askSecrets = ", "const onOwnAsks = "]) assert.match(part(from), /assistant(?:Caller|Holder)\(\w+, currentAssistant/, from);
+  for (const from of ["handle(rpc.recordAnswerRpc,", "handle(rpc.withdrawQuestionRpc,"]) assert.match(part(from).split("handle(")[1]!, /onOwnAsks\(agentId, paseo,/, from);
   assert.match(part("const tidySecrets = "), /new Set\(questionHolders\(/, "the housekeeping counts its record as live");
   assert.ok(!/isOverseerAgent\(/.test(source), "never by label alone: an earlier Assistant keeps its label");
 });

@@ -102,3 +102,13 @@ test("Keep goes by the ask's id; Drop is the ask's own Remove", async t => {
   await act(async () => { button(r, "Drop").props.onPress(); });
   assert.deepEqual(rpcCalls.filter(c => c.name === "follow.dismiss").map(c => c.input), [{ workspaceId: "w1", key: "question:Q2" }]);
 });
+
+test("the week's closes are listed with their reason and Undo", async t => {
+  const { r } = await row(t, ["Q1"], { closed: [{ id: "w1/Q9", workspaceId: "w1", title: "Merge #12", reason: "#12 merged.", at: ago(1) }] });
+  for (let i = 0; i < 20 && !/Closed by Follow-up this week/.test(JSON.stringify(r.toJSON())); i++) await act(async () => { await new Promise(res => setImmediate(res)); });
+  const fold = r.root.findAll(n => typeof n.props.onPress === "function" && n.props.accessibilityState?.expanded === false).at(-1)!;
+  await act(async () => { fold.props.onPress(); });
+  assert.match(JSON.stringify(r.toJSON()), /#12 merged\./);
+  await act(async () => { button(r, "Undo").props.onPress(); });
+  assert.deepEqual(rpcCalls.at(-1)!.name === "follow.still-needed" ? rpcCalls.at(-2)!.input : rpcCalls.at(-1)!.input, { ask: "w1/Q9", answer: "undo" });
+});

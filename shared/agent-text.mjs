@@ -102,6 +102,33 @@ export const openAskLine = ids => {
   if (qs.length) return `${list} on your card ${qs.length > 1 ? "are" : "is"} still open. If the developer's message answers ${qs.length > 1 ? "them" : "it"}, call record_answer${tail}`;
   return `Your card is still open. If the developer's message answers it, call record_answer with id "card"${tail}`;
 };
+/** The asks of assistant-asks.json that "Asks you" shows at `now`: not put off until later, not past their end. */
+export const shownAsks = (held, now) => (Array.isArray(held) ? held : []).filter(a => typeof a?.title === "string" && !(Date.parse(a.from) > now) && !(Date.parse(a.until) <= now));
+/**
+ * a-touched-ask-is-settled: said after the list, at the turn's start only (invariant 995: never at its end). `touched`:
+ * the asks the developer's message seems to be about; `left`: the ones their last message touched and that turn left
+ * open without a word, said this once. Null without any.
+ */
+export function touchedAsksLine(touched, left) {
+  const them = ids => ids.length > 1 ? "them" : "it";
+  return [
+    left.length ? `${left.join(", ")} ${left.length > 1 ? "are" : "is"} still open from their last message: settle ${them(left)} now if that message did.` : null,
+    touched.length ? `Their message seems to be about ${touched.join(", ")}. Before you reply: record_answer, withdraw_question, or say in your reply that ${touched.join(", ")} ${touched.length > 1 ? "stay" : "stays"} open.` : null,
+  ].filter(Boolean).join("\n") || null;
+}
+/**
+ * the-assistant-sees-its-open-asks: every turn of the Assistant opens with its asks as the developer sees them under
+ * "Asks you" (`held`: { id, title, at, from?, until? }, `id` null for a row that isn't a question). One put off until
+ * `from`, or past `until`, isn't shown there now and isn't said. Every other one is named, never the first few. Null
+ * without any.
+ */
+export function assistantAsksText(held, now) {
+  const asks = shownAsks(held, now);
+  if (!asks.length) return null;
+  const age = at => { const m = Math.max(0, Math.round((now - Date.parse(at)) / 60_000)); return !Number.isFinite(m) ? "" : m < 1 ? " (now)" : m < 60 ? ` (${m}m)` : m < 1440 ? ` (${Math.round(m / 60)}h)` : ` (${Math.round(m / 1440)}d)`; };
+  return [`Your open asks, as the developer sees them now (${asks.length}):`, ...asks.map(a => `- ${a.id ? `${a.id} ` : ""}${a.title}${age(a.at)}`),
+    "If their words answer one, do what it was about and call record_answer; if one no longer matters, withdraw_question. Never ask one again beside it: needs_you with replaces."].join("\n");
+}
 export const syncCall = "Call sync_workspace with a short summary; pass milestone when the milestone you're on changed.";
 /**
  * One Follow-up message can carry several parts (shared/queue.ts ENVELOPE_SEPARATOR, PART_HEADERS): an answer and the

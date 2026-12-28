@@ -62,6 +62,24 @@ test("a re-render keeps a shown hover label up; an unmount or a pointer gone hid
   assert.deepEqual(hidden, ["Kestrel"], "unmounted: the label goes with it");
 });
 
+test("a pressed control's label stays away though the press redraws it, until the pointer comes back; new words show", () => {
+  const shown: string[] = [], fns = new Map<string, (e: { pointerType?: string }) => void>(), queue: (() => void)[] = [];
+  const node = { addEventListener: (k: string, f: (e: { pointerType?: string }) => void) => void fns.set(k, f), removeEventListener: (k: string) => void fns.delete(k), matches: (q: string) => q === ":hover", isConnected: true };
+  const timers = { set: (f: () => void) => { queue.push(f); return queue.length; }, clear: () => {} }, flush = () => { while (queue.length) queue.shift()!(); };
+  const wire = (words: string) => wireHoverLabel(node, words, t => void shown.push(t), () => {}, timers);
+  let off = wire("Add labels"); flush();
+  assert.deepEqual(shown.splice(0), ["Add labels"]);
+  fns.get("pointerdown")!({ pointerType: "mouse" });
+  off(); off = wire("Add labels"); flush();
+  off(); off = wire("Add labels"); flush();
+  assert.equal(shown.length, 0, "the pointer never left: a redraw doesn't bring the label back over what the press opened");
+  off(); off = wire("Copied"); flush();
+  assert.deepEqual(shown.splice(0), ["Copied"], "the press changed the control's words, so they are news");
+  fns.get("pointerleave")!({}); fns.get("pointerenter")!({ pointerType: "mouse" }); off(); off = wire("Add labels"); flush();
+  assert.ok(shown.includes("Add labels"), "back on it, it says what it is again");
+  off();
+});
+
 test("the fallback letter is a whole code point, not half of a surrogate pair", () => {
   assert.equal(sourceFace(ask("𐐨zorbel")).letter, "𐐀");
   assert.equal(sourceFace(ask("quillmoor")).letter, "Q");

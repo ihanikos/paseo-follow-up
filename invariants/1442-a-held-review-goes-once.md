@@ -1,7 +1,8 @@
 1442. **A held review goes once, to the commit seen, or comes back with its words** (`a-held-review-goes-once`). A review
    finished in a review session waits 8 seconds in the worker (`HeldReviews`, `server/held-reviews.ts`), and Undo in
    that time means it never went. The page has no part in the wait: closing the app, leaving or a plugin reload sends it
-   once. Any verdict is only for the commit the developer saw; a push since sends nothing. What can't be sent comes back
+   once. Any verdict is only for the commit the developer saw; a push since sends nothing, and it never goes in an unsent review started on GitHub on an older commit, since GitHub
+   sets a review's commit when it is started. What can't be sent comes back
    with why, and its words stay the PR's unsent review until GitHub has them. Never twice: `sending` is on disk before
    the first write, and a send nobody saw the end of is looked up on GitHub before anything else happens to it, 12 seconds
    later (GitHub works on a request for up to 10). Only this very review counts as sent (its verdict, words and commit, or

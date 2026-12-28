@@ -893,7 +893,7 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
   drafts that record nothing; a sent message carrying the pick settles the question
   ([needs-you.md](needs-you.md#a-draft-is-not-an-answer)). Send and Resend go through the message queue
   (below): an answer the agent can't take yet waits there and goes out on its own.
-- Answers given in chat are recorded with `record_answer`.
+- Answers given in chat are recorded with `record_answer`, the Assistant's own asks included.
 - **Something else on every question with options.** A built-in last choice, recorded as `choice: "other"` with
   required words; agents never add it. The agent gets `Follow-up answer Qn (title): Something else — "words"`, and a
   multi-decision brief keeps one line per decision. `answer_question`, `record_answer` and `brief_action` accept
@@ -925,8 +925,10 @@ waiting one, and a waiting one says what moves it ("Check alert emails in stagin
     twice, or that replaced an open one (`mergedDecisionsNote`), beside any other note.
   - Outcomes (`outcome` in the `follow.ask-question` reply, with `of`):
     - `duplicate`: the same question returns the open one ("Already open as Qn").
-    - `superseded`: changed options replace it. An agent can also pass `supersedes: "Qn"` to replace one
-      explicitly.
+    - `superseded`: changed options replace it. An agent can also name the ones its ask replaces, in `ask_question` and in
+      `needs_you`: `replaces: ["Q3", "Q7"]` (`replacedBy`). They close when the new ask is made. An answered one is
+      refused before anything changes, so the agent reads the answer first. The reply names every ask that is still open
+      (`stillOpenNote`). `supersedes: "Qn"` is the old name, still taken from a session opened before.
     - `asked`: a new question.
   - Two versions are never open at once. The invariant is `no-duplicate-open-question`
     (`duplicateOpenQuestions`). Tests: `tests/question-dedupe.test.ts` and `tests/decisions-never-merge-unsaid.test.ts`.
@@ -946,7 +948,7 @@ Undo (`undo: true`) reopens it exactly as it was. The card reads "Dismissed by y
 The agent learns only when it looks: `workspace_status` lists `dismissedQuestions`; pointing at one with `needs_you`
 questions=["Qn"] is refused with why; restating it as a needs_you decision leaves it off the card (the call's `note`
 says so); and asking it again with `ask_question` returns the dismissed question with outcome `dismissed` and no new
-card, so an agent can't bring it back by asking again. `supersedes="Qn"` is the way to ask again on purpose when
+card, so an agent can't bring it back by asking again. `replaces=["Qn"]` is the way to ask again on purpose when
 something really changed. A blocked task's question that is dismissed isn't asked again for the same block; the task
 stays blocked, since a task's state is the agent's (it can update or waive it), and a new block asks anew. An agent
 can't dismiss a question it asked or owns: that is `withdraw_question`.

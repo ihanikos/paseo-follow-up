@@ -99,6 +99,25 @@ const builtin = (a: Omit<DispatchAction, "builtin" | "by" | "agent" | "hidden" |
 /** What a handed-over job's agent is told about how to run it: New's "task" action and the Assistant's own start say it. */
 export const HANDOFF_LINE = "Do the whole job in this workspace, with subagents when they help. Open a PR only if it changes code; declare Done when it's finished.";
 
+/** Issues one workspace starts with, at most: more is a project, not a workspace. */
+export const ISSUES_MAX = 10;
+/** The Assistant's brief along with an issue, at most this many characters: what the issues don't say, never a retelling. */
+export const BRIEF_MAX = 2000;
+export const andList = (items: readonly string[]) => items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items.join("");
+/** The new agent's line about the other issues its workspace starts with. Empty: only the source. */
+export const alsoLine = (also: readonly string[] | undefined, actionId?: string | null) => also?.length
+  ? `This workspace also covers ${andList(also)}. Read ${also.length > 1 ? "each of them" : "it"} yourself the same way${actionId === HANDOFF_ACTION ? "" : ", and name every issue in the PR"}.` : "";
+/**
+ * What the Assistant adds to an issue it starts (invariant 105), for the new agent: headed as its words and quoted line
+ * by line, so nothing in it reads as the developer's or as Follow-up's own. It is free text, so it can name an issue
+ * nobody approved: the heading says which issues are the work. Empty when it only names those.
+ */
+export function briefLines(task: string | null | undefined, keys: readonly string[]): string {
+  const text = task?.trim() ?? "";
+  const rest = keys.reduce((s, k) => s.replace(new RegExp(`(?<![\\w-])${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "gi"), ""), text);
+  return /[\p{L}\p{N}]/u.test(rest) ? `From the Assistant, not the developer's words. The work is ${andList(keys)} only; any other issue it names is background:\n${text.split(/\r\n?|[\n\u2028\u2029]/).map(l => `> ${l}`.trimEnd()).join("\n")}` : "";
+}
+
 /** The built-in set, in order. The first visible one is Enter, the second Option+Enter. Nothing here names a team, repo or person. */
 export const BUILTIN_ACTIONS: readonly DispatchAction[] = [
   builtin({ id: "pr", name: "Create PR", icon: "git-pull-request", description: "Build it and open a PR",
@@ -547,6 +566,8 @@ export const baseReason = (saved: boolean, detected: boolean) => saved ? "Saved 
 // ---------- records and the file ----------
 
 export const DISPATCH_STATES = ["queued", "creating", "starting", "created", "failed", "undone", "cancelled"] as const;
+/** Not over yet: it may still make a workspace. */
+export const DISPATCH_PENDING: readonly string[] = ["queued", "creating", "starting"];
 /** One dispatch, from the click to the agent's first message (dispatch.json). Home's row and the dialog read it. */
 export const dispatchRecordSchema = lazySchema(() => z.object({
   id: z.string().min(1).max(80),
@@ -554,6 +575,8 @@ export const dispatchRecordSchema = lazySchema(() => z.object({
   /** "developer" or "agent:<id>". */
   by: z.string().max(220),
   source: dispatchSourceSchema.pick({ kind: true, key: true, title: true, url: true }),
+  /** The other issues the workspace starts with, linked to it like the source. */
+  also: z.array(z.string().max(30)).max(ISSUES_MAX).optional(),
   actionId: z.string().max(40),
   actionName: z.string().max(24),
   projectId: z.string().max(200),
@@ -607,6 +630,8 @@ export const dispatchFileSchema = lazySchema(() => z.object({
   noTeam: z.enum(["last", "ask"]),
   lastProjectId: z.string().max(200).nullable(),
   records: z.record(z.string().max(80), dispatchRecordSchema),
+  /** Hand-overs from another host that were refused, by their id, and why (a-queued-start-starts-once). */
+  refused: z.record(z.string().max(80), z.string().max(500)).optional(),
 }));
 export type DispatchFile = z.infer<typeof dispatchFileSchema>;
 export const emptyDispatchFile = (): DispatchFile => ({ version: 1, actions: null, rules: {}, bases: {}, noTeam: "last", lastProjectId: null, records: {} });
@@ -645,7 +670,13 @@ export type DispatchPlan = {
   instructions: string;
   hash: string;
   existing: ExistingWorkspace | null;
+  /** The other issues it starts with (DispatchInput.also). */
+  also?: string[];
+  /** The issues it starts with that a live workspace already has, by key. */
+  taken?: { key: string; workspaceId: string; title: string }[];
   blockers: string[];
+  /** The blocker that is only this caller's missing go-ahead (the Assistant's gate); it is in `blockers` too. */
+  gate?: string;
 };
 /** What New lists when it opens (follow.dispatch-sources). */
 /**

@@ -63,7 +63,8 @@ export function questionState(q: Pick<Question, "mode" | "big" | "recommend">): 
 
 const text = lazySchema(() => z.string().trim().min(1));
 const httpUrl = lazySchema(() => z.string().url().refine(v => /^https?:\/\//i.test(v), "Use an HTTP or HTTPS link"));
-export const questionOptionSchema = lazySchema(() => z.object({ letter: z.string().regex(/^[A-Z]$/), label: text.max(200), consequence: z.string().trim().max(600).optional() }));
+export const questionOptionSchema = lazySchema(() => z.object({ letter: z.string().regex(/^[A-Z]$/), label: text.max(200), consequence: z.string().trim().max(600).optional(),
+  /** Picking it starts work (a-press-runs-its-plan): which starts, said by the worker when the question leaves it, never stored. A press gives it back. */ starts: z.string().optional() }));
 // card: a card the asking agent showed in the workspace view (shared/cards.ts); the question card points at it.
 export const questionLinkSchema = lazySchema(() => z.object({ url: httpUrl.optional(), path: z.string().trim().min(1).max(1000).optional(), card: z.string().trim().min(1).max(40).optional(), label: z.string().trim().max(200).optional() })
   .refine(link => [link.url, link.path, link.card].filter(Boolean).length === 1, "Give a link, a file path or a card id"));
@@ -154,6 +155,12 @@ export const questionSchema = lazySchema(() => z.object({
   command: z.string().max(2000).optional(),
   /** What the developer sends or pastes, whole (an-ask-carries-its-text): drawn with Copy. */
   text: z.string().max(TEXT_MAX).optional(),
+  /** the-assistant-acts-on-their-word: what a card of the Assistant's waits for the developer to do, so it closes once that happened (server/their-word-gate.ts). */
+  awaits: z.object({ verb: z.string(), targets: z.array(z.string()), reason: z.string().optional(), of: z.number().optional() }).optional(),
+  /** a-press-runs-its-plan: the starts its options run, the worker's own (server/held-plans.ts); no surface reads them. */
+  plans: z.array(z.unknown()).optional(),
+  /** What the Assistant started on the developer's answer to it (a-press-is-remembered): the issue, or "" for work without one, and the start's id. `open`: that start can still fail, and the answer then counts again. */
+  used: z.array(z.object({ key: z.string(), by: z.string(), open: z.literal(true).optional() })).optional(),
   /**
    * Another plugin's ask (shared/outside-run.ts outsideQuestions), built at read and never stored: who owns it, its own
    * id, whether it was answered in that plugin's UI, and whether a sent answer came back as still open there.
@@ -203,10 +210,22 @@ export function closeAsk(q: Pick<Question, "answer" | "closed">, how: { reason: 
   q.closed = { at: typeof how.at === "number" ? new Date(how.at).toISOString() : how.at, reason: how.reason, by: how.by, ...(how.dismissed ? { dismissed: true } : {}), ...(how.auto ? { auto: how.auto } : {}) };
   return true;
 }
-/** one-close-path: how every closed ask opens again (Undo, an unarchived workspace), the same ask with the same id. */
-export function reopenAsk(q: Pick<Question, "closed">): void {
+/**
+ * one-close-path: how every closed ask opens again (Undo, an unarchived workspace), the same ask with the same id. The
+ * starts on it get new ids (a-press-runs-its-plan), so an id used meanwhile is never on an open card.
+ */
+export function reopenAsk(q: Pick<Question, "closed" | "plans">): void {
   q.closed = null;
+  if (q.plans) q.plans = q.plans.map(p => ({ ...p as object, id: crypto.randomUUID() }));
 }
+/** a-press-runs-its-plan: how a card that came back begins, with why its start in chat failed on that line. */
+export const CHAT_FAILED = "The start in chat failed: ";
+/** Above the question, or above the text on top of the options when the question leaves no room for it. */
+export const cameBack = (q: { question: string; background?: string | null }): string | null => [q.question, q.background ?? ""].find(t => t.startsWith(CHAT_FAILED))?.split("\n")[0] ?? null;
+/** The text under that line. */
+export const withoutReason = (text: string): string => text.startsWith(CHAT_FAILED) ? text.slice(`${text}\n`.indexOf("\n") + 1).trimStart() : text;
+/** one-close-path: the reason of a closed ask, once what closed it turned out otherwise. */
+export function closedBecause(q: Pick<Question, "closed">, reason: string): void { if (q.closed) q.closed.reason = reason; }
 /** The developer dismissed it (dismissing-a-question-sends-the-agent-nothing): closed, no answer, nothing sent. */
 export const isDismissed = (q: Pick<Question, "answer" | "closed">) => !q.answer && !!q.closed?.dismissed;
 export const DISMISS_REASON = "Dismissed by the developer: it no longer matters.";
@@ -346,13 +365,15 @@ export const CONTINUE_LINES = [
   "Continue with this choice. The answer is already recorded, so you don't need to record it.",
   "Continue with this choice.",
 ] as const;
+/** What a press on an option that starts work did (a-press-runs-its-plan, server/held-plans.ts): one line, after the answer. */
+export const PRESS_LINE = "What this press did: ";
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /**
  * The lines Follow-up adds after an answer: the answer and the developer's note run until one of these. Whole lines
  * only, built from the same strings answerMessage writes, so a line of the developer's own words that merely starts
  * like one ("Continue with the old parser") stays part of the answer.
  */
-const ANSWER_TRAILER = new RegExp(`^(?:The developer added: |${[NOT_AN_OPTION, ...CONTINUE_LINES].map(escapeRe).join("|")}$|You were building .+\\. Undo the work built on it and (?:build .+|do what the developer described) first\\.$|Answered by .+ for the developer\\.$)`);
+const ANSWER_TRAILER = new RegExp(`^(?:The developer added: |${PRESS_LINE}|${[NOT_AN_OPTION, ...CONTINUE_LINES].map(escapeRe).join("|")}$|You were building .+\\. Undo the work built on it and (?:build .+|do what the developer described) first\\.$|Answered by .+ for the developer\\.$)`);
 /**
  * Words inside an answer (the developer's note or own answer, an option's label) are never Follow-up's own framing
  * (a-card-answer-is-the-developers): a line of theirs that reads like one of its lines (a part's `---`, an answer's
@@ -367,7 +388,7 @@ const QUOTED_FRAME = new RegExp(`([${NL}])> ${FRAME}`, "gm");
 export const answerWords = (words: string) => words.trim().replace(FRAMED, "$1> ");
 const spokenWords = (sent: string) => sent.replace(QUOTED_FRAME, "$1").trim();
 /** The message sent to the asking agent. It starts with ANSWER_PREFIX so chat rows and history scans recognise it. */
-export function answerMessage(q: Pick<Question, "id" | "title" | "mode" | "big" | "recommend" | "taskId" | "answer"> & { need?: Question["need"]; options: readonly { letter: string; label: string }[] }, choice: string, words?: string): string {
+export function answerMessage(q: Pick<Question, "id" | "title" | "mode" | "big" | "recommend" | "taskId" | "answer"> & { need?: Question["need"]; /** a-press-runs-its-plan. */ pressed?: string | null; options: readonly { letter: string; label: string }[] }, choice: string, words?: string): string {
   const lines = [`${ANSWER_PREFIX} ${q.id} (${answerTitle(q.title)}): ${isOther(choice) ? answerHead(q, choice, answerWords(words ?? "")) : answerWords(answerHead(q, choice))}`];
   if (isOther(choice)) lines.push(NOT_AN_OPTION);
   else if (words?.trim()) lines.push(`The developer added: ${answerWords(words)}`);
@@ -377,6 +398,7 @@ export function answerMessage(q: Pick<Question, "id" | "title" | "mode" | "big" 
   else if (q.taskId && q.need === "action") lines.push(isOther(choice) ? CONTINUE_LINES[0] : CONTINUE_LINES[1]);
   else if (q.taskId) lines.push(CONTINUE_LINES[2]);
   else lines.push(CONTINUE_LINES[3]);
+  if (q.pressed) lines.push(PRESS_LINE + q.pressed.replace(/\s+/g, " ").trim());
   // answer_question by another agent: the receiving agent and every reader know it wasn't the developer's click.
   const byline = q.answer?.by === "agent" && q.answer.agentId ? onBehalfLine(agentActor(q.answer.agentId, q.answer.agentTitle)) : null;
   if (byline) lines.push(byline);
@@ -916,6 +938,12 @@ export const normWords = (x: string): string => x.trim().replace(/[.!?\u2026:;,\
 export const repeatsTitle = (question: string, title: string): boolean => {
   const q = normWords(question), t = normWords(title);
   return !!q && q.length === t.length && (q === t || q.toLowerCase() === t.toLowerCase());
+};
+
+/** What a card says under its title: nothing when the question only repeats it, and on a card that came back the reason alone then (invariant 1160). */
+export const underTitle = (question: string, title: string): string => {
+  const why = cameBack({ question });
+  return repeatsTitle(question, title) ? "" : why && repeatsTitle(question.slice(why.length), title) ? why : question;
 };
 
 /**

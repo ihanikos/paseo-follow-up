@@ -36,7 +36,7 @@ import { compareVersions } from "../shared/version";
 import { githubRepoSchema, prKeySchema } from "../shared/forge";
 import { DECISIONS } from "../shared/issue-triage";
 import { QUOTE_MAX, REVIEW_EVENTS, REVIEW_IMAGES_MAX, REVIEW_OPS, boxSchema, reviewForAgent } from "../shared/pr-review";
-import { BATCH_ACTIONS, BATCH_KEYS_MAX, REPLY_MAX, inboxForAgent, prSectionsSchema, threadsForAgent, reviewsForAgent, filesForAgent, patchForAgent, factsForAgent } from "../shared/pr-inbox";
+import { BATCH_ACTIONS, tagsPr, BATCH_KEYS_MAX, REPLY_MAX, inboxForAgent, prSectionsSchema, threadsForAgent, reviewsForAgent, filesForAgent, patchForAgent, factsForAgent } from "../shared/pr-inbox";
 
 /** decide_issue's arguments as the RPC and its dry run take them. */
 const issueArgs = (a: Record<string, any>) => ({ repo: a.repo, number: a.number, decision: a.decision,
@@ -103,6 +103,9 @@ const repo = githubRepoSchema();
 const confirm = { planId: id.optional(), confirm: z.boolean().optional() };
 const none = z.strictObject({});
 
+/** pr_batch's names on the wire: one field, whatever the action adds or takes back. */
+const batchNames = (a: { action?: unknown; reviewers?: unknown; labels?: unknown; assignees?: unknown }) => { const names = tagsPr(String(a.action)) ? a.labels ?? a.assignees : a.reviewers; return names ? { reviewers: names } : {}; };
+
 export const RPC_TOOLS: readonly RpcTool[] = [
   // Settings -> Agents
   { name: "follow_settings", rpc: "follow.follow-settings", kind: "read", input: none },
@@ -158,9 +161,11 @@ export const RPC_TOOLS: readonly RpcTool[] = [
     input: z.strictObject({ key: prKeySchema("Use owner/repo#number keys from pr_inbox."), op: z.enum(REVIEW_OPS), quote: z.string().trim().min(1).max(QUOTE_MAX).optional(),
       image: z.number().int().min(1).max(REVIEW_IMAGES_MAX).optional(), box: boxSchema.strict().optional(), body: z.string().trim().min(1).max(REPLY_MAX).optional(),
       id: z.string().min(1).max(64).optional(), event: z.enum(REVIEW_EVENTS).optional(), summary: z.string().max(REPLY_MAX).optional(), head: z.string().trim().min(1).max(200).optional(), ...confirm }), toRpc: a => reviewArgs(a) },
-  { name: "pr_batch", rpc: "follow.pr-batch", kind: "planned", before: { rpc: "follow.pr-batch-plan", input: a => ({ action: a.action, keys: a.keys, ...(a.reviewers ? { reviewers: a.reviewers } : {}), by: "agent" }) },
-    toRpc: a => ({ action: a.action, keys: a.keys, ...(a.reviewers ? { reviewers: a.reviewers } : {}), by: "agent" }),
-    input: z.strictObject({ action: z.enum(BATCH_ACTIONS), keys: z.array(prKeySchema("Use owner/repo#number keys from pr_inbox.")).min(1).max(BATCH_KEYS_MAX), reviewers: z.array(reviewerLoginSchema).min(1).max(MAX_REVIEWERS).optional(), ...confirm })
+  { name: "pr_batch", rpc: "follow.pr-batch", kind: "planned", before: { rpc: "follow.pr-batch-plan", input: a => ({ action: a.action, keys: a.keys, ...batchNames(a), by: "agent" }) },
+    toRpc: a => ({ action: a.action, keys: a.keys, ...batchNames(a), by: "agent" }),
+    input: z.strictObject({ action: z.enum(BATCH_ACTIONS), keys: z.array(prKeySchema("Use owner/repo#number keys from pr_inbox.")).min(1).max(BATCH_KEYS_MAX), reviewers: z.array(reviewerLoginSchema).min(1).max(MAX_REVIEWERS).optional(),
+      labels: z.array(z.string().trim().min(1).max(100)).min(1).max(MAX_REVIEWERS).optional(), assignees: z.array(reviewerLoginSchema).min(1).max(MAX_REVIEWERS).optional(), ...confirm })
+      .refine(a => !!a.labels === a.action.endsWith("_labels") && !!a.assignees === a.action.endsWith("_assignees"), { message: "labels goes with add_labels and remove_labels (and is needed there), assignees with add_assignees and remove_assignees." })
       .refine(a => !a.reviewers || a.action === "add_reviewers" || a.action === "remove_reviewers", { message: "reviewers goes only with add_reviewers (Pick reviewers…) or remove_reviewers." })
       .refine(a => a.action !== "remove_reviewers" || !!a.reviewers?.length, { message: "remove_reviewers needs reviewers: the logins whose review request to take back." }) },
   // Issue triage (docs/prs.md#issues), off by default: the queue as the Issues view reads it, and one decision, planned.
@@ -373,7 +378,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   // Compass (docs/compass.md): the sources that set the developer's priorities. compass_find is the only way an agent
   // learns a place id; set_compass and read_compass are planned (the dry run shows Compass as it is now).
   { name: "compass", rpc: "follow.compass", kind: "read", input: z.strictObject({ workspace: z.string().min(1).max(200).optional() }) },
-  { name: "compass_find", rpc: "follow.compass-find", kind: "read", input: z.strictObject({ kind: z.enum(["people", "channels"]), query: z.string().trim().min(1).max(100) }) },
+  { name: "compass_find", rpc: "follow.compass-find", kind: "read", input: z.strictObject({ kind: z.enum(["people", "channels", "docs", "file", "trackers", "calendars"]), query: z.string().trim().min(1).max(1_000) }) },
   { name: "set_compass", rpc: "follow.set-compass", kind: "planned", before: { rpc: "follow.compass", input: () => ({}) }, input: compassSetSchema.extend(confirm) },
   // A note by hand: pin, edit, unpin, or Tell the agent (compass-reaches-an-agent-only-by-a-click: a tell is planned, so
   // an agent's tell needs the developer's confirm, like the click). why_suggested reads the notes behind a ranking.
@@ -526,7 +531,8 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.workspace-spec": { tools: ["set_workspace_spec"] },
   "follow.set-task-trigger": { tools: ["set_task_trigger", "update_obligation"] },
   "follow.hide-still-needed": { tools: ["set_question_mode"], note: "The Still needed? row's x: still_needed_hide 2w, or still_needed_after never; its Undo is show. Hides the row, never a task." },
-  "follow.answer-still-needed": { tools: ["keep_or_drop_task"], note: "The Still needed? row's Keep and Drop on one task or ask (planned). The only way a quiet task is dropped." },
+  "follow.still-needed": { tools: ["still_needed"], note: "The asks Follow-up closed this week, under the open Still needed? row and in Settings." },
+  "follow.answer-still-needed": { tools: ["keep_or_drop_task"], note: "The Still needed? row's Keep and Drop on one task or ask, and Undo on an ask Follow-up closed (planned). The only way a quiet task is dropped." },
   "follow.waive-task": { tools: ["waive_task", "update_obligation"], note: "waive_task is the row's Not needed for any workspace (planned); a main agent waives its own task with update_obligation status waived." },
   "settings.display": { tools: ["display_settings", "set_display"] },
   "settings.questions": { tools: ["question_settings", "set_question_mode"] },

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { PagedRows } from "./paged-list";
 import { View } from "react-native";
 import { AfterDelay, Skeleton, skeletonColor } from "./motion";
@@ -9,9 +9,10 @@ import { Icon, SettingsAction, SettingsCard, useToast } from "@getpaseo/plugin/c
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { reviewerSettingsRpc, reviewerSuggestionsRpc, saveReviewersRpc } from "../shared/contracts";
 import { forgeOf, isGithubRepo } from "../shared/forge";
-import { MAX_REVIEWERS, isTeam, reviewerLoginFits, resolveReviewers, mergeAsked, reviewerConfig, reviewerLabel, sameLogin, setReviewerConfig, pickerStart, type ReviewerEntry } from "../shared/reviewers";
+import type { AddKind } from "../shared/pr-inbox";
+import { LABELS_READ, MAX_REVIEWERS, pickRows, isTeam, reviewerLoginFits, resolveReviewers, mergeAsked, reviewerConfig, reviewerLabel, sameLogin, setReviewerConfig, pickerStart, type ReviewerEntry } from "../shared/reviewers";
 import { noReviewReposVersion, onNoReviewRepos, setNoReviewRepos, setReviewRules, type ReviewRules } from "../shared/pr-workflow";
-import { Button, Switch, errorText, text, type Theme, SubmitScope } from "./kit";
+import { Button, Switch, errorText, text, type Theme, OWN_ENTER, SubmitScope } from "./kit";
 import { OpenRow, RowsCard, SubBody } from "./settings-rows";
 import { RepoAdd } from "./repo-add";
 import { SettingsSkeleton } from "./settings-skeleton";
@@ -69,40 +70,54 @@ function ReviewerChip({ r, theme, compact, onRemove }: { r: ReviewerEntry; theme
  * "Add reviewer": free text (a login or org/team), with the repository's collaborators and teams as suggestions.
  * Suggestions load when the field is focused, once per repository (cached on the server too).
  */
-function AddReviewer({ repo, theme, compact, taken, onAdd }: { repo: string | null; theme: Theme; compact: boolean; taken: string[]; onAdd: (r: ReviewerEntry) => void }) {
+function AddReviewer({ repo, theme, compact, taken, onAdd, kind = "reviewers" }: { kind?: AddKind; repo: string | null; theme: Theme; compact: boolean; taken: string[]; onAdd: (r: ReviewerEntry) => void }) {
   const c = theme.colors; const t = text(c);
-  const suggestRead = useRpc(reviewerSuggestionsRpc);
+  const suggestRead = useRpc(reviewerSuggestionsRpc); const tr = useText();
+  const labels = kind === "labels", tags = kind !== "reviewers" && tr(`prs.add.${kind}`);
   const gitlab = !!repo && forgeOf(repo) === "gitlab";
   const [value, setValue] = useState("");
   const [focused, setFocused] = useState(false);
-  // The list shows while the field has focus; blur closes it a beat later so a tap on a suggestion still lands.
-  const [open, setOpen] = useState(false);
-  const suggestions = useQuery({ queryKey: ["follow-up", "reviewer-suggestions", repo], queryFn: () => suggestRead({ repo: repo! }), enabled: !!repo && isGithubRepo(repo) && focused, staleTime: 600_000, retry: false });
-  const q = value.trim().replace(/^@/, "");
-  const matches = (suggestions.data?.suggestions ?? []).filter(s => !taken.some(l => sameLogin(l, s.login)) && (!q || s.login.toLowerCase().includes(q.toLowerCase()) || (s.name ?? "").toLowerCase().includes(q.toLowerCase()))).slice(0, 6);
-  const add = (r: ReviewerEntry) => { onAdd(r); setValue(""); setOpen(false); };
-  const typed = !!q && valid(q, repo) && !taken.some(l => sameLogin(l, q));
+  // The list shows while the field has focus; blur closes it a beat later so a tap on a suggestion still lands. Focus
+  // calls that close off: back in the field within the beat (a second label right after the first), the list stays open.
+  const [open, setOpen] = useState(false); const closing = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const suggestions = useQuery({ queryKey: ["follow-up", "reviewer-suggestions", repo, labels], queryFn: () => suggestRead({ repo: repo!, ...(labels ? { labels } : {}) }), enabled: !!repo && isGithubRepo(repo) && focused, staleTime: 600_000, retry: false });
+  // A login may be typed with its @; a label's own @ is part of its name.
+  const q = labels ? value.trim() : value.trim().replace(/^@/, "");
+  const offered = (suggestions.data?.suggestions ?? []).filter(s => (!tags || s.kind === (labels ? "label" : "user")) && !taken.some(l => sameLogin(l, s.login)));
+  const fits = labels || valid(q, repo) && (!tags || !isTeam(q));
+  // Until the names are read nothing typed is a row: Enter would pick half a name. A failed read leaves what is typed. A
+  // label is never made here, so one that isn't in the repository's whole list is no row either.
+  const free = !!q && !taken.some(l => sameLogin(l, q)), whole = labels && !!suggestions.data && !suggestions.data.error && suggestions.data.suggestions.length < LABELS_READ;
+  const typed = free && fits && !suggestions.isLoading && !whole ? { login: q, name: null, kind: labels ? "label" as const : isTeam(q) ? "team" as const : "user" as const } : null;
+  const fit = pickRows(offered, q, typed, labels ? 12 : 6), rows = open || q ? fit : [];
+  // The row Enter picks: the best match while something is typed, else none until an arrow key.
+  const [moved, setMoved] = useState(-1);
+  const at = Math.min(q ? Math.max(0, moved) : moved, rows.length - 1);
+  const add = (s: { login: string; name: string | null; kind: string }) => { onAdd({ login: s.login, name: s.kind === "team" ? s.name : null }); setValue(""); setMoved(-1); setOpen(false); };
+  const onKey = (e: { nativeEvent: { key: string }; preventDefault?(): void }) => {
+    const k = e.nativeEvent.key, down = k === "ArrowDown";
+    if (k === "Escape") { setOpen(false); setValue(""); setMoved(-1); }
+    else if (down || k === "ArrowUp") { e.preventDefault?.(); setOpen(true); if (fit.length) setMoved(down ? (at + 1) % fit.length : (at > 0 ? at : fit.length) - 1); }
+  };
   return <View style={{ gap: 6 }}>
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      <Field accessibilityLabel={repo ? `Add a reviewer for ${repo}` : "Add a default reviewer"} value={value} placeholder="Login or org/team" placeholderTextColor={c.foregroundMuted}
-        autoCapitalize="none" autoCorrect={false} onFocus={() => { setFocused(true); setOpen(true); }} onBlur={() => setTimeout(() => setOpen(false), 150)}
-        onKeyPress={e => { if (e.nativeEvent.key === "Escape") setOpen(false); }} onChangeText={v => { setValue(v); setOpen(true); }} onSubmitEditing={() => { if (typed) add({ login: q, name: null }); }}
-        style={{ flex: 1, minWidth: 0, minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, color: c.foreground, fontSize: 13, backgroundColor: c.surface0 }} />
-      <Button theme={theme} compact={compact} icon="Plus" title="Add" disabled={!typed} accessibilityLabel={typed ? `Add ${q}` : "Add reviewer"} onPress={() => add({ login: q, name: null })} />
-    </View>
-    {!!q && !valid(q, repo) && <Text style={[t.small, { color: c.statusWarning }]}>{gitlab ? "Use a GitLab username like jane.doe." : "Use a GitHub login like octocat, or a team as org/team."}</Text>}
+    <Field {...(q || at >= 0 ? OWN_ENTER : {})} accessibilityLabel={tags || (repo ? `Add a reviewer for ${repo}` : "Add a default reviewer")} value={value} placeholder={tags ? tr("prs.add.name") : "Login or org/team"} autoFocus={!!tags && !compact} placeholderTextColor={c.foregroundMuted}
+      autoCapitalize="none" autoCorrect={false} onFocus={() => { clearTimeout(closing.current); setFocused(true); setOpen(true); }} onBlur={() => { closing.current = setTimeout(() => setOpen(false), 150); }}
+      onKeyPress={onKey as never} onChangeText={v => { setValue(v); setMoved(-1); setOpen(true); }} blurOnSubmit={false} onSubmitEditing={() => { const s = rows[at]; if (s) add(s); }}
+      style={{ minHeight: compact ? 44 : 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, color: c.foreground, fontSize: 13, backgroundColor: c.surface0 }} />
+    {!!q && !fits && <Text style={[t.small, { color: c.statusWarning }]}>{gitlab ? "Use a GitLab username like jane.doe." : "Use a GitHub login like octocat, or a team as org/team."}</Text>}
     {gitlab && focused && !q && <Text style={t.small}>Suggestions aren't on GitLab yet. Type a username.</Text>}
     {/* Invariant 819: the suggestions' rows in skeleton while they're read, never a static line. */}
+    {free && whole && !rows.length && <Text accessibilityLiveRegion="polite" style={t.small}>{tr("prs.add.noLabel")}</Text>}
     {open && suggestions.isFetching && !suggestions.data && <AfterDelay><View accessible accessibilityLabel="Reading collaborators" style={{ borderRadius: 6, borderWidth: 1, borderColor: c.border, overflow: "hidden" }}>
       {(["38%", "52%", "30%"] as const).map((w, i) => <View key={i} style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 44 : 30, paddingHorizontal: 10, borderTopWidth: i ? 1 : 0, borderTopColor: c.border }}>
         <Skeleton width={12} height={12} radius={6} color={skeletonColor(c)} /><Skeleton width={w} height={9} color={skeletonColor(c)} />
       </View>)}
     </View></AfterDelay>}
     {open && suggestions.data?.error && <Text style={t.small}>{suggestions.data.error}</Text>}
-    {open && matches.length > 0 && <View style={{ borderRadius: 6, borderWidth: 1, borderColor: c.border, overflow: "hidden" }}>
-      {matches.map((s, i) => <Pressable key={s.login} accessibilityRole="button" accessibilityLabel={`Add ${s.name ?? s.login}`} onPress={() => add({ login: s.login, name: s.kind === "team" ? s.name : null })}
-        style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 44 : 30, paddingHorizontal: 10, borderTopWidth: i ? 1 : 0, borderTopColor: c.border, backgroundColor: pressed ? c.surface2 : hovered ? c.surface1 : "transparent" })}>
-        <Icon name={s.kind === "team" ? "Users" : "User"} size={12} color={c.foregroundMuted} />
+    {rows.length > 0 && <View style={{ borderRadius: 6, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, overflow: "hidden" }}>
+      {rows.map((s, i) => <Pressable key={s.login} accessibilityRole="button" accessibilityState={{ selected: i === at }} aria-selected={i === at} accessibilityLabel={`Add ${s.name ?? s.login}`} onPress={() => add(s)}
+        style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({ flexDirection: "row", alignItems: "center", gap: 8, minHeight: compact ? 44 : 30, paddingHorizontal: 10, borderTopWidth: i ? 1 : 0, borderTopColor: c.border, backgroundColor: pressed || i === at ? c.surface2 : hovered ? c.surface1 : "transparent" })}>
+        <Icon name={s.kind === "label" ? "Tag" : s.kind === "team" ? "Users" : "User"} size={12} color={c.foregroundMuted} />
         <Text numberOfLines={1} style={[t.body, { flexShrink: 1 }]}>{s.login}</Text>
         {s.name && <Text numberOfLines={1} style={[t.small, { flexShrink: 1 }]}>{s.name}</Text>}
       </Pressable>)}
@@ -157,29 +172,32 @@ export function ReviewerSettings({ theme, compact = false }: { theme: Theme; com
 
 /**
  * The picker in the PR sheet: check who to ask on this PR only; "Remember these reviewers for <repo>" also saves them as its list.
- * The author is listed but can't be picked.
+ * The author is listed but can't be picked. The + beside Labels and Assignees opens the same picker (`kind`).
  */
-export function ReviewerPicker({ repo, author, theme, compact, busy, onCancel, onRequest, suggested }: {
+export function ReviewerPicker({ repo, author, theme, compact, busy, onCancel, onRequest, suggested, kind = "reviewers", taken = [] }: {
+  /** What it picks: labels and assignees have no saved list, so nothing to remember (invariant 1468). */ kind?: AddKind; /** Already on the PR: not offered. */ taken?: readonly string[];
   repo: string; author: string | null; theme: Theme; compact: boolean; busy: boolean;
   /** Whom Follow-up suggests when the repository has no saved list (`askedFor`, the page's `reviewerPreset`): checked at the start. */
   suggested?: readonly ReviewerEntry[];
   onCancel: () => void; onRequest: (reviewers: ReviewerEntry[], remember: boolean) => void;
 }) {
   const c = theme.colors; const t = text(c);
+  const tr = useText(); const tags = kind !== "reviewers" && tr(`prs.add.${kind}`);
   const settings = useReviewerSettings();
   const config = settings.data?.config;
-  const saved = useMemo(() => config ? resolveReviewers(config, repo).reviewers : [], [config, repo]);
+  const saved = useMemo(() => config && !tags ? resolveReviewers(config, repo).reviewers : [], [config, repo]);
   const [options, setOptions] = useState<ReviewerEntry[]>([]);
   const [checked, setChecked] = useState<string[]>([]);
   const [remember, setRemember] = useState(false);
   const [init, setInit] = useState(false);
-  useEffect(() => { if (config && !init) { const start = pickerStart(saved, suggested); setOptions(start); setChecked(start.filter(r => !isAuthor(r)).map(r => r.login.toLowerCase())); setRemember(!saved.length); setInit(true); } }, [config]);
+  // Labels and assignees need no saved list, so they start at once: a list that came later would wipe what was picked.
+  useEffect(() => { if ((config || tags) && !init) { const start = pickerStart(saved, suggested); setOptions(start); setChecked(start.filter(r => !isAuthor(r)).map(r => r.login.toLowerCase())); setRemember(!tags && !saved.length); setInit(true); } }, [config]);
   const isAuthor = (r: ReviewerEntry) => !!author && !isTeam(r.login) && sameLogin(r.login, author);
   const picked = options.filter(r => checked.includes(r.login.toLowerCase()) && !isAuthor(r));
   const toggle = (r: ReviewerEntry) => setChecked(v => v.includes(r.login.toLowerCase()) ? v.filter(x => x !== r.login.toLowerCase()) : [...v, r.login.toLowerCase()]);
   const sameAsSaved = picked.length === saved.length && picked.every((r, i) => sameLogin(r.login, saved[i].login));
-  return <SubmitScope enabled={picked.length > 0 && !busy} onSubmit={() => onRequest(picked, remember && !sameAsSaved)} accessibilityRole="summary" accessibilityLabel="Pick reviewers for this PR" style={{ gap: 8 }}>
-    {!options.length && <Text style={t.meta}>{`No reviewers set for ${repo}. Add who to ask on this PR.`}</Text>}
+  return <SubmitScope enabled={picked.length > 0 && !busy} onSubmit={() => onRequest(picked, remember && !sameAsSaved)} accessibilityRole="summary" accessibilityLabel={tags || "Pick reviewers for this PR"} style={{ gap: 8 }}>
+    {!tags && !options.length && <Text style={t.meta}>{`No reviewers set for ${repo}. Add who to ask on this PR.`}</Text>}
     {options.map(r => {
       const on = checked.includes(r.login.toLowerCase()) && !isAuthor(r);
       return <Pressable key={r.login} accessibilityRole="checkbox" accessibilityState={{ checked: on, disabled: isAuthor(r) }} aria-checked={on} disabled={isAuthor(r)}
@@ -188,20 +206,20 @@ export function ReviewerPicker({ repo, author, theme, compact, busy, onCancel, o
         <View style={{ width: 16, height: 16, borderRadius: 4, borderWidth: 1, borderColor: on ? c.accent : c.border, backgroundColor: on ? c.accent : "transparent", alignItems: "center", justifyContent: "center" }}>
           {on && <Icon name="Check" size={11} color={c.accentForeground} />}
         </View>
-        <Icon name={isTeam(r.login) ? "Users" : "User"} size={12} color={c.foregroundMuted} />
+        <Icon name={kind === "labels" ? "Tag" : isTeam(r.login) ? "Users" : "User"} size={12} color={c.foregroundMuted} />
         <Text numberOfLines={1} style={[t.body, { flexShrink: 1 }]}>{reviewerLabel(r)}</Text>
         {reviewerLabel(r) !== r.login && <Text numberOfLines={1} style={[t.small, { flexShrink: 1 }]}>{r.login}</Text>}
         {isAuthor(r) && <Text style={t.small}>author</Text>}
       </Pressable>;
     })}
-    {options.length < MAX_REVIEWERS && <AddReviewer repo={repo} theme={theme} compact={compact} taken={[...options.map(r => r.login), ...(author ? [author] : [])]}
+    {options.length < MAX_REVIEWERS && <AddReviewer kind={kind} repo={repo} theme={theme} compact={compact} taken={[...taken, ...options.map(r => r.login), ...(author ? [author] : [])]}
       onAdd={r => { setOptions(v => [...v, r]); setChecked(v => [...v, r.login.toLowerCase()]); }} />}
-    {picked.length > 0 && !sameAsSaved && <Switch theme={theme} compact={compact} label={`Remember these reviewers for ${repo}`} value={remember} onChange={setRemember}
+    {!tags && picked.length > 0 && !sameAsSaved && <Switch theme={theme} compact={compact} label={`Remember these reviewers for ${repo}`} value={remember} onChange={setRemember}
       hint="Saves the checked reviewers as this repository's list." />}
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      <Button shortcut theme={theme} compact={compact} kind="primary" icon="UserPlus" loading={busy} disabled={!picked.length || busy}
-        title={picked.length ? `Request ${picked.length === 1 ? reviewerLabel(picked[0]) : `${picked.length} reviewers`}` : "Request reviewers"}
-        accessibilityLabel={`Request ${picked.map(reviewerLabel).join(", ") || "nobody"}`} onPress={() => onRequest(picked, remember && !sameAsSaved)} />
+      <Button shortcut theme={theme} compact={compact} kind="primary" icon={kind === "labels" ? "Tag" : "UserPlus"} loading={busy} disabled={!picked.length || busy}
+        title={tags || (picked.length ? `Request ${picked.length === 1 ? reviewerLabel(picked[0]) : `${picked.length} reviewers`}` : "Request reviewers")}
+        accessibilityLabel={`${tags || "Request"} ${picked.map(reviewerLabel).join(", ") || "nobody"}`} onPress={() => onRequest(picked, remember && !sameAsSaved)} />
       <Button theme={theme} compact={compact} kind="ghost" title="Cancel" disabled={busy} onPress={onCancel} />
     </View>
   </SubmitScope>;

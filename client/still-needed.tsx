@@ -19,6 +19,7 @@ import { confirmRemoval, dropRemoval, hideNow, restoreNow } from "./pending-remo
 import { hasToastHost, pushToast, runAction } from "./toast-store";
 import type { Theme } from "./kit";
 import { withAlpha } from "./theme";
+import { ClosedAsks } from "./closed-asks";
 import { Line } from "./still-needed-line";
 import { ItemReplyForm, ItemReplyLink, type ItemReplyOf } from "./item-reply";
 
@@ -157,6 +158,7 @@ export function StillNeededRow({ theme, compact, stacked, alert, index = 0, onAn
           <ItemReplyForm reply={reply} theme={theme} compact={compact} style={{ marginTop: 8 }} />
           {t.ask && stands(t.ask) && askDeps?.draw?.(t.ask)}
         </Line>; })}
+      <ClosedAsks theme={theme} compact={compact} onUndone={onAnswered} />
     </View>}
   </RevealScope>;
 }
