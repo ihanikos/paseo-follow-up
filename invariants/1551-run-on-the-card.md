@@ -18,6 +18,8 @@
    - **Nothing of a sign-in stays.** Once it ended, a sign-in's card shows only how it ended, and any other command's card
      stops at the first sign-in address (`keptRows`), so a pasted code is never left on it. Run again after a sign-in gets
      a new tab. The worker keeps only that there was one.
+   - The worker reaches a run's terminal over its own connection (`lastingTerminals`), never over a request's client:
+     Paseo 0.23 ends that one with the answer, and a run is read and its tab closed long after Run was answered.
    - **The worker draws, the card paints** (`server/terminal-screens.ts`, `client/run-terminal.tsx`): Paseo's stream of
      that one terminal goes into Paseo's own terminal code, and only changed rows are pushed (`follow.terminal-feed`).
      Nothing is read unless a card with a running command is on screen, the terminal code is loaded for the first such
