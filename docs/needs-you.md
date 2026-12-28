@@ -1346,7 +1346,7 @@ shows it again too.
 **Old asks** (invariant `old-asks-join-still-needed`, 1165.4). An open question or an agent's card nobody answered for the same days, whose agent isn't
 loaded, joins the row: "5 asks and 3 tasks: still needed?". Never one marked important, about something running or in Later.
 While the row is hidden for its two weeks no new ask joins it, so none leaves Needs you for a row nobody sees; those in it stay
-hidden with it. `inbox_list` leaves a moved ask out as Home does.
+hidden with it. Once the two weeks are over the next pass moves the old ones, and the row counts them in its title. `inbox_list` leaves a moved ask out as Home does.
 `OutdatedAsks` marks it `quiet` on the question or the card, and `eligibleNeeds` and `flagFate` then leave it out of Needs you
 everywhere; its workspace's own view still shows it. Review draws each ask whole, with when it was asked and what is known
 about it ("#12 merged, but it may ask for more than that."), and it is answered there. An ask about a listed task is under that
@@ -1378,8 +1378,9 @@ ask to Still needed?, and never one marked important or about something running.
   list, "Closed by Follow-up this week" (`client/closed-asks.tsx`), is under the open Still needed? row and in Settings → Agents; it
   never makes a Needs-you row by itself. The book is `outdated-asks.json`. Only a missing file counts as empty; one that can't be read is left alone, the
   pass is skipped, and `still_needed` (`closedError`) and Undo say so.
-- **Dry run.** `set_agent_setting` `outdated_asks.dry_run`, on by default: nothing closes and nothing moves. Each new verdict is one line
-  in `outdated-asks.jsonl` (`would-close`, `would-ask`, `kept`) with the ask's id, the rule and the reason. `agent_settings`
+- **Log and dry run.** Each new verdict is one line in `outdated-asks.jsonl` (`close`, `old`, `kept`) with the ask's id, the rule and the
+  reason. With `set_agent_setting` `outdated_asks.dry_run` on (off by default) that log is all: nothing closes or moves (`would-close`,
+  `would-ask`), and what had moved is back in Needs you. It counts from the next pass, with no restart; what already closed keeps its Undo. `agent_settings`
   shows it as `outdatedAsks` with the log's path.
 
 ## The weekly archive review
