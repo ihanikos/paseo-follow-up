@@ -110,7 +110,7 @@ function submittedOf(pr: Node): NonNullable<PrForReview["reviews"]> {
 /** The words of a review as a short hash; GitHub may trim them or change their line ends. */
 const wordsHash = (body: string) => createHash("sha256").update(body.replace(/\r\n?/g, "\n").trim()).digest("hex").slice(0, 32);
 const SENT_ALREADY = "These very words were sent already. Press again to send them once more.";
-const SENT_FIRST = "The beginning of this was sent already. Take it out, or press again to send all of it.";
+const SENT_PART = "Part of this was sent already. Take it out, or press again to send all of it.";
 const ARRIVED = "Your review is on GitHub: it arrived on the first try. What you wrote since is still here.";
 const TOO_MANY = "Your unsent review on GitHub has too many comments to read them all, so it isn't clear which of yours are there. Send or discard that one on GitHub first.";
 /** An edit made from words that aren't there any more: both stay, and the developer picks. */
@@ -389,15 +389,17 @@ export class PrReviews {
   /** A review's words as they are remembered once they went on a commit, and those that were asked about since. */
   private wentWith = (key: string, head: string, summary: string) => `${key} ${head} ${wordsHash(summary.trim())}`;
   private asked = new Set<string>();
-  /** The last words sent on each PR, for more typed after them while they went. */
+  /** The last words sent on each PR: more may have been typed after them while they went, or a box still has a part of them. */
   private lastSent = new Map<string, { head: string; text: string }>();
   private async sentWords(key: string, head: string, summary: string) { if (!summary.trim()) return; this.lastSent.set(key, { head, text: summary.trim() }); const id = this.wentWith(key, head, summary); this.asked.delete(id); await this.held.forgo([id]); }
   /** A box may still have words that went: its page was closed before the answer came. The same ones on the same commit go again only when they are pressed again. */
   private async wentAlready(key: string, head: string, summary: string) {
     const id = this.wentWith(key, head, summary), text = summary.trim(), last = this.lastSent.get(key);
-    const first = last?.head === head && text.startsWith(last.text) && /^\s/.test(text.slice(last.text.length));
-    if (!text || this.asked.has(id) || !first && !await this.held.isGone(id)) return;
-    this.asked.add(id); throw new Error(first ? SENT_FIRST : SENT_ALREADY);
+    /** Whole words of it, wherever the spaces and line ends are. */
+    const has = (all: string, part: string) => ` ${all.replace(/\s+/g, " ")} `.includes(` ${part.replace(/\s+/g, " ")} `), at = last?.head === head && last.text ? last.text : null;
+    const went = !!at && has(at, text) || await this.held.isGone(id);
+    if (!text || this.asked.has(id) || !went && !(at && has(text, at))) return;
+    this.asked.add(id); throw new Error(went ? SENT_ALREADY : SENT_PART);
   }
 
   /** Runs one change: the pane's buttons at once, pr_review once confirmed. */
