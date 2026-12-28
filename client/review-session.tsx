@@ -333,7 +333,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const send = (key: string, input: Parameters<typeof write>[0]) => {
     const it = write(input), end = () => { if (flights.get(key) === it) flights.delete(key); };
     // Why a verdict got no answer, or a no, is kept with it: the session may be closed by now.
-    const failed = (e: unknown) => { end(); const m = allMine()[key]; if (m?.way && m.way.id === input.hold && !m.way.undo) keep(key, { ...m, way: { ...m.way, why: errorText(e), ...(e instanceof HostAway ? { never: true as const } : {}) } }); };
+    const failed = (e: unknown) => { end(); const m = allMine()[key]; if (m?.way && m.way.id === input.hold && !m.way.undo) keep(key, { ...m, way: { ...m.way, why: errorText(e), ...(e instanceof HostAway && input.op === "hold" ? { never: true as const } : {}) } }); };
     flights.set(key, it); void it.then(end, failed); return it;
   };
   /**

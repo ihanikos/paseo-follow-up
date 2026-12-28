@@ -94,7 +94,7 @@ test("each PR has its own entry, and a page only writes and clears its own", asy
 test("an entry another window goes on writing is left to it: neither cleared nor put back", async t => {
   const d = await device(t); await d.open(); const theirs = `pr-review:words:other:${A}`, on = `follow-up:written:${theirs}`;
   d.has.set(on, JSON.stringify({ text: "First.", at: d.wall.now })); await act(async () => { W.adopt(); }); assert.equal(W.allMine()[A]!.text, "First.");
-  d.has.set(on, JSON.stringify({ text: "First, and more.", at: d.wall.now })); await act(async () => { W.keep(A, { text: "Mine." }); }); assert.match(d.has.get(on)!, /First, and more/);
+  d.has.set(on, JSON.stringify({ text: "First, and more.", at: d.wall.now + 1 })); await act(async () => { W.keep(A, { text: "Mine." }); }); assert.match(d.has.get(on)!, /First, and more/);
   // Cleared there: it isn't taken up here again.
   await act(async () => { W.keep(A, {}); W.adopt(); }); assert.equal(W.allMine()[A]!.text, "First, and more."); d.has.delete(on); await act(async () => { W.stillThere(A); }); assert.equal(W.allMine()[A], undefined);
 });
@@ -105,6 +105,7 @@ test("the storage is full: it is said once, and typing and sending go on", async
 test("a broken entry never stops the session: it is said once and dropped, the others are read", async t => {
   const d = await device(t); d.has.set(`follow-up:written:pr-review:words:old:${B}`, "{"); d.has.set(`follow-up:written:pr-review:words:old2:${B}`, "7");
   for (const [i, x] of [{ way: { id: "h", verdict: "changes", words: "x", at: 1 } }, { way: { verdict: "comment", words: "x", at: 1 } }, { text: "x", told: 7 }].entries()) d.has.set(`follow-up:written:pr-review:words:odd${i}:${B}`, JSON.stringify({ ...x, at: d.wall.now }));
+  d.has.set("follow-up:written:pr-review:words:old:no pull request", JSON.stringify({ text: "x", maybe: true, at: d.wall.now }));
   d.has.set(`follow-up:written:pr-review:words:old:${A}`, JSON.stringify({ text: WORDS, base: "", at: d.wall.now }));
   const s = await d.open(); await d.pass(2000); await s.press("Comment"); assert.equal(s.field(), WORDS); assert.equal(d.kept().includes("{"), false);
 });
@@ -116,4 +117,30 @@ test("a reply put away with Esc, the app closed: opened again its button says th
   await show(); await press("Reply"); await act(async () => { field()!.props.onChangeText(said); }); await act(async () => { field()!.props.onKeyPress({ nativeEvent: { key: "Escape" } }); }); assert.equal(field(), undefined);
   const left = new Map(d.has); act(() => r.unmount()); forgetKept(); assert.equal(d.has.size, 0); for (const [k, v] of left) d.has.set(k, v);
   await show(); t.after(() => act(() => r.unmount())); assert.equal(field(), undefined); await press("Reply · draft"); assert.equal(field()!.props.value, said);
+});
+test("taken over from before, saved with no answer and closed again: a review since may have taken the words, so they are maybe sent", async t => {
+  const d = await device(t); let s = await d.open(); await box(s, WORDS); await d.close();
+  s = await d.open({ act: a => { const out = d.m.act(a); return a.op === "summary" ? never() : out; } }); await d.pass(2000); assert.equal(d.m.sum[A], WORDS); await d.close();
+  d.wall.now += 60_000; d.m.act({ key: A, op: "hold", hold: "elsewhere", event: "comment", summary: WORDS, head: "sha41" }); d.m.send(A); d.m.has[A] = { ...d.m.has[A]!, at: d.wall.now };
+  s = await d.open(); await d.pass(5000); assert.match(s.texts(), /Maybe sent already/); assert.equal(d.m.sum[A], "", "not its unsent review again"); assert.equal(holds(s.writes).length, 0);
+});
+test("an approval without words that wasn't sent, the app closed: nothing is left, and nothing is said to be damaged", async t => {
+  const d = await device(t); let s = await d.open({ act: a => { if (a.op === "hold") throw new Error("The connection was lost."); return d.m.act(a); } }); await s.press("Approve"); await d.pass(3000); assert.doesNotMatch(d.kept(), /told/); await d.close();
+  s = await d.open(); await d.pass(2000); assert.ok(!s.toasts().some(x => /couldn't be read/.test(x)), s.toasts().join("; ")); assert.doesNotMatch(d.kept(), /told/);
+});
+test("the computer goes away just before the Undo that asks about a verdict that went: it is asked again, never called not sent", async t => {
+  const { HostAway } = await import("../client/prs-fleet"), d = await device(t); let s = await d.open({ act: a => { const out = d.m.act(a); return a.op === "hold" ? never() : out; } }); await box(s, WORDS); await s.press("Comment"); await d.close(); d.m.send(A); delete d.m.has[A];
+  d.wall.now += 60_000; let away = 0; s = await d.open({ act: a => { if (a.op === "undo" && !away++) throw new HostAway("away"); return d.m.act(a); } }); await d.pass(1000); await d.pass(5000); assert.ok(away > 1);
+  assert.doesNotMatch(s.texts(), /Not sent/); assert.equal(d.m.sum[A], ""); assert.equal(d.kept().includes(WORDS), false);
+});
+test("another window sends the words this one took up while this one's save is refused: they don't come back here", async t => {
+  const d = await device(t), theirs = `follow-up:written:pr-review:words:win1:${A}`; d.has.set(theirs, JSON.stringify({ text: WORDS, base: "", at: d.wall.now })); let first = true;
+  await d.open({ act: a => { if (a.op === "summary" && first) { first = false; d.m.act({ key: A, op: "hold", hold: "h-win1", event: "comment", summary: WORDS, head: "sha41" }); d.has.delete(theirs); } return d.m.act(a); } });
+  await d.pass(4000); assert.equal(first, false); d.m.send(A); for (let i = 0; i < 8; i++) await d.pass(10_000);
+  assert.equal(d.m.sum[A], "", "not its unsent review again"); assert.equal(d.has.size, 0, d.kept());
+});
+test("tried again on every start while nobody answers: little is left on the device, and all of it goes with the words", async t => {
+  const d = await device(t); let s = await d.open(); await box(s, WORDS); await d.close();
+  let size = 0; for (const start of ["first", "second", "third", "fourth", "fifth"]) { d.wall.now += 60_000; s = await d.open({ act: never }); await d.pass(2000); await d.close(); size ||= d.kept().length; assert.ok(d.kept().length < size * 10, `${start}: ${d.kept().length}, at first ${size}`); }
+  d.wall.now += 60_000; s = await d.open(); await d.pass(3000); assert.equal(d.m.sum[A], WORDS); assert.equal(d.has.size, 0, d.kept());
 });
