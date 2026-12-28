@@ -1265,6 +1265,34 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   still on the last one). GitHub only, until GitLab's files show here. Leaving and coming back continues while the app is
   open, for 12 hours. Agents: the session is a way through the page, not a state; its queue is `pr_inbox`, a PR `pr_detail`,
   and every verdict, Undo and the words `pr_review`.
+- **Unsent review words: what is known and accepted** (2.12.0; the rules are invariants 1465.3, 1465.6 and 1465.7). These cases are rare
+  and were looked at before the release. They aren't new bugs. Only one of them loses words; it says so below.
+
+  Words can be shown or sent twice when:
+  - two windows on one computer have the same reply box, or the box on the same line, open and both press Add. They share one
+    draft. Within 12 seconds it stays one comment; later it is two;
+  - the device's storage is full and the app is closed while Approve is on its way. The comment is back when the app opens
+    and can go a second time;
+  - the storage is full, and a comment is edited in one window and sent from another. The old words can go a second time;
+  - you type on after words that were saved before, or edit a comment while its old words are being sent and then type on. The
+    first words can stand twice, or all of it becomes a new comment. You see that in the box before it goes;
+  - Add gets no answer, the page is closed, you type more after the same words, and then the Add arrives after all;
+  - you have two windows open and one of them already asked whether to send the words again. The other sends them without asking;
+  - Follow-up was restarted on the host. After that only exactly the same words are known as sent, not a part of them, and a
+    verdict that was undone or replaced before the restart is forgotten.
+
+  Two more cases:
+  - Typing on while an edit is being saved can answer that the comment was changed meanwhile. No words are lost.
+  - The storage is full, the page said so, and the app is closed: what was typed after that is gone. This is the one real loss.
+
+  Two things that look odd and are meant:
+  - Deleting a comment that was changed somewhere else meanwhile is refused ("That comment was changed meanwhile, so it wasn't
+    deleted."). The comment stays, with its new words.
+  - Two windows of one browser share an open box on the code. When one of them shows a commit where those lines can't be found, the
+    box isn't drawn there and stays open in the other. Its words are kept under the line they were typed on.
+
+  The tests don't cover: Submit on the PR's own page with its answer lost and then a restart, more than 500 comments a day, words on
+  their way to a phone's own storage, and comments on the description.
 - **Reviews on a GitLab merge request** (invariants 409, 410, 411; `server/gitlab-review.ts`, loaded on demand like the
   rest of GitLab, invariant 335): the same comments, box, review box and `pr_review`. The pane's one read is the MR, its
   approvals (`user_has_approved`), the developer's draft notes, and GitLab's version and user
