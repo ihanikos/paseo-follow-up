@@ -424,9 +424,12 @@ type Cache = {
   stale?: boolean;
   /** The list was stale and GitHub's reserve held the read meant to settle that: due as soon as a read may go. */
   owed?: boolean;
+  /** GitHub's own part of `error`: a read that leaves GitHub as it was keeps this, never GitLab's words. Absent in a copy saved before it. */
+  githubError?: string | null;
   /** Why GitHub's part failed (the error itself), so a review-requests reader fails as it did rather than reading "none". */
   githubFailure?: unknown;
 };
+const githubErrorOf = (c: Cache): string | null => c.githubError === undefined ? c.error : c.githubError;
 type Outcome = PrInboxView["outcomes"][string];
 /** Actions that change no PR outside their stack. A label isn't one: it can put the PR in a merge queue. */
 const ALONE: ReadonlySet<BatchKind> = new Set<BatchKind>(["approve", "unapprove", "ready", "draft", "add_reviewers", "remove_reviewers", "add_assignees", "remove_assignees", "rerun_checks"]);
@@ -731,12 +734,17 @@ export class PrInbox {
 
   /** `gitlab: false` (review requests with the page off) reads GitHub alone and marks the copy partial. */
   private search(o: { gitlab?: boolean; /** The open page's: it reads on under RESERVE, down to PAGE_RESERVE. */ page?: boolean } = {}): Promise<Cache> {
-    // Under GitHub's reserve with no GitLab host, nothing to read until the reset.
-    if (this.cache && this.waiting(this.cache, o.page) && !this.cache.gitlabLogins?.length) return Promise.resolve(this.cache);
+    // Under GitHub's reserve with no GitLab host, nothing to read until the reset. One that failed is asked again.
+    const c = this.cache;
+    if (c && this.waiting(c, o.page) && (!c.gitlabLogins?.length && c.error === githubErrorOf(c)
+      // The list keeps its old time while GitHub waits, so it is due at every ask: GitLab keeps its own ten minutes.
+      || !o.page && !c.stale && !c.partial && cacheAge(this.now(), this.gitlabAt) < BADGE_MS)) return Promise.resolve(c);
     const go = () => this.searchNow(o.gitlab ?? true, !!o.page);
     // After a reread that is on its way, never beside it: the older of the two would land last.
     return this.inflight ??= (this.rereading ? this.rereading.then(go) : go()).finally(() => { this.inflight = null; });
   }
+  /** When the GitLab hosts were last asked, whatever they said. */
+  private gitlabAt = 0;
   /** Whether GitHub's reserve holds this read until the reset. */
   private waiting(c: Pick<Cache, "waitUntil" | "waitBackground"> | null, page = false): boolean { return !!c?.waitUntil && c.waitUntil > this.now() && !(page && c.waitBackground); }
   /**
@@ -840,6 +848,7 @@ export class PrInbox {
     const marks = this.staleMarks;
     const ask = ++this.asks; const since = this.now() - 24 * 3600_000;
     const hosts = withGitlab ? await this.gitlabHosts() : [];
+    if (hosts.length) this.gitlabAt = this.now();
     // GitLab first, host by host: a host that fails keeps the rows it had and says so (a failed read never blanks).
     const reused = new Map<string, number>();
     const reuse = (p: InboxPr) => { const key = prKeyOf(p.repo, p.number); reused.set(key, prev?.reused?.get(key) ?? prev?.ask ?? 0); return p; };
@@ -860,7 +869,7 @@ export class PrInbox {
     const waiting = prev && this.waiting(prev, page);
     const github: Awaited<ReturnType<PrInbox["githubSearch"]>> = !await this.githubListable() ? { prs: [], logins: [], customKeys: {}, customErrors: {}, error: null, waitUntil: null }
       // GitHub's reserve: its rows stay as they were until the reset; GitLab still reads.
-      : waiting ? { prs: prev.prs.filter(p => isGithubRepo(p.repo)), logins: prev.logins.filter(l => !gh.has(l)), customKeys: prev.customKeys, customErrors: prev.customErrors ?? {}, error: prev.error, waitUntil: prev.waitUntil, waitBackground: prev.waitBackground, githubFailure: prev.githubFailure }
+      : waiting ? { prs: prev.prs.filter(p => isGithubRepo(p.repo)), logins: prev.logins.filter(l => !gh.has(l)), customKeys: prev.customKeys, customErrors: prev.customErrors ?? {}, error: githubErrorOf(prev), waitUntil: prev.waitUntil, waitBackground: prev.waitBackground, githubFailure: prev.githubFailure }
       : await this.githubSearch(prev, since, page ? PAGE_RESERVE : RESERVE);
     const read = this.withReviewed([...github.prs, ...gitlab], [...github.logins, ...gitlabLogins]);
     for (const p of gitlab) await this.owner(p);
@@ -875,7 +884,7 @@ export class PrInbox {
     const before = (p: InboxPr) => p.state === "OPEN" ? p : prev?.prs.find(x => x.repo === p.repo && x.number === p.number) ?? p;
     const prs = this.keepMerged(read).map((p, i) => p.state === "MERGED" && this.mergedInPlace(p, asked) ? before(read[i]!) : p);
     const logins = [...new Set([...github.logins, ...gitlabLogins])];
-    this.cache = { prs, logins, gitlabLogins: [...new Set(gitlabLogins)], customKeys: github.customKeys, customErrors: github.customErrors ?? {}, error: github.error ?? gitlabErrors[0] ?? null, waitUntil: github.waitUntil,
+    this.cache = { prs, logins, gitlabLogins: [...new Set(gitlabLogins)], customKeys: github.customKeys, customErrors: github.customErrors ?? {}, error: github.error ?? gitlabErrors[0] ?? null, githubError: github.error, waitUntil: github.waitUntil,
       // A background read the reserve held read no PR: the list is as old as it was, so the page reads it when it opens.
       at: background && prev ? prev.at : this.now(), ...background ? { waitBackground: true } : {},
       ...asked,
@@ -939,7 +948,9 @@ export class PrInbox {
         const last = this.lastReplies.get(account ?? "");
         if (last) { replies.push(last); kept++; for (const n of [...last?.data?.open?.nodes ?? [], ...last?.data?.merged?.nodes ?? []]) old.add(n); }
       });
-      if (replies.length === kept) throw failures[0];
+      // One our own counter held is no failure (below), so it never hides another account's.
+      const failure = failures.find(e => !(e as { held?: boolean } | null)?.held) ?? failures[0];
+      if (replies.length === kept) throw failure;
       const logins = [...new Set(replies.map(r => r?.data?.viewer?.login).filter((l): l is string => typeof l === "string"))];
       const requested = new Set(replies.flatMap(r => (r?.data?.requested?.nodes ?? []).map(keyOf)).filter((k): k is string => !!k));
       const byKey = new Map<string, InboxPr>(); const reused = new Set<string>();
@@ -950,7 +961,7 @@ export class PrInbox {
         if (p && isGithubRepo(p.repo) && !byKey.has(prKeyOf(p.repo, p.number))) { byKey.set(prKeyOf(p.repo, p.number), p); if (old.has(n)) reused.add(prKeyOf(p.repo, p.number)); }
       }
       const prs = [...byKey.values()];
-      if (failures.length && !prs.length) throw failures[0];
+      if (failures.length && !prs.length) throw failure;
       for (const p of prs) await this.owner(p);
       const customKeys = Object.fromEntries(customs.map((c, i) => [c.id, [...new Set(replies.flatMap(r => (r?.data?.[`c${i}`]?.nodes ?? []).map(keyOf)).filter((k): k is string => !!k))]]));
       low ??= replies.map(r => r?.data?.rateLimit).find(rl => rl && typeof rl.remaining === "number" && typeof rl.limit === "number" && rl.remaining < rl.limit * reserve);
@@ -966,7 +977,7 @@ export class PrInbox {
       });
       const errors = replies.flatMap(r => r?.errors ?? []).filter((e: Node) => !aliasOf(e)).map((e: Node) => String(e?.message ?? "")).filter(Boolean);
       const stale = kept + partly;
-      const partial = stale ? `${(failures[0] as { message?: string })?.message ?? "a search failed"}; ${stale === 1 ? "one account's pull requests are" : `${stale} accounts' pull requests are`} ${kept ? "" : "partly "}from the last read` : null;
+      const partial = stale ? `${(failure as { message?: string })?.message ?? "a search failed"}; ${stale === 1 ? "one account's pull requests are" : `${stale} accounts' pull requests are`} ${kept ? "" : "partly "}from the last read` : null;
       return { prs, reused, logins, customKeys, customErrors, error: !prs.length && errors.length ? errors[0]! : partial, waitUntil: low ? Date.parse(low.resetAt) || this.now() + 3_600_000 : null };
     } catch (error) {
       const e = error as { rateLimited?: boolean; held?: boolean; resetAt?: number; message?: string };
@@ -975,7 +986,7 @@ export class PrInbox {
       const prs = (prev?.prs ?? []).filter(p => isGithubRepo(p.repo));
       // Follow-up's own counter held a background read before it was sent: as when the search itself said so, the rows
       // stay, nothing failed, and the open page still reads. With no list yet there is nothing to answer from.
-      if (e?.held && prev && !prev.githubFailure) return { prs, reused: new Set(prs.map(p => prKeyOf(p.repo, p.number))), logins: prev.logins.filter(l => !gh.has(l)), customKeys: prev.customKeys, customErrors: prev.customErrors ?? {}, error: prev.error, waitUntil: e.resetAt ?? this.now() + 600_000 };
+      if (e?.held && prev && !prev.githubFailure) return { prs, reused: new Set(prs.map(p => prKeyOf(p.repo, p.number))), logins: prev.logins.filter(l => !gh.has(l)), customKeys: prev.customKeys, customErrors: prev.customErrors ?? {}, error: githubErrorOf(prev), waitUntil: e.resetAt ?? this.now() + 600_000 };
       return { prs, waitBackground: !!e?.held, logins: (prev?.logins ?? []).filter(l => !gh.has(l)), customKeys: prev?.customKeys ?? {}, customErrors: prev?.customErrors ?? {}, error: message, waitUntil: e?.rateLimited ? e.resetAt ?? this.now() + 600_000 : null, githubFailure: error ?? new Error(message) };
     }
   }

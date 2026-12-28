@@ -39,9 +39,11 @@ import { modelName, resolveAgentPick, type AgentPick, type Catalog } from "../sh
 import { refOf } from "../shared/forge";
 import { linearKey } from "../shared/linked";
 import { developerTurns } from "./start-workspace";
+import { chatTail, type TailPage } from "./chat-tail";
+import { recordOf } from "./agent-records";
 import { cardBrief, unrecorded, usedUp, type FrozenPlan, type AskedStart, type HeldPlans, type UsedPress } from "./held-plans";
 
-type AgentSnapshot = LoadSignals & { id: string; workspaceId?: string | null; archivedAt?: string | null; title?: string | null; labels?: Record<string, string> };
+type AgentSnapshot = LoadSignals & { id: string; provider?: string; cwd?: string; persistence?: { sessionId: string; nativeHandle?: string } | null; workspaceId?: string | null; archivedAt?: string | null; title?: string | null; labels?: Record<string, string> };
 /** The slice of the plugin's Paseo API the Overseer uses. Typed loosely so tests can pass a fake. */
 export type OverseerPaseo = {
   workspaces: {
@@ -53,7 +55,7 @@ export type OverseerPaseo = {
     ref(id: string): {
       refresh(): Promise<{ agent: AgentSnapshot } | null>;
       send(text: string, options?: Record<string, unknown>): Promise<void>;
-      timeline: { refetch(options: Record<string, unknown>): Promise<{ entries: { seqStart: number; item: unknown }[] }> };
+      timeline: { refetch(options: Record<string, unknown>): Promise<TailPage> };
     };
   };
   projects?: { list(): Promise<unknown> };
@@ -110,8 +112,6 @@ export type OverseerDeps = {
   sources?: Sources;
   /** Paseo's workspace descriptors (name, project, branch): metadata only, cached. `fresh` for tool calls. */
   workspaces(fresh?: boolean): Promise<(PaseoWorkspaceLite & { projectId?: string | null })[]>;
-  /** Where agent records live, for reading an unloaded agent's transcript from disk. */
-  paseoHome?: string;
   /** Background work waits while this is true: the resource governor's verdict (server/governor.ts). */
   tight?: () => Promise<boolean>;
   /** The active window, for workspaces Follow-up doesn't track. */
@@ -504,8 +504,7 @@ export class Overseer {
       const items = [...page.entries].sort((a, b) => a.seqStart - b.seqStart).map(e => e.item);
       return { steps: tailSteps(items as Parameters<typeof tailSteps>[0], n), source: "timeline" };
     }
-    if (!this.d.paseoHome) return null;
-    const steps = await transcriptTail(this.d.paseoHome, agentId, n);
+    const steps = agent?.provider ? await transcriptTail(recordOf(agent as Parameters<typeof recordOf>[0]), n) : null;
     return steps ? { steps, source: "transcript" } : null;
   }
 
@@ -866,7 +865,7 @@ export class Overseer {
 
   /** The developer's messages in this chat, newest first, as far back as a press is remembered. */
   private turnsHere(paseo: OverseerPaseo, agentId: string): Promise<AskTurn[]> {
-    return this.once(`turns:${agentId}`, () => developerTurns(async limit => (await this.chatTail(paseo, agentId, limit)).entries, agentId, this.d.sources ?? NO_SOURCES, this.now(), PRESSES_BACK, () => false));
+    return this.once(`turns:${agentId}`, () => developerTurns(limit => this.chatTail(paseo, agentId, limit), agentId, this.d.sources ?? NO_SOURCES, this.now(), PRESSES_BACK, () => false));
   }
   /** Their latest message and the ones before it, off the same read of the chat: a "not now" that comes in between is in both or in neither. */
   private chatNow(paseo: OverseerPaseo, agentId: string): Promise<{ turn: { message: string | null; proposal: string }; turns: AskTurn[]; cards: PressCard[] }> {
@@ -879,7 +878,7 @@ export class Overseer {
   }
   /** The chat's last entries. Within one call, a read at least as long as this one answers it, so there is one snapshot. */
   private chatTail(paseo: OverseerPaseo, agentId: string, limit: number) {
-    const read = () => paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", limit, projection: "canonical" }), seen = this.call.getStore(), key = `tail:${agentId}`;
+    const read = () => chatTail(options => paseo.agents.ref(agentId).timeline.refetch(options), limit), seen = this.call.getStore(), key = `tail:${agentId}`;
     const had = seen?.get(key) as { limit: number; page: ReturnType<typeof read> } | undefined;
     if (had && had.limit >= limit) return had.page;
     const page = read();

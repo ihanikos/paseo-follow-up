@@ -60,7 +60,7 @@ import type { Workstream } from "../shared/home";
 import { useKept } from "./kept";
 import { useViewChoice } from "./view-choice";
 import { PrSites } from "./pr-sites";
-import { GroupToggle, RailMark, StackCaption, StackPlace } from "./prs-stacks";
+import { GroupToggle, RailMark, railLine, StackCaption, StackPlace } from "./prs-stacks";
 import { GROUP_STACK, connectStacks, railLinks, stackCounts, stackElsewhere } from "../shared/pr-stacks";
 import { ANCHOR_GAP, ANCHOR_H, AnchorLine, Disc, Facts, PrHeadline, Threads, openInCode, GLYPH_ICON, MONO, PrDetailBody, PaneRerun, scrollToView, SmallButton, toneInk, warnInk, useDescription, type FactsCtx, type Anchor, type DetailAnchors, type Measured } from "./pr-detail";
 import { subjectOfInbox, type PrSubject } from "../shared/pr-subject";
@@ -1843,9 +1843,9 @@ function StackRail({ ctx, row, prs, compact, onSwitch }: { ctx: RowCtx; row: Row
         accessibilityLabel={tr(item.expanded ? "prs.stack.hideMergedLabel" : "prs.stack.mergedLabel", { count: item.count })} onPress={() => setShowMerged(v => !v)}
         style={state => ({ ...focusRing(focused(state), c, true), flexDirection: "row", alignItems: "stretch", gap: 8, marginHorizontal: 6, paddingHorizontal: 6, minHeight: compact ? 44 : 30, borderRadius: 6, backgroundColor: hovered(state) ? c.surface1 : "transparent" })}>
         <View style={{ width: 14, alignItems: "center" }}>
-          <View style={{ width: 2, flex: 1, backgroundColor: i === 0 ? "transparent" : c.border }} />
+          <View style={{ flex: 1, ...(i > 0 && railLine(c)) }} />
           <Icon name="Layers" size={12} color={toneInk(c, "merged")} />
-          <View style={{ width: 2, flex: 1, backgroundColor: c.border }} />
+          <View style={{ flex: 1, ...railLine(c) }} />
         </View>
         <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 4 }}>
           <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: compact ? 14 : 13 }}>{tr(item.expanded ? "prs.stack.hideMerged" : "prs.stack.merged", { count: item.count })}</Text>
@@ -1862,9 +1862,9 @@ function StackRail({ ctx, row, prs, compact, onSwitch }: { ctx: RowCtx; row: Row
       return <Pressable key={key} accessibilityRole="button" aria-selected={cur} disabled={!inList} accessibilityLabel={`${refOf(p.repo, p.number)} ${p.title}, ${pill.text}`} onPress={() => onSwitch(key)}
         style={state => ({ ...focusRing(focused(state), c, true), flexDirection: "row", alignItems: "stretch", gap: 8, marginHorizontal: 6, paddingHorizontal: 6, minHeight: compact ? 44 : 30, borderRadius: 6, backgroundColor: cur ? c.surface2 : hovered(state) && inList ? c.surface1 : "transparent" })}>
         <View style={{ width: 14, alignItems: "center" }}>
-          <View style={{ width: 2, flex: 1, backgroundColor: i === 0 ? "transparent" : c.border }} />
+          <View style={{ flex: 1, ...(i > 0 && railLine(c)) }} />
           <View style={{ width: 10, height: 10, borderRadius: 5, borderWidth: 2, borderColor: ink, backgroundColor: m ? ink : c.surface0 }} />
-          <View style={{ width: 2, flex: 1, backgroundColor: c.border }} />
+          <View style={{ flex: 1, ...railLine(c) }} />
         </View>
         <View style={stacked ? { flex: 1, minWidth: 0, alignItems: "flex-start", gap: 3, paddingVertical: 6 } : { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text numberOfLines={stacked ? 2 : 1} style={{ ...(stacked ? { alignSelf: "stretch" } : { flex: 1 }), minWidth: 0, color: m ? c.foregroundMuted : c.foreground, fontSize: compact ? 14 : 13, lineHeight: compact ? 19 : 18, fontWeight: cur ? "600" : "400" }}>

@@ -22,7 +22,7 @@ const flagged = (reasons: Reason[], brief?: { kind: BriefKind; ask: string }) =>
 });
 /** What the brief card's header reads for its kind (client/brief.tsx uses exactly this). */
 const cardWord = (kind: BriefKind) => HEADLINE_WORD[briefKey(kind)];
-/** What the Needs-you row reads (client/inbox.tsx rowHeadline). */
+/** What the Needs-you row reads (shared/headline.ts rowHeadline). */
 const rowWord = (r: InboxRow) => { const h = flagHeadline({ ...r, snooze: null }, NOW); return h ? HEADLINE_WORD[h.key] : null; };
 
 test("one precedence: for every brief kind, the pill label, the card header and the row agree", () => {

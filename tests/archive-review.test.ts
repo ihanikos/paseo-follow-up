@@ -41,7 +41,7 @@ const agent = (id: string, workspaceId: string, patch: Partial<Agent> = {}): Age
 
 type Says = Partial<Record<string, Verdict | object | string>>;
 type World = {
-  dir: string; review: ArchiveReview; now: number; setting: ArchiveReviewSetting | null; list: Workspace[]; agents: Map<string, Agent[]>;
+  dir: string; review: ArchiveReview; now: number; setting: ArchiveReviewSetting | null; list: Workspace[]; agents: Map<string, Agent[]>; /** Agents Paseo's list leaves out, by id; an error: Paseo can't say. */ unlisted: Map<string, Agent | Error>;
   archived: string[]; refuse: Map<string, string>;
   /** The model's side: what each job was given, the reply per workspace (a verdict, an object, or raw text), its size, and a wait before it answers. */
   jobs: RunInput[]; read: string[]; says: Says; tokens: number; gate: (id: string) => Promise<void>; provider: string;
@@ -53,7 +53,7 @@ type World = {
 async function world(t: TestContext, ids: readonly string[], deps: Partial<ArchiveReviewDeps> = {}): Promise<World> {
   const dir = await tempDir(t, "archive-review-");
   await mkdir(join(dir, "chats"), { recursive: true });
-  const w = { dir, now: at("2026-01-05T09:30:00Z"), setting: SETTING, list: [], agents: new Map(), archived: [], refuse: new Map(), jobs: [], read: [], says: {}, tokens: 1_000, gate: async () => {}, provider: "claude", prsAnswer: async (x: Workspace) => x } as unknown as World;
+  const w = { dir, now: at("2026-01-05T09:30:00Z"), setting: SETTING, list: [], agents: new Map(), unlisted: new Map(), archived: [], refuse: new Map(), jobs: [], read: [], says: {}, tokens: 1_000, gate: async () => {}, provider: "claude", prsAnswer: async (x: Workspace) => x } as unknown as World;
   w.chat = id => join(dir, "chats", `${id}.jsonl`); w.cwd = id => join(dir, "trees", id);
   for (const id of ids) {
     await mkdir(w.cwd(id), { recursive: true });
@@ -76,7 +76,7 @@ async function world(t: TestContext, ids: readonly string[], deps: Partial<Archi
     directory: dir, setting: async () => w.setting, timeZone: async () => "UTC", now: () => w.now, onChange: () => {},
     jobs: w.ai = new AiJobs({ runner, logPath: join(dir, "usage.jsonl"), now: () => w.now }), reviewer: async () => ({ provider: w.provider, label: "Acme" }), model: async () => ({ model: "opus", thinking: "high" }),
     candidates: async () => w.list.filter(x => !x.archived).map(x => ({ w: x, title: x.title })),
-    workspace: async id => w.list.find(x => x.id === id) ?? null, agents: async id => w.agents.get(id) ?? [], cwds: id => [w.cwd(id)],
+    workspace: async id => w.list.find(x => x.id === id) ?? null, agents: async id => w.agents.get(id) ?? [], agent: async id => { const a = w.unlisted.get(id); if (a instanceof Error) throw a; return a ?? null; }, cwds: id => [w.cwd(id)],
     readGit: x => readFinishGit([w.cwd(x.id)], [], w.now), restoreMcp: id => restoreMcpConfig([w.cwd(id)]), refreshPrs: x => w.prsAnswer(x),
     locate: async id => existsSync(w.chat(id)) ? w.chat(id) : null,
     archive: async id => { const no = w.refuse.get(id); if (no) return { archivedAt: null, error: no }; w.archived.push(id); w.list.find(x => x.id === id)!.archived = true; return { archivedAt: new Date(w.now).toISOString() }; },
@@ -492,7 +492,9 @@ test("Review now answers at once: finding the workspaces goes on after the reply
   await w.review.pick((await w.review.view())!.id, ["a"]); await w.review.idle();
   assert.match((await w.review.ask("now", 5_000)).text, /^No finished workspace to review/);
   fail = true; await assert.rejects(w.review.ask("now", 5_000), /Paseo didn't answer/);
-  let late!: () => void; real.candidates = async () => { await new Promise<void>(r => { late = r; }); throw new Error("Paseo didn't answer"); };
+  // Made before the ask: its reply can come before the workspaces are asked for.
+  let late!: () => void; const held = new Promise<void>(r => { late = r; });
+  real.candidates = async () => { await held; throw new Error("Paseo didn't answer"); };
   await w.review.ask("now", 20); late();
   await until(async () => (await w.review.view())?.state === "failed", "the failed card");
   assert.equal((await w.review.view())!.reason, "The finished workspaces couldn't be read: Paseo didn't answer");
@@ -935,4 +937,43 @@ test("a pick's PRs are read whatever host they are on: GitHub off never keeps a 
   };
   assert.equal((await read([lab])).prs[0]!.snapshot?.state, "MERGED");
   for (const prs of [[hub], [lab, hub]]) await assert.rejects(read(prs), /example\/app#8 couldn't be read: PR status needs GitHub/);
+});
+
+// 2026-12-28: Paseo leaves agents out of a list for a connection that doesn't say it can show them. A list without the
+// main agent reads like a workspace at rest.
+test("review-rereads-before-archive: a main agent Paseo doesn't list is unknown, so the workspace is neither judged nor archived", async t => {
+  const w = await world(t, ["a", "b"]);
+  w.agents.set("b", []);
+  const v = await w.run({ a: "proven", b: "proven" });
+  assert.deepEqual(w.read, ["a"], "b isn't judged");
+  assert.deepEqual(v.rows.map(r => r.workspaceId), ["a"]);
+  w.agents.set("a", []);
+  await w.review.pick(v.id, ["a"]); await w.review.idle();
+  assert.deepEqual(w.archived, []);
+  assert.match((await state(w, "a"))!.join(" "), /stayed.*doesn't list its main agent/);
+});
+
+// 2026-12-28: that list leaves archived agents out as well, and a workspace nobody used for days keeps an archived main
+// agent as its own: it is finished, and was reviewed before.
+test("review-rereads-before-archive: a main agent the list lacks is asked about by id: archived is at rest, anything else is unknown", async t => {
+  const ids = ["archived", "back", "active", "silent", "none"], w = await world(t, ids), when = "2026-01-03T10:00:00.000Z";
+  for (const id of ids) w.agents.set(id, []);
+  const gone = (id: string, patch: Partial<Agent> = {}) => w.unlisted.set(`agent-${id}`, agent(`agent-${id}`, id, { status: "closed", archivedAt: when, ...patch }));
+  gone("archived"); gone("back"); gone("active", { archivedAt: null, workspaceId: "elsewhere" }); w.unlisted.set("agent-silent", new Error("Paseo didn't answer"));
+  const v = await w.run({ archived: "proven", back: "proven", active: "proven", silent: "proven", none: "proven" });
+  assert.deepEqual([...w.read].sort(), ["archived", "back"], "only the archived ones are judged");
+  // Unarchived since the verdict.
+  gone("back", { archivedAt: null });
+  await w.review.pick(v.id, ["archived", "back"]); await w.review.idle();
+  assert.deepEqual(w.archived, ["archived"]);
+  assert.match((await state(w, "back"))!.join(" "), /stayed.*doesn't list its main agent/);
+});
+
+test("review-rereads-before-archive: Paseo not answering for an archived main agent right before the archive stops it", async t => {
+  const w = await world(t, ["a"]);
+  w.agents.set("a", []); w.unlisted.set("agent-a", agent("agent-a", "a", { status: "closed", archivedAt: "2026-01-03T10:00:00.000Z" }));
+  const v = await w.run({ a: "proven" });
+  w.unlisted.set("agent-a", new Error("Paseo didn't answer"));
+  await w.review.pick(v.id, ["a"]); await w.review.idle();
+  assert.deepEqual(w.archived, []); assert.match((await state(w, "a"))!.join(" "), /didn't answer/);
 });
