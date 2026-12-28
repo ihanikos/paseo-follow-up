@@ -435,7 +435,11 @@ it answers itself, bigger work goes to a new workspace.
     characters. A press that doesn't say it was shown whole (`Shown.whole`: a longer one on a line, an older app)
     sends nothing and says to open the card; a row's quick button opens it. It goes out as the Assistant's, with "sent on
     the developer's press", never as words they typed, so it approves nothing with that agent. The same message sent in
-    chat meanwhile closes the card.
+    chat meanwhile closes the card. What a line hides (redaction) isn't shown either (`shown`): when the message there
+    isn't word for word what was meant, no option that does something is pressed on it.
+  - **Only a press does it.** Making a card, checking it and looking after a restart all go through `AgentActions.dry`,
+    which only ever plans, whatever the arguments say; a tool that would act without a plan is refused before it is
+    called. `tests/a-card-runs-only-on-a-press.test.ts` takes every tool on the list through that with everything watched.
   - **It didn't happen**, or only partly: the answer says which did and which didn't, and a new card holds only the rest,
     planned anew. Only a refusal before it began is "not done". When Follow-up restarts in the middle, or
     the act throws, what can be read again is (`readBack`, `shows`): done only when that shows it, else offered again or

@@ -84,7 +84,7 @@ export const slackText = {
   /** The answer couldn't be recorded, and nobody else gave one. */
   decisionFailed: "That didn't go through, so nothing was sent. Try again, or answer it in Paseo.",
   /** a-press-runs-its-plan: the card starts something its message didn't say. */
-  decisionNotWhole: "Nothing was sent: that message is longer than fits here. Open its card in Paseo to read it and press.",
+  decisionNotWhole: "Nothing was done: not all of it is shown here. Open its card in Paseo to read it and press.",
   decisionStale: "That card has changed since, so nothing was done. It was sent again as it is now.",
   decisionStaleUnsent: "That card has changed since, so nothing was done. It couldn't be sent again: open it in Paseo.",
   decisionStaleElsewhere: "That card has changed since, so nothing was done. Open it in Paseo.",

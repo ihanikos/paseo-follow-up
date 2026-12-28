@@ -17,7 +17,7 @@ for (const [channel, text] of LINES) {
   const setup = async (t: { after(fn: () => unknown): void }) => {
     const f = await heldFixture(t);
     const sent: { text: string; buttons: { text: string; data: string }[] }[] = [];
-    const line = new ChannelDecisions<string>({ directory: fileTempDir("one-press-line-"), channel, text, bot: async () => "bot", cards: async () => [], name: async () => "Assistant", edit: async () => undefined,
+    const line = new ChannelDecisions<string>({ shown: async (words: string) => words, directory: fileTempDir("one-press-line-"), channel, text, bot: async () => "bot", cards: async () => [], name: async () => "Assistant", edit: async () => undefined,
       send: async (_route, words, _key, _by, buttons) => { sent.push({ text: words, buttons: buttons.flat() }); return `m${sent.length}`; },
       answer: async (workspaceId, questionId, choice, words, shown) => { await f.parts.engine.answer(workspaceId, questionId, choice, words, "send", DEVELOPER, [], undefined, undefined, shown); } });
     const dry = await f.plan({ linear_keys: ["ACME-12", "ACME-14"], project: "acme/app", task: "Footer <first>." });

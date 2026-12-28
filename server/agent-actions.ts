@@ -391,9 +391,16 @@ export class AgentActions {
     plan.carded = true;
     return { tool: plan.tool, args: plan.args };
   }
-  /** The same dry run, whole, and how to run exactly it: for a press (server/card-runner.ts), on an instance of its own. */
+  /**
+   * The same dry run, whole, and how to run exactly it: for a press (server/card-runner.ts), on an instance of its own.
+   * Making a card, checking it and looking at it afterwards all come here, so nothing is ever done from here: only `run`
+   * does it. What the arguments say about that isn't asked, and a tool that would act without a plan isn't called.
+   */
   async dry(caller: string, tool: AgentTool, args: Record<string, unknown>, /** What the worker adds to the call itself, that no agent gives. */ carries: Record<string, unknown> = {}): Promise<{ reply: Record<string, any>; run: (began: () => void) => Promise<unknown> }> {
-    const reply = await this.dispatch(caller, tool, structuredClone(args), carries) as Record<string, any>, plan = this.plans.get(reply?.planId ?? "");
+    const { confirm: _c, planId: _p, dry_run: _d, ...given } = structuredClone(args);
+    if ("dry_run" in ((TOOL_INPUT[tool] as { shape?: object }).shape ?? {})) given.dry_run = true;
+    else if (!PLANNED_TOOLS.includes(tool)) throw new Error(`${tool} acts at once, so it can't be on a card.`);
+    const reply = await this.dispatch(caller, tool, given, carries) as Record<string, any>, plan = this.plans.get(reply?.planId ?? "");
     this.plans.delete(reply?.planId ?? "");
     return { reply, run: async began => { if (!plan) throw new Error("There is nothing to run."); 
       // One that doesn't say itself when it begins counts as begun from the start.
