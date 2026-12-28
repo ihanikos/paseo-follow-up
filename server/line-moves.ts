@@ -39,7 +39,7 @@ export function linesNow(was: readonly string[], now: readonly string[]): (from:
     const at = from - 1; if (at < 0 || at + n > was.length) return null;
     if (was.slice(0, at + n).every((t, i) => t === now[i])) return from;
     const kept = all === undefined ? all = keptLines(was, now) : all; if (!kept) return null;
-    const to = kept[at]!, on = (i: number) => i >= 0 && i < was.length && to >= 0 && kept[i] === to + i - at;
+    const to = kept[at]!, on = (i: number) => i >= 0 && i < was.length && kept[i]! >= 0 && kept[i] === to + i - at;
     for (let i = at; i < at + n; i++) if (!on(i)) return null;
     let up = 0, down = 0; while (on(at - up - 1)) up++; while (on(at + n + down)) down++;
     const above = was.slice(at - up, at), below = was.slice(at + n, at + n + down), end = at + n === was.length;

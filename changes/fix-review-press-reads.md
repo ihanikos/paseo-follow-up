@@ -1,1 +1,1 @@
-- When your GitHub limit runs low while you review, the pull requests you have open keep showing new commits and checks. Only the rest of the list waits.
+- When your GitHub limit runs low while you review, the pull requests you opened in the last ten minutes, up to three, keep showing new commits and checks. The rest of the list waits.
