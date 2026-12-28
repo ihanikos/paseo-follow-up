@@ -254,7 +254,7 @@ type ServerInfoClient = { getLastServerInfoMessage?: () => ServerInfo };
 import { inboxAnswer } from "./server/etag";
 import { CheckWatches } from "./server/check-watches";
 import { TerminalOutput } from "./server/terminal-output";
-import { TerminalRuns, type RunTerminals, type TerminalRun } from "./server/terminal-runs";
+import { lastingTerminals, TerminalRuns, type TerminalRun } from "./server/terminal-runs";
 import { TERMINAL_COLOURS, TerminalScreens } from "./server/terminal-screens";
 import { failedMessage, lostMessage, stillMessage, stoppedMessage, workedNote, SECRET_WORD, type CommandEnd, type CommandRun } from "./shared/terminal-run";
 import { shortFolder } from "./shared/terminal-command";
@@ -2290,9 +2290,10 @@ export default function contribute(host: PluginServerContext) {
     }
   };
   const terminalOutput = new TerminalOutput(join(directory, "terminal-output"));
+  const runTerminals = lastingTerminals(withDaemon, apiOver);
   const terminalRuns = new TerminalRuns(join(directory, "terminal-runs"), {
     shell: () => process.env.SHELL,
-    terminals: () => (api as { terminals?: unknown } | null)?.terminals as RunTerminals | undefined ?? null,
+    terminals: () => runTerminals,
     started: (run, at) => commandIs(run, { running: { terminal: run.terminal!, at: new Date(at).toISOString() } }),
     asks: run => commandIs(run, { running: { terminal: run.terminal!, at: new Date(run.at!).toISOString(), ...(run.asks ? { asks: true } : {}) } }),
     still: (run, startedAt, output) => tellAskers(run, `${startedAt}:still`, stillMessage(run.command, Date.now() - startedAt, output)),

@@ -70,7 +70,7 @@ test("in a real terminal: each kind of question is noticed, and a wait for a net
 const b64 = (s: string) => Buffer.from(s).toString("base64");
 async function worker(t: { after(f: () => unknown): void }, command: string, share = true) {
   const root = await tempDir(t as never, "command-asks-"), heard: string[] = [], at = { now: 100_000, asks: false, quiet: false, lines: ["$ "] as string[] }; let made = "";
-  const terminals: RunTerminals = { async create(o) { made = o.args[1]!; await writeFile(join(made, "events"), "ready 1 42\n"); return { id: "t1" }; }, ref: () => ({ write: d => d.length, async kill() {}, capture: async () => ({ lines: at.lines }) }) };
+  const terminals: RunTerminals = { async create(o) { made = o.args[1]!; await writeFile(join(made, "events"), "ready 1 42\n"); return { id: "t1" }; }, ref: () => ({ write: async d => d.length, async kill() {}, capture: async () => ({ lines: at.lines }) }) };
   const runs = new TerminalRuns(join(root, "terminal-runs"), { shell: () => "/bin/bash", asked: async () => true, now: () => at.now, alive: () => true, terminals: () => terminals,
     watch: () => ({ look: async () => at.asks, get quiet() { return at.quiet; } }), asks: async r => { heard.push(r.asks ? "asks" : "goes on"); }, still: async (_r, _s, o) => { heard.push(`still: ${o?.text ?? "no output"}`); },
     save: async (_r, _e, o) => ({ ...o, path: "/x" }), worked: async () => { heard.push("worked"); }, failed: async (_r, e) => { heard.push(`failed ${e.code}`); } });

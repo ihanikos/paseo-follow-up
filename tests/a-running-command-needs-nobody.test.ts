@@ -101,7 +101,7 @@ test("a blocked task whose command runs isn't what he owes", () => {
 const b64 = (s: string) => Buffer.from(s).toString("base64");
 async function worker(t: { after(f: () => unknown): void }) {
   const dir = join(await tempDir(t as never, "runs-quietly-"), "terminal-runs"), heard: string[] = [], keys: string[] = [], clock = { now: 100_000, up: true }; let made = "";
-  const terminals: RunTerminals = { async create(o) { made = o.args[1]!; await writeFile(join(made, "events"), "ready 1 42\n"); return { id: "t1" }; }, ref: () => ({ write: d => { keys.push(d); return 1; }, async kill() { keys.push("kill"); clock.up = false; } }) };
+  const terminals: RunTerminals = { async create(o) { made = o.args[1]!; await writeFile(join(made, "events"), "ready 1 42\n"); return { id: "t1" }; }, ref: () => ({ write: async d => { keys.push(d); return 1; }, async kill() { keys.push("kill"); clock.up = false; } }) };
   const runs = new TerminalRuns(dir, { shell: () => "/bin/bash", asked: async () => true, now: () => clock.now, alive: () => clock.up, terminals: () => terminals, watch: () => ({ look: async () => false, quiet: false }),
     worked: async () => { heard.push("worked"); }, failed: async (_r, e) => { heard.push(`failed ${e.code}`); }, lost: async () => { heard.push("lost"); }, stopped: async () => { heard.push("stopped"); } });
   t.after(() => runs.stop()); const ask = { workspaceId: "ws-shop", command: COMMAND }; await runs.run({ ...ask, cols: 80 }); keys.length = 0;

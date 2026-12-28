@@ -74,7 +74,7 @@ async function worker(t: { after(f: () => unknown): void }) {
   const root = await tempDir(t as never, "command-output-"), said: string[] = [], kept: boolean[] = [], out = new TerminalOutput(join(root, "terminal-output")); let made = "", reads = 0;
   const at = { lines: [P] as string[] };
   const terminals: RunTerminals = { async create(o) { made = o.args[1]!; await writeFile(join(made, "events"), "ready 1 42\n"); return { id: "t1" }; },
-    ref: () => ({ write: d => d.length, async kill() {}, async capture() { reads++; return { lines: at.lines }; } }) };
+    ref: () => ({ write: async d => d.length, async kill() {}, async capture() { reads++; return { lines: at.lines }; } }) };
   const runs = new TerminalRuns(join(root, "terminal-runs"), { shell: () => "/bin/bash", asked: async () => true, now: () => 200_000, alive: () => true, terminals: () => terminals,
     save: (r, e, o) => out.save(r.workspaceId, String(e.endedAt), o), worked: async (_r, _e, o) => { said.push(o ? await readFile(o.path, "utf8") : "nothing"); }, failed: async (r, _e, o) => { kept.push(!!r.signIn); said.push(o ? o.text : "nothing"); } });
   t.after(() => { runs.stop(); out.stop(); });
