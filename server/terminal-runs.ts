@@ -4,6 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { isTheCommand, leadWords, shellReports, terminalEnds, terminalEvents, type TerminalEnd, type TerminalEvent } from "../shared/terminal-run";
 import { commandKey, terminalName } from "../shared/terminal-command";
 import { isSignIn, SCREEN_ROWS } from "../shared/terminal-screen";
+import { apiOver, withDaemon, type Daemon } from "./daemon";
 import { SHELL_FILES } from "./terminal-shell";
 import { cacheAge } from "../shared/cache-age";
 
@@ -28,7 +29,7 @@ type PaseoTerminals = { create: RunTerminals["create"]; ref(id: string): { write
  * Paseo's terminals over the worker's own connection, taken anew for every call. Never a request's own client: a run is
  * read and its tab closed long after Run was answered, and Paseo 0.23 ends that client with the answer.
  */
-export function lastingTerminals<C>(connect: <T>(work: (client: C) => Promise<T>) => Promise<T>, over: (client: C) => object): RunTerminals {
+export function lastingTerminals(connect: <T>(work: (client: Daemon) => Promise<T>) => Promise<T> = withDaemon, over: (client: Daemon) => object = apiOver): RunTerminals {
   const use = <T>(work: (terminals: PaseoTerminals) => Promise<T>) => connect(async client => {
     const { terminals } = over(client) as { terminals?: PaseoTerminals }; if (!terminals) throw new Error(CANT_RUN);
     return work(terminals);

@@ -52,15 +52,15 @@ test("Run types the ask's own words and Enter once, however often and from where
 test("a run's terminal is reached over the worker's own connection, never over a request's client", async () => {
   // Paseo 0.23 ends a request's client with its answer; a run is read and its tab closed long after.
   const did: string[] = []; let made = 0;
-  const lasting = lastingTerminals<{ n: number }>(work => work({ n: ++made }), ({ n }) => ({ terminals: {
+  const lasting = lastingTerminals(work => work(++made as never), n => ({ terminals: {
     create: async () => ({ id: `t${n}` }), ref: (id: string) => ({ write: (d: string) => { did.push(`${n} ${id} ${d}`); return 1; }, kill: async () => { did.push(`${n} ${id} closed`); } }),
   } }));
   const { id } = await lasting.create({ workspaceId: "ws-1", name: "deploy", command: "bash", args: [], size: { rows: 24, cols: 80 } }), tab = lasting.ref(id);
   await tab.write("y"); await tab.kill();
   assert.deepEqual(did, ["2 t1 y", "3 t1 closed"], "the connection is taken anew each time, also for a tab kept from before");
-  const old = lastingTerminals<object>(work => work({}), () => ({}));
+  const old = lastingTerminals(work => work({} as never), () => ({}));
   await assert.rejects(old.ref("t1").kill(), /can't run commands from a card/, "a Paseo without terminals");
-  assert.match(await readFile(new URL("../index.server.ts", import.meta.url), "utf8"), /lastingTerminals\(withDaemon, apiOver\)/);
+  assert.match(await readFile(new URL("../index.server.ts", import.meta.url), "utf8"), /= lastingTerminals\(\);/);
 });
 
 test("a failure is told at once, and Run again uses the same tab unless the developer went on in it", async t => {

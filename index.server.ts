@@ -2288,7 +2288,7 @@ export default function contribute(host: PluginServerContext) {
       await queue.enqueueOnce(id, { id, kind: "message", key: run.workspaceId, ref: { agentId }, messageId: stableMessageId(id), text, priority: "now", state: "queued" });
     }
   };
-  const runTerminals = lastingTerminals(withDaemon, apiOver);
+  const runTerminals = lastingTerminals();
   const terminalRuns = new TerminalRuns(join(directory, "terminal-runs"), {
     shell: () => process.env.SHELL,
     terminals: () => runTerminals,
