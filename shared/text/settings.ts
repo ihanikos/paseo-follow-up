@@ -94,6 +94,7 @@ export default texts(() => ({
           home_detail_fraction: ["Home's right pane width", "Name of the Display setting, as listed on the settings-sync card's list of what differs."],
           catch_up_rail_fraction: ["Catch up's queue width", "Name of the Display setting, as listed on the settings-sync card's list of what differs."],
           prs_pane_fraction: ["Pull requests pane width", "Name of the Display setting, as listed on the settings-sync card's list of what differs."],
+          review_pane_fraction: ["Review session's pull request width", "Name of the Display setting, as listed on the settings-sync card's list of what differs."],
           view_index_fraction: ["Workspace view list width", "Name of the Display setting, as listed on the settings-sync card's list of what differs."],
           enable_ranker: ["AI priority", "Name of the Display setting, as listed on the settings-sync card's list of what differs."],
           enable_overseer: ["Assistant", "Name of the Display setting, as listed on the settings-sync card's list of what differs."],

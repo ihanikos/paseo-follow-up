@@ -13,6 +13,8 @@ export const SPLIT_FIELDS = {
   catch_up_rail_fraction: [0.16, 0.5],
   /** The Pull requests page's pane (the open PR) beside its list. */
   prs_pane_fraction: [0.3, 0.75],
+  /** A review session's PR beside its list. */
+  review_pane_fraction: [0.4, 0.95],
   /** The workspace view's index column (the new view's tab and Home's pane). */
   view_index_fraction: [0.15, 0.5],
 } as const satisfies Record<string, readonly [number, number]>;
