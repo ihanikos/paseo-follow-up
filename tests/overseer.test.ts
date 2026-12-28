@@ -202,7 +202,7 @@ async function overseerFixture(t: any, rows: InboxRow[], tails: Record<string, u
   };
   const state: State = { version: 1, workspaces: [workspace({ id: "w1", title: "Moss", mainAgentId: "a1", prs: [pr({ key: "acme/app#7002", repo: "acme/app", number: 7002, snapshot: snapshot({ title: "ACME-3333 Moss sync" }) })], ...extra.w1 })] };
   const overseer = new Overseer({ directory: dir, store: { snapshot: async () => state }, inbox, sources: sources(ledger), priorities: { read: async () => [] }, enabled: extra.enabled ?? (async () => true), provider: "demo/claude-opus-5-5", now: () => NOW,
-    tight: extra.tight ?? (async () => false), titles: extra.titles, renameProject: extra.renameProject, renameAgent: extra.renameAgent, relay: extra.relay, turnStart: extra.turnStart,
+    tight: extra.tight ?? (async () => false), titles: extra.titles, renameProject: extra.renameProject, renameAgent: extra.renameAgent, agentTitle: async id => fake.agents[id]?.title ?? null, relay: extra.relay, turnStart: extra.turnStart,
     workspaces: async () => [{ id: "w1", name: "Moss", project: "acme-app", projectId: "p", activityAt: at(5), branch: "tom/acme-3333-moss" }, { id: "w2", name: "Export", project: "acme-app", projectId: "p", activityAt: at(9), branch: "tom/export" }] });
   const fake = fakePaseo({ a1: { workspaceId: "w1" }, a2: { workspaceId: "w2" } }, tails);
   if (extra.start !== false) { await overseer.start(fake.paseo); await overseer.naming; }
@@ -261,7 +261,7 @@ test("a new workspace waits for the developer's approval", async t => {
   f.paseo.agents.ref = (id: string) => { const h = original(id); h.timeline.refetch = async () => ({ entries: (tails[id] ?? []).map((item, i) => ({ seqStart: i, item })) }); return h; };
   tails[f.ov] = [{ type: "user_message", text: "the export is broken, someone should look" }];
   const blocked = await f.overseer.act(f.paseo, f.ov, "start_workspace", { task: "ACME-7000 fix the CSV export" }) as { planId: string | null; blockers: string[]; plan: { title: string; branch: string; project: string } };
-  assert.equal(blocked.planId, null); assert.match(blocked.blockers.join(), /doesn't ask for a workspace for ACME-7000/);
+  assert.equal(blocked.planId, null); assert.match(blocked.blockers.join(), /Nothing the developer asked for covers a workspace for ACME-7000/);
   assert.equal(f.created.filter(c => c.kind === "workspace").length, 1, "nothing but the Assistant's own workspace");
   // The answer is the developer's click on the Overseer's card: the brief action records it in the ledger first.
   f.ledger.push({ agentId: f.ov, messageId: "answer-1", at: new Date(NOW).toISOString(), by: "developer" });
@@ -713,6 +713,20 @@ test("the-assistant-is-never-the-overseer: an agent an older version titled Over
     assert.deepEqual(renamed, expect ? [[f.ov, "Assistant"]] : [], title);
   }
   assert.deepEqual(f.timelineReads, [], "naming reads no timeline");
+});
+
+// an-rpc-s-client-ends-with-it: the check runs on many callers' clients, and a read that failed is not "gone".
+test("a moment Paseo can't be read never starts a second Assistant, and naming outlives the caller's client", async t => {
+  const renamed: string[] = [], titles = { get: async () => ({ title: "Assistant", name: "overseer-home" }), set: async () => undefined };
+  const f = await overseerFixture(t, [row("a1", { workspaceId: "w1" })], {}, { titles, renameAgent: async (_id, name) => { renamed.push(name); } }), made = f.created.length;
+  let fails = true, ended = false;
+  const paseo = { ...f.paseo, agents: { ...f.paseo.agents, ref: (id: string) => { if (ended) throw new Error("ended"); return { ...f.paseo.agents.ref(id), ...(fails ? { refresh: async () => { throw new Error("socket closed"); } } : {}) }; } } } as typeof f.paseo;
+  await assert.rejects(f.overseer.ensure(paseo), /socket closed/); await assert.rejects(f.overseer.begin(paseo), /socket closed/);
+  assert.equal(f.created.length, made); assert.equal((await f.overseer.state()).agentId, f.ov);
+  fails = false; f.agents[f.ov]!.title = "Overseer";
+  const next = new Overseer({ ...(f.overseer as unknown as { d: ConstructorParameters<typeof Overseer>[0] }).d });
+  assert.equal(await next.ensure(paseo), "alive"); ended = true; await next.naming;
+  assert.deepEqual(renamed, ["Assistant"]);
 });
 
 // ---------- the relay (shared/relay.ts, a-relay-carries-its-id-and-how-to-answer) ----------

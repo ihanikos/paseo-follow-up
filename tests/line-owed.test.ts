@@ -404,8 +404,9 @@ test("sent again, a message says so under its first line and is still only the d
 test("a line's message can be the first thing after a start: it doesn't wait for an event to bring Paseo's API", async () => {
   const src = await readFile(new URL("../index.server.ts", import.meta.url), "utf8");
   const at = src.indexOf("const handToAssistant = "), hand = src.slice(at, src.indexOf("const handLine = ", at));
-  assert.match(hand, /api \? begin\(api\) : withDaemon\(client => begin\(apiOver\(client\)\)\)/);
-  assert.doesNotMatch(hand, /if \(!api\) throw/);
+  // The worker's own connection, there from the start (server/lasting-api.ts, tests/rpc-client-ends.test.ts).
+  assert.match(hand, /overseer\.begin\(api\)/);
+  assert.match(src, /const api = lastingApi\(\);/);
 });
 
 test("with nothing owed there is no file and no timer", async t => {

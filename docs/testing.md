@@ -41,6 +41,13 @@ not a patch for one instance.
   publish, before a release tags (`npm run check:client-cap`, `scripts/check-client-cap.mjs`: exit 0 within, 1 over), and on a PR's merged tree: a PR whose merge with main is
   over the cap fails though its growth fits, unless it raises the cap itself (to at most main + `CAP_HEADROOM`). `CLIENT_SIZE_BASE=origin/main npm test`
   runs the PR check locally.
+- **Random orders look for lost review words** (`no-word-is-lost`). `tests/no-word-is-lost.test.ts` plays the real page and
+  worker (`tests/support/words-world.ts`; stand-ins only for GitHub, the clock and the browser's storage) through random
+  orders of typing, saving, sending, Undo, Discard, a push, a second window or computer, a full storage, a lost answer
+  and a restart. After each run every word typed is on screen, on disk or on GitHub, exactly once and on its line, or the
+  developer deleted it. The suite plays 8 fixed seeds. `SEEDS=400 FROM=5000 FAILS=9 npm run test:words` plays more;
+  a failure prints its seed and its steps, already shortened, and `STEPS='<those steps>' npm run test:words` plays them
+  again, told one by one. A fault found becomes a named test there. What it leaves out is listed at the top of the file.
 - **Dispatches run on the real clock** (`dispatches-run-on-the-real-clock`). The harness daemon's clock crawls (1 ms a
   real second); `screenshots.mjs --only new` runs each dispatch inside `realSpeed`, the clock at rate 1 from the click
   until the record settles, then crawling again. Under the crawl Paseo 0.15.4 took 3-6 real minutes per worktree and the
@@ -213,6 +220,8 @@ they need a running `npm run preview` and read `.preview-isolated.json`. Some dr
 that changes settings runs inside `keepSettings(ctx, …)`. It copies all Follow-up stores first and puts the copy back with
 the plugin off, also when the scene fails.
 
+`scripts/composer.mjs` finds Paseo's own chat composer on every version (a textarea up to 0.22, an editor from 0.23) and
+reads its draft; a scene never looks for a `textarea` or a placeholder itself, and one that finds no composer fails.
 `scripts/ui-home.mjs` is the Playwright helper screenshot scripts use to reach Follow-up Home: `openHome` goes to
 Home by URL and waits for the Status strip and search field, `homeRow` finds a row in Home's column (never the
 sidebar entry with the same title), and both throw with a screenshot instead of shooting the wrong page.
