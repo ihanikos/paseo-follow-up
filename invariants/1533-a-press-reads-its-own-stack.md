@@ -1,4 +1,4 @@
-1516.2. **An action reads its own PRs again, and a low limit stops the least useful reads first** (`a-press-reads-its-own-stack`,
+1533. **An action reads its own PRs again, and a low limit stops the least useful reads first** (`a-press-reads-its-own-stack`,
    `the-open-pr-outlasts-the-limit`). After a sent review, a reply, a resolved thread or an action that changes no PR outside
    its stack (`ALONE`), the Pull requests page's next ask reads those PRs and their stacks by id, for a point or two
    (`PrInbox.touch`, `rereadTouched`), and the whole list keeps its own minute. What changes other PRs too (a merge, a queue,

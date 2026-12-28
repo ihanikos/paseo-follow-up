@@ -77,7 +77,7 @@ test("a low budget reads no PR fields: the rows stay as last read until GitHub's
   const asked = { search: 0, chunks: [] as number[] };
   (inbox as unknown as { d: PrInboxDeps }).d.api = github({ count: 30, remaining: 400, asked });
   const v = await inbox.read({ wait: true, fresh: true });
-  assert.deepEqual(asked.chunks, [], "under the open page's reserve (a tenth, invariant 1516.2): no chunk read");
+  assert.deepEqual(asked.chunks, [], "under the open page's reserve (a tenth, invariant 1533): no chunk read");
   assert.equal(v.prs.length, 30, "the rows stay");
   assert.ok(v.waitUntil, "and the page says until when");
 });

@@ -77,7 +77,7 @@ export const BADGE_MS = 10 * 60_000;
 const SEEN_KEEP_MS = 30 * 24 * 3600_000;
 /** Below this share of the account's limit the page stops reading until GitHub's reset (invariant 60's reserve). */
 const RESERVE = 0.2;
-/** The open page's own: what the developer looks at goes on after the badge's and the warm reads have stopped (invariant 1516.2). */
+/** The open page's own: what the developer looks at goes on after the badge's and the warm reads have stopped (invariant 1533). */
 const PAGE_RESERVE = 0.1;
 /** Under both, the PRs opened in the last LOOKED_MS, at most LOOKED_MAX, are still read every OPEN_MS. */
 const LOOKED_MS = 10 * 60_000, LOOKED_MAX = 3;
@@ -633,7 +633,7 @@ export class PrInbox {
     await this.lookAtQueues();
     const c = this.cache;
     const due = !c || o.fresh || c.partial || c.stale || c.owed && !this.waiting(c, true) || cacheAge(this.now(), c.at) >= OPEN_MS;
-    // What an action changed is read on its own, unless the whole list is about to be (invariant 1516.2). While the list
+    // What an action changed is read on its own, unless the whole list is about to be (invariant 1533). While the list
     // waits for GitHub's reset, so are the PRs the developer has open.
     const waiting = !!c && this.waiting(c, true);
     if (waiting) this.touchLooked(c);
@@ -695,7 +695,7 @@ export class PrInbox {
   /** Whether GitHub's reserve holds this read until the reset. */
   private waiting(c: Pick<Cache, "waitUntil" | "waitBackground"> | null, page = false): boolean { return !!c?.waitUntil && c.waitUntil > this.now() && !(page && c.waitBackground); }
   /**
-   * PRs an action changed and their stacks (invariant 1516.2), with how many reads had been asked: the page's next ask reads these alone,
+   * PRs an action changed and their stacks (invariant 1533), with how many reads had been asked: the page's next ask reads these alone,
    * for a point or two, and the whole list keeps its own cadence. A read asked after the action settles it.
    */
   private touched = new Map<string, number>();

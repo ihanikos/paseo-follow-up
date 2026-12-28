@@ -3,7 +3,7 @@
    fields (checks, threads, reviews) by id, `nodes(ids:)` in chunks of at most `DETAIL_CHUNK` (20), in parallel, each
    retried once (`detailsQuery`). A chunk that still fails keeps its PRs' rows from the account's last read, and the
    page's error line says in one line that they are partly from the last read; no row vanishes. Before any chunk, the
-   search's own `rateLimit` decides: under the reserve (invariant 60's 20 %, the open page's 10 %, invariant 1516.2, less three points per chunk) no chunk is read,
+   search's own `rateLimit` decides: under the reserve (invariant 60's 20 %, the open page's 10 %, invariant 1533, less three points per chunk) no chunk is read,
    every row stays as last read and the page waits until GitHub's reset, so the page never drains an account the
    developer's own `gh` needs. A read costs about 2 points per 20 PRs (invariant 1516; a point per PR before): one
    search asked first:100 and first:30 whatever came back (138 points). 2026-12-10 (2.8.0-beta.1 live QA): the larger account's one search ran into
