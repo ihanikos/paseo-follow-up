@@ -18,8 +18,8 @@ import { reviewActSchema, SUMMARY_MAX, type ReviewAct } from "../shared/pr-revie
 const { ReviewBox, useReview } = await import("../client/pr-review"), { toastsNow } = await import("../client/toast-store"), { forgetKept } = await import("../client/kept"), { alsoTold } = await import("../client/review-words");
 const THEIRS = "The queue is never emptied.", MINE = "And the cap is too low.", BOTH = `${THEIRS}\n\n${MINE}`, NO = /written in this review since you looked/;
 
-async function worker(t: TestContext) {
-  const { g, api } = hub(), dir = await tempDir(t, "words-seen-"), r = trackPersistence(dir, new PrReviews({ dir, graphql: api.graphql, kept: () => ({ body: BODY, pending: null }) }));
+async function worker(t: TestContext, now = Date.now) {
+  const { g, api } = hub(), dir = await tempDir(t, "words-seen-"), r = trackPersistence(dir, new PrReviews({ dir, now, graphql: api.graphql, kept: () => ({ body: BODY, pending: null }) }));
   const act = (a: Omit<ReviewAct, "key">) => r.act({ key: KEY, ...a }, DEVELOPER), no = (a: Omit<ReviewAct, "key">) => act(a).then(() => "ok", e => (e as Error).message);
   return { g, r, act, no, words: async () => (await r.view(KEY)).summary };
 }
@@ -108,4 +108,16 @@ test("on the PR's own page: Submit doesn't go past them, and the box has all the
     await p.press(); const want = mine ? BOTH : THEIRS; await p.until("all the words", () => p.words() === want); assert.equal(w.g.sent.length, 0); assert.ok(toastsNow().some(x => NO.test(x.message)));
     await p.until("not busy", () => !p.button()?.props.disabled); await p.press(); await p.until("sent", () => w.g.sent.length); assert.equal(w.g.sent[0]!.body, want); await p.close();
   }
+});
+/** A worker whose first Submit gets no answer though it arrives, and a clock that is past the time GitHub needs for it. */
+async function unanswered(t: TestContext, summary = MINE) {
+  const clock = { at: Date.now() }, w = await worker(t, () => clock.at); w.g.on = op => op === "addPullRequestReview" ? "lost" : undefined;
+  await assert.rejects(w.act({ op: "submit", event: "comment", head: HEAD, summary, seen: ["", summary] }), /socket hang up/); w.g.on = () => undefined; clock.at += 60_000; assert.equal(w.g.sent.length, 1); return w;
+}
+test("a Submit that got no answer is pressed again, and another window saved other words meanwhile: those stay in the review", async t => {
+  const w = await unanswered(t); await w.act({ op: "summary", summary: THEIRS, seen: [""] });
+  const out = await w.act({ op: "submit", event: "comment", head: HEAD, summary: MINE, seen: ["", MINE] }); assert.equal(out.sent?.event, "comment", "it had arrived"); assert.equal(w.g.sent.length, 1); assert.equal(await w.words(), THEIRS);
+  // More typed here as well: both are kept. Words this window had seen are what it typed over.
+  const b = await unanswered(t); await b.act({ op: "summary", summary: THEIRS, seen: [""] }); assert.match(await b.no({ op: "submit", event: "comment", head: HEAD, summary: "Per key.", seen: ["", MINE] }), /arrived on the first try/); assert.equal(await b.words(), `${THEIRS}\n\nPer key.`);
+  const c = await unanswered(t); await c.act({ op: "summary", summary: THEIRS, seen: [""] }); await c.no({ op: "submit", event: "comment", head: HEAD, summary: "Per key.", seen: ["", MINE, THEIRS] }); assert.equal(await c.words(), "Per key."); assert.equal(c.g.sent.length, 1);
 });

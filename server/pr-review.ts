@@ -382,7 +382,7 @@ export class PrReviews {
   private turns = new Map<string, Promise<unknown>>();
   /** PRs whose review Submit is sending now, and those whose Submit ended without GitHub's answer. */
   private direct = new Set<string>();
-  private tries = new Map<string, { h: HeldReview; had: Set<string>; at: number }>();
+  private tries = new Map<string, { h: HeldReview; had: Set<string>; at: number; /** The words that were saved here then. */ was: string }>();
 
   /** Runs one change: the pane's buttons at once, pr_review once confirmed. */
   async act(a: ReviewAct, actor: Actor): Promise<ReviewResult> {
@@ -401,7 +401,7 @@ export class PrReviews {
 
   /**
    * A Submit whose answer never came may have arrived: looked for before anything goes again. There: its words are done
-   * with, and only what was written since is kept. Null: it isn't there, or there was none.
+   * with, and only what was written since is kept, also in a window this one hasn't seen it from. Null: it isn't there, or there was none.
    */
   private async earlier(a: ReviewAct): Promise<ReviewResult | null> {
     const t = this.tries.get(a.key); if (!t) return null;
@@ -411,9 +411,10 @@ export class PrReviews {
     this.tries.delete(a.key);
     if (!there.sent) { if (there.why) throw new Error(there.why); return null; }
     const all = await this.all(), d = all[a.key], said = a.summary ?? d?.summary ?? "";
-    const comments = (d?.comments ?? []).filter(c => !t.had.has(c.id + c.body)), summary = said.trim() === t.h.summary.trim() ? "" : said;
-    const more = comments.length > 0 || !!summary.trim();
-    this.save(more ? { ...all, [a.key]: { summary, head: d?.head ?? "", comments, at: this.now() } } : without(all, a.key));
+    const comments = (d?.comments ?? []).filter(c => !t.had.has(c.id + c.body)), own = said.trim() === t.h.summary.trim() ? "" : said, saved = d?.summary.trim() ?? "";
+    const theirs = !own.includes(saved) && ![t.h.summary, t.was, ...a.seen ?? [said]].some(x => x.trim() === saved), summary = theirs ? [saved, own].filter(Boolean).join("\n\n") : own;
+    const more = comments.length > 0 || !!own.trim();
+    this.save(more || theirs ? { ...all, [a.key]: { summary, head: d?.head ?? "", comments, at: this.now() } } : without(all, a.key));
     this.d.sent?.(a.key, t.h.event);
     if (more || a.op === "hold" || (a.event ?? "comment") !== t.h.event) throw new Error(ARRIVED);
     return { review: await this.view(a.key), sent: { event: t.h.event, comments: t.had.size, url: there.url } };
@@ -508,7 +509,7 @@ export class PrReviews {
         const h: HeldReview = { id: "", key: a.key, state: "sending", event: a.event ?? "comment", head: a.head || draft.head, summary: a.summary ?? draft.summary, at: this.now(), sendAt: 0, by: actorBy(actor) };
         const had = new Set(draft.comments.map(c => c.id + c.body));
         try { return await this.submit(a, draft, undefined, async mark => { Object.assign(h, mark); }); }
-        catch (e) { if (h.before !== undefined && !(e instanceof Refused)) this.tries.set(a.key, { h, had, at: e instanceof Unanswered ? this.now() : 0 }); throw e; }
+        catch (e) { if (h.before !== undefined && !(e instanceof Refused)) this.tries.set(a.key, { h, had, was: draft.summary, at: e instanceof Unanswered ? this.now() : 0 }); throw e; }
       }
       case "hold": {
         const event = a.event ?? "comment"; const summary = (a.summary ?? draft.summary).slice(0, REPLY_MAX);
