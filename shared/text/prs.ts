@@ -93,10 +93,10 @@ export default texts(() => ({
         "The same toast in a repository that ships through Graphite, where the key copies the PR's Graphite page. {{ref}} as above."],
     },
     leave: {
-      to: ["Back to {{place}}",
-        "Pull requests page's header, at the left, while Paseo's sidebar is closed: leaves the page for where the developer came from. {{place}} is a workspace's name, or 'Home'."],
-      back: ["Back", "The same button when that place has no short name."],
-      home: ["Home", "{{place}} in 'Back to {{place}}': Follow-up's Home page."],
+      close: ["Close",
+        "Pull requests page's header, at the left after an X, while Paseo's sidebar is closed: leaves the page for where the developer came from."],
+      to: ["Close and go back to {{place}}", "The same button's tooltip and screen-reader name. {{place}} is a workspace's name, or 'Home'."],
+      home: ["Home", "{{place}} in 'Close and go back to {{place}}': Follow-up's Home page."],
     },
     display: {
       button: ["Display",

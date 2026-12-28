@@ -1379,10 +1379,10 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   `aria-expanded`); without one nothing happens. Paseo remembers a closed sidebar across restarts, so the note that
   Follow-up closed it is kept on the device too, and the next start opens it unless it lands on this page. Wide web and
   desktop only: on a phone the sidebar is a drawer, and the page has no Display button.
-- <a id="back-from-the-page"></a>**Back** (`client/prs-leave.tsx`, `shared/prs-leave.ts`, `shared/workspace-segment.ts`, invariant prs-back-leaves-the-page), at the left of the
+- <a id="back-from-the-page"></a>**Close** (`client/prs-leave.tsx`, `shared/prs-leave.ts`, `shared/workspace-segment.ts`, invariant prs-back-leaves-the-page), at the left of the
   header while Paseo's sidebar is closed, by Follow-up or by the person, on wide web and desktop. One press leaves the page for the
   newest place in the app's history that isn't this page, however much was opened inside it, and the sidebar opens again as on any
-  leaving. It says where: "Back to" and the workspace's name or Home, else "Back". Opened directly, or when that workspace was
+  leaving. Its tooltip says where: "Close and go back to" and the workspace's name or Home. Opened directly, or when that workspace was
   archived or is gone, it goes to Follow-up's Home. The history comes from the browser's Navigation API; a browser without it goes
   Home too. Paseo's own close button takes one step back, which can stay on the page. Esc isn't a key for it: the page's own menus,
   search, selection, pane and Stats use it.

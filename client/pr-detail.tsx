@@ -25,7 +25,7 @@ import { descriptionThread } from "../shared/pr-review";
 import { changeNoun, forgeOf, parsePrKey, refOf } from "../shared/forge";
 import { AddCheckToRepairs } from "./check-actions";
 import { prDetailRpc, prImageRpc, prPatchRpc, prThreadRpc } from "../shared/contracts";
-import { useAsked, useThreadKeys } from "./thread-keys";
+import { FIRST_OPEN, useAsked, useThreadKeys } from "./thread-keys";
 import { Field } from "./field";
 import { readKept, useKept } from "./kept";
 import { useAvatar } from "./face";
@@ -33,8 +33,8 @@ import {
   age, ago, bodyMarkdown, conversation, conversationCount, REVIEW_STATE_WORDS, type SubmittedReview, initials, threadRefusal, threadWhere, fileName, patchLines, patchGutter, gutterDigits, PATCH_LINES,
   canAddReviewers, checksInOrder, checksUrl, checksWords, foldedFacts, issueRef, reviewerName, paneFacts, refuseWhy,
   type AddKind, type BatchKind, type FoldedFact, type Outcome, type PrCheck, type PrIssue, type Row, type Tone,
-  type InboxPr, type PrDetail, type PrFile, type PatchLine, type Reviewer, type ReviewThread, type ThreadAction,
-  issueStateWord, issueTone, limitLine, mergeWhenReadyShown, mineOf, reviewerStateWord,
+  type InboxPr, type PrDetail, type PrInboxView, type PrFile, type PatchLine, type Reviewer, type ReviewThread, type ThreadAction,
+  issueStateWord, issueTone, limitLine, prKey, threadsShort, threadsTone, threadsWords, mergeWhenReadyShown, mineOf, reviewerStateWord,
 } from "../shared/pr-inbox";
 import { joinLabels, joinsByLabel } from "../shared/merge-queue";
 import { fileTotals, type PrSubject } from "../shared/pr-subject";
@@ -224,7 +224,12 @@ export const aboutDescription = (t: ReviewThread) => !!descriptionThread(t.comme
 function useThreadAct(s: PrSubject, queryKey: readonly unknown[]) {
   const queryClient = useQueryClient(); const toast = useToast();
   const write = usePrRpc(prThreadRpc);
-  const put = (thread: ReviewThread) => queryClient.setQueryData<PrDetail>(queryKey, d => d ? { ...d, threads: d.threads.map(x => x.id === thread.id ? thread : x) } : d);
+  const put = (thread: ReviewThread) => {
+    const was = queryClient.getQueryData<PrDetail>(queryKey)?.threads.find(x => x.id === thread.id), by = was ? +thread.resolved - +was.resolved : 0;
+    queryClient.setQueryData<PrDetail>(queryKey, d => d ? { ...d, threads: d.threads.map(x => x.id === thread.id ? thread : x) } : d);
+    // Its row's count follows at once, wherever the list is drawn.
+    if (by) queryClient.setQueriesData<PrInboxView>({ queryKey: PRS_KEY }, v => v?.prs ? { ...v, prs: v.prs.map(p => prKey(p) === s.key ? { ...p, threads: { ...p.threads, resolved: p.threads.resolved + by } } : p) } : v);
+  };
   const act = async (t: ReviewThread, action: ThreadAction, body?: string): Promise<boolean> => {
     // Resolve and Unresolve read as done at once; a refusal puts the thread back.
     if (action !== "reply") put({ ...t, resolved: action === "resolve" });
@@ -260,7 +265,7 @@ export function Conversation({ ctx, s, detail, queryKey, shown = {} }: { ctx: De
   return <View accessibilityLabel="Conversation" testID="follow-up-pr-conversation" style={{ gap: 8 }}>
     <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
       <Text accessibilityRole="header" style={{ color: c.foregroundMuted, fontSize: 11, lineHeight: 15, fontWeight: "600", letterSpacing: 0.5, textTransform: "uppercase" }}>Conversation</Text>
-      <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{conversationCount(threads, detail.threadsTotal - (detail.threads.length - threads.length), reviews.length)}</Text>
+      <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{conversationCount(detail.threads, detail.threadsTotal, reviews.length)}</Text>
     </View>
     {reviews.map(r => <SentReviewCard key={r.id} ctx={ctx} s={s} review={r} description={detail.body} shown={shown} />)}
     {open.map(t => <ThreadCard key={t.id} ctx={ctx} s={s} thread={t} onAct={act} />)}
@@ -376,7 +381,7 @@ export function Files({ ctx, s: of, detail, queryKey }: { ctx: DetailCtx; s: PrS
   const room = useContext(FilesRoomContext);
   // A comment on the code that is asked for elsewhere on the page is only in All: the kept choice stays.
   const asked = useAsked(s.key), [once, setOnce] = useKept(`prs:${s.key}:files-once`, false);
-  useEffect(() => { if (asked) setOnce(true); }, [asked]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (asked && asked.id !== FIRST_OPEN) setOnce(true); }, [asked]); // eslint-disable-line react-hooks/exhaustive-deps
   const none = !detail.files.length, view = room.all || once || none ? "all" : kept;
   // The threads on the code stand on their lines in All, so every page of them is read there.
   const act = useThreadAct(s, queryKey), threads = useMemo(() => detail.threads.filter(t => !aboutDescription(t)), [detail.threads]);
@@ -754,6 +759,15 @@ export function PrHeadline({ theme, compact, p, title, now, detail }: { theme: T
       <Text selectable numberOfLines={2} style={[t.meta, { flex: 1, minWidth: 0, lineHeight: 20 }]}><Text style={{ color: c.foreground }}>{p.author.name}</Text>{" · "}<FileRun file={p.headRef} what="branch" colors={c} codeSize={12}>{p.headRef}</FileRun>{` → ${p.baseRef} · `}{p.files + p.additions + p.deletions > 0 && <>{`${p.files} files · `}<Text style={{ color: c.statusSuccess }}>{`+${p.additions}`}</Text>{"\u00a0"}<Text style={{ color: c.statusDanger }}>{`−${p.deletions}`}</Text>{" · "}</>}{age(p, now)}</Text>
     </View>}
   </>;
+}
+
+/** A PR's comment threads, the one drawing of them: resolved of all, in the warning tone while one waits, a check once none does, nothing without any. `onPress`: goes to the first open one. */
+export function Threads({ c, p, fontSize = 12, lineHeight = 16, compact = false, onPress }: { c: Colors; p: InboxPr; fontSize?: number; lineHeight?: number; compact?: boolean; onPress?: () => void }) {
+  if (!p.threads.total) return null;
+  const color = toneInk(c, threadsTone(p)), label = threadsWords(p), look = { flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0 } as const;
+  const is = <><Icon name={p.threads.resolved < p.threads.total ? "MessageSquare" : "MessageSquareCheck"} size={12} color={color} /><Text style={{ color, fontSize, lineHeight, fontVariant: ["tabular-nums"] }}>{threadsShort(p)}</Text></>;
+  return onPress ? <Pressable {...hoverTitle(label)} accessibilityRole="button" accessibilityLabel={label} hitSlop={compact ? 14 : 6} onPress={onPress} style={x => ({ ...focusRing(focused(x), c, true), ...look, borderRadius: 4, opacity: hovered(x) ? 0.75 : 1 })}>{is}</Pressable>
+    : <View {...hoverTitle(label)} accessible accessibilityLabel={label} style={look}>{is}</View>;
 }
 
 /** The pane's facts (invariant 376). Status reads the row's three glyphs in the same words as their hover tips (paneFacts). */
