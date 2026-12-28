@@ -272,6 +272,13 @@ and at most `TURN_READ_CAP` entries, and the engine's and the inbox's handlers s
     `TICK_MS` + 10 s still closed and reopened it every 80-130 s (22 hellos in 30 min, "Client closed" each time).
     Guarded by `tests/daemon-connection.test.ts` (the real loop with 12 s of reads and paused ticks opens one
     connection; only stop, a drop or the max age replace it; `sharedDaemon` has no timer).
+  - **An RPC's client ends with it** (`an-rpc-s-client-ends-with-it`). Paseo 0.23 closes a handler's `context.paseo` when
+    the handler returns, or after 30 s while it still runs. So `handle()` never passes it on: every handler gets
+    `lastingApi()` (`server/lasting-api.ts`), Paseo's API over the shared connection above, as do timers, dispatches, the
+    message lines and the jobs. A held plan runs on the confirming call's. Paseo takes a chat row only from a plugin's own
+    client, so those go through `follow.plugin-call`, an RPC the worker calls on itself (`server/plugin-call.ts`).
+    Hooks and native tools keep the client they were given, which lasts on every Paseo.
+    Guarded by `tests/rpc-client-ends.test.ts`.
   - `InboxStore` keeps what `inbox.json` holds after the first read; it's the file's only writer. Its mutations copy
     only the entries they touch (`a-mutation-copies-only-what-it-changes`, below), and the worker writes the file at
     most once per `INBOX_WRITE_MS` (2 s, `the-inbox-writes-at-most-once-per-window`, below), outside its mutation

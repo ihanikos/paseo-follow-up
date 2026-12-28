@@ -92,7 +92,9 @@ test("every agent send in the code goes through it", async () => {
   for (const dir of ["client", "server", "shared"]) for (const name of (await readdir(join(root, dir), { recursive: true })).filter(n => /\.tsx?$/.test(n))) {
     if (`${dir}/${name}` === "shared/send-behavior.ts") continue;
     const source = await readFile(join(root, dir, name), "utf8");
-    for (const [i, line] of source.split("\n").entries()) if (/agents\.ref\([^;]*?\)\s*\??\.(?:send|run)\(|\bhandle!?\??\.(?:send|run)\(|activeTurnBehavior: "/.test(line)) offenders.push(`${dir}/${name}:${i + 1}`);
+    // The worker's own API hands a send on with the options its caller gave (server/lasting-api.ts), and says so in one line.
+    const passesOn = `${dir}/${name}` === "server/lasting-api.ts" ? "send: (text, options) => run(api => api.agents.ref(id).send(text, options))," : null;
+    for (const [i, line] of source.split("\n").entries()) if (line.trim() !== passesOn && /agents\.ref\([^;]*?\)\s*\??\.(?:send|run)\(|\bhandle!?\??\.(?:send|run)\(|activeTurnBehavior: "/.test(line)) offenders.push(`${dir}/${name}:${i + 1}`);
   }
   assert.deepEqual(offenders, [], "use sendToAgent or sendWith (shared/send-behavior.ts)");
   const daemon = await readFile(join(root, "server/daemon.ts"), "utf8");

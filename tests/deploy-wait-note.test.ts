@@ -9,6 +9,7 @@ import { fakeServer, hangingHost, type Registered } from "./support/hanging-host
 import { SHOP_DEPLOY, shopService } from "./support/shop-deploy";
 import { seed } from "./support/seed";
 import { FIXTURE } from "./support/sample-input";
+import { serveWorkerPaseo } from "./support/worker-paseo";
 
 /**
  * a-deploy-check-that-cant-work-says-so on the real worker (contribute() from index.server.ts): the reply of the call
@@ -28,6 +29,7 @@ test("an agent that sets a task to wait for a deploy hears at once that the chec
   const { server, handlers } = fakeServer(); (server as { before: unknown }).before = () => () => undefined;
   const stop = contribute(server as never) as unknown as () => Promise<void>; t.after(() => stop());
   const paseo = { agents: { ref: (id: string) => ({ refresh: async () => ({ agent: { id, workspaceId: FIXTURE.workspaceId, labels: {}, parentAgentId: null, provider: "pi", status: "idle" } }) }) } };
+  t.after(serveWorkerPaseo(paseo));
   const call = (name: string, input: unknown) => { const h = handlers.get(name) as Registered; assert.ok(h, name); return h.input.parseAsync(input).then(i => h.run(i, { paseo })) as Promise<any>; };
   const update = async (input: Record<string, unknown>) => { const args = { title: "Check the invented export after it ships", status: "waiting", new: true, ...input }; return compact("update_obligation", args, await call("follow.obligation", { agentId: FIXTURE.agentId, ...args })) as { note?: string }; };
   await call("follow.set-feature", { id: "coordination", on: false });

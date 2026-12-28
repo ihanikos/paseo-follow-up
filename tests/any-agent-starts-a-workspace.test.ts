@@ -1,3 +1,4 @@
+import { noneThere } from "./support/keyed-paseo";
 import { tempDir, testStore } from "./support/store-temp-dir";
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
@@ -92,8 +93,8 @@ async function fixture(t: TestContext, over: { caller?: Partial<StartCaller>; de
     agent: async action => { const picked = { provider: action.agent?.provider ?? "claude", mode: action.agent?.mode ?? "default" }; return { config: { provider: picked.provider, modeId: picked.mode }, label: "Claude", picked }; },
     paseo: async () => ({ workspaces: {
       create: async o => { if (failure) throw failure; creates.push(o); const id = `ws-${creates.length}`; return { id, agents: { create: async a => { agents.push(a as never); return { id: `ag-${agents.length}` }; } } }; },
-      archive: async () => undefined,
-    } }),
+      archive: async () => undefined, ref: noneThere.workspaces.ref,
+    }, agents: noneThere.agents }),
     afterCreate: async r => { followed.push(r.start); }, now: () => clock.now, ...over.deps,
   });
   t.after(() => service.stop());
@@ -111,7 +112,7 @@ test("one call: the words arrive as they were said, in the caller's project, fol
   const out = await f.call({ task: ASK, brief: "The fixture is in test/data.", title: "Compare CSV parsers" });
   assert.equal(out.started, true);
   assert.equal(out.workspaceId, "ws-1"); assert.equal(out.link, "paseo://h/s1/workspace/ws-1"); assert.equal(out.title, "Compare CSV parsers");
-  assert.deepEqual(f.creates, [{ title: "Compare CSV parsers", source: { kind: "worktree", projectId: "p-web", action: "branch-off", baseBranch: "main", branchName: "compare-csv-parsers" } }]);
+  assert.deepEqual(f.creates.map(({ idempotencyKey: _k, workspaceId: _w, onEvent: _e, ...made }) => made), [{ title: "Compare CSV parsers", source: { kind: "worktree", projectId: "p-web", action: "branch-off", baseBranch: "main", branchName: "compare-csv-parsers" } }]);
   const { prompt, config } = f.agents[0]!;
   assert.ok(prompt.includes(ASK), "the developer's words, unchanged, line break included");
   assert.match(prompt, /not the developer's words\):\nThe fixture is in test\/data\./);

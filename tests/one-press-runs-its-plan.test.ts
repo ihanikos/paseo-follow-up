@@ -7,6 +7,7 @@ import { ASSISTANT_KEY } from "../shared/model";
 import { dismissQuestion, recordAnswer, settleArchivedAsks, undoDismiss, withdrawQuestion } from "../server/questions";
 import { arrival, plansOf, withoutPlans } from "../server/held-plans";
 import { heldFixture, NOW } from "./support/held-plans";
+import type { DispatchStore } from "../server/dispatch";
 
 // a-press-runs-its-plan: one press on the Assistant's card is the approval. The worker holds the plan, says what it does
 // and starts it once; nothing but the developer's own press, or their go-ahead in chat, starts anything. Invented data only.
@@ -136,12 +137,26 @@ test("killed after the press, before anything started: it starts after the resta
   assert.equal(f.told().length, 1);
 });
 
-test("killed with the start recorded and no workspace: never told as started; a card says it didn't, with a new plan", async t => {
+// a-lost-answer-is-not-a-failure: the start has its key, so asking again can't make a second workspace.
+test("killed while Paseo was asked for the workspace: it starts after the restart, once, and is told once", async t => {
+  const f = await heldFixture(t);
+  const { id } = await asked(f);
+  const cut = new Promise<void>(reached => { f.world.creating = () => { reached(); return new Promise(() => {}); }; });
+  await f.press(id); await cut;
+  f.world.creating = null;
+  await f.restart(); await f.settle();
+  assert.equal(f.made.length, 1); assert.equal(f.told().length, 1); assert.match(f.told()[0]!, /started ACME-12/);
+  await f.restart(); await f.settle();
+  assert.equal(f.made.length, 1); assert.equal(f.told().length, 1); assert.deepEqual(f.asked, [], "no card about it");
+});
+
+test("killed with a start recorded before starts had a key: never told as started; a card says it didn't, with a new plan", async t => {
   const f = await heldFixture(t);
   const { id, planId } = await asked(f);
   const cut = new Promise<void>(reached => { f.world.creating = () => { reached(); return new Promise(() => {}); }; });
   await f.press(id); await cut;
   f.world.creating = null;
+  await (f.parts.dispatch as unknown as { d: { store: DispatchStore } }).d.store.mutate(file => { for (const [key, r] of Object.entries(file.records)) { const { made: _made, ...old } = r as typeof r & { made?: unknown }; file.records[key] = old; } });
   await f.restart(); await f.settle();
   assert.deepEqual(f.made, []);
   assert.match(f.told().at(-1)!, /What this press did: ACME-12 didn't start: Follow-up restarted while this was starting\. .*new card about it, Q2\./);

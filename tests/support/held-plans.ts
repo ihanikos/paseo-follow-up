@@ -47,7 +47,7 @@ export async function heldFixture(t: T) {
         const id = `w${++n}`;
         return { id, agents: { async create(a: { prompt: string }) { agents[`a${n}`] = id; made.push({ branch: w.source.branchName, base: w.source.baseBranch, prompt: a.prompt }); return { id: `a${n}` }; } } };
       },
-      ref: () => ({ refresh: async () => ({ archivedAt: null }) }), archive: async () => undefined,
+      ref: (id: string) => ({ id, refresh: async () => Object.values(agents).includes(id) ? { archivedAt: null } : null }), archive: async () => undefined,
     },
     agents: { ref: (id: string) => ({
       refresh: async () => agents[id] ? { agent: { id, workspaceId: agents[id], status: "idle", archivedAt: null, title: "Assistant", activeTurn: null } } : null,
