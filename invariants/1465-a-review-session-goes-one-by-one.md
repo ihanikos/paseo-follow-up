@@ -11,6 +11,7 @@
    dropped only once the worker has them, and never replaced by older ones. A PR pushed to since it was looked at waits
    for a look, whatever happened between. The PR on screen never changes
    by itself: new commits show a line, and until they are shown no verdict can be given. A failed or running check stands
-   beside the title and stops nothing. No session for a forge whose files don't show here (GitLab today).
+   beside the title and stops nothing. A stack stands in the list once (`a-stack-stands-once`): one of its PRs that comes during the
+   session goes to its place in the stack, and no row already there moves; 2026-12-28, Tom's list had one stack twice. No session for a forge whose files don't show here (GitLab today).
    2026-12-27, Tom: "when submitting a review, it goes straight to the next one". In the prototype's first keyboard run
    the box lost focus and a typed "a" approved the pull request. Guarded by `tests/review-session.test.ts`, `tests/review-session-screen.test.ts`, `tests/list-keys.test.ts`.

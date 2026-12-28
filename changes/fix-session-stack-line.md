@@ -1,0 +1,1 @@
+- In a review session the line that joins a stack is clear to see, and a stack stays in one place when more of its pull requests come in.

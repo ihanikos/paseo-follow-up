@@ -82,6 +82,8 @@ async function shots({ shoot }) {
       await goTo(page, "One invoice");
       await key(page, "j"); await key(page, "a"); await ready(page); await key(page, "a"); await ready(page); await page.waitForTimeout(900);
     });
+    // A stack's line beside the row on screen, a hovered one and plain ones.
+    await add(`line-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Write exports"); await vis(page.getByRole("button", { name: /^Email a link/ })).hover(); await page.waitForTimeout(400); });
     // A conversation: at 2560 it stands beside the description, and the facts at the right edge.
     await add(`talk-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); await page.waitForTimeout(900); });
     await add(`older-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); await vis(page.getByText(/is an older version/)).waitFor({ timeout: 20_000 }); }, { ws: swap("in", '"undoById":true', '"undoXxId":true') });
@@ -169,6 +171,7 @@ async function shots({ shoot }) {
     await add(`phone-maybe-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await maybe(page, PHONE); });
     await add(`phone-maybe-over-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await maybe(page, PHONE, true); });
     await add(`phone-list-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Approve"); await tap(page, "Skip"); await tap(page, /\d+ of \d+ done$/); });
+    await add(`phone-line-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, /\d+ of \d+ done$/); await goTo(page, "Write exports"); await tap(page, /\d+ of \d+ done$/); });
     await add(`phone-writing-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Request changes"); await page.keyboard.type(words); });
   }
 
