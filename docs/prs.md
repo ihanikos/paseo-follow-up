@@ -1011,7 +1011,9 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
 
   **Commenting on lines of code** (invariant 1465.6; `client/line-notes.tsx`, `client/line-press.ts`, `client/open-words.ts`, `shared/line-notes.ts`), in All on an
   open GitHub pull request, in a review session and on the PR's own page alike. Press a line, or drag over line numbers for several;
-  dragging over the code still selects text. In a session ↑ ↓ walk the lines, ⇧ takes several and Enter writes there; N and ⇧N stop at
+  dragging over the code selects its text, and a small Comment button stands at the end of it (`client/code-selection.tsx`; C presses it, in a session too): it
+  takes the whole lines selected, on their side, but not a last one reached only at its very start; over two files or both sides there is none.
+  Words waiting in an open box stay kept on their lines. In a session ↑ ↓ walk the lines, ⇧ takes several and Enter writes there; N and ⇧N stop at
   the developer's own comments too, where Enter edits. The box stands under the lines (a sheet on a phone, after a long press, where + and −
   take a line more or less). Suggest a change (⌘G, Ctrl G) fills the lines in to edit and is sent as GitHub's own suggestion. Each
   comment waits in the worker with the rest of the review and says so; replies in the code wait too, but on the developer's own PR
@@ -1215,7 +1217,10 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
 - **A review session** (invariant 1465, `a-review-session-goes-one-by-one`; `client/review-session.tsx`, `shared/review-session.ts`).
   **Review N** at the head of Needs your review, or R, opens every PR there one after another: the queue on the left
   where Paseo's sidebar was (a stack together, its base first, in the section's order), the PR on the right with every
-  file's diff open (`FilesRoom.all`), and Approve, Request changes and Comment always in one place. A verdict or Skip
+  file's diff open (`FilesRoom.all`), and Approve, Request changes and Comment always in one place. The author's
+  picture (`Disc`, invariant 393) is on every row, whatever became of the PR, in the header's line and on the end's rows.
+  A stack is joined by the Pull requests page's own line (`railLine`) and stands in the list once: a PR of it that comes during the session goes to its
+  place there, from the base up, and in another order its undecided ones stay with the decided (`joined`). A verdict or Skip
   opens the next PR at once; that one is read, and on the web drawn out of sight, while the one before is on screen (two
   ahead at most). Every verdict goes through op `hold`, so the worker waits and sends (invariant 1442) and the page only
   shows what it says (`heard`): Undo while it is held, nothing once it left, and a review that came back is **Not sent**
@@ -1241,9 +1246,16 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   waits (invariant 1465.4). With two copies of the page open, the one used last
   saves and asks; when it closes the other goes on. When reading what waits
   on a PR fails, the box says so and it is read again, also on a press. A PR on another computer whose Follow-up is older (its `ReviewView` has no
-  `undoById`, invariant 1465.2) can be read but takes no verdict: one line says to update it, with a link to the PR's own page. The PR on screen never
-  changes by itself: new commits show a line, and until a press shows them no verdict can be given, also when they came
-  while a verdict waited or the PR was skipped (the commit looked at is remembered). Comments started on github.com would go
+  `undoById`, invariant 1465.2) can be read but takes no verdict: one line says to update it, with a button that opens the PR's own page. The PR on screen never
+  changes by itself: after a push one button, **Show the new commits**, stands in the place of the three verdicts, with how many of
+  its files changed when that is known, and until it is pressed no verdict can be given, also when they came
+  while a verdict waited or the PR was skipped (the commit looked at is remembered). Unless the PR's own changes are the same
+  (`the-same-changes-need-no-second-look`; `follow.pr-changed-since`, `server/same-changes.ts`), as when a PR below it in a stack changed: then the
+  verdicts stay and the review goes to the new commit, with nothing to press. The worker compares GitHub's own list of the PR's files on both commits, remembered as the page read them
+  (300 files and 1,000,000 characters at most, 8,000,000 for all it remembers, the oldest dropped first), the way `git patch-id` does: every file, its status and name, each hunk's lines and heading, never the line numbers. Where those moved, the file is read on both
+  commits and the change has to be where the base's own changes put it, so one that went from a function to another that reads alike is a change. Anything it can't
+  tell counts as changed: a file with no patch, one cut short, a page not read, a restart since. (GitHub's list doesn't name a file's mode, so a change of only that isn't seen, here or in the diff.) The page itself stays as it was, and shows
+  the new commit once the box opens with comments on lines, which it moves along. Whenever a verdict is off, why stands where the buttons were (its key says it in a toast). Comments started on github.com would go
   along, and until the worker read the PR it isn't known whether there are any (`unread`): Approve opens the box, which says so. A PR that left the list says why only as far as it is known (`leftWhy`). A verdict with words or comments waiting
   shows them in the box first. The PR drawn ahead isn't marked read and loads no image until it is on screen
   (`OutOfSight`); one on screen for a second is read. The keys are the page's only while it is in front, with no menu or
@@ -1430,7 +1442,12 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   backticks and backslashes escaped; the counts left out when unknown), with the same list as links in `text/html`
   for Slack and Linear (`copyStack`, `copyRich` in `client/row-actions.ts`, the one path every Copy stack takes, the quiet line's and the rail's). It
   only copies; agents read the stack from `pr_inbox`.
-- **Copy link** on the PR page (`PaneCopyLink`, the head's one copy button beside Open on GitHub, in `PrPane` and
+- **Its own page** (`PrSites`, `client/pr-sites.tsx`; `prSites` in `shared/forge.ts`): the PR page's head and a review session's have an icon for
+  every site the PR opens on, one press each, its name and key in the tooltip: Graphite and GitHub where its repository ships through Graphite (chosen in
+  Shipping PRs, or its checkout has `.graphite_repo_config`; gt being installed isn't enough, nor is a Graphite link to it), else its own site alone. In a session the number opens the
+  first one, and they stay when a notice stands beside them. O opens the first, ⇧O the other. On the list O still opens the row under the cursor in
+  the pane, so it opens the site only of the PR that is open already.
+- **Copy link** on the PR page (`PaneCopyLink`, the head's one copy button beside those icons, in `PrPane` and
   `LinkedPane`; its tooltip names ⌘⇧C): the row menu's own copy (`copyPrLink`, quiet on a click: no success toast, since the
   button's own state says it under the pointer; ⌘⇧C's press passes `said` and toasts), then a check and the label "Link copied" for a moment, announced to screen readers; a failed copy
   still toasts.

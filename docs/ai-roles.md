@@ -10,6 +10,8 @@
   The file also holds `enable_wait` ([wait.md](wait.md)).
 - **Store.** `server/agent-settings.ts` has the store (`AgentSettingsStore`, with serialized atomic writes) and
   `ProviderCatalog`.
+  - An agent's change keeps the fields it doesn't name; the app's replaces the whole entry
+    ([rpcs-and-tools.md](rpcs-and-tools.md#a-change-keeps-what-it-does-not-name), `server/saved-parts.ts`).
   - The catalog is Paseo's provider snapshot. It's read only when the settings screen opens and cached for 10
     minutes.
   - `providersFor` offers every provider in the catalog to every role. `CLI_JOB_PROVIDERS` (Claude, Codex, Pi) only

@@ -7730,7 +7730,7 @@ function prsHandle({ path, body }) {
   if (whole) { const text = PRS_TEXTS[decodeURIComponent(whole[1])]; return text === undefined ? { status: 404, body: { message: "Not Found" } } : { status: 200, body: { encoding: "base64", content: Buffer.from(text).toString("base64") } }; }
   // A file's patch: the REST files page (invariant 331).
   const files = /^repos\/example\/(?:app|web)\/pulls\/(\d+)\/files\?/.exec(path ?? "");
-  if (files && RS_ON && RS.FILES[files[1]]) return { status: 200, body: RS.FILES[files[1]].map(f => ({ filename: f.path, additions: f.add, deletions: f.del, patch: f.patch })) };
+  if (files && RS_ON && RS.FILES[files[1]]) return { status: 200, body: RS.FILES[files[1]].map(f => ({ filename: f.path, status: f.change.toLowerCase(), contents_url: `https://api.github.com/repos/example/app/contents/${f.path}?ref=7d1e${files[1]}a`, additions: f.add, deletions: f.del, patch: f.patch })) };
   if (files) return { status: 200, body: (PRS_FILES.get(Number(files[1])) ?? []).map(([filename, , additions, deletions]) => ({
     filename, additions, deletions, ...(filename.endsWith(".png") || filename.endsWith("README.md") ? {} : { patch: PRS_PATCHES[filename] ?? `@@ -1,3 +1,3 @@\n context\n-${filename} before\n+${filename} after` }) })) };
   // pr-add: the lists the + reads (people, labels).

@@ -101,6 +101,42 @@ return a dry run and run only with `confirm: true` and the plan id. Both stay sm
 `shared/plan-change.ts`): the dry run shows only the rows its change touches as they are now, and the confirm each
 changed value before → after, never the whole config. `PARITY` maps every client RPC to its tools.
 
+### A change keeps what it does not name
+
+An agent's tool changes the fields its call names, and every other saved field stays (invariant 1506,
+`server/saved-parts.ts`). Null for a whole record resets all of it, and a field that takes null goes back by itself.
+A list is one value, and so is a choice such as whose statistics to show. The app sends whole records, and its undo
+leaves out what wasn't there, so its saves still replace: the worker's RPC bridge marks a call that came through a tool
+(`namesParts`, `server/rpc-bridge.ts`), and the store merges in its own queue, over what is saved at that moment.
+
+- **Roles** (`set_agent_setting`) and **the agent of a New action** (`set_dispatch_actions`): a model, an effort and a mode
+  belong to one provider, so another provider starts without them. When the mode saved now holds the agent back, the
+  call is refused until it names the new one. An effort belongs to one model, so another model starts without it too,
+  unless the call names one. A role nobody picked a provider for runs on one this computer has. A model, an effort or a
+  mode without a provider wouldn't be used there, so the call has to name the provider, and the mode too when the saved
+  one holds the agent back.
+- **A repository's merge queue and deploy check** (`set_pr_workflow`): merged while the kind of queue is the same.
+  A card says, and its press saves, the change with those saved parts in it. A new label that is another of the saved
+  ones is refused at the dry run.
+- **Null clears one part** that can be missing: the provider, model, effort or mode of a role or of a New action's agent, a
+  label queue's `check`, `needsYou`, `fast` and `every`, and the deploy check's `buildShaEnv`. The contract is the app's
+  too and refuses most of these nulls, so for a tool's call the bridge takes them out (`CLEARS`, `server/rpc-bridge.ts`),
+  lets the contract check the rest and puts them back; the dry run and the save then both clear the part. Clearing a provider is
+  moving to another one: the rules above hold, and for a role that is the provider it runs on without one of its own.
+  Every other optional field has a value to name, or says what the call does; the test lists each with its reason.
+- **Display** (`set_display`): `home_view`, `issue_triage`, `view_choices` and `notices_seen` merge, again right before the
+  save. `home_sort` moves the sidebar's order along only until that is set apart.
+- **What a task waits for** (`set_task_trigger`): a call that names the trigger or the pull requests while the task has the
+  other too is refused with what it has now.
+- **The dry run** lists every value that will change, old and new, under `changes` where one call can move fields it
+  doesn't name (a reset, another provider, another model, a part cleared). For a role that is both how it runs on this computer and what
+  is saved for it. A plan link says its `mode` too. `set_pr_workflow` lists all its call changes, by running it on a
+  copy of what is saved. One gap: for a role nobody picked a provider for, a provider that
+  comes or goes between the dry run and the confirm can make the save write another model or mode than was listed.
+
+`tests/a-change-keeps-what-it-does-not-name.test.ts` changes each field of each settings tool through the real worker. A
+new tool or field without a case there fails.
+
 **Who acted** (`shared/actor.ts`): an agent tool runs the same handler as the developer's click, but it is never the
 developer's action. `AgentActions.runRpc` hands every RPC the acting agent (id and title) through the worker's RPC
 bridge (`context.actor`); a call without one came from the app. Handlers read `actorOf(context)` and record it: the
@@ -395,7 +431,7 @@ only while an install it started runs (a few times while a listed version is bei
 | Getting started | `follow.onboarding`, `follow.set-onboarding`, `follow.onboarding-checks`, `follow.send-to-paseo`, `follow.set-up-send-to-paseo` (its On the pull request card, also in Settings → Display), `follow.works-well`, `follow.install-recommended` (Works well with, also in Settings → General) |
 | Chat: created agent and workspace cards | `follow.created-items` |
 | Reply box `/` list | `follow.agent-commands` (an agent's slash commands and skills, asked of Paseo only while the agent is loaded, else its last list from `commands.json`; `server/agent-commands.ts`) |
-| The Pull requests page (invariant 328) | `follow.pr-inbox` (the page's read, every 60 s while on screen), `follow.pr-inbox-badge` (the sidebar row's count, every 10 minutes; exempt in `PARITY`: `pr_inbox` reads the same), `follow.pr-detail` (with `after` or `filesAfter`, the next page of review threads or changed files), `follow.pr-viewed` (the developer's Viewed marks, and with `path` sets one), `follow.pr-lines` (the same patch with the unchanged lines the developer opened between its hunks; the file is read once per head; exempt in `PARITY`: an agent has the file in its checkout), `follow.pr-line-now` (where an unsent comment's lines are after a push, from the file on both commits; exempt in `PARITY`: an agent names its own lines), `follow.pr-patch` (one file's patch, when it opens), `follow.pr-thread-plan` and `follow.pr-thread` (a reply, resolve or unresolve on one thread), `follow.pr-review` (the unsent review on a PR's description, no GitHub read), `follow.pr-review-plan` and `follow.pr-review-act` (a comment added, edited or removed, the summary, Submit or Discard review), `follow.pr-image` (an image in the PR's description, reviews or threads as a data URL, invariant 443; exempt: `pr_detail` gives the links), `follow.avatars` (each face's forge picture as a data URL, cached in the worker; exempt: agents get the logins, invariant 393), `follow.pr-seen` (the developer's read marks; exempt), `follow.pr-batch`, `follow.set-pr-sections` |
+| The Pull requests page (invariant 328) | `follow.pr-inbox` (the page's read, every 60 s while on screen), `follow.pr-inbox-badge` (the sidebar row's count, every 10 minutes; exempt in `PARITY`: `pr_inbox` reads the same), `follow.pr-detail` (with `after` or `filesAfter`, the next page of review threads or changed files), `follow.pr-viewed` (the developer's Viewed marks, and with `path` sets one), `follow.pr-lines` (the same patch with the unchanged lines the developer opened between its hunks; the file is read once per head; exempt in `PARITY`: an agent has the file in its checkout), `follow.pr-changed-since` (whether a push changed the PR's own diff, for a review session; exempt in `PARITY`: an agent names the commit it read), `follow.pr-line-now` (where an unsent comment's lines are after a push, from the file on both commits; exempt in `PARITY`: an agent names its own lines), `follow.pr-patch` (one file's patch, when it opens), `follow.pr-thread-plan` and `follow.pr-thread` (a reply, resolve or unresolve on one thread), `follow.pr-review` (the unsent review on a PR's description, no GitHub read), `follow.pr-review-plan` and `follow.pr-review-act` (a comment added, edited or removed, the summary, Submit or Discard review), `follow.pr-image` (an image in the PR's description, reviews or threads as a data URL, invariant 443; exempt: `pr_detail` gives the links), `follow.avatars` (each face's forge picture as a data URL, cached in the worker; exempt: agents get the logins, invariant 393), `follow.pr-seen` (the developer's read marks; exempt), `follow.pr-batch`, `follow.set-pr-sections` |
 | Issue triage ([prs.md](prs.md#issues), invariant 1012) | `follow.issue-triage` (the Issues tab's read: one GitHub search per repository, kept 60 s, `fresh` reads again; the off view without loading the module while the switch is off), `follow.issue-decide` (a decision or `undo`; `by` records who), `follow.issue-decide-plan` (`decide_issue`'s dry run, reads nothing from GitHub); tools `triage_issues`, `decide_issue` |
 | The new view's Agents tree (invariant 221), the agents pill's tree ([client.md](client.md#the-agents-pill)) | `follow.agent-tree` (an agent's live subagents by parentAgentId, from the worker's directory snapshot, each with `permission` and `backgroundWork`; with `lines`, each node's `line` from `server/agent-tree-lines.ts`: sources 1-4 from the store, else the transcript tail on disk, stat-cached; never the daemon). Tool: `agent_tree` |
 | Agent peek (panel lines, Home rows), the Chat section | `follow.agent-turn` (an unloaded agent's current turn from its saved transcript, never the daemon; a loaded agent is read through Paseo's own timeline). `turns` (the Chat section's Show earlier messages, at most 8): that many turns back, every row and full-length text |

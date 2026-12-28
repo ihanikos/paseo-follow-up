@@ -34,6 +34,7 @@ async function page(t: TestContext, body: string, compact = false) {
     /** Where the worker finds the comment on a commit. */ where: (_: string): unknown => ({ first: null }), /** What a save waits for. */ slow: undefined as Promise<unknown> | undefined, press, wrote, fields, rest,
     /** Pushed to: the page is on that commit now. */ push: async (headSha: string) => { s = { ...s, headSha }; await act(async () => { r.update(tree()); }); await rest(); },
     /** The comment stands there by now. */ put: async (line: object) => { place = line; now = review(body); await act(async () => { r.update(tree()); }); await rest(); }, box: () => readKept<Open>(BOX, null), type: async (v: string, at = 0) => { await act(async () => { fields()[at]!.props.onChangeText(v); }); await rest(); },
+    /** Code selected with the mouse, and Comment pressed. */ select: async (from: number, line: number) => { await act(async () => { lines.press!.open({ path: "a.ts", side: "new", line, ...(from < line ? { from } : {}), code: CODE.slice(from - 1, line) }, "new"); }); await rest(); },
     /** The lines picked in the code while the box is open. */ pick: async (from: number, line: number) => { await act(async () => { (lines.press as unknown as { open(p: object, m: boolean): void }).open({ path: "a.ts", side: "new", line, ...(from < line ? { from } : {}), code: CODE.slice(from - 1, line) }, true); }); await rest(); },
     /** The code pressed, no box open yet. */ write: async (line: number) => { await act(async () => { (lines.press as unknown as { open(p: object): void }).open({ path: "a.ts", side: "new", line, code: CODE.slice(line - 1, line) }); }); await rest(); },
     close: async () => { await act(async () => { lines.press!.close(); }); await rest(); },
@@ -175,4 +176,25 @@ for (const [saved, deleted] of [["box", "page"], ["page", "box"]] as const) test
   const p = await pictured(t); if (saved === "page") await p.press(p.page, "Edit comment"); await p.type(p[saved], "Why 40, and not 60?"); await p.press(p[saved], "Save"); await p.press(p[deleted], deleted === "page" ? "Delete comment" : "Delete"); await p.answer();
   const undo = toasts.toastsNow().flatMap(x => x.actions).find(a => a.label === "Undo"); assert.ok(undo, "the toast offers Undo"); await act(async () => { undo.onPress!(); }); await p.answer();
   assert.deepEqual(p.wrote.map(w => [w.op, w.body]), [["edit", "Why 40, and not 60?"], ["remove", undefined], ["add", "Why 40, and not 60?"]]); assert.equal(readKept(`pr-review:edit:${p.wrote[2]!.id}`, null), null);
+});
+test("words wait in an open box and other code is selected for a comment: they stay kept on their lines, and the new box is empty", async t => {
+  const p = await page(t, "Never mind."); await p.select(4, 4); await p.type("Why here?"); await p.select(1, 2); assert.deepEqual([p.box()?.line.from, p.box()?.line.line, p.fields()[0]!.props.value], [1, 2, ""]);
+  await p.type("And here?"); assert.deepEqual(putAway(KEY, p.box() as never).map(x => x.box.line.line), [4]); await p.select(4, 4); assert.equal(p.fields()[0]!.props.value, "Why here?", "selected again they are there");
+});
+test("the box for selected code stands on exactly the lines selected, whatever waits on the same last line", async t => {
+  const at = (b: { line: { line: number; from?: number } } | null) => b && [b.line.from ?? b.line.line, b.line.line], words = (p: { fields(): { props: Record<string, any> }[] }) => p.fields()[0]!.props.value;
+  for (const [first, then] of [[[4, 4], [2, 4]], [[2, 4], [4, 4]]] as [number, number][][] as [[number, number], [number, number]][]) {
+    const p = await page(t, "Never mind."); await p.select(...first); await p.type("First."); await p.select(...then); assert.deepEqual([at(p.box()), words(p)], [then, ""]); await p.type("Second.");
+    await p.select(...first); assert.deepEqual([at(p.box()), words(p)], [first, "First."], "the same lines again"); await p.select(...then); assert.deepEqual([at(p.box()), words(p)], [then, "Second."]);
+    await p.select(3, 4); assert.deepEqual([at(p.box()), words(p)], [[3, 4], ""], "two texts wait there already"); await p.type("Third."); await p.press("Add");
+    const add = p.wrote.find(w => w.op === "add")!; assert.deepEqual([add.line!.from, add.line!.line, add.line!.code, add.body], [3, 4, CODE.slice(2, 4), "Third."]);
+    await p.select(...then); await p.press("Add"); assert.deepEqual(p.wrote.filter(w => w.op === "add").map(w => [w.line!.from ?? w.line!.line, w.line!.line, w.body])[1], [...then, "Second."]);
+    assert.deepEqual(putAway(KEY, null).map(x => [...at(x.box)!, readKept<{ words: string }>(x.key, null as never).words]), [[...first, "First."]], "still there on its own lines");
+  }
+});
+test("dragged over the line numbers: the box stands on exactly those lines too, and a press on one line still brings back the words that end there", async t => {
+  const p = await page(t, "Never mind."); await p.select(4, 4); await p.type("On the last."); await p.close(); await p.pick(2, 4);
+  assert.deepEqual([p.box()?.line.from, p.box()?.line.line, p.fields()[0]!.props.value], [2, 4, ""]); await p.type("On all three."); await p.press("Add");
+  const add = p.wrote.find(w => w.op === "add")!; assert.deepEqual([add.line!.from, add.line!.line, add.body], [2, 4, "On all three."]); assert.equal(putAway(KEY, null).length, 1, "the other one is still there");
+  const q = await page(t, "Never mind."); await q.pick(2, 4); await q.type("On all three."); await q.close(); await q.pick(4, 4); assert.deepEqual([q.box()?.line.from, q.fields()[0]!.props.value], [2, "On all three."]);
 });

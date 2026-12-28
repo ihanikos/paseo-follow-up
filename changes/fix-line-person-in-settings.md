@@ -1,1 +1,0 @@
-- Who your Slack and Telegram lines answer is now set only in Settings → Connections. The one-time code shows only there, and agents can no longer set it for you.

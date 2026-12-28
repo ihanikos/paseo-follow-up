@@ -2,7 +2,7 @@
  * A PR link anywhere in Follow-up (invariants 461 `a-pr-link-previews-its-pr` and 462 `a-pr-link-opens-its-page`): what
  * a link names, where a press on it goes, and what the page shows while its read is out. Pure; client/pr-link.tsx draws it.
  */
-import { copyLinks, forgeOf, graphiteUrl, parsePrKey, prKeyOf, prOfUrl, prUrl } from "./forge";
+import { copyLinks, parsePrKey, prKeyOf, prOfUrl, prUrl } from "./forge";
 
 export type PrLinkTarget = { key: string; repo: string; number: number; url: string };
 
@@ -38,29 +38,17 @@ export const FALLBACK_MS = 3_000;
 export const fallbackShown = (o: { loaded: boolean; failed: boolean; waited: number }): boolean => !o.loaded && (o.failed || o.waited >= FALLBACK_MS);
 
 /**
- * Where "Open on …" takes a PR: Graphite when that's how its workspace ships it (`viaGraphite`, the workspace's
- * workflow), or when the developer pressed a Graphite link; else its own forge's page. GitLab is always GitLab.
+ * Copy link for a PR known only by its key (opened from a link and not read yet): its forge's page. A link that was
+ * Graphite's doesn't say its repository ships through Graphite; the PR's own read does (`graphite`, `copyLinks`).
  */
-export function browserTarget(t: { repo: string; number: number; url?: string | null }, workflow: "graphite" | "github" | null): { url: string; site: "GitHub" | "Graphite" | "GitLab" } {
-  if (forgeOf(t.repo) === "gitlab") return { url: prUrl(t.repo, t.number), site: "GitLab" };
-  const graphite = workflow === "graphite" || (workflow === null && !!t.url && /^https:\/\/app\.graphite\.(com|dev)\//.test(t.url));
-  return graphite ? { url: graphiteUrl(t.repo, t.number), site: "Graphite" } : { url: prUrl(t.repo, t.number), site: "GitHub" };
-}
-
-/**
- * Copy link for a PR known only by its key (opened from a link, not in the list yet): Graphite's page when the link
- * was Graphite's (`via`, as Open on … follows it), else GitHub's (`copyLinks`).
- */
-export function keyCopyLinks(key: string, via: string | undefined): { url: string; github: string | null } | null {
+export function keyCopyLinks(key: string): { url: string; github: string | null } | null {
   const k = parsePrKey(key);
-  return k ? copyLinks({ repo: k.repo, number: k.number, url: prUrl(k.repo, k.number), graphite: via === "graphite" }) : null;
+  return k ? copyLinks({ repo: k.repo, number: k.number, url: prUrl(k.repo, k.number) }) : null;
 }
 
 /** The Pull requests screen's params for a PR opened from a link: the PR, and that it came from a link (Back's cue). */
 export const PR_FROM_LINK = "link";
-export const linkParams = (t: PrLinkTarget, at: number): Record<string, string> => ({ item: t.key, from: PR_FROM_LINK, n: String(at),
-  // How the link's PR ships: a Graphite link was made for a PR that ships there (invariant 23's rule), so Open on … follows it.
-  via: /^https:\/\/app\.graphite\.(com|dev)\//.test(t.url) ? "graphite" : "github" });
+export const linkParams = (t: PrLinkTarget, at: number): Record<string, string> => ({ item: t.key, from: PR_FROM_LINK, n: String(at) });
 
 /** The preview's width and tallest height: the pane's reading width, never past the window less its margins. */
 export const PREVIEW_W = 640;
