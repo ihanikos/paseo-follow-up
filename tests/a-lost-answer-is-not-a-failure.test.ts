@@ -87,3 +87,70 @@ test("the worker stops in the middle of a create: the next one finishes it, once
     await f.restart(); await f.once();
   }
 });
+
+// 2026-12-28, the review of #1562: the worker starts before Paseo listens, and a list that couldn't be read said the
+// project was gone, so a start that waited lost its words.
+const refused = () => new Error("can't connect to Paseo at ws://127.0.0.1:1/ws: connect ECONNREFUSED");
+/** Everything of Paseo refuses the connection while `away` is set: its API as the worker has it, and every read beside it. */
+async function awaySetup(t: TestContext) {
+  const world = { away: false }, gone = async <T>(work: () => Promise<T>): Promise<T> => { if (world.away) throw refused(); return work(); };
+  const p = keyedPaseo(), api = lastingApi(work => gone(() => work({} as never)), () => p.paseo);
+  const f = await setup(t, { paseo: async () => api, agent: () => gone(async () => ({ config: { provider: "claude" }, label: "Claude" })),
+    projects: () => gone(async () => [{ id: "web", name: "acme-web", repo: "acme/web", worktree: true, path: "/work/web" }]) });
+  const only = async () => { const r = await f.record(); assert.equal(r.state, "created", r.error ?? ""); assert.deepEqual([...p.workspaces.keys()], [r.workspaceId]); assert.equal(p.workspaces.get(r.workspaceId!)!.archivedAt, null); assert.deepEqual([...p.agents.keys()], [r.agentId]); assert.match([...p.agents.values()][0]!.prompt, new RegExp(WORDS)); };
+  const waits = async () => { const r = await f.record(); assert.equal(r.state, "queued", `${r.error} ${r.leftBehind}`); assert.equal(r.leftBehind, null); };
+  return { ...f, p, world, only, waits, restart: () => f.restart(), start: () => f.start(), again: () => f.again(), cancel: (id: string) => f.service.cancel(id) };
+}
+
+test("a queued start tried while nothing of Paseo answers keeps its words, and starts once when it is back", async t => {
+  const f = await awaySetup(t);
+  // Refused before it was recorded as going out, so it waits.
+  f.p.next.workspace = { how: "before", error: lost() }; await f.start(); await f.waits();
+  f.world.away = true;
+  for (let i = 0; i < 3; i++) { await f.again(); await f.waits(); }
+  f.world.away = false; await f.again(); await f.only();
+});
+
+test("a start cut off in the middle, picked up before Paseo listens: it waits, and goes on once", async t => {
+  for (const kind of ["workspace", "agent"] as const) {
+    const f = await awaySetup(t), wait = { reached: () => {} }, reached = new Promise<void>(done => { wait.reached = done; });
+    const real = f.p.paseo.workspaces.create, ref = f.p.paseo.workspaces.ref, hang = async <T>(work: Promise<T>) => { await work; wait.reached(); return new Promise<T>(() => undefined); };
+    if (kind === "workspace") f.p.paseo.workspaces.create = o => hang(real(o));
+    else f.p.paseo.workspaces.ref = id => { const w = ref(id); return { ...w, agents: { create: a => hang(w.agents.create(a)) } }; };
+    void f.start(); await reached;
+    Object.assign(f.p.paseo.workspaces, { create: real, ref }); f.world.away = true;
+    await f.restart(); await f.waits(); await f.again(); await f.waits();
+    f.world.away = false; await f.again(); await f.only();
+  }
+});
+
+test("a list of projects that was read can say the project is gone; one that failed can't", async t => {
+  let failing = false, gone = false;
+  const h = await setup(t, { projects: async () => { if (failing) throw new Error("Incomplete workspace observation"); return gone ? [] : [{ id: "web", name: "acme-web", repo: "acme/web", worktree: true, path: "/work/web" }]; } });
+  h.p.next.workspace = { how: "before", error: lost() }; await h.start();
+  failing = true; await h.again(); assert.equal((await h.record()).state, "queued", "whatever the failure's words");
+  failing = false; gone = true; await h.again(); const r = await h.record();
+  assert.equal(r.state, "failed"); assert.match(r.error!, /isn't in Paseo any more/); assert.match(r.leftBehind!, /Check Paseo.s sidebar/, "its ask went unanswered, so it may be there");
+});
+
+test("Paseo goes away between the workspace and its agent: the workspace stays, the words wait, and it can be cancelled", async t => {
+  for (const cancels of [false, true]) {
+    const away = { now: true }, f = await setup(t, { agent: async (_action, starting) => { if (away.now && starting) throw refused(); return { config: { provider: "claude" }, label: "Claude" }; } });
+    const id = await f.start(), r = await f.record();
+    assert.equal(r.state, "queued", `${r.error} ${r.leftBehind}`); assert.equal(f.p.workspaces.size, 1); assert.equal(f.p.workspaces.get(r.workspaceId!)!.archivedAt, null);
+    away.now = false;
+    if (cancels) { assert.equal((await f.service.cancel(id)).state, "cancelled"); assert.ok(f.p.workspaces.get(r.workspaceId!)!.archivedAt, "its workspace goes too"); assert.equal(f.p.agents.size, 0); }
+    else { await f.again(); await f.once(); }
+  }
+});
+
+test("the agent is there without its words and the send isn't answered: nothing is archived, and it gets them once", async t => {
+  const f = await setup(t); f.p.next.agent = { how: "refused", error: new Error("agent_create_request_outcome_unknown: the daemon restarted") };
+  const ref = f.p.paseo.agents.ref; let fails = true;
+  f.p.paseo.agents.ref = id => ({ ...ref(id), refresh: async () => ({ agent: { lastUserMessageAt: null } }), send: async (...a) => { if (fails) throw lost(); await ref(id).send(...a); } });
+  const id = await f.start(); let r = await f.record();
+  assert.equal(r.state, "queued", `${r.error} ${r.leftBehind}`); assert.equal([...f.p.workspaces.values()][0]!.archivedAt, null);
+  await assert.rejects(f.service.cancel(id), /may be there/);
+  fails = false; await f.again(); r = await f.record();
+  assert.equal(r.state, "created"); assert.equal(f.p.sent.length, 1); assert.match(f.p.sent[0]!, new RegExp(WORDS)); assert.equal([...f.p.workspaces.values()][0]!.archivedAt, null);
+});

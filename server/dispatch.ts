@@ -20,7 +20,7 @@ import {
 import type { AskedStart } from "./held-plans";
 import { withDeadline } from "./delivery";
 import { neverSent } from "./lasting-api";
-import { sendToAgent, type SendHandle } from "../shared/send-behavior";
+import { sendToAgent, TurnBusy, type SendHandle } from "../shared/send-behavior";
 import { lazySchema } from "../shared/lazy-schema";
 import type { LinearIssue } from "../shared/linear-issues";
 import { issueId } from "../shared/linear-queue";
@@ -109,7 +109,8 @@ export type DispatchDeps = {
   /** The repository's default branch for a project, or null. */
   defaultBase(projectId: string): Promise<string | null>;
   /** The agent an action starts (the action's own, else New's default agent). */
-  agent(action: DispatchAction): Promise<AgentChoice>;
+  /** `starting`: for the agent about to start, so Paseo gone is an error, never a guess the start would keep. */
+  agent(action: DispatchAction, starting?: boolean): Promise<AgentChoice>;
   /** Whether this Paseo can start another directory workspace on a project's root (Just open in the checkout). */
   multiplicity(): Promise<boolean>;
   /** The Paseo API, or null while it can't be reached. */
@@ -180,19 +181,24 @@ export const askedKeys = (source: DispatchSource, also: readonly string[]): stri
   const ref = source.kind === "text" ? null : source.key ?? null;
   return also.length ? [...ref ? [ref] : [], ...also] : ref;
 };
-const PASEO_DOWN = /ECONNREFUSED|ECONNRESET|EPIPE|not connected|disconnected|socket (hang up|closed)|websocket|connection (closed|lost|refused)|daemon (is )?(not running|unreachable)|timed? ?out|client (is )?closed|API is disposed|context\.paseo cannot be used/i;
+const PASEO_DOWN = /ECONNREFUSED|ECONNRESET|EPIPE|not connected|disconnected|socket (hang up|closed)|websocket|connection (closed|lost|refused)|daemon (is )?(not running|unreachable)|client (is )?closed|API is disposed|context\.paseo cannot be used|can't connect to Paseo/i;
+const wordsOf = (error: unknown) => error instanceof Error ? error.message : String(error);
+/** Paseo is away: no connection, or it went. A read that only took too long is not this (a provider's own list can). */
+export const paseoAway = (error: unknown) => neverSent(error) || (error as { code?: unknown } | null)?.code === "DAEMON_CONNECTION_LOST" || PASEO_DOWN.test(wordsOf(error));
 /**
  * A create Paseo never answered: it was down, or the connection went while it worked. It may have made it all the same,
  * unless the call never got a connection (`neverSent`). Not one Paseo refused, whose words can say "timed out" too
  * (a fetch): `answered` tells those apart.
  */
-export const noAnswer = (error: unknown) => neverSent(error) || (error as { code?: unknown } | null)?.code === "DAEMON_CONNECTION_LOST" || PASEO_DOWN.test(error instanceof Error ? error.message : String(error));
+export const noAnswer = (error: unknown) => paseoAway(error) || /timed? ?out/i.test(wordsOf(error));
 /** Paseo's own word that it can't tell what became of an earlier create with this key, or that it was another one. */
 const PASEO_UNSURE = /_request_(outcome_unknown|key_conflict)\b/;
 const CHECK_SIDEBAR = "Check Paseo's sidebar before starting it again.";
 /** What Paseo answers an archive it didn't do: no date (it warns first about work that isn't saved). */
 const archivedNow = (out: unknown) => (out as { archivedAt?: unknown } | null | undefined)?.archivedAt !== null;
 const errorLine = (error: unknown) => (error instanceof Error ? error.message : String(error)).split("\n")[0].slice(0, 300);
+
+type Later = (sent: Made["sent"], workspaceId?: string) => Promise<void>;
 
 type Started = { dispatchId: string; record: DispatchRecord; /** Null for a start that was recorded before. */ plan: DispatchPlan | null };
 /** Refused hand-overs from another host that are remembered; one waits there for a day at most. */
@@ -466,19 +472,24 @@ export class DispatchService {
     const key = `follow-dispatch:${id}`, attempts = r.attempts + 1;
     const made: Made = { ...r.made ?? { workspaceId: `wks_${randomBytes(8).toString("hex")}`, agentId: randomUUID(), sent: null } };
     // The store freezes what it keeps, so it gets a copy of `made` each time.
-    /** Not answered: asked again later with the same key. `sent` goes back to what it was when Paseo never heard this one. */
-    const later = async (error: unknown, before: Made["sent"]) => {
-      await this.patch(id, { made: { ...made, sent: neverSent(error) ? before : made.sent } });
+    /** Not answered: asked again later with the same key and words. `sent`: what Paseo was asked for by now and may have made. */
+    const later: Later = async (sent, workspaceId) => {
+      await this.patch(id, { made: { ...made, sent }, ...(workspaceId ? { workspaceId } : {}) });
       await this.retryLater({ ...r, attempts }, "Paseo can't be reached.");
     };
     const workspace = r.workspaceId ? paseo.workspaces.ref(r.workspaceId) : await this.workspaceFor(r, paseo, made, key, later);
     if (!workspace) return;
+    // A workspace just made is known by now, so only its agent can be on its way.
     const before = r.workspaceId ? r.made?.sent ?? null : null;
     const fileNow = await this.d.store.read();
     const act = action ?? effectiveActions(fileNow.actions).find(a => a.id === r.actionId) ?? null;
     let agentId: string, answered = false;
     try {
-      const config = made.config ?? (act ? (await this.d.agent(withAgent(act, r.agent))).config : {});
+      let config = made.config;
+      if (!config) {
+        try { config = act ? (await this.d.agent(withAgent(act, r.agent), true)).config : {}; }
+        catch (error) { if (!noAnswer(error)) throw error; await later(before, workspace.id); return; }
+      }
       made.config = config; made.sent = "agent";
       await this.patch(id, { state: "starting", step: `Starting ${r.agentLabel || "the agent"}`, workspaceId: workspace.id, made: { ...made }, attempts, nextTryAt: null, error: null });
       // The pasted images go with the new agent's first message.
@@ -490,13 +501,15 @@ export class DispatchService {
       try {
         agentId = (await workspace.agents.create({ config, title: r.title, prompt, ...first, idempotencyKey: key, agentId: made.agentId, onEvent: (e: { phase?: string }) => { if (e.phase === "failed") answered = true; } })).id;
       } catch (error) {
-        if (!answered && noAnswer(error)) { await later(error, before); return; }
+        if (!answered && noAnswer(error)) { await later(neverSent(error) ? before : "agent"); return; }
         if (!PASEO_UNSURE.test(errorLine(error))) throw error;
         // Paseo restarted while it made this one. There: it has its first message, or gets it now. Not there: it failed.
         const there = await paseo.agents.ref(made.agentId).refresh().then(a => a ?? "none", () => null);
-        if (!there) { await later(error, before); return; }
+        if (!there) { await later("agent"); return; }
         if (there === "none") throw error;
-        if (!there.agent.lastUserMessageAt) await sendToAgent(paseo.agents.ref(made.agentId), prompt, { messageId: key, ...first });
+        try { if (!there.agent.lastUserMessageAt) await sendToAgent(paseo.agents.ref(made.agentId), prompt, { messageId: key, ...first }); }
+        // The agent is there: its words wait, and its workspace is never archived for it.
+        catch (error) { if (!noAnswer(error) && !(error instanceof TurnBusy)) throw error; await later("agent"); return; }
         agentId = made.agentId;
       }
     } catch (error) {
@@ -510,10 +523,13 @@ export class DispatchService {
   }
 
   /** The start's workspace: made now, or found when an earlier ask for it wasn't answered. Null: it waits or failed, and the record says so. */
-  private async workspaceFor(r: StoredRecord, paseo: DispatchPaseo, made: Made, key: string, later: (error: unknown, before: Made["sent"]) => Promise<void>): Promise<WorkspaceHandle | null> {
+  private async workspaceFor(r: StoredRecord, paseo: DispatchPaseo, made: Made, key: string, later: Later): Promise<WorkspaceHandle | null> {
     const id = r.id, before = made.sent;
-    const project = (await this.d.projects().catch(() => [] as DispatchProject[])).find(p => p.id === r.projectId);
     const noProject = r.projectId === NO_PROJECT_ID;
+    // Only a list that was read can say the project is gone: the worker starts before Paseo listens.
+    const projects = noProject ? [] : await this.d.projects().catch(() => null);
+    if (!projects) { await later(before); return null; }
+    const project = projects.find(p => p.id === r.projectId);
     if (!project && !noProject) { await this.patch(id, { state: "failed", step: "Finding the project", error: `${r.projectName} isn't in Paseo any more.`, leftBehind: before ? CHECK_SIDEBAR : "Nothing was created.", prompt: null, made: undefined }); return null; }
     const local = r.workspace === "local";
     made.sent = "workspace";
@@ -531,11 +547,11 @@ export class DispatchService {
       // Named as Paseo's New workspace names it, unless Dispatch's title is the right name (invariant 458).
       return await paseo.workspaces.create({ ...workspaceName(r.title, r.nameFrom), source: sourceSpec, idempotencyKey: key, workspaceId: made.workspaceId, onEvent: (e: { phase?: string }) => { if (e.phase === "failed") answered = true; } });
     } catch (error) {
-      if (!answered && noAnswer(error)) { await later(error, before); return null; }
+      if (!answered && noAnswer(error)) { await later(neverSent(error) ? before : "workspace"); return null; }
       // Paseo said no. "Nothing was created." takes its word that the workspace isn't there, not the error alone.
       const found = await there();
       if (found) return mine;
-      if (found === null) { await later(error, before); return null; }
+      if (found === null) { await later("workspace"); return null; }
       await this.patch(id, { state: "failed", error: errorLine(error), leftBehind: PASEO_UNSURE.test(errorLine(error)) ? CHECK_SIDEBAR : "Nothing was created.", prompt: null, made: undefined });
       return null;
     }

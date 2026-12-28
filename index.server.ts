@@ -226,7 +226,7 @@ import { mayAct } from "./server/may-act";
 import { withDaemon } from "./server/daemon";
 import { AgentCommands, CommandsStore } from "./server/agent-commands";
 import { RenameService, RenameStore, renameDaemon } from "./server/rename";
-import { DispatchService, DispatchStore, type ActionChange, type DispatchPaseo, type DispatchProject } from "./server/dispatch";
+import { DispatchService, DispatchStore, type ActionChange, paseoAway, type DispatchPaseo, type DispatchProject } from "./server/dispatch";
 import { LinearIssues } from "./server/linear-issues";
 import { LinearQueue, LinearQueueStore } from "./server/linear-queue";
 import { HANDOFF_ACTION, learnedTeams } from "./shared/dispatch";
@@ -3787,14 +3787,17 @@ export default function contribute(host: PluginServerContext) {
     catalog: () => providerCatalog.read(),
     // The action's own agent, else New's default: Settings -> Dispatch, which is the Overseer's agent until
     // someone picks one ("Same as the Overseer").
-    agent: async action => {
+    agent: async (action, starting) => {
+      // A start keeps the model and mode it goes out with, so it waits for Paseo instead of keeping a guess.
+      const failed = (error: unknown) => { if (starting && paseoAway(error)) throw error; };
       const own = await agentSettings.role("dispatch").catch(() => null);
       const role = !own || own.same ? await agentSettings.role("overseer").catch(() => null) : own;
       const provider = action.agent?.provider ?? role?.provider?.split("/")[0] ?? "claude";
       const model = action.agent?.model ?? (action.agent?.provider ? null : role?.model ?? null);
       const mode = action.agent?.mode ?? (action.agent?.provider ? null : role?.mode) ?? (provider === "claude" ? "bypassPermissions" : null);
       const thinking = action.agent?.thinking ?? (action.agent?.provider ? null : role?.thinking ?? null);
-      const selection = model ? `${provider}/${model}` : await providerModel(api, provider);
+      const selection = model ? `${provider}/${model}` : await providerModel(api, provider, undefined, failed);
+      if (starting && !picksOwnMode(provider)) { const { error } = await providerCatalog.read(); if (error) failed(new Error(error)); }
       return {
         config: { provider: selection, ...await helperLaunch(provider, mode), ...(thinking ? { thinkingOptionId: thinking } : {}) },
         label: model ? `${provider} ${model}` : provider.charAt(0).toUpperCase() + provider.slice(1),

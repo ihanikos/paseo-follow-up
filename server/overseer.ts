@@ -1123,13 +1123,13 @@ export async function atomic(path: string, value: unknown) {
  * "provider/model" for a provider: the first model matching `prefer` (the Overseer wants Opus), else the provider's
  * default, else its first. Paseo requires the model in the selection.
  */
-export async function providerModel(paseo: OverseerPaseo, provider: string, prefer?: RegExp): Promise<string> {
+export async function providerModel(paseo: OverseerPaseo, provider: string, prefer?: RegExp, /** Told of a failed read; it may throw instead of taking the guess below. */ failed?: (error: unknown) => void): Promise<string> {
   try {
     const result = await paseo.providers?.listModels(provider) as { models?: { id: string; isDefault?: boolean; isSelectable?: boolean }[] } | undefined;
     const models = (result?.models ?? []).filter(m => m.isSelectable !== false && !/\[1m\]/.test(m.id));
     const pick = (prefer && models.find(m => prefer.test(m.id))) || models.find(m => m.isDefault) || models[0];
     if (pick) return `${provider}/${pick.id}`;
-  } catch {}
+  } catch (error) { failed?.(error); }
   return provider === "claude" ? "claude/claude-opus-5-5" : `${provider}/default`;
 }
 

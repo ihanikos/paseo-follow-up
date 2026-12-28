@@ -109,6 +109,17 @@ test("work that outlives its RPC keeps a client that lasts", { timeout: 240_000 
     await call("follow.dispatch-undo", { dispatchId: out.dispatchId });
     await until(() => !![...workspaces.values()].find(w => w.name === "Export button")!.archivedAt, "Undo archives it", 15_000);
   });
+  await t.test("a start waits when Paseo goes away before saying which model: never a guess it would keep", async () => {
+    daemon.listProviderModels = async () => { throw new Error("Transport not connected"); };
+    const out = await call<{ dispatchId: string }>("follow.dispatch", { source: "Sort the refunds by date", title: "Refund order", projectId: "p" });
+    await until(async () => !["creating", "starting"].includes((await record(out.dispatchId)).state) && made().includes("Refund order"), "it is put off", 15_000);
+    const r = await record(out.dispatchId), w = [...workspaces.values()].find(x => x.name === "Refund order")!;
+    assert.equal(r.state, "queued", r.error); assert.equal(w.archivedAt, null); assert.equal(r.workspaceId, w.id);
+    assert.ok(![...agents.values()].some(a => a.workspaceId === w.id), "no agent on a guessed model");
+    daemon.listProviderModels = async () => ({ models: [{ id: "opus-invented", isDefault: true }], error: null });
+    // Undo: nothing of it is on its way, so its workspace goes too.
+    await call("follow.dispatch-undo", { dispatchId: out.dispatchId }); assert.ok(workspaces.get(w.id)!.archivedAt);
+  });
 
   // Before the line's message and the press: the gate reads the newest message in the Assistant's chat.
   await t.test("a plan of the Assistant is confirmed on the confirming call, also past its 30 seconds", async () => {
