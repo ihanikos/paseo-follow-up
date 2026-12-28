@@ -74,7 +74,13 @@ export type ReviewComment = z.infer<typeof reviewCommentSchema>;
 /** One PR's unsent review: the summary, the comments, and the head the developer saw when they started it. */
 export const reviewDraftSchema = lazySchema(() => z.object({ summary: z.string().max(SUMMARY_MAX).default(""), head: z.string().max(200).default(""), comments: z.array(reviewCommentSchema).max(REVIEW_COMMENTS_MAX).default([]), at: z.number().default(0),
   /** Comments already on a pending GitHub review and changed or deleted since: they go from there before the review is sent. */
-  stale: z.array(z.object({ review: z.string().max(200), id: z.string().max(200), words: z.string().max(64).optional() })).max(500).optional() }));
+  stale: z.array(z.object({ review: z.string().max(200), id: z.string().max(200), words: z.string().max(64).optional() })).max(500).optional(),
+  /**
+   * The one being added to the pending GitHub review, kept before it is asked for: its comment here ("" once that one was
+   * changed or deleted), a hash of its words and its place. The next try looks for it there before anything else; `had`
+   * are those there with the same words that aren't it.
+   */
+  adding: z.object({ id: z.string().max(64), review: z.string().max(200), words: z.string().max(64), path: z.string().max(1000), line: z.number().optional(), reply: z.string().max(200).optional(), had: z.array(z.string().max(200)).max(100) }).optional() }));
 export type ReviewDraft = z.infer<typeof reviewDraftSchema>;
 /** pr-review-drafts.json: PR key -> its unsent review. */
 export const reviewDraftsFileSchema = lazySchema(() => z.record(z.string(), reviewDraftSchema));
@@ -470,19 +476,16 @@ export function outThreads<C extends Pick<ReviewComment, "quote" | "image" | "li
     return f ? [{ c, t: { path: f.path, body: threadBody(c, f, c.image ? imageIn(description, c.image)?.index : undefined) } }] : [];
   });
 }
-/** A comment on a pending review on GitHub, as Submit reads it. */
-export type WaitingComment = { id: string; body: string; path: string; line: number | null; reply: boolean };
-/**
- * The comments with those marked `sent` that are on the pending review `id` though nobody saw GitHub's answer: the same
- * words at the same place, each there taken once. So one is never added twice.
- */
+/** A comment on a pending review on GitHub, as Submit reads it: `line` as it was written, `replyTo` the first comment of the thread it answers in. */
+export type WaitingComment = { id: string; body: string; path: string; line: number | null; replyTo: string | null };
+/** The comments with those marked `sent` on the pending review `id` by an older version, which kept no id of them there: the same words on the same file, each taken once. */
 export function foundWaiting<C extends Pick<ReviewComment, "quote" | "image" | "line" | "reply" | "body" | "at" | "sent" | "sentId">>(comments: readonly C[], id: string, there: readonly WaitingComment[], description: string, files: readonly DiffFile[]): C[] {
   const words = (b: string) => b.replace(/\r\n?/g, "\n").trim(), left = there.filter(w => !comments.some(c => c.sent === id && c.sentId === w.id));
-  const hit = new Map(outThreads(comments.filter(c => c.sent !== id || !c.sentId), description, files).flatMap(({ c, t }) => {
-    const i = left.findIndex(w => words(w.body) === words(t.body) && (t.reply ? w.reply : !w.reply && w.path === t.path && (t.line === undefined || w.line === t.line)));
+  const hit = new Map(outThreads(comments.filter(c => c.sent === id && !c.sentId), description, files).flatMap(({ c, t }) => {
+    const i = left.findIndex(w => words(w.body) === words(t.body) && w.path === t.path && !w.replyTo);
     return i < 0 ? [] : [[c, left.splice(i, 1)[0]!.id] as const];
   }));
-  return comments.map(c => hit.has(c) ? { ...c, sent: id, sentId: hit.get(c)! } : c);
+  return comments.map(c => hit.has(c) ? { ...c, sentId: hit.get(c)! } : c);
 }
 
 export type DescriptionThread = { quote?: string; image?: { index: number; src: string; alt: string; box?: Box }; words: string };

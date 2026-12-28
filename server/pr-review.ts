@@ -29,7 +29,7 @@ type Node = Record<string, any>;
 import type { ReviewComments as ReviewCommentsMode } from "../shared/pr-workflow";
 
 /** The PR as Submit reads it, once: never guessed from the list. */
-export type PrForReview = { id: string; open: boolean; head: string; mine: boolean | undefined; body: string; pending: PendingReview | null; /** The first hundred comments on the pending review (GitHub only). */ waiting?: WaitingComment[];
+export type PrForReview = { id: string; open: boolean; head: string; mine: boolean | undefined; body: string; pending: PendingReview | null; /** The newest hundred comments on the pending review (GitHub only). */ waiting?: WaitingComment[];
   /** The newest reviews submitted there, anyone's, oldest first (GitHub only); `more`: there are older ones. */ reviews?: { all: SubmittedReview[]; more: boolean };
   /** Its changed files in diff order (the first page): where each comment's thread sits. Empty on GitLab. */ files: DiffFile[] };
 /** A review on GitHub. A reply on a thread is one too, with no words. `body` and `commit` only when asked for. */
@@ -61,7 +61,7 @@ export type PrReviewsDeps = {
 /** `words`: the submitted reviews' words and commits too, to look for one whose sending was cut off. */
 export const reviewQuery = (number: number, words = false) => `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { pullRequest(number: ${Math.trunc(number)}) { id state headRefOid viewerDidAuthor body
   submitted: reviews(states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED], last: 50) { pageInfo { hasPreviousPage } nodes { id state submittedAt viewerDidAuthor${words ? " url body commit { oid }" : ""} } }
-  reviews(states: [PENDING], first: 5) { nodes { id body viewerDidAuthor commit { oid } comments(first: 100) { totalCount nodes { id body path line replyTo { id } } } } }
+  reviews(states: [PENDING], first: 5) { nodes { id body viewerDidAuthor commit { oid } comments(last: 100) { totalCount nodes { id body path originalLine replyTo { id } } } } }
   files(first: 100) { nodes { path changeType } } } } }`;
 // The commit and the verdict are written into the query text (RepoApi.graphql sends string values only): the commit a
 // checked hex object id, the verdict one of GITHUB_EVENT's three words.
@@ -75,6 +75,8 @@ const addThread = "mutation($review: ID!, $path: String!, $body: String!) { addP
 const SIDE = { old: "LEFT", new: "RIGHT" } as const;
 const addCodeThread = (l: { line: number; from?: number; side: CodeLine["side"] }) => `mutation($review: ID!, $path: String!, $body: String!) { addPullRequestReviewThread(input: { pullRequestReviewId: $review, path: $path, body: $body, line: ${Math.trunc(l.line)}, side: ${SIDE[l.side]}${l.from ? `, startLine: ${Math.trunc(l.from)}, startSide: ${SIDE[l.side]}` : ""} }) { thread { id comments(first: 1) { nodes { id commit { oid } } } } } }`;
 const addAnswer = "mutation($review: ID!, $thread: ID!, $body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewId: $review, pullRequestReviewThreadId: $thread, body: $body }) { comment { id } } }";
+/** Which thread an answer is in: GitHub says of an answer only the thread's first comment. */
+const firstOf = "query($thread: ID!) { node(id: $thread) { ... on PullRequestReviewThread { comments(first: 1) { nodes { id } } } } }";
 /** Takes a comment off the pending review. The last one takes the review with it. */
 const dropComment = "mutation($id: ID!) { deletePullRequestReviewComment(input: { id: $id }) { pullRequestReview { id } } }";
 const dropReview = "mutation($id: ID!) { deletePullRequestReview(input: { pullRequestReviewId: $id }) { pullRequestReview { id } } }";
@@ -89,7 +91,7 @@ export function pendingOf(pr: Node | undefined): PendingReview | null {
 
 function waitingOf(pr: Node, id: string | undefined): WaitingComment[] {
   const n = id ? (pr.reviews?.nodes ?? []).find((r: Node) => r?.id === id) : null;
-  return ((n?.comments?.nodes ?? []) as Node[]).filter(c => c && typeof c.id === "string").map(c => ({ id: c.id, body: String(c.body ?? ""), path: String(c.path ?? ""), line: typeof c.line === "number" ? c.line : null, reply: !!c.replyTo }));
+  return ((n?.comments?.nodes ?? []) as Node[]).filter(c => c && typeof c.id === "string").map(c => ({ id: c.id, body: String(c.body ?? ""), path: String(c.path ?? ""), line: typeof c.originalLine === "number" ? c.originalLine : null, replyTo: c.replyTo ? String(c.replyTo.id ?? "") : null }));
 }
 
 /** The submitted reviews in the order they were submitted: one started long ago may have gone last. */
@@ -158,7 +160,7 @@ export class PrReviews {
   /** One PR's review as the pane draws it, from what is kept (no GitHub read). */
   async view(key: string, description?: string | null): Promise<ReviewView> {
     const kept = this.d.kept?.(key) ?? null;
-    const d = (await this.all())[key];
+    const d = settled((await this.all())[key], kept?.pending);
     // Threads a failed Submit already added to the pending review are this review's comments, not ones started there.
     const pending = kept?.pending;
     const view = reviewView(key, d, description ?? kept?.body ?? null, pending ? this.theirs({ pending }, d) : await this.labDrafts(key, d));
@@ -242,13 +244,13 @@ export class PrReviews {
       const summary = a.summary ?? d?.summary ?? "";
       const pinned = a.head ?? d?.head ?? pr.head;
       const lab = forgeOf(parsePrKey(a.key)?.repo ?? "") === "gitlab";
-      const comments = this.found(pr, d?.comments ?? []);
-      const theirs = this.theirs(pr, { ...d, comments });
+      const now = d && await this.settle(a.key, pr, d), comments = this.found(pr, now?.comments ?? []);
+      const theirs = this.theirs(pr, { ...now, comments });
       const threads = lab ? [] : outThreads(comments, pr.body, pr.files).filter(({ c }) => !pr.pending || c.sent !== pr.pending.id).map(({ t }) => ({ ...t }));
       return { ...base, event, head: pinned, onGithub: theirs,
         body: lab ? gitlabPlanBody(parsePrKey(a.key)!.repo, summary, comments, pr.body, event, theirs) : reviewBody(summary, inBody(comments, pr), pr.body, pr.pending?.body),
         ...(threads.length ? { threads } : {}),
-        refused: blocked ?? local ?? reviewRefusal({ key: a.key, event, mine: pr.mine, open: pr.open, pinned, head: pr.head, comments: comments.length, onGithub: theirs, summary, exact: a.op === "hold" || onCode(comments), startedOn: this.oursAlone(pr, { ...d, comments }) ? undefined : pr.pending?.commit, half: comments.some(c => c.sent && c.sent === pr.pending?.id) }) ?? oldCode(comments, pinned) };
+        refused: blocked ?? local ?? reviewRefusal({ key: a.key, event, mine: pr.mine, open: pr.open, pinned, head: pr.head, comments: comments.length, onGithub: theirs, summary, exact: a.op === "hold" || onCode(comments), startedOn: this.oursAlone(pr, { ...now, comments }) ? undefined : pr.pending?.commit, half: comments.some(c => c.sent && c.sent === pr.pending?.id) }) ?? oldCode(comments, pinned) };
     }
     return { ...base, onGithub: this.d.kept?.(a.key)?.pending?.comments ?? 0, refused: blocked ?? local };
   }
@@ -267,7 +269,18 @@ export class PrReviews {
   }
   /** Every comment on the pending review there is one of this review's with the words that were sent, and all of them were read: nothing the developer wrote on GitHub goes with it. */
   private oursAlone({ pending: p }: PrForReview, d: Pick<ReviewDraft, "comments" | "stale">): boolean {
-    const ours = p?.id ? this.oursOn(p, d) : []; return !!p?.there?.length && p.there.length >= p.comments && !p.body.trim() && p.there.every(t => ours.some(o => o.id === t.id && o.words === t.words));
+    const ours = p?.id ? this.oursOn(p, d) : []; return !!p?.there && p.there.length >= p.comments && !p.body.trim() && p.there.every(t => ours.some(o => o.id === t.id && o.words === t.words));
+  }
+  /** The comment whose adding nobody saw the end of, by GitHub's ids, its words and its place there: ours from here on, or it never arrived. */
+  private async settle(key: string, pr: PrForReview, d: ReviewDraft): Promise<ReviewDraft> {
+    const a = d.adding; if (!a) return d;
+    let first: string | null = null;
+    if (a.reply && pr.pending?.id === a.review) {
+      const out = await withGithub({ path: "pr-actions" }, () => this.d.graphql(parsePrKey(key)!.repo, firstOf, { thread: a.reply! }));
+      if (!out?.data) throw new Error(out?.errors?.[0]?.message ?? "GitHub didn't say what became of your reply. Nothing is lost; try again.");
+      first = String(out.data.node?.comments?.nodes?.[0]?.id ?? "");
+    }
+    return settled(d, pr.pending, id => !!pr.waiting?.some(w => w.id === id && w.replyTo === first && (first !== null || w.path === a.path && (a.line === undefined || w.line === a.line))));
   }
   private found(pr: PrForReview, comments: ReviewDraft["comments"]): ReviewDraft["comments"] {
     if (!pr.pending?.id || !pr.waiting?.length) return comments;
@@ -359,9 +372,11 @@ export class PrReviews {
     const local = this.localRefusal(a, d) ?? await this.heldRefusal(a);
     if (local) throw new Error(local);
     const draft: ReviewDraft = (this.value ?? all)[a.key] ?? { summary: "", head: a.head ?? "", comments: [], at: this.now() };
-    const put = (next: ReviewDraft | null) => { const n = { ...(this.value ?? all) }; if (next && (next.comments.length || next.summary.trim())) n[a.key] = next; else if (next?.stale?.length) n[a.key] = { summary: "", head: "", comments: [], at: next.at, stale: next.stale }; else delete n[a.key]; this.save(n); };
+    const put = (next: ReviewDraft | null) => { const n = { ...(this.value ?? all) }; if (next && (next.comments.length || next.summary.trim())) n[a.key] = next; else if (next?.stale?.length || next?.adding) n[a.key] = { ...next, summary: "", head: "", comments: [] }; else delete n[a.key]; this.save(n); };
     /** A comment that is on a pending review already: what is there goes before the review is sent. */
     const off = (cs: ReviewDraft["comments"]) => { const more = cs.flatMap(c => c.sent && c.sentId ? [{ review: c.sent, id: c.sentId, ...(c.sentWords ? { words: c.sentWords } : {}) }] : []); return more.length ? { stale: [...draft.stale ?? [], ...more].slice(-500) } : {}; };
+    /** The words being added are no longer this comment's. */
+    const other = (id?: string) => draft.adding?.id === id ? { adding: { ...draft.adding!, id: "" } } : {};
     switch (a.op) {
       case "add": {
         if (a.line || a.reply) {
@@ -400,13 +415,13 @@ export class PrReviews {
       case "edit": {
         const was = draft.comments.find(c => c.id === a.id)!;
         const next = { ...was, ...(a.body === undefined ? {} : { body: a.body.trim().slice(0, REPLY_MAX) }), ...(was.image && a.box ? { image: { ...was.image, box: fitBox(a.box)! } } : {}), ...(a.line ? { line: { ...a.line, head: a.head! } } : {}) };
-        const moved = !!next.sentId && JSON.stringify(next) !== JSON.stringify(was);
+        const moved = JSON.stringify(next) !== JSON.stringify(was);
         if (moved) { delete next.sent; delete next.sentId; delete next.sentWords; }
-        put({ ...draft, comments: draft.comments.map(c => c === was ? next : c), ...(moved ? off([was]) : {}) }); break;
+        put({ ...draft, comments: draft.comments.map(c => c === was ? next : c), ...(moved ? { ...off([was]), ...other(a.id) } : {}) }); break;
       }
-      case "remove": put({ ...draft, comments: draft.comments.filter(c => c.id !== a.id), ...off(draft.comments.filter(c => c.id === a.id)) }); break;
+      case "remove": put({ ...draft, comments: draft.comments.filter(c => c.id !== a.id), ...off(draft.comments.filter(c => c.id === a.id)), ...other(a.id) }); break;
       case "summary": put({ ...draft, summary: (a.summary ?? "").slice(0, REPLY_MAX), head: draft.head || a.head || "" }); break;
-      case "discard": put({ ...draft, summary: "", comments: [], ...off(draft.comments) }); await this.held.clear(a.key); break;
+      case "discard": put({ ...draft, summary: "", comments: [], ...off(draft.comments), ...other(draft.adding?.id) }); await this.held.clear(a.key); break;
       case "submit": {
         // One that waits is replaced by this one, and one that came back is over.
         if ((await this.held.get(a.key))?.state === "held") await this.held.undo(a.key); else await this.held.clear(a.key);
@@ -461,6 +476,11 @@ export class PrReviews {
     const summary = a.summary ?? draft.summary;
     const repo = parsePrKey(a.key)!.repo;
     const ask = (query: string, variables: Record<string, string>) => withGithub({ path: "pr-actions" }, () => this.d.graphql(repo, query, variables));
+    // The review some of these went into was sent: by a try whose answer never came before a restart, or by the developer on GitHub.
+    const gone = draft.comments.filter(c => c.sent && pr.reviews?.all.some(r => r.id === c.sent));
+    if (gone.length) { this.patch(a.key, { comments: draft.comments.filter(c => !gone.includes(c)) }); this.d.sent?.(a.key, event); throw new Refused(ARRIVED); }
+    // What GitHub was asked to add without us seeing its answer: looked for before anything is added, taken back or counted.
+    if (draft.adding) { draft = await this.settle(a.key, pr, draft); this.patch(a.key, { comments: draft.comments, stale: draft.stale, adding: undefined }); }
     // Words changed or deleted since a try that failed halfway: the old ones go first. The last to go takes the pending review with it, so the PR is read again.
     const stale = (draft.stale ?? []).filter(x => x.review === pr.pending?.id);
     if (stale.length) {
@@ -470,8 +490,7 @@ export class PrReviews {
         const out = await ask(dropComment, { id: x.id });
         if (!out?.data?.deletePullRequestReviewComment && out?.errors?.[0]?.type !== "NOT_FOUND") throw new Error(`GitHub didn't take back a comment you changed: ${out?.errors?.[0]?.message ?? "no answer"}. Nothing is lost; Submit again to finish.`);
       }
-      const kept = this.value?.[a.key];
-      if (kept) this.save({ ...this.value!, [a.key]: { ...kept, stale: kept.stale?.filter(x => !stale.some(y => y.id === x.id)) } });
+      this.patch(a.key, { stale: draft.stale?.filter(x => !stale.includes(x)) });
       // Gone from there: counted on, they would make as many of the developer's own comments look like ours.
       draft = { ...draft, stale: undefined };
       pr = await this.read(a.key, !!again);
@@ -482,7 +501,7 @@ export class PrReviews {
       if (!out?.data?.deletePullRequestReview && out?.errors?.[0]?.type !== "NOT_FOUND") throw new Error(`GitHub didn't take back what was sent before: ${out?.errors?.[0]?.message ?? "no answer"}. Nothing is lost; Submit again to finish.`);
       pr = await this.read(a.key, !!again);
     }
-    // What GitHub took without us seeing its answer is marked before anything is added.
+    // Marks of an older version get their ids before anything is added.
     const before = draft.comments;
     draft = { ...draft, comments: this.found(pr, before), stale: undefined };
     for (const c of draft.comments) if (!before.includes(c)) this.mark(a.key, c);
@@ -521,6 +540,10 @@ export class PrReviews {
       for (const { c, t } of threads) {
         if (c.sent === pendingId) continue;
         const what = t.reply ? "your reply" : `the comment on ${t.path}${t.line ? ` ${linesOf({ line: t.line, from: t.from })}` : ""}`;
+        // Kept before it is asked for: without its answer, the next try knows what to look for, whatever was changed here since.
+        const words = wordsHash(t.body), place = { path: t.path, ...(t.line ? { line: t.line } : {}), ...(t.reply ? { reply: t.reply } : {}) };
+        this.patch(a.key, { adding: { id: c.id, review: pendingId, words, ...place, had: pr.pending?.there?.filter(x => x.words === words).map(x => x.id) ?? [] } });
+        await this.store?.flush();
         const out = await ask(...asks(pendingId, t));
         const there = t.reply ? out?.data?.addPullRequestReviewThreadReply?.comment : out?.data?.addPullRequestReviewThread?.thread;
         if (!there) {
@@ -529,9 +552,7 @@ export class PrReviews {
           throw no(out, `GitHub didn't take ${what}: ${out?.errors?.[0]?.message ?? "no answer"}. Nothing is lost; Submit again to finish.`);
         }
         const first = t.reply ? there : there.comments?.nodes?.[0];
-        this.mark(a.key, { id: c.id, sent: pendingId, ...(typeof first?.id === "string" ? { sentId: first.id } : {}), sentWords: wordsHash(t.body) });
-        // A held one may be picked up by another worker, which reads the mark from disk.
-        if (held) await this.store?.flush();
+        this.mark(a.key, { id: c.id, sent: pendingId, ...(typeof first?.id === "string" ? { sentId: first.id } : {}), sentWords: words });
         // GitHub puts it on the newest commit, whichever the review was started on: one pushed this moment moves the lines.
         if (t.line && first?.commit?.oid && first.commit.oid !== (pinned || pr.head)) throw new Refused(NEW_COMMITS);
       }
@@ -552,14 +573,22 @@ export class PrReviews {
   }
   /** Marks one comment as already on a pending review (its thread was added). */
   private mark(key: string, { id, sent, sentId, sentWords }: Pick<ReviewDraft["comments"][number], "id" | "sent" | "sentId" | "sentWords">) {
-    const all = this.value ?? {}; const d = all[key]; if (!d) return;
-    this.save({ ...all, [key]: { ...d, comments: d.comments.map(c => c.id === id ? { ...c, sent, ...(sentId ? { sentId, sentWords } : {}) } : c) } });
+    this.patch(key, { adding: undefined, comments: this.value?.[key]?.comments.map(c => c.id === id ? { ...c, sent, ...(sentId ? { sentId, sentWords } : {}) } : c) });
   }
+  private patch(key: string, part: Partial<ReviewDraft>) { const d = this.value?.[key]; if (d) this.save({ ...this.value!, [key]: { ...d, ...part } }); }
 
   async flush() { await Promise.all([this.store?.flush(), this.held.flush()]); }
   async close() { await this.held.close(); await this.flush().catch(() => undefined); }
 }
 
+/** A draft once it is known what became of the comment being added: it is there (marked; or, changed or deleted here since, to be taken back) or it isn't. */
+function settled<D extends ReviewDraft | undefined>(d: D, p: PendingReview | null | undefined, fits = (_id: string) => true): D {
+  const a = d?.adding; if (!d || !a) return d;
+  const known = [...a.had, ...d.comments.map(c => c.sentId), ...d.stale?.map(x => x.id) ?? []];
+  const hit = p?.id === a.review ? p.there?.find(t => t.words === a.words && !known.includes(t.id) && fits(t.id)) : undefined;
+  const here = !!hit && d.comments.some(c => c.id === a.id);
+  return { ...d, adding: undefined, ...(here ? { comments: d.comments.map(c => c.id === a.id ? { ...c, sent: a.review, sentId: hit!.id, sentWords: a.words } : c) } : hit ? { stale: [...d.stale ?? [], { review: a.review, id: hit.id, words: a.words }] } : {}) };
+}
 /** A comment of ours whose words are others on GitHub now. */
 const changedThere = (p: PendingReview, x: { id: string; words?: string }) => !!x.words && !!p.there?.some(t => t.id === x.id && t.words !== x.words);
 const onCode = (comments: ReviewDraft["comments"]) => comments.some(c => c.line);
