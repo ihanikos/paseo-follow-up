@@ -261,7 +261,7 @@ test("a save that fails as the box closes is tried again too, also after leaving
   const { m, s } = await openReal(t); await s.press("Comment"); await s.type("Old words"); s.worker.act = lost; await s.press("Close"); await s.leave();
   s.worker.act = m.act; await s.pass(60_000); assert.equal(m.sum[A], "Old words");
 });
-for (const [what, theirs, shown] of [["others there by now stay", "Newer words from its own page", "Newer words from its own page"], ["none there: they are back", "", "First"], ["what was there before them: they are back", "Fir", "First"]] as const) test(`an Undo nobody answered, then its answer; ${what}`, async t => {
+for (const [what, theirs, shown] of [["others there by now stay, and so do these", "Newer words from its own page", "Newer words from its own page\n\nFirst"], ["none there: they are back", "", "First"], ["what was there before them: they are back", "Fir", "First"]] as const) test(`an Undo nobody answered, then its answer; ${what}`, async t => {
   const { m, s } = await openReal(t); await s.press("Comment"); await s.type("Fir"); await s.pass(1500); await s.type("First");
   s.worker.act = lost; s.worker.ask = lost; await s.press("Comment"); await s.press("Back");
   m.sum[A] = theirs; s.worker.act = m.act; s.worker.ask = k => m.v(k); await s.pass(60_000); await s.pass(60_000);

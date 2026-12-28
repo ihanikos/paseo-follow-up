@@ -445,6 +445,12 @@ export class PrReviews {
     const local = this.localRefusal(a, d) ?? await this.heldRefusal(a);
     if (local) throw new Error(local);
     const draft: ReviewDraft = (this.value ?? all)[a.key] ?? { summary: "", head: a.head ?? "", comments: [], at: this.now() };
+    // Words saved from another window or device since the caller looked: only one that has them, or takes them along, goes over them.
+    const there = draft.summary.trim();
+    if (a.seen && a.summary !== undefined && !a.summary.includes(there) && !a.seen.some(x => x.trim() === there)) {
+      if (a.op === "summary") return { review: await this.view(a.key), unseen: true };
+      throw new Error("Something was written in this review since you looked. Read it, then send.");
+    }
     const put = (next: ReviewDraft | null) => { const n = { ...(this.value ?? all) }; if (next && (next.comments.length || next.summary.trim())) n[a.key] = next; else if (next?.stale?.length || next?.adding) n[a.key] = { ...next, summary: "", head: "", comments: [] }; else delete n[a.key]; this.save(n); };
     /** A comment that is on a pending review already: what is there goes before the review is sent. */
     const off = (cs: ReviewDraft["comments"]) => { const more = cs.flatMap(c => c.sent && c.sentId ? [{ review: c.sent, id: c.sentId, ...(c.sentWords ? { words: c.sentWords } : {}) }] : []); return more.length ? { stale: [...draft.stale ?? [], ...more].slice(-500) } : {}; };

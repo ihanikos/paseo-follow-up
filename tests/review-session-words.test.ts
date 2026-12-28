@@ -107,6 +107,13 @@ test("words another page left are changed here while the storage is full: what i
   d.fill(true); await s.type(`${WORDS} Always.`); assert.ok(d.has.get(left)?.includes(WORDS), "the only copy on disk"); await s.type(`${WORDS} Always so.`); assert.ok(d.has.has(left));
   d.fill(false); await s.type(`${WORDS} Always.`); assert.ok(d.kept().includes(`${WORDS} Always.`)); assert.equal(d.has.has(left), false, "written: the older one goes");
 });
+test("typed on another window's words while the storage is full, then that window sends or changes its own: what was typed here stays", async t => {
+  for (const theirs of [null, "Something else."]) {
+    const d = await device(t), left = `follow-up:written:pr-review:words:old:${A}`, put = (text: string) => d.has.set(left, JSON.stringify({ text, base: "", at: d.wall.now })); put(WORDS); const s = await d.open({ act: never }); await s.press("Comment"); assert.equal(s.field(), WORDS);
+    d.fill(true); await s.type(`${WORDS} Always.`); d.wall.now += 60_000; if (theirs) put(theirs); else d.has.delete(left); await d.pass(3000); assert.equal(s.field(), `${WORDS} Always.`);
+    d.fill(false); await s.type(`${WORDS} Always so.`); assert.ok(d.kept().includes("Always so.")); assert.equal(d.has.has(left), !!theirs, "what is that window's own now is left alone"); await d.close();
+  }
+});
 test("another window went on with an old verdict while this one asked about it: its newer words are the ones shown, and nothing here is maybe sent", async t => {
   const d = await device(t); let s = await d.open({ act: a => a.op === "hold" ? never() : d.m.act(a) }); await box(s, WORDS); await s.press("Comment"); await d.close(); d.wall.now += 25 * HOUR;
   let go!: () => void; const wait = new Promise<void>(done => { go = done; }), [src] = [...d.has.keys()].filter(k => k.endsWith(A)); assert.ok(src);

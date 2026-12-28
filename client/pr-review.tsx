@@ -91,7 +91,7 @@ export function useReview(s: Pick<PrSubject, "key" | "repo" | "headSha">, enable
     const out = await write({ key: s.key, ...(s.headSha ? { head: s.headSha } : {}), ...a }, home).catch(async e => {
       if (place && errorText(e) === ALREADY) writeKept(place, "", "");
       // No answer, or a no: what is there now is on screen either way, and may be these very words.
-      const v = a.body === undefined ? null : await read({ key: s.key }, home).catch(() => null); if (v) show(queryClient, s.key, v);
+      const v = a.body === undefined && !a.seen ? null : await read({ key: s.key }, home).catch(() => null); if (v) show(queryClient, s.key, v);
       if (!v?.comments.some(c => c.id === a.id && c.body === a.body)) throw e;
       return { review: v } as Awaited<ReturnType<typeof write>>;
     });
@@ -457,17 +457,20 @@ export function ReviewButton({ ctx, pr, approve, dock = false, open, setOpen, bu
 export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; pr: ReviewTarget; review: ReviewView | undefined; act: ReturnType<typeof useReview>["act"]; start: ReviewEvent; onClose: () => void }) {
   const { theme, compact } = ctx; const c = theme.colors; const tr = useText(); const t = text(c, compact);
   const [event, setEvent] = useState<ReviewEvent>(start);
-  const [summary, setSummary] = useState(review?.summary ?? "");
+  const there = review?.summary ?? "", [summary, setSummary] = useState(there), seen = useRef([there]);
+  // Written elsewhere since: both are kept, one under the other.
+  useEffect(() => { if (!there || seen.current.includes(there)) return; seen.current = [...seen.current, there]; setSummary(x => there.includes(x.trim()) ? there : `${there}\n\n${x}`); }, [there]);
+  const said = () => { seen.current = [...seen.current, summary]; return { summary, seen: seen.current }; };
   const [busy, setBusy] = useState(false); const [discarding, setDiscarding] = useState(false);
   const comments = review?.comments ?? []; const onGithub = review?.onGithub ?? 0;
   const why = (e: ReviewEvent) => reviewRefusal({ key: pr.key, event: e, mine: pr.mine, open: pr.open, pinned: "", head: "", comments: comments.length, onGithub, summary });
-  const saveSummary = () => { if (summary !== (review?.summary ?? "")) void act({ op: "summary", summary }).catch(() => undefined); };
+  const saveSummary = () => { if (summary !== there) void act({ op: "summary", ...said() }).catch(() => undefined); };
   const submit = async () => {
     if (busy || why(event)) return;
     if (unadded(pr.key, comments, tr)) { saveSummary(); onClose(); return; }
     setBusy(true);
     try {
-      const out = await act({ op: "submit", event, summary });
+      const out = await act({ op: "submit", event, ...said() });
       onClose();
       const open = [{ label: `Open on ${changeNoun([pr.repo]).site}`, onPress: () => ctx.openLink(out.sent?.url ?? pr.url) }];
       // GitLab: the comments went but the approval didn't (a push since): say both, never "Approved" (invariant 410).

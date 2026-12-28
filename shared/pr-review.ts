@@ -153,6 +153,7 @@ export const reviewActSchema = lazySchema(() => z.object({
   line: z.object({ ...linePlace(), ...lineCode() }).optional(),
   /** add: the thread it answers. */ reply: z.string().min(1).max(200).optional(),
   /** hold: the comments that were shown with it. One that isn't among them stops it. */ listed: z.array(z.string().max(64)).max(REVIEW_COMMENTS_MAX).optional(),
+  /** summary, hold, submit: the review's words the caller had seen or sent itself. Others there by now are never written over. */ seen: z.array(z.string().max(SUMMARY_MAX)).optional(),
   /** add, edit: the comment's words; an edit of only its `line` leaves them. */ body: z.string().max(REPLY_MAX).optional(),
   /** edit: the words it changes. Others there by now: refused. */ was: z.string().max(REPLY_MAX).optional(),
   /** edit, remove: which comment; add: the caller's own id for it, the same when it asks again. */ id: z.string().min(1).max(64).optional(),
@@ -178,7 +179,8 @@ export const reviewPlanSchema = lazySchema(() => z.object({
 export type ReviewPlan = z.infer<typeof reviewPlanSchema>;
 /** `warning`: what didn't go though the rest did (GitLab: the comments published, the approval refused). */
 export const reviewResultSchema = lazySchema(() => z.object({ review: reviewViewSchema, sent: z.object({ event: z.enum(REVIEW_EVENTS), comments: z.number(), url: z.string().nullable(), warning: z.string().optional() }).optional(),
-  /** An undo that named its hold: true, that one never goes (also when it hasn't arrived yet); false, too late or it came back. */ undone: z.boolean().optional() }));
+  /** An undo that named its hold: true, that one never goes (also when it hasn't arrived yet); false, too late or it came back. */ undone: z.boolean().optional(),
+  /** A summary wasn't saved: the review has words by now that weren't among those `seen`. */ unseen: z.boolean().optional() }));
 export type ReviewResult = z.infer<typeof reviewResultSchema>;
 
 // ---------- quotes ----------

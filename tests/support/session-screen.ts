@@ -20,7 +20,7 @@ export const allMine = () => JSON.stringify(readKept("review-session-words", {})
 export const toasts = await import("../../client/toast-store");
 
 export const A = "example/app#41", B = "example/app#42";
-export type Act = { key: string; op: string; event?: HeldView["event"]; summary?: string; head?: string; hold?: string; listed?: string[] };
+export type Act = { key: string; op: string; event?: HeldView["event"]; summary?: string; seen?: string[]; head?: string; hold?: string; listed?: string[] };
 export const view = (key: string, o: Partial<ReviewView> = {}): ReviewView => ({ key, summary: "", head: "", comments: [], onGithub: 0, undoById: true, ...o });
 export const held = (o: Partial<HeldView> = {}): HeldView => ({ id: "h1", state: "held", event: "approve", head: "sha41", at: NOW, left: 8000, ...o });
 export const comment = { id: "c1", body: "Is this still true?", found: true, at: NOW, quote: { exact: "a line", before: "", after: "" } } as unknown as ReviewView["comments"][number];
@@ -95,6 +95,9 @@ export function real() {
   const v = (key: string) => view(key, { summary: sum[key] ?? "", ...(has[key] ? { held: has[key] } : {}) });
   const act = (a: Act) => {
     const w = has[a.key]; log.push([a.op, a.event, a.head, a.summary].filter(x => x !== undefined).join(" "));
+    const there = sum[a.key]?.trim() ?? "", unseen = !!a.seen && !a.summary!.includes(there) && !a.seen.some(x => x.trim() === there);
+    if (unseen && a.op === "summary") return { review: v(a.key), unseen };
+    if (unseen && a.op === "hold" && !taken.has(a.hold!)) throw new Error("Something was written in this review since you looked. Read it, then send.");
     if (a.op === "hold" && !taken.has(a.hold!)) { if (w?.state === "sending") throw new Error("on its way"); sum[a.key] = a.summary ?? ""; has[a.key] = held({ id: a.hold, event: a.event, head: a.head }); }
     if (a.op === "summary") { if (w?.state === "held" || w?.state === "sending") throw new Error("about to go"); sum[a.key] = a.summary ?? ""; }
     if (a.op !== "undo") return { review: v(a.key) };
