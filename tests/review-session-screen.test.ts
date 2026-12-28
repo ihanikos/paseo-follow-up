@@ -61,6 +61,20 @@ test("another PR's preview, opened from a link in the PR on screen, shows its ow
   assert.match(a.said, /Zoe/); assert.match(a.said, /billing/);
   const b = await drawn(own => own); assert.equal(b.times("18 passed"), 2, `the same PR under a link is the same key: ${b.said}`);
 });
+test("a PR others approved meanwhile still shows a review of it that waits or came back, and keeps showing it", async t => {
+  const met = (p: InboxPr, passed = 1) => ({ ...p, decision: "approved" as const, reviewers: [{ login: "kai-dev", state: "waiting" as const }, { login: "mo-w", name: "Mo Winter", state: "approved" as const }], checks: { ...p.checks, passed } });
+  for (const h of [held({ id: "agent-1", event: "request_changes" }), held({ id: "agent-2", state: "returned", why: "GitHub said no.", left: 0 })]) {
+    // The session hears of the review only after the PR left the list.
+    let has: ReviewView["held"]; const x = await open(t, { ask: key => view(key, key === A && has ? { held: has } : {}) }), first = x.prs[0]!;
+    await x.update([met(first), x.prs[1]!]); assert.match(x.texts(), /Approved by Mo/); assert.ok(!x.labels().some(l => /^Undo/.test(l)));
+    has = h; await x.fresh(A, view(A, { held: h }));
+    const shown = () => { if (h.state === "returned") { assert.match(x.texts(), /Not sent/); assert.match(x.texts(), /GitHub said no\./); } else assert.ok(x.labels().some(l => /^Undo/.test(l)), `an Undo: ${x.labels().join(" | ")}`); };
+    shown(); await x.update([met(first, 2), x.prs[1]!]); shown();
+    assert.equal(holds(x.writes).length, 0, "nothing was sent over it");
+    if (h.state === "held") { await x.press(x.labels().find(l => /^Undo/.test(l))!); assert.equal(x.writes.at(-1)?.op, "undo"); assert.equal(x.writes.at(-1)?.hold, "agent-1"); }
+    await x.leave(); forgetKept(); t.mock.timers.reset(); t.mock.restoreAll();
+  }
+});
 test("Approve shows the comments that wait on the description before it sends them", async t => {
   for (const waiting of [{ comments: [comment] }, { onGithub: 2 }] as { comments?: ReviewView["comments"]; onGithub?: number }[]) {
     const s = await open(t, { ask: key => view(key, waiting) });

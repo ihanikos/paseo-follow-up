@@ -422,9 +422,9 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     hosted(key, { ...allMine()[key], way: { id: h.id, verdict: h.verdict, words: said, at: gestureNow(), undo: true } });
     move(x => undoing(x, key, { id: h.id, verdict: h.verdict, ...(said ? { words: said } : {}) })); atNow.current = key; void follow(key);
   };
-  // One held, going or come back that this session doesn't know of: finished before the app was closed, or by an agent.
+  // One held, going or come back that this session doesn't know of: finished before the app was closed, or by an agent. Also on a PR that left the list and still takes a verdict.
   useEffect(() => {
-    const h = review?.held; if (!at || !h || h.state === "sent" || s.marks[at] || drafts[at]?.way || review.key !== at) return;
+    const h = review?.held, m = at && s.marks[at]; if (!at || !h || h.state === "sent" || m && !(m.kind === "gone" && m.left) || drafts[at]?.way || review.key !== at) return;
     turn(at); learn(at, review);
   }, [at, review, s.marks]); // eslint-disable-line react-hooks/exhaustive-deps
   const skipped = s.order.filter(k => s.marks[k]?.kind === "skipped");
