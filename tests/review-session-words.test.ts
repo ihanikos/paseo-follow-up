@@ -167,6 +167,15 @@ test("maybe sent without words, then words are written on another device: they a
     await s.type("From the laptop, again. Fine."); await d.pass(3000); assert.equal(d.m.sum[A], "From the laptop, again. Fine."); await d.close();
   }
 });
+test("maybe sent without words, then a review with the words from another device goes: the ones they replaced don't come back as unsent", async t => {
+  for (const more of ["", " Fine."]) {
+    const d = await device(t); let s = await d.open({ act: a => a.op === "hold" ? never() : d.m.act(a) }); await s.press("Approve"); await d.close();
+    d.m.sum[A] = "Old words."; d.wall.now += 25 * HOUR; s = await d.open(); await d.pass(30_000); d.m.sum[A] = "New words."; await s.fresh(A, d.m.v(A) as never); await d.pass(3000);
+    await s.press("Comment"); assert.equal(s.field(), "New words."); if (more) { await s.type(`New words.${more}`); await d.pass(3000); }
+    await s.press("Comment"); await d.pass(1000); d.m.send(A); await d.pass(20_000); assert.deepEqual(holds(s.writes).map(x => x.summary), [`New words.${more}`]);
+    assert.equal(d.m.sum[A] ?? "", "", "nothing is unsent"); assert.doesNotMatch(d.kept(), /words\./); await d.close();
+  }
+});
 test("closed right after a verdict, opened and Undo pressed, closed before anybody heard it: it is taken back when the app opens again", async t => {
   const d = await device(t); let s = await d.open(); await box(s, WORDS); await s.press("Comment"); assert.equal(d.m.has[A]!.state, "held"); await d.close();
   d.wall.now += 1500; s = await d.open({ act: a => a.op === "undo" ? never() : d.m.act(a) }); await d.pass(500); await s.press("Undo"); await d.close();

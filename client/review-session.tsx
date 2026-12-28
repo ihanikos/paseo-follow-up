@@ -16,7 +16,7 @@ import { keyIsMine, mayTakeFocus } from "./list-keys";
 import { OutOfSight } from "./pr-detail";
 import { KeysSheet } from "./catch-up";
 import { whenWordsCame } from "./kept-device";
-import { adopt, allMine, keep, readMine, stillThere, tooOld, typedHere, type Mine } from "./review-words";
+import { adopt, allMine, goOn, keep, readMine, stillThere, tooOld, typedHere, type Mine } from "./review-words";
 import { homeOf, landOn, reviewKey, useReview } from "./pr-review";
 import { WaitCount } from "./pr-files-all";
 import { openBox, unadded } from "./open-words";
@@ -204,7 +204,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     hosted(key, words ? { text: words, maybe: true } : { text: known(key), base: known(key), maybe: true });
     sign(x => settled(x, key, { kind: "maybe", verdict, ...(words ? { words } : {}) })); if (atNow.current === key && words && !gone.current) setBox(verdict);
   };
-  const tell = (key: string, text: string) => { const m = allMine()[key]; hosted(key, { ...m, told: [...new Set([...m?.told ?? [m?.base ?? known(key)], text])] }); };
+  const tell = (key: string, text: string) => { const m = goOn(allMine()[key]); hosted(key, { ...m, told: [...new Set([...m.told ?? [m.base ?? known(key)], text])] }); };
   // Back in a session: whatever was on its way when it was left has an answer by now, or is asked about again.
   me.current = () => {
     adopt();
@@ -269,7 +269,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
     return () => { on = false; clearTimeout(timer); };
   }, [at, unread, !review, box === null, pressed]); // eslint-disable-line react-hooks/exhaustive-deps
   const words = at ? typedHere(drafts[at]) ?? review?.summary ?? "" : "";
-  const setWords = (v: string) => { if (!at) return; take(); const mine = allMine()[at], { back: _, maybe: __, ...m } = mine && typedHere(mine) === undefined ? { ...mine, text: undefined, base: undefined } : mine ?? {}, next: Mine = { ...m, text: v, ...(!review ? m.text === undefined ? { blind: true } : {} : m.base === undefined && !m.blind ? { base: review.summary } : {}) }; if (review) hosted(at, next); else keep(at, next); };
+  const setWords = (v: string) => { if (!at) return; take(); const { back: _, maybe: __, ...m } = goOn(allMine()[at]), next: Mine = { ...m, text: v, ...(!review ? m.text === undefined ? { blind: true } : {} : m.base === undefined && !m.blind ? { base: review.summary } : {}) }; if (review) hosted(at, next); else keep(at, next); };
   useEffect(() => { if (at && review?.key === at && !away) join(at, review); }, [at, review]); // eslint-disable-line react-hooks/exhaustive-deps
   // Skipping one that maybe went out settles nothing: come back to, it still says so.
   const own = at ? s.marks[at] : undefined, unsaid = at ? drafts[at] : undefined;
