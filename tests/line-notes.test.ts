@@ -75,9 +75,35 @@ test("a-place-that-repeats-is-no-proof: one function's guard is taken out, and a
   // Two functions that read the same for as far as is looked: nobody knows which one is left.
   const twin = ["log(card);", ...guard, "  charge(card);", "log(card);", ""], two = [...twin, ...twin]; assert.equal(lineNow(two, ["// Cards", ...twin], 3, 1), null); assert.equal(lineNow(two, ["// Cards", ...two], 3, 1), null, "nor when both are");
 });
+test("a-place-that-repeats-is-no-proof: of two functions that end alike one is deleted, and something earlier in the file changes too", () => {
+  const end = ["  log(card);", "  charge(card);", "  return ok(card);"], pay = fn("pay", "  check(card);", ...end), refund = fn("refund", "  find(card);", ...end), last = fn("last", "  bye();"), was = ["import a;", "", ...pay, ...refund, ...last], theirs = 2 + pay.length + 5;
+  assert.equal(was[theirs - 1], "  return ok(card);"); const to = (...now: string[]) => lineNow(was, now, theirs, 1);
+  assert.equal(to("import a;", "import b;", "", ...pay, ...last), null, "an import"); assert.equal(to("import a;", "", ...fn("pay", "  check(card, 2);", ...end), ...last), null, "a line of the one that stays"); assert.equal(to("import a;", "", ...pay, ...last), null, "nothing else");
+  assert.equal(to("import a;", "import b;", "", ...refund, ...last), theirs + 1 - pay.length, "the other one is deleted: it goes along"); assert.equal(lineNow(was, ["import a;", "import b;", "", ...refund, ...last], 7, 1), null, "and the deleted one's waits"); assert.equal(to("import b;", ...was), theirs + 1, "both still there");
+  const one = (name: string, n: number) => [`test("${name}", async () => {`, `  const w = await start(${n});`, "  await w.send();", "  assert.equal(w.sent, 1);", "});"];
+  assert.equal(lineNow(["import x;", ...one("once", 1), ...one("after a restart", 2), ...one("late", 3)], ["import x;", "import y;", ...one("once", 1), ...one("late", 3)], 10, 1), null, "the middle one of three tests");
+});
 test("two files too long to compare: the comment waits, and an equal beginning still says where it is", () => {
   const long = (s: string) => Array.from({ length: 2600 }, (_, i) => `${s}${i}();`), was = ["top();", ...long("a"), "mine();", ...long("b")], now = ["top();", ...long("c"), "mine();", ...long("d")], mine = was.indexOf("mine();") + 1;
   assert.equal(lineNow(was, now, mine, 1), null); assert.equal(lineNow(was, now, 1, 1), 1); assert.equal(lineNow(was, ["new();", ...was], mine, 1), mine + 1, "long, and hardly changed");
+});
+/** By its text, line `b` of `now` is line `a` of `was` (from 1): among the unbroken like lines around both, inside their function, is one that each file has once. */
+const sameSpot = (was: string[], a: number, now: string[], b: number) => { const once = (t: string) => [was, now].every(f => f.filter(x => x === t).length === 1); for (const step of [-1, 1]) for (let i = 0; was[a - 1 + i] !== undefined && was[a - 1 + i] === now[b - 1 + i] && was[a - 1 + i] !== "}"; i += step) { if (once(was[a - 1 + i]!)) return true; if (was[a - 1 + i]!.startsWith("function")) break; } return false; };
+test("random pushes that cut, copy and move lines that read alike: no comment goes to another function", () => {
+  type L = { t: string; id: number; f: string }; let moved = 0, waits = 0;
+  for (const mode of ["cut", "insert", "both", "move"]) for (let seed = Number(process.env.FROM ?? 0), end = seed + Number(process.env.SEEDS ?? 4000) / 4; seed < end; seed++) {
+    let z = seed * 104729 + 7, id = 0; const rnd = (n: number) => { z = (Math.imul(z, 1103515245) + 12345) & 0x7fffffff; return (z >> 8) % n; }, mk = (t: string, f: string): L => ({ t, id: id++, f }), P = ["  charge(card);", "  log(card);"];
+    const was = [1, 2, 3, 4].flatMap(n => [`function f${n}(card) {`, ...rnd(2) ? guard : [], ...Array.from({ length: 1 + rnd(3) }, () => rnd(3) ? P[rnd(2)]! : `  step${rnd(30)}();`), "}", ""].map(t => mk(t, `f${n}`))), now = [...was];
+    for (let k = 0; k <= rnd(4) && now.length; k++) {
+      const at = rnd(now.length), what = mode === "both" ? rnd(2) ? "cut" : "insert" : mode, f = now[at]!.f;
+      if (what === "cut") now.splice(at, 1 + rnd(4)); else if (what === "insert") now.splice(at + 1, 0, ...(rnd(2) ? guard : [P[rnd(2)]!]).map(t => mk(t, f)));
+      else { const b = now.splice(at, 2 + rnd(5)), to = rnd(now.length + 1), g = now[to - 1]?.f ?? "?"; now.splice(to, 0, ...b.map(x => ({ ...x, f: g }))); }
+    }
+    const at = rnd(was.length), l = was[at]!; if (!/\w/.test(l.t)) continue; const to = lineNow(was.map(x => x.t), now.map(x => x.t), at + 1, 1); if (to === null) { waits++; continue; } moved++;
+    // The same file down to it is the same place; its own line moved along with others is it too.
+    const got = now[to - 1]!; if (got.id !== l.id && !was.slice(0, at + 1).every((x, i) => x.t === now[i]?.t)) assert.ok(got.f === l.f || sameSpot(was.map(x => x.t), at + 1, now.map(x => x.t), to), `${mode}, seed ${seed}: line ${at + 1} "${l.t}" went to ${to}\n${was.map(x => x.t).join("\n")}\n---\n${now.map(x => x.t).join("\n")}`);
+  }
+  assert.ok(moved > waits / 2, `${moved} moved, ${waits} wait`);
 });
 // SEEDS=100000 for more of them.
 test("random pushes over functions that read alike: a comment is on its own line, or it waits", () => {
@@ -102,7 +128,7 @@ test("random pushes over functions that read alike: a comment is on its own line
     const mine = [was[at - 1]!]; for (const step of [-1, 1]) for (let i = at - 1 + step; was[i]?.t === mine[0]!.t; i += step) mine.push(was[i]!);
     // Two functions cut into one that reads as the comment's own did: the same name over it, and the same lines down to it.
     const upTo = (f: L[], n: number) => { let i = n - 1; while (i > 0 && !f[i]!.t.startsWith("function")) i--; return f.slice(i, n).map(l => l.t).join("\n"); }, first = to.from ?? to.line;
-    assert.ok(mine.includes(now[first - 1]!) || upTo(was, at).startsWith("function") && upTo(was, at) === upTo(now, first), `seed ${seed}: line ${at} "${was[at - 1]!.t}" went to ${to.line}\n${was.map(l => l.t).join("\n")}\n---\n${now.map(l => l.t).join("\n")}`);
+    assert.ok(mine.includes(now[first - 1]!) || sameSpot(was.map(l => l.t), at, now.map(l => l.t), first) || first === at && was.slice(0, at).every((l, i) => l.t === now[i]!.t) || upTo(was, at).startsWith("function") && upTo(was, at) === upTo(now, first), `seed ${seed}: line ${at} "${was[at - 1]!.t}" went to ${to.line}\n${was.map(l => l.t).join("\n")}\n---\n${now.map(l => l.t).join("\n")}`);
   }
   assert.ok(moved > waits / 2, `${moved} moved, ${waits} wait`);
 });

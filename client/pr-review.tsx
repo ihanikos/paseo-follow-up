@@ -4,7 +4,7 @@ import { useRaiseWhile } from "./raise-over";
 import { Image, Platform, View } from "react-native";
 import { useRoutedRpc as useRpc } from "./fleet";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Pressable, Text } from "./text";
 import { Button, errorText, IconButton, SubmitScope, text, focusRing, type Theme } from "./kit";
 import { inkOn, withAlpha, type Colors } from "./theme";
@@ -60,12 +60,14 @@ export const useWords = (key: string, body: string, thread?: string) => {
 const adding = (k: string) => `pr-review:${k}:adding:`;
 /** The developer let go of the words: what is written there next is another comment. */
 export const forgetAdds = (k: string) => forgetKept(adding(k));
+/** Puts what a computer answered on screen, unless a review waits on another one: that is the PR's review, and stays. */
+const show = (client: QueryClient, k: string, v: ReviewView) => { const home = homeOf(client.getQueryData<ReviewView>(reviewKey(k))); if (!home || home === v.host) client.setQueryData(reviewKey(k), v); };
 /** Asks the computer a comment was first tried on what became of it, and shows its review. Nothing is changed by it (`asking-changes-nothing`). */
 export function useBecame(k: string) {
   const read = usePrRpc(prReviewRpc), client = useQueryClient();
   return async (id: string, body: string) => {
     const v: ReviewView = await read({ key: k, of: { id, body } }, id.split("@")[1] ?? homeOf(client.getQueryData<ReviewView>(reviewKey(k))));
-    client.setQueryData(reviewKey(k), v); return v.became;
+    show(client, k, v); return v.became;
   };
 }
 /** One PR's review: the pending comments and summary (no GitHub read), and one change at a time. `home`: the computer it is on, when that is known. */
@@ -74,24 +76,27 @@ export function useReview(s: Pick<PrSubject, "key" | "repo" | "headSha">, enable
   const queryClient = useQueryClient();
   // One read of the list that misses a computer must not split a review over two.
   const at = () => home ? home(s.key) : homeOf(queryClient.getQueryData<ReviewView>(reviewKey(s.key)));
+  // Nothing waits there any more: the PR's review is where the list says by now.
   // GitHub and GitLab (invariants 384, 410): one store, one review box; the server sends each its forge's way.
   const on = enabled && (forgeOf(s.repo) === "github" || forgeOf(s.repo) === "gitlab");
-  const q = useQuery({ queryKey: reviewKey(s.key), queryFn: () => read({ key: s.key }, at()), enabled: on, staleTime: 30_000 });
+  const q = useQuery({ queryKey: reviewKey(s.key), queryFn: async () => { const h = at(), v = await read({ key: s.key }, h); return h && !home && !homeOf(v) && !v.held ? read({ key: s.key }).catch(() => v) : v; }, enabled: on, staleTime: 30_000 });
   const act = async (a: Omit<ReviewAct, "key">) => {
     // A comment keeps its id until its answer is here: pressed again after one that was lost, it is the same comment.
     const place = a.op === "add" && !a.id ? adding(s.key) + JSON.stringify([a.line, a.reply, a.quote, a.image, a.box]) : null, cache = () => queryClient.getQueryData<ReviewView>(reviewKey(s.key));
     if (place) { a = { ...a, id: readKept(place, "") || newId(cache()) }; writeKept(place, a.id, ""); }
     // Its name says on which computer it was first tried: only that one can say what became of it.
-    const home = a.id?.split("@")[1] ?? at();
+    let home = a.id?.split("@")[1] ?? at(); const now = at();
+    // An Add that never arrived there goes where the review waits now, under a name that is the same at each press.
+    if (a.op === "add" && now && home !== now) { const v: ReviewView = await read({ key: s.key, of: { id: a.id!, body: a.body! } }, home); if (!v.became && !v.comments.some(c => c.id === a.id)) a = { ...a, id: `${a.id!.split("@")[0]}@${home = now}` }; }
     const out = await write({ key: s.key, ...(s.headSha ? { head: s.headSha } : {}), ...a }, home).catch(async e => {
       if (place && errorText(e) === ALREADY) writeKept(place, "", "");
       // No answer, or a no: what is there now is on screen either way, and may be these very words.
-      const v = a.body === undefined ? null : await read({ key: s.key }, home).catch(() => null); if (v) queryClient.setQueryData(reviewKey(s.key), v);
+      const v = a.body === undefined ? null : await read({ key: s.key }, home).catch(() => null); if (v) show(queryClient, s.key, v);
       if (!v?.comments.some(c => c.id === a.id && c.body === a.body)) throw e;
       return { review: v } as Awaited<ReturnType<typeof write>>;
     });
     if (place) writeKept(place, "", "");
-    queryClient.setQueryData(reviewKey(s.key), out.review);
+    show(queryClient, s.key, out.review);
     // The list's Submit review · N and Approve's refusal follow (invariant 385).
     void queryClient.invalidateQueries({ queryKey: PRS_KEY });
     // A sent review takes its PR out of Needs your review at once, and the sidebar's count with it (invariant 384).

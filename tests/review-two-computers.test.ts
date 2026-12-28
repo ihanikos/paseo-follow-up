@@ -119,10 +119,18 @@ test("left words whose Add was answered by nobody, sent since: pressed again the
     await go(); assert.deepEqual(await bodies(w), ["Yes, per client."]); assert.deepEqual(p.fields(), []); p.close(); }
 });
 test("words left from a comment that went out from one computer are added on the one the review is on now", async t => {
-  for (const reply of [false, true]) { forgetKept(); const kiln = await worker(t), harbor = await worker(t); let at = "kiln"; const fleet = both(kiln, harbor, () => false, () => at);
-    const p = await page(t, { fleet: await fleet() }); await p.read(); await p.do(() => p.api.act(reply ? add("First.") : { op: "add", line: on("charge(card);"), head: HEAD, body: "First." })); await p.press("Edit"); await p.type("Second thoughts."); await kiln.r.act({ key: KEY, op: "submit", event: "comment", head: HEAD }, DEVELOPER); await p.read(); p.close();
+  for (const reply of [false, true]) for (const seen of [true, false]) { forgetKept(); const kiln = await worker(t), harbor = await worker(t); let at = "kiln"; const fleet = both(kiln, harbor, () => false, () => at);
+    const p = await page(t, { fleet: await fleet() }); await p.read(); await p.do(() => p.api.act(reply ? add("First.") : { op: "add", line: on("charge(card);"), head: HEAD, body: "First." })); await p.press("Edit"); await p.type("Second thoughts."); await kiln.r.act({ key: KEY, op: "submit", event: "comment", head: HEAD }, DEVELOPER); if (seen) await p.read(); p.close();
     at = "harbor"; await harbor.r.act({ key: KEY, op: "add", id: "agents-own", line: on("d();"), head: HEAD, body: "On harbor." } as never, DEVELOPER);
-    const q = await page(t, { fleet: await fleet() }); await q.press(reply ? "Add reply" : "Add"); assert.deepEqual([await bodies(kiln), await bodies(harbor)], [[], ["On harbor.", "Second thoughts."]]); q.close(); }
+    const q = await page(t, { fleet: await fleet() }), mark = JSON.stringify([reply, seen]); assert.deepEqual(q.api.review.comments.map((c: any) => c.body), ["On harbor."], `the review that waits stays on screen ${mark}`); await q.press(reply ? "Add reply" : "Add"); assert.deepEqual([await bodies(kiln), await bodies(harbor)], [[], ["On harbor.", "Second thoughts."]], mark); q.close(); }
+});
+test("an Add nobody answered on one computer, pressed again once the review waits on another: one review, on that one", async t => {
+  for (const arrived of [false, true]) { forgetKept(); const kiln = await worker(t), harbor = await worker(t); let at = "kiln", cut = false; const a = { op: "add", line: on("charge(card);"), head: HEAD, body: "First." };
+    const net = (w: Worker) => async (c: unknown, i: any) => { if (c === prInboxRpc) return LIST(w === kiln ? "kiln" : "harbor", at); if (cut && w === kiln) { if (arrived && i.op) await answer(w, c, i, HEAD); throw new Error("lost"); } return answer(w, c, i, HEAD); };
+    const f = createPrsFleet([{ hostId: "harbor", rpc: net(harbor) }, { hostId: "kiln", rpc: net(kiln) }] as never, () => "harbor")!; await f.read({} as never); const p = await page(t, { fleet: f });
+    cut = true; await p.do(() => p.api.act(a)); cut = false; if (arrived) await kiln.r.act({ key: KEY, op: "submit", event: "comment", head: HEAD }, DEVELOPER);
+    at = "harbor"; await harbor.r.act({ key: KEY, op: "add", id: "agents-own", line: on("d();"), head: HEAD, body: "On harbor." } as never, DEVELOPER); await p.do(() => f.read({} as never)); await p.read();
+    await p.do(() => p.api.act(a)); assert.deepEqual([await bodies(kiln), await bodies(harbor)], [[], arrived ? ["On harbor."] : ["On harbor.", "First."]], `arrived: ${arrived}`); assert.ok(p.api.review.comments.some((c: any) => c.body === "On harbor."), "and it is on screen"); p.close(); }
 });
 test("kept-words-can-be-seen: on a file or a thread that left the PR, or on a closed one, they are listed to copy and delete, and no letter is held back", async t => {
   for (const how of [{ files: ["src/other.ts"] }, { closed: true }]) for (const shut of [false, true]) { forgetKept(); const mark = JSON.stringify([how, shut]), w = await worker(t); open("charge(card);", `Is this still needed? ${mark}`); if (shut) boxOn(null as never);
@@ -223,5 +231,28 @@ test("random orders with lost answers and reads: no text a page said was kept is
     }
     lossy = false; for (const e of begun) await save(e); for (let i = 0; i < 6 && (await bodies(w)).length; i++) await press(0, { op: "submit", event: "comment", head: HEAD });
     assert.deepEqual(await bodies(w), [], why()); assert.deepEqual([...must].filter(b => !sent().includes(b)), [], why()); assert.equal(new Set(sent()).size, sent().length, why()); ps.forEach(p => p.close());
+  }
+});
+/** The PR's review moves to the other computer whenever nothing waits; answers get lost, pages close with half a change typed. The list and the read after a move always come: nobody can tell of a review on a computer that was never heard. */
+test("random orders while the review moves between two computers: it is never on both, and no text is lost or there twice", async t => {
+  const from = Number(process.env.FROM ?? 0);
+  for (let seed = from; seed < from + Number(process.env.SEEDS ?? 8); seed++) {
+    let z = seed * 4759 + 11; const rnd = (n: number) => { z = (Math.imul(z, 1103515245) + 12345) & 0x7fffffff; return (z >> 8) % n; }; forgetKept();
+    const on2 = { kiln: await worker(t), harbor: await worker(t) }, names = ["kiln", "harbor"] as const, steps: string[] = [], must = new Set<string>(); let at: "kiln" | "harbor" = "kiln", n = 0, lossy = true; const why = () => `seed ${seed}: ${steps.join("; ")}`;
+    const net = (h: "kiln" | "harbor") => async (c: unknown, i: any) => { if (c === prInboxRpc) return LIST(h, at); const k = lossy && c !== prPatchRpc && c !== prLineNowRpc ? rnd(6) : 9; if (k === 0) throw new Error("lost"); const out = await answer(on2[h], c, i, HEAD); if (k === 1) throw new Error("lost"); return out; };
+    const make = async () => { const f = createPrsFleet(names.map(h => ({ hostId: h, rpc: net(h) })) as never, () => "harbor")!; await f.read({} as never); return { f, p: await page(t, { fleet: f }) }; }; let v = await make();
+    const waits = async () => ({ kiln: await bodies(on2.kiln), harbor: await bodies(on2.harbor) }), sent = () => names.flatMap(h => on2[h].g.sent.flatMap(x => x.comments.map(c => c.body)));
+    const check = async () => { const w = await waits(), all = [...w.kiln, ...w.harbor, ...sent()]; assert.ok(!w.kiln.length || !w.harbor.length, `on both, ${why()}`); assert.equal(new Set(all).size, all.length, `twice, ${why()}`); for (const b of must) assert.ok(all.includes(b), `"${b}" is gone, ${why()}`); };
+    for (let j = 0; j < 12; j++) {
+      const k = rnd(7), w = await waits(), free = !w.kiln.length && !w.harbor.length;
+      if (k < 2) { const a = { op: "add", ...(rnd(3) ? { line: on(CODE[rnd(4)]!), head: HEAD } : { reply: "PRRT_kw1" }), body: `w${n++}` }; let ok = false; for (let i = 0; i <= rnd(3) && !ok; i++) { await v.p.do(async () => { await v.p.api.act(a); ok = true; }); if (!ok && rnd(3) === 0) await v.p.read(); } if (ok) must.add(a.body); steps.push(`add ${a.body} ${ok}`); }
+      else if (k === 2 && free) { at = at === "kiln" ? "harbor" : "kiln"; const body = `agent${n++}`; await on2[at].r.act({ key: KEY, op: "add", id: body, line: on("d();"), head: HEAD, body } as never, DEVELOPER); must.add(body); lossy = false; await v.p.do(() => v.f.read({} as never)); await v.p.read(); lossy = true; steps.push(`an agent on ${at}`); }
+      else if (k === 3 && !free) { const h = w.kiln.length ? "kiln" : "harbor"; await on2[h].r.act({ key: KEY, op: "submit", event: "comment", head: HEAD }, DEVELOPER); steps.push(`sent from ${h}`); }
+      else if (k === 4) { v.p.close(); v = await make(); steps.push("opened anew"); }
+      else if (k === 5) { const c = v.p.api.review?.comments.find((x: any) => x.line); if (c && !v.p.fields().length) { writeKept(W.draftKey(KEY, { line: c.line, id: c.id }), { words: `half${n++}`, code: null, line: c.line, was: c.body }, null as never); steps.push(`half a change of ${c.body}`); v.p.close(); v = await make(); } }
+      else await v.p.read();
+      await check();
+    }
+    lossy = false; await v.p.do(() => v.f.read({} as never)); await v.p.read(); await v.p.read(); const w = await waits(), left = [...w.kiln, ...w.harbor]; if (left.length) assert.deepEqual(v.p.api.review.comments.map((c: any) => c.body).sort(), left.sort(), `on screen, ${why()}`); v.p.close();
   }
 });

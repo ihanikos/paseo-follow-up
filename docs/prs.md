@@ -1023,7 +1023,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   verdict asks about them once (`strays`, `kept-words-can-be-seen`). A line further than 3 from a change is
   refused at the press, as GitHub would. After a push the worker says where a comment's lines are (`follow.pr-line-now`, `server/line-moves.ts`,
   `a-place-that-repeats-is-no-proof`): it compares the file on the comment's commit with the file now, each read whole once and kept. The lines go along when nothing down to them changed, or when they
-  and the worded lines right above and below are all still there and stand once in each file; a deleted line only while its file didn't change. The page puts it there if the diff shows its code (`movedLines`); one that can't be placed keeps its old code at
+  are still there between worded lines and stand once in each file, both with all that is unchanged above them and with all that is unchanged below (two functions can end alike, and one be deleted); a deleted line only while its file didn't change. The page puts it there if the diff shows its code (`movedLines`); one that can't be placed keeps its old code at
   the file's top, holds the review back, and goes on another line or away. How many wait shows beside the title, in the file tree and in the
   session's queue; the verdict's box lists them, and the session's end names the PRs that still hold some. A session starts a PR the
   developer reviewed before with "What you wrote last time": who answered, and whether the code changed.

@@ -20,8 +20,10 @@ function keptLines(was: readonly string[], now: readonly string[]): number[] | n
 const times = (file: readonly string[], piece: readonly string[]) => file.filter((_, i) => piece.every((t, k) => file[i + k] === t)).length;
 /**
  * The first line now of the `n` lines that began at line `from`; null when one of them is gone or changed, or it can't be
- * told which they are. Told is: the file is the same down to them; or they and the lines right above and below them that are
- * still there, with words among both, stand once in each file (with nothing above, as at a file's start, three below will do).
+ * told which they are. Told is: the file is the same down to them; or they are still there with worded lines right above and
+ * below, and both they with all that is unchanged above, and they with all that is unchanged below, stand once in each file.
+ * Both, since of two functions that end alike one may be deleted: the end left over then fits either, from below. (With
+ * nothing above, as at a file's start, three lines below will do.)
  */
 export function lineNow(was: readonly string[], now: readonly string[], from: number, n: number): number | null {
   const at = from - 1; if (at < 0 || at + n > was.length) return null;
@@ -29,8 +31,9 @@ export function lineNow(was: readonly string[], now: readonly string[], from: nu
   const kept = keptLines(was, now); if (!kept) return null;
   const to = kept[at]!, on = (i: number) => i >= 0 && i < was.length && to >= 0 && kept[i] === to + i - at;
   for (let i = at; i < at + n; i++) if (!on(i)) return null;
-  let up = 0, down = 0; while (up < AROUND && on(at - up - 1)) up++; while (down < AROUND && on(at + n + down)) down++;
-  const above = was.slice(at - up, at), below = was.slice(at + n, at + n + down), piece = was.slice(at - up, at + n + down);
-  if (!(above.some(says) || !at && down === AROUND) || !(below.some(says) || at + n === was.length && up === AROUND)) return null;
-  return times(was, piece) === 1 && times(now, piece) === 1 ? to + 1 : null;
+  let up = 0, down = 0; while (on(at - up - 1)) up++; while (on(at + n + down)) down++;
+  const above = was.slice(at - up, at), below = was.slice(at + n, at + n + down), end = at + n === was.length;
+  if (!(above.some(says) || !at && down >= AROUND) || !(below.some(says) || end && up >= AROUND)) return null;
+  const once = (from: number, to: number) => times(was, was.slice(from, to)) === 1 && times(now, was.slice(from, to)) === 1;
+  return (!at || once(at - up, at + n)) && (end || once(at, at + n + down)) ? to + 1 : null;
 }
