@@ -454,6 +454,10 @@ export function focusSoon(id: string, tries = 20): void {
 }
 /** Web: the focus came from the keyboard (:focus-visible), so a click never draws the ring. */
 export const keyboardFocus = () => { try { return !!(globalThis as { document?: { activeElement?: { matches?(q: string): boolean } | null } }).document?.activeElement?.matches?.(":focus-visible"); } catch { return true; } };
+/** What a Pressable's style function is told, which React Native's types leave out. */
+export const hovered = (s: unknown) => !!(s as { hovered?: boolean }).hovered;
+export const focused = (s: unknown) => !!(s as { focused?: boolean }).focused;
+
 /** The keyboard focus ring: buttons ring outside (offset 2); list rows ring inside their own bounds (`inset`). */
 export const focusRing = (focused: boolean | undefined, c: Colors, inset = false) => focused && Platform.OS === "web" && keyboardFocus()
   ? ({ outlineWidth: 2, outlineStyle: "solid", outlineColor: withAlpha(c.accent, 0.6), outlineOffset: inset ? -2 : 2 } as object) : {};
