@@ -221,6 +221,8 @@ test("an-old-tool-name-still-works: callable everywhere, listed nowhere, attache
   assert.ok(names(attachableTools({ ...flags, renamed: true })).includes("wait_for_checks"));
   assert.ok(names(availableTools(flags, { role: "main", inbox: true })).includes("wait_for_checks"), "and its call runs");
   assert.ok(names(withOverseer(toolList(false, false, true, true, true), true, true)).includes("tell_me_when"), "the Assistant has it");
+  const line = (name: string) => withOverseer(toolList(false, false, true, true, true), true, true).find(t => t[0] === name)![1];
+  for (const name of ["telegram_send", "slack_send"]) assert.ok(line(name).includes("Their reply comes to you.") && !line(name).includes("the Assistant"), `${name} speaks to the Assistant as "you"`);
   const file = join(await tempDir(t, "native-"), "native-a.json");
   assert.equal(await openedWithOldNames(file), false, "an agent's first session");
   await writeFile(file, JSON.stringify({ instance: "before" })); assert.equal(await openedWithOldNames(file), true);
