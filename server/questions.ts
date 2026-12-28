@@ -17,6 +17,7 @@ import { ASK_LINKS_MAX, askLinksFor, linksStillAsked, type AskLink } from "../sh
 import { checkedText } from "../shared/ask-text";
 import { reopenForQuestion } from "./obligations";
 import { deferralUntil } from "../shared/question-later";
+import { envelopeParts } from "../shared/queue";
 import { parseAnswerMessage, parseAnswersMessage, ARCHIVED_REASON, closeAsk, deferredNow, DISMISS_REASON, isArchivedAsk, reopenAsk, sameDecision, OTHER, QUESTION_ASK_TITLE_MAX, QUESTION_TITLE_MAX, questionTitle, TASK_DONE, currentQuestion, findTaskCover, pointedQuestions, taskCardsFor, turnQuestions, taskNeed, OTHER_LABEL, QUESTION_MODE_RULES, choiceError, findDismissedMatch, findNearMatch, findOpenMatch, isDismissed, isOpen, isOther, nextQuestionId, validChoice, type Question, type QuestionMode } from "../shared/questions";
 
 /** "other" and its label both mean Something else, so an agent recording "Something else" lands on the same answer. */
@@ -449,7 +450,7 @@ export function decisionOf(q: Question): NeedsYouDecision {
  * while they are open. Only the answer message of the card each one follows counts, and only when it names the new card.
  */
 export function newCards(w: Workspace, agentId: string, heard: readonly string[]): Question[] {
-  const told = heard.map(text => ({ text, of: parseAnswersMessage(text)?.answers.map(a => a.id) ?? [parseAnswerMessage(text)?.id] }));
+  const told = heard.flatMap(envelopeParts).map(text => ({ text, of: parseAnswersMessage(text)?.answers.map(a => a.id) ?? [parseAnswerMessage(text)?.id] }));
   return w.questions.filter(q => q.follows && q.askedBy === agentId && isOpen(q) && told.some(t => t.of.includes(q.follows) && new RegExp(`\\b${q.id}\\b`).test(t.text)));
 }
 

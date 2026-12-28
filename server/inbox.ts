@@ -11,7 +11,7 @@ import { WriteBehind } from "./write-behind";
 import { stableMessageId, withDeadline } from "./delivery";
 import type { MessageQueue, Resolution } from "./message-queue";
 import { wordsOrImages, type ImageRef } from "../shared/images";
-import { deliveryOf, type QueueItem, type QueueItemInput } from "../shared/queue";
+import { deliveryOf, envelopeParts, type QueueItem, type QueueItemInput } from "../shared/queue";
 import { BackgroundAgents } from "./background-agents";
 import { deepFreeze } from "./store";
 import { copyOnAccess, detach, peek, type Changes } from "./cow";
@@ -386,6 +386,8 @@ const DAY = 24 * 3_600_000;
 const LIST_FRESH_MS = 3_000;
 /** The longest one directory call (list agents, clear the unread dot) may stay in flight. */
 const DIRECTORY_MS = 20_000;
+/** How many answer messages are kept per agent until a turn of its ends by itself. */
+const ANSWERS_HEARD_MAX = 20;
 /** What a turn asks, from its needs_you record. */
 const asIts = (r: NeedsYouRecord | null): Pick<TurnSources, "agent" | "askedAt" | "questionIds"> => ({ agent: r?.call ?? null, ...(r ? { askedAt: new Date(r.at).toISOString(), questionIds: r.questionIds ?? [] } : {}) });
 const stub = (a: InboxAgent): AgentInfo => ({ id: a.id, workspaceId: a.workspaceId, parentAgentId: a.parentAgentId ?? null, title: null, status: "", archivedAt: null, updatedAt: null, lastUserMessageAt: null, requiresAttention: false, attentionReason: null });
@@ -510,6 +512,15 @@ export class Inbox {
   /** The current turn per agent, from turn starts, so a needs_you call is matched to the turn it was made in. */
   /** Each running root turn: its id, when it started, and `asked`: the developer's own message started it (invariant 281). */
   private turns = new Map<string, { turnId: string | null; at: number; asked?: boolean }>();
+  /**
+   * a-new-card-is-in-the-chat: what Follow-up told each agent of the developer's answers since its last turn that ended by
+   * itself. A turn's items start at its last message, so one that arrived before that isn't among them.
+   */
+  private answersHeard = new Map<string, string[]>();
+  private hears(agentId: string, items: readonly unknown[]): void {
+    const told = items.flatMap(i => { const m = i as { type?: string; text?: unknown } | null; return m?.type === "user_message" && typeof m.text === "string" && envelopeParts(m.text).some(p => p.startsWith("Follow-up answer ")) ? [m.text] : []; });
+    if (told.length) this.answersHeard.set(agentId, [...new Set([...this.answersHeard.get(agentId) ?? [], ...told])].slice(-ANSWERS_HEARD_MAX));
+  }
   private async previousBriefAt(agentId: string): Promise<number | null> {
     const at = (await this.store.snapshot()).entries[agentId]?.brief?.at;
     const ms = at ? Date.parse(at) : NaN;
@@ -537,8 +548,8 @@ export class Inbox {
    * a-new-card-is-in-the-chat: a turn that heard of a card the worker made has it as its ask, also when it said that
    * nothing is needed. One that asks something itself keeps that, and its card shows every open item anyway.
    */
-  private async withNewCards(agentId: string, stated: TurnSources, items: readonly unknown[], since: number | null, until: number, turnId: string | null): Promise<TurnSources> {
-    const done = stated.agent?.kind === "done", heard = items.flatMap(i => { const m = i as { type?: string; text?: unknown }; return m?.type === "user_message" && typeof m.text === "string" ? [m.text] : []; });
+  private async withNewCards(agentId: string, stated: TurnSources, heard: readonly string[], since: number | null, until: number, turnId: string | null): Promise<TurnSources> {
+    const done = stated.agent?.kind === "done";
     if (!heard.length || stated.agent && !done) return stated;
     const asks = await this.o.briefs?.turnQuestions?.(agentId, done || since === null ? Infinity : since, until, turnId, heard).catch(() => null);
     return asks ? { ...stated, ...asIts(asks) } : stated;
@@ -617,6 +628,7 @@ export class Inbox {
     const at = this.now();
     this.turns.set(agent.id, { turnId: turnId ?? null, at });
     const items = await (this.o.directory.turnStart?.(agent.id) ?? this.o.directory.tail(agent.id, 20)).catch(() => []);
+    this.hears(agent.id, items);
     const prompt = turnPrompt(items);
     const sender = prompt.from ?? await classify(prompt.message, agent.id, at, this.o.sources);
     // The messages of the turn before (a stopped one is read only now) come first: one may be that turn's own prompt.
@@ -653,8 +665,10 @@ export class Inbox {
    * `started`: the turn's own prompt, added after the turn start was read and counted; it corrects that count.
    */
   private async countJoined(agentId: string, now: number): Promise<void> {
+    const joined = this.o.directory.joined?.(agentId) ?? [];
+    this.hears(agentId, joined.map(j => j.item));
     if (!this.o.load) return;
-    for (const { item, at, started } of this.o.directory.joined?.(agentId) ?? []) {
+    for (const { item, at, started } of joined) {
       const { message, from, by } = turnPrompt([item]);
       if (started && this.o.load.startedBy(agentId, from ?? await classify(message, agentId, at ?? now, this.o.sources), by)) continue;
       const text = message ? messageSender(message.text) : null;
@@ -707,7 +721,10 @@ export class Inbox {
       if (compactionOnly(items)) return;
       // One that failed to, while a full conversation is compacted: whoever runs it says what came of it, on the card.
       if (compactionFailed(items) && (await this.store.snapshot()).entries[root.rootId]?.compacting) return;
-      stated = await this.withNewCards(agent.id, stated, items, since, endedAt, turnId);
+      this.hears(agent.id, items);
+      const heard = this.answersHeard.get(agent.id) ?? [];
+      this.answersHeard.delete(agent.id);
+      stated = await this.withNewCards(agent.id, stated, heard, since, endedAt, turnId);
       // Never Follow-up's own bookkeeping continuation's reply (finishedReply).
       const saved = /^[\w-]+$/.test(agent.id) ? await readFile(join(this.hookState, `bookkeeping-${agent.id}.json`), "utf8").then(t => JSON.parse(t), () => null) : null;
       const reply = { text: finishedReply(items, saved, turnAt) };
