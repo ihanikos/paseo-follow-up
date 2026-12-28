@@ -94,7 +94,9 @@ test("on the PR's own page more is typed while Discard review is on its way: onl
   for (const more of [true, false]) {
     forgetKept(); const w = await worker(t); await w.act({ op: "summary", summary: THEIRS }); let free!: () => void; const slow = new Promise<void>(done => { free = done; });
     let p = await prPage(t, w, a => a.op === "discard" ? slow.then(() => w.r.act(a, DEVELOPER)) : w.r.act(a, DEVELOPER)); await p.type(`${THEIRS} Per key.`); await p.press(/^Discard review/); await p.press(/^Discard 0/);
-    if (more) await p.type(MINE); free(); await p.until("discarded", async () => await w.words() === "" && !p.button(/^Discard 0/)); await p.close(); p = await prPage(t, w); assert.equal(p.words(), more ? MINE : ""); await p.close();
+    if (more) await p.type(MINE); free(); await p.until("discarded", async () => await w.words() === "" && !p.button(/^Discard 0/)); await p.close(); p = await prPage(t, w); assert.equal(p.words(), more ? MINE : "");
+    // They were typed over what is discarded by now: that never holds them back.
+    if (more) { await p.press(); await p.until("sent", () => w.g.sent.length); assert.equal(w.g.sent[0]!.body, MINE); } await p.close();
   }
 });
 test("on the PR's own page the app is killed before the field is left: the words are there again", async t => {
