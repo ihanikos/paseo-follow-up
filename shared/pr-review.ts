@@ -45,16 +45,14 @@ export const imageRefSchema = lazySchema(() => z.object({ index: z.number().int(
 export type ImageRef = z.infer<typeof imageRefSchema>;
 /** Lines of code one comment keeps as they read when it was written. */
 export const CODE_KEPT = 100;
-/** Lines above, and lines below, it keeps too. */
-export const AROUND_KEPT = 3;
 const lineNumber = lazySchema(() => z.number().int().min(1).max(10_000_000));
 /**
  * The lines of a file's diff a comment is on, as GitHub counts them: `side` new is the code after the change, old the
  * code before it. `code` is what they said, for when they are gone; `head` the commit whose diff they are in.
  */
 const linePlace = () => ({ path: z.string().min(1).max(1000), side: z.enum(["old", "new"]), line: lineNumber, /** The first line, of several. */ from: lineNumber.optional() });
-/** Its code, and a few lines above and below it: which of several like it is meant, once the diff is another. */
-const lineCode = () => ({ code: z.array(z.string().max(2000)).max(CODE_KEPT).default([]), around: z.tuple([z.array(z.string().max(2000)).max(AROUND_KEPT), z.array(z.string().max(2000)).max(AROUND_KEPT)]).optional() });
+/** Its code: for when it is gone. */
+const lineCode = () => ({ code: z.array(z.string().max(2000)).max(CODE_KEPT).default([]) });
 export const codeLineSchema = lazySchema(() => z.object({ ...linePlace(), ...lineCode(), head: z.string().min(1).max(200) }));
 export type CodeLine = z.infer<typeof codeLineSchema>;
 /** One pending comment: on quoted text (`quote`), on an image (`image`), on lines of code (`line`) or an answer in a thread (`reply`, its id): one of them. */
@@ -133,6 +131,8 @@ export const reviewViewSchema = lazySchema(() => z.object({
   /** This worker holds a review for Undo and takes back the one an Undo names. Absent: an older Follow-up, whose PRs a review session only shows. */
   undoById: z.boolean().optional(),
   /** This worker takes comments on lines of code and answers in threads. Absent: an older Follow-up. */ onCode: z.boolean().optional(),
+  /** The comment asked about isn't among `comments`: it was sent or deleted, with the words asked about (`same`) or others (`other`). Absent: it is, or this computer doesn't know it. */
+  became: z.enum(["same", "other"]).optional(),
 }));
 /** `host`: the computer that answered, put there by the page (client/prs-fleet.tsx). */
 export type ReviewView = z.infer<typeof reviewViewSchema> & { host?: string };

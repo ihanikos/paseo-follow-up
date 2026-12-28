@@ -1015,13 +1015,15 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   the developer's own comments too, where Enter edits. The box stands under the lines (a sheet on a phone, after a long press, where + and −
   take a line more or less). Suggest a change (⌘G, Ctrl G) fills the lines in to edit and is sent as GitHub's own suggestion. Each
   comment waits in the worker with the rest of the review and says so; replies in the code wait too, but on the developer's own PR
-  they go at once, as in Conversation. Esc puts the box away with its words, Cancel forgets them.
+  they go at once, as in Conversation. After a Save whose answer was lost the page asks what became of the comment, which only reads (`asking-changes-nothing`):
+  words that aren't the saved ones stay an unsaved change in their box, and the verdict stops there. Esc puts the box away with its words, Cancel forgets them.
   Words put away go along with their code after a push, two texts that come to the same lines stay apart, and a verdict asks about them first.
   A comment sent or deleted elsewhere while it is changed here leaves those words as a new one on the same lines, a reply's in its thread.
   Words whose file or thread left the PR, or whose PR was closed, are listed over the files to copy or delete; letters are keys again there, and a
   verdict asks about them once (`strays`, `kept-words-can-be-seen`). A line further than 3 from a change is
-  refused at the press, as GitHub would. After a push comments go along with their lines when worded lines right above and right below are still there, or nothing kept around them changed and the numbers
-  are the same, and that piece stands only once in the diff (`movedLines`, `a-place-that-repeats-is-no-proof`); one that can't be placed keeps its old code at
+  refused at the press, as GitHub would. After a push the worker says where a comment's lines are (`follow.pr-line-now`, `server/line-moves.ts`,
+  `a-place-that-repeats-is-no-proof`): it compares the file on the comment's commit with the file now, each read whole once and kept. The lines go along when nothing down to them changed, or when they
+  and the worded lines right above and below are all still there and stand once in each file; a deleted line only while its file didn't change. The page puts it there if the diff shows its code (`movedLines`); one that can't be placed keeps its old code at
   the file's top, holds the review back, and goes on another line or away. How many wait shows beside the title, in the file tree and in the
   session's queue; the verdict's box lists them, and the session's end names the PRs that still hold some. A session starts a PR the
   developer reviewed before with "What you wrote last time": who answered, and whether the code changed.

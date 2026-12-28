@@ -9,9 +9,10 @@ import { NOW, pr } from "./support/inbox-pr";
 import { BODY, HEAD, KEY, NEXT, hub } from "./support/review-hub";
 import { tempDir, trackPersistence } from "./support/store-temp-dir";
 import { until } from "./support/until";
+import { lineNow } from "../server/line-moves";
 import { PrReviews } from "../server/pr-review";
 import { DEVELOPER } from "../shared/actor";
-import { prInboxRpc, prPatchRpc, prReviewActRpc, prReviewRpc } from "../shared/contracts";
+import { prInboxRpc, prLineNowRpc, prPatchRpc, prReviewActRpc, prReviewRpc } from "../shared/contracts";
 
 const host = await import("./support/native/plugin-client.mjs" as string) as any;
 const { useLineNotes, WaitingReply } = await import("../client/line-notes"); const { undoable, useReview } = await import("../client/pr-review"); const { toastsNow: toasts, dismissToast } = await import("../client/toast-store");
@@ -20,11 +21,12 @@ const { createPrsFleet, PrsFleetRouter } = await import("../client/prs-fleet"); 
 /** Until no worker is answering, and what its answers start has run. */
 let busy = 0; const rest = async () => { await act(async () => { let calm = 0; await until(() => (calm = busy ? 0 : calm + 1) > 2, "the workers' answers"); }); };
 const PATCH: Record<string, string> = { [HEAD]: "@@ -0,0 +1,4 @@\n+a();\n+b();\n+charge(card);\n+d();", [NEXT]: "@@ -0,0 +1,6 @@\n+new1();\n+new2();\n+a();\n+b();\n+charge(card);\n+d();" };
+const FILE = (head: string) => PATCH[head]!.split("\n").slice(1).map(l => l.slice(1));
 async function worker(t: TestContext) { const { g, api } = hub(), dir = await tempDir(t, "two-computers-"); const make = () => trackPersistence(dir, new PrReviews({ dir, graphql: api.graphql, kept: () => ({ body: BODY, pending: null }) })); const w = { g, r: make(), again: async () => { await w.r.flush(); w.r = make(); } }; return w; }
 type Worker = Awaited<ReturnType<typeof worker>>;
 const answer = async (w: Worker, c: unknown, i: any, head: string) => { busy++; try { return await said(w, c, i, head); } finally { busy--; } };
-const said = async (w: Worker, c: unknown, i: any, head: string) => c === prReviewRpc ? w.r.view(KEY) : c === prReviewActRpc ? w.r.act(i, DEVELOPER) : c === prPatchRpc ? { key: KEY, path: i.path, patch: PATCH[head]!, why: null, head } : {};
-const BY = { [prReviewRpc.name]: prReviewRpc, [prReviewActRpc.name]: prReviewActRpc, [prPatchRpc.name]: prPatchRpc } as Record<string, unknown>;
+const said = async (w: Worker, c: unknown, i: any, head: string) => c === prReviewRpc ? w.r.ask(KEY, i.of) : c === prReviewActRpc ? w.r.act(i, DEVELOPER) : c === prPatchRpc ? { key: KEY, path: i.path, patch: PATCH[head]!, why: null, head } : c === prLineNowRpc ? { first: lineNow(FILE(i.was), FILE(i.now), i.from, i.line - i.from + 1) } : {};
+const BY = { [prReviewRpc.name]: prReviewRpc, [prReviewActRpc.name]: prReviewActRpc, [prPatchRpc.name]: prPatchRpc, [prLineNowRpc.name]: prLineNowRpc } as Record<string, unknown>;
 /** `lose`: the worker does it, and the page never hears. `cut`: nor does it hear the read that comes after. */
 const over = (w: Worker, head: () => string, lose: (i: any) => boolean = () => false, cut = false) => { let off = false; return async (name: string, i: any) => { if (off && name === prReviewRpc.name) { off = false; throw new Error("The connection was lost."); } const out = await answer(w, BY[name], i, head()); if (i.op && lose(i)) { off = cut; throw new Error("The connection was lost."); } return out; }; };
 async function page(t: TestContext, o: { rpc?: (name: string, i: any) => unknown; fleet?: any; files?: string[]; threads?: string[]; /** Closed or merged. */ closed?: boolean }) {
@@ -44,7 +46,7 @@ async function page(t: TestContext, o: { rpc?: (name: string, i: any) => unknown
   return p;
 }
 const CODE = ["a();", "b();", "charge(card);", "d();"], lineAt = (code: string, head: string) => CODE.indexOf(code) + (head === HEAD ? 1 : 3);
-const on = (code: string, head = HEAD) => { const i = CODE.indexOf(code); return { path: "src/limiter.ts", side: "new" as const, line: lineAt(code, head), code: [code], around: [CODE.slice(0, i).reverse(), CODE.slice(i + 1)] as [string[], string[]] }; };
+const on = (code: string, head = HEAD) => ({ path: "src/limiter.ts", side: "new" as const, line: lineAt(code, head), code: [code] });
 const bodies = async (w: Worker) => (await w.r.view(KEY)).comments.map(c => c.body), boxOn = (b: object) => writeKept(`pr-review:${KEY}:line-box`, b, null as never);
 const open = (code: string, words: string) => { const b = { line: { ...on(code), head: HEAD } }; boxOn(b); writeKept(W.draftKey(KEY, b), { words, code: null, line: b.line }, null as never); };
 
@@ -75,7 +77,7 @@ test("words put away before a newer version of that comment was saved never go o
 test("a change made from words that are others by now is refused, and both are in view", async t => {
   for (const reply of [false, true]) { forgetKept(); const w = await worker(t), p = await page(t, { rpc: over(w, () => HEAD) }); await p.do(() => p.api.act(reply ? add("Why here?") : { op: "add", line: on("charge(card);"), head: HEAD, body: "Why here?" }));
     await p.press("Edit"); await p.type("Why here, and not later?"); const [c] = p.api.review.comments; await w.r.act({ key: KEY, op: "edit", id: c.id, body: "From the laptop." }, DEVELOPER); await p.press("Save");
-    assert.match(toasts().at(-1)!.message, /changed meanwhile.*From the laptop/); assert.deepEqual(await bodies(w), ["From the laptop."]); assert.deepEqual(p.fields(), ["Why here, and not later?"]); assert.ok(p.texts().includes("From the laptop."));
+    assert.match(toasts().at(-1)!.message, /changed meanwhile/); assert.deepEqual(await bodies(w), ["From the laptop."]); assert.deepEqual(p.fields(), ["Why here, and not later?"]); assert.ok(p.texts().includes("From the laptop."));
     await p.press(reply ? "Add reply" : "Add"); assert.deepEqual(await bodies(w), ["From the laptop.", "Why here, and not later?"]); assert.deepEqual(p.fields(), []); p.close(); }
 });
 test("the answer to Save is lost and the review was sent with those words: they are never offered as a new comment", async t => {
@@ -91,9 +93,36 @@ test("another computer answers after a reload: a change is never made a new comm
     // One written by an agent has no computer in its name.
     if (known) await p.do(() => p.api.act(a)); else { await kiln.r.act({ key: KEY, id: "agents-own", ...a } as never, DEVELOPER); await p.read(); }
     await p.press("Edit"); await p.type("Why here, and not later?"); p.close();
-    heard = false; const f2 = createPrsFleet([copy("harbor"), copy("kiln")] as never, () => "harbor")!; await f2.read({} as never); const q = await page(t, { fleet: f2 }); assert.deepEqual(q.fields(), known ? [] : ["Why here, and not later?"], "in view until the one that knows says so");
+    heard = false; const f2 = createPrsFleet([copy("harbor"), copy("kiln")] as never, () => "harbor")!; await f2.read({} as never); const q = await page(t, { fleet: f2 }); assert.deepEqual(q.fields(), ["Why here, and not later?"], "nobody pressed Save, so it is still being written");
     if (!known) { await q.press("Save"); assert.match(toasts().at(-1)!.message, /on this computer/); }
-    assert.deepEqual(await bodies(harbor), []); assert.deepEqual(await bodies(kiln), [known ? "Why here, and not later?" : "Why here?"]); q.close(); }
+    assert.deepEqual(await bodies(harbor), []); assert.deepEqual(await bodies(kiln), ["Why here?"]); q.close(); }
+});
+const LIST = (h: string, at = "kiln") => ({ prs: [{ ...pr({ number: 4417 }), repo: "acme/app", ...(h === at ? { workspace: "ws-k" } : {}) }], logins: ["kai-dev"], seen: {}, sections: { custom: [], prefs: {} }, customKeys: {}, at: 1, error: null, waitUntil: null, outcomes: {}, boot: h });
+/** Two computers; `off()`: the list misses kiln. `at()`: where the PR's review is by the list. */
+const both = (kiln: Worker, harbor: Worker, off: () => boolean, at = () => "kiln") => async () => { const copy = (h: string) => ({ hostId: h, rpc: (async (c: unknown, i: any) => { if (c === prInboxRpc) { if (h === "kiln" && off()) throw new Error("lost"); return LIST(h, at()); } return answer(h === "kiln" ? kiln : harbor, c, i, HEAD); }) as never });
+  const f = createPrsFleet([copy("harbor"), copy("kiln")] as never, () => "harbor")!; await f.read({} as never); return f; };
+test("asking-changes-nothing: half a change is typed, not saved, and the page loads while the list misses its computer; the comment stays as it was, and the verdict asks", async t => {
+  for (const reply of [false, true]) for (const shut of [false, true]) { forgetKept(); const mark = JSON.stringify([reply, shut]), kiln = await worker(t), harbor = await worker(t); let off = false; const fleet = both(kiln, harbor, () => off), said = "This leaks the lock when charge throws.";
+    const p = await page(t, { fleet: await fleet() }); await p.read(); await p.do(() => p.api.act(reply ? add(said) : { op: "add", line: on("charge(card);"), head: HEAD, body: said })); await p.press("Edit"); await p.type(`Actually I am not su ${mark}`); if (shut) { if (reply) writeKept(W.editing(p.api.review.comments[0].id), false, false); else boxOn(null as never); } p.close();
+    off = true; const q = await page(t, { fleet: await fleet() }); assert.deepEqual(await bodies(kiln), [said], mark); q.close();
+    off = false; const r = await page(t, { fleet: await fleet() }); assert.deepEqual(await bodies(kiln), [said], mark); assert.deepEqual(await bodies(harbor), []); let asks = false; await r.do(() => { asks = W.unadded(KEY, r.api.review.comments, ((k: string) => k) as never); }); if (!reply || !shut) assert.ok(asks, `the verdict goes to them first ${mark}`); r.close(); }
+});
+test("the question what became of a comment isn't answered: the next Save finds out, and then its words can be added", async t => {
+  for (const reply of [false, true]) { forgetKept(); const w = await worker(t); let cut = false; const net = over(w, () => HEAD), p = await page(t, { rpc: async (n, i) => { if (cut && i.of) throw new Error("The connection was lost."); return net(n, i); } });
+    await p.do(() => p.api.act(reply ? add("Why here?") : { op: "add", line: on("charge(card);"), head: HEAD, body: "Why here?" })); await p.press("Edit"); await p.type("Why here, and not later?"); await w.r.act({ key: KEY, op: "submit", event: "comment", head: HEAD }, DEVELOPER); cut = true; await p.read(); assert.deepEqual(p.fields(), ["Why here, and not later?"]);
+    await p.press("Save"); assert.deepEqual(p.fields(), ["Why here, and not later?"]); await p.press(reply ? "Add reply" : "Add"); assert.deepEqual(await bodies(w), ["Why here, and not later?"]); assert.deepEqual(p.fields(), []); p.close(); }
+});
+test("left words whose Add was answered by nobody, sent since: pressed again they say so, and once more they are added", async t => {
+  for (const reply of [false, true]) { forgetKept(); const w = await worker(t); let lose = false; const p = await page(t, { rpc: over(w, () => HEAD, i => lose && i.op === "add", true) });
+    await p.do(() => p.api.act(reply ? add("Yes.") : { op: "add", line: on("charge(card);"), head: HEAD, body: "Yes." })); await p.press("Edit"); await p.type("Yes, per client."); await w.r.act({ key: KEY, op: "remove", id: p.api.review.comments[0].id }, DEVELOPER); await p.read(); const go = () => p.press(reply ? "Add reply" : "Add");
+    lose = true; await go(); lose = false; await w.r.act({ key: KEY, op: "submit", event: "comment", head: HEAD }, DEVELOPER); await p.read(); await go(); assert.match(toasts().at(-1)!.message, /Press again/); assert.deepEqual(await bodies(w), []);
+    await go(); assert.deepEqual(await bodies(w), ["Yes, per client."]); assert.deepEqual(p.fields(), []); p.close(); }
+});
+test("words left from a comment that went out from one computer are added on the one the review is on now", async t => {
+  for (const reply of [false, true]) { forgetKept(); const kiln = await worker(t), harbor = await worker(t); let at = "kiln"; const fleet = both(kiln, harbor, () => false, () => at);
+    const p = await page(t, { fleet: await fleet() }); await p.read(); await p.do(() => p.api.act(reply ? add("First.") : { op: "add", line: on("charge(card);"), head: HEAD, body: "First." })); await p.press("Edit"); await p.type("Second thoughts."); await kiln.r.act({ key: KEY, op: "submit", event: "comment", head: HEAD }, DEVELOPER); await p.read(); p.close();
+    at = "harbor"; await harbor.r.act({ key: KEY, op: "add", id: "agents-own", line: on("d();"), head: HEAD, body: "On harbor." } as never, DEVELOPER);
+    const q = await page(t, { fleet: await fleet() }); await q.press(reply ? "Add reply" : "Add"); assert.deepEqual([await bodies(kiln), await bodies(harbor)], [[], ["On harbor.", "Second thoughts."]]); q.close(); }
 });
 test("kept-words-can-be-seen: on a file or a thread that left the PR, or on a closed one, they are listed to copy and delete, and no letter is held back", async t => {
   for (const how of [{ files: ["src/other.ts"] }, { closed: true }]) for (const shut of [false, true]) { forgetKept(); const mark = JSON.stringify([how, shut]), w = await worker(t); open("charge(card);", `Is this still needed? ${mark}`); if (shut) boxOn(null as never);
@@ -159,7 +188,7 @@ test("random orders on two computers, one of them at times a push behind and ans
 });
 /**
  * What a developer does while answers get lost: the same words again or other ones in that place, a change begun earlier
- * and saved later, a send from the other computer or from github.com, a new start of the worker. After each step every text
+ * and saved later, half a change nobody saves, a send from the other computer or from github.com, a new start of the worker. After each step every text
  * a page said was kept is there or went out, unless this very step changed or deleted it; and none ever goes out twice.
  */
 test("random orders with lost answers and reads: no text a page said was kept is replaced, dropped or sent twice", async t => {
@@ -177,13 +206,19 @@ test("random orders with lost answers and reads: no text a page said was kept is
     const add = async (i: number, body: string, at: object, times: number) => { const said = await press(i, { op: "add", ...at, body }, times); steps.push(`${i} add ${body} ${said.slice(0, 20)}`); if (said === "ok") { assert.ok(await there(body), `said to be added, ${why()}`); must.add(body); } await check(); };
     const save = async (e: typeof begun[number]) => { const said = await press(e.i, { op: "edit", id: e.id, body: e.body, was: e.was }, 1 + rnd(4)); steps.push(`${e.i} save ${e.was}>${e.body} ${said.slice(0, 20)}`); if (said === "ok") { assert.ok(await there(e.body), `said to be saved, ${why()}`); must.add(e.body); } await check(e.was, e.body); };
     for (let j = 0; j < 14; j++) {
-      const i = rnd(2), k = rnd(9), seen = (ps[i]!.api.review?.comments ?? []) as { id: string; body: string }[], c = seen[rnd(seen.length || 1)];
+      const i = rnd(2), k = rnd(10), seen = (ps[i]!.api.review?.comments ?? []) as { id: string; body: string }[], c = seen[rnd(seen.length || 1)];
       if (k < 3) { const at = places[rnd(places.length)]!; await add(i, `w${n++}`, at, 1 + rnd(3)); if (rnd(2)) await add(i, `w${n++}`, at, 1 + rnd(3)); }
       else if (k === 3 && c) begun.push({ i, id: c.id, was: c.body, body: `w${n++}` });
       else if (k === 4 && begun.length) await save(begun.splice(rnd(begun.length), 1)[0]!);
       else if (k === 5 && c) { const said = await press(i, { op: "remove", id: c.id }); steps.push(`${i} remove ${c.body} ${said.slice(0, 20)}`); const now = (await w.r.view(KEY)).comments; assert.ok(!now.some(x => x.id === c.id), why()); for (const b of [...must]) if (!await there(b)) must.delete(b); }
       else if (k === 6) { w.g.on = () => rnd(4) === 0 ? "lost" : undefined; steps.push(`${i} submit ${(await press(i, { op: "submit", event: "comment", head: HEAD })).slice(0, 30)}`); w.g.on = () => undefined; await check(); }
       else if (k === 7) { await w.again(); const p = w.g.pending; if (p) { w.g.sent.push({ id: p.id, event: "COMMENT", body: "", comments: p.comments, commit: HEAD }); w.g.pending = null; } steps.push(`restart${p ? ", sent on github.com" : ""}`); assert.equal(new Set(sent()).size, sent().length, why()); }
+      // Half a change is typed and a page is opened anew: whatever is asked and however it is answered, nothing in the review or on GitHub changes.
+      else if (k === 8 && (c as any)?.line) {
+        const b = { line: (c as any).line, id: c!.id }, half = `half${n++}`, was = [await bodies(w), sent()]; writeKept(W.draftKey(KEY, b), { words: half, code: null, line: b.line, was: c!.body }, null as never); if (rnd(2)) boxOn(b);
+        steps.push(`half a change of ${c!.body}`); const q = await page(t, { rpc }); await q.read(); assert.deepEqual([await bodies(w), sent()], was, why()); assert.ok([...keptKeys(`pr-review:${KEY}:line:`), ...keptKeys(`pr-review:${KEY}:edit-line:`)].some(x => (readKept(x, null) as any)?.words === half), `the words typed are gone, ${why()}`);
+        q.close(); boxOn(null as never); for (const x of [...keptKeys(`pr-review:${KEY}:line:`), ...keptKeys(`pr-review:${KEY}:edit-line:`)]) writeKept(x, null as never, null as never); await ps[i]!.read();
+      }
       else await ps[i]!.read();
     }
     lossy = false; for (const e of begun) await save(e); for (let i = 0; i < 6 && (await bodies(w)).length; i++) await press(0, { op: "submit", event: "comment", head: HEAD });

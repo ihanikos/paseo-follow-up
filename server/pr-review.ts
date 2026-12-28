@@ -108,7 +108,7 @@ const wordsHash = (body: string) => createHash("sha256").update(body.replace(/\r
 const ARRIVED = "Your review is on GitHub: it arrived on the first try. What you wrote since is still here.";
 const TOO_MANY = "Your unsent review on GitHub has too many comments to read them all, so it isn't clear which of yours are there. Send or discard that one on GitHub first.";
 /** An edit made from words that aren't there any more: both stay, and the developer picks. */
-const OTHERS = (now: string) => `That comment was changed meanwhile. It says now: "${short(now)}"`;
+const OTHERS = "That comment was changed meanwhile, so yours wasn't saved over it.";
 /** This computer never had it, or it is long gone: nobody here can say what became of it. */
 const NOT_HERE = "That comment isn't in the review on this computer.";
 const CANT_TELL = "There is a newer review of yours on this PR, so it isn't clear whether this one arrived. Look there before you send it again.";
@@ -176,6 +176,13 @@ export class PrReviews {
     const view = reviewView(key, d, description ?? kept?.body ?? null, pending ? this.theirs({ pending }, d) : await this.labDrafts(key, d));
     const held = await this.held.view(key);
     return { ...view, undoById: true, ...(isGithubRepo(parsePrKey(key)?.repo ?? "") ? { onCode: true } : {}), ...(!kept && isGithubRepo(parsePrKey(key)?.repo ?? "") ? { unread: true } : {}), ...(held ? { held } : {}) };
+  }
+  /** The review, and what became of one comment that isn't in it any more. It changes nothing (`asking-changes-nothing`). */
+  async ask(key: string, of?: { id: string; body: string }): Promise<ReviewView> {
+    if (!of) return this.view(key);
+    await this.turns.get(key)?.catch(() => undefined);
+    const v = await this.view(key), was = v.comments.some(c => c.id === of.id) ? null : await this.held.goneWords(of.id);
+    return was === null ? v : { ...v, became: was === wordsHash(of.body) ? "same" : "other" };
   }
   /**
    * On a GitLab host before 19.7, publishing sends every draft the developer has on the merge request, so the review box
@@ -412,7 +419,7 @@ export class PrReviews {
       const c = had(a.id ?? ""), was = c ? wordsHash(c.body) : await this.held.goneWords(a.id ?? "");
       if (!c && was === words) return { review: await this.view(a.key) };
       if (!c) throw new Error(was === null ? NOT_HERE : GONE);
-      if (a.was !== undefined && was !== words && was !== wordsHash(a.was)) throw new Error(OTHERS(c.body));
+      if (a.was !== undefined && was !== words && was !== wordsHash(a.was)) throw new Error(OTHERS);
     }
     const local = this.localRefusal(a, d) ?? await this.heldRefusal(a);
     if (local) throw new Error(local);

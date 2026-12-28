@@ -60,6 +60,14 @@ export const useWords = (key: string, body: string, thread?: string) => {
 const adding = (k: string) => `pr-review:${k}:adding:`;
 /** The developer let go of the words: what is written there next is another comment. */
 export const forgetAdds = (k: string) => forgetKept(adding(k));
+/** Asks the computer a comment was first tried on what became of it, and shows its review. Nothing is changed by it (`asking-changes-nothing`). */
+export function useBecame(k: string) {
+  const read = usePrRpc(prReviewRpc), client = useQueryClient();
+  return async (id: string, body: string) => {
+    const v: ReviewView = await read({ key: k, of: { id, body } }, id.split("@")[1] ?? homeOf(client.getQueryData<ReviewView>(reviewKey(k))));
+    client.setQueryData(reviewKey(k), v); return v.became;
+  };
+}
 /** One PR's review: the pending comments and summary (no GitHub read), and one change at a time. `home`: the computer it is on, when that is known. */
 export function useReview(s: Pick<PrSubject, "key" | "repo" | "headSha">, enabled = true, home?: (key: string) => string | undefined) {
   const read = usePrRpc(prReviewRpc); const write = usePrRpc(prReviewActRpc);

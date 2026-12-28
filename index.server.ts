@@ -3116,9 +3116,10 @@ export default function contribute(host: PluginServerContext) {
   handle(rpc.prInboxRpc, async ({ fresh, wait, settle }) => { await requireReady(); return (await prInbox()).read({ fresh, wait, settle }); });
   handle(rpc.prInboxBadgeRpc, async () => { await requireReady(); return (await prInbox()).badge(); });
   handle(rpc.prDetailRpc, async ({ key, after, filesAfter, head }) => { await requireReady(); const p = await prInbox(); return after ? { key, body: "", ...await p.threadsPage(key, after) } : filesAfter ? { key, body: "", images: {}, ...await p.filesPage(key, filesAfter) } : { ...await p.detail(key, { head }), review: await (await prReviews()).view(key) }; });
-  handle(rpc.prReviewRpc, async ({ key }) => { await requireReady(); await prInbox(); return (await prReviews()).view(key); });
+  handle(rpc.prReviewRpc, async ({ key, of }) => { await requireReady(); await prInbox(); return (await prReviews()).ask(key, of); });
   handle(rpc.prReviewPlanRpc, async (input, context) => { await requireReady(); await prInbox(); return (await prReviews()).plan(input, actorOf(context)); });
   handle(rpc.prReviewActRpc, async (input, context) => { await requireReady(); await prInbox(); return (await prReviews()).act(input, actorOf(context)); });
+  handle(rpc.prLineNowRpc, async input => { await requireReady(); return { first: await (await prInbox()).lineNow(input) }; });
   handle(rpc.prLinesRpc, async ({ key, path, open }) => { await requireReady(); return (await prInbox()).lines(key, path, open); });
   handle(rpc.prViewedRpc, async ({ key, path, viewed }) => { await requireReady(); return (await prInbox()).viewed(key, path, viewed); });
   handle(rpc.prPatchRpc, async ({ key, path, also }) => { await requireReady(); const inbox = await prInbox(); return also ? inbox.severalPatches(key, [path, ...also]) : inbox.patch(key, path); });

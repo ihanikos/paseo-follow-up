@@ -207,7 +207,6 @@ test("pr-scale: prRefs and browserBatches", () => {
  */
 const FIXED_CAPS: Record<string, string> = {
   "shared/pr-review.ts:code:CODE_KEPT": "the lines of code one comment is on, as they read when it was written (a pick stops at 100): one comment's own, it doesn't grow with a workspace",
-  "shared/pr-review.ts:around:AROUND_KEPT": "the lines right above, and right below, the code one comment is on (3 each): one comment's own, it doesn't grow with a workspace",
   "shared/pr-review.ts:stale:500": "one unsent review's comments to take off GitHub's pending review before it goes: the worker keeps the newest 500 (server/pr-review.ts) and clears them with each Submit",
   "shared/pr-review.ts:had:100": "the ids one read of GitHub's pending review brings, at most: one unsent review's own, replaced with each comment that is added there",
   "shared/contracts.ts:approves:10": "the starts one option of the Assistant's card runs: one call's own input, and its card has to say each of them, so it doesn't grow with a workspace",

@@ -1,7 +1,7 @@
 // Comments the developer writes on lines of code (invariant 1465.6): which lines GitHub takes, where a comment's lines are
 // after a push, a suggested change, and how an unsent one stands in the diff beside the threads. Pure.
 import type { PatchLine, ReviewThread } from "./pr-inbox";
-import { AROUND_KEPT, CODE_KEPT, type CodeLine, type ReviewComment } from "./pr-review";
+import { CODE_KEPT, type CodeLine, type ReviewComment } from "./pr-review";
 
 export type Side = CodeLine["side"];
 /** Lines picked in a file's diff, as a comment keeps them. */
@@ -36,17 +36,7 @@ export function pickLines(path: string, lines: readonly PatchLine[], side: Side,
   if (step < 0) out.reverse();
   const from = out[0]?.[side], line = out[out.length - 1]?.[side];
   if (from == null || line == null) return null;
-  const code = out.map(kept), all = lines.filter(l => l[side] !== null), around = aroundOf(all, side, from, line);
-  // The same place twice already: the lines beside it will never tell the two apart, so none are kept as proof.
-  return { path, side, line, ...(from < line ? { from } : {}), code, ...(times(all, side, [...around[0].slice(0, 1), ...code, ...around[1].slice(0, 1)]) > 1 ? {} : { around }) };
-}
-const says = (t: string) => /[\p{L}\p{N}]/u.test(t);
-/** How often these lines stand one under another on a side of the diff. */
-const times = (on: readonly PatchLine[], side: Side, text: readonly string[]) => on.filter((x, i) => text.every((t, k) => on[i + k]?.[side] === x[side]! + k && kept(on[i + k]!) === t)).length;
-/** Up to three lines above and three below, nearest first, of those the diff shows without a break. */
-function aroundOf(on: readonly PatchLine[], side: Side, from: number, line: number): [string[], string[]] {
-  const run = (n: number, step: 1 | -1) => { const out: string[] = []; for (let k = 1; k <= AROUND_KEPT; k++) { const l = on.find(x => x[side] === n + step * k); if (!l) break; out.push(kept(l)); } return out; };
-  return [run(from, -1), run(line, 1)];
+  return { path, side, line, ...(from < line ? { from } : {}), code: out.map(kept) };
 }
 /** The same lines with one more or one less at the end; null when GitHub doesn't take that. */
 export function growLines(p: Picked, lines: readonly PatchLine[], by: 1 | -1): Picked | null {
@@ -54,26 +44,10 @@ export function growLines(p: Picked, lines: readonly PatchLine[], by: 1 | -1): P
   const next = i < 0 || j < i ? null : pickLines(p.path, lines, p.side, i, j);
   return next?.line === p.line + by ? next : null;
 }
-/**
- * Where a comment's lines are in the diff of a later commit, or null when they are gone or it can't be told which they
- * are: the place whose lines around it are most like they were, with words among them above and below (with nothing on
- * one side, as at a file's start, all that is kept of the other), or all of them on the same number. What says so must stand there once, and once at most on the diff's other side: the same guard in two functions proves nothing
- * (`a-place-that-repeats-is-no-proof`). One more press costs less than a comment in another function.
- */
-export function movedLines(l: CodeLine, lines: readonly PatchLine[], head: string): CodeLine | null {
-  const near = commentable(lines), on = lines.flatMap((x, i) => x[l.side] !== null && near[i] ? [x] : []), n = l.code.length, was = l.from ?? l.line;
-  if (!n) return null;
-  const at = on.flatMap((x, i) => { const end = on[i + n - 1]; return end && end[l.side]! - x[l.side]! === n - 1 && l.code.every((t, k) => kept(on[i + k]!) === t) ? [x[l.side]!] : []; });
-  const all = lines.filter(x => x[l.side] !== null), around = l.around ?? [[], []];
-  /** The lines around that are still there, nearest first. */
-  const same = (to: number) => { const now = aroundOf(all, l.side, to, to + n - 1); return around.map((was, k) => { const i = was.findIndex((t, j) => now[k]![j] !== t); return i < 0 ? was : was.slice(0, i); }); };
-  const best = Math.max(...at.map(x => same(x).flat().length)), of = at.length > 1 ? best ? at.filter(x => same(x).flat().length === best) : [] : at, to = of[0];
-  if (to === undefined || of.length > 1) return null;
-  const [up, down] = same(to), proof = [...[...up!].reverse(), ...l.code, ...down!], other: Side = l.side === "new" ? "old" : "new";
-  if (!([up!, down!].every((x, k) => x.some(says) || !around[k]!.length && [down!, up!][k]!.length === AROUND_KEPT) || to === was && l.around && up!.length + down!.length === around.flat().length)
-    || times(all, l.side, proof) > 1 || times(lines.filter(x => x[other] !== null), other, proof) > 1) return null;
-  const { from: _, ...rest } = l;
-  return { ...rest, line: to + n - 1, ...(n > 1 ? { from: to } : {}), ...(l.around ? { around: aroundOf(all, l.side, to, to + n - 1) } : {}), head };
+/** A comment on the lines that begin at `first` now, as the worker told from the whole file (server/line-moves.ts), in the diff of that commit; null when GitHub takes none there, or the diff says something else. */
+export function movedLines(l: CodeLine, lines: readonly PatchLine[], head: string, first: number | null): CodeLine | null {
+  const at = (n: number) => lines.findIndex(x => x[l.side] === n), n = l.code.length, p = first && n ? pickLines(l.path, lines, l.side, at(first), at(first + n - 1)) : null;
+  return p && (p.from ?? p.line) === first && p.code.length === n && p.code.every((t, i) => t === l.code[i]) ? { ...p, head } : null;
 }
 
 /** A suggested change when its comment goes to other lines: untouched it is those lines, else a line more or less at the end comes or goes with them. */

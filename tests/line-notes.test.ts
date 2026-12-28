@@ -2,6 +2,7 @@
 // suggested change. Invented data only.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { lineNow } from "../server/line-moves";
 import { asThread, codeFor, commentable, growLines, movedLines, pickLines, sideOf, splitSuggestion, withSuggestion } from "../shared/line-notes";
 import { diffRows } from "../shared/diff-rows";
 import { hangThreads } from "../shared/line-threads";
@@ -32,18 +33,13 @@ test("GitHub takes a comment up to 3 lines from a change: a drag stops there, a 
   assert.equal(growLines(growLines(one, far, 1)!, far, 1), null, "no further than GitHub takes");
   assert.equal(growLines(one, far, -1), null, "never fewer than one");
 });
-const on = (o: Partial<CodeLine> = {}): CodeLine => ({ path: "a.ts", side: "new", line: 12, from: 11, code: ["new eleven", "new twelve"], around: [["ten"], ["new thirteen"]], head: "sha1", ...o });
-test("after a push a comment goes with its lines, or waits when it can't be told where they are", () => {
-  const spot = (l: CodeLine) => { const m = movedLines(l, lines, "sha2"); return m && [m.from ?? null, m.line, m.head]; };
-  assert.deepEqual(spot(on()), [11, 12, "sha2"], "still there");
-  assert.deepEqual(spot(on({ from: 30, line: 31 })), [11, 12, "sha2"], "moved");
-  assert.equal(spot(on({ code: ["new eleven", "changed"] })), null, "its code is another now");
-  assert.equal(spot(on({ side: "old" })), null, "the same words on the other side are not it");
-  assert.equal(spot(on({ from: undefined, line: 43, code: ["}"], around: undefined })), null, "a brace on the same number, nothing known around it");
-  assert.equal(spot(on({ from: undefined, line: 40, code: ["}"] })), null, "a brace elsewhere says nothing");
-  const twice = patchLines("@@ -1,0 +1,2 @@\n+same words\n+same words");
-  assert.equal(movedLines(on({ from: undefined, line: 9, code: ["same words"] }), twice, "sha2"), null, "two places");
-  assert.equal(movedLines(on({ code: [] }), lines, "sha2"), null, "nothing known of its code");
+const on = (o: Partial<CodeLine> = {}): CodeLine => ({ path: "a.ts", side: "new", line: 12, from: 11, code: ["new eleven", "new twelve"], head: "sha1", ...o });
+test("after a push a comment stands where the worker says its lines are, if the diff shows its code there", () => {
+  const spot = (l: CodeLine, first: number | null) => { const m = movedLines(l, lines, "sha2", first); return m && [m.from ?? null, m.line, m.head]; };
+  assert.deepEqual(spot(on(), 11), [11, 12, "sha2"], "still there"); assert.deepEqual(spot(on({ from: 30, line: 31 }), 11), [11, 12, "sha2"], "moved");
+  assert.equal(spot(on(), null), null, "nobody can tell"); assert.equal(spot(on(), 12), null, "the diff has other code there"); assert.equal(spot(on(), 300), null, "the diff doesn't show it");
+  assert.equal(spot(on({ side: "old" }), 11), null, "the other side's code is another"); assert.equal(spot(on({ code: [] }), 11), null, "nothing known of its code");
+  const far = patchLines("@@ -1,6 +1,5 @@\n a();\n b();\n c();\n d();\n e();\n-gone();"); assert.equal(movedLines(on({ from: undefined, line: 9, code: ["a();"] }), far, "sha2", 1), null, "GitHub takes no comment there now");
 });
 test("a suggested change goes in GitHub's own block and comes apart again", () => {
   for (const [words, code] of [["Why not this?", "  let a = 1;\n  let b = 2;"], ["", "one"], ["Not needed", ""], ["Say it in docs", "```sh\nnpm test\n```"], ["", "\n"]] as const)
@@ -57,54 +53,58 @@ test("an unsent comment stands under its last line; one whose code is gone at th
   assert.deepEqual(hung.top.map(t => [t.id, t.was]), [["note:2", { from: 11, lines: ["new eleven", "new twelve"] }]]);
 });
 
+const file = (...l: string[]) => l, guard = ["  if (!card) {", "    return null;", "  }"], fn = (name: string, ...l: string[]) => [`function ${name}(card) {`, ...l, "}", ""];
 test("the same words in several places: the lines around tell which is meant, else it waits", () => {
-  const same = ["+start", "+return null;", "+one", "+return null;", "+two", "+return null;"], was = patchLines(["@@ -0,0 +1,6 @@", ...same].join("\n")), now = patchLines(["@@ -0,0 +1,7 @@", "+const a = 1;", ...same].join("\n"));
-  const third = pickLines("a.ts", was, "new", was.findIndex(l => l.new === 4))!; assert.deepEqual(third.around, [["one", "return null;", "start"], ["two", "return null;"]]);
-  assert.equal(movedLines({ ...third, head: "sha1" }, now, "sha2")!.line, 5, "one line was added above: never the copy that stands on its old number"); assert.equal(movedLines({ ...third, head: "sha1" }, was, "sha2")!.line, 4);
-  const { around: _, ...bare } = third; assert.equal(movedLines({ ...bare, head: "sha1" }, now, "sha2"), null, "nothing known of the lines around");
-  const all = patchLines("@@ -0,0 +1,9 @@\n" + Array.from({ length: 9 }, () => "+x();").join("\n")); assert.equal(movedLines({ ...pickLines("a.ts", all, "new", all.findIndex(l => l.new === 5))!, head: "sha1" }, all, "sha2"), null, "several fit as well");
-  const once = movedLines(movedLines({ ...third, head: "sha1" }, now, "sha2")!, was, "sha3")!; assert.equal(once.line, 4, "and again after the next push");
+  const same = ["start", "return null;", "one", "return null;", "two", "return null;"];
+  assert.equal(lineNow(same, ["const a = 1;", ...same], 4, 1), 5, "one line was added above: never the copy that stands on its old number"); assert.equal(lineNow(same, same, 4, 1), 4);
+  assert.equal(lineNow(same, [...same, "more"], 4, 1), 4, "nothing above it changed"); const x = Array.from({ length: 9 }, () => "x();"); assert.equal(lineNow(x, ["new();", ...x], 5, 1), null, "several fit as well");
+  assert.equal(lineNow(same, ["const a = 1;", ...same], 7, 1), null, "no such line"); assert.equal(lineNow(same, ["const a = 1;", ...same], 6, 2), null, "nor one that goes past the end");
 });
-test("the only place with the same words isn't the comment's own unless a line around it says so too", () => {
-  const was = patchLines("@@ -0,0 +19,3 @@\n+if (!a) {\n+  return null;\n+}"), on = { ...pickLines("a.ts", was, "new", 2)!, head: "sha1" }; assert.equal(on.line, 20);
-  const now = (...l: string[]) => movedLines(on, patchLines(`@@ -0,0 +301,${l.length} @@\n` + l.map(x => `+${x}`).join("\n")), "sha2")?.line ?? null;
-  assert.equal(now("const b = read();", "  return null;", "done();"), null, "another function's");
-  assert.equal(now("if (!b) {", "  return null;", "}"), null, "a brace beside it says nothing");
-  assert.equal(now("if (!a) {", "  return null;", "done();"), null, "one line beside it with a word in it: another function may have the same guard");
-  const { around: _, ...bare } = on; assert.equal(movedLines(bare, patchLines("@@ -0,0 +301,1 @@\n+  return null;"), "sha2"), null, "saved without the lines around");
-  const there = (...l: string[]) => patchLines("@@ -0,0 +19,3 @@\n" + l.map(x => `+${x}`).join("\n")), other = there("const b = read();", "  return null;", "done();");
-  assert.equal(movedLines(on, other, "sha2"), null, "the same number, and nothing around it is the same"); assert.equal(movedLines(bare, other, "sha2"), null, "the same number, nothing known around it");
-  const two = { ...bare, from: 20, line: 21, code: ["  return null;", "}"] }; assert.equal(movedLines(two, patchLines("@@ -0,0 +301,2 @@\n+  return null;\n+}"), "sha2"), null, "a line and a brace are one line");
+test("a line is told by worded lines above and below it that are still there: one of them, or a brace, says nothing", () => {
+  const was = ["const top = 1;", "if (!a) {", "  return null;", "done();", "last();"], to = (...now: string[]) => lineNow(was, ["import x;", ...now], 3, 1);
+  assert.equal(to(...was), 4); assert.equal(to("const top = 1;", "if (!a) {", "  return null;", "other();", "last();"), null, "only the line above"); assert.equal(to("const top = 1;", "if (!b) {", "  return null;", "done();", "last();"), null, "only the line below");
+  assert.equal(to("const top = 1;", "if (!a) {", "done();", "last();"), null, "gone"); assert.equal(to("const top = 1;", "if (!a) {", "  return 0;", "done();", "last();"), null, "changed");
+  const braces = ["old();", "}", "mine();", "}", "gone();"]; assert.equal(lineNow(braces, ["x();", "}", "mine();", "}", "y();"], 3, 1), null, "only braces around it are left");
 });
-test("a-place-that-repeats-is-no-proof: one guard is taken out and another function has the same one", () => {
-  const around = [["  if (!card) {", "function pay(card) {"], ["  }", "  charge(card);"]] as [string[], string[]], on: CodeLine = { path: "src/pay.ts", side: "new", line: 3, code: ["    return null;"], around, head: "sha1" };
-  const to = (now: string, l = on) => movedLines(l, patchLines(now, Infinity), "sha2")?.line ?? null, refund = (by: string) => ` function refund(card) {\n${by}  if (!card) {\n${by}    return null;\n${by}  }\n`;
-  assert.equal(to(`@@ -1,9 +1,9 @@\n function pay(card) {\n-  if (!card) {\n-    return null;\n-  }\n+  assertCard(card);\n   charge(card);\n }\n+/** Money back. */\n${refund(" ")}   giveBack(card);`), null, "taken out of the code as it was before the pull request");
-  assert.equal(to(`@@ -1,6 +1,7 @@\n function pay(card) {\n+  assertCard(card);\n   charge(card);\n }\n${refund(" ")}   giveBack(card);`), null, "taken out of what the pull request itself had added");
-  assert.equal(to(`@@ -1,5 +1,9 @@\n function pay(card) {\n+  if (!card) {\n+    return null;\n+  }\n   charge(card);\n }\n${refund("+")}   charge(card);`), 3, "both still there: the one in its own function");
-  // Both functions read the same for as far as a comment keeps.
-  const same = patchLines("@@ -0,0 +1,14 @@\n" + [1, 2].flatMap(() => ["  if (!card) {", "    return null;", "  }", "  charge(card);", "  log(card);", "}", ""]).map(x => `+${x}`).join("\n")), one = pickLines("src/pay.ts", same, "new", 2)!;
-  assert.equal(one.around, undefined, "picked where the same place stands twice: nothing beside it is kept as proof");
-  assert.equal(to("@@ -0,0 +1,7 @@\n+  if (!card) {\n+    return null;\n+  }\n+  charge(card);\n+  log(card);\n+}\n+", { ...one, head: "sha1" }), null, "only one is left: nobody knows which");
+test("a-place-that-repeats-is-no-proof: one function's guard is taken out, and another has had the same one all along", () => {
+  const pay = (...l: string[]) => fn("pay", ...l), refund = fn("refund", ...guard, "  charge(card);", "  giveBack(card);"), rest = fn("other", "  a();", "  b();", "  c();");
+  const was = file(...pay(...guard, "  charge(card);", "  log(card);"), ...rest, ...refund);
+  assert.equal(lineNow(was, file("// Cards", ...pay("  charge(card);", "  log(card);"), ...rest, ...refund), 3, 1), null, "never refund()'s, whatever the diff shows of it");
+  assert.equal(lineNow(was, file(...pay("  assertCard(card);", "  charge(card);", "  log(card);"), ...rest, ...refund), 3, 1), null); assert.equal(lineNow(was, refund, 3, 1), null, "pay() is gone");
+  assert.equal(lineNow(was, file("// Cards", ...was), 3, 1), 4, "both still there: the one in its own function"); assert.equal(lineNow(was, file(...was, "// End"), 3, 1), 3);
+  // Two functions that read the same for as far as is looked: nobody knows which one is left.
+  const twin = ["log(card);", ...guard, "  charge(card);", "log(card);", ""], two = [...twin, ...twin]; assert.equal(lineNow(two, ["// Cards", ...twin], 3, 1), null); assert.equal(lineNow(two, ["// Cards", ...two], 3, 1), null, "nor when both are");
+});
+test("two files too long to compare: the comment waits, and an equal beginning still says where it is", () => {
+  const long = (s: string) => Array.from({ length: 2600 }, (_, i) => `${s}${i}();`), was = ["top();", ...long("a"), "mine();", ...long("b")], now = ["top();", ...long("c"), "mine();", ...long("d")], mine = was.indexOf("mine();") + 1;
+  assert.equal(lineNow(was, now, mine, 1), null); assert.equal(lineNow(was, now, 1, 1), 1); assert.equal(lineNow(was, ["new();", ...was], mine, 1), mine + 1, "long, and hardly changed");
 });
 // SEEDS=100000 for more of them.
 test("random pushes over functions that read alike: a comment is on its own line, or it waits", () => {
   let moved = 0, waits = 0;
-  for (let seed = 0; seed < Number(process.env.SEEDS ?? 3000); seed++) {
+  for (let seed = Number(process.env.FROM ?? 0), end = seed + Number(process.env.SEEDS ?? 4000); seed < end; seed++) {
     let z = seed * 7919 + 13; const rnd = (n: number) => { z = (Math.imul(z, 1103515245) + 12345) & 0x7fffffff; return (z >> 8) % n; }; type L = { t: string }; const POOL = ["  if (!card) {", "    return null;", "  }", "  charge(card);", "  log(card);", ""];
     const fn = (n: number): L[] => [{ t: `function f${n}(card) {` }, ...rnd(2) ? [0, 1, 2].map(i => ({ t: POOL[i]! })) : [], ...Array.from({ length: 1 + rnd(3) }, () => ({ t: rnd(3) ? POOL[3 + rnd(2)]! : `  step${rnd(40)}();` })), { t: "}" }, { t: "" }];
     const cut = (f: L[]) => { const at = rnd(f.length), n = 1 + rnd(3); return [...f.slice(0, at), ...rnd(2) ? [{ t: `  other${rnd(40)}();` }] : [], ...f.slice(at + n)]; }, change = (f: L[]) => { let out = f; for (let k = 0; k <= rnd(3); k++) out = cut(out); return out; };
-    const base = [0, 1, 2, 3].flatMap(fn), was = change([...base.slice(0, 8), ...fn(9), ...base.slice(8)]), now = change(was);
-    /** A diff of the whole file, by the longest run of lines they share. */
+    const base = [0, 1, 2, 3].flatMap(fn), was = change([...base.slice(0, 8), ...fn(9), ...base.slice(8)]);
+    // Now and then the branch it is compared with moved too, and its change came along.
+    const off = rnd(base.length), drop = rnd(4) ? 0 : 1 + rnd(9), gone = new Set(base.slice(off, off + drop)), base2 = base.filter(l => !gone.has(l)), now = change(was.filter(l => !gone.has(l)));
+    /** A diff, by the longest run of lines they share. */
     const patch = (a: L[], b: L[]) => { const m = a.map(() => b.map(() => 0)), g = (i: number, j: number) => m[i]?.[j] ?? 0; for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) m[i]![j] = a[i]!.t === b[j]!.t ? 1 + g(i + 1, j + 1) : Math.max(g(i + 1, j), g(i, j + 1));
-      const out: string[] = []; let i = 0, j = 0; while (i < a.length || j < b.length) { if (i < a.length && j < b.length && a[i]!.t === b[j]!.t) { out.push(` ${a[i]!.t}`); i++; j++; } else if (j < b.length && (i >= a.length || g(i, j + 1) >= g(i + 1, j))) out.push(`+${b[j++]!.t}`); else out.push(`-${a[i++]!.t}`); } return patchLines(`@@ -1,${a.length} +1,${b.length} @@\n${out.join("\n")}`, Infinity); };
-    const old = patch(base, was), at = 1 + rnd(was.length); if (!/\w/.test(was[at - 1]!.t)) continue; const last = Math.min(was.length, at + (rnd(3) ? 0 : rnd(3))), on = pickLines("a.ts", old, "new", old.findIndex(l => l.new === at), old.findIndex(l => l.new === last)); if (!on) continue;
-    const to = movedLines({ ...on, head: "sha1" }, patch(base, now), "sha2"); if (!to) { waits++; continue; } moved++;
+      const out: { t: string; o: number; n: number }[] = []; let i = 0, j = 0; const put = (c: string) => out.push({ t: c, o: i + 1, n: j + 1 });
+      while (i < a.length || j < b.length) if (i < a.length && j < b.length && a[i]!.t === b[j]!.t) { put(` ${a[i]!.t}`); i++; j++; } else if (j < b.length && (i >= a.length || g(i, j + 1) >= g(i + 1, j))) { put(`+${b[j]!.t}`); j++; } else { put(`-${a[i]!.t}`); i++; }
+      // As GitHub shows it: three lines around each change, nothing of the rest.
+      const seen = out.map((_, k) => out.slice(Math.max(0, k - 3), k + 4).some(x => x.t[0] !== " "));
+      return patchLines(out.flatMap((x, k) => !seen[k] ? [] : [...seen[k - 1] ? [] : [`@@ -${x.o},1 +${x.n},1 @@`], x.t]).join("\n"), Infinity); };
+    const old = patch(base, was); let at = 1 + rnd(was.length); if (!/\w/.test(was[at - 1]!.t)) continue; const last = Math.min(was.length, at + (rnd(3) ? 0 : rnd(3))), on = pickLines("a.ts", old, "new", old.findIndex(l => l.new === at), old.findIndex(l => l.new === last)); if (!on) continue; at = on.from ?? on.line;
+    const to = movedLines({ ...on, head: "sha1" }, patch(base2, now), "sha2", lineNow(was.map(l => l.t), now.map(l => l.t), at, on.line - at + 1)); if (!to) { waits++; continue; } moved++;
     // One of the same lines one under another is as good as the next.
     const mine = [was[at - 1]!]; for (const step of [-1, 1]) for (let i = at - 1 + step; was[i]?.t === mine[0]!.t; i += step) mine.push(was[i]!);
-    assert.ok(mine.includes(now[(to.from ?? to.line) - 1]!), `seed ${seed}: line ${at} "${was[at - 1]!.t}" went to ${to.line}\n${was.map(l => l.t).join("\n")}\n---\n${now.map(l => l.t).join("\n")}`);
+    // Two functions cut into one that reads as the comment's own did: the same name over it, and the same lines down to it.
+    const upTo = (f: L[], n: number) => { let i = n - 1; while (i > 0 && !f[i]!.t.startsWith("function")) i--; return f.slice(i, n).map(l => l.t).join("\n"); }, first = to.from ?? to.line;
+    assert.ok(mine.includes(now[first - 1]!) || upTo(was, at).startsWith("function") && upTo(was, at) === upTo(now, first), `seed ${seed}: line ${at} "${was[at - 1]!.t}" went to ${to.line}\n${was.map(l => l.t).join("\n")}\n---\n${now.map(l => l.t).join("\n")}`);
   }
-  assert.ok(moved > waits, `${moved} moved, ${waits} wait`);
+  assert.ok(moved > waits / 2, `${moved} moved, ${waits} wait`);
 });
 test("a suggested change keeps up with the lines its comment is on", () => {
   assert.equal(codeFor("a\nb", ["a", "b"], ["c"]), "c", "nobody edited it: the lines themselves"); assert.equal(codeFor("A\nb", ["a", "b"], ["a", "b", "c"]), "A\nb\nc", "a line more: applying it must not delete that line");

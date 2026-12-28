@@ -27,8 +27,8 @@ export const putAway = (k: string, open: Box | null) => [...keptKeys(`pr-review:
   const { line, n } = readKept(key, EMPTY), of = editKey(k, { id: "" }), box = line && { line, ...(n ? { n } : {}), ...(key.startsWith(of) ? { id: key.slice(of.length) } : {}) };
   return box && !(open && key === draftKey(k, open)) ? [{ key, box }] : [];
 });
-/** A comment's or a reply's changed words, and those they were made from. `thread`: where a reply's belong. `left`: that one went out or was deleted, so these are a new one's. */
-export type ReplyDraft = { words: string; was: string; thread?: string; left?: true };
+/** A comment's or a reply's changed words, and those they were made from. `thread`: where a reply's belong. `left`: that one went out or was deleted, so these are a new one's, whose name is `id` once it was tried. */
+export type ReplyDraft = { words: string; was: string; thread?: string | undefined; left?: true; id?: string | undefined };
 /** Those whose reply isn't waiting any more, each drawn in its thread like one that waits. */
 export const leftReplies = (k: string, comments: readonly Mine[]): (Mine & { reply: string })[] => { const of = editKey(k, { id: "", reply: "x" }); return keptKeys(of).flatMap(key => { const d = readKept<ReplyDraft | null>(key, null), id = key.slice(of.length); return d && !comments.some(c => c.id === id) ? [{ id, reply: d.thread!, body: "", at: 0, by: "", found: true }] : []; }); };
 /** Kept words the page has no place for: their file or thread left the PR, or it takes no reviews any more. */
