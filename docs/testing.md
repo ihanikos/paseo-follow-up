@@ -220,6 +220,8 @@ they need a running `npm run preview` and read `.preview-isolated.json`. Some dr
 that changes settings runs inside `keepSettings(ctx, …)`. It copies all Follow-up stores first and puts the copy back with
 the plugin off, also when the scene fails.
 
+`scripts/composer.mjs` finds Paseo's own chat composer on every version (a textarea up to 0.22, an editor from 0.23) and
+reads its draft; a scene never looks for a `textarea` or a placeholder itself, and one that finds no composer fails.
 `scripts/ui-home.mjs` is the Playwright helper screenshot scripts use to reach Follow-up Home: `openHome` goes to
 Home by URL and waits for the Status strip and search field, `homeRow` finds a row in Home's column (never the
 sidebar entry with the same title), and both throw with a screenshot instead of shooting the wrong page.
