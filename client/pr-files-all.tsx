@@ -20,6 +20,7 @@ import { fileName, gutterDigits, hangingIndent, patchLines, PATCHES_PER_READ, ty
 import { ALL_PATCH_LINES, CHUNK_ROWS, chunkHeights, diffRows, GAP_H, guessedHeight, inBand, LINE_H, openMore, type DiffLayout, type DiffRow } from "../shared/diff-rows";
 import { hangThreads, stepThread, threadHeight, type Hung, type Spot } from "../shared/line-threads";
 import { BOX, isMine, NOTE, pickLines, sideOf } from "../shared/line-notes";
+import { CodeSelection } from "./code-selection";
 import { HOLD_MS, HOLD_PX, useLinePress, type LineWriting } from "./line-press";
 import { askDone, landOn, threadOn, typingIn, useAsked, useThreadSteps } from "./thread-keys";
 
@@ -358,6 +359,7 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
     {placed.out.map(({ f, d, talk, tall, body, near, a, b }) => <FileDiff key={f.path} ctx={ctx} file={f} drawn={d} talk={talk} tall={near ? 0 : tall} body={body} near={near} from={a} to={b} folded={shut(f)} viewed={viewedOf(f, marks)} held={room.held}
       why={d ? null : patchOf(f.path)?.why ?? null} error={failed.current.get(f.path) ?? null} url={s.url} site={changeNoun([s.repo]).site} onFold={fold} onView={view} onRetry={retry} boxRef={boxRef} />)}
     {more}
+    {writing && !compact && <CodeSelection root={root} on={writing} theme={ctx.theme} lines={path => drawn.current.get(path)?.lines} clear={lines.clear} />}
   </View></ThreadContext.Provider></WriteContext.Provider>;
   if (!beside) return <View style={{ gap: 8, ...STILL }}>{filter}{diffs}</View>;
   return <View style={{ flexDirection: "row", gap: TREE_GAP, alignItems: "flex-start", ...STILL }}>
