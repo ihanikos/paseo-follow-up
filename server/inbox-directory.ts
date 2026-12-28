@@ -4,7 +4,7 @@ import { BACKSTOP_REFRESH_MS, DaemonDirectory } from "./directory";
 import { cacheAge } from "../shared/cache-age";
 import type { AgentInfo, Directory } from "./inbox";
 import { isLoaded, liveStatus, waitingCount } from "./agent-load";
-import { TurnTimeline } from "./turn-timeline";
+import { lookBack, TurnTimeline } from "./turn-timeline";
 import { localServerId } from "./workspace-agent";
 
 type Snapshot = Agent & { updatedAt?: string; parentAgentId?: string | null; requiresAttention?: boolean; attentionReason?: string | null; attentionTimestamp?: string | null };
@@ -83,6 +83,13 @@ export function daemonDirectory(shared: DaemonDirectory = new DaemonDirectory(),
       });
     },
     joined: id => timeline.takeJoined(id),
+    async lookBack(id, o) {
+      return connect(async client => {
+        // Never wake one that isn't loaded. Off a turn (after a restart) the cached row may predate an unload: ask Paseo.
+        const agent = o.turnId ? shared.cached(id) ?? (await client.fetchAgent(id))?.agent : await shared.live(client, id);
+        return isLoaded(agent) ? lookBack(client, id, o) : null;
+      });
+    },
     async tail(id, limit) {
       return connect(async client => {
         // Called from turn hooks, so the agent is normally live. Never wake one that isn't. The directory row, patched

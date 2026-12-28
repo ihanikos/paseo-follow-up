@@ -2,6 +2,7 @@ import type { Daemon } from "./daemon";
 import { cacheAge } from "../shared/cache-age";
 import { BACKSTOP_REFRESH_MS } from "./directory";
 import { isAgentNote } from "../shared/message-sender";
+import { questionAt } from "../shared/your-questions";
 
 /**
  * A turn's timeline is read once (a-turn-s-timeline-is-read-once). Run T, 2026-11-13 (a copy of a live install, 20
@@ -218,4 +219,32 @@ export class TurnTimeline {
     }
     return entries.sort((a, b) => a.seqStart - b.seqStart);
   }
+}
+
+/** A look back at a chat for questions an agent owes: what they are, when the first left, and the turn that ended (null: none runs). */
+export type LookBack = { ids: readonly string[]; since: number; turnId: string | null };
+/** The chat up to that turn's end, and which questions aren't in it at all. */
+export type LookedBack = { items: unknown[]; missing: string[] };
+const LOOK_PAGES = 10;
+/** A message can't be in the chat before it left; this much earlier covers a clock that is a little off. */
+const LOOK_SLACK_MS = 60_000;
+/**
+ * a-turn-answers-only-what-it-had: the chat from the tail back to these questions' messages, whichever turn they came in,
+ * for a turn end whose own items don't show them (it couldn't be read, the message came in the compaction before it, or
+ * the turn is longer than TURN_READ_CAP). At most LOOK_PAGES pages, and none older than `since`. Rows of a turn that
+ * began meanwhile are left out: its work is no answer yet. A turn with no rows of its own did nothing, so nothing counts.
+ */
+export async function lookBack(client: Daemon, id: string, o: LookBack): Promise<LookedBack> {
+  let entries: Entry[] = [], cursor: Cursor | null = null, missing = [...o.ids];
+  for (let pageIndex = 0; pageIndex < LOOK_PAGES && missing.length; pageIndex++) {
+    const page = await client.fetchAgentTimeline(id, { direction: cursor ? "before" : "tail", ...(cursor ? { cursor } : {}), limit: AFTER_PAGE, projection: "canonical", timeout: 10_000 });
+    if (page.error) throw new Error(page.error);
+    const read: Entry[] = [...page.entries].sort((a, b) => a.seqStart - b.seqStart), items = read.map(e => e.item);
+    entries = [...read, ...entries];
+    missing = missing.filter(q => questionAt(items, q) < 0);
+    if (!page.hasOlder || !page.startCursor || read.some(e => !!e.timestamp && Date.parse(e.timestamp) < o.since - LOOK_SLACK_MS)) break;
+    cursor = page.startCursor;
+  }
+  if (o.turnId && entries.some(e => e.turnId)) entries = entries.slice(0, entries.findLastIndex(e => e.turnId === o.turnId) + 1);
+  return { items: entries.map(e => e.item), missing };
 }

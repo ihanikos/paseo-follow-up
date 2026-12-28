@@ -1,0 +1,1 @@
+- Your questions: a question to an agent stays open until the agent has really had it. A compacted chat, a stopped turn or one that can't be read no longer shows it as answered.

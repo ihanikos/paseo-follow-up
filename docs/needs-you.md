@@ -643,13 +643,15 @@ Catch up deals Needs you one card at a time: act, next, act, next. Design and th
   to the agent" mark in the card's footer and its context panel, and send added context straight to the agent that
   owns the item. Guarded by `tests/catch-up-sent.test.ts`.
 - **An ask always ends.** The ask records when its message left (`deliveredAt`, `leftAt` in `shared/queue.ts`), and the
-  first turn that had it and ends without a `context_reply` settles it as `chat`
-  (`a-turn-answers-only-what-it-had`). A turn already running when the message left counts only if its items show the
-  message with the agent's work after it (`workedOn`); a turn that only compacted never counts. When a turn's start isn't
-  known (after a worker restart) or the turn can't be read, its end counts, without the answer's text. A recovery batch's
-  turn, and one of an agent whose workspace isn't followed any more, is read only when a question may have joined it.
-  After a worker restart, an ask still open is re-derived from the queue's record and the cached agent list (delivered to an idle agent: `chat`; a send that failed for good:
-  `failed`), never by waking anyone. The prompt carries who asked (`by`): the developer, or the agent that called
+  first turn that had it and finishes without a `context_reply` settles it as `chat`
+  (`a-turn-answers-only-what-it-had`). Had it means the chat shows its message with the agent's work after it
+  (`workedOn`). Where the ended turn's items don't show the message, `lookBack` (`server/turn-timeline.ts`) reads the chat
+  back to it, only while a question is owed and never more than ten pages. A turn that only compacted, was stopped or failed,
+  never had the question or can't be read leaves it open, and the next turn that finishes is looked at the same way. One
+  the Assistant asked is reported after ten minutes as not answered yet. A recovery batch's turn, and one of an agent
+  whose workspace isn't followed any more, is read only when a question is owed. After a worker restart, an ask still
+  open is re-derived from the queue's record, the cached agent list and the same look at an idle agent's chat (a send
+  that failed for good: `failed`), never by waking anyone. The prompt carries who asked (`by`): the developer, or the agent that called
   `ask_context`.
 
 ## More context
@@ -722,7 +724,7 @@ about a card (`cardKey`), a free question has `cardKey: null`. Design: `DESIGN.m
   the Codex pieces right before it (Codex sends one reply as several messages, each after the first led by a `---`
   line Paseo adds), each without that line (`finalMessage`); a chat question's capture does the same, from the items the worker already
   read for the turn end (`a-turn-s-timeline-is-read-once`; `agent.turn_ended` on every provider, no hook), and marks it
-  "from its chat". With no items (the turn couldn't be read) it is "answered in its chat" with Open chat. A send that
+  "from its chat". When the agent worked on it and said nothing it is "answered in its chat" with Open chat. A send that
   fails for good fails the question (Ask again); Withdraw while asking settles it as withdrawn and drops a message
   still queued.
 - **After the answer** (`follow.question-action`, `question_action`): Done (read; stays in history), Reply (a follow-up
