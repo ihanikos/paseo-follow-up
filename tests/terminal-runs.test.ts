@@ -110,6 +110,7 @@ for (const { name, path } of shells) test(`${name} in a real terminal: the devel
   pty.stdin!.write("echo typed-something-private\rmydeploy 3\r");
   await until(async () => /\nend \d+ 3\n/.test(await read()));
   assert.ok(!(await read()).includes(b64("echo typed-something-private")), "only the asked program's lines are written");
+  assert.match(await read(), /^other \d+$/m, "of anything else only when it was");
   assert.equal(terminalEvents(await read()).filter(e => e.kind === "start").length, 1);
   pty.stdin!.write("mydeploy 0\r");
   await until(async () => { await runs.read(); return heard.length > 0; });

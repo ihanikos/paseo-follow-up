@@ -21,6 +21,7 @@ const AGENT_BOUND: Record<string, string> = {
   "home-chrome.tsx|{fullPlaceholder(placeholder)}": "QueryField: Home's search asks the Assistant (SearchField wraps it); the sidebar filter reuses it",
 };
 const NOT_AGENT_BOUND: Record<string, string> = {
+  "run-terminal.tsx|{t(\"needsYou.command.terminal\")}": "the terminal on a command's card: its keys go to the running command, never to an agent",
   "slack-settings.tsx|{tr(\"slack.user\")}": "the Slack member id the line answers: saved by slack_act to the host's Slack settings, never sent to an agent",
   "slack-settings.tsx|{label}": "Slack's two masked token boxes: sent once to the worker, which checks them with Slack and keeps them 0600; never sent to an agent",
   "slack-settings.tsx|{tr(\"slack.setup.name\")}": "the developer's name in their Slack app's name: saved by slack_act to the host's Slack settings, never sent to an agent",

@@ -72,3 +72,10 @@ export let useWorkspaces = listWorkspaces;
 export const clientStateHost = { set(present) { useWorkspaces = present ? listWorkspaces : undefined; } };
 export const useWorkspace = ref => refState.titles[ref.id] != null ? { title: refState.titles[ref.id], name: refState.titles[ref.id] } : null;
 export const useAgents = () => [];
+/**
+ * Paseo's plugin subscriptions and terminal list (tests/run-on-the-card.test.ts): absent by default, as before Paseo
+ * 0.16 and 0.21. Set them before the client module that reads them loads.
+ */
+export let useSubscription = undefined;
+export let useTerminals = undefined;
+export const terminalHost = { set(hooks) { ({ useSubscription, useTerminals } = hooks); } };

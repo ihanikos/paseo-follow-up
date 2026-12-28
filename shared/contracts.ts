@@ -443,6 +443,12 @@ export const queueActionRpc = defineRpc({ name: "follow.queue-action", input: la
 export const inboxBriefRpc = defineRpc({ name: "follow.inbox-brief", input: lazySchema(() => z.strictObject({ agentId: idSchema })), output: lazySchema(() => z.object({ brief: briefSchema.nullable() })) });
 /** Open in terminal's start script for an ask's command (a-typed-command-reports-its-end): what the new tab runs, or null for a plain one. */
 export const terminalRunRpc = defineRpc({ name: "follow.terminal-run", input: lazySchema(() => z.strictObject({ workspaceId: idSchema, command: z.string().min(1).max(2000) })), output: lazySchema(() => z.object({ start: z.object({ command: z.string(), args: z.array(z.string()) }).nullable() })) });
+/**
+ * Run on the card (run-on-the-card, a person's press only). Without `run`: where the command would run, and whether this
+ * host can run it from a card. With it: starts it, or gives the terminal it already runs in.
+ */
+export const commandRunRpc = defineRpc({ name: "follow.command-run", input: lazySchema(() => z.strictObject({ workspaceId: idSchema, command: z.string().min(1).max(2000), run: z.strictObject({ cols: z.number().int().min(20).max(200) }).optional() })),
+  output: lazySchema(() => z.object({ can: z.boolean(), host: z.string(), folder: z.string().nullable(), terminal: z.string().nullable() })) });
 /** An option letter, or "other" (Something else, which needs words). */
 export const briefChoiceSchema = lazySchema(() => z.string().regex(/^(?:[A-Z]|other)$/));
 export const briefActionRpc = defineRpc({ name: "follow.brief-action", input: lazySchema(() => z.strictObject({
@@ -1006,7 +1012,15 @@ export const prStatsFeed = subscription("follow.pr-stats-feed", lazySchema(() =>
 })));
 /** Each copy's synced settings with their stamps (invariant 481), pushed when one moves: the app catches up without polling. */
 export const settingsFeed = subscription("follow.settings-feed", lazySchema(() => z.object({})), syncViewSchema);
-export const FEEDS = [workspacesFeed, inboxFeed, homeFeed, displayFeed, prStatsFeed, settingsFeed] as const;
+/**
+ * A running command's screen, drawn by the worker (server/terminal-screens.ts). A card subscribes only while it is on
+ * screen and its command runs; with no card nothing is read or drawn (run-on-the-card).
+ */
+export const terminalFeed = subscription("follow.terminal-feed", lazySchema(() => z.object({ terminal: z.string().min(1).max(200) })), lazySchema(() => z.object({
+  drop: z.number(), n: z.number(), set: z.array(z.tuple([z.number(), z.array(z.object({ t: z.string(), f: z.union([z.number(), z.string()]).optional(), b: z.union([z.number(), z.string()]).optional(), s: z.number().optional(), u: z.string().optional() }))])),
+  cursor: z.tuple([z.number(), z.number()]).nullable(), site: z.string().nullable(), code: z.string().nullable(),
+})));
+export const FEEDS = [workspacesFeed, inboxFeed, homeFeed, displayFeed, prStatsFeed, settingsFeed, terminalFeed] as const;
 /**
  * Moving a workspace's Follow-up state to another host (shared/workspace-transfer.ts). Another plugin that moves or
  * copies workspaces (Transfer) calls these on each host's worker: export on the source, import on the destination after

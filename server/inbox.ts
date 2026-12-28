@@ -1038,8 +1038,9 @@ export class Inbox {
   async commandBriefs(workspaceId: string, command: string): Promise<{ agentId: string; brief: Brief }[]> {
     return Object.entries((await this.store.snapshot()).entries).flatMap(([agentId, e]) => e.brief?.state === "open" && e.brief.command === command && e.brief.workspaceId === workspaceId ? [{ agentId, brief: e.brief }] : []);
   }
-  async commandFailed(agentId: string, briefId: string, ran: Brief["ran"]): Promise<void> {
-    await this.store.mutate(s => { const b = s.entries[agentId]?.brief; if (b?.id === briefId && b.state === "open") b.ran = ran; });
+  /** Its command is running from the card (`running`), or how it ended (`ran`): one takes the other's place. */
+  async commandIs(agentId: string, briefId: string, now: Pick<Brief, "ran" | "running">): Promise<void> {
+    await this.store.mutate(s => { const b = s.entries[agentId]?.brief; if (b?.id === briefId && b.state === "open") { b.ran = now.ran; b.running = now.running; } });
   }
 
   /** Background work after an RPC replied; failures are kept on the record, never thrown at nobody. Tests await `idle()`. */
@@ -1624,7 +1625,7 @@ export class Inbox {
       // (a-running-agent-is-not-finished, running-is-not-stale).
       const running = ["running", "initializing"].includes(agent.status);
       const turnStartedAt = !running ? null : turn ? new Date(turn.at).toISOString() : agent.lastUserMessageAt ?? null;
-      const flagged = liveFlag(agent.status, e?.needs ?? null, e?.brief ? { kind: e.brief.kind, source: e.brief.source, state: e.brief.state, ask: e.brief.ask, questionIds: e.brief.questionIds, at: e.brief.at, ...(reviewersBriefPr(e.brief) ? { prKey: reviewersBriefPr(e.brief)! } : {}), ...(e.brief.quiet ? { quiet: true } : {}), ...(e.brief.ran ? { commandAt: e.brief.ran.at } : {}) } : null, turnStartedAt, !!agent.backgroundWork, this.waitingMains.has(agent.id));
+      const flagged = liveFlag(agent.status, e?.needs ?? null, e?.brief ? { kind: e.brief.kind, source: e.brief.source, state: e.brief.state, ask: e.brief.ask, questionIds: e.brief.questionIds, at: e.brief.at, ...(reviewersBriefPr(e.brief) ? { prKey: reviewersBriefPr(e.brief)! } : {}), ...(e.brief.quiet ? { quiet: true } : {}), ...(e.brief.running || e.brief.ran ? { commandAt: (e.brief.running ?? e.brief.ran)!.at, ...(e.brief.running ? { running: true } : {}) } : {}) } : null, turnStartedAt, !!agent.backgroundWork, this.waitingMains.has(agent.id));
       const live = alerted.has(agent.id) ? besideAlert(flagged) : flagged;
       return {
       agentId: agent.id, workspaceId: agent.workspaceId, title: agent.title || "Agent",

@@ -246,6 +246,12 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   `server/terminal-shell.ts`; the rules in `shared/terminal-run.ts`). Worked: the ask is settled as Done, with a note
   for the agent. Failed: the ask stays, its card says so (at once on an open card: the row's `commandAt`), and the agent gets one message unless the command is run again
   within 15 seconds. Exit code and time only, never the output. Other shells get the plain terminal.
+- **An ask's command runs on its card** (`run-on-the-card`, invariant 1599). Run (`follow.command-run`) has the worker
+  create the terminal at the card's width, wait for its shell and type the command (`TerminalRuns.run`); the ask carries
+  `running` until its end. The card's terminal (`client/run-terminal.tsx`) paints rows the worker draws
+  (`server/terminal-screens.ts` with Paseo's own terminal code, `server/terminal-ghostty.ts` from 0.23, feed `follow.terminal-feed`, rows and links in `shared/terminal-screen.ts`) and writes
+  keys to Paseo directly. Only while such a card is on screen; nothing is saved. `shared/hard-to-undo.ts` picks the
+  commands whose Run is a red outline.
 - **Open in terminal lands on the tab it typed into** (`open-in-terminal-lands-on-typed-tab`). A focus call that
   returns is not proof: Paseo's plugin `focus()` returns nothing, and on 2026-12-20 it left an older terminal tab in
   front while the card said "Typed in the terminal". After focusing, `openInTerminal` reads which tab Paseo's

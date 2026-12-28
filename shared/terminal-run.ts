@@ -5,7 +5,9 @@ import { clipText } from "./clip-text";
  */
 
 /** How a run of an ask's command ended: its exit code, how long it took and when. On an open ask it failed; a run that worked settles the ask. */
-export type CommandEnd = { code: number; ms: number; at: string };
+export type CommandEnd = { /** Null: its terminal closed while it ran, so nobody knows. */ code: number | null; ms: number; at: string };
+/** A command running from the card's Run (`run-on-the-card`): its terminal, and since when. */
+export type CommandRun = { terminal: string; at: string };
 
 /** A command's leading words: env assignments and sudo skipped, up to the first flag, at most three. */
 export function leadWords(command: string): string[] {
@@ -21,13 +23,14 @@ export function isTheCommand(asked: string, ran: string): boolean {
   return asked.trim() === ran.trim() || JSON.stringify(leadWords(asked)) === JSON.stringify(leadWords(ran));
 }
 
-export type TerminalEvent = { kind: "ready"; at: number; pid: number } | { kind: "start"; at: number; command: string } | { kind: "end"; at: number; code: number };
+export type TerminalEvent = { kind: "ready"; at: number; pid: number } | { kind: "start"; at: number; command: string } | { kind: "end"; at: number; code: number } | { kind: "other"; at: number };
 /** The events file's whole lines; one still being written, or one that isn't ours, is left out. */
 export function terminalEvents(text: string): TerminalEvent[] {
   return text.split("\n").slice(0, -1).flatMap((line): TerminalEvent[] => {
     const [kind, time, value = ""] = line.split(" "); const at = Number(time);
     if (!Number.isFinite(at) || !at) return [];
     if (kind === "start") return [{ kind, at, command: Buffer.from(value, "base64").toString("utf8").trim() }];
+    if (kind === "other") return [{ kind, at }];
     if (!/^\d+$/.test(value)) return [];
     return kind === "ready" ? [{ kind, at, pid: Number(value) }] : kind === "end" ? [{ kind, at, code: Number(value) }] : [];
   });
@@ -71,4 +74,14 @@ export function workedNote(asked: string, end: TerminalEnd): string {
 export function failedMessage(asked: string, end: TerminalEnd): string {
   return [`Follow-up notice: the command you asked the developer to run failed: exit code ${end.code}${end.code === 130 ? " (stopped with Ctrl+C)" : ""} after ${took(end.endedAt - end.startedAt)}.`, `Command: ${asked}`, changedNote(asked, end.command),
     "Your ask is still open and the developer sees that it failed. If you can find and fix the cause yourself, do that, then ask again. You have the exit code only, not the output."].filter(Boolean).join("\n");
+}
+
+/** The message when the terminal of a Run closed before the command ended. */
+export function lostMessage(asked: string): string {
+  return `Follow-up notice: the command you asked the developer to run was stopped before it ended: its terminal closed. It may have done part of the work.\nCommand: ${asked}\nYour ask is still open and the developer sees this. Check what it did before you ask again.`;
+}
+
+/** Whether this shell can tell when a command starts and ends (server/terminal-shell.ts). macOS's own bash is too old to. */
+export function shellReports(shell: string | undefined, platform: string): boolean {
+  return !!shell && platform !== "win32" && /(?:^|\/)(?:bash|zsh)$/.test(shell) && !(platform === "darwin" && shell === "/bin/bash");
 }

@@ -72,6 +72,12 @@ export function canOpenTerminal(terminals: unknown, hostId: string | null): term
   try { return typeof t.ref({ kind: "terminal", key: JSON.stringify([hostId, ""]), hostId, id: "" })?.focus === "function"; } catch { return false; }
 }
 
+/** A long folder with its middle left out: `~/work/…/services/checkout`. */
+export function shortFolder(folder: string, max = 44): string {
+  const parts = folder.split("/"); if (folder.length <= max || parts.length < 5) return folder;
+  return `${parts.slice(0, 2).join("/")}/\u2026/${parts.slice(-2).join("/")}`;
+}
+
 /**
  * The app's own ref for a terminal, from its live list (`useTerminals()`, which gives the refs themselves), or null while the list hasn't heard of it. Paseo 0.21's app
  * finds a terminal to open by the ref's identity (its interned ref, never an equal object), so a ref built here would

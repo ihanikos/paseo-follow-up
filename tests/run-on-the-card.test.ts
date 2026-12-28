@@ -1,0 +1,174 @@
+/**
+ * run-on-the-card: Run on an ask's command. The worker's part (one terminal per ask, what its end does, when its tab
+ * closes) with a fake Paseo and a shell whose lines the test writes, and the card, drawn. What the terminal shows is
+ * terminal-screen.test.ts; the shells themselves are terminal-runs.test.ts.
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { appendFile, readFile, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { act, create, createElement, theme, type Rendered, type TestNode } from "./support/render";
+import { CLOSE_AFTER_MS, TerminalRuns, type RunTerminals } from "../server/terminal-runs";
+import { lostMessage } from "../shared/terminal-run";
+import { rowChips } from "../shared/row-chips";
+import { shortFolder } from "../shared/terminal-command";
+import { messageSender } from "../shared/message-sender";
+import type { ScreenEvent } from "../shared/terminal-screen";
+import { rm, tempDir } from "./support/store-temp-dir";
+import { until } from "./support/until";
+
+const b64 = (s: string) => Buffer.from(s).toString("base64");
+const ask = { workspaceId: "ws-1", command: "make deploy" };
+
+/** A Paseo whose shell is ready at once, and writes what the test says. */
+async function worker(t: { after(f: () => unknown): void }, over: { ready?: boolean } = {}) {
+  const dir = join(await tempDir(t as never, "run-on-the-card-"), "terminal-runs"), heard: string[] = [], made: { args: string[]; size: { cols: number } }[] = [], writes: string[] = [], killed: string[] = [];
+  const at = { now: 100_000, up: true, asked: true };
+  const terminals: RunTerminals = {
+    async create(o) { made.push(o); if (over.ready !== false) await writeFile(join(o.args[1]!, "events"), "ready 1 42\n"); return { id: `t${made.length}` }; },
+    ref: id => ({ write(d) { writes.push(`${id} ${JSON.stringify(d)}`); return d.length; }, async kill() { killed.push(id); } }),
+  };
+  const runs = new TerminalRuns(dir, { shell: () => "/bin/bash", asked: async () => at.asked, now: () => at.now, alive: () => at.up, terminals: () => terminals,
+    worked: async (_r, e) => { heard.push(`worked ${e.code}`); }, failed: async (_r, e) => { heard.push(`failed ${e.code}`); }, started: async r => { heard.push(`started ${r.terminal}`); }, lost: async () => { heard.push("lost"); } });
+  t.after(() => runs.stop());
+  const shell = (text: string, n = 0) => appendFile(join(made[n]!.args[1]!, "events"), text);
+  return { runs, heard, made, writes, killed, at, shell, folder: (n = 0) => made[n]!.args[1]! };
+}
+
+test("Run types the ask's own words and Enter once, however often and from wherever it is pressed", async t => {
+  const w = await worker(t);
+  assert.deepEqual(await Promise.all([w.runs.run({ ...ask, cols: 92 }), w.runs.run({ ...ask, cols: 41 })]), ["t1", "t1"], "two cards, one terminal");
+  assert.deepEqual([w.made.length, w.made[0]!.size.cols], [1, 92]);
+  // Ctrl+U first, so nothing already typed at that prompt runs with it.
+  assert.deepEqual(w.writes, [`t1 ${JSON.stringify("\x15make deploy\r")}`]); assert.deepEqual(w.heard, ["started t1"]);
+  await w.shell(`start 1 ${b64("make deploy")}\n`);
+  assert.equal(await w.runs.run({ ...ask, cols: 92 }), "t1"); assert.equal(w.writes.length, 1, "pressed while it runs: nothing is typed");
+});
+
+test("a failure is told at once, and Run again uses the same tab unless the developer went on in it", async t => {
+  const w = await worker(t); await w.runs.run({ ...ask, cols: 80 });
+  await w.shell(`start 100000 ${b64("make deploy")}\nend 101000 3\n`); w.at.now = 101_000;
+  await w.runs.read(); await w.runs.read(); assert.deepEqual(w.heard, ["started t1", "failed 3"], "once, without the wait a typed one gets");
+  await w.runs.run({ ...ask, cols: 80 }); assert.equal(w.made.length, 1); assert.equal(w.writes.length, 2);
+  await w.shell(`start 102000 ${b64("make deploy")}\nend 103000 4\nother 104000\n`); w.at.now = 104_000; await w.runs.read();
+  assert.equal(await w.runs.run({ ...ask, cols: 80 }), "t2", "they typed something else there: it is their tab now");
+  assert.deepEqual(w.killed, []);
+});
+
+test("a run that worked settles its ask, and its tab closes a little later, never while it is used", async t => {
+  const w = await worker(t); await w.runs.run({ ...ask, cols: 80 });
+  await w.shell(`start 100000 ${b64("make deploy")}\nend 101000 0\n`); w.at.now = 101_000;
+  await w.runs.read(); assert.deepEqual(w.heard, ["started t1", "worked 0"]); w.at.asked = false;
+  await w.runs.read(); assert.deepEqual(w.killed, [], "its last lines can be read");
+  w.at.now += CLOSE_AFTER_MS; await w.runs.read(); assert.deepEqual(w.killed, ["t1"]); assert.ok(!existsSync(w.folder()));
+  const used = await worker(t); await used.runs.run({ ...ask, cols: 80 });
+  await used.shell(`start 100000 ${b64("make deploy")}\nend 101000 0\nother 102000\n`); used.at.now = 101_000 + CLOSE_AFTER_MS;
+  await used.runs.read(); await used.runs.read(); assert.deepEqual(used.killed, [], "something else was typed there"); assert.equal(used.runs.open, 0);
+});
+
+test("a terminal closed before the command ended is told as that, never as worked or failed", async t => {
+  const w = await worker(t); await w.runs.run({ ...ask, cols: 80 });
+  await w.shell(`start 100000 ${b64("make deploy")}\n`); await w.runs.read(); w.at.up = false; await w.runs.read(); await w.runs.read();
+  assert.deepEqual(w.heard, ["started t1", "lost"]);
+  const said = lostMessage("make deploy"); assert.equal(messageSender(said).kind, "follow-up"); assert.doesNotMatch(said, /exit code/);
+});
+
+test("after a sign-in, Run again gets a new tab, so its rows never come back", async t => {
+  for (const [command, mark] of [["make deploy", true], ["gcloud auth login", false]] as const) {
+    const w = await worker(t); await w.runs.run({ ...ask, command, cols: 80 }); if (mark) await w.runs.signedIn("t1");
+    await w.shell(`start 100000 ${b64(command)}\nend 101000 1\n`); w.at.now = 101_000; await w.runs.read();
+    assert.equal(await w.runs.run({ ...ask, command, cols: 80 }), "t2"); assert.deepEqual(w.killed, ["t1"]); assert.ok(!w.runs.hears("t1") && w.runs.hears("t2"));
+  }
+});
+
+test("a run whose files are gone is told as lost, so its ask never says Running for good", async t => {
+  const w = await worker(t); await w.runs.run({ ...ask, cols: 80 }); await rm(w.folder(), { recursive: true }); await w.runs.read();
+  assert.deepEqual(w.heard, ["started t1", "lost"]); assert.equal(w.runs.open, 0);
+});
+
+test("Home's row offers no Done while the command runs, and has it back after", () => {
+  const brief = { id: "b1", kind: "action", state: "open" }, row = (running?: boolean) => rowChips({ key: "action", agentId: "a1", workspaceId: null, brief: { ...brief, ...(running ? { running } : {}) }, questions: [] } as never);
+  assert.equal(row(true), null); assert.deepEqual(row()?.chips, [{ kind: "done" }]);
+  const q = { id: "Q1", title: "Deploy", question: "Deploy", options: [{ letter: "A", label: "Done", consequence: "Tells the agent it's done." }], need: "action", answer: null, closed: null };
+  const asked = (running?: object) => rowChips({ key: "action", agentId: null, workspaceId: "ws-1", brief: null, questions: [{ ...q, running }] } as never)?.chips.map(c => c.kind);
+  assert.deepEqual([asked({ terminal: "t1", at: "2026-01-01T00:00:00.000Z" }), asked()], [["read"], ["done", "read"]]);
+  const at = (f: string) => readFileSync(new URL(f, import.meta.url), "utf8");
+  assert.match(at("../client/brief.tsx"), /const moves = reply !== null \|\| !!\(doneQ \?\? b\)\.running/); assert.match(at("../client/questions.tsx"), /const waits = doneOnly && !!q\.running;/); assert.match(at("../client/questions.tsx"), /\{doneOnly && !waits && <Button/);
+});
+
+test("a long folder keeps its start and its end", () => {
+  assert.equal(shortFolder("~/shop"), "~/shop"); assert.equal(shortFolder("~/work/clients/acme/monorepo/services/checkout"), "~/work/\u2026/services/checkout");
+});
+
+// ---------- the card ----------
+
+const HOST = "srv_test", subscribed = new Map<string, (e: ScreenEvent) => void>();
+const native = await import("@getpaseo/plugin/client" as string) as { terminalHost: { set(h: object): void }; paseoHost: { set(p: unknown): void }; rpc: { reply: (name: string, input: any) => unknown }; rpcCalls: { name: string; input: any }[] };
+const react = await import("react");
+native.terminalHost.set({ useTerminals: () => [], useSubscription: (_c: unknown, input: { terminal: string }, on: (e: ScreenEvent) => void) => { react.useEffect(() => { subscribed.set(input.terminal, on); return () => { subscribed.delete(input.terminal); }; }, [input.terminal]); } });
+const typed: string[] = [], terminals = { create: async () => ({ id: "t9" }), ref: (r: unknown) => typeof r === "string" ? { write: (d: string) => { typed.push(d); return 1; }, kill: async () => { typed.push("kill"); } } : { focus() {} } };
+native.paseoHost.set({ terminals });
+const { CommandRow } = await import("../client/command-row"); const { noteLastKnownHost } = await import("../client/last-known");
+
+const screen = (over: Partial<ScreenEvent> = {}): ScreenEvent => ({ drop: 0, n: 1, set: [[0, [{ t: "Apply? (y/N) " }]]], cursor: [0, 13], site: null, code: null, ...over });
+const seen = { y: 100 };
+async function draw(t: { after(f: () => unknown): void }, props: object): Promise<Rendered> {
+  let r!: Rendered; noteLastKnownHost(HOST);
+  const el = (p: object) => createElement(CommandRow, { command: "make deploy", workspaceId: "ws-1", theme, compact: false, ...p });
+  await act(async () => { r = create(el(props), { createNodeMock: () => ({ measureInWindow: (f: (...n: number[]) => void) => f(0, seen.y, 300, 200), focus() {}, scrollToEnd() {} }) }); });
+  t.after(() => act(async () => { r.unmount(); }));
+  return Object.assign(r, { props: (p: object) => act(async () => { r.update(el(p)); }) });
+}
+const buttons = (r: Rendered) => r.root.findAll((n: TestNode) => n.type === "Pressable" && n.props.accessibilityRole === "button");
+const text = (n: TestNode | string): string => typeof n === "string" ? n : n.children.map(text).join("");
+const button = (r: Rendered, name: RegExp) => buttons(r).find(b => name.test(text(b)));
+const running = { at: new Date().toISOString(), terminal: "t1" };
+
+test("the card: Run asks the worker, and shows where it runs before it does", async t => {
+  native.rpc.reply = (name, input) => name === "follow.command-run" ? { can: true, host: "dev-box", folder: "~/acme-app", terminal: input.run ? "t1" : null } : {};
+  const r = await draw(t, {}); assert.match(text(r.root), /dev-box.*~\/acme-app/);
+  assert.deepEqual(native.rpcCalls.filter(c => c.input.run), [], "drawing the card runs nothing"); assert.equal(subscribed.size, 0);
+  await act(async () => { button(r, /^Run$/)!.props.onPress(); });
+  const [press] = native.rpcCalls.filter(c => c.input.run); assert.equal(press!.input.command, "make deploy"); assert.ok(press!.input.run.cols >= 40);
+});
+
+test("the card reads the terminal only while the command runs and it is on screen, and says when it ended", async t => {
+  const r = await draw(t, { running }) as Rendered & { props(p: object): Promise<void> };
+  assert.ok(subscribed.has("t1")); await act(async () => { subscribed.get("t1")!(screen()); }); assert.match(text(r.root), /Apply\? \(y\/N\)/);
+  seen.y = 5_000; await until(async () => { await act(async () => { await new Promise(f => setImmediate(f)); }); return !subscribed.size; }, "scrolled away: not read", 5_000);
+  seen.y = 100; await until(async () => { await act(async () => { await new Promise(f => setImmediate(f)); }); return subscribed.size === 1; }, "and back", 5_000);
+  await r.props({ ran: { code: 3, ms: 900, at: new Date().toISOString() } });
+  assert.equal(subscribed.size, 0, "ended: not read"); assert.match(text(r.root), /Apply\? \(y\/N\)/, "its last picture stays"); assert.match(text(r.root), /exit code 3/); assert.ok(button(r, /^Run again$/));
+});
+
+test("after a sign-in ended the card shows how it ended and nothing the terminal showed from its address on", async t => {
+  const url = "https://accounts.example.com/o/oauth2/auth?state=made-up", rows: ScreenEvent = { drop: 0, n: 3, set: [[0, [{ t: "Applying" }]], [1, [{ t: url, u: url }]], [2, [{ t: "Code: 4/made-up" }]]], cursor: [2, 15], site: url, code: null };
+  const ran = { code: 3, ms: 900, at: new Date().toISOString() };
+  for (const [command, terminal, stays] of [["make release", "s1", true], ["gcloud auth login", "s2", false]] as const) {
+    const r = await draw(t, { command, running: { ...running, terminal } }) as Rendered & { props(p: object): Promise<void> };
+    await act(async () => { subscribed.get(terminal)!(rows); }); assert.match(text(r.root), /4\/made-up/);
+    await r.props({ command, ran }); assert.doesNotMatch(text(r.root), /4\/made-up|accounts\.example/); assert.equal(/Applying/.test(text(r.root)), stays); assert.match(text(r.root), /exit code 3/);
+  }
+});
+
+test("Stop sends Ctrl+C, a second one later closes the terminal, and the second tap of a double tap on Run does neither", async t => {
+  const now = Date.now; let clock = now(); Date.now = () => clock; t.after(() => { Date.now = now; });
+  const r = await draw(t, { running }), stop = () => act(async () => { button(r, /^Stop$/)!.props.onPress(); }); typed.length = 0;
+  clock += 200; await stop(); assert.deepEqual(typed, []);
+  clock += 1_000; await stop(); clock += 500; await stop(); assert.deepEqual(typed, ["\x03", "\x03"]);
+  clock += 5_000; await stop(); assert.equal(typed.at(-1), "kill");
+});
+
+test("the open button names the real https host and opens the whole address; no address, no button", async t => {
+  const r = await draw(t, { running }), url = "https://accounts.example.com/auth?state=made-up";
+  assert.ok(!button(r, /^Open accounts/)); await act(async () => { subscribed.get("t1")!(screen({ site: url })); }); assert.ok(button(r, /^Open accounts\.example\.com$/));
+  await act(async () => { subscribed.get("t1")!(screen({ site: url, code: "7F3K-92QX" })); }); assert.ok(button(r, /accounts\.example\.com/) && !button(r, /^Open accounts/), "with a one-time code it copies that first");
+  await act(async () => { subscribed.get("t1")!(screen({ site: null })); }); assert.ok(!button(r, /accounts/));
+});
+
+test("a command that is hard to undo has the red outline and says why; another host's workspace has no Run", async t => {
+  const r = await draw(t, { command: "git push --force origin points" }); assert.match(text(r.root), /git/);
+  const card = await readFile(new URL("../client/command-row.tsx", import.meta.url), "utf8"); assert.match(card, /kind=\{risks\.length \? "risk" : "primary"\}/); assert.match(card, /const mayRun = canOpen && ownHost && hasTerminalFeed;/);
+  assert.ok(button(r, /^Run$/));
+});

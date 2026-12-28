@@ -482,14 +482,17 @@ test("a-typed-command-reports-its-end: the row says when the ask's command faile
   await s.inbox.turnEnded(main, { kind: "completed" }, "t1");
   const row = async () => (await s.inbox.list()).rows.find(r => r.agentId === "main")!;
   assert.equal((await row()).brief?.commandAt, undefined, "nothing ran yet");
-  await s.inbox.commandFailed("main", (await s.entry()).brief!.id, { code: 2, ms: 900, at: at(3) });
-  assert.equal((await row()).brief?.commandAt, at(3));
+  const id = (await s.entry()).brief!.id;
+  await s.inbox.commandIs("main", id, { running: { at: at(2), terminal: "t1" } });
+  assert.equal((await row()).brief?.commandAt, at(2), "it started");
+  await s.inbox.commandIs("main", id, { ran: { code: 2, ms: 900, at: at(3) } });
+  assert.equal((await row()).brief?.commandAt, at(3), "it failed");
   await s.done();
   // The card's own read is every 30 s: found in the real app (2026-12-28), an open card said nothing for that long.
   const card = readFileSync(new URL("../client/brief.tsx", import.meta.url), "utf8"), body = card.slice(card.indexOf("function BriefCardBody("));
   assert.ok(body.indexOf("useCommandNow(deps, agentId)") > 0 && body.indexOf("useCommandNow(deps, agentId)") < body.indexOf("  return"), "the one card every surface draws follows it (the chat, Home, Catch up, the panel)");
   for (const f of ["../index.client.tsx", "../client/home.tsx"]) assert.match(readFileSync(new URL(f, import.meta.url), "utf8"), /row: agentId => inbox\.rows\(\)[^\n]*rows: inbox,/, "and is handed the store its row comes from");
-  assert.match(readFileSync(new URL("../index.server.ts", import.meta.url), "utf8"), /inbox\.commandFailed\(agentId, brief\.id, ran\);\n\s+if \(briefs\.length\) feeds\.inbox\(\);/, "and the worker pushes the row at once");
+  assert.match(readFileSync(new URL("../index.server.ts", import.meta.url), "utf8"), /inbox\.commandIs\(agentId, brief\.id, now\);\n\s+if \(briefs\.length\) feeds\.inbox\(\);/, "and the worker pushes the row at once");
 });
 test("invariant 280: an unrelated message while an Action card is open keeps its Needs-you row and the count through the agent's turn", async () => {
   const actionCall = { ask: "Rotate the staging API key", kind: "action" as const };

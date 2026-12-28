@@ -61,7 +61,8 @@ import { DismissX, RevealScope, useDismiss } from "./dismiss";
 import { clearPendingAnswer, confirmPendingAnswer, failPendingAnswer, markSentHere, sendAnswerChecked, setPendingAnswer } from "./pending-answers";
 import { DictatedField } from "./dictation";
 import type { Theme } from "./theme";
-import { CommandRow } from "./command-row";
+import { CommandRow, useLeadsWithRun } from "./command-row";
+import { noteLastKnownHost } from "./last-known";
 import { NoteLink } from "./note-link";
 import { askEnded } from "../shared/ask-ended";
 import { hoverTitle } from "./hover-title";
@@ -84,7 +85,7 @@ export type BriefDeps = {
   live?: { subscribe(listener: () => void): () => void; version(): number };
   /** The agent's Needs-you inbox row, so a card knows whether its brief is an ask (briefAsks). */
   row?(agentId: string): { brief?: { commandAt?: string } | null; needs?: unknown; status?: string; turnStartedAt?: string | null } | null;
-  /** The inbox those rows come from: a command that ended is drawn at once, not at the card's next read. */
+  /** The inbox those rows come from: a command that started or ended is drawn at once, not at the card's next read. */
   rows?: { subscribe(listener: () => void): () => void };
   /** Opens Follow-up's panel for a workspace whose record this client hasn't loaded yet. */
   openPanel(workspaceId: string): void;
@@ -321,7 +322,7 @@ export function BriefBody({ b, c, compact, tight, embedded, height, mode, picks,
     {showExtra && !readonly && clamps(b.context, CONTEXT_LINES, contextWidth / contentScale) && <Reveal label={tr("home.briefBody.showMore")} openLabel={tr("home.briefBody.showLess")} open={fullContext} onPress={() => setFullContext(v => !v)} c={c} compact={compact} />}
 
     {/* ask-to-run-shows-the-command: an Action's command after its reason, verbatim with Copy and Open in terminal, while it asks. */}
-    {!readonly && !!b.command && <CommandRow command={b.command} ran={b.ran} workspaceId={b.workspaceId ?? workspace?.id ?? null} theme={{ colors: c } as Theme} compact={compact} />}
+    {!readonly && !!b.command && <CommandRow command={b.command} ran={b.ran} running={b.running} workspaceId={b.workspaceId ?? workspace?.id ?? null} theme={{ colors: c } as Theme} compact={compact} />}
 
     {/* an-ask-carries-its-text: what they send or paste, whole, with Copy. */}
     {!readonly && !!b.text && <CopyText text={b.text} theme={{ colors: c } as Theme} compact={compact} />}
@@ -531,6 +532,7 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
   // A running agent's newer turn outlived a finish that asked nothing: it reads as the turn before, not "Finished".
   const shown = agentId && briefOutlived(verified.brief, deps.row?.(agentId)) ? { brief: { ...verified.brief, state: "superseded" as const }, actionable: false } : verified;
   const b = shown.brief;
+  const runs = useLeadsWithRun(b.workspaceId ?? workspace?.id, b.state === "open" ? b.command : null);
   // One predicate decides whether the brief's own words draw (briefCardShown, inside briefCardAsk): beside what Needs you
   // holds, a brief without an ask points at it instead (a-brief-without-an-ask-never-sits-beside-needs-you).
   // an-answered-question-leaves-the-card: a decision whose question is answered (a partial Send, another surface, the
@@ -734,8 +736,9 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
   const tracked = b.moves.filter(m => (m.kind !== "merge" && m.kind !== "add_reviewers") || !!b.workspaceId);
   // A decision brief that folded into an action card still gets the card's one Done, first.
   const offered: BriefMove[] = doneQ && !tracked.some(m => m.kind === "done") ? [{ kind: "done", label: tr("home.briefCardBody.done"), prKey: null, url: null, agentId: null }, ...tracked] : tracked;
-  // Done settles the card without the words in an open Reply, so it is off the card until that Reply is sent or cancelled.
-  const moves = reply !== null || doneQ && isOther(picks[doneQ.id]) ? offered.filter(m => m.kind !== "done") : offered;
+  // Done settles the card without the words in an open Reply, so it is off the card until that Reply is sent or cancelled;
+  // and while its command runs it would mean nothing (run-on-the-card).
+  const moves = reply !== null || !!(doneQ ?? b).running || doneQ && isOther(picks[doneQ.id]) ? offered.filter(m => m.kind !== "done") : offered;
 
   if (b.slim) {
     // Permission: Paseo's own prompt below is the control (F9). Fallback: the paragraph is right above.
@@ -871,7 +874,7 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
       {multi && <SendBar b={open} picks={sendablePicks} noted={notedCount(sendablePicks, openNotes)} busy={busy} error={error} onSend={sendAll} c={c} compact={compact} />}
 
       {(moves.length > 0 || !!rerun) && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, columnGap: 14 }}>
-        {moves.map((m, i) => <Btn key={m.kind} shortcut={m === doneMove} label={moveLabel(m)} icon={moveIcon(m)} primary={i === 0 && !multi && !adviceOnly(b)} disabled={moveOff(m)} onPress={() => press(m)} c={c} compact={compact} hint={moveHints(tr)[m.kind]} />)}
+        {moves.map((m, i) => <Btn key={m.kind} shortcut={m === doneMove} label={moveLabel(m)} icon={moveIcon(m)} primary={i === 0 && !multi && !adviceOnly(b) && !(m.kind === "done" && runs)} disabled={moveOff(m)} onPress={() => press(m)} c={c} compact={compact} hint={moveHints(tr)[m.kind]} />)}
         {rerun && <Btn label={rerun.label} icon={rerun.icon} disabled={rerun.busy || rerun.done} onPress={rerun.run} c={c} compact={compact} hint={rerun.a11y} />}
         {/* one-done-button: Reply sits beside Done, never above the context, away from it. */}
         {doneQ && !isOther(picks[doneQ.id]) && <NoteLink icon="Reply" label={tr("home.briefCardBody.reply")} a11y={tr("home.briefCardBody.replyToThisCard")} disabled={!!busy} onPress={() => setCardDraft(doneQ.id, { choice: OTHER, noteOpen: false })} c={c} compact={compact} />}
@@ -906,7 +909,7 @@ const BARE = { marginVertical: 0, borderWidth: 0, borderRadius: 0, backgroundCol
 const moveHints = (tr: Tr = english): Partial<Record<BriefMove["kind"], string>> => ({ done: tr("home.moveHints.tellsTheAgentYouDidThisUndoFor") });
 const MOVE_ICON: Record<BriefMove["kind"], string> = { merge: "GitMerge", open_pr: "ExternalLink", sign_off_next: "ArrowRight", retry: "RotateCcw", copy_error: "Copy", open_subagent: "SquareArrowOutUpRight", add_reviewers: "UserPlus", done: "Check" };
 
-/** When the ask's command last ended, from the inbox's pushed rows (`a-typed-command-reports-its-end`). */
+/** When the ask's command last started or ended, from the inbox's pushed rows (`run-on-the-card`). */
 const commandNow = (deps: BriefDeps, agentId: string) => deps.row?.(agentId)?.brief?.commandAt ?? "";
 function useCommandNow(deps: BriefDeps, agentId: string) {
   const cache = useQueryClient(), read = () => commandNow(deps, agentId), now = useSyncExternalStore(deps.rows?.subscribe ?? noLive, read, read), was = useRef(now);
@@ -948,6 +951,6 @@ function ChatAsk(props: BriefCardProps) {
 export function contributeBrief(client: PluginClientContext, deps: BriefDeps) {
   // Cards in the chat off (off-means-fully-off): a card the worker appended before stays in the timeline, drawn as nothing.
   // Inside the Chat section's embedded chat (#683) it draws nothing: Follow-up's own body leaves it out too.
-  const Component = (props: PluginTimelineItemProps<Brief>) => { const on = useChatCardsOn(); const inSection = useInChatSection(); return on && !inSection ? <ChatAsk {...props} deps={deps} /> : null; };
+  const Component = (props: PluginTimelineItemProps<Brief>) => { noteLastKnownHost(props.host?.id); const on = useChatCardsOn(); const inSection = useInChatSection(); return on && !inSection ? <ChatAsk {...props} deps={deps} /> : null; };
   return client.addTimelineRenderer({ kind: BRIEF_KIND, version: BRIEF_VERSION, schema: briefSchema, Component });
 }

@@ -1,34 +1,52 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { isTheCommand, leadWords, terminalEnds, terminalEvents, type TerminalEnd } from "../shared/terminal-run";
-import { terminalName } from "../shared/terminal-command";
+import { isTheCommand, leadWords, shellReports, terminalEnds, terminalEvents, type TerminalEnd, type TerminalEvent } from "../shared/terminal-run";
+import { commandKey, terminalName } from "../shared/terminal-command";
+import { isSignIn, SCREEN_ROWS } from "../shared/terminal-screen";
 import { SHELL_FILES } from "./terminal-shell";
+import { cacheAge } from "../shared/cache-age";
 
 /**
  * Open in terminal reports the end (invariant 1537, `a-typed-command-reports-its-end`). The app opens the tab with the
  * start script this prepares (server/terminal-shell.ts); the shell writes when the ask's command starts and ends, and
- * the worker reads that file. It never presses Enter and reads no output.
+ * the worker reads that file. It reads no output, and presses Enter only for the card's Run (`run-on-the-card`), where
+ * the worker makes the terminal itself.
  *
  * A run is a private folder, `terminal-runs/<id>/`: run.json (whose ask) and events (what the shell wrote). It lives
  * while its ask is open and its shell is, so a reload picks it up again. The file is read once a second, only while a
  * run exists.
  */
-export type TerminalRun = { workspaceId: string; command: string; createdAt: number; /** Ends already told. */ told: number };
+export type TerminalRun = { workspaceId: string; command: string; createdAt: number; /** Ends already told. */ told: number; /** Run on the card: the terminal the worker made for it. */ terminal?: string; /** It worked: its tab closes soon. */ worked?: boolean; /** It showed a sign-in, so its tab is never run in again. */ signIn?: boolean };
+/** The slice of Paseo's terminals Run uses. */
+export type RunTerminals = {
+  create(o: { workspaceId: string; name: string; command: string; args: string[]; size: { rows: number; cols: number } }): Promise<{ id: string }>;
+  ref(id: string): { write(data: string): number; kill(): Promise<void> };
+};
 export interface TerminalRunsDeps {
   shell(): string | undefined;
   /** Whether an open ask still shows this command. Throws while that can't be read. */
   asked(run: TerminalRun): Promise<boolean>;
   worked(run: TerminalRun, end: TerminalEnd): Promise<void>;
   failed(run: TerminalRun, end: TerminalEnd): Promise<void>;
+  /** Run on the card: it started, and its terminal closed before it ended. */
+  started?(run: TerminalRun, at: number): Promise<void>;
+  lost?(run: TerminalRun, startedAt: number): Promise<void>;
+  terminals?(): RunTerminals | null;
   now?(): number;
   alive?(pid: number): boolean;
 }
 export const RUN_POLL_MS = 1_000;
 /** A failed command is often run again at once, fixed: the agent hears of it only when that didn't happen. */
 export const RETRY_WAIT_MS = 15_000;
+/** Run waits this long for its shell. */
+const START_WITHIN_MS = 10_000, START_POLL_MS = 50;
 /** The tab's shell never came up (the tab was closed first). */
 export const READY_WITHIN_MS = 60_000;
+/** A Run's tab stays this long after it worked, so its last lines can be read. */
+export const CLOSE_AFTER_MS = 10_000;
+/** Ctrl+U first: anything already typed at that prompt is not run with it. */
+const typed = (command: string) => `\x15${command}\r`;
 const ID = /^[0-9a-f-]{36}$/;
 
 export class TerminalRuns {
@@ -39,7 +57,49 @@ export class TerminalRuns {
   constructor(private readonly dir: string, private readonly o: TerminalRunsDeps) {}
 
   /** What the new tab starts, or null when the developer's shell can't report: the app then opens a plain terminal. */
-  async prepare(input: { workspaceId: string; command: string }): Promise<{ command: string; args: string[] } | null> {
+  async prepare(input: { workspaceId: string; command: string }): Promise<{ command: string; args: string[] } | null> { return (await this.make(input))?.start ?? null; }
+  /** Whether Run works here: this shell tells when a command ends. */
+  get canRun(): boolean { return shellReports(this.o.shell(), process.platform); }
+  /** Run on the card: one terminal per ask, however often and from wherever it is pressed. */
+  run(input: { workspaceId: string; command: string; cols: number }): Promise<string> {
+    const key = commandKey(input.workspaceId, input.command);
+    const now = this.starting.get(key) ?? this.begin(input).finally(() => this.starting.delete(key));
+    this.starting.set(key, now); return now;
+  }
+  private readonly starting = new Map<string, Promise<string>>();
+  private async begin({ workspaceId, command, cols }: { workspaceId: string; command: string; cols: number }): Promise<string> {
+    const terminals = this.o.terminals?.(); if (!terminals || !this.canRun) throw new Error("This computer can't run commands from a card. Use Open in terminal.");
+    const known = [...this.runs].find(([, r]) => r.terminal && !r.worked && r.workspaceId === workspaceId && r.command === command);
+    if (known) {
+      const [id, run] = known, events = await this.events(id) ?? [], last = events.at(-1), ready = events.find(e => e.kind === "ready");
+      const up = !!ready && this.alive(ready.pid);
+      if (up && last?.kind === "start") return run.terminal!;
+      // Run again in the same tab, unless the developer went on with something else there.
+      // A sign-in's rows never come back on the card: Run again gets a new tab.
+      if (up && last?.kind === "end" && (run.signIn || isSignIn(command))) await terminals.ref(run.terminal!).kill().catch(() => undefined);
+      else if (up && last?.kind === "end") { terminals.ref(run.terminal!).write(typed(command)); await this.o.started?.(run, this.now()); return run.terminal!; }
+      await this.drop(id);
+    }
+    const made = await this.make({ workspaceId, command }); if (!made) throw new Error("The command couldn't be started.");
+    try {
+      const { id: terminal } = await terminals.create({ workspaceId, name: terminalName(command), ...made.start, size: { rows: SCREEN_ROWS, cols } });
+      made.run.terminal = terminal; await this.save(made.id, made.run);
+      for (let t = 0; !(await this.events(made.id))?.some(e => e.kind === "ready"); t += START_POLL_MS) {
+        if (t >= START_WITHIN_MS || this.stopped) { await terminals.ref(terminal).kill().catch(() => undefined); throw new Error("The terminal didn't start. Use Open in terminal."); }
+        await new Promise(r => setTimeout(r, START_POLL_MS));
+      }
+      await this.o.started?.(made.run, this.now());
+      terminals.ref(terminal).write(typed(command));
+      return terminal;
+    } catch (error) { await this.drop(made.id); throw error; }
+  }
+  /** This terminal showed a sign-in. */
+  async signedIn(terminal: string): Promise<void> { for (const [id, run] of this.runs) if (run.terminal === terminal && !run.signIn) { run.signIn = true; await this.save(id, run); } }
+  /** Whether a card's command still has a run that will hear its end. */
+  hears(terminal: string): boolean { return [...this.runs.values()].some(r => r.terminal === terminal && !r.worked); }
+  private async events(id: string): Promise<TerminalEvent[] | null> { const text = await readFile(join(this.dir, id, "events"), "utf8").catch(() => null); return text === null ? null : terminalEvents(text); }
+
+  private async make(input: { workspaceId: string; command: string }): Promise<{ id: string; run: TerminalRun; start: { command: string; args: string[] } } | null> {
     const shell = this.o.shell();
     if (this.stopped || !shell || process.platform === "win32" || !["bash", "zsh"].includes(basename(shell))) return null;
     const word = leadWords(input.command)[0], id = randomUUID(), at = join(this.dir, id);
@@ -50,12 +110,12 @@ export class TerminalRuns {
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
       await writeFile(path, text, { mode: 0o600 });
     }
-    const run: TerminalRun = { ...input, createdAt: this.now(), told: 0 };
+    const run: TerminalRun = { workspaceId: input.workspaceId, command: input.command, createdAt: this.now(), told: 0 };
     await mkdir(at, { recursive: true, mode: 0o700 });
     await writeFile(join(at, "events"), "", { mode: 0o600 });
     await this.save(id, run);
     this.runs.set(id, run); this.next();
-    return { command: "/bin/sh", args: [join(this.dir, "shell", "launch.sh"), at, word, terminalName(input.command)] };
+    return { id, run, start: { command: "/bin/sh", args: [join(this.dir, "shell", "launch.sh"), at, word, terminalName(input.command)] } };
   }
   /** The runs an earlier worker left, picked up where it stopped. */
   async restore(): Promise<void> {
@@ -83,23 +143,30 @@ export class TerminalRuns {
     })().finally(() => { this.reading = null; });
   }
   private async look(id: string, run: TerminalRun): Promise<void> {
-    const text = await readFile(join(this.dir, id, "events"), "utf8").catch(() => null);
-    if (text === null) return this.drop(id);
-    const events = terminalEvents(text), ends = terminalEnds(events).filter(e => isTheCommand(run.command, e.command));
+    const events = await this.events(id);
+    if (events === null) { if (run.terminal && !run.worked && await this.o.asked(run)) await this.o.lost?.(run, run.createdAt); return this.drop(id); }
+    const ends = terminalEnds(events).filter(e => isTheCommand(run.command, e.command));
     const ready = events.find(e => e.kind === "ready");
     const gone = ready ? !this.alive(ready.pid) : this.now() - run.createdAt > READY_WITHIN_MS;
-    const end = ends.at(-1);
+    const end = ends.at(-1), last = events.at(-1);
+    if (run.worked) {
+      if (!gone && last?.kind === "end" && cacheAge(this.now(), last.at) < CLOSE_AFTER_MS) return;
+      // Closed only while nothing else was typed there since.
+      if (!gone && last?.kind === "end") await this.o.terminals?.()?.ref(run.terminal!).kill().catch(() => undefined);
+      return this.drop(id);
+    }
     if (end && ends.length > run.told) {
-      const last = events.at(-1)!;
-      const again = last.kind === "start" && isTheCommand(run.command, last.command);
+      const again = last!.kind === "start" && isTheCommand(run.command, last!.command);
       // Only the newest run counts: an earlier one was run again since.
-      if (end.code === 0) { if (await this.o.asked(run)) await this.o.worked(run, end); return this.drop(id); }
-      if (!again && (gone || this.now() - end.endedAt >= RETRY_WAIT_MS)) {
+      if (end.code === 0) { if (await this.o.asked(run)) await this.o.worked(run, end); if (!run.terminal) return this.drop(id); run.worked = true; return this.save(id, run); }
+      // A Run is run again from its card, which says it failed at once.
+      if (!again && (gone || run.terminal || this.now() - end.endedAt >= RETRY_WAIT_MS)) {
         if (await this.o.asked(run)) await this.o.failed(run, end);
         run.told = ends.length; await this.save(id, run);
       }
       if (!gone || run.told < ends.length) return;
     }
+    if (gone && run.terminal && last?.kind === "start" && await this.o.asked(run)) await this.o.lost?.(run, last.at);
     if (gone || !await this.o.asked(run)) await this.drop(id);
   }
   private alive(pid: number): boolean {
