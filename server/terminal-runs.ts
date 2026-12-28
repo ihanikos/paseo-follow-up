@@ -4,31 +4,34 @@ import { basename, dirname, join } from "node:path";
 import { isTheCommand, leadWords, shellReports, terminalEnds, terminalEvents, type TerminalEnd, type TerminalEvent } from "../shared/terminal-run";
 import { commandKey, terminalName } from "../shared/terminal-command";
 import { isSignIn, SCREEN_ROWS } from "../shared/terminal-screen";
+import { outputOf, promptOf, type RunFrom, type SavedOutput } from "../shared/terminal-output";
 import { SHELL_FILES } from "./terminal-shell";
 import { cacheAge } from "../shared/cache-age";
 
 /**
  * Open in terminal reports the end (invariant 1537, `a-typed-command-reports-its-end`). The app opens the tab with the
  * start script this prepares (server/terminal-shell.ts); the shell writes when the ask's command starts and ends, and
- * the worker reads that file. It reads no output, and presses Enter only for the card's Run (`run-on-the-card`), where
+ * the worker reads that file. It reads output only of a Run the developer shares (`the-agent-gets-the-output`), and presses Enter only for the card's Run (`run-on-the-card`), where
  * the worker makes the terminal itself.
  *
  * A run is a private folder, `terminal-runs/<id>/`: run.json (whose ask) and events (what the shell wrote). It lives
  * while its ask is open and its shell is, so a reload picks it up again. The file is read once a second, only while a
  * run exists.
  */
-export type TerminalRun = { workspaceId: string; command: string; createdAt: number; /** Ends already told. */ told: number; /** Run on the card: the terminal the worker made for it. */ terminal?: string; /** It worked: its tab closes soon. */ worked?: boolean; /** It showed a sign-in, so its tab is never run in again. */ signIn?: boolean };
+export type TerminalRun = { workspaceId: string; command: string; createdAt: number; /** Ends already told. */ told: number; /** Run on the card: the terminal the worker made for it. */ terminal?: string; /** It worked: its tab closes soon. */ worked?: boolean; /** Its output goes to the agent, and the prompt it was typed at. */ share?: boolean; from?: RunFrom; /** It showed a sign-in, so its tab is never run in again. */ signIn?: boolean };
 /** The slice of Paseo's terminals Run uses. */
 export type RunTerminals = {
   create(o: { workspaceId: string; name: string; command: string; args: string[]; size: { rows: number; cols: number } }): Promise<{ id: string }>;
-  ref(id: string): { write(data: string): number; kill(): Promise<void> };
+  ref(id: string): { write(data: string): number; kill(): Promise<void>; capture?(o: { start: number }): Promise<{ lines?: readonly string[] }> };
 };
 export interface TerminalRunsDeps {
   shell(): string | undefined;
   /** Whether an open ask still shows this command. Throws while that can't be read. */
   asked(run: TerminalRun): Promise<boolean>;
-  worked(run: TerminalRun, end: TerminalEnd): Promise<void>;
-  failed(run: TerminalRun, end: TerminalEnd): Promise<void>;
+  /** `output`: the command's lines, null when it isn't shared or a sign-in was there. */
+  worked(run: TerminalRun, end: TerminalEnd, output: SavedOutput | null): Promise<void>;
+  failed(run: TerminalRun, end: TerminalEnd, output: SavedOutput | null): Promise<void>;
+  save?(run: TerminalRun, end: TerminalEnd, output: { text: string; cut: boolean }): Promise<SavedOutput>;
   /** Run on the card: it started, and its terminal closed before it ended. */
   started?(run: TerminalRun, at: number): Promise<void>;
   lost?(run: TerminalRun, startedAt: number): Promise<void>;
@@ -40,7 +43,7 @@ export const RUN_POLL_MS = 1_000;
 /** A failed command is often run again at once, fixed: the agent hears of it only when that didn't happen. */
 export const RETRY_WAIT_MS = 15_000;
 /** Run waits this long for its shell. */
-const START_WITHIN_MS = 10_000, START_POLL_MS = 50;
+const START_WITHIN_MS = 10_000, START_POLL_MS = 50, PROMPT_WITHIN_MS = 1_000;
 /** The tab's shell never came up (the tab was closed first). */
 export const READY_WITHIN_MS = 60_000;
 /** A Run's tab stays this long after it worked, so its last lines can be read. */
@@ -61,13 +64,13 @@ export class TerminalRuns {
   /** Whether Run works here: this shell tells when a command ends. */
   get canRun(): boolean { return shellReports(this.o.shell(), process.platform); }
   /** Run on the card: one terminal per ask, however often and from wherever it is pressed. */
-  run(input: { workspaceId: string; command: string; cols: number }): Promise<string> {
+  run(input: { workspaceId: string; command: string; cols: number; share?: boolean }): Promise<string> {
     const key = commandKey(input.workspaceId, input.command);
     const now = this.starting.get(key) ?? this.begin(input).finally(() => this.starting.delete(key));
     this.starting.set(key, now); return now;
   }
   private readonly starting = new Map<string, Promise<string>>();
-  private async begin({ workspaceId, command, cols }: { workspaceId: string; command: string; cols: number }): Promise<string> {
+  private async begin({ workspaceId, command, cols, share }: { workspaceId: string; command: string; cols: number; share?: boolean }): Promise<string> {
     const terminals = this.o.terminals?.(); if (!terminals || !this.canRun) throw new Error("This computer can't run commands from a card. Use Open in terminal.");
     const known = [...this.runs].find(([, r]) => r.terminal && !r.worked && r.workspaceId === workspaceId && r.command === command);
     if (known) {
@@ -77,7 +80,7 @@ export class TerminalRuns {
       // Run again in the same tab, unless the developer went on with something else there.
       // A sign-in's rows never come back on the card: Run again gets a new tab.
       if (up && last?.kind === "end" && (run.signIn || isSignIn(command))) await terminals.ref(run.terminal!).kill().catch(() => undefined);
-      else if (up && last?.kind === "end") { terminals.ref(run.terminal!).write(typed(command)); await this.o.started?.(run, this.now()); return run.terminal!; }
+      else if (up && last?.kind === "end") { await this.shares(id, run, share); terminals.ref(run.terminal!).write(typed(command)); await this.o.started?.(run, this.now()); return run.terminal!; }
       await this.drop(id);
     }
     const made = await this.make({ workspaceId, command }); if (!made) throw new Error("The command couldn't be started.");
@@ -88,10 +91,32 @@ export class TerminalRuns {
         if (t >= START_WITHIN_MS || this.stopped) { await terminals.ref(terminal).kill().catch(() => undefined); throw new Error("The terminal didn't start. Use Open in terminal."); }
         await new Promise(r => setTimeout(r, START_POLL_MS));
       }
+      await this.shares(made.id, made.run, share);
       await this.o.started?.(made.run, this.now());
       terminals.ref(terminal).write(typed(command));
       return terminal;
     } catch (error) { await this.drop(made.id); throw error; }
+  }
+  /** Before the words are typed: whether this run's output is the agent's, and where it will begin. Nothing is read when it isn't. */
+  private async shares(id: string, run: TerminalRun, share = false): Promise<void> {
+    run.share = share && !isSignIn(run.command); delete run.from;
+    // The shell reports it is ready just before it draws its prompt.
+    for (let t = 0; run.share && !run.from && t < PROMPT_WITHIN_MS && !this.stopped; t += START_POLL_MS) {
+      const lines = await this.lines(run); if (!lines) break;
+      const from = promptOf(lines); if (from.prompt) run.from = from; else await new Promise(r => setTimeout(r, START_POLL_MS));
+    }
+    await this.save(id, run);
+  }
+  private async lines(run: TerminalRun): Promise<readonly string[] | null> {
+    try { return (await this.o.terminals?.()?.ref(run.terminal!).capture?.({ start: 0 }))?.lines ?? null; } catch { return null; }
+  }
+  /** One read of the tab, once the command ended, and none when anything else was typed there since. */
+  private async output(id: string, run: TerminalRun, end: TerminalEnd): Promise<SavedOutput | null> {
+    if (!run.share || !run.terminal || run.signIn || isSignIn(end.command) || !this.o.save) return null;
+    const lines = await this.lines(run), last = (await this.events(id))?.at(-1);
+    if (!lines || last?.kind !== "end" || last.at !== end.endedAt) return null;
+    const out = outputOf(lines, run.from, end.command);
+    return out?.text ? this.o.save(run, end, out).catch(() => null) : null;
   }
   /** This terminal showed a sign-in. */
   async signedIn(terminal: string): Promise<void> { for (const [id, run] of this.runs) if (run.terminal === terminal && !run.signIn) { run.signIn = true; await this.save(id, run); } }
@@ -158,10 +183,10 @@ export class TerminalRuns {
     if (end && ends.length > run.told) {
       const again = last!.kind === "start" && isTheCommand(run.command, last!.command);
       // Only the newest run counts: an earlier one was run again since.
-      if (end.code === 0) { if (await this.o.asked(run)) await this.o.worked(run, end); if (!run.terminal) return this.drop(id); run.worked = true; return this.save(id, run); }
+      if (end.code === 0) { if (await this.o.asked(run)) await this.o.worked(run, end, await this.output(id, run, end)); if (!run.terminal) return this.drop(id); run.worked = true; return this.save(id, run); }
       // A Run is run again from its card, which says it failed at once.
       if (!again && (gone || run.terminal || this.now() - end.endedAt >= RETRY_WAIT_MS)) {
-        if (await this.o.asked(run)) await this.o.failed(run, end);
+        if (await this.o.asked(run)) await this.o.failed(run, end, await this.output(id, run, end));
         run.told = ends.length; await this.save(id, run);
       }
       if (!gone || run.told < ends.length) return;

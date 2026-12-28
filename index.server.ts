@@ -253,6 +253,7 @@ import { ReportWorkspaces, reportPlace } from "./server/report-send";
 type ServerInfoClient = { getLastServerInfoMessage?: () => ServerInfo };
 import { inboxAnswer } from "./server/etag";
 import { CheckWatches } from "./server/check-watches";
+import { TerminalOutput } from "./server/terminal-output";
 import { TerminalRuns, type RunTerminals, type TerminalRun } from "./server/terminal-runs";
 import { TerminalScreens } from "./server/terminal-screens";
 import { failedMessage, lostMessage, workedNote, type CommandEnd, type CommandRun } from "./shared/terminal-run";
@@ -2285,6 +2286,7 @@ export default function contribute(host: PluginServerContext) {
       await queue.enqueueOnce(id, { id, kind: "message", key: run.workspaceId, ref: { agentId }, messageId: stableMessageId(id), text, priority: "now", state: "queued" });
     }
   };
+  const terminalOutput = new TerminalOutput(join(directory, "terminal-output"));
   const terminalRuns = new TerminalRuns(join(directory, "terminal-runs"), {
     shell: () => process.env.SHELL,
     terminals: () => (api as { terminals?: unknown } | null)?.terminals as RunTerminals | undefined ?? null,
@@ -2294,20 +2296,21 @@ export default function contribute(host: PluginServerContext) {
       await tellAskers(run, startedAt, lostMessage(run.command));
     },
     asked: async run => { const { questions, briefs } = await commandAsks(run); return !!(questions.length || briefs.length); },
-    async worked(run, end) {
-      const { questions, briefs } = await commandAsks(run), note = workedNote(run.command, end);
+    save: (run, end, output) => terminalOutput.save(run.workspaceId, String(end.endedAt), output),
+    async worked(run, end, output) {
+      const { questions, briefs } = await commandAsks(run), note = workedNote(run.command, end, output);
       for (const q of questions) await engine.answer(run.workspaceId, q.id, TASK_DONE.letter, note, "send");
       for (const { agentId, brief } of briefs) await inbox.briefAction(agentId, { briefId: brief.id, move: "done", note });
     },
-    async failed(run, end) {
+    async failed(run, end, output) {
       await commandIs(run, { ran: { code: end.code, ms: end.endedAt - end.startedAt, at: new Date(end.endedAt).toISOString() } });
-      await tellAskers(run, end.startedAt, failedMessage(run.command, end));
+      await tellAskers(run, end.startedAt, failedMessage(run.command, end, output));
     },
   });
   const terminalScreens = new TerminalScreens(withDaemon, undefined, id => void terminalRuns.signedIn(id).catch(() => undefined));
   // An ask whose run is gone (its files were deleted while Follow-up was off) never says Running for good: Done comes back.
   void ready.then(async () => {
-    if (stopped) return; await terminalRuns.restore();
+    if (stopped) return; void terminalOutput.sweep().catch(() => undefined); await terminalRuns.restore();
     const unheard = async (workspaceId: string | null | undefined, command: string | null | undefined, running: CommandRun | undefined) => {
       if (workspaceId && command && running && !terminalRuns.hears(running.terminal)) await commandIs({ workspaceId, command, createdAt: 0, told: 0 }, { ran: { code: null, ms: 0, at: new Date().toISOString() } });
     };
@@ -2328,7 +2331,7 @@ export default function contribute(host: PluginServerContext) {
     if (run) {
       const { questions, briefs } = await commandAsks(input);
       if (!questions.length && !briefs.length) throw new Error("This ask is closed, so its command wasn't run.");
-      terminal = await terminalRuns.run({ ...input, cols: run.cols });
+      terminal = await terminalRuns.run({ ...input, ...run });
     }
     return { can: terminalRuns.canRun, host: fleet.record()?.hosts.find(h => h.id === fleet.record()?.here)?.label ?? hostname(), folder, terminal };
   });
@@ -5661,6 +5664,7 @@ export default function contribute(host: PluginServerContext) {
     server.on("agent.turn_started", async (event, { paseo }) => { await ready; if (stopped || loadError) return; linkApi = paseo; await taskLinks.firstTurn(event.agent.id).catch(() => undefined); }),
     server.on("agent.turn_ended", async event => { if (!stopped && !loadError) await taskLinks.firstTurn(event.agent.id).catch(() => undefined); }),
     server.on("workspace.created", async event => gateway.directory.workspaceCreated(event.workspace)),
+    server.on("workspace.archived", async event => terminalOutput.forget(event.workspace.id)),
     server.on("workspace.archived", async event => gateway.directory.workspaceArchived(event.workspace.id)),
     server.on("agent.turn_started", async () => updater.activity()),
     server.on("agent.turn_ended", async () => { updater.activity(); void evaluateMove(); }),
@@ -5815,7 +5819,7 @@ export default function contribute(host: PluginServerContext) {
     gateway.directory.onAgentsChanged = () => {};
     gateway.directory.onWorkspacesRead = () => {}; workspaceStates.stop();
     clearInterval(reviewTimer); archiveReview.stop();
-    stopped = true; cardActs?.stop(); void terminalRuns.stop(); terminalScreens.stop(); void prReviewsMade?.then(r => r.held.stop(), () => undefined); signInMade?.stop(); wait.close(); updater.stop(); pluginMove.stop(); governor.stop(); if (timer) clearTimeout(timer); if (aboutTimer) clearTimeout(aboutTimer); if (linkedTimer) clearTimeout(linkedTimer); if (titleTimer) clearTimeout(titleTimer); if (reportTimer) clearTimeout(reportTimer); aiJobs.stop(); inboundKept?.stop(); relayKept?.stop(); answersKept?.stop(); bundleKept?.stop(); owedKept?.stop(); void telegram.stop(); void slackKept?.stop(); slackInboundKept?.stop(); slackRelayKept?.stop(); slackVoicePool?.close(); voicePoolKept?.close(); dispatcher.stop(); heldPlans.stop(); ranker = null; if (inboxTimer) clearTimeout(inboxTimer); inbox.stop(); fullConversations.stop(); queue.stop(); rpcTiming.stop(); if (hookTimer) clearInterval(hookTimer); clearInterval(ghCommandsTimer); if (dueTimer) clearInterval(dueTimer); if (prsWarmTimer) clearTimeout(prsWarmTimer); memoryWatch?.stop(); displayOff?.(); usageWatch?.close(); removers.forEach(remove => remove());
+    stopped = true; cardActs?.stop(); void terminalRuns.stop(); terminalOutput.stop(); terminalScreens.stop(); void prReviewsMade?.then(r => r.held.stop(), () => undefined); signInMade?.stop(); wait.close(); updater.stop(); pluginMove.stop(); governor.stop(); if (timer) clearTimeout(timer); if (aboutTimer) clearTimeout(aboutTimer); if (linkedTimer) clearTimeout(linkedTimer); if (titleTimer) clearTimeout(titleTimer); if (reportTimer) clearTimeout(reportTimer); aiJobs.stop(); inboundKept?.stop(); relayKept?.stop(); answersKept?.stop(); bundleKept?.stop(); owedKept?.stop(); void telegram.stop(); void slackKept?.stop(); slackInboundKept?.stop(); slackRelayKept?.stop(); slackVoicePool?.close(); voicePoolKept?.close(); dispatcher.stop(); heldPlans.stop(); ranker = null; if (inboxTimer) clearTimeout(inboxTimer); inbox.stop(); fullConversations.stop(); queue.stop(); rpcTiming.stop(); if (hookTimer) clearInterval(hookTimer); clearInterval(ghCommandsTimer); if (dueTimer) clearInterval(dueTimer); if (prsWarmTimer) clearTimeout(prsWarmTimer); memoryWatch?.stop(); displayOff?.(); usageWatch?.close(); removers.forEach(remove => remove());
     // One deadline for every wait (worker-stop-never-waits-on-a-stuck-pass, server/teardown.ts): start-up and the work
     // in flight may be stuck on a daemon or CLI that never answers. Work that ends inside the deadline is saved; what
     // outlives it can't write, because the store closes before the lock is released. Nothing is awaited before

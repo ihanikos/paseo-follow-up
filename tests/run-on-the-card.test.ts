@@ -133,6 +133,18 @@ test("the card: Run asks the worker, and shows where it runs before it does", as
   const [press] = native.rpcCalls.filter(c => c.input.run); assert.equal(press!.input.command, "make deploy"); assert.ok(press!.input.run.cols >= 40);
 });
 
+test("the card: the output is shared unless switched off, Run again remembers it, and a sign-in has no switch", async t => {
+  native.rpc.reply = (name, input) => name === "follow.command-run" ? { can: true, host: "dev-box", folder: null, terminal: input.run ? "t1" : null } : {};
+  const pressed = () => native.rpcCalls.filter(c => c.input.run && c.input.command === "make share").map(c => c.input.run.share);
+  const toggle = (r: Rendered) => r.root.findAll(n => n.props.accessibilityRole === "switch" && typeof n.props.onPress === "function")[0];
+  const r = await draw(t, { command: "make share" }); assert.equal(toggle(r)!.props["aria-checked"], true);
+  await act(async () => { button(r, /^Run$/)!.props.onPress(); }); assert.deepEqual(pressed(), [true]);
+  await act(async () => { toggle(r)!.props.onPress(); });
+  const again = await draw(t, { command: "make share", ran: { code: 3, ms: 40, at: new Date().toISOString() } }); assert.equal(toggle(again)!.props["aria-checked"], false, "the card drawn again");
+  await act(async () => { button(again, /^Run again$/)!.props.onPress(); }); assert.deepEqual(pressed(), [true, false]);
+  const login = await draw(t, { command: "gcloud auth login" }); assert.equal(toggle(login), undefined); assert.match(text(login.root), /hears only whether it worked/);
+});
+
 test("the card reads the terminal only while the command runs and it is on screen, and says when it ended", async t => {
   const r = await draw(t, { running }) as Rendered & { props(p: object): Promise<void> };
   assert.ok(subscribed.has("t1")); await act(async () => { subscribed.get("t1")!(screen()); }); assert.match(text(r.root), /Apply\? \(y\/N\)/);

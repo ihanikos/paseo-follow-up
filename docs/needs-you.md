@@ -250,8 +250,12 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   create the terminal at the card's width, wait for its shell and type the command (`TerminalRuns.run`); the ask carries
   `running` until its end. The card's terminal (`client/run-terminal.tsx`) paints rows the worker draws
   (`server/terminal-screens.ts` with Paseo's own terminal code, `server/terminal-ghostty.ts` from 0.23, feed `follow.terminal-feed`, rows and links in `shared/terminal-screen.ts`) and writes
-  keys to Paseo directly. Only while such a card is on screen; nothing is saved. `shared/hard-to-undo.ts` picks the
+  keys to Paseo directly. Only while such a card is on screen; nothing it draws is saved. `shared/hard-to-undo.ts` picks the
   commands whose Run is a red outline.
+- **The agent gets the output, a sign-in's never** (`the-agent-gets-the-output`, invariant 1599). The switch on the card
+  goes with Run (`share`). At the end the worker reads the terminal once, keeps that command's lines
+  (`shared/terminal-output.ts`) in a private file (`server/terminal-output.ts`) and names it to the agent; a failure's
+  message also carries the last 20 lines.
 - **Open in terminal lands on the tab it typed into** (`open-in-terminal-lands-on-typed-tab`). A focus call that
   returns is not proof: Paseo's plugin `focus()` returns nothing, and on 2026-12-20 it left an older terminal tab in
   front while the card said "Typed in the terminal". After focusing, `openInTerminal` reads which tab Paseo's

@@ -7,14 +7,14 @@ import * as sdk from "@getpaseo/plugin/client";
 import { usePaseo } from "@getpaseo/plugin/client";
 import { copyText } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text } from "./text";
-import { Button, useNow, type Theme } from "./kit";
+import { Button, Switch, useNow, type Theme } from "./kit";
 import { useText } from "./i18n";
 import { notice } from "./toast-store";
 import { hostIdFor, ownerPaseoFor, useRoutedRpc } from "./fleet";
 import { commandRunRpc, terminalRunRpc } from "../shared/contracts";
 import { took, type CommandEnd, type CommandRun } from "../shared/terminal-run";
 import { risksOf } from "../shared/hard-to-undo";
-import { siteName } from "../shared/terminal-screen";
+import { isSignIn, siteName } from "../shared/terminal-screen";
 import { openLink } from "./open-link";
 import { scaleSize, useRoleScale } from "./type-scale";
 import { hasTerminalFeed, hasPicture, RunTerminal, type Painted } from "./run-terminal";
@@ -45,6 +45,8 @@ const TYPED = new TypedMap<string>();
 const CLAIM = new TypedMap<ReturnType<typeof typedClaim>>();
 /** Where each command would run, once a card asked its worker. */
 const HERE = new TypedMap<{ can: boolean; host: string; folder: string | null }>();
+/** The commands whose output the developer keeps to themselves: a card drawn again, or Run again, still knows. */
+const UNSHARED = new TypedMap<true>();
 const subscribeTyped = (f: () => void) => { typedListeners.add(f); return () => { typedListeners.delete(f); }; };
 
 // Read off the namespace: a Paseo before 0.21 has no useTerminals, and a named import would fail the whole module there.
@@ -139,6 +141,7 @@ export function CommandRow({ command, workspaceId, theme, compact, ran, running 
     if (!mayRun) return;
     void runRpc({ workspaceId: workspaceId!, command }).then(r => { HERE.set(key!, r); }, () => undefined);
   }, [mayRun, workspaceId, command]); // eslint-disable-line react-hooks/exhaustive-deps
+  const share = useSyncExternalStore(subscribeTyped, () => !key || !UNSHARED.has(key), () => true);
   const canRun = mayRun && !!here?.can, stopId = useId(), codeScale = useRoleScale("code"), width = useRef(0), stopped = useRef(0), began = useRef(0);
   const lastTerminal = useRef<string | null>(null); if (running) lastTerminal.current = running.terminal;
   const shownTerminal = running?.terminal ?? (ran && lastTerminal.current && hasPicture(lastTerminal.current, command) ? lastTerminal.current : null);
@@ -148,7 +151,7 @@ export function CommandRow({ command, workspaceId, theme, compact, ran, running 
     setStarting(true); pressedRun = { key: key!, at: Date.now(), from: activeElement()?.activeElement ?? null };
     // As wide as the card shows without wrapping: its edges, a scrollbar's room, and a monospace letter at 0.6 of its size.
     const cols = Math.max(40, Math.min(160, Math.floor((width.current - (compact ? 26 : 42)) / (scaleSize(12, codeScale) * 0.604)) || 80));
-    void runRpc({ workspaceId: workspaceId!, command, run: { cols } }).catch(() => { pressedRun = null; notice(t("needsYou.command.runFailed")); }).finally(() => setStarting(false));
+    void runRpc({ workspaceId: workspaceId!, command, run: { cols, share } }).catch(() => { pressedRun = null; notice(t("needsYou.command.runFailed")); }).finally(() => setStarting(false));
   };
   const stop = () => {
     const h = handle(), now = Date.now(); if (!h || now - began.current < DOUBLE_TAP_MS) return;
@@ -200,6 +203,8 @@ export function CommandRow({ command, workspaceId, theme, compact, ran, running 
     {!!ran && <Text accessibilityLiveRegion="polite" style={{ color: c.statusDanger, fontSize: 12, lineHeight: 17 }}>{ran.code === null ? t("needsYou.command.lost") : t("needsYou.command.failed", { code: ran.code })}</Text>}
     {risks.length > 0 && <Text style={{ color: c.statusDanger, fontSize: 13, lineHeight: 19, fontWeight: "700" }}>{risks.map(r => t(`needsYou.command.risk.${r}`)).join(" ")}</Text>}
     {canRun && !running && here && <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{here.folder ? t("needsYou.command.where", { host: here.host, folder: shortFolder(here.folder) }) : t("needsYou.command.whereHost", { host: here.host })}</Text>}
+    {canRun && !running && (isSignIn(command) ? <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{t("needsYou.command.signIn")}</Text>
+      : <View style={{ flexDirection: "row" }}><Switch theme={theme} compact={compact} label={t("needsYou.command.share")} value={share} onChange={on => { if (on) UNSHARED.delete(key!); else UNSHARED.set(key!, true); }} /></View>)}
     {(canOpen || running) && <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: 10, rowGap: 6 }}>
       {canRun && !running && <Button theme={theme} compact={compact} kind={risks.length ? "risk" : "primary"} icon="Play" title={t(ran ? "needsYou.command.runAgain" : "needsYou.command.run")} accessibilityHint={t("needsYou.command.runHint")} loading={starting} disabled={starting} onPress={run} />}
       {site && <Button theme={theme} compact={compact} kind="primary" icon="ExternalLink" title={t(painted!.code ? "needsYou.command.copyAndOpen" : "needsYou.command.openSite", { site })} onPress={openSite} />}

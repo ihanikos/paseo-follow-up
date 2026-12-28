@@ -1,4 +1,5 @@
 import { clipText } from "./clip-text";
+import { outputNote, outputTail, type SavedOutput } from "./terminal-output";
 /**
  * What the start script of an Open in terminal tab reports, and what the agent hears of it (invariant 1537,
  * `a-typed-command-reports-its-end`). Pure: server/terminal-runs.ts owns the files and the timers.
@@ -66,14 +67,14 @@ export function changedNote(asked: string, ran: string): string | null {
 }
 
 /** The note that goes with Done. */
-export function workedNote(asked: string, end: TerminalEnd): string {
-  return [`The command ran in a terminal and worked (exit code 0, ${took(end.endedAt - end.startedAt)}).`, changedNote(asked, end.command)].filter(Boolean).join(" ");
+export function workedNote(asked: string, end: TerminalEnd, output: SavedOutput | null = null): string {
+  return [`The command ran in a terminal and worked (exit code 0, ${took(end.endedAt - end.startedAt)}).`, changedNote(asked, end.command), outputNote(output)].filter(Boolean).join(" ");
 }
 
 /** The message after a failure, opening as Follow-up's own do so nobody reads it as the developer's words (shared/message-sender.ts). The ask stays open, so the agent is told what a new ask does to it. */
-export function failedMessage(asked: string, end: TerminalEnd): string {
+export function failedMessage(asked: string, end: TerminalEnd, output: SavedOutput | null = null): string {
   return [`Follow-up notice: the command you asked the developer to run failed: exit code ${end.code}${end.code === 130 ? " (stopped with Ctrl+C)" : ""} after ${took(end.endedAt - end.startedAt)}.`, `Command: ${asked}`, changedNote(asked, end.command),
-    "Your ask is still open and the developer sees that it failed. If you can find and fix the cause yourself, do that, then ask again. You have the exit code only, not the output."].filter(Boolean).join("\n");
+    "Your ask is still open and the developer sees that it failed. If you can find and fix the cause yourself, do that, then ask again.", outputTail(output)].filter(Boolean).join("\n");
 }
 
 /** The message when the terminal of a Run closed before the command ended. */

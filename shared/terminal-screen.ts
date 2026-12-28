@@ -70,6 +70,11 @@ export function signInSeen(before: string | null, rows: readonly Row[], drop: nu
   // Its address may still be growing on the same rows; one that left the top is never replaced by a later one.
   return before === null || !keys.includes(before) && !drop && first ? first : before;
 }
+/** Whether plain lines hold a sign-in, also where its address goes on in the next row. */
+export function signsInAnywhere(lines: readonly string[], command: string): boolean {
+  const seen = (text: string) => CODE.test(text) || [...text.matchAll(ADDRESS)].some(m => signsIn(m[0]));
+  return isSignIn(command) || lines.some((line, i) => seen(line) || i > 0 && lines[i - 1]!.length > 19 && seen(lines[i - 1]! + line));
+}
 /** What a card still shows once the command ended: nothing of a sign-in, and nothing from a sign-in's address on. */
 export function keptRows(rows: readonly Row[], sign: string | null, command: string): Row[] {
   if (isSignIn(command)) return [];
