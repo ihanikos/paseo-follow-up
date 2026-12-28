@@ -1,0 +1,1 @@
+- Images in a PR that are hosted outside GitHub load again.

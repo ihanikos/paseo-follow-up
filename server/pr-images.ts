@@ -76,6 +76,14 @@ export const IMAGE_LIMIT_MS = 15_000;
 type Lookup = (host: string, cb: (err: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => void) => void;
 const systemLookup: Lookup = (host, cb) => dnsLookup(host, { all: true }, cb);
 /**
+ * A connection's own lookup that answers only with public addresses. Node asks for one address or, where it tries several
+ * (`autoSelectFamily`, on since Node 20), for all of them (`all`): one given then is "Invalid IP address: undefined".
+ */
+export const publicLookup = (look: Lookup) => (host: string, opts: { all?: boolean }, cb: (err: Error | null, address: string | LookupAddress[], family?: number) => void): void => look(host, (err, list) => {
+  const no = err ?? (!list.length || list.some(a => !publicAddress(a.address)) ? new Error("That image's host isn't on the public internet.") : null);
+  if (no) cb(no, opts.all ? [] : "", 4); else if (opts.all) cb(null, list); else cb(null, list[0]!.address, list[0]!.family);
+});
+/**
  * An image from another host, read by the daemon: https only, every address it resolves to public (checked in the
  * connection's own lookup, so no second resolution can differ), at most 3 redirects (each checked the same way), image
  * bytes at most MAX_IMAGE_BYTES, 15 s in all. No cookies or tokens are sent.
@@ -87,12 +95,7 @@ export function fetchPublicImage(url: string, o: { lookup?: Lookup; timeoutMs?: 
     if (u.protocol !== "https:") { reject(new Error("Only https images load here.")); return; }
     const req = request(u, {
       method: "GET", headers: { accept: "image/*", "user-agent": "paseo-follow-up" }, timeout: Math.max(1, deadline - Date.now()),
-      lookup: ((host: string, _opts: unknown, cb: (err: Error | null, address: string | LookupAddress[], family?: number) => void) => look(host, (err, list) => {
-        if (err) return cb(err, "", 4);
-        const bad = list.find(a => !publicAddress(a.address));
-        if (!list.length || bad) return cb(new Error("That image's host isn't on the public internet."), "", 4);
-        cb(null, list[0]!.address, list[0]!.family);
-      })) as never,
+      lookup: publicLookup(look) as never,
     }, res => {
       const status = res.statusCode ?? 0;
       if (status >= 300 && status < 400 && res.headers.location) {
