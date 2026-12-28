@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { agentActor } from "../shared/actor";
 import { isOpen } from "../shared/questions";
 import { ASSISTANT_KEY } from "../shared/model";
-import { recordAnswer, undoDismiss, dismissQuestion } from "../server/questions";
+import { newCards, recordAnswer, undoDismiss, dismissQuestion } from "../server/questions";
 import { startLines, startsOf, startUnder, withoutPlans } from "../server/held-plans";
 import { actsOf, wholeInChat, type CardTool } from "../server/card-acts";
 import { chipActs, rowChips } from "../shared/row-chips";
@@ -82,6 +82,8 @@ test("a plan that would do something else now doesn't run, and the new card says
   assert.equal(next.options[0]!.label, "Ask dana and sam to review 3 PRs");
   assert.match(next.question, /It would do something else now/);
   assert.match(f.told().at(-1)!, new RegExp(`Not done: .* The developer has a new card about it, ${next.id}\\.`));
+  // a-new-card-is-in-the-chat: the turn that hears of it draws it there.
+  assert.deepEqual(newCards((await f.parts.store.snapshot()).assistant!, f.parts.assistant, [f.told().at(-1)!]).map(q => q.id), [next.id]);
   await f.press(next.id); await f.settle();
   assert.equal(f.tools.ran.length, 1);
 });

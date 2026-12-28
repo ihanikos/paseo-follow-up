@@ -237,7 +237,7 @@ function retryCard(w: Workspace, of: Question, over: readonly { a: CardAct; end:
     id: nextQuestionId(w.questions), title: questionTitle(clipText(title, QUESTION_ASK_TITLE_MAX)),
     question: `${clipText([...done, ...why].join("\n"), 1900)}\nWhat now?`,
     options: [{ letter: "A", ...(again ? { ...again, ...(lost ? { label: clipText(`Again: ${again.label}`, 200) } : {}) } : plan) }, { letter: "B", label: "Leave it" }], recommend: lost ? "B" : "A", big: null, background: null, links: [], prKey: null, taskId: null, taskRevision: null,
-    askedBy: of.askedBy, askedAt: at, mode: of.mode, answer: null, closed: null, via: "needs_you", ...(again ? { acts: fresh.map((a): CardAct => ({ ...a, letter: "A", state: "held" })) } : {}),
+    askedBy: of.askedBy, askedAt: at, mode: of.mode, answer: null, closed: null, via: "needs_you", follows: of.id, ...(again ? { acts: fresh.map((a): CardAct => ({ ...a, letter: "A", state: "held" })) } : {}),
   };
 }
 
