@@ -27,6 +27,10 @@ const WORDS = "review-session-words", NO_WORDS: Record<string, Mine> = {}, PRE =
 export const allMine = () => readKept(WORDS, NO_WORDS);
 export const readMine = (f: () => void) => { readers.add(f); return () => { readers.delete(f); }; };
 const set = (all: Record<string, Mine>) => { writeKept(WORDS, all, NO_WORDS); readers.forEach(f => f()); };
+/** Words of this page's own. A verdict without any that maybe went out (`unsure`) kept what the worker had by then: what it has now is shown, and never covered. */
+export const typedHere = (m?: Mine) => m?.maybe && m.text === m.base ? undefined : m?.text;
+/** The entry to go on from, with a verdict or by typing: what it only kept of the worker's is left out, or it would come back as typed here. */
+export const goOn = (m?: Mine): Mine => m?.maybe && typedHere(m) === undefined ? { ...m, text: undefined, base: undefined, maybe: undefined } : m ?? {};
 /** This load of the page. */
 const page = () => { const id = readKept("review-session-page", "") || newOneShot(); writeKept("review-session-page", id, ""); return `${PRE}${id}:`; };
 
@@ -43,7 +47,7 @@ const same = (f: From) => { const m = entry(f.key); return !!m && m.at === f.at;
 /** The one place that writes. `host` stays; an entry of another page is taken over once something changed here. */
 export const keep = (key: string, m: Mine) => {
   const { [key]: was, ...rest } = allMine(), from = was?.from, none = m.text === undefined && !m.told && !m.way;
-  if (from && !none && m.text === was!.text && m.way?.id === was!.way?.id && m.maybe === was!.maybe) {
+  if (from && !none && m.text === was!.text && m.way?.id === was!.way?.id && m.way?.undo === was!.way?.undo && m.maybe === was!.maybe) {
     const next = { ...m, host: was!.host, at: was!.at, from };
     // That a save was tried is known here only, so it is written here; the words are still that page's, which may send them.
     if (`${m.told}` !== `${was!.told}`) writeKept(page() + key, { ...next, at: next.at = Date.now() }, null);

@@ -84,6 +84,12 @@ const REASONS: readonly [RegExp, NonNullable<Act["reason"]>][] = [
 const ACTS = "merge land fast-track approve unapprove reply comment post submit close archive";
 const SAYS = words(`${ACTS} answer send review file report no nope not never don't wait hold stop cancel skip leave forget undo yet yes yep yeah sure ok okay go ahead do on`);
 const ACTING = words(ACTS);
+/** Names, labels and sentences are read as words alike: "merge_when-green" and "readyToMerge" are words too. */
+export const wordsOf = (s: string | null | undefined) => (s ?? "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_:/-]+/g, " ");
+/** A landing page isn't a landing. */
+const MERGES = /\b(auto)?(merge|merges|merged|merging|queue|queues|queued|land|lands|landing(?! pages?\b)|ship|ships)\b|\bmergequeue\b|\b(push|squash)(es|ed|ing)?\s+(\S+\s+){0,4}?(on|in)?to\s+(the\s+)?["'`*]*(main|master|trunk)\b/i;
+/** The one reading of words that say something merges: a label's name or description (server/label-queues.ts), and a question's. */
+export const saysMerging = (s: string | null | undefined): boolean => MERGES.test(wordsOf(s));
 /**
  * Whether a text speaks of doing one of these acts, in any form ("merging", "post it"): a question that may ask for one
  * isn't answered from a card. Read wide on purpose: too often only means that it is answered where it stands.
@@ -91,8 +97,7 @@ const ACTING = words(ACTS);
 export function speaksOfActing(text: string): boolean {
   const all = flat(text).toLowerCase().split(/[^\p{L}\p{N}'-]+/u).filter(Boolean);
   const stems = (w: string) => { const cut = w.replace(/(?:ing|ed|es|s|d)$/, ""); return [w, cut, `${cut}e`, cut.replace(/(.)\1$/, "$1")]; };
-  // A landing page isn't a landing.
-  return all.some((w, i) => (w === "landing" ? [] : stems(w)).some(s => ACTING.has(s)) || VERBS.some(([re, verb]) => verb !== "reply" && re.test(all.slice(i).join(" "))));
+  return saysMerging(text) || all.some((w, i) => (w === "landing" ? [] : stems(w)).some(s => ACTING.has(s)) || VERBS.some(([re, verb]) => verb !== "reply" && re.test(all.slice(i).join(" "))));
 }
 /** How the Assistant offers to do something itself. */
 /** Somebody else's question, or an offer the Assistant itself doubts. */

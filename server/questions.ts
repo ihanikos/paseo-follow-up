@@ -294,14 +294,15 @@ export function developerAnswer(w: Workspace, id: string, choice: string, words:
   }
   choice = normalChoice(choice);
   if (!validChoice(q, choice, words)) throw new Error(choiceError(q, choice));
-  if (actor.kind === "developer" && action === "send") onlyWhatItShowed(q, choice, opts.shown);
+  const bare = !words?.trim() && !opts.images;
+  if (actor.kind === "developer" && action === "send") onlyWhatItShowed(q, choice, opts.shown, bare);
   // An agent answering for the developer (answer_question) is recorded as that agent, never as the developer.
   q.answer = { choice, ...(words?.trim() ? { words: words.trim() } : {}), at, ...(actor.kind === "agent" ? { by: "agent" as const, agentId: actor.agentId, agentTitle: actor.title } : { by: "developer" as const }),
     delivery: { state: "sending", to: null, messageId: randomUUID(), at, reason: null } };
   // a-press-runs-its-plan: in the same write as the answer, so a press is never recorded without its start.
   // a-press-is-remembered: from here on, what is started on this answer is kept; one without it can't be remembered.
   if (w.id === ASSISTANT_KEY && actor.kind === "developer") q.used = [];
-  if (q.plans || q.acts) pressPlans(w, q, actor, !words?.trim() && !opts.images);
+  if (q.plans || q.acts) pressPlans(w, q, actor, bare, !!opts.shown?.whole);
   return q;
 }
 

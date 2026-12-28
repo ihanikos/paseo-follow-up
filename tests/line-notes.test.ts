@@ -2,7 +2,7 @@
 // suggested change. Invented data only.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { lineNow } from "../server/line-moves";
+import { lineNow, times } from "../server/line-moves";
 import { asThread, codeFor, commentable, growLines, movedLines, pickLines, sideOf, splitSuggestion, withSuggestion } from "../shared/line-notes";
 import { diffRows } from "../shared/diff-rows";
 import { hangThreads } from "../shared/line-threads";
@@ -46,6 +46,7 @@ test("a suggested change goes in GitHub's own block and comes apart again", () =
     assert.deepEqual(splitSuggestion(withSuggestion(words, code)), { words, code });
   assert.equal(withSuggestion("Not needed", ""), "Not needed\n\n```suggestion\n```");
   assert.deepEqual(splitSuggestion("See ```suggestion``` in the docs"), { words: "See ```suggestion``` in the docs", code: null });
+  const two = "Use this pattern:\n```suggestion\nx\n```"; assert.deepEqual(splitSuggestion(withSuggestion(two, "y")), { words: two, code: "y" }, "the last one is the change"); assert.deepEqual(splitSuggestion(`${two}\n\nOr not.`), { words: `${two}\n\nOr not.`, code: null });
 });
 test("an unsent comment stands under its last line; one whose code is gone at the file's top, with the old code", () => {
   const rows = diffRows(lines, "split"), hung = hangThreads(rows, lines, [asThread("note:1", on(), "Words", 1), asThread("note:2", on(), "Words", 2, true)]);
@@ -135,4 +136,11 @@ test("random pushes over functions that read alike: a comment is on its own line
 test("a suggested change keeps up with the lines its comment is on", () => {
   assert.equal(codeFor("a\nb", ["a", "b"], ["c"]), "c", "nobody edited it: the lines themselves"); assert.equal(codeFor("A\nb", ["a", "b"], ["a", "b", "c"]), "A\nb\nc", "a line more: applying it must not delete that line");
   assert.equal(codeFor("A\nb\nc", ["a", "b", "c"], ["a", "b"]), "A\nb"); assert.equal(codeFor("A\nB", ["a", "b"], ["a"]), "A\nB"); assert.equal(codeFor("", ["a"], ["a", "b"]), "b"); assert.equal(codeFor("A", ["a"], ["x", "y"]), "A");
+});
+test("a long file of equal lines doesn't hold the worker up: each line is looked at a few times, never as often as there are lines", () => {
+  const n = 80_000, x = Array.from({ length: n }, () => "x;"); let looked = 0; const same = (a: string | undefined, b: string | undefined) => { looked++; return a === b; };
+  assert.equal(times(x, x.slice(0, n / 2), same), n / 2 + 1); assert.ok(looked < 6 * n, `${looked}`); assert.equal(lineNow(["first;", ...x], ["other;", ...x], n / 2, 1), null);
+  // The same count as looking at every place, for short pieces that overlap themselves.
+  let z = 7; const rnd = (k: number) => { z = (Math.imul(z, 1103515245) + 12345) & 0x7fffffff; return (z >> 8) % k; };
+  for (let i = 0; i < 2000; i++) { const file = Array.from({ length: rnd(14) }, () => "ab"[rnd(2)]!), piece = Array.from({ length: 1 + rnd(4) }, () => "ab"[rnd(2)]!); assert.equal(times(file, piece), file.filter((_, j) => piece.every((p, k) => file[j + k] === p)).length, `${file} / ${piece}`); }
 });

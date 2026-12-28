@@ -29,25 +29,26 @@ export const onTrouble = (f: (t: Trouble) => void) => { tell = f; };
 /** Said once per load, and never in the way of typing or sending (`words-survive-closing`). */
 export const trouble = (t: Trouble) => { if (told.has(t)) return; told.add(t); tell(t); };
 /** `f` over the page's storage; nothing where there is none, it is full or it is shut off. */
-const disk = <T>(f: (d: Disk) => T, failed?: Trouble): T | undefined => { try { const d = (globalThis as { localStorage?: Disk }).localStorage ?? device; return d ? f(d) : undefined; } catch { if (failed) trouble(failed); return undefined; } };
+const disk = <T>(f: (d: Disk) => T, failed?: Trouble): T | undefined => { let d: Disk | null | undefined; try { d = (globalThis as { localStorage?: Disk }).localStorage ?? device; return d ? f(d) : undefined; } catch { if (failed && (d || failed === "write")) trouble(failed); return undefined; } };
 /** An entry as it is on disk now, whoever wrote it. */
-export const written = (key: string): string | null => disk(d => d.getItem(ON_DISK + key)) ?? null;
+export const written = (key: string): string | null => disk(d => d.getItem(ON_DISK + key), "read") ?? null;
 
 export function readKept<T>(key: string, initial: T): T {
-  if (!kept.has(key) && WRITTEN.test(key)) { const v = disk(d => d.getItem(ON_DISK + key)); if (v) try { kept.set(key, JSON.parse(v)); } catch { trouble("read"); disk(d => d.removeItem(ON_DISK + key)); } }
+  if (!kept.has(key) && WRITTEN.test(key)) { const v = disk(d => d.getItem(ON_DISK + key), "read"); if (v) try { kept.set(key, JSON.parse(v)); } catch { trouble("read"); disk(d => d.removeItem(ON_DISK + key)); } }
   return kept.has(key) ? kept.get(key) as T : initial;
 }
 
 export function writeKept<T>(key: string, value: T, initial: T): void {
   const none = Object.is(value, initial);
   if (none) kept.delete(key); else kept.set(key, value);
-  if (WRITTEN.test(key)) disk(d => none ? d.removeItem(ON_DISK + key) : d.setItem(ON_DISK + key, JSON.stringify(value)), "write");
+  // Cleared stays cleared here, also where the storage doesn't let go of it.
+  if (WRITTEN.test(key)) disk(d => { if (!none) return d.setItem(ON_DISK + key, JSON.stringify(value)); kept.set(key, value); d.removeItem(ON_DISK + key); kept.delete(key); }, "write");
 }
 
 /** The keys under a prefix that hold something, those of an earlier load of the page too. */
 export function keptKeys(prefix: string): string[] {
   const out = new Set([...kept.keys()].filter(k => k.startsWith(prefix)));
-  disk(d => { for (let i = 0; i < d.length; i++) { const k = d.key(i); if (k?.startsWith(ON_DISK + prefix)) out.add(k.slice(ON_DISK.length)); } });
+  disk(d => { for (let i = 0; i < d.length; i++) { const k = d.key(i); if (k?.startsWith(ON_DISK + prefix)) out.add(k.slice(ON_DISK.length)); } }, "read");
   return [...out];
 }
 

@@ -5,7 +5,9 @@ import { AGENT_TOOLS, AgentActions, READ_ONLY_TOOLS, TOOL_INPUT, type AgentActio
 import { BATCH_ON_A_CARD, OFF_CARD, ON_A_CARD, SETTING_FIELDS, actOption, refusedField, type CardTool, type CardWorld, type Said } from "../server/card-acts";
 import { DISPLAY_KEYS } from "../shared/display";
 import { BATCH_VERB, HELD, HELD_ELSEWHERE } from "../server/held-acts";
-import type { PrWorkflowConfig } from "../shared/workflows";
+import { setPrWorkflowInputSchema, type PrWorkflowConfig } from "../shared/workflows";
+import { setPrWorkflowRpc } from "../shared/contracts";
+import { saveWorkflow } from "../server/workflow-words";
 import type { BatchKind } from "../shared/pr-inbox";
 
 // a-press-runs-any-plan: every tool is sorted, every field of a settings tool too, and the words say what would be done. Invented data only.
@@ -44,9 +46,9 @@ test("pull requests: whom, on which, and on which commit", () => {
   const rows = [{ pr: "acme/app#12", reviewers: ["dana"], blockers: [] }, { pr: "acme/app#13", reviewers: ["lee", "sam", "dana"], blockers: [] }, { pr: "acme/app#14", reviewers: [], blockers: ["Reviewers already assigned."] }];
   assert.deepEqual(said("add_reviewers", { rows }), { label: "Ask 3 reviewers on 2 PRs", consequence: "dana: acme/app#12. lee, sam and dana: acme/app#13." });
   assert.deepEqual(said("add_reviewers", { rows: rows.slice(0, 1) }), { label: "Ask dana to review acme/app#12" });
-  const w = (head: string) => world({ state: { version: 1, workspaces: [{ id: "w1", prs: [{ key: "acme/app#12", snapshot: { head } }] }] } as never }), failed = { rows: [{ pr: "acme/app#12", failed: ["lint", "test"], blockers: [] }] };
-  assert.deepEqual(said("rerun_checks", failed, {}, w("a1")), { label: "Rerun the failed checks on acme/app#12", consequence: "acme/app#12: lint, test." });
-  assert.notEqual(say("rerun_checks", failed, {}, w("a1")).items[0]!.exact, say("rerun_checks", failed, {}, w("b2")).items[0]!.exact, "a new commit is another plan");
+  const failed = (head: string) => ({ rows: [{ pr: "acme/app#12", head, failed: ["lint", "test"], blockers: [] }] });
+  assert.deepEqual(said("rerun_checks", failed("a1")), { label: "Rerun the failed checks on acme/app#12", consequence: "acme/app#12: lint, test." });
+  assert.notEqual(say("rerun_checks", failed("a1")).items[0]!.exact, say("rerun_checks", failed("b2")).items[0]!.exact, "a new commit is another plan");
   const repairs = (head: string) => ({ workspace: "Refunds", batchId: "b1", tasks: [{ key: "checks:12", title: "Fix the failing lint on #12", head }] });
   assert.deepEqual(said("send_repairs", repairs("a1")), { label: 'Send 1 thing to fix to "Refunds"', consequence: "Fix the failing lint on #12." });
   assert.notEqual(say("send_repairs", repairs("a1")).items[0]!.exact, say("send_repairs", repairs("b2")).items[0]!.exact);
@@ -81,6 +83,21 @@ test("settings: each value, and what it is now", () => {
   assert.equal(said("save_reviewers", { change: { repo: "acme/app", reviewers: [{ login: "dana" }] }, before: { config: { repos: { "acme/app": [{ login: "lee" }] }, defaults: [] } } }).consequence, "Now lee.");
   assert.equal(said("set_feature", { change: { id: "prs", on: false }, before: { features: [{ id: "prs", label: "Pull requests", on: true, does: "Lists them.", off: "The page goes away." }] } }).label, "Turn Pull requests off");
   assert.match(String(ON_A_CARD.set_feature!.say({ change: { id: "prs", on: false }, before: { features: [{ id: "prs", label: "Pull requests", on: false }] } }, {}, world())), /nothing left to do/);
+});
+
+test("two settings changes on one option never touch the same thing: the second would undo the first, or be refused after it", () => {
+  const act = (tool: CardTool, reply: object, args: object = {}) => ({ ...say(tool, reply, args), detail: "", tool });
+  const display = (key: string, from: unknown, to: unknown) => act("set_display", { changes: [{ key, from, to }] }, { values: { [key]: to } });
+  const compass = (change: object) => act("set_compass", { change, before: { settings: { sources: [{ id: "s-1", label: "Plans", enabled: true }, { id: "s-2", label: "Notes", enabled: true }], instructions: "", glossary: [], expiry: {}, routing: {}, cadence: "2h" }, brief: { queue: {} } } });
+  const reviewers = (repo: string) => act("save_reviewers", { change: { repo, reviewers: [{ login: "dana" }] }, before: { config: { repos: {}, defaults: [] } } });
+  const refused = (...acts: ReturnType<typeof act>[]) => /Put both into one call/.test(String(actOption(acts)));
+  // Each writes the whole view, so the second would bring back what the first changed.
+  assert.ok(refused(display("home_view", { grouping: "status" }, { grouping: "project" }), display("home_view", { show: { time: true } }, { show: { time: false } })));
+  assert.ok(!refused(display("home_sort", "priority", "recent"), display("sidebar_rows", "one", "four")));
+  assert.ok(refused(compass({ instructions: "Daily." }), compass({ instructions: "Weekly." }))); assert.ok(!refused(compass({ instructions: "Daily." }), compass({ cadence: "4h" })));
+  assert.ok(refused(compass({ source: { id: "s-1", enabled: false } }), compass({ remove: "s-1" }))); assert.ok(!refused(compass({ remove: "s-1" }), compass({ remove: "s-2" })));
+  assert.ok(!refused(compass({ source: { label: "One", places: [] } }), compass({ source: { label: "Two", places: [] } })), "one call adds one source");
+  assert.ok(refused(reviewers("acme/app"), reviewers("acme/app"))); assert.ok(!refused(reviewers("acme/app"), reviewers("acme/web")));
 });
 
 const flow = (id: string, name: string, more: object = {}) => ({ id, name, ship: "auto", mergeMethod: "squash", review: "team", reviewComments: "fix", reviewFix: { kind: "builtin" }, ...more });
@@ -155,6 +172,39 @@ const SHIPS: Record<string, [change: object, config: PrWorkflowConfig, what: Reg
   reviewFix: [{ repo: "acme/app", reviewFix: { kind: "command", command: "/tidy" } }, flows(), /acme\/app: Review fixes/, /\/tidy/, /now Follow-up's own steps/], reviewComments: [{ repo: "acme/app", reviewComments: "off" }, flows(), /acme\/app/, /sent no review comments/, /now agents only push the fix/], review: [{ repo: "acme/app", review: "none" }, flows(), /acme\/app/, /without a review/, /Now a person reviews/],
   default: [{ default: "github" }, flows(), /for your own repositories and every other repository: Shipping tool/, /GitHub/, /now Auto/], deploy: [{ repo: "acme/app", deploy: { project: "acme-shop" } }, flows(), /acme\/app: Deploy check project/, /acme-shop/, /now not set/], mergeQueue: [{ repo: "acme/app", mergeQueue: { kind: "none" } }, flows({}, { "acme/app": { mergeQueue: { kind: "github" } } }), /acme\/app: Merge queue kind/, /none/, /now github/],
 };
+test("a workflow picked for a repository is a change where the rule picks the same one, and so is the pick going away", () => {
+  const rule = flows(), own = flows({}, { "acme/app": { workflow: "team" } }), set = { repo: "acme/app", workflow: "Team" }, back = { repo: "acme/app", workflow: null };
+  const on = said("set_pr_workflow", { change: set }, {}, works(rule)), off = said("set_pr_workflow", { change: back }, {}, works(own));
+  assert.equal(on.label, 'Keep acme/app on the workflow "Team", whatever the rule says'); assert.match(on.consequence!, /^Now it follows the rule, which picks "Team" too\. "Team" holds: /);
+  assert.equal(off.label, 'Let acme/app follow the rule for its workflow'); assert.match(off.consequence!, /^Now "Team" is picked for it, and the rule picks "Team" too\. "Team" holds: /);
+  assert.match(String(ON_A_CARD.set_pr_workflow!.say({ change: set }, {}, works(own))), /nothing left to do/); assert.match(String(ON_A_CARD.set_pr_workflow!.say({ change: back }, {}, works(rule))), /nothing left to do/);
+});
+
+test("the save itself refuses when a workflow isn't what the card showed any more", async () => {
+  const pick = { repo: "acme/app", workflow: "Solo" }, card = ON_A_CARD.set_pr_workflow!, logins = ["dana"], shown = card.carries!(pick, works(flows()));
+  assert.equal(typeof shown.shown, "string");
+  const same = flows(); saveWorkflow(same, { ...pick, ...shown } as never, logins); assert.equal(same.repos["acme/app"]!.workflow, "solo");
+  // Edited between the check and the save.
+  const edited = flows({ reviewComments: "reply" }), was = structuredClone(edited);
+  assert.throws(() => saveWorkflow(edited, { ...pick, ...shown } as never, logins), /changed since the card showed it/); assert.deepEqual(edited, was);
+  // The save would do the same, but it isn't what the card said it is now: somebody chose something else since.
+  const one = { repo: "acme/app", mergeQueue: { kind: "label" as const, label: "land-it" } }, before = flows({}, { "acme/app": { mergeQueue: { kind: "label", label: "ship-it" } } }), since = flows({}, { "acme/app": { mergeQueue: { kind: "label", label: "hold-it" } } });
+  assert.throws(() => saveWorkflow(since, { ...one, ...card.carries!(one, works(before)) } as never, logins), /changed since the card showed it/); assert.equal((since.repos["acme/app"]!.mergeQueue as { label: string }).label, "hold-it");
+  // Something else on the same option changed another repository: this one still does what it said.
+  const other = flows({}, { "acme/web": { workflow: "solo" } }); saveWorkflow(other, { ...pick, ...shown } as never, logins); assert.equal(other.repos["acme/app"]!.workflow, "solo");
+  // Settings and agents say nothing of a card.
+  const plain = flows({ reviewComments: "reply" }); saveWorkflow(plain, pick as never, logins); assert.equal(plain.repos["acme/app"]!.workflow, "solo");
+  // A workflow that is there already isn't on the card, so the press doesn't make a second one.
+  const again = { repo: "acme/app", workflow: "Solo", define: { name: "Solo", from: "Solo", review: "none" as const } }, said2 = card.carries!(again, works(flows())), once = flows();
+  saveWorkflow(once, { ...again, ...said2 } as never, logins); assert.deepEqual([once.workflows.map(w => w.name), once.repos["acme/app"]!.workflow], [["Team", "Solo"], "solo"]);
+  const gone = { repo: "acme/app", workflow: "Solo", delete: { workflow: "Old" } }, all = flows();
+  saveWorkflow(all, { ...gone, ...card.carries!(gone, works(flows())) } as never, logins); assert.equal(all.repos["acme/app"]!.workflow, "solo");
+  // It goes with the call, and what it checks is no field of the change.
+  assert.doesNotMatch(JSON.stringify(card.say({ change: { ...pick, ...shown } }, pick, works(flows()))), /can't be changed from a card/);
+  assert.equal(setPrWorkflowRpc.input.safeParse({ ...pick, ...shown }).success, true);
+  assert.equal(setPrWorkflowInputSchema.safeParse({ ...pick, ...shown }).success, false, "no agent gives it itself");
+});
+
 test("every setting a card can change names what, from what and to what", () => {
   const check = (at: string, o: { label: string; consequence?: string }, what: RegExp, to: RegExp, from: RegExp | null) => {
     const all = `${o.label}\n${o.consequence ?? ""}`;

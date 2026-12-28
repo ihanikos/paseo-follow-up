@@ -232,7 +232,7 @@ export type AgentActionDeps = {
   prActions: {
     prepare(workspaceId: string, key: string, kind: "merge" | "enable_mwr" | "disable_mwr"): Promise<ActionPlan>;
     confirm(planId: string, scope: "target" | "downstack", by?: "agent"): Promise<Result>;
-    requestReviewers(workspaceId: string, key: string, logins?: string[]): Promise<Result>;
+    requestReviewers(workspaceId: string, key: string, logins?: string[], defaults?: string[]): Promise<Result>;
     /** Rerun failed checks (invariant 476): the target from the stored snapshot, and the one run. */
     rerunTarget?(workspaceId: string, key: string): Promise<RerunTarget>;
     rerunChecks?(t: RerunTarget): Promise<Result>;
@@ -450,7 +450,7 @@ export class AgentActions {
       case "clear_hold": return this.control(caller, tool, { workspaceId: args.workspace, clearHold: true });
       case "ai_rename": return this.planRename(caller, args as { workspaceId?: string; title?: string; undo?: boolean });
       case "pin_workspace": return this.planPin(caller, args as { workspaceId: string; pinned: boolean });
-      case "mark_important": return this.planImportant(caller, args as { workspace?: string; important?: boolean });
+      case "mark_important": return this.planImportant(caller, args as { workspace?: string; important?: boolean }, carries ? "developer" : `agent:${caller}`);
       case "dispatch": return this.planDispatch(caller, args as DispatchToolInput);
       case "pr_send_to_agent": return this.planSendPr(caller, args as DispatchToolInput & { key: string });
       case "snooze_workspace": return this.planWorkspaceSnooze(caller, args as { workspace?: string; until?: string; bring_back?: boolean });
@@ -547,7 +547,8 @@ export class AgentActions {
         next: `Only when the developer asked for this: call ${t.name} with confirm=true and planId=${planId} within 5 minutes to send them the request.` };
     }
     // Invariant 264: the confirm answers with what changed against the read just before it ran, never the whole config.
-    const planId = this.plan(caller, t.name as AgentTool, began => this.onTheirWord(caller, t.name as AgentTool, checked, async (now = checked, saw) => {
+    const going = t.pin ? { ...(checked as Record<string, unknown>), ...t.pin(before) } : checked;
+    const planId = this.plan(caller, t.name as AgentTool, began => this.onTheirWord(caller, t.name as AgentTool, going, async (now = going, saw) => {
       const was = t.before ? await readBefore().catch(() => null) : undefined;
       began?.();
       const out = await this.d.rpc!.call(t.rpc, now, actor); saw?.(out); await this.note(caller, caller, t.name);
@@ -624,9 +625,10 @@ export class AgentActions {
     if (!parsed.success) throw new Error(`set_display: ${parsed.error.issues.map(i => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
     const was = (k: string) => k === "enable_follow_up_sidebar_row" ? followUpRowOn(current.values) : current.values[k] ?? (k === "home_sort" ? DEFAULT_SORT : k === "sidebar_sort" ? current.values.home_sort ?? DEFAULT_SORT : k === "home_view" ? DEFAULT_HOME_VIEW : k === "home_active" || k === "sidebar_active" ? "any" : k === "home_detail_fraction" ? HOME_DETAIL_DEFAULT : k === "catch_up_rail_fraction" ? CATCH_UP_RAIL_DEFAULT : k === "search_shortcut" ? DEFAULT_SEARCH_SHORTCUT : k === "open_workspace_on" ? DEFAULT_OPEN_WORKSPACE_ON : k === "header_button_opens" ? DEFAULT_HEADER_BUTTON_OPENS : k === "prs_files_view" ? DEFAULT_FILES_VIEW : k === "view_choices" ? {} : k === "language" ? SAME_AS_PASEO : k === "sidebar_rows" ? "one" : undefined);
     const changes = Object.entries(values).filter(([k, v]) => JSON.stringify(was(k)) !== JSON.stringify(v)).map(([key, to]) => ({ key, from: was(key), to }));
-    const planId = changes.length ? this.plan(caller, "set_display", async () => {
+    const planId = changes.length ? this.plan(caller, "set_display", async began => {
       const now = await this.d.display!.read();
       const { showSidebar: _old, ...kept } = now.values;
+      began?.();
       await this.d.display!.write(now.revision, { ...(values.enable_follow_up_sidebar_row !== undefined ? kept : now.values), ...values });
       await this.note(caller, caller, "set_display");
       return { changed: changes.map(c => c.key), values: { ...now.values, ...values } };
@@ -745,7 +747,7 @@ export class AgentActions {
       for (const r of ready) {
         began?.();
         try {
-          const result = await this.d.prActions.requestReviewers(r.workspaceId!, r.pr, args.reviewers ? r.reviewers : undefined);
+          const result = await this.d.prActions.requestReviewers(r.workspaceId!, r.pr, ...(args.reviewers ? [r.reviewers] as const : [undefined, r.reviewers] as const));
           await this.note(caller, findWorkspace(await this.d.store.snapshot(), r.workspaceId!).mainAgentId, "add_reviewers");
           results.push({ pr: r.pr, ...result });
         } catch (error) { results.push({ pr: r.pr, state: "failed" as const, result: error instanceof Error ? error.message : String(error) }); }
@@ -769,8 +771,8 @@ export class AgentActions {
         const { w, p } = this.findPr(state, key);
         const target = await rerunTarget.call(this.d.prActions, w.id, p.key);
         const block = rerunBlock(target);
-        return { pr: p.key, workspaceId: w.id, title: p.snapshot?.title ?? null, failed: target.failedNames, target, blockers: block ? [block] : [] };
-      } catch (error) { return { pr: key, workspaceId: null, title: null, failed: [] as string[], target: null, blockers: [error instanceof Error ? error.message : String(error)] }; }
+        return { pr: p.key, workspaceId: w.id, title: p.snapshot?.title ?? null, head: target.head, failed: target.failedNames, target, blockers: block ? [block] : [] };
+      } catch (error) { return { pr: key, workspaceId: null, title: null, head: null, failed: [] as string[], target: null, blockers: [error instanceof Error ? error.message : String(error)] }; }
     }));
     const ready = rows.filter(r => !r.blockers.length);
     const planId = ready.length ? this.plan(caller, "rerun_checks", async began => {
@@ -809,7 +811,8 @@ export class AgentActions {
     const w = findWorkspace(await this.d.store.snapshot(), args.workspace);
     const batchId = args.batchId ?? w.batches.find(b => b.state === "pending" && !recoveryBatch(b))?.id;
     if (!batchId) throw new Error("No repairs are waiting to send in this workspace.");
-    const send = async () => {
+    const send = async (began?: () => void) => {
+      began?.();
       const after = await this.d.engine.sendPending(w.id, batchId);
       await this.note(caller, w.mainAgentId, "send_repairs");
       const b = after.batches.find(b => b.id === batchId);
@@ -833,18 +836,19 @@ export class AgentActions {
    * name now and the name after; confirm runs the dialog's Rename with that exact name.
    */
   /**
-   * Mark important / Not important, the row menu's item (invariant 319): the same mutator, recorded as `agent:<id>`. A
+   * Mark important / Not important, the row menu's item (invariant 319): the same mutator, recorded as `agent:<id>`, or as
+   * the developer's when it was their press on a card. A
    * workspace already in the asked state plans nothing.
    */
-  private async planImportant(caller: string, args: { workspace?: string; important?: boolean }) {
+  private async planImportant(caller: string, args: { workspace?: string; important?: boolean }, by: string) {
     if (!args.workspace || args.important === undefined) throw new Error("mark_important: give workspace (an id from list_prs) and important (true or false).");
     const { workspace, important } = args as { workspace: string; important: boolean };
     const state = await this.d.store.snapshot();
     const before = !!state.workspaces.find(w => w.id === workspace)?.important;
     // The dry run runs the mutator on a copy, so an unknown or archived workspace fails here.
-    const preview = controlWorkspace(structuredClone(state), { workspaceId: workspace, important: important }, this.now(), null, `agent:${caller}`);
+    const preview = controlWorkspace(structuredClone(state), { workspaceId: workspace, important: important }, this.now(), null, by);
     const planId = before === important ? null : this.plan(caller, "mark_important", async () => {
-      const w = await controlAndSend(this.d.store, this.d.engine, { workspaceId: workspace, important: important }, this.now(), null, `agent:${caller}`);
+      const w = await controlAndSend(this.d.store, this.d.engine, { workspaceId: workspace, important: important }, this.now(), null, by);
       await this.note(caller, w.mainAgentId, "mark_important");
       return { workspaceId: w.id, important: !!w.important };
     });

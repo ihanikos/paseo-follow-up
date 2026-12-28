@@ -13,7 +13,7 @@ export type Box = { line: CodeLine; id?: string; own?: boolean; /** Which of sev
 /** A new comment's name. It ends in the computer it is first tried on, so nothing about it is ever asked of another. */
 export const newId = (v?: { host?: string | undefined }) => randomId().slice(0, 18) + (v?.host ? `@${v.host}` : "");
 /** What is typed in one. `code`: the lines as they should be; null: no change is suggested. `was`: the comment as it was when its change was begun. */
-export type Draft = { words: string; code: string | null; was?: string; /** The box it was typed in, for when that is put away. */ line?: CodeLine; n?: number; /** The comment it becomes: the same one when Add is pressed again. */ id?: string };
+export type Draft = { words: string; code: string | null; was?: string; /** The box it was typed in, for when that is put away. */ line?: CodeLine; /** Those lines were picked for it. */ own?: boolean; n?: number; /** The comment it becomes: the same one when Add is pressed again. */ id?: string };
 export const EMPTY: Draft = { words: "", code: null };
 /** The comment a box makes. */
 export const bodyOf = (d: Draft, l: CodeLine | undefined = d.line) => d.code === null || d.code === l?.code.join("\n") ? d.words.trim() : withSuggestion(d.words, d.code);
@@ -24,7 +24,7 @@ export const draftKey = (k: string, b: Box) => b.id ? editKey(k, { id: b.id }) :
 export const typedIn = (k: string, b: Box | null) => { const d = b && readKept<Draft | null>(draftKey(k, b), null); return !!d && (!!d.words.trim() || d.code !== null); };
 /** The texts whose box is put away. */
 export const putAway = (k: string, open: Box | null) => [...keptKeys(`pr-review:${k}:line:`), ...keptKeys(editKey(k, { id: "" }))].flatMap((key): { key: string; box: Box }[] => {
-  const { line, n } = readKept(key, EMPTY), of = editKey(k, { id: "" }), box = line && { line, ...(n ? { n } : {}), ...(key.startsWith(of) ? { id: key.slice(of.length) } : {}) };
+  const { line, n, own } = readKept(key, EMPTY), of = editKey(k, { id: "" }), box = line && { line, ...(n ? { n } : {}), ...(own ? { own } : {}), ...(key.startsWith(of) ? { id: key.slice(of.length) } : {}) };
   return box && !(open && key === draftKey(k, open)) ? [{ key, box }] : [];
 });
 /** A comment's or a reply's changed words, and those they were made from. `thread`: where a reply's belong. `left`: that one went out or was deleted, so these are a new one's, whose name is `id` once it was tried. */

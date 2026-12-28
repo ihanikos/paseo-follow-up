@@ -13,11 +13,11 @@
  * GitHub is asked whether this very review is there, and asked again until it answers.
  */
 import { join } from "node:path";
-import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { realTimers, type Timers } from "./delivery";
 import { WriteBehind } from "./write-behind";
 import { cacheAge } from "../shared/cache-age";
+import { checkRecords, readRecords } from "./kept-records";
 import { UNDO_MS } from "../shared/pr-undo";
 import { heldReviewSchema, heldView, type HeldFile, type HeldReview, type HeldView, type ReviewEvent } from "../shared/pr-review";
 
@@ -75,34 +75,40 @@ export class HeldReviews {
   private gone = new Set<string>();
   constructor(private d: HeldReviewsDeps) {
     this.timers = d.timers ?? realTimers;
-    this.store = new WriteBehind<HeldFile>({ path: join(d.dir, "pr-review-held.json"), encode: v => JSON.stringify({ ...v, [IDS]: { taken: [...this.taken], went: [...this.wentOut], gone: [...this.gone] } }) });
+    this.store = new WriteBehind<HeldFile>({ path: this.path, encode: v => JSON.stringify({ ...v, [IDS]: { taken: [...this.taken], went: [...this.wentOut], gone: [...this.gone] } }) });
   }
 
+  private get path() { return join(this.d.dir, "pr-review-held.json"); }
   private async load(): Promise<HeldFile> {
     await (this.loading ??= (async () => {
-      let file: HeldFile = {};
-      try {
-        const all = JSON.parse(await readFile(join(this.d.dir, "pr-review-held.json"), "utf8")) as Record<string, unknown>;
-        const ids = all[IDS] as { taken?: unknown; went?: unknown; gone?: unknown } | undefined;
-        for (const [to, from] of [[this.taken, ids?.taken], [this.wentOut, ids?.went], [this.gone, ids?.gone]] as const) if (Array.isArray(from)) for (const id of from) if (typeof id === "string") remember(to, id);
-        for (const [key, raw] of Object.entries(all)) {
-          const p = heldReviewSchema.safeParse(raw);
-          // Without `before` nothing was asked of GitHub yet: it still waits.
-          if (p.success) file[key] = p.data.state === "sending" && p.data.before === undefined ? { ...p.data, state: "held" } : p.data;
-        }
-      } catch { /* nothing held */ }
+      const { records: file, rest, found } = await readRecords<HeldReview>(this.path, heldReviewSchema as never, { also: IDS });
+      const ids = rest as { taken?: unknown; went?: unknown; gone?: unknown } | undefined;
+      for (const [to, from] of [[this.taken, ids?.taken], [this.wentOut, ids?.went], [this.gone, ids?.gone]] as const) if (Array.isArray(from)) for (const id of from) if (typeof id === "string") remember(to, id);
+      // Without `before` nothing was asked of GitHub yet: it still waits.
+      for (const [key, h] of Object.entries(file)) if (h.state === "sending" && h.before === undefined) file[key] = { ...h, state: "held" };
       this.value = file;
       for (const h of Object.values(file)) if (h.state === "sent") this.wentOut.add(h.id);
+      if (found) this.store.set({ ...file });
       for (const h of Object.values(file)) if (h.state === "sending") this.asks.set(h.key, { at: this.d.now() + LANDING_MS, tries: 0 });
-    })());
+    })().catch(e => { this.loading = null; throw e; }));
     return this.value!;
   }
-  /** Picks up what an earlier worker held (the worker's start; every other call does it too). */
-  async start(): Promise<void> { await this.load(); this.arm(); }
+  /** Throws while the file can't be read. Once it was, no later call here can fail on it. */
+  async ready(): Promise<void> { await this.load(); }
+  /** Picks up what an earlier worker held (the worker's start). A file that can't be read now is read again a little later each time. */
+  async start(tries = 0): Promise<void> {
+    try { await this.load(); } catch (e) {
+      console.warn(`[follow-up] ${message(e)}`);
+      if (!this.stopped) this.timer = this.timers.set(() => { this.timer = null; void this.start(tries + 1); }, ASK_AGAIN_MS[Math.min(tries, ASK_AGAIN_MS.length - 1)]!);
+      return;
+    }
+    this.arm();
+  }
 
   private put(key: string, h: HeldReview | null) {
     const next = { ...this.value };
     if (h) next[key] = h; else delete next[key];
+    checkRecords(this.value ?? {}, next, heldReviewSchema as never);
     if (h?.state === "sent") remember(this.wentOut, h.id);
     const settled = Object.values(next).filter(x => x.state === "sent").sort((a, b) => b.at - a.at);
     settled.forEach((x, i) => { if (i >= SETTLED_KEEP || cacheAge(this.d.now(), x.at) > SETTLED_KEEP_MS) delete next[x.key]; });
@@ -118,8 +124,8 @@ export class HeldReviews {
   /** The PRs whose review waits or is going right now: nothing else may review them meanwhile. */
   async pending(): Promise<string[]> { return Object.values(await this.load()).filter(h => h.state === "held" || h.state === "sending").map(h => h.key); }
 
-  /** The hash of the words a comment had when it was deleted or sent; null: it wasn't. */
-  async goneWords(id: string): Promise<string | null> { await this.load(); return [...this.gone].find(x => x.startsWith(`${id} `))?.slice(id.length + 1) ?? null; }
+  /** The hash of the words a comment of this PR had when it was deleted or sent; null: it wasn't. */
+  async goneWords(key: string, id: string): Promise<string | null> { await this.load(); const of = `${key} ${id} `; return [...this.gone].find(x => x.startsWith(of))?.slice(of.length) ?? null; }
   async forgo(comments: readonly string[]): Promise<void> { await this.load(); for (const id of comments) remember(this.gone, id); this.store.set({ ...this.value }); }
   /** Whether an Undo already took this hold back. */
   isTaken(id: string): boolean { return this.taken.has(id); }

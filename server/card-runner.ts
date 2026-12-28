@@ -3,7 +3,7 @@ import { clipText } from "../shared/clip-text";
 import { andList } from "../shared/dispatch";
 import { ASSISTANT_KEY, type State, type Workspace } from "../shared/model";
 import { isOpen, closeAsk, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, type Question } from "../shared/questions";
-import { actOption, actsOf, isActing, NOTHING, ON_A_CARD, OFF_CARD, type ActItem, type CardAct, type CardTool, type CardWorld, type FrozenAct, type Said } from "./card-acts";
+import { actOption, actsOf, clash, isActing, ON_A_CARD, OFF_CARD, shownBy, type ActItem, type CardAct, type CardTool, type CardWorld, type FrozenAct, type Said } from "./card-acts";
 
 import { withPlans, type FrozenPlan } from "./held-plans";
 
@@ -20,7 +20,7 @@ type Args = Record<string, unknown>;
  */
 type Dry = { reply: Record<string, any>; run(began: () => void): Promise<unknown> };
 /** `done`: the items that are done. `left`: the ones that aren't, and why. `lost`: nobody can tell, because of `cause`. */
-type End = { done: string[]; left: { key: string; why: string }[]; lost: string[]; cause?: string };
+type End = { done: string[]; left: { key: string; why: string }[]; lost: string[]; cause?: string; /** What else the Assistant has to know. */ also?: string };
 export type CardActsDeps = {
   store: { snapshot(): Promise<State>; mutateWorkspace<T>(id: string, work: (w: Workspace) => T): Promise<T>; /** Writes what is pending to disk now. */ flush(): Promise<void> };
   /** The same dry run as the Assistant's tool, whole, and how to run exactly it. */
@@ -122,7 +122,10 @@ export class CardActs {
     // A restart cut these off: what can be read again is read, and the rest nobody knows.
     for (const a of acts) if (a.state === "begun" && !this.mine.has(a.id) && !this.ends.has(a.id)) this.ends.set(a.id, await this.lookUp(a, CUT_OFF, RESTARTED, since));
     const due = acts.filter(a => a.state === "due" && !this.ends.has(a.id)), ready: { a: CardAct; run: Dry["run"] }[] = [], why = new Map<string, string>();
-    for (const a of due) { const now = await this.same(a); if (typeof now === "string") why.set(a.id, now); else ready.push({ a, run: now }); }
+    // A card from before they were refused there.
+    const both = clash(due);
+    if (both) for (const a of due) why.set(a.id, both);
+    else for (const a of due) { const now = await this.same(a); if (typeof now === "string") why.set(a.id, now); else ready.push({ a, run: now }); }
     // One press, one act: when one of them would do something else now, none of them runs.
     if (why.size) for (const a of due) this.ends.set(a.id, { done: [], left: a.items.map(i => ({ key: i.key, why: why.get(a.id) ?? LATER })), lost: [] });
     else for (const { a, run } of ready) {
@@ -161,7 +164,7 @@ export class CardActs {
     }
     const none = result as { ran?: unknown; why?: unknown } | null | undefined;
     if (none?.ran === false) return { done: [], left: all.map(key => ({ key, why: sentence(String(none.why ?? "Nothing was done")) })), lost: [] };
-    const of = ON_A_CARD[a.tool as CardTool]!.ended?.((result ?? {}) as Record<string, any>) ?? (() => null), end: End = { done: [], left: [], lost: [], cause: "Its answer didn't say." };
+    const on = ON_A_CARD[a.tool as CardTool]!, gave = (result ?? {}) as Record<string, any>, also = on.tells?.(gave), of = on.ended?.(gave) ?? (() => null), end: End = { done: [], left: [], lost: [], cause: "Its answer didn't say.", ...(also ? { also } : {}) };
     for (const key of all) { const why = of(key); if (why === null) end.done.push(key); else if (why === undefined) end.lost.push(key); else end.left.push({ key, why: sentence(why) }); }
     return end;
   }
@@ -171,8 +174,7 @@ export class CardActs {
     if (!on.readBack) return lost;
     try {
       const world = await this.within(this.d.world()), args = on.now?.(a.args, world) ?? a.args, { reply } = await this.within(this.d.dry(a.tool as CardTool, args, {}));
-      const said = on.shows ? null : on.say(reply, args, world);
-      const shows = on.shows?.(reply, args, world, since) ?? ((key: string) => typeof said === "string" ? said === NOTHING ? null : said : said!.items.some(i => i.key === key) ? undefined : null);
+      const shows = on.shows?.(reply, args, world, since) ?? shownBy(on.say(reply, args, world));
       const end: End = { done: [], left: [], lost: [] };
       for (const key of all) { const now = shows(key); if (now === null) end.done.push(key); else end.left.push({ key, why: now === undefined ? why : sentence(now) }); }
       return end;
@@ -201,7 +203,7 @@ export class CardActs {
       q.acts = actsOf(q).map(a => {
         const end = over.find(o => o.a.id === a.id)?.end;
         if (!end) return a;
-        const said = [end.done.length && `done: ${named(a.items, end.done)}. Don't do it again.`, ...whys(a, end).map(w => `${w}${card}`)].filter(Boolean).join(" ");
+        const said = [end.done.length && `done: ${named(a.items, end.done)}. Don't do it again.`, end.also, ...whys(a, end).map(w => `${w}${card}`)].filter(Boolean).join(" ");
         return { ...a, state: "spent" as const, outcome: said };
       });
       q.answer.delivery = { ...q.answer.delivery, state: "queued", reason: null };

@@ -6,7 +6,7 @@ export type There = { id: string; body: string; path: string; line: number | nul
 /** GitHub: one pending review, which goes away with its last comment; a line it has no place for is an empty thread. */
 export function hub() {
   const g = { head: HEAD, pending: null as null | { id: string; commit?: string; comments: There[] }, sent: [] as { id: string; event: string; body: string; comments: There[]; commit: string }[], n: 0, /** Comments past the ones a read brings. */ unread: 0, /** Those a read leaves out though they are there. */ hidden: [] as string[], log: [] as string[], files: ["src/limiter.ts"],
-    /** Runs before each write; "lost": it is done but the answer never comes. */ on: (_: string, _v?: Record<string, string>) => undefined as undefined | "lost" | "fail" };
+    /** Runs before each write; "lost": it is done but the answer never comes; "late": it is done once `land` is called. */ on: (_: string, _v?: Record<string, string>) => undefined as undefined | "lost" | "fail" | "late", land: () => undefined as unknown };
   const api = checkedApi({ graphql: async (_r: string, q: string, v: Record<string, string>) => {
     if (v.thread && !q.startsWith("mutation")) return { data: { node: { comments: { nodes: [{ id: `first_${v.thread}` }] } } } };
     const nodes = (cs: There[]) => cs.filter(c => !g.hidden.includes(c.id)).map(c => ({ ...c, originalLine: c.line, line: g.pending?.commit && g.pending.commit !== g.head ? null : c.line, replyTo: c.reply ? { id: `first_${c.reply}` } : null }));
@@ -16,8 +16,10 @@ export function hub() {
       submitted: { nodes: g.sent.map((x, i) => ({ id: x.id, state: ({ APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED" } as Record<string, string>)[x.event] ?? "COMMENTED", submittedAt: new Date(Date.UTC(2027, 0, 5, 9, i)).toISOString(), viewerDidAuthor: true, url: `https://github.com/acme/app/pull/4417#${x.id}`, body: x.body, commit: { oid: x.commit } })), pageInfo: { hasPreviousPage: false } },
       files: { nodes: g.files.map(path => ({ path, changeType: "MODIFIED" })) } } } } };
     const op = /\{ (\w+)\(/.exec(q)![1]!; g.log.push(op); const how = g.on(op, v);
+    if (how === "late") { g.land = () => { const on = g.on; g.on = () => undefined; const done = api.graphql(_r, q, v); g.on = on; return done; }; throw new Error("socket hang up"); }
     if (how === "fail") return { errors: [{ message: "Something went wrong" }] };
     const done = (data: object) => { if (how === "lost") throw new Error("socket hang up"); return { data: { [op]: data } }; };
+    if (op === "addPullRequestReview" && / event: /.test(q)) { const id = `PRR_${++g.n}`; g.sent.push({ id, event: /event: (\w+)/.exec(q)![1]!, body: v.body!, comments: [], commit: g.head }); return done({ pullRequestReview: { id, url: "https://github.com/acme/app/pull/4417#r", state: "COMMENTED" } }); }
     if (op === "addPullRequestReview") { g.pending = { id: `PRR_${++g.n}`, commit: g.head, comments: [] }; return done({ pullRequestReview: { id: g.pending.id } }); }
     if (op === "deletePullRequestReviewComment") {
       const had = g.pending?.comments.some(c => c.id === v.id); if (!had) return { errors: [{ type: "NOT_FOUND", message: "Could not resolve to a node" }] };

@@ -46,6 +46,8 @@ const NAME_TO_CHANNEL = new Map(CHANNELS.map(c => [CHANNEL_NAMES[c], c] as const
 /** The relay line's opening words. `parseRelay` finds a relay by them, wherever the line sits in the message. */
 export const RELAY_LINE_PREFIX = "Request";
 
+/** What the Assistant is told of a question to an agent whose answer Follow-up can't bring back. */
+export const NO_WAY_BACK = "That agent can't answer with context_reply, so its answer stays in its chat: say so.";
 /**
  * The message an agent gets for a relayed request: the developer's words under the forward prefix (so every reader that
  * knows a forward still does), a blank line, then one line with the request id, where it was asked and exactly how to

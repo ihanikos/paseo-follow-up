@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { AgentActions, type AgentActionDeps, type AgentTool } from "../server/agent-actions";
 import type { MergeLabels } from "../server/held-acts";
 import { LabelQueues } from "../server/label-queues";
@@ -86,6 +88,17 @@ test("a label is only put on where it is known whether it merges", async t => {
   const open = { ...repository([]), defaultBranchRef: { name: "main", rules: { nodes: [] } }, labels: { nodes: [{ name: "autoland", description: "Merges the pull request once its checks pass" }, { name: "docs", description: "" }] } };
   assert.deepEqual(await add("autoland", () => open), { ran: 0, asked: ["merge"], why: undefined });
   assert.deepEqual(await add("docs", () => open), { ran: 1, asked: [], why: undefined });
+  // The queue's own label is known there: another one that says it merges is held too, however many do.
+  const more = (labels: { name: string; description: string }[]) => { const r = repository(["land-it"]); return { ...r, labels: { nodes: [...r.labels.nodes, ...labels] } }; };
+  const two = more([{ name: "go", description: "Pushes it to main once the checks pass" }, { name: "landing page", description: "" }]);
+  assert.deepEqual(await add("go", () => two), { ran: 0, asked: ["merge"], why: undefined });
+  assert.deepEqual(await add("docs", () => two), { ran: 1, asked: [], why: undefined });
+  const many = more(["a", "b", "c", "d", "e", "f", "g"].map(x => ({ name: `automerge-${x}`, description: "" })));
+  assert.deepEqual(await add("automerge-g", () => many), { ran: 0, asked: ["merge"], why: undefined }, "past the few that Settings lists");
+  // What its description says besides doesn't hide that it merges; a name that says it stops one does.
+  for (const [name, description] of [["automerge", "Merges when checks pass. Don't use on drafts"], ["automerge", "Merges the PR; blocked by conflicts"], ["merge-now", "Needs no approval"]] as const)
+    assert.deepEqual(await add(name, () => more([{ name, description }])), { ran: 0, asked: ["merge"], why: undefined }, description);
+  assert.deepEqual(await add("do-not-merge", () => more([{ name: "do-not-merge", description: "Stops the queue" }])), { ran: 1, asked: [], why: undefined });
   const unsure = await add("docs", () => repository(["land-it", "reviewed"]));
   assert.deepEqual([unsure.ran, unsure.asked], [0, []]); assert.match(unsure.why!, /isn't sure which label/);
 });
@@ -97,3 +110,16 @@ test("an old answer about a repository's labels isn't trusted when GitHub doesn'
   now += 3 * 86_400_000; down = true;
   assert.equal(await queues.mergeLabels("acme/app"), null);
 });
+
+test("an answer kept from before the labels' words were read, or read by the older rule, is read anew once it is loaded, and rests when GitHub doesn't answer", async t => { for (const old of [{}, { says: [] }]) {
+  const dir = await tempDir(t, "their-word-kept-"); let down = true; const at = Date.UTC(2026, 10, 20);
+  await writeFile(join(dir, "label-queues.json"), JSON.stringify({ version: 1, repos: { "acme/app": { at, queue: null, likely: [], ...old } } }));
+  const queues = trackPersistence(dir, new LabelQueues(dir, checkedApi({ graphql: async () => { if (down) throw new Error("GitHub didn't answer."); return { data: { repository: { defaultBranchRef: { name: "main", rules: { nodes: [] } }, labels: { nodes: [{ name: "ship-it", description: "Merges the PR" }] }, landed: { nodes: [] }, open: { nodes: [] } } } }; } }) as never, () => now));
+  let now = at + 1_000;
+  assert.equal(await queues.mergeLabels("acme/app"), null); assert.equal(queues.reads, 1, "the first ask reads, though nothing was loaded yet");
+  assert.equal(await queues.mergeLabels("acme/app"), null); assert.equal(queues.reads, 1, "it rests");
+  down = false; now += 3_600_000;
+  assert.deepEqual((await queues.mergeLabels("acme/app"))!.merge, ["ship-it"]); assert.equal(queues.reads, 2);
+  // An older copy reads the whole file or none of it, and took five names at most.
+  await queues.flush(); assert.equal(JSON.parse(await readFile(join(dir, "label-queues.json"), "utf8")).repos["acme/app"].says, undefined);
+} });

@@ -3,7 +3,7 @@
 // Invented data only (acme/app #512, a retry PR).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rmdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tempDir, trackPersistence } from "./support/store-temp-dir";
 import { FakeTimers } from "./support/fake-timers";
@@ -152,6 +152,14 @@ test("a reload while it waits: the next worker sends it, once", async t => {
   await soon.r.close();
   const later = worker(dir, g, { after: 60_000 }); await later.r.held.start();
   assert.deepEqual(later.timers.pending, []); assert.equal((await later.held())!.state, "sent"); assert.equal(g.hub.reviews.length, 1);
+});
+
+test("its file can't be read when the worker starts: it is read again a little later, and the review goes, once", async t => {
+  const dir = await tempDir(t, "held-"), g = github(), first = worker(dir, g), path = join(dir, "pr-review-held.json"); t.mock.method(console, "warn", () => {});
+  await first.r.act(HOLD, DEVELOPER); await first.r.close(); await rename(path, `${path}.away`); await mkdir(path);
+  const next = worker(dir, g, { after: 3_000 }); await next.r.held.start(); assert.deepEqual(next.timers.pending, [ASK_AGAIN_MS[0]]);
+  await rmdir(path); await rename(`${path}.away`, path); await next.pass(); await next.held(); await until(() => next.timers.pending.length === 1 && g.hub.reviews.length === 0);
+  await next.pass(); assert.equal(g.hub.reviews.length, 1); assert.equal((await next.held())!.state, "sent"); assert.deepEqual(next.timers.pending, []);
 });
 
 test("the mark is on disk before GitHub is asked, and a mark that can't be saved sends nothing", async t => {

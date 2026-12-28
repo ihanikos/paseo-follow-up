@@ -205,7 +205,8 @@ import { LabelQueues } from "./server/label-queues";
 import { QueueNext } from "./server/queue-next";
 import { QueueReads } from "./server/queue-reads";
 import { anyNoReview, commandName, handsMergeBack, mayLabel, reviewRules } from "./shared/pr-workflow";
-import { applyChange, configReviewRules, emptyPrWorkflowConfig, mergeMethodFor, noReviewRepos } from "./shared/workflows";
+import { saveWorkflow } from "./server/workflow-words";
+import { configReviewRules, emptyPrWorkflowConfig, mergeMethodFor, noReviewRepos } from "./shared/workflows";
 import { gitProjectRepo } from "./server/daemon";
 import { gitlabHosts, glabSetupStatus } from "./server/gitlab-hosts";
 import { batchArchive, pruneUnsent } from "./server/batch-archive";
@@ -2925,7 +2926,7 @@ export default function contribute(host: PluginServerContext) {
   handle(rpc.setPrWorkflowRpc, async input => {
     await requireReady();
     // One function applies a Settings control and a confirmed set_pr_workflow alike (shared/workflows.ts).
-    await prWorkflow.mutate(config => applyChange(config, input, reviewRules().logins));
+    await prWorkflow.mutate(config => saveWorkflow(config, input, reviewRules().logins));
     // A changed workflow changes readiness and merge: check the PRs again now rather than on the next poll.
     void engine.nudge();
     // A changed merge queue setting (invariant 829) shows at once: the stored snapshots of that repository's PRs take the
@@ -3108,8 +3109,9 @@ export default function contribute(host: PluginServerContext) {
   // the page being opened. Nothing loads while none is waiting.
   void ready.then(async () => {
     if (stopped || loadError) return;
-    const held = await readFile(join(directory, "pr-review-held.json"), "utf8").catch(() => "");
-    if (/"state":"(held|sending)"/.test(held) && !stopped) { await prInbox(); await (await prReviews()).held.start(); }
+    // One that can't be read right now may hold some: `start` reads it again later.
+    const held = await readFile(join(directory, "pr-review-held.json"), "utf8").catch(e => (e as NodeJS.ErrnoException).code === "ENOENT" ? "" : null);
+    if ((held === null || /"state":"(held|sending)"/.test(held)) && !stopped) { await prInbox(); await (await prReviews()).held.start(); }
   }).catch(() => undefined);
   let gitlabReviewMade: Promise<import("./server/gitlab-review").GitlabReview> | null = null;
   let prInboxKept: import("./server/pr-inbox").PrInbox | null = null;
@@ -3231,6 +3233,7 @@ export default function contribute(host: PluginServerContext) {
       if (origin?.chat !== undefined) await (await telegramRelay()).bind(id, origin.chat === null ? null : Number(origin.chat)).catch(error => telegramLog(`telegram: who asked couldn't be saved: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
       return { id };
     },
+    withdraw: id => contextRequests.withdraw(id, "follow-up"),
     asker: async (channel, prompt) => await (await lineOwed()).askedBy(channel, prompt) ?? ((await telegram.chats()).length > 1 ? null : undefined),
     sources: senderSources, priorities: priorityStore, workspaces: paseoWorkspaces, enabled: overseerOn, linearTeams: async () => knownTeams(await linkedStore.read()), catalog: () => providerCatalog.read(), paseoHome, tight: async () => !governor.allowsBackground(),
     windowMs: async () => activeWindowMs(await store.snapshot()), agent: () => agentSettings.role("overseer"),

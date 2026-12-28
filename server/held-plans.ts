@@ -85,10 +85,10 @@ export class CardChanged extends Error {
   constructor(readonly question: Question) { super(`${question.id} changed since you saw it, so nothing was done. Look at what it does now, and press again if you still want it.`); }
 }
 /** Refuses a press on an option that now starts something it didn't show (`developerAnswer`, before anything is written). */
-export function onlyWhatItShowed(q: Question, letter: string, shown: Shown | undefined): void {
+export function onlyWhatItShowed(q: Question, letter: string, shown: Shown | undefined, /** Nothing was added, so the press does it. */ bare: boolean): void {
   if (shown && unseen(q, letter, shown)) throw new CardChanged(structuredClone(q));
-  // An app or a line that doesn't say it showed the message whole never sends it.
-  if (sendsOf(q, letter) && !shown?.whole) throw new NotWhole(q.id);
+  // An app or a line that doesn't say it showed the message whole never sends it. Words with it go to the Assistant.
+  if (bare && sendsOf(q, letter) && !shown?.whole) throw new NotWhole(q.id);
 }
 
 /** A question without its plans, as it leaves the worker: an option that starts work only names which (`starts`). */
@@ -384,7 +384,7 @@ export function relabel(q: Question): void {
  * makes the picked option's plans due, and claims their work in the same write; with a note or a picture it approves
  * them by id and runs nothing; another agent's answer runs nothing, ever. The other options' plans are used up.
  */
-export function pressPlans(w: Workspace, q: Question, actor: Actor, bare: boolean): void {
+export function pressPlans(w: Workspace, q: Question, actor: Actor, bare: boolean, whole: boolean): void {
   passOver(q);
   const next = (p: HeldPlan): HeldPlan => {
     if (p.state !== "held") return p;
@@ -396,7 +396,7 @@ export function pressPlans(w: Workspace, q: Question, actor: Actor, bare: boolea
   keep(q, plansOf(q).map(next));
   for (const p of plansOf(q)) if (p.state === "due") claimIn(w, startOf(p), `from ${q.id}`, q.answer!.at);
   if (isStarting(q)) q.answer!.delivery.state = "queued";
-  pressActs(q, actor.kind === "developer", bare);
+  pressActs(q, actor.kind === "developer", bare, whole);
 }
 /** Something else was picked: a plan of another option can't start any more, by its id either. */
 function passOver(q: Question): void {

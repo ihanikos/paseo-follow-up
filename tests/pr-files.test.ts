@@ -14,16 +14,17 @@ const KEY = "example/app#2140";
 
 const fileNode = (path: string, o: Record<string, unknown> = {}) => ({ path, additions: 12, deletions: 3, changeType: "MODIFIED", ...o });
 const FILES = [fileNode("src/webhooks/retry.ts"), fileNode("src/webhooks/queue.ts", { additions: 40, deletions: 0, changeType: "ADDED" }), fileNode("docs/old.md", { additions: 0, deletions: 9, changeType: "DELETED" })];
-const detailReply = (head: string, files: unknown[], more = false) => ({ data: { repository: { pullRequest: {
-  body: "Retries a failed delivery.", bodyHTML: "<p>Retries a failed delivery.</p>", headRefOid: head,
+const detailReply = (head: string, files: unknown[], more = false, pr: Record<string, unknown> = {}) => ({ data: { repository: { pullRequest: {
+  body: "Retries a failed delivery.", bodyHTML: "<p>Retries a failed delivery.</p>", headRefOid: head, baseRefName: "main", repository: { defaultBranchRef: { name: "main" } }, rebased: { filteredCount: 0 },
   reviewThreads: { totalCount: 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
   files: { totalCount: files.length + (more ? 130 : 0), pageInfo: { hasNextPage: more, endCursor: more ? "FCUR1" : null }, nodes: files },
+  ...pr,
 } } } });
 const PATCH = "@@ -40,3 +40,5 @@ export function retry() {\n   const delay = base;\n-  return delay;\n+  const next = delay * 2;\n+  return Math.min(next, cap);\n }";
 const restFile = (filename: string, patch?: string) => ({ filename, status: "modified", additions: 2, deletions: 1, ...(patch === undefined ? {} : { patch }) });
 
 type Call = { kind: "graphql" | "rest"; query: string; variables?: Record<string, string> };
-function deps(o: { calls: Call[]; head?: () => string; files?: unknown[]; more?: boolean; pages?: Record<number, unknown[]> }): PrInboxDeps {
+function deps(o: { calls: Call[]; head?: () => string; files?: unknown[]; more?: boolean; pages?: Record<number, unknown[]>; pr?: Record<string, unknown> }): PrInboxDeps {
   return {
     dir: DIR, now: () => NOW, on: () => true, workspaceOf: async () => null,
     api: { accounts: async () => ["kai-dev"] },
@@ -32,7 +33,7 @@ function deps(o: { calls: Call[]; head?: () => string; files?: unknown[]; more?:
       graphql: async (_repo: string, query: string, variables: Record<string, string>) => {
         o.calls.push({ kind: "graphql", query, variables });
         if (variables.filesAfter) return detailReply(o.head?.() ?? "abc1234", [fileNode("src/z/later.ts")]);
-        return detailReply(o.head?.() ?? "abc1234", o.files ?? FILES, o.more ?? false);
+        return detailReply(o.head?.() ?? "abc1234", o.files ?? FILES, o.more ?? false, o.pr);
       },
       rest: async (_repo: string, path: string) => {
         o.calls.push({ kind: "rest", query: path });
@@ -225,7 +226,10 @@ test("unfolding-reads-one-file-once: opened lines come from one read of the file
 test("a-place-that-repeats-is-no-proof: where a comment's lines are is told from the file on both commits, each read once", async t => {
   const dir = await tempDir(t, "pr-files-"), calls: Call[] = [], d = deps({ calls }), rest = d.repoApi.rest!; let fails: Error | null = null;
   const was = ["function cap() {", "  return 40;", "  done();", "}"], files: Record<string, string[] | null> = { aaa1111: was, bbb2222: ["// The cap", ...was], ccc3333: was, ddd4444: null };
+  // Where each commit left the base branch, and the file there.
+  const left: Record<string, string> = { aaa1111: "ba5e001", bbb2222: "ba5e001", ccc3333: "ba5e002", ddd4444: "ba5e003" }; Object.assign(files, { ba5e001: was, ba5e002: ["import x;", ...was], ba5e003: ["function refund() {", "  return 40;", "  done();", "}"] });
   d.repoApi.rest = async (repo, path, ...more) => {
+    const of = /\/compare\/[^.]+\.\.\.(\w+)/.exec(path)?.[1]; if (of) { calls.push({ kind: "rest", query: path }); if (!left[of]) throw Object.assign(new Error("Not Found"), { status: 404 }); return { merge_base_commit: { sha: left[of] } }; }
     const head = /\/contents\/.*\?ref=(\w+)/.exec(path)?.[1]; if (!head) return rest(repo, path, ...more);
     calls.push({ kind: "rest", query: path }); if (fails) throw fails; const f = files[head]; if (f === undefined) throw Object.assign(new Error("Not Found"), { status: 404 });
     return f ? { encoding: "base64", content: Buffer.from(f.join("\n") + "\n").toString("base64") } : { encoding: "none", content: "" };
@@ -234,9 +238,23 @@ test("a-place-that-repeats-is-no-proof: where a comment's lines are is told from
   const at = (now: string, side: "old" | "new" = "new") => inbox.lineNow({ key: KEY, path: "src/webhooks/retry.ts", side, was: "aaa1111", now, from: 2, line: 2 });
   fails = new Error("GitHub is away"); await assert.rejects(at("bbb2222"), /GitHub is away/, "not known yet: never a no"); fails = null; const before = reads();
   assert.deepEqual(await Promise.all([at("bbb2222"), at("bbb2222")]), [3, 3]); assert.equal(await at("bbb2222"), 3); assert.equal(reads() - before, 2, "one read a commit, however many comments");
-  assert.equal(await at("bbb2222", "old"), null, "a deleted line, and the file changed"); assert.equal(await at("ccc3333", "old"), 2, "the file is the same");
+  const some = calls.length; assert.deepEqual(await Promise.all([at("bbb2222", "old"), at("bbb2222", "old")]), [2, 2], "a deleted line: what the diff starts from didn't move"); assert.equal(calls.length - some, 2, "one read a commit, however many ask");
+  assert.equal(await at("ccc3333", "old"), 3, "it moved, and the line with it"); assert.equal(await at("ddd4444", "old"), null, "the same words in another function there"); assert.equal(await at("eee5555", "old"), null, "nobody can say");
   assert.equal(await at("ddd4444"), null, "GitHub doesn't send it"); assert.equal(await at("eee5555"), null, "no such file there");
   await assert.rejects(inbox.lineNow({ key: KEY, path: "src/elsewhere.ts", side: "new", was: "aaa1111", now: "bbb2222", from: 1, line: 1 }), /isn't in #2140/, "only a file the read listed");
+});
+
+test("a deleted line on a PR in a stack: once its base may have been another one, nobody can say where it is, and it waits", async t => {
+  // The parent adds pay() with refund()'s guard above it, and the PR deletes both. Then the parent is amended: from the branch as it is now, the old commit left it at main, where line 3 is refund()'s guard.
+  const refund = ["function refund(card) {", "  if (!card) return null;", "}", "export {};"], pay = ["function pay(card) {", "  if (!card) return null;", "}"];
+  const files: Record<string, string[]> = { ba5e001: ["// cards", ...refund], ba5e002: ["// cards, 2", ...pay, ...refund] };
+  const ask = async (pr: { base?: string; changed?: number | null }) => {
+    const d = deps({ calls: [], pr: { baseRefName: pr.base ?? "main", rebased: pr.changed === null ? undefined : { filteredCount: pr.changed ?? 0 } } });
+    d.repoApi.rest = async (_repo, path) => { const of = /\/compare\/.+\.\.\.(\w+)/.exec(path)?.[1]; return of ? { merge_base_commit: { sha: of === "aaa1111" ? "ba5e001" : "ba5e002" } } : { encoding: "base64", content: Buffer.from(files[/ref=(\w+)/.exec(path)![1]!]!.join("\n")).toString("base64") }; };
+    return trackPersistence(await tempDir(t, "pr-files-"), new PrInbox(d)).lineNow({ key: KEY, path: "src/webhooks/retry.ts", side: "old", was: "aaa1111", now: "bbb2222", from: 3, line: 3 });
+  };
+  assert.equal(await ask({ base: "feat/pay" }), null, "never onto refund()"); assert.equal(await ask({ changed: 1 }), null, "the parent merged, and its child goes to main now"); assert.equal(await ask({ changed: null }), null, "GitHub didn't say");
+  assert.equal(await ask({}), 6, "always on main: it goes along with refund()");
 });
 
 /** A PR pushed to: `at` is the head each read answers with (the detail's, the files page's); each head has its own file and patch. */
