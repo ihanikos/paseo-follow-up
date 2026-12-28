@@ -86,6 +86,13 @@ test("a label is only put on where it is known whether it merges", async t => {
   const open = { ...repository([]), defaultBranchRef: { name: "main", rules: { nodes: [] } }, labels: { nodes: [{ name: "autoland", description: "Merges the pull request once its checks pass" }, { name: "docs", description: "" }] } };
   assert.deepEqual(await add("autoland", () => open), { ran: 0, asked: ["merge"], why: undefined });
   assert.deepEqual(await add("docs", () => open), { ran: 1, asked: [], why: undefined });
+  // The queue's own label is known there: another one that says it merges is held too, however many do.
+  const more = (labels: { name: string; description: string }[]) => { const r = repository(["land-it"]); return { ...r, labels: { nodes: [...r.labels.nodes, ...labels] } }; };
+  const two = more([{ name: "go", description: "Pushes it to main once the checks pass" }, { name: "landing page", description: "" }]);
+  assert.deepEqual(await add("go", () => two), { ran: 0, asked: ["merge"], why: undefined });
+  assert.deepEqual(await add("docs", () => two), { ran: 1, asked: [], why: undefined });
+  const many = more(["a", "b", "c", "d", "e", "f", "g"].map(x => ({ name: `automerge-${x}`, description: "" })));
+  assert.deepEqual(await add("automerge-g", () => many), { ran: 0, asked: ["merge"], why: undefined }, "past the few that Settings lists");
   const unsure = await add("docs", () => repository(["land-it", "reviewed"]));
   assert.deepEqual([unsure.ran, unsure.asked], [0, []]); assert.match(unsure.why!, /isn't sure which label/);
 });

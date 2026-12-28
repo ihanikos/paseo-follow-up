@@ -11,6 +11,7 @@ import type { GithubApi } from "./github-api";
 import { withGithub } from "./github-usage";
 import { enforced } from "./pr-approvals";
 import { ReadBackoff } from "./read-backoff";
+import { saysMerging, wordsOf } from "./their-word";
 import { WriteBehind } from "./write-behind";
 
 /**
@@ -34,9 +35,11 @@ const GRAPHITE_APPS = new Set(["graphite-app", "graphite-app-dev"]);
 
 const PR = `number baseRefName headRefName labelled:timelineItems(last:30,itemTypes:[LABELED_EVENT,BASE_REF_CHANGED_EVENT]){nodes{__typename ...on LabeledEvent{label{name} actor{__typename}} ...on BaseRefChangedEvent{previousRefName}}}
 commits(last:1){nodes{commit{statusCheckRollup{contexts(first:50){nodes{__typename ...on CheckRun{name checkSuite{app{slug}}}}}}}}}`;
+/** The labels one read brings. */
+const LABELS_READ = 100;
 export const DETECT_QUERY = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){
 defaultBranchRef{name rules(first:100){nodes{type repositoryRuleset{enforcement bypassActors(first:20){nodes{actor{__typename ...on App{slug}} organizationAdmin repositoryRoleName bypassMode}}}}}}
-labels(first:100){nodes{name description}}
+labels(first:${LABELS_READ}){nodes{name description}}
 landed:pullRequests(states:[MERGED],first:20,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{mergedAt mergedBy{__typename login} ${PR}}}
 open:pullRequests(states:[OPEN],first:20,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{${PR}}}}}`;
 
@@ -49,29 +52,26 @@ export const detectionSchema = lazySchema(() => z.object({
   queue: repoQueueSchema.nullable(),
   /** Labels that may be the queue's, best first, for Settings' list. Never added by Follow-up. */
   likely: z.array(z.string().max(100)).max(LIKELY_LABELS_MAX).default([]),
-  /** With no queue found: the labels whose own words say they merge. Only what asks before a label goes on reads them (`mergeLabels`). */
-  says: z.array(z.string().max(100)).max(LIKELY_LABELS_MAX).optional(),
+  /** Every label whose own words say it merges, whatever queue was found. Only what asks before a label goes on reads them (`mergeLabels`). */
+  says: z.array(z.string().max(100)).max(LABELS_READ).optional(),
   /** The same for its other two labels: needs a person, fast-track. */
   others: queueOthersSchema.optional(),
 }));
 export type Detection = z.infer<typeof detectionSchema>;
 
-const ENTERS = /\b(auto)?(merge|merges|merged|merging|queue|queues|queued|land|lands|landing|ship|ships)\b|\bmergequeue\b/i;
 const NOT_ENTERS = /\b(do not|don'?t|never|block|blocked|blocks|conflicts?|hold|wip|failed|failing|needs?|must act)\b/i;
-/** A label's words as they are read: "merge_when-green" and "readyToMerge" are words too. */
-const wordsOf = (s: string | null | undefined) => (s ?? "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_:/-]+/g, " ");
 /** How plainly a label says it merges the PR: 0 when it doesn't, or says it stops one. */
 function saysMerges(l: RepoLabel): number {
   const name = wordsOf(l.name), description = wordsOf(l.description);
   if (!name.trim() || NOT_ENTERS.test(name) || NOT_ENTERS.test(description)) return 0;
-  return (ENTERS.test(description) ? 2 : 0) + (ENTERS.test(name) ? 1 : 0);
+  return (saysMerging(description) ? 2 : 0) + (saysMerging(name) ? 1 : 0);
 }
 /** The labels a person would try first, by what they say they do: a description outranks a name. */
-export function likelyLabels(labels: readonly RepoLabel[]): string[] {
+export function likelyLabels(labels: readonly RepoLabel[], max = LIKELY_LABELS_MAX): string[] {
   return labels.flatMap((l, at) => {
     const score = saysMerges(l);
     return score ? [{ name: l.name, score, at }] : [];
-  }).sort((a, b) => b.score - a.score || a.at - b.at).slice(0, LIKELY_LABELS_MAX).map(l => clipText(l.name, 100));
+  }).sort((a, b) => b.score - a.score || a.at - b.at).slice(0, max).map(l => clipText(l.name, 100));
 }
 
 const PERSON = /\b(needs? (a |an )?(human|person|you|attention|author|action|fix)|must act|failed|failing|stuck|ejected|kicked)\b/i;
@@ -79,7 +79,7 @@ const FAST = /\b(fast ?track|jumps?|front of|skip the line|expedite|urgent|prior
 /** Labels that may be the queue's other two, by the same words of theirs: a suggestion to pick, never used unpicked. */
 export function likelyOthers(labels: readonly RepoLabel[]): QueueOthers {
   const said = (l: RepoLabel) => `${l.name} ${l.description ?? ""}`.replace(/[_:/-]+/g, " ");
-  const pick = (re: RegExp) => labels.filter(l => l.name?.trim() && re.test(said(l)) && ENTERS.test(said(l))).slice(0, LIKELY_LABELS_MAX).map(l => clipText(l.name, 100));
+  const pick = (re: RegExp) => labels.filter(l => l.name?.trim() && re.test(said(l)) && saysMerging(said(l))).slice(0, LIKELY_LABELS_MAX).map(l => clipText(l.name, 100));
   return { needsYou: pick(PERSON), fast: pick(FAST) };
 }
 
@@ -118,7 +118,10 @@ function owningApp(rules: readonly Node[], landed: readonly Node[], trunk: strin
  * most of the newest stacks.
  */
 export function detectQueue(repository: Node | null | undefined, before: RepoQueue | null = null): Omit<Detection, "at"> {
-  const none = { queue: null, likely: [], says: likelyLabels((repository?.labels?.nodes ?? []).filter((l: Node) => typeof l?.name === "string")) };
+  return { ...queueIn(repository, before), says: likelyLabels((repository?.labels?.nodes ?? []).filter((l: Node) => typeof l?.name === "string"), LABELS_READ) };
+}
+function queueIn(repository: Node | null | undefined, before: RepoQueue | null): Omit<Detection, "at" | "says"> {
+  const none = { queue: null, likely: [] };
   const trunk = repository?.defaultBranchRef?.name;
   const rules = (repository?.defaultBranchRef?.rules?.nodes ?? []).filter((r: Node) => r?.type === "UPDATE" && enforced(r));
   if (typeof trunk !== "string" || !rules.length) return none;
@@ -219,8 +222,8 @@ export class LabelQueues {
     if (forgeOf(repo) !== "github") return { merge: [], fast: [], unsure: false };
     const before = this.repos.get(repoKey(repo));
     // One kept from before these words were read is read anew.
-    const queue = await this.detect(repo, !!before && !before.queue && !before.says), says = this.repos.get(repoKey(repo))?.says;
-    return this.fresh(repo) && (queue || says) ? { merge: [...queue?.label ? [queue.label] : [], ...this.likely(repo), ...says ?? []], fast: [...queue?.fast ? [queue.fast] : [], ...this.others(repo)?.fast ?? []], unsure: queue?.kind === "other" } : null;
+    const queue = await this.detect(repo, !!before && !before.says), says = this.repos.get(repoKey(repo))?.says;
+    return this.fresh(repo) && says ? { merge: [...queue?.label ? [queue.label] : [], ...this.likely(repo), ...says], fast: [...queue?.fast ? [queue.fast] : [], ...this.others(repo)?.fast ?? []], unsure: queue?.kind === "other" } : null;
   }
   private async read(repo: string, key: string): Promise<RepoQueue | null> {
     const [owner, name] = repo.split("/");

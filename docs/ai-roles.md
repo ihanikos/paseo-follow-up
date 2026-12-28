@@ -420,7 +420,8 @@ it answers itself, bigger work goes to a new workspace.
     archives is on it, nor whom a chat line answers.
   - **Another agent's question** stands on the option in its own words, with the whole answer. The press carries both the
     question and its text (`carries`), and one that changed since isn't answered. One that may ask to merge, post, close or
-    archive (`speaksOfActing` in `server/their-word.ts`, the same verbs as for the developer's own words) can't go on a
+    archive (`speaksOfActing` in `server/their-word.ts`: the same verbs as for the developer's own words, and `saysMerging`, which
+    reads a label's words too, so "ship it" and "push to main" mean a merge in both) can't go on a
     card: it is answered on its own, and the refusal has the Assistant say which question it is and in which workspace.
   - **How pull requests ship** (`server/workflow-words.ts`) is worked out from the saved workflows before and after the
     change. Letting agents merge, or reply and close threads, by themselves is said first and in those words, with what
@@ -452,7 +453,8 @@ it answers itself, bigger work goes to a new workspace.
     What the Assistant says the developer said is never asked for or read.
     A review GitHub couldn't be read for, or archiving when no workspace is ready, doesn't run and says why; undoing a
     start that still waits only cancels it. Before a label is put on, how that repository merges is read when it isn't
-    known (`LabelQueues.mergeLabels`); when it can't be, or an app merges there by a label nobody is sure of, no label is added.
+    known (`LabelQueues.mergeLabels`): the queue's own label counts, and every label whose name or description says it merges.
+    When it can't be read, or an app merges there by a label nobody is sure of, no label is added.
   - *Which messages:* every one of the developer's since the Assistant's last finished answer (`theirMessages`), typed in the
     app, on Slack or on Telegram, also one that came in before that answer's last line. A worker that didn't see the turn begin takes only the chat's newest prompt. Another agent's
     message, a forwarded one, an answer another agent gave and anything quoted are not their words. An option they

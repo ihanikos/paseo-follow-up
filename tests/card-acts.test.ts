@@ -292,7 +292,8 @@ test("a question that changed under the card isn't answered", async t => {
 
 test("a question that asks to merge, post, close or archive isn't answered from a card", async t => {
   const f = await heldFixture(t);
-  for (const words of ["Checks are green. Should I merge #12 now?", "Ready for merging?", "Can I post it on the pull request?", "Is it fine to close the old issue?", "Archive this workspace?", "Shall I turn on auto-merge?", "Do you approve #12?", "OK to land it?"]) {
+  for (const words of ["Checks are green. Should I merge #12 now?", "Ready for merging?", "Can I post it on the pull request?", "Is it fine to close the old issue?", "Archive this workspace?", "Shall I turn on auto-merge?", "Do you approve #12?", "OK to land it?",
+    "Should I ship it?", "OK to push to main?", "Put it in the queue?", "Squash and rebase onto main?", "Fine to push this\nto `main`?"]) {
     asks(f, words);
     await assert.rejects(answerCard(f), /asks to merge, post, close or archive.*Tell them in words.*Nothing was asked/, words);
   }
@@ -302,7 +303,7 @@ test("a question that asks to merge, post, close or archive isn't answered from 
   await assert.rejects(answerCard(f), /on its own card there/, "in an option");
   asks(f, "What next?");
   await assert.rejects(answerCard(f, "other", "Merge it once it's green."), /on its own card there/, "in the answer");
-  asks(f, "Which banner goes on the landing page, wide or tall?"); await answerCard(f);
+  for (const words of ["Which banner goes on the landing page, wide or tall?", "Push the banner to the right?", "Is the main colour green?"]) { asks(f, words); await answerCard(f); }
   const q = asks(f, "Should the banner stay?"), id = await f.card("The banner?", [{ label: "Yes", approves: [planned(f, "answer_question", { workspaceId: "w1", questionId: "Q3", choice: "A" })] }, SKIP]);
   q.question = "Should I merge #12?";
   await pressWhole(f, id); await f.settle();
