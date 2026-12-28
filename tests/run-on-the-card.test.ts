@@ -170,13 +170,28 @@ test("the card: the output is shared unless switched off, Run again remembers it
   await act(async () => { toggle(token)!.props.onPress(); }); assert.equal(toggle(token)!.props["aria-checked"], true);
 });
 
-test("the card reads the terminal only while the command runs and it is on screen, and says when it ended", async t => {
+const drawnUntil = (what: string, done: () => boolean) => until(async () => { await act(async () => { await new Promise(f => setImmediate(f)); }); return done(); }, what, 5_000);
+test("the card reads the terminal only while the command runs and it is on screen, once more when it ended, and says how it ended", async t => {
   const r = await draw(t, { running }) as Rendered & { props(p: object): Promise<void> };
   assert.ok(subscribed.has("t1")); await act(async () => { subscribed.get("t1")!(screen()); }); assert.match(text(r.root), /Apply\? \(y\/N\)/);
-  seen.y = 5_000; await until(async () => { await act(async () => { await new Promise(f => setImmediate(f)); }); return !subscribed.size; }, "scrolled away: not read", 5_000);
-  seen.y = 100; await until(async () => { await act(async () => { await new Promise(f => setImmediate(f)); }); return subscribed.size === 1; }, "and back", 5_000);
+  seen.y = 5_000; await drawnUntil("scrolled away: not read", () => !subscribed.size);
+  seen.y = 100; await drawnUntil("and back", () => subscribed.size === 1);
   await r.props({ ran: { code: 3, ms: 900, at: new Date().toISOString() } });
-  assert.equal(subscribed.size, 0, "ended: not read"); assert.match(text(r.root), /Apply\? \(y\/N\)/, "its last picture stays"); assert.match(text(r.root), /exit code 3/); assert.ok(button(r, /^Run again$/));
+  assert.match(text(r.root), /Apply\? \(y\/N\)/, "its last picture stays"); assert.match(text(r.root), /exit code 3/); assert.ok(button(r, /^Run again$/));
+  await act(async () => { subscribed.get("t1")!(screen({ set: [[0, [{ t: "Not applied" }]]] })); }); assert.match(text(r.root), /Not applied/, "the last screen");
+  await drawnUntil("read once more, then nothing", () => !subscribed.size); assert.match(text(r.root), /Not applied/);
+});
+
+test("a command that ended while its card was off screen: the end never stands under a picture that misses it", async t => {
+  const ran = { code: 0, ms: 900, at: new Date().toISOString() }, away = async (terminal: string) => {
+    seen.y = 100; const r = await draw(t, { running: { ...running, terminal } }) as Rendered & { props(p: object): Promise<void> };
+    await act(async () => { subscribed.get(terminal)!(screen()); }); seen.y = 5_000; await drawnUntil("away", () => !subscribed.has(terminal));
+    await r.props({ ran }); assert.ok(!subscribed.has(terminal), "off screen: not read"); seen.y = 100; await drawnUntil("back on screen", () => subscribed.has(terminal)); return r;
+  };
+  t.after(() => { seen.y = 100; });
+  const r = await away("t21"); await act(async () => { subscribed.get("t21")!(screen({ set: [[0, [{ t: "All applied" }]]] })); });
+  await drawnUntil("read once", () => !subscribed.has("t21")); assert.match(text(r.root), /All applied/); assert.doesNotMatch(text(r.root), /Apply\?/);
+  const gone = await away("t22"); await drawnUntil("its terminal is gone", () => !subscribed.has("t22")); assert.doesNotMatch(text(gone.root), /Apply\?/); assert.match(text(gone.root), /Worked/);
 });
 
 test("after a sign-in ended the card shows how it ended and nothing the terminal showed from its address on", async t => {
