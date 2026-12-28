@@ -41,11 +41,11 @@ export function pickLines(path: string, lines: readonly PatchLine[], side: Side,
   return { path, side, line, ...(from < line ? { from } : {}), code: out.map(kept) };
 }
 /**
- * The whole lines of selected code. `over`: the lines it touches, in the page's order; `ends`: it ends in the last of them. Null: over
+ * The whole lines of selected code. `over`: the lines with some of their code selected, in the page's order; `on`: the side it begins on, when it begins on a line; `ends`: it ends in the last of them. Null: over
  * two files or both sides. Else `last`, the place in `over` where it ends on its side, and its `lines`, null when GitHub doesn't take a comment on all of them.
  */
-export function selectedLines(over: readonly Spot[], ends: boolean, patch: (path: string) => readonly PatchLine[] | undefined): { lines: Picked | null; last: number } | null {
-  const a = over[0], z = over[over.length - 1], all = a && patch(a.path);
+export function selectedLines(over: readonly Spot[], on: Spot["side"] | undefined, ends: boolean, patch: (path: string) => readonly PatchLine[] | undefined): { lines: Picked | null; last: number } | null {
+  const a = on ? over.find(x => x.side === on) : over[0], z = over[over.length - 1], all = a && patch(a.path);
   if (!all || z!.path !== a.path || ends && z!.side !== a.side) return null;
   // Side by side the other side's lines lie between its own.
   const last = over.findLastIndex(x => x.side === a.side), b = over[last]!.i, side = a.side === "both" ? sideOf(all, a.i, b) : a.side, to = all[b]![side];

@@ -133,7 +133,11 @@ export function useLineNotes({ ctx, s, review, act, files, threads: talks = null
       const n = notes.find(x => x.id === placing);
       if (n) { setPlacing(null); const { head, ...line } = onDiff(p); void act({ op: "edit", id: n.id, line, head }).catch(tell); return; }
       const line = onDiff(p);
-      if (move === "new" || !typedIn(s.key, box)) setBox(putAway(s.key, null).find(x => !x.box.id && draftKey(s.key, { line: x.box.line }) === draftKey(s.key, { line }))?.box ?? { line });
+      if (move === "new" || !typedIn(s.key, box)) {
+        // Other words may wait on the same last line: selected code gets a box on exactly its own lines, beside theirs.
+        let own: Box = { line }; for (let n = 1; typedIn(s.key, own); n++) own = { line, n };
+        setBox(putAway(s.key, null).find(x => !x.box.id && draftKey(s.key, { line: x.box.line }) === draftKey(s.key, { line }) && (move !== "new" || x.box.line.from === line.from))?.box ?? own);
+      }
       else if (move) carry(box!, { ...box!, line, own: true }); // words wait in a box: a stray press on the code doesn't move it
     },
   };

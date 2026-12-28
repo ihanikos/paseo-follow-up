@@ -24,13 +24,14 @@ test("one column: a deleted line at either end means the old code, unless an add
 });
 test("selected code is its whole lines on its side; over two files, both sides or lines GitHub doesn't take there is nothing to write on", () => {
   type Side = "old" | "new" | "both"; const spot = (text: string, side: Side, path = "a.ts") => ({ path, side, i: at(text) });
-  const take = (over: ReturnType<typeof spot>[], ends = true) => { const got = selectedLines(over, ends, () => lines); return got && (say(got.lines) ?? "far"); };
+  const take = (over: ReturnType<typeof spot>[], ends = true, on?: Side) => { const got = selectedLines(over, on, ends, () => lines); return got && (say(got.lines) ?? "far"); };
   assert.deepEqual(take([spot("ten", "both"), spot("new eleven", "both"), spot("new twelve", "both")]), ["new", 10, 12, ["ten", "new eleven", "new twelve"]]);
   assert.deepEqual(take([spot("old eleven", "both"), spot("old twelve", "both")]), ["old", 11, 12, ["old eleven", "old twelve"]]);
   assert.equal(take([spot("old twelve", "both"), spot("new eleven", "both")]), null, "one column, from the old code into the new");
   const row = [spot("old eleven", "old"), spot("new eleven", "new"), spot("old twelve", "old"), spot("new twelve", "new")];
   assert.deepEqual(take(row.slice(0, 3)), ["old", 11, 12, ["old eleven", "old twelve"]], "side by side: what lies between on the other side doesn't count");
-  assert.equal(take(row), null, "it ends on the other side"); assert.deepEqual(take(row, false), ["old", 11, 12, ["old eleven", "old twelve"]], "it only reached the start of the line after"); assert.equal(selectedLines(row, false, () => lines)!.last, 2);
+  assert.equal(take(row), null, "it ends on the other side"); assert.deepEqual(take(row, false), ["old", 11, 12, ["old eleven", "old twelve"]], "it only reached the start of the line after"); assert.equal(selectedLines(row, "old", false, () => lines)!.last, 2);
+  assert.deepEqual(take(row.slice(1, 3), true, "old"), ["old", null, 12, ["old twelve"]], "begun right of a line's text: that line isn't selected, but the side is its own"); assert.equal(take(row.slice(1, 2), false, "old"), null);
   assert.equal(take([spot("ten", "new"), spot("ten", "new", "b.ts")]), null); assert.equal(take([]), null);
   assert.equal(take([spot("fifteen", "new"), spot("forty-one", "new")]), "far", "lines are left out between them");
 });

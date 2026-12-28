@@ -143,7 +143,7 @@ async function shots({ shoot }) {
       // A finger on a wide screen: its own events, in the order a browser sends them.
       await drag(first, last); const touch = await page.context().newCDPSession(page), b = await button.boundingBox(), x = b.x + b.width / 2, y = b.y + b.height / 2;
       await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] }); await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await page.waitForTimeout(700); await is("a tap writes too", await box.count() === 1); await page.keyboard.press("Escape"); await page.waitForTimeout(300);
-      if (split) { await drag(cell("private readonly max", "old"), last); await is("no button over both sides", await button.count() === 0); }
+      if (split) { await drag(cell("private readonly limit", "old"), last); await is("no button over both sides", await button.count() === 0); }
       await drag(first, last); page.keepFocus = true;
     });
     // A push while a comment waits: the review comes back, the comment goes along with its line, and then it can be sent.

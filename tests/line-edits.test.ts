@@ -94,3 +94,14 @@ test("words wait in an open box and other code is selected for a comment: they s
   const p = await page(t, "Never mind."); await p.select(4, 4); await p.type("Why here?"); await p.select(1, 2); assert.deepEqual([p.box()?.line.from, p.box()?.line.line, p.fields()[0]!.props.value], [1, 2, ""]);
   await p.type("And here?"); assert.deepEqual(putAway(KEY, p.box() as never).map(x => x.box.line.line), [4]); await p.select(4, 4); assert.equal(p.fields()[0]!.props.value, "Why here?", "selected again they are there");
 });
+test("the box for selected code stands on exactly the lines selected, whatever waits on the same last line", async t => {
+  const at = (b: { line: { line: number; from?: number } } | null) => b && [b.line.from ?? b.line.line, b.line.line], words = (p: { fields(): { props: Record<string, any> }[] }) => p.fields()[0]!.props.value;
+  for (const [first, then] of [[[4, 4], [2, 4]], [[2, 4], [4, 4]]] as [number, number][][] as [[number, number], [number, number]][]) {
+    const p = await page(t, "Never mind."); await p.select(...first); await p.type("First."); await p.select(...then); assert.deepEqual([at(p.box()), words(p)], [then, ""]); await p.type("Second.");
+    await p.select(...first); assert.deepEqual([at(p.box()), words(p)], [first, "First."], "the same lines again"); await p.select(...then); assert.deepEqual([at(p.box()), words(p)], [then, "Second."]);
+    await p.select(3, 4); assert.deepEqual([at(p.box()), words(p)], [[3, 4], ""], "two texts wait there already"); await p.type("Third."); await p.press("Add");
+    const add = p.wrote.find(w => w.op === "add")!; assert.deepEqual([add.line!.from, add.line!.line, add.line!.code, add.body], [3, 4, CODE.slice(2, 4), "Third."]);
+    await p.select(...then); await p.press("Add"); assert.deepEqual(p.wrote.filter(w => w.op === "add").map(w => [w.line!.from ?? w.line!.line, w.line!.line, w.body])[1], [...then, "Second."]);
+    assert.deepEqual(putAway(KEY, null).map(x => [...at(x.box)!, readKept<{ words: string }>(x.key, null as never).words]), [[...first, "First."]], "still there on its own lines");
+  }
+});

@@ -17,9 +17,9 @@ async function page(t: TestContext) {
   const file = { getAttribute: () => "src/cap.ts" }, rect = (i: number) => ({ left: 0, right: 200, top: i * 20, bottom: i * 20 + 20, width: 900 });
   const cells = lines.map((_, i) => { const cell = { nodeType: 1, i, getAttribute: () => `both ${i}`, lastElementChild: { i }, contains: (n: { parentElement?: unknown }) => n.parentElement === cell, closest: (q: string): unknown => q === "[data-ln]" ? cell : file }; return cell; }), text = (i: number) => ({ nodeType: 3, i, parentElement: cells[i]! });
   let on: { a: number; x: number; b: number; y: number } | null = null, gone = 0;
-  const range = (a: number, b: number, y: number) => { let end = y, line = b, only: number | null = null; const r = { endContainer: text(b), endOffset: y, intersectsNode: (c: { i: number }) => c.i >= a && c.i <= b, cloneRange: () => range(a, b, y),
-    selectNodeContents: (c: { i: number }) => { only = c.i; line = c.i; end = lines[c.i]!.text.length; }, setEnd: (_: unknown, o: number) => { end = o; }, getClientRects: () => [rect(line)], toString: () => only === null ? "" : lines[only]!.text.slice(0, end) }; return r; };
-  const fake = { document: { activeElement: null as { tagName: string } | null, addEventListener: add, removeEventListener: remove, getSelection: () => ({ isCollapsed: !on, getRangeAt: () => range(on!.a, on!.b, on!.y), removeAllRanges: () => { gone++; on = null; } }) } };
+  const range = (a: number, x: number, b: number, y: number) => { let start = 0, end = 0, only: number | null = null; const r = { startContainer: text(a), startOffset: x, endContainer: text(b), endOffset: y, intersectsNode: (c: { i: number }) => c.i >= a && c.i <= b, cloneRange: () => range(a, x, b, y),
+    selectNodeContents: (c: { i: number }) => { only = c.i; start = 0; end = lines[c.i]!.text.length; }, setStart: (_: unknown, o: number) => { start = o; }, setEnd: (_: unknown, o: number) => { end = o; }, getClientRects: () => [rect(only!)], toString: () => only === null ? "" : lines[only]!.text.slice(start, end) }; return r; };
+  const fake = { document: { activeElement: null as { tagName: string } | null, addEventListener: add, removeEventListener: remove, getSelection: () => ({ isCollapsed: !on, getRangeAt: () => range(on!.a, on!.x, on!.b, on!.y), removeAllRanges: () => { gone++; on = null; } }) } };
   const before = Object.fromEntries(Object.keys(fake).map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)])); for (const [k, value] of Object.entries(fake)) Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
   const opened: [Picked, unknown][] = []; let far = 0, r!: Rendered;
   await act(async () => { r = create(createElement(CodeSelection, { root: { current: { querySelectorAll: () => cells, getBoundingClientRect: () => rect(0) } }, on: { open: (p: Picked, how?: unknown) => { opened.push([p, how]); }, far: () => { far++; }, close: () => false, on: null }, lines: () => lines, theme, clear() {} } as never)); });
@@ -48,4 +48,7 @@ test("lines GitHub takes no comment on: the press says so", async t => {
 test("the press on the button itself doesn't take it away before the click arrives; a press anywhere else does", async t => {
   const p = await page(t); await p.select(2, 0, 2, 5); await p.fire("pointerdown", { target: { closest: (q: string) => q.startsWith("#") ? {} : null } }); assert.equal(p.buttons().length, 1); await p.fire("pointerup"); assert.equal(p.buttons().length, 1);
   await p.fire("pointerdown", { target: { closest: () => null } }); assert.equal(p.buttons().length, 0); await p.fire("pointercancel"); assert.equal(p.buttons().length, 1, "a finger's press that became a selection ends without coming up");
+});
+test("a first line with nothing selected on it isn't meant either, and without any line there is no button", async t => {
+  const p = await page(t); await p.select(2, 15, 3, 4); await p.press(); assert.deepEqual([p.opened[0]![0].from, p.opened[0]![0].line], [undefined, 3]); await p.select(2, 15, 2, 15); assert.equal(p.buttons().length, 0);
 });
