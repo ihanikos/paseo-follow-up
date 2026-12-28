@@ -56,9 +56,11 @@ export const keep = (key: string, m: Mine) => {
   const { from: _, ...next } = { ...m, ...(was?.host ? { host: was.host } : {}), at: Date.now() };
   if (was && !from && !none && JSON.stringify({ ...was, at: 0 }) === JSON.stringify({ ...next, at: 0 })) return;
   // Without words of its own there is nothing to find again.
-  writeKept(page() + key, next.text === undefined && !next.way ? null : next, null);
-  for (const f of from ?? []) if (same(f)) writeKept(f.key, null, null);
-  set(none ? rest : { ...rest, [key]: next });
+  const own = page() + key, put = next.text === undefined && !next.way ? null : next; writeKept(own, put, null);
+  // The other page's copy goes once these are really on disk: with a full storage it is all there is.
+  const safe = !from || !put || written(own) === JSON.stringify(put);
+  if (safe) from?.filter(same).forEach(f => writeKept(f.key, null, null));
+  set(none ? rest : { ...rest, [key]: safe ? next : { ...next, from } });
 };
 /** Takes up what other loads of this page left, the newest of each PR; an older one's turn comes once that is done with. Two are never joined. */
 export const adopt = () => {

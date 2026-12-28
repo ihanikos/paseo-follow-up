@@ -18,7 +18,7 @@ import { KeysSheet } from "./catch-up";
 import { whenWordsCame } from "./kept-device";
 import { adopt, allMine, goOn, keep, readMine, stillThere, tooOld, typedHere, type Mine } from "./review-words";
 import { homeOf, landOn, reviewKey, useReview } from "./pr-review";
-import { WaitCount } from "./pr-files-all";
+import { patchAllKey, WaitCount } from "./pr-files-all";
 import { openBox, unadded } from "./open-words";
 import { askLine } from "./thread-keys";
 import { RichText } from "./rich-text";
@@ -237,7 +237,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
         // What waits on it, so its Approve needs no box when nothing does. After the detail: the worker knows only then what waits on GitHub.
         if (stop) return; void client.prefetchQuery({ queryKey: reviewKey(r.key), queryFn: () => ask({ key: r.key }), staleTime: 30_000 });
         const d = client.getQueryData<PrDetail>(queryKey); if (!d || stop) return;
-        const patchKey = (path: string) => ["follow-up", "pr-patch-all", r.key, p.headSha, path];
+        const patchKey = (path: string) => patchAllKey({ key: r.key, headSha: p.headSha, base: d.base }, path);
         const files = fileTree(d.files, undefined, "").flatMap(x => x.kind === "file" ? [x.file.path] : []).slice(0, PATCHES_PER_READ).filter(path => !client.getQueryData(patchKey(path)));
         if (!files.length) { if (i === 0) draw(r.key); continue; }
         const { also, ...first } = await readPatch({ key: r.key, path: files[0]!, ...(files.length > 1 ? { also: files.slice(1) } : {}) });
@@ -359,6 +359,8 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
       }
       const { review: v, undone: never = true } = await send(key, { key, op: "undo", hold: m.id }); if (!mine()) return;
       put(key, v);
+      // Another window went on with it meanwhile: what it left is the newer one.
+      stillThere(key); if (allMine()[key]?.way?.id !== m.id) { save(key); return; }
       const h = v.held, ours = h?.id === m.id, told = m.undo || m.why !== undefined;
       if (!never) {
         if (told && (!ours || h.state !== "returned")) pushToast("info", tr("prs.session.tooLate", { ref: refText(seen.current.get(key)) }));

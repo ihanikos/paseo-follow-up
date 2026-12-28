@@ -289,6 +289,7 @@ export const prDetailSchema = lazySchema(() => z.object({
   // Invariant 377: whether the developer opened it, from the forge (GitHub's viewerDidAuthor, GitLab's author among the
   // developer's logins), so the sheet's Edit follows the pane's rule; absent when unknown (no Edit).
   mine: z.boolean().optional(),
+  /** Its base branch and how often that was changed or rewritten: what the old side of its diff starts from. Absent: not known. */ base: z.string().optional(),
   // Invariant 438: GitHub's limit stopped a fresh read, so this is the last one, until GitHub's reset (epoch ms).
   limitedUntil: z.number().optional(),
   // Invariant 462 (`a-pr-link-opens-its-page`): the PR's title, state and list row ride the same request, so a PR the

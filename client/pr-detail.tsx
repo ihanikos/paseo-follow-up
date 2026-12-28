@@ -27,7 +27,7 @@ import { AddCheckToRepairs } from "./check-actions";
 import { prDetailRpc, prImageRpc, prPatchRpc, prThreadRpc } from "../shared/contracts";
 import { useAsked, useThreadKeys } from "./thread-keys";
 import { Field } from "./field";
-import { useKept } from "./kept";
+import { readKept, useKept } from "./kept";
 import { useAvatar } from "./face";
 import {
   age, ago, bodyMarkdown, conversation, conversationCount, REVIEW_STATE_WORDS, type SubmittedReview, initials, threadRefusal, threadWhere, fileName, patchLines, patchGutter, gutterDigits, PATCH_LINES,
@@ -354,8 +354,9 @@ export function useFilesView(): [FilesView, (v: FilesView) => void] {
  * with a filter from FILTER_FROM files. A file opens its patch in place, read then (one page of patches serves the
  * next 99 files). Past the first 100, Show more reads the next page on ask.
  */
-export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubject; detail: PrDetail; queryKey: readonly unknown[] }) {
+export function Files({ ctx, s: of, detail, queryKey }: { ctx: DetailCtx; s: PrSubject; detail: PrDetail; queryKey: readonly unknown[] }) {
   const { theme, compact } = ctx; const c = theme.colors; const tr = useText();
+  const s = useMemo(() => ({ ...of, base: detail.base }), [of, detail.base]);
   const queryClient = useQueryClient(); const toast = useToast();
   const read = usePrRpc(prDetailRpc);
   const [paging, setPaging] = useState(false);
@@ -370,7 +371,7 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
   // A comment on the code that is asked for elsewhere on the page is only in All: the kept choice stays.
   const asked = useAsked(s.key), [once, setOnce] = useKept(`prs:${s.key}:files-once`, false);
   useEffect(() => { if (asked) setOnce(true); }, [asked]); // eslint-disable-line react-hooks/exhaustive-deps
-  const view = room.all || once ? "all" : kept;
+  const none = !detail.files.length, view = room.all || once || none ? "all" : kept;
   // The threads on the code stand on their lines in All, so every page of them is read there.
   const act = useThreadAct(s, queryKey), threads = useMemo(() => detail.threads.filter(t => !aboutDescription(t)), [detail.threads]);
   const { more: moreThreads } = useMoreThreads(s, detail, queryKey);
@@ -394,7 +395,8 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
   const rows = useMemo(() => view !== "list" ? fileTree(detail.files, closedSet, query) : null, [view, detail.files, closedSet, query]);
   // All reads the files in the tree's order, whatever folders are folded.
   const inOrder = useMemo(() => view === "all" ? fileTree(detail.files, undefined, query).flatMap(r => r.kind === "file" ? [r.file] : []) : [], [view, detail.files, query]);
-  if (!detail.files.length) return null;
+  // Words on files that all left the PR are still there to copy.
+  if (none) return lines.rest;
   const totals = fileTotals(s, detail);
   const total = totals.files;
   const toggleFolder = (path: string) => setClosed(was => was.includes(path) ? was.filter(p => p !== path) : [...was, path]);
@@ -418,7 +420,7 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
     </View>
     {all && room.all && <LastTime ctx={ctx} s={s} threads={threads} />}
     {lines.rest}
-    {all ? width > 0 && <FilesAll key={s.headSha} ctx={ctx} s={s} files={inOrder} tree={rows!} filter={filter} layout={diff} width={width} closed={closedSet} onFolder={toggleFolder} more={nothing} threads={inCode} writing={lines.press} thread={(t, at) => isMine(t) ? lines.draw(t) : <CodeThread ctx={ctx} s={s} thread={t} at={at} onAct={act} waits={mine ? null : lines.replies} />} /> : <>{filter}
+    {all ? width > 0 && <FilesAll key={`${s.headSha} ${s.base}`} ctx={ctx} s={s} files={inOrder} tree={rows!} filter={filter} layout={diff} width={width} closed={closedSet} onFolder={toggleFolder} more={nothing} threads={inCode} writing={lines.press} thread={(t, at) => isMine(t) ? lines.draw(t) : <CodeThread ctx={ctx} s={s} thread={t} at={at} onAct={act} waits={mine ? null : lines.replies} />} /> : <>{filter}
     <View testID={view === "tree" ? "follow-up-pr-files-tree" : "follow-up-pr-files-list"} style={{ borderWidth: 1, borderColor: c.border, borderRadius: 8, overflow: "hidden" }}>
       {rows ? rows.map((r, i) => r.kind === "folder"
         ? <FolderRow key={`d:${r.path}`} ctx={ctx} row={r} open={typed || !closedSet.has(r.path)} first={i === 0} near={near} onToggle={() => toggleFolder(r.path)} />
@@ -579,8 +581,8 @@ function ThreadCard({ ctx, s, thread: t, onAct, about, code }: { ctx: DetailCtx;
   const { theme, compact, now } = ctx; const c = theme.colors; const tx = text(c, compact); const tr = useText();
   const d = about ? descriptionThread(t.comments[0]?.body ?? "") : null;
   // The reply field and its words survive a view rebuild (invariant 184).
-  const [replying, setReplying] = useKept(`prs:${s.key}:${t.id}:${code ? "line-" : ""}replying`, false);
-  const [words, setWords] = useKept(`prs:${s.key}:${t.id}:${code ? "line-" : ""}reply`, "");
+  const key = `prs:${s.key}:${t.id}:${code ? "line-" : ""}reply`;
+  const [replying, setReplying] = useKept(`${key}ing`, false), [words, setWords] = useKept(key, "");
   const [sending, setSending] = useState(false);
   const site = changeNoun([s.repo]).site, toast = useToast(), waits = code?.waits ?? null;
   const send = async () => {
@@ -588,7 +590,8 @@ function ThreadCard({ ctx, s, thread: t, onAct, about, code }: { ctx: DetailCtx;
     setSending(true);
     const ok = waits ? await waits.act({ op: "add", reply: t.id, body }).then(() => true, e => { toast.error(tr("prs.lines.failed", { error: errorText(e) })); return false; }) : await onAct(t, "reply", body);
     setSending(false);
-    if (ok) { setWords(""); setReplying(false); }
+    // Drawn anew meanwhile, more may have been typed.
+    if (ok && readKept(key, words) === words) { setWords(""); setReplying(false); }
   };
   const replyWhy = threadRefusal(t, "reply");
   const flip: ThreadAction = t.resolved ? "unresolve" : "resolve";

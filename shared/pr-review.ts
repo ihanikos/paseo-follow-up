@@ -52,12 +52,14 @@ const lineNumber = lazySchema(() => z.number().int().min(1).max(10_000_000));
  */
 const linePlace = () => ({ path: z.string().min(1).max(1000), side: z.enum(["old", "new"]), line: lineNumber, /** The first line, of several. */ from: lineNumber.optional() });
 /** Its code: for when it is gone. */
-const lineCode = () => ({ code: z.array(z.string().max(2000)).max(CODE_KEPT).default([]) });
+const lineCode = () => ({ code: z.array(z.string().max(2000)).max(CODE_KEPT).default([]), /** A deleted line's: which base of the PR it was counted on (`PrDetail.base`). */ base: z.string().max(300).optional() });
 export const codeLineSchema = lazySchema(() => z.object({ ...linePlace(), ...lineCode(), head: z.string().min(1).max(200) }));
 export type CodeLine = z.infer<typeof codeLineSchema>;
 /** One pending comment: on quoted text (`quote`), on an image (`image`), on lines of code (`line`) or an answer in a thread (`reply`, its id): one of them. */
 export const reviewCommentSchema = lazySchema(() => z.object({
   id: z.string().min(1).max(64), quote: quoteSchema.optional(), image: imageRefSchema.optional(), line: codeLineSchema.optional(), reply: z.string().min(1).max(200).optional(), body: z.string().min(1).max(REPLY_MAX), at: z.number(),
+  /** A hash of the lines its page last asked for with Add: the same ones again only mean that the answer was lost, wherever it was moved since. */
+  added: z.string().max(64).optional(),
   /** "developer", or "agent:<id>" for an agent's (planned and confirmed) comment. */
   by: z.string().max(200),
   /** The agent's title, for the card's "Added by ...". */
@@ -540,6 +542,12 @@ export function oldCode(comments: readonly Pick<ReviewComment, "line">[], head: 
   const n = comments.filter(c => c.line && c.line.head !== head).length;
   return n ? `${n === 1 ? "A comment is" : `${n} comments are`} on code from an older commit. Look at ${n === 1 ? "it" : "them"} again first.` : null;
 }
+/**
+ * The comments as they stand with the PR's base as it is now. Another base, on the same commit, starts the diff from another
+ * file: a deleted line counted before that is nowhere known, so its comment reads as one from another commit and waits to be placed.
+ */
+export const onBase = <T extends Pick<ReviewComment, "line">>(comments: readonly T[], base: string | undefined): T[] =>
+  comments.map(c => base !== undefined && c.line?.side === "old" && c.line.base !== base ? { ...c, line: { ...c.line, head: `${c.line.head.slice(0, 64)}-` } } : c);
 /** GitHub sets a review's commit when it is started, and submitting it takes no other one. */
 export const STARTED_EARLIER = "You have an unsent review on GitHub from an older commit, so this one wasn't sent. Send or discard that one on GitHub first.";
 /** Why a review can't be sent like this, in plain words; null when it can. */

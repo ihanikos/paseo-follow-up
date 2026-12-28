@@ -8,29 +8,35 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import type { ReviewAct } from "../shared/pr-review";
 
 const host = await import("./support/native/plugin-client.mjs" as string) as { rpc: { reply: (name: string, input: any) => unknown } };
-const { useLineNotes } = await import("../client/line-notes");
-const { forgetKept, readKept } = await import("../client/kept");
-const { putAway } = await import("../client/open-words");
+const { useLineNotes, WaitingReply } = await import("../client/line-notes");
+const { Conversation } = await import("../client/pr-detail");
+const { forgetKept, readKept, writeKept } = await import("../client/kept");
+const { draftKey, editing, editKey, putAway } = await import("../client/open-words");
 
 const KEY = "acme/app#4417", CODE = ["function cap() {", "return 40;", "done();", "}"], C = "c1@kiln", BOX = `pr-review:${KEY}:line-box`;
 type Open = { line: { line: number; from?: number }; id?: string; own?: true } | null;
 /** The PR's page with one comment waiting on line 2, as `body` says it. */
 async function page(t: TestContext, body: string) {
-  forgetKept(); host.rpc.reply = (name, input) => { if (name === "follow.pr-review") return review(body); assert.equal(name, "follow.pr-patch"); return { path: input.path, head: "sha1", patch: `@@ -0,0 +1,4 @@\n${CODE.map(x => `+${x}`).join("\n")}` }; };
-  const client = testQueryClient({ defaultOptions: { queries: { retry: false } } }), s = { key: KEY, headSha: "sha1", repo: "acme/app" }, files = new Set(["a.ts"]), wrote: Omit<ReviewAct, "key">[] = [];
-  const review = (b: string) => ({ key: KEY, summary: "", head: "", onGithub: 0, onCode: true, host: "kiln", comments: [{ id: C, body: b, at: 1, by: "developer", line: { path: "a.ts", side: "new", line: 2, code: ["return 40;"], head: "sha1" } }] });
-  let now = review(body), lines!: ReturnType<typeof useLineNotes>, r!: Rendered;
-  const Probe = ({ v }: { v: object }) => { lines = useLineNotes({ ctx: { theme, compact: false } as never, s: s as never, review: v as never, act: (async (a: never) => { wrote.push(a); }) as never, files, open: true }); return createElement("View", null, ...lines.threads.map(x => createElement("View", { key: x.id }, lines.draw(x)))); };
+  forgetKept(); host.rpc.reply = (name, input) => { if (name === "follow.pr-review") return review(body); if (name === "follow.pr-line-now") return p.where(input.now); assert.equal(name, "follow.pr-patch"); p.reads++; return { path: input.path, head: s.headSha, patch: `@@ -0,0 +1,4 @@\n${CODE.map(x => `+${x}`).join("\n")}` }; };
+  const client = testQueryClient({ defaultOptions: { queries: { retry: false } } }); let s: { key: string; headSha: string; repo: string; base?: string } = { key: KEY, headSha: "sha1", repo: "acme/app" }; const files = new Set(["a.ts"]), wrote: Omit<ReviewAct, "key">[] = [];
+  const review = (b: string) => ({ key: KEY, summary: "", head: "", onGithub: 0, onCode: true, host: "kiln", comments: [{ id: C, body: b, at: 1, by: "developer", line: place ?? { path: "a.ts", side: "new", line: 2, code: ["return 40;"], head: "sha1" } }] });
+  let place: object | null = null, now = review(body), lines!: ReturnType<typeof useLineNotes>, r!: Rendered;
+  const Probe = ({ v }: { v: object }) => { lines = useLineNotes({ ctx: { theme, compact: false } as never, s: s as never, review: v as never, act: (async (a: never) => { wrote.push(a); await p.slow; }) as never, files, open: true }); return createElement("View", null, ...lines.threads.map(x => createElement("View", { key: x.id }, lines.draw(x)))); };
   const tree = () => createElement(QueryClientProvider, { client }, createElement(Probe, { v: now }));
   const rest = async () => { for (let i = 0; i < 8; i++) await act(async () => { await new Promise(done => setImmediate(done)); }); };
   await act(async () => { r = create(tree(), { createNodeMock: () => null } as never); }); await rest(); t.after(() => act(() => r.unmount()));
   const press = async (title: string) => { const b = r.root.findAll(n => n.type === "Pressable" && (n.props.accessibilityLabel === title || n.findAll(x => x.type === "Text" && x.children.includes(title)).length > 0)).at(-1); assert.ok(b, `a button "${title}"`); await act(async () => { b.props.onPress({ stopPropagation() {} }); }); await rest(); };
   const fields = () => r.root.findAll(n => n.type === "TextInput");
-  return { press, wrote, fields, box: () => readKept<Open>(BOX, null), type: async (v: string, at = 0) => { await act(async () => { fields()[at]!.props.onChangeText(v); }); await rest(); },
+  const p = { /** Patches read. */ reads: 0, /** On another base, the same commit. */ on: async (base: string) => { s = { ...s, base }; await act(async () => { r.update(tree()); }); await rest(); }, /** A deleted line, pressed. */ old: async (line: number) => { await act(async () => { lines.press!.open({ path: "a.ts", side: "old", line, code: ["return 20;"] }, false); }); await rest(); },
+    /** Where the worker finds the comment on a commit. */ where: (_: string): unknown => ({ first: null }), /** What a save waits for. */ slow: undefined as Promise<unknown> | undefined, press, wrote, fields, rest,
+    /** Pushed to: the page is on that commit now. */ push: async (headSha: string) => { s = { ...s, headSha }; await act(async () => { r.update(tree()); }); await rest(); },
+    /** The comment stands there by now. */ put: async (line: object) => { place = line; now = review(body); await act(async () => { r.update(tree()); }); await rest(); }, box: () => readKept<Open>(BOX, null), type: async (v: string, at = 0) => { await act(async () => { fields()[at]!.props.onChangeText(v); }); await rest(); },
     /** The lines picked in the code while the box is open. */ pick: async (from: number, line: number) => { await act(async () => { (lines.press as unknown as { open(p: object, m: boolean): void }).open({ path: "a.ts", side: "new", line, ...(from < line ? { from } : {}), code: CODE.slice(from - 1, line) }, true); }); await rest(); },
     close: async () => { await act(async () => { lines.press!.close(); }); await rest(); },
     /** The comment as it is by now, changed on another computer. */ says: async (b: string) => { now = review(b); await act(async () => { r.update(tree()); }); await rest(); } };
+  return p;
 }
+const gate = () => { let open!: (v?: unknown) => void; const wait = new Promise(done => { open = done; }); return { wait, open }; };
 
 test("a comment being changed goes to other lines, then it is changed elsewhere: nobody's words are saved over", async t => {
   const p = await page(t, "Why 40?"); await p.press("Edit"); await p.type("Why 40, and not 60?"); await p.pick(2, 3); await p.close(); await p.says("Never mind the 40.");
@@ -45,4 +51,41 @@ test("the lines picked for a comment being changed are there when it is opened a
 test("opened to change it and nothing typed: it says what the comment says by now, and Save puts nothing old back", async t => {
   const p = await page(t, "Why 40?"); await p.press("Edit"); await p.says("Never mind the 40."); assert.equal(p.fields()[0]!.props.value, "Never mind the 40.");
   await p.press("Save"); assert.deepEqual(p.wrote.map(w => [w.body, w.was]), [["Never mind the 40.", "Never mind the 40."]]);
+});
+test("a save is slow, the box is closed and opened again: nothing is typed into what is going, and only the words that went are cleared", async t => {
+  const p = await page(t, "Why 40?"), save = gate(), key = draftKey(KEY, { id: C } as never); await p.press("Edit"); await p.type("Why 40, and not 60?"); p.slow = save.wait; await p.press("Save"); assert.equal(p.wrote.length, 1);
+  await p.close(); await p.press("Edit"); assert.equal(p.fields()[0]!.props.editable, false, "still being saved");
+  // A page drawn anew knows nothing of that save, so more was typed there.
+  writeKept(key, { ...readKept(key, {}), words: "Why 40, and not 60? Or 50?" }, null as never); save.open(); await p.rest();
+  assert.equal(readKept(key, { words: "" }).words, "Why 40, and not 60? Or 50?"); assert.equal(p.box()?.id, C, "and its box stays open"); assert.equal(p.fields()[0]!.props.editable, true);
+});
+test("a save is slow and nothing more is typed: its words and its box go once it is there; refused, they can be typed in again", async t => {
+  const p = await page(t, "Why 40?"), save = gate(); await p.press("Edit"); await p.type("Why 40, and not 60?"); p.slow = save.wait; await p.press("Save"); await p.close(); await p.press("Edit"); save.open(); await p.rest(); assert.equal(p.box(), null); assert.deepEqual(putAway(KEY, null), []);
+  const no = gate(); await p.press("Edit"); await p.type("Why not 60?"); p.slow = no.wait.then(() => { throw new Error("away"); }); await p.press("Save"); await p.close(); await p.press("Edit"); no.open(); await p.rest(); assert.equal(p.fields()[0]!.props.editable, true); assert.equal(p.fields()[0]!.props.value, "Why not 60?");
+});
+test("where a comment is on an older commit comes late: it never goes over the newer place, found or picked by hand", async t => {
+  const p = await page(t, "Why 40?"), old = gate(), at = (line: number, head: string) => ({ path: "a.ts", side: "new", line, code: ["return 40;"], head });
+  p.where = now => now === "sha2" ? old.wait.then(() => ({ first: 2 })) : { first: 2 }; await p.push("sha2"); assert.equal(p.wrote.length, 0); await p.push("sha3"); assert.deepEqual(p.wrote.map(w => [w.op, w.line?.line]), [["edit", 2]]);
+  await p.put(at(2, "sha3")); old.open(); await p.rest(); assert.deepEqual(p.wrote.map(w => [w.op, w.line?.line]), [["edit", 2]], "the one for sha2 is dropped");
+  const slow = gate(); p.where = () => slow.wait.then(() => ({ first: 2 })); await p.push("sha4"); await p.put({ ...at(3, "sha4"), code: ["done();"] }); slow.open(); await p.rest(); assert.equal(p.wrote.length, 1, "put on line 3 by hand meanwhile");
+});
+test("a comment on a deleted line says which base it was counted on; after another one it waits until a line is picked", async t => {
+  const p = await page(t, "Why 40?"); await p.on("feat/pay 0"); await p.old(2); await p.type("This was right."); await p.press("Add"); assert.equal(p.wrote[0]!.line!.base, "feat/pay 0");
+  // As the worker shows it once the base is another one (`onBase`).
+  const reads = p.reads; await p.put({ path: "a.ts", side: "old", line: 2, code: ["return 20;"], head: "sha1-", base: "feat/pay 0" }); await p.on("main 1"); assert.ok(p.reads > reads, "the patch is another one"); assert.equal(p.wrote.length, 1, "it isn't moved by itself");
+  await p.press("Put it on another line"); await p.old(3); const w = p.wrote[1]!; assert.deepEqual([w.op, w.id, w.line!.line, w.line!.base, w.head], ["edit", C, 3, "main 1", "sha1"]);
+});
+for (const which of ["an answer on GitHub", "one that waits for the review"]) test(`a reply is slow to go, and more is typed where it is drawn anew: only what went is cleared (${which})`, async t => {
+  for (const more of [true, false]) {
+    forgetKept(); const go = gate(), ctx = { theme, compact: false, now: 0, openLink() {} }, asks = which === "an answer on GitHub", n = { id: "r1@kiln", reply: "PRRT_1", body: "Yes.", at: 1, by: "developer", found: true }; let sent = 0;
+    const key = asks ? `prs:${KEY}:PRRT_1:reply` : editKey(KEY, n), words = () => asks ? readKept(key, "") : readKept<{ words: string } | null>(key, null)?.words ?? "", put = (w: string) => asks ? writeKept(key, w, "") : writeKept(key, { words: w, was: n.body, thread: n.reply }, null as never);
+    put("Yes, per client."); writeKept(asks ? `${key}ing` : editing(n.id), true, false);
+    const thread = { id: "PRRT_1", path: "a.ts", line: 2, resolved: false, outdated: false, canReply: true, canResolve: true, canUnresolve: true, more: 0, comments: [{ id: "x", author: "rin-q", body: "Why 40?", at: 1, url: "" }] };
+    const slow = async () => { sent++; await go.wait; }; host.rpc.reply = async name => { assert.equal(name, "follow.pr-thread"); await slow(); return { thread }; };
+    const s = { key: KEY, headSha: "sha1", repo: "acme/app", number: 4417, url: "", updatedAt: 0 }, detail = { key: KEY, files: [], threads: [thread], threadsTotal: 1, threadsCursor: null, reviews: [] };
+    let r!: Rendered; await act(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, asks ? createElement(Conversation, { ctx, s, detail, queryKey: ["d"] }) : createElement(WaitingReply, { ctx, k: KEY, n, act: slow, redraw() {} })), { createNodeMock: () => null } as never); });
+    const title = asks ? "Reply" : "Save", b = r.root.findAll(x => x.type === "Pressable" && (x.props.accessibilityLabel === title || x.findAll(y => y.type === "Text" && y.children.includes(title)).length > 0)).at(-1); assert.ok(b, title);
+    const rest = async () => { for (let i = 0; i < 8; i++) await act(async () => { await new Promise(done => setImmediate(done)); }); }; await act(async () => { b.props.onPress({ stopPropagation() {} }); }); await rest(); assert.equal(sent, 1);
+    if (more) put("Yes, per client. And per key."); go.open(); await rest(); assert.equal(words(), more ? "Yes, per client. And per key." : ""); await act(() => r.unmount());
+  }
 });
