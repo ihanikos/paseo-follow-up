@@ -68,7 +68,7 @@ import { canGoBack, goBack, issues } from "./pr-link";
 import type { Description } from "./pr-detail";
 import { useFilesView } from "./pr-detail";
 import { ReviewButton, RevealContext, reviewKey, useQuoting } from "./pr-review";
-import { openBox } from "./line-notes";
+import { openBox } from "./open-words";
 import { askLine } from "./thread-keys";
 import { AfterDelay, Skeleton, Spinner, skeletonColor } from "./motion";
 import { DescriptionSkeleton, ListSkeleton, PaneHeadSkeleton, PhoneListSkeleton } from "./prs-skeleton";

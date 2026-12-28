@@ -31,7 +31,7 @@ import {
 import type { PrSubject } from "../shared/pr-subject";
 import { DictatedField } from "./dictation";
 import { useText } from "./i18n";
-import { unadded } from "./line-notes";
+import { unadded } from "./open-words";
 import { askLine } from "./thread-keys";
 import { placeOfNote } from "../shared/line-notes";
 import type { ReviewThread } from "../shared/pr-inbox";

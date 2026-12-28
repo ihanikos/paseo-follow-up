@@ -17,7 +17,7 @@ import { OutOfSight } from "./pr-detail";
 import { KeysSheet } from "./catch-up";
 import { landOn, reviewKey, useReview } from "./pr-review";
 import { WaitCount } from "./pr-files-all";
-import { openBox, unadded } from "./line-notes";
+import { openBox, unadded } from "./open-words";
 import { askLine } from "./thread-keys";
 import { RichText } from "./rich-text";
 import { STABLE_GUTTER } from "./scroll-gutter";

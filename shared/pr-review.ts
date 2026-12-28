@@ -45,6 +45,8 @@ export const imageRefSchema = lazySchema(() => z.object({ index: z.number().int(
 export type ImageRef = z.infer<typeof imageRefSchema>;
 /** Lines of code one comment keeps as they read when it was written. */
 export const CODE_KEPT = 100;
+/** Lines above, and lines below, it keeps too. */
+export const AROUND_KEPT = 3;
 const lineNumber = lazySchema(() => z.number().int().min(1).max(10_000_000));
 /**
  * The lines of a file's diff a comment is on, as GitHub counts them: `side` new is the code after the change, old the
@@ -52,7 +54,7 @@ const lineNumber = lazySchema(() => z.number().int().min(1).max(10_000_000));
  */
 const linePlace = () => ({ path: z.string().min(1).max(1000), side: z.enum(["old", "new"]), line: lineNumber, /** The first line, of several. */ from: lineNumber.optional() });
 /** Its code, and a few lines above and below it: which of several like it is meant, once the diff is another. */
-const lineCode = () => ({ code: z.array(z.string().max(2000)).max(CODE_KEPT).default([]), around: z.tuple([z.array(z.string().max(2000)).max(5), z.array(z.string().max(2000)).max(5)]).optional() });
+const lineCode = () => ({ code: z.array(z.string().max(2000)).max(CODE_KEPT).default([]), around: z.tuple([z.array(z.string().max(2000)).max(AROUND_KEPT), z.array(z.string().max(2000)).max(AROUND_KEPT)]).optional() });
 export const codeLineSchema = lazySchema(() => z.object({ ...linePlace(), ...lineCode(), head: z.string().min(1).max(200) }));
 export type CodeLine = z.infer<typeof codeLineSchema>;
 /** One pending comment: on quoted text (`quote`), on an image (`image`), on lines of code (`line`) or an answer in a thread (`reply`, its id): one of them. */

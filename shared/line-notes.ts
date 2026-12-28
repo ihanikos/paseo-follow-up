@@ -1,7 +1,7 @@
 // Comments the developer writes on lines of code (invariant 1465.6): which lines GitHub takes, where a comment's lines are
 // after a push, a suggested change, and how an unsent one stands in the diff beside the threads. Pure.
 import type { PatchLine, ReviewThread } from "./pr-inbox";
-import { CODE_KEPT, type CodeLine, type ReviewComment } from "./pr-review";
+import { AROUND_KEPT, CODE_KEPT, type CodeLine, type ReviewComment } from "./pr-review";
 
 export type Side = CodeLine["side"];
 /** Lines picked in a file's diff, as a comment keeps them. */
@@ -39,7 +39,7 @@ export function pickLines(path: string, lines: readonly PatchLine[], side: Side,
 }
 /** Up to three lines above and three below, nearest first, of those the diff shows without a break. */
 function aroundOf(on: readonly PatchLine[], side: Side, from: number, line: number): [string[], string[]] {
-  const run = (n: number, step: 1 | -1) => { const out: string[] = []; for (let k = 1; k <= 3; k++) { const l = on.find(x => x[side] === n + step * k); if (!l) break; out.push(kept(l)); } return out; };
+  const run = (n: number, step: 1 | -1) => { const out: string[] = []; for (let k = 1; k <= AROUND_KEPT; k++) { const l = on.find(x => x[side] === n + step * k); if (!l) break; out.push(kept(l)); } return out; };
   return [run(from, -1), run(line, 1)];
 }
 /** The same lines with one more or one less at the end; null when GitHub doesn't take that. */
