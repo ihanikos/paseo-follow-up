@@ -423,7 +423,8 @@ press as the app's. One that couldn't be recorded says so, and never "Already an
   `starts` was kept counts only while the option's line is the same.
 - **A card that comes back** (its start in chat failed or was refused, [ai-roles.md](ai-roles.md)) goes out again where
   its last message is, on Slack or Telegram, in that chat and thread (`lastOf`, `relayAgain` in `index.server.ts`),
-  whatever that line's `questions` setting says. One that never went to a line stays in Paseo.
+  whatever that line's `questions` setting says. One that never went to a line stays in Paseo. Its old message then says
+  it was sent again as it is now, also when it had already said "Closed in Paseo." (`endStale`).
 - **On a card that was sent again only its buttons count** in a Slack thread, and a bare letter on Telegram doesn't: the
   letter may be for the older message.
 

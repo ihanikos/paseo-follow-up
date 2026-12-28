@@ -70,7 +70,7 @@ test("developerTurns: only what the developer wrote, newest first, past a long t
     { type: "user_message", text: "the small one" },
   ];
   const limits: number[] = [];
-  const read = (list: unknown[]) => async (limit: number) => { limits.push(limit); return list.map((item, i) => ({ seqStart: i, item })).slice(-limit); };
+  const read = (list: unknown[]) => async (limit: number) => { limits.push(limit); return { entries: list.map((item, i) => ({ seqStart: i, item })).slice(-limit), start: list.length <= limit }; };
   const turns = await developerTurns(read(items), "a1", sources, NOW);
   assert.deepEqual(turns.map(t => t.message), ["the small one", ASK], "the other agent's message is not the developer's");
   assert.match(turns[0]!.proposal, /Which fixture/);
@@ -172,7 +172,7 @@ test("projects: by name, a folder that isn't a repository, no project at all, an
 
 test("a forwarded message asks for nothing and is never quoted as the developer's words (invariant 1282)", async t => {
   const sources = { ledger: async () => [] as Ledger, defer: async () => false, session: async () => false, schedule: async () => false };
-  const wrote = (text: string) => developerTurns(async () => [{ seqStart: 1, item: { type: "user_message", text } }], "a1", sources, NOW);
+  const wrote = (text: string) => developerTurns(async () => ({ entries: [{ seqStart: 1, item: { type: "user_message", text } }], start: true }), "a1", sources, NOW);
   const forwarded = ASK.split("\n").map(l => `fwd> ${l}`).join("\n");
   const f = await fixture(t);
   f.says(...await wrote(forwarded));

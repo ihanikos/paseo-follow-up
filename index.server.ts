@@ -129,6 +129,8 @@ import { Graphite } from "./server/graphite";
 import { BrowserBridge } from "./server/browser-bridge";
 import { PrActions } from "./server/pr-actions";
 import { StartWorkspace, developerTurns } from "./server/start-workspace";
+import { AgentRecords } from "./server/agent-records";
+import { chatTail } from "./server/chat-tail";
 import { AgentActions, AGENT_TOOLS, controlAndSend, type AgentActionDeps, type AgentTool } from "./server/agent-actions";
 import { SendToPaseoSetup, installSource, serverIdFrom, CACHE_MS as SEND_CACHE_MS } from "./server/send-to-paseo";
 import { WorksWell, CACHE_MS as WORKS_CACHE_MS } from "./server/works-well";
@@ -485,7 +487,7 @@ export default function contribute(host: PluginServerContext) {
   const taskLinks = new TaskLinker({
     enabled: () => gate("task-links:link"),
     state: () => store.snapshot(),
-    tail: (id, limit) => inboxDirectory.tail(id, limit),
+    tail: (id, limit) => inboxDirectory.tailToStart(id, limit),
     workspaceOf: id => gateway.directory.cached(id)?.workspaceId ?? null,
     link: (ref, agent) => store.mutateWorkspace(ref.workspaceId, w => linkTask(w, ref.taskId, agent, new Date().toISOString())),
     tag: async (id, ref) => { await linkApi?.agents.ref(id).setMetadata({ [TASK_LINK_KEY]: { workspaceId: ref.workspaceId, taskId: ref.taskId } }); },
@@ -695,7 +697,9 @@ export default function contribute(host: PluginServerContext) {
       }
     },
   });
-  const transcriptTitles = new TranscriptTitleLookup({ store: new TranscriptTitleStore(directory), paths: (workspaces, priority) => trackedTitleTranscripts(paseoHome, workspaces, undefined, priority) });
+  // Where each agent's chat is, asked of Paseo (server/agent-records.ts); one list serves every pass over many agents.
+  const agentRecords = new AgentRecords({ connect: withDaemon, directory: gateway.directory });
+  const transcriptTitles = new TranscriptTitleLookup({ store: new TranscriptTitleStore(directory), paths: async (workspaces, priority) => trackedTitleTranscripts(await agentRecords.all(), workspaces, undefined, priority) });
   // Extraction rides discovery's own timeline batch (loaded agents only): no extra reads (shared/linked-extract.ts).
   gateway.linkRefs = batch => void linked.note(batch).catch(() => undefined);
   const listCache = new ListCache();
@@ -1774,10 +1778,10 @@ export default function contribute(host: PluginServerContext) {
     return followSettings();
   });
   // The agents tree's lines (sources 1-5): the store and the transcript tail on disk, stat-cached (server/agent-tree-lines.ts).
-  const treeLines = lineReader({ paseoHome, loadedTail: id => inboxDirectory.tail(id, 20), workspaces: async () => (await store.snapshot()).workspaces.filter(w => w.enable_tracking && !w.archived) });
-  // The peek of an agent that isn't loaded (shared/turn.ts): its transcript on disk, never the daemon (invariant 1).
+  const treeLines = lineReader({ record: agentRecords.known, loadedTail: id => inboxDirectory.tail(id, 20), workspaces: async () => (await store.snapshot()).workspaces.filter(w => w.enable_tracking && !w.archived) });
+  // The peek of an agent that isn't loaded (shared/turn.ts): its transcript on disk, never its timeline (invariant 1).
   handle(rpc.fullConversationRpc, async ({ agentId }) => { await requireReady(); return { card: await inbox.showsCard(agentId), compactIds: fullConversations.compactIds(agentId) }; });
-  handle(rpc.agentTurnRpc, async ({ agentId, turns }) => { const read = await transcriptTurn(paseoHome, agentId, undefined, turns); return { turn: read?.turn ?? null, at: read?.at ?? null }; });
+  handle(rpc.agentTurnRpc, async ({ agentId, turns }) => { const read = await transcriptTurn(await agentRecords.one(agentId), undefined, turns); return { turn: read?.turn ?? null, at: read?.at ?? null }; });
   // The reply box's `/` list (server/agent-commands.ts): asked of Paseo only while the agent is loaded, since its
   // list_commands loads an unloaded agent to answer (invariant 1); otherwise the last list it gave.
   const agentCommands = new AgentCommands({
@@ -3245,7 +3249,7 @@ export default function contribute(host: PluginServerContext) {
     },
     withdraw: id => contextRequests.withdraw(id, "follow-up"),
     asker: async (channel, prompt) => await (await lineOwed()).askedBy(channel, prompt) ?? ((await telegram.chats()).length > 1 ? null : undefined),
-    sources: senderSources, priorities: priorityStore, workspaces: paseoWorkspaces, enabled: overseerOn, linearTeams: async () => knownTeams(await linkedStore.read()), catalog: () => providerCatalog.read(), paseoHome, tight: async () => !governor.allowsBackground(),
+    sources: senderSources, priorities: priorityStore, workspaces: paseoWorkspaces, enabled: overseerOn, linearTeams: async () => knownTeams(await linkedStore.read()), catalog: () => providerCatalog.read(), tight: async () => !governor.allowsBackground(),
     windowMs: async () => activeWindowMs(await store.snapshot()), agent: () => agentSettings.role("overseer"),
     // Compass's digest block (compass-without-the-overseer): built only with the digest, only when a note is live.
     filters: async () => filterOf((await filtersNow()).view)?.name ?? null,
@@ -4267,12 +4271,12 @@ export default function contribute(host: PluginServerContext) {
     const paseo = api;
     if (!paseo) return null;
     return {
-      prepare: ids => confirmTogether(ids, { directory: gateway.directory, hasTranscript: id => hasTranscript(paseoHome, id) }),
+      prepare: ids => confirmTogether(ids, { directory: gateway.directory, hasTranscript: async id => hasTranscript(await agentRecords.known(id).catch(() => null)) }),
       async history(agentId, limit) {
         return summaryHistory(agentId, { directory: gateway.directory, connect: withDaemon, timeline: async () => {
           const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", limit, projection: "canonical" });
           return [...(page as unknown as { entries: { seqStart: number; item: unknown }[] }).entries].sort((a, b) => a.seqStart - b.seqStart).map(e => e.item);
-        }, disk: async () => { const disk = await readTranscript(paseoHome, agentId, limit); return disk ? { first: disk.first.map(i => i.text ?? ""), items: disk.tail } : null; } });
+        }, disk: async () => { const disk = await readTranscript(await agentRecords.known(agentId), limit); return disk ? { first: disk.first.map(i => i.text ?? ""), items: disk.tail } : null; } });
       },
       async subagents(agentId) {
         return [...(await agentsMeta(gateway.directory)).values()].filter(r => r.parent === agentId && r.title).map(r => r.title!);
@@ -4450,7 +4454,7 @@ export default function contribute(host: PluginServerContext) {
   const theirWord = new TheirWord({
     directory, sources: senderSources, store, mode: questionMode,
     applies: async caller => assistantCaller(await wordAgent(caller), currentAssistant),
-    read: async (agentId, limit) => (await api!.agents.ref(agentId).timeline.refetch({ direction: "tail", limit, projection: "canonical" })).entries,
+    read: (agentId, limit) => chatTail(options => api!.agents.ref(agentId).timeline.refetch(options as never), limit),
     turn: id => turnsSeen.open(id) ? { id: startedTurns.get(id) ?? null, at: turnStartedAt.get(id) ?? null } : null,
     known: async () => {
       const [state, rows, page] = await Promise.all([store.snapshot(), gateway.directory.read(), rpcBridge.call("follow.pr-inbox", {}).catch(() => null) as Promise<PrInboxView | null>]);
@@ -4738,7 +4742,7 @@ export default function contribute(host: PluginServerContext) {
       const w = (await gateway.directory.read().catch(() => null))?.workspaces.find(w => w.id === agent.workspaceId);
       return { title: w?.name || agent.title || null, projectId: w ? w.projectId ?? null : undefined, provider: String(agent.provider ?? "").split("/")[0]!, mode: agent.currentModeId ?? agent.runtimeInfo?.modeId ?? null };
     },
-    turns: agentId => developerTurns(async limit => (await api!.agents.ref(agentId).timeline.refetch({ direction: "tail", limit, projection: "canonical" })).entries, agentId, senderSources, Date.now()),
+    turns: agentId => developerTurns(limit => chatTail(options => api!.agents.ref(agentId).timeline.refetch(options as never), limit), agentId, senderSources, Date.now()),
     teams: async () => knownTeams(await linkedStore.read()),
     projects: () => dispatchProjects(),
     catalog: () => providerCatalog.read(),
@@ -4905,11 +4909,13 @@ export default function contribute(host: PluginServerContext) {
     candidates: async () => (await finishModel()).rows.filter(r => r.finished).map(r => ({ w: r.w, title: r.title })),
     workspace: async id => (await store.snapshot()).workspaces.find(w => w.id === id) ?? null,
     agents: async (id, fresh) => (await gateway.directory.read(fresh ? { fresh: "agents" } : undefined)).agents.map(r => r.agent).filter(a => a.workspaceId === id),
+    // Metadata only, never a load. Paseo also answers to the start of an id and to a title.
+    agent: id => withDaemon(async client => { const a = (await client.fetchAgent(id))?.agent; return a?.id === id ? a : null; }),
     cwds: id => gateway.workspaceCwds.get(id) ?? [],
     readGit: w => finishGit.read(w),
     restoreMcp: id => restoreMcpConfig(gateway.workspaceCwds.get(id) ?? []),
     refreshPrs: w => engine.readPrsNow(w),
-    locate: chatFile(paseoHome),
+    locate: chatFile(agentRecords.known),
     archive: async id => {
       if (!api?.workspaces || typeof api.workspaces.archive !== "function") throw new Error("This Paseo can't archive from a plugin; archive from Paseo's sidebar.");
       const out = await api.workspaces.archive(id) as ArchiveResult;
