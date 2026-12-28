@@ -17,7 +17,8 @@ import { ASK_LINKS_MAX, askLinksFor, linksStillAsked, type AskLink } from "../sh
 import { checkedText } from "../shared/ask-text";
 import { reopenForQuestion } from "./obligations";
 import { deferralUntil } from "../shared/question-later";
-import { ARCHIVED_REASON, closeAsk, deferredNow, DISMISS_REASON, isArchivedAsk, reopenAsk, sameDecision, OTHER, QUESTION_ASK_TITLE_MAX, QUESTION_TITLE_MAX, questionTitle, TASK_DONE, currentQuestion, findTaskCover, pointedQuestions, taskCardsFor, turnQuestions, taskNeed, OTHER_LABEL, QUESTION_MODE_RULES, choiceError, findDismissedMatch, findNearMatch, findOpenMatch, isDismissed, isOpen, isOther, nextQuestionId, validChoice, type Question, type QuestionMode } from "../shared/questions";
+import { envelopeParts } from "../shared/queue";
+import { parseAnswerMessage, parseAnswersMessage, ARCHIVED_REASON, closeAsk, deferredNow, DISMISS_REASON, isArchivedAsk, reopenAsk, sameDecision, OTHER, QUESTION_ASK_TITLE_MAX, QUESTION_TITLE_MAX, questionTitle, TASK_DONE, currentQuestion, findTaskCover, pointedQuestions, taskCardsFor, turnQuestions, taskNeed, OTHER_LABEL, QUESTION_MODE_RULES, choiceError, findDismissedMatch, findNearMatch, findOpenMatch, isDismissed, isOpen, isOther, nextQuestionId, validChoice, type Question, type QuestionMode } from "../shared/questions";
 
 /** "other" and its label both mean Something else, so an agent recording "Something else" lands on the same answer. */
 const normalChoice = (choice: string) => [OTHER, OTHER_LABEL.toLowerCase()].includes(choice.trim().toLowerCase()) ? OTHER : choice.trim();
@@ -445,14 +446,24 @@ export function decisionOf(q: Question): NeedsYouDecision {
 }
 
 /**
+ * a-new-card-is-in-the-chat: the cards the worker made that `heard`, the messages of this turn, tell the agent about,
+ * while they are open. Only the answer message of the card each one follows counts, and only when it names the new card.
+ */
+export function newCards(w: Workspace, agentId: string, heard: readonly string[]): Question[] {
+  const told = heard.flatMap(envelopeParts).map(text => ({ text, of: parseAnswersMessage(text)?.answers.map(a => a.id) ?? [parseAnswerMessage(text)?.id] }));
+  return w.questions.filter(q => q.follows && q.askedBy === agentId && isOpen(q) && told.some(t => t.of.includes(q.follows) && new RegExp(`\\b${q.id}\\b`).test(t.text)));
+}
+
+/**
  * invariant 905 (a-turn-s-questions-are-its-ask): the brief a turn makes when it ended without needs_you but asked
  * questions that are still open. Those questions are the turn's ask, recorded as needs_you questions=[...] would be:
  * kind decision, one decision per question, named by the question (foldedAsk). Only this agent's questions asked at or
  * after `since` (the turn's start) and at or before `until` (its end) count; an older open question already has its own
- * brief, and a later turn's is that turn's ask. Null when there are none.
+ * brief, and a later turn's is that turn's ask. A card the worker made (`follows`) is the ask of the turn that tells the
+ * agent about it instead (`newCards`). Null when there are none.
  */
-export function turnQuestionsRecord(w: Workspace, agentId: string, since: number, until: number, now: number, turnId: string | null): NeedsYouRecord | null {
-  const asked = turnQuestions(w.questions, agentId, since, until);
+export function turnQuestionsRecord(w: Workspace, agentId: string, since: number, until: number, now: number, turnId: string | null, heard: readonly string[] = []): NeedsYouRecord | null {
+  const asked = [...newCards(w, agentId, heard), ...turnQuestions(w.questions, agentId, since, until).filter(q => !q.follows)];
   if (!asked.length) return null;
   const questionIds = asked.map(q => q.id);
   const ask = foldedAsk(`Waiting on your answer to ${questionIds.join(", ")}`, questionIds, w.questions);
