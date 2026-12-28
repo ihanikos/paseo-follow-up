@@ -133,9 +133,9 @@ test("a reply put away with Esc, the app closed: opened again its button says th
   const thread = { id: "T1", path: "src/a.ts", line: 3, side: "new", resolved: false, outdated: false, canReply: true, canResolve: true, canUnresolve: true, more: 0, comments: [{ id: "c1", author: "rin-q", body: "Why twice?", at: NOW, url: "" }] };
   const show = () => act(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(Conversation as never, { ctx: { theme, compact: false, now: NOW, openLink() {} }, s: { key: A, repo: "example/app", number: 41, url: "", headSha: "sha41", updatedAt: 1 }, detail: { files: [], threads: [thread], comments: [], reviews: [], links: {} }, queryKey: ["x"] }))); });
   const field = () => r.root.findAll(n => n.type === "TextInput")[0], press = (title: string) => act(async () => { r.root.findAll(n => n.type === "Pressable" && n.findAll(x => x.type === "Text").some(x => x.children.includes(title)))[0]!.props.onPress({ stopPropagation() {} }); });
-  await show(); await press("Reply"); await act(async () => { field()!.props.onChangeText(said); }); await act(async () => { field()!.props.onKeyPress({ nativeEvent: { key: "Escape" } }); }); assert.equal(field(), undefined);
+  await show(); await press("Reply"); await act(async () => { field()!.props.onChangeText(said); }); await act(async () => { field()!.props.onKeyPress({ nativeEvent: { key: "Escape" } }); }); assert.ok(!field());
   const left = new Map(d.has); act(() => r.unmount()); forgetKept(); assert.equal(d.has.size, 0); for (const [k, v] of left) d.has.set(k, v);
-  await show(); t.after(() => act(() => r.unmount())); assert.equal(field(), undefined); await press("Reply · draft"); assert.equal(field()!.props.value, said);
+  await show(); t.after(() => act(() => r.unmount())); assert.ok(!field()); await press("Reply · draft"); assert.equal(field()!.props.value, said);
 });
 test("taken over from before, saved with no answer and closed again: a review since may have taken the words, so they are maybe sent", async t => {
   const d = await device(t); let s = await d.open(); await box(s, WORDS); await d.close();
