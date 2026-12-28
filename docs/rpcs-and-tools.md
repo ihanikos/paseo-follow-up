@@ -101,6 +101,28 @@ return a dry run and run only with `confirm: true` and the plan id. Both stay sm
 `shared/plan-change.ts`): the dry run shows only the rows its change touches as they are now, and the confirm each
 changed value before → after, never the whole config. `PARITY` maps every client RPC to its tools.
 
+### A change keeps what it does not name
+
+An agent's tool changes the fields its call names, and every other saved field stays (invariant 1506,
+`server/saved-parts.ts`). A field given as null goes back to its default, and null for a whole record resets all of it.
+A list is one value, and so is a choice such as whose statistics to show. The app sends whole records, and its undo
+leaves out what wasn't there, so its saves still replace: the worker's RPC bridge marks a call that came through a tool
+(`namesParts`, `server/rpc-bridge.ts`), and the store merges in its own queue, over what is saved at that moment.
+
+- **Roles** (`set_agent_setting`) and **the agent of a New action** (`set_dispatch_actions`): a model, an effort and a mode
+  belong to one provider, so another provider starts without them. When the mode saved now holds the agent back, the
+  call is refused until it names the new one.
+- **A repository's merge queue and deploy check** (`set_pr_workflow`): merged while the kind of queue is the same.
+- **Display** (`set_display`): `home_view`, `issue_triage`, `view_choices` and `notices_seen` merge, again right before the
+  save. `home_sort` moves the sidebar's order along only until that is set apart.
+- **What a task waits for** (`set_task_trigger`): a call that names the trigger or the pull requests while the task has the
+  other too is refused with what it has now.
+- **The dry run** lists every value that will change, old and new, under `changes` where one call can move fields it
+  doesn't name (a reset, another provider). A plan link says its `mode` too.
+
+`tests/a-change-keeps-what-it-does-not-name.test.ts` changes each field of each settings tool through the real worker. A
+new tool or field without a case there fails.
+
 **Who acted** (`shared/actor.ts`): an agent tool runs the same handler as the developer's click, but it is never the
 developer's action. `AgentActions.runRpc` hands every RPC the acting agent (id and title) through the worker's RPC
 bridge (`context.actor`); a call without one came from the app. Handlers read `actorOf(context)` and record it: the

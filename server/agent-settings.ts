@@ -8,6 +8,7 @@ import {
 } from "../shared/agent-settings";
 import { landedSettings, mergeLandedSettings, type LandedSettings, type LandedSettingsFile } from "../shared/landed-closes";
 import { runnableRole } from "../shared/job-rows";
+import { roleAfter } from "./saved-parts";
 
 /**
  * The role settings file (`agents.json`), its own small file next to state.json. Read once and cached; changes are
@@ -51,14 +52,14 @@ export class AgentSettingsStore {
     return Object.fromEntries(list.map(r => [r.role, r])) as Record<AgentRole, RoleConfig>;
   }
 
-  /** Replace one role's saved entry; null resets it to the default. */
-  save(role: AgentRole, entry: SavedRole | null): Promise<AgentSettingsFile> {
+  /** Replace one role's saved entry, or with `parts` only the fields it names; null resets it to the default. */
+  save(role: AgentRole, entry: SavedRole | null, parts = false): Promise<AgentSettingsFile> {
     const next = this.tail.then(async () => {
       const { file } = await this.load();
       const copy: AgentSettingsFile = structuredClone(file);
       if (entry === null) delete copy.roles[role];
       else {
-        const parsed = parseAgentSettings({ roles: { [role]: entry } });
+        const parsed = parseAgentSettings({ roles: { [role]: parts ? roleAfter(file, role, entry) : entry } });
         if (parsed.invalid.length) throw new Error(`That ${role} setting isn't valid.`);
         copy.roles[role] = clean(role, parsed.file.roles[role] ?? {});
         if (!Object.keys(copy.roles[role]!).length) delete copy.roles[role];

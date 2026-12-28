@@ -82,7 +82,7 @@ test("default and per repository, set by people and agents alike (set_pr_workflo
   const server = await src("index.server.ts");
   assert.match(server, /reviewComments: repo => prWorkflow\.reviewComments\(repo\)/, "the engine words repairs by it");
   // Settings and set_pr_workflow change it through the same function.
-  assert.match(server, /prWorkflow\.mutate\(config => applyChange\(config, input, reviewRules\(\)\.logins\)\)/);
+  assert.match(server, /prWorkflow\.mutate\(config => applyChange\(config, namesParts\(context\) \? workflowInput\(config, input\) : input, reviewRules\(\)\.logins\)\)/);
   // The hook and the stdio bridge are built from the same text (scripts/build.mjs inlines shared/agent-text.mjs).
   for (const f of ["server/hook-source.ts", "server/mcp-source.ts"]) assert.ok((await src(f)).includes(FIX_ONLY_LINE), f);
 });

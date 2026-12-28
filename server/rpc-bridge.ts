@@ -11,6 +11,9 @@ type Handler = { input: { parseAsync(input: unknown): Promise<unknown> }; run: (
  * say-so. `call` refuses it; only `callApproved`, which the developer's Approve runs (server/approvals.ts), lets it
  * through. The agent tool's confirm already files a request instead, so this is the backstop for every other path.
  */
+/** Whether a call came through a tool, an agent's or a card's: it names what changes, where the app sends the whole record (server/saved-parts.ts). */
+export const namesParts = (context: unknown): boolean => (context as { parts?: unknown } | null)?.parts === true;
+
 export function rpcBridge(handlers: ReadonlyMap<string, Handler>, context: () => Record<string, unknown>) {
   const callAs = async (method: string, input: unknown, actor: Actor | undefined, approved: boolean) => {
     const h = handlers.get(method); if (!h) throw new Error(`Unknown Follow-up method ${method}.`);
@@ -19,7 +22,7 @@ export function rpcBridge(handlers: ReadonlyMap<string, Handler>, context: () =>
       const outside = outsideCode(method, parsed);
       if (outside) throw new Error(`${outside.what} ${outside.why ?? "installs or starts outside code"} (${outside.from}), so it needs the developer's approval in Needs you.`);
     }
-    return h.run(parsed, { ...context(), ...(actor ? { actor } : {}) } as never);
+    return h.run(parsed, { ...context(), ...(actor ? { actor, parts: true } : {}) } as never);
   };
   return {
     async validate(method: string, input: unknown) { const h = handlers.get(method); if (!h) throw new Error(`Unknown Follow-up method ${method}.`); return h.input.parseAsync(input); },

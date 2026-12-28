@@ -11,6 +11,9 @@ import { PERIODS as USAGE_PERIODS } from "../shared/usage-stats";
 import { FEATURE_IDS, type FeatureId } from "../shared/features.mjs";
 import { CARDS_NOTE, cardAsInput, isVideo } from "../shared/cards";
 import { cardMedia } from "./cards";
+import type { Changed } from "../shared/plan-change";
+import type { State } from "../shared/model";
+import { actionChanges, agentSettingChanges, halfAWait, planNamed } from "./saved-parts";
 import { MAX_IMAGES } from "../shared/images";
 import { QUESTION_REF } from "../shared/outside-run";
 import { z } from "zod";
@@ -73,10 +76,14 @@ export type RpcTool = {
   /** A read RPC whose answer the dry run shows as `before`. */
   before?: { rpc: string; input?: (args: Record<string, any>) => unknown };
   guard?: (args: Record<string, any>, caller: string) => string | null;
+  /** Why this call would drop something saved that it doesn't name, or null. */
+  drops?: (args: Record<string, any>, state: State) => string | null;
   /** A read's answer as the agent gets it, from the RPC's answer and the tool's arguments (bounding a list that grows). */
   view?: (out: any, args: Record<string, any>) => unknown;
   /** What an agent never gets, taken out of every answer: the read, the dry run's `before` and the confirm's result. */
   seen?: (out: any) => unknown;
+  /** Every value the change makes other than it is now, for the dry run: the ones its arguments don't name too. */
+  changes?: (change: any, before: any) => Changed[] | undefined;
   /** Its RPC does one thing once however often it runs with one input (a reply id): a failed confirm keeps its plan, so the same planId tries again. */
   again?: true;
   /** Arguments that are secrets (a row's field value): the dry run shows them as "(hidden)", never their text. */
@@ -191,7 +198,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "save_reviewers", rpc: "follow.save-reviewers", kind: "planned", before: { rpc: "follow.reviewer-settings" },
     input: z.strictObject({ repo: repo.nullable().optional(), reviewers: reviewerListSchema.optional(), ...confirm }), toRpc: a => ({ repo: a.repo ?? null, reviewers: a.reviewers }) },
   // Settings -> Agents
-  { name: "set_agent_setting", rpc: "follow.set-agent-setting", kind: "planned", before: { rpc: "follow.agent-settings", input: () => ({}) },
+  { name: "set_agent_setting", rpc: "follow.set-agent-setting", kind: "planned", before: { rpc: "follow.agent-settings", input: () => ({}) }, changes: agentSettingChanges,
     input: z.strictObject({ role: z.enum(AGENT_ROLES).optional(), entry: savedRoleSchema.nullable().optional(), agent_messages_per_hour: agentMessagesPerHourSchema.nullable().optional(), landed_closes: landedSettingsSchema.nullable().optional(), turn_dispositions: turnDispositionSettingsSchema.nullable().optional(), task_updates: taskUpdateSettingsSchema.nullable().optional(), outdated_asks: outdatedAskSettingsSchema.nullable().optional(), ...confirm }) },
   { name: "set_wait_for_jobs", rpc: "follow.set-wait", kind: "planned", before: { rpc: "follow.agent-settings", input: () => ({}) },
     input: z.strictObject({ enable_wait: z.boolean().optional(), ...confirm }) },
@@ -284,7 +291,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "refresh", rpc: "follow.refresh", kind: "write", input: z.strictObject({ workspaceId: id.optional() }) },
   { name: "set_workspace_spec", rpc: "follow.workspace-spec", kind: "planned",
     input: z.strictObject({ workspaceId: id.optional(), action: z.enum(["set", "remove", "reset"]).optional(), url: z.string().trim().min(1).max(2000).optional(), title: z.string().trim().max(120).nullable().optional(), ...confirm }) },
-  { name: "set_task_trigger", rpc: "follow.set-task-trigger", kind: "planned",
+  { name: "set_task_trigger", rpc: "follow.set-task-trigger", kind: "planned", drops: halfAWait,
     input: z.strictObject({ workspaceId: id.optional(), obligationId: id.optional(), expectedRevision: z.number().int().nonnegative().optional(), trigger: taskTriggerInputSchema.strict().nullable().optional(), afterPrs: z.array(id).optional(), ...confirm }),
     toRpc: a => ({ workspaceId: a.workspaceId, obligationId: a.obligationId, expectedRevision: a.expectedRevision, trigger: a.trigger ?? null, afterPrs: a.afterPrs ?? [] }) },
   // The task row's Not needed (#633): waive one task with the developer's reason; the agent's own waive is update_obligation.
@@ -358,7 +365,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "dispatch_records", rpc: "follow.dispatch-records", kind: "read", input: none },
   { name: "dispatch_undo", rpc: "follow.dispatch-undo", kind: "planned", before: { rpc: "follow.dispatch-records", input: () => ({}) }, input: z.strictObject({ dispatchId: id.optional(), ...confirm }) },
   { name: "dispatch_actions", rpc: "follow.dispatch-actions", kind: "read", input: none },
-  { name: "set_dispatch_actions", rpc: "follow.set-dispatch-actions", kind: "planned", before: { rpc: "follow.dispatch-actions", input: () => ({}) }, input: z.strictObject({ change: actionChangeSchema.optional(), ...confirm }) },
+  { name: "set_dispatch_actions", rpc: "follow.set-dispatch-actions", kind: "planned", before: { rpc: "follow.dispatch-actions", input: () => ({}) }, changes: (given, now) => actionChanges(given.change, now), input: z.strictObject({ change: actionChangeSchema.optional(), ...confirm }) },
   { name: "dispatch_settings", rpc: "follow.dispatch-settings", kind: "read", input: none },
   { name: "set_dispatch_settings", rpc: "follow.set-dispatch-settings", kind: "planned", before: { rpc: "follow.dispatch-settings", input: () => ({}) }, input: settingsChangeSchema.extend(confirm),
     toRpc: a => ({ rules: a.rules, bases: a.bases, noTeam: a.noTeam }) },
@@ -370,7 +377,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   { name: "brief_settings", rpc: "follow.brief-settings", kind: "read", input: none },
   { name: "set_brief_settings", rpc: "follow.set-brief-settings", kind: "planned", before: { rpc: "follow.brief-settings", input: () => ({}) }, input: queueChangeSchema.extend(confirm) },
   { name: "brief_plan", rpc: "follow.brief-plan", kind: "read", input: briefPlanInputSchema },
-  { name: "set_brief_plan", rpc: "follow.set-brief-plan", kind: "planned", before: { rpc: "follow.brief-plan", input: a => (typeof a.link === "string" && a.link ? { link: a.link } : {}) }, input: planChangeSchema.extend(confirm) },
+  { name: "set_brief_plan", rpc: "follow.set-brief-plan", kind: "planned", toRpc: planNamed, before: { rpc: "follow.brief-plan", input: a => (typeof a.link === "string" && a.link ? { link: a.link } : {}) }, input: planChangeSchema.extend(confirm) },
   // The brief's sources: on/off, Retry, check again (set_brief_sources is planned: the dry run shows the sources now).
   { name: "brief_sources", rpc: "follow.brief-sources", kind: "read", input: z.strictObject({ check: z.boolean().optional() }) },
   { name: "set_brief_sources", rpc: "follow.set-brief-sources", kind: "planned", before: { rpc: "follow.brief-sources", input: () => ({}) }, input: sourcesChangeSchema.extend(confirm) },
@@ -379,7 +386,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
   // learns a place id; set_compass and read_compass are planned (the dry run shows Compass as it is now).
   { name: "compass", rpc: "follow.compass", kind: "read", input: z.strictObject({ workspace: z.string().min(1).max(200).optional() }) },
   { name: "compass_find", rpc: "follow.compass-find", kind: "read", input: z.strictObject({ kind: z.enum(["people", "channels", "docs", "file", "trackers", "calendars"]), query: z.string().trim().min(1).max(1_000) }) },
-  { name: "set_compass", rpc: "follow.set-compass", kind: "planned", before: { rpc: "follow.compass", input: () => ({}) }, input: compassSetSchema.extend(confirm) },
+  { name: "set_compass", rpc: "follow.set-compass", kind: "planned", toRpc: a => a.plan ? { ...a, plan: planNamed(a.plan) } : a, before: { rpc: "follow.compass", input: () => ({}) }, input: compassSetSchema.extend(confirm) },
   // A note by hand: pin, edit, unpin, or Tell the agent (compass-reaches-an-agent-only-by-a-click: a tell is planned, so
   // an agent's tell needs the developer's confirm, like the click). why_suggested reads the notes behind a ranking.
   { name: "compass_note", rpc: "follow.compass-note", kind: "planned", before: { rpc: "follow.compass", input: (a: { workspace?: string }) => (a.workspace ? { workspace: a.workspace } : {}) }, input: noteActionBase.extend(confirm) },

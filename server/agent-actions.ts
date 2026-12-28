@@ -39,7 +39,8 @@ import { base64Bytes, imageLine, imagesPlanLine, wordsOrImages, type ImageLineKi
 
 /** The words field of each one-RPC tool that sends the developer's words, and what those words are. */
 const IMAGE_WORDS: Record<string, [field: string, kind: ImageLineKind]> = { overseer_ask: ["text", "message"], ask_context: ["ask", "question"], question_action: ["text", "message"], reply_item: ["words", "message"] };
-import { confirmedResult, touchedBefore } from "../shared/plan-change";
+import { triageSettingsOf } from "../shared/issue-triage";
+import { clip, confirmedResult, PLAN_CHANGES_MAX, touchedBefore } from "../shared/plan-change";
 import { waitNote, type WaitStatus } from "../shared/wait";
 import { reportInputSchema } from "./report-issue";
 import type { RenameStatus } from "../shared/rename";
@@ -509,6 +510,8 @@ export class AgentActions {
     const refusal = t.guard?.(args, caller);
     if (refusal) throw new Error(refusal);
     const { planId: _p, confirm: _c, ...given } = args;
+    const drops = t.drops?.(given, await this.d.store.snapshot());
+    if (drops) throw new Error(drops);
     // Image paths become the uploads the RPC takes, checked now (the whole call is refused on a bad file). Only for a
     // tool whose images are the shared path list: one with its own image shape (telegram_send) loads them itself.
     const paths = (t.input as unknown as { shape?: Record<string, unknown> }).shape?.images === imagePaths;
@@ -553,11 +556,13 @@ export class AgentActions {
       const out = await this.d.rpc!.call(t.rpc, now, actor); saw?.(out); await this.note(caller, caller, t.name);
       return confirmedResult(t.name, was, seen(out));
     }));
+    // a-change-keeps-what-it-does-not-name: what will be different, by its old and new value, also where the call doesn't name it.
+    const will = before ? t.changes?.(checked, before) : undefined;
     // The plan names the images by name and size, never their bytes.
     const masked = t.hidden?.some(k => (checked as Record<string, unknown>)?.[k] !== undefined)
       ? { ...(checked as Record<string, unknown>), ...Object.fromEntries(t.hidden.filter(k => (checked as Record<string, unknown>)[k] !== undefined).map(k => [k, "(hidden)"])) } : checked;
     const shown = images ? { ...(masked as Record<string, unknown>), images: images.map(i => ({ name: i.name, mimeType: i.mimeType, bytes: base64Bytes(i.data) })) } : masked;
-    return { dryRun: true, planId, tool: t.name, change: shown, ...(images ? { images: imagesPlanLine(images.map(i => ({ name: i.name, bytes: base64Bytes(i.data) }))) } : {}), ...(before !== undefined ? { before: carries ? before : touchedBefore(before, given) } : {}),
+    return { dryRun: true, planId, tool: t.name, change: shown, ...(will ? { changes: will.slice(0, PLAN_CHANGES_MAX).map(c => ({ at: c.at, before: clip(c.before), after: clip(c.after) })), ...(will.length > PLAN_CHANGES_MAX ? { more: will.length - PLAN_CHANGES_MAX } : {}) } : {}), ...(images ? { images: imagesPlanLine(images.map(i => ({ name: i.name, bytes: base64Bytes(i.data) }))) } : {}), ...(before !== undefined ? { before: carries ? before : touchedBefore(before, given) } : {}),
       next: `Only when the developer asked for this: call ${t.name} with confirm=true and planId=${planId} within 5 minutes.` };
   }
 
@@ -597,25 +602,33 @@ export class AgentActions {
     if (!this.d.display) throw new Error(`${tool} isn't available in this Follow-up.`);
     const current = await this.d.display.read();
     if (tool === "display_settings") return { values: { home_sort: DEFAULT_SORT, sidebar_sort: current.values.home_sort ?? DEFAULT_SORT, home_view: DEFAULT_HOME_VIEW, home_active: "any", sidebar_active: "any", home_detail_fraction: HOME_DETAIL_DEFAULT, catch_up_rail_fraction: CATCH_UP_RAIL_DEFAULT, search_shortcut: DEFAULT_SEARCH_SHORTCUT, open_workspace_on: DEFAULT_OPEN_WORKSPACE_ON, header_button_opens: DEFAULT_HEADER_BUTTON_OPENS, view_choices: {}, language: SAME_AS_PASEO, sidebar_rows: "one", ...current.values, prs_files_view: filesView(current.values), enable_ranker: rankerEnabled(current.values as { enable_ranker?: boolean }, await this.d.installKind?.() ?? null), enable_trust_bypass: trustBypassEnabled(current.values as { enable_trust_bypass?: boolean }, await this.d.installKind?.() ?? null), enable_follow_up_sidebar_row: followUpRowOn(current.values as { enable_follow_up_sidebar_row?: boolean; showSidebar?: boolean }), showSidebar: undefined }, languages: [SAME_AS_PASEO, ...Object.keys(LOCALES)], sorts: MENU_SORTS, active_windows: ACTIVE_WINDOWS, groupings: GROUPINGS, show_items: SHOW_ITEMS, open_workspace_on: OPEN_WORKSPACE_ON, header_button_opens: HEADER_BUTTON_OPENS, files_views: FILES_VIEWS, search_shortcuts: SEARCH_SHORTCUTS, new_shortcuts: NEW_SHORTCUTS, change: "set_display changes these, only when the developer asked. home_sort orders Home and sidebar_sort the sidebar view (priority, recent, oldest, name); home_sort alone sets both, so give sidebar_sort too (or only it) to set them apart. home_active filters Home and sidebar_active the sidebar view to workspaces active within a window (any, 1, 7 or 30 days; rows that need the developer, run, send, are snoozed or pinned always show); each is its own, and neither sets the other. home_view arranges both: grouping (status, project, none), title (title or branch), show (branch, project, pr, labels, time: true or false), projects, hosts and labels (Display's filters: only rows of these projects, on these hosts, carrying one of these labels, and every count, the badge and Catch up follow; empty lists clear them; hosts are labels as the app names them and narrow the app's lists over two hosts or more, while this host's own tools read only its own workspaces) and show_background. home_detail_fraction is the share of Home's width its right pane takes (0.2 to 0.8, default 0.42). catch_up_rail_fraction is the share of the Catch up screen its queue rail takes on a desktop (0.16 to 0.5, default 0.28). search_shortcut is the key that opens Home's search from anywhere: mod-shift-k (the default), mod-shift-h or none. new_shortcut is the key that opens New from anywhere: mod-shift-n, mod-shift-o or none; unset, it is ⌘⇧N in Paseo's desktop app and ⌘⇧O in a browser tab (Chrome keeps Ctrl/Cmd+Shift+N). open_workspace_on is what opening a workspace from Follow-up's sidebar list and Home's Open shows: view (its workspace view as a tab, the default) or chat (its main agent's chat). prs_files_view is how the Pull requests pane lists a PR's changed files: list (the default), tree (folders that fold) or all (every diff in one scroll). view_choices holds the choices made on Follow-up's pages, each absent for its default: prs_repo (the Pull requests page's repository, owner/name; absent: all), prs_view (list or stats), stats_period (week, last-week, 30d, 90d), stats_sort (a PR stats column) and usage_period (window, today, week); it merges, and null forgets one. language is Follow-up's own UI language: app (Same as Paseo, the default) or one of languages; it changes only Follow-up's screens, never what agents read. notices_seen holds Home's one-time notices closed with Got it (notice key → when, e.g. { \"outside-runs:progress\": \"2026-11-28\" }); it merges." };
-    const values = args.values as Record<string, unknown> | undefined;
+    let values = args.values as Record<string, unknown> | undefined;
     if (!values || !Object.keys(values).length) throw new Error("set_display: give values, e.g. { enable_trust_bypass: false } or { home_sort: \"recent\" }. display_settings lists them.");
     // showSidebar is the Follow-up row's 2.8 name: accepted for a release, saved under its 2.9 name.
     // 2.9.0's name for one row (one-sidebar-row): still taken for a release, as the 2.9.1 key (true one, false four).
     if (values.enable_one_sidebar_row !== undefined) { if (typeof values.enable_one_sidebar_row !== "boolean") throw new Error("set_display: enable_one_sidebar_row is true or false; sidebar_rows (one or four) replaces it."); if (values.sidebar_rows === undefined) values.sidebar_rows = values.enable_one_sidebar_row ? "one" : "four"; delete values.enable_one_sidebar_row; }
     if (values.showSidebar !== undefined) { if (values.enable_follow_up_sidebar_row === undefined) values.enable_follow_up_sidebar_row = values.showSidebar; delete values.showSidebar; }
-    // home_sort alone sets both surfaces' order (what it did before the sidebar had its own); sidebar_sort says otherwise.
-    if (values.home_sort !== undefined && values.sidebar_sort === undefined) values.sidebar_sort = values.home_sort;
-    // home_view merges, so { home_view: { grouping: "project" } } keeps the developer's filters and Show choices.
-    if (values.home_view && typeof values.home_view === "object") { const was = parseHomeView(current.values.home_view), patch = values.home_view as Partial<typeof was>; values.home_view = { ...was, ...patch, show: { ...was.show, ...patch.show } }; }
-    // All isn't a value Display saves there (shared/file-tree.ts): it goes in and out of view_choices.
-    if (values.prs_files_view === "all" || (filesView(current.values) === "all" && values.prs_files_view !== undefined)) {
-      values.view_choices = { ...(values.view_choices as object | undefined), prs_files: values.prs_files_view === "all" ? "all" : null };
-      if (values.prs_files_view === "all") delete values.prs_files_view;
-    }
-    // view_choices merges too (invariant 500): one choice set keeps the others, and null forgets one.
-    if (values.view_choices !== undefined) { if (!values.view_choices || typeof values.view_choices !== "object") throw new Error("set_display: view_choices is an object, e.g. { view_choices: { stats_period: \"30d\" } }."); try { values.view_choices = mergeViewChoices(current.values.view_choices, values.view_choices as Record<string, unknown>); } catch (e) { throw new Error(`set_display: ${(e as Error).message}`); } }
-    // notices_seen merges too: an agent's Got it on one notice keeps the others seen.
-    if (values.notices_seen && typeof values.notices_seen === "object") values.notices_seen = { ...(current.values.notices_seen as object | undefined), ...values.notices_seen };
+    // a-change-keeps-what-it-does-not-name: what is saved now with the change in it, made again right before the save.
+    const asked = values, onto = (now: Record<string, unknown>) => {
+      const values = structuredClone(asked);
+      // home_sort alone moves the sidebar along (what it did before the sidebar had its own), unless the sidebar was set apart.
+      if (values.home_sort !== undefined && values.sidebar_sort === undefined && (now.sidebar_sort === undefined || now.sidebar_sort === (now.home_sort ?? DEFAULT_SORT))) values.sidebar_sort = values.home_sort;
+      // home_view merges, so { home_view: { grouping: "project" } } keeps the developer's filters and Show choices.
+      if (values.home_view && typeof values.home_view === "object") { const was = parseHomeView(now.home_view), patch = values.home_view as Partial<typeof was>; values.home_view = { ...was, ...patch, show: { ...was.show, ...patch.show } }; }
+      // All isn't a value Display saves there (shared/file-tree.ts): it goes in and out of view_choices.
+      if (values.prs_files_view === "all" || (filesView(now) === "all" && values.prs_files_view !== undefined)) {
+        values.view_choices = { ...(values.view_choices as object | undefined), prs_files: values.prs_files_view === "all" ? "all" : null };
+        if (values.prs_files_view === "all") delete values.prs_files_view;
+      }
+      // view_choices merges too (invariant 500): one choice set keeps the others, and null forgets one.
+      if (values.view_choices !== undefined) { if (!values.view_choices || typeof values.view_choices !== "object") throw new Error("set_display: view_choices is an object, e.g. { view_choices: { stats_period: \"30d\" } }."); try { values.view_choices = mergeViewChoices(now.view_choices, values.view_choices as Record<string, unknown>); } catch (e) { throw new Error(`set_display: ${(e as Error).message}`); } }
+      // notices_seen merges too: an agent's Got it on one notice keeps the others seen.
+      if (values.notices_seen && typeof values.notices_seen === "object") values.notices_seen = { ...(now.notices_seen as object | undefined), ...values.notices_seen };
+      // issue_triage merges too: a repository added keeps the queue, the labels and the buttons.
+      if (values.issue_triage && typeof values.issue_triage === "object") values.issue_triage = { ...triageSettingsOf(now.issue_triage), ...values.issue_triage };
+      return values;
+    };
+    values = onto(current.values);
     if (values.language !== undefined && !isLanguageChoice(values.language)) throw new Error(`set_display: language must be ${[SAME_AS_PASEO, ...Object.keys(LOCALES)].join(", ")} (Follow-up ships no other yet).`);
     if (values.sidebar_view_request !== undefined) throw new Error("set_display: sidebar_view_request is use_sidebar_view's; call that to make Follow-up the sidebar.");
     const unknown = Object.keys(values).filter(k => !DISPLAY_KEYS.includes(k));
@@ -625,7 +638,7 @@ export class AgentActions {
     const was = (k: string) => k === "enable_follow_up_sidebar_row" ? followUpRowOn(current.values) : current.values[k] ?? (k === "home_sort" ? DEFAULT_SORT : k === "sidebar_sort" ? current.values.home_sort ?? DEFAULT_SORT : k === "home_view" ? DEFAULT_HOME_VIEW : k === "home_active" || k === "sidebar_active" ? "any" : k === "home_detail_fraction" ? HOME_DETAIL_DEFAULT : k === "catch_up_rail_fraction" ? CATCH_UP_RAIL_DEFAULT : k === "search_shortcut" ? DEFAULT_SEARCH_SHORTCUT : k === "open_workspace_on" ? DEFAULT_OPEN_WORKSPACE_ON : k === "header_button_opens" ? DEFAULT_HEADER_BUTTON_OPENS : k === "prs_files_view" ? DEFAULT_FILES_VIEW : k === "view_choices" ? {} : k === "language" ? SAME_AS_PASEO : k === "sidebar_rows" ? "one" : undefined);
     const changes = Object.entries(values).filter(([k, v]) => JSON.stringify(was(k)) !== JSON.stringify(v)).map(([key, to]) => ({ key, from: was(key), to }));
     const planId = changes.length ? this.plan(caller, "set_display", async () => {
-      const now = await this.d.display!.read();
+      const now = await this.d.display!.read(), values = onto(now.values);
       const { showSidebar: _old, ...kept } = now.values;
       await this.d.display!.write(now.revision, { ...(values.enable_follow_up_sidebar_row !== undefined ? kept : now.values), ...values });
       await this.note(caller, caller, "set_display");
