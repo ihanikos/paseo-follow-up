@@ -276,7 +276,9 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   const other = draft.own;
   const answer = draft.answer;
   // a-press-runs-its-plan: with a note or a picture nothing starts by itself, so the press only sends.
-  const starts = !!answer && !draft.words && !img.images.length && q.options.some(o => o.letter === choice && o.starts);
+  const pressed = !!answer && !draft.words && !img.images.length ? q.options.find(o => o.letter === choice)?.starts : undefined;
+  // a-press-runs-any-plan: one that starts nothing is done by the press all the same.
+  const starts = !!pressed, does = pressed?.startsWith("do:"), startLabel = tr(does ? "needsYou.doIt" : "needsYou.startIt");
   // What Send sends with the answer: Something else's words or a pick's note, from the draft (what-you-typed-is-what-gets-sent).
   const sentWords = draft.words;
   // one-done-button: an action card is answered by Done itself; the options and Send appear only for Reply.
@@ -340,7 +342,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
     // Every way here, Retry too: an image still being read would be left out and then cleared with the rest.
     if (!alone && (img.blocked || img.reading)) { toast.error(img.blocked ?? STILL_READING); return; }
     const said = alone ? undefined : sentWords, images = alone ? undefined : img.uploads();
-    const input = { workspaceId: w.id, questionId: q.id, choice: chosen, words: said, action, asked: q.question, askedText: q.text ?? "", starts: q.options.find(o => o.letter === chosen)?.starts, ...(images ? { images } : {}) };
+    const input = { workspaceId: w.id, questionId: q.id, choice: chosen, words: said, action, asked: q.question, askedText: q.text ?? "", starts: q.options.find(o => o.letter === chosen)?.starts, whole: true, ...(images ? { images } : {}) };
     // answering-is-optimistic: from this line the question reads as answered on every surface (the stores overlay the
     // entry, shared/optimistic-answers.ts), so it leaves Needs you and every count before the server replies. The entry
     // keeps exactly what was sent, so a failure brings the card back as it was and Retry sends it again.
@@ -446,7 +448,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   const twoCols = !!paper;
   const options = !!q.options.length && !doneOnly && <OptionList c={c} radio label={`Options for ${q.id}`}>
     {q.options.map(o => <OptionCard key={o.letter} theme={theme} compact={compact} dense={dense || twoCols} reader={split || footSticky} letter={o.letter} label={o.label} consequence={isDoneOnly(q) ? TASK_DONE.consequence : o.consequence} recommended={q.recommend === o.letter}
-      selected={(open ? choice : q.answer?.choice) === o.letter} disabled={!open || run.isPending} onPress={() => setChoice(o.letter)}>{open && draft.field === "note" ? input : null}</OptionCard>)}
+      selected={(open ? choice : q.answer?.choice) === o.letter} disabled={!open || run.isPending} onPress={() => setChoice(o.letter)}>{open && choice === o.letter ? <>{!!o.sends && <View style={{ marginBottom: 8 }}><CopyText unfolded text={o.sends.text} theme={theme} compact={compact} /></View>}{draft.field === "note" ? input : null}</> : null}</OptionCard>)}
     {/* Built in on every question with options, after the agent's own: the developer's own answer, written in place. */}
     {(open || isOther(q.answer?.choice)) && <OptionCard theme={theme} compact={compact} dense={dense || twoCols} reader={split || footSticky} own label={OTHER_LABEL} recommended={false}
       selected={open ? other : isOther(q.answer?.choice)} disabled={!open || run.isPending} onPress={() => setChoice(OTHER)}>{open && draft.field === "answer" ? input : null}</OptionCard>}
@@ -537,7 +539,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
       {carriedRow && <View onLayout={e => setCarriedWidth(e.nativeEvent.layout.width)}><CardAlert workspace={w} questionId={q.id} theme={theme} compact={compact} now={now} part="buttons" /></View>}
       {doneOnly && <Button shortcut={rowWidth >= DONE_HINT_MIN_WIDTH + (carriedRow ? carriedWidth + 8 : 0)} theme={theme} compact={compact} grow={compact && !carriedRow} kind={carriedRow ? "secondary" : "primary"} icon="Check" title="Done" accessibilityLabel={`Done: tell the agent you did ${q.id}`} accessibilityHint="Sends Done to the agent at once" disabled={run.isPending} onPress={done} />}
       {doneOnly && <NoteLink icon="Reply" label="Reply" a11y={`Reply to ${q.id}`} disabled={run.isPending} c={c} compact={compact} onPress={() => { setKept({ ...base, choice: OTHER, noteOpen: false }); }} />}
-      {open && !doneOnly && <WhyDisabled why={sendWhy} onWhy={() => sendWhy && toast.show(sendWhy, { variant: "info" })} grow={compact}><Button shortcut testID={ASK_SEND} theme={theme} compact={compact} grow={compact} kind="primary" icon={starts ? "Play" : "Send"} title={starts ? tr("needsYou.startIt") : "Send to agent"} accessibilityLabel={starts ? tr("needsYou.startItLabel", { question: q.id }) : `Send your ${q.id} answer to the agent`} accessibilityHint={sendWhy ?? (compact ? `Puts your answer straight into the asking agent's chat, even mid-turn. Follow-up keeps it under ${q.id}.` : undefined)} disabled={!answer || run.isPending || !!img.blocked} onPress={() => quick("send")} /></WhyDisabled>}
+      {open && !doneOnly && <WhyDisabled why={sendWhy} onWhy={() => sendWhy && toast.show(sendWhy, { variant: "info" })} grow={compact}><Button shortcut testID={ASK_SEND} theme={theme} compact={compact} grow={compact} kind="primary" icon={starts ? "Play" : "Send"} title={starts ? startLabel : "Send to agent"} accessibilityLabel={starts ? tr(does ? "needsYou.doItLabel" : "needsYou.startItLabel", { question: q.id }) : `Send your ${q.id} answer to the agent`} accessibilityHint={sendWhy ?? (compact ? `Puts your answer straight into the asking agent's chat, even mid-turn. Follow-up keeps it under ${q.id}.` : undefined)} disabled={!answer || run.isPending || !!img.blocked} onPress={() => quick("send")} /></WhyDisabled>}
       {/* More context and the quiet ways out (Put in chat, Copy) are icons at the row's end, never rows of their own. */}
       {open && !doneOnly && <View style={{ flex: 1 }} />}
       {open && !doneOnly && moreContext && <MoreContextButton workspace={w} question={q} theme={theme} compact={compact} open={asking} onOpen={() => setAsking(true)} />}

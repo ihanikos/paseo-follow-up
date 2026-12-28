@@ -410,7 +410,7 @@ press as the app's. One that couldn't be recorded says so, and never "Already an
   message showed (`starts`, their short ids), and `developerAnswer` checks them in the write that records the answer.
   Fewer by now is fine. A plan the message didn't show, one that came back under a new id included, refuses the press
   or the typed letter: nothing starts, the chat says so, the card goes out again once as it is now, in the same chat
-  and thread, and the old message ends with "This card has changed since, so nothing starts from here. It was sent
+  and thread, and the old message ends with "This card has changed since, so nothing is done from here. It was sent
   again as it is now." If it can't go out, the old message stays and the next press tries again. Only one place gets it: a message about
   the card in another chat or thread says that it is in Paseo. An entry from before
   `starts` was kept counts only while the option's line is the same.

@@ -306,7 +306,7 @@ export const TOOL_INPUT = {
   merge: z.strictObject({ pr: prKey.optional(), scope: z.enum(["target", "downstack"]).optional(), ...confirm }),
   enable_merge_when_ready: z.strictObject({ pr: prKey.optional(), scope: z.enum(["target", "downstack"]).optional(), ...confirm }),
   disable_merge_when_ready: z.strictObject({ pr: prKey.optional(), scope: z.enum(["target", "downstack"]).optional(), ...confirm }),
-  send_repairs: z.strictObject({ workspace: id, batchId: id.optional() }),
+  send_repairs: z.strictObject({ workspace: id, batchId: id.optional(), dry_run: z.boolean().optional() }),
   set_auto_send: z.strictObject({ workspace: id, value: z.boolean(), task: z.string().max(400).optional() }),
   clear_hold: z.strictObject({ workspace: id }),
   add_repair: z.strictObject({ workspace: id, prKey, check: z.string().trim().min(1).max(200) }),
@@ -366,7 +366,7 @@ export function prRow(w: Workspace, p: Pr) {
   };
 }
 
-type Plan = { id: string; tool: AgentTool; caller: string; expiresAt: number; run: () => Promise<unknown> };
+type Plan = { id: string; tool: AgentTool; caller: string; expiresAt: number; /** `began`: right before each thing that can't be taken back; it throws when a press was given up on. */ run: (began?: () => void) => Promise<unknown>; /** The dry run's own arguments, for a card. */ args?: Record<string, unknown>; /** On a card: the developer's press runs it. */ carded?: true };
 
 const PLAN_TTL_MS = 5 * 60_000;
 export class AgentActions {
@@ -380,16 +380,41 @@ export class AgentActions {
    * through `boundReply`: a stored workspace inside it comes as workspace_status's summary (invariant 63, TOOL_BUDGET).
    */
   async run(caller: string, tool: AgentTool, raw: unknown): Promise<unknown> {
-    return boundReply(await this.dispatch(caller, tool, raw));
+    const args = structuredClone(raw) as Record<string, unknown> | undefined, out = await this.dispatch(caller, tool, raw), plan = this.plans.get((out as { planId?: string } | null)?.planId ?? "");
+    if (plan) plan.args = args ?? {};
+    return boundReply(out);
+  }
+  /** a-press-runs-any-plan: what a dry run would do, for the card that offers it. From then on only a press runs it. */
+  toCard(caller: string, planId: string): { tool: AgentTool; args: Record<string, unknown> } | null {
+    const plan = this.plans.get(planId);
+    if (!plan || plan.caller !== caller || !plan.args || plan.expiresAt <= this.now()) return null;
+    plan.carded = true;
+    return { tool: plan.tool, args: plan.args };
+  }
+  /**
+   * The same dry run, whole, and how to run exactly it: for a press (server/card-runner.ts), on an instance of its own.
+   * Making a card, checking it and looking at it afterwards all come here, so nothing is ever done from here: only `run`
+   * does it. What the arguments say about that isn't asked, and a tool that would act without a plan isn't called.
+   */
+  async dry(caller: string, tool: AgentTool, args: Record<string, unknown>, /** What the worker adds to the call itself, that no agent gives. */ carries: Record<string, unknown> = {}): Promise<{ reply: Record<string, any>; run: (began: () => void) => Promise<unknown> }> {
+    const { confirm: _c, planId: _p, dry_run: _d, ...given } = structuredClone(args);
+    if ("dry_run" in ((TOOL_INPUT[tool] as { shape?: object }).shape ?? {})) given.dry_run = true;
+    else if (!PLANNED_TOOLS.includes(tool)) throw new Error(`${tool} acts at once, so it can't be on a card.`);
+    const reply = await this.dispatch(caller, tool, given, carries) as Record<string, any>, plan = this.plans.get(reply?.planId ?? "");
+    this.plans.delete(reply?.planId ?? "");
+    return { reply, run: async began => { if (!plan) throw new Error("There is nothing to run."); 
+      // One that doesn't say itself when it begins counts as begun from the start.
+      if (!plan.run.length) began();
+      return plan.run(began); } };
   }
 
-  private async dispatch(caller: string, tool: AgentTool, raw: unknown): Promise<unknown> {
+  private async dispatch(caller: string, tool: AgentTool, raw: unknown, carries?: Record<string, unknown>): Promise<unknown> {
     const parsed = TOOL_INPUT[tool].safeParse(raw ?? {});
     if (!parsed.success) throw new Error(`${tool}: ${parsed.error.issues.map(i => `${i.path.join(".") || "arguments"} ${i.message}`).join("; ")}`);
     const args = parsed.data as Record<string, any>;
     if (PLANNED_TOOLS.includes(tool) && args.confirm) return this.confirm(caller, tool, args.planId);
     const rpcTool = RPC_TOOL.get(tool);
-    if (rpcTool) return this.runRpc(caller, rpcTool, args);
+    if (rpcTool) return this.runRpc(caller, rpcTool, args, carries);
     if (tool === "display_settings" || tool === "set_display") return this.displayTool(caller, tool, args);
     if (tool === "use_sidebar_view") return this.planSidebarView(caller, (args.view as SidebarViewChoice | undefined) ?? "follow-up");
     if (tool === "question_settings" || tool === "set_question_mode") return this.questionTool(caller, tool, args);
@@ -420,7 +445,7 @@ export class AgentActions {
       case "disable_merge_when_ready": return this.planPr(caller, tool, "disable_mwr", args);
       case "read": case "sign_off": case "snooze": case "set_finish_flags": return this.planInbox(caller, tool, args);
       case "set_priorities": return this.planPriorities(caller, args as { priorities?: z.infer<typeof priorityInputSchema>[]; replace?: boolean });
-      case "send_repairs": return this.sendRepairs(caller, args as { workspace: string; batchId?: string });
+      case "send_repairs": return this.sendRepairs(caller, args as { workspace: string; batchId?: string; dry_run?: boolean });
       case "set_auto_send": return this.control(caller, tool, args.task ? { workspaceId: args.workspace, taskAuto: { key: args.task, auto: args.value } } : { workspaceId: args.workspace, enable_auto_sends: args.value });
       case "clear_hold": return this.control(caller, tool, { workspaceId: args.workspace, clearHold: true });
       case "ai_rename": return this.planRename(caller, args as { workspaceId?: string; title?: string; undo?: boolean });
@@ -447,7 +472,7 @@ export class AgentActions {
     for (const w of this.tracked(state)) { const p = w.prs.find(p => p.key.toLowerCase() === key.toLowerCase()); if (p) return { w, p }; }
     throw new Error(`${key} isn't a PR in a tracked workspace. Use a key from list_prs.`);
   }
-  private plan(caller: string, tool: AgentTool, run: () => Promise<unknown>, ttl = PLAN_TTL_MS): string {
+  private plan(caller: string, tool: AgentTool, run: (began?: () => void) => Promise<unknown>, ttl = PLAN_TTL_MS): string {
     for (const [key, p] of this.plans) if (p.expiresAt <= this.now()) this.plans.delete(key);
     const planId = randomUUID();
     this.plans.set(planId, { id: planId, tool, caller, expiresAt: this.now() + ttl, run });
@@ -458,6 +483,7 @@ export class AgentActions {
     const plan = this.plans.get(planId);
     if (!plan || plan.expiresAt <= this.now()) throw new Error("This plan expired or was already used. Run the dry run again.");
     if (plan.tool !== tool || plan.caller !== caller) throw new Error("This plan belongs to a different tool or agent. Run the dry run again.");
+    if (plan.carded) throw new Error("This plan is on a card: the developer's press there runs it. If they said yes in chat instead, run the dry run again and confirm that one.");
     this.plans.delete(planId);
     if (!RPC_TOOLS.find(t => t.name === tool)?.again) return plan.run();
     try { return await plan.run(); } catch (error) {
@@ -478,7 +504,7 @@ export class AgentActions {
   }
 
   /** A tool that is one developer RPC: reads run it; writes run it and are noted; planned writes dry-run first. */
-  private async runRpc(caller: string, t: RpcTool, args: Record<string, any>) {
+  private async runRpc(caller: string, t: RpcTool, args: Record<string, any>, carries?: Record<string, unknown>) {
     if (!this.d.rpc) throw new Error(`${t.name} isn't available in this Follow-up.`);
     const refusal = t.guard?.(args, caller);
     if (refusal) throw new Error(refusal);
@@ -491,7 +517,7 @@ export class AgentActions {
     // an-image-alone-is-enough: a tool's images with no words say so in the words the RPC takes.
     const field = images?.length ? IMAGE_WORDS[t.name] : undefined;
     if (field && (t.name !== "question_action" || given.action === "reply")) given[field[0]] = wordsOrImages(given[field[0]], images!.length, field[1]);
-    const input = t.toRpc ? t.toRpc(given, caller) : given;
+    const own = t.toRpc ? t.toRpc(given, caller) : given, input = carries ? { ...(own as Record<string, unknown>), ...carries } : own;
     // Every RPC an agent tool runs carries the acting agent, so its handler never records the developer.
     const actor = agentActor(caller, await this.d.agentTitle?.(caller).catch(() => null));
     const seen = (out: unknown) => t.seen ? t.seen(out) : out;
@@ -504,7 +530,8 @@ export class AgentActions {
     // Read as the acting agent, the caller its confirm runs as, so a read that answers per caller shows the agent what
     // its confirm would meet (a refusal reads as no before).
     const readBefore = () => this.d.rpc!.call(t.before!.rpc, t.before!.input ? t.before!.input(given) : {}, actor).then(seen);
-    const before = t.before ? await readBefore().then(out => reader?.view ? reader.view(out, {}) : out).catch(() => null) : undefined;
+    // A card says what is so now, so it gets all of it.
+    const before = t.before ? await readBefore().then(out => reader?.view && !carries ? reader.view(out, {}) : out).catch(() => null) : undefined;
     // Invariant 310: code from outside Follow-up (an install, an update, a plugin started) runs only on the developer's
     // Approve. The confirm files the request in Needs you and runs nothing; the dry run says so up front.
     const outside = outsideCode(t.rpc, checked);
@@ -520,8 +547,9 @@ export class AgentActions {
         next: `Only when the developer asked for this: call ${t.name} with confirm=true and planId=${planId} within 5 minutes to send them the request.` };
     }
     // Invariant 264: the confirm answers with what changed against the read just before it ran, never the whole config.
-    const planId = this.plan(caller, t.name as AgentTool, () => this.onTheirWord(caller, t.name as AgentTool, checked, async (now = checked, saw) => {
+    const planId = this.plan(caller, t.name as AgentTool, began => this.onTheirWord(caller, t.name as AgentTool, checked, async (now = checked, saw) => {
       const was = t.before ? await readBefore().catch(() => null) : undefined;
+      began?.();
       const out = await this.d.rpc!.call(t.rpc, now, actor); saw?.(out); await this.note(caller, caller, t.name);
       return confirmedResult(t.name, was, seen(out));
     }));
@@ -529,7 +557,7 @@ export class AgentActions {
     const masked = t.hidden?.some(k => (checked as Record<string, unknown>)?.[k] !== undefined)
       ? { ...(checked as Record<string, unknown>), ...Object.fromEntries(t.hidden.filter(k => (checked as Record<string, unknown>)[k] !== undefined).map(k => [k, "(hidden)"])) } : checked;
     const shown = images ? { ...(masked as Record<string, unknown>), images: images.map(i => ({ name: i.name, mimeType: i.mimeType, bytes: base64Bytes(i.data) })) } : masked;
-    return { dryRun: true, planId, tool: t.name, change: shown, ...(images ? { images: imagesPlanLine(images.map(i => ({ name: i.name, bytes: base64Bytes(i.data) }))) } : {}), ...(before !== undefined ? { before: touchedBefore(before, given) } : {}),
+    return { dryRun: true, planId, tool: t.name, change: shown, ...(images ? { images: imagesPlanLine(images.map(i => ({ name: i.name, bytes: base64Bytes(i.data) }))) } : {}), ...(before !== undefined ? { before: carries ? before : touchedBefore(before, given) } : {}),
       next: `Only when the developer asked for this: call ${t.name} with confirm=true and planId=${planId} within 5 minutes.` };
   }
 
@@ -712,9 +740,10 @@ export class AgentActions {
       } catch (error) { return { pr: key, workspaceId: null, title: null, reviewers: [] as string[], source: args.reviewers ? "given" : "defaults", blockers: [error instanceof Error ? error.message : String(error)] }; }
     });
     const ready = rows.filter(r => !r.blockers.length);
-    const planId = ready.length ? this.plan(caller, "add_reviewers", async () => {
+    const planId = ready.length ? this.plan(caller, "add_reviewers", async began => {
       const results = [];
       for (const r of ready) {
+        began?.();
         try {
           const result = await this.d.prActions.requestReviewers(r.workspaceId!, r.pr, args.reviewers ? r.reviewers : undefined);
           await this.note(caller, findWorkspace(await this.d.store.snapshot(), r.workspaceId!).mainAgentId, "add_reviewers");
@@ -744,9 +773,10 @@ export class AgentActions {
       } catch (error) { return { pr: key, workspaceId: null, title: null, failed: [] as string[], target: null, blockers: [error instanceof Error ? error.message : String(error)] }; }
     }));
     const ready = rows.filter(r => !r.blockers.length);
-    const planId = ready.length ? this.plan(caller, "rerun_checks", async () => {
+    const planId = ready.length ? this.plan(caller, "rerun_checks", async began => {
       const results = [];
       for (const r of ready) {
+        began?.();
         const out = await rerunChecks.call(this.d.prActions, r.target!).catch((e: unknown) => ({ state: "failed" as const, result: e instanceof Error ? e.message : String(e) }));
         await this.note(caller, findWorkspace(await this.d.store.snapshot(), r.workspaceId!).mainAgentId, "rerun_checks");
         results.push({ pr: r.pr, ...out });
@@ -775,14 +805,20 @@ export class AgentActions {
       next: planId ? `Run only if the developer asked for it: call ${tool} with confirm=true and planId=${planId} within a minute.` : "Blocked. Resolve the blockers first." };
   }
 
-  private async sendRepairs(caller: string, args: { workspace: string; batchId?: string }) {
+  private async sendRepairs(caller: string, args: { workspace: string; batchId?: string; dry_run?: boolean }) {
     const w = findWorkspace(await this.d.store.snapshot(), args.workspace);
     const batchId = args.batchId ?? w.batches.find(b => b.state === "pending" && !recoveryBatch(b))?.id;
     if (!batchId) throw new Error("No repairs are waiting to send in this workspace.");
-    const after = await this.d.engine.sendPending(w.id, batchId);
-    await this.note(caller, w.mainAgentId, "send_repairs");
-    const b = after.batches.find(b => b.id === batchId);
-    return { workspaceId: w.id, batch: b ? { id: b.id, state: b.state, tasks: b.tasks.length, result: b.result } : null };
+    const send = async () => {
+      const after = await this.d.engine.sendPending(w.id, batchId);
+      await this.note(caller, w.mainAgentId, "send_repairs");
+      const b = after.batches.find(b => b.id === batchId);
+      return { workspaceId: w.id, batch: b ? { id: b.id, state: b.state, tasks: b.tasks.length, result: b.result } : null };
+    };
+    if (!args.dry_run) return send();
+    const batch = w.batches.find(b => b.id === batchId);
+    if (batch?.state !== "pending") throw new Error("Those repairs aren't waiting to be sent any more.");
+    return { dryRun: true, planId: this.plan(caller, "send_repairs", send), workspaceId: w.id, workspace: w.title, batchId, tasks: batch.tasks.map(t => ({ key: t.key, title: t.title, head: w.prs.find(p => p.key === t.target)?.snapshot?.head ?? null })), next: "Nothing was sent." };
   }
 
   private async control(caller: string, tool: AgentTool, input: Parameters<typeof controlWorkspace>[1]) {

@@ -82,6 +82,18 @@ test("a label is only put on where it is known whether it merges", async t => {
   assert.deepEqual(await add("docs", () => repository(["land-it"])), { ran: 1, asked: [], why: undefined });
   const away = await add("land-it", () => { throw new Error("GitHub didn't answer."); });
   assert.deepEqual([away.ran, away.asked], [0, []]); assert.match(away.why!, /couldn't read just now whether a label merges in acme\/app/);
+  // Nothing keeps people off main there, so no queue is found: a label that says it merges is held all the same.
+  const open = { ...repository([]), defaultBranchRef: { name: "main", rules: { nodes: [] } }, labels: { nodes: [{ name: "autoland", description: "Merges the pull request once its checks pass" }, { name: "docs", description: "" }] } };
+  assert.deepEqual(await add("autoland", () => open), { ran: 0, asked: ["merge"], why: undefined });
+  assert.deepEqual(await add("docs", () => open), { ran: 1, asked: [], why: undefined });
   const unsure = await add("docs", () => repository(["land-it", "reviewed"]));
   assert.deepEqual([unsure.ran, unsure.asked], [0, []]); assert.match(unsure.why!, /isn't sure which label/);
+});
+
+test("an old answer about a repository's labels isn't trusted when GitHub doesn't answer now", async t => {
+  const dir = await tempDir(t, "their-word-labels-"); let now = Date.UTC(2026, 10, 20), down = false;
+  const queues = trackPersistence(dir, new LabelQueues(dir, checkedApi({ graphql: async () => { if (down) throw new Error("GitHub didn't answer."); return { data: { repository: { defaultBranchRef: { name: "main", rules: { nodes: [] } }, labels: { nodes: [] }, landed: { nodes: [] }, open: { nodes: [] } } } }; } }) as never, () => now));
+  assert.deepEqual(await queues.mergeLabels("acme/app"), { merge: [], fast: [], unsure: false });
+  now += 3 * 86_400_000; down = true;
+  assert.equal(await queues.mergeLabels("acme/app"), null);
 });

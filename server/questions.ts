@@ -8,6 +8,7 @@ type NeedsYouLink = { label?: string; url?: string; path?: string; pr?: string; 
 import { DEVELOPER, actorBy, type Actor } from "../shared/actor";
 import { randomUUID } from "node:crypto";
 import { onePlanOneCard, keepOwnWords, onlyWhatItShowed, otherPlans, ownWords, pressPlans, recordedPlans, type Arrived, type FrozenPlan, type HeldPlan, type Shown } from "./held-plans";
+import type { CardAct, FrozenAct } from "./card-acts";
 import { ASSISTANT_KEY, blockedOnDeveloper, type Workspace } from "../shared/model";
 import { followUpObligations } from "../shared/follow-up";
 import { resolveTask } from "../shared/task-dup";
@@ -17,7 +18,8 @@ import { ASK_LINKS_MAX, askLinksFor, linksStillAsked, type AskLink } from "../sh
 import { checkedText } from "../shared/ask-text";
 import { reopenForQuestion } from "./obligations";
 import { deferralUntil } from "../shared/question-later";
-import { ARCHIVED_REASON, closeAsk, deferredNow, DISMISS_REASON, isArchivedAsk, reopenAsk, sameDecision, OTHER, QUESTION_ASK_TITLE_MAX, QUESTION_TITLE_MAX, questionTitle, TASK_DONE, currentQuestion, findTaskCover, pointedQuestions, taskCardsFor, turnQuestions, taskNeed, OTHER_LABEL, QUESTION_MODE_RULES, choiceError, findDismissedMatch, findNearMatch, findOpenMatch, isDismissed, isOpen, isOther, nextQuestionId, validChoice, type Question, type QuestionMode } from "../shared/questions";
+import { envelopeParts } from "../shared/queue";
+import { parseAnswerMessage, parseAnswersMessage, ARCHIVED_REASON, closeAsk, deferredNow, DISMISS_REASON, isArchivedAsk, reopenAsk, sameDecision, OTHER, QUESTION_ASK_TITLE_MAX, QUESTION_TITLE_MAX, questionTitle, TASK_DONE, currentQuestion, findTaskCover, pointedQuestions, taskCardsFor, turnQuestions, taskNeed, OTHER_LABEL, QUESTION_MODE_RULES, choiceError, findDismissedMatch, findNearMatch, findOpenMatch, isDismissed, isOpen, isOther, nextQuestionId, validChoice, type Question, type QuestionMode } from "../shared/questions";
 
 /** "other" and its label both mean Something else, so an agent recording "Something else" lands on the same answer. */
 const normalChoice = (choice: string) => [OTHER, OTHER_LABEL.toLowerCase()].includes(choice.trim().toLowerCase()) ? OTHER : choice.trim();
@@ -27,6 +29,7 @@ export type AskInput = {
   big?: string; background?: string; links?: { url?: string; path?: string; card?: string; label?: string }[]; pr?: string; task?: string;
   /** What the developer sends or pastes, whole (an-ask-carries-its-text). */ text?: string;
   /** a-press-runs-its-plan: the starts its options run, each with its option's letter (the Assistant's cards only). */ plans?: HeldPlan[];
+  /** a-press-runs-any-plan: what else its options do, the same way. */ acts?: CardAct[];
 };
 
 function resolvePr(w: Workspace, ref: string): string {
@@ -119,7 +122,7 @@ export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode
     // an-ask-carries-its-text: another text is a changed question, so every surface (Telegram and Slack too) gets it.
     if (match?.verdict === "same" && textChanged(match.question, given)) replace = corrected = match.question;
     // a-press-runs-its-plan: a card's plans are never edited, so other plans make another card and this one closes.
-    else if (match?.verdict === "same" && input.plans?.length && otherPlans(match.question, input.plans)) replace = match.question;
+    else if (match?.verdict === "same" && (input.plans?.length || input.acts?.length) && otherPlans(match.question, input.plans ?? [], input.acts)) replace = match.question;
     else if (match?.verdict === "same") {
       const open = match.question;
       const rule = QUESTION_MODE_RULES[open.mode].rule({ recommend: open.recommend, big: open.big });
@@ -147,14 +150,14 @@ export function askQuestion(w: Workspace, agentId: string, input: AskInput, mode
   const links = [...own, ...find(own).links].slice(0, 10);
   // Never what a start says of its plan (a-press-runs-its-plan): that is the worker's, of that one plan.
   const starting = (plans: readonly unknown[] | undefined, letter: string) => !!plans?.some(p => (p as HeldPlan).letter === letter);
-  if (corrected) for (const o of options) if (!o.consequence && !starting(input.plans, o.letter)) { const was = corrected.options.find(x => x.label === o.label); if (was?.consequence && !starting(corrected.plans, was.letter)) o.consequence = was.consequence; }
+  if (corrected) for (const o of options) if (!o.consequence && !starting([...input.plans ?? [], ...input.acts ?? []], o.letter)) { const was = corrected.options.find(x => x.label === o.label); if (was?.consequence && !starting([...corrected.plans ?? [], ...corrected.acts ?? []], was.letter)) o.consequence = was.consequence; }
   // What the worker wrote there was about the replaced card's plans (a-press-runs-its-plan).
   const background = input.background?.trim() || (corrected && !input.plans?.length && ownWords(corrected)) || null;
   const question: Question = {
     id: nextQuestionId(w.questions), title: questionTitle(input.title), question: input.question.trim(), options, recommend,
     big: input.big?.trim() || corrected?.big || null, background, links,
     prKey: input.pr ? resolvePr(w, input.pr) : corrected?.prKey ?? null, taskId, taskRevision: null,
-    askedBy: agentId, askedAt: new Date(now).toISOString(), mode, answer: null, closed: null, via: corrected?.via ?? opts.via ?? "ask", ...(text ? { text } : {}), ...(input.plans?.length ? { plans: input.plans } : {}),
+    askedBy: agentId, askedAt: new Date(now).toISOString(), mode, answer: null, closed: null, via: corrected?.via ?? opts.via ?? "ask", ...(text ? { text } : {}), ...(input.plans?.length ? { plans: input.plans } : {}), ...(input.acts?.length ? { acts: input.acts } : {}),
     // The developer put it off: a corrected text doesn't bring it back early.
     ...(corrected?.later ? { later: corrected.later } : {}),
   };
@@ -291,14 +294,14 @@ export function developerAnswer(w: Workspace, id: string, choice: string, words:
   }
   choice = normalChoice(choice);
   if (!validChoice(q, choice, words)) throw new Error(choiceError(q, choice));
-  if (opts.shown && actor.kind === "developer") onlyWhatItShowed(q, choice, opts.shown);
+  if (actor.kind === "developer" && action === "send") onlyWhatItShowed(q, choice, opts.shown);
   // An agent answering for the developer (answer_question) is recorded as that agent, never as the developer.
   q.answer = { choice, ...(words?.trim() ? { words: words.trim() } : {}), at, ...(actor.kind === "agent" ? { by: "agent" as const, agentId: actor.agentId, agentTitle: actor.title } : { by: "developer" as const }),
     delivery: { state: "sending", to: null, messageId: randomUUID(), at, reason: null } };
   // a-press-runs-its-plan: in the same write as the answer, so a press is never recorded without its start.
   // a-press-is-remembered: from here on, what is started on this answer is kept; one without it can't be remembered.
   if (w.id === ASSISTANT_KEY && actor.kind === "developer") q.used = [];
-  if (q.plans) pressPlans(w, q, actor, !words?.trim() && !opts.images);
+  if (q.plans || q.acts) pressPlans(w, q, actor, !words?.trim() && !opts.images);
   return q;
 }
 
@@ -435,7 +438,7 @@ export function coverNote(w: Workspace, taskId: string): string | null {
   return `Already asked as ${q.id}: the task shows as waiting on it and no second card was made. Its answer arrives as "Follow-up answer ${q.id} …". At the turn's end point at it with needs_you questions=["${q.id}"], don't restate it.${o.text && o.text !== q.text ? ` Your text isn't on it, so the developer doesn't see it: ask it again with ask_question, text="…" and replaces=["${q.id}"].` : ""}`;
 }
 
-type NeedsYouDecision = { question: string; options?: { label: string; consequence?: string; /** a-press-runs-its-plan (withPlans). */ plans?: FrozenPlan[] }[]; recommend?: number; background?: string };
+type NeedsYouDecision = { question: string; options?: { label: string; consequence?: string; /** a-press-runs-its-plan (withPlans). */ plans?: FrozenPlan[]; acts?: FrozenAct[] }[]; recommend?: number; background?: string };
 /** A stored question as a needs_you decision, so the brief shows it with its own id, options and recommendation. */
 export function decisionOf(q: Question): NeedsYouDecision {
   const recommend = q.recommend ? q.options.findIndex(o => o.letter === q.recommend) : -1;
@@ -445,14 +448,24 @@ export function decisionOf(q: Question): NeedsYouDecision {
 }
 
 /**
+ * a-new-card-is-in-the-chat: the cards the worker made that `heard`, the messages of this turn, tell the agent about,
+ * while they are open. Only the answer message of the card each one follows counts, and only when it names the new card.
+ */
+export function newCards(w: Workspace, agentId: string, heard: readonly string[]): Question[] {
+  const told = heard.flatMap(envelopeParts).map(text => ({ text, of: parseAnswersMessage(text)?.answers.map(a => a.id) ?? [parseAnswerMessage(text)?.id] }));
+  return w.questions.filter(q => q.follows && q.askedBy === agentId && isOpen(q) && told.some(t => t.of.includes(q.follows) && new RegExp(`\\b${q.id}\\b`).test(t.text)));
+}
+
+/**
  * invariant 905 (a-turn-s-questions-are-its-ask): the brief a turn makes when it ended without needs_you but asked
  * questions that are still open. Those questions are the turn's ask, recorded as needs_you questions=[...] would be:
  * kind decision, one decision per question, named by the question (foldedAsk). Only this agent's questions asked at or
  * after `since` (the turn's start) and at or before `until` (its end) count; an older open question already has its own
- * brief, and a later turn's is that turn's ask. Null when there are none.
+ * brief, and a later turn's is that turn's ask. A card the worker made (`follows`) is the ask of the turn that tells the
+ * agent about it instead (`newCards`). Null when there are none.
  */
-export function turnQuestionsRecord(w: Workspace, agentId: string, since: number, until: number, now: number, turnId: string | null): NeedsYouRecord | null {
-  const asked = turnQuestions(w.questions, agentId, since, until);
+export function turnQuestionsRecord(w: Workspace, agentId: string, since: number, until: number, now: number, turnId: string | null, heard: readonly string[] = []): NeedsYouRecord | null {
+  const asked = [...newCards(w, agentId, heard), ...turnQuestions(w.questions, agentId, since, until).filter(q => !q.follows)];
   if (!asked.length) return null;
   const questionIds = asked.map(q => q.id);
   const ask = foldedAsk(`Waiting on your answer to ${questionIds.join(", ")}`, questionIds, w.questions);
@@ -543,9 +556,10 @@ export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: 
     if (twice) { merged.push({ how: "twice", question: d.question, id: twice.id }); continue; }
     const options = (d.options ?? []).map((o, i) => ({ letter: String.fromCharCode(65 + i), label: o.label, ...(o.consequence ? { consequence: o.consequence } : {}) }));
     const plans = (d.options ?? []).flatMap((o, i) => (o.plans ?? []).map((p): HeldPlan => ({ ...p, letter: options[i]!.letter, state: "held" })));
+    const acts = (d.options ?? []).flatMap((o, i) => (o.acts ?? []).map((a): CardAct => ({ ...a, letter: options[i]!.letter, state: "held" })));
     // The call's context is this decision's background, on its own card (one-needs-you-item-per-ask): a question card
     // shows only its own fields, so what the developer needs to decide lives on the question itself.
-    const r = askQuestion(w, agentId, { title: clipText(d.question.replace(/\s+/g, " ").trim(), QUESTION_ASK_TITLE_MAX), question: d.question, options, ...(d.options?.length ? { recommend: String.fromCharCode(65 + d.recommend!) } : {}), ...((d.background ?? call.context)?.trim() ? { background: (d.background ?? call.context)!.trim() } : {}), ...(plans.length ? { plans } : {}),
+    const r = askQuestion(w, agentId, { title: clipText(d.question.replace(/\s+/g, " ").trim(), QUESTION_ASK_TITLE_MAX), question: d.question, options, ...(d.options?.length ? { recommend: String.fromCharCode(65 + d.recommend!) } : {}), ...((d.background ?? call.context)?.trim() ? { background: (d.background ?? call.context)!.trim() } : {}), ...(plans.length ? { plans } : {}), ...(acts.length ? { acts } : {}),
       // Its links too (ask-links-reach-the-card): the brief that holds them is drawn as this question's card.
       // `links: []` goes along as it is: the agent's word that there is nothing to link (an-ask-carries-what-it-points-at).
       ...(call.links ? { links: linked.links } : {}), ...(linked.pr ? { pr: linked.pr } : {}), ...(call.text ? { text: call.text } : {}) }, mode, now, { via: "needs_you", canShow: !opts.actionCard && opts.canShow !== false, taken: [...asked.map(x => x.id), ...[...own].flatMap(([x, ids]) => x === d ? [] : ids.filter(id => !own.get(d)!.includes(id)))] });
@@ -564,7 +578,7 @@ export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: 
     // Restated as an open question: that question's card is the one shown, so a link it lacks goes onto it.
     if (r.outcome === "duplicate" && linked.links.length) r.question.links = withLinks(r.question.links, linked.links);
     questionIds.push(r.question.id);
-    decisions.push(r.outcome === "asked" && !plans.length ? d : decisionOf(r.question));
+    decisions.push(r.outcome === "asked" && !plans.length && !acts.length ? d : decisionOf(r.question));
     if (r.outcome !== "duplicate") createdIds.push(r.question.id);
   }
   // Invariant 1153: the Assistant has no tasks, so its action ask is a Done card of its own (the card a blocked task's
@@ -609,7 +623,7 @@ export function needsYouQuestions(w: Workspace, agentId: string, call: { kind?: 
     const q = w.questions.find(q => q.id === id);
     if (q && !questionIds.includes(id) && q.via !== "ask") closeAsk(q, { at: now, reason: "Replaced by a newer needs_you call.", by: agentId });
   }
-  if ((call.decisions ?? []).some(d => d.options?.some(o => o.plans?.length))) onePlanOneCard(w, opts.arrived);
+  if ((call.decisions ?? []).some(d => d.options?.some(o => o.plans?.length || o.acts?.length))) onePlanOneCard(w, opts.arrived);
   // A near one this call just closed (the last call of a turn wins) is no second card.
   return { questionIds, createdIds, decisions, dismissed, pointed, merged: merged.filter(m => m.how !== "near" || w.questions.some(q => q.id === m.of && isOpen(q))) };
 }
