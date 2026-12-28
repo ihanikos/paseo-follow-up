@@ -3,7 +3,7 @@
  * is in it, and what became of each PR. The screen (client/review-session.tsx) draws it; the worker holds each review for
  * Undo and sends it (server/held-reviews.ts), and `heard` turns what it says into the queue's marks.
  */
-import { reviewMet, sortRows, type InboxPr, type Row, type SortKey, type Stack } from "./pr-inbox";
+import { prKey, reviewMet, sortRows, type InboxPr, type Row, type SortKey, type Stack } from "./pr-inbox";
 import type { HeldView } from "./pr-review";
 
 export type Verdict = "approve" | "request_changes" | "comment";
@@ -91,13 +91,23 @@ export function again(s: ReviewSession): ReviewSession {
   return { ...next, at: next.order.find(k => todo(next.marks[k])) ?? null };
 }
 
-/** What GitHub says now: a PR that came goes last, one that left is marked, one that is back is to do; nothing on screen moves. */
-export function synced(s: ReviewSession, live: readonly string[], why: (key: string) => string): ReviewSession {
+/** `order` with `more` in it, nothing there moved: one whose stack is there goes to its place in it, from the base up; any other goes last. */
+export function joined(order: readonly string[], more: readonly string[], stacks: Map<string, Stack>): string[] {
+  const out = [...order];
+  for (const k of more) {
+    const chain = stacks.get(k)?.prs.map(prKey) ?? [], i = chain.indexOf(k), there = (x: string) => out.includes(x);
+    const below = chain.slice(0, Math.max(i, 0)).reverse().find(there), above = chain.slice(i + 1).find(there);
+    out.splice(below ? out.indexOf(below) + 1 : above ? out.indexOf(above) : out.length, 0, k);
+  }
+  return out;
+}
+/** What GitHub says now: a PR that came goes to its place (`joined`), one that left is marked, one that is back is to do; nothing on screen moves. */
+export function synced(s: ReviewSession, live: readonly string[], why: (key: string) => string, stacks: Map<string, Stack> = new Map()): ReviewSession {
   const now = new Set(live); const marks = { ...s.marks }; let changed = false;
   for (const k of s.order) if (!now.has(k) && (!marks[k] || marks[k]!.kind === "skipped")) { marks[k] = { kind: "gone", why: why(k) }; changed = true; }
     else if (now.has(k) && marks[k]?.kind === "gone") { delete marks[k]; changed = true; }
   const more = live.filter(k => !s.order.includes(k));
-  return changed || more.length ? { ...s, marks, order: [...s.order, ...more] } : s;
+  return changed || more.length ? { ...s, marks, order: joined(s.order, more, stacks) } : s;
 }
 /** Reviewed, or gone from the list. Skipped isn't done. */
 export const doneCount = (s: ReviewSession) => s.order.filter(k => s.marks[k] && !["skipped", "failed", "maybe", "undoing", "unknown"].includes(s.marks[k]!.kind)).length;

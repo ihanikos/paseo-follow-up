@@ -82,6 +82,8 @@ async function shots({ shoot }) {
       await goTo(page, "One invoice");
       await key(page, "j"); await key(page, "a"); await ready(page); await key(page, "a"); await ready(page); await page.waitForTimeout(900);
     });
+    // A stack's line beside the row on screen, a hovered one and plain ones.
+    await add(`line-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Write exports"); await vis(page.getByRole("button", { name: /^Email a link/ })).hover(); await page.waitForTimeout(400); });
     // A conversation: at 2560 it stands beside the description, and the facts at the right edge.
     await add(`talk-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); await page.waitForTimeout(900); });
     await add(`older-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); await vis(page.getByText(/is an older version/)).waitFor({ timeout: 20_000 }); }, { ws: swap("in", '"undoById":true', '"undoXxId":true') });
@@ -122,7 +124,7 @@ async function shots({ shoot }) {
     // Code selected with the mouse, in a session and on the PR's own page: a Comment button at its end. Each step says when it isn't as it should be.
     for (const where of ["session", "page"]) await add(`select-${where}-${size}-${theme}`, vp, theme, async page => {
       if (where === "session") { await start(page, vp); await goTo(page, "One invoice"); }
-      else { await list(page, vp); await vis(page.getByText(/^One invoice total/)).click(); const words = vis(page.locator("[data-review-block]")); await words.waitFor({ timeout: 30_000 }); await page.waitForTimeout(1500);
+      else { await list(page, vp); await vis(page.getByText(/^Show all \d+$/)).click(); await vis(page.getByText(/^One invoice total/)).click(); const words = vis(page.locator("[data-review-block]")); await words.waitFor({ timeout: 30_000 }); await page.waitForTimeout(1500);
         // The description's own selection is the same button.
         const b = await words.boundingBox(); await page.mouse.move(b.x + 4, b.y + 10); await page.mouse.down(); await page.mouse.move(b.x + 170, b.y + 10, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(300); await page.screenshot({ path: join(out, `select-${where}-${size}-${theme}-0-description.png`) });
         console.log(`[select] ${where} ${size} description: ${await page.locator("[data-review-block]").first().locator("xpath=..").getByRole("button", { name: /^Comment/ }).filter({ visible: true }).count() ? "ok" : "NOT OK"}`);
@@ -196,6 +198,7 @@ async function shots({ shoot }) {
     await add(`phone-maybe-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await maybe(page, PHONE); });
     await add(`phone-maybe-over-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await maybe(page, PHONE, true); });
     await add(`phone-list-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Approve"); await tap(page, "Skip"); await tap(page, /\d+ of \d+ done$/); });
+    await add(`phone-line-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, /\d+ of \d+ done$/); await goTo(page, "Write exports"); await tap(page, /\d+ of \d+ done$/); });
     await add(`phone-writing-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Request changes"); await page.keyboard.type(words); });
   }
 

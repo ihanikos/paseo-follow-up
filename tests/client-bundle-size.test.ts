@@ -39,10 +39,11 @@ import { tempDir } from "./support/store-temp-dir";
  * their lines, their keys, the writing, words kept on disk (2,576 gzip, estimated at 1,000) and a tidying (-267) 2,671,956 / 858,281,
  * gzip set to 858,500, raw by the same factor; the same day, only for what the review of that train found (words typed while a save
  * runs, comments on deleted lines when the pull request's base changes) 2,673,113 / 858,687, gzip set to 858,800, raw by the same factor;
- * the same day, for the author's picture in a review session (#1512, 858,792 with it) and commenting on code selected with the mouse (754 gzip,
- * its button shared with the description's), both together 2,674,982 / 859,546, gzip set to 859,600, raw by the same factor.
+ * the same day, for a review session's stack line and stacks that stay in one place (#1514), on top of its author pictures (#1512) 2,673,698 / 858,929,
+ * gzip set to 859,000; and for commenting on code selected with the mouse (#1513, 699 gzip, its button shared with the description's), all three
+ * 2,675,367 / 859,628, gzip set to 859,700, raw by the same factor.
  */
-export const CLIENT_BUDGET = { raw: 2_689_700, gzip: 859_600 };
+export const CLIENT_BUDGET = { raw: 2_690_000, gzip: 859_700 };
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const shipped: string = await buildClientEntry();
