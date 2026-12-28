@@ -8,13 +8,15 @@ import { isOpen, type Question } from "../shared/questions";
 import { ASSISTANT_KEY } from "../shared/model";
 import { newCards, recordAnswer, undoDismiss, dismissQuestion } from "../server/questions";
 import { startLines, startsOf, startUnder, withoutPlans } from "../server/held-plans";
-import { actsOf, wholeInChat, type CardTool } from "../server/card-acts";
+import { actsOf, ON_A_CARD, wholeInChat, type CardTool } from "../server/card-acts";
 import { chipActs, rowChips } from "../shared/row-chips";
 import { ChannelDecisions, type DecisionText } from "../server/telegram-decisions";
 import { botText } from "../server/telegram-text";
 import { slackText } from "../server/slack-text";
-import { heldFixture, NOW } from "./support/held-plans";
+import { ALL_READERS, applyCompassChange, type CompassChange, type CompassSource } from "../shared/compass";
+import { Overseer } from "../server/overseer";
 import { until } from "./support/until";
+import { heldFixture, NOW } from "./support/held-plans";
 import { fileTempDir } from "./support/store-temp-dir";
 
 // a-press-runs-any-plan: one press on the Assistant's card does what it says, once, and says what became of it. Invented data only.
@@ -295,7 +297,8 @@ test("a question that changed under the card isn't answered", async t => {
 
 test("a question that asks to merge, post, close or archive isn't answered from a card", async t => {
   const f = await heldFixture(t);
-  for (const words of ["Checks are green. Should I merge #12 now?", "Ready for merging?", "Can I post it on the pull request?", "Is it fine to close the old issue?", "Archive this workspace?", "Shall I turn on auto-merge?", "Do you approve #12?", "OK to land it?"]) {
+  for (const words of ["Checks are green. Should I merge #12 now?", "Ready for merging?", "Can I post it on the pull request?", "Is it fine to close the old issue?", "Archive this workspace?", "Shall I turn on auto-merge?", "Do you approve #12?", "OK to land it?",
+    "Should I ship it?", "OK to push to main?", "Put it in the queue?", "Squash and rebase onto main?", "Fine to push this\nto `main`?"]) {
     asks(f, words);
     await assert.rejects(answerCard(f), /asks to merge, post, close or archive.*Tell them in words.*Nothing was asked/, words);
   }
@@ -305,7 +308,7 @@ test("a question that asks to merge, post, close or archive isn't answered from 
   await assert.rejects(answerCard(f), /on its own card there/, "in an option");
   asks(f, "What next?");
   await assert.rejects(answerCard(f, "other", "Merge it once it's green."), /on its own card there/, "in the answer");
-  asks(f, "Which banner goes on the landing page, wide or tall?"); await answerCard(f);
+  for (const words of ["Which banner goes on the landing page, wide or tall?", "Push the banner to the right?", "Is the main colour green?"]) { asks(f, words); await answerCard(f); }
   const q = asks(f, "Should the banner stay?"), id = await f.card("The banner?", [{ label: "Yes", approves: [planned(f, "answer_question", { workspaceId: "w1", questionId: "Q3", choice: "A" })] }, SKIP]);
   q.question = "Should I merge #12?";
   await pressWhole(f, id); await f.settle();
@@ -320,6 +323,22 @@ test("an answer that may have been recorded is looked up", async t => {
   const other = asks(f, "And the footer?"); f.tools.run.answer_question = () => { other.answer = { choice: "B", by: "developer" }; throw new Error("Q3 is already answered."); };
   await pressWhole(f, await answerCard(f)); await f.settle();
   assert.match(f.told().at(-1)!, /Not done: .*answered meanwhile/);
+});
+
+test("a new Compass source that was saved before the answer got lost is there, and isn't added twice", async t => {
+  const f = await heldFixture(t), base = { instructions: "", glossary: [], expiry: {}, routing: {} }, sources: CompassSource[] = [];
+  const given = { label: "Harbor board", who: { kind: "anyone" }, places: [{ kind: "conversation", sub: "channel", id: "C1", name: "harbor" }], roles: ["plan", "priorities"], instructions: "Only the newest.  \n" } as unknown as CompassChange["source"];
+  f.tools.dry.set_compass = a => ({ change: a, before: { settings: { ...base, sources: structuredClone(sources) }, plan: null, brief: { queue: null } } });
+  f.tools.run.set_compass = a => { const r = applyCompassChange({ ...base, sources } as never, a as CompassChange, { now: NOW, newId: () => `s-new${sources.length}`, by: "developer", readers: ALL_READERS }); assert.ok(r.ok, JSON.stringify(r)); sources.splice(0, sources.length, ...r.settings.sources); throw new Error("socket closed"); };
+  const add = () => f.card("Add the harbor board?", [{ label: "Yes", approves: [planned(f, "set_compass", { source: given })] }, SKIP]);
+  await f.press(await add()); await f.settle();
+  assert.equal(sources.length, 1);
+  assert.match(f.told().at(-1)!, /What this press did: done:/); assert.doesNotMatch(f.told().at(-1)!, /Not done/); assert.equal(f.asked.length, 0, "never offered again");
+  await assert.rejects(add(), /A source just like "Harbor board" is in Compass already/);
+  // One that didn't get there can still be pressed again.
+  sources.length = 0; f.tools.run.set_compass = () => { throw new Error("socket closed"); };
+  await f.press(await add()); await f.settle();
+  assert.match(JSON.stringify(f.asked.at(-1)!.options), /Harbor board/);
 });
 
 // ---------- the whole message ----------
@@ -348,6 +367,26 @@ test("a changed message or a card that changed since isn't sent", async t => {
   f.tools.dry.send_to_agent = a => ({ agentId: a.agentId, to: "Menu (Menu agent)", text: a.text });
   await f.press(id, "A", undefined, undefined, [], { starts: startsOf(await f.question(id), "A"), whole: true }); await f.settle();
   assert.equal(f.tools.ran.length, 1, "the agent's name may change; the agent is the same");
+});
+
+test("words with a press reach the Assistant from a place that doesn't show the whole message, and nothing goes by itself", async t => {
+  const f = await heldFixture(t); messages(f);
+  // An app from before messages went on cards: it says what it showed of the option, not that it was all of it.
+  const id = await sendCard(f, "Please fix the login page."), starts = startsOf(await f.question(id), "A");
+  await f.press(id, "A", "Wait for the footer first.", undefined, [], { starts }); await f.settle();
+  assert.equal(f.tools.ran.length, 0);
+  assert.match(f.told().at(-1)!, /Wait for the footer first\./);
+  assert.match(f.told().at(-1)!, /didn't see the whole message.*put it on a card again/, "it isn't sent on a yes to something they didn't read");
+  await assert.rejects(f.press(await sendCard(f, "Please fix the footer."), "A", undefined, undefined, [], { starts: "do:00000000" }), /changed since you saw it/);
+  const whole = await sendCard(f, "Please fix the menu."); await f.press(whole, "A", "Today, please.", undefined, [], { starts: startsOf(await f.question(whole), "A"), whole: true }); await f.settle();
+  assert.match(f.told().at(-1)!, /If it still stands, do it yourself now with send_to_agent/);
+});
+
+test("an agent that can't answer back is said with what the press did", async t => {
+  const f = await heldFixture(t); messages(f);
+  f.tools.run.send_to_agent = () => ({ sent: true, answersBack: false, why: "Its host is too old." });
+  await pressWhole(f, await sendCard(f, "Which banner stays?")); await f.settle();
+  assert.match(f.told().at(-1)!, /done: sending the message to Login page.*That agent can't answer with context_reply, so its answer stays in its chat: say so\./);
 });
 
 test("the same message sent in chat closes its card", async t => {
@@ -441,4 +480,33 @@ test("Home's quick buttons open the card for a message, and for anything with mo
   const send = await chips(await sendCard(f, "Please fix the login page."));
   assert.equal(chipActs({ chip: send[0]!, whole: true }), false);
   assert.equal(chipActs({ chip: (await chips(await reviewCard(f)))[0]!, whole: true }), false, "the pull requests stand under it");
+});
+
+test("a message whose press was given up on is never queued, whatever it was waiting for", async () => {
+  const withdrawn: string[] = [];
+  const send = async (givenUp: boolean, question?: true) => {
+    let go: (() => void) | undefined, over = false; const queued: string[] = [], agent = { id: "a-9", title: "Login page", status: "idle", workspaceId: "w1" };
+    const overseer = Object.assign(Object.create(Overseer.prototype) as object, { known: async () => ({ agentId: "assistant" }), d: { relay: async () => ({ id: "q-1" }), withdraw: async (id: string) => { withdrawn.push(id); }, inbox: { list: async () => ({ rows: [] }), noteDelivery: () => new Promise<void>(r => { go = r; }) }, enqueue: (_: string, text: string) => queued.push(text), workspaces: async () => [] } }) as unknown as Overseer;
+    const sent = overseer.sendPressed({ agents: { ref: () => ({ refresh: async () => ({ agent }) }) } } as never, { agentId: "a-9", text: "Fix the login page.", ...(question ? { question } : {}) }, () => { if (over) throw new Error("given up"); }).then(() => "sent", (e: Error) => e.message);
+    await until(() => !!go, "the delivery being noted"); over = givenUp; go!();
+    return [await sent, queued.length];
+  };
+  assert.deepEqual(await send(true), ["given up", 0]);
+  assert.deepEqual(await send(false), ["sent", 1]);
+  // A question it asked is taken back with it: nobody was asked, so nothing waits for the answer.
+  assert.deepEqual([await send(true, true), withdrawn], [["given up", 0], ["q-1"]]);
+  assert.deepEqual([await send(false, true), withdrawn.length], [["sent", 1], 1]);
+});
+
+test("a message for an agent on another host is only queued: its card stays, and a question says the answer doesn't come back", async () => {
+  const told: unknown[] = [], paseo = { agents: { ref: () => ({ refresh: async () => null }) } }, message = { agentId: "a-9", text: "Is the login page fixed?" };
+  const overseer = Object.assign(Object.create(Overseer.prototype) as object, { onSent: (...a: unknown[]) => { told.push(a); }, d: { fleet: { hostOfAgent: () => ({ label: "laptop", rows: [] }), queue: async () => undefined } } }) as unknown as { send(p: unknown, s: unknown, a: unknown, pressed?: unknown): Promise<{ answersBack?: false; next: string }> };
+  const press = { origin: null, began: () => undefined }, send = (more: object, pressed?: object) => overseer.send(paseo, { agentId: "assistant" }, { ...message, ...more }, pressed);
+  // It can still expire or be refused there, and then the card is what is left of it.
+  assert.equal((await send({})).answersBack, undefined); assert.equal((await send({}, press)).answersBack, undefined);
+  assert.deepEqual(told, []);
+  for (const asked of [await send({ question: true }), await send({ question: true }, press), await send({}, { ...press, origin: { channel: "slack" } })]) {
+    assert.equal(asked.answersBack, false); assert.match(asked.next, /its answer stays in its chat/);
+    assert.match(ON_A_CARD.send_to_agent!.tells!(asked)!, /its answer stays in its chat/);
+  }
 });

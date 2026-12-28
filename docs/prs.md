@@ -662,7 +662,7 @@ the reply, for an approved PR GitHub blocks without saying why. `detectQueue` an
 - **`label`** when nothing is left to guess: the app that owns main is known (the only one its rule lets push, or the bot
   that merged the newest PRs), it keeps one check on what it landed, it landed at least `SURE_STACKS` (5) stacks, and
   exactly one label, put on by people, covers every one of them, on the PR or on one above it in its stack. Its name or
-  description must say it merges (`saysMerges`): one that is only always there ("reviewed") makes the answer `other`, with
+  description must say it merges (`saysMerges`, read by `saysMerging` in `server/their-word.ts`, as a question's words are): one that is only always there ("reviewed") makes the answer `other`, with
   that label first in the list.
 - **`other`** when an app owns main but the label isn't certain, which is what a repository that just switched reads as. The
   row says "Merges another way here" with **Set merge queue…**, and Settings lists the likely labels by what GitHub says of

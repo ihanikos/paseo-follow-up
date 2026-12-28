@@ -211,17 +211,17 @@ export class PrActions {
     void work.finally(() => this.running.delete(work)).catch(() => undefined);
     return work;
   }
-  /** The Add reviewers button: the saved list, else who was last asked on the repository (invariant 395). An agent may name logins instead (agent parity). */
-  requestReviewers(workspaceId: string, key: string, logins?: string[]) {
-    const requestKey = JSON.stringify([workspaceId, key, logins ?? null]);
+  /** The Add reviewers button: the saved list, else who was last asked on the repository (invariant 395). An agent may name logins instead (agent parity). `defaults`: the list as a plan showed it, asked even when the saved one changed since. */
+  requestReviewers(workspaceId: string, key: string, logins?: string[], defaults?: string[]) {
+    const requestKey = JSON.stringify([workspaceId, key, logins ?? null, defaults ?? null]);
     const pending = this.reviewerRequests.get(requestKey);
     if (pending) return pending;
-    const work = this.executeReviewers(workspaceId, key, logins);
+    const work = this.executeReviewers(workspaceId, key, logins, defaults);
     this.reviewerRequests.set(requestKey, work); this.running.add(work);
     void work.finally(() => { this.reviewerRequests.delete(requestKey); this.running.delete(work); }).catch(() => undefined);
     return work;
   }
-  private async executeReviewers(workspaceId: string, key: string, logins?: string[]) {
+  private async executeReviewers(workspaceId: string, key: string, logins?: string[], defaults?: string[]) {
     await this.needGithub("Adding reviewers", true, repoOfKey(key));
     const w = await this.fresh(workspaceId);
     const pr = w.prs.find(p => p.key === key);
@@ -229,8 +229,8 @@ export class PrActions {
     if (realPrError(pr.error) || !pr.snapshot?.complete || !pr.snapshot.reviewers?.complete) throw new Error("Reviewer status is unavailable. Refresh before requesting reviews.");
     if (pr.snapshot.state !== "OPEN" || pr.snapshot.draft) throw new Error("Request reviews on an open PR that is ready for review.");
     // Explicit logins (the picker, or an agent) keep the saved display names where there are any.
-    const saved = this.reviewersFor(pr.repo);
-    const chosen: ReviewerEntry[] = logins?.length ? logins.map(login => saved.find(r => sameLogin(r.login, login)) ?? { login, name: null }) : saved;
+    const saved = this.reviewersFor(pr.repo), named = logins?.length ? logins : defaults;
+    const chosen: ReviewerEntry[] = named?.length ? named.map(login => saved.find(r => sameLogin(r.login, login)) ?? { login, name: null }) : saved;
     if (!chosen.length) throw new Error(`No reviewers set for ${pr.repo}. Pick who to ask, or set them in Settings → Pull requests → Reviewers.`);
     if (!this.github.requestReviewers) throw new Error("Requesting reviewers isn't available here.");
     // The default list keeps today's rule (a PR with reviewers is left alone); a pick asks only those not already asked,
