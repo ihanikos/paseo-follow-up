@@ -1,4 +1,4 @@
-import { createContext, createElement, memo, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { createContext, createElement, Fragment, memo, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { Platform, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollView as NativeScrollView } from "react-native";
 import { Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,8 +16,9 @@ import { prLinesRpc, prPatchRpc, prViewedRpc } from "../shared/contracts";
 import { changeNoun } from "../shared/forge";
 import type { PrSubject } from "../shared/pr-subject";
 import type { TreeRow } from "../shared/file-tree";
-import { fileName, gutterDigits, hangingIndent, patchLines, PATCHES_PER_READ, type PatchLine, type PrFile, type PrPatch } from "../shared/pr-inbox";
+import { fileName, gutterDigits, hangingIndent, patchLines, PATCHES_PER_READ, type PatchLine, type PrFile, type PrPatch, type ReviewThread } from "../shared/pr-inbox";
 import { ALL_PATCH_LINES, CHUNK_ROWS, chunkHeights, diffRows, GAP_H, guessedHeight, inBand, LINE_H, openMore, type DiffLayout, type DiffRow } from "../shared/diff-rows";
+import { hangThreads, threadHeight, type Hung } from "../shared/line-threads";
 
 /**
  * Files' All view (invariant `all-files-read-in-one-scroll`): every file's diff under the last one, as Graphite's Files
@@ -75,12 +76,19 @@ function scrollerOf(el: Dom): Dom {
 export const patchAllKey = (s: { key: string; headSha?: string | null }, path: string) => ["follow-up", "pr-patch-all", s.key, s.headSha, path] as const;
 
 type Drawn = { patch: PrPatch; layout: DiffLayout; /** A new or deleted file: one side, one number. */ sole: boolean; /** How far its lines' tint runs (px): to its longest line, at least half way. */ tint: number; cols: number; lineH: number; /** The code's font size. */ size: number; width: number; digits: number; open: OpenLines; lines: PatchLine[]; rows: DiffRow[]; heights: number[]; gutter: number; cut: number };
+/** A file's threads (invariant `threads-stand-on-their-line`): by the chunk and row they stand under, and those at its top, as tall as they last measured. */
+type Talk = { d: Drawn | null; list: readonly ReviewThread[]; chunks: Map<number, Map<number, Hung>>; about: Map<number, number>; top: readonly ReviewThread[]; topH: number };
+/** Draws a thread that stands in the code: `hidden` when its line isn't shown, `top` at the head of its file. */
+export type DrawThread = (t: ReviewThread, at: "line" | "hidden" | "top") => ReactNode;
+const ThreadContext = createContext<DrawThread>(() => null);
+const NONE: readonly ReviewThread[] = [];
 type OpenLines = (from: number, to: number) => Promise<void>;
 const sum = (a: readonly number[], from = 0, to = a.length) => { let n = 0; for (let i = from; i < to; i++) n += a[i]!; return n; };
 
-export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, closed, onFolder, more }: {
+export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, closed, onFolder, more, threads = NONE, thread = () => null }: {
   ctx: DetailCtx; s: PrSubject; /** In the tree's order, filtered. */ files: readonly PrFile[]; tree: readonly TreeRow[]; filter: ReactNode;
   layout: DiffLayout; width: number; closed: ReadonlySet<string>; onFolder: (path: string) => void; more?: ReactNode;
+  /** The PR's threads on its code, and how one draws. */ threads?: readonly ReviewThread[]; thread?: DrawThread;
 }) {
   const { theme, compact } = ctx; const c = theme.colors;
   const room = useContext(FilesRoomContext);
@@ -151,6 +159,29 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
     drawn.current.set(f.path, next);
     return next;
   };
+  const byFile = useMemo(() => { const m = new Map<string, ReviewThread[]>(); for (const t of threads) m.set(t.path, [...m.get(t.path) ?? [], t]); return m; }, [threads]);
+  const talks = useRef(new Map<string, Talk>());
+  /** Where a file's threads stand. Its chunks' heights take in about how tall they are, until a chunk says so itself. */
+  const talkOf = (f: PrFile, d: Drawn | null): Talk | null => {
+    const list = byFile.get(f.path) ?? NONE, was = talks.current.get(f.path);
+    if (!list.length && !was || !d && !patchOf(f.path) && !failed.current.has(f.path)) return null;
+    if (was && was.d === d && was.list.length === list.length && list.every((t, i) => t === was.list[i])) return was;
+    const { at, top } = hangThreads(d?.rows ?? [], d?.lines ?? [], list), next: Talk = { d, list, chunks: new Map(), about: new Map(), top, topH: 0 };
+    const tall = (ts: readonly ReviewThread[], w: number) => ts.length ? 16 + ts.reduce((n, t) => n + threadHeight(t, w) + 8, 0) : 0;
+    next.topH = was && top.length && top.map(t => t.id).join() === was.top.map(t => t.id).join() ? was.topH : tall(top, diffW); // the box says its height only when that changes
+    if (d) {
+      for (const [row, h] of at) {
+        const k = Math.floor(row / CHUNK_ROWS), w = d.layout === "split" ? diffW / 2 : diffW;
+        let m = next.chunks.get(k); if (!m) next.chunks.set(k, m = new Map());
+        m.set(row, h);
+        next.about.set(k, (next.about.get(k) ?? 0) + (d.layout === "split" ? Math.max(tall(h.old, w), tall(h.new, w)) : tall([...h.old, ...h.new], w)));
+      }
+      if (was?.d === d) for (const [k, h] of was.about) d.heights[k]! -= h;
+      for (const [k, h] of next.about) d.heights[k] = Math.max(0, d.heights[k]! + h);
+    }
+    talks.current.set(f.path, next);
+    return next;
+  };
   const bodyOf = (f: PrFile, d: Drawn | null) => shut(f) ? 0 : d ? sum(d.heights) + (d.cut ? 36 : 0) : patchOf(f.path) || failed.current.has(f.path) ? 44 : guessedHeight(f.additions, f.deletions, sides) * lineH / LINE_H;
 
   /** Where every file stands and what of it is near the screen. */
@@ -158,12 +189,12 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
     const { from, to } = band.current;
     let top = 0; let at: string | null = files[0]?.path ?? null;
     const out = files.map(f => {
-      const d = plan(f), body = bodyOf(f, d), mine = top;
-      const near = mine < to + DRAW_AHEAD && mine + HEAD_H + body > from - DRAW_AHEAD;
-      const [a, b] = d && near && body ? inBand(d.heights, mine + HEAD_H, from - DRAW_AHEAD, to + DRAW_AHEAD) : [0, 0];
+      const d = plan(f), talk = talkOf(f, d), body = bodyOf(f, d), mine = top, lead = HEAD_H + (shut(f) ? 0 : talk?.topH ?? 0);
+      const near = mine < to + DRAW_AHEAD && mine + lead + body > from - DRAW_AHEAD;
+      const [a, b] = d && near && body ? inBand(d.heights, mine + lead, from - DRAW_AHEAD, to + DRAW_AHEAD) : [0, 0];
       if (mine <= from + room.held + FILE_GAP) at = f.path; // the gap forgives fractions of a pixel that add up over a long diff
-      top += HEAD_H + body + 2 + FILE_GAP;
-      return { f, d, body, near, a, b, wanted: mine < to + READ_AHEAD && top > from - READ_AHEAD };
+      top += lead + body + 2 + FILE_GAP;
+      return { f, d, talk, tall: lead + body + 2, body, near, a, b, wanted: mine < to + READ_AHEAD && top > from - READ_AHEAD };
     });
     return { out, at };
   };
@@ -270,16 +301,17 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
   const [retry] = useState(() => () => actions.current.retry());
   const [boxRef] = useState(() => (path: string, v: View | null) => { if (v) boxes.current.set(path, v); else boxes.current.delete(path); });
 
-  const diffs = <View ref={root} testID="follow-up-pr-files-all" style={{ flex: 1, minWidth: 0 }}>
-    {placed.out.map(({ f, d, body, near, a, b }) => <FileDiff key={f.path} ctx={ctx} file={f} drawn={d} body={body} near={near} from={a} to={b} folded={shut(f)} viewed={viewedOf(f, marks)} held={room.held}
+  const talkers = useMemo(() => new Map([...byFile].map(([p, ts]) => [p, ts.filter(t => !t.resolved).length])), [byFile]);
+  const diffs = <ThreadContext.Provider value={thread}><View ref={root} testID="follow-up-pr-files-all" style={{ flex: 1, minWidth: 0 }}>
+    {placed.out.map(({ f, d, talk, tall, body, near, a, b }) => <FileDiff key={f.path} ctx={ctx} file={f} drawn={d} talk={talk} tall={near ? 0 : tall} body={body} near={near} from={a} to={b} folded={shut(f)} viewed={viewedOf(f, marks)} held={room.held}
       why={d ? null : patchOf(f.path)?.why ?? null} error={failed.current.get(f.path) ?? null} url={s.url} site={changeNoun([s.repo]).site} onFold={fold} onView={view} onRetry={retry} boxRef={boxRef} />)}
     {more}
-  </View>;
+  </View></ThreadContext.Provider>;
   if (!beside) return <View style={{ gap: 8, ...STILL }}>{filter}{diffs}</View>;
   return <View style={{ flexDirection: "row", gap: TREE_GAP, alignItems: "flex-start", ...STILL }}>
     <View style={{ width: TREE_W, gap: 8, ...(WEB ? { position: "sticky", top: room.held + 8, maxHeight: Math.max(240, screen - room.held - 16) } as object : {}) }}>
       {filter}
-      <PinnedTree ctx={ctx} rows={tree} marks={marks} closed={closed} current={current ?? placed.at} onFolder={onFolder} onFile={jump} />
+      <PinnedTree ctx={ctx} rows={tree} marks={marks} talkers={talkers} closed={closed} current={current ?? placed.at} onFolder={onFolder} onFile={jump} />
     </View>
     {diffs}
   </View>;
@@ -289,7 +321,7 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
 const hangCap = (cols: number) => Math.min(40, Math.floor(cols / 3));
 
 /** The tree beside the diffs: calm rows, the file in view marked and kept in sight, a scroll of its own. */
-const PinnedTree = memo(function PinnedTree({ ctx, rows, marks, closed, current, onFolder, onFile }: { ctx: DetailCtx; rows: readonly TreeRow[]; marks?: Marks; closed: ReadonlySet<string>; current: string | null; onFolder: (p: string) => void; onFile: (p: string) => void }) {
+const PinnedTree = memo(function PinnedTree({ ctx, rows, marks, talkers, closed, current, onFolder, onFile }: { ctx: DetailCtx; rows: readonly TreeRow[]; marks?: Marks; talkers: ReadonlyMap<string, number>; closed: ReadonlySet<string>; current: string | null; onFolder: (p: string) => void; onFile: (p: string) => void }) {
   const list = useRef<NativeScrollView>(null); const seen = useRef({ y: 0, h: 0 });
   const index = rows.findIndex(r => r.kind === "file" && r.path === current);
   useEffect(() => {
@@ -297,17 +329,18 @@ const PinnedTree = memo(function PinnedTree({ ctx, rows, marks, closed, current,
     if (index >= 0 && h && (top < y || top + TREE_ROW > y + h)) list.current?.scrollTo({ y: Math.max(0, top - h / 2), animated: false });
   }, [index]);
   return <ScrollView ref={list as never} testID="follow-up-pr-files-pinned" style={[STABLE_GUTTER, { flexShrink: 1 }]} scrollEventThrottle={32} onLayout={(e: LayoutChangeEvent) => { seen.current.h = e.nativeEvent.layout.height; }} onScroll={(e: NativeSyntheticEvent<NativeScrollEvent>) => { seen.current.y = e.nativeEvent.contentOffset.y; }}>
-    {rows.map(r => <TreeLine key={`${r.kind}:${r.path}`} ctx={ctx} r={r} open={!closed.has(r.path)} on={r.kind === "file" && r.path === current} seen={r.kind === "file" && viewedOf(r.file, marks) === true} onFolder={onFolder} onFile={onFile} />)}
+    {rows.map(r => <TreeLine key={`${r.kind}:${r.path}`} ctx={ctx} r={r} open={!closed.has(r.path)} on={r.kind === "file" && r.path === current} seen={r.kind === "file" && viewedOf(r.file, marks) === true} talk={r.kind === "file" && talkers.get(r.path) || 0} onFolder={onFolder} onFile={onFile} />)}
   </ScrollView>;
 });
 /** One row, drawn again only when it changes: a tick or a scroll into the next file never redraws the whole tree. */
-const TreeLine = memo(function TreeLine({ ctx, r, open, on, seen, onFolder, onFile }: { ctx: DetailCtx; r: TreeRow; open: boolean; on: boolean; seen: boolean; onFolder: (p: string) => void; onFile: (p: string) => void }) {
+const TreeLine = memo(function TreeLine({ ctx, r, open, on, seen, talk, onFolder, onFile }: { ctx: DetailCtx; r: TreeRow; open: boolean; on: boolean; seen: boolean; /** Its open threads. */ talk: number; onFolder: (p: string) => void; onFile: (p: string) => void }) {
   const c = ctx.theme.colors, folder = r.kind === "folder"; const tr = useText();
-  return <Pressable accessibilityRole="button" accessibilityLabel={tr(folder ? "prs.files.folder" : "prs.files.goTo", { path: r.path }) + (seen ? `, ${tr("prs.files.viewed")}` : "")} {...(folder ? { "aria-expanded": open } : { "aria-current": on ? "true" : undefined })} onPress={() => folder ? onFolder(r.path) : onFile(r.path)}
+  return <Pressable accessibilityRole="button" accessibilityLabel={tr(folder ? "prs.files.folder" : "prs.files.goTo", { path: r.path }) + (seen ? `, ${tr("prs.files.viewed")}` : "") + (talk ? `, ${tr("prs.files.openThreads", { count: talk })}` : "")} {...(folder ? { "aria-expanded": open } : { "aria-current": on ? "true" : undefined })} onPress={() => folder ? onFolder(r.path) : onFile(r.path)}
     style={state => ({ ...focusRing((state as { focused?: boolean }).focused, c, true), flexDirection: "row", alignItems: "center", gap: 6, height: TREE_ROW, opacity: seen ? 0.55 : 1, paddingLeft: 8 + r.depth * 12, paddingRight: 8, borderRadius: 6,
       backgroundColor: on ? withAlpha(c.foreground, isLight(c) ? 0.08 : 0.12) : (state as { hovered?: boolean }).hovered ? withAlpha(c.foreground, 0.05) : "transparent" })}>
     <Icon name={(folder ? open ? "FolderOpen" : "Folder" : CHANGE_ICON[r.file.change]) as never} size={13} color={folder ? c.foregroundMuted : changeTone(r.file, c)} />
     <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: folder ? c.foregroundMuted : c.foreground, fontWeight: on ? "600" : "400" }}>{r.label}</Text>
+    {talk > 0 && <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}><Icon name="MessageSquare" size={11} color={c.foregroundMuted} /><Text style={{ fontSize: 12, fontVariant: ["tabular-nums"], color: c.foregroundMuted }}>{`${talk}`}</Text></View>}
     {!folder && <ChangeCounts c={c} f={r.file} />}
   </Pressable>;
 });
@@ -318,14 +351,14 @@ const viewedOf = (f: PrFile, marks?: Marks) => marks?.[f.path] ?? f.viewed;
 /** Before a path in the folded list: opened by hand though viewed. */
 const OPEN = "open:";
 
-type FileDiffProps = { ctx: DetailCtx; file: PrFile; drawn: Drawn | null; body: number; near: boolean; from: number; to: number; folded: boolean; viewed: PrFile["viewed"]; held: number; why: string | null; error: string | null; url: string; site: string;
+type FileDiffProps = { ctx: DetailCtx; file: PrFile; drawn: Drawn | null; talk: Talk | null; /** The whole box's height while it isn't drawn. */ tall: number; body: number; near: boolean; from: number; to: number; folded: boolean; viewed: PrFile["viewed"]; held: number; why: string | null; error: string | null; url: string; site: string;
   onFold: (f: PrFile) => void; onView: (f: PrFile) => void; onRetry: () => void; boxRef: (path: string, v: View | null) => void };
 /** One file: its header, held at the top while its diff scrolls, and the chunks near the screen between two boxes. */
-const FileDiff = memo(function FileDiff({ ctx, file: f, drawn: d, body, near, from, to, folded, viewed, held, why, error, url, site, onFold, onView, onRetry, boxRef }: FileDiffProps) {
+const FileDiff = memo(function FileDiff({ ctx, file: f, drawn: d, talk, tall, body, near, from, to, folded, viewed, held, why, error, url, site, onFold, onView, onRetry, boxRef }: FileDiffProps) {
   const { theme, compact } = ctx; const c = theme.colors; const tr = useText();
   const { dir, name } = fileName(f.path);
   const ref = useMemo(() => (v: View | null) => boxRef(f.path, v), [boxRef, f.path]);
-  if (!near) return <View ref={ref} style={{ height: HEAD_H + body + 2, marginBottom: FILE_GAP, borderWidth: 1, borderColor: c.border, borderRadius: 8 }} />;
+  if (!near) return <View ref={ref} style={{ height: tall, marginBottom: FILE_GAP, borderWidth: 1, borderColor: c.border, borderRadius: 8 }} />;
   return <View ref={ref} testID="follow-up-pr-file" style={{ marginBottom: FILE_GAP, borderWidth: 1, borderColor: c.border, borderRadius: 8, ...(WEB ? { overflow: "clip" } as object : { overflow: "hidden" }) }}>
     <View style={{ ...(WEB ? { position: "sticky", top: held, zIndex: 2 } as object : {}), flexDirection: "row", height: HEAD_H, backgroundColor: c.surface1, borderBottomWidth: folded ? 0 : 1, borderBottomColor: c.border }}>
     <Pressable accessibilityRole="button" aria-expanded={!folded} accessibilityLabel={tr("prs.files.heard", { path: f.path, change: f.change, added: f.additions, removed: f.deletions })} onPress={() => onFold(f)}
@@ -345,9 +378,10 @@ const FileDiff = memo(function FileDiff({ ctx, file: f, drawn: d, body, near, fr
       <Text style={{ fontSize: 12.5, color: viewed === true ? c.foreground : c.foregroundMuted }}>{tr("prs.files.viewed")}</Text>
     </Pressable>}
     </View>
+    {!folded && !!talk?.top.length && <View onLayout={e => { talk.topH = e.nativeEvent.layout.height; }}><Said c={c} at="top" threads={talk.top} /></View>}
     {folded ? null : d ? <>
       <View style={{ height: sum(d.heights, 0, from) }} />
-      {Array.from({ length: to - from }, (_, i) => <Chunk key={from + i} c={c} d={d} index={from + i} compact={compact} />)}
+      {Array.from({ length: to - from }, (_, i) => <Chunk key={from + i} c={c} d={d} talk={talk?.chunks.get(from + i)} index={from + i} compact={compact} />)}
       <View style={{ height: sum(d.heights, to) }} />
       {d.cut > 0 && <Pressable accessibilityRole="link" onPress={() => ctx.openLink(`${url}/files`)} style={{ height: 36, justifyContent: "center", paddingHorizontal: 10 }}>
         <Text style={{ color: c.foregroundMuted, fontSize: 12.5 }}>{`${tr("prs.files.moreLines", { count: d.cut })} · `}<Text style={{ color: readable(c.accent, c) }}>{tr("prs.files.openOn", { site })}</Text></Text>
@@ -398,8 +432,15 @@ function Gap({ c, r, height, open }: { c: Colors; r: DiffRow & { kind: "gap" }; 
     </Pressable>
   </View>;
 }
+/** Threads where they stand in the code: across it, on a ground of their own. */
+function Said({ c, at, threads }: { c: Colors; at: "line" | "hidden" | "top"; threads: readonly ReviewThread[] }) {
+  const draw = useContext(ThreadContext);
+  return <View style={{ ...(WEB ? { whiteSpace: "normal" } as object : {}), gap: 8, padding: 8, borderTopWidth: at === "top" ? 0 : 1, borderBottomWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
+    {threads.map(t => <View key={t.id} style={{ width: "100%", maxWidth: 760 }}>{draw(t, at)}</View>)}
+  </View>;
+}
 /** CHUNK_ROWS rows. Says its real height back, so the box that stands in for it later is exactly as tall. */
-const Chunk = memo(function Chunk({ c, d, index, compact }: { c: Colors; d: Drawn; index: number; compact: boolean }) {
+const Chunk = memo(function Chunk({ c, d, talk, index, compact }: { c: Colors; d: Drawn; talk?: Map<number, Hung>; index: number; compact: boolean }) {
   const light = isLight(c);
   const palette = light ? SYNTAX.light : SYNTAX.dark, wash = (tone: string) => withAlpha(tone, light ? 0.12 : 0.2);
   const ink: Record<string, string | undefined> = { add: c.statusSuccess, del: c.statusDanger };
@@ -417,12 +458,18 @@ const Chunk = memo(function Chunk({ c, d, index, compact }: { c: Colors; d: Draw
         : <Text key="n" accessibilityElementsHidden importantForAccessibility="no" style={{ ...num, ...code }}>{said}</Text>,
       WEB ? webCode(l.text, cap, paint) : <CodeText key="code" text={l.text} code cap={cap} color={c.foreground} paint={paint} />);
   };
+  const row = (r: DiffRow, k: number) => {
+    if (r.kind === "gap") return <Gap key={`gap${r.from}`} c={c} r={r} height={GAP_H * d.lineH / LINE_H} open={d.open} />;
+    if (r.kind === "note") return <Text key={k} style={{ ...code, paddingLeft: d.gutter, color: c.foregroundMuted }} numberOfLines={1}>{d.lines[r.line]!.text}</Text>;
+    if (d.layout === "one") return el(k, ROW, line(r.new ?? r.old!, "both"));
+    return el(k, ROW, r.old === null ? el("old", empty) : line(r.old, "old"), el("edge", { width: 1, backgroundColor: c.border }), r.new === null ? el("new", empty) : line(r.new, "new"));
+  };
   return <View style={WEB ? { contain: "content", fontSize: d.size, lineHeight: d.lineH, color: c.foreground, tabSize: 4, userSelect: "text" } as object : undefined} onLayout={e => { const h = e.nativeEvent.layout.height; if (Math.abs(h - d.heights[index]!) > 0.5) d.heights[index] = h; }}>
     {d.rows.slice(start, start + CHUNK_ROWS).map((r, k) => {
-      if (r.kind === "gap") return <Gap key={`gap${r.from}`} c={c} r={r} height={GAP_H * d.lineH / LINE_H} open={d.open} />;
-      if (r.kind === "note") return <Text key={k} style={{ ...code, paddingLeft: d.gutter, color: c.foregroundMuted }} numberOfLines={1}>{d.lines[r.line]!.text}</Text>;
-      if (d.layout === "one") return el(k, ROW, line(r.new ?? r.old!, "both"));
-      return el(k, ROW, r.old === null ? el("old", empty) : line(r.old, "old"), el("edge", { width: 1, backgroundColor: c.border }), r.new === null ? el("new", empty) : line(r.new, "new"));
+      const h = talk?.get(start + k); if (!h) return row(r, k);
+      const all = [...h.old, ...h.new];
+      return <Fragment key={k}>{row(r, k)}{d.layout === "one" || r.kind === "gap" ? <Said c={c} at={r.kind === "gap" ? "hidden" : "line"} threads={all} />
+        : <View style={{ flexDirection: "row" }}>{([h.old, h.new]).map((ts, i) => <View key={i} style={{ flex: 1, minWidth: 0, borderLeftWidth: i, borderLeftColor: c.border, ...(ts.length ? {} : hatch(c)) } as object}>{ts.length > 0 && <Said c={c} at="line" threads={ts} />}</View>)}</View>}</Fragment>;
     })}
   </View>;
 });

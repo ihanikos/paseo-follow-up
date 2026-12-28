@@ -620,7 +620,7 @@ test("a PR is marked read once it was on screen for a second; the one drawn ahea
 test("back in a session whose reviewed PR has left every list: it is still in the queue, and the session ends with it", async t => {
   const m = real(), s = await open(t, { act: a => m.act(a), ask: k => m.v(k) }); await s.press("Approve"); assert.equal(holds(s.writes).length, 1); const title = s.prs[0]!.title; await s.leave();
   const b = await open(t, { again: true, prs: [s.prs[1]!], act: a => m.act(a), ask: k => m.v(k) });
-  await b.press("1 of 2 done, show the list"); assert.ok(b.texts().includes(title), "in the queue"); await b.press("1 of 2 done, show the list"); await b.press("Approve"); assert.match(b.texts(), /2 reviewed, none left/); assert.ok(b.texts().includes(title), "on the end page"); assert.ok(b.texts().includes("#41")); await b.leave();
+  await b.press("1 of 2 done"); assert.ok(b.texts().includes(title), "in the queue"); await b.press("1 of 2 done"); await b.press("Approve"); assert.match(b.texts(), /2 reviewed, none left/); assert.ok(b.texts().includes(title), "on the end page"); assert.ok(b.texts().includes("#41")); await b.leave();
 });
 
 test("the version on screen is what was read: not a newer one that came meanwhile, until the developer looks at it", async t => {

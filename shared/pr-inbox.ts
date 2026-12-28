@@ -237,6 +237,8 @@ export const reviewThreadSchema = lazySchema(() => z.object({
   id: z.string(), path: z.string(), line: z.number().nullable(), resolved: z.boolean(), outdated: z.boolean(),
   canReply: z.boolean(), canResolve: z.boolean(), canUnresolve: z.boolean(),
   comments: z.array(threadCommentSchema), more: z.number(),
+  /** Which side of the diff `line` counts on, the first of several lines, and for a thread whose lines are gone the code it was about. */
+  side: z.enum(["old", "new"]).optional(), from: z.number().optional(), was: z.object({ from: z.number(), lines: z.array(z.string()) }).optional(),
 }));
 export type ReviewThread = z.infer<typeof reviewThreadSchema>;
 /**
