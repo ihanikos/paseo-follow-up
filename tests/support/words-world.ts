@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { build } from "esbuild";
 import { act, create, createElement as ce, theme, type Rendered, type TestNode } from "./render";
+import { checkedApi } from "./checked-graphql";
 import { NOW, pr as listed } from "./inbox-pr";
 import { BODY, KEY, hub } from "./review-hub";
 import { lineNow } from "../../server/line-moves";
@@ -20,6 +21,7 @@ import type { Disk } from "../../client/kept";
 
 const heard = new WeakMap<object, { dead: unknown; f: (e: { key: string }) => void }>();
 export type Step = [op: string, ...args: (string | number)[]];
+type Ask = (repo: string, query: string, vars: Record<string, string>) => Promise<unknown>;
 type Dir = { dir: string; track: <T extends { flush(): Promise<void> }>(s: T) => T };
 type Side = "old" | "new";
 /** Where words belong: on a line of code, in a thread, or the review's own. */
@@ -107,10 +109,10 @@ export class World {
 
   // ---------- the worker ----------
   private start() {
-    const gen = this.gen = { yes: false }, { graphql } = this.hub.api as { graphql: (r: string, q: string, v: Record<string, string>) => Promise<unknown> };
+    const gen = this.gen = { yes: false }, { graphql } = this.hub.api as { graphql: Ask };
     this.hub.g.on = () => { const how = this.hubFault; this.hubFault = null; if (how === "late") this.set({ yes: false }, () => { void this.hub.g.land(); }, 5000); return how as never; };
     this.worker = this.d.track(new PrReviews({ dir: this.d.dir, now: () => this.now, timers: { set: (f, ms) => this.set(gen, f, ms), clear: id => { this.timers.delete(id as number); } }, kept: () => ({ body: BODY, pending: null, base: this.base }),
-      graphql: async (r, q, v) => { if (gen.yes) return new Promise(() => undefined); this.busy++; try { return await graphql(r, q, v) as never; } finally { this.busy--; } } }));
+      ...checkedApi({ graphql: async (r: string, q: string, v: Record<string, string>) => { if (gen.yes) return new Promise<never>(() => undefined); this.busy++; try { return await graphql(r, q, v) as never; } finally { this.busy--; } } }) }));
     void this.worker.held.start();
   }
   /** What waits there now. */
