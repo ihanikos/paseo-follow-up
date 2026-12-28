@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { testQueryClient } from "./support/query-client";
 import { act, create, createElement, theme } from "./support/render";
-import { appPages } from "../shared/slack-setup/index.mjs";
+import { appPages, noNameAsk } from "../shared/slack-setup/index.mjs";
 import { SLACK_ICON_URL } from "../shared/slack-steps";
 import { until } from "./support/until";
 import { serviceRow } from "./support/service-row";
@@ -133,4 +133,27 @@ test("slack icon: drawn here, never loaded, and its file is a public link the pa
   const src = await readFile(join(import.meta.dirname, "..", "client", "slack-settings.tsx"), "utf8");
   assert.ok(/<FollowUpTile\b/.test(src) && !/<Image\b/.test(src));
   assert.match(SLACK_ICON_URL, /^https:\/\/raw\.githubusercontent\.com\/tomgrin10\/paseo-follow-up\/main\/docs\/slack-app-icon\.png$/);
+});
+
+// Tom, 2026-12-28: "if the user doesnt put a name, it asks him if hes sure he wants to create without a name and why a name will help".
+test("slack setup: without a name, Create asks first, once for each press, and says why one helps", async () => {
+  const ask = noNameAsk("Follow-up"), setup = { name: "", manifest: "{}", link: "https://api.slack.com/apps?new_app=1", note: null, ask };
+  for (const compact of [false, true]) await drawn(status({ setup }), compact, async ui => {
+    opened.length = 0;
+    await ui.press("Create your Slack app", false);
+    assert.deepEqual([opened, ui.icon().length], [[], 0], "nothing opened yet");
+    for (const words of Object.values(ask)) assert.ok(ui.words().includes(words), words);
+    assert.ok(!ui.words().includes("Create your Slack app"), "asked in the button's place");
+    await ui.press(ask.back, false);
+    assert.deepEqual([opened, ui.words().includes(ask.why)], [[], false]);
+    await ui.press("Create your Slack app", false);
+    await ui.press(ask.create, false);
+    assert.deepEqual([opened, ui.words().includes(ask.why), ui.icon().length], [[setup.link], false, 1]);
+  });
+  // A name, an older host that says nothing about it, and an app that is already made.
+  for (const s of [status({}), status({ setup: { name: "", manifest: "{}", link: setup.link } })]) await drawn(s, false, async ui => {
+    opened.length = 0; await ui.press("Create your Slack app", false);
+    assert.deepEqual([opened, ui.words().includes(ask.why)], [[setup.link], false]);
+  });
+  await drawn(status({ setup }, { app: "checked" }), false, async ui => assert.equal(ui.id("slack-create").length, 0, "the app is made: no step left to ask in"));
 });

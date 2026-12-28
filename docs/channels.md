@@ -621,13 +621,17 @@ A wrong code is never answered; the card shows how many tries its sender has lef
 ### The app
 
 Each teammate makes their own app: Slack may hand a Socket Mode message to any of an app's open connections, so two
-people on one app would lose messages to each other. The app's name therefore carries its owner's, "Follow-up · alice",
+people on one app would lose messages to each other. The app's name therefore carries its owner's, "Follow-up (alice)",
 so several Follow-ups in one workspace can be told apart.
 
 The first setup step asks for that name. It is prefilled with the first word of the host's global git `user.name`
 (`gitFirstName`, read only while the setup steps show), saved as it is typed (`slack_act` `name` for agents) and kept in
-`slack/line.json`; empty means plain "Follow-up". `slackAppNames` cuts the names to Slack's limits (35 characters for the
-app, 80 for the bot), never through an emoji or an accented letter. **Create your Slack app** opens `slackCreateLink`:
+`slack/line.json`; empty means plain "Follow-up". `slackAppNames` keeps what Slack takes of it (letters a to z, digits, space, dot, dash,
+underscore: Slack makes a username out of the bot's name and refuses the whole manifest when it can't, as it did for
+"Follow-up · alice") and cuts it to Slack's limits (35 characters for the app, 80 for the bot), never the closing
+bracket. When that isn't what was typed, a line under the field says what the app will be called (`setup.note`).
+**Create your Slack app** asks first when there is no name (`setup.ask`: why one helps, back to the name, or create
+without it), in the page and only while there is no app yet. It opens `slackCreateLink`:
 Slack's own create page with the manifest filled in (`api.slack.com/apps?new_app=1&manifest_json=…`). An app that
 already exists is renamed in Slack (App Home → display name). The link, the token reading and the words for Slack's
 errors are the plugin kit's `slack-setup` module (`shared/slack-setup/`), the same as in Send to Paseo.
