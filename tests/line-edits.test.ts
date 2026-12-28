@@ -89,3 +89,11 @@ for (const which of ["an answer on GitHub", "one that waits for the review"]) te
     if (more) put("Yes, per client. And per key."); go.open(); await rest(); assert.equal(words(), more ? "Yes, per client. And per key." : ""); await act(() => r.unmount());
   }
 });
+test("a reply is slow to go, the page is closed and opened again: once it is there its box is empty and closed, so it can't go twice", async t => {
+  forgetKept(); const go = gate(), thread = { id: "PRRT_1", path: "a.ts", line: 2, resolved: false, outdated: false, canReply: true, canResolve: true, canUnresolve: true, more: 0, comments: [{ id: "x", author: "rin-q", body: "Why 40?", at: 1, url: "" }] };
+  let sent = 0; host.rpc.reply = async name => { assert.equal(name, "follow.pr-thread"); sent++; await go.wait; return { thread }; };
+  const show = async () => { let r!: Rendered; await act(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(Conversation, { ctx: { theme, compact: false, now: 0, openLink() {} }, s: { key: KEY, headSha: "sha1", repo: "acme/app", number: 4417, url: "", updatedAt: 0 }, detail: { key: KEY, files: [], threads: [thread], threadsTotal: 1, threadsCursor: null, reviews: [] }, queryKey: ["d"] })), { createNodeMock: () => null } as never); }); return r; };
+  const press = (r: Rendered) => act(async () => { r.root.findAll(x => x.type === "Pressable" && x.findAll(y => y.type === "Text" && y.children.includes("Reply")).length > 0).at(-1)!.props.onPress({ stopPropagation() {} }); }), field = (r: Rendered) => r.root.findAll(n => n.type === "TextInput")[0];
+  let r = await show(); await press(r); await act(async () => { field(r)!.props.onChangeText("Yes, per client."); }); await press(r); assert.equal(sent, 1); await act(() => r.unmount());
+  r = await show(); assert.equal(field(r)?.props.value, "Yes, per client.", "nobody has it yet"); go.open(); for (let i = 0; i < 8; i++) await act(async () => { await new Promise(done => setImmediate(done)); }); assert.ok(!field(r), "its box is closed"); await act(() => r.unmount());
+});
