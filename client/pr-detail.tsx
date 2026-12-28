@@ -20,7 +20,7 @@ import { FileRun, LinkedText, PrLinksProvider, RichText } from "./rich-text";
 import { scaleSize, useRoleScale } from "./type-scale";
 import { PrImagesContext } from "./text-image";
 import { Raisable } from "./raise-over";
-import { forgetAdds, QuoteLink, ReviewBodyView, ReviewDescription, useReview } from "./pr-review";
+import { Foot, forgetAdds, QuoteLink, ReviewBodyView, ReviewDescription, useReview } from "./pr-review";
 import { descriptionThread } from "../shared/pr-review";
 import { changeNoun, forgeOf, parsePrKey, refOf } from "../shared/forge";
 import { AddCheckToRepairs } from "./check-actions";
@@ -46,7 +46,7 @@ import { FilesAll, FilesRoomContext, SPLIT_FROM, TREE_FROM, TREE_W } from "./pr-
 import { useViewChoice } from "./view-choice";
 import { threadLines } from "../shared/line-threads";
 import { isMine } from "../shared/line-notes";
-import { Foot, LastTime, useLineNotes, WaitingReply } from "./line-notes";
+import { LastTime, useLineNotes, WaitingReply } from "./line-notes";
 import { CHANGE_ICON, ChangeCounts, changeTone, CodeText, linePainter, MONO, SYNTAX, type DetailCtx } from "./pr-code";
 export { CodeText, MONO, type DetailCtx } from "./pr-code";
 import { DictatedField } from "./dictation";
@@ -600,10 +600,10 @@ function ThreadCard({ ctx, s, thread: t, onAct, about, code }: { ctx: DetailCtx;
   const [replying, setReplying] = useKept(`${key}ing`, false), [words, setWords] = useKept(key, "");
   const [sending, setSending] = useState(false);
   const site = changeNoun([s.repo]).site, toast = useToast(), waits = code?.waits ?? null;
-  const send = async () => {
+  const send = async (now?: true) => {
     const body = words.trim(); if (!body || sending) return;
     setSending(true);
-    const ok = waits ? await waits.act({ op: "add", reply: t.id, body }).then(() => true, e => { toast.error(tr("prs.lines.failed", { error: errorText(e) })); return false; }) : await onAct(t, "reply", body);
+    const ok = waits ? await waits.act({ op: "add", reply: t.id, body, now }).then(() => true, e => { toast.error(tr("prs.lines.failed", { error: errorText(e) })); return false; }) : await onAct(t, "reply", body);
     setSending(false);
     // Drawn anew meanwhile, more may have been typed.
     if (ok && readKept(key, words) === words) { setWords(""); setReplying(false); }
@@ -640,7 +640,7 @@ function ThreadCard({ ctx, s, thread: t, onAct, about, code }: { ctx: DetailCtx;
         <DictatedField theme={theme} compact={compact} multiline autoFocus value={words} onChangeText={setWords} placeholder={["Reply…"]} accessibilityLabel={`Reply on ${threadWhere(t)}`} editable={!sending}
           onKeyPress={e => { if (e.nativeEvent.key === "Escape") setReplying(false); }}
           style={{ minHeight: compact ? 88 : 72, borderWidth: 1, borderColor: c.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8, color: c.foreground, backgroundColor: c.surface0, fontSize: compact ? 15 : 13, lineHeight: compact ? 20 : 18, textAlignVertical: "top" }} />
-        {waits ? <Foot ctx={ctx} title={tr("prs.lines.addReply")} off={!words.trim()} busy={sending} onCancel={() => { setWords(""); setReplying(false); forgetAdds(s.key); }} onGo={() => void send()} /> : <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        {waits ? <Foot ctx={ctx} k={s.key} title={tr("prs.lines.add")} off={!words.trim()} busy={sending} onCancel={() => { setWords(""); setReplying(false); forgetAdds(s.key); }} onGo={() => void send()} onNow={() => void send(true)} /> : <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Button theme={theme} compact={compact} kind="primary" icon="Send" title="Reply" shortcut loading={sending} disabled={!words.trim() || sending} onPress={() => void send()} />
           <Button theme={theme} compact={compact} kind="ghost" title="Cancel" disabled={sending} onPress={() => setReplying(false)} />
         </View>}

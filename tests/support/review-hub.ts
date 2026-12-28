@@ -19,6 +19,8 @@ export function hub() {
     if (how === "late") { g.land = () => { const on = g.on; g.on = () => undefined; const done = api.graphql(_r, q, v); g.on = on; return done; }; throw new Error("socket hang up"); }
     if (how === "fail") return { errors: [{ message: "Something went wrong" }] };
     const done = (data: object) => { if (how === "lost") throw new Error("socket hang up"); return { data: { [op]: data } }; };
+    // As GitHub says it, for a review with a verdict too.
+    if (op === "addPullRequestReview" && g.pending) return { errors: [{ type: "UNPROCESSABLE", message: "User can only have one pending review per pull request" }] };
     if (op === "addPullRequestReview" && / event: /.test(q)) { const id = `PRR_${++g.n}`; g.sent.push({ id, event: /event: (\w+)/.exec(q)![1]!, body: v.body!, comments: [], commit: g.head }); return done({ pullRequestReview: { id, url: "https://github.com/acme/app/pull/4417#r", state: "COMMENTED" } }); }
     if (op === "addPullRequestReview") { g.pending = { id: `PRR_${++g.n}`, commit: g.head, comments: [] }; return done({ pullRequestReview: { id: g.pending.id } }); }
     if (op === "deletePullRequestReviewComment") {

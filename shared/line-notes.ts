@@ -91,7 +91,7 @@ export const isMine = (t: Pick<ReviewThread, "id">) => t.id === BOX || t.id.star
 /** What the diff goes to for a comment of the unsent review: itself, or the thread it answers. */
 export const placeOfNote = (c: Pick<ReviewComment, "id" | "line" | "reply">): string | null => c.reply ?? (c.line ? NOTE + c.id : null);
 /** An unsent comment, or the open box, as the diff hangs it (shared/line-threads.ts). `gone`: its lines are. */
-export const asThread = (id: string, l: CodeLine, body: string, at: number, gone = false): ReviewThread => ({
-  id, path: l.path, side: l.side, line: gone ? null : l.line, ...(l.from ? { from: l.from } : {}), resolved: false, outdated: gone, canReply: false, canResolve: false, canUnresolve: false, more: 0,
+export const asThread = (id: string, l: CodeLine, body: string, at: number, gone = false, sending = false): ReviewThread & { /** On its way by itself: nothing that waits. */ sending?: boolean } => ({
+  id, path: l.path, side: l.side, line: gone ? null : l.line, ...(l.from ? { from: l.from } : {}), resolved: false, ...(sending ? { sending } : {}), outdated: gone, canReply: false, canResolve: false, canUnresolve: false, more: 0,
   ...(gone ? { was: { from: l.from ?? l.line, lines: l.code } } : {}), comments: [{ id, author: "", body, at, url: "" }],
 });

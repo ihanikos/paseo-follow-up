@@ -344,11 +344,6 @@ export type Outcome = { action: Action; phase: "running" | "done" | "failed"; re
 
 /** The row's and the pane's button once review comments are written (invariant 385): "Submit review - 2". */
 export const submitLabel = (n: number) => `Submit review · ${n}`;
-/**
- * The same button docked under a phone's pane, beside Send to agent (about 150 px at 390 wide): short enough that the
- * count always shows ("Submit review - 1" was cut to "Submit review..."); its accessibility label stays `submitLabel`.
- */
-export const submitShort = (n: number) => `Submit · ${n}`;
 /** A batch's refusal for a PR with unsent review comments (invariant 385). */
 export const unsentWhy = (n: number) => `has ${n} ${n === 1 ? "comment" : "comments"} not sent`;
 export const prKey = (p: Pick<InboxPr, "repo" | "number">) => prKeyOf(p.repo, p.number);

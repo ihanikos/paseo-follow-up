@@ -106,7 +106,11 @@ export const heldReviewSchema = lazySchema(() => z.object({
   /** A hash of the exact words sent. */ words: z.string().max(64).optional(),
   /** The pending review it goes in, once GitHub gave it an id (null: not started yet); absent for one that goes whole. */ review: z.string().max(200).nullable().optional(),
   why: z.string().max(2000).optional(), url: z.string().max(2000).nullable().optional(), comments: z.number().optional(),
+  /** This one comment, sent by itself; its record stands under `heldKey`, beside the PR's review. */ comment: z.string().max(64).optional(),
+  /** Comments that were on their own way when it was finished: they don't go with it. */ left: z.array(z.string().max(64)).max(REVIEW_COMMENTS_MAX).optional(),
 }));
+/** Where the record of a comment sent by itself stands: no PR's key has a space. */
+export const heldKey = (key: string, comment: string) => `${key} ${comment}`;
 export type HeldReview = z.infer<typeof heldReviewSchema>;
 /** pr-review-held.json: PR key -> its held review. */
 export type HeldFile = Record<string, HeldReview>;
@@ -124,13 +128,15 @@ export const heldView = (h: HeldReview, now: number): HeldView => ({
 /** The pane's and pr_detail's view of one PR's review (`follow.pr-review`). */
 export const reviewViewSchema = lazySchema(() => z.object({
   key: z.string(), summary: z.string(), head: z.string(),
-  comments: z.array(reviewCommentSchema.extend({ found: z.boolean() })),
+  comments: z.array(reviewCommentSchema.extend({ found: z.boolean(),
+    /** Sent by itself, without a review: waiting for Undo (`left` ms of it), on its way, or back with why. */ alone: z.object({ state: z.enum(["held", "sending", "returned"]), left: z.number(), why: z.string().optional() }).optional() })),
   /** Comments the developer started on github.com (their pending review there), sent along on Submit. */
   onGithub: z.number(),
   /** GitHub wasn't read for this PR yet, so `onGithub` isn't known. */ unread: z.boolean().optional(),
   /** A review held for Undo, on its way, or what became of it. */ held: heldViewSchema.optional(),
   /** This worker holds a review for Undo and takes back the one an Undo names. Absent: an older Follow-up, whose PRs a review session only shows. */
   undoById: z.boolean().optional(),
+  /** This worker sends one comment by itself. Absent: GitLab, or an older Follow-up. */ single: z.boolean().optional(),
   /** This worker takes comments on lines of code and answers in threads. Absent: an older Follow-up. */ onCode: z.boolean().optional(),
   /** The comment asked about isn't among `comments`: it was sent or deleted, with the words asked about (`same`) or others (`other`). Absent: it is, or this computer doesn't know it. */
   became: z.enum(["same", "other"]).optional(),
@@ -138,9 +144,11 @@ export const reviewViewSchema = lazySchema(() => z.object({
 /** `host`: the computer that answered, put there by the page (client/prs-fleet.tsx). */
 export type ReviewView = z.infer<typeof reviewViewSchema> & { host?: string };
 /** It waits for Undo or is on its way: its words went with it, and that computer sends it. */
-export const going = (v: ReviewView | undefined) => v?.held?.state === "held" || v?.held?.state === "sending";
+export const going = (v: Pick<ReviewView, "held"> | undefined) => v?.held?.state === "held" || v?.held?.state === "sending";
+/** The comments that wait for the developer: not those on their way by themselves. */
+export const unsent = <C extends Pick<ReviewView["comments"][number], "alone">>(comments: readonly C[]): C[] => comments.filter(c => !c.alone || c.alone.state === "returned");
 
-export const REVIEW_OPS = ["add", "edit", "remove", "summary", "submit", "discard", "hold", "undo"] as const;
+export const REVIEW_OPS = ["add", "edit", "remove", "summary", "submit", "discard", "hold", "undo", "send"] as const;
 export type ReviewOp = typeof REVIEW_OPS[number];
 /** One change to a PR's review: the pane's buttons and pr_review send the same. */
 export const reviewActSchema = lazySchema(() => z.object({
@@ -151,12 +159,13 @@ export const reviewActSchema = lazySchema(() => z.object({
   image: z.number().int().min(1).max(REVIEW_IMAGES_MAX).optional(), box: boxSchema.optional(),
   /** add: the lines of code the comment is on (`head`: the commit read); edit: where they are now. */
   line: z.object({ ...linePlace(), ...lineCode() }).optional(),
+  /** add, edit: `send` it right after. */ now: z.boolean().optional(),
   /** add: the thread it answers. */ reply: z.string().min(1).max(200).optional(),
   /** hold: the comments that were shown with it. One that isn't among them stops it. */ listed: z.array(z.string().max(64)).max(REVIEW_COMMENTS_MAX).optional(),
   /** summary, hold, submit: the review's words the caller had seen or sent itself. Others there by now are never written over. */ seen: z.array(z.string().max(SUMMARY_MAX)).optional(),
   /** add, edit: the comment's words; an edit of only its `line` leaves them. */ body: z.string().max(REPLY_MAX).optional(),
-  /** edit, remove: the words it changes or deletes. Others there by now: refused. */ was: z.string().max(REPLY_MAX).optional(),
-  /** edit, remove: which comment; add: the caller's own id for it, the same when it asks again. */ id: z.string().min(1).max(64).optional(),
+  /** edit, remove, send: the words it changes, deletes or sends. Others there by now: refused. */ was: z.string().max(REPLY_MAX).optional(),
+  /** edit, remove, send: which comment; undo: the comment it takes back, instead of the review; add: the caller's own id for it, the same when it asks again. */ id: z.string().min(1).max(64).optional(),
   /** submit, hold: the verdict; summary: the review's top text (submit may carry it too). */
   event: z.enum(REVIEW_EVENTS).optional(), summary: z.string().max(SUMMARY_MAX).optional(),
   /** The head the caller shows (the pane's row): Approve and Request changes are pinned to it, and all of a hold. */
@@ -538,6 +547,8 @@ export const APPROVED_ALREADY = "You already approved this commit.";
 /** An add or an edit that isn't done, as the page knows them again (`a-comment-says-what-it-changes`). */
 export const ALREADY = "These very words were sent or deleted already. Press again to add them once more.";
 export const GONE = "That comment isn't in this review any more: it was sent or deleted.";
+/** A comment sent by itself while a review of the developer's is open on GitHub, which takes no other one then. */
+export const OPEN_THERE = "You have a review open on GitHub: finish it there, or press Send all to send both.";
 export const NEW_COMMITS = "Commits were pushed since you looked, so your review wasn't sent.";
 /** Why comments on code can't go with a review of `head`: GitHub would put one written on another commit on whatever is at that line now. */
 export function oldCode(comments: readonly Pick<ReviewComment, "line">[], head: string): string | null {
@@ -575,7 +586,7 @@ export function sentWords(key: string, event: ReviewEvent, comments: number): st
   const verb = event === "approve" ? `Approved ${ref}` : event === "request_changes" ? `Asked for changes on ${ref}` : `Commented on ${ref}`;
   return comments ? `${verb} with ${comments} ${comments === 1 ? "comment" : "comments"}` : verb;
 }
-export { submitLabel, submitShort, unsentWhy } from "./pr-inbox";
+export { submitLabel, unsentWhy } from "./pr-inbox";
 /**
  * The line under the review box's comments for comments the developer started on the forge itself, which go with this
  * review: GitHub's pending review, or GitLab's draft notes on a host before 19.7, whose publish sends all of them.
@@ -607,6 +618,7 @@ export function reviewForAgent(v: ReviewView) {
       ...(c.line ? { path: c.line.path, line: c.line.line, ...(c.line.from ? { from: c.line.from } : {}), side: c.line.side, commit: c.line.head } : {}), ...(c.reply ? { thread: c.reply } : {}),
       ...(c.image ? { image: c.image.index, alt: c.image.alt, ...(c.image.box ? { box: c.image.box, area: areaWords(c.image.box) } : { area: "the whole image" }) } : {}),
       body: c.body.length > 1500 ? `${c.body.slice(0, 1500)}…` : c.body, by: c.by,
+      ...(c.alone ? { byItself: { state: c.alone.state, ...(c.alone.state === "held" ? { undoLeftMs: c.alone.left } : {}), ...(c.alone.why ? { why: c.alone.why } : {}) } } : {}),
       ...(c.found ? {} : { gone: c.image ? `This image (${c.image.alt}) isn't in the description anymore; it still sends with its image.` : "This text isn't in the description anymore; it still sends with its quote." }) })),
     summary: v.summary, onGithub: v.onGithub, ...(v.unread ? { onGithubKnown: false } : {}),
     ...(v.held ? { held: { state: v.held.state, event: v.held.event, ...(v.held.state === "held" ? { undoLeftMs: v.held.left } : {}), ...(v.held.why ? { why: v.held.why } : {}), ...(v.held.url ? { url: v.held.url } : {}) } } : {}),

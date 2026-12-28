@@ -16,9 +16,9 @@ export default {
 /**
  * prs-review (invariants 384, 385; docs/prs.md#reviews-on-the-description): #2210's description reviewed in the pane at
  * 1440 and on a 390x844 phone, light and dark. Desktop: text selected (the Comment button), the composer under its
- * paragraph, two Pending cards with their quotes highlighted, the split button's menu, the review box, the list row's
+ * paragraph, two waiting comments with their quotes highlighted, the split button's menu, the review box, the list row's
  * "Submit review · 2", and Submit's toast (the fake GitHub's one addPullRequestReview, its body checked). Phone: the
- * long-press offer, the docked composer, a Pending card and the review sheet. `--prs-review-before` shoots only the pane
+ * long-press offer, the docked composer, a waiting comment and the review sheet. `--prs-review-before` shoots only the pane
  * as main draws it and checks nothing. Writes prs-review.json.
  */
 async function prsReviewShots({ shoot, call }) {
@@ -119,7 +119,7 @@ async function prsReviewShots({ shoot, call }) {
       await visible(page.getByLabel("Pending comment 1")).evaluate(el => el.scrollIntoView({ block: "center" }));
       await page.waitForTimeout(500); const s = await state(page);
       const lit = await page.evaluate(() => { const h = globalThis.CSS?.highlights?.get?.("follow-up-review"); return h ? h.size : -1; });
-      results.push({ shot: `prs-review-pending-1440-${theme}`, overflow: s.overflow, highlights: lit, ok: !s.overflow && s.text.includes("Submit review · 2") && /Pending/i.test(s.text) && lit !== 0 });
+      results.push({ shot: `prs-review-pending-1440-${theme}`, overflow: s.overflow, highlights: lit, ok: !s.overflow && s.text.includes("2 comments not sent yet") && s.text.includes("Send all") && lit !== 0 });
     }, { noWide: true });
     await shoot(`prs-review-menu-1440-${theme}`, MID, theme, async page => {
       await open(page, MID, false);
@@ -129,7 +129,7 @@ async function prsReviewShots({ shoot, call }) {
     }, { noWide: true });
     await shoot(`prs-review-box-1440-${theme}`, MID, theme, async page => {
       await open(page, MID, false);
-      await visible(page.getByRole("button", { name: /Submit review · 2/ })).click(); await page.waitForTimeout(400);
+      await visible(page.getByRole("button", { name: "Approve…", exact: true })).click(); await page.waitForTimeout(400);
       const summary = visible(page.getByRole("textbox", { name: "Summary" }));
       await summary.fill("Looks right overall; two questions on the retry window."); await summary.blur(); await page.waitForTimeout(500);
       const s = await state(page);
@@ -145,7 +145,7 @@ async function prsReviewShots({ shoot, call }) {
     await shoot(`prs-review-sent-1440-${theme}`, MID, theme, async page => {
       await open(page, MID, false);
       const sent = PRS_REVIEWS_SENT.length;
-      await visible(page.getByRole("button", { name: /Submit review · 2/ })).click(); await page.waitForTimeout(400);
+      await visible(page.getByRole("button", { name: "Approve…", exact: true })).click(); await page.waitForTimeout(400);
       await visible(page.getByRole("button", { name: /^Submit(?! review)/ }).last()).click();
       await visible(page.getByText(/Approved #2210 with 2 comments/)).waitFor({ timeout: 30_000 });
       // The PR just reviewed leaves Needs your review at once, before the fake's search shows the review (invariant 384).
@@ -154,7 +154,7 @@ async function prsReviewShots({ shoot, call }) {
       const s = await state(page); const got = PRS_REVIEWS_SENT[sent];
       const body = String(got?.body ?? "");
       results.push({ shot: `prs-review-sent-1440-${theme}`, overflow: s.overflow, event: got?.event, body, ok: !s.overflow && PRS_REVIEWS_SENT.length === sent + 1 && got?.event === "APPROVE" && got?.commit === "7d1e2210a"
-        && body.startsWith("Looks right overall") && body.includes("> every 30 min for a day") && body.indexOf("every 30 min") < body.indexOf("each attempt") && !s.text.includes("Submit review · 2") && /Needs your review\s*2\b/.test(s.text)
+        && body.startsWith("Looks right overall") && body.includes("> every 30 min for a day") && body.indexOf("every 30 min") < body.indexOf("each attempt") && !s.text.includes("not sent yet") && /Needs your review\s*2\b/.test(s.text)
         // It moves to Waiting for author (invariant 326), and the developer is "You" on the reviewers line.
         // (3: #2217 already waits on its author, from #719's fixture.)
         && /Waiting for author\s*3\b/.test(s.text) && s.text.includes("You approved") && !s.text.includes("Kai approved") });
@@ -210,12 +210,12 @@ async function prsReviewShots({ shoot, call }) {
         await page.keyboard.press("Escape"); await page.waitForTimeout(400);
         await visible(page.getByLabel("Pending comment 1")).evaluate(el => el.scrollIntoView({ block: "end" })); await page.waitForTimeout(400);
         const s = await state(page);
-        results.push({ shot: `prs-review-image-pending-1440-${theme}`, overflow: s.overflow, ok: !s.overflow && numbered > 0 && s.pane.includes("Delivery log with retries · box at the right side") && s.text.includes("Submit review · 1") });
+        results.push({ shot: `prs-review-image-pending-1440-${theme}`, overflow: s.overflow, ok: !s.overflow && numbered > 0 && s.pane.includes("Delivery log with retries · box at the right side") && s.text.includes("1 comment not sent yet") });
       }, { noWide: true });
       await shoot(`prs-review-image-sent-1440-${theme}`, MID, theme, async page => {
         await open(page, MID, false);
         const sent = PRS_REVIEWS_SENT.length;
-        await visible(page.getByRole("button", { name: /Submit review · 1/ })).click(); await page.waitForTimeout(400);
+        await visible(page.getByRole("button", { name: "Approve…", exact: true })).click(); await page.waitForTimeout(400);
         await visible(page.getByRole("radio", { name: /Comment/ })).click();
         await visible(page.getByRole("button", { name: /^Submit(?! review)/ }).last()).click();
         await visible(page.getByText(/Commented on #2210 with 1 comment/)).waitFor({ timeout: 30_000 });
@@ -272,13 +272,11 @@ async function prsReviewShots({ shoot, call }) {
       await visible(page.getByRole("button", { name: /Add to review/ })).click();
       await visible(page.getByLabel("Pending comment 1")).evaluate(el => el.scrollIntoView({ block: "center" })); await page.waitForTimeout(400);
       const s = await state(page);
-      // The phone's dock keeps the count in short words, "Submit · 1"; a reader hears the whole "Submit review · 1" (2da75aedd).
-      const named = await page.getByRole("button", { name: "Submit review · 1", exact: true }).filter({ visible: true }).count();
-      results.push({ shot: `prs-review-phone-pending-${theme}`, overflow: s.overflow, ok: !s.overflow && s.text.includes("Submit · 1") && named > 0 });
+      results.push({ shot: `prs-review-phone-pending-${theme}`, overflow: s.overflow, ok: !s.overflow && s.text.includes("1 comment not sent yet") && s.text.includes("Approve…") });
     });
     await shoot(`prs-review-phone-sheet-${theme}`, PHONE, theme, async page => {
       await open(page, PHONE, true);
-      await visible(page.getByRole("button", { name: /Submit review · 1/ })).click(); await page.waitForTimeout(600);
+      await visible(page.getByRole("button", { name: "Approve…", exact: true })).click(); await page.waitForTimeout(600);
       const s = await state(page);
       results.push({ shot: `prs-review-phone-sheet-${theme}`, overflow: s.overflow, ok: !s.overflow && s.text.includes("Discard review") });
     });

@@ -1029,7 +1029,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   are still there between worded lines and stand once in each file, both with all that is unchanged above them and with all that is unchanged below (two functions can end alike, and one be deleted); a deleted line only while its file didn't change. The page puts it there if the diff shows its code (`movedLines`); one that can't be placed keeps its old code at
   the file's top, holds the review back, and goes on another line or away. How many wait shows beside the title, in the file tree and in the
   session's queue; the verdict's box lists them, and the session's end names the PRs that still hold some. A session starts a PR the
-  developer reviewed before with "What you wrote last time": who answered, and whether the code changed.
+  developer reviewed before with "What you wrote last time" (before this page was opened): who answered, and whether the code changed.
   Only the rows near the screen are drawn (10 at a time, `CHUNK_ROWS`); the rest is boxes of the height those rows will
   have, worked out from the text and the column width, and the view holds the reader's place when a diff above lands.
   On the web a row is plain elements, not react-native-web's. Patches are read a dozen at a time (`also`,
@@ -1141,7 +1141,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   `locateQuote`), so they survive a reload and every device shows them; nothing reaches GitHub until Submit. A quote no
   longer in the description says "This text isn't in the description anymore" and still sends. The pane's **Approve**
   is a split button (`ReviewButton`): one click approves while nothing is written; its chevron offers Request changes…
-  and Comment…; once a comment or a summary is written it reads **Submit review · N** (docked under a phone's pane, **Submit · N**, so the count always shows, `submitShort`) and opens the **review box** (a
+  and Comment…; once a comment or a summary is written it reads **Approve…** and opens the **review box** (a
   popover; a sheet on a phone): each comment (a click goes to it), Summary, Comment / Approve / Request changes, Submit
   and Discard review (two clicks). It starts on Approve where the developer's review is asked and on Comment on their own
   PR, where Approve and Request changes are off with GitHub's reason. **Submit** sends one review in which every
@@ -1194,6 +1194,18 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   in the server id of the computer it was first tried on, so no other computer is asked about it; it stays between page and worker.
   A comment being added when a review went out is looked for in that review too (`settle`), before anything is sent. While something of a review
   waits, the page asks only the computer it is on (`homeOf`). A Follow-up before 2.12 drops the lines of comments that wait here.
+- **One comment by itself** (`one-comment-goes-by-itself`; op `send`, `undo` with the comment's `id`, `now` on an `add` or an
+  `edit`). **Send now**, with a check mark, stands beside **Add to review** (⌘⇧↵ / Ctrl ⇧↵) in every box, and under a comment that
+  waits. It goes by Submit's own path as a review of that one comment, with no verdict, held 8 seconds like any other
+  (`server/held-reviews.ts`, under `heldKey`), so nothing about it is new for a restart or a lost answer. Until it went it can't be
+  changed, a review finished meanwhile leaves it out (`left`), and no count has it (`unsent`). GitHub takes no single comment while
+  a review of the developer's is open there, and a reply would silently join that one: it comes back with `OPEN_THERE`, under the
+  comment in red. The page looks again when Undo is over (`lookIn`) and reads the PR once when it went or came back (`landed`). GitHub only,
+  where the worker says so (`single`).
+- **What isn't sent** (`Unsent`, client/pr-review.tsx). While comments wait, a bar floats at the bottom of the open PR, in a review session
+  and on the PR's own page: how many, **Show** (one after the other) and **Send all** (one comment: **Send**), which sends them as a plain
+  comment; on the PR's own page, and in a session while more comments wait on GitHub, it opens the box that lists them first.
+  The page ends `UNSENT_ROOM` later, so no line of code stays under it. On a phone it stands above the verdict buttons.
 - **A review held for Undo** (invariant 1442, `a-held-review-goes-once`; `server/held-reviews.ts`). GitHub can't take a
   review back, so op `hold` leaves it with the worker for `UNDO_MS` (8 s) and `undo` until then means it never went.
   Closing the app, leaving the page or a plugin reload changes nothing: `pr-review-held.json` keeps it, and the next

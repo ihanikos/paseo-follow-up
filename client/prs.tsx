@@ -68,7 +68,7 @@ import { fallbackShown, FALLBACK_MS, keyCopyLinks, PR_FROM_LINK, prLinkOf, type 
 import { canGoBack, goBack, issues } from "./pr-link";
 import type { Description } from "./pr-detail";
 import { useFilesView } from "./pr-detail";
-import { ReviewButton, RevealContext, reviewKey, useQuoting } from "./pr-review";
+import { ReviewButton, Unsent, UNSENT_ROOM, useReview, RevealContext, reviewKey, useQuoting } from "./pr-review";
 import { openBox } from "./open-words";
 import { askDone, askLine, FIRST_OPEN, useAsked } from "./thread-keys";
 import { AfterDelay, Skeleton, Spinner, skeletonColor } from "./motion";
@@ -1675,8 +1675,9 @@ function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, back,
   const rail = stack && stack.prs.length > 1 && !(session && stack.prs.every(p => session.has(prKey(p)))) ? <StackRail ctx={ctx} row={row} prs={stack.prs} compact={compact} onSwitch={onSwitch} /> : null;
   const anchorLine = description.detail && (description.detail.threads.length > 0 || description.detail.files.length > 0)
     ? <AnchorLine ctx={ctx} detail={description.detail} inCode={!!session} active={active} onJump={jump} onHeight={h => { anchorH.current = h; setHeldH(h); }} /> : null;
+  const { waits } = useReview({ key: row.key, repo: p.repo, headSha: p.headSha }, !session);
   const filesRoom = useMemo(() => ({ all: !!session, held: anchorLine ? heldH : 0, full: room?.full, setFull: room?.setFull, onScroll, scroller: scroll }), [!anchorLine, heldH, room?.full, room?.setFull, !session]);
-  const body = <ScrollView ref={scroll as never} style={[STABLE_GUTTER, { flex: 1 }]} contentContainerStyle={{ paddingBottom: phone ? 24 : 48 }} stickyHeaderIndices={anchorLine ? [1] : undefined}
+  const body = <ScrollView ref={scroll as never} style={[STABLE_GUTTER, { flex: 1 }]} contentContainerStyle={{ paddingBottom: phone ? 24 : waits.length ? UNSENT_ROOM : 48 }} stickyHeaderIndices={anchorLine ? [1] : undefined}
     scrollEventThrottle={32} onScroll={(e: { nativeEvent: { contentOffset: { y: number }; contentSize?: { height: number }; layoutMeasurement?: { height: number } } }) => {
       const n = e.nativeEvent; scrollY.current = n.contentOffset.y; for (const hear of heard.current) hear();
       spy(ended.current = !!n.contentSize && !!n.layoutMeasurement && n.contentOffset.y + n.layoutMeasurement.height >= n.contentSize.height - 4);
@@ -1688,11 +1689,13 @@ function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, back,
         edit={editLink(row)} facts={wide => <Facts ctx={ctx} row={row} state={state} compact={compact} folded={!wide} detail={description.detail} />} /></RevealContext.Provider></FilesRoomContext.Provider>
     </View>
   </ScrollView>;
-  if (!phone || session) return <View testID="follow-up-pr-pane" style={{ flex: 1, minWidth: 0, backgroundColor: c.surface0 }}>{body}</View>;
+  const waiting = !session && <Unsent ctx={{ theme, compact: phone }} k={row.key} all={waits} onSubmit={() => ctx.openReview(row.key, "comment")} />;
+  if (!phone || session) return <View testID="follow-up-pr-pane" style={{ flex: 1, minWidth: 0, backgroundColor: c.surface0 }}>{body}{waiting}</View>;
   // Phone: the actions sit in the dock, under the content.
   return <View style={{ flex: 1 }}>
     {body}
     {ctx.notice}
+    {waiting}
     <View style={{ borderTopWidth: 1, borderTopColor: c.border, paddingHorizontal: 16, paddingTop: 10, backgroundColor: c.surface0, ...bottomInset(true) }}>
       <ActionsRow ctx={{ ...ctx, compact: true }} row={row} state={state} dock />
     </View>
@@ -1757,7 +1760,7 @@ function ActionsRow({ ctx, row, state, dock = false }: { ctx: RowCtx; row: Row; 
   </View>;
   // The queue's next step right under its line, on a PR it can't land (invariant 1235).
   const nextLine = row.next ? <NextLine theme={theme} compact={dock || compact} text={row.next} /> : null;
-  // The review button (invariant 384): Approve split with Request changes… and Comment…, Submit review · N once written.
+  // The review button (invariant 384): Approve split with Request changes… and Comment…, Approve… once written.
   const reviewTarget = { key: row.key, repo: p.repo, headSha: p.headSha, url: p.url, mine: row.mine, review: row.section === "review", open: p.state === "OPEN" };
   const reviewOn = forgeActs(p.repo, "approve") && p.state === "OPEN" && (row.section === "review" || !!row.reviewing);
   const review = reviewOn ? <ReviewButton ctx={{ theme, compact: dock || compact, openLink: ctx.openLink }} pr={reviewTarget} dock={dock} busy={busy}

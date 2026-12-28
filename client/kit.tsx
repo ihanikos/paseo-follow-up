@@ -118,11 +118,12 @@ export const OWN_ENTER = { dataSet: { ownEnter: "1" } } as object;
  * note field. Plain Enter submits only when focus is on nothing that uses Enter itself: not a button, a link, a radio
  * or a switch, and not a multiline field unless that field is a message box whose Enter sends (`send` "enter": Paseo's
  * composer rule, shared/send-shortcut.ts), and not a field whose Enter picks a row now (`own`, OWN_ENTER). Repeats, IME composition (keyCode 229 too) and Shift/Alt never submit.
+ * `shift`: whether Shift+Cmd+Enter was pressed, the scope's second action (`onNow`).
  */
-export function submitKey(e: Pick<DomKey, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "repeat" | "isComposing" | "keyCode">, target: { tag?: string; role?: string | null; multiline?: boolean; send?: "enter" | "mod-enter"; own?: boolean }, mac: boolean): boolean {
-  if (e.key !== "Enter" || e.repeat || e.isComposing || e.keyCode === 229 || e.altKey || e.shiftKey) return false;
+export function submitKey(e: Pick<DomKey, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "repeat" | "isComposing" | "keyCode">, target: { tag?: string; role?: string | null; multiline?: boolean; send?: "enter" | "mod-enter"; own?: boolean }, mac: boolean, shift = false): boolean {
+  if (e.key !== "Enter" || e.repeat || e.isComposing || e.keyCode === 229 || e.altKey || e.shiftKey !== shift) return false;
   if (mac ? e.metaKey : e.ctrlKey) return true;
-  if (e.metaKey || e.ctrlKey || target.own) return false;
+  if (shift || e.metaKey || e.ctrlKey || target.own) return false;
   const tag = (target.tag ?? "").toUpperCase();
   if (tag === "TEXTAREA" || target.multiline) return target.send === "enter";
   if (tag === "BUTTON" || tag === "A" || tag === "SELECT") return false;
@@ -134,12 +135,12 @@ export function submitKey(e: Pick<DomKey, "key" | "metaKey" | "ctrlKey" | "altKe
  * `enabled` is false (Send disabled, e.g. Something else with no words), and stops the key so the host's own
  * Cmd+Enter (the composer) doesn't also act on it. Web only; native keyboards submit through the button.
  */
-export function SubmitScope({ enabled, onSubmit, children, style, accessibilityRole, accessibilityLabel, message = false, compact = false, onLetter }: { enabled: boolean; onSubmit: () => void; children: ReactNode; style?: StyleProp<ViewStyle>; accessibilityRole?: "summary"; accessibilityLabel?: string;
+export function SubmitScope({ enabled, onSubmit, onNow, children, style, accessibilityRole, accessibilityLabel, message = false, compact = false, onLetter }: { enabled: boolean; onSubmit: () => void; /** Shift with the submit key: the box's other way to send. */ onNow?: () => void; children: ReactNode; style?: StyleProp<ViewStyle>; accessibilityRole?: "summary"; accessibilityLabel?: string;
   /** A plain letter pressed inside the scope, outside any text field (the question block's A-E pick): true takes it. */ onLetter?: (letter: string) => boolean;
   /** A box that sends a message to an agent: Enter in its field behaves like Paseo's composer (`messageEnter`). */ message?: boolean;
   /** The host's compact layout (phones, narrow windows), where Enter in a message box stays a new line. */ compact?: boolean }) {
   const ref = useRef<View>(null);
-  const latest = useRef({ enabled, onSubmit, message, compact, onLetter }); latest.current = { enabled, onSubmit, message, compact, onLetter };
+  const latest = useRef({ enabled, onSubmit, onNow, message, compact, onLetter }); latest.current = { enabled, onSubmit, onNow, message, compact, onLetter };
   const busy = useRef(false);
   useEffect(() => {
     const node = ref.current as unknown as DomNode | null;
@@ -156,13 +157,14 @@ export function SubmitScope({ enabled, onSubmit, children, style, accessibilityR
         if (latest.current.onLetter(e.key.toUpperCase())) { e.preventDefault(); e.stopPropagation(); }
         return;
       }
-      if (!submitKey(e, target, isMac())) return;
+      const now = e.shiftKey ? latest.current.onNow : undefined;
+      if (!submitKey(e, target, isMac(), !!now)) return;
       // Plain Enter in a message field with nothing to send stays the field's own (a new line), as in Paseo's composer.
       if (send === "enter" && !e.metaKey && !e.ctrlKey && !latest.current.enabled && (target.tag ?? "").toUpperCase() === "TEXTAREA") return;
       e.preventDefault(); e.stopPropagation();
       if (!latest.current.enabled || busy.current) return;
       busy.current = true; setTimeout(() => { busy.current = false; }, 600);
-      latest.current.onSubmit();
+      (now ?? latest.current.onSubmit)();
     };
     node.addEventListener("keydown", onKey);
     return () => node.removeEventListener("keydown", onKey);

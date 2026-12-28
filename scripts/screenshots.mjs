@@ -7449,7 +7449,7 @@ function prsDetailReply(number) {
   const body = prsBody(number);
   const html = number === 2210 || number === 2205 ? `<p>…</p><img src="https://private-user-images.githubusercontent.com/1/${id}.png?jwt=fixture-signed" alt="${number === 2210 ? "Delivery log with retries" : "Plan queries per request, before and after"}">` : "<p>A short change.</p>";
   const files = PRS_FILES.get(number) ?? [];
-  return { data: { repository: { pullRequest: { id: `PR_${number}`, ...prsRowFields(number), body, bodyHTML: html, headRefOid: `7d1e${number}a`, viewerDidAuthor: number === 142 || undefined, reviewThreads: prsThreads(number), submitted: prsSubmitted(number), ...prsFacts(number),
+  return { data: { repository: { pullRequest: { id: `PR_${number}`, ...prsRowFields(number), body, bodyHTML: html, headRefOid: `7d1e${number}a`, viewerDidAuthor: number === 142 || undefined, ...(RS_ON ? { reviews: RS.started(number) } : {}), reviewThreads: prsThreads(number), submitted: prsSubmitted(number), ...prsFacts(number),
     files: { totalCount: files.length, pageInfo: { hasNextPage: false, endCursor: null }, nodes: files.map(([path, changeType, additions, deletions]) => ({ path, changeType, additions, deletions, ...prsViewed(path) })) } } } } };
 }
 /**
@@ -7505,7 +7505,8 @@ function prsReviewWrite(query, variables) {
   if (/addPullRequestReviewThread\(/.test(query)) {
     const n = PRS_PENDING.get(variables?.review); if (!n) return { data: null, errors: [{ message: "Could not resolve to a node with the global id." }] };
     const list = prsThreadList(n); const id = `PRRT_d${list.length + 1}`;
-    list.push({ id, path: variables.path, line: null, isResolved: false, isOutdated: false, viewerCanReply: true, viewerCanResolve: true, viewerCanUnresolve: true,
+    const at = Number(/\bline: (\d+)/.exec(query)?.[1]) || null, from = Number(/\bstartLine: (\d+)/.exec(query)?.[1]) || null;
+    list.push({ id, path: variables.path, line: at, ...(at ? { originalLine: at, startLine: from, diffSide: /\bside: LEFT\b/.test(query) ? "LEFT" : "RIGHT" } : {}), isResolved: false, isOutdated: false, viewerCanReply: true, viewerCanResolve: true, viewerCanUnresolve: true,
       comments: [{ id: `c_${id}`, body: variables.body, createdAt: new Date(BASE + VIEW).toISOString(), url: `https://github.com/example/app/pull/${n}#discussion_${id}`, author: { login: "kai-dev", name: "Kai Doe" } }] });
     return { data: { addPullRequestReviewThread: { thread: { id } } } };
   }
@@ -7762,7 +7763,7 @@ function prsHandle({ path, body }) {
   // prs-review: Submit's read of the PR (no bodyHTML) and its one addPullRequestReview.
   if (/reviews\(states: \[PENDING\]/.test(body.query) && !/\bmutation\b/.test(body.query)) {
     const n = Number(/pullRequest\(number: (\d+)\)/.exec(body.query)?.[1]);
-    return { status: 200, body: { data: { repository: { pullRequest: { id: `PR_${n}`, state: "OPEN", headRefOid: `7d1e${n}a`, viewerDidAuthor: n === 2201, body: prsBody(n), reviews: { nodes: [] },
+    return { status: 200, body: { data: { repository: { pullRequest: { id: `PR_${n}`, state: "OPEN", headRefOid: `7d1e${n}a`, viewerDidAuthor: n === 2201, body: prsBody(n), reviews: RS_ON ? RS.started(n) : { nodes: [] },
       files: { nodes: (PRS_FILES.get(n) ?? []).map(([path, changeType]) => ({ path, changeType })) } } } } } };
   }
   if (/\bmutation\b/.test(body.query) && /PullRequestReview\(/.test(body.query)) return { status: 200, body: prsReviewWrite(body.query, body.variables) };

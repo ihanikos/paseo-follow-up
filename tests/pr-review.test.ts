@@ -8,7 +8,7 @@ import { PrReviews, type PrReviewsDeps } from "../server/pr-review";
 import { DEVELOPER, agentActor } from "../shared/actor";
 import {
   areaWords, blockOfQuote, boxMarker, boxWhere, commentWhere, descriptionBlocks, descriptionImages, descriptionText, fitBox, imageSection, locateQuote, parseBoxMarker, quoteOf, reviewBody, reviewForAgent,
-  drawnWords, reviewRefusal, reviewSections, reviewView, sentWords, submitLabel, submitShort, unsentWhy,
+  drawnWords, reviewRefusal, reviewSections, reviewView, sentWords, submitLabel, unsentWhy,
 } from "../shared/pr-review";
 import { batchPlan, buildInbox, conversationCount, type InboxPr } from "../shared/pr-inbox";
 import { KEY_BOX, boxAt, boxFromDrag, composerSpot, coverRect, nudgeBox } from "../shared/image-fit";
@@ -207,16 +207,6 @@ const pr = (o: Partial<InboxPr> = {}): InboxPr => ({
   threads: { resolved: 0, total: 0, fromOthers: false }, reviewers: [{ login: "kai-dev", state: "waiting" }], requested: "you", yourReview: null,
   decision: "required", checks: { state: "passed", passed: 3, failed: 0, running: 0, failedNames: [] }, mergeable: "clean", canMerge: true, autoMerge: false, inQueue: false,
   ...o,
-});
-
-test("the review button docked on a phone keeps its count: Submit · N, under 12 characters to 99 comments", () => {
-  // 2026-12-11 (the GitLab renders): at 390 wide the docked "Submit review · 1" read "Submit review…", the count cut.
-  assert.equal(submitShort(1), "Submit · 1");
-  for (const n of [1, 9, 12, 99]) {
-    assert.ok(submitShort(n).endsWith(`· ${n}`), "the count is the label's end, never cut first");
-    assert.ok(submitShort(n).length <= 11, `fits beside Send to agent: ${submitShort(n)}`);
-    assert.ok(submitShort(n).length < submitLabel(n).length);
-  }
 });
 
 test("unsent-comments-never-go-behind-your-back: Approve skips a PR with unsent comments and says why; its row reads Submit review · N", () => {
