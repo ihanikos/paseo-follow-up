@@ -16,7 +16,9 @@ import { FULL_TRUST_MODES } from "./trust-bypass";
  */
 
 /** A provider, and what is picked from it. */
-type Picked = { provider?: string; model?: string | null; thinking?: string | null; mode?: string | null };
+type Picked = { provider?: string | null; model?: string | null; thinking?: string | null; mode?: string | null };
+/** A record as it is saved: a part a call clears with null (CLEARS, server/rpc-bridge.ts) is gone. */
+const whole = <T extends object>(parts: T): T => Object.fromEntries(Object.entries(parts).filter(([, v]) => v !== null)) as T;
 /**
  * `given` over `saved`. A model, an effort and a mode are one provider's, so another provider starts without them; a mode
  * that held the agent back (one with full access never did) is never lost that way: the change has to say the new one. An effort is one model's too:
@@ -24,9 +26,9 @@ type Picked = { provider?: string; model?: string | null; thinking?: string | nu
  */
 function over<T extends Picked>(saved: T, given: T, { provider: now, model: runs }: Picked, what: string): T {
   const { thinking: _thinking, ...sameProvider } = saved;
-  if (given.provider === undefined || given.provider === now) return { ...given.model === undefined || (given.model ?? null) === (runs ?? null) ? saved : sameProvider, ...given } as T;
+  if (given.provider === undefined || (given.provider ?? undefined) === now) return { ...given.model === undefined || (given.model ?? null) === (runs ?? null) ? saved : sameProvider, ...given } as T;
   const { model: _model, mode, ...rest } = sameProvider;
-  if (mode && !FULL_TRUST_MODES.has(mode) && given.mode === undefined) throw new Error(`Name the mode for ${given.provider} too: ${what} is set to "${mode}" now, which goes with ${now ?? "the agent it has"}, and without one it may do more without asking.`);
+  if (mode && !FULL_TRUST_MODES.has(mode) && given.mode === undefined) throw new Error(`Name the mode ${given.provider ? `for ${given.provider} ` : ""}too: ${what} is set to "${mode}" now, which goes with ${now ?? "the agent it has"}, and without one it may do more without asking.`);
   return { ...rest, ...given } as T;
 }
 /**
@@ -37,29 +39,47 @@ function over<T extends Picked>(saved: T, given: T, { provider: now, model: runs
  */
 export function roleAfter(file: AgentSettingsFile, role: AgentRole, entry: SavedRole, runs: RoleConfig = resolveRole(file, role)): SavedRole {
   const saved = file.roles[role] ?? {}, own = resolveRole(file, role), what = `the ${role} agent`, { provider, model, thinking, mode } = runs;
+  if ((entry as Picked).provider === null) return withoutProvider(file, role, entry, runs);
   if (saved.provider !== undefined || provider === own.provider || !PICKS.some(k => entry[k] !== undefined)) return over(saved, entry, own, what);
   const held = !!saved.mode && !FULL_TRUST_MODES.has(saved.mode) && entry.mode === undefined;
   if (entry.provider === undefined) throw new Error(`Name the provider${held ? " and the mode" : ""} too: ${own.provider} isn't on this computer, so ${what} runs on ${provider}, and a model, an effort or a mode without a provider would not be used.${held ? ` The mode is set to "${saved.mode}" now.` : ""}`);
   if (own.same || held || entry.provider !== provider) return over(saved, entry, own, what);
   return over({ ...saved, provider, model, thinking, ...(mode ? { mode } : {}) }, entry, runs, what);
 }
+/** The file as a change of a role that clears its provider finds it: what the role runs on then is what its other picks go with. */
+export const providerCleared = (file: AgentSettingsFile, role: AgentRole, entry: SavedRole): AgentSettingsFile => {
+  const { provider, ...rest } = file.roles[role] ?? {};
+  return (entry as Picked).provider === null && provider !== undefined ? { ...file, roles: { ...file.roles, [role]: rest } } : file;
+};
+/** `runs`: as it runs without a provider of its own. Its other picks stay when that is the provider it had, and are refused when that isn't its default, where they would not be used. */
+function withoutProvider(file: AgentSettingsFile, role: AgentRole, { provider: _null, ...entry }: SavedRole, runs: RoleConfig): SavedRole {
+  const saved = file.roles[role] ?? {}, own = resolveRole(file, role), what = `the ${role} agent`;
+  if (saved.provider === undefined) return roleAfter(file, role, entry, runs);
+  const usual = resolveRole(null, role).provider, held = !!saved.mode && !FULL_TRUST_MODES.has(saved.mode) && entry.mode === undefined;
+  if (runs.provider !== usual && (held || [entry.model, entry.thinking, entry.mode].some(v => v !== undefined && v !== null))) throw new Error(`Name the provider${held ? " and the mode" : ""}, not null: ${usual} isn't on this computer, so without one ${what} runs on ${runs.provider}, and a model, an effort or a mode would not be used.${held ? ` The mode is set to "${saved.mode}" now.` : ""}`);
+  const { provider: _gone, ...rest } = over(saved, { ...entry, provider: runs.provider }, own, what);
+  return rest;
+}
 const PICKS = ["provider", "model", "thinking", "mode"] as const;
 /** An action of New after an agent's change: its agent is the one part a call can name in part. null: New's own agent. */
 export const actionAfter = <T extends AgentOf<DispatchAction>>(prior: AgentOf<DispatchAction> | null | undefined, action: T): T =>
-  prior?.agent && action.agent ? { ...action, agent: over(prior.agent, action.agent, prior.agent, `"${prior.name}"`) } : action;
+  action.agent ? { ...action, agent: ownAgent(whole(over(prior?.agent ?? {}, action.agent, prior?.agent ?? {}, `"${action.name}"`))) } : action;
+const ownAgent = <T extends object>(agent: T): T | null => Object.keys(agent).length ? agent : null;
 type AgentOf<A extends DispatchAction> = { [K in "agent" | "name"]: A[K] };
 
 /** A repository's deploy check and merge queue after an agent's change. Another kind of queue starts without the old one's labels. */
 export function workflowInput(config: Pick<PrWorkflowConfig, "repos">, input: SetPrWorkflowInput): SetPrWorkflowInput {
   const { deploy, mergeQueue } = input, saved = input.repo ? config.repos[repoKey(input.repo)] : undefined;
-  const parsed = mergeQueue && saved?.mergeQueue?.kind === mergeQueue.kind ? mergeQueueSettingSchema.safeParse({ ...saved.mergeQueue, ...mergeQueue }) : null;
+  const parsed = mergeQueue ? mergeQueueSettingSchema.safeParse(whole({ ...saved?.mergeQueue?.kind === mergeQueue.kind ? saved.mergeQueue : {}, ...mergeQueue })) : null;
   if (parsed?.error) throw new Error(`With the rest of the merge queue as it is saved, this can't be: ${parsed.error.issues.map(i => i.message).join(" ")}`);
-  return { ...input, ...(deploy && saved?.deploy ? { deploy: { ...saved.deploy, ...deploy } } : {}),
+  return { ...input, ...(deploy ? { deploy: whole({ ...saved?.deploy, ...deploy }) } : {}),
     ...(parsed ? { mergeQueue: parsed.data } : {}) };
 }
-/** The dry run refuses what the save would: a new label that is another of the saved ones. */
-export function workflowFits(input: SetPrWorkflowInput, now: Partial<PrWorkflowView>): undefined {
-  workflowInput({ repos: Object.fromEntries((now.repos ?? []).flatMap(r => r.queueSetting ? [[repoKey(r.repo), { mergeQueue: r.queueSetting }]] : [])) }, input);
+/** Every value of a repository's deploy check and merge queue that changes. Refuses what the save would: a new label that is another of the saved ones. */
+export function workflowChanges(input: SetPrWorkflowInput, now: Partial<PrWorkflowView>): Changed[] | undefined {
+  const row = (now.repos ?? []).find(r => input.repo && repoKey(r.repo) === repoKey(input.repo)), was = { deploy: row?.deploy ?? undefined, mergeQueue: row?.queueSetting ?? undefined };
+  const { deploy, mergeQueue } = workflowInput({ repos: row ? { [repoKey(row.repo)]: was } : {} }, input);
+  return deploy === undefined && mergeQueue === undefined ? undefined : changedValues(was, { deploy: deploy === undefined ? was.deploy : deploy, mergeQueue: mergeQueue === undefined ? was.mergeQueue : mergeQueue });
 }
 /** What a task waits for is saved whole, and a time to run isn't a pull request to wait for: one named without the other, which the task has, is asked for, never dropped. */
 export function halfAWait(c: { workspaceId?: string; obligationId?: string; trigger?: unknown; afterPrs?: unknown }, state: State): string | null {
@@ -85,9 +105,12 @@ export type SavedRoles = { saved?: AgentSettingsFile["roles"] };
 function roleChanges(role: AgentRole, entry: SavedRole | null, { saved, catalog }: SavedRoles & Partial<AgentSettingsView>, out: Changed[]): void {
   const holding = (e: SavedRole | undefined): AgentSettingsFile => ({ ...EMPTY_AGENT_SETTINGS, roles: e ? { [role]: e } : {} });
   const runs = (file: AgentSettingsFile, own = {}) => runnableRole({ ...resolveRole(file, role), ...own }, file.roles[role], catalog);
-  const was = holding(saved?.[role]), is = holding(entry === null ? undefined : roleAfter(was, role, entry, runs(was, { same: false })));
+  const was = holding(saved?.[role]), is = holding(entry === null ? undefined : roleAfter(was, role, entry, runs(providerCleared(was, role, entry), { same: false })));
   const [set, then] = [was, is].map(f => fields(resolveRole(f, role))) as [Record<string, unknown>, Record<string, unknown>], [ran, will] = [was, is].map(f => fields(runs(f))) as [Record<string, unknown>, Record<string, unknown>];
   for (const k of ROLE_FIELDS) { const at = `${role}.${k}`; if (changedValues(ran[k], will[k], at, out).every(c => c.at !== at)) changedValues(set[k], then[k], at, out); }
+  // It runs on the same one without it: only what is saved changes.
+  const at = `${role}.provider`, before = saved?.[role]?.provider;
+  if (entry && (entry as Picked).provider === null && before !== undefined && out.every(c => c.at !== at)) out.push({ at, before, after: null });
 }
 type AgentChange = { role?: AgentRole; entry?: SavedRole | null; agent_messages_per_hour?: number | null; landed_closes?: LandedSettingsFile | null; turn_dispositions?: TurnDispositionSettingsFile | null; task_updates?: TaskUpdateSettingsFile | null; outdated_asks?: OutdatedAskSettingsFile | null };
 /** Every value set_agent_setting changes, the ones that go back to a default too. */

@@ -34,6 +34,7 @@ import { priorityInputSchema, type Priority } from "../shared/priorities";
 import type { AboutView } from "../shared/about";
 import { ROLE_INFO, roleSummary, type RoleConfig } from "../shared/agent-settings";
 import { DISPLAY_TOOLS, RPC_TOOLS, imagePaths, type RpcTool } from "./agent-parity";
+import { withoutNulls } from "./rpc-bridge";
 import { readImageFiles } from "./image-store";
 import { base64Bytes, imageLine, imagesPlanLine, wordsOrImages, type ImageLineKind } from "../shared/images";
 
@@ -410,9 +411,9 @@ export class AgentActions {
   }
 
   private async dispatch(caller: string, tool: AgentTool, raw: unknown, carries?: Record<string, unknown>): Promise<unknown> {
-    const parsed = TOOL_INPUT[tool].safeParse(raw ?? {});
+    const { input, back } = withoutNulls(RPC_TOOL.get(tool)?.rpc ?? "", raw ?? {}), parsed = TOOL_INPUT[tool].safeParse(input);
     if (!parsed.success) throw new Error(`${tool}: ${parsed.error.issues.map(i => `${i.path.join(".") || "arguments"} ${i.message}`).join("; ")}`);
-    const args = parsed.data as Record<string, any>;
+    const args = back(parsed.data) as Record<string, any>;
     if (PLANNED_TOOLS.includes(tool) && args.confirm) return this.confirm(caller, tool, args.planId);
     const rpcTool = RPC_TOOL.get(tool);
     if (rpcTool) return this.runRpc(caller, rpcTool, args, carries);
