@@ -4,7 +4,7 @@ import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { HostAway, usePrHost, usePrRpc } from "./prs-fleet";
 import { Pressable, Text } from "./text";
-import { bottomInset, Button, errorText, focusRing, IconButton, SubmitScope, text, type Theme } from "./kit";
+import { bottomInset, Button, errorText, focusRing, IconButton, SubmitScope, text, type Theme, hovered, focused } from "./kit";
 import { floating, isLight, withAlpha, type Colors } from "./theme";
 import { BADGE_KEY, PRS_KEY } from "./prs-entry";
 import { DictatedField } from "./dictation";
@@ -84,8 +84,6 @@ const LookIcon = ({ c, look, size = 13 }: { c: Colors; look: Look; size?: number
 type Tr = ReturnType<typeof useText>;
 /** Who opened a PR, as the list draws them (invariant 393). */
 const Author = ({ theme, p, size = 18 }: { theme: Theme; p: InboxPr; size?: number }) => <Disc theme={theme} name={p.author.name} login={p.author.login} repo={p.repo} size={size} />;
-const hovered = (s: unknown) => !!(s as { hovered?: boolean }).hovered;
-const focused = (s: unknown) => (s as { focused?: boolean }).focused;
 
 /** A review Undo can still take back, until `until` by the gesture clock. `id`: the worker's name for it, this page's own. */
 type Hold = { id: string; verdict: Verdict; until: number };

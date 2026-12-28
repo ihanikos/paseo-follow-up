@@ -5,8 +5,8 @@
    the caller) and always ends: `context_reply`, else the first turn end after delivery captures the agent's final
    message (`finalMessage`: its last message with the Codex pieces right before it, each without Paseo's
    `---` boundary) after the question from the turn read the worker already makes (`capturedAnswer`; `agent.turn_ended`, any
-   provider, no hook and no read of its own), marked "from its chat"; without that read it is "answered in its chat"
-   with Open chat; a turn that only compacted (`compactionOnly`, invariant 130) settles nothing; a send that fails for
+   provider, no hook), marked "from its chat"; when the agent worked on it and said nothing it is "answered in its chat"
+   with Open chat; a turn that only compacted, or didn't have it, settles nothing (invariant 1457); a send that fails for
    good fails it; Withdraw settles it. Kept 30 days, at most 200 per workspace. A chat question is the agent's to record:
    just before its final reply it calls `note_question` once with the developer's words and its answer, just the answer
    (`note-question-takes-the-answer`: one call, not `note_question` then `context_reply`; measured 2026-12-05 at two

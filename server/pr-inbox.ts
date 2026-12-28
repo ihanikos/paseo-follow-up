@@ -1024,9 +1024,10 @@ export class PrInbox {
   }
   /**
    * Reads the threads past each PR's first page (`wholeThreads`), then puts who began and who last wrote in each
-   * unresolved thread on the PRs just read. Threads GitHub doesn't give, asked twice, keep the authors the last read had and come back as `failure`; one never read before stays without any
-   * (`threadUnread`), and its row says what it said before (`keepTurn`). `behind`: the PRs with such a thread, or
-   * with a page of threads not read, whose rows count as the last read's, so an outcome or an action since then still waits for a read.
+   * unresolved thread on the PRs just read. Threads GitHub doesn't give, asked twice, keep the authors the last read had
+   * and come back as `failure`; one never read before stays without any (`threadUnread`), and its row says what it said
+   * before (`keepTurn`). `behind`: the PRs with such a thread, or with a page of threads not read, whose rows count as the
+   * last read's, so an outcome or an action since then still waits for a read.
    */
   private async threadAuthors(account: string | null, prs: readonly Node[], lastById: ReadonlyMap<string, Node>): Promise<{ cost: number; failure: unknown; behind: ReadonlySet<string> }> {
     let cost = 0, failure: unknown = null; const behind = new Set<string>();
