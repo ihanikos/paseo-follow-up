@@ -16,6 +16,7 @@ import { textNow, useText } from "./i18n";
 import { followDisplayDoc, subscribeDisplay } from "./display-store";
 import { SIDEBAR_REQUEST_FRESH_MS, SIDEBAR_VIEW_ID, sidebarRequestDue } from "../shared/sidebar-setup";
 import { english, type Tr } from "../shared/i18n";
+import { pageStorage } from "../shared/page-storage";
 
 
 export function useInbox<T>(store: InboxStore, select: () => T): T {
@@ -132,17 +133,16 @@ export async function selectDefaultSidebarView(): Promise<boolean> {
  */
 const APPLIED_PREFIX = "follow-up:sidebar-view-applied:";
 const appliedInMemory = new Set<string>();
-const local = (): Storage | undefined => { try { return (globalThis as { localStorage?: Storage }).localStorage; } catch { return undefined; } };
 const inFlight = new Set<string>();
 /** A request's applied id: its `at`, plus `|default` for a request to put Paseo's own list back. */
 const appliedId = (at: string, view: "follow-up" | "default") => view === "default" ? `${at}|default` : at;
 const appliedRequest = (id: string): string | null => {
   if (appliedInMemory.has(id)) return id;
-  try { return local()?.getItem(APPLIED_PREFIX + id) != null ? id : null; } catch { return null; }
+  try { return pageStorage()?.getItem(APPLIED_PREFIX + id) != null ? id : null; } catch { return null; }
 };
 const markApplied = (id: string, now: number) => {
   appliedInMemory.add(id);
-  const store = local();
+  const store = pageStorage();
   if (!store) return;
   try {
     const stale: string[] = [];

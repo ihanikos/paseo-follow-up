@@ -13,6 +13,7 @@ import { HintBubble, HintIcon, useHint } from "./hint";
 import { messageEnter, readSendShortcut } from "../shared/send-shortcut";
 import { labelWithKey, watchBadgeText } from "./anywhere-actions";
 import { hoverTitle } from "./hover-title";
+import { pageStorage } from "../shared/page-storage";
 
 export type { Theme } from "./theme";
 
@@ -105,9 +106,7 @@ export function useTopInset(): number {
 
 type DomKey = { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; repeat: boolean; isComposing?: boolean; keyCode?: number; defaultPrevented?: boolean; target: unknown; preventDefault(): void; stopPropagation(): void };
 type DomNode = { addEventListener(t: "keydown", f: (e: DomKey) => void): void; removeEventListener(t: "keydown", f: (e: DomKey) => void): void };
-const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test((navigator as { platform?: string }).platform ?? navigator.userAgent ?? "");
-/** The page's localStorage, or null where there is none or it throws (a sandboxed frame). */
-const webStorage = () => { try { return (globalThis as { localStorage?: { getItem(k: string): string | null } }).localStorage ?? null; } catch { return null; } };
+export const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test((navigator as { platform?: string }).platform ?? navigator.userAgent ?? "");
 /** "⌘↵" on a Mac, "Ctrl ↵" elsewhere: the hint a primary Button shows on desktop web. */
 export const submitHint = () => isMac() ? "⌘↵" : "Ctrl ↵";
 
@@ -150,7 +149,7 @@ export function SubmitScope({ enabled, onSubmit, children, style, accessibilityR
       if (e.defaultPrevented) return;
       const t = e.target as { tagName?: string; getAttribute?: (n: string) => string | null } | null;
       // Paseo's "Send with" setting is read on each press, so a change there applies at once, with no reload.
-      const send = latest.current.message ? messageEnter(true, latest.current.compact, readSendShortcut(webStorage())) : undefined;
+      const send = latest.current.message ? messageEnter(true, latest.current.compact, readSendShortcut(pageStorage())) : undefined;
       const target = { tag: t?.tagName, role: t?.getAttribute?.("role") ?? null, send, own: t?.getAttribute?.("data-own-enter") === "1" };
       const tag = (target.tag ?? "").toUpperCase();
       if (latest.current.onLetter && /^[a-z]$/i.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat && !e.isComposing && tag !== "INPUT" && tag !== "TEXTAREA" && t?.getAttribute?.("contenteditable") !== "true") {

@@ -9,13 +9,13 @@ import { prRef } from "./forge";
 import { english } from "./i18n";
 import { copyLinkLabel } from "./pr-menu";
 
-export type PrsKeyAction = "search" | "walk" | "review" | "edge" | "section" | "open" | "select" | "extend" | "merge" | "approve" | "comment" | "box" | "close" | "clear" | "copy" | "keys";
+export type PrsKeyAction = "search" | "walk" | "review" | "edge" | "section" | "open" | "select" | "extend" | "merge" | "approve" | "comment" | "box" | "close" | "clear" | "copy" | "thread" | "answer" | "keys";
 
 /**
  * Every key the page handles, in the sheet's order. `combos` in Paseo's spelling, checked against PASEO_BOUND
  * (tests/prs-keys.test.ts); `when` is the state the key works in, and the sheet lists a key only then.
  */
-export const PRS_KEYS: readonly { key: string; what: string; action: PrsKeyAction; combos: readonly string[]; when?: "rows" | "review" | "sections" | "pane" | "target" | "selection" | "merge" | "approve" | "quote" | "image" }[] = [
+export const PRS_KEYS: readonly { key: string; what: string; action: PrsKeyAction; combos: readonly string[]; when?: "rows" | "review" | "sections" | "pane" | "target" | "selection" | "merge" | "approve" | "quote" | "image" | "threads" }[] = [
   { key: "↑ ↓ / J K", what: "Move through the list", action: "walk", combos: ["ArrowUp", "ArrowDown", "J", "K"], when: "rows" },
   { key: "Home / End", what: "First or last row", action: "edge", combos: ["Home", "End"], when: "rows" },
   { key: "G", what: "Next section", action: "section", combos: ["G"], when: "sections" },
@@ -33,6 +33,8 @@ export const PRS_KEYS: readonly { key: string; what: string; action: PrsKeyActio
   // The open PR's link, else the cursor's row's (2026-12-20): Copy link's own URL (Graphite's where the repository ships
   // there) and its toast. With ⌘F, the page's only modifier keys: combos Paseo doesn't bind (PASEO_BOUND).
   { key: "⌘⇧C", what: "Copy link", action: "copy", combos: ["Cmd+Shift+C", "Ctrl+Shift+C"], when: "target" },
+  { key: "N / ⇧N", what: "Next or previous open thread in the files", action: "thread", combos: ["N", "Shift+N"], when: "threads" },
+  { key: "↵ / E", what: "On a thread: reply or resolve", action: "answer", combos: ["Enter", "E"], when: "threads" },
   { key: "Esc", what: "Close the pane", action: "close", combos: ["Escape"], when: "pane" },
   { key: "Esc", what: "Clear the selection", action: "clear", combos: ["Escape"], when: "selection" },
   // ⌘F too (2026-12-22): findKey and findOwner below say when it is the page's.
@@ -118,6 +120,7 @@ export type PrsKeysState = {
   /** A description image is open in the pane's viewer: B draws a box on it. */ image?: boolean;
   /** The cursor's row when nothing is selected (M and A name it). */
   cursor: string | null;
+  /** The files on screen have open threads. */ threads?: boolean;
   /** ⌘⇧C's PR (the pane's, else the cursor's) ships through Graphite: the key reads Copy Graphite link, as its button. */ graphite?: boolean;
 };
 
@@ -139,6 +142,7 @@ export function prsKeysSheet(s: PrsKeysState): { title: string; keys: { key: str
       case "approve": return !!s.approve;
       case "quote": return !!s.quote;
       case "image": return !!s.image;
+      case "threads": return !!s.threads;
     }
   };
   const named = (k: typeof PRS_KEYS[number]) => {
@@ -148,7 +152,7 @@ export function prsKeysSheet(s: PrsKeysState): { title: string; keys: { key: str
     return s.selected > 0 ? b.label : `${k.what} ${b.keys.length === 1 ? prRef(b.keys[0]!) : `${b.keys.length}`}`;
   };
   const shown = PRS_KEYS.filter(works);
-  const acts = new Set<PrsKeyAction>(["merge", "approve", "copy", "comment", "box", "close", "clear"]);
+  const acts = new Set<PrsKeyAction>(["merge", "approve", "copy", "comment", "box", "thread", "answer", "close", "clear"]);
   const rows = (keep: boolean) => shown.filter(k => acts.has(k.action) === keep).map(k => ({ key: k.key, what: named(k) }));
   return [
     { title: "In the list", keys: rows(false) },

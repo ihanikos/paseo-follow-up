@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import { LARGE_KEEP_MS, LAST_KNOWN_MAX_AGE_MS, LAST_KNOWN_MAX_CHARS, LAST_KNOWN_MAX_LARGE_CHARS, LAST_KNOWN_MAX_TOTAL_CHARS, LAST_KNOWN_PREFIX, LEGACY_LAST_KNOWN_PREFIX, decodeLastKnown, decodeFleetMark, encodeFleetMark, fleetMarkKey, isFleetMarkKey, readFleetMarks, encodeLargeMark, encodeLastKnown, isLargeMark, fleetMarked, hostOfKey, hostShare, hostedKey, isHostedKey, keptHost, lastKnownAllowed, routeHost } from "../shared/last-known";
 import { largeStorage, pruneLarge, readLarge, writeLarge } from "./kept-large";
+import { pageStorage, tabStorage } from "../shared/page-storage";
 
 /**
  * a-client-restart-never-blanks-follow-up (invariant 213, shared/last-known.ts). A store registers what it would keep;
@@ -23,7 +24,7 @@ export type KeptStorage = { getItem(key: string): string | null; setItem(key: st
 
 const webStorage = (): KeptStorage | null => {
   try {
-    const s = (globalThis as { localStorage?: Storage }).localStorage;
+    const s = pageStorage();
     if (!s || typeof s.getItem !== "function") return null;
     return { getItem: k => s.getItem(k), setItem: (k, v) => s.setItem(k, v), removeItem: k => s.removeItem(k), keys: () => Array.from({ length: s.length }, (_, i) => s.key(i) ?? "").filter(Boolean) };
   } catch { return null; }
@@ -291,7 +292,7 @@ export function clearLastKnown(): void {
 
 /** The 2.9 and earlier records (sessionStorage, and any localStorage left over): never read again, so removed. */
 function dropLegacy(): void {
-  for (const get of [() => (globalThis as { sessionStorage?: Storage }).sessionStorage, () => (globalThis as { localStorage?: Storage }).localStorage]) {
+  for (const get of [tabStorage, pageStorage]) {
     try {
       const s = get(); if (!s || typeof s.key !== "function") continue;
       for (let i = s.length - 1; i >= 0; i--) { const k = s.key(i); if (k?.startsWith(LEGACY_LAST_KNOWN_PREFIX) && !k.startsWith(LAST_KNOWN_PREFIX)) s.removeItem(k); }

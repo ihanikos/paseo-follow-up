@@ -30,6 +30,7 @@ const NOT_AGENT_BOUND: Record<string, string> = {
   "connect-tools.tsx|{tr(\"settings.connectTools.pasteAddress\")}": "the address a sign-in's last page ended on, with a one-time code: sent once to MCP Proxy, never kept or sent to an agent (invariant 1306)",
   "alert-press.tsx|{f.label}": "another plugin's row field: its value goes to that plugin's own RPC for one press and is never kept or sent to an agent (a secret, shared/alerts.ts)",
   "shipping.tsx|{label}": "a repository's merge queue in Settings (its labels and check): saved to pr-workflow.json, never sent to an agent",
+  "line-notes.tsx|{placeholder}": "a review comment on lines of code, a suggested change or a reply: sent to GitHub in the developer's review, never to an agent",
   "pr-review.tsx|\"The quoted text\"": "a review comment's quote: sent to GitHub in the developer's review, never to an agent",
   "pr-review.tsx|\"Your comment\"": "a review comment on the PR's description: sent to GitHub as the developer's review, never to an agent",
   "pr-review.tsx|\"Edit your comment\"": "editing a pending review comment: sent to GitHub, never to an agent",

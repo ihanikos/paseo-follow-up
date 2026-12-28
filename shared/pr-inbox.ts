@@ -237,6 +237,8 @@ export const reviewThreadSchema = lazySchema(() => z.object({
   id: z.string(), path: z.string(), line: z.number().nullable(), resolved: z.boolean(), outdated: z.boolean(),
   canReply: z.boolean(), canResolve: z.boolean(), canUnresolve: z.boolean(),
   comments: z.array(threadCommentSchema), more: z.number(),
+  /** Which side of the diff `line` counts on, the first of several lines, and for a thread whose lines are gone the code it was about. */
+  side: z.enum(["old", "new"]).optional(), from: z.number().optional(), was: z.object({ from: z.number(), lines: z.array(z.string()) }).optional(),
 }));
 export type ReviewThread = z.infer<typeof reviewThreadSchema>;
 /**
@@ -879,7 +881,7 @@ function whoNames(names: readonly string[], word = "and"): string {
   if (first.length <= 2) return first.join(` ${word} `);
   return `${first.slice(0, 2).join(", ")} +${first.length - 2}`;
 }
-const isMe = (login: string, me: readonly string[]) => me.some(l => l.replace(/^@/, "").toLowerCase() === login.replace(/^@/, "").toLowerCase());
+export const isMe = (login: string, me: readonly string[]) => me.some(l => l.replace(/^@/, "").toLowerCase() === login.replace(/^@/, "").toLowerCase());
 /** Who is in a review state, the developer first as "you" (never their own name). */
 const reviewersIn = (p: InboxPr, state: InboxPr["reviewers"][number]["state"], me: readonly string[] = []) => {
   const there = peopleFirst(p.reviewers).filter(r => r.state === state);

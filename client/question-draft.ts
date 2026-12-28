@@ -1,6 +1,7 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { MEMORY_DRAFT, replyDraftMax } from "../shared/item-reply";
 import { DRAFTS_KEPT, draftExpired, emptyDraft, patchDraft, readDraft, type QuestionDraft } from "../shared/question-draft";
+import { pageStorage } from "../shared/page-storage";
 
 /**
  * The one store of answers in progress (`an-answer-in-progress-is-never-lost`, AGENTS.md invariant 205), keyed by
@@ -30,18 +31,16 @@ const revs = new Map<string, number>();
 let epoch = 0;
 const PREFIX = "follow-up:answer-draft:";
 
-const storage = (): Storage | null => { try { return (globalThis as { localStorage?: Storage }).localStorage ?? null; } catch { return null; } };
-
 let prunedOnce = false;
 
 /** Memory's copy when there is one, so an unchanged draft is the same object (a stable useSyncExternalStore snapshot). */
 function load(key: string): QuestionDraft | undefined {
   if (mem.has(key)) return mem.get(key) ?? undefined;
   // Once per session, on the first read from the device: expired drafts and those past the cap go.
-  if (!prunedOnce) { prunedOnce = true; const s = storage(); if (s) try { prune(s); } catch { /* memory only */ } }
+  if (!prunedOnce) { prunedOnce = true; const s = pageStorage(); if (s) try { prune(s); } catch { /* memory only */ } }
   let d: QuestionDraft | undefined;
-  try { const raw = storage()?.getItem(PREFIX + key); d = raw ? readDraft(JSON.parse(raw), replyDraftMax(key)) : undefined; } catch { d = undefined; }
-  if (d && draftExpired(d, Date.now())) { try { storage()?.removeItem(PREFIX + key); } catch { /* memory only */ } d = undefined; }
+  try { const raw = pageStorage()?.getItem(PREFIX + key); d = raw ? readDraft(JSON.parse(raw), replyDraftMax(key)) : undefined; } catch { d = undefined; }
+  if (d && draftExpired(d, Date.now())) { try { pageStorage()?.removeItem(PREFIX + key); } catch { /* memory only */ } d = undefined; }
   mem.set(key, d ?? null);
   return d;
 }
@@ -59,7 +58,7 @@ function save(key: string, d: QuestionDraft | undefined): void {
     revs.set(old, (revs.get(old) ?? 0) + 1);
   }
   // A secret row's Reply is never written to the device (a-reply-never-carries-a-secret).
-  const s = key.startsWith(MEMORY_DRAFT) ? null : storage(); if (!s) return;
+  const s = key.startsWith(MEMORY_DRAFT) ? null : pageStorage(); if (!s) return;
   try {
     if (!d) { s.removeItem(PREFIX + key); return; }
     s.setItem(PREFIX + key, JSON.stringify(d));
@@ -112,7 +111,7 @@ export function clearDraft(key: string, { before, words, upTo }: { before?: numb
 /** Tests: forget the memory copy (as a reload does), and with `device` the device's copy too. */
 export function forgetDrafts({ device = false } = {}): void {
   mem.clear(); prunedOnce = false; epoch++;
-  const s = storage();
+  const s = pageStorage();
   if (device && s) try { for (let i = s.length - 1; i >= 0; i--) { const k = s.key(i); if (k?.startsWith(PREFIX)) s.removeItem(k); } } catch { /* nothing kept */ }
   emit();
 }
