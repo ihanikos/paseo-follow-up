@@ -40,9 +40,11 @@ import { tempDir } from "./support/store-temp-dir";
  * gzip set to 858,500, raw by the same factor; the same day, only for what the review of that train found (words typed while a save
  * runs, comments on deleted lines when the pull request's base changes) 2,673,113 / 858,687, gzip set to 858,800, raw by the same factor;
  * then, only for words of a review that one window wrote over another's (`words-nobody-saw-stay`, invariant 1465.3) and what the random test of
- * lost words finds, 2,673,627 / 858,943, gzip set to 859,200, raw by the same factor.
+ * lost words finds, 2,673,627 / 858,943, gzip set to 859,200, raw by the same factor; with those finds (the Summary on a pull request's own
+ * page, a reply sent twice, a box moved while its Add is on its way, an emptied box over other words, an Undo) 2,674,441 / 859,409, gzip set to
+ * 859,500, raw by the same factor.
  */
-export const CLIENT_BUDGET = { raw: 2_688_400, gzip: 859_200 };
+export const CLIENT_BUDGET = { raw: 2_689_400, gzip: 859_500 };
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const shipped: string = await buildClientEntry();
