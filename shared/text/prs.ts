@@ -473,7 +473,7 @@ export default texts(() => ({
         closed: ["Closed", "Why a PR left the session's list."],
         draft: ["Now a draft", "Why a PR left the session's list."],
         byYou: ["You reviewed it", "Why a PR left the session's list: the developer's own review is there, e.g. from github.com."],
-        approved: ["Already approved", "Why a PR left the session's list: it has the approvals it needs."],
+        approved: ["Approved by others", "Heading, at the end of a session: the PRs others approved meanwhile, so they left its list."],
         notAsked: ["No longer asks for your review", "Why a PR left the session's list."],
         gone: ["No longer in the list", "A PR that left the session's list and nothing more is known; also the heading over all that left, at the end of the session."],
       },

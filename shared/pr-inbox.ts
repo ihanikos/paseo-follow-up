@@ -960,8 +960,8 @@ export const statusGlyphs = (p: InboxPr, me: readonly string[] = []): Glyph[] =>
  * repeats the review is left out. Checks are said once too: when there are any, the pane's Checks block (or its
  * folded Checks line) says them, so Status doesn't.
  */
-export function paneFacts(r: Row): Glyph[] {
-  const head = mergeState(r).text;
+export function paneFacts(r: Row, /** The head above says the PR's state. */ headed = true): Glyph[] {
+  const head = headed && mergeState(r).text;
   return statusGlyphs(r.pr, r.me).filter(g => !g.unknown && g.words !== head && !(g.what === "checks" && r.pr.checks.state !== "none") && !(g.what === "merge" && g.kind === "blocked" && reviewBlocks(r.pr)));
 }
 /** The reviewer state `reviewWords` already names for the decision ("Approved by Rin" names the approvers). */

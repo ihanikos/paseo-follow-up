@@ -2,7 +2,7 @@
 // another: the pictures, then a whole session by keyboard and one by mouse with presses and waits counted.
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
-import { PUSHED } from "../review-session-fixture.mjs";
+import { MET, PUSHED } from "../review-session-fixture.mjs";
 let kit;
 export default { names: ["review-session"], review: true, traits: ["prs-api"], init: k => { kit = k; }, run: ({ shoot, call }) => shots({ shoot, call }) };
 
@@ -83,6 +83,11 @@ async function shots({ shoot, call }) {
       } finally { PUSHED.delete(6131); }
       await goTo(page, "One invoice");
       await key(page, "j"); await key(page, "a"); await ready(page); await key(page, "a"); await ready(page); await page.waitForTimeout(900);
+    });
+    // A teammate approves the PR on screen meanwhile: its row and head say who, the facts beside the code are of now, and it still takes a review.
+    await add(`met-${size}-${theme}`, vp, theme, async page => {
+      await start(page, vp);
+      try { MET.add(6110); await call("follow.pr-inbox", { fresh: true, wait: true }); await vis(page.getByText(/^Approved by Rin/)).waitFor({ timeout: 90_000 }); await page.waitForTimeout(800); } finally { MET.delete(6110); }
     });
     // A stack's line beside the row on screen, a hovered one and plain ones.
     await add(`line-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Write exports"); await vis(page.getByRole("button", { name: /^Email a link/ })).hover(); await page.waitForTimeout(400); });
@@ -177,6 +182,8 @@ async function shots({ shoot, call }) {
     await add(`phone-list-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Approve"); await tap(page, "Skip"); await tap(page, /\d+ of \d+ done$/); });
     await add(`phone-line-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, /\d+ of \d+ done$/); await goTo(page, "Write exports"); await tap(page, /\d+ of \d+ done$/); });
     for (const own of [false, true]) await add(`phone-links${own ? "-page" : ""}-${theme}`, PHONE, theme, page => graphite(async () => { if (own) await page1(page, PHONE); else await start(page, PHONE); }));
+    // A long name gets shorter, never the size, the age or the links; also in a narrow window.
+    for (const [name, vp] of [["phone-long", PHONE], ["long-1152", { width: 1152, height: 760 }]]) await add(`${name}-${theme}`, vp, theme, page => graphite(() => start(page, vp)), { ws: swap("in", '"name":"Dana Lee"', '"name":"Danielle-Alexandra Leeuwenhoek-Vandenberg"') });
     await add(`phone-writing-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Request changes"); await page.keyboard.type(words); });
   }
 

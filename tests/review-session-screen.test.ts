@@ -2,7 +2,7 @@
 // (a-review-session-goes-one-by-one, invariant 1465; what the worker does: invariant 1442). Invented data only.
 import test, { type TestContext } from "node:test";
 import { host, native, allMine, toasts, A, B, type Act, view, held, comment, later, open, holds, FROM, SEEDS, lost, real, type Real, openReal, comments } from "./support/session-screen";
-import { act, create, createElement, type Rendered } from "./support/render";
+import { act, create, createElement, theme, type Rendered } from "./support/render";
 import { testQueryClient } from "./support/query-client";
 import { NOW, pr } from "./support/inbox-pr";
 import { until } from "./support/until";
@@ -12,6 +12,7 @@ import type { ReviewView } from "../shared/pr-review";
 import { prInboxRpc, prReviewActRpc, prReviewRpc } from "../shared/contracts";
 import assert from "node:assert/strict";
 const { ReviewSessionScreen } = await import("../client/review-session");
+const { Facts } = await import("../client/pr-detail");
 const { createPrsFleet, PrsFleetRouter } = await import("../client/prs-fleet");
 const { forgetKept, readKept, writeKept } = await import("../client/kept");
 test("everything skipped: none is done, and on a phone no button's words name a key", async t => {
@@ -33,6 +34,17 @@ test("the PR's own page is one press away, by name, also when its review wasn't 
   await s.leave(); forgetKept();
   const plain = await open(t, { again: true, prs: [pr({ number: 42, ...asks })] });
   assert.ok(!plain.labels().includes("Open on Graphite")); await plain.press("Open on GitHub"); assert.deepEqual(plain.links, [at.replace("41", "42")]);
+});
+test("one that others approved meanwhile says who, shows the reviewers and checks of now, and still takes a review", async t => {
+  // The page's own facts column beside the code, in its folded lines.
+  const ctx = { theme, readOnly: true, now: NOW, openLink() {}, picking: null } as never;
+  const s = await open(t, { wide: 760, pane: row => createElement(Facts, { ctx, row, state: { text: "", tone: "muted" }, compact: true, folded: true, detail: undefined }) }), was = s.prs[0]!;
+  const now = { ...was, decision: "approved" as const, reviewers: [{ login: "kai-dev", state: "waiting" as const }, { login: "mo-w", name: "Mo Winter", state: "approved" as const }], checks: { ...was.checks, state: "running" as const, passed: 18, failed: 0, running: 7 } };
+  await s.update([now, s.prs[1]!]);
+  assert.match(s.texts(), /Approved by Mo/); assert.doesNotMatch(s.texts(), /Already approved/);
+  assert.match(s.texts(), /18 passed · 7 running/, "the checks of now"); assert.equal(s.texts().match(/Approved by Mo/g)!.length > 1, true, "and Status says who approved, beside the row");
+  assert.equal(s.off("Approve"), false); assert.equal(s.off("Comment"), false);
+  await s.press("Approve"); assert.equal(holds(s.writes).at(-1)?.key, A);
 });
 test("Approve shows the comments that wait on the description before it sends them", async t => {
   for (const waiting of [{ comments: [comment] }, { onGithub: 2 }] as { comments?: ReviewView["comments"]; onGithub?: number }[]) {

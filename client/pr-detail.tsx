@@ -145,6 +145,12 @@ export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, 
   </View>;
 }
 
+/**
+ * A review session's PR as the list has it now, whatever copy its description and code are held on: the facts beside them
+ * (checks, reviewers) are of now. The session's head doesn't say the review's state, so Status does.
+ */
+export const Newest = createContext<Row | null>(null);
+
 /** True around a PR drawn ahead of its turn (a review session): what only a reader needs, its images, isn't read yet. */
 export const OutOfSight = createContext(false);
 /**
@@ -751,10 +757,10 @@ export function PrHeadline({ theme, compact, p, title, now, detail }: { theme: T
 }
 
 /** The pane's facts (invariant 376). Status reads the row's three glyphs in the same words as their hover tips (paneFacts). */
-export function Facts({ ctx, row, state, compact, folded, detail }: { ctx: FactsCtx; row: Row; state: { text: string; tone: Tone }; compact: boolean; folded: boolean; detail: PrDetail | undefined }) {
+export function Facts({ ctx, row: shown, state, compact, folded, detail }: { ctx: FactsCtx; row: Row; state: { text: string; tone: Tone }; compact: boolean; folded: boolean; detail: PrDetail | undefined }) {
   const { theme } = ctx; const c = theme.colors; const t = text(c, compact); const tr = useText();
-  const p = row.pr; const ck = p.checks;
-  const glyphs = paneFacts(row);
+  const now = useContext(Newest), row = now ?? shown, p = row.pr, ck = p.checks;
+  const glyphs = paneFacts(row, !now);
   // Narrow pane and phone: the column folds into lines (invariant 376), each opening its block in place. Pick
   // reviewers… from the row menu opens Reviewers, where the picker is.
   const [opened, setOpened] = useKept<string | null>(`prs:${row.key}:fact`, null);

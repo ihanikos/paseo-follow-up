@@ -9,8 +9,8 @@
    Undo until the worker answers, and takes no second verdict; only that answer says "not sent" or "it went". Words and
    comments that wait are shown before they go, and one not read yet counts as waiting. Words typed are saved a second later,
    dropped only once the worker has them, and never replaced by older ones. A PR pushed to since it was looked at waits
-   for a look, whatever happened between. The PR on screen never changes
-   by itself: new commits show a line, and until they are shown no verdict can be given. A failed or running check stands
+   for a look, whatever happened between. The code and description on screen never change
+   by themselves (the checks and reviewers beside them are of now): new commits show a line, and until they are shown no verdict can be given. A failed or running check stands
    beside the title and stops nothing. A stack stands in the list once (`a-stack-stands-once`): one of its PRs that comes during the
    session goes to its place in the stack, and no row already there moves; 2026-12-28, Tom's list had one stack twice. No session for a forge whose files don't show here (GitLab today).
    2026-12-27, Tom: "when submitting a review, it goes straight to the next one". In the prototype's first keyboard run
