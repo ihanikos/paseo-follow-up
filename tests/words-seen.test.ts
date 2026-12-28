@@ -121,3 +121,7 @@ test("a Submit that got no answer is pressed again, and another window saved oth
   const b = await unanswered(t); await b.act({ op: "summary", summary: THEIRS, seen: [""] }); assert.match(await b.no({ op: "submit", event: "comment", head: HEAD, summary: "Per key.", seen: ["", MINE] }), /arrived on the first try/); assert.equal(await b.words(), `${THEIRS}\n\nPer key.`);
   const c = await unanswered(t); await c.act({ op: "summary", summary: THEIRS, seen: [""] }); await c.no({ op: "submit", event: "comment", head: HEAD, summary: "Per key.", seen: ["", MINE, THEIRS] }); assert.equal(await c.words(), "Per key."); assert.equal(c.g.sent.length, 1);
 });
+test("a Submit that got no answer, then the same verdict in the session: it has gone, and nothing is sent again", async t => {
+  const w = await unanswered(t), out = await w.act({ op: "hold", hold: "h1", event: "comment", head: HEAD, summary: MINE, seen: ["", MINE] });
+  assert.deepEqual([out.review.held?.id, out.review.held?.state, out.review.held?.event], ["h1", "sent", "comment"]); assert.equal(out.review.summary, ""); assert.equal(w.g.sent.length, 1);
+});

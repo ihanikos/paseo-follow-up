@@ -416,7 +416,9 @@ export class PrReviews {
     const more = comments.length > 0 || !!own.trim();
     this.save(more || theirs ? { ...all, [a.key]: { summary, head: d?.head ?? "", comments, at: this.now() } } : without(all, a.key));
     this.d.sent?.(a.key, t.h.event);
-    if (more || a.op === "hold" || (a.event ?? "comment") !== t.h.event) throw new Error(ARRIVED);
+    if (more || (a.event ?? "comment") !== t.h.event) throw new Error(ARRIVED);
+    // The very same verdict from the session: it is this one, so the page is told what it is told of its own.
+    if (a.op === "hold") await this.held.found({ ...t.h, ...(a.hold ? { id: a.hold } : {}), url: there.url, comments: t.had.size });
     return { review: await this.view(a.key), sent: { event: t.h.event, comments: t.had.size, url: there.url } };
   }
 

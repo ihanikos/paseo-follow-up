@@ -239,7 +239,7 @@ test("written after a Submit that had arrived: kept, said, and only that goes wi
 });
 test("a verdict given here after a Submit that had arrived doesn't send it again", async t => {
   const s = await start(t); await s.code(12, "One."); s.g.on = op => op === "submitPullRequestReview" ? "lost" : undefined; await s.submit(); s.g.on = () => undefined;
-  assert.match(await s.no({ op: "hold", event: "comment", head: HEAD }), /arrived on the first try/); assert.deepEqual(await s.all(), []); assert.equal(s.g.sent.length, 1);
+  assert.equal((await s.act({ op: "hold", event: "comment", head: HEAD })).review.held?.state, "sent"); assert.deepEqual(await s.all(), []); assert.equal(s.g.sent.length, 1);
 });
 test("a verdict names the comments it was shown with: one added elsewhere since stops it", async t => {
   const s = await start(t); await s.code(12, "One."); const listed = [await s.id("One.")]; await s.code(13, "From another window.");
