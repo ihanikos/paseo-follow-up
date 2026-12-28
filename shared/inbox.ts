@@ -699,7 +699,8 @@ export const inboxRowSchema = lazySchema(() => z.object({
   /** The open or collapsed brief's one-liner, so every surface says the same thing (section 4). */
   brief: z.object({ kind: z.enum(BRIEF_KINDS), source: z.enum(BRIEF_SOURCES), state: z.enum(BRIEF_STATES), ask: z.string(), questionIds: z.array(z.string()).optional(), at: z.string().optional(),
     /** An add-reviewers brief's PR, so the client withdraws it with the PR's reviewers flag (`withoutWithdrawnAsks`). */ prKey: z.string().optional(),
-    /** Still needed? asks about it (Brief.quiet). */ quiet: z.boolean().optional() }).nullable().optional(),
+    /** Still needed? asks about it (Brief.quiet). */ quiet: z.boolean().optional(),
+    /** When its command last ended: an open card reads its brief again when this moves. */ commandAt: z.string().optional() }).nullable().optional(),
   /** When the agent's current turn started, if the worker saw it start (status invariant running-is-not-stale). */
   turnStartedAt: z.string().nullable().optional(),
   /** Paseo 0.16: the agent's live background work (shells, tasks); absent means none or a 0.15 host. */

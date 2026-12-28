@@ -2275,6 +2275,7 @@ export default function contribute(host: PluginServerContext) {
       const ran = { code: end.code, ms: end.endedAt - end.startedAt, at: new Date(end.endedAt).toISOString() };
       if (questions.length) await store.mutateWorkspace(run.workspaceId, w => { for (const q of w.questions) if (questions.some(o => o.id === q.id) && questionOpen(q)) q.ran = ran; w.updatedAt = new Date().toISOString(); });
       for (const { agentId, brief } of briefs) await inbox.commandFailed(agentId, brief.id, ran);
+      if (briefs.length) feeds.inbox();
       const agents = new Set([...questions.map(q => answerRecipients(w!, q)[0]), ...briefs.map(b => b.agentId)].filter((id): id is string => !!id));
       for (const agentId of agents) {
         const id = `terminal-run:${agentId}:${end.startedAt}`;

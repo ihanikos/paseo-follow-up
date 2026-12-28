@@ -1622,7 +1622,7 @@ export class Inbox {
       // (a-running-agent-is-not-finished, running-is-not-stale).
       const running = ["running", "initializing"].includes(agent.status);
       const turnStartedAt = !running ? null : turn ? new Date(turn.at).toISOString() : agent.lastUserMessageAt ?? null;
-      const flagged = liveFlag(agent.status, e?.needs ?? null, e?.brief ? { kind: e.brief.kind, source: e.brief.source, state: e.brief.state, ask: e.brief.ask, questionIds: e.brief.questionIds, at: e.brief.at, ...(reviewersBriefPr(e.brief) ? { prKey: reviewersBriefPr(e.brief)! } : {}), ...(e.brief.quiet ? { quiet: true } : {}) } : null, turnStartedAt, !!agent.backgroundWork, this.waitingMains.has(agent.id));
+      const flagged = liveFlag(agent.status, e?.needs ?? null, e?.brief ? { kind: e.brief.kind, source: e.brief.source, state: e.brief.state, ask: e.brief.ask, questionIds: e.brief.questionIds, at: e.brief.at, ...(reviewersBriefPr(e.brief) ? { prKey: reviewersBriefPr(e.brief)! } : {}), ...(e.brief.quiet ? { quiet: true } : {}), ...(e.brief.ran ? { commandAt: e.brief.ran.at } : {}) } : null, turnStartedAt, !!agent.backgroundWork, this.waitingMains.has(agent.id));
       const live = alerted.has(agent.id) ? besideAlert(flagged) : flagged;
       return {
       agentId: agent.id, workspaceId: agent.workspaceId, title: agent.title || "Agent",

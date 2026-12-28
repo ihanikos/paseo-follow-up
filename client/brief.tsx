@@ -83,7 +83,9 @@ export type BriefDeps = {
    */
   live?: { subscribe(listener: () => void): () => void; version(): number };
   /** The agent's Needs-you inbox row, so a card knows whether its brief is an ask (briefAsks). */
-  row?(agentId: string): { needs?: unknown; status?: string; turnStartedAt?: string | null } | null;
+  row?(agentId: string): { brief?: { commandAt?: string } | null; needs?: unknown; status?: string; turnStartedAt?: string | null } | null;
+  /** The inbox those rows come from: a command that ended is drawn at once, not at the card's next read. */
+  rows?: { subscribe(listener: () => void): () => void };
   /** Opens Follow-up's panel for a workspace whose record this client hasn't loaded yet. */
   openPanel(workspaceId: string): void;
   /** Done's Undo window, so the composer pill says Done (and its Undo cancels the same toast) until it ends. */
@@ -903,6 +905,13 @@ const BARE = { marginVertical: 0, borderWidth: 0, borderRadius: 0, backgroundCol
 const moveHints = (tr: Tr = english): Partial<Record<BriefMove["kind"], string>> => ({ done: tr("home.moveHints.tellsTheAgentYouDidThisUndoFor") });
 const MOVE_ICON: Record<BriefMove["kind"], string> = { merge: "GitMerge", open_pr: "ExternalLink", sign_off_next: "ArrowRight", retry: "RotateCcw", copy_error: "Copy", open_subagent: "SquareArrowOutUpRight", add_reviewers: "UserPlus", done: "Check" };
 
+/** When the ask's command last ended, from the inbox's pushed rows (`a-typed-command-reports-its-end`). */
+const commandNow = (deps: BriefDeps, agentId: string) => deps.row?.(agentId)?.brief?.commandAt ?? "";
+function useCommandNow(deps: BriefDeps, agentId: string) {
+  const cache = useQueryClient(), read = () => commandNow(deps, agentId), now = useSyncExternalStore(deps.rows?.subscribe ?? noLive, read, read), was = useRef(now);
+  useEffect(() => { if (was.current === now) return; was.current = now; void cache.invalidateQueries({ queryKey: liveBriefKey(agentId) }); }, [now, agentId]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
 /**
  * an-open-secret-shows-its-field-wherever-its-agent-asks: the agent's ask in its chat is the panel's Needs you block
  * (NeedsYouBlock: the same asks, rows, fields and buttons), its card drawn bare inside, so the chat never draws a
@@ -913,6 +922,7 @@ const MOVE_ICON: Record<BriefMove["kind"], string> = { merge: "GitMerge", open_p
 function ChatAsk(props: BriefCardProps) {
   const { item: { data: row }, agentId, deps, theme, layout } = props;
   const readBrief = useRpc(inboxBriefRpc);
+  useCommandNow(deps, agentId);
   // An item settled on another surface redraws the card, as a question does (an-answered-question-leaves-the-card).
   useSyncExternalStore(deps.live?.subscribe ?? noLive, deps.live?.version ?? noVersion, deps.live?.version ?? noVersion);
   const [settling, setSettling] = useState(false);

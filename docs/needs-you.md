@@ -244,7 +244,7 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
 - **A command typed by Open in terminal reports its end** (`a-typed-command-reports-its-end`, invariant 1537). The tab
   starts the developer's own shell through a start script (`follow.terminal-run`, `server/terminal-runs.ts`,
   `server/terminal-shell.ts`; the rules in `shared/terminal-run.ts`). Worked: the ask is settled as Done, with a note
-  for the agent. Failed: the ask stays, its card says so, and the agent gets one message unless the command is run again
+  for the agent. Failed: the ask stays, its card says so (at once on an open card: the row's `commandAt`), and the agent gets one message unless the command is run again
   within 15 seconds. Exit code and time only, never the output. Other shells get the plain terminal.
 - **Open in terminal lands on the tab it typed into** (`open-in-terminal-lands-on-typed-tab`). A focus call that
   returns is not proof: Paseo's plugin `focus()` returns nothing, and on 2026-12-20 it left an older terminal tab in
