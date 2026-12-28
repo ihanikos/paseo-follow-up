@@ -48,6 +48,7 @@ import { isRecovery, withRuntimePrelude, invokeSelf, PLUGIN_ID } from "./shared/
 import { displayPreferences, followUpRowMigration, rankerEnabled, trustBypassEnabled } from "./shared/display";
 import { closeAsk, deferredNow, DEFAULT_QUESTION_MODE, QUESTION_DEDUPE_MIGRATION, anyAnsweredInChat, dropUnsentAnswers, collapseDuplicateQuestions, questionPreferences, isOpen as questionOpen, type Question, type QuestionMode } from "./shared/questions";
 import { cardDecisions, CardActs } from "./server/card-runner";
+import { AskedStarts } from "./server/open-requests";
 import { HeldPlans, arrival, withoutPlans } from "./server/held-plans";
 import { askQuestion, coverNote, mergedDecisionsNote, stillOpenNote, needsYouLinks, needsYouQuestions, recordAnswer, settleAsks, syncTaskQuestions, turnQuestionsRecord, undoDismiss, withdrawQuestion } from "./server/questions";
 import { dismissItem, dismissedNeeds, undoDismissItem } from "./server/dismiss";
@@ -3734,7 +3735,6 @@ export default function contribute(host: PluginServerContext) {
     return new Map([...holders].map(([key, h]) => [key, { ...h, projectId: projectOf.get(h.workspaceId) ?? null }]));
   };
   const dispatchStore = new DispatchStore(directory);
-  const NO_CHAT = "Paseo can't be reached, so Follow-up can't check that the developer asked for this.";
   const dispatcher = new DispatchService({
     featureGate: id => gate(id),
     store: dispatchStore,
@@ -3807,9 +3807,9 @@ export default function contribute(host: PluginServerContext) {
     multiplicity: () => hostMultiplicity(),
     paseo: async () => api,
     // The Overseer's own dispatch needs the developer's ask or approval, as start_workspace always did.
-    gate: async (actor, key, actionId) => {
+    gate: async (actor, key, actionId, work) => {
       if (!overseer || !await overseer.isAssistant(actor)) return null;
-      return overseer.newWorkspaceGate(api, key, actionId === HANDOFF_ACTION);
+      return overseer.newWorkspaceGate(api, key, actionId === HANDOFF_ACTION, work);
     },
     claim: async (actor, start) => {
       if (!overseer || !await overseer.isAssistant(actor)) return heldPlans.stands(start.id);
@@ -3830,7 +3830,7 @@ export default function contribute(host: PluginServerContext) {
   });
   // a-press-runs-its-plan: the starts on the Assistant's cards.
   const heldPlans: HeldPlans = new HeldPlans({
-    store, dispatch: dispatcher, handoffs: { started: h => handoffs?.started(h) ?? Promise.resolve() },
+    store, dispatch: dispatcher, requests: new AskedStarts({ directory }), handoffs: { started: h => handoffs?.started(h) ?? Promise.resolve() },
     elsewhere: async () => { await fleet.load(); return fleet.outbox(); },
     send: questionId => engine.sendAnswer(ASSISTANT_KEY, questionId),
     counts: async (questionId, key) => overseer!.stillCounts(api, questionId, key),

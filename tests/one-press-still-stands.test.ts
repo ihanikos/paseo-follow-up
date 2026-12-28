@@ -235,7 +235,7 @@ for (const words of ["not now", "ACME-12 can wait"]) test(`typed between the che
 test("a request in chat, taken back between the check and the claim", async t => {
   const f = await heldFixture(t); f.typed("start ACME-12 in a new workspace");
   const { planId } = await dry(f, "ACME-12"); beforeClaim(f, () => f.typed("no, wait"));
-  await refused(f, planId!, /doesn't ask for a workspace for ACME-12/);
+  await refused(f, planId!, /request doesn't count any more, because they wrote/);
 });
 test("Skip on another card between the check and the claim", async t => {
   const f = await heldFixture(t); await press(f);

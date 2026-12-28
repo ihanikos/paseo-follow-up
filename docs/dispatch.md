@@ -127,9 +127,9 @@ starts had a key is marked failed and says to check Paseo's sidebar.
   resolved project and the instructions' hash, and confirm is refused if what it would send has changed.
 - `the-overseer-starts-what-the-developer-asked` (invariant 105): the Assistant's dispatch passes its start gate, which
   hands the source's key to `gate(actor, key)`: a Linear key, or a GitHub issue's or PR's `owner/repo#N` (invariant 417).
-  Only keys the developer's latest message approved pass: named in a chat request, proposed by the Assistant before a
+  Only keys the developer approved pass, [until that start is made](ai-roles.md#a-request-counts-until-it-is-done): named in a chat request, proposed by the Assistant before a
   "yes" or "start them", or answered New workspace on its card. Its note is the
-  developer's own words (`developerNote`: their message minus the keys and the request), never the Assistant's summary
+  developer's own words (`developerNote`: the message that asked, minus the keys and the request), never the Assistant's summary
   of the issue. `start_workspace` takes `linear_keys`: the first is the source, the others (`also` on the input and the
   record) are named to the new agent, linked to the workspace, and each needs its own approval. `task` beside keys is the
   Assistant's brief, at most 2,000 characters, headed as its words and quoted (`briefLines`); the dry run's `existing`
@@ -138,8 +138,8 @@ starts had a key is marked failed and says to check Paseo's sidebar.
 - `new-reads-nothing-while-closed`: Linear is read only when Dispatch asks; the one timer is a queued dispatch's retry.
   Settings → Dispatch reads Dispatch's own settings once when the tab opens, never Linear.
 - `an-action-is-data` and `new-never-switches-the-project-silently`: see AGENTS.md's invariants.
-- The Assistant's own dispatches keep its new-workspace gate: the developer's latest message must ask for or approve a
-  new workspace. Its `start_workspace` is an alias of `dispatch` with Create PR for one release.
+- The Assistant's own dispatches keep its new-workspace gate: the developer must have asked for or approved this
+  new workspace (`gate`'s `work` says what it is about). Its `start_workspace` is an alias of `dispatch` with Create PR for one release.
 - `any-agent-starts-a-workspace`: any followed main agent's `start_workspace` is the same dispatch in one call
   ([below](#an-agent-starts-a-workspace)).
 
