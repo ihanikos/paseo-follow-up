@@ -37,8 +37,11 @@ when a PR it read names it, only from a public internet address, with no cookies
 
 A review with a box on a PNG in a GitHub PR's description uploads one new file per box to that PR's repository, when the
 review is sent and never before: the image with the box drawn on it (`uploads.github.com`, the way GitHub's own CLI attaches
-files, with the token of the account the review goes out as). GitHub shows it to whoever can read the repository. In a
-public repository only an image anyone can already open is used. GitHub has no way to delete an attachment, so if the
+files, with the token of the account the review goes out as). GitHub shows it to whoever can read the repository. A copy
+is made only of an image anyone can already open or, in a private repository, of an attachment that the person who uploaded
+it put into this description themselves. To tell, Follow-up reads the description's earlier versions and who wrote each.
+Of any other image, or when it can't be told, nothing is uploaded and the box goes in words: GitHub also shows the reviewer
+attachments of other private repositories, which this one's readers may not be allowed to see. GitHub has no way to delete an attachment, so if the
 review then fails, the file stays there with nothing linking to it, and sending again uses the same one.
 
 GitLab merge requests go through the GitLab CLI, `glab`, signed in on the daemon host (`glab auth login`, or

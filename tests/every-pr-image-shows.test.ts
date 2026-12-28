@@ -151,4 +151,7 @@ test("every-pr-image-shows: a connection gets its host's address in the form Nod
     assert.match(String((await ask(all, [...two, { address: "10.0.0.7", family: 4 }]))[0]), /public internet/);
     assert.match(String((await ask(all, []))[0]), /public internet/);
   }
+  // The whole read: its connection goes to the address given (one set aside for documentation, where nothing answers).
+  await assert.rejects(fetchPublicImage("https://img.acme.test/a.png", { timeoutMs: 400, lookup: (_h, cb) => cb(null, [{ address: "203.0.113.9", family: 4 }]) }),
+    e => { assert.doesNotMatch((e as Error).message, /Invalid IP address/); return true; });
 });

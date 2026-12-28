@@ -24,13 +24,13 @@ const PNG = writePng({ width: 720, height: 400, colorType: 2, sample: () => [250
 const comment = (box: typeof BOX | null = BOX) => ({ id: "c1", image: { index: 1, alt: "Limiter dashboard", src: SHOT, ...(box ? { box } : {}) }, body: "Axis labels missing.", at: 1 });
 
 type Sent = { url: string; auth: string; body: Buffer };
-function world(o: { permission?: string; open?: boolean; bytes?: Uint8Array; answer?: (n: number) => Response | Promise<Response>; limitMs?: number; offline?: boolean } = {}) {
+function world(o: { permission?: string; closed?: boolean; html?: string; pr?: object; bytes?: Uint8Array; answer?: (n: number) => Response | Promise<Response>; limitMs?: number; offline?: boolean } = {}) {
   const said: string[] = [], sent: Sent[] = [], read: string[] = [], asked: string[] = [];
   let now = NOW;
   const deps: BoxPicturesDeps = {
-    graphql: checkedApi({ graphql: async (_repo: string, query: string) => { if (o.offline) throw new Error("no network"); asked.push(query); return { data: { repository: { databaseId: REPO_ID, isPrivate: !o.open, viewerPermission: o.permission ?? "WRITE", pullRequest: { body: BODY, bodyHTML: HTML } } } }; } }).graphql,
+    graphql: checkedApi({ graphql: async (_repo: string, query: string) => { if (o.offline) throw new Error("no network"); asked.push(query); return { data: { repository: { databaseId: REPO_ID, isPrivate: !!o.pr, viewerPermission: o.permission ?? "WRITE", pullRequest: { body: BODY, bodyHTML: o.html ?? HTML, ...o.pr } } } }; } }).graphql,
     tokenFor: async () => "invented-token", now: () => now, limitMs: o.limitMs ?? 5_000, base: "https://uploads.example", log: line => { said.push(line); },
-    image: async url => { read.push(url); return o.bytes ?? PNG; },
+    image: async url => { read.push(url); if (o.closed && url === SHOT) throw new Error("HTTP 404"); return o.bytes ?? PNG; },
     fetch: (async (url: string, init: RequestInit) => {
       sent.push({ url: String(url), auth: new Headers(init.headers).get("authorization")!, body: Buffer.from(init.body as Uint8Array) });
       return o.answer ? o.answer(sent.length) : Response.json({ url: UP(sent.length) }, { status: 201 });
@@ -44,7 +44,7 @@ test("a-box-goes-in-the-picture: the description's PNG with the box in it goes t
   const [out] = await w.pictures.on(KEY, [comment()]);
   assert.equal(out!.image.drawn, UP(1));
   assert.equal(out!.image.src, SHOT, "the comment still knows whose picture it is");
-  assert.deepEqual(w.read, [SIGNED], "a private attachment is read by the address GitHub signed");
+  assert.deepEqual(w.read, [SHOT], "read as anyone would, never by the address GitHub signed for this reader");
   assert.equal(w.sent[0]!.url, `https://uploads.example/user-attachments/assets?name=image-box.png&content_type=image%2Fpng&repository_id=${REPO_ID}`);
   assert.equal(w.sent[0]!.auth, "bearer invented-token");
   const img = readRgba(w.sent[0]!.body);
@@ -72,6 +72,7 @@ test("a-box-goes-in-the-picture: whatever goes wrong, the comment goes as it is 
   const same = [comment()];
   const cases: [string, Parameters<typeof world>[0], number][] = [
     ["no write access", { permission: "READ" }, 0],
+    ["an attachment only some can open", { closed: true }, 0],
     ["not a PNG", { bytes: Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70, 0, 1, 1, 0, 0, 1]) }, 0],
     ["a broken PNG", { bytes: PNG.subarray(0, PNG.length - 30) }, 0],
     ["GitHub can't be read", { offline: true }, 0],
@@ -97,10 +98,84 @@ test("a review that may be on GitHub already gets no new picture: nothing stands
   assert.deepEqual([w.asked.length, w.read.length, w.sent.length], [0, 0, 0]);
 });
 
-test("in a repository anyone can read, only an image anyone can open is uploaded", async () => {
-  const w = world({ open: true });
+test("a-box-goes-in-the-picture: an address GitHub signed for the reviewer is never read, so another private repository's image is never copied", async () => {
+  // The description's author picks the address; GitHub signs it for a reviewer who can read that other repository.
+  const w = world({ closed: true });
+  assert.deepEqual(await w.pictures.on(KEY, [comment()]), [comment()], "the box goes in words");
+  assert.deepEqual(w.read, [SHOT]);
+  assert.equal(w.sent.length, 0);
+  assert.match(w.said[0]!, /not an image anyone can open/);
+  // Any other address that isn't the one written counts as made for this reader too.
+  const other = world({ closed: true, html: HTML.replace("private-user-images.githubusercontent.com", "elsewhere.githubusercontent.com") });
+  await other.pictures.on(KEY, [comment()]);
+  assert.deepEqual([other.read, other.sent.length], [[SHOT], 0]);
+  // GitHub's proxy reads what anyone can.
+  const camo = "https://camo.githubusercontent.com/invented", open = world({ closed: true, html: `<img src="${camo}" data-canonical-src="${SHOT}">` });
+  await open.pictures.on(KEY, [comment()]);
+  assert.deepEqual([open.read, open.sent.length], [[camo], 1]);
+});
+
+// ---------- a private repository: only the uploader's own picture ----------
+
+const OPENED = "2026-05-01T08:00:00Z", ALICE = { __typename: "User", databaseId: 1 }, BOB = { __typename: "User", databaseId: 2 };
+const version = (editedAt: string, editor: object | null, diff: string | null = BODY, deletedAt: string | null = null) => ({ editedAt, editor, diff, deletedAt });
+/** The versions newest first, as GitHub lists them. */
+const versions = (nodes: object[], totalCount = nodes.length) => ({ createdAt: OPENED, lastEditedAt: "2026-05-03T08:00:00Z", author: ALICE, userContentEdits: { totalCount, nodes } });
+const never = { createdAt: OPENED, lastEditedAt: null, author: ALICE, userContentEdits: { totalCount: 0, nodes: [] } };
+const LATER = "2026-05-02T08:00:00Z", LAST = "2026-05-03T08:00:00Z", NONE = "Caps each client at 40 requests a second.";
+const address = (path: string) => HTML.replace(SIGNED, `https://private-user-images.githubusercontent.com/${path}`);
+const ID = "7d6c5b4a-1111-4222-8333-abcdefabcdef";
+
+test("a-box-goes-in-the-picture: in a private repository a picture its uploader put into the description is drawn on", async () => {
+  const cases: [string, object][] = [
+    ["never edited: the author's own", never],
+    ["the author's, and somebody else fixed a typo", versions([version(LATER, BOB, `${BODY} Fixed.`), version(OPENED, ALICE)])],
+    ["somebody else's PR, the uploader added it later", { ...versions([version(LAST, BOB), version(LATER, ALICE), version(OPENED, BOB, NONE)]), author: BOB }],
+  ];
+  for (const [name, pr] of cases) {
+    const w = world({ closed: true, pr }), [out] = await w.pictures.on(KEY, [comment()]);
+    assert.deepEqual([out!.image.drawn, w.read], [UP(1), [SIGNED]], name);
+  }
+});
+
+test("a-box-goes-in-the-picture: in a private repository any doubt about who put the picture there means words, and nothing is uploaded", async () => {
+  const cases: [string, NonNullable<Parameters<typeof world>[0]>][] = [
+    ["somebody else's picture in the author's text", { pr: { ...never, author: BOB } }],
+    ["somebody else edited it in, and the author fixed a typo after", { pr: versions([version(LAST, ALICE), version(LATER, BOB), version(OPENED, ALICE, NONE)]) }],
+    ["somebody else named it first in words, the uploader made it an image", { pr: versions([version(LATER, ALICE), version(OPENED, BOB, `See ${SHOT}`)]) }],
+    ["its uploader named it only in words first", { pr: versions([version(LATER, BOB), version(OPENED, ALICE, `See ${SHOT}`)]) }],
+    ["in another letter case first", { pr: versions([version(LATER, ALICE), version(OPENED, BOB, BODY.replace(ID, ID.toUpperCase()))]) }],
+    ["the editor who counts is gone", { pr: versions([version(LATER, ALICE), version(OPENED, null)]) }],
+    ["the author is gone", { pr: { ...never, author: null } }],
+    ["a bot put it there", { pr: { ...never, author: { __typename: "Bot", databaseId: 1 } } }],
+    ["an editor without an id", { pr: { ...never, author: { __typename: "User" } } }],
+    ["more versions than were read", { pr: versions([version(LATER, ALICE), version(OPENED, ALICE)], 51) }],
+    ["the first version is missing", { pr: versions([version(LATER, ALICE)]) }],
+    ["a deleted version", { pr: versions([version(LATER, ALICE), version(OPENED, ALICE, BODY, LAST)]) }],
+    ["a version without its text", { pr: versions([version(LATER, ALICE, null), version(OPENED, ALICE)]) }],
+    ["a version that is null", { pr: { ...versions([]), userContentEdits: { totalCount: 2, nodes: [null, version(OPENED, ALICE)] } } }],
+    ["versions out of order", { pr: versions([version(LATER, ALICE), version(LAST, ALICE), version(OPENED, ALICE)]) }],
+    ["edited, but no versions", { pr: versions([]) }],
+    ["no versions in the answer", { pr: { ...never, userContentEdits: null } }],
+    ["no version names it", { pr: versions([version(LATER, ALICE, NONE), version(OPENED, ALICE, NONE)]) }],
+    ["an address without an account", { pr: never, html: address(`2-${ID}.png?jwt=invented`) }],
+    ["an account that isn't a number", { pr: never, html: address(`alice/2-${ID}.png?jwt=invented`) }],
+    ["more in the address than expected", { pr: never, html: address(`1/x/2-${ID}.png?jwt=invented`) }],
+    ["no signature", { pr: never, html: address(`1/2-${ID}.png`) }],
+    ["another host", { pr: never, html: HTML.replace("private-user-images", "private-images") }],
+    ["another picture's address", { pr: never, html: address("1/2-ffffffff-1111-4222-8333-abcdefabcdef.png?jwt=invented") }],
+  ];
+  for (const [name, o] of cases) {
+    const w = world({ closed: true, ...o });
+    assert.deepEqual(await w.pictures.on(KEY, [comment()]), [comment()], name);
+    assert.deepEqual([w.read, w.sent.length], [[SHOT], 0], name);
+  }
+});
+
+test("in a public repository even the uploader's own closed picture goes in words", async () => {
+  const w = world({ closed: true, html: HTML });
   await w.pictures.on(KEY, [comment()]);
-  assert.deepEqual(w.read, [SHOT], "by its own address, without the signature GitHub made for this reader");
+  assert.deepEqual([w.read, w.sent.length], [[SHOT], 0]);
 });
 
 // ---------- the review that carries it ----------

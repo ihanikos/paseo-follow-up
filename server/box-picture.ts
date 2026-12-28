@@ -8,12 +8,18 @@
  * access or a 404. It may stop working any day, so nothing depends on it: whatever goes wrong, or takes longer than
  * PICTURES_MS for the whole review, leaves that comment as it is without one (the original image, the box in words).
  *
+ * What may be copied: an image anyone can open; and in a private repository also an attachment its own uploader put into
+ * this description (`uploaderPutItIn`). GitHub signs a private attachment for whoever may see it, also when a PR in
+ * another repository names it (POST /markdown under another repository's context, 2026-12-28), and says nowhere which
+ * repository it belongs to. A copy of any other could show a private repository's picture to people who can't read that
+ * repository, at an address somebody else chose. Its box goes in words.
+ *
  * An attachment can't be taken back. So it goes last, right before the review's first write, after every refusal, and a
  * review sent again uses the address it already has.
  */
 import { withGithub } from "./github-usage";
 import { drawBoxOnPng } from "./png-box";
-import { fetchPublicImage, pairImages } from "./pr-images";
+import { bodyImageSources, fetchPublicImage, pairImages } from "./pr-images";
 import { cacheAge } from "../shared/cache-age";
 import { parsePrKey } from "../shared/forge";
 import { sniffImageType } from "../shared/images";
@@ -28,6 +34,10 @@ export const PICTURE_KEEP_MS = 60 * 60_000;
 const KEPT = 200;
 /** The permissions GitHub takes an attachment from (gh's `uploadPermissions`). */
 const MAY = ["ADMIN", "MAINTAIN", "WRITE"];
+/** How many of a description's versions are read: with more, who put an image in can't be told. */
+const VERSIONS = 50;
+/** Where GitHub draws an image from that needs no signature. */
+const OPEN_HOSTS = ["camo.githubusercontent.com", "user-images.githubusercontent.com"];
 const ASSET = /^https:\/\/github\.com\/user-attachments\/assets\/[\w-]{1,80}$/;
 
 export type BoxPicturesDeps = {
@@ -38,9 +48,37 @@ export type BoxPicturesDeps = {
   image?: (url: string, timeoutMs: number) => Promise<Uint8Array>; fetch?: typeof fetch; now?: () => number; log?: (line: string) => void; limitMs?: number; base?: string;
 };
 type Pictured = Pick<ReviewComment, "image">;
-type Page = { id: number; open: boolean; drawn: Record<string, string> };
+type Version = { editedAt?: string | null; deletedAt?: string | null; editor?: Person; diff?: string | null } | null;
+type Person = { __typename?: string; databaseId?: number | null } | null;
+type Described = { body?: string | null; createdAt?: string | null; lastEditedAt?: string | null; author?: Person; userContentEdits?: { totalCount?: number; nodes?: Version[] | null } | null };
+type Page = { id: number; closed: boolean; pr: Described; drawn: Record<string, string> };
 
-const pageQuery = (number: number) => `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { databaseId isPrivate viewerPermission pullRequest(number: ${Math.trunc(number)}) { body bodyHTML } } }`;
+const pageQuery = (number: number) => `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { databaseId isPrivate viewerPermission pullRequest(number: ${Math.trunc(number)}) { body bodyHTML createdAt lastEditedAt author { __typename ... on User { databaseId } } userContentEdits(first: ${VERSIONS}) { totalCount nodes { editedAt deletedAt editor { __typename ... on User { databaseId } } diff } } } } }`;
+
+/** `…/<uploader's account id>/<attachment id>-<uuid>.png?jwt=…`: seen, not promised by GitHub. */
+const SIGNED = /^https:\/\/private-user-images\.githubusercontent\.com\/([1-9]\d{0,14})\/\d+-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.png\?jwt=/;
+/**
+ * Whether the person who uploaded this attachment is the one who first put it into this description: then they chose to
+ * show it to the repository's readers. The uploader is the account id in the address GitHub signed; who put it in is in
+ * the description's versions, each with its whole text and its editor. Any doubt is a no: another form of address, a
+ * version missing or unreadable, an editor gone, or the attachment named there first as anything but an image.
+ */
+export function uploaderPutItIn(src: string, signed: string, pr: Described): boolean {
+  const [, uploader, uuid] = SIGNED.exec(signed) ?? [];
+  if (!uploader || src !== `https://github.com/user-attachments/assets/${uuid}`) return false;
+  const edits = pr.userContentEdits, total = edits?.totalCount, nodes = edits?.nodes ?? [];
+  let versions: { text: string; by: Person }[];
+  if (total === 0 && pr.lastEditedAt === null) versions = [{ text: pr.body ?? "", by: pr.author ?? null }];
+  else {
+    // Newest first, down to the text the PR was opened with.
+    if (!total || nodes.length !== total || nodes.at(-1)?.editedAt !== pr.createdAt) return false;
+    const at = nodes.map(v => Date.parse(v?.editedAt ?? ""));
+    if (nodes.some((v, i) => typeof v?.diff !== "string" || v.deletedAt || Number.isNaN(at[i]) || (i > 0 && at[i]! > at[i - 1]!))) return false;
+    versions = nodes.map(v => ({ text: v!.diff!, by: v!.editor ?? null })).reverse();
+  }
+  const first = versions.find(v => v.text.toLowerCase().includes(uuid!));
+  return !!first && bodyImageSources(first.text).includes(src) && first.by?.__typename === "User" && String(first.by.databaseId) === uploader;
+}
 
 export class BoxPictures {
   private kept = new Map<string, { url: string; at: number }>();
@@ -76,10 +114,11 @@ export class BoxPictures {
     // One after another: a 4K picture is 33 MB while it is drawn on.
     for (const c of comments) {
       const { src, box } = c.image!, url = page.drawn[src];
-      // A private attachment is signed for this reader. In a repository anyone can read, only what anyone can open goes.
-      const from = url && page.open && new URL(url).hostname.startsWith("private-") ? src : url;
-      if (!from) { why = "GitHub doesn't draw that image"; continue; }
-      if (!read.has(src)) read.set(src, (this.d.image ?? ((u, timeoutMs) => fetchPublicImage(u, { timeoutMs })))(from, until - Date.now()).catch(e => { why = (e as Error).message; return null; }));
+      if (!url) { why = "GitHub doesn't draw that image"; continue; }
+      // GitHub's own proxy reads what anyone can. An address signed for this reader only for its uploader's own picture;
+      // the rest is asked for as written, as anyone would.
+      const from = OPEN_HOSTS.includes(new URL(url).hostname) || (page.closed && uploaderPutItIn(src, url, page.pr)) ? url : src;
+      if (!read.has(src)) read.set(src, (this.d.image ?? ((u, timeoutMs) => fetchPublicImage(u, { timeoutMs })))(from, until - Date.now()).catch(e => { why = from === url ? (e as Error).message : "not an image anyone can open, nor surely one its uploader put there"; return null; }));
       const bytes = await read.get(src)!;
       if (stop.aborted) return null;
       if (!bytes) continue;
@@ -105,7 +144,7 @@ export class BoxPictures {
     const r = out?.data?.repository, pr = r?.pullRequest;
     if (!pr || !Number.isInteger(r.databaseId)) return `GitHub didn't return the PR: ${out?.errors?.[0]?.message ?? "no answer"}`;
     if (!MAY.includes(r.viewerPermission)) return "no write access to the repository";
-    return { id: r.databaseId, open: r.isPrivate !== true, drawn: pairImages(String(pr.body ?? ""), String(pr.bodyHTML ?? "")) };
+    return { id: r.databaseId, closed: r.isPrivate === true, pr, drawn: pairImages(String(pr.body ?? ""), String(pr.bodyHTML ?? "")) };
   }
 
   private async upload(repo: string, id: number, png: Buffer, stop: AbortSignal): Promise<{ url?: string; why: string }> {

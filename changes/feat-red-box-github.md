@@ -1,2 +1,1 @@
-- Draw a box on an image in a GitHub PR's description and your comment there shows the picture with a red box where you drew it.
-- Images in a PR that are hosted outside GitHub load again.
+- Draw a box on an image in a GitHub PR's description and your comment there shows the picture with a red box where you drew it. Where a copy might show the image to people who can't open it, the box stays in words.
