@@ -846,6 +846,6 @@ function retryCard(w: Workspace, of: Question, failed: readonly { p: HeldPlan; w
     id: nextQuestionId(w.questions), title: questionTitle(clipText(`${failed.map(e => what(e.p)).join(", ")} didn't start`, QUESTION_ASK_TITLE_MAX)),
     question: `${clipText(failed.map(e => `${what(e.p)} didn't start. ${e.why}`).join("\n"), QUESTION_MAX - 10)}\nWhat now?`,
     options: [{ letter: "A", ...start }, { letter: "B", label: "Leave it" }], recommend: taken ? "B" : "A", big: null, background: background || null, links: [], prKey: null, taskId: null, taskRevision: null,
-    askedBy: of.askedBy, askedAt: at, mode: of.mode, answer: null, closed: null, via: "needs_you", ...(plans ? { plans: plans.map(p => ({ ...p, above: 0 })) } : {}),
+    askedBy: of.askedBy, askedAt: at, mode: of.mode, answer: null, closed: null, via: "needs_you", follows: of.id, ...(plans ? { plans: plans.map(p => ({ ...p, above: 0 })) } : {}),
   };
 }

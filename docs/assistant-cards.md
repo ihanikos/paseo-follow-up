@@ -139,6 +139,11 @@ Tests: `tests/assistant-cards-turn.test.ts`.
 - **Panel.** Its open asks (`assistantAsks`, sent as `asks` on the Assistant's status in the Home feed) lead the side
   panel under "Asks you": Home's `NeedsYouBlock`, through `client/assistant-asks.ts`. Its chat card is the same block
   (`briefDeps.workspace("assistant")`), so both copies answer the same question; at desktop width both show.
+- **A card the worker made** (`a-new-card-is-in-the-chat`). What was picked came to nothing, so the worker makes a new
+  card and tells the Assistant. It keeps which card it follows (`follows`), and the turn that the message about that card
+  arrives in has the new one as its ask (`newCards` in `server/questions.ts`, `Inbox.withNewCards`), also when the
+  Assistant says that nothing is needed. So the chat draws it once, there, while it is open. An earlier turn that was
+  running as it was made doesn't have it.
 - **Row.** "Asks you · <first ask>", or "Asks you · 2 · <first ask>" with more than one (`overseerRowState`). Later
   puts them off. Home's Needs-you list shows no row for them.
 - **Answers.** Any surface's answer goes to the Assistant itself (queue target `workspaceId: null`) and settles the
@@ -146,7 +151,7 @@ Tests: `tests/assistant-cards-turn.test.ts`.
 - **Its tools.** No `wait_for_checks`, `make_main_agent` or Wait, and no per-turn `needs_you` paragraph or Wait text
   in its prompt; `show_card` and `needs_you` describe its own chat (`forAssistant` in `server/mcp.mjs`).
 
-Tests: `tests/assistant-asks.test.ts`.
+Tests: `tests/assistant-asks.test.ts`, `tests/a-new-card-is-in-the-chat.test.ts`.
 
 ## Out of scope
 
