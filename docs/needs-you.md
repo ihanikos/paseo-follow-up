@@ -851,7 +851,7 @@ answers, on every surface and at phone width.
   `server/questions.ts`): a url or path as it is, the first tracked PR as the question's own PR, any other PR as its
   page's link. A decision restated as an open question adds the links that question lacks.
 - **Nothing is dropped without the agent knowing.** url or path links beside `questions` alone (card links too) are refused with the
-  fix (`QUESTIONS_LINKS_ERROR`: put them on the question with `ask_question` and `supersedes`); a call the server folds
+  fix (`QUESTIONS_LINKS_ERROR`: put them on the question with `ask_question` and `replaces`); a call the server folds
   into cards it found itself says its links aren't shown (`FOLDED_LINKS_NOTE`).
 - **A picture shows as a picture.** A path link (from `ask_question` or `needs_you`) to an image inside the asking
   agent's workspace becomes a card of that picture (`server/ask-pictures.ts`, the same copy `show_card` makes, id
@@ -1080,7 +1080,7 @@ Follow-up holds:
 | Kind | What Dismiss does | What brings it back | What the agent sees |
 | --- | --- | --- | --- |
 | Agent's turn-end brief (decision, action, review, error) | Signs the row off as dismissed: the card reads "Removed" (stored as "Dismissed"), the ask is remembered (`dismissedAsk`) | Undo; a new, different ask; the developer's next message to the agent clears the memory | Nothing is sent. `workspace_status` shows `dismissedAsk`; a `needs_you` restating it (`sameAsk`) ends the turn quiet and its `note` says it was dismissed |
-| `question` | Closes it as dismissed (invariant 59's rule) | Undo; `supersedes="Qn"` asks again on purpose | `dismissedQuestions`; re-asking returns it as dismissed, pointing at it is refused with why |
+| `question` | Closes it as dismissed (invariant 59's rule) | Undo; `replaces=["Qn"]` asks again on purpose | `dismissedQuestions`; re-asking returns it as dismissed, pointing at it is refused with why |
 | `merge` (approved, ready) | Hides the Merge ask; the PR sheet still offers Merge | A new head commit on the PR | `dismissedItems` |
 | `reviewers` | Hides the ask and withdraws the agent row's "Add reviewers" flag (`reviewersAskStands`) | A new head commit | `dismissedItems` |
 | `send` (repairs waiting on you) | Hides the ask; the batch stays queued on its Tasks rows and still goes with Send now or Auto | A new batch, or a task added or changed in it | `dismissedItems`; the batch is untouched |
@@ -1346,7 +1346,7 @@ shows it again too.
 **Old asks** (invariant `old-asks-join-still-needed`, 1165.4). An open question or an agent's card nobody answered for the same days, whose agent isn't
 loaded, joins the row: "5 asks and 3 tasks: still needed?". Never one marked important, about something running or in Later.
 While the row is hidden for its two weeks no new ask joins it, so none leaves Needs you for a row nobody sees; those in it stay
-hidden with it. `inbox_list` leaves a moved ask out as Home does.
+hidden with it. Once the two weeks are over the next pass moves the old ones, and the row counts them in its title. `inbox_list` leaves a moved ask out as Home does.
 `OutdatedAsks` marks it `quiet` on the question or the card, and `eligibleNeeds` and `flagFate` then leave it out of Needs you
 everywhere; its workspace's own view still shows it. Review draws each ask whole, with when it was asked and what is known
 about it ("#12 merged, but it may ask for more than that."), and it is answered there. An ask about a listed task is under that
@@ -1378,8 +1378,9 @@ ask to Still needed?, and never one marked important or about something running.
   list, "Closed by Follow-up this week" (`client/closed-asks.tsx`), is under the open Still needed? row and in Settings → Agents; it
   never makes a Needs-you row by itself. The book is `outdated-asks.json`. Only a missing file counts as empty; one that can't be read is left alone, the
   pass is skipped, and `still_needed` (`closedError`) and Undo say so.
-- **Dry run.** `set_agent_setting` `outdated_asks.dry_run`, on by default: nothing closes and nothing moves. Each new verdict is one line
-  in `outdated-asks.jsonl` (`would-close`, `would-ask`, `kept`) with the ask's id, the rule and the reason. `agent_settings`
+- **Log and dry run.** Each new verdict is one line in `outdated-asks.jsonl` (`close`, `old`, `kept`) with the ask's id, the rule and the
+  reason. With `set_agent_setting` `outdated_asks.dry_run` on (off by default) that log is all: nothing closes or moves (`would-close`,
+  `would-ask`), and what had moved is back in Needs you. It counts from the next pass, with no restart; what already closed keeps its Undo. `agent_settings`
   shows it as `outdatedAsks` with the log's path.
 
 ## The weekly archive review

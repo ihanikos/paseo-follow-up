@@ -81,7 +81,7 @@ import {
   rowLabel, CUSTOM_MAX, SORTS, statusGlyphs, threadsTone, threadsWords, type Action, type BatchKind, type Column, type Glyph, type Inbox, type InboxPr,
   type Outcome, type PageNoun, type PrInboxView, type PrSections, type Row, type Section, type SectionPref, type Tone,
   offerOf, refuseWhy, stackLabel,
-  compactRef, rowSubLine, threadsShort, wideLayout, shareRoom, previews, facesWidth, namedReviewers, COLUMNS, changesWidth, reviewerName, linkedRow,
+  compactRef, rowSubLine, threadsShort, wideLayout, shareRoom, previews, facesWidth, namedReviewers, peopleFirst, COLUMNS, changesWidth, reviewerName, linkedRow,
 } from "../shared/pr-inbox";
 import { STABLE_GUTTER } from "./scroll-gutter";
 import { ReviewSessionScreen } from "./review-session";
@@ -1317,8 +1317,8 @@ function WideRow({ ctx, row, first, grid, section, rail, }: { ctx: RowCtx; row: 
   const failed = o?.phase === "failed";
   const merged = p.state === "MERGED" || o?.action === "merge" && o.phase === "done";
   const draft = isOpenDraft(p);
-  const named = grid.roomy ? namedReviewers(p.reviewers.map(r => firstName(r, row)), widths.reviewers!) : 0;
-  const revs = p.reviewers.slice(0, named || 3);
+  const asked = peopleFirst(p.reviewers), named = grid.roomy ? namedReviewers(asked.map(r => firstName(r, row)), widths.reviewers!) : 0;
+  const revs = asked.slice(0, named || 3);
   // The hover action floats over the row's end: the cells under it (Changes, Updated) step aside while it shows, so
   // nothing reads half covered. Their words stay in the row's label and the pane.
   const floating = hoverAction && hw.shown && !!row.primary;

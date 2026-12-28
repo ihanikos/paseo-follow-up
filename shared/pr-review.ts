@@ -140,6 +140,7 @@ export type ReviewView = z.infer<typeof reviewViewSchema> & { host?: string };
 export const going = (v: ReviewView | undefined) => v?.held?.state === "held" || v?.held?.state === "sending";
 
 export const REVIEW_OPS = ["add", "edit", "remove", "summary", "submit", "discard", "hold", "undo"] as const;
+export type ReviewOp = typeof REVIEW_OPS[number];
 /** One change to a PR's review: the pane's buttons and pr_review send the same. */
 export const reviewActSchema = lazySchema(() => z.object({
   key: z.string().min(1).max(300), op: z.enum(REVIEW_OPS),

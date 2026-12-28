@@ -44,6 +44,7 @@ for (const [channel, text] of [["telegram", botText], ["slack", slackText]] as c
     assert.equal(await forward(await f.question(id)), false, "and not as an ordinary card");
     assert.equal(sent.length, n + 1);
     assert.match(sent.at(-1)!.words, /The start in chat failed: no space left/);
+    assert.equal(sent.at(-1)!.words.split("Move the export settings page?").length, 2, "the question once");
     assert.equal(sent.at(-1)!.buttons[0]!.text, "A. Start 1 workspace");
   }
   for (const old of sent.slice(0, -1)) await line.press("c1", old.buttons[0]!.data);

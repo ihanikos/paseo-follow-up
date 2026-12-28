@@ -14,6 +14,8 @@ import type { Priority } from "./priorities";
 import { githubRefsIn, prRef } from "./forge";
 import { keysFromBranch, linearKeyMatches, linearKeysIn } from "./about";
 import { lazySchema } from "./lazy-schema";
+import { rowChips, type RowChips } from "./row-chips";
+import { ASSISTANT_KEY } from "./assistant-key";
 import { ownWords } from "./agent-text.mjs";
 import { isImageLine } from "./images";
 
@@ -541,6 +543,9 @@ function answeredDecisions(text: string, plans = false): AnsweredDecision[] | nu
 
 /** "Something else" in the developer's own words, or null for any other pick. */
 const otherWords = (d: AnsweredDecision) => d.choice === OTHER_LABEL ? d.words ?? d.label?.replace(/^"|"$/g, "") ?? null : null;
+/** What the developer picked or typed on each question of one answer; `typed`: the words they wrote instead of a pick. Null: no answer of theirs. */
+export const answersOf = (text: string): { id: string; question: string; typed: string | null; picked: string }[] | null =>
+  answeredDecisions(text, true)?.map(d => ({ id: d.id, question: d.question, typed: otherWords(d), picked: [d.label, d.words].filter(Boolean).join(". ") })) ?? null;
 /** The issues an option starts, [] for work without one, or null when it starts nothing. Issues on its label win over the question's, and "not ACME-12" there takes it out (a-press-is-remembered). */
 const optionKeys = (label: string | null, asks: string, teams?: Teams): string[] | null => {
   if (!startsWork(label, asks, teams)) return null;
@@ -878,7 +883,7 @@ export const assistantOpen = <Q extends object, A extends object>(status: { asks
  * lines. The dot (ink) shows until the developer opens today's message on any device.
  */
 export function overseerRowState(status: { enabled: boolean; agentId: string | null; error: string | null; asks?: readonly { title: string }[]; alerts?: readonly { title: string }[] } | null, row: Pick<InboxRow, "status" | "needs" | "snooze" | "brief"> | null, day: { line: string; dot: boolean } | null = null):
-  { state: "start" | "idle" | "running" | "asks" | "error"; line: string; dot: boolean } | null {
+  { state: "start" | "idle" | "running" | "asks" | "error"; line: string; dot: boolean; /** Its first open question's chips, as on any Needs-you row. */ chips?: RowChips } | null {
   if (!status?.enabled) return null;
   const dot = !!day?.dot;
   if (!status.agentId) return { state: "start", line: day?.line ?? OVERSEER_INVITE, dot };
@@ -888,7 +893,10 @@ export function overseerRowState(status: { enabled: boolean; agentId: string | n
   // when there are more ("Asks you · 2 · …"). Put off with Later, the row waits like any other.
   // A secret it asked for waits the same way, named by the secret (assistantOpen).
   const open = row?.snooze ? [] : assistantOpen(status);
-  if (open.length) return { state: "asks", line: open.length > 1 ? `Asks you · ${open.length} · ${open[0].title}` : `Asks you · ${open[0].title}`, dot };
+  if (open.length) {
+    const first = open[0] === status.asks?.[0] && "options" in open[0]! ? rowChips({ key: "question", agentId: null, workspaceId: ASSISTANT_KEY, questions: [open[0] as never] }) : null;
+    return { state: "asks", line: open.length > 1 ? `Asks you · ${open.length} · ${open[0].title}` : `Asks you · ${open[0].title}`, dot, ...(first ? { chips: first } : {}) };
+  }
   const ask = overseerAsk(row);
   if (ask) return { state: "asks", line: `Asks you · ${ask.ask}`, dot };
   return { state: "idle", line: day?.line ?? OVERSEER_INVITE, dot };

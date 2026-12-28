@@ -185,6 +185,21 @@ test("Paseo away at the press: the card says so, and it starts when Paseo is bac
 
 // ---------- the plan would do something else ----------
 
+test("issues that share a workspace are said once", async t => {
+  const said = async (keys: string[], taken: Record<string, string>, apart = false) => {
+    const f = await heldFixture(t); Object.assign(f.world.issues, taken);
+    if (!apart) for (const [key, title] of Object.entries(taken)) f.world.shared[key] = `ws-${title}`;
+    const { id } = await asked(f, keys);
+    return (await f.question(id)).options[0]!.consequence!;
+  };
+  const one = "Billing retries";
+  assert.equal(await said(["ACME-12", "ACME-14"], { "ACME-12": one, "ACME-14": one }), `Both already have the workspace "${one}".`);
+  assert.equal(await said(["ACME-12", "ACME-14", "ACME-15"], { "ACME-12": one, "ACME-14": one, "ACME-15": one }), `All 3 already have the workspace "${one}".`);
+  assert.equal(await said(["ACME-12", "ACME-14", "ACME-15"], { "ACME-12": one, "ACME-15": one }), `ACME-12 and ACME-15 already have the workspace "${one}".`);
+  assert.equal(await said(["ACME-12", "ACME-14"], { "ACME-12": one, "ACME-14": "Footer links" }), `ACME-12 already has the workspace "${one}". ACME-14 already has the workspace "Footer links".`);
+  assert.equal(await said(["ACME-12", "ACME-14"], { "ACME-12": one, "ACME-14": one }, true), `ACME-12 already has the workspace "${one}". ACME-14 already has the workspace "${one}".`, "two workspaces of one name");
+});
+
 test("an issue that got a workspace since: nothing starts, and the new card's plan is its own", async t => {
   const f = await heldFixture(t);
   const { id, planId } = await asked(f, ["ACME-12", "ACME-14"]);

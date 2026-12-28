@@ -380,3 +380,11 @@ test("merged-stays-merged: the click's result is said in the server's words", ()
   assert.equal(doneWords([at(KEYS[0]!, "failed", "GitHub refused it")]), null);
   assert.equal(outcomeWord({ action: "merge", phase: "done", requested: true }).text, "Merge requested");
 });
+
+test("a batch that was checked for some pull requests runs for no other", async t => {
+  const f = page(await tempDir(t, "merged-only-"));
+  await f.inbox.read({ wait: true });
+  await assert.rejects(f.inbox.batch("merge", [KEYS[0]!], undefined, { only: [KEYS[1]!] }), /The stack changed since this was checked, so nothing ran/);
+  assert.equal(stateOf(await f.inbox.read(), 5120), "OPEN");
+  assert.equal((await f.inbox.batch("merge", [KEYS[0]!], undefined, { only: [KEYS[0]!] })).results[0]!.state, "submitted");
+});

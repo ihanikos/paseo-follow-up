@@ -155,6 +155,8 @@ export const questionSchema = lazySchema(() => z.object({
   command: z.string().max(2000).optional(),
   /** What the developer sends or pastes, whole (an-ask-carries-its-text): drawn with Copy. */
   text: z.string().max(TEXT_MAX).optional(),
+  /** the-assistant-acts-on-their-word: what a card of the Assistant's waits for the developer to do, so it closes once that happened (server/their-word-gate.ts). */
+  awaits: z.object({ verb: z.string(), targets: z.array(z.string()), reason: z.string().optional(), of: z.number().optional() }).optional(),
   /** a-press-runs-its-plan: the starts its options run, the worker's own (server/held-plans.ts); no surface reads them. */
   plans: z.array(z.unknown()).optional(),
   /** What the Assistant started on the developer's answer to it (a-press-is-remembered): the issue, or "" for work without one, and the start's id. `open`: that start can still fail, and the answer then counts again. */
@@ -936,6 +938,12 @@ export const normWords = (x: string): string => x.trim().replace(/[.!?\u2026:;,\
 export const repeatsTitle = (question: string, title: string): boolean => {
   const q = normWords(question), t = normWords(title);
   return !!q && q.length === t.length && (q === t || q.toLowerCase() === t.toLowerCase());
+};
+
+/** What a card says under its title: nothing when the question only repeats it, and on a card that came back the reason alone then (invariant 1160). */
+export const underTitle = (question: string, title: string): string => {
+  const why = cameBack({ question });
+  return repeatsTitle(question, title) ? "" : why && repeatsTitle(question.slice(why.length), title) ? why : question;
 };
 
 /**

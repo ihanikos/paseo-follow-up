@@ -826,10 +826,11 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   keeps one that names the PR below it (`narrowWord`), so a stacked row in Ready to merge still says it needs review.
   GitHub gives a PR on another open PR's branch (`basePr`) no review decision, so `landed` gives it the one its stack
   lands on: when the stack's PR into that branch needs or got an approval, the ones above need one until somebody
-  approved them, and read as blocked by it. When that PR isn't in what was read the review is `unknown`: a blank slot,
+  approved them, and read as blocked by it. With the branch's rule known they need its whole count (`needs`): one
+  approval of two is not approved. The developer's own approval comes off that count as it is sent (`afterReview`), once. When that PR isn't in what was read and no rule is known, the review is `unknown`: a blank slot,
   "Waits on" the PR below it, and the Merge into that branch stays. Merge N stops at the first PR nobody approved.
   A tracked PR has the same answer in its snapshot (`stackReview`, set after each read by `Github.withStackReviews` from
-  every PR known; both use `landedReview`), so Home, the panel, a merge plan, `list_prs` and an agent's wake wait for
+  every PR known; both use `landedReview`, and one count of approvals, `server/pr-approvals.ts`), so Home, the panel, a merge plan, `list_prs` and an agent's wake wait for
   "A missing approval" on a stacked PR nobody approved. Unknown is never offered on Home nor ready in `list_prs`, and never refuses a merge.
   An open draft sits in Drafts only, before every other rule (`placed`, invariant 485), so a draft with changes asked,
   open threads or auto-merge, a colleague's draft the developer reviewed, or a draft stacked on a ready base never
@@ -1066,18 +1067,23 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   without a box.
 - **A PR page fills in what its reads already carry** (`tests/pr-view-facts-known.test.ts`). How many approvals a PR
   still needs (`approvalsLeft`) is the strictest of GitHub's branch protection rule and its rulesets, which don't include
-  each other, less the approvals of people who can write. The people asked are named as enough ("you or Dana") only when
+  each other, less the approvals of people who can write. A ruleset on trial or switched off asks for nothing (`enforced`). The people asked are named as enough ("you or Dana") only when
   they are: with code owners required, or fewer people asked than approvals needed, the line says who was asked ("2
   approvals needed, asked Dana"). With no number from the forge (GitLab's list has none), or enough approvals and a
-  review still required, the line stays "Review required from you and Dana". GitHub has no number for a PR based on
-  another PR's branch, so `stackRules` takes it from the other PRs of the same read: down the stack to the branch it
+  review still required, the line stays "Review required from you and Dana". GitHub has no number, and no
+  decision (`reviewDecision` null), for a PR based on another PR's branch, so `stackRules` takes it from the other PRs of the same read: down the stack to the branch it
   lands on, or the default branch when a PR below isn't in the read. A linked Linear issue no workspace holds
   takes its title from Linear's own comment on the PR (`linkbacksOf`: only Linear's app is believed; on a public
   repository that comment has no title), else from the developer's kept Linear queue, at the same Linear address. Both
   ride the page's own request, at the same cost (1 point; a list of 20 PRs costs the same too), and nothing new is read.
 - **A + beside Reviewers, Labels and Assignees** (invariant 1468, `tests/pr-add-labels-assignees.test.ts`). One picker
-  (`ReviewerPicker`, `kind`) under the block's head; folded and on a phone, each line's Add opens it, and Assignees and
-  Labels show there even when empty. Reviewers shows it on the developer's own open PR (`canAddReviewers`); Labels and
+  (`ReviewerPicker`, `kind`), floating over the page beside the text so nothing under it moves; folded and on a phone,
+  each line's Add opens it in its line, and Assignees and Labels show there even when empty. Its rows are the matches,
+  best first (`pickRows`: the exact name, then what starts with it, then a word in it, then anywhere), and Enter picks
+  the marked one, the top one until the arrow keys move it. That Enter is the field's own (`OWN_ENTER`: the form around
+  it would take it first); in the empty field Enter sends what is picked, and Cmd/Ctrl+Enter always does. What is typed is the last row, only when no row has exactly
+  that name and never while the names are still being read; a label that isn't in the repository's whole list is no row
+  ("No label with that name"). The reviewer lists in Settings use the same field. Reviewers shows it on the developer's own open PR (`canAddReviewers`); Labels and
   Assignees on any PR of the list in a GitHub repository they can write to. GitLab's have no + yet. The picker offers the
   repository's first 90 labels and its people, read when its field is used and kept ten minutes, without what the PR
   has; a label past those can be typed, and one the repository doesn't have is refused, never made. Assignees starts

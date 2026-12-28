@@ -103,7 +103,7 @@ export const HANDOFF_LINE = "Do the whole job in this workspace, with subagents 
 export const ISSUES_MAX = 10;
 /** The Assistant's brief along with an issue, at most this many characters: what the issues don't say, never a retelling. */
 export const BRIEF_MAX = 2000;
-const andList = (items: readonly string[]) => items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items.join("");
+export const andList = (items: readonly string[]) => items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items.join("");
 /** The new agent's line about the other issues its workspace starts with. Empty: only the source. */
 export const alsoLine = (also: readonly string[] | undefined, actionId?: string | null) => also?.length
   ? `This workspace also covers ${andList(also)}. Read ${also.length > 1 ? "each of them" : "it"} yourself the same way${actionId === HANDOFF_ACTION ? "" : ", and name every issue in the PR"}.` : "";
@@ -630,6 +630,8 @@ export const dispatchFileSchema = lazySchema(() => z.object({
   noTeam: z.enum(["last", "ask"]),
   lastProjectId: z.string().max(200).nullable(),
   records: z.record(z.string().max(80), dispatchRecordSchema),
+  /** Hand-overs from another host that were refused, by their id, and why (a-queued-start-starts-once). */
+  refused: z.record(z.string().max(80), z.string().max(500)).optional(),
 }));
 export type DispatchFile = z.infer<typeof dispatchFileSchema>;
 export const emptyDispatchFile = (): DispatchFile => ({ version: 1, actions: null, rules: {}, bases: {}, noTeam: "last", lastProjectId: null, records: {} });

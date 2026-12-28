@@ -268,7 +268,7 @@ function HomeBody(props: PluginScreenProps & { deps: HomeDeps; onboarding: Onboa
   const route = compact && deps.openItem ? deps.openItem : null;
   const onSelect = useCallback((key: string) => { if (route) route(key); else setSelected(key); }, [route]);
   // #397: a row's chips act in place; +N and Write answer show the ask in full (the pane, or the item's screen on a phone).
-  const peekQuestion = useMemo(() => livePeekQuestion(deps.sources.live), [deps.sources.live]);
+  const peekQuestion = useMemo(() => livePeekQuestion(deps.sources.live, deps.sources.extras.overseer), [deps.sources]);
   const onChip = useRowChipActions(inbox, useCallback((s: ChipRow) => onSelect(s.key), [onSelect]));
   // A key names a row (`ws:…`, an agent row) or, from a ⌘K or chat link, an agent (`agent:<id>`): one lookup for both.
   const resolve = (key: string | null) => resolveRow(model.byKey, key);

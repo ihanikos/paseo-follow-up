@@ -235,7 +235,7 @@ export class AgentSettingsStore {
     this.tail = next.catch(() => undefined);
     return next;
   }
-  /** Outdated asks: its dry run in use (on unless saved off). */
+  /** Outdated asks: its dry run in use (off unless saved on). Read on every pass, so a change needs no restart. */
   async outdatedAskSettings(): Promise<{ dryRun: boolean }> { return outdatedAskSettings((await this.load()).file.outdated_asks); }
   /** A change saved; dry_run back to its default (or null) leaves the file. */
   setOutdatedAskSettings(change: OutdatedAskSettingsFile | null): Promise<AgentSettingsFile> {
@@ -243,7 +243,7 @@ export class AgentSettingsStore {
       const { file, invalid } = await this.load();
       const copy: AgentSettingsFile = { ...structuredClone(file) };
       const dry = change === null ? undefined : change.dry_run ?? copy.outdated_asks?.dry_run;
-      if (dry === false) copy.outdated_asks = { dry_run: false }; else delete copy.outdated_asks;
+      if (dry === true) copy.outdated_asks = { dry_run: true }; else delete copy.outdated_asks;
       this.cached = { file: copy, invalid };
       this.persist.set(copy);
       return copy;

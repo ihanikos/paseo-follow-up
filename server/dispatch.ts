@@ -19,6 +19,7 @@ import type { AskedStart } from "./held-plans";
 import { withDeadline } from "./delivery";
 import type { LinearIssue } from "../shared/linear-issues";
 import { issueId } from "../shared/linear-queue";
+import { handedOver, Refused } from "../shared/errors";
 import { resolveAgentPick, type Catalog } from "../shared/agent-settings";
 import { holderOf } from "../shared/issue-workspace";
 export type { DispatchPlan, ExistingWorkspace, SourceRoute } from "../shared/dispatch";
@@ -161,6 +162,16 @@ const PASEO_DOWN = /ECONNREFUSED|ECONNRESET|EPIPE|not connected|disconnected|soc
 export const paseoUnreachable = (error: unknown) => PASEO_DOWN.test(error instanceof Error ? error.message : String(error));
 const errorLine = (error: unknown) => (error instanceof Error ? error.message : String(error)).split("\n")[0].slice(0, 300);
 
+type Started = { dispatchId: string; record: DispatchRecord; /** Null for a start that was recorded before. */ plan: DispatchPlan | null };
+/** Refused hand-overs from another host that are remembered; one waits there for a day at most. */
+const REFUSED_KEPT = 200;
+/** A file error as it goes to another host: its message names a path here, which stays in this host's log. */
+function withoutPath(error: unknown): unknown {
+  const e = error as { path?: unknown; syscall?: unknown } | null;
+  if (!(error instanceof Error) || typeof e?.path !== "string" || typeof e.syscall !== "string" || e.syscall.startsWith("spawn")) return error;
+  console.warn(`[follow-up] a start handed over here: ${error.message}`);
+  return new Error("Follow-up couldn't read or save its own files there.");
+}
 export class DispatchService {
   private running = new Map<string, Promise<void>>();
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -308,16 +319,40 @@ export class DispatchService {
    * confirmed plan) refuses a dispatch whose instructions changed since the dry run. A pick of a project for a team
    * that had none is saved as the team's rule (asked once per team).
    */
-  async dispatch(input: DispatchInput & { expectHash?: string }, actor: Actor = { kind: "developer" }, /** Gives up on its own check after this, before anything is recorded (CheckTookTooLong). */ checkMs?: number): Promise<{ dispatchId: string; record: DispatchRecord; plan: DispatchPlan }> {
+  dispatch(input: DispatchInput & { expectHash?: string }, actor: Actor = { kind: "developer" }, /** Gives up on its own check after this, before anything is recorded (CheckTookTooLong). */ checkMs?: number): Promise<Started> {
+    const id = input.id;
+    if (!id?.startsWith(handedOver(""))) return this.startOnce(input, actor, checkMs);
+    // a-start-elsewhere-is-on-its-way: one start, one answer. A second hand-over of it, from another device or after a lost
+    // answer, hears what became of the first: checked again, it could be refused while the first one starts.
+    const before = this.handed.get(id);
+    if (before) return before;
+    const answer = (async () => {
+      const no = (await this.record(id)) ? null : (await this.d.store.read()).refused?.[id];
+      if (no) throw new Refused(no);
+      return this.startOnce(input, actor, checkMs).catch(async error => {
+        // Kept before it is said: what it used up is given back on it, so a later hand-over must not start it. Not kept, and
+        // nobody hears that nothing started.
+        if (error instanceof Refused) await this.d.store.mutate(f => { f.refused = Object.fromEntries([...Object.entries(f.refused ?? {}), [id, clipText(error.message, 500)]].slice(-REFUSED_KEPT)); });
+        throw error;
+      });
+    })().catch(error => { throw withoutPath(error); }).finally(() => this.handed.delete(id));
+    this.handed.set(id, answer);
+    return answer;
+  }
+  /** The hand-overs being checked now. */
+  private handed = new Map<string, Promise<Started>>();
+  private async startOnce(input: DispatchInput & { expectHash?: string }, actor: Actor, checkMs?: number): Promise<Started> {
+    // First of all: what would refuse it now (Dispatch turned off, its project gone) says nothing about one that started.
     const before = input.id ? await this.record(input.id) : null;
+    if (before) return { dispatchId: before.id, record: before, plan: null };
     const check = this.preview({ ...input, images: input.images ?? [] }, actor), plan = await (checkMs ? checked(check, checkMs) : check);
-    if (before) return { dispatchId: before.id, record: before, plan };
-    if (plan.blockers.length) throw new Error(plan.blockers.join(" "));
-    if (input.expectHash && input.expectHash !== plan.hash) throw new Error("What this would send changed since the dry run. Run the dry run again.");
+    // The Assistant's gate can refuse because this very work was started: that says nothing for certain.
+    if (plan.blockers.length) throw new (actor.kind === "developer" ? Refused : Error)(plan.blockers.join(" "));
+    if (input.expectHash && input.expectHash !== plan.hash) throw new Refused("What this would send changed since the dry run. Run the dry run again.");
     const file = await this.d.store.read();
     const action = effectiveActions(file.actions).find(a => a.id === plan.action!.id)!;
     const id = input.id ?? randomUUID();
-    if (input.images?.length && !this.d.images) throw new Error("This host can't keep pasted images.");
+    if (input.images?.length && !this.d.images) throw new Refused("This host can't keep pasted images.");
     const images = input.images?.length ? await this.d.images!.save(input.images) : [];
     const refused = async (error: unknown) => { await this.d.images?.remove(images); throw error; };
     // Built before the claim: one that can't be recorded claims nothing.
@@ -342,7 +377,8 @@ export class DispatchService {
       for (const key of Object.keys(f.records)) if (!keep.has(key) && !DISPATCH_PENDING.includes(f.records[key]!.state)) { dropped.push(...f.records[key]!.images ?? []); delete f.records[key]; }
       return true;
     }).catch(async error => { await giveBack?.().catch(() => undefined); return refused(error); });
-    if (dropped.length) await this.d.images?.remove(dropped);
+    // It is recorded: from here on nothing may throw, or a start that runs would read as refused (shared/errors.ts notStarted).
+    if (dropped.length) await this.d.images?.remove(dropped).catch(error => this.d.log?.(`old pictures: ${errorLine(error)}`));
     if (!first) return { dispatchId: id, record: (await this.record(id))!, plan };
     this.d.onChange?.();
     this.kick(id, plan.source, action);
@@ -452,7 +488,7 @@ export class DispatchService {
     });
   }
   private async gated(id: "dispatch:run"): Promise<boolean> { try { return await this.d.featureGate?.(id) ?? true; } catch { return true; } }
-  private async requireOn(): Promise<void> { if (!await this.gated("dispatch:run")) throw new Error(featureOffMessage("dispatch")); }
+  private async requireOn(): Promise<void> { if (!await this.gated("dispatch:run")) throw new Refused(featureOffMessage("dispatch")); }
   /** Runs every queued dispatch whose retry is due (the timer, the worker's start, a reconnect, the switch turned on). */
   async retryDue(): Promise<void> {
     // Off: the queued ones wait as they are; turning Dispatch on calls this again (index.server.ts features.onSet).

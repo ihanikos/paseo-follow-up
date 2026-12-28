@@ -6,12 +6,12 @@
  * make it so when hovering on this it says what they are".
  */
 import { english, type Tr } from "./i18n";
-import type { Glyph, InboxPr } from "./pr-inbox";
+import { peopleFirst, type Glyph, type InboxPr } from "./pr-inbox";
 
 const isMe = (login: string, me: readonly string[]) => me.some(l => l.replace(/^@/, "").toLowerCase() === login.replace(/^@/, "").toLowerCase());
 /** Who is in a review state: the developer first as "you", then first names, two and "+N". */
 function who(p: InboxPr, state: InboxPr["reviewers"][number]["state"], me: readonly string[], t: Tr): string {
-  const there = p.reviewers.filter(r => r.state === state);
+  const there = peopleFirst(p.reviewers).filter(r => r.state === state);
   const names = [...(there.some(r => isMe(r.login, me)) ? [t("prs.tipYou")] : []),
     ...there.filter(r => !isMe(r.login, me)).map(r => (r.name ?? r.login).replace(/^@/, "").split(" ")[0]!)];
   return names.length <= 2 ? names.join(", ") : `${names.slice(0, 2).join(", ")} +${names.length - 2}`;

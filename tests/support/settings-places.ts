@@ -108,7 +108,7 @@ export const FIELD_PLACE: Record<string, string | string[] | { none: string }> =
   "set_agent_setting.agent_messages_per_hour": { none: "a threshold of the task checks: agents tune it, the switch has the row" },
   "set_agent_setting.landed_closes": { none: "a threshold of the task checks: agents tune it, the switch has the row" },
   "set_agent_setting.turn_dispositions": { none: "a threshold of the task checks: agents tune it, the switch has the row" },
-  "set_agent_setting.outdated_asks": { none: "its dry run, turned off once by an agent after the developer read what it would close" },
+  "set_agent_setting.outdated_asks": { none: "its dry run, off by default: an agent turns it on to only log what would close" },
   "set_agent_setting.task_updates": { none: "a threshold of the task checks: agents tune it, the switch has the row" },
   // Pull requests.
   "set_pr_workflow.workflow": "reviewers.how-they-ship",

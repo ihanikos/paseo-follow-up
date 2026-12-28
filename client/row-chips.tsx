@@ -8,7 +8,7 @@ import { useText, textNow } from "./i18n";
  * row below never slides under the pointer (a-clicked-row-holds-its-place). Read uses the inbox's own Undo bar;
  * Open PR is a link.
  */
-import { sendAnswerChecked } from "./pending-answers";
+import { draftUnsent, sendAnswerChecked } from "./pending-answers";
 import { useAnswerRead } from "./workspace-data";
 import { PrHover, pressLink } from "./pr-link";
 import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -21,8 +21,13 @@ import { answerQuestionRpc } from "../shared/contracts";
 import { READ_FAILED, READ_WORD } from "../shared/read";
 import { useReadAnswer } from "./your-questions";
 import { pushToast } from "./toast-store";
-import { afterRefusal, CHIP_HEIGHT, CHIP_LABEL_MAX, CHIP_ROW_GAP, CHIP_SLOP_DOWN, chipLineTop, chipSpoken, chipsSig, fitChips, type RowChip, type RowChips } from "../shared/row-chips";
+import { afterRefusal, CHIP_HEIGHT, CHIP_LABEL_MAX, CHIP_ROW_GAP, CHIP_SLOP_DOWN, chipActs, chipLineTop, chipSpoken, chipsSig, fitChips, type RowChip, type RowChips } from "../shared/row-chips";
 import { questionPeekId } from "../shared/peek";
+import { questionDraftKey } from "../shared/question-draft";
+import { setDraft } from "./question-draft";
+import { showAsk } from "./ask-in-sight";
+import { ASSISTANT_KEY } from "../shared/assistant-key";
+import { assistantAsksWorkspace } from "./assistant-asks";
 import { usePeekClose, usePeekOpen, type PeekQuestion } from "./turn-view";
 import type { LiveStore } from "./live";
 import type { ListWorkspace } from "../shared/list";
@@ -139,6 +144,7 @@ export function useRowChipActions(inbox: InboxStore | null, open: (s: ChipRow) =
   return act;
 }
 
+const READ: RowChip = { kind: "read", hidden: 0 };
 type Layout = "wide" | "touch" | "dense";
 /** Per layout: chip height, type size, gap, and the label budget before "…" (shared/row-chips.ts fitChips). */
 const SIZES = { wide: { height: CHIP_HEIGHT.wide, size: 12, gap: 6 }, touch: { height: CHIP_HEIGHT.touch, size: 13, gap: 10 }, dense: { height: CHIP_HEIGHT.dense, size: 11, gap: 6 } } as const;
@@ -237,11 +243,14 @@ export const ChipLine = memo(function ChipLine({ s, theme, layout, onChip, ancho
   // Until the line is measured nothing is drawn in it (an estimate would be drawn invisible, then redrawn): the line
   // keeps one chip's height, so the row doesn't jump when the chips arrive.
   const fitted = width > 0
-    ? fitChips(r.chips, width, { charPx, chrome, recChrome: chrome + 5 + (size - 1), gap, maxLabel: Math.max(CHIP_LABEL_MAX[layout] * (touch ? 1.4 : 1), 24 * charPx), floorChars: 24, readPx, readMorePx: 3.5 * charPx, lines: 2 })
+    ? fitChips(r.chips, width, { charPx, chrome, recChrome: chrome + 5 + (size - 1), gap, maxLabel: Math.max(CHIP_LABEL_MAX[layout] * (touch ? 1.4 : 1), 24 * charPx), floorChars: 24, readPx, readMorePx: 3.5 * charPx, lines: 2, tall: touch })
     : [];
-  const read = (chip: RowChip) => {
+  // `picked`: a chip whose card says more opens it with that option picked, so the next press is Send. What was written there stays.
+  const read = (picked?: string) => {
+    // The chat that shows this card already, in sight, takes the pick there: never a second card beside it.
+    if (picked && r.target.kind === "question") { const key = questionDraftKey(r.target.workspaceId, r.target.questionId); setDraft(key, { choice: picked }); if (showAsk(key)) return; }
     if (peekOpen && r.target.kind === "question") peekOpen(questionPeekId(r.target.workspaceId, r.target.questionId), anchor ?? (() => null));
-    else onChip(s, chip);
+    else onChip(s, READ);
   };
   // Chips are drawn only at a measured fit, so a quick click never lands on a chip that moves when a better fit
   // replaces it (a click aimed at C once opened Read).
@@ -251,10 +260,11 @@ export const ChipLine = memo(function ChipLine({ s, theme, layout, onChip, ancho
   return <View {...pointer} onLayout={e => { const w = Math.round(e.nativeEvent.layout.width); lineWidth[layout] = w; if (w !== width) setWidth(w); lineH.current = Math.round(e.nativeEvent.layout.height); }}
     style={{ marginTop: top, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: gap, rowGap: rowGap / 2, // the break spacer adds a second gap: lines sit rowGap apart
  minHeight: height, minWidth: 0, alignSelf: "stretch", ...(fresh ? { opacity: 0.55 } : {}) }}>
-    {fitted.flatMap(({ chip, max, brk, whole }, i) => {
+    {fitted.flatMap((f, i) => {
+      const { chip, max, brk, whole, tall } = f, acts = chipActs(f);
       if (brk) secondLine = true;
       const chipSlop = !wraps ? slop : secondLine ? { ...slop, top: rowGap / 2 } : { ...slop, bottom: rowGap / 2 };
-      const spoken = chipSpoken(chip, r.target, tr);
+      const spoken = chipSpoken(acts ? chip : READ, r.target, tr);
       const action = chip.kind === "done" || chip.kind === "signoff" || chip.kind === "send";
       const link = chip.kind === "openpr";
       // Read is never a choice: no pill, muted words like a link, and a little room before it, so "A", "B" and Read
@@ -263,8 +273,8 @@ export const ChipLine = memo(function ChipLine({ s, theme, layout, onChip, ancho
       const quiet = link || reads;
       const own = chip.kind === "pick" ? elsOf(i) : null;
       const el = <Pressable key={i} ref={own ? ((n: unknown) => { own.row.current = n; }) as never : undefined} {...(own ? { dataSet: { followChip: "" } } as object : {})} accessibilityRole={link ? "link" : "button"} accessibilityLabel={spoken} hitSlop={chipSlop}
-        onPress={e => { const d = (e?.nativeEvent as { detail?: number } | undefined)?.detail; if ((d && d > 1) || !measured) return; if (chip.kind === "read") { read(chip); return; } if (fresh) return; onChip(s, chip); }}
-        style={state => ({ ...chipRing((state as { focused?: boolean }).focused, c), flexDirection: "row", alignItems: "center", gap: 5, height, flexShrink: 0, ...(max && !whole ? { maxWidth: max } : {}), // a-whole-label-is-never-capped
+        onPress={e => { const d = (e?.nativeEvent as { detail?: number } | undefined)?.detail; if ((d && d > 1) || !measured) return; if (chip.kind === "read" || !acts) { if (r.target.kind === "question") draftUnsent(r.target.workspaceId, r.target.questionId); read(chip.kind === "pick" ? chip.letter : undefined); return; } if (fresh) return; onChip(s, chip); }}
+        style={state => ({ ...chipRing((state as { focused?: boolean }).focused, c), flexDirection: "row", alignItems: "center", gap: 5, ...(tall ? { minHeight: height, width: "100%" as const, paddingVertical: 5 } : { height }), flexShrink: 0, ...(max && !whole ? { maxWidth: max } : {}), // a-whole-label-is-never-capped
           paddingLeft: chip.kind === "pick" ? 3 : quiet ? 4 : touch ? 12 : 9, paddingRight: quiet ? 4 : touch ? 12 : 9, ...(reads ? { marginLeft: touch ? 2 : 4 } : {}), borderRadius: height / 2,
           // A link out is navigation, not an answer: no pill, like the Needs-you card's quiet external-link icon.
           borderWidth: quiet ? 0 : 1, borderColor: withAlpha(c.foreground, chip.kind === "pick" && chip.recommended ? 0.5 : 0.28),
@@ -277,7 +287,7 @@ export const ChipLine = memo(function ChipLine({ s, theme, layout, onChip, ancho
               a cut label must never squeeze the disc (a Text shrinks where a View didn't). */}
           <Text style={{ flexShrink: 0, width: disc, height: disc, lineHeight: discLine, borderRadius: disc / 2, overflow: "hidden", textAlign: "center",
             backgroundColor: chip.recommended ? withAlpha(c.foreground, 0.14) : c.surface2, color: c.foreground, fontSize: size - 1, fontWeight: "600" }}>{chip.letter}</Text>
-          <OptionLabel plain markdown={c} textRef={(n: unknown) => { own!.text.current = n; }} numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: c.foreground, fontSize: size }}>{chip.label}</OptionLabel>
+          <OptionLabel plain markdown={c} textRef={(n: unknown) => { own!.text.current = n; }} numberOfLines={!tall ? 1 : whole ? undefined /* a third line shows, never a cut one */ : 2} style={{ ...(tall ? { flex: 1 } : { flexShrink: 1 }), minWidth: 0, color: c.foreground, fontSize: size }}>{chip.label}</OptionLabel>
           {/* The card's own mark (a thumb, as in "Recommended"): one vocabulary on both, never a colour. */}
           {/* flexShrink 0: a cut label must not squeeze the thumb. */}
           {chip.recommended && <View style={{ flexShrink: 0 }}><Icon name="ThumbsUp" size={size - 1} color={c.foregroundMuted} /></View>}
@@ -305,9 +315,9 @@ export const ChipLine = memo(function ChipLine({ s, theme, layout, onChip, ancho
  * Where a question row's peek and Read find the card: the open question in the list Home already holds, so opening it
  * reads nothing (the list carries open questions whole, background and links included: shared/list.ts).
  */
-export function livePeekQuestion(live: LiveStore): PeekQuestion {
+export function livePeekQuestion(live: LiveStore, assistant: () => Parameters<typeof assistantAsksWorkspace>[0]): PeekQuestion {
   return (workspaceId, questionId) => {
-    const w = live.get(workspaceId) as ListWorkspace | undefined;
+    const w = workspaceId === ASSISTANT_KEY ? assistantAsksWorkspace(assistant()) : live.get(workspaceId) as ListWorkspace | undefined;
     const question = w?.questions.find(q => q.id === questionId);
     return w && question ? { workspace: w, question } : null;
   };

@@ -18,10 +18,11 @@ import { AttachImageButton, ImageField, PICKER_ON, STILL_READING, useImageAttach
 import { AnswerImages } from "./answer-images";
 import type { Workspace } from "../shared/model";
 import type { ListQuestion, ListWorkspace } from "../shared/list";
+import { ASSISTANT_KEY } from "../shared/assistant-key";
 import { CommandRow } from "./command-row";
 import { useText } from "./i18n";
 import { CopyText } from "./copy-text";
-import { OTHER, OTHER_LABEL, answerMarker, closedLine, isArchivedAsk, isDismissed, answerDraft, answerHeading, answerLabel, answerStatus, answerHasActions, resendTitle, isOpen, isOther, isDoneOnly, questionState, questionText, repeatsTitle, TASK_DONE, type Question, deferredNow } from "../shared/questions";
+import { OTHER, OTHER_LABEL, answerMarker, closedLine, isArchivedAsk, isDismissed, answerDraft, answerHeading, answerLabel, answerStatus, answerHasActions, resendTitle, isOpen, isOther, isDoneOnly, questionState, questionText, repeatsTitle, underTitle, TASK_DONE, type Question, deferredNow } from "../shared/questions";
 import { ago } from "../shared/attention";
 import { RETRYING_DETAIL, deliveryStatus, receiptNote } from "../shared/queue";
 import { mootNote, sentence } from "../shared/errors";
@@ -39,6 +40,7 @@ import { MoreContextButton } from "./more-context";
 import { CardAlert } from "./card-alert";
 import { alertsOnCards } from "../shared/attention";
 import { PRIMARY_FORM } from "./dock";
+import { ASK_SEND, askCard } from "./ask-in-sight";
 import { OptionList, OptionRow } from "./option-list";
 import { mergedColor, tint, withAlpha, type Colors } from "./theme";
 import { activityKey, overviewKey, workspaceKey } from "./keys";
@@ -61,7 +63,8 @@ import { Field } from "./field";
 import { STABLE_GUTTER } from "./scroll-gutter";
 import { hoverTitle } from "./hover-title";
 
-const who = (w: Pick<ListWorkspace, "mainAgentId">, agentId: string | null) => !agentId || agentId === w.mainAgentId ? "the main agent" : "a root session";
+/** Who asked, or who an answer goes to, in a card's own lines. */
+export const who = (w: Pick<ListWorkspace, "id" | "mainAgentId">, agentId: string | null) => w.id === ASSISTANT_KEY ? "the Assistant" : !agentId || agentId === w.mainAgentId ? "the main agent" : "a root session";
 
 /**
  * What the agent is doing while the question is open, in the developer's terms. `pending` is required, so every
@@ -399,7 +402,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   const noteWithin = useHoverWithin();
   const [more2, setMore2] = useState(false);
   const known = useAskPrs(w, q.links).changes;
-  const shown = useMemo(() => questionText(q.question, q.links ?? [], titled && repeatsTitle(q.question, q.title), known), [q.question, q.links, q.title, titled, known]);
+  const shown = useMemo(() => questionText(titled ? underTitle(q.question, q.title) : q.question, q.links ?? [], false, known), [q.question, q.links, q.title, titled, known]);
   // A disabled Send says why when hovered (desktop) or pressed (one-question-block): no hint line under the buttons.
   const sendWhy = !open || doneOnly ? null : img.blocked ? img.blocked : img.reading ? STILL_READING : !answer ? other ? "Write your answer first, then Send." : "Pick an option first, then Send." : null;
   const delivery = deliveryLine(w, q, now);
@@ -534,7 +537,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
       {carriedRow && <View onLayout={e => setCarriedWidth(e.nativeEvent.layout.width)}><CardAlert workspace={w} questionId={q.id} theme={theme} compact={compact} now={now} part="buttons" /></View>}
       {doneOnly && <Button shortcut={rowWidth >= DONE_HINT_MIN_WIDTH + (carriedRow ? carriedWidth + 8 : 0)} theme={theme} compact={compact} grow={compact && !carriedRow} kind={carriedRow ? "secondary" : "primary"} icon="Check" title="Done" accessibilityLabel={`Done: tell the agent you did ${q.id}`} accessibilityHint="Sends Done to the agent at once" disabled={run.isPending} onPress={done} />}
       {doneOnly && <NoteLink icon="Reply" label="Reply" a11y={`Reply to ${q.id}`} disabled={run.isPending} c={c} compact={compact} onPress={() => { setKept({ ...base, choice: OTHER, noteOpen: false }); }} />}
-      {open && !doneOnly && <WhyDisabled why={sendWhy} onWhy={() => sendWhy && toast.show(sendWhy, { variant: "info" })} grow={compact}><Button shortcut theme={theme} compact={compact} grow={compact} kind="primary" icon={starts ? "Play" : "Send"} title={starts ? tr("needsYou.startIt") : "Send to agent"} accessibilityLabel={starts ? tr("needsYou.startItLabel", { question: q.id }) : `Send your ${q.id} answer to the agent`} accessibilityHint={sendWhy ?? (compact ? `Puts your answer straight into the asking agent's chat, even mid-turn. Follow-up keeps it under ${q.id}.` : undefined)} disabled={!answer || run.isPending || !!img.blocked} onPress={() => quick("send")} /></WhyDisabled>}
+      {open && !doneOnly && <WhyDisabled why={sendWhy} onWhy={() => sendWhy && toast.show(sendWhy, { variant: "info" })} grow={compact}><Button shortcut testID={ASK_SEND} theme={theme} compact={compact} grow={compact} kind="primary" icon={starts ? "Play" : "Send"} title={starts ? tr("needsYou.startIt") : "Send to agent"} accessibilityLabel={starts ? tr("needsYou.startItLabel", { question: q.id }) : `Send your ${q.id} answer to the agent`} accessibilityHint={sendWhy ?? (compact ? `Puts your answer straight into the asking agent's chat, even mid-turn. Follow-up keeps it under ${q.id}.` : undefined)} disabled={!answer || run.isPending || !!img.blocked} onPress={() => quick("send")} /></WhyDisabled>}
       {/* More context and the quiet ways out (Put in chat, Copy) are icons at the row's end, never rows of their own. */}
       {open && !doneOnly && <View style={{ flex: 1 }} />}
       {open && !doneOnly && moreContext && <MoreContextButton workspace={w} question={q} theme={theme} compact={compact} open={asking} onOpen={() => setAsking(true)} />}
@@ -606,7 +609,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   const stacked = <SubmitScope message compact={compact} enabled={submittable} onLetter={onLetter} onSubmit={() => doneOnly ? done() : open ? quick("send") : run.mutate("send")} style={{ gap: dense ? 10 : 12 }}>
     {body}
     {/* The field with its Send: kept on screen together while typing (a-focused-field-and-its-send-stay-in-view). */}
-    <View {...PRIMARY_FORM} onLayout={pin ? footLayout : undefined}
+    <View {...PRIMARY_FORM} {...(inline && open ? askCard(draftKey) : null)} onLayout={pin ? footLayout : undefined}
       style={[{ gap: dense ? 10 : 14 }, split ? { maxWidth: STACK_MAX } : null, pin === "form" ? pinnedFoot(c) : null]}>
       {options}
       {open && free && input}

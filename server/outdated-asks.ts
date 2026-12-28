@@ -25,8 +25,8 @@ export type AskPrReader = (keys: readonly string[]) => Promise<{ found: Readonly
 /**
  * Closes the asks a fact settled (shared/outdated-closes.ts has the rules). After an engine pass, at most every
  * OUTDATED_PASS_GAP_MS, it reads the PRs open asks name (each once; an open one again after a day), plans, keeps the
- * book in `outdated-asks.json` and says each new verdict once in `outdated-asks.jsonl`. While its dry run is on (it ships
- * on) that log is all that happens. Nothing is sent to any agent and none is loaded.
+ * book in `outdated-asks.json` and says each new verdict once in `outdated-asks.jsonl`. While its dry run is on (off by
+ * default) that log is all that happens. Nothing is sent to any agent and none is loaded.
  */
 export class OutdatedAsks {
   private book: OutdatedBook | null = null;
@@ -168,13 +168,15 @@ export class OutdatedAsks {
 }
 
 /** The PR reader: one GraphQL query per gh account, for every PR asked about at once. An account that fails holds back only its own PRs. */
-export function askPrReader(api: () => Pick<GithubApi, "graphql" | "groups" | "batch">): AskPrReader {
+/** `issues`: the numbers may be issues too, which only GitHub has beside its pull requests. */
+export function askPrReader(api: () => Pick<GithubApi, "graphql" | "groups" | "batch">, issues = false): AskPrReader {
+  const field = (n: number) => issues ? `p${n}:issueOrPullRequest(number:${n}){... on Issue{state createdAt closedAt} ... on PullRequest{state createdAt closedAt}}` : `p${n}:pullRequest(number:${n}){state createdAt closedAt}`;
   return async keys => {
     const found = new Map<string, Found>(), failed: string[] = [];
     const prs = keys.flatMap(k => { const p = parsePrKey(k); return p ? [{ repo: p.repo, number: p.number }] : []; });
     const repos = [...new Set(prs.map(p => p.repo))], github = api();
     for (const group of github.groups?.(repos) ?? repos.map(r => [r])) try {
-      const query = `query{${group.map((repo, r) => { const [owner, name] = repo.split("/"); return `r${r}:repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){${prs.filter(p => p.repo === repo).map(p => `p${p.number}:pullRequest(number:${p.number}){state createdAt closedAt}`).join(" ")}}`; }).join(" ")}}`;
+      const query = `query{${group.map((repo, r) => { const [owner, name] = repo.split("/"); return `r${r}:repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){${prs.filter(p => p.repo === repo).map(p => field(p.number)).join(" ")}}`; }).join(" ")}}`;
       const body = await withGithub({ path: "linked", priority: "background" }, () => github.batch?.(group, query) ?? github.graphql(group[0]!, query, {}));
       if (!body.data || (body.errors as { type?: string }[] | undefined)?.some(e => /^RATE_LIMIT/.test(e.type ?? ""))) throw new Error("GitHub gave no answer");
       group.forEach((repo, r) => { for (const p of prs) if (p.repo === repo) { const d = body.data[`r${r}`]?.[`p${p.number}`]; if (d?.state) found.set(prKeyOf(repo, p.number).toLowerCase(), { state: d.state, endedAt: d.closedAt ?? null, openedAt: d.createdAt ?? null }); } });

@@ -10,7 +10,8 @@ import { DEVELOPER, type Actor } from "../../shared/actor";
 import type { ImageRef } from "../../shared/images";
 import { ASSISTANT_KEY, assistantRecord } from "../../shared/model";
 import type { Question } from "../../shared/questions";
-import { rm, fileTempDir, testStore } from "./store-temp-dir";
+import { rm, fileTempDir, testStore, trackPersistence } from "./store-temp-dir";
+import { FleetStore } from "../../server/fleet";
 import { testQueue } from "./queue";
 
 /**
@@ -27,7 +28,7 @@ export async function heldFixture(t: T) {
   let unstall = () => {}; t.after(() => unstall());
   const root = fileTempDir("follow-held-plans-");
   /** What the world looks like: each test changes it between the card and the press. */
-  const world = { up: true, agent: "Claude", issues: {} as Record<string, string>, projects: [{ id: "p", name: "acme/app", repo: "acme/app", worktree: true, path: "/work/app" }],
+  const world = { up: true, /** How much later it is for what waits for another host. */ laterBy: 0, agent: "Claude", issues: {} as Record<string, string>, /** An issue whose workspace another one shares: its id. */ shared: {} as Record<string, string>, projects: [{ id: "p", name: "acme/app", repo: "acme/app", worktree: true, path: "/work/app" }],
     /** The dispatcher can't read its records at the start. */ startFails: false, /** Runs as a workspace is being made: a crash or a failure goes here. */ creating: null as null | (() => Promise<void> | void), /** Paseo holds what is sent to the Assistant until its turn ends (`turnEnds`). */ midTurn: false, /** What Paseo held is lost, or went to a chat that isn't the Assistant's any more. */ neverComes: false, /** How long the check before a start may take. */ checkMs: 20_000, /** What reading the Assistant's chat gives. */ chat: "reads" as "reads" | "fails" | "empty", /** Another host's start can't be queued. */ queueFails: false, baseCommit: 1, line: "Pull request, when it's ready." };
   const made: { branch: string; base: string; prompt: string }[] = [], tail: unknown[] = [], asked: Question[] = [], reopened: { question: Question; again: boolean }[] = [], noticed: string[] = [], handed: { dispatchId: string }[] = [], queued: unknown[] = [], reads: number[] = [];
   const later: unknown[] = [];
@@ -54,11 +55,13 @@ export async function heldFixture(t: T) {
 
   async function boot() {
     const store = testStore(Store, root);
+    const fleet = trackPersistence(root, new FleetStore({ directory: root, now: () => NOW + world.laterBy }));
+    await fleet.load();
     const inbox = { async list() { return { rows: [] }; }, async brief() { return null; }, async noteDelivery() {} };
     const overseer = new Overseer({ directory: root, store: { snapshot: async () => ({ version: 1, workspaces: [] }) }, inbox, priorities: { read: async () => [] }, enabled: async () => true, provider: "demo/claude", now: () => NOW,
       tight: async () => false, workspaces: async () => [], sources,
       fleet: { elsewhere: () => null, merged: (r: never[]) => r, hostOfAgent: () => null, queue: async () => ({ id: "q" }), record: () => ({ assistantHost: "srv-dev", assistantLabel: "dev-box", here: "srv-dev", hosts: [{ id: "srv-dev", label: "dev-box" }, { id: "srv-lap", label: "laptop" }], at: NOW }),
-        queueDispatch: async (_: unknown, input: unknown) => { if (world.queueFails) throw new Error("disk full"); queued.push(input); return { id: "d1" }; } }, handoffs: { started: async (h: { dispatchId: string }) => { handed.push(h); } } } as never);
+        queueDispatch: async (...args: Parameters<FleetStore["queueDispatch"]>) => { if (world.queueFails) throw new Error("disk full"); const item = await fleet.queueDispatch(...args); queued.push(args[1]); return item; } }, handoffs: { started: async (h: { dispatchId: string }) => { handed.push(h); } } } as never);
     await overseer.start(paseo);
     const assistant = (await overseer.state()).agentId!;
     await store.ensureAssistant(assistant, () => assistantRecord(assistant, NOW));
@@ -76,22 +79,22 @@ export async function heldFixture(t: T) {
     const dispatch = new DispatchService({
       store: testStore(DispatchStore, root), linear: { list: async () => ({ status: "ok", issues: [], at: NOW, more: false }), get: async (key: string) => ({ key, title: `Title of ${key}`, url: `https://linear.app/acme/issue/${key}`, team: "ACME", branchName: null, description: "" }), search: async () => ({ status: "ok", issues: [], at: NOW, more: false }) },
       projects: async () => world.projects, learned: async () => ({}), defaultBase: async () => "main",
-      existing: async (s: { key?: string | null }) => s.key && world.issues[s.key] ? { workspaceId: `ws-${s.key}`, title: world.issues[s.key]!, state: "tracked", projectId: "p", via: "linear" } : null,
+      existing: async (s: { key?: string | null }) => s.key && world.issues[s.key] ? { workspaceId: world.shared[s.key] ?? `ws-${s.key}`, title: world.issues[s.key]!, state: "tracked", projectId: "p", via: "linear" } : null,
       agent: async (action: { agent?: { model?: string } | null }) => ({ config: { provider: "claude" }, label: [world.agent, action.agent?.model].filter(Boolean).join(" ") }), multiplicity: async () => true, paseo: async () => world.up ? paseo : null, now: () => NOW,
       gate: async (actor: Actor, key: string | readonly string[] | null, actionId?: string | null) => await overseer.isAssistant(actor) ? overseer.newWorkspaceGate(paseo, key, actionId === "task") : null,
       claim: async (actor: Actor, start: never) => await overseer.isAssistant(actor) ? overseer.claimStart(paseo, start) : held!.stands((start as { id: string }).id),
       onChange: () => held?.changed(),
     } as unknown as DispatchDeps);
     overseer.dispatcher = { preview: (i, a) => dispatch.preview(i as never, a), dispatch: (i, a) => dispatch.dispatch(i as never, a), projects: async () => world.projects };
-    held = new HeldPlans({ store, dispatch, send: id => engine.sendAnswer(ASSISTANT_KEY, id), asked: (qs: readonly Question[], again?: boolean) => { asked.push(...qs); if (again) reopened.push(...qs.map(question => ({ question, again }))); }, tell: text => { noticed.push(text); }, handoffs: { started: async h => { handed.push(h); } }, now: () => NOW, retryMs: 5, get checkMs() { return world.checkMs; }, counts: (id, key) => overseer.stillCounts(paseo, id, key), ended: (id, keys) => overseer.approvalGone(paseo, id, keys), arrived: async d => world.neverComes ? "never" : tail.some(m => (m as { messageId?: string }).messageId === d.messageId) ? "read" : "waits" });
+    held = new HeldPlans({ store, dispatch, elsewhere: async () => fleet.outbox(), send: id => engine.sendAnswer(ASSISTANT_KEY, id), asked: (qs: readonly Question[], again?: boolean) => { asked.push(...qs); if (again) reopened.push(...qs.map(question => ({ question, again }))); }, tell: text => { noticed.push(text); }, handoffs: { started: async h => { handed.push(h); } }, now: () => NOW, retryMs: 5, get checkMs() { return world.checkMs; }, counts: (id, key) => overseer.stillCounts(paseo, id, key), ended: (id, keys) => overseer.approvalGone(paseo, id, keys), arrived: async d => world.neverComes ? "never" : tail.some(m => (m as { messageId?: string }).messageId === d.messageId) ? "read" : "waits" });
     engine.pressed = id => held!.run(id);
-    overseer.held = held;
+    overseer.held = held; fleet.onEnd = (item, end) => held!.landed(item, end);
     // The worker's own order (index.server.ts): the answers left from before, then the dispatcher, then the presses.
     await engine.adoptAnswers(); q.queue.start();
     await held.open(async () => { if (world.startFails) throw new Error("dispatch.json can't be read"); await dispatch.start(); });
-    const stop = async () => { held!.stop(); dispatch.stop(); q.queue.stop(); await q.queue.writer.flush().catch(() => undefined); await store.flush().catch(() => undefined); };
+    const stop = async () => { held!.stop(); dispatch.stop(); q.queue.stop(); await q.queue.writer.flush().catch(() => undefined); await store.flush().catch(() => undefined); await fleet.flush(); };
     stops.push(stop);
-    return { store, engine, overseer, dispatch, held, q, assistant, stop };
+    return { store, engine, overseer, dispatch, held, q, assistant, fleet, stop };
   }
   let it = await boot();
   made.length = 0;

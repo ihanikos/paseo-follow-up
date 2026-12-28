@@ -40,9 +40,9 @@ async function textLinkShots({ shoot: shootAny, call }) {
   PRS_FIXTURE.edit = open => { const p = open.find(x => x.title === OLD); if (p) {
     p.title = TITLE; N = p.number;
     if (stackOnly) {
-      // On another open PR's branch, which has no rule; the one below it lands on main, which asks for one approval.
+      // On another open PR's branch, which has no rule: GitHub then sends no decision (null) and no block. The one below it lands on main, which asks for one approval.
       const below = open.find(x => x !== p && x.state === "OPEN" && x.repository.nameWithOwner === "example/app" && x.baseRefName === "main");
-      p.title = `${TITLE} #3 - Show the next attempt`; p.baseRefName = below.headRefName; p.baseRef = { associatedPullRequests: { nodes: [{ number: below.number, state: "OPEN" }] } };
+      p.title = `${TITLE} #3 - Show the next attempt`; p.reviewDecision = null; p.mergeStateStatus = "CLEAN"; p.baseRefName = below.headRefName; p.baseRef = { associatedPullRequests: { nodes: [{ number: below.number, state: "OPEN" }] } };
       below.baseRef = { refUpdateRule: { requiredApprovingReviewCount: 1, requiresCodeOwnerReviews: false }, rules: { nodes: [] } };
       p.reviewRequests.nodes.push({ requestedReviewer: { __typename: "User", login: "rin-q", name: "Rin Quill" } });
     }
