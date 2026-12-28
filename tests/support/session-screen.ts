@@ -27,7 +27,7 @@ export const comment = { id: "c1", body: "Is this still true?", found: true, at:
 /** A promise the test ends itself. */
 export const later = <T,>() => { let ok!: (v: T) => void, no!: (e: Error) => void; const p = new Promise<T>((a, b) => { ok = a; no = b; }); return { p, ok, no }; };
 
-export async function open(t: TestContext, o: { /** The same app, the session opened again. */ again?: boolean; /** The app started again: its own copy of the screen, and nothing in memory. */ load?: typeof ReviewSessionScreen; /** A second view beside this one, in the same app. */ beside?: { client: ReturnType<typeof testQueryClient>; clock: { now: number } }; prs?: InboxPr[]; act?: (a: Act) => unknown; ask?: (key: string) => unknown; detail?: () => unknown;
+export async function open(t: TestContext, o: { /** The PR under the bar, once the page has this width; absent: nothing. */ wide?: number; pane?: Parameters<typeof ReviewSessionScreen>[0]["pane"]; /** The same app, the session opened again. */ again?: boolean; /** The app started again: its own copy of the screen, and nothing in memory. */ load?: typeof ReviewSessionScreen; /** A second view beside this one, in the same app. */ beside?: { client: ReturnType<typeof testQueryClient>; clock: { now: number } }; prs?: InboxPr[]; act?: (a: Act) => unknown; ask?: (key: string) => unknown; detail?: () => unknown;
   /** Over several computers: the page's router, as it is now. */ route?: () => { fleet: ReturnType<typeof createPrsFleet>; alone: string | undefined } } = {}) {
   if (!o.again && !o.beside) { if (!o.load) forgetKept(); t.mock.timers.enable({ apis: ["setTimeout"] }); }
   const clock = o.beside?.clock ?? { now: o.again ? 900_000 : 10_000 }; if (o.again) t.mock.restoreAll(); if (!o.beside) t.mock.method(performance, "now", () => clock.now);
@@ -48,7 +48,7 @@ export async function open(t: TestContext, o: { /** The same app, the session op
   const tree = (prs: InboxPr[]) => {
     const inbox = buildInbox({ now: NOW, logins: ["kai-dev"], prs });
     const rows = inbox.sections.find(s => s.id === "review")!.rows;
-    return createElement(QueryClientProvider, { client }, createElement(PrsFleetRouter as never, o.route?.() ?? { fleet: null }, createElement(o.load ?? ReviewSessionScreen, { theme, compact: true, now: NOW, rows, stacks: inbox.stacks, all: inbox.rows, prs, logins: ["kai-dev"], onSeen: (k: string, at: number) => { seen.push(k); seenAt.push([k, at]); }, sort: "updated", onSort() {}, openLink(url: string) { links.push(url); }, onOpen(k: string) { opened.push(k); }, onExit() {}, pane: () => null })));
+    return createElement(QueryClientProvider, { client }, createElement(PrsFleetRouter as never, o.route?.() ?? { fleet: null }, createElement(o.load ?? ReviewSessionScreen, { theme, compact: true, now: NOW, rows, stacks: inbox.stacks, all: inbox.rows, prs, logins: ["kai-dev"], onSeen: (k: string, at: number) => { seen.push(k); seenAt.push([k, at]); }, sort: "updated", onSort() {}, openLink(url: string) { links.push(url); }, onOpen(k: string) { opened.push(k); }, onExit() {}, pane: o.pane ?? (() => null) })));
   };
   const prs = o.prs ?? [pr({ number: 41, ...asks, updatedAt: NOW - 1e6 }), pr({ number: 42, ...asks, updatedAt: NOW - 2e6 })];
   /** `first`, drawn; then everything it set going, until it rests. */
@@ -59,6 +59,7 @@ export async function open(t: TestContext, o: { /** The same app, the session op
   };
   let r!: Rendered;
   await settle(() => { r = create(tree(prs), { createNodeMock: () => ({ contains: () => true, checkVisibility: () => true, getClientRects: () => ({ length: 1 }), querySelector: () => null }) }); });
+  if (o.wide) await settle(() => { for (const n of r.root.findAll(n => n.type === "View" && !!n.props.onLayout)) n.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: o.wide, height: 700 } } }); });
   let left = false; const leave = async () => { if (!left) { left = true; await act(() => r.unmount()); } };
   t.after(leave);
   const texts = () => { const out: string[] = []; const walk = (n: TestNode | string) => { if (typeof n === "string") out.push(n); else n.children.forEach(walk); }; walk(r.root); return out.join(" | "); };
