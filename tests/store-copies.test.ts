@@ -111,6 +111,7 @@ const EXEMPT: Record<string, string> = {
   "server/context-requests.ts": "Catch up's More context asks: at most 50 small records, replaced one at a time on the developer's ask or an agent's reply",
   "server/session-tools.ts": "hook-state/swept-native.json: one number (how many native session records the sweep removed), rewritten only at worker start when the sweep removed some; no collection",
   "server/scopes.ts": "derived per-agent scopes for hooks (≈14 KB), rewritten only when they change",
+  "server/terminal-runs.ts": "terminal-runs/<id>/run.json (invariant 1537): one small record per open tab (bytes), saved whole when that run starts, is told or worked; no collection",
   "server/trust-bypass.ts": "a JSONL audit line per decision",
   "server/updates.ts": "update records, on an install",
   "server/wait-jobs.ts": "one Wait job's record, per job",
