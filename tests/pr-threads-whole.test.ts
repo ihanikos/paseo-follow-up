@@ -4,12 +4,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tempDir, trackPersistence } from "./support/store-temp-dir";
 import { checkedApi } from "./support/checked-graphql";
-import { PrInbox, detailQuery, rowNode, wholeThreads, type PrInboxDeps } from "../server/pr-inbox";
+import { graphqlCost } from "./support/graphql-cost";
+import { PrInbox, detailQuery, restThreadsQuery, rowNode, threadsByIdQuery, wholeThreads, type PrInboxDeps } from "../server/pr-inbox";
 
 const NOW = Date.parse("2026-05-06T10:00:00Z");
 const REPO = "birch-co/web";
-const thread = (isResolved: boolean, by = "oskar-rev") => ({ isResolved, first: { nodes: [{ author: { login: by } }] }, comments: { nodes: [{ author: { login: by } }] } });
+let made = 0;
+const thread = (isResolved: boolean, by = "oskar-rev") => ({ id: `T${made++}`, isResolved, first: { nodes: [{ author: { login: by } }] }, comments: { nodes: [{ author: { login: by } }] } });
 type Thread = ReturnType<typeof thread>;
+/** As the list reads them: who wrote comes by the thread's id (invariant 1516). */
+const bare = (c: ReturnType<typeof pageOf>) => ({ ...c, nodes: c.nodes.map(t => ({ id: t.id, isResolved: t.isResolved })) });
 /** GitHub's paging, in pages of 30 to keep the numbers small. */
 const pageOf = (all: Thread[], after = 0, size = 30) => ({ totalCount: all.length, pageInfo: { hasNextPage: after + size < all.length, endCursor: String(Math.min(after + size, all.length)) }, nodes: all.slice(after, after + size) });
 const pr = (n: number, all: Thread[]) => ({
@@ -22,21 +26,22 @@ const pr = (n: number, all: Thread[]) => ({
 function page(dir: string, threads: Record<number, Thread[]>, gh: { asked: string[]; down?: boolean }) {
   const rateLimit = { cost: 1, remaining: 4900, limit: 5000, resetAt: "2026-05-06T11:00:00Z" };
   const all = () => Object.entries(threads).map(([n, t]) => pr(Number(n), t));
-  const rest = (v: Record<string, unknown>) => {
+  const rest = (v: Record<string, unknown>, as: (c: ReturnType<typeof pageOf>) => object) => {
     gh.asked.push(`${v.id} after ${v.after}`);
     if (gh.down) throw Object.assign(new Error("GitHub HTTP 502"), { status: 502 });
-    return { data: { rateLimit, node: { reviewThreads: pageOf(threads[Number(String(v.id).slice(3))]!, Number(v.after)) } } };
+    return { data: { rateLimit, node: { reviewThreads: as(pageOf(threads[Number(String(v.id).slice(3))]!, Number(v.after))) } } };
   };
   return trackPersistence(dir, new PrInbox({
     dir, now: () => NOW, on: () => true, workspaceOf: async () => null, act: async () => ({ state: "submitted", result: "ok" }),
     repoApi: checkedApi({ graphql: async (_repo: string, query: string, v: Record<string, unknown>) => {
-      if (/\bnode\(id:/.test(query)) return rest(v);
+      if (query === restThreadsQuery(true)) return rest(v, c => c);
       const p = all().find(x => query === detailQuery(x.number));
       return { data: { repository: { pullRequest: p && { ...p, rowCommits: { nodes: [] }, body: "", bodyHTML: "" } } } };
     } }) as PrInboxDeps["repoApi"],
     api: checkedApi({ accounts: async () => ["fern-dev"], graphqlAs: async (_a: string | null, query: string, v: Record<string, unknown>) => {
-      if (/\bnode\(id:/.test(query)) return rest(v);
-      if (/\bnodes\(ids:/.test(query)) return { data: { rateLimit, nodes: all().filter(p => (v.ids as string[]).includes(p.id)) } };
+      if (query === restThreadsQuery(false)) return rest(v, bare);
+      if (query === threadsByIdQuery) return { data: { rateLimit, nodes: Object.values(threads).flat().filter(x => (v.ids as string[]).includes(x.id)) } };
+      if (/\bnodes\(ids:/.test(query)) return { data: { rateLimit, nodes: all().filter(p => (v.ids as string[]).includes(p.id)).map(p => ({ ...p, reviewThreads: bare(p.reviewThreads) })) } };
       return { data: { viewer: { login: "fern-dev" }, rateLimit, open: { nodes: all().map(p => ({ id: p.id, number: p.number, repository: p.repository })) }, merged: { nodes: [] }, requested: { nodes: [] } } };
     } }, { ownNodes: true }) as PrInboxDeps["api"],
   }));
@@ -62,7 +67,9 @@ test("a failed page keeps the count of the last whole read, while the PR has as 
   const inbox = page(await tempDir(t, "prs-whole-"), threads, gh);
   await inbox.read({ wait: true });
   gh.down = true;
-  assert.equal((await inbox.read({ wait: true, fresh: true })).prs[0]!.threads.resolved, 60);
+  const kept = await inbox.read({ wait: true, fresh: true });
+  assert.equal(kept.prs[0]!.threads.resolved, 60);
+  assert.match(kept.error ?? "", /from the last read/);
   threads[7] = many(61, true);
   assert.deepEqual((await inbox.read({ wait: true, fresh: true })).prs[0]!.threads, { resolved: 30, total: 61, fromOthers: false }, "another count: only what this read saw");
 });
@@ -71,6 +78,10 @@ test("a PR opened by its link counts them all too, and its own list still starts
   const d = await page(await tempDir(t, "prs-whole-"), { 7: many(60, true) }, { asked: [] }).detail(`${REPO}#7`);
   assert.deepEqual(d.pr!.threads, { resolved: 60, total: 60, fromOthers: false });
   assert.equal(d.threadsCursor, "30", "Show more still has the rest");
+});
+
+test("a page of the rest costs a point, with or without who wrote", () => {
+  assert.deepEqual([graphqlCost(restThreadsQuery(false)), graphqlCost(restThreadsQuery(true))], [1, 1]);
 });
 
 test("the paging ends when GitHub keeps saying there is more", async () => {

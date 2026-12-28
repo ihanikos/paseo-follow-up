@@ -1,7 +1,7 @@
 import { keptKeys, readKept, trouble, writeKept, written } from "./kept";
 import { newOneShot } from "./one-shot";
 import { parsePrKey } from "../shared/forge";
-import { REVIEW_EVENTS } from "../shared/pr-review";
+import { REVIEW_EVENTS, SUMMARY_MAX } from "../shared/pr-review";
 import type { Verdict } from "../shared/review-session";
 
 /**
@@ -18,7 +18,7 @@ import type { Verdict } from "../shared/review-session";
  * (`from`: it, and those it came from itself) until something is known or typed here. `at`: when it was last written. `maybe`: nobody can tell any more whether
  * they went out, so only the developer sends them again.
  */
-export type Mine = { text?: string; told?: string[]; base?: string; blind?: boolean; way?: Way; host?: string; at?: number; back?: true; maybe?: true; from?: From[] };
+export type Mine = { text?: string; told?: string[]; base?: string; blind?: boolean; way?: Way; host?: string; at?: number; back?: true; maybe?: true; from?: From[]; /** Other pages' copies of what these words went on from, still on disk because these couldn't be written: they go once these are. */ over?: From[] };
 /** An entry of another page, as it was written last. */
 type From = { key: string; at?: number | undefined };
 /** `id`: its hold, this page's own name for it. `words`: went with it. `undo`: being taken back. `why`: nobody answered it, or no. `never`: it was never sent. */
@@ -31,6 +31,8 @@ const set = (all: Record<string, Mine>) => { writeKept(WORDS, all, NO_WORDS); re
 export const typedHere = (m?: Mine) => m?.maybe && m.text === m.base ? undefined : m?.text;
 /** The entry to go on from, with a verdict or by typing: what it only kept of the worker's is left out, or it would come back as typed here. */
 export const goOn = (m?: Mine): Mine => m?.maybe && typedHere(m) === undefined ? { ...m, text: undefined, base: undefined, maybe: undefined } : m ?? {};
+/** Every text the worker may have by now, once each: what it had first, and the last ones that were sent. One that is too long it never took, and it refuses all that is sent with it. */
+export const alsoTold = (had: string[], text: string) => { const all = [...new Set([...had, text])].filter(x => x.length <= SUMMARY_MAX); return [...all.slice(0, 1), ...all.slice(1).slice(-19)]; };
 /** This load of the page. */
 const page = () => { const id = readKept("review-session-page", "") || newOneShot(); writeKept("review-session-page", id, ""); return `${PRE}${id}:`; };
 
@@ -46,21 +48,21 @@ const same = (f: From) => { const m = entry(f.key); return !!m && m.at === f.at;
 
 /** The one place that writes. `host` stays; an entry of another page is taken over once something changed here. */
 export const keep = (key: string, m: Mine) => {
-  const { [key]: was, ...rest } = allMine(), from = was?.from, none = m.text === undefined && !m.told && !m.way;
+  const { [key]: was, ...rest } = allMine(), from = was?.from, over = from ?? was?.over, none = m.text === undefined && !m.told && !m.way;
   if (from && !none && m.text === was!.text && m.way?.id === was!.way?.id && m.way?.undo === was!.way?.undo && m.maybe === was!.maybe) {
     const next = { ...m, host: was!.host, at: was!.at, from };
     // That a save was tried is known here only, so it is written here; the words are still that page's, which may send them.
     if (`${m.told}` !== `${was!.told}`) writeKept(page() + key, { ...next, at: next.at = Date.now() }, null);
     set({ ...rest, [key]: next }); return;
   }
-  const { from: _, ...next } = { ...m, ...(was?.host ? { host: was.host } : {}), at: Date.now() };
+  const { from: _, over: __, ...next } = { ...m, ...(was?.host ? { host: was.host } : {}), at: Date.now() };
   if (was && !from && !none && JSON.stringify({ ...was, at: 0 }) === JSON.stringify({ ...next, at: 0 })) return;
   // Without words of its own there is nothing to find again.
   const own = page() + key, put = next.text === undefined && !next.way ? null : next; writeKept(own, put, null);
   // The other page's copy goes once these are really on disk: with a full storage it is all there is.
-  const safe = !from || !put || written(own) === JSON.stringify(put);
-  if (safe) from?.filter(same).forEach(f => writeKept(f.key, null, null));
-  set(none ? rest : { ...rest, [key]: safe ? next : { ...next, from } });
+  const safe = !over || !put || written(own) === JSON.stringify(put);
+  if (safe) over?.filter(same).forEach(f => writeKept(f.key, null, null));
+  set(none ? rest : { ...rest, [key]: safe ? next : { ...next, over } });
 };
 /** Takes up what other loads of this page left, the newest of each PR; an older one's turn comes once that is done with. Two are never joined. */
 export const adopt = () => {
