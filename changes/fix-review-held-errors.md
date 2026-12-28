@@ -1,0 +1,1 @@
+- A GitLab error on the Pull requests page goes away as soon as GitLab answers again, also while GitHub waits for its limit to reset.

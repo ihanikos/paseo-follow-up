@@ -492,7 +492,9 @@ test("Review now answers at once: finding the workspaces goes on after the reply
   await w.review.pick((await w.review.view())!.id, ["a"]); await w.review.idle();
   assert.match((await w.review.ask("now", 5_000)).text, /^No finished workspace to review/);
   fail = true; await assert.rejects(w.review.ask("now", 5_000), /Paseo didn't answer/);
-  let late!: () => void; real.candidates = async () => { await new Promise<void>(r => { late = r; }); throw new Error("Paseo didn't answer"); };
+  // Made before the ask: its reply can come before the workspaces are asked for.
+  let late!: () => void; const held = new Promise<void>(r => { late = r; });
+  real.candidates = async () => { await held; throw new Error("Paseo didn't answer"); };
   await w.review.ask("now", 20); late();
   await until(async () => (await w.review.view())?.state === "failed", "the failed card");
   assert.equal((await w.review.view())!.reason, "The finished workspaces couldn't be read: Paseo didn't answer");

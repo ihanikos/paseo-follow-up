@@ -24,19 +24,17 @@ test("a linked issue's state is a plain word in sentence case, drawn muted or gr
   for (const t of ["active", "todo", "cancelled", null] as const) assert.equal(issueTone(t), "muted", `${t} reads as pending`);
 });
 
-test("the pane's reviewers never say the review decision again: whom the decision names shows no state word", () => {
+test("every reviewer in the pane has their state word, also whom the review decision names", () => {
   const approved = pr({ number: 1, author: DANA, decision: "approved", reviewers: [{ ...RIN, state: "approved" }, { login: "mo-ops", name: "Mo Park", state: "waiting" }] });
-  assert.equal(reviewerStateWord(approved.reviewers[0]!, approved), null, "Approved by Rin is the Status line's");
-  assert.equal(reviewerStateWord(approved.reviewers[1]!, approved), "Requested");
+  assert.equal(reviewerStateWord(approved.reviewers[0]!), "Approved", "beside Requested, a person without a word looks unfinished");
+  assert.equal(reviewerStateWord(approved.reviewers[1]!), "Requested");
   const changes = pr({ number: 2, decision: "changes", reviewers: [{ ...DANA, state: "changes" }, { ...RIN, state: "commented" }] });
-  assert.equal(reviewerStateWord(changes.reviewers[0]!, changes), null);
-  assert.equal(reviewerStateWord(changes.reviewers[1]!, changes), "Commented");
-  const none = pr({ number: 3, decision: "none", reviewers: [{ ...DANA, state: "changes" }] });
-  assert.equal(reviewerStateWord(none.reviewers[0]!, none), "Changes requested", "written in full, never a clipped \"Changes\"");
-  // The folded line lists only the rest with their state; with nobody else, the names alone (never "Nobody asked yet").
+  assert.equal(reviewerStateWord(changes.reviewers[0]!), "Changes requested", "written in full, never a clipped \"Changes\"");
+  assert.equal(reviewerStateWord(changes.reviewers[1]!), "Commented");
+  // The folded line says it too, but for who is still awaited: "Mo requested" would say Mo asked.
   const line = (p: InboxPr, me: string[] = []) => foldedFacts(p, undefined, me).find(f => f.id === "reviewers")!.text;
-  assert.equal(line(approved), "Rin · Mo requested");
-  assert.equal(line(pr({ number: 4, author: DANA, decision: "approved", reviewers: [{ ...RIN, state: "approved" }] })), "Rin");
+  assert.equal(line(approved), "Rin approved · Mo");
+  assert.equal(line(pr({ number: 4, author: DANA, decision: "approved", reviewers: [{ ...RIN, state: "approved" }] })), "Rin approved");
   assert.equal(line(pr({ number: 5, author: DANA, decision: "required", requested: "you", reviewers: [{ login: "kai-dev", name: "Kai Doe", state: "waiting" }] }), ME), "You");
 });
 
