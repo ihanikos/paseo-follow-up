@@ -19,7 +19,7 @@ export default texts(() => ({
       heard: ["{{path}}, {{change}}, {{added}} added, {{removed}} removed", "Screen-reader label of a file's header over its diff. {{change}} is added, removed, modified, renamed or copied; the numbers are lines."],
       moreLines_one: ["{{count}} more line", "Under a very long diff that is cut, before a link to the site that has all of it."],
       moreLines_other: ["{{count}} more lines", "Under a very long diff that is cut, before a link to the site that has all of it."],
-      openOn: ["Open on {{site}}", "That link. {{site}} is GitHub or GitLab."],
+      openOn: ["Open on {{site}}", "That link, and the icon buttons over a pull request that open its own page. {{site}} is GitHub, GitLab or Graphite."],
       failed: ["Couldn't read these lines: {{error}}", "In place of a file's diff when it couldn't be read, beside a Retry button; and on the bar between two parts of a diff when its lines couldn't be, where a press tries again."],
       reading: ["Reading the patch", "Screen-reader label of the grey lines that stand in for a diff while it loads."],
       unchanged_one: ["{{count}} unchanged line", "Bar between two parts of a diff: how many unchanged lines are left out there."],

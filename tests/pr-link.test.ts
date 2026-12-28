@@ -2,7 +2,8 @@
 // press on it goes. Invented repositories and numbers.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { browserTarget, fallbackShown, FALLBACK_MS, linkPressGoes, prLinkOf, previewBox, previewPlace, previewTouches, PREVIEW_W } from "../shared/pr-link";
+import { fallbackShown, FALLBACK_MS, keyCopyLinks, linkParams, linkPressGoes, prLinkOf, previewBox, previewPlace, previewTouches, PREVIEW_W } from "../shared/pr-link";
+import { prSites } from "../shared/forge";
 
 test("a link names a PR on GitHub, Graphite and GitLab, and nothing else", () => {
   assert.deepEqual(prLinkOf("https://github.com/acme/garden/pull/418"), { key: "acme/garden#418", repo: "acme/garden", number: 418, url: "https://github.com/acme/garden/pull/418" });
@@ -26,11 +27,13 @@ test("the fallback shows after the wait or at once on a failed read, never once 
   assert.equal(fallbackShown({ loaded: true, failed: true, waited: 99_999 }), false);
 });
 
-test("Open on … follows the workspace's workflow, then the link pressed", () => {
-  assert.deepEqual(browserTarget({ repo: "acme/garden", number: 4 }, "graphite"), { url: "https://app.graphite.com/github/pr/acme/garden/4", site: "Graphite" });
-  assert.equal(browserTarget({ repo: "acme/garden", number: 4, url: "https://app.graphite.com/github/pr/acme/garden/4" }, null).site, "Graphite");
-  assert.equal(browserTarget({ repo: "acme/garden", number: 4, url: "https://app.graphite.com/github/pr/acme/garden/4" }, "github").site, "GitHub");
-  assert.equal(browserTarget({ repo: "gitlab.example.com/tools/app", number: 4 }, "graphite").site, "GitLab");
+test("a PR known only by its link opens on its forge: a Graphite link doesn't make its repository a Graphite one", () => {
+  const own = "https://github.com/acme/garden/pull/4", linked = prLinkOf("https://app.graphite.com/github/pr/acme/garden/4")!;
+  assert.deepEqual(keyCopyLinks(linked.key), { url: own, github: null });
+  assert.deepEqual(Object.keys(linkParams(linked, 7)), ["item", "from", "n"]);
+  assert.deepEqual(prSites({ ...linked, url: own }), [{ site: "GitHub", url: own }]);
+  assert.deepEqual(prSites({ ...linked, url: own, graphite: true }).map(s => s.site), ["Graphite", "GitHub"], "its read says so");
+  assert.equal(prSites({ repo: "gitlab.example.com/tools/app", number: 4, url: "https://gitlab.example.com/tools/app/-/merge_requests/4", graphite: true })[0]!.site, "GitLab");
 });
 
 test("the preview opens against the link: under it, left edges aligned, no gap to cross (2026-12-17)", () => {
