@@ -822,6 +822,7 @@ export default function contribute(host: PluginServerContext) {
       agent: async () => (await overseer?.state().catch(() => null))?.agentId ?? null,
       // A turn from before this worker started is known only from Paseo's list, without when it began.
       turn: id => turnsSeen.open(id) ? { at: turnStartedAt.get(id) ?? null } : !turnsSeen.known(id) && gateway.directory.cached(id)?.status === "running" ? { at: null } : null,
+      again: async (id, turnId) => { const items = await inboxDirectory.turnAgain!(id, turnId); return !items.length ? null : compactionOnly(items) ? "compacted" : "worked"; },
       away: async line => overseer ? overseer.away(line) : null,
       send: m => handToAssistant(m.text, m.key, m.images, m.notice),
       item: async key => {
@@ -5685,8 +5686,9 @@ export default function contribute(host: PluginServerContext) {
       if (owedKept && event.agent.id === (await overseer?.state().catch(() => null))?.agentId)
         void (async kept => kept.turnEnded({ agent: event.agent.id, startedAt, endedAt, kind: event.outcome.kind, why: event.outcome.kind === "failed" ? event.outcome.error.message : null, provider: event.agent.provider ?? null,
           forSend: event.outcome.kind === "canceled" && ourSendCanceled(queue.lastSendTo(event.agent.id), endedAt, startedAt),
-          // Last, so everything above is as it was when the turn ended. The read is the one the handlers below share.
-          compacted: event.outcome.kind === "completed" && await inboxDirectory.turnItems!(event.agent.id, event.turnId ?? null).then(compactionOnly, () => false) }))(owedKept);
+          turnId: event.turnId ?? null,
+          // Last, so everything above is as it was when the turn ended. The read is the one the handlers below share; one that failed or is empty says nothing.
+          compacted: event.outcome.kind === "completed" && await inboxDirectory.turnItems!(event.agent.id, event.turnId ?? null).then(items => items.length ? compactionOnly(items) : null, () => null) }))(owedKept);
       const turnRead = () => inboxDirectory.turnItems!(event.agent.id, event.turnId ?? null);
       const thisEnd = { turnId: event.turnId ?? null, finished: event.outcome.kind === "completed", at: endedAt };
       if (event.outcome.kind === "failed" && conversationGone(event.outcome.error)) await contextRequests.gone(event.agent.id, GONE_REASON).catch(() => undefined);

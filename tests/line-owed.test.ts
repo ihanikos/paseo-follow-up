@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { againText, AGAIN_LINE, chatOfKey, LineOwed, OWED_FILE, OWED_SETTLE_MS, OWED_START_MS, OWED_STRAIGHT_MS, type LineOwedOptions, type OwedItem, type OwedMessage, type OwedTurnEnd } from "../server/line-owed";
+import { againText, AGAIN_LINE, chatOfKey, LineOwed, OWED_FILE, OWED_READ_MS, OWED_SETTLE_MS, OWED_START_MS, OWED_STRAIGHT_MS, type LineOwedOptions, type OwedItem, type OwedMessage, type OwedTurnEnd } from "../server/line-owed";
 import { channelInput } from "../shared/channel";
 import { answerReport } from "../shared/answer-report";
 import { decisionReport } from "../shared/decision-report";
@@ -22,6 +22,8 @@ async function fixture(t: any, over: Partial<LineOwedOptions> = {}, directory?: 
     guard: null as { until: number | null } | null, resets: null as number | null, chats: { slack: "D1", telegram: "7" } as Record<string, string | null>,
     items: new Map<string, OwedItem>(), sent: [] as { key: string; text: string; notice: boolean }[], said: [] as { line: string; thread: string | null; text: string; key: string }[], postFails: false,
     straight: [] as { key: string; text: string }[], straightDoes: "sent" as "sent" | "nothing" | "refused" | "fails", stuck: false,
+    /** What reading an ended turn once more finds, by its id; nothing: it still can't be read. */
+    reads: new Map<string, "worked" | "compacted">(), readAgain: [] as string[], turns: 0,
   };
   const build = () => new LineOwed({
     directory: dir, now: () => f.now, agent: async () => f.agent, turn: () => f.turn, away: async () => f.away, guard: async () => f.guard, resets: async () => f.resets,
@@ -31,6 +33,7 @@ async function fixture(t: any, over: Partial<LineOwedOptions> = {}, directory?: 
     post: async (line, _chat, thread, text, key) => { if (f.postFails) throw new Error("no network"); if (!f.said.some(x => x.key === key)) f.said.push({ line, thread, text, key }); },
     straight: async o => { if (f.straightDoes === "fails") throw new Error("no network"); if (f.straightDoes !== "sent") return f.straightDoes; if (!f.straight.some(x => x.key === o.key)) f.straight.push({ key: o.key, text: o.text }); return "sent"; },
     withdraw: async key => { if (f.stuck) return false; const i = f.items.get(key); if (i?.state === "waiting") f.items.set(key, { ...i, state: "cancelled" }); return i?.state !== "sent"; },
+    again: async (_agent, turnId) => { f.readAgain.push(turnId); return f.reads.get(turnId) ?? null; },
     timeZone: () => "Europe/Paris", ...over,
   });
   let owed = build(); t.after(() => owed.stop());
@@ -42,9 +45,9 @@ async function fixture(t: any, over: Partial<LineOwedOptions> = {}, directory?: 
     take: async (m: OwedMessage) => { await owed.took(m); if (!f.away) f.items.set(m.key, { state: "waiting", reason: null, leftAt: null, behind: false, to: null }); },
     /** The queue says it reached the chat; an idle Assistant starts its turn. */
     reach: async (key: string, o: Partial<OwedItem> = {}) => { f.items.set(key, { state: "sent", reason: null, leftAt: f.now, behind: false, to: f.agent, ...o }); f.turn ??= { at: f.now }; await look(); },
-    end: async (kind: OwedTurnEnd["kind"], why: string | null = null, compacted = false) => { const startedAt = f.turn?.at ?? null; f.turn = null; await owed.turnEnded({ agent: f.agent!, startedAt, endedAt: f.now, kind, why, provider: "claude", ...(compacted ? { compacted } : {}) }); },
+    end: async (kind: OwedTurnEnd["kind"], why: string | null = null, compacted: boolean | null = false) => { const startedAt = f.turn?.at ?? null; f.turn = null; await owed.turnEnded({ agent: f.agent!, startedAt, endedAt: f.now, kind, why, provider: "claude", turnId: `turn-${++f.turns}`, compacted }); },
     /** An earlier turn is told ended while another one runs. */
-    stoppedForIt: (startedAt: number) => owed.turnEnded({ agent: f.agent!, startedAt, endedAt: f.now, kind: "canceled", why: null, provider: "claude", forSend: true }),
+    stoppedForIt: (startedAt: number) => owed.turnEnded({ agent: f.agent!, startedAt, endedAt: f.now, kind: "canceled", why: null, provider: "claude", turnId: null, compacted: false, forSend: true }),
     spoke: (thread: string | null, line: "slack" | "telegram" = "slack", chat = "D1") => owed.spoke(line, chat, thread),
     pass: async (ms: number) => { f.now += ms; await look(); },
     owns: (key: string) => owed.owns(key),
@@ -230,6 +233,66 @@ test("a message that joined a turn that only compacted still waits for its answe
   await end("completed", null, true); assert.deepEqual(await kept(), [m.key]);
   f.turn = { at: f.now + 5 }; await pass(1_000); await end("completed");
   assert.deepEqual(await kept(), []);
+});
+
+test("a finished turn that couldn't be read answers nothing by itself: the compaction it was leaves the message waiting for its answer", async t => {
+  const { f, message, take, reach, end, kept, pass, restart } = await fixture(t);
+  f.turn = { at: START - MIN };
+  const m = message(1); await take(m); await reach(m.key); await pass(1_000);
+  await end("completed", null, null); assert.deepEqual(await kept(), [m.key], "an unread turn proves nothing");
+  await restart(); assert.deepEqual(await kept(), [m.key]);
+  f.turn = { at: f.now + 5 }; await pass(1_000); await end("completed");
+  assert.deepEqual(await kept(), []); await pass(24 * 60 * MIN);
+  assert.equal(f.sent.length, 0); assert.equal(f.said.length, 0);
+});
+
+test("a finished turn that couldn't be read, with something written in that conversation: answered, and never sent again", async t => {
+  const { f, message, take, reach, end, kept, pass, spoke } = await fixture(t);
+  const m = message(1); await take(m); await reach(m.key); await spoke(m.thread); await pass(1_000);
+  await end("completed", null, null); assert.deepEqual(await kept(), []);
+  await pass(24 * 60 * MIN); assert.equal(f.sent.length, 0); assert.equal(f.said.length, 0);
+});
+
+test("a finished turn read a little later, also after a restart: work in it answers the message, and nothing is said or sent", async t => {
+  const { f, message, take, reach, end, kept, pass, restart } = await fixture(t);
+  const m = message(1); await take(m); await reach(m.key); await pass(5 * MIN);
+  await end("completed", null, null); await pass(OWED_READ_MS); assert.deepEqual(f.readAgain, ["turn-1"]);
+  await pass(1_000); assert.equal(f.readAgain.length, 1, "not on every look");
+  await restart(); f.reads.set("turn-1", "worked"); await pass(OWED_READ_MS);
+  assert.deepEqual(await kept(), []); await pass(24 * 60 * MIN);
+  assert.equal(f.sent.length, 0); assert.equal(f.said.length, 0);
+});
+
+test("a turn read a little later that only compacted: the message goes again", async t => {
+  const { f, message, take, reach, end, pass, kept } = await fixture(t);
+  const m = message(1); await take(m); await reach(m.key); await pass(1_000);
+  await end("completed", null, null); f.reads.set("turn-1", "compacted");
+  for (let i = 0; i < 40 && !f.sent.length; i++) await pass(MIN / 4);
+  assert.deepEqual(f.sent.map(x => x.key), [`${m.key}:again:1`]);
+  await reach(`${m.key}:again:1`); await end("completed"); assert.deepEqual(await kept(), []);
+});
+
+test("a finished turn that never can be read: the message goes again once it's clear, with the line that keeps an answer from being repeated, and less often each time", async t => {
+  const { f, message, take, reach, end, pass, kept } = await fixture(t);
+  const m = message(1), after: number[] = []; let key = m.key;
+  await take(m);
+  for (let i = 1; i <= 3; i++) {
+    await reach(key); await pass(1_000); await end("completed", null, null);
+    const from = f.now;
+    while (f.sent.length < i) { await pass(MIN / 4); assert.ok(f.now - from < 90 * MIN); }
+    after.push(Math.round((f.now - from) / MIN)); key = `${m.key}:again:${i}`;
+  }
+  assert.deepEqual(after, [2, 17, 32]);
+  assert.equal(f.sent[0]!.text, againText(m.text)); assert.equal(f.said.length, 0, "the Assistant is there: nothing to report");
+  await reach(key); await end("completed"); assert.deepEqual(await kept(), []);
+});
+
+test("its turn couldn't be read and the next one fails: what the first one did still counts", async t => {
+  const { f, message, take, reach, end, pass, kept } = await fixture(t);
+  const m = message(1); await take(m); await reach(m.key); await pass(1_000); await end("completed", null, null);
+  f.turn = { at: f.now + 5 }; await pass(1_000); await end("failed", "API Error: Overloaded.");
+  f.reads.set("turn-1", "worked"); await pass(OWED_READ_MS);
+  assert.deepEqual(await kept(), []); await pass(24 * 60 * MIN); assert.equal(f.sent.length, 0); assert.equal(f.said.length, 0);
 });
 
 test("a message Paseo queued behind the running turn isn't answered by that turn's end", async t => {
