@@ -1001,7 +1001,7 @@ export class Overseer {
     const chat = await this.chatNow(paseo, s.agentId!), { turn, turns, cards } = chat, work = [args.title, args.task].filter(Boolean).join("\n");
     const note = notesFor(keys.length ? keys : [gateRef(args.task!)].flat(), turn, turns, cards, teams, k => {
       const a = this.askedFor(chat, k, { handoff: args.pr === false, work, teams });
-      return a?.kind === "open" ? { message: a.turn.message, turn: a.index, named: a.named } : null;
+      return a?.kind === "open" ? { message: a.guess ? null : a.turn.message, turn: a.index, named: a.named } : null;
     });
     return { key, keys, also, brief, note, teams };
   }

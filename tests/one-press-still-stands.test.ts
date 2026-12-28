@@ -72,6 +72,27 @@ for (const words of ["ACME-12 can wait", "hold ACME-12", "leave acme-12 for next
 for (const words of ["what else is waiting on me?", "skip ACME-14", "ACME-14 can wait", "thanks, looks good", "the park page looks odd", "I'll do the dishes myself", "start ACME-12 in a new workspace"])
   test(`still stands after: ${words}`, t => both(t, true, f => { f.typed(words); f.typed("what's next?"); }));
 
+// "No, leave it", "don't open it", "how is the billing going?", "no, leave the importer fixtures", "don't".
+for (const words of ["לא, עזוב", "אל תפתח את זה", "איך מתקדם החיוב?", "לא, עזוב את ה-importer fixtures", "не надо"])
+  test(`in another script nobody can tell whether it takes the press back: ${words}`, t => both(t, false, f => { f.typed(words); f.typed("what's next?"); }, /after it, and Follow-up can't read that/));
+
+for (const words of ["ask דנה how the billing report is going", "👍", "42", "https://example.com/דוחות/חיוב", "`שלום עולם`"])
+  test(`no other language, so the press stands after: ${words}`, t => both(t, true, f => { f.typed(words); f.typed("what's next?"); }));
+
+test("a note in another script on another card leaves the press unclear, also before it reaches the Assistant", t => both(t, false, async f => {
+  const id = await f.card("Which export format?", [{ label: "CSV" }, { label: "JSON" }]); await f.press(id, "A", "לא, עזוב"); await f.settle();
+}, /Follow-up can't read that/));
+
+test("after words that can't be read, asking again in chat or pressing again starts it", async t => {
+  const f = await heldFixture(t);
+  await press(f); f.typed("לא, עזוב");
+  assert.equal((await dry(f, "ACME-12")).planId, null);
+  f.typed("start ACME-12"); assert.ok((await dry(f, "ACME-12")).planId, "asked again");
+  const g = await heldFixture(t);
+  await press(g); g.typed("לא, עזוב"); await press(g);
+  assert.ok((await dry(g, "ACME-12")).planId, "pressed again");
+});
+
 test("what they typed on another card counts as typed, its question doesn't", async t => {
   await both(t, false, f => card(f, "Which one first?", [{ label: "The footer" }, { label: "The header" }], "A", "ACME-12 can wait"), /ACME-12 can wait/);
   await both(t, false, f => card(f, "Archive the old previews?", [{ label: "Archive them" }, { label: "Keep them" }], "other", "No, keep them"), /No, keep them/);

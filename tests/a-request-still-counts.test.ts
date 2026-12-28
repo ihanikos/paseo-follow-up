@@ -129,7 +129,7 @@ test("with several open requests, the start uses the one it is for", async t => 
 
 test("an old request never covers other work, and one nobody can tell is a dry run", async t => {
   const f = await heldFixture(t);
-  theirs(f, ASKS); theirs(f, other);
+  theirs(f, ASKS); theirs(f, other); say(f, agentNote());
   await refused(f, /can't be told/, "Move the deploy scripts");
   theirs(f, "what needs me?");
   await refused(f, /Nothing the developer asked for covers/, "Move the deploy scripts");
@@ -251,4 +251,37 @@ test("a name, a link, code, an issue, digits or an emoji is no other language, a
   const f = await heldFixture(t);
   theirs(f, "תפתח סביבת עבודה לתיקון הבדיקות של הייבוא");
   await start(f);
+});
+
+const PICTURES = "fix the pictures that people cannot add, keep the old crop", AVATARS = "Repair avatar upload";
+test("their newest message wins over an older request when neither shares a word with the work, and its words stay out", async t => {
+  const f = await heldFixture(t);
+  theirs(f, "open a new workspace for the billing export"); theirs(f, PICTURES);
+  const p = await dry(f, AVATARS) as Awaited<ReturnType<typeof dry>> & { plan: { firstMessage: string } };
+  assert.deepEqual(p.blockers, []);
+  assert.doesNotMatch(p.plan.firstMessage, /billing export|old crop/, "nobody can tell that these words are about this work");
+  await f.confirm(p.planId!); await f.settle();
+  // It used up the newest one; the older one still starts its own work.
+  await refused(f, /was started already/, AVATARS);
+  await start(f, "Billing export");
+});
+
+test("with no other request open, the new agent gets their newest words also when they are worded differently", async t => {
+  const f = await heldFixture(t);
+  theirs(f, PICTURES);
+  const p = await dry(f, AVATARS) as unknown as { blockers: string[]; plan: { firstMessage: string } };
+  assert.deepEqual(p.blockers, []); assert.match(p.plan.firstMessage, /old crop/);
+});
+
+test("the newest doesn't win when an older request shares as much with the work, when somebody wrote after it, or when it can't be read", async t => {
+  const cases: [string, (f: F) => void, string][] = [
+    ["one shared word each", f => { theirs(f, "open a new workspace for the billing export page"); theirs(f, "tidy up the billing glossary terms"); }, "Billing reminders by mail"],
+    ["an agent wrote since", f => { theirs(f, "open a new workspace for the billing export"); theirs(f, PICTURES); say(f, agentNote()); }, AVATARS],
+    // "No, leave it".
+    ["another script", f => { theirs(f, "open a new workspace for the billing export"); theirs(f, "לא, עזוב"); }, AVATARS],
+  ];
+  for (const [what, says, work] of cases) {
+    const f = await heldFixture(t); says(f);
+    const p = await dry(f, work) as { planId: string | null; askPlanId?: string }; assert.equal(p.planId, null, what); assert.ok(p.askPlanId, what);
+  }
 });
