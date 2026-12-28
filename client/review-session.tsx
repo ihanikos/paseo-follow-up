@@ -15,7 +15,7 @@ import { forgetKept, readKept, useKept, writeKept } from "./kept";
 import { keyIsMine, mayTakeFocus } from "./list-keys";
 import { OutOfSight } from "./pr-detail";
 import { KeysSheet } from "./catch-up";
-import { landOn, reviewKey, useReview } from "./pr-review";
+import { homeOf, landOn, reviewKey, useReview } from "./pr-review";
 import { WaitCount } from "./pr-files-all";
 import { openBox, unadded } from "./open-words";
 import { askLine } from "./thread-keys";
@@ -142,7 +142,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   // The newest: a retry set off while a computer was offline has to find it once it is back.
   const calls = useRef({ askAt, writeAt, owner }); calls.current = { askAt, writeAt, owner };
   /** The computer a PR's review is on: where what is kept here goes, else the one that last said something waits there. */
-  const home = (key: string) => { const v = client.getQueryData<ReviewView>(reviewKey(key)); return allMine()[key]?.host ?? (going(v) || v?.summary || v?.comments.length ? v!.host : undefined); };
+  const home = (key: string) => { const v = client.getQueryData<ReviewView>(reviewKey(key)); return allMine()[key]?.host ?? homeOf(v); };
   const ask: typeof askAt = i => calls.current.askAt(i, home(i.key)), write: typeof writeAt = i => calls.current.writeAt(i, home(i.key));
   /** Kept with its computer: the one whose answer the words were written on. Only those typed before any answer have none yet. */
   const hosted = (key: string, m: Mine) => { const host = allMine()[key]?.host ?? client.getQueryData<ReviewView>(reviewKey(key))?.host ?? calls.current.owner(key); keep(key, { ...m, ...(host ? { host } : {}) }); };

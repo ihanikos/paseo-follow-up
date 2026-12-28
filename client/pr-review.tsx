@@ -14,7 +14,8 @@ import { TextRole } from "./type-scale";
 import { Field } from "./field";
 import { FloatingSurface } from "./floating-surface";
 import { DialogFrame } from "./dialog-frame";
-import { useKept } from "./kept";
+import { readKept, useKept, writeKept } from "./kept";
+import { randomId } from "./dictation-kit/session";
 import { ImageCommentsContext, ImageViewer, refocus, type DrawMode, type DrawTarget } from "./image-viewer";
 import type { ViewedImage } from "../shared/image-fit";
 import { MenuItemContent, menuItemRow } from "./menu-item";
@@ -49,17 +50,23 @@ const hovered = (s: unknown) => !!(s as { hovered?: boolean }).hovered;
 const focused = (s: unknown) => (s as { focused?: boolean }).focused;
 export const reviewKey = (key: string) => ["follow-up", "pr-review", key] as const;
 
+/** The computer a review is on, while something of it waits there: only that one is asked (a-review-stays-on-its-computer). */
+export const homeOf = (v: ReviewView | undefined) => going(v) || v?.summary || v?.comments.length ? v!.host : undefined;
 /** One PR's review: the pending comments and summary (no GitHub read), and one change at a time. `home`: the computer it is on, when that is known. */
 export function useReview(s: Pick<PrSubject, "key" | "repo" | "headSha">, enabled = true, home?: (key: string) => string | undefined) {
   const read = usePrRpc(prReviewRpc); const write = usePrRpc(prReviewActRpc);
   const queryClient = useQueryClient();
-  // One held or on its way is asked about, and taken back, only where it is (a-review-stays-on-its-computer).
-  const at = () => { const v = queryClient.getQueryData<ReviewView>(reviewKey(s.key)); return home ? home(s.key) : going(v) ? v!.host : undefined; };
+  // One read of the list that misses a computer must not split a review over two.
+  const at = () => home ? home(s.key) : homeOf(queryClient.getQueryData<ReviewView>(reviewKey(s.key)));
   // GitHub and GitLab (invariants 384, 410): one store, one review box; the server sends each its forge's way.
   const on = enabled && (forgeOf(s.repo) === "github" || forgeOf(s.repo) === "gitlab");
   const q = useQuery({ queryKey: reviewKey(s.key), queryFn: () => read({ key: s.key }, at()), enabled: on, staleTime: 30_000 });
   const act = async (a: Omit<ReviewAct, "key">) => {
+    // A comment keeps its id until its answer is here: pressed again after one that was lost, it is the same comment.
+    const place = a.op === "add" && !a.id ? `pr-review:${s.key}:adding:${JSON.stringify([a.line, a.reply, a.quote, a.image, a.box])}` : null;
+    if (place) { a = { ...a, id: readKept(place, "") || randomId() }; writeKept(place, a.id, ""); }
     const out = await write({ key: s.key, ...(s.headSha ? { head: s.headSha } : {}), ...a }, at());
+    if (place) writeKept(place, "", "");
     queryClient.setQueryData(reviewKey(s.key), out.review);
     // The list's Submit review · N and Approve's refusal follow (invariant 385).
     void queryClient.invalidateQueries({ queryKey: PRS_KEY });
@@ -341,8 +348,8 @@ function Composer({ ctx, keep, quote, files, onAdd, onCancel, trimmable = false 
 }
 
 /** After a delete: a toast whose Undo puts the comment back as it was (its quote or box, its words; its place follows). */
-export const undoable = (act: ReturnType<typeof useReview>["act"], cm: ReviewView["comments"][number], tr: ReturnType<typeof useText>) =>
-  pushToast("info", tr("prs.review.deleted"), [{ label: tr("prs.review.undo"), onPress: () => void act(restoreAct(cm)).catch(e => pushToast("error", errorText(e))) }]);
+export const undoable = (act: ReturnType<typeof useReview>["act"], cm: ReviewView["comments"][number], tr: ReturnType<typeof useText>, id = randomId()) =>
+  pushToast("info", tr("prs.review.deleted"), [{ label: tr("prs.review.undo"), onPress: () => void act({ ...restoreAct(cm), id }).catch(e => pushToast("error", errorText(e))) }]);
 /** A comment waiting to be sent, in place under its paragraph: its number, Pending, the words, Edit and Delete. */
 function PendingCard({ ctx, k, n, comment: cm, act, on }: { ctx: Ctx; k: string; n: number; comment: ReviewView["comments"][number]; act: ReturnType<typeof useReview>["act"]; on: boolean }) {
   const { theme, compact } = ctx; const c = theme.colors; const t = text(c, compact); const tr = useText();

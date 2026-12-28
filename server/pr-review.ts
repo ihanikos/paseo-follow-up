@@ -150,7 +150,10 @@ export class PrReviews {
     this.store ??= new WriteBehind<ReviewDrafts>({ path: this.path, encode: v => JSON.stringify(v) });
     return this.value;
   }
-  private save(next: ReviewDrafts) { this.value = next; this.store?.set(next); }
+  private save(next: ReviewDrafts) {
+    const gone = Object.entries(this.value ?? {}).flatMap(([k, d]) => d === next[k] ? [] : d.comments.filter(c => !next[k]?.comments.some(x => x.id === c.id)).map(c => `${c.id} ${wordsHash(c.body)}`));
+    this.value = next; this.store?.set(next); if (gone.length) void this.held.forgo(gone);
+  }
 
   /** Unsent comments per PR key (the list's "Submit review - N" and the batch refusal, invariant 385). */
   async counts(): Promise<Record<string, number>> {
@@ -369,6 +372,11 @@ export class PrReviews {
     if (a.op === "submit" || a.op === "hold") { const there = await this.earlier(a); if (there) return there; }
     const all = await this.all();
     const d = all[a.key];
+    // The page names the comment it adds: heard before, it is that one, with the words and lines it has by now; deleted or sent since, it stays so, and other words are a comment of their own.
+    if (a.op === "add" && a.id) {
+      for (let was: string | null; (was = await this.held.goneWords(a.id!)) !== null;) { const words = wordsHash(a.body ?? ""); if (was === words) return { review: await this.view(a.key) }; a = { ...a, id: wordsHash(a.id + words).slice(0, 12) }; }
+      if (d?.comments.some(c => c.id === a.id)) a = { ...a, op: "edit" };
+    }
     const local = this.localRefusal(a, d) ?? await this.heldRefusal(a);
     if (local) throw new Error(local);
     const draft: ReviewDraft = (this.value ?? all)[a.key] ?? { summary: "", head: a.head ?? "", comments: [], at: this.now() };
@@ -380,7 +388,7 @@ export class PrReviews {
     switch (a.op) {
       case "add": {
         if (a.line || a.reply) {
-          const comment = { id: randomUUID().slice(0, 12), ...(a.line ? { line: { ...a.line, head: a.head! } } : { reply: a.reply! }), body: a.body!.trim().slice(0, REPLY_MAX), at: this.now(), by: actorBy(actor),
+          const comment = { id: a.id ?? randomUUID().slice(0, 12), ...(a.line ? { line: { ...a.line, head: a.head! } } : { reply: a.reply! }), body: a.body!.trim().slice(0, REPLY_MAX), at: this.now(), by: actorBy(actor),
             ...(actor.kind === "agent" && actor.title ? { byName: actor.title } : {}) };
           put({ ...draft, head: draft.head || a.head || "", comments: [...draft.comments, comment], at: this.now() });
           break;
@@ -392,7 +400,7 @@ export class PrReviews {
           const img = descriptionImages(body)[a.image - 1];
           if (!img) throw new Error(noImage(a.image, body));
           const box = a.box ? fitBox(a.box)! : undefined;
-          const comment = { id: randomUUID().slice(0, 12), image: { index: img.index, alt: img.alt.slice(0, 300), src: img.src, ...(box ? { box } : {}) }, body: a.body!.trim().slice(0, REPLY_MAX), at: this.now(), by: actorBy(actor),
+          const comment = { id: a.id ?? randomUUID().slice(0, 12), image: { index: img.index, alt: img.alt.slice(0, 300), src: img.src, ...(box ? { box } : {}) }, body: a.body!.trim().slice(0, REPLY_MAX), at: this.now(), by: actorBy(actor),
             ...(actor.kind === "agent" && actor.title ? { byName: actor.title } : {}) };
           put({ ...draft, head: draft.head || a.head || "", comments: [...draft.comments, comment], at: this.now() });
           break;
@@ -406,7 +414,7 @@ export class PrReviews {
           if (at < 0) throw new Error("That text isn't in the description. Quote it as the description has it (pr_detail's body).");
           quote = quoteOf(text, at, at + fold(quote.exact).length);
         }
-        const comment = { id: randomUUID().slice(0, 12), quote: { ...quote, exact: quote.exact.slice(0, QUOTE_MAX) }, body: a.body!.trim().slice(0, REPLY_MAX), at: this.now(), by: actorBy(actor),
+        const comment = { id: a.id ?? randomUUID().slice(0, 12), quote: { ...quote, exact: quote.exact.slice(0, QUOTE_MAX) }, body: a.body!.trim().slice(0, REPLY_MAX), at: this.now(), by: actorBy(actor),
           ...(actor.kind === "agent" && actor.title ? { byName: actor.title } : {}) };
         put({ ...draft, head: draft.head || a.head || "", comments: [...draft.comments, comment], at: this.now() });
         break;

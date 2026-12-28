@@ -152,7 +152,7 @@ export const reviewActSchema = lazySchema(() => z.object({
   /** add: the thread it answers. */ reply: z.string().min(1).max(200).optional(),
   /** hold: the comments that were shown with it. One that isn't among them stops it. */ listed: z.array(z.string().max(64)).max(REVIEW_COMMENTS_MAX).optional(),
   /** add, edit: the comment's words; an edit of only its `line` leaves them. */ body: z.string().max(REPLY_MAX).optional(),
-  /** edit, remove: which comment. */ id: z.string().min(1).max(64).optional(),
+  /** edit, remove: which comment; add: the caller's own id for it, the same when it asks again. */ id: z.string().min(1).max(64).optional(),
   /** submit, hold: the verdict; summary: the review's top text (submit may carry it too). */
   event: z.enum(REVIEW_EVENTS).optional(), summary: z.string().max(SUMMARY_MAX).optional(),
   /** The head the caller shows (the pane's row): Approve and Request changes are pinned to it, and all of a hold. */
