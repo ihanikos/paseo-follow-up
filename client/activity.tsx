@@ -357,7 +357,7 @@ function GithubCost({ theme, compact, g, now, preview }: { theme: Theme; compact
     </View>)}
     {g.paths.length > 0 && <View>
       <Text style={[t.small, { marginBottom: 2 }]}>Last hour, by what it read</Text>
-      <PagedRows items={g.paths} open={all} onToggle={() => setAll(v => !v)} preview={preview} theme={theme} compact={compact} icon="Github" noun="paths" row={(x, i) => {
+      <PagedRows items={g.paths} open={all} onToggle={() => setAll(v => !v)} preview={preview} theme={theme} compact={compact} icon="Activity" noun="paths" row={(x, i) => {
         const failingSince = x.lastFailedAt !== null && (x.lastOkAt === null || x.lastFailedAt > x.lastOkAt) ? `failing ${sinceWords(x.lastFailedAt, now)}` : null;
         const detail = [pathDetail(x), failingSince].filter(Boolean).join(" · ");
         return <View key={`${x.path}|${x.bucket}`} style={{ paddingVertical: compact ? 10 : 7, gap: 2, borderTopWidth: i ? 1 : 0, borderTopColor: withAlpha(c.foreground, 0.06) }}>

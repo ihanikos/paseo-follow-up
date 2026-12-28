@@ -27,7 +27,7 @@ import { settleWithin, stopWorker } from "./server/teardown";
 import { Alerts } from "./server/alerts";
 import { AgentApprovals } from "./server/approvals";
 import { askSays, hideStillNeeded, quietTasks, stillNeededDays, stillNeededList, stillNeededRow, stillNeededValues } from "./shared/still-needed";
-import { rpcBridge as makeRpcBridge } from "./server/rpc-bridge";
+import { namesParts, rpcBridge as makeRpcBridge } from "./server/rpc-bridge";
 import { realpathNearest } from "./server/write-through";
 import { pluginCaller } from "./server/call-plugin/index";
 import { EngineLink, engineSocketPath, relayDictation } from "./server/dictation-engine";
@@ -2923,10 +2923,10 @@ export default function contribute(host: PluginServerContext) {
     if (refresh) prWorkflow.onChanged();
     return view;
   });
-  handle(rpc.setPrWorkflowRpc, async input => {
+  handle(rpc.setPrWorkflowRpc, async (input, context) => {
     await requireReady();
     // One function applies a Settings control and a confirmed set_pr_workflow alike (shared/workflows.ts).
-    await prWorkflow.mutate(config => saveWorkflow(config, input, reviewRules().logins));
+    await prWorkflow.mutate(config => saveWorkflow(config, input, reviewRules().logins, namesParts(context)));
     // A changed workflow changes readiness and merge: check the PRs again now rather than on the next poll.
     void engine.nudge();
     // A changed merge queue setting (invariant 829) shows at once: the stored snapshots of that repository's PRs take the
@@ -3636,10 +3636,15 @@ export default function contribute(host: PluginServerContext) {
   });
   handle(rpc.retryMoveRpc, async () => { await pluginMove.retry(); return updatesView(); });
   handle(rpc.dismissUpdateNoticeRpc, async ({ id }) => { await updater.dismiss(id); return updatesView(); });
-  handle(rpc.agentSettingsRpc, async ({ catalog, fresh }, { paseo }) => { await requireReady(); seen(paseo); return agentSettingsView(!!catalog, !!fresh); });
-  handle(rpc.setAgentSettingRpc, async ({ role, entry, agent_messages_per_hour: perHour, landed_closes: landedChange, turn_dispositions: dispositionChange, task_updates: updateChange, outdated_asks: outdatedChange }, { paseo }) => {
-    await requireReady(); seen(paseo);
-    if (role && entry !== undefined) await agentSettings.save(role, entry);
+  handle(rpc.agentSettingsRpc, async ({ catalog, fresh }, context) => {
+    await requireReady(); seen(context.paseo);
+    const view = await agentSettingsView(!!catalog, !!fresh);
+    // The rows show how a role runs here; a tool's dry run also needs what is saved for it (server/saved-parts.ts).
+    return namesParts(context) ? { ...view, saved: (await agentSettings.load()).file.roles } : view;
+  });
+  handle(rpc.setAgentSettingRpc, async ({ role, entry, agent_messages_per_hour: perHour, landed_closes: landedChange, turn_dispositions: dispositionChange, task_updates: updateChange, outdated_asks: outdatedChange }, context) => {
+    await requireReady(); seen(context.paseo);
+    if (role && entry !== undefined) await agentSettings.save(role, entry, namesParts(context));
     if (perHour !== undefined) await agentSettings.setAgentMessagesPerHour(perHour);
     if (landedChange !== undefined) await agentSettings.setLandedCloseSettings(landedChange);
     if (outdatedChange !== undefined) await agentSettings.setOutdatedAskSettings(outdatedChange);
@@ -3920,7 +3925,7 @@ export default function contribute(host: PluginServerContext) {
   handle(rpc.dispatchRecordsRpc, async () => { await requireReady(); return { records: await dispatcher.records() }; });
   handle(rpc.dispatchUndoRpc, async ({ dispatchId, queued }, context) => { await requireReady(); seen(context.paseo); return queued ? dispatcher.cancel(dispatchId) : dispatcher.undo(dispatchId); });
   handle(rpc.dispatchActionsRpc, async () => { await requireReady(); return dispatcher.actions(); });
-  handle(rpc.setDispatchActionsRpc, async ({ change }, context) => { await requireReady(); return dispatcher.setActions(change as ActionChange, actorOf(context)); });
+  handle(rpc.setDispatchActionsRpc, async ({ change }, context) => { await requireReady(); return dispatcher.setActions(change as ActionChange, actorOf(context), namesParts(context)); });
   handle(rpc.dispatchSettingsRpc, async () => { await requireReady(); return dispatcher.settings(); });
   handle(rpc.setDispatchSettingsRpc, async input => { await requireReady(); return dispatcher.setSettings(input); });
   overseer!.dispatcher = {

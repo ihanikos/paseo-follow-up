@@ -8,6 +8,7 @@ import {
 } from "../shared/agent-settings";
 import { landedSettings, mergeLandedSettings, type LandedSettings, type LandedSettingsFile } from "../shared/landed-closes";
 import { runnableRole } from "../shared/job-rows";
+import { providerCleared, roleAfter } from "./saved-parts";
 
 /**
  * The role settings file (`agents.json`), its own small file next to state.json. Read once and cached; changes are
@@ -44,6 +45,10 @@ export class AgentSettingsStore {
     const catalog = needs && this.catalog ? await this.catalog().catch(() => null) : null;
     return resolved.map(r => runnableRole(r, file.roles[r.role], catalog));
   }
+  /** The role as it would run on its own pick, also while it is set to run as the main agent does. */
+  private async alone(file: AgentSettingsFile, role: AgentRole): Promise<RoleConfig> {
+    return (await this.runnable({ ...file, roles: { ...file.roles, [role]: { ...file.roles[role], same: false } } }, [role]))[0]!;
+  }
   /** The role as it runs: the saved pick, or the default on a provider Paseo has. */
   async role(role: AgentRole): Promise<RoleConfig> { return (await this.runnable((await this.load()).file, [role]))[0]!; }
   async all(): Promise<Record<AgentRole, RoleConfig>> {
@@ -51,14 +56,14 @@ export class AgentSettingsStore {
     return Object.fromEntries(list.map(r => [r.role, r])) as Record<AgentRole, RoleConfig>;
   }
 
-  /** Replace one role's saved entry; null resets it to the default. */
-  save(role: AgentRole, entry: SavedRole | null): Promise<AgentSettingsFile> {
+  /** Replace one role's saved entry, or with `parts` only the fields it names; null resets it to the default. */
+  save(role: AgentRole, entry: SavedRole | null, parts = false): Promise<AgentSettingsFile> {
     const next = this.tail.then(async () => {
       const { file } = await this.load();
       const copy: AgentSettingsFile = structuredClone(file);
       if (entry === null) delete copy.roles[role];
       else {
-        const parsed = parseAgentSettings({ roles: { [role]: entry } });
+        const parsed = parseAgentSettings({ roles: { [role]: parts ? roleAfter(file, role, entry, await this.alone(providerCleared(file, role, entry), role)) : entry } });
         if (parsed.invalid.length) throw new Error(`That ${role} setting isn't valid.`);
         copy.roles[role] = clean(role, parsed.file.roles[role] ?? {});
         if (!Object.keys(copy.roles[role]!).length) delete copy.roles[role];

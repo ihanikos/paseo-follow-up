@@ -105,3 +105,9 @@ test("the box for selected code stands on exactly the lines selected, whatever w
     assert.deepEqual(putAway(KEY, null).map(x => [...at(x.box)!, readKept<{ words: string }>(x.key, null as never).words]), [[...first, "First."]], "still there on its own lines");
   }
 });
+test("dragged over the line numbers: the box stands on exactly those lines too, and a press on one line still brings back the words that end there", async t => {
+  const p = await page(t, "Never mind."); await p.select(4, 4); await p.type("On the last."); await p.close(); await p.pick(2, 4);
+  assert.deepEqual([p.box()?.line.from, p.box()?.line.line, p.fields()[0]!.props.value], [2, 4, ""]); await p.type("On all three."); await p.press("Add");
+  const add = p.wrote.find(w => w.op === "add")!; assert.deepEqual([add.line!.from, add.line!.line, add.body], [2, 4, "On all three."]); assert.equal(putAway(KEY, null).length, 1, "the other one is still there");
+  const q = await page(t, "Never mind."); await q.pick(2, 4); await q.type("On all three."); await q.close(); await q.pick(4, 4); assert.deepEqual([q.box()?.line.from, q.fields()[0]!.props.value], [2, "On all three."]);
+});

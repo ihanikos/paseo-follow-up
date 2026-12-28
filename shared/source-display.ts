@@ -34,7 +34,7 @@ export type FaceOf = { id?: string; label: string; server?: string | null; recip
 
 /** A source's name and icon: a known product by its server or label, else its recipe's label and shape, else its server. */
 export function sourceFace(row: FaceOf): SourceFace {
-  if (row.id === GITHUB_SOURCE) return { name: "GitHub", brand: "github", icon: "Github" };
+  if (row.id === GITHUB_SOURCE) return { name: "GitHub", brand: "github", icon: "GitBranch" };
   if (row.id === PASEO_SOURCE) return { name: "Paseo", brand: null, icon: "LayoutGrid" };
   const known = KNOWN.find(([re]) => re.test(row.server ?? "") || re.test(row.label));
   if (row.recipe) return known ? { name: known[1], brand: known[2], icon: SHAPE[row.recipe] } : { name: row.label, brand: null, icon: SHAPE[row.recipe] };

@@ -2,6 +2,17 @@
 
 What changed in each version of Follow-up, newest first. Follow-up shows "What's new" after an update that brings new release notes: the curated part of each stable release since you last looked (betas install quietly; Settings → General can turn it off), and every version's notes from Home's version line.
 
+## 2.11.1 (2026-12-28)
+
+We fixed signing in to GitHub, pull requests that were missing from Needs your review, and a few small things.
+
+- **Pull requests:** a colleague's pull request that asks for your review is always under Needs your review, also when you already reviewed the ones below it in its stack.
+- **GitHub sign-in:** Settings no longer says GitHub refused your login when the GitHub CLI can't hand it over for a moment. The one-time code shows with GitHub CLI 2.101 and newer too.
+- **Slack and Telegram:** who your lines answer is now set only in Settings → Agents, and the one-time code shows only there. Agents can no longer set it for you.
+- **Deploys:** a task that waits for a deploy now comes due even when its workspace is resting.
+- **Limits:** when an account's limit gives no reset time, Settings says when Follow-up checks again, instead of when the work continues.
+- **Phone:** the X of an image you open full screen sits below the status bar, so you can tap it.
+
 ## 2.11.0 (2026-12-27)
 
 We made Follow-up easier to set up and faster with lots of workspaces, and fixed lots of small things.

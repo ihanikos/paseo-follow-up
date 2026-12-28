@@ -1,1 +1,0 @@
-- When an account's limit gives no reset time, Settings, AI priority and the archive review say when Follow-up checks again, instead of when the work continues.
