@@ -51,10 +51,10 @@ type AgentOf<A extends DispatchAction> = { [K in "agent" | "name"]: A[K] };
 /** A repository's deploy check and merge queue after an agent's change. Another kind of queue starts without the old one's labels. */
 export function workflowInput(config: Pick<PrWorkflowConfig, "repos">, input: SetPrWorkflowInput): SetPrWorkflowInput {
   const { deploy, mergeQueue } = input, saved = input.repo ? config.repos[repoKey(input.repo)] : undefined;
-  const queue = mergeQueue && saved?.mergeQueue?.kind === mergeQueue.kind ? mergeQueueSettingSchema.safeParse({ ...saved.mergeQueue, ...mergeQueue }) : null;
-  if (queue?.error) throw new Error(`With the rest of the merge queue as it is saved, this can't be: ${queue.error.issues.map(i => i.message).join(" ")}`);
+  const parsed = mergeQueue && saved?.mergeQueue?.kind === mergeQueue.kind ? mergeQueueSettingSchema.safeParse({ ...saved.mergeQueue, ...mergeQueue }) : null;
+  if (parsed?.error) throw new Error(`With the rest of the merge queue as it is saved, this can't be: ${parsed.error.issues.map(i => i.message).join(" ")}`);
   return { ...input, ...(deploy && saved?.deploy ? { deploy: { ...saved.deploy, ...deploy } } : {}),
-    ...(queue ? { mergeQueue: queue.data } : {}) };
+    ...(parsed ? { mergeQueue: parsed.data } : {}) };
 }
 /** The dry run refuses what the save would: a new label that is another of the saved ones. */
 export function workflowFits(input: SetPrWorkflowInput, now: Partial<PrWorkflowView>): undefined {
