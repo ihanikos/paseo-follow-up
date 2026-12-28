@@ -272,9 +272,10 @@ export const queueProblem = (s: Pick<QueueState & { state: "queued" }, "line">):
  */
 export function nextStepOf(summary: unknown): string | null {
   if (typeof summary !== "string") return null;
-  const links = /<a\b[^>]*>.*?<\/a>|!?\[(?:!\[[^\]]*\]\([^)]*\)|[^\]])*\]\([^)]*\)|<?https?:\/\/[^\s>]+>?/gi;
+  // Images first, then links: one pattern for both repeats inside a repeat, and a long summary would hold the worker.
+  const unlinked = (s: string) => s.replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/<a\b[^>]*>.*?<\/a>|!?\[[^\]]*\]\([^)]*\)|<?https?:\/\/[^\s>]+>?/gi, "");
   for (const raw of summary.slice(0, 4000).split(/\n+/)) {
-    if (!/\p{L}/u.test(raw.replace(links, "").replace(/<[^>]*>/g, ""))) continue;
+    if (!/\p{L}/u.test(unlinked(raw).replace(/<[^>]*>/g, ""))) continue;
     const line = raw.replace(/<[^>]*>/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`]+/g, "").replace(/^\s*(?:[#>-]+|\d+\.)\s*/, "").replace(/\s+/g, " ").trim();
     if (/\p{L}{2,}\s+\p{L}/u.test(line) && !/^\|/.test(line)) return clipText(line, 300);
   }

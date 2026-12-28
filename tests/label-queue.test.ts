@@ -609,6 +609,7 @@ test("1235: the next step is the summary's first plain line", () => {
     assert.equal(nextStepOf(only), null, only);
   }
   assert.equal(nextStepOf("See [the failing test](https://x.example.com)"), "See the failing test", "words around a link stay a line");
+  assert.equal(nextStepOf("![".repeat(2000)), null, "a summary of open brackets is read to its end");
   assert.equal(nextStepOf(""), null); assert.equal(nextStepOf(null), null);
   assert.ok(nextStepOf("word ".repeat(200))!.length <= 300);
 });
