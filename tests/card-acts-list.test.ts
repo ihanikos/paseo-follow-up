@@ -85,6 +85,21 @@ test("settings: each value, and what it is now", () => {
   assert.match(String(ON_A_CARD.set_feature!.say({ change: { id: "prs", on: false }, before: { features: [{ id: "prs", label: "Pull requests", on: false }] } }, {}, world())), /nothing left to do/);
 });
 
+test("two settings changes on one option never touch the same thing: the second would undo the first, or be refused after it", () => {
+  const act = (tool: CardTool, reply: object, args: object = {}) => ({ ...say(tool, reply, args), detail: "", tool });
+  const display = (key: string, from: unknown, to: unknown) => act("set_display", { changes: [{ key, from, to }] }, { values: { [key]: to } });
+  const compass = (change: object) => act("set_compass", { change, before: { settings: { sources: [{ id: "s-1", label: "Plans", enabled: true }, { id: "s-2", label: "Notes", enabled: true }], instructions: "", glossary: [], expiry: {}, routing: {}, cadence: "2h" }, brief: { queue: {} } } });
+  const reviewers = (repo: string) => act("save_reviewers", { change: { repo, reviewers: [{ login: "dana" }] }, before: { config: { repos: {}, defaults: [] } } });
+  const refused = (...acts: ReturnType<typeof act>[]) => /Put both into one call/.test(String(actOption(acts)));
+  // Each writes the whole view, so the second would bring back what the first changed.
+  assert.ok(refused(display("home_view", { grouping: "status" }, { grouping: "project" }), display("home_view", { show: { time: true } }, { show: { time: false } })));
+  assert.ok(!refused(display("home_sort", "priority", "recent"), display("sidebar_rows", "one", "four")));
+  assert.ok(refused(compass({ instructions: "Daily." }), compass({ instructions: "Weekly." }))); assert.ok(!refused(compass({ instructions: "Daily." }), compass({ cadence: "4h" })));
+  assert.ok(refused(compass({ source: { id: "s-1", enabled: false } }), compass({ remove: "s-1" }))); assert.ok(!refused(compass({ remove: "s-1" }), compass({ remove: "s-2" })));
+  assert.ok(!refused(compass({ source: { label: "One", places: [] } }), compass({ source: { label: "Two", places: [] } })), "one call adds one source");
+  assert.ok(refused(reviewers("acme/app"), reviewers("acme/app"))); assert.ok(!refused(reviewers("acme/app"), reviewers("acme/web")));
+});
+
 const flow = (id: string, name: string, more: object = {}) => ({ id, name, ship: "auto", mergeMethod: "squash", review: "team", reviewComments: "fix", reviewFix: { kind: "builtin" }, ...more });
 const flows = (more: object = {}, repos: object = {}) => ({ version: 2, workflows: [flow("team", "Team"), flow("solo", "Solo", { review: "none", ...more })], rule: { own: "team", other: "team" }, repos }) as unknown as PrWorkflowConfig;
 const works = (config: PrWorkflowConfig) => world({ workflows: { config, logins: ["dana"] } });

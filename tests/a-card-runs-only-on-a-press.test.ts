@@ -9,8 +9,9 @@ import { Overseer } from "../server/overseer";
 import { PrWorkflowStore } from "../server/pr-workflow";
 import { saveWorkflow } from "../server/workflow-words";
 import { setPrWorkflowRpc } from "../shared/contracts";
+import { workflowFor } from "../shared/workflows";
 import { needsYou } from "../shared/attention";
-import type { State } from "../shared/model";
+import { ASSISTANT_KEY, type State } from "../shared/model";
 import { pr, snapshot, workspace } from "./fixtures";
 import { heldFixture, NOW } from "./support/held-plans";
 import { tempDir, testStore } from "./support/store-temp-dir";
@@ -149,20 +150,25 @@ test("a rerun is compared by the commit it reruns, not by the one the list showe
   assert.equal(typeof said === "string" ? said : said.items[0]!.exact, JSON.stringify(["first-head", ["lint"]]));
 });
 
-test("a workflow edited after the press was checked isn't saved over: the real tool, its contract and the store it saves to", async t => {
-  const dir = await tempDir(t, "card-workflow-save-"), store = testStore(PrWorkflowStore, dir, { gtInstalled: async () => false, signedIn: async () => false, initialised: async () => false }), logins = ["dana"]; let between: (() => Promise<unknown>) | null = null;
+/** The workflow tool with its real contract, over the store it really saves to. */
+async function shipping(t: Parameters<typeof heldFixture>[0]) {
+  const dir = await tempDir(t, "card-workflow-save-"), store = testStore(PrWorkflowStore, dir, { gtInstalled: async () => false, signedIn: async () => false, initialised: async () => false }), logins = ["dana"], at: { between: (() => Promise<unknown>) | null } = { between: null };
   const save = (input: unknown) => store.mutate(c => saveWorkflow(c, setPrWorkflowRpc.input.parse(input), logins));
-  const rpc = { validate: async (_m: string, input: unknown) => setPrWorkflowRpc.input.parse(input), call: async (method: string, input: unknown) => { if (method !== setPrWorkflowRpc.name) return {}; await between?.(); between = null; return save(input); } };
+  const rpc = { validate: async (_m: string, input: unknown) => setPrWorkflowRpc.input.parse(input), call: async (method: string, input: unknown) => { if (method !== setPrWorkflowRpc.name) return {}; await at.between?.(); at.between = null; return save(input); } };
   const actions = new AgentActions({ store: { snapshot: async () => theState() }, inbox: { noteAction: async () => undefined }, engine: {}, prActions: {}, rpc } as unknown as AgentActionDeps);
   const f = await heldFixture(t), d = (f.parts.acts as unknown as { d: object }).d;
   const dry: CardActsDeps["dry"] = (tool, args, carries) => actions.dry("assistant", tool as AgentTool, args, carries);
   const world = async () => ({ state: theState(), rows: [], now: NOW, timeZone: "Europe/Lisbon", workflows: { config: await store.read(), logins } }) as unknown as CardWorld;
   for (const [k, value] of Object.entries({ dry, world })) Object.defineProperty(d, k, { value, configurable: true });
-  const press = async () => {
-    const planId = randomUUID(); f.tools.plans.set(planId, { tool: "set_pr_workflow", args: { repo: "example/app", workflow: "Agent merges" } });
-    await f.press(await f.card("Shall I?", [{ label: "Yes", approves: [planId] }, { label: "Leave it" }])); await f.settle();
-  };
-  between = () => save({ edit: { workflow: "Agent merges", mergeMethod: "rebase" } });
+  const card = (...changes: Record<string, unknown>[]) => f.card("Shall I?", [{ label: "Yes", approves: changes.map(args => { const id = randomUUID(); f.tools.plans.set(id, { tool: "set_pr_workflow", args }); return id; }) }, { label: "Leave it" }]);
+  /** Whether agents merge in a repository without a person's review. */
+  const alone = async (repo: string) => { const c = await store.read(); return workflowFor(c, repo, logins).workflow.review === "none"; };
+  return { f, store, save, actions, at, card, alone };
+}
+
+test("a workflow edited after the press was checked isn't saved over: the real tool, its contract and the store it saves to", async t => {
+  const { f, store, save, actions, at, card } = await shipping(t), press = async () => { await f.press(await card({ repo: "example/app", workflow: "Agent merges" })); await f.settle(); };
+  at.between = () => save({ edit: { workflow: "Agent merges", mergeMethod: "rebase" } });
   await press();
   assert.equal((await store.read()).repos["example/app"], undefined, "nothing was saved");
   assert.match(f.told().at(-1)!, /Not done: .*changed since the card showed it, so nothing was changed/);
@@ -170,4 +176,20 @@ test("a workflow edited after the press was checked isn't saved over: the real t
   await press();
   assert.equal((await store.read()).repos["example/app"]!.workflow, "agent-merges");
   await assert.rejects(actions.run("a-2", "set_pr_workflow", { repo: "example/app", workflow: null, shown: "x" }), /shown/, "no agent gives it itself");
+});
+
+test("changes of how pull requests ship are never saved in part: an option holds one, and one call holds what belongs together", async t => {
+  const { f, store, card, alone } = await shipping(t), use = { repo: "example/app", workflow: "Agent merges" }, person = { edit: { workflow: "Agent merges", review: "team" } };
+  for (const pair of [[use, person], [person, use], [use, { repo: "example/app", mergeQueue: { kind: "label", label: "land-it" } }], [{ edit: { workflow: "Agent merges", mergeMethod: "rebase" } }, { edit: { workflow: "Agent merges", reviewComments: "fix" } }]])
+    await assert.rejects(card(...pair), /Put both into one call/, JSON.stringify(pair));
+  assert.deepEqual((await store.read()).repos, {});
+  const id = await card({ ...use, ...person });
+  // A card from before two were refused: nothing of it is saved, and its new card asks for one plan.
+  const q = await f.question(id), other = await f.parts.acts.freeze(randomUUID(), "set_pr_workflow", { rule: { other: "Agent merges" } });
+  await f.parts.store.mutateWorkspace(ASSISTANT_KEY, w => { const old = w.questions.find(x => x.id === q.id)!; old.acts = [...actsOf(old), { ...other, letter: "A", state: "held" }]; });
+  await f.press(id, "A", undefined, undefined, [], { starts: actsOf(await f.question(id)).map(a => `do:${a.id.slice(0, 8)}`).join(","), whole: true }); await f.settle();
+  assert.deepEqual([(await store.read()).repos, await alone("example/app")], [{}, false]);
+  assert.match(f.told().at(-1)!, /Not done: .*Put both into one call/); assert.equal(f.asked.at(-1)!.options[0]!.label, "Plan it again");
+  await f.press(await card({ ...use, ...person })); await f.settle();
+  assert.equal((await store.read()).repos["example/app"]!.workflow, "agent-merges"); assert.equal(await alone("example/app"), false, "a person still reviews there");
 });

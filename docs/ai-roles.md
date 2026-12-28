@@ -414,7 +414,8 @@ it answers itself, bigger work goes to a new workspace.
   `send_repairs` have a `dry_run` for that. One option starts work or does something else, never both.
   - **On the card.** The worker makes the dry run again and keeps the call with the question (`question.acts`). The
     option's label and consequence are its own words for it (`ON_A_CARD`), and `items` holds what would be done, one by
-    one. What a card can't say whole is refused. From then on the plan's own confirm is refused.
+    one. What a card can't say whole is refused, and so are two settings changes on one option that touch the same thing
+    (`clash`; how pull requests ship is one thing): one call saves all of it or nothing. From then on the plan's own confirm is refused.
   - **Which tools.** `ON_A_CARD` and `OFF_CARD` name every one, and `SETTING_FIELDS` every field of the settings tools; a new
     one that is on neither is refused, and `tests/card-acts-list.test.ts` fails. Nothing that merges, posts, closes or
     archives is on it, nor whom a chat line answers.
@@ -463,7 +464,7 @@ it answers itself, bigger work goes to a new workspace.
     What the Assistant says the developer said is never asked for or read.
     A review GitHub couldn't be read for, or archiving when no workspace is ready, doesn't run and says why; undoing a
     start that still waits only cancels it. Before a label is put on, how that repository merges is read when it isn't
-    known (`LabelQueues.mergeLabels`): the queue's own label counts, and every label whose name or description says it merges.
+    known (`LabelQueues.mergeLabels`): the queue's own label counts, and every label whose name or description says it merges (only a name like "do-not-merge" takes one out).
     When it can't be read, or an app merges there by a label nobody is sure of, no label is added.
   - *Which messages:* every one of the developer's since the Assistant's last finished answer (`theirMessages`), typed in the
     app, on Slack or on Telegram, also one that came in before that answer's last line. A worker that didn't see the turn begin takes only the chat's newest prompt. Another agent's

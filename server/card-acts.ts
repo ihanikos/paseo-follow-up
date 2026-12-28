@@ -74,6 +74,8 @@ export type OnCard = {
   /** Arguments that only pin the moment they were written, read anew. */
   now?(args: Args, world: CardWorld): Args;
   ended?(result: Reply): Ended;
+  /** What an item of a setting changes, for `clash`: its key without this. Null: something of its own, which no other act can touch. */
+  touches?(key: string): string | null;
   /** What else its result says that the Assistant has to know. */
   tells?(result: Reply): string | null;
 };
@@ -210,7 +212,7 @@ const change = (tool: AgentTool, say: (change: Record<string, any>, before: Reco
 });
 
 /** Compass' change, whose new source is looked for by what it holds: saved, but with its answer lost, it is done. */
-const compassCard = (card: OnCard): OnCard => ({ ...card, shows: (reply, args, world) => {
+const compassCard = (card: OnCard): OnCard => ({ ...card, touches: key => { const [what, id] = key.split("."); return what !== "source" && what !== "remove" ? key : id === "new" ? null : `source.${id}`; }, shows: (reply, args, world) => {
   const { source, ...rest } = (reply.change ?? {}) as CompassChange;
   return shownBy(card.say(hasSource(source, reply.before?.settings ?? {}) ? { ...reply, change: rest } : reply, args, world));
 } });
@@ -300,7 +302,8 @@ export const ON_A_CARD: Partial<Record<CardTool, OnCard>> = {
   mark_important: { readBack: true, say: reply => reply.important.from === reply.important.to ? NOTHING : single(String(reply.workspaceId), `Mark ${name(reply.title)} as ${reply.important.to ? "important" : "not important"}`, reply.important.to) },
   pin_workspace: { readBack: true, say: reply => reply.pinned.from === reply.pinned.to ? NOTHING : single(String(reply.workspaceId), `${reply.pinned.to ? "Pin" : "Unpin"} ${name(reply.workspace)}`, reply.pinned.to) },
   // Settings.
-  set_display: { readBack: true, say(reply, args) {
+  // home_view and view_choices are written whole.
+  set_display: { readBack: true, touches: key => key.split(".")[0]!, say(reply, args) {
     const bad = refusedField("set_display", args.values ?? {});
     if (bad) return bad;
     const changed = (reply.changes as { key: string; from: unknown; to: unknown }[]).flatMap(c => leaves(c.to, c.from, true, [c.key]));
@@ -353,8 +356,24 @@ export const OFF_CARD: Partial<Record<CardTool, string>> = {
 const CONSEQUENCE_MAX = 600, MESSAGE_MAX = 4000, LABEL_MAX = 200;
 /** A chat line shows this much of a message under its option. */
 export const CHAT_MESSAGE_MAX = 700;
+/**
+ * Why these can't be on one option: two of them change the same setting. Each was planned on what is set before either
+ * ran, so the second would undo the first or be refused after it, and what is left in between nobody asked for.
+ */
+export function clash(acts: readonly { tool?: string; items?: readonly ActItem[] }[]): string | null {
+  const seen = new Set<string>();
+  for (const { tool, items } of acts) {
+    if (!tool || !(tool in SETTING_FIELDS)) continue;
+    const touches = ON_A_CARD[tool as CardTool]?.touches ?? (key => key), mine = new Map((items ?? []).flatMap(i => { const what = touches(i.key); return what === null ? [] : [[`${tool} ${what}`, i.name] as const]; }));
+    for (const [what, name] of mine) if (seen.has(what)) return `Two things on that option change the same (${name}). Put both into one call, so all of it is saved or nothing. What one call can't hold goes on a card of its own.`;
+    for (const what of mine.keys()) seen.add(what);
+  }
+  return null;
+}
 /** The option of a card that does these: the worker's words, or why a card can't hold them. */
-export function actOption(acts: readonly Pick<CardAct, "label" | "detail" | "sends">[]): { label: string; consequence?: string } | string {
+export function actOption(acts: readonly (Pick<CardAct, "label" | "detail" | "sends"> & { tool?: string; items?: readonly ActItem[] })[]): { label: string; consequence?: string } | string {
+  const both = clash(acts);
+  if (both) return both;
   if (acts.filter(a => a.sends).length && acts.length > 1) return "A message goes on an option of its own, so the developer reads the whole of it before they press.";
   const label = acts.map((a, i) => i ? a.label[0]!.toLowerCase() + a.label.slice(1) : a.label).join(", and "), consequence = acts.map(a => a.detail).filter(Boolean).join(" ");
   if ((acts[0]?.sends?.text.length ?? 0) > MESSAGE_MAX) return `The message is too long for a card (${MESSAGE_MAX} characters). Shorten it.`;

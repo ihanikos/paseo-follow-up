@@ -3,7 +3,7 @@ import { clipText } from "../shared/clip-text";
 import { andList } from "../shared/dispatch";
 import { ASSISTANT_KEY, type State, type Workspace } from "../shared/model";
 import { isOpen, closeAsk, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, type Question } from "../shared/questions";
-import { actOption, actsOf, isActing, ON_A_CARD, OFF_CARD, shownBy, type ActItem, type CardAct, type CardTool, type CardWorld, type FrozenAct, type Said } from "./card-acts";
+import { actOption, actsOf, clash, isActing, ON_A_CARD, OFF_CARD, shownBy, type ActItem, type CardAct, type CardTool, type CardWorld, type FrozenAct, type Said } from "./card-acts";
 
 import { withPlans, type FrozenPlan } from "./held-plans";
 
@@ -122,7 +122,10 @@ export class CardActs {
     // A restart cut these off: what can be read again is read, and the rest nobody knows.
     for (const a of acts) if (a.state === "begun" && !this.mine.has(a.id) && !this.ends.has(a.id)) this.ends.set(a.id, await this.lookUp(a, CUT_OFF, RESTARTED, since));
     const due = acts.filter(a => a.state === "due" && !this.ends.has(a.id)), ready: { a: CardAct; run: Dry["run"] }[] = [], why = new Map<string, string>();
-    for (const a of due) { const now = await this.same(a); if (typeof now === "string") why.set(a.id, now); else ready.push({ a, run: now }); }
+    // A card from before they were refused there.
+    const both = clash(due);
+    if (both) for (const a of due) why.set(a.id, both);
+    else for (const a of due) { const now = await this.same(a); if (typeof now === "string") why.set(a.id, now); else ready.push({ a, run: now }); }
     // One press, one act: when one of them would do something else now, none of them runs.
     if (why.size) for (const a of due) this.ends.set(a.id, { done: [], left: a.items.map(i => ({ key: i.key, why: why.get(a.id) ?? LATER })), lost: [] });
     else for (const { a, run } of ready) {

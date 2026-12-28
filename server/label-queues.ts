@@ -67,12 +67,15 @@ function saysMerges(l: RepoLabel): number {
   return (saysMerging(description) ? 2 : 0) + (saysMerging(name) ? 1 : 0);
 }
 /** The labels a person would try first, by what they say they do: a description outranks a name. */
-export function likelyLabels(labels: readonly RepoLabel[], max = LIKELY_LABELS_MAX): string[] {
+export function likelyLabels(labels: readonly RepoLabel[], max = LIKELY_LABELS_MAX, scoreOf = saysMerges): string[] {
   return labels.flatMap((l, at) => {
-    const score = saysMerges(l);
+    const score = scoreOf(l);
     return score ? [{ name: l.name, score, at }] : [];
   }).sort((a, b) => b.score - a.score || a.at - b.at).slice(0, max).map(l => clipText(l.name, 100));
 }
+
+/** The labels to ask about before one goes on: every one that says it merges. Only a name that says it stops a merge takes it out: a description says other things besides, and asking once too often does no harm. */
+const mergingLabels = (labels: readonly RepoLabel[]): string[] => likelyLabels(labels, LABELS_READ, l => NOT_ENTERS.test(wordsOf(l.name)) || !(saysMerging(l.name) || saysMerging(l.description)) ? 0 : 1);
 
 const PERSON = /\b(needs? (a |an )?(human|person|you|attention|author|action|fix)|must act|failed|failing|stuck|ejected|kicked)\b/i;
 const FAST = /\b(fast ?track|jumps?|front of|skip the line|expedite|urgent|priority|first)\b/i;
@@ -118,7 +121,7 @@ function owningApp(rules: readonly Node[], landed: readonly Node[], trunk: strin
  * most of the newest stacks.
  */
 export function detectQueue(repository: Node | null | undefined, before: RepoQueue | null = null): Omit<Detection, "at"> {
-  return { ...queueIn(repository, before), says: likelyLabels((repository?.labels?.nodes ?? []).filter((l: Node) => typeof l?.name === "string"), LABELS_READ) };
+  return { ...queueIn(repository, before), says: mergingLabels((repository?.labels?.nodes ?? []).filter((l: Node) => typeof l?.name === "string")) };
 }
 function queueIn(repository: Node | null | undefined, before: RepoQueue | null): Omit<Detection, "at" | "says"> {
   const none = { queue: null, likely: [] };

@@ -95,6 +95,10 @@ test("a label is only put on where it is known whether it merges", async t => {
   assert.deepEqual(await add("docs", () => two), { ran: 1, asked: [], why: undefined });
   const many = more(["a", "b", "c", "d", "e", "f", "g"].map(x => ({ name: `automerge-${x}`, description: "" })));
   assert.deepEqual(await add("automerge-g", () => many), { ran: 0, asked: ["merge"], why: undefined }, "past the few that Settings lists");
+  // What its description says besides doesn't hide that it merges; a name that says it stops one does.
+  for (const [name, description] of [["automerge", "Merges when checks pass. Don't use on drafts"], ["automerge", "Merges the PR; blocked by conflicts"], ["merge-now", "Needs no approval"]] as const)
+    assert.deepEqual(await add(name, () => more([{ name, description }])), { ran: 0, asked: ["merge"], why: undefined }, description);
+  assert.deepEqual(await add("do-not-merge", () => more([{ name: "do-not-merge", description: "Stops the queue" }])), { ran: 1, asked: [], why: undefined });
   const unsure = await add("docs", () => repository(["land-it", "reviewed"]));
   assert.deepEqual([unsure.ran, unsure.asked], [0, []]); assert.match(unsure.why!, /isn't sure which label/);
 });
