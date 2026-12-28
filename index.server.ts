@@ -4375,7 +4375,7 @@ export default function contribute(host: PluginServerContext) {
   const stillNeededNow = async (now = Date.now()) => { const v = await stillNeededSaved(now); return { hiddenUntil: v.still_needed_hidden_until, ...await stillNeededList(stillNeededDays(v.still_needed_after), now, stillNeededTasks) }; };
   const stillNeededLeft = async () => { const n = await stillNeededNow(); return n.tasks.length + n.asks.length; };
   // Asks a fact settled (server/outdated-asks.ts, an-ask-closes-only-on-a-fact): planned after each pass, at most every
-  // 5 min; while its dry run is on (it ships on) what it would do is only logged to outdated-asks.jsonl. No agent hears of it.
+  // 5 min; while its dry run is on (off by default) what it would do is only logged to outdated-asks.jsonl. No agent hears of it.
   const outdatedAsks = new OutdatedAsks(directory, {
     snapshot: () => store.snapshot(), settings: () => agentSettings.outdatedAskSettings(),
     quiet: async () => {

@@ -596,7 +596,7 @@ export const agentSettingsRpc = defineRpc({ name: "follow.agent-settings", input
  * A role's saved entry, or the load threshold (`agent_messages_per_hour`, null for the default), or landed work
  * closing itself (`landed_closes`: dry_run, settle_hours, release_sources, merged onto what is saved; null for every default), a request with no task
  * (`turn_dispositions`: dry_run; false says the line to the agent), or task updates heard together (`task_updates`:
- * dry_run; false says them), or outdated asks closing (`outdated_asks`: dry_run; false closes them), or several.
+ * dry_run; false says them), or outdated asks closing (`outdated_asks`: dry_run; true only logs them), or several.
  */
 export const setAgentSettingRpc = defineRpc({ name: "follow.set-agent-setting", input: lazySchema(() => z.strictObject({ role: z.enum(AGENT_ROLES).optional(), entry: savedRoleSchema.nullable().optional(), agent_messages_per_hour: agentMessagesPerHourSchema.nullable().optional(), landed_closes: landedSettingsSchema.nullable().optional(), turn_dispositions: turnDispositionSettingsSchema.nullable().optional(), task_updates: taskUpdateSettingsSchema.nullable().optional(), outdated_asks: outdatedAskSettingsSchema.nullable().optional() })
   .refine(i => i.role ? i.entry !== undefined : i.entry === undefined && (i.agent_messages_per_hour !== undefined || i.landed_closes !== undefined || i.turn_dispositions !== undefined || i.task_updates !== undefined || i.outdated_asks !== undefined), { message: "Give role with entry, agent_messages_per_hour, landed_closes, turn_dispositions, task_updates, or outdated_asks." })), output: agentSettingsViewSchema });
