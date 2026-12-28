@@ -307,3 +307,17 @@ test("a new press clears the card's earlier landing claim, so the line waits for
   const open = card.slice(card.indexOf("const open = () => {"), card.indexOf("void openInTerminal("));
   assert.match(open, /CLAIM\.delete\(key!?\)/, "the claim is cleared before the new press's check starts");
 });
+
+test("a-typed-command-reports-its-end: the new tab starts what the worker prepared, and a plain terminal without it", async () => {
+  const start = { command: "/bin/sh", args: ["/data/launch.sh", "/data/run", "gh"] };
+  const open = async (prepare: () => Promise<typeof start | null>) => {
+    const made: Record<string, unknown>[] = []; const writes: string[] = [];
+    await openInTerminal({ create: async o => { made.push(o); return { id: "t", write: d => { writes.push(d); return d.length; } }; }, focus: () => undefined, workspaceId: "w", command: RUN, typed: new Map(), prepare, wait: async () => { await new Promise(r => setImmediate(r)); } });
+    assert.deepEqual(writes, [RUN], "typed, never run"); return made[0];
+  };
+  const plain = { workspaceId: "w", name: "gh auth login" };
+  assert.deepEqual(await open(async () => start), { ...plain, ...start });
+  assert.deepEqual(await open(async () => null), plain, "a shell that can't report");
+  assert.deepEqual(await open(async () => { throw new Error("no such RPC"); }), plain, "an older Follow-up on that host");
+  assert.deepEqual(await open(() => new Promise(() => undefined)), plain, "no answer in time");
+});

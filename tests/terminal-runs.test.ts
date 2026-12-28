@@ -1,0 +1,119 @@
+/**
+ * a-typed-command-reports-its-end (invariant 1530): the start script in a real terminal with bash and zsh, and what the
+ * worker makes of the lines it writes.
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { RETRY_WAIT_MS, TerminalRuns, type TerminalRun } from "../server/terminal-runs";
+import { changedNote, failedMessage, isTheCommand, terminalEnds, terminalEvents, took, workedNote, type TerminalEnd } from "../shared/terminal-run";
+import { tempDir } from "./support/store-temp-dir";
+import { until } from "./support/until";
+
+const b64 = (s: string) => Buffer.from(s).toString("base64");
+const end = (over: Partial<TerminalEnd> = {}): TerminalEnd => ({ command: "make deploy", startedAt: 1_000, endedAt: 13_000, code: 0, ...over });
+
+test("an edited command is still the ask's; anything else typed there is not", () => {
+  const asked = "npm run db:migrate -- --env staging";
+  assert.ok(isTheCommand(asked, `${asked} --slow`));
+  assert.ok(isTheCommand("make deploy", "sudo make deploy"));
+  assert.ok(isTheCommand("make deploy", "REGION=eu make deploy"));
+  assert.ok(!isTheCommand(asked, "npm run lint"));
+  assert.ok(!isTheCommand("gcloud auth login", "gcloud auth list"));
+  assert.ok(!isTheCommand("make deploy", "git status"));
+});
+
+test("the lines the shell writes become runs, and a half-written one is left for the next look", () => {
+  const text = `ready 5 42\nstart 1000 ${b64("make deploy")}\nend 13000 2\nstart 20000 ${b64("make deploy")}\nend 21`;
+  assert.deepEqual(terminalEnds(terminalEvents(text)), [end({ code: 2 })]);
+  assert.deepEqual(terminalEvents("nonsense\nend x y\n"), []);
+});
+
+test("the agent hears what ran and how long it took, and never a word that may be a secret", () => {
+  assert.equal(workedNote("make deploy", end()), "The command ran in a terminal and worked (exit code 0, 12 s).");
+  assert.match(workedNote("make deploy", end({ command: "make deploy REGION=eu" })), /changed it before running it: make deploy REGION=eu$/);
+  for (const secret of ["--token abc", "KEY=a8Jq2LmN0pXz7RtY4wVb", "--password=hunter"]) {
+    const note = changedNote("make deploy", `make deploy ${secret}`)!;
+    assert.match(note, /may hold a secret/); assert.ok(!note.includes(secret));
+  }
+  const failed = failedMessage("make deploy", end({ code: 130 }));
+  assert.match(failed, /exit code 130 \(stopped with Ctrl\+C\) after 12 s/); assert.match(failed, /still open/);
+  assert.deepEqual([400, 60_000, 245_000, 3_780_000].map(took), ["0 s", "1 min", "4 min 5 s", "1 h 3 min"]);
+});
+
+function harness(dir: string, shell: string, over: { asked?: () => boolean; now?: () => number; alive?: (pid: number) => boolean } = {}) {
+  const heard: string[] = [];
+  const say = (what: string) => async (run: TerminalRun, e: TerminalEnd) => { heard.push(`${what} ${e.code} ${e.command}`); };
+  const runs = new TerminalRuns(dir, { shell: () => shell, asked: async () => over.asked?.() ?? true, worked: say("worked"), failed: say("failed"), ...(over.now ? { now: over.now } : {}), ...(over.alive ? { alive: over.alive } : {}) });
+  return { runs, heard };
+}
+const ask = { workspaceId: "ws-1", command: "make deploy" };
+
+test("a failure is told once, only when the command wasn't run again; a success settles it and the folder goes", async t => {
+  const dir = join(await tempDir(t, "terminal-runs-"), "terminal-runs"); let now = 50_000;
+  const { runs, heard } = harness(dir, "/bin/bash", { now: () => now, alive: () => true });
+  t.after(() => runs.stop());
+  const start = (await runs.prepare(ask))!; const events = join(start.args[1], "events");
+  assert.equal((await stat(start.args[1])).mode & 0o777, 0o700); assert.equal((await stat(events)).mode & 0o777, 0o600);
+  const fail = `ready 1 42\nstart 40000 ${b64("make deploy")}\nend 50000 2\n`;
+  await writeFile(events, fail);
+  await runs.read(); assert.deepEqual(heard, [], "the developer may be fixing it");
+  await writeFile(events, `${fail}start 52000 ${b64("make deploy")}\n`); now += RETRY_WAIT_MS;
+  await runs.read(); assert.deepEqual(heard, [], "it runs again");
+  await writeFile(events, `${fail}start 52000 ${b64("make deploy")}\nend 60000 3\n`); now = 60_000 + RETRY_WAIT_MS;
+  await runs.read(); await runs.read(); assert.deepEqual(heard, ["failed 3 make deploy"], "once, the newest");
+  // A reload picks the run up and says nothing twice.
+  await runs.stop();
+  const next = harness(dir, "/bin/bash", { now: () => now, alive: () => true }); t.after(() => next.runs.stop());
+  await next.runs.restore(); await next.runs.read(); assert.deepEqual(next.heard, []);
+  await writeFile(events, `${await readFile(events, "utf8")}start 90000 ${b64("make deploy")}\nend 91000 0\n`);
+  await next.runs.read(); assert.deepEqual(next.heard, ["worked 0 make deploy"]);
+  assert.ok(!existsSync(start.args[1])); assert.equal(next.runs.open, 0, "nothing is read any more");
+});
+
+test("a closed tab, or an ask that is gone, claims nothing", async t => {
+  const dir = join(await tempDir(t, "terminal-runs-"), "terminal-runs"); let asked = true, up = true;
+  const { runs, heard } = harness(dir, "/bin/zsh", { asked: () => asked, alive: () => up }); t.after(() => runs.stop());
+  const one = (await runs.prepare(ask))!; await writeFile(join(one.args[1], "events"), `ready 1 42\nstart 2 ${b64("make deploy")}\n`);
+  await runs.read(); assert.equal(runs.open, 1); up = false; await runs.read(); assert.equal(runs.open, 0);
+  up = true; const two = (await runs.prepare(ask))!; asked = false;
+  await writeFile(join(two.args[1], "events"), `ready 1 42\nstart 2 ${b64("make deploy")}\nend 3 0\n`);
+  await runs.read(); assert.equal(runs.open, 0); assert.deepEqual(heard, []);
+  assert.deepEqual((await readdir(dir)).filter(n => n !== "shell"), []);
+});
+
+test("a shell that can't report gets the plain terminal", async t => {
+  const dir = join(await tempDir(t, "terminal-runs-"), "terminal-runs");
+  for (const shell of ["/usr/bin/fish", "/bin/sh", ""]) assert.equal(await harness(dir, shell).runs.prepare(ask), null);
+  assert.ok(!existsSync(dir), "and leaves nothing on disk");
+});
+
+const shells = ["bash", "zsh"].map(name => ({ name, path: ["/bin", "/usr/bin"].map(d => join(d, name)).find(p => existsSync(p)) }));
+for (const { name, path } of shells) test(`${name} in a real terminal: the developer's own start-up files, the exit code, and nothing else typed`, { skip: path && existsSync("/usr/bin/script") ? false : `${name} or script(1) isn't here` }, async t => {
+  const root = await tempDir(t, "terminal-runs-"), home = join(root, "home"), dir = join(root, "terminal-runs"); await mkdir(home);
+  // Start-up files that already hook the prompt and change $?.
+  await writeFile(join(home, ".bashrc"), "PROMPT_COMMAND='true;false'\nmydeploy() { return \"$1\"; }\necho rc-ran > ~/rc\n");
+  await writeFile(join(home, ".zshrc"), "autoload -Uz add-zsh-hook\nmine() { false }\nadd-zsh-hook precmd mine\nmydeploy() { return $1 }\necho rc-ran > ~/rc\n");
+  const { runs, heard } = harness(dir, path!); t.after(() => runs.stop());
+  const start = (await runs.prepare({ workspaceId: "ws-1", command: "mydeploy 0" }))!, events = join(start.args[1], "events");
+  const env = { PATH: process.env.PATH, HOME: home, SHELL: path!, TERM: "xterm-256color" };
+  const pty = spawn("script", ["-qec", [start.command, ...start.args].join(" "), "/dev/null"], { env, stdio: ["pipe", "ignore", "ignore"] });
+  t.after(() => { pty.kill("SIGKILL"); });
+  const read = () => readFile(events, "utf8").catch(() => "");
+  await until(async () => (await read()).startsWith("ready "));
+  assert.equal((await readFile(join(home, "rc"), "utf8")).trim(), "rc-ran");
+  pty.stdin!.write("echo typed-something-private\rmydeploy 3\r");
+  await until(async () => /\nend \d+ 3\n/.test(await read()));
+  assert.ok(!(await read()).includes(b64("echo typed-something-private")), "only the asked program's lines are written");
+  assert.equal(terminalEvents(await read()).filter(e => e.kind === "start").length, 1);
+  pty.stdin!.write("mydeploy 0\r");
+  await until(async () => { await runs.read(); return heard.length > 0; });
+  assert.deepEqual(heard, ["worked 0 mydeploy 0"]);
+  // The folder is gone: the shell goes on without a word about it.
+  pty.stdin!.write("mydeploy 0; echo still-here > ~/after\r");
+  await until(() => existsSync(join(home, "after")));
+  assert.ok(!existsSync(start.args[1]));
+});

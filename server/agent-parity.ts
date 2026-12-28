@@ -438,6 +438,7 @@ export const PARITY: Record<string, { tools: readonly string[]; note?: string } 
   "follow.follow-settings": { tools: ["follow_settings"] },
   "follow.archive-finished": { tools: ["archive_finished"] },
   "follow.archive-review-act": { tools: ["archive_review_act"], note: "The card's Keep, x and Try again. archive only retries what the developer picked; any other id is marked suggested." },
+  "follow.terminal-run": { exempt: "Prepares the tab the developer opens to run an ask's command themselves (a-typed-command-reports-its-end); only a person runs one. An agent opens a terminal with Paseo's create_terminal." },
   "follow.archive-review-pick": { exempt: "The archive review card's Archive: the developer's own pick, never an agent's (invariant review-archives-only-picks). archive_review_act retries a pick or marks a row suggested." },
   "follow.set-follow-settings": { tools: ["set_follow_settings"] },
   "follow.report-destination": { tools: ["set_report_destination"], note: "its dry run shows the current destination as before" },

@@ -84,6 +84,8 @@ export const briefSchema = lazySchema(() => z.object({
   mono: z.string().nullable().default(null),
   /** An Action's one-line command the developer runs (`ask-to-run-shows-the-command`): Copy and Open in terminal. */
   command: z.string().nullable().default(null),
+  /** Its command ran in the tab Open in terminal opened and failed (`a-typed-command-reports-its-end`). */
+  ran: z.object({ code: z.number(), ms: z.number(), at: z.string() }).optional(),
   /** What the developer sends or pastes, whole (an-ask-carries-its-text): drawn with Copy. */
   text: z.string().nullable().optional(),
   facts: z.array(briefFactSchema).default([]),

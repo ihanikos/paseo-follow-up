@@ -926,7 +926,7 @@ export class Inbox {
    * recorded answer instead of sending it twice. The messageId is derived from it, so Paseo's own receipts also make a
    * resend a no-op.
    */
-  async briefAction(agentId: string, input: { briefId: string; decisionId?: string; choice?: string; words?: string; choices?: { decisionId: string; choice: string; words?: string }[]; move?: "retry" | "done"; answerId?: string; images?: ImageRef[]; reply?: string }, actor: Actor = DEVELOPER): Promise<Brief> {
+  async briefAction(agentId: string, input: { briefId: string; decisionId?: string; choice?: string; words?: string; choices?: { decisionId: string; choice: string; words?: string }[]; move?: "retry" | "done"; answerId?: string; images?: ImageRef[]; reply?: string; /** What Follow-up saw of the command, with Done (invariant 1530). */ note?: string }, actor: Actor = DEVELOPER): Promise<Brief> {
     const state = await this.store.snapshot();
     const b = state.entries[agentId]?.brief;
     // The same answer again (Retry after a lost reply, a double click): what was recorded, and delivery resumed if it had failed.
@@ -967,7 +967,7 @@ export class Inbox {
       text = briefReply(b.ask, input.reply); event = { type: "reply" };
     } else if (input.move === "done") {
       if (b.kind !== "action") throw new Error("Only an Action brief can be marked done. Answer a decision with its options.");
-      text = `Done: ${b.ask}`; event = { type: "done" };
+      text = `Done: ${b.ask}${input.note ? `\n${input.note}` : ""}`; event = { type: "done" };
     } else if (input.choices) {
       // A multi-decision card sends every pick in one message; at least one, each a real option of its decision.
       const picks: Record<string, string> = {}; const words: Record<string, string> = {};
@@ -1030,6 +1030,14 @@ export class Inbox {
     }
     this.after(() => this.flush(appends));
     return result;
+  }
+
+  /** Open asks of this workspace that show this command (invariant 1530). */
+  async commandBriefs(workspaceId: string, command: string): Promise<{ agentId: string; brief: Brief }[]> {
+    return Object.entries((await this.store.snapshot()).entries).flatMap(([agentId, e]) => e.brief?.state === "open" && e.brief.command === command && e.brief.workspaceId === workspaceId ? [{ agentId, brief: e.brief }] : []);
+  }
+  async commandFailed(agentId: string, briefId: string, ran: Brief["ran"]): Promise<void> {
+    await this.store.mutate(s => { const b = s.entries[agentId]?.brief; if (b?.id === briefId && b.state === "open") b.ran = ran; });
   }
 
   /** Background work after an RPC replied; failures are kept on the record, never thrown at nobody. Tests await `idle()`. */

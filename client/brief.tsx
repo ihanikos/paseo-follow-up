@@ -319,7 +319,7 @@ export function BriefBody({ b, c, compact, tight, embedded, height, mode, picks,
     {showExtra && !readonly && clamps(b.context, CONTEXT_LINES, contextWidth / contentScale) && <Reveal label={tr("home.briefBody.showMore")} openLabel={tr("home.briefBody.showLess")} open={fullContext} onPress={() => setFullContext(v => !v)} c={c} compact={compact} />}
 
     {/* ask-to-run-shows-the-command: an Action's command after its reason, verbatim with Copy and Open in terminal, while it asks. */}
-    {!readonly && !!b.command && <CommandRow command={b.command} workspaceId={b.workspaceId ?? workspace?.id ?? null} theme={{ colors: c } as Theme} compact={compact} />}
+    {!readonly && !!b.command && <CommandRow command={b.command} ran={b.ran} workspaceId={b.workspaceId ?? workspace?.id ?? null} theme={{ colors: c } as Theme} compact={compact} />}
 
     {/* an-ask-carries-its-text: what they send or paste, whole, with Copy. */}
     {!readonly && !!b.text && <CopyText text={b.text} theme={{ colors: c } as Theme} compact={compact} />}

@@ -57,7 +57,7 @@ export function commandFromContext(context: string | null | undefined): { comman
 /** The slice of Paseo's plugin API Open in terminal uses (`paseo.terminals` on @getpaseo/plugin 0.21). */
 export type TerminalRef = { kind: "terminal"; key: string; hostId: string; id: string };
 export type TerminalApi = {
-  create(options: { workspaceId: string; name?: string }): Promise<{ id: string; write(data: string): number; capture?(options?: { stripAnsi?: boolean }): Promise<{ lines?: readonly string[] }> }>;
+  create(options: { workspaceId: string; name?: string; command?: string; args?: string[] }): Promise<{ id: string; write(data: string): number; capture?(options?: { stripAnsi?: boolean }): Promise<{ lines?: readonly string[] }> }>;
   ref(terminal: TerminalRef): { focus?: () => void };
 };
 
@@ -115,7 +115,9 @@ export const commandKey = (workspaceId: string, command: string) => JSON.stringi
  */
 export async function openInTerminal(input: { create: TerminalApi["create"]; focus: (id: string) => void; workspaceId: string; command: string;
   typed: Map<string, string>; alive?: (id: string) => boolean | null; wait?: (ms: number) => Promise<void>;
-  landed?: (id: string) => boolean | null; front?: (id: string) => void }): Promise<OpenedTerminal> {
+  landed?: (id: string) => boolean | null; front?: (id: string) => void;
+  /** The start script that reports the command's end (invariant 1530); null, an error or no answer in time opens a plain terminal. */
+  prepare?: () => Promise<{ command: string; args: string[] } | null> }): Promise<OpenedTerminal> {
   const command = checkedCommand(input.command);
   const key = commandKey(input.workspaceId, command);
   const wait = input.wait ?? (ms => new Promise<void>(done => setTimeout(done, ms)));
@@ -143,7 +145,8 @@ export async function openInTerminal(input: { create: TerminalApi["create"]; foc
     try { await focus(known); return { id: known, reused: true, focused: true, landed: await land(known) }; } catch { /* closed since: type it into a new one */ }
   }
   input.typed.delete(key);
-  const terminal = await input.create({ workspaceId: input.workspaceId, name: terminalName(command) });
+  const start = input.prepare ? await Promise.race([input.prepare().catch(() => null), wait(PREPARE_MS).then(() => null)]) : null;
+  const terminal = await input.create({ workspaceId: input.workspaceId, name: terminalName(command), ...start });
   // Focus first: the tab's pane attaches and sizes the terminal, and the shell redraws its line on that resize. Input
   // typed before the resize would be drawn twice (the old line stays above the redrawn one).
   let focused = true;
@@ -213,5 +216,6 @@ async function tidy(terminal: { write(data: string): number; capture(options?: {
 }
 const CLEAR_SCREEN = "\u000c", TIDY_READS = 20, TIDY_POLL_MS = 500;
 const PROMPT_END = /[$#%>❯»➜]\s*$/;
+const PREPARE_MS = 3_000;
 const LAND_TRIES = 14, LAND_FRONT_AT = 3, LAND_RETRY_MS = 150;
 const FOCUS_TRIES = 100, FOCUS_RETRY_MS = 150, PROMPT_TRIES = 60, PROMPT_POLL_MS = 100, SETTLE_READS = 12;

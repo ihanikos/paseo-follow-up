@@ -10,7 +10,9 @@ import { Pressable, Text } from "./text";
 import { Button, type Theme } from "./kit";
 import { useText } from "./i18n";
 import { notice } from "./toast-store";
-import { hostIdFor, ownerPaseoFor } from "./fleet";
+import { hostIdFor, ownerPaseoFor, useRoutedRpc } from "./fleet";
+import { terminalRunRpc } from "../shared/contracts";
+import type { CommandEnd } from "../shared/terminal-run";
 import { notedHost } from "./last-known";
 import { CardBoundary } from "./card-boundary";
 import { canOpenTerminal, commandKey, knownTerminal, openInTerminal, terminalInFront, terminalName, terminalTab, typedClaim, type TerminalApi, type TerminalRef } from "../shared/terminal-command";
@@ -73,8 +75,9 @@ function words(command: string, style: object) {
     : part);
 }
 
-export function CommandRow({ command, workspaceId, theme, compact }: { command: string; workspaceId: string | null; theme: Theme; compact: boolean }) {
+export function CommandRow({ command, workspaceId, theme, compact, ran }: { command: string; workspaceId: string | null; theme: Theme; compact: boolean; ran?: CommandEnd }) {
   const t = useText();
+  const prepare = useRoutedRpc(terminalRunRpc);
   const mounted = usePaseo();
   const [busy, setBusy] = useState(false);
   const key = workspaceId ? commandKey(workspaceId, command) : null;
@@ -103,6 +106,7 @@ export function CommandRow({ command, workspaceId, theme, compact }: { command: 
     CLAIM.delete(key!);
     const create = terminals as TerminalApi, focus = focusable as TerminalApi;
     void openInTerminal({ create: o => create.create(o), workspaceId: workspaceId!, command, typed: TYPED,
+      prepare: async () => (await prepare({ workspaceId: workspaceId!, command })).start,
       // Unknown (null) until the app's list has loaded: then a known tab is still focused, never typed into again.
       alive: id => live.current.length ? live.current.some(r => r.hostId === hostId && r.id === id) : null,
       focus: id => { const ref = knownTerminal(live.current, hostId!, id); if (!ref) throw new Error("The app hasn't listed the terminal yet"); focus.ref(ref).focus?.(); },
@@ -128,6 +132,7 @@ export function CommandRow({ command, workspaceId, theme, compact }: { command: 
         <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 16, fontWeight: "500" }}>{t("needsYou.command.copy")}</Text>
       </Pressable>
     </View>
+    {!!ran && <Text accessibilityLiveRegion="polite" style={{ color: c.statusDanger, fontSize: 12, lineHeight: 17 }}>{t("needsYou.command.failed", { code: ran.code })}</Text>}
     {canOpen && <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: 10, rowGap: 6 }}>
       <Button theme={theme} compact={compact} icon="SquareTerminal" title={t("needsYou.command.open")} accessibilityHint={t("needsYou.command.openHint")} loading={busy} disabled={busy} onPress={open} />
       {typed && claim && <Text accessibilityLiveRegion="polite" style={{ flexShrink: 1, color: c.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{claim === "front" ? t("needsYou.command.typed") : t(claim === "behind" ? "needsYou.command.typedBehind" : "needsYou.command.typedTab", { name: terminalName(command) })}</Text>}

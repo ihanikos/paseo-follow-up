@@ -465,7 +465,7 @@ function QuestionBodyBody({ workspace: w, question: q, theme, compact, now = Dat
   // terminal, while it's open.
   // an-ask-carries-its-text: what they send or paste, whole, with Copy, in the same place.
   const commandRow = open && (q.command || q.text) ? <View style={{ gap: 10 }}>
-    {!!q.command && <CommandRow command={q.command} workspaceId={w.id} theme={theme} compact={compact} />}
+    {!!q.command && <CommandRow command={q.command} ran={q.ran} workspaceId={w.id} theme={theme} compact={compact} />}
     {!!q.text && <CopyText text={q.text} theme={theme} compact={compact} />}
   </View> : null;
   // The newspaper's lead is drawn above both columns, so the left column starts with the rest of the question.

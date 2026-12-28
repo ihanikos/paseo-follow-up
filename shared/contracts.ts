@@ -441,6 +441,8 @@ export const needsYouRpc = defineRpc({ name: "follow.needs-you", input: lazySche
 export const queueListRpc = defineRpc({ name: "follow.queue-list", input: lazySchema(() => z.strictObject({ workspaceId: idSchema.optional(), agentId: idSchema.optional() })), output: lazySchema(() => z.object({ items: z.array(queueViewSchema), recent: z.array(queueViewSchema) })) });
 export const queueActionRpc = defineRpc({ name: "follow.queue-action", input: lazySchema(() => z.strictObject({ itemId: z.string().min(1).max(400), action: z.enum(["retry", "cancel"]) })), output: lazySchema(() => z.object({ item: queueViewSchema })) });
 export const inboxBriefRpc = defineRpc({ name: "follow.inbox-brief", input: lazySchema(() => z.strictObject({ agentId: idSchema })), output: lazySchema(() => z.object({ brief: briefSchema.nullable() })) });
+/** Open in terminal's start script for an ask's command (a-typed-command-reports-its-end): what the new tab runs, or null for a plain one. */
+export const terminalRunRpc = defineRpc({ name: "follow.terminal-run", input: lazySchema(() => z.strictObject({ workspaceId: idSchema, command: z.string().min(1).max(2000) })), output: lazySchema(() => z.object({ start: z.object({ command: z.string(), args: z.array(z.string()) }).nullable() })) });
 /** An option letter, or "other" (Something else, which needs words). */
 export const briefChoiceSchema = lazySchema(() => z.string().regex(/^(?:[A-Z]|other)$/));
 export const briefActionRpc = defineRpc({ name: "follow.brief-action", input: lazySchema(() => z.strictObject({

@@ -72,6 +72,8 @@ export default texts(() => ({
         "Line under Open in terminal on an action card in Needs you, after the command was typed into a terminal tab (not run) when the app can't confirm that tab is in front (for example a workspace on another host). {{name}}: the terminal tab's name, the command's first words."],
       typedBehind: ["Typed in the terminal tab \u201c{{name}}\u201d, but it isn't in front. Open that tab and press Enter to run it.",
         "Line under Open in terminal on an action card in Needs you, when the command was typed into a terminal tab (not run) but Paseo left another tab in front. {{name}}: the terminal tab's name, the command's first words."],
+      failed: ["Failed, exit code {{code}}. The agent knows.",
+        "Line under the command on an action card in Needs you, after the developer ran it in the terminal and it failed. The agent was told, and the card stays. {{code}}: the command's exit code, a number."],
     },
     text: {
       label: ["Text to send",
