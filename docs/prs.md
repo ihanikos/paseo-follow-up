@@ -1011,7 +1011,9 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
 
   **Commenting on lines of code** (invariant 1465.6; `client/line-notes.tsx`, `client/line-press.ts`, `client/open-words.ts`, `shared/line-notes.ts`), in All on an
   open GitHub pull request, in a review session and on the PR's own page alike. Press a line, or drag over line numbers for several;
-  dragging over the code still selects text. In a session ↑ ↓ walk the lines, ⇧ takes several and Enter writes there; N and ⇧N stop at
+  dragging over the code selects its text, and a small Comment button stands at the end of it (`client/code-selection.tsx`; C presses it, in a session too): it
+  takes the whole lines selected, on their side, but not a last one reached only at its very start; over two files or both sides there is none.
+  Words waiting in an open box stay kept on their lines. In a session ↑ ↓ walk the lines, ⇧ takes several and Enter writes there; N and ⇧N stop at
   the developer's own comments too, where Enter edits. The box stands under the lines (a sheet on a phone, after a long press, where + and −
   take a line more or less). Suggest a change (⌘G, Ctrl G) fills the lines in to edit and is sent as GitHub's own suggestion. Each
   comment waits in the worker with the rest of the review and says so; replies in the code wait too, but on the developer's own PR

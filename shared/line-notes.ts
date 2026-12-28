@@ -23,6 +23,8 @@ export function commentable(lines: readonly PatchLine[]): boolean[] {
   }
   return out;
 }
+/** A line of a drawn diff: its file, its side ("both" in one column) and its place in the patch. */
+export type Spot = { path: string; side: Side | "both"; i: number };
 /** The side a press means in one column, where a line has both: the code as it is now, unless a deleted line is at either end. */
 export const sideOf = (lines: readonly PatchLine[], i: number, j = i): Side => [i, j].some(k => lines[k]?.kind === "del") && ![i, j].some(k => lines[k]?.kind === "add") ? "old" : "new";
 /** The lines from `i` to `j` on one side, stopping where GitHub takes no more; null when it doesn't take `i`. */
@@ -37,6 +39,20 @@ export function pickLines(path: string, lines: readonly PatchLine[], side: Side,
   const from = out[0]?.[side], line = out[out.length - 1]?.[side];
   if (from == null || line == null) return null;
   return { path, side, line, ...(from < line ? { from } : {}), code: out.map(kept) };
+}
+/**
+ * The whole lines of selected code. `over`: the lines it touches, in the page's order; `ends`: it ends in the last of them. Null: over
+ * two files or both sides. Else `last`, the place in `over` where it ends on its side, and its `lines`, null when GitHub doesn't take a comment on all of them.
+ */
+export function selectedLines(over: readonly Spot[], ends: boolean, patch: (path: string) => readonly PatchLine[] | undefined): { lines: Picked | null; last: number } | null {
+  const a = over[0], z = over[over.length - 1], all = a && patch(a.path);
+  if (!all || z!.path !== a.path || ends && z!.side !== a.side) return null;
+  // Side by side the other side's lines lie between its own.
+  const last = over.findLastIndex(x => x.side === a.side), b = over[last]!.i, side = a.side === "both" ? sideOf(all, a.i, b) : a.side, to = all[b]![side];
+  // One column, from deleted code into the code as it is now: one of the ends isn't on the side.
+  if (all[a.i]![side] === null || to === null) return null;
+  const p = pickLines(a.path, all, side, a.i, b);
+  return { last, lines: p && (p.line === to || p.code.length === CODE_KEPT) ? p : null };
 }
 /** The same lines with one more or one less at the end; null when GitHub doesn't take that. */
 export function growLines(p: Picked, lines: readonly PatchLine[], by: 1 | -1): Picked | null {

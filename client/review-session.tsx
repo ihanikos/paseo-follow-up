@@ -17,6 +17,7 @@ import { OutOfSight } from "./pr-detail";
 import { KeysSheet } from "./catch-up";
 import { whenWordsCame } from "./kept-device";
 import { adopt, allMine, goOn, keep, readMine, stillThere, tooOld, typedHere, type Mine } from "./review-words";
+import { commentKey } from "../shared/prs-keys";
 import { homeOf, landOn, reviewKey, useReview } from "./pr-review";
 import { patchAllKey, WaitCount } from "./pr-files-all";
 import { openBox, unadded } from "./open-words";
@@ -430,6 +431,8 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
       const typing = !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || !!el.isContentEditable);
       // A comment or a reply being written on the PR is a box too: a letter pressed beside it is for it (`a-typed-letter-is-never-a-verdict`).
       const field = (root.current as unknown as Dom | null)?.querySelector(box ? "textarea" : '[data-testid="follow-up-review-now"] textarea');
+      // C on selected code or description text is the page's own comment on it.
+      if (!box && commentKey(e, typing) && String((globalThis as { getSelection?: () => unknown }).getSelection?.() ?? "").trim()) return;
       const pen = !typing && !box && at ? openBox(at, review?.comments ?? []) : null;
       const k = sessionPress(e, { typing, box: !!box || !typing && !!(field || pen) });
       if (k === "close-box" && box) { closeBox(); e.preventDefault(); e.stopPropagation(); return; }
@@ -445,8 +448,6 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
       }
       if (!k || e.repeat && k !== "file" && k !== "file-back") return;
       if (k === "enter" && (at || el?.getAttribute?.("role") === "button")) return;
-      // C on selected description text is the page's own comment on it.
-      if (k === "comment" && String((globalThis as { getSelection?: () => unknown }).getSelection?.() ?? "").trim()) return;
       e.preventDefault(); e.stopPropagation();
       if (k === "leave") { if (keys) setKeys(false); else if (list) setList(false); else onExit(); }
       else if (k === "skip") move(forward); else if (k === "back") move(back);

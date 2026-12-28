@@ -20,6 +20,7 @@ import { fileName, gutterDigits, hangingIndent, patchLines, PATCHES_PER_READ, ty
 import { ALL_PATCH_LINES, CHUNK_ROWS, chunkHeights, diffRows, GAP_H, guessedHeight, inBand, LINE_H, openMore, type DiffLayout, type DiffRow } from "../shared/diff-rows";
 import { hangThreads, stepThread, threadHeight, type Hung, type Spot } from "../shared/line-threads";
 import { BOX, isMine, NOTE, pickLines, sideOf } from "../shared/line-notes";
+import { CodeSelection } from "./code-selection";
 import { HOLD_MS, HOLD_PX, useLinePress, type LineWriting } from "./line-press";
 import { askDone, landOn, threadOn, typingIn, useAsked, useThreadSteps } from "./thread-keys";
 
@@ -328,7 +329,8 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
     if (!box || top < under || box.bottom > edge(sc) + sc.clientHeight - 8) { const was = sc.scrollTop; sc.scrollTop += top - under - 4 * lineH; if (sc.scrollTop !== was) hear.current(); }
     if (el) { goal.current = null; landOn(to.id, c.accent, pen.current); pen.current = false; }
   });
-  const lines = useLinePress(root, writing, { compact, walks: !!room.all, accent: c.accent, tint: withAlpha(c.accent, 0.16), lines: path => drawn.current.get(path)?.lines,
+  const linesIn = (path: string) => drawn.current.get(path)?.lines;
+  const lines = useLinePress(root, writing, { compact, walks: !!room.all, accent: c.accent, tint: withAlpha(c.accent, 0.16), lines: linesIn,
     screen: () => { const sc = scroller.current!, top = edge(sc); return { top: top + room.held + HEAD_H, bottom: top + sc.clientHeight }; }, scroll: by => { scroller.current!.scrollTop += by; hear.current(); } });
   // Handlers that keep their identity, so a scroll's draw touches only what came near.
   const actions = useRef({ fold: (_: PrFile) => {}, view: (_: PrFile) => {}, jump: (_: string) => {}, retry: () => {} });
@@ -358,6 +360,7 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
     {placed.out.map(({ f, d, talk, tall, body, near, a, b }) => <FileDiff key={f.path} ctx={ctx} file={f} drawn={d} talk={talk} tall={near ? 0 : tall} body={body} near={near} from={a} to={b} folded={shut(f)} viewed={viewedOf(f, marks)} held={room.held}
       why={d ? null : patchOf(f.path)?.why ?? null} error={failed.current.get(f.path) ?? null} url={s.url} site={changeNoun([s.repo]).site} onFold={fold} onView={view} onRetry={retry} boxRef={boxRef} />)}
     {more}
+    {writing && !compact && <CodeSelection root={root} on={writing} theme={ctx.theme} lines={linesIn} clear={lines.clear} />}
   </View></ThreadContext.Provider></WriteContext.Provider>;
   if (!beside) return <View style={{ gap: 8, ...STILL }}>{filter}{diffs}</View>;
   return <View style={{ flexDirection: "row", gap: TREE_GAP, alignItems: "flex-start", ...STILL }}>

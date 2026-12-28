@@ -108,6 +108,26 @@ async function shots({ shoot }) {
       await vis(page.getByRole("button", { name: /^Go to src\/billing\/totals\.ts/ })).click(); await page.waitForTimeout(1200); await page.keyboard.press("n"); await page.waitForTimeout(700); await page.keyboard.press("n"); await page.waitForTimeout(700); await page.keyboard.press("Enter"); await page.waitForTimeout(400); await page.keyboard.type("Then a test with two currencies too?"); await page.keyboard.press("Control+Enter"); await page.waitForTimeout(1200); await say("replied"); await step("4-waits");
       await key(page, "r"); await page.getByTestId("follow-up-review-together").waitFor(); await page.keyboard.type("Two things about the limits."); page.keepFocus = true;
     });
+    // Code selected with the mouse, in a session and on the PR's own page: a Comment button at its end. Each step says when it isn't as it should be.
+    for (const where of ["session", "page"]) await add(`select-${where}-${size}-${theme}`, vp, theme, async page => {
+      if (where === "session") { await start(page, vp); await goTo(page, "One invoice"); }
+      else { await list(page, vp); await vis(page.getByText(/^One invoice total/)).click(); await vis(page.getByRole("button", { name: /^Go to src\/billing\/types\.ts/ })).waitFor({ timeout: 30_000 }); }
+      const file = '[data-path="src/billing/types.ts"]', box = page.getByTestId("follow-up-line-box"), button = page.locator('[data-testid="follow-up-pr-files-all"]').getByRole("button", { name: /^Comment/ }).filter({ visible: true });
+      await vis(page.getByRole("button", { name: /^Go to src\/billing\/types\.ts/ })).click(); await page.waitForTimeout(1500);
+      const cell = (text, side) => vis(page.locator(`${file} [data-ln^="${side}"]`).filter({ hasText: text })).locator("code");
+      const is = async (what, ok) => { console.log(`[select] ${where} ${size} ${what}: ${ok ? "ok" : "NOT OK"}`); if (!ok) { await page.screenshot({ path: join(out, `select-${where}-${size}-${theme}-FAILED.png`) }); throw new Error(what); } };
+      const drag = async (a, b, x = [70, 190]) => { const p = await a.boundingBox(), q = await b.boundingBox(); await page.mouse.move(p.x + x[0], p.y + 9); await page.mouse.down(); await page.mouse.move(q.x + x[1], q.y + 9, { steps: 8 }); const early = await button.count(); await page.mouse.up(); await page.waitForTimeout(250); return early; };
+      const step = name => page.screenshot({ path: join(out, `select-${where}-${size}-${theme}-${name}.png`) }), said = () => page.evaluate(() => document.querySelectorAll("[data-ln][data-on]").length);
+      const split = await page.locator(`${file} [data-ln^="new"]`).count() > 0, side = split ? "new" : "both", first = cell("private readonly max", side), last = cell("BillingTypes7", side);
+      await is("no button while the mouse is down", await drag(first, last) === 0); await is("a button, no box, the text still selected", await button.count() === 1 && await box.count() === 0 && await page.evaluate(() => getSelection().toString().length > 20)); await step("1-button");
+      await page.keyboard.press("c"); await box.waitFor(); const lines = await said(); await is(`C writes on the ${lines} lines`, lines > 1 && await button.count() === 0); await page.keyboard.type("Kept while another is written."); await step("2-box");
+      await drag(last, cell("return false; // the caller", side), [190, 40]); await button.click(); await page.waitForTimeout(400); await is("words in an open box stay kept, the new box is empty", await box.count() === 1 && await box.locator("textarea").inputValue() === "" && await page.evaluate(() => Object.keys(localStorage).some(k => localStorage[k].includes("Kept while another"))));
+      await page.keyboard.press("Escape"); await page.waitForTimeout(300); await drag(last, first, [190, 70]); await is("dragged upwards", await button.count() === 1);
+      await page.evaluate(() => getSelection().removeAllRanges()); await page.waitForTimeout(200); await is("cleared", await button.count() === 0);
+      await first.click({ clickCount: 3, position: { x: 80, y: 9 } }); await page.waitForTimeout(250); await is("three presses take one line", await button.count() === 1); await button.click(); await box.waitFor(); await is("one line", await said() === 1); await page.keyboard.press("Escape"); await page.waitForTimeout(300);
+      if (split) { await drag(cell("private readonly max", "old"), last); await is("no button over both sides", await button.count() === 0); }
+      await drag(first, last); page.keepFocus = true;
+    });
     // A push while a comment waits: the review comes back, the comment goes along with its line, and then it can be sent.
     await add(`code-pushed-${size}-${theme}`, vp, theme, async page => {
       await start(page, vp); await goTo(page, "Limit login"); const line = page.locator('[data-testid="follow-up-review-now"] [data-ln^="new"]').filter({ hasText: /\w{4}/ });

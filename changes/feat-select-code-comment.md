@@ -1,0 +1,1 @@
+- Select code in a pull request's files with the mouse and press Comment (or C) to write on those lines right there, in a review session and on the pull request's page.

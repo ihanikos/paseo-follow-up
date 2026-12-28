@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { lineNow, times } from "../server/line-moves";
-import { asThread, codeFor, commentable, growLines, movedLines, pickLines, sideOf, splitSuggestion, withSuggestion } from "../shared/line-notes";
+import { asThread, codeFor, commentable, growLines, movedLines, pickLines, selectedLines, sideOf, splitSuggestion, withSuggestion } from "../shared/line-notes";
 import { diffRows } from "../shared/diff-rows";
 import { hangThreads } from "../shared/line-threads";
 import { patchLines } from "../shared/pr-inbox";
@@ -21,6 +21,18 @@ test("one line, or several from either end, on the side pressed", () => {
 });
 test("one column: a deleted line at either end means the old code, unless an added one is at the other", () => {
   assert.deepEqual([sideOf(lines, at("ten")), sideOf(lines, at("old eleven")), sideOf(lines, at("ten"), at("old twelve")), sideOf(lines, at("old eleven"), at("new eleven"))], ["new", "old", "old", "new"]);
+});
+test("selected code is its whole lines on its side; over two files, both sides or lines GitHub doesn't take there is nothing to write on", () => {
+  type Side = "old" | "new" | "both"; const spot = (text: string, side: Side, path = "a.ts") => ({ path, side, i: at(text) });
+  const take = (over: ReturnType<typeof spot>[], ends = true) => { const got = selectedLines(over, ends, () => lines); return got && (say(got.lines) ?? "far"); };
+  assert.deepEqual(take([spot("ten", "both"), spot("new eleven", "both"), spot("new twelve", "both")]), ["new", 10, 12, ["ten", "new eleven", "new twelve"]]);
+  assert.deepEqual(take([spot("old eleven", "both"), spot("old twelve", "both")]), ["old", 11, 12, ["old eleven", "old twelve"]]);
+  assert.equal(take([spot("old twelve", "both"), spot("new eleven", "both")]), null, "one column, from the old code into the new");
+  const row = [spot("old eleven", "old"), spot("new eleven", "new"), spot("old twelve", "old"), spot("new twelve", "new")];
+  assert.deepEqual(take(row.slice(0, 3)), ["old", 11, 12, ["old eleven", "old twelve"]], "side by side: what lies between on the other side doesn't count");
+  assert.equal(take(row), null, "it ends on the other side"); assert.deepEqual(take(row, false), ["old", 11, 12, ["old eleven", "old twelve"]], "it only reached the start of the line after"); assert.equal(selectedLines(row, false, () => lines)!.last, 2);
+  assert.equal(take([spot("ten", "new"), spot("ten", "new", "b.ts")]), null); assert.equal(take([]), null);
+  assert.equal(take([spot("fifteen", "new"), spot("forty-one", "new")]), "far", "lines are left out between them");
 });
 test("GitHub takes a comment up to 3 lines from a change: a drag stops there, a press further says so", () => {
   const far = patchLines(["@@ -1,12 +1,12 @@", ...[1, 2, 3, 4, 5].map(n => ` before ${n}`), "-was", "+is", ...[1, 2, 3, 4, 5].map(n => ` after ${n}`)].join("\n"));

@@ -1,17 +1,17 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { Platform } from "react-native";
 import { keyIsMine } from "./list-keys";
-import { commentable, pickLines, sideOf, type Picked, type Side } from "../shared/line-notes";
+import { commentable, pickLines, sideOf, type Picked, type Spot } from "../shared/line-notes";
 import type { PatchLine } from "../shared/pr-inbox";
 
 /**
  * Choosing lines of code to comment on, in the files' diffs (invariant 1465.6). A press on a line, or a drag over line
- * numbers for several; a drag over the code still selects its text. In a review session ↑ and ↓ walk the lines, Shift
+ * numbers for several; a drag over the code selects its text (`client/code-selection.tsx` offers a comment on it). In a review session ↑ and ↓ walk the lines, Shift
  * takes several and Enter writes there. On a phone a long press. Every line says which it is (`data-ln`, its side and
  * place in the patch), and what is chosen is painted on the page itself: no line is drawn again for it.
  */
 export type LineWriting = {
-  /** Opens the box there; `move`: also when words wait in one, which come along. */ open: (p: Picked, move?: boolean) => void;
+  /** Opens the box there. Where words wait in one: `true` brings them along, "new" puts them away and writes another. */ open: (p: Picked, move?: boolean | "new") => void;
   /** Lines GitHub takes no comment on were pressed. */ far: () => void;
   /** Esc: whether there was a box to close. */ close: () => boolean; /** The open box's lines. */ on: Picked | null;
 };
@@ -25,8 +25,8 @@ const WEB = Platform.OS === "web";
 /** How long a finger stays down, and how far it may move meanwhile. */
 export const HOLD_MS = 420, HOLD_PX = 8;
 
-type At = { path: string; side: Side | "both"; i: number };
-const atOf = (e: El | null | undefined): At | null => {
+export type At = Spot;
+export const atOf = (e: El | null | undefined): At | null => {
   const el = e?.closest("[data-ln]"), path = el?.closest("[data-path]")?.getAttribute("data-path"); if (!el || !path) return null;
   const [side, i] = el.getAttribute("data-ln")!.split(" "); return { path, side: side as At["side"], i: Number(i) };
 };

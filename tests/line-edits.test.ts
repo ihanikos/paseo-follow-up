@@ -31,6 +31,7 @@ async function page(t: TestContext, body: string) {
     /** Where the worker finds the comment on a commit. */ where: (_: string): unknown => ({ first: null }), /** What a save waits for. */ slow: undefined as Promise<unknown> | undefined, press, wrote, fields, rest,
     /** Pushed to: the page is on that commit now. */ push: async (headSha: string) => { s = { ...s, headSha }; await act(async () => { r.update(tree()); }); await rest(); },
     /** The comment stands there by now. */ put: async (line: object) => { place = line; now = review(body); await act(async () => { r.update(tree()); }); await rest(); }, box: () => readKept<Open>(BOX, null), type: async (v: string, at = 0) => { await act(async () => { fields()[at]!.props.onChangeText(v); }); await rest(); },
+    /** Code selected with the mouse, and Comment pressed. */ select: async (from: number, line: number) => { await act(async () => { lines.press!.open({ path: "a.ts", side: "new", line, ...(from < line ? { from } : {}), code: CODE.slice(from - 1, line) }, "new"); }); await rest(); },
     /** The lines picked in the code while the box is open. */ pick: async (from: number, line: number) => { await act(async () => { (lines.press as unknown as { open(p: object, m: boolean): void }).open({ path: "a.ts", side: "new", line, ...(from < line ? { from } : {}), code: CODE.slice(from - 1, line) }, true); }); await rest(); },
     close: async () => { await act(async () => { lines.press!.close(); }); await rest(); },
     /** The comment as it is by now, changed on another computer. */ says: async (b: string) => { now = review(b); await act(async () => { r.update(tree()); }); await rest(); } };
@@ -88,4 +89,8 @@ for (const which of ["an answer on GitHub", "one that waits for the review"]) te
     const rest = async () => { for (let i = 0; i < 8; i++) await act(async () => { await new Promise(done => setImmediate(done)); }); }; await act(async () => { b.props.onPress({ stopPropagation() {} }); }); await rest(); assert.equal(sent, 1);
     if (more) put("Yes, per client. And per key."); go.open(); await rest(); assert.equal(words(), more ? "Yes, per client. And per key." : ""); await act(() => r.unmount());
   }
+});
+test("words wait in an open box and other code is selected for a comment: they stay kept on their lines, and the new box is empty", async t => {
+  const p = await page(t, "Never mind."); await p.select(4, 4); await p.type("Why here?"); await p.select(1, 2); assert.deepEqual([p.box()?.line.from, p.box()?.line.line, p.fields()[0]!.props.value], [1, 2, ""]);
+  await p.type("And here?"); assert.deepEqual(putAway(KEY, p.box() as never).map(x => x.box.line.line), [4]); await p.select(4, 4); assert.equal(p.fields()[0]!.props.value, "Why here?", "selected again they are there");
 });
