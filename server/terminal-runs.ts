@@ -20,7 +20,7 @@ import { AskWatch } from "./terminal-asks";
  * while its ask is open and its shell is, so a reload picks it up again. The file is read once a second, only while a
  * run exists.
  */
-export type TerminalRun = { workspaceId: string; command: string; createdAt: number; /** Ends already told. */ told: number; /** Run on the card: the terminal the worker made for it. */ terminal?: string; /** It worked: its tab closes soon. */ worked?: boolean; /** Its output goes to the agent, and the prompt it was typed at. */ share?: boolean; from?: RunFrom; /** It showed a sign-in, so its tab is never run in again. */ signIn?: boolean; /** When it was started from the card, whether it waits for the developer, and whether the agent heard that it still runs. */ at?: number; asks?: boolean; still?: boolean };
+export type TerminalRun = { workspaceId: string; command: string; createdAt: number; /** Ends already told. */ told: number; /** Run on the card: the terminal the worker made for it. */ terminal?: string; /** It worked, or the developer stopped it: its tab closes soon. */ worked?: boolean; /** When Stop was first pressed. */ halted?: number; /** Its output goes to the agent, and the prompt it was typed at. */ share?: boolean; from?: RunFrom; /** It showed a sign-in, so its tab is never run in again. */ signIn?: boolean; /** When it was started from the card, whether it waits for the developer, and whether the agent heard that it still runs. */ at?: number; asks?: boolean; still?: boolean };
 /** The slice of Paseo's terminals Run uses. */
 export type RunTerminals = {
   create(o: { workspaceId: string; name: string; command: string; args: string[]; size: { rows: number; cols: number } }): Promise<{ id: string }>;
@@ -37,6 +37,8 @@ export interface TerminalRunsDeps {
   /** Run on the card: it started, and its terminal closed before it ended. */
   started?(run: TerminalRun, at: number): Promise<void>;
   lost?(run: TerminalRun, startedAt: number): Promise<void>;
+  /** The developer stopped it: Stop on the card, or Ctrl+C in its terminal. */
+  stopped?(run: TerminalRun, startedAt: number, output: SavedOutput | null): Promise<void>;
   /** It waits for the developer now, or no longer does (`run.asks`). */
   asks?(run: TerminalRun): Promise<void>;
   /** It still runs: told once a run. */
@@ -51,6 +53,10 @@ export const RUN_POLL_MS = 1_000;
 export const RETRY_WAIT_MS = 15_000;
 /** Run waits this long for its shell. */
 const START_WITHIN_MS = 10_000, START_POLL_MS = 50, PROMPT_WITHIN_MS = 1_000;
+/** A second Stop, once Ctrl+C had this long, closes the terminal. */
+const STOP_AGAIN_MS = 2_000;
+/** What a shell reports for a command that Ctrl+C ended. */
+const CTRL_C = 130;
 /** The tab's shell never came up (the tab was closed first). */
 export const READY_WITHIN_MS = 60_000;
 /** A Run's tab stays this long after it worked, so its last lines can be read. */
@@ -80,6 +86,13 @@ export class TerminalRuns {
     const key = commandKey(input.workspaceId, input.command);
     const now = this.starting.get(key) ?? this.begin(input).finally(() => this.starting.delete(key));
     this.starting.set(key, now); return now;
+  }
+  /** Stop on the card. The run remembers it, so however the command then ends, the developer ended it. */
+  async halt({ workspaceId, command }: { workspaceId: string; command: string }): Promise<void> {
+    const [id, run] = [...this.runs].find(([, r]) => r.terminal && !r.worked && r.workspaceId === workspaceId && r.command === command) ?? [], tab = run && this.o.terminals?.()?.ref(run.terminal!);
+    if (!id || !run || !tab) throw new Error("This command doesn't run any more.");
+    if (run.halted && this.now() - run.halted > STOP_AGAIN_MS) return void await tab.kill().catch(() => undefined);
+    run.halted ??= this.now(); await this.save(id, run); tab.write("\x03");
   }
   private readonly starting = new Map<string, Promise<string>>();
   private async begin({ workspaceId, command, cols, share }: { workspaceId: string; command: string; cols: number; share?: boolean }): Promise<string> {
@@ -111,7 +124,7 @@ export class TerminalRuns {
   }
   /** Before the words are typed: whether this run's output is the agent's, and where it will begin. Nothing is read when it isn't. */
   private async shares(id: string, run: TerminalRun, share = false): Promise<void> {
-    run.share = share && !isSignIn(run.command); delete run.from; run.at = this.now(); delete run.asks; delete run.still; this.watches.delete(id);
+    run.share = share && !isSignIn(run.command); delete run.from; run.at = this.now(); delete run.asks; delete run.still; delete run.halted; this.watches.delete(id);
     // The shell reports it is ready just before it draws its prompt.
     for (let t = 0; run.share && !run.from && t < PROMPT_WITHIN_MS && !this.stopped; t += START_POLL_MS) {
       const lines = await this.lines(run); if (!lines) break;
@@ -195,6 +208,10 @@ export class TerminalRuns {
     }
     if (end && ends.length > run.told) {
       const again = last!.kind === "start" && isTheCommand(run.command, last!.command);
+      if (run.terminal && !again && (run.halted || end.code === CTRL_C)) {
+        if (await this.o.asked(run)) await this.o.stopped?.(run, end.startedAt, await this.output(id, run, end));
+        run.worked = true; return this.save(id, run);
+      }
       // Only the newest run counts: an earlier one was run again since.
       if (end.code === 0) { if (await this.o.asked(run)) await this.o.worked(run, end, await this.output(id, run, end)); if (!run.terminal) return this.drop(id); run.worked = true; return this.save(id, run); }
       // A Run is run again from its card, which says it failed at once.
@@ -205,7 +222,7 @@ export class TerminalRuns {
       if (!gone || run.told < ends.length) return;
     }
     if (!gone && run.terminal && last?.kind === "start" && isTheCommand(run.command, last.command)) await this.runsOn(id, run, ready!, last);
-    if (gone && run.terminal && last?.kind === "start" && await this.o.asked(run)) await this.o.lost?.(run, last.at);
+    if (gone && run.terminal && last?.kind === "start" && await this.o.asked(run)) await (run.halted ? this.o.stopped?.(run, last.at, null) : this.o.lost?.(run, last.at));
     if (gone || !await this.o.asked(run)) await this.drop(id);
   }
   /** While it runs: whether it waits for the developer, and once, that it still runs. */

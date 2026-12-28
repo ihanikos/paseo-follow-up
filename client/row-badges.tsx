@@ -4,6 +4,7 @@ import { useCallback, useSyncExternalStore, type ComponentType } from "react";
 import { DONE_BADGE, doneBadge, WAITING_BADGE, waitingBadge, type RowBadge } from "../shared/row-badges";
 import { subscribeClock } from "./home-data";
 import type { LiveStore } from "./live";
+import type { InboxStore } from "./inbox-store";
 
 /**
  * Paseo 0.17.1's sidebar workspace-row badges (shared/row-badges.ts). Each row reads the live store Home, the pill and
@@ -20,15 +21,16 @@ export function supportsRowBadges(client: PluginClientContext): boolean {
 }
 
 /** Registers Follow-up's row badges on a host that has them; on older hosts nothing registers (the worker keeps the Done label). */
-export function contributeRowBadges(client: PluginClientContext, store: LiveStore): () => void {
+export function contributeRowBadges(client: PluginClientContext, store: LiveStore, inbox?: Pick<InboxStore, "subscribe" | "rows">): () => void {
   if (!supportsRowBadges(client)) return () => undefined;
   const Badge = (uiApi as unknown as { WorkspaceRowBadge: ComponentType<RowBadge> }).WorkspaceRowBadge;
   // The store and the shared minute clock (Done can clear when a deploy window ends), as one subscription.
-  const subscribe = (listener: () => void) => { const a = store.subscribe(listener), b = subscribeClock(listener); return () => { a(); b(); }; };
+  const subscribe = (listener: () => void) => { const a = store.subscribe(listener), b = subscribeClock(listener), c = inbox?.subscribe(listener); return () => { a(); b(); c?.(); }; };
+  const doneOf = (id: string) => doneBadge(store.get(id), Date.now(), inbox?.rows());
 
   function DoneRowBadge({ workspaceId }: RowBadgeItemProps) {
-    const done = useSyncExternalStore(subscribe, useCallback(() => !!doneBadge(store.get(workspaceId), Date.now()), [workspaceId]));
-    const badge = done ? doneBadge(store.get(workspaceId), Date.now()) : null;
+    const done = useSyncExternalStore(subscribe, useCallback(() => !!doneOf(workspaceId), [workspaceId]));
+    const badge = done ? doneOf(workspaceId) : null;
     return badge ? <Badge {...badge} /> : null;
   }
 

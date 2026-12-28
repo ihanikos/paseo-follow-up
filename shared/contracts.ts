@@ -447,7 +447,7 @@ export const terminalRunRpc = defineRpc({ name: "follow.terminal-run", input: la
  * Run on the card (run-on-the-card, a person's press only). Without `run`: where the command would run, and whether this
  * host can run it from a card. With it: starts it, or gives the terminal it already runs in.
  */
-export const commandRunRpc = defineRpc({ name: "follow.command-run", input: lazySchema(() => z.strictObject({ workspaceId: idSchema, command: z.string().min(1).max(2000), run: z.strictObject({ cols: z.number().int().min(20).max(200), /** The output goes to the agent when it ends. Never a sign-in's. */ share: z.boolean().optional() }).optional() })),
+export const commandRunRpc = defineRpc({ name: "follow.command-run", input: lazySchema(() => z.strictObject({ workspaceId: idSchema, command: z.string().min(1).max(2000), run: z.strictObject({ cols: z.number().int().min(20).max(200), /** The output goes to the agent when it ends. Never a sign-in's. */ share: z.boolean().optional() }).optional(), /** The card's Stop: Ctrl+C, and pressed again later the terminal closes. */ stop: z.boolean().optional() })),
   output: lazySchema(() => z.object({ can: z.boolean(), host: z.string(), folder: z.string().nullable(), terminal: z.string().nullable() })) });
 /** An option letter, or "other" (Something else, which needs words). */
 export const briefChoiceSchema = lazySchema(() => z.string().regex(/^(?:[A-Z]|other)$/));

@@ -22,6 +22,7 @@ import { notedHost } from "./last-known";
 import { CardBoundary } from "./card-boundary";
 import { canOpenTerminal, commandKey, knownTerminal, openInTerminal, terminalInFront, terminalName, terminalTab, shortFolder, typedClaim, type TerminalApi, type TerminalRef } from "../shared/terminal-command";
 import { monoFamily } from "./rich-text";
+import { gestureNow } from "./gesture-clock";
 
 
 /**
@@ -101,8 +102,6 @@ const takeFocus = (key: string) => {
   pressedRun = null; const doc = activeElement(), now = doc?.activeElement as { isConnected?: boolean } | null | undefined;
   return !doc || !now || now === doc.body || now === p.from;
 };
-/** A second Stop, once Ctrl+C had this long, closes the terminal. */
-const STOP_AGAIN_MS = 2_000;
 /** Stop can appear right under the finger that pressed Run: the second tap of a double tap never stops the command. */
 const DOUBLE_TAP_MS = 600;
 const elapsed = (at: string, now: number) => took(Math.max(0, now - Date.parse(at)));
@@ -142,7 +141,7 @@ export function CommandRow({ command, workspaceId, theme, compact, ran, running 
     void runRpc({ workspaceId: workspaceId!, command }).then(r => { HERE.set(key!, r); }, () => undefined);
   }, [mayRun, workspaceId, command]); // eslint-disable-line react-hooks/exhaustive-deps
   const share = useSyncExternalStore(subscribeTyped, () => SHARE.get(key!) ?? !SECRET_WORD.test(command), () => true);
-  const canRun = mayRun && !!here?.can, stopId = useId(), codeScale = useRoleScale("code"), width = useRef(0), stopped = useRef(0), began = useRef(0);
+  const canRun = mayRun && !!here?.can, stopId = useId(), codeScale = useRoleScale("code"), width = useRef(0), began = useRef(0);
   const lastTerminal = useRef<string | null>(null); if (running) lastTerminal.current = running.terminal;
   const shownTerminal = running?.terminal ?? (ran && lastTerminal.current && hasPicture(lastTerminal.current, command) ? lastTerminal.current : null);
   const handle = () => running ? (terminals as { ref(id: string): { write(d: string): number; kill(): Promise<void> } }).ref(running.terminal) : null;
@@ -154,12 +153,11 @@ export function CommandRow({ command, workspaceId, theme, compact, ran, running 
     void runRpc({ workspaceId: workspaceId!, command, run: { cols, share } }).catch(() => { pressedRun = null; notice(t("needsYou.command.runFailed")); }).finally(() => setStarting(false));
   };
   const stop = () => {
-    const h = handle(), now = Date.now(); if (!h || now - began.current < DOUBLE_TAP_MS) return;
-    if (stopped.current && now - stopped.current > STOP_AGAIN_MS) void h.kill().catch(() => undefined); else h.write("\x03");
-    stopped.current ||= now;
+    // The worker presses Ctrl+C, so it knows that the developer stopped it (a-running-command-needs-nobody).
+    if (gestureNow() - began.current >= DOUBLE_TAP_MS) void runRpc({ workspaceId: workspaceId!, command, stop: true }).catch(() => { handle()?.write("\x03"); });
   };
   // Once it ended, the tab it ran in is no longer one the command waits in.
-  useEffect(() => { stopped.current = 0; began.current = running ? Date.now() : 0; if (!running && key && lastTerminal.current && TYPED.get(key) === lastTerminal.current) { TYPED.delete(key); CLAIM.delete(key); } }, [running?.at]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { began.current = gestureNow(); if (!running && key && lastTerminal.current && TYPED.get(key) === lastTerminal.current) { TYPED.delete(key); CLAIM.delete(key); } }, [running?.at]); // eslint-disable-line react-hooks/exhaustive-deps
   const site = running ? siteName(painted?.site ?? null) : null, risks = canRun && !running ? risksOf(command) : [];
   const openSite = () => { const go = () => { void openLink(painted!.site!, { workspaceId }).catch(() => undefined); }; if (painted!.code) void copyText(painted!.code).then(() => notice(t("needsYou.command.copied")), () => undefined); go(); };
   const copy = () => { void copyText(command).then(() => notice(t("needsYou.command.copied")), () => notice(t("needsYou.command.copyFailed"))); };

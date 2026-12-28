@@ -81,7 +81,7 @@ export function rowCards(s: Workstream, { rows, items, answers, open, mainAgent,
     // The agent's ask is a card only while it asks (shared briefAsks, the check Home and the side panel draw it by):
     // flagged and not in Later. A workspace's row names its main agent, so without it a dismissed ask (needs cleared,
     // the brief still stored) was dealt again there, its x refused, and the row's other cards never came.
-    const asking = row && !row.snooze && briefAsks(row.brief, row) ? row.brief : null;
+    const asking = row?.needs && !row.snooze && briefAsks(row.brief, row) ? row.brief : null;
     const brief = asking as { kind?: string; source?: string; ask?: string; questionIds?: string[] } | null;
     const pointsAtQuestion = !!brief?.questionIds?.some(id => linkable.some(i => i.kind === "question" && i.questionId === id));
     // Follow-up's own PR-event brief folds into the Send row that holds its repair (shared/needs-block.ts): no card of its own.

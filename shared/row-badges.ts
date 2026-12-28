@@ -1,5 +1,7 @@
 import { summary } from "./model";
 import { finished, FINISHED_WORD } from "./finish";
+import { briefAsks } from "./brief";
+import type { InboxRow } from "./inbox";
 import type { ListWorkspace } from "./list";
 import { sendingOf, sinceWords } from "./sending";
 import { sendDecision } from "./send-decision";
@@ -19,10 +21,10 @@ export const DONE_BADGE = { id: "done", title: "Follow-up: Finished", icon: "Cir
 /**
  * Done on the row when Home shows the workspace as Done (`summary` says "done": declared, nothing blocking, nothing
  * waiting on the developer), with Home's icon and tone for that row. Null otherwise, and for workspaces Follow-up
- * doesn't follow.
+ * doesn't follow. `rows`: the agents' rows, since a card that asks, or whose command runs, is not on the workspace's record.
  */
-export function doneBadge(w: ListWorkspace | undefined, now: number): RowBadge | null {
-  if (!w || !w.enable_tracking || w.archived) return null;
+export function doneBadge(w: ListWorkspace | undefined, now: number, rows: readonly Pick<InboxRow, "workspaceId" | "needs" | "brief">[] = []): RowBadge | null {
+  if (!w || !w.enable_tracking || w.archived || rows.some(r => r.workspaceId === w.id && briefAsks(r.brief, r))) return null;
   // finished-is-one-function: a declared Done or a finished workspace reads "Finished" (the id stays "done", so the
   // developer's Show-menu choice carries over).
   if (summary(w, now).status !== "done" && !finished(w).finished) return null;

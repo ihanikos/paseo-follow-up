@@ -100,5 +100,5 @@ test("a command that keeps running: the agent hears once that it started, with w
 
 test("the row says that it asks before the ask's own words", () => {
   const at = new Date().toISOString(), line = (brief: object) => flagHeadline({ snooze: null, needs: { since: at, reasons: [{ reason: "finished", at, detail: "" }] }, brief: { kind: "action", source: "agent", state: "open", ask: "Deploy to staging", at, ...brief } } as never, Date.now())!.line;
-  assert.equal(line({ running: true, asks: true }), "It asks you something: Deploy to staging"); assert.equal(line({ running: true }), "Deploy to staging");
+  assert.equal(line({ running: true, asks: true }), "It asks you something: Deploy to staging"); assert.equal(line({}), "Deploy to staging");
 });

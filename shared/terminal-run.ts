@@ -87,6 +87,12 @@ export function stillMessage(asked: string, ms: number, output: SavedOutput | nu
     "Your ask stays open and you hear when it ends. If it is meant to keep running (a server, a watcher), go on with your work now. If it has to end first, wait for that; don't ask again."].filter(Boolean).join("\n");
 }
 
+/** The message after the developer stopped a Run: no failure, and nothing for him to do any more. */
+export function stoppedMessage(asked: string, ms: number, output: SavedOutput | null = null): string {
+  return [`Follow-up notice: the developer stopped the command you asked them to run, after ${took(ms)}. It didn't fail.`, `Command: ${asked}`,
+    "Your ask is closed. Go on without it; ask again only if you still need it, and say why.", outputTail(output, true)].filter(Boolean).join("\n");
+}
+
 /** The message when the terminal of a Run closed before the command ended. */
 export function lostMessage(asked: string): string {
   return `Follow-up notice: the command you asked the developer to run was stopped before it ended: its terminal closed. It may have done part of the work.\nCommand: ${asked}\nYour ask is still open and the developer sees this. Check what it did before you ask again.`;

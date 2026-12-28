@@ -84,6 +84,8 @@ export default texts(() => ({
         "Quiet line above Run on an action card in Needs you, for the shell command an agent asked the developer to run. {{host}}: the computer. {{folder}}: the folder the command starts in."],
       whereHost: ["Runs on {{host}}",
         "The same line when the folder is not known on an action card in Needs you, for the shell command an agent asked the developer to run. {{host}}: the computer."],
+      runs: ["Running",
+        "Title of a card in the workspace's view, in place of Needs you, while the shell command the developer started from it runs and asks nothing."],
       share: ["Share the output with the agent",
         "Switch above Run on an action card in Needs you, for the shell command an agent asked the developer to run. On by default: when the command ends, the agent can read what it printed."],
       signIn: ["This is a sign-in: the agent hears only whether it worked.",

@@ -180,9 +180,20 @@ export type Question = z.infer<typeof questionSchema>;
 export type Answer = z.infer<typeof answerSchema>;
 
 export const isOpen = (q: Pick<Question, "answer" | "closed">) => !q.answer && !q.closed;
-/** parked-names-its-wake: a question answered "later" (shared/question-later.ts) whose time is still ahead: open, out of Needs you. */
+/**
+ * a-running-command-needs-nobody: the ask's command runs and asks nothing, so the ask is out of Needs you and every count
+ * until it asks, fails or stops. The one rule, read off a question, a brief, or a row's copy of its brief.
+ */
+export const runsNow = (of: object | null | undefined): boolean => { const x = of as { running?: boolean | { asks?: boolean }; asks?: boolean } | null | undefined; return !!x?.running && !x.asks && !(x.running as { asks?: boolean }).asks; };
+/** What such a workspace says while nothing else moves in it. */
+export const runningLine = (command: string) => `Running ${clipText(command.replace(/\s+/g, " "), 80)}`;
+/** The first of a workspace's own asks whose command runs, as that line. */
+export const commandRunning = (questions: readonly Pick<Question, "answer" | "closed" | "running" | "command">[] | undefined): string | null => {
+  const q = questions?.find(q => isOpen(q) && runsNow(q)); return q ? runningLine(q.command ?? "a command") : null;
+};
+/** An open question that is out of Needs you: answered "later" (parked-names-its-wake, shared/question-later.ts) with its time still ahead, or its command runs (runsNow). */
 export const deferredNow = (q: { later?: { until: string } | null; answer?: unknown; closed?: unknown }, now: number) =>
-  !!q.later && !q.answer && !q.closed && Date.parse(q.later.until) > now;
+  !q.answer && !q.closed && (runsNow(q) || !!q.later && Date.parse(q.later.until) > now);
 /**
  * A task blocked on the developer: blocked with a real question for them (`ask`). Only these become questions, flag
  * Needs you or count as the developer's. A task blocked on a PR or another agent has no ask (agents use waiting).

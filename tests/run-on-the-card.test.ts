@@ -175,12 +175,15 @@ test("after a sign-in ended the card shows how it ended and nothing the terminal
   }
 });
 
-test("Stop sends Ctrl+C, a second one later closes the terminal, and the second tap of a double tap on Run does neither", async t => {
-  const now = Date.now; let clock = now(); Date.now = () => clock; t.after(() => { Date.now = now; });
+test("Stop asks the worker, an older worker's app presses Ctrl+C itself, and the second tap of a double tap on Run does neither", async t => {
+  const now = performance.now; let clock = now.call(performance); performance.now = () => clock; t.after(() => { performance.now = now; });
+  const stops = () => native.rpcCalls.filter(c => c.input.stop).map(c => [c.name, c.input.command]);
+  native.rpc.reply = () => ({ can: true, host: "dev-box", folder: null, terminal: null });
   const r = await draw(t, { running }), stop = () => act(async () => { button(r, /^Stop$/)!.props.onPress(); }); typed.length = 0;
-  clock += 200; await stop(); assert.deepEqual(typed, []);
-  clock += 1_000; await stop(); clock += 500; await stop(); assert.deepEqual(typed, ["\x03", "\x03"]);
-  clock += 5_000; await stop(); assert.equal(typed.at(-1), "kill");
+  clock += 200; await stop(); assert.deepEqual([stops(), typed], [[], []]);
+  clock += 1_000; await stop(); assert.deepEqual([stops(), typed], [[["follow.command-run", "make deploy"]], []], "the worker presses Ctrl+C, so it knows who stopped it");
+  native.rpc.reply = () => { throw new Error("Unrecognized key: stop"); }; await stop(); assert.deepEqual(typed, ["\x03"]);
+  native.rpc.reply = () => ({ can: true, host: "dev-box", folder: null, terminal: null });
 });
 
 test("the open button names the real https host and opens the whole address; no address, no button", async t => {

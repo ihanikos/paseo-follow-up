@@ -256,7 +256,7 @@ import { CheckWatches } from "./server/check-watches";
 import { TerminalOutput } from "./server/terminal-output";
 import { TerminalRuns, type RunTerminals, type TerminalRun } from "./server/terminal-runs";
 import { TerminalScreens } from "./server/terminal-screens";
-import { failedMessage, lostMessage, stillMessage, workedNote, type CommandEnd, type CommandRun } from "./shared/terminal-run";
+import { failedMessage, lostMessage, stillMessage, stoppedMessage, workedNote, type CommandEnd, type CommandRun } from "./shared/terminal-run";
 import { ScheduledTasks } from "./server/scheduled-tasks";
 import { githubOffChecksAnswer, waitForChecksAnswer } from "./server/wait-for-checks";
 import { ArchiveReview } from "./server/archive-review";
@@ -2297,6 +2297,12 @@ export default function contribute(host: PluginServerContext) {
       await commandIs(run, { ran: { code: null, ms: Date.now() - startedAt, at: new Date().toISOString() } });
       await tellAskers(run, startedAt, lostMessage(run.command));
     },
+    async stopped(run, startedAt, output) {
+      const { questions, briefs } = await commandAsks(run), reason = "you stopped its command";
+      await tellAskers(run, startedAt, stoppedMessage(run.command, Date.now() - startedAt, output));
+      if (questions.length) await store.mutateWorkspace(run.workspaceId, w => { for (const q of w.questions) if (questions.some(o => o.id === q.id) && closeAsk(q, { at: Date.now(), reason, by: null, auto: "stopped" })) delete q.running; w.updatedAt = new Date().toISOString(); });
+      await inbox.apply(briefs.map(({ agentId, brief }) => ({ agentId, event: { type: "ask_ended", briefId: brief.id, why: reason } })));
+    },
     asked: async run => { const { questions, briefs } = await commandAsks(run); return !!(questions.length || briefs.length); },
     save: (run, end, output) => terminalOutput.save(run.workspaceId, String(end.endedAt), output),
     async worked(run, end, output) {
@@ -2325,8 +2331,9 @@ export default function contribute(host: PluginServerContext) {
     return { start: questions.length || briefs.length ? await terminalRuns.prepare(input) : null };
   });
   // Run on the card (run-on-the-card): a person's press. It runs only what an open ask shows, word for word.
-  handle(rpc.commandRunRpc, async ({ run, ...input }, { paseo }) => {
+  handle(rpc.commandRunRpc, async ({ run, stop, ...input }, { paseo }) => {
     await requireReady(); seen(paseo);
+    if (stop) await terminalRuns.halt(input);
     const cwd = gateway.workspaceFolders.get(input.workspaceId) ?? gateway.workspaceCwds.get(input.workspaceId)?.[0] ?? null;
     const home = homedir(), folder = cwd && (cwd === home || cwd.startsWith(`${home}/`)) ? `~${cwd.slice(home.length)}` : cwd;
     let terminal: string | null = null;

@@ -9,7 +9,7 @@ import { z } from "zod";
 import type { ListPr as Pr, ListWorkspace as Workspace } from "./list";
 import { agentMergesKey } from "./pr-workflow";
 import { reviewersAsk } from "./reviewers";
-import { CLOSED_BY_FOLLOW_UP, closedByFollowUpLine, ANSWER_PREFIX, CONTINUE_LINES, NOT_AN_OPTION, OTHER_LABEL, answerLabel, answerTitle, answerWords, isArchivedAsk, isOther, quietSchema, repeatsTitle, type Question, type Quiet } from "./questions";
+import { CLOSED_BY_FOLLOW_UP, closedByFollowUpLine, ANSWER_PREFIX, CONTINUE_LINES, NOT_AN_OPTION, OTHER_LABEL, answerLabel, answerTitle, answerWords, isArchivedAsk, isOther, quietSchema, repeatsTitle, runsNow, type Question, type Quiet } from "./questions";
 import { imageRefSchema } from "./images";
 import { numberOfKey, prRef, refsIn } from "./forge";
 import { lazySchema } from "./lazy-schema";
@@ -885,9 +885,11 @@ export const notedCount = (picks: Record<string, string>, notes: Record<string, 
  * a-done-brief-is-never-an-ask: whether the agent's open brief is an ask in Needs you (the panel's and Home's block,
  * counted there). The row must be flagged; "No ask stated" (source none) only repeats the chat; and kind "done" says
  * nothing is needed, so a row flagged for something else (a merged PR) shows that reason, never "Nothing needed" as 1.
+ * A card whose command runs keeps its place without a flag (a-running-command-needs-nobody): drawn, never counted.
  */
-export function briefAsks<B extends Pick<Brief, "state" | "kind" | "source">>(brief: B | null | undefined, row: { needs?: unknown } | null | undefined): brief is B {
-  return !!row?.needs && !!liveBrief(brief) && brief!.source !== "none" && brief!.kind !== "done";
+export function briefAsks<B extends Pick<Brief, "state" | "kind" | "source">>(brief: B | null | undefined, row: { needs?: unknown; brief?: object | null } | null | undefined): brief is B {
+  // The row says it first: the stored card is read again a moment after its command starts.
+  return (!!row?.needs || runsNow(brief) || runsNow(row?.brief)) && !!liveBrief(brief) && brief!.source !== "none" && brief!.kind !== "done";
 }
 
 /**

@@ -386,10 +386,12 @@ export function NeedsYouBlock({ workspace: w, theme, compact, actions, now, brie
     cards = placeSettled(own ? [{ kind: "brief" }, ...cards] : cards, settledQuestions(w, agentId, scope).map(item => ({ kind: "settled", item })), x => x.kind === "brief" ? -Infinity : questionRank(card.brief, x.kind === "settled" ? x.item.id : x.questionId));
   }
   if (closed && !count) return <>{card!.past}</>;
-  if (!block.count && !asks) return waiting.length ? <WaitingOnOthers workspace={w} items={waiting} theme={theme} compact={compact} actions={actions} now={now} style={style} /> : null; // held rows keep the block drawn after its last ask is done
+  if (!cards.length && !rows.length && !asks) return waiting.length ? <WaitingOnOthers workspace={w} items={waiting} theme={theme} compact={compact} actions={actions} now={now} style={style} /> : null; // held rows keep the block drawn after its last ask is done
+  // a-running-command-needs-nobody: with only a running command left, its card stays, with its terminal and Stop.
+  const runs = !count && block.cards.some(x => x.runs);
   // In Later the block stays (its moves still work) but reads Later, without the attention border.
   const later = workspaceSnoozed(w, all, now) && w.snooze ? laterLabel(w.snooze.until, now) : null;
-  return <Card theme={theme} compact={compact} icon={later ? "AlarmClock" : asked ? "Check" : "CircleAlert"} title={later ? tr("needsYou.needsYou.later", { later: later }) : asked ? tr("needsYou.needsYou.reviewersRequested") : tr(w.id === ASSISTANT_KEY ? "needsYou.needsYou.asksYou" : "needsYou.needsYou.needsYou")} tone={later || !count ? "plain" : "attention"} count={count || undefined} style={style}
+  return <Card theme={theme} compact={compact} icon={later ? "AlarmClock" : runs ? "SquareTerminal" : asked ? "Check" : "CircleAlert"} title={later ? tr("needsYou.needsYou.later", { later: later }) : runs ? tr("needsYou.command.runs") : asked ? tr("needsYou.needsYou.reviewersRequested") : tr(w.id === ASSISTANT_KEY ? "needsYou.needsYou.asksYou" : "needsYou.needsYou.needsYou")} tone={later || !count ? "plain" : "attention"} count={count || undefined} style={style}
     fold={fold ? { id: "needs", summary: asks ? tr("needsYou.needsYou.wantsYourOK") : firstAsk(block, w), label: tr("needsYou.needsYou.open2", { detail: count || block.count }) } : undefined}>
     {!!asks && permissions!.node}
     <PagedRows items={cards} theme={theme} compact={compact} noun="questions" row={card => card.kind === "settled" ? <SettledLine key={card.item.id} {...card.item} right={age(card.item.at, now)} theme={theme} compact={compact} />
