@@ -4,6 +4,7 @@ import { act, create, createElement, theme } from "./support/render";
 import { testQueryClient } from "./support/query-client";
 import { WEEKDAYS, clockFor } from "../shared/linear-queue";
 import { applyQueueChange, emptyMorningBrief, type BriefSettingsView, type QueueChange } from "../shared/morning-brief";
+import { until } from "./support/until";
 
 /**
  * a-click-draws-in-its-frame (invariant 1143): the days saved are the days shown. "The zone's usual week" is saved as
@@ -39,7 +40,7 @@ async function whenSection(start: QueueChange) {
   const days = () => WEEKDAYS.filter(d => chip(d).props.accessibilityState.checked);
   return { writes, week: () => clockFor(queue, DEVICE).workdays,
     /** The chips end on these days: the last reply can draw a turn after it lands. */
-    shows: async (want: string[]) => { for (let i = 0; i < 50 && days().join() !== want.join(); i++) await tick(); assert.deepEqual(days(), want); },
+    shows: async (want: string[]) => { await until(async () => { await tick(); return days().join() === want.join(); }, `the days ${want.join(", ")}`); },
     press: async (day: string) => { await act(async () => { chip(day).props.onPress(); }); await tick(); },
     zone: async (z: string) => {
       const field = () => r.root.findAll(n => n.props.accessibilityLabel === "Time zone" && typeof n.props.onChangeText === "function")[0]!;
