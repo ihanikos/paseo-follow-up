@@ -852,7 +852,7 @@ export class Overseer {
     const words = found.find(f => missing.includes(f.k) && f.asked)?.asked;
     if (words?.kind === "used") return refuse(REQUEST_USED);
     if (words?.kind === "ended") return refuse(endedLine(null, words.since));
-    if (words?.kind === "unclear") return refuse("The developer asked for more than one thing, and which request this start is for can't be told. Nothing started. Put it on a card, or use their own words for the work.");
+    if (words?.kind === "unclear") return refuse(words.unread ? "The developer wrote something after they asked for this that Follow-up can't read, so whether they still want it can't be told. Nothing started. Put it on a card." : "The developer asked for more than one thing, and which request this start is for can't be told. Nothing started. Put it on a card, or use their own words for the work.");
     // assistant-hands-big-work-to-a-workspace: a job the developer asked for (no issue key) moves to a workspace
     // on that request alone; the Assistant doesn't ask "start a workspace?" for work it was told to do.
     if (handoff && !named.length) return refuse(HANDOFF_REFUSAL);

@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { JsonFileStore } from "./json-file-store";
 import { textHash } from "../shared/dispatch";
+import { linearKeyMatches } from "../shared/about";
 import { ownWords } from "../shared/agent-text.mjs";
 import {
   answeredDecisions, approvalCovers, asksForWork, clauses, decisionStart, endsRequest, holds, offers, offersWorkspace, plainlyAsks, sameStart, saysNo,
@@ -27,6 +28,18 @@ export function workWords(text: string): string[] {
 /** "Workspaces for these", "one for the docs and another for the tests": one message that asks for more than one start. */
 const SEVERAL = /\bwork(?:space|tree)s\b|\bagents\b|\b(?:both|each)\b|\band (?:another|a (?:second|separate|new)|one (?:for|to))\b/i;
 const several = (message: string) => SEVERAL.test(message) || clauses(message).filter(plainlyAsks).length > 1;
+/** Letters alone tell a language apart: links, code, issues, digits and emoji have none that count. */
+const NO_LANGUAGE = /```[\s\S]*?(?:```|$)|`[^`\n]*`|<?\bhttps?:\/\/\S+/g;
+/**
+ * Whether a message is written in another script (Hebrew, Cyrillic): most of its letters aren't Latin, or it begins that
+ * way with English terms in it. The grammar here reads English, so nobody can tell whether it takes a request back. One
+ * in another language with Latin letters isn't seen.
+ */
+function otherScript(message: string): boolean {
+  const said = message.replace(NO_LANGUAGE, " "), plain = linearKeyMatches(said).reduce((text, m) => text.slice(0, m.at) + " ".repeat(m.length) + text.slice(m.at + m.length), said);
+  const letters = plain.match(/\p{L}/gu) ?? [], other = letters.filter(l => !/\p{Script=Latin}/u.test(l)).length;
+  return other > 0 && (other * 2 > letters.length || !/\p{Script=Latin}/u.test(letters[0]!));
+}
 /** The Assistant's last question before a "yes": what the yes is about. */
 const lastQuestion = (proposal: string) => proposal.match(/[^.?!\n]+\?/g)?.at(-1) ?? "";
 
@@ -34,7 +47,7 @@ const lastQuestion = (proposal: string) => proposal.match(/[^.?!\n]+\?/g)?.at(-1
 export type Took = { key: string; words: readonly string[]; /** When that start was made. */ at: number };
 export type Asked =
   | { kind: "open"; turn: AskTurn; index: number; /** It names this issue itself. */ named: boolean; words: string[]; /** It asks for one start. */ alone: boolean }
-  | { kind: "used" } | { kind: "unclear" } | { kind: "ended"; since: Since };
+  | { kind: "used" } | { kind: "unclear"; /** They wrote something since that can't be read here. */ unread?: true } | { kind: "ended"; since: Since };
 export type AskedFor = {
   /** The task and title of this start. Never the developer's note: their own words would always fit. */
   work: string;
@@ -50,15 +63,16 @@ export type AskedFor = {
 
 /** The developer's message this start stands on (`key` null: work without an issue), or why there is none. `turns`: theirs alone, newest first. */
 export function requestFor(turns: readonly AskTurn[], key: string | null, o: AskedFor): Asked | null {
-  type Seen = { turn: AskTurn; index: number; words: string[]; shared: number; fits: boolean; plain: boolean; alone: boolean };
+  type Seen = { turn: AskTurn; index: number; words: string[]; shared: number; fits: boolean; plain: boolean; alone: boolean; /** They wrote something since that can't be read here. */ unread: boolean };
   const k = key ? startKeyOf(key) : null, work = new Set(workWords(o.work)), open: Seen[] = [], used: Seen[] = [];
   const about = (text: string) => { const words = workWords(text), shared = words.filter(w => work.has(w)); return { words: shared, shared: shared.length, fits: shared.length > 0 && shared.length >= Math.min(2, words.length), all: words.length }; };
   const card = (id: string) => o.cards.find(c => c.id === id) ?? null;
-  let since: Since | null = null;
+  let since: Since | null = null, wrote = false;
   for (const [index, turn] of turns.entries()) {
     // From before starts were remembered, or at no known time: nobody can tell whether it was served.
     if (index && (o.since === null || !turn.at || turn.at < o.since)) break;
-    const message = ownWords(turn.message.trim()), answers = answeredDecisions(message, true);
+    const message = ownWords(turn.message.trim()), answers = answeredDecisions(message, true), unread = wrote;
+    wrote ||= otherScript(answers ? answers.map(d => d.words ?? "").join("\n") : message);
     if (answers) {
       // A pick on a card about this work: the press decides (a-press-is-remembered), and nothing older does.
       const mine = answers.filter(d => {
@@ -76,7 +90,7 @@ export function requestFor(turns: readonly AskTurn[], key: string | null, o: Ask
     if (dropped) { since = { dismissed: dropped.id }; break; }
     const a = startApproval(message, turn.proposal, o.teams), covers = !!a && approvalCovers(a, k);
     const named = covers && !!k && !!a!.keys?.some(x => sameStart(x, k)), offered = a?.via === "yes" && offersWorkspace(turn.proposal);
-    if (named) return o.took(turn).some(u => u.key ? sameStart(u.key, k!) : a!.keys!.length === 1 && !several(message)) ? { kind: "used" } : { kind: "open", turn, index, named, words: [], alone: false };
+    if (named) return o.took(turn).some(u => u.key ? sameStart(u.key, k!) : a!.keys!.length === 1 && !several(message)) ? { kind: "used" } : unread ? { kind: "unclear", unread } : { kind: "open", turn, index, named, words: [], alone: false };
     // "Forget it" is an instruction too, and asks for nothing.
     const left = clauses(message, true).filter(c => !endsRequest(c, k, o.teams)).join(". ");
     if (k ? covers && !a!.keys : o.handoff ? asksForWork(message) && asksForWork(left) || offered : covers) {
@@ -84,7 +98,7 @@ export function requestFor(turns: readonly AskTurn[], key: string | null, o: Ask
       const took = o.took(turn), more = several(message);
       // One message that asks for several starts: each of them once.
       const spent = took.length > 0 && !(more && (k ? took.every(u => u.key && !sameStart(u.key, k)) : words.some(w => took.every(u => !u.words.includes(w)))));
-      (spent ? used : open).push({ turn, index, words, shared, fits: fits && (plain || all > 1), plain, alone: !more });
+      (spent ? used : open).push({ turn, index, words, shared, fits: fits && (plain || all > 1), plain, alone: !more, unread });
     }
     if (endsRequest(message, k, o.teams)) { since = { wrote: message }; break; }
   }
@@ -94,11 +108,13 @@ export function requestFor(turns: readonly AskTurn[], key: string | null, o: Ask
     const it = (s: Seen): Asked => ({ kind: "open", turn: s.turn, index: s.index, named: false, words: s.words, alone: s.alone });
     // Written before the start that used the other one; written after it, it is a new request.
     const before = (s: Seen, spent: Seen) => !s.turn.at || o.took(spent.turn).some(u => s.turn.at! <= u.at);
-    const newest = open.find(s => !s.index), best = open.filter(s => s.fits).sort((a, b) => b.shared - a.shared || a.index - b.index)[0];
+    const newest = open.find(s => !s.index), best = open.filter(s => s.fits).sort((a, b) => Number(a.unread) - Number(b.unread) || b.shared - a.shared || a.index - b.index)[0];
     if (best) {
       // Asked twice, and a start took one of them: the other is no second request.
       if (used.some(s => s.shared >= best.shared && before(best, s))) return { kind: "used" };
-      const same = open.filter(s => s.fits && s.shared === best.shared && s !== best && (s.plain || !best.plain));
+      // One in another script that names this work takes the older request back, or asks again: the same doubt.
+      if (best.unread || otherScript(ownWords(best.turn.message.trim())) && open.some(s => s.unread && s.fits)) return { kind: "unclear", unread: true };
+      const same = open.filter(s => s.fits && !s.unread && s.shared === best.shared && s !== best && (s.plain || !best.plain));
       return same.every(s => s.words.join(" ") === best.words.join(" ")) ? it(best) : { kind: "unclear" };
     }
     if (newest) {

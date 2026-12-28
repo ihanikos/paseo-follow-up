@@ -322,6 +322,9 @@ it answers itself, bigger work goes to a new workspace.
     that issue, or a card about the same work that they declined or dismissed. A no about other issues alone doesn't,
     and neither does naming the issue. A "cancel" or "don't" that names no issue ends it, also when it was about something
     else: that costs a press, and the other way round costs a wrong start.
+  - *What can't be read:* a later message of theirs in another script (`otherScript`: most of its letters aren't Latin, or it
+    begins that way; links, code, issues, digits and emoji don't count) may take the request back, so an older request goes
+    on a card. The limit: a take-back in another language that is written in Latin letters isn't seen.
   - *Used:* the claim writes each request it stands on to `asked-starts.json`, before the start is recorded, so a request
     starts its work once, also after a restart. A start that failed or was refused gives it back. A press on a card about the same work uses it
     up too. The same words written after that start are a new request. One message that asks for several ("one for the docs and another for

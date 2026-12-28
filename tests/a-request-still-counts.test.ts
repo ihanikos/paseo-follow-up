@@ -225,3 +225,30 @@ test("a request that names its issue starts once, also when the first start was 
   const p = await f.plan({ linear_key: "ACME-12", project: "acme/app" });
   assert.equal(p.planId, null); assert.match(p.blockers.join(" "), /was started already/);
 });
+
+test("after a later message of theirs in another script nobody can tell whether the request still stands: a card", async t => {
+  // "No, leave it", "don't open it", "how is the billing going?", "no, leave the importer fixtures", with a link and an issue beside it.
+  for (const later of ["לא, עזוב", "אל תפתח את זה", "איך מתקדם החיוב?", "לא, עזוב את ה-importer fixtures", "עזוב https://example.com/some/long/path/about/the/importer ACME-12", "не надо"]) {
+    const f = await heldFixture(t);
+    theirs(f, ASKS); theirs(f, "start ACME-12"); theirs(f, later); say(f, agentNote());
+    const p = await refused(f, /Follow-up can't read/) as { askPlanId?: string }; assert.ok(p.askPlanId, "it can still go on a card");
+    const issue = await f.plan({ linear_key: "ACME-12", project: "acme/app" });
+    assert.equal(issue.planId, null, later); assert.match(issue.blockers.join(" "), /Follow-up can't read/, later);
+    // Asked again after it, it counts.
+    theirs(f, "start ACME-12"); assert.deepEqual((await f.plan({ linear_key: "ACME-12", project: "acme/app" })).blockers, [], later);
+    theirs(f, ASKS); await start(f);
+  }
+});
+
+test("a name, a link, code, an issue, digits or an emoji is no other language, and their newest message counts as before", async t => {
+  for (const later of ["ask דנה how the billing report is going", "👍", "42", "https://example.com/דוחות/חיוב", "`שלום עולם`", "ACME-14"]) {
+    const f = await heldFixture(t);
+    theirs(f, ASKS); theirs(f, "start ACME-12"); theirs(f, later);
+    assert.deepEqual((await dry(f)).blockers, [], later);
+    assert.deepEqual((await f.plan({ linear_key: "ACME-12", project: "acme/app" })).blockers, [], later);
+  }
+  // "Open a workspace for the importer fixtures", as the newest: any instruction of theirs asks for the handoff.
+  const f = await heldFixture(t);
+  theirs(f, "תפתח סביבת עבודה לתיקון הבדיקות של הייבוא");
+  await start(f);
+});
