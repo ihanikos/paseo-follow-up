@@ -1,6 +1,6 @@
 393. **Every person draws one face** (`every-person-draws-one-face`). Every drawing of a person (PR rows' authors and
    reviewers, the pane's Reviewers, Assignees and thread comments, the workspace PR sheet's facts, Home's pane, the PR
-   stats page) is `Disc` (`client/pr-detail.tsx`), and every Disc names its login and repository. Disc draws the
+   stats page, the review session's authors) is `Disc` (`client/pr-detail.tsx`), and every Disc names its login and repository. Disc draws the
    person's forge picture over their initials: the client's one loader (`client/face.tsx`, `AvatarLoader` in
    `shared/avatars.ts`) asks `follow.avatars` in batches, once per person, and the worker (`server/avatars.ts`) reads
    each picture from the forge itself (GitHub's avatar host; a GitLab host's own user record, only that host or

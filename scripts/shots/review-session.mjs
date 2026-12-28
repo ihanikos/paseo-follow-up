@@ -48,7 +48,7 @@ async function shots({ shoot }) {
     if (vp === PHONE) { await vis(page.getByRole("button", { name: /\d+ of \d+ done$/ })).click(); await page.waitForTimeout(700); }
     await goTo(page, "Limit login"); await vis(page.getByText(/^Maybe sent already/)).waitFor({ timeout: 20_000 }); await page.waitForTimeout(500);
   };
-  let sent = null; const SENDS = /^(stack|undo|returned|sent|end|walk|phone-undo|phone-list)-/;
+  let sent = null; const SENDS = /^(stack|undo|marks|returned|sent|end|walk|phone-undo|phone-list)-/;
   const add = (name, vp, theme, drive, o = {}) => shoot(`review-session-${name}`, vp, theme, !SENDS.test(name) ? drive : page => { if (sent) throw new Error(`${sent} sent reviews in this run already: render ${name} in one of its own`); sent = name; return drive(page); }, { noWide: true, ...o });
   /** One word of the frames changed on the way, as long as before: what an older worker leaves out, or a save it refuses. */
   const swap = (side, from, to) => ws => {
@@ -73,6 +73,17 @@ async function shots({ shoot }) {
         await vis(page.getByText("Not sent", { exact: true })).waitFor({ timeout: 30_000 }); await goTo(page, "Limit login"); await page.waitForTimeout(500);
       } finally { PUSHED.delete(6131); }
     });
+    // Every mark in one list: two on their way, one skipped, one that came back, one on screen, the rest to do.
+    await add(`marks-${size}-${theme}`, vp, theme, async page => {
+      await start(page, vp); await goTo(page, "Limit login"); await key(page, "r"); await page.keyboard.type(words); await page.waitForTimeout(200);
+      try {
+        PUSHED.add(6131); await page.keyboard.press("Control+Enter"); await vis(page.getByText("Not sent", { exact: true })).waitFor({ timeout: 30_000 });
+      } finally { PUSHED.delete(6131); }
+      await goTo(page, "One invoice");
+      await key(page, "j"); await key(page, "a"); await ready(page); await key(page, "a"); await ready(page); await page.waitForTimeout(900);
+    });
+    // A conversation: at 2560 it stands beside the description, and the facts at the right edge.
+    await add(`talk-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); await page.waitForTimeout(900); });
     await add(`older-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); await vis(page.getByText(/is an older version/)).waitFor({ timeout: 20_000 }); }, { ws: swap("in", '"undoById":true', '"undoXxId":true') });
     await add(`unsaved-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Limit login"); await key(page, "r"); await page.keyboard.type(words); await vis(page.getByText("Not saved yet")).waitFor({ timeout: 20_000 }); }, { ws: swap("out", '"op":"summary"', '"op":"summarx"') });
     await add(`unread-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Limit login"); await key(page, "r"); await page.keyboard.type(words); await vis(page.getByText(/couldn't be read/)).waitFor({ timeout: 30_000 }); }, { ws: swap("out", '"method":"follow.pr-review","', '"method":"follow.pr-reviex","') });

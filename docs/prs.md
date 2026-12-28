@@ -1215,7 +1215,8 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
 - **A review session** (invariant 1465, `a-review-session-goes-one-by-one`; `client/review-session.tsx`, `shared/review-session.ts`).
   **Review N** at the head of Needs your review, or R, opens every PR there one after another: the queue on the left
   where Paseo's sidebar was (a stack together, its base first, in the section's order), the PR on the right with every
-  file's diff open (`FilesRoom.all`), and Approve, Request changes and Comment always in one place. A verdict or Skip
+  file's diff open (`FilesRoom.all`), and Approve, Request changes and Comment always in one place. The author's
+  picture (`Disc`, invariant 393) is on every row, whatever became of the PR, in the header's line and on the end's rows. A verdict or Skip
   opens the next PR at once; that one is read, and on the web drawn out of sight, while the one before is on screen (two
   ahead at most). Every verdict goes through op `hold`, so the worker waits and sends (invariant 1442) and the page only
   shows what it says (`heard`): Undo while it is held, nothing once it left, and a review that came back is **Not sent**
