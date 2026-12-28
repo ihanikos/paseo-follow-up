@@ -1016,8 +1016,11 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   comment waits in the worker with the rest of the review and says so; replies in the code wait too, but on the developer's own PR
   they go at once, as in Conversation. Esc puts the box away with its words, Cancel forgets them.
   Words put away go along with their code after a push, two texts that come to the same lines stay apart, and a verdict asks about them first.
-  A comment sent or deleted elsewhere while it is changed here leaves those words as a new one on the same lines, a reply's in its thread. A line further than 3 from a change is
-  refused at the press, as GitHub would. After a push comments go along with their lines, when a line around them or their own code says it is the same place (`movedLines`); one that can't be placed keeps its old code at
+  A comment sent or deleted elsewhere while it is changed here leaves those words as a new one on the same lines, a reply's in its thread.
+  Words whose file or thread left the PR, or whose PR was closed, are listed over the files to copy or delete; letters are keys again there, and a
+  verdict asks about them once (`strays`, `kept-words-can-be-seen`). A line further than 3 from a change is
+  refused at the press, as GitHub would. After a push comments go along with their lines when worded lines right above and right below are still there, or nothing kept around them changed and the numbers
+  are the same, and that piece stands only once in the diff (`movedLines`, `a-place-that-repeats-is-no-proof`); one that can't be placed keeps its old code at
   the file's top, holds the review back, and goes on another line or away. How many wait shows beside the title, in the file tree and in the
   session's queue; the verdict's box lists them, and the session's end names the PRs that still hold some. A session starts a PR the
   developer reviewed before with "What you wrote last time": who answered, and whether the code changed.
@@ -1172,7 +1175,13 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   deleted here since. When more is there than a read brings, one it left out is neither gone nor ours, and nothing is sent, added or taken back. A half of ours on an older commit is cleared only when all of it is ours, word for word; anything
   else there is the developer's, and the review waits (`STARTED_EARLIER`). When the review they went into was submitted, by a
   Submit cut off by a restart or on github.com, they are done with. The page names each comment it adds (`id`): pressed again after a lost
-  answer it is the same comment with the words as they are now, and one deleted or sent since stays so. While something of a review
+  answer it is the same comment, and one deleted or sent since stays so. **Every add and edit says what it started from**
+  (`a-comment-says-what-it-changes`): an add its id, an edit its id and the words it changes (`was`). The worker does an edit only on those
+  words, or when the comment has the new ones already. Another text under an id that is taken gets an id of its own; an edit of
+  words that changed since, went out or aren't on this computer is refused and says which, and the page keeps what was typed beside what is
+  there now. After an answer that didn't come the page reads the review again: the same id with the same words is done. An id ends
+  in the server id of the computer it was first tried on, so no other computer is asked about it; it stays between page and worker.
+  A comment being added when a review went out is looked for in that review too (`settle`), before anything is sent. While something of a review
   waits, the page asks only the computer it is on (`homeOf`). A Follow-up before 2.12 drops the lines of comments that wait here.
 - **A review held for Undo** (invariant 1442, `a-held-review-goes-once`; `server/held-reviews.ts`). GitHub can't take a
   review back, so op `hold` leaves it with the worker for `UNDO_MS` (8 s) and `undo` until then means it never went.

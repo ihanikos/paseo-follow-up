@@ -25,6 +25,18 @@ async function shots({ shoot }) {
   const title = page => page.evaluate(() => document.querySelector('[data-testid="follow-up-review-session"] [aria-current="true"]')?.getAttribute("aria-label") ?? "END");
   const goTo = async (page, name) => { await vis(page.getByRole("button", { name: new RegExp(`^${name}`) })).click(); await ready(page); await page.waitForTimeout(700); };
   // The worker remembers what it sent and the fake GitHub has it: a second picture that sends would start from the first one's end.
+  /** Words typed on a file and in a thread that a push took out of the pull request since, found again after a reload. */
+  const strays = async (page, vp) => {
+    await page.evaluate(() => {
+      const on = "follow-up:written:", k = "example/app#6131";
+      const line = { path: "src/login/old-limit.ts", side: "new", line: 12, from: 11, code: ["const tries = new Map<string, number>();", "export const LIMIT = 5;"], head: "0".repeat(40) };
+      localStorage.setItem(`${on}pr-review:${k}:line:${line.path}|new|12|${line.head}`, JSON.stringify({ words: "Can the limit come from the settings? Support raises it by hand now.", code: "const tries = new Map<string, number>();\nexport const LIMIT = settings.loginTries;", line }));
+      localStorage.setItem(`${on}prs:${k}:PRRT_gone:line-reply`, JSON.stringify("Yes, one test for each address is enough."));
+    });
+    await page.reload(); await vis(page.getByRole("button", { name: /^Review \d+$/ })).click(); await ready(page);
+    if (vp === PHONE) { await vis(page.getByRole("button", { name: /\d+ of \d+ done$/ })).click(); await page.waitForTimeout(700); }
+    await goTo(page, "Limit login"); await page.waitForTimeout(1500); await page.locator("#follow-up-line-strays").filter({ visible: true }).scrollIntoViewIfNeeded(); await page.waitForTimeout(500);
+  };
   let sent = null; const SENDS = /^(stack|undo|returned|sent|end|walk|phone-undo|phone-list)-/;
   const add = (name, vp, theme, drive, o = {}) => shoot(`review-session-${name}`, vp, theme, !SENDS.test(name) ? drive : page => { if (sent) throw new Error(`${sent} sent reviews in this run already: render ${name} in one of its own`); sent = name; return drive(page); }, { noWide: true, ...o });
   /** One word of the frames changed on the way, as long as before: what an older worker leaves out, or a save it refuses. */
@@ -94,6 +106,7 @@ async function shots({ shoot }) {
       await ready(page); await vis(page.locator('[id^="follow-up-line-note:"]')).waitFor({ timeout: 20_000 }); await page.waitForTimeout(1500); await key(page, "r"); await page.waitForTimeout(800); PUSHED.delete(6131); page.keepFocus = true;
       console.log(`[code] pushed: ${JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('[id^="follow-up-line-note:"],[data-testid="follow-up-review-together"]')].map(x => x.innerText.replace(/\s+/g, " "))))}`);
     });
+    await add(`strays-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Limit login"); await strays(page, vp); });
     await add(`threads-more-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); await vis(page.getByRole("button", { name: /^Go to web\/invoices\/list/ })).click(); await page.waitForTimeout(1500); });
     await add(`checks-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Email a link"); });
     await add(`keys-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await key(page, "s"); });
@@ -124,6 +137,7 @@ async function shots({ shoot }) {
       const low = join(out, `phone-code-low-${theme}.png`); await page.setViewportSize({ width: PHONE.width, height: 400 }); await vis(page.getByRole("button", { name: /^Suggest a change/ })).click(); await page.waitForTimeout(500); await page.screenshot({ path: low });
       console.log("[code] low", await page.evaluate(() => { const b = document.querySelector('[data-testid="follow-up-line-box"]').getBoundingClientRect(); return JSON.stringify({ top: b.top, bottom: b.bottom, high: innerHeight }); }));
       await vis(page.getByRole("button", { name: /^Just a comment/ })).click(); await page.setViewportSize(PHONE); await page.waitForTimeout(500); page.keepFocus = true; });
+    await add(`phone-strays-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await strays(page, PHONE); });
     await add(`phone-list-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Approve"); await tap(page, "Skip"); await tap(page, /\d+ of \d+ done$/); });
     await add(`phone-writing-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Request changes"); await page.keyboard.type(words); });
   }

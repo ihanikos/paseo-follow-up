@@ -266,6 +266,7 @@ export function FilesAll({ ctx, s, files, tree, filter, layout: wanted, width, c
     hold.current = { box, el, top, boxTop, scroll: sc.scrollTop };
   };
   useLayoutEffect(() => {
+    setCurrent(placed.at); // a height measured late moves the plan, not the page: no scroll says so
     const h = hold.current, sc = scroller.current;
     if (!h || !sc || !h.box.isConnected) return;
     const [el, was] = h.el.isConnected ? [h.el, h.top] : [h.box, h.boxTop];
