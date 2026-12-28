@@ -23,7 +23,7 @@ const LINES: [string, DecisionText][] = [["telegram", botText], ["slack", slackT
 
 function lineOf(f: F, channel: string, text: DecisionText) {
   const sent: { words: string; key: string; to: unknown; buttons: { text: string; data: string }[] }[] = [], edits: { id: string; words: string }[] = [], directory = fileTempDir("only-shown-"), state = { down: false };
-  const open = () => new ChannelDecisions<string>({ directory, channel, text, bot: async () => "bot", cards: async () => [], name: async () => "Assistant", edit: async (_chat, id, words) => { edits.push({ id, words }); },
+  const open = () => new ChannelDecisions<string>({ shown: async (words: string) => words, directory, channel, text, bot: async () => "bot", cards: async () => [], name: async () => "Assistant", edit: async (_chat, id, words) => { edits.push({ id, words }); },
     ...(channel === "slack" ? { threadOf: (route, id) => route.replyTo ?? id } : {}),
     send: async (route, words, key, _by, buttons) => { if (state.down) throw new Error("the line is down"); const at = sent.findIndex(s => s.key === key); return `m${at >= 0 ? at + 1 : sent.push({ words, key, to: route.replyTo ?? null, buttons: buttons.flat() })}`; },
     answer: async (_w, id, choice, words, shown) => { await f.press(id, choice, words, undefined, [], shown); } });

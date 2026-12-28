@@ -2472,7 +2472,7 @@ export default function contribute(host: PluginServerContext) {
   let decisionsMade: Promise<import("./server/telegram-decisions").TelegramDecisions> | null = null;
   const telegramDecisions = (): Promise<import("./server/telegram-decisions").TelegramDecisions> => decisionsMade ??= import("./server/telegram-decisions").then(({ TelegramDecisions }) => new TelegramDecisions({
     directory: join(directory, "telegram"), log: telegramLog,
-    bot: () => telegram.botId(),
+    bot: () => telegram.botId(), shown: text => telegram.outgoing(text, "html"),
     send: async (route, text, key, agentId, buttons, pictures) => {
       const r = await (await telegramInbound()).reply(route.chatId, text, key, await lineAuthor(agentId), route.replyTo ?? null, buttons, pictures); // a decision goes only to a chat someone is paired in
       return r.sent ? r.messageId : null;
@@ -2654,7 +2654,7 @@ export default function contribute(host: PluginServerContext) {
   let slackDecisionsMade: Promise<import("./server/telegram-decisions").ChannelDecisions<string>> | null = null;
   const slackDecisions = (): Promise<import("./server/telegram-decisions").ChannelDecisions<string>> => slackDecisionsMade ??= Promise.all([import("./server/telegram-decisions"), import("./server/slack-text")]).then(([{ ChannelDecisions }, { slackText }]) => new ChannelDecisions<string>({
     directory: join(directory, "slack"), log: telegramLog, channel: "slack", text: slackText, cards: decisionCards, prs: decisionPrs,
-    bot: async () => slackKept ? slackKept.appKey() : null,
+    bot: async () => slackKept ? slackKept.appKey() : null, shown: async text => slackKept ? slackKept.outgoing(text) : null,
     // Posted in the request's thread: a reply there carries the thread's root.
     threadOf: (route, ts) => route.replyTo ?? ts,
     send: async (route, text, key, agentId, buttons, _pictures, plain) => {

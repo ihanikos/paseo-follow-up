@@ -22,7 +22,7 @@ type Dry = { reply: Record<string, any>; run(began: () => void): Promise<unknown
 /** `done`: the items that are done. `left`: the ones that aren't, and why. `lost`: nobody can tell, because of `cause`. */
 type End = { done: string[]; left: { key: string; why: string }[]; lost: string[]; cause?: string };
 export type CardActsDeps = {
-  store: { snapshot(): Promise<State>; mutateWorkspace<T>(id: string, work: (w: Workspace) => T): Promise<T> };
+  store: { snapshot(): Promise<State>; mutateWorkspace<T>(id: string, work: (w: Workspace) => T): Promise<T>; /** Writes what is pending to disk now. */ flush(): Promise<void> };
   /** The same dry run as the Assistant's tool, whole, and how to run exactly it. */
   dry(tool: CardTool, args: Args, carries: Args): Promise<Dry>;
   world(): Promise<CardWorld>;
@@ -127,8 +127,12 @@ export class CardActs {
     if (why.size) for (const a of due) this.ends.set(a.id, { done: [], left: a.items.map(i => ({ key: i.key, why: why.get(a.id) ?? LATER })), lost: [] });
     else for (const { a, run } of ready) {
       if (Date.now() >= this.by) { this.ends.set(a.id, { done: [], left: a.items.map(i => ({ key: i.key, why: NO_TIME })), lost: [] }); continue; }
-      await this.patch(id, a.id, { state: "begun" });
       this.mine.add(a.id);
+      // On disk before anything goes out: a worker killed right after it would do it once more otherwise.
+      try { await this.within(this.patch(id, a.id, { state: "begun" }).then(() => this.d.store.flush())); } catch (error) {
+        this.ends.set(a.id, { done: [], left: a.items.map(i => ({ key: i.key, why: error instanceof TookTooLong ? NO_TIME : sentence(`It couldn't be saved that it begins: ${line(error)}`) })), lost: [] });
+        continue;
+      }
       this.ends.set(a.id, await this.end(a, run, since));
     }
     await this.finish(id, acts);
@@ -143,8 +147,9 @@ export class CardActs {
   }
   private async end(a: CardAct, run: Dry["run"], since: number): Promise<End> {
     const all = a.items.map(i => i.key);
+    const by = this.by;
     let result: unknown, began = false, over = false;
-    try { result = await this.within(run(() => { if (over || this.stopped) throw new TookTooLong(); began = true; })); } catch (error) {
+    try { result = await this.within(run(() => { if (over || this.stopped || Date.now() >= by) throw new TookTooLong(); began = true; })); } catch (error) {
       // From here on it can't begin anything any more, so what is said of it now stays true.
       over = true;
       if (!began) return { done: [], left: all.map(key => ({ key, why: sentence(line(error)) })), lost: [] };

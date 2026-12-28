@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { agentActor } from "../shared/actor";
-import { isOpen } from "../shared/questions";
+import { isOpen, type Question } from "../shared/questions";
 import { ASSISTANT_KEY } from "../shared/model";
 import { newCards, recordAnswer, undoDismiss, dismissQuestion } from "../server/questions";
 import { startLines, startsOf, startUnder, withoutPlans } from "../server/held-plans";
@@ -12,6 +14,7 @@ import { ChannelDecisions, type DecisionText } from "../server/telegram-decision
 import { botText } from "../server/telegram-text";
 import { slackText } from "../server/slack-text";
 import { heldFixture, NOW } from "./support/held-plans";
+import { until } from "./support/until";
 import { fileTempDir } from "./support/store-temp-dir";
 
 // a-press-runs-any-plan: one press on the Assistant's card does what it says, once, and says what became of it. Invented data only.
@@ -153,7 +156,7 @@ test("a message cut off by a restart may have gone, so it is never sent again by
   const id = await sendCard(f, "Please fix the login page.");
   f.tools.run.send_to_agent = () => new Promise(() => undefined);
   await f.press(id, "A", undefined, undefined, [], { starts: startsOf(await f.question(id), "A"), whole: true });
-  while ((await state(f, id))[0] !== "begun") await new Promise(done => setImmediate(done));
+  await until(() => f.tools.ran.length === 1, "the message going out"); assert.deepEqual(await state(f, id), ["begun"]);
   f.tools.run.send_to_agent = () => ({ sent: true });
   await f.restart(); await f.settle();
   assert.equal(f.tools.ran.length, 1);
@@ -211,7 +214,7 @@ test("one that ran nothing and says why isn't done", async t => {
 });
 
 test("one that never answers lets the next press through, and isn't run again by itself", async t => {
-  const f = await heldFixture(t); pins(f); f.tools.runMs = 20;
+  const f = await heldFixture(t); pins(f); f.tools.runMs = 1_000;
   let late = () => {};
   f.tools.run.pin_workspace = a => a.workspaceId === "w1" ? new Promise(done => { late = () => done({}); }) : {};
   const one = await pinCard(f, "w1"), two = await pinCard(f, "w2");
@@ -225,7 +228,7 @@ test("one that never answers lets the next press through, and isn't run again by
 });
 
 test("one that is too slow to start doesn't go out late, so its new card sends it once", async t => {
-  const f = await heldFixture(t); messages(f); f.tools.runMs = 20;
+  const f = await heldFixture(t); messages(f); f.tools.runMs = 1_000;
   let wake = () => {}; f.tools.before = () => new Promise<void>(done => { wake = done; });
   await pressWhole(f, await sendCard(f, "Please fix the login page.")); await f.settle();
   assert.match(f.told().at(-1)!, /Not done: sending the message .*It didn't answer in time\./);
@@ -236,7 +239,7 @@ test("one that is too slow to start doesn't go out late, so its new card sends i
 });
 
 test("a dry run that never answers doesn't hold the next press either", async t => {
-  const f = await heldFixture(t); pins(f); f.tools.runMs = 20;
+  const f = await heldFixture(t); pins(f); f.tools.runMs = 1_000;
   const one = await pinCard(f, "w1"), two = await pinCard(f, "w2"), dry = f.tools.dry.pin_workspace!;
   f.tools.dry.pin_workspace = a => a.workspaceId === "w1" ? new Promise(() => undefined) : dry(a);
   await f.press(one); await f.press(two); await f.settle();
@@ -374,13 +377,35 @@ test("one plan goes on one card, a start and an act never share an option, and a
   await assert.rejects(f.press(id, "A", undefined, undefined, [], { starts: before }), /changed since you saw it/);
 });
 
+test("that a press began is on disk before anything is done, or nothing is", async t => {
+  const f = await heldFixture(t); messages(f); const store = f.parts.store as unknown as { writeMs: number; flush(): Promise<void> };
+  // As the worker's store: a change waits a second for the next ones.
+  store.writeMs = 60_000;
+  let onDisk = "";
+  f.tools.run.send_to_agent = async () => { const s = JSON.parse(await readFile(join(f.root, "state.json"), "utf8")) as { assistant: { questions: Question[] } }; onDisk = s.assistant.questions.flatMap(actsOf).map(a => a.state).join(); return {}; };
+  await pressWhole(f, await sendCard(f, "Please fix the login page.")); await f.settle();
+  assert.equal(onDisk, "begun");
+  const flush = store.flush.bind(store); store.flush = async () => { throw new Error("disk full"); };
+  await pressWhole(f, await sendCard(f, "Please fix the footer.")); await f.settle(); store.flush = flush;
+  assert.equal(f.tools.ran.length, 1); assert.match(f.told().at(-1)!, /Not done: .*disk full/);
+});
+
+test("nothing begins after the time for the press is over, whatever held it up", async t => {
+  const f = await heldFixture(t); messages(f); f.tools.runMs = 40;
+  const store = f.parts.store as unknown as { flush(): Promise<void> }, flush = store.flush.bind(store);
+  store.flush = async () => { await until(() => Date.now() > (f.parts.acts as unknown as { by: number }).by, "the time for the press being over"); await flush(); };
+  await pressWhole(f, await sendCard(f, "Please fix the login page.")); await f.settle();
+  store.flush = flush;
+  assert.equal(f.tools.ran.length, 0); assert.match(f.told().at(-1)!, /Not done: /);
+});
+
 // ---------- each surface shows the whole message, or doesn't send it ----------
 
 const LINES: [string, DecisionText][] = [["telegram", botText], ["slack", slackText as DecisionText]];
 for (const [channel, text] of LINES) test(`${channel}: a message it shows whole is sent by the press there, and a longer one isn't`, async t => {
   const f = await heldFixture(t); messages(f);
   const sent: { text: string; buttons: { text: string; data: string }[] }[] = [];
-  const line = new ChannelDecisions<string>({ directory: fileTempDir("card-acts-line-"), channel, text, bot: async () => "bot", cards: async () => [], name: async () => "Assistant", edit: async () => undefined,
+  const line = new ChannelDecisions<string>({ directory: fileTempDir("card-acts-line-"), channel, text, bot: async () => "bot", cards: async () => [], name: async () => "Assistant", edit: async () => undefined, shown: async words => words.replaceAll("5000", "[hidden]"),
     send: async (_route, words, _key, _by, buttons) => { sent.push({ text: words, buttons: buttons.flat() }); return `m${sent.length}`; },
     answer: async (workspaceId, questionId, choice, words, shown) => { await f.parts.engine.answer(workspaceId, questionId, choice, words, "send", { kind: "developer" }, [], undefined, undefined, shown); } });
   const long = `Please fix the login page. ${"Keep the wide banner. ".repeat(40)}`.trim();
@@ -389,13 +414,25 @@ for (const [channel, text] of LINES) test(`${channel}: a message it shows whole 
   await line.forward(route, "a1", ASSISTANT_KEY, await card(long));
   await line.put(route, "a1", "One question.", "put-1", [{ workspaceId: ASSISTANT_KEY, questionId: "Q9", question: { ...await card(`${long} Really.`), id: "Q9" } }]);
   for (const m of sent) { assert.match(m.text, /The message is longer than fits here, so this button doesn't send it\. Open its card in Paseo\./); assert.match(m.text, /Login page \(Page agent\)/); }
-  assert.match(await line.press("c1", sent[0]!.buttons[0]!.data) ?? "", /longer than fits here\. Open its card in Paseo/);
+  assert.match(await line.press("c1", sent[0]!.buttons[0]!.data) ?? "", /not all of it is shown here\. Open its card in Paseo/);
   await f.settle();
   assert.equal(f.tools.ran.length, 0);
   await line.forward(route, "a1", ASSISTANT_KEY, await card("Please fix the login page."));
   assert.match(sent.at(-1)!.text, /Please fix the login page\./);
   await line.press("c1", sent.at(-1)!.buttons[0]!.data); await f.settle();
   assert.deepEqual(f.tools.ran.map(r => r.args.text), ["Please fix the login page."]);
+  // What the line hides isn't shown either: neither a message, nor anything else a press does.
+  const hidden = await card("Set the refund limit to 5000."), before = sent.length;
+  await line.forward(route, "a1", ASSISTANT_KEY, hidden);
+  await line.put(route, "a1", "One question.", "put-2", [{ workspaceId: ASSISTANT_KEY, questionId: "Q8", question: { ...await card("Set the other limit to 5000."), id: "Q8" } }]);
+  reviewers(f); f.tools.world.state.workspaces[0]!.title = "Refunds";
+  await line.forward(route, "a1", ASSISTANT_KEY, await f.question(await f.card("Who looks at the 5000 limit?", [{ label: "Yes", approves: [planned(f, "add_reviewers", { prs: PRS })] }, SKIP])));
+  assert.equal(sent.length, before + 3);
+  for (const m of sent.slice(before)) assert.match(await line.press("c1", m.buttons[0]!.data) ?? "", /not all of it is shown here\. Open its card in Paseo/);
+  await f.settle();
+  assert.equal(f.tools.ran.length, 1);
+  // Leaving it is still an answer.
+  assert.doesNotMatch(await line.press("c1", sent.at(-1)!.buttons[1]!.data) ?? "", /shown here/);
 });
 
 test("Home's quick buttons open the card for a message, and for anything with more to read", async t => {
