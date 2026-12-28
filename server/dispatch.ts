@@ -199,6 +199,7 @@ const PASEO_UNSURE = /_request_(outcome_unknown|key_conflict)\b/;
 const PASEO_STOPPED = /_request_outcome_unknown\b|is shutting down/;
 const ANEW_MAX = 5;
 const newIds = () => ({ workspaceId: `wks_${randomBytes(8).toString("hex")}`, agentId: randomUUID() });
+const ALREADY_STARTING = "It's already starting; use Undo once it's created.";
 const CHECK_SIDEBAR = "Check Paseo's sidebar before starting it again.";
 /** What Paseo answers an archive it didn't do: no date (it warns first about work that isn't saved). */
 const archivedNow = (out: unknown) => (out as { archivedAt?: unknown } | null | undefined)?.archivedAt !== null;
@@ -618,10 +619,21 @@ export class DispatchService {
 
   /** Cancel a dispatch still waiting for Paseo. */
   async cancel(dispatchId: string): Promise<DispatchRecord> {
-    const r = (await this.d.store.read()).records[dispatchId];
+    this.cancellable((await this.d.store.read()).records[dispatchId]);
+    if (this.running.has(dispatchId)) throw new Error(ALREADY_STARTING);
+    // Held as a run is while its workspace is archived, so a retry coming due meanwhile doesn't start an agent in it.
+    const work = this.cancelNow(dispatchId);
+    this.running.set(dispatchId, work.then(() => undefined, () => undefined));
+    try { return await work; } finally { this.running.delete(dispatchId); this.schedule(); }
+  }
+  private cancellable(r: StoredRecord | undefined): StoredRecord {
     if (!r) throw new Error("No such dispatch. It may be older than the last 50.");
-    if (r.state !== "queued") throw new Error(r.state === "creating" || r.state === "starting" ? "It's already starting; use Undo once it's created." : "Only a dispatch waiting for Paseo can be cancelled.");
-    if ((r as StoredRecord).made?.sent) throw new Error("Paseo was asked for it already and hasn't answered, so it may be there. Undo is offered once it answers.");
+    if (r.state !== "queued") throw new Error(r.state === "creating" || r.state === "starting" ? ALREADY_STARTING : "Only a dispatch waiting for Paseo can be cancelled.");
+    if (r.made?.sent) throw new Error("Paseo was asked for it already and hasn't answered, so it may be there. Undo is offered once it answers.");
+    return r;
+  }
+  private async cancelNow(dispatchId: string): Promise<DispatchRecord> {
+    const r = this.cancellable((await this.d.store.read()).records[dispatchId]);
     // Its workspace is made, its agent isn't: that one goes too.
     if (r.workspaceId) { const paseo = await this.d.paseo(); if (!paseo || !archivedNow(await paseo.workspaces.archive(r.workspaceId))) throw new Error("Paseo couldn't archive its workspace. Try again in a moment."); }
     return (await this.patch(dispatchId, { state: "cancelled", step: null, nextTryAt: null, prompt: null }))!;

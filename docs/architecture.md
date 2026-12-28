@@ -265,7 +265,7 @@ and at most `TURN_READ_CAP` entries, and the engine's and the inbox's handlers s
     opens at most one whatever the workspace count (`one-daemon-connection-per-tick`). It sits in the same client set
     as `withDaemon`'s, so `closeConnections` closes it within `stopWorker`'s deadline and nothing opens after stop.
   - **A running worker holds one daemon connection** (`a-running-worker-holds-one-daemon-connection`). Nothing closes
-    the shared connection for being unused: it closes on stop, a dropped one is retired at once, and
+    the shared connection for being unused: it closes on stop, a dropped one closes at once with its calls (`a-dropped-connection-ends-its-calls`), and
     `SHARED_CLIENT_MAX_MS` (30 min) replaces a long-lived one. No idle bound is safe: the engine's loop waits `TICK_MS`
     after a tick ends, a tick's daemon calls come before its GitHub reads, and a paused tick (the governor) calls the
     daemon not at all. 2026-11-13 live: a 5 s idle close opened one per tick (39 hellos in 12 min); 2.0.1-beta.7's
