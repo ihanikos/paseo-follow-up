@@ -3096,7 +3096,7 @@ export default function contribute(host: PluginServerContext) {
   const prReviews = () => prReviewsMade ??= import("./server/pr-review").then(async ({ PrReviews }) => {
     const repoApi = githubApi();
     return new PrReviews({ dir: directory, graphql: (repo, query, variables) => repoApi.graphql(repo, query, variables), settle: repo => repoApi.settle(repo), reviewComments: repo => prWorkflow.reviewComments(repo),
-      kept: key => prInboxKept?.kept(key) ?? null, sent: (key, event) => prInboxKept?.reviewSent(key, event),
+      kept: key => prInboxKept?.kept(key) ?? null, approved: key => { const p = prInboxKept?.lastPrs().find(x => prKeyOf(x.repo, x.number) === key); return p && p.yourReview?.state === "approved"; }, sent: (key, event) => prInboxKept?.reviewSent(key, event),
       // Invariant 410: a GitLab review goes through the same GitLab module as every other GitLab write (one pace per
       // host), loaded on the first GitLab review only (invariant 335).
       gitlab: () => gitlabReviewMade ??= Promise.all([import("./server/gitlab-review"), github.gitlabWriter()]).then(([m, lab]) => new m.GitlabReview(lab)) });

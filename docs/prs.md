@@ -1167,6 +1167,44 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   `FORBIDDEN`) needs no looking. One goes at a time. While one waits, a new verdict replaces it and every other change to that
   review is refused; while it goes, everything is, and batch Approve skips the PR ("your review is being sent"). GitHub
   only: a GitLab review is several writes and can't be looked up as one.
+- **A review session** (invariant 1465, `a-review-session-goes-one-by-one`; `client/review-session.tsx`, `shared/review-session.ts`).
+  **Review N** at the head of Needs your review, or R, opens every PR there one after another: the queue on the left
+  where Paseo's sidebar was (a stack together, its base first, in the section's order), the PR on the right with every
+  file's diff open (`FilesRoom.all`), and Approve, Request changes and Comment always in one place. A verdict or Skip
+  opens the next PR at once; that one is read, and on the web drawn out of sight, while the one before is on screen (two
+  ahead at most). Every verdict goes through op `hold`, so the worker waits and sends (invariant 1442) and the page only
+  shows what it says (`heard`): Undo while it is held, nothing once it left, and a review that came back is **Not sent**
+  with why, to do again with its words. After the 8 seconds the page asks `follow.pr-review` (a local read, no GitHub)
+  after 1.5 s and then less and less often (`ASK_MS`) until it settles; a session opened again asks about whatever was on
+  its way, and one that was left is asked about a few times more, so the list behind loses the PR as soon as its review
+  went. Undo is sent at once and names the hold it takes back (`hold`, the page's own id), so it never waits for the
+  hold's answer, stops one that arrives after it, and never takes back another window's; until the worker answered, the PR
+  reads **Taking it back**. When nobody answers a verdict or its Undo (no connection), the PR reads **Not known yet** and
+  takes no verdict. That is settled by the same Undo, sent again until it is answered: its answer (`undone`) proves that
+  the review never goes (**Not sent**, or to do again) or that it went (a toast says so, and its words don't come back).
+  Approve on a commit already approved from here, with nothing written, says so and sends nothing. Words typed and not sent
+  are the PR's unsent review (op `summary`), saved a second after the last letter and when the box closes or another PR
+  opens. The page keeps its own copy only until the worker has it (invariant 1465.3), one save at a time, so newer words
+  from another device show and the last thing typed stays, an emptied box too. A save that fails is tried again (`ASK_MS`) and
+  the box says **Not saved yet** meanwhile. What was typed and
+  what was sent but not confirmed is in one kept store that a view only reads (invariant 1465.3). A read that began before a save is dropped, and while a
+  review is held or on its way nothing is saved, only asked about. A verdict given here is in that store from before it is sent until the worker says what became of it, so every view
+  asks about it and none saves its words; one the worker doesn't know is taken back by its id, and the PR is free again
+  and says it wasn't sent. All of it goes only to the computer the review is on, also when a later read of the list missed that one; not connected, it
+  waits (invariant 1465.4). With two copies of the page open, the one used last
+  saves and asks; when it closes the other goes on. When reading what waits
+  on a PR fails, the box says so and it is read again, also on a press. A PR on another computer whose Follow-up is older (its `ReviewView` has no
+  `undoById`, invariant 1465.2) can be read but takes no verdict: one line says to update it, with a link to the PR's own page. The PR on screen never
+  changes by itself: new commits show a line, and until a press shows them no verdict can be given, also when they came
+  while a verdict waited or the PR was skipped (the commit looked at is remembered). Comments started on github.com would go
+  along, and until the worker read the PR it isn't known whether there are any (`unread`): Approve opens the box, which says so. A PR that left the list says why only as far as it is known (`leftWhy`). A verdict with words or comments waiting
+  shows them in the box first. The PR drawn ahead isn't marked read and loads no image until it is on screen
+  (`OutOfSight`); one on screen for a second is read. The keys are the page's only while it is in front, with no menu or
+  dialog over it (`keyIsMine`, `client/list-keys.ts`, the lists' own guard). Checks that failed or run stand beside the title and stop nothing. With the box open a letter is always text
+  (`sessionPress`), never a verdict, wherever focus is; a verdict within half a second of a move is ignored (a finger
+  still on the last one). GitHub only, until GitLab's files show here. Leaving and coming back continues while the app is
+  open, for 12 hours. Agents: the session is a way through the page, not a state; its queue is `pr_inbox`, a PR `pr_detail`,
+  and every verdict, Undo and the words `pr_review`.
 - **Reviews on a GitLab merge request** (invariants 409, 410, 411; `server/gitlab-review.ts`, loaded on demand like the
   rest of GitLab, invariant 335): the same comments, box, review box and `pr_review`. The pane's one read is the MR, its
   approvals (`user_has_approved`), the developer's draft notes, and GitLab's version and user

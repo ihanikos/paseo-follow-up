@@ -19,6 +19,27 @@ type Doc = { body: unknown; activeElement: unknown; visibilityState?: string; qu
 /** Menus and modal dialogs drawn over a surface (list keys pause under them; so does a held search request). */
 export const OVERLAYS = '[role="menu"],[role="alertdialog"],[aria-modal="true"]';
 
+/** Controls whose own keys move or close them: a key pressed inside one is never the surface's. */
+const OWN_KEYS = '[role="menu"],[role="alertdialog"],[role="dialog"],[aria-modal="true"],[role="separator"],[role="slider"]';
+type Root = Pick<Node, "contains" | "checkVisibility" | "getClientRects"> | null;
+const covered = (doc: Pick<Doc, "querySelectorAll">, root: Root) => overlayOver(doc.querySelectorAll?.(OVERLAYS) ?? [], root);
+
+/**
+ * Whether a key press is this surface's, for every surface with keys of its own (the lists, a review session): pressed
+ * inside it, or on the page itself while the surface is in front (`claimBody`); never under a menu or dialog, inside
+ * one, or on a control whose keys move it (Home's divider: arrows, Home and End resize the pane, never walk the list).
+ */
+export function keyIsMine(target: Target, root: Root, doc: Pick<Doc, "body" | "visibilityState" | "querySelectorAll">, claimBody: boolean): boolean {
+  if (target?.closest?.(OWN_KEYS)) return false;
+  return ownsKey({ inside: !!target && !!root?.contains(target), onBody: !target || target === doc.body, claimBody,
+    visible: claimBody && surfaceVisible(root, doc), overlayOpen: covered(doc, root) });
+}
+/** Whether a surface may take the focus by itself: it is in front with nothing over it, and focus is nowhere else. */
+export function mayTakeFocus(root: Root, doc: Pick<Doc, "body" | "activeElement" | "visibilityState" | "querySelectorAll">): boolean {
+  const at = doc.activeElement as Target;
+  return surfaceVisible(root, doc) && !covered(doc, root) && (!at || at === doc.body || !!root?.contains(at) && !at.closest?.(OWN_KEYS));
+}
+
 export type ListKeysOptions = {
   enabled: boolean;
   /**
@@ -69,13 +90,8 @@ export function useListKeys(options: ListKeysOptions): void {
       const target = e.target as Target;
       const typing = !!target && (!!target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName ?? ""));
       if (typing && !target?.closest?.("[data-list-keys]")) return;
-      // A row menu or a dialog over the list keeps its own keys, and so does a control whose keys move it (Home's
-      // divider: arrows, Home and End resize the pane, never walk the list).
-      if (target?.closest?.('[role="menu"],[role="alertdialog"],[role="dialog"],[aria-modal="true"],[role="separator"],[role="slider"]')) return;
-      const root = scope();
+      if (!keyIsMine(target, scope(), doc, !!claimBody)) return;
       const onBody = !target || target === doc.body;
-      if (!ownsKey({ inside: !!target && !!root?.contains(target), onBody, claimBody: !!claimBody,
-        visible: !!claimBody && surfaceVisible(root, doc), overlayOpen: overlayOver(doc.querySelectorAll?.(OVERLAYS) ?? [], root) })) return;
       const move = listMove(e, typing);
       const order = typeof ref.current.order === "function" ? ref.current.order() : ref.current.order;
       const focused = !typing && target?.id ? order.find(k => rowDomId(k) === target.id) ?? null : null;

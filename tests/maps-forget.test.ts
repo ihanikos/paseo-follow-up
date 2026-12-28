@@ -36,6 +36,7 @@ const KNOWN: Record<string, string> = {
   "server/gitlab-review.ts users": `${FEW}one per host`,
   "server/gitlab.ts users": `${FEW}one per host`,
   "server/gitlab.ts access": `${FEW}one per repository`,
+  "server/held-reviews.ts wentOut": `${FEW}the last 500 reviews sent, one short id each`,
   "server/inbox.ts hints": `${GAP}agents`,
   "server/inbox.ts sealedBriefs": `${GAP}agents, one id each`,
   "server/issue-triage.ts cache": `${FEW}one per search shown`,
