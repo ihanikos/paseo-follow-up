@@ -19,19 +19,34 @@ type Pick = { provider?: string; model?: string | null; thinking?: string | null
 const FREE_MODE = "bypassPermissions";
 /**
  * `given` over `saved`. A model, an effort and a mode are one provider's, so another provider starts without them; a mode
- * that held the agent back is never lost that way: the change has to say the new one.
+ * that held the agent back is never lost that way: the change has to say the new one. An effort is one model's too:
+ * another model may not have it, and Claude then refuses to start, so it starts again unless the change names it.
  */
-function over<T extends Pick>(saved: T, given: T, now: string | undefined, what: string): T {
-  if (given.provider === undefined || given.provider === now) return { ...saved, ...given };
-  const { model: _model, thinking: _thinking, mode, ...rest } = saved;
-  if (mode && mode !== FREE_MODE && given.mode === undefined) throw new Error(`Name the mode for ${given.provider} too: ${what} runs in "${mode}" now, which goes with ${now ?? "the agent it has"}, and without one it may do more without asking.`);
-  return { ...rest, ...given };
+function over<T extends Pick>(saved: T, given: T, { provider: now, model: runs }: Pick, what: string): T {
+  const { thinking: _thinking, ...sameProvider } = saved;
+  if (given.provider === undefined || given.provider === now) return { ...given.model === undefined || (given.model ?? null) === (runs ?? null) ? saved : sameProvider, ...given } as T;
+  const { model: _model, mode, ...rest } = sameProvider;
+  if (mode && mode !== FREE_MODE && given.mode === undefined) throw new Error(`Name the mode for ${given.provider} too: ${what} is set to "${mode}" now, which goes with ${now ?? "the agent it has"}, and without one it may do more without asking.`);
+  return { ...rest, ...given } as T;
 }
-/** A role's saved entry after an agent's change. */
-export const roleAfter = (file: AgentSettingsFile, role: AgentRole, entry: SavedRole): SavedRole => over(file.roles[role] ?? {}, entry, resolveRole(file, role).provider, `the ${role} agent`);
+/**
+ * A role's saved entry after an agent's change. `runs`: the role as it runs, which is on another provider than its default
+ * when this computer lacks that one (runnableRole). A pick changed there is one of that provider's, so it is saved too:
+ * a pick saved without its provider would never be used. Under "same as the main agent" nothing runs on it yet, and the
+ * dry run can't show which provider it would be, so the call has to say it.
+ */
+export function roleAfter(file: AgentSettingsFile, role: AgentRole, entry: SavedRole, runs: RoleConfig = resolveRole(file, role)): SavedRole {
+  const saved = file.roles[role] ?? {}, own = resolveRole(file, role), what = `the ${role} agent`, { provider, model, thinking, mode } = runs;
+  const moved = saved.provider === undefined && provider !== own.provider && PICKS.some(k => entry[k] !== undefined);
+  if (!moved) return over(saved, entry, own, what);
+  if (!own.same) return over({ ...saved, provider, model, thinking, ...(mode ? { mode } : {}) }, entry, runs, what);
+  if (entry.provider === undefined) throw new Error(`Name the provider too: ${own.provider} isn't on this computer, so ${what} would run on ${provider}, and a model, an effort or a mode without a provider would not be used.`);
+  return over(saved, entry, own, what);
+}
+const PICKS = ["provider", "model", "thinking", "mode"] as const;
 /** An action of New after an agent's change: its agent is the one part a call can name in part. null: New's own agent. */
 export const actionAfter = <T extends AgentOf<DispatchAction>>(prior: AgentOf<DispatchAction> | null | undefined, action: T): T =>
-  prior?.agent && action.agent ? { ...action, agent: over(prior.agent, action.agent, prior.agent.provider, `"${prior.name}"`) } : action;
+  prior?.agent && action.agent ? { ...action, agent: over(prior.agent, action.agent, prior.agent, `"${prior.name}"`) } : action;
 type AgentOf<A extends DispatchAction> = { [K in "agent" | "name"]: A[K] };
 
 /** A repository's deploy check and merge queue after an agent's change. Another kind of queue starts without the old one's labels. */

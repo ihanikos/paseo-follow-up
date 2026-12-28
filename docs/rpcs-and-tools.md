@@ -111,14 +111,17 @@ leaves out what wasn't there, so its saves still replace: the worker's RPC bridg
 
 - **Roles** (`set_agent_setting`) and **the agent of a New action** (`set_dispatch_actions`): a model, an effort and a mode
   belong to one provider, so another provider starts without them. When the mode saved now holds the agent back, the
-  call is refused until it names the new one.
+  call is refused until it names the new one. An effort belongs to one model, so another model starts without it too,
+  unless the call names one. A role nobody picked a provider for runs on one this computer has; a model, an effort or a
+  mode changed there is saved with that provider, since it wouldn't be used without it.
 - **A repository's merge queue and deploy check** (`set_pr_workflow`): merged while the kind of queue is the same.
 - **Display** (`set_display`): `home_view`, `issue_triage`, `view_choices` and `notices_seen` merge, again right before the
   save. `home_sort` moves the sidebar's order along only until that is set apart.
 - **What a task waits for** (`set_task_trigger`): a call that names the trigger or the pull requests while the task has the
   other too is refused with what it has now.
 - **The dry run** lists every value that will change, old and new, under `changes` where one call can move fields it
-  doesn't name (a reset, another provider). A plan link says its `mode` too.
+  doesn't name (a reset, another provider, another model). A plan link says its
+  `mode` too.
 
 `tests/a-change-keeps-what-it-does-not-name.test.ts` changes each field of each settings tool through the real worker. A
 new tool or field without a case there fails.

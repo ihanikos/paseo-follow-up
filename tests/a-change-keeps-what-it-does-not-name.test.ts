@@ -3,7 +3,7 @@
 // its own files. A new tool or field without a case fails here. Invented data only.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { displayPreferences } from "../shared/display";
 import { changedValues, type Changed } from "../shared/plan-change";
@@ -20,7 +20,7 @@ type Case = { /** Everything the tool can set, saved to begin with, none of it a
   /** One call for each field, and the only paths it may change. */ change: [Args, RegExp][] };
 const REPO = "example/app";
 const role = (role: string, saved: Args, change: Args[]): Case => ({ saved: [{ role, entry: saved }], read: "follow.agent-settings", at: v => v.roles.map(({ summary: _s, isDefault: _d, ...r }: Args) => ({ id: r.role, ...r })),
-  change: change.map(c => [{ role, entry: c }, new RegExp(`^\\[${role}\\]\\.(${Object.keys(c).join("|")})$`)]) });
+  change: change.map(c => [{ role, entry: c }, new RegExp(`^\\[${role}\\]\\.(${[...Object.keys(c), ...c.model ? ["thinking"] : []].join("|")})$`)]) });
 const ACTION = { id: "tidy", name: "Tidy", icon: "wrench", description: "Small things", instructions: "Tidy {title}.", agent: { provider: "claude", model: "m-1", mode: "plan", thinking: "high" }, workspace: "worktree", branch: "title", follow: { goalFromSource: true, specFromArtifact: false, askWhenPlanReady: true }, appliesTo: ["issue"], hidden: true };
 const AGENTS = { agent_messages_per_hour: 33, landed_closes: { dry_run: false, settle_hours: 9, release_sources: [{ repo: REPO, kind: "github-release" }] }, turn_dispositions: { dry_run: false }, task_updates: { dry_run: false }, outdated_asks: { dry_run: true } };
 const settings = (v: any) => ({ agentMessagesPerHour: v.agentMessagesPerHour, landedCloses: v.landedCloses, turnDispositions: v.turnDispositions, taskUpdates: v.taskUpdates, outdatedAsks: v.outdatedAsks, roles: v.roles });
@@ -36,7 +36,7 @@ const FILE = "/srv/notes/plan.md", LINK = "https://claude.ai/artifact/11111111-2
 const CASES: Record<string, Case[]> = {
   set_agent_setting: [
     role("overseer", { provider: "claude", model: "m-1", thinking: "high", mode: "plan" }, [{ model: "m-2" }, { thinking: "low" }, { mode: "acceptEdits" }, { provider: "claude", model: "m-3" }]),
-    role("recovery", { provider: "claude", model: "m-1", thinking: "high", mode: "plan", same: false }, [{ model: "m-2" }, { thinking: null }, { same: true }]),
+    role("recovery", { provider: "claude", model: "m-1", thinking: "high", mode: "plan", same: false }, [{ thinking: null }, { model: "m-2" }, { same: true }]),
     role("dispatch", { model: "m-1", mode: "plan", same: false }, [{ thinking: "low" }]),
     role("about", { model: "m-1", thinking: "high", dailyCap: 5, maxPromptChars: 8_000, renameWords: 5, renameChars: 31 }, [{ model: "m-2" }, { dailyCap: 7 }, { maxPromptChars: 9_000 }, { renameWords: 6 }, { renameChars: 33 }]),
     role("ranker", { model: "m-1", dailyCap: 2, cadenceMinutes: 600, maxPromptChars: 8_000 }, [{ model: "m-2" }, { cadenceMinutes: 540 }, { dailyCap: 3 }]),
@@ -45,7 +45,7 @@ const CASES: Record<string, Case[]> = {
       [{ turn_dispositions: { dry_run: true } }, /^turnDispositions\.dryRun$/], [{ task_updates: { dry_run: true } }, /^taskUpdates\.dryRun$/], [{ outdated_asks: { dry_run: false } }, /^outdatedAsks\.dryRun$/]] },
   ],
   set_dispatch_actions: [{ saved: [{ change: { op: "upsert", action: ACTION } }], read: "follow.dispatch-actions", at: v => v.actions.map(({ by: _by, ...a }: Args) => a), change: [
-    [{ change: { op: "upsert", action: { ...ACTION, agent: { model: "m-2" } } } }, /^\[tidy\]\.agent\.model$/], [{ change: { op: "upsert", action: { ...ACTION, agent: { provider: "claude", model: "m-3" } } } }, /^\[tidy\]\.agent\.model$/],
+    [{ change: { op: "upsert", action: { ...ACTION, agent: { model: "m-2" } } } }, /^\[tidy\]\.agent\.(model|thinking)$/], [{ change: { op: "upsert", action: { ...ACTION, agent: { provider: "claude", model: "m-3" } } } }, /^\[tidy\]\.agent\.model$/],
     [{ change: { op: "upsert", action: { ...ACTION, agent: { model: "m-3", thinking: "low" } } } }, /^\[tidy\]\.agent\.thinking$/], [{ change: { op: "upsert", action: { ...ACTION, agent: { mode: "acceptEdits" } } } }, /^\[tidy\]\.agent\.mode$/]] }],
   set_dispatch_settings: [{ saved: [{ rules: { ACME: "p1", SHOP: "p2" }, bases: { p1: "main", p2: "next" }, noTeam: "ask" }], read: "follow.dispatch-settings", change: [
     [{ rules: { ACME: "p2" } }, /^rules/], [{ bases: { p1: "trunk" } }, /^(bases|projects)/], [{ noTeam: "last" }, /^noTeam$/]] }],
@@ -104,7 +104,8 @@ test("a change keeps every saved field it doesn't name, in every settings tool",
   class DaemonClient { constructor() { return new Proxy(daemon, { get: (of, key) => key === "then" || typeof key === "symbol" ? undefined : key in of ? of[key] : () => Promise.reject(new Error(`no ${key} here`)) }) as never; } }
   const g = globalThis as { require?: NodeJS.Require }, load = g.require!;
   g.require = Object.assign((name: string) => name === "@getpaseo/client/internal/daemon-client" ? { DaemonClient } : load(name), load); t.after(() => { g.require = load; });
-  const paseo = { workspaces: { ref: () => ({ refresh: async () => null }) }, projects: { list: async () => ({ entries: [] }) }, agents: { ref: () => ({ refresh: async () => ({ agent }) }) } };
+  let providers: unknown[] | null = null;
+  const paseo = { providers: { snapshot: async () => { if (!providers) throw new Error("no providers here"); return { entries: providers }; } }, workspaces: { ref: () => ({ refresh: async () => null }) }, projects: { list: async () => ({ entries: [] }) }, agents: { ref: () => ({ refresh: async () => ({ agent }) }) } };
   const { default: contribute } = await import("../index.server");
   const { server, handlers } = fakeServer();
   server.registerSettings = (definition => { const { id, schema } = definition as unknown as { id: string; schema: { parse(v: unknown): Args } }; docs.set(id, { revision: "1", values: schema.parse({}) }); return { read: async () => ({ status: "ready" as const, ...docs.get(id)! }), subscribe: () => () => undefined }; }) as typeof server.registerSettings;
@@ -134,17 +135,26 @@ test("a change keeps every saved field it doesn't name, in every settings tool",
   const over = async () => (await call("follow.agent-settings", {})).roles.find((r: Args) => r.role === "overseer");
   await set("set_agent_setting", { role: "overseer", entry: null });
   await set("set_agent_setting", { role: "overseer", entry: { model: "m-1", thinking: "high", mode: "plan" } });
-  assert.deepEqual(await plan("set_agent_setting", { role: "overseer", entry: { model: "m-2" } }), [{ at: "overseer.model", before: "m-1", after: "m-2" }]);
-  assert.deepEqual(await plan("set_agent_setting", { role: "overseer", entry: { model: null } }), [{ at: "overseer.model", before: "m-1", after: null }], "null: that field's default");
+  assert.deepEqual(await plan("set_agent_setting", { role: "overseer", entry: { model: "m-2" } }), [{ at: "overseer.model", before: "m-1", after: "m-2" }, { at: "overseer.thinking", before: "high", after: null }], "an effort is one model's: another may not have it, and then the agent doesn't start");
+  assert.deepEqual(await plan("set_agent_setting", { role: "overseer", entry: { model: "m-2", thinking: "low" } }), [{ at: "overseer.model", before: "m-1", after: "m-2" }, { at: "overseer.thinking", before: "high", after: "low" }], "unless the call names it");
+  assert.deepEqual(await plan("set_agent_setting", { role: "overseer", entry: { model: "m-1" } }), [], "the model it has keeps its effort");
+  assert.deepEqual(await plan("set_agent_setting", { role: "overseer", entry: { model: null } }), [{ at: "overseer.model", before: "m-1", after: null }, { at: "overseer.thinking", before: "high", after: null }], "null: that field's default");
   assert.deepEqual(await plan("set_agent_setting", { role: "overseer", entry: { provider: "codex", mode: "auto" } }), [{ at: "overseer.provider", before: "claude", after: "codex" }, { at: "overseer.model", before: "m-1", after: null }, { at: "overseer.thinking", before: "high", after: null }, { at: "overseer.mode", before: "plan", after: "auto" }], "another provider has models and modes of its own");
-  await assert.rejects(act("set_agent_setting", { role: "overseer", entry: { provider: "codex" } }), /Name the mode for codex too: the overseer agent runs in "plan" now/);
+  await assert.rejects(act("set_agent_setting", { role: "overseer", entry: { provider: "codex" } }), /Name the mode for codex too: the overseer agent is set to "plan" now/);
   const gone = [{ at: "overseer.model", before: "m-1", after: null }, { at: "overseer.thinking", before: "high", after: null }, { at: "overseer.mode", before: "plan", after: "bypassPermissions" }];
   assert.deepEqual(await plan("set_agent_setting", { role: "overseer", entry: null }), gone, "null: the whole role");
   assert.deepEqual(await plan("set_agent_setting", { landed_closes: null, agent_messages_per_hour: null }), [{ at: "agent_messages_per_hour", before: 34, after: 12 }, { at: "landed_closes.settle_hours", before: 8, after: 6 }]);
   await set("set_agent_setting", { role: "overseer", entry: null });
   assert.equal((await over()).isDefault, true);
+  assert.deepEqual(await plan("set_dispatch_actions", { change: { op: "upsert", action: { ...ACTION, agent: { model: "m-4" } } } }), [{ at: "tidy.agent.model", before: "m-3", after: "m-4" }, { at: "tidy.agent.thinking", before: "low", after: null }]);
   assert.deepEqual(await plan("set_dispatch_actions", { change: { op: "upsert", action: { ...ACTION, agent: null } } }), [{ at: "tidy.agent", before: { provider: "claude", model: "m-3", thinking: "low", mode: "acceptEdits" }, after: null }]);
   await assert.rejects(act("set_dispatch_actions", { change: { op: "upsert", action: { ...ACTION, agent: { provider: "codex" } } } }), /Name the mode for codex too/);
+
+  // An effort one model has and the next one doesn't: saved together, Claude refuses to start.
+  await set("set_agent_setting", { role: "overseer", entry: { model: "claude-haiku-5-5", thinking: "off" } });
+  assert.deepEqual(await plan("set_agent_setting", { role: "overseer", entry: { model: "claude-opus-5-6" } }), [{ at: "overseer.model", before: "claude-haiku-5-5", after: "claude-opus-5-6" }, { at: "overseer.thinking", before: "off", after: null }]);
+  await set("set_agent_setting", { role: "overseer", entry: { model: "claude-opus-5-6" } });
+  assert.deepEqual([(await over()).model, (await over()).thinking], ["claude-opus-5-6", null]);
 
   // A link pasted is the plan from then on, and the dry run says so.
   assert.deepEqual((await act("set_brief_plan", { link: LINK }) as { change: Args }).change, { link: LINK, mode: "link" });
@@ -170,6 +180,25 @@ test("a change keeps every saved field it doesn't name, in every settings tool",
   // The sidebar goes along with Home until its order is set apart.
   await set("set_display", { values: { home_sort: "name", sidebar_sort: "name" } }); await set("set_display", { values: { home_sort: "recent" } });
   assert.equal(docs.get(displayPreferences.id)!.values.sidebar_sort, "recent");
+
+  // A computer without Claude, and nobody picked a provider: the role runs on Codex, and a mode named alone holds it back there.
+  await set("set_agent_setting", { role: "overseer", entry: null });
+  providers = [{ provider: "codex", status: "ready", label: "Codex", models: [{ id: "c-1", label: "C 1", isDefault: true }] }];
+  await call("follow.agent-settings", { catalog: true, fresh: true });
+  assert.deepEqual([(await over()).provider, (await over()).mode], ["codex", "full-access"]);
+  assert.deepEqual(await plan("set_agent_setting", { role: "overseer", entry: { mode: "read-only" } }), [{ at: "overseer.mode", before: "full-access", after: "read-only" }]);
+  const ran = await over();
+  await set("set_agent_setting", { role: "overseer", entry: { mode: "read-only" } });
+  assert.deepEqual(changedValues(ran, await over()).filter(c => !/isDefault|summary/.test(c.at)), [{ at: "mode", before: "full-access", after: "read-only" }], "it runs as the reply said");
+  await set("set_agent_setting", { role: "overseer", entry: null });
+  assert.deepEqual(await plan("set_agent_setting", { role: "overseer", entry: { provider: "codex", model: "c-2" } }), [{ at: "overseer.model", before: null, after: "c-2" }]);
+  await set("set_agent_setting", { role: "overseer", entry: { provider: "codex", model: "c-2" } });
+  assert.deepEqual([(await over()).model, (await over()).mode], ["c-2", "full-access"]);
+  await set("set_agent_setting", { role: "about", entry: null }); await set("set_agent_setting", { role: "about", entry: { dailyCap: 7 } });
+  assert.equal(JSON.parse(await readFile(join(host.directory, "agents.json"), "utf8")).roles.about.provider, undefined, "a limit picks no provider");
+  // Under "same as the main agent" the reply can't show the provider, so the call has to name it.
+  await set("set_agent_setting", { role: "recovery", entry: null });
+  await assert.rejects(set("set_agent_setting", { role: "recovery", entry: { same: false, mode: "read-only" } }), /Name the provider too: claude isn't on this computer, so the recovery agent would run on codex/);
 });
 
 // ---------- nothing is left out ----------
