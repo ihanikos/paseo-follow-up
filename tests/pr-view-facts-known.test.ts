@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { approvalsLeft, detailQuery, detailsQuery, parsePrNode, stackRules } from "../server/pr-inbox";
 import { linkbacksOf } from "../server/pr-text-links";
 import { emptyLinkedFile, prIssueLinks, type LinkedFile, type LinkedItem } from "../shared/linked";
-import { reviewWords, type InboxPr } from "../shared/pr-inbox";
+import { landed, reviewWords, type InboxPr } from "../shared/pr-inbox";
 import { pr } from "./support/inbox-pr";
 
 // Invented data only: people, repositories, keys, numbers and titles are made up.
@@ -34,8 +34,8 @@ test("with no number from the forge the line stays as it is", () => {
   assert.equal(said([KAI]), "Needs your review");
 });
 
-const node = (o: { rule?: number; owners?: boolean; rulesets?: number[]; reviews?: [string, boolean][]; decision?: string }) => ({
-  reviewDecision: o.decision ?? "REVIEW_REQUIRED",
+const node = (o: { rule?: number; owners?: boolean; rulesets?: number[]; reviews?: [string, boolean][]; decision?: string | null }) => ({
+  reviewDecision: o.decision === undefined ? "REVIEW_REQUIRED" : o.decision,
   baseRef: { refUpdateRule: o.rule === undefined ? null : { requiredApprovingReviewCount: o.rule, requiresCodeOwnerReviews: !!o.owners }, rules: { nodes: [{ parameters: null }, { parameters: {} }, ...(o.rulesets ?? []).map(n => ({ parameters: { requiredApprovingReviewCount: n, requireCodeOwnerReview: false } }))] } },
   latestReviews: { nodes: (o.reviews ?? []).map(([state, authorCanPushToRepository]) => ({ state, authorCanPushToRepository })) },
 });
@@ -55,9 +55,10 @@ test("no number is made up", () => {
   assert.equal(approvalsLeft(node({ rule: 2, decision: "APPROVED" })), null);
 });
 
-// A PR as the list reads it: `on` is the open PR whose branch it is based on, which GitHub names.
+// A PR as the list reads it: `on` is the open PR whose branch it is based on, which GitHub names. That branch has no rule
+// of its own, and GitHub then sends no decision at all (null, read from real stacked PRs 2026-12-28), never REVIEW_REQUIRED.
 const inList = (number: number, base: string, o: Parameters<typeof node>[0] & { on?: number; repo?: string; trunk?: string; state?: string } = {}) => {
-  const n = node(o);
+  const n = node(o.on && o.rule === undefined && o.decision === undefined ? { ...o, decision: null } : o);
   return { ...n, number, state: o.state ?? "OPEN", title: "Water the ferns", baseRefName: base, headRefName: `part-${number}`,
     repository: { nameWithOwner: o.repo ?? "acme/garden", viewerPermission: "WRITE", defaultBranchRef: { name: o.trunk ?? "main" } },
     reviewRequests: { nodes: [KAI, DANA].map(({ login, name }) => ({ requestedReviewer: { __typename: "User", login, name } })) },
@@ -68,7 +69,7 @@ const needsOf = (nodes: ReturnType<typeof inList>[]) => { const rule = stackRule
 test("a stacked PR takes the number of the branch its stack lands on", () => {
   const stack = [inList(51, "main", { rule: 1 }), inList(52, "part-51", { on: 51 }), inList(53, "part-52", { on: 52 })];
   assert.deepEqual(needsOf(stack), { 51: { left: 1 }, 52: { left: 1 }, 53: { left: 1 } });
-  assert.equal(reviewWords(parsePrNode(stack[2]!, ME, new Set(), null, stackRules(stack))!, ME), "1 approval needed: you or Dana");
+  assert.deepEqual(lineOf(stack, 53), ["required", "1 approval needed: you or Dana"]);
   assert.deepEqual(needsOf([inList(60, "main", { rulesets: [2], decision: "APPROVED" }), inList(52, "part-51", { on: 51, reviews: [["APPROVED", true]] })])[52], { left: 1 }, "from any PR into the default branch when the one below isn't read, less its own approvals");
   assert.deepEqual(needsOf([inList(51, "main", { rule: 1, owners: true }), inList(52, "part-51", { on: 51 })])[52], { left: 1, owners: true });
   assert.deepEqual(needsOf([inList(51, "main", { rule: 2 }), inList(52, "part-51", { on: 51, rule: 1 })])[52], { left: 1 }, "a rule of its own base wins");
@@ -79,6 +80,36 @@ test("a stacked PR's number is never another branch's or another repository's", 
   assert.equal(needsOf([inList(60, "main", { rule: 1, repo: "acme/shed" }), inList(52, "part-51", { on: 51 })])[52], null);
   assert.equal(needsOf([inList(60, "main", { rule: 1 }), inList(52, "dev")])[52], null, "a branch of its own, not a stack");
   assert.equal(needsOf([inList(61, "part-62", { on: 62 }), inList(62, "part-61", { on: 61 })])[61], null, "two PRs on each other end");
+});
+
+/** The rows as every reader gets them: parsed, then given what their stack needs. */
+const rowsOf = (nodes: ReturnType<typeof inList>[]) => { const rule = stackRules(nodes); return landed(nodes.map(n => parsePrNode(n, ME, new Set(), null, rule)!), ME); };
+const lineOf = (nodes: ReturnType<typeof inList>[], number: number) => { const p = rowsOf(nodes).find(x => x.number === number)!; return [p.decision, reviewWords(p, ME)]; };
+
+test("a stacked PR GitHub gives no decision says its stack's count", () => {
+  const base = inList(51, "main", { rule: 1 }), on = (o: object = {}) => inList(52, "part-51", { on: 51, ...o });
+  assert.deepEqual(lineOf([base, on()], 52), ["required", "1 approval needed: you or Dana"]);
+  assert.deepEqual(lineOf([inList(51, "main", { rule: 1, decision: "APPROVED", reviews: [["APPROVED", true]] }), on()], 52), ["required", "1 approval needed: you or Dana"], "the approval of the one below isn't its own");
+  assert.deepEqual(lineOf([inList(51, "main", { rule: 1, decision: "CHANGES_REQUESTED" }), on()], 52), ["required", "1 approval needed: you or Dana"], "whatever the one below waits for");
+  assert.deepEqual(lineOf([inList(60, "main", { rule: 1 }), on()], 52), ["required", "1 approval needed: you or Dana"], "the one below isn't read, another PR into main is");
+});
+
+test("one approval of two is not approved", () => {
+  const by = { author: { __typename: "User", login: "omar-v", name: "Omar Vale" }, submittedAt: "2026-12-01T10:00:00Z" };
+  const stack = (asks: number) => { const n = inList(52, "part-51", { on: 51, reviews: [["APPROVED", true]] }); Object.assign(n.latestReviews.nodes[0]!, by); return [inList(51, "main", { rule: asks }), n]; };
+  assert.deepEqual(lineOf(stack(2), 52), ["required", "1 approval needed: you or Dana"]);
+  assert.deepEqual(lineOf(stack(1), 52), ["approved", "Approved by Omar"]);
+});
+
+test("GitHub's own answer stays, and a branch that asks for nothing stays silent", () => {
+  const base = inList(51, "main", { rule: 1 });
+  assert.equal(needsOf([base, inList(52, "part-51", { on: 51, decision: "APPROVED" })])[52], null);
+  assert.equal(needsOf([base, inList(52, "part-51", { on: 51, decision: "CHANGES_REQUESTED" })])[52], null);
+  assert.equal(needsOf([base, inList(52, "part-51", { on: 51, state: "MERGED" })])[52], null, "a merged one needs nothing");
+  assert.equal(needsOf([inList(60, "main", { rule: 1, decision: null })])[60], null, "no decision into a branch with a rule: GitHub asks nobody");
+  // Our own repository's shape: its ruleset asks for a pull request, with no approvals.
+  const free = [inList(51, "main", { rulesets: [0], decision: null }), inList(52, "part-51", { on: 51 })];
+  assert.deepEqual([needsOf(free), rowsOf(free).map(p => p.decision)], [{ 51: null, 52: null }, ["none", "none"]]);
 });
 
 test("the number and Linear's comment ride the reads the page already makes", () => {

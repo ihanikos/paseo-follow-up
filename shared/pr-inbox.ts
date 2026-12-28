@@ -420,7 +420,8 @@ export const stackLabel = (prs: readonly InboxPr[]): string => prs.find(p => p.s
 /**
  * GitHub gives no review decision to a PR based on another PR's branch, only to the one into the protected branch. So a
  * stacked PR takes the requirement of the branch its stack lands on (invariant 326): the stack's PR there needs or got an
- * approval, so this one needs one too until somebody approved it. That PR not read, or asked for changes: unknown,
+ * approval, so this one needs one too until somebody approved it. A count that branch's rule still lacks (`needs`) says
+ * so by itself. Else that PR not read, or asked for changes: unknown,
  * which no reader may show as "No review needed" or "Ready". Every reader gets its rows through here (`buildInbox`).
  */
 export function landed(prs: readonly InboxPr[], logins: readonly string[]): InboxPr[] {
@@ -433,7 +434,7 @@ export function landed(prs: readonly InboxPr[], logins: readonly string[]): Inbo
     // The developer's own approval counts until they are asked again after a push (invariant 399).
     const mine = p.yourReview?.state === "approved" && (!p.requested || p.yourReview.at >= p.pushedAt);
     const approved = (mine || othersApproved(p, logins).length > 0) && !p.reviewers.some(r => r.state === "changes");
-    const decision = landedReview(!root || root.basePr || root.decision === "unknown" ? null : root.decision, approved);
+    const decision = p.needs ? "required" : landedReview(!root || root.basePr || root.decision === "unknown" ? null : root.decision, approved);
     if (decision === "none") return p;
     if (decision !== "required") return { ...p, decision };
     // GitHub calls it clean, for the merge into the branch below. It reads as a PR into the stack's branch does: blocked by its review.

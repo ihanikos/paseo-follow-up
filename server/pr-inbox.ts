@@ -103,9 +103,9 @@ function approvalRule(n: Node): ApprovalRule | null {
   const asked = Math.max(0, ...all.map(r => Number(r.count) || 0));
   return asked ? { asked, owners: all.some(r => r.owners) } : null;
 }
-/** The approvals a PR that needs review still lacks (InboxPr `needs`), or null when GitHub doesn't tell or counts them another way. `trunk`: its stack's rule (stackRules), for a base with none of its own. */
+/** The approvals a PR that needs review still lacks (InboxPr `needs`), or null when GitHub doesn't tell or counts them another way. `trunk`: its stack's rule (stackRules), for a base with none of its own, where GitHub sends no decision at all (null). */
 export function approvalsLeft(n: Node, trunk: ApprovalRule | null = null): NonNullable<InboxPr["needs"]> | null {
-  const rule = n.reviewDecision === "REVIEW_REQUIRED" ? approvalRule(n) ?? trunk : null; if (!rule) return null;
+  const rule = n.reviewDecision === "REVIEW_REQUIRED" ? approvalRule(n) ?? trunk : n.reviewDecision ? null : trunk; if (!rule) return null;
   // Only someone who can write to the repository counts towards it.
   const given = (n.latestReviews?.nodes ?? []).filter((r: Node) => r?.state === "APPROVED" && r.authorCanPushToRepository !== false).length;
   return rule.asked > given ? { left: rule.asked - given, ...(rule.owners ? { owners: true } : {}) } : null;
@@ -123,7 +123,7 @@ export function stackRules(nodes: readonly Node[]): (n: Node) => ApprovalRule | 
     if (n?.state === "OPEN") byHead.set(at(n, n.headRefName), n);
   }
   return n => {
-    if (baseOpenPr(n) === null) return null;
+    if (n.state !== "OPEN" || baseOpenPr(n) === null) return null;
     const seen = new Set<Node>(); let low = n;
     for (let below: Node | undefined; baseOpenPr(low) !== null && (below = byHead.get(at(low, low.baseRefName))) && !seen.has(below); low = below) seen.add(below);
     return rules.get(at(low, baseOpenPr(low) === null ? low.baseRefName : low.repository.defaultBranchRef.name)) ?? null;
