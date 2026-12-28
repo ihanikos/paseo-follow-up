@@ -17,7 +17,7 @@ for (const [channel, text] of [["telegram", botText], ["slack", slackText]] as c
   const sent: { words: string; key: string; buttons: { text: string; data: string }[] }[] = [], edits: { id: string; words: string }[] = [];
   const directory = fileTempDir("came-back-");
   // The line's own path sends one message per key.
-  const open = () => new ChannelDecisions<string>({ directory, channel, text, bot: async () => "bot", cards: async () => [], name: async () => "Assistant", edit: async (_chat, id, words) => { edits.push({ id, words }); },
+  const open = () => new ChannelDecisions<string>({ shown: async (words: string) => words, directory, channel, text, bot: async () => "bot", cards: async () => [], name: async () => "Assistant", edit: async (_chat, id, words) => { edits.push({ id, words }); },
     send: async (_route, words, key, _by, buttons) => { const at = sent.findIndex(s => s.key === key); return `m${at >= 0 ? at + 1 : sent.push({ words, key, buttons: buttons.flat() })}`; },
     answer: async (_w, id, choice, words, shown) => { await f.press(id, choice, words, undefined, [], shown); } });
   let line = open();
