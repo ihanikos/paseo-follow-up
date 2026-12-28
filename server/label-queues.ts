@@ -212,6 +212,12 @@ export class LabelQueues {
     this.inflight.set(key, work);
     return work;
   }
+  /** The labels that merge there, or say they may, read now unless the answer is current; null when it was never read and can't be now. */
+  async mergeLabels(repo: string): Promise<{ merge: string[]; fast: string[]; /** An app merges there, and which label it reads is a guess. */ unsure: boolean } | null> {
+    if (forgeOf(repo) !== "github") return { merge: [], fast: [], unsure: false };
+    const queue = await this.detect(repo);
+    return this.asked(repo) ? { merge: [...queue?.label ? [queue.label] : [], ...this.likely(repo)], fast: [...queue?.fast ? [queue.fast] : [], ...this.others(repo)?.fast ?? []], unsure: queue?.kind === "other" } : null;
+  }
   private async read(repo: string, key: string): Promise<RepoQueue | null> {
     const [owner, name] = repo.split("/");
     try {

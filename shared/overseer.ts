@@ -543,6 +543,9 @@ function answeredDecisions(text: string, plans = false): AnsweredDecision[] | nu
 
 /** "Something else" in the developer's own words, or null for any other pick. */
 const otherWords = (d: AnsweredDecision) => d.choice === OTHER_LABEL ? d.words ?? d.label?.replace(/^"|"$/g, "") ?? null : null;
+/** What the developer picked or typed on each question of one answer; `typed`: the words they wrote instead of a pick. Null: no answer of theirs. */
+export const answersOf = (text: string): { id: string; question: string; typed: string | null; picked: string }[] | null =>
+  answeredDecisions(text, true)?.map(d => ({ id: d.id, question: d.question, typed: otherWords(d), picked: [d.label, d.words].filter(Boolean).join(". ") })) ?? null;
 /** The issues an option starts, [] for work without one, or null when it starts nothing. Issues on its label win over the question's, and "not ACME-12" there takes it out (a-press-is-remembered). */
 const optionKeys = (label: string | null, asks: string, teams?: Teams): string[] | null => {
   if (!startsWork(label, asks, teams)) return null;
