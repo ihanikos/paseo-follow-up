@@ -16,12 +16,12 @@ const { draftKey, editing, editKey, putAway } = await import("../client/open-wor
 const KEY = "acme/app#4417", CODE = ["function cap() {", "return 40;", "done();", "}"], C = "c1@kiln", BOX = `pr-review:${KEY}:line-box`;
 type Open = { line: { line: number; from?: number }; id?: string; own?: true } | null;
 /** The PR's page with one comment waiting on line 2, as `body` says it. */
-async function page(t: TestContext, body: string) {
+async function page(t: TestContext, body: string, compact = false) {
   forgetKept(); host.rpc.reply = (name, input) => { if (name === "follow.pr-review") return review(body); if (name === "follow.pr-line-now") return p.where(input.now); assert.equal(name, "follow.pr-patch"); p.reads++; return { path: input.path, head: s.headSha, patch: `@@ -0,0 +1,4 @@\n${CODE.map(x => `+${x}`).join("\n")}` }; };
   const client = testQueryClient({ defaultOptions: { queries: { retry: false } } }); let s: { key: string; headSha: string; repo: string; base?: string } = { key: KEY, headSha: "sha1", repo: "acme/app" }; const files = new Set(["a.ts"]), wrote: Omit<ReviewAct, "key">[] = [];
   const review = (b: string) => ({ key: KEY, summary: "", head: "", onGithub: 0, onCode: true, host: "kiln", comments: [{ id: C, body: b, at: 1, by: "developer", line: place ?? { path: "a.ts", side: "new", line: 2, code: ["return 40;"], head: "sha1" } }] });
   let place: object | null = null, now = review(body), lines!: ReturnType<typeof useLineNotes>, r!: Rendered;
-  const Probe = ({ v }: { v: object }) => { lines = useLineNotes({ ctx: { theme, compact: false } as never, s: s as never, review: v as never, act: (async (a: never) => { wrote.push(a); await p.slow; }) as never, files, open: true }); return createElement("View", null, ...lines.threads.map(x => createElement("View", { key: x.id }, lines.draw(x)))); };
+  const Probe = ({ v }: { v: object }) => { lines = useLineNotes({ ctx: { theme, compact } as never, s: s as never, review: v as never, act: (async (a: never) => { wrote.push(a); await p.slow; }) as never, files, open: true }); return createElement("View", null, ...lines.threads.map(x => createElement("View", { key: x.id }, lines.draw(x))), compact ? lines.rest : null); };
   const tree = () => createElement(QueryClientProvider, { client }, createElement(Probe, { v: now }));
   const rest = async () => { for (let i = 0; i < 8; i++) await act(async () => { await new Promise(done => setImmediate(done)); }); };
   await act(async () => { r = create(tree(), { createNodeMock: () => null } as never); }); await rest(); t.after(() => act(() => r.unmount()));
@@ -32,6 +32,7 @@ async function page(t: TestContext, body: string) {
     /** Pushed to: the page is on that commit now. */ push: async (headSha: string) => { s = { ...s, headSha }; await act(async () => { r.update(tree()); }); await rest(); },
     /** The comment stands there by now. */ put: async (line: object) => { place = line; now = review(body); await act(async () => { r.update(tree()); }); await rest(); }, box: () => readKept<Open>(BOX, null), type: async (v: string, at = 0) => { await act(async () => { fields()[at]!.props.onChangeText(v); }); await rest(); },
     /** The lines picked in the code while the box is open. */ pick: async (from: number, line: number) => { await act(async () => { (lines.press as unknown as { open(p: object, m: boolean): void }).open({ path: "a.ts", side: "new", line, ...(from < line ? { from } : {}), code: CODE.slice(from - 1, line) }, true); }); await rest(); },
+    /** The code pressed, no box open yet. */ write: async (line: number) => { await act(async () => { (lines.press as unknown as { open(p: object): void }).open({ path: "a.ts", side: "new", line, code: CODE.slice(line - 1, line) }); }); await rest(); },
     close: async () => { await act(async () => { lines.press!.close(); }); await rest(); },
     /** The comment as it is by now, changed on another computer. */ says: async (b: string) => { now = review(b); await act(async () => { r.update(tree()); }); await rest(); } };
   return p;
@@ -96,4 +97,16 @@ test("a reply is slow to go, the page is closed and opened again: once it is the
   const press = (r: Rendered) => act(async () => { r.root.findAll(x => x.type === "Pressable" && x.findAll(y => y.type === "Text" && y.children.includes("Reply")).length > 0).at(-1)!.props.onPress({ stopPropagation() {} }); }), field = (r: Rendered) => r.root.findAll(n => n.type === "TextInput")[0];
   let r = await show(); await press(r); await act(async () => { field(r)!.props.onChangeText("Yes, per client."); }); await press(r); assert.equal(sent, 1); await act(() => r.unmount());
   r = await show(); assert.equal(field(r)?.props.value, "Yes, per client.", "nobody has it yet"); go.open(); for (let i = 0; i < 8; i++) await act(async () => { await new Promise(done => setImmediate(done)); }); assert.ok(!field(r), "its box is closed"); await act(() => r.unmount());
+});
+test("an Add is on its way: a press on other code, more lines or a push doesn't move its box, so what is typed next goes once", async t => {
+  const p = await page(t, "Never mind."), add = gate(); await p.write(4); await p.type("Why here?"); p.slow = add.wait; await p.press("Add"); await p.pick(1, 1); assert.equal(p.box()?.line.line, 4);
+  p.where = now => ({ first: now === "sha2" ? 1 : null }); await p.push("sha2"); assert.equal(p.box()?.line.line, 4); add.open(); await p.rest();
+  assert.equal(p.box(), null); assert.deepEqual(putAway(KEY, null), []); assert.deepEqual(p.wrote.filter(w => w.op === "add").map(w => [w.line!.line, w.head]), [[4, "sha1"]]);
+  const b = await page(t, "Never mind."), no = gate(); await b.write(4); await b.type("Why here?"); b.slow = no.wait.then(() => { throw new Error("away"); }); await b.press("Add"); await b.pick(1, 1); no.open(); await b.rest(); await b.pick(1, 1);
+  assert.equal(b.box()?.line.line, 1, "refused: it can be moved again"); assert.equal(b.fields()[0]!.props.value, "Why here?");
+});
+test("on a phone the lines can't be made more or fewer while the Add is on its way", async t => {
+  const p = await page(t, "Never mind.", true), add = gate(); await p.push("sha2"); // its diff is read by now
+  await p.write(2); await p.type("Why here?"); await p.press("One line more"); assert.deepEqual([p.box()?.line.from, p.box()?.line.line], [2, 3]);
+  p.slow = add.wait; await p.press("Add"); await p.press("One line more"); assert.equal(p.box()?.line.line, 3); add.open(); await p.rest(); assert.equal(p.box(), null); assert.deepEqual(putAway(KEY, null), []);
 });
