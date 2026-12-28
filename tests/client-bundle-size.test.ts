@@ -44,9 +44,10 @@ import { tempDir } from "./support/store-temp-dir";
  * 2,675,367 / 859,628, gzip set to 859,700; and with a verdict that says why it is off, in its place (fix/session-says-why, 537 gzip), all four
  * 2,676,381 / 860,163, gzip set to 860,200; and with the icons that open a pull request's own page (#1515, 499 gzip), all five
  * 2,677,287 / 860,658, gzip set to 860,700; and with who approved a pull request while a review session is open (132 gzip), all six
- * 2,677,814 / 860,790, gzip set to 860,800, raw by the same factor.
+ * 2,677,814 / 860,790, gzip set to 860,800; and with comments as resolved of all, a session list as wide as it is dragged and a short Close
+ * (355 gzip), all seven 2,678,937 / 861,145, gzip set to 861,200, raw by the same factor.
  */
-export const CLIENT_BUDGET = { raw: 2_693_500, gzip: 860_800 };
+export const CLIENT_BUDGET = { raw: 2_694_800, gzip: 861_200 };
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const shipped: string = await buildClientEntry();
