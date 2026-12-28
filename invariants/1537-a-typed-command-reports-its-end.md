@@ -2,7 +2,7 @@
    terminal creates starts the developer's own shell (bash or zsh, `$SHELL`) through a small start script
    (`server/terminal-shell.ts`), prepared by `follow.terminal-run` on the workspace's own host. The developer still
    presses Enter. When the ask's command ends, the worker (`server/terminal-runs.ts`) hears its exit code and how long
-   it took, never its output (a Run's is invariant 1599):
+   it took, never its output (a Run's is invariant 1553):
    - **It worked (0):** the ask is settled exactly as Done does, and the agent hears that it ran, worked and how long
      it took.
    - **It failed:** the ask stays open, its card says "Failed, exit code 2. The agent knows.", and the agent gets one

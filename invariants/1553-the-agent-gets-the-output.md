@@ -1,4 +1,4 @@
-1599. **The agent gets the output, a sign-in's never** (`the-agent-gets-the-output`). The card's Run has a switch, "Share
+1553. **The agent gets the output, a sign-in's never** (`the-agent-gets-the-output`). The card's Run has a switch, "Share
    the output with the agent", on until the developer switches it off for that command. When a shared Run ends, the
    worker reads its terminal once (`TerminalRuns.output`), cuts out that command's lines (`shared/terminal-output.ts`)
    and saves them in one private file (`server/terminal-output.ts`, `terminal-output/<workspace>/`, mode 0600).
