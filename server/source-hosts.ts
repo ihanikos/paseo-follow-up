@@ -15,7 +15,6 @@ import { claudeEndpoint } from "./job-models";
 import { JsonFileStore } from "./json-file-store";
 import { cacheAge } from "../shared/cache-age";
 import { STEP_AFTER_READ, type UsageTrigger } from "../shared/usage-record";
-import { englishText } from "../shared/i18n";
 
 /**
  * The agent reader (sources-need-no-proxy, docs/morning-brief.md#sources): Follow-up's outside reads on a host
@@ -64,9 +63,9 @@ export const VIEW_LIST_MS = 10_000;
 /** A Claude Code that says it can't make a read itself is asked again after this: it may have been updated. */
 export const CLAUDE_AGAIN_MS = 24 * 60 * 60_000;
 /** A server only an older Pi lists: that Pi can't make a read without a model. */
-export const piTooOld = (): string => englishText().settings.sourceHosts.piTooOld;
+export const piTooOld = (): string => "Found in Pi. Update Pi to 1.0.4 or later so Follow-up can read it.";
 /** Two servers of one CLI whose names read alike there: neither can be read. */
-const sameName = (s: FoundServer, other: string): string => englishText().settings.sourceHosts.sameName.replaceAll("{{name}}", s.name).replaceAll("{{other}}", other).replaceAll("{{app}}", s.host === "pi" ? "Pi" : "Claude Code");
+const sameName = (s: FoundServer, other: string): string => `${s.host === "pi" ? "Pi" : "Claude Code"} can't tell "${s.name}" from "${other}", so Follow-up reads neither. Rename one of them there.`;
 /** The harnesses (Paseo provider ids) whose MCP servers the reader can list. */
 export const HARNESSES = ["claude", "codex", "pi"] as const;
 

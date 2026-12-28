@@ -472,13 +472,15 @@ export function ReviewButton({ ctx, pr, approve, dock = false, open, setOpen, bu
   </View>;
 }
 
+/** Words of a review's box the worker doesn't have yet, and those they were typed over: kept until they are saved, also when nobody answers or the app closes. A review session shows them and takes them along. */
+export type KeptSummary = { words: string; seen: string[] };
+export const summaryKey = (k: string) => `pr-review:${k}:summary`;
 /** The review box: each pending comment (a click goes to it), the Summary, the three verdicts, Submit, Discard review. */
 export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; pr: ReviewTarget; review: ReviewView | undefined; act: ReturnType<typeof useReview>["act"]; start: ReviewEvent; onClose: () => void }) {
   const { theme, compact } = ctx; const c = theme.colors; const tr = useText(); const t = text(c, compact);
   const [event, setEvent] = useState<ReviewEvent>(start);
-  const there = review?.summary ?? "", at = `pr-review:${pr.key}:summary`;
-  /** Words the worker doesn't have yet, and those they were typed over: kept until they are saved, also when nobody answers or the app closes. */
-  const [mine, setMine] = useKept<{ words: string; seen: string[] } | null>(at, null), summary = mine?.words ?? there, setSummary = (words: string) => setMine({ words, seen: mine?.seen ?? [there] });
+  const there = review?.summary ?? "", at = summaryKey(pr.key);
+  const [mine, setMine] = useKept<KeptSummary | null>(at, null), summary = mine?.words ?? there, setSummary = (words: string) => setMine({ words, seen: mine?.seen ?? [there] });
   // Written elsewhere since: both are kept, one under the other.
   useEffect(() => {
     if (!mine || !there) return;

@@ -23,7 +23,7 @@ async function device(t: TestContext, m: Real = real()) {
     m, has, wall, fill: (yes: boolean) => { full = yes; }, get page() { return page; },
     /** The words on disk, whichever key they are under. */ kept: () => [...has.values()].join("\n"),
     /** The app opened. `act`: what the worker does with what is sent; `ask`: what it says. */
-    open: async (o: { act?: (a: Act) => unknown; ask?: (k: string) => unknown; prs?: Parameters<typeof open>[1] extends { prs?: infer P } | undefined ? P : never } = {}) => {
+    open: async (o: { act?: (a: Act) => unknown; ask?: (k: string, of?: { id: string; body: string }) => unknown; wideApp?: boolean; prs?: Parameters<typeof open>[1] extends { prs?: infer P } | undefined ? P : never } = {}) => {
       const load = (await import(`../client/review-session?load=${++loads}`) as typeof import("../client/review-session")).ReviewSessionScreen;
       for (const x of toasts.toastsNow()) toasts.dismissToast(x.id);
       t.mock.method(Date, "now", () => wall.now); page = await open(t, { act: a => m.act(a), ask: k => m.v(k), ...o, load }); return page;
@@ -199,4 +199,59 @@ test("closed right after a verdict, opened and Undo pressed, closed before anybo
   const d = await device(t); let s = await d.open(); await box(s, WORDS); await s.press("Comment"); assert.equal(d.m.has[A]!.state, "held"); await d.close();
   d.wall.now += 1500; s = await d.open({ act: a => a.op === "undo" ? never() : d.m.act(a) }); await d.pass(500); await s.press("Undo"); await d.close();
   d.wall.now += 1500; s = await d.open(); await d.pass(2000); assert.equal(d.m.has[A], undefined, "taken back"); assert.equal(d.m.log.filter(x => x.startsWith("undo")).length, 1); assert.ok(d.m.sum[A] === WORDS || d.kept().includes(WORDS));
+});
+
+// ---------- a Summary typed on the PR's own page (`a-kept-summary-opens-its-box`) ----------
+
+const PAGE = `pr-review:${A}:summary`;
+/** Typed in the review box of the PR's own page, which writes it down like this at each letter; then the system ends the app. */
+const leftOnPage = async (d: Awaited<ReturnType<typeof device>>, words: string, seen = [""]) => { await d.open(); writeKept(PAGE, { words, seen }, null); await d.close(); };
+for (const wideApp of [false, true]) {
+  const where = wideApp ? "on a computer" : "on a phone";
+  test(`a-kept-summary-opens-its-box: written on the PR's page, the app killed; the session opened ${where} shows it by itself, and it goes with Approve`, async t => {
+    const d = await device(t); await leftOnPage(d, WORDS); const before = JSON.stringify([...d.has]);
+    const s = await d.open({ wideApp }); await d.pass(2000);
+    assert.equal(s.field(), WORDS, "seen without a press"); assert.equal(s.writes.length, 0, "nothing sent or saved by showing it");
+    assert.equal(d.has.get(`follow-up:written:${PAGE}`), JSON.stringify({ words: WORDS, seen: [""] })); assert.ok(JSON.stringify([...d.has]).startsWith(before.slice(0, -1)), "what was kept is as it was");
+    if (!wideApp) await s.press("Close");
+    await s.press("Approve"); if (!holds(s.writes).length) await s.press("Approve");
+    assert.deepEqual(holds(s.writes).map(a => [a.event, a.summary]), [["approve", WORDS]]); d.m.send(A); await d.pass(10_000);
+    assert.equal(d.kept().includes(WORDS), false, "gone from the device once it went");
+  });
+}
+test("closed without a change it stays as it was, doesn't open again by itself on this visit, and is there on the next", async t => {
+  const d = await device(t); await leftOnPage(d, WORDS); const s = await d.open(); await d.pass(1000); assert.equal(s.field(), WORDS);
+  await s.press("Close"); await d.pass(5000); assert.equal(s.field(), undefined); assert.equal(s.writes.length, 0); assert.ok(d.has.has(`follow-up:written:${PAGE}`));
+  await s.press("Skip"); assert.equal(s.field(), undefined, "another PR has none"); await s.press("Back"); await d.pass(1000); assert.equal(s.field(), WORDS);
+});
+test("typed on there, the words are the session's own: once on screen, once with the worker, none left behind", async t => {
+  const d = await device(t); await leftOnPage(d, WORDS); const s = await d.open(); await d.pass(1000); await s.type(`${WORDS} Add a cap.`); assert.equal(s.field(), `${WORDS} Add a cap.`);
+  await d.pass(2000); assert.equal(d.m.sum[A], `${WORDS} Add a cap.`); assert.equal(s.field(), `${WORDS} Add a cap.`); assert.equal(d.kept().includes(WORDS), false);
+});
+test("a verdict given with it that never arrives keeps the words", async t => {
+  const d = await device(t); await leftOnPage(d, WORDS); let s = await d.open({ act: a => a.op === "hold" ? never() : d.m.act(a) }); await d.pass(1000); await s.press("Comment"); assert.equal(holds(s.writes).length, 1); await d.close();
+  assert.ok(d.kept().includes(WORDS)); d.wall.now += 60_000; s = await d.open(); await d.pass(1000); assert.match(s.texts(), /Not sent/); await s.press("Comment"); assert.equal(s.field(), WORDS);
+});
+test("an empty Summary, or one the worker has, opens nothing", async t => {
+  for (const [words, sum] of [["", ""], ["  \n", ""], ["", WORDS], [WORDS, WORDS]] as const) {
+    const d = await device(t); d.m.sum[A] = sum; await leftOnPage(d, words); const s = await d.open(); await d.pass(2000); assert.equal(s.field(), undefined, JSON.stringify([words, sum])); assert.equal(s.writes.length, 0); await d.close();
+  }
+});
+test("one that was sent, its answer lost, opens nothing; one that never arrived opens, also when nobody can say", async t => {
+  for (const [became, opens] of [["same", false], ["other", true], [undefined, true], ["lost", true]] as const) {
+    const d = await device(t); await leftOnPage(d, WORDS, ["", WORDS]); const of: unknown[] = [];
+    const s = await d.open({ ask: (k, x) => { if (!x) return d.m.v(k); of.push(x); if (became === "lost") throw new Error("The connection was lost."); return { ...d.m.v(k), ...(became ? { became } : {}) }; } }); await d.pass(2000);
+    assert.deepEqual(of, [{ id: "sha41", body: WORDS }]); assert.equal(s.field(), opens ? WORDS : undefined, `${became}`); assert.equal(s.writes.length, 0); await d.close();
+  }
+});
+test("typed over the Summary the worker has it takes its place; with others written since, both show", async t => {
+  for (const [there, shown] of [["The retry loop", WORDS], ["Written elsewhere.", `Written elsewhere.\n\n${WORDS}`]] as const) {
+    const d = await device(t); d.m.sum[A] = there; await leftOnPage(d, WORDS, ["The retry loop"]); const s = await d.open(); await d.pass(1000); assert.equal(s.field(), shown);
+    await s.press("Comment"); assert.deepEqual(holds(s.writes).map(a => a.summary), [shown]); await d.close();
+  }
+});
+test("open with nobody typing: nothing is written", async t => {
+  const d = await device(t); await leftOnPage(d, WORDS); const s = await d.open(); await d.pass(500); const n = JSON.stringify([...d.has]); let sets = 0;
+  const real = (globalThis as unknown as { localStorage: Disk }).localStorage, set = real.setItem; real.setItem = (k, v) => { sets++; set(k, v); }; await d.pass(10_000); await d.pass(10_000);
+  assert.equal(sets, 0); assert.equal(JSON.stringify([...d.has]), n); assert.equal(s.field(), WORDS);
 });

@@ -606,7 +606,7 @@ the cold start's spawns and compares).
 - **Interrupted sends.** A reload mid-send marks the action `uncertain`.
 - **An earlier action still unconfirmed** is re-checked against a fresh read before a new plan (`prepare`): one the
   read shows queued or merged settles and the click goes through; one still in doubt refuses with which and since when
-  ("GitHub hasn't confirmed the merge sent 2m ago…", `prs.queue.pending`), as `pending` / `uncertain`, so the row shows
+  ("GitHub hasn't confirmed the merge sent 2m ago…", `server/pr-actions.ts`), as `pending` / `uncertain`, so the row shows
   Check, never a Retry that could only fail the same way.
 
 ### Merge queues
@@ -1239,7 +1239,10 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   the box says **Not saved yet** meanwhile. What was typed and
   what was sent but not confirmed is in one kept store that a view only reads (invariant 1465.3, `client/review-words.ts`). It is on the device too, so closing
   the app loses none of it (invariant 1465.7, `words-survive-closing`; on a phone `client/kept-device.ts`): opened again the words are in the box, a verdict nobody
-  answered is asked about and never sent again by itself, and one too old for the worker to remember reads **Maybe sent already** with a link to the PR. A read that began before a save is dropped, and while a
+  answered is asked about and never sent again by itself, and one too old for the worker to remember reads **Maybe sent already** with a link to the PR. A Summary typed on the PR's own page that nobody has yet
+  opens the session's box by itself, once a visit, as Comment and without taking the keyboard (`a-kept-summary-opens-its-box`, invariant 1465.7): the words are seen
+  and go with whichever verdict is given. Showing it writes nothing; typing or a verdict takes it over. Over words of its own the session shows both, one under the other. One a
+  press sent without an answer is asked about first, and stays closed only when the worker knows a review with exactly those words went on this commit. A read that began before a save is dropped, and while a
   review is held or on its way nothing is saved, only asked about. A verdict given here is in that store from before it is sent until the worker says what became of it, so every view
   asks about it and none saves its words; one the worker doesn't know is taken back by its id, and the PR is free again
   and says it wasn't sent. All of it goes only to the computer the review is on, also when a later read of the list missed that one; not connected, it

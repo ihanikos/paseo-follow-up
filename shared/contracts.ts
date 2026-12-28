@@ -735,7 +735,7 @@ export const prThreadRpc = defineRpc({ name: "follow.pr-thread", input: lazySche
 // A review written on the description (invariants 384, 385): the PR's unsent comments and summary (`follow.pr-review`,
 // no GitHub read), one change to them (`follow.pr-review-act`: add, edit, remove, summary, discard, submit) and its dry
 // run (`follow.pr-review-plan`, pr_review's before: the exact body GitHub gets and any refusal).
-export const prReviewRpc = defineRpc({ name: "follow.pr-review", input: lazySchema(() => z.object({ key: prKeyInput, /** What became of this comment of the review, and whether its last words were these. */ of: z.object({ id: z.string().min(1).max(64), body: z.string().max(REPLY_MAX) }).optional() })), output: reviewViewSchema });
+export const prReviewRpc = defineRpc({ name: "follow.pr-review", input: lazySchema(() => z.object({ key: prKeyInput, /** What became of this comment of the review, and whether its last words were these. With a commit as `id`: whether a review with these words went on it. */ of: z.object({ id: z.string().min(1).max(64), body: z.string().max(REPLY_MAX) }).optional() })), output: reviewViewSchema });
 export const prReviewPlanRpc = defineRpc({ name: "follow.pr-review-plan", input: reviewActSchema, output: reviewPlanSchema });
 export const prReviewActRpc = defineRpc({ name: "follow.pr-review-act", input: reviewActSchema, output: reviewResultSchema });
 /** Faces (invariant 393): each person's forge picture as a data: URL, or null to keep the initials. */
