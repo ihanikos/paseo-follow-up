@@ -377,10 +377,8 @@ test("an unloaded root agent's timeline is never read: its transcript on disk is
 test("transcripts: Claude and Codex files are found from the agent record, injected text and bad lines skipped", async () => {
   const root = fileTempDir("about-tx-");
   try {
-    const roots = { paseoHome: join(root, "paseo"), claude: join(root, "claude"), codex: join(root, "codex") };
+    const roots = { claude: join(root, "claude"), codex: join(root, "codex") };
     const cwd = join(root, "repo"); await mkdir(cwd);
-    await mkdir(join(roots.paseoHome, "agents", "proj"), { recursive: true });
-    await writeFile(join(roots.paseoHome, "agents", "proj", "agent-c.json"), JSON.stringify({ id: "agent-c", provider: "claude", cwd, createdAt: "2026-11-08T10:00:00Z", persistence: { sessionId: "sess-1" } }));
     const dir = join(roots.claude, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-")); await mkdir(dir, { recursive: true });
     await writeFile(join(dir, "sess-1.jsonl"), [
       JSON.stringify({ type: "user", message: { role: "user", content: "<command-name>/clear</command-name>" } }),
@@ -390,12 +388,11 @@ test("transcripts: Claude and Codex files are found from the agent record, injec
       JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", content: "https://github.com/acme/api/pull/7" }] } }),
       JSON.stringify({ type: "summary", whatever: true }),
     ].join("\n"));
-    const claude = await readTranscript(roots.paseoHome, "agent-c", 30, roots);
+    const claude = await readTranscript({ id: "agent-c", provider: "claude", cwd, persistence: { sessionId: "sess-1" } }, 30, roots);
     assert.deepEqual(claude?.first.map(i => i.text), ["Fix the slow parcel query (ACME-2468)"]);
     assert.deepEqual(claude?.tail.map(i => i.type), ["user_message", "assistant_message", "tool_call", "tool_call"]);
     assert.match(JSON.stringify(claude?.tail), /pull\/7/);
 
-    await writeFile(join(roots.paseoHome, "agents", "proj", "agent-x.json"), JSON.stringify({ id: "agent-x", provider: "codex", cwd, createdAt: "2026-11-08T23:59:00Z", persistence: { nativeHandle: "thread-9" } }));
     const day = join(roots.codex, "sessions", "2026", "11", "09"); await mkdir(day, { recursive: true });
     await writeFile(join(day, "rollout-2026-11-09T00-00-01-thread-9.jsonl"), [
       JSON.stringify({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "# AGENTS.md instructions for /repo" }] } }),
@@ -403,10 +400,10 @@ test("transcripts: Claude and Codex files are found from the agent record, injec
       JSON.stringify({ type: "response_item", payload: { type: "function_call", name: "exec_command", arguments: "{}" } }),
       JSON.stringify({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Merged 3 domains." }] } }),
     ].join("\n"));
-    const codex = await readTranscript(roots.paseoHome, "agent-x", 2, roots);
+    const codex = await readTranscript({ id: "agent-x", provider: "codex", cwd, persistence: { nativeHandle: "thread-9" } }, 2, roots);
     assert.deepEqual(codex?.first.map(i => i.text), ["Merge the Northwind parcel labels"]);
     assert.deepEqual(codex?.tail.map(i => i.type), ["tool_call", "assistant_message"], "the last `limit` items");
-    assert.equal(await readTranscript(roots.paseoHome, "missing", 30, roots), null);
+    assert.equal(await readTranscript(null, 30, roots), null);
     assert.deepEqual(parseLine("garbage"), []);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

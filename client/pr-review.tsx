@@ -479,7 +479,8 @@ export const summaryKey = (k: string) => `pr-review:${k}:summary`;
 export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; pr: ReviewTarget; review: ReviewView | undefined; act: ReturnType<typeof useReview>["act"]; start: ReviewEvent; onClose: () => void }) {
   const { theme, compact } = ctx; const c = theme.colors; const tr = useText(); const t = text(c, compact);
   const [event, setEvent] = useState<ReviewEvent>(start);
-  const there = review?.summary ?? "", at = summaryKey(pr.key);
+  // The newest there is: `review` hears of a save's answer a moment later, and in between the box would be empty.
+  const there = (useQueryClient().getQueryData<ReviewView>(reviewKey(pr.key)) ?? review)?.summary ?? "", at = summaryKey(pr.key);
   const [mine, setMine] = useKept<KeptSummary | null>(at, null), summary = mine?.words ?? there, setSummary = (words: string) => setMine({ words, seen: mine?.seen ?? [there] });
   // Written elsewhere since: both are kept, one under the other.
   useEffect(() => {
