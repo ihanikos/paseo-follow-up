@@ -109,6 +109,23 @@ async function shots({ shoot, call }) {
     await add(`line-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Write exports"); await vis(page.getByRole("button", { name: /^Email a link/ })).hover(); await page.waitForTimeout(400); });
     // The names of the sites a PR opens on, its repository on Graphite: in the session's head, and on its own page.
     for (const own of [false, true]) await add(`links${own ? "-page" : ""}-${size}-${theme}`, vp, theme, page => graphite(async () => { if (own) await page1(page, vp); else await start(page, vp); }));
+    // How many comments are resolved: in the list and the head, then after the head's press; on the page's rows and head, beside its Close.
+    await add(`counts-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); await page.waitForTimeout(700); });
+    await add(`counts-jump-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); await vis(page.getByRole("button", { name: "1 of 6 comments resolved", exact: true })).click(); await page.waitForTimeout(2500); });
+    await add(`counts-page-${size}-${theme}`, vp, theme, async page => { await list(page, vp); await page.goto(`${url()}&param.item=${encodeURIComponent("example/app#6126")}`); await vis(page.getByRole("button", { name: "1 of 6 comments resolved", exact: true })).waitFor({ timeout: 60_000 }); await page.waitForTimeout(1500); });
+    // The list dragged wider beside a big diff: what a frame of the drag takes, and that nothing of it moves once it rests.
+    await add(`wide-${size}-${theme}`, vp, theme, async page => {
+      await start(page, vp); await goTo(page, "Rebuild the search"); await page.waitForTimeout(1500);
+      const h = await vis(page.getByTestId("follow-up-review-split-handle")).boundingBox(), x = h.x + h.width / 2, y = h.y + h.height * 0.6;
+      await page.mouse.move(x, y); await page.mouse.down();
+      await page.evaluate(() => { const t = window.__t = []; let was = performance.now(); const f = n => { t.push(n - was); was = n; if (window.__t === t) requestAnimationFrame(f); }; requestAnimationFrame(f); });
+      for (let i = 1; i <= 60; i++) { await page.mouse.move(x + i * 4, y); await page.waitForTimeout(16); }
+      const took = await page.evaluate(() => { const t = window.__t.slice(1).sort((a, b) => a - b); window.__t = null; return { frames: t.length, middle: Math.round(t[t.length >> 1]), slow: Math.round(t[Math.floor(t.length * 0.95)]), worst: Math.round(t.at(-1)) }; });
+      await page.mouse.up(); await page.waitForTimeout(1200);
+      const w = await page.evaluate(() => Math.round(document.querySelector('[data-testid="follow-up-review-split-side"]').getBoundingClientRect().left));
+      console.log(`[wide] ${size} ${theme} drag frames ${JSON.stringify(took)}, the list is ${w} px`);
+      await page.mouse.move(x + 600, y); await page.waitForTimeout(400);
+    });
     // A conversation: at 2560 it stands beside the description, and the facts at the right edge.
     await add(`talk-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); await page.waitForTimeout(900); });
     await add(`older-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); await vis(page.getByText(/is an older version/)).waitFor({ timeout: 20_000 }); }, { ws: swap("in", '"undoById":true', '"undoXxId":true') });
@@ -225,6 +242,10 @@ async function shots({ shoot, call }) {
     await add(`phone-list-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Approve"); await tap(page, "Skip"); await tap(page, /\d+ of \d+ done$/); });
     await add(`phone-line-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, /\d+ of \d+ done$/); await goTo(page, "Write exports"); await tap(page, /\d+ of \d+ done$/); });
     for (const own of [false, true]) await add(`phone-links${own ? "-page" : ""}-${theme}`, PHONE, theme, page => graphite(async () => { if (own) await page1(page, PHONE); else await start(page, PHONE); }));
+    for (const own of [false, true]) await add(`phone-counts${own ? "-page" : ""}-${theme}`, PHONE, theme, async page => {
+      if (own) { await list(page, PHONE); await page.goto(`${url()}&param.item=${encodeURIComponent("example/app#6126")}`); await vis(page.getByRole("button", { name: "1 of 6 comments resolved", exact: true })).waitFor({ timeout: 60_000 }); await page.waitForTimeout(1500); }
+      else { await start(page, PHONE); await tap(page, /\d+ of \d+ done$/); }
+    });
     // A long name gets shorter, never the size, the age or the links; also in a narrow window.
     for (const [name, vp] of [["phone-long", PHONE], ["long-1152", { width: 1152, height: 760 }]]) await add(`${name}-${theme}`, vp, theme, page => graphite(() => start(page, vp)), { ws: swap("in", '"name":"Dana Lee"', '"name":"Danielle-Alexandra Leeuwenhoek-Vandenberg"') });
     await add(`phone-writing-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Request changes"); await page.keyboard.type(words); });
