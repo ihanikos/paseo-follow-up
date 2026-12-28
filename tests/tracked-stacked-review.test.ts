@@ -22,10 +22,10 @@ const node = (n: number, o: Record<string, unknown> = {}, below?: number) => ({ 
 const review = (login: string, state: string) => ({ state, submittedAt: "2026-03-10T10:00:00Z", commit: { oid: "x" }, author: { __typename: "User", login } });
 const by = (...nodes: unknown[]) => ({ latestReviews: { pageInfo: { hasNextPage: false }, nodes } });
 type Row = Record<string, unknown>;
-const answer = (nodes: Row[]) => JSON.stringify({ data: { repository: { defaultBranchRef: { name: "main", rules: { pageInfo: { hasNextPage: false }, nodes: [] } }, ...Object.fromEntries(nodes.map((n, i) => [`p${i}`, n])) } } });
+const answer = (nodes: Row[], trunk: object = {}) => JSON.stringify({ data: { repository: { defaultBranchRef: { rules: { pageInfo: { hasNextPage: false }, nodes: [] }, ...trunk, name: "main" }, ...Object.fromEntries(nodes.map((n, i) => [`p${i}`, n])) } } });
 const asked = (nodes: Row[]) => nodes.map(n => pr({ key: key(n.number as number), number: n.number as number }));
-async function observed(nodes: Row[]) {
-  const github = new Github(async args => args[1] === "graphql" ? answer(nodes) : "[]");
+async function observed(nodes: Row[], trunk: object = {}) {
+  const github = new Github(async args => args[1] === "graphql" ? answer(nodes, trunk) : "[]");
   const got = await github.observe(asked(nodes));
   return nodes.map(n => { const o = got.get(key(n.number as number))!; assert.equal(o.error, null); return o.snapshot!.stackReview; });
 }
@@ -37,6 +37,28 @@ test("a-pr-sits-in-one-section: a tracked read gives a stacked PR the review its
   assert.deepEqual(await observed([node(4701), node(4702, {}, 4701)]), [undefined, undefined], "a branch that asks for no review");
   assert.deepEqual(await observed([node(4702, {}, 4701)]), ["UNKNOWN"], "the PR below was never read");
   assert.deepEqual(await observed([node(4701, { reviewDecision: "CHANGES_REQUESTED" }), node(4702, {}, 4701)]), [undefined, "UNKNOWN"]);
+});
+
+// GitHub's real shape for a stacked PR: no decision (null) and no rule on its base; the rule is the landing branch's.
+const asks = (n: number) => ({ branchProtectionRule: null, refUpdateRule: null, rules: { pageInfo: { hasNextPage: false }, nodes: [{ type: "DELETION", parameters: null }, { type: "PULL_REQUEST", parameters: { requiredApprovingReviewCount: n, requireCodeOwnerReview: false } }] }, associatedPullRequests: { nodes: [] } });
+const ok = (login: string, o: object = {}) => ({ ...review(login, "APPROVED"), authorCanPushToRepository: true, ...o });
+
+test("a-pr-sits-in-one-section: a stacked PR is approved on Home only with every approval its stack's branch asks for", async () => {
+  const base = (n: number, o: Row = {}) => node(4701, { reviewDecision: "APPROVED", baseRef: asks(n), ...o });
+  const over = async (low: Row, ...nodes: unknown[]) => (await observed([low, node(4702, by(...nodes), 4701)]))[1];
+  assert.equal(await over(base(2), ok("dana-l")), "REVIEW_REQUIRED", "one of two");
+  assert.equal(await over(base(2), ok("dana-l"), ok("rin-q")), "APPROVED");
+  assert.equal(await over(base(1), ok("dana-l")), "APPROVED");
+  assert.equal(await over(base(1), ok("omar-v", { authorCanPushToRepository: false })), "REVIEW_REQUIRED", "an approval from someone who can't write doesn't count, as on the page");
+  assert.equal(await over(base(0, { reviewDecision: null })), undefined, "a branch that asks for none");
+  assert.equal(await over(base(2, { baseRef: { ...asks(0), refUpdateRule: { requiredApprovingReviewCount: 2, requiresCodeOwnerReviews: false } } }), ok("dana-l")), "REVIEW_REQUIRED", "a branch protection rule says it too");
+  assert.deepEqual(await observed([base(2), node(4702, by(ok("dana-l"), ok("rin-q")), 4701), node(4703, by(ok("dana-l")), 4702)]), [undefined, "APPROVED", "REVIEW_REQUIRED"], "up the stack");
+});
+
+test("a-pr-sits-in-one-section: with the PR below unread, the default branch's rule counts, as on the page", async () => {
+  assert.deepEqual(await observed([node(4702, by(ok("dana-l")), 4701)], asks(2)), ["REVIEW_REQUIRED"]);
+  assert.deepEqual(await observed([node(4702, by(ok("dana-l"), ok("rin-q")), 4701)], asks(2)), ["APPROVED"]);
+  assert.deepEqual(await observed([node(4702, {}, 4701)], asks(0)), ["UNKNOWN"]);
 });
 
 test("a-pr-sits-in-one-section: a fork's PR with the parent's branch name never stands in for the parent", async () => {

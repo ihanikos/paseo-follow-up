@@ -23,6 +23,7 @@ import { pushRestricted, type LabelQueues } from "./label-queues";
 import type { QueueNext } from "./queue-next";
 import { withQueueRead, type QueueReads } from "./queue-reads";
 import type { Gitlab } from "./gitlab";
+import { approvalRule, approvalsGiven } from "./pr-approvals";
 import { landedReview, MERGED_BASE_FIELDS, mergedBase, type Review } from "../shared/pr-actions";
 import { mergeUnread, supersedes } from "./deployment-anchor";
 const exec = promisify(execFile);
@@ -219,8 +220,8 @@ export function queueFactsOf(pr: Node): Pick<Snapshot, "queueEntry" | "labels" |
   if (Array.isArray(pr.queueEvents?.nodes)) out.queueEvents = queueEventsOf(pr.queueEvents.nodes);
   return out;
 }
-/** Ruleset rules for a ref (GraphQL `Ref.rules`), the same set REST `rules/branches/<branch>` returns. */
-const RULES = "rules(first:100){pageInfo{hasNextPage} nodes{type repositoryRuleset{enforcement} parameters{...on RequiredStatusChecksParameters{requiredStatusChecks{context}}}}}";
+/** Ruleset rules for a ref (GraphQL `Ref.rules`), the same set REST `rules/branches/<branch>` returns, and the approvals asked for (server/pr-approvals.ts). */
+const RULES = "rules(first:100){pageInfo{hasNextPage} nodes{type repositoryRuleset{enforcement} parameters{...on RequiredStatusChecksParameters{requiredStatusChecks{context}} ...on PullRequestParameters{requiredApprovingReviewCount requireCodeOwnerReview}}}} refUpdateRule{requiredApprovingReviewCount requiresCodeOwnerReviews}";
 /** One review thread and one check as every page of a full read asks for them. */
 const THREAD_NODE = "id isResolved first:comments(first:1){nodes{author{login} viewerDidAuthor}} comments(last:1){nodes{updatedAt viewerDidAuthor}}";
 const CHECK_NODE = `...on CheckRun{name status conclusion title detailsUrl databaseId startedAt ${CHECK_SOURCE}} ...on StatusContext{context state description targetUrl}`;
@@ -228,7 +229,7 @@ const fields = `number title url state updatedAt viewerDidAuthor headRefOid head
 author{login}
 ${QUEUE_FIELDS}
 reviewRequests(first:100){pageInfo{hasNextPage} nodes{requestedReviewer{__typename ...on User{login} ...on Team{slug}}}}
-latestReviews(first:100){pageInfo{hasNextPage} nodes{state submittedAt commit{oid} author{__typename login}}}
+latestReviews(first:100){pageInfo{hasNextPage} nodes{state authorCanPushToRepository submittedAt commit{oid} author{__typename login}}}
 baseRef{branchProtectionRule{requiredStatusCheckContexts} ${RULES} associatedPullRequests(first:100,states:[OPEN]){nodes{number headRefName state headRepository{nameWithOwner}}} ${MERGED_BASE_FIELDS}}
 reviewThreads(first:${PAGE}){totalCount pageInfo{hasNextPage endCursor} nodes{${THREAD_NODE}}}
 commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:${PAGE}){${CHECK_COUNTS} pageInfo{hasNextPage endCursor} nodes{${CHECK_NODE}}}}}}}`;
@@ -750,18 +751,21 @@ export class Github {
     const below = (key: string, s: Snapshot) => s.basePr ? known.get(prKeyOf(repoOfKey(key), s.basePr).toLowerCase()) : undefined;
     const word: Record<string, Review> = { APPROVED: "approved", CHANGES_REQUESTED: "changes", REVIEW_REQUIRED: "required", "": "none" };
     // Each branch's landing PR once, so a long stack is one pass (invariant a-check-costs-linear-in-its-workspace).
-    const roots = new Map<Snapshot, Review | null>();
-    const rootOf = (key: string, s: Snapshot): Review | null => {
+    const roots = new Map<Snapshot, Snapshot | null>();
+    const rootOf = (key: string, s: Snapshot): Snapshot | null => {
       const path: Snapshot[] = []; let q: Snapshot | undefined = s;
       while (q?.baseIsPr && !roots.has(q) && !path.includes(q)) { path.push(q); q = below(key, q); }
-      const root = !q ? null : roots.has(q) ? roots.get(q)! : q.baseIsPr ? null : word[q.reviewDecision] ?? null;
+      const root = !q ? null : roots.has(q) ? roots.get(q)! : q.baseIsPr ? null : q;
       for (const p of path) roots.set(p, root);
       return root;
     };
     for (const [key, value] of result) {
       const s = value.snapshot; if (!s) continue;
       const own = s.state === "OPEN" && s.baseIsPr && !s.reviewDecision && forgeOf(repoOfKey(key)) === "github";
-      const review = own ? landedReview(rootOf(key, s), !!s.approvedByAnyone) : "none";
+      const root = own ? rootOf(key, s) : null;
+      // The page's count (`needs`): what the branch the stack lands on asks for, or the default branch with that PR unread.
+      const asked = (root ?? s).approvals?.asked, given = s.approvals?.given, lacks = asked !== undefined && given !== undefined && given < asked;
+      const review = !own ? "none" : lacks ? "required" : landedReview(root && (word[root.reviewDecision] ?? null), !!s.approvedByAnyone);
       const stackReview = review === "none" ? undefined : ({ approved: "APPROVED", required: "REVIEW_REQUIRED", unknown: "UNKNOWN" } as const)[review];
       // Before the first full read by this version nobody knows whether it was approved: not a reason to refuse yet.
       const next = stackReview === "REVIEW_REQUIRED" && s.approvedByAnyone === undefined ? "UNKNOWN" : stackReview;
@@ -988,7 +992,7 @@ export class Github {
             const at = typeof path[1] === "string" ? path[1] : null;
             if (e.type === "RATE_LIMITED" || e.type === "RATE_LIMIT") throw Object.assign(new Error("rate limited"), { rateLimited: true });
             if (path[0] !== "repository" || !at) throw new Error("GitHub response error");
-            (path.includes("rules") ? rulesBroken : broken).add(at);
+            (path.includes("rules") || path.includes("refUpdateRule") ? rulesBroken : broken).add(at);
           }
           const repository = payload.data?.repository;
           if (!repository) throw new Error("Repository unavailable");
@@ -1031,11 +1035,13 @@ export class Github {
             if (snapshot.baseIsPr && !snapshot.reviewDecision) {
               // Somebody asked again counts as waiting, as on the page (invariant 399); GitHub leaves them out of latestReviews too.
               const again = new Set((data.reviewRequests?.nodes ?? []).flatMap((r: Node) => r.requestedReviewer?.login ?? []));
-              const said = (data.latestReviews?.nodes ?? []).filter((r: Node) => r.author?.login !== data.author?.login && !again.has(r.author?.login)).map((r: Node) => r.state);
+              const said = (data.latestReviews?.nodes ?? []).filter((r: Node) => r.author?.login !== data.author?.login && !again.has(r.author?.login)), states = said.map((r: Node) => r.state);
               // With more reviews than one page, only a request for changes settles it: the rest may hold one, or an approval.
-              if (said.includes("CHANGES_REQUESTED")) snapshot.approvedByAnyone = false;
-              else if (!data.latestReviews?.pageInfo?.hasNextPage) snapshot.approvedByAnyone = said.includes("APPROVED");
-            }
+              if (states.includes("CHANGES_REQUESTED")) snapshot.approvedByAnyone = false;
+              else if (!data.latestReviews?.pageInfo?.hasNextPage) snapshot.approvedByAnyone = states.includes("APPROVED");
+              const asked = approvalRule({ baseRef: repository.defaultBranchRef })?.asked;
+              if (!data.latestReviews?.pageInfo?.hasNextPage) snapshot.approvals = { given: approvalsGiven(said), ...(asked ? { asked } : {}) };
+            } else if (open && !snapshot.baseIsPr) { const asked = approvalRule(data)?.asked; if (asked) snapshot.approvals = { asked }; }
             // Or a merged PR's branch, which a merge must never land in (invariant 1014).
             if (open && !snapshot.baseIsPr) { const dead = mergedBase(data, trunk); if (dead) snapshot.baseMerged = dead; }
             const print = fingerprint(data);
