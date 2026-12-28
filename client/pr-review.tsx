@@ -95,6 +95,7 @@ export function useReview(s: Pick<PrSubject, "key" | "repo" | "headSha">, enable
   const act = async (a: Omit<ReviewAct, "key">) => {
     // A comment keeps its id until its answer is here: pressed again after one that was lost, it is the same comment.
     const place = a.op === "add" && !a.id ? adding(s.key) + JSON.stringify([a.line, a.reply, a.quote, a.image, a.box]) : null, cache = () => queryClient.getQueryData<ReviewView>(reviewKey(s.key));
+    if (a.op === "remove") a = { ...a, was: cache()?.comments.find(c => c.id === a.id)?.body };
     if (place) { a = { ...a, id: readKept(place, "") || newId(cache()) }; writeKept(place, a.id, ""); }
     // Its name says on which computer it was first tried: only that one can say what became of it.
     let home = a.id?.split("@")[1] ?? at(); const now = at();
@@ -103,7 +104,7 @@ export function useReview(s: Pick<PrSubject, "key" | "repo" | "headSha">, enable
     const out = await write({ key: s.key, ...(s.headSha ? { head: s.headSha } : {}), ...a }, home).catch(async e => {
       if (place && errorText(e) === ALREADY) writeKept(place, "", "");
       // No answer, or a no: what is there now is on screen either way, and may be these very words.
-      const v = a.body === undefined && !a.seen ? null : await read({ key: s.key }, home).catch(() => null); if (v) show(queryClient, s.key, v);
+      const v = a.body === undefined && !a.seen && !a.was ? null : await read({ key: s.key }, home).catch(() => null); if (v) show(queryClient, s.key, v);
       if (!v?.comments.some(c => c.id === a.id && c.body === a.body)) throw e;
       return { review: v } as Awaited<ReturnType<typeof write>>;
     });

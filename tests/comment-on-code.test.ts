@@ -110,6 +110,18 @@ test("Add pressed in two windows at the same moment is one comment, on a line an
   await s.w.r.act({ key: KEY, op: "add", line, head: HEAD, body: "Why 40?" }, agentActor("a-2", "Agent")); assert.equal((await s.all()).length, 6);
   s.clock.ms += LANDING_MS; await on("w5"); assert.equal((await s.all()).length, 7, "wanted twice, it is there twice");
 });
+test("deleted with older words on screen than it has by now: it stays, and says so; an older page that names no words deletes as before", async t => {
+  const s = await start(t); await s.code(12, "Why 40?"); const id = await s.id("Why 40?"); await s.act({ op: "edit", id, body: "Why 40, and not 60?", was: "Why 40?" });
+  assert.match(await s.no({ op: "remove", id, was: "Why 40?" }), /changed meanwhile, so it wasn't deleted/); assert.deepEqual((await s.all()).map(c => c.body), ["Why 40, and not 60?"]);
+  assert.equal(await s.no({ op: "remove", id, was: "Why 40, and not 60?" }), "ok"); assert.deepEqual(await s.all(), []);
+  await s.code(14, "Or 50?"); assert.equal(await s.no({ op: "remove", id: await s.id("Or 50?") }), "ok");
+  // An agent confirms on the words its dry run showed.
+  await s.code(16, "Per key?"); const at = await s.id("Per key?"), plan = await s.w.r.plan({ key: KEY, op: "remove", id: at }, agentActor("a-2", "Agent")); assert.equal(plan.was, "Per key?"); assert.deepEqual(RPC_TOOLS.find(x => x.name === "pr_review")!.pin!(plan as never), { was: "Per key?" });
+});
+test("a comment was put on another line, and an edit of its words comes from a view that didn't see it: the words change, the newer line stays", async t => {
+  const s = await start(t); await s.code(12, "Why 40?"); const id = await s.id("Why 40?"); await s.act({ op: "edit", id, line: { path: "src/limiter.ts", side: "new", line: 14, code: ["const cap = 40;"] }, head: HEAD });
+  await s.act({ op: "edit", id, body: "Why 40, and not 60?", was: "Why 40?" }); const [c] = await s.all(); assert.deepEqual([c!.line!.line, c!.body], [14, "Why 40, and not 60?"]);
+});
 test("the developer wrote the same words on the same line on github.com: theirs is never taken for ours", async t => {
   const s = await start(t); s.g.pending = { id: "PRR_hub", comments: [{ id: "PRRC_hub", body: "One.", path: "src/limiter.ts", line: 12 }] }; await s.code(12, "One.");
   s.g.on = op => op === "addPullRequestReviewThread" ? "fail" : undefined; await s.submit(); s.g.on = () => undefined; await s.act({ op: "remove", id: await s.id("One.") });
