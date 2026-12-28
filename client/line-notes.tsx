@@ -15,8 +15,8 @@ import { readKept, useKept, writeKept } from "./kept";
 import { MONO, type DetailCtx } from "./pr-code";
 import { undoable, type useReview } from "./pr-review";
 import { RichText } from "./rich-text";
-import { askLine, useThreadKeys } from "./thread-keys";
-import { draftKey, editing, EMPTY, typedIn, type Box, type Draft, type Mine } from "./open-words";
+import { askLine, useAsked, useThreadKeys } from "./thread-keys";
+import { draftKey, editing, EMPTY, putAway, typedIn, type Box, type Draft, type Mine } from "./open-words";
 import { pushToast } from "./toast-store";
 import type { LineWriting } from "./line-press";
 import { offHead, patchAllKey } from "./pr-files-all";
@@ -58,7 +58,9 @@ export function useLineNotes({ ctx, s, review, act, files, open: may }: { ctx: D
   const asked = useRef(new Set<string>());
   useEffect(() => {
     if (!on) return;
-    for (const b of [...notes.map(n => ({ id: n.id, line: n.line })), ...box && (!box.id || box.own) ? [{ id: BOX, line: box.line }] : []]) {
+    // Words put away on another commit go along with their code too; without it they stay where they were written, and a verdict goes to them.
+    const shut = putAway(s.key, box).map(x => ({ id: x.key, line: x.box.line, was: x.box }));
+    for (const b of [...notes.map(n => ({ id: n.id, line: n.line, was: null })), ...box && (!box.id || box.own) ? [{ id: BOX, line: box.line, was: null }] : [], ...shut]) {
       const once = `${b.id} ${s.headSha}`; if (b.line.head === s.headSha || lost(b.id) || asked.current.has(once)) continue;
       asked.current.add(once);
       void (async () => {
@@ -69,6 +71,7 @@ export function useLineNotes({ ctx, s, review, act, files, open: may }: { ctx: D
         if (p && offHead(p, s)) throw new Error("not this commit's");
         asked.current.delete(once);
         const to = p?.patch ? movedLines(b.line, patchLines(p.patch, p.open ? Infinity : ALL_PATCH_LINES), s.headSha) : null;
+        if (b.was) { if (to) bring(b.was, { line: to }); return; }
         if (!to) { setGone(g => ({ ...g, [b.id]: s.headSha })); return; }
         // Only where it is: its words may be newer elsewhere.
         if (b.id !== BOX) { const { head: _, ...line } = to; await act({ op: "edit", id: b.id, line }); return; }
@@ -84,15 +87,17 @@ export function useLineNotes({ ctx, s, review, act, files, open: may }: { ctx: D
 
   const tell = (e: unknown) => pushToast("error", tr("prs.lines.failed", { error: errorText(e) }));
   const linesOf = (path: string): PatchLine[] => { const p = client.getQueryData<PrPatch>(patchAllKey(s, path)); return p?.patch ? patchLines(p.patch, p.open ? Infinity : ALL_PATCH_LINES) : []; };
-  /** The box goes to other lines with its words and its suggested change. Words that wait there already are kept with them. */
-  const carry = (was: Box, to: Box) => {
-    const from = draftKey(s.key, was), key = draftKey(s.key, to), kept = readKept(from, EMPTY), note = kept === EMPTY && was.id ? notes.find(n => n.id === was.id) : null, d = note ? splitSuggestion(note.body) : kept;
-    const there = key === from ? EMPTY : readKept(key, EMPTY); setBox(to);
-    if (there.code !== null && d.code !== null) return;
-    if (key !== from) writeKept(from, EMPTY, EMPTY);
-    const next: Draft = { words: [d.words, there.words].filter(w => w.trim()).join("\n\n"), code: d.code === null ? there.code : codeFor(d.code, lineOf(was).code, to.line.code) };
-    writeKept<Draft>(key, next.words || next.code !== null ? next : EMPTY, EMPTY);
+  const carry = (was: Box, to: Box) => setBox(bring(was, to));
+  /** A box's words and suggested change go to other lines; where others wait already, beside them. */
+  const bring = (was: Box, to: Box): Box => {
+    const from = draftKey(s.key, was), kept = readKept(from, EMPTY), note = kept === EMPTY && was.id ? notes.find(n => n.id === was.id) : null, d = note ? splitSuggestion(note.body) : kept;
+    const { n: _, ...at } = to; let n = 0; const box = (): Box => n ? { ...at, n } : at; while (!to.id && draftKey(s.key, box()) !== from && typedIn(s.key, box())) n++;
+    writeKept(from, EMPTY, EMPTY);
+    if (d.words.trim() || d.code !== null) writeKept<Draft>(draftKey(s.key, box()), { words: d.words, code: d.code === null ? null : codeFor(d.code, lineOf(was).code, to.line.code), line: to.line, ...(n ? { n } : {}) }, EMPTY);
+    return box();
   };
+  // A verdict goes to words that were put away: their box is opened for it.
+  const put = useAsked(s.key)?.put as Box | undefined; useEffect(() => { if (put && on) setBox(put); }, [put, on]); // eslint-disable-line react-hooks/exhaustive-deps
   const writing = useRef<LineWriting>(null as never);
   writing.current = {
     on: box && lineOf(box), far: () => pushToast("info", tr("prs.lines.far")),
@@ -101,7 +106,7 @@ export function useLineNotes({ ctx, s, review, act, files, open: may }: { ctx: D
       const n = notes.find(x => x.id === placing);
       if (n) { setPlacing(null); void act({ op: "edit", id: n.id, line: p, head: headOf(p.path) }).catch(tell); return; }
       const line = { ...p, head: headOf(p.path) };
-      if (!typedIn(s.key, box)) setBox({ line });
+      if (!typedIn(s.key, box)) setBox(putAway(s.key, null).find(x => draftKey(s.key, { line: x.box.line }) === draftKey(s.key, { line }))?.box ?? { line });
       else if (move) carry(box!, { ...box!, line, own: true }); // words wait in a box: a stray press on the code doesn't move it
     },
   };
@@ -213,16 +218,17 @@ export function Foot({ ctx: { theme, compact }, title, off, busy, onCancel, onGo
 function LineBox({ ctx, k, box, act, note, lost, onClose, grow }: { ctx: DetailCtx; k: string; box: Box; act: Act; note?: Mine; lost: boolean; onClose: () => void; grow: (by: 1 | -1) => (() => void) | null }) {
   const { theme, compact } = ctx, c = theme.colors, tr = useText(), l = box.line, was = l.code.join("\n");
   const [first] = useState<Draft>(() => note ? splitSuggestion(note.body) : EMPTY);
-  const [kept, setD] = useKept<Draft>(draftKey(k, box), EMPTY), d = kept === EMPTY ? first : kept, [busy, setBusy] = useState(false);
+  const [kept, keepD] = useKept<Draft>(draftKey(k, box), EMPTY), d = kept === EMPTY ? first : kept, [busy, setBusy] = useState(false);
   const off = lost || (d.code === null ? !d.words.trim() : d.code === was && !d.words.trim());
-  const cancel = () => { setD(EMPTY); onClose(); };
+  const setD = (x: Partial<Draft>) => keepD({ ...d, ...x, line: l, ...(box.n ? { n: box.n } : {}) });
+  const cancel = () => { keepD(EMPTY); onClose(); };
   const go = () => {
     if (off || busy) return; setBusy(true);
     const { head, ...line } = l, body = d.code === null || d.code === was ? d.words.trim() : withSuggestion(d.words, d.code);
     void act(box.id ? { op: "edit", id: box.id, body, ...(box.own ? { line, head } : {}) } : { op: "add", line, head, body }).then(cancel, e => { setBusy(false); pushToast("error", tr("prs.lines.failed", { error: errorText(e) })); });
   };
   // Only the code as it is now can be replaced, and only where all of it was kept.
-  const may = l.side === "new" && !lost && l.code.every(x => x.length < 2000), flip = () => { if (may) setD({ ...d, code: d.code === null ? was : null }); };
+  const may = l.side === "new" && !lost && l.code.every(x => x.length < 2000), flip = () => { if (may) setD({ code: d.code === null ? was : null }); };
   const at = useRef<View>(null), [covered, setCovered] = useState(!WEB);
   // Heard on the page's own element: a text field keeps its keys from the views around it.
   const flipNow = useRef(flip); flipNow.current = flip;
@@ -252,8 +258,8 @@ function LineBox({ ctx, k, box, act, note, lost, onClose, grow }: { ctx: DetailC
     </View>
     {lost && <Text style={{ color: c.statusWarning, fontSize: 12.5 }}>{tr("prs.files.codeGone")}</Text>}
     {(lost || compact && covered && d.code === null) && l.code.length > 0 && <View style={{ borderRadius: 6, overflow: "hidden" }}><Code c={c} lines={l.code} /></View>}
-    {d.code !== null && <View style={{ gap: 8 }}><Text style={{ color: c.foregroundMuted, fontSize: 12.5 }}>{tr("prs.lines.shouldBe")}</Text><LineField ctx={ctx} busy={busy} code value={d.code} onChange={code => setD({ ...d, code })} placeholder={tr("prs.lines.nothing")} onEscape={onClose} /></View>}
-    <LineField key={d.code === null ? "a" : "b"} autoFocus={d.code === null} ctx={ctx} busy={busy} value={d.words} onChange={words => setD({ ...d, words })} placeholder={tr(d.code === null ? "prs.session.ask.comment" : "prs.lines.why")} onEscape={onClose} />
+    {d.code !== null && <View style={{ gap: 8 }}><Text style={{ color: c.foregroundMuted, fontSize: 12.5 }}>{tr("prs.lines.shouldBe")}</Text><LineField ctx={ctx} busy={busy} code value={d.code} onChange={code => setD({ code })} placeholder={tr("prs.lines.nothing")} onEscape={onClose} /></View>}
+    <LineField key={d.code === null ? "a" : "b"} autoFocus={d.code === null} ctx={ctx} busy={busy} value={d.words} onChange={words => setD({ words })} placeholder={tr(d.code === null ? "prs.session.ask.comment" : "prs.lines.why")} onEscape={onClose} />
   </View>;
   const foot = <Foot ctx={ctx} title={tr(box.id ? "prs.lines.save" : "prs.lines.add")} off={off} busy={busy} onCancel={cancel} onGo={go} />;
   const scope = (inner: ReactNode) => <SubmitScope enabled={!off && !busy} onSubmit={go} compact={compact} style={{ gap: 8, ...(compact ? { flexShrink: 1, minHeight: 0 } : {}) }}>{inner}</SubmitScope>;

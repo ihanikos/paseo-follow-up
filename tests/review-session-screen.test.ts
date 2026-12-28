@@ -289,7 +289,7 @@ test("with its keys window open no key is a verdict; Shift+A opens nothing at th
 });
 
 /** An open box on a line of code of `key`, which the page drew earlier and doesn't now (scrolled away, its file folded). */
-const penOn = (key: string, words: string) => { writeKept(`pr-review:${key}:line-box`, { line: { path: "a.ts", side: "new", line: 3, code: ["x"], head: "sha41" } }, null as never); writeKept(`pr-review:${key}:line:a.ts|new|3`, { words, code: null }, null as never); };
+const penOn = (key: string, words: string) => { writeKept(`pr-review:${key}:line-box`, { line: { path: "a.ts", side: "new", line: 3, code: ["x"], head: "sha41" } }, null as never); writeKept(`pr-review:${key}:line:a.ts|new|3|sha41`, { words, code: null }, null as never); };
 test("a-typed-letter-is-never-a-verdict: also beside a box, a reply or an edit on the code that isn't drawn now", async t => {
   const g = globalThis as any, was = { os: native.Platform.OS, doc: g.document, add: g.addEventListener, off: g.removeEventListener }; let hear: ((e: any) => void) | null = null;
   native.Platform.OS = "web"; g.document = { body: {}, activeElement: null, visibilityState: "visible", querySelectorAll: () => [], querySelector: () => null };
@@ -309,7 +309,7 @@ test("a verdict never leaves words in an open box behind unasked: the first pres
   await s.press("Approve"); assert.equal(s.writes.length, 0); assert.ok(s.toasts().some(x => /isn't added yet/.test(x as string)));
   penOn(A, "half a thought, and more"); await s.press("Approve"); assert.equal(s.writes.length, 0, "written on since: asked again");
   await s.press("Approve"); assert.equal(holds(s.writes).length, 1); assert.deepEqual(holds(s.writes)[0]!.listed, []);
-  assert.equal((readKept(`pr-review:${A}:line:a.ts|new|3`, null) as any).words, "half a thought, and more", "and they stay here"); await s.leave();
+  assert.equal((readKept(`pr-review:${A}:line:a.ts|new|3|sha41`, null) as any).words, "half a thought, and more", "and they stay here"); await s.leave();
 });
 test("a verdict names the comments its box showed, also while what waits on GitHub isn't known", async t => {
   const s = await open(t, { ask: key => view(key, { comments: [comment], unread: true }) }); await s.press("Approve"); assert.equal(holds(s.writes).length, 0); assert.match(s.texts(), /Goes out together.*Is this still true/);
