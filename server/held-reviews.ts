@@ -50,6 +50,8 @@ export const LANDING_MS = 12_000;
 export const ASK_AGAIN_MS = [5_000, 30_000, 2 * 60_000, 10 * 60_000];
 /** Ids remembered of holds that were taken back or went, so a late hold or Undo still finds out. */
 const IDS_KEEP = 500;
+/** Where the file keeps them, beside the reviews: no PR's key, and an older worker passes it over. */
+const IDS = "ids";
 export const ON_ITS_WAY = "This review is already on its way to GitHub.";
 export const ABOUT_TO_GO = "This review is about to be sent. Undo it first to change it.";
 
@@ -71,14 +73,17 @@ export class HeldReviews {
   private wentOut = new Set<string>();
   constructor(private d: HeldReviewsDeps) {
     this.timers = d.timers ?? realTimers;
-    this.store = new WriteBehind<HeldFile>({ path: join(d.dir, "pr-review-held.json"), encode: v => JSON.stringify(v) });
+    this.store = new WriteBehind<HeldFile>({ path: join(d.dir, "pr-review-held.json"), encode: v => JSON.stringify({ ...v, [IDS]: { taken: [...this.taken], went: [...this.wentOut] } }) });
   }
 
   private async load(): Promise<HeldFile> {
     await (this.loading ??= (async () => {
       let file: HeldFile = {};
       try {
-        for (const [key, raw] of Object.entries(JSON.parse(await readFile(join(this.d.dir, "pr-review-held.json"), "utf8")) as object)) {
+        const all = JSON.parse(await readFile(join(this.d.dir, "pr-review-held.json"), "utf8")) as Record<string, unknown>;
+        const ids = all[IDS] as { taken?: unknown; went?: unknown } | undefined;
+        for (const [to, from] of [[this.taken, ids?.taken], [this.wentOut, ids?.went]] as const) if (Array.isArray(from)) for (const id of from) if (typeof id === "string") remember(to, id);
+        for (const [key, raw] of Object.entries(all)) {
           const p = heldReviewSchema.safeParse(raw);
           // Without `before` nothing was asked of GitHub yet: it still waits.
           if (p.success) file[key] = p.data.state === "sending" && p.data.before === undefined ? { ...p.data, state: "held" } : p.data;
@@ -128,7 +133,7 @@ export class HeldReviews {
    */
   async undo(key: string, id?: string): Promise<boolean> {
     const h = (await this.load())[key];
-    if (id !== undefined && h?.id !== id) { if (this.wentOut.has(id)) return false; remember(this.taken, id); return true; }
+    if (id !== undefined && h?.id !== id) { if (this.wentOut.has(id)) return false; remember(this.taken, id); this.store.set({ ...this.value }); return true; }
     if (h?.state !== "held") {
       if (id !== undefined) return false;
       throw new Error(h?.state === "sending" ? ON_ITS_WAY : h?.state === "sent" ? "That review was already sent; GitHub can't take it back." : "No review is waiting to be sent on this PR.");

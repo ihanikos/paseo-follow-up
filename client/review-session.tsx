@@ -37,11 +37,11 @@ import { again, ASK_MS, askIn, back, decide, doneCount, forward, go, heard, left
 const GUARD_MS = 500;
 /** A session left this long ago starts over. */
 const KEEP_MS = 12 * 3600_000;
-/** After leaving, the worker is asked this often at most: what comes later the list's own read shows. */
+/** After leaving, the worker is asked what became of a verdict this often at most: what comes later the list's own read shows. Words it doesn't have yet are saved for as long as it takes. */
 const ASKS_AFTER = 5;
 /** Words in an open box are saved with the worker this long after the last letter. */
 const SAVE_MS = 1e3;
-const WORDS = "review-session-words", HEADS = "review-session-heads", NONE: Record<string, string> = {};
+const WORDS = "review-session-words", HEADS = "review-session-heads", ROWS = "review-session-rows", NO_ROWS = new Map<string, Row>(), NONE: Record<string, string> = {};
 /**
  * What this page knows of a PR's words that the worker may not, the one place that holds it: a view only reads it, so one
  * drawn again finds it all, and an old one has no copy to put back. `text`: typed, and not known to be with the worker.
@@ -79,7 +79,7 @@ type Kept = ReviewSession & { savedAt: number };
 
 export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, prs, logins, onSeen, sort, onSort, openLink, onOpen, onExit, pane }: {
   theme: Theme; compact: boolean; now: number; rows: readonly Row[]; stacks: Map<string, Stack>; all: Map<string, Row>;
-  /** Every PR of the last read, listed or not, and the developer's logins: why one left. */ prs: readonly InboxPr[]; logins: readonly string[]; /** The PR on screen was read. */ onSeen: (key: string) => void;
+  /** Every PR of the last read, listed or not, and the developer's logins: why one left. */ prs: readonly InboxPr[]; logins: readonly string[]; /** The PR on screen was read, as it was at `updatedAt`. */ onSeen: (key: string, updatedAt: number) => void;
   sort: SortKey; onSort: (s: SortKey) => void; openLink: (url: string) => void; /** The PR's own page. */ onOpen: (key: string) => void; onExit: () => void; pane: (row: Row, width: number, queue: { has: (key: string) => boolean; go: (key: string) => void }) => ReactNode;
 }) {
   const c = theme.colors; const t = text(c, compact);
@@ -87,7 +87,7 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const [kept, setKept] = useKept<Kept | null>("review-session", null);
   const tr = useText();
   const left = (k: string) => tr(`prs.session.left.${leftWhy(prs.find(p => prKey(p) === k), logins) ?? "gone"}`);
-  const [s, setS] = useState<ReviewSession>(() => kept && Date.now() - kept.savedAt < KEEP_MS && nextTodo(kept, null) ? synced(kept, live, left) : (forgetKept(HEADS), startReview(live)));
+  const [s, setS] = useState<ReviewSession>(() => kept && Date.now() - kept.savedAt < KEEP_MS && nextTodo(kept, null) ? synced(kept, live, left) : (forgetKept(HEADS), forgetKept(ROWS), startReview(live)));
   const [box, setBox] = useState<Verdict | null>(null);
   const drafts = useSyncExternalStore(readMine, allMine, allMine);
   const [unsaved, setUnsaved] = useState<readonly string[]>([]);
@@ -100,8 +100,8 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   // The commit each PR was looked at on: one pushed to since says so whenever it is back on screen, and waits for a look.
   const [heads, setHeads] = useKept<Record<string, string>>(HEADS, NONE);
   // The PR on screen holds still while it is read, and one looked at keeps the commit it was read on; the others follow
-  // the list. One that left keeps its last copy.
-  const seen = useRef(new Map<string, Row>());
+  // the list. One that left keeps its last copy, also when the session is opened again: no list may have it by then.
+  const [before] = useState(() => new Map([...readKept(ROWS, NO_ROWS)].filter(([k]) => !live.includes(k)))), seen = useRef(before);
   for (const r of rows) { const was = seen.current.get(r.key); if (!was || r.key !== s.at && (was.pr.headSha !== r.pr.headSha ? !heads[r.key] : was.pr.updatedAt !== r.pr.updatedAt)) seen.current.set(r.key, r); }
   const at = s.at; const row = at ? seen.current.get(at) ?? null : null;
   const newer = at ? all.get(at) : undefined;
@@ -109,12 +109,13 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const look = (r: Row) => { seen.current.set(r.key, r); setHeads(h => ({ ...h, [r.key]: r.pr.headSha })); };
   useEffect(() => { if (row && !heads[row.key]) look(row); }, [at, !row]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { setKept({ ...s, savedAt: Date.now() }); }, [s]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setKept({ ...s, savedAt: Date.now() }); writeKept(ROWS, seen.current, NO_ROWS); }, [s]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setS(x => synced(x, live, left)); }, [live, all]);
 
   // On screen for a second is read, as opening it from the list is.
   const see = useRef(onSeen); see.current = onSeen;
-  useEffect(() => { if (!at) return; const x = setTimeout(() => see.current(at), 1e3); return () => clearTimeout(x); }, [at]);
+  const shown = row?.pr.updatedAt;
+  useEffect(() => { if (!at || shown === undefined) return; const x = setTimeout(() => see.current(at, shown), 1e3); return () => clearTimeout(x); }, [at, shown]);
 
   const client = useQueryClient();
   const readDetail = usePrRpc(prDetailRpc), readPatch = usePrRpc(prPatchRpc), writeAt = usePrRpc(prReviewActRpc);
@@ -148,10 +149,9 @@ export function ReviewSessionScreen({ theme, compact, now, rows, stacks, all, pr
   const drop = (key: string) => { if (holds.current.delete(key) && !gone.current) show(); };
   const hold = (key: string, h: Hold) => { holds.current.set(key, h); show(); };
   const later = (key: string, wait: number, tries: number, run: () => void) => {
-    if (gone.current && tries > ASKS_AFTER) return;
     clearTimeout(asks.current.get(key)?.timer); asks.current.set(key, { tries, timer: setTimeout(() => { asks.current.delete(key); if (active === me) run(); }, wait) });
   };
-  const askLater = (key: string, wait: number, tries: number) => { const mine = still(key); later(key, wait, tries, () => { if (mine()) void follow(key, tries); }); };
+  const askLater = (key: string, wait: number, tries: number) => { if (gone.current && tries > ASKS_AFTER) return; const mine = still(key); later(key, wait, tries, () => { if (mine()) void follow(key, tries); }); };
   /** The worker's word on a PR's review: still Undo's, on its way (asked again), gone out, or back with why. */
   const learn = (key: string, v: ReviewView, tries = 0) => {
     put(key, v);
@@ -633,7 +633,7 @@ function End({ theme, compact, s, rows, onGo, onAgain, onExit, openLink }: { the
       </View>
       {groups.map(g => <View key={g.name} style={{ gap: 2 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 7, paddingBottom: 4 }}><Icon name={markIcon(g.m)} size={13} color={tone(c, g.m)} /><Text style={{ color: c.foreground, fontSize: 13, fontWeight: "600" }}>{g.name}</Text><Text style={{ color: c.foregroundMuted, fontSize: 13 }}>{String(g.keys.length)}</Text></View>
-        {g.keys.map(k => { const r = rows.get(k)!; const m = s.marks[k]!; return <Pressable key={k} accessibilityRole="button" accessibilityLabel={r.pr.title} onPress={() => g.m.kind === "gone" ? openLink(r.pr.url) : onGo(k)}
+        {g.keys.map(k => { const r = rows.get(k), m = s.marks[k]!; return r && <Pressable key={k} accessibilityRole="button" accessibilityLabel={r.pr.title} onPress={() => g.m.kind === "gone" ? openLink(r.pr.url) : onGo(k)}
           style={x => ({ ...focusRing(focused(x), c, true), flexDirection: "row", alignItems: "baseline", gap: 10, paddingVertical: compact ? 10 : 5, paddingLeft: 20, paddingRight: 8, borderRadius: 6, backgroundColor: hovered(x) ? c.surface1 : "transparent" })}>
           <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ color: c.foreground, fontSize: 13.5 }}>{r.pr.title}</Text>
             {"words" in m && !!m.words && <RichText plain numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 12.5 }}>{m.words}</RichText>}</View>

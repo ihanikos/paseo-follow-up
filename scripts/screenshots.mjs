@@ -7699,8 +7699,8 @@ async function prsImagePng(page) {
 }
 /** prs-review: the sent reviews a PR's read carries (`submitted`): one from a teammate, then whatever Submit sent. */
 function prsSubmitted(number) {
-  if (RS_ON && number === 6126) return { nodes: [{ id: "PRR_mine", body: "The split looks right. The sums need whole cents before this goes in.", state: "CHANGES_REQUESTED", submittedAt: new Date(BASE + VIEW - 50 * 3600_000).toISOString(), url: "https://github.com/example/app/pull/6126#r1", author: { login: "kai-dev", name: "Kai Doe" } }] };
   const nodes = (number === 2210 && only.includes("prs-review")) || (number === 2201 && (only.includes("prs-pane-list") || only.includes("prs-polish"))) ? [{ id: "PRR_rin", body: "Ran it against the sandbox; the backoff timings match the doc.", state: "COMMENTED", url: `https://github.com/example/app/pull/${number}#pullrequestreview-90`, submittedAt: new Date(Date.now() - 50 * 60_000).toISOString(), author: { login: "rin-q", name: "Rin Quill" } }] : [];
+  if (RS_ON && number === 6126) nodes.push({ id: "PRR_mine", body: "The split looks right. The sums need whole cents before this goes in.", state: "CHANGES_REQUESTED", submittedAt: new Date(BASE + VIEW - 50 * 3600_000).toISOString(), url: "https://github.com/example/app/pull/6126#r1", author: { login: "kai-dev", name: "Kai Doe" } });
   for (const [i, r] of PRS_REVIEWS_SENT.entries()) if (String(r.pr) === `PR_${number}`) nodes.push({ id: `PRR_${i + 1}`, body: r.body, state: r.event === "COMMENT" ? "COMMENTED" : r.event === "APPROVE" ? "APPROVED" : "CHANGES_REQUESTED", url: `https://github.com/example/app/pull/${number}#pullrequestreview-${i + 1}`, submittedAt: new Date(Date.now() - 60_000).toISOString(), author: { login: "kai-dev", name: "Kai Doe" } });
   return { nodes };
 }
