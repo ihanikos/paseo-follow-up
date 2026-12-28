@@ -575,12 +575,21 @@ export const catchUpDeckRpc = defineRpc({ name: "follow.catch-up-deck", input: l
  */
 export const catchUpNoteRpc = defineRpc({ name: "follow.catch-up-note", input: lazySchema(() => z.strictObject({ workspaceId: z.string().min(1).max(200).nullable().optional(), agentId: z.string().min(1).max(200),
   cardKey: z.string().min(1).max(400), text: z.string().trim().min(1).max(20_000), images: imageUploadsSchema.optional() })), output: lazySchema(() => z.object({ note: sentNoteSchema })) });
+/** What a wait answers at once, under either name. Its own constant: reading `output` off the other contract would keep both in the client (invariant 1420). */
+const waitAnswerSchema = lazySchema(() => z.object({ text: z.string(), waiting: z.array(z.string()), done: z.array(z.object({ pr: z.string(), result: z.string(), text: z.string() })), notFollowed: z.array(z.string()) }));
 /**
  * Wait for checks (docs/wait-for-checks.md): the caller's PRs whose checks it waits on. `prs`: URLs, owner/repo#N or
  * numbers; none means every open PR of the caller's workspace. `cancel` stops waiting. One message comes after the turn.
  */
 export const waitForChecksRpc = defineRpc({ name: "follow.wait-for-checks", input: lazySchema(() => z.strictObject({ agentId: z.string().min(1).max(200), prs: z.array(z.string().trim().min(1).max(2000)).max(SCALE.perWorkspace).optional(), minutes: z.number().int().min(1).max(720).optional(), cancel: z.boolean().optional() })),
-  output: lazySchema(() => z.object({ text: z.string(), waiting: z.array(z.string()), done: z.array(z.object({ pr: z.string(), result: z.string(), text: z.string() })), notFollowed: z.array(z.string()) })) });
+  output: waitAnswerSchema });
+/**
+ * tell_me_when (docs/wait-for-checks.md#tell-me-when): PRs, in any followed workspace, and what should happen to them.
+ * One message comes when all of it happened, at once when something goes wrong, or after `minutes`, with `note`.
+ * follow.wait-for-checks above is its old name, with a message per PR.
+ */
+export const tellMeWhenRpc = defineRpc({ name: "follow.tell-me-when", input: lazySchema(() => z.strictObject({ agentId: z.string().min(1).max(200), about: z.array(z.string().trim().min(1).max(2000)).max(SCALE.perWorkspace).optional(), events: z.array(z.enum(["checks", "approved", "merged"])).max(3).optional(),
+  minutes: z.number().int().min(1).max(7 * 24 * 60).optional(), note: z.string().trim().max(500).optional(), cancel: z.boolean().optional() })), output: waitAnswerSchema });
 /** note_question: the developer's question typed in this agent's chat, recorded by that agent (docs/needs-you.md#your-questions). */
 export const noteQuestionRpc = defineRpc({ name: "follow.note-question", input: lazySchema(() => z.strictObject({ agentId: z.string().min(1).max(200), question: z.string().trim().min(1).max(2000),
   /** The answer, given with the question: recorded at once, so a chat question takes one call (no context_reply). */

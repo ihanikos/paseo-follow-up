@@ -441,6 +441,8 @@ export class PaseoGateway implements Gateway {
   readonly workspaceRepos = new Map<string, string>();
   /** Workspace -> its root agents' working directories, from the agent list already in hand (no extra reads). */
   readonly workspaceCwds = new Map<string, string[]>();
+  /** Workspaces whose PRs an agent waits on (server/check-watches.ts): their PRs are read even while nothing runs there. */
+  awaited?: () => ReadonlySet<string>;
   /** Settings -> Agents' "recovery" role; unset or "Same as main agent" copies the main agent. */
   recoveryRole: (() => Promise<RecoveryRole>) | null = null;
   /** The permission part of the recovery agent's launch config (shared/launch-mode.ts), from Paseo's catalog and config. */
@@ -557,7 +559,7 @@ export class PaseoGateway implements Gateway {
       this.workspaceCwds.set(workspace.id, [...new Set(roots.map(a => a.cwd).filter(Boolean))]);
       // Active scope: a dormant workspace stays listed but is never scanned. Within an active one only
       // loaded agents are read, because a timeline read loads the agent (see isLoaded).
-      row.active = workspaceActive(roots, existing, windowMs, now);
+      row.active = workspaceActive(roots, existing, windowMs, now) || !!this.awaited?.().has(workspace.id);
       if (row.active) for (const agent of roots) {
         if (!isLoaded(agent)) continue;
         const cached = this.histories.get(agent.id);

@@ -148,8 +148,8 @@ import { DEPLOY_CHECK_KEY, deployWaits } from "./shared/deploy-wait";
 import { AgentHooks } from "./server/agent-hooks";
 import { CodexHooks } from "./server/codex-hooks";
 import { NO_SESSION, withSessionMcp } from "./server/session-mcp";
-import { attachableTools, nativeTools, nativeToolsAvailable, PREFIX, toolDelivery, type Invoke, type Live } from "./server/native-tools";
-import { openFlags, sessionToolsPath, sessionToolsRecord, sweepSessionFiles } from "./server/session-tools";
+import { attachableTools, nativeTools, nativeToolsAvailable, PREFIX, toolDelivery, type Invoke, type Live, type SessionFlags } from "./server/native-tools";
+import { nativeRecord, openedWithOldNames, openFlags, sessionToolsPath, sessionToolsRecord, sweepSessionFiles } from "./server/session-tools";
 import { restartNoticeFor, sessionToolsFor, toolsUnproven, type SessionToolsRecord } from "./shared/turn-checks.mjs";
 import { compact, teach } from "./server/mcp.mjs";
 import { listsTasks } from "./shared/task-dup";
@@ -255,6 +255,7 @@ import { inboxAnswer } from "./server/etag";
 import { CheckWatches } from "./server/check-watches";
 import { ScheduledTasks } from "./server/scheduled-tasks";
 import { githubOffChecksAnswer, waitForChecksAnswer } from "./server/wait-for-checks";
+import { tellMeWhenAnswer } from "./server/tell-me-when";
 import { ArchiveReview } from "./server/archive-review";
 import { chatFile } from "./server/archive-review-digest";
 import { REVIEW_KEY, REVIEW_SOURCE, isArchiveReview, reviewTitle } from "./shared/archive-review";
@@ -601,6 +602,7 @@ export default function contribute(host: PluginServerContext) {
     ended: watch => engine.waitEnded(watch),
   });
   engine.checkWatches = checkWatches;
+  gateway.awaited = () => checkWatches.awaited();
   // Scheduled tasks (a-scheduled-task-arrives-once-at-its-time): a task's time trigger goes out once, at its time,
   // Auto-send or not; the agent is read the same way as for a checks verdict (no load).
   const scheduledTasks = new ScheduledTasks({
@@ -624,7 +626,7 @@ export default function contribute(host: PluginServerContext) {
   const stopClock = new StopClock(directory, {
     snapshot: () => store.snapshot(),
     enabled: async () => (taskNudgesOn = await gate("task-nudges:list")),
-    watches: async () => (await checkWatches.list()).map(x => ({ agentId: x.agentId, prKey: x.prKey, until: x.until })),
+    watches: async () => (await checkWatches.forChecks()).map(x => ({ agentId: x.agentId, prKey: x.prKey, until: x.until })),
     changed: () => { scopesSoon ??= setTimeout(() => { scopesSoon = null; void store.snapshot().then(writeScopes).catch(() => undefined); }, 50); },
   });
   // The task is the report (server/task-updates.ts): the main agent's one message while it stays idle, and dropping the
@@ -647,7 +649,7 @@ export default function contribute(host: PluginServerContext) {
     snapshot: () => store.snapshot(),
     enabled: () => gate("landed-closes:close"),
     settings: () => agentSettings.landedCloseSettings(),
-    watches: async () => (await checkWatches.list()).map(x => ({ agentId: x.agentId, prKey: x.prKey, until: x.until })),
+    watches: async () => (await checkWatches.forChecks()).map(x => ({ agentId: x.agentId, prKey: x.prKey, until: x.until })),
     readRelease: releaseReader({ rest: (repo, path) => withGithub({ path: "deploy-check", priority: "background" }, () => githubApi().rest(repo, path)) }),
     close: async (closes, now) => {
       const made: typeof closes[number][] = [];
@@ -1585,9 +1587,13 @@ export default function contribute(host: PluginServerContext) {
     if (delivery === "off") return { ...request, env: { ...request.env, FOLLOW_UP_TOOLS: "off", FOLLOW_UP_PROVIDER: baseProvider(request.provider) } };
     if (process.env.FOLLOW_UP_FORCE_STDIO !== "1" && delivery === "native") {
       toolTransport = "native (Paseo's agent MCP)";
-      const flags = { ...openFlags({ recovery, root, overseer, inbox: promotable, mainBrief: !!brief, off: agentText.featuresOff(await agentSwitches()) }), ...(linked ? { linked: true } : {}) };
+      const flags: SessionFlags = { ...openFlags({ recovery, root, overseer, inbox: promotable, mainBrief: !!brief, off: agentText.featuresOff(await agentSwitches()) }), ...(linked ? { linked: true } : {}) };
       const env = { ...request.env, FOLLOW_UP_TOOLS: "native", FOLLOW_UP_PROVIDER: baseProvider(request.provider), ...(flags.root ? { FOLLOW_UP_ROOT: "1" } : {}), ...(flags.overseer ? { FOLLOW_UP_OVERSEER: "1" } : {}) };
-      if (/^[\w-]+$/.test(request.agentId)) await writeFile(join(directory, "hook-state", `native-${request.agentId}.json`), JSON.stringify({ instance: toolsInstance.id }), { mode: 0o600 }).catch(() => undefined);
+      if (/^[\w-]+$/.test(request.agentId)) {
+        const file = join(directory, "hook-state", `native-${request.agentId}.json`);
+        if (await openedWithOldNames(file)) flags.renamed = true;
+        await writeFile(file, JSON.stringify(nativeRecord(toolsInstance.id, !!flags.renamed)), { mode: 0o600 }).catch(() => undefined);
+      }
       if (request.env.FOLLOW_UP_CLI) unproven.add(request.agentId); else unproven.delete(request.agentId);
       await recordSessionTools(request.agentId, { ...sessionToolsRecord(flags, true, blockedTools(openCapabilities(request), attachableTools(flags).map(t => PREFIX + t[0]))), ...(request.env.FOLLOW_UP_CLI ? { proven: false as const } : {}) });
       return { ...request, env, tools: [...request.tools, ...nativeTools(flags, async id => { await prove(id); return live(id); }, invoke, workflowSummary([...knownRepos(await store.snapshot())].map(r => prWorkflow.agentMode(r))), agentId => changedLead?.(agentId) ?? Promise.resolve(null))] };
@@ -3451,6 +3457,13 @@ export default function contribute(host: PluginServerContext) {
     if (!input.cancel) { const off = githubOffNow(); if (off) return githubOffChecksAnswer(off, input.prs); }
     await requireReady();
     return waitForChecksAnswer(input, {
+      state: () => store.snapshot(), watches: checkWatches, nudge: id => engine.nudge(id), hostVersion, githubOff: () => github.off(),
+      register: (repo, number) => handlers.get(rpc.registerPrRpc.name)!.run({ agentId: input.agentId, repo, number, stack: prKeyOf(repo, number) }, { paseo } as PluginHandlerContext) as Promise<unknown>,
+    });
+  });
+  handle(rpc.tellMeWhenRpc, async (input, { paseo }) => {
+    await requireReady();
+    return tellMeWhenAnswer(input, {
       state: () => store.snapshot(), watches: checkWatches, nudge: id => engine.nudge(id), hostVersion, githubOff: () => github.off(),
       register: (repo, number) => handlers.get(rpc.registerPrRpc.name)!.run({ agentId: input.agentId, repo, number, stack: prKeyOf(repo, number) }, { paseo } as PluginHandlerContext) as Promise<unknown>,
     });

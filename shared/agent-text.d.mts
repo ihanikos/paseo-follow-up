@@ -31,9 +31,10 @@ export const NO_REVIEW_MERGE: string;
 export function mergeLine(workflow: Workflow): string;
 export function elsewhereLine(workflow: Workflow): string;
 export const checksLine: string;
-export const pollNudge: string;
+/** What a polling loop looks for: its events, or `later` for what no wait covers yet, and the PRs it names. */
+export type PollAsk = { events: ("checks" | "approved" | "merged")[]; about: string[]; later?: "deploy" | "appears" };
+export const pollNudge: (ask?: PollAsk, o?: { lab?: boolean; tasks?: boolean }) => string;
 export const checksLineGitlab: string;
-export const pollNudgeGitlab: string;
 export function checksLineFor(workflow: Workflow): string;
 export const checksLineBoth: string;
 export const linkInstruction: string;

@@ -489,9 +489,9 @@ final whatever their read was missing. A read that fails or stays incomplete, on
 next tick, then after twice as long each time up to 5 minutes (`unreadPace`), in a busy workspace too; a Refresh and an
 agent's new wait read at once, and a rate limit isn't a failed read. Guarded by `tests/unread-prs.test.ts`.
 
-**Waited-for PRs.** A PR an agent waits on with `wait_for_checks` is due once after its wait began, then at the
+**Waited-for PRs.** A PR an agent waits on for its checks (`tell_me_when`) is due once after its wait began, then at the
 running-checks cadence even when it looks settled, inside the reserve; the agent hears from these reads, never from one
-of its own ([wait-for-checks.md](wait-for-checks.md)).
+of its own. A wait only for its approval or merge makes it due once and changes nothing after that ([wait-for-checks.md](wait-for-checks.md)).
 
 **Long-running checks.** Checks still running 10 minutes after a PR's last change (or since Follow-up first saw it)
 are read every 2 minutes instead of 30 s (invariant `long-running-checks-read-every-2-min`; 2026-11-12, 25 stacked

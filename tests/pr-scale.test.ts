@@ -210,6 +210,7 @@ const FIXED_CAPS: Record<string, string> = {
   "shared/pr-review.ts:stale:500": "one unsent review's comments to take off GitHub's pending review before it goes: the worker keeps the newest 500 (server/pr-review.ts) and clears them with each Submit",
   "shared/pr-review.ts:had:100": "the ids one read of GitHub's pending review brings, at most: one unsent review's own, replaced with each comment that is added there",
   "server/label-queues.ts:merging:LABELS_READ": "taken from the one page of labels a read brings, never more",
+  "shared/contracts.ts:events:3": "what one tell_me_when call waits for, of the three events there are: a call's own input, it doesn't grow with a workspace",
   "shared/contracts.ts:approves:10": "the starts one option of the Assistant's card runs: one call's own input, and its card has to say each of them, so it doesn't grow with a workspace",
   "shared/contracts.ts:also:PATCHES_PER_READ - 1": "the other files one ask of the All view reads with the first (12 at most): a call's own input, the view asks again for the next",
   "shared/archive-verdicts.ts:evidence:200": "one verdict's evidence lines in the reviewer's verdicts.json (at most EVIDENCE_MAX are kept): a file read once a run, it doesn't grow with a workspace",

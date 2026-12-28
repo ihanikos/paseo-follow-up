@@ -11,6 +11,9 @@ import { queueRepairer } from "./tasks";
 import { writeFileAtomic } from "./atomic-write";
 import { rollupReceipt, type RollupReceipt } from "../shared/turn-checks.mjs";
 import { WATCHES_PER_AGENT, HEARD_KEEP, checkWatchFileSchema, coveredByRepair, stillHeard, watchVerdict, type CheckWatch, type HeardResult, type ToldResult, type Verdict } from "../shared/check-watch";
+import { TELLS_PER_AGENT, endSign, judgePr, problemsOf, tellOver, tellSchema, tellText, type AnswerKind, type Tell, type TellAnswer, type TellEnd, type TellEvent } from "../shared/tell-me";
+import { routedVerdictLine } from "../shared/agent-text.mjs";
+import { z } from "zod";
 
 export const WATCH_FILE = "check-watches.json";
 /** Verdicts about one head: a held one is dropped when the PR's head moved before it went out. */
@@ -36,7 +39,9 @@ export class CheckWatches {
   private value: CheckWatch[] | null = null;
   /** The green result each agent last heard per PR (a-result-is-told-once-and-a-merge-always). Set once `load` has run. */
   private heard: ToldResult[] = [];
-  readonly persist: WriteBehind<{ version: 1; watches: CheckWatch[]; told: ToldResult[] }>;
+  /** tell_me_when's waits (shared/tell-me.ts), several PRs each. Set once `load` has run. */
+  private tells: Tell[] = [];
+  readonly persist: WriteBehind<{ version: 1; watches: CheckWatch[]; told: ToldResult[]; tells?: Tell[] }>;
   private queue: MessageQueue | null = null;
   /** Fired verdicts (for tests and the docs' counts). */
   readonly fired: { watch: CheckWatch; verdict: Verdict; sent: boolean; why: string }[] = [];
@@ -50,7 +55,7 @@ export class CheckWatches {
     readAt?: (prKey: string) => number | null;
     agent: (agentId: string) => Promise<WatchAgent>;
     /** A wait is over, whether or not a message says so: what an in-progress answer waited for (Engine.waitEnded). */
-    ended?: (watch: CheckWatch) => Promise<void>;
+    ended?: (watch: Pick<CheckWatch, "agentId" | "workspaceId" | "prKey">) => Promise<void>;
     now?: () => number;
   }) {
     this.persist = new WriteBehind({ path: join(directory, WATCH_FILE), encode: v => JSON.stringify(v) });
@@ -59,17 +64,22 @@ export class CheckWatches {
   async flush(): Promise<void> { await this.persist.flush(); }
   private async load(): Promise<CheckWatch[]> {
     if (this.value) return this.value;
-    let file: { watches: CheckWatch[]; told: ToldResult[] };
-    try { file = checkWatchFileSchema.parse(JSON.parse(await readFile(join(this.directory, WATCH_FILE), "utf8"))); }
+    let file: { watches: CheckWatch[]; told: ToldResult[] }; let tells: Tell[] = [];
+    try {
+      const raw = JSON.parse(await readFile(join(this.directory, WATCH_FILE), "utf8"));
+      file = checkWatchFileSchema.parse(raw);
+      tells = z.array(tellSchema).catch([]).parse(raw.tells ?? []);
+    }
     catch { file = { watches: [], told: [] }; } // A lost file costs the agent a call again, never a broken worker.
     // A worker that stopped mid-answer left the flag on: the call it belonged to is gone, so the watch messages now.
-    if (!this.value) { this.heard = file.told; this.value = file.watches.map(w => w.answering ? { ...w, answering: false } : w); }
+    if (!this.value) { this.heard = file.told; this.tells = tells.map(t => t.answering ? { ...t, answering: false } : t); this.value = file.watches.map(w => w.answering ? { ...w, answering: false } : w); }
     return this.value;
   }
   private save(watches: CheckWatch[]): void {
     this.value = watches;
-    this.persist.set({ version: 1, watches, told: this.heard });
+    this.persist.set({ version: 1, watches, told: this.heard, ...(this.tells.length ? { tells: this.tells } : {}) });
   }
+  private saveTells(tells: Tell[]): void { this.tells = tells; this.save(this.value ?? []); }
   private heardOf(agentId: string, prKey: string): HeardResult | undefined {
     return this.heard.find(t => t.agentId === agentId && t.prKey === prKey)?.result;
   }
@@ -86,10 +96,25 @@ export class CheckWatches {
     const all = await this.load();
     return agentId ? all.filter(w => w.agentId === agentId) : all;
   }
-  /** PR key -> when its oldest watch began: github.ts reads it at the running-checks cadence, and once after that time. */
+  /** Every open wait for checks, by PR, tell_me_when's too: what keeps a task's reminders and closes quiet. A wait of days for a person's approval isn't one. */
+  async forChecks(): Promise<Pick<CheckWatch, "agentId" | "prKey" | "until">[]> {
+    return [...await this.load(), ...this.tells.filter(t => t.events.includes("checks")).flatMap(t => t.prs.map(p => ({ agentId: t.agentId, prKey: p.prKey, until: t.until })))];
+  }
+  /** The workspaces a wait needs read, another agent's own resting one too. */
+  awaited(): ReadonlySet<string> { return new Set(this.tells.flatMap(t => t.prs.map(p => p.workspaceId))); }
+  async listTells(agentId?: string): Promise<Tell[]> {
+    await this.load();
+    return agentId ? this.tells.filter(t => t.agentId === agentId) : this.tells;
+  }
+  /**
+   * PR key -> when its oldest watch began: github.ts reads it at the running-checks cadence, and once after that time. A
+   * wait only for an approval or a merge asks for that one read, then the PR keeps its own cadence for as long as it lasts.
+   */
   watched(): Map<string, number> {
     const out = new Map<string, number>();
-    for (const w of this.value ?? []) { const at = Date.parse(w.createdAt); out.set(w.prKey, Math.min(out.get(w.prKey) ?? at, at)); }
+    const add = (key: string, from: string) => { const at = Date.parse(from); out.set(key, Math.min(out.get(key) ?? at, at)); };
+    for (const w of this.value ?? []) add(w.prKey, w.createdAt);
+    for (const t of this.tells) for (const p of t.prs) if (t.events.includes("checks") || (this.deps.readAt?.(p.prKey) ?? 0) < Date.parse(t.createdAt)) add(p.prKey, t.createdAt);
     return out;
   }
   /** One watch per agent and PR: asking again restarts its clock and keeps what it learned. */
@@ -135,8 +160,128 @@ export class CheckWatches {
   async cancel(agentId: string, prKey?: string): Promise<number> {
     const watches = await this.load();
     const next = watches.filter(w => !(w.agentId === agentId && (!prKey || w.prKey === prKey)));
-    if (next.length !== watches.length) this.save(next);
-    return watches.length - next.length;
+    // Its message may be on the queue: the channel finds the wait gone and drops it.
+    const gone = new Set(watches.filter(w => !next.includes(w)).map(w => w.prKey));
+    const tells = this.tells.flatMap(t => {
+      if (t.agentId !== agentId || prKey && !t.prs.some(p => p.prKey === prKey)) return [t];
+      const prs = prKey ? t.prs.filter(p => p.prKey !== prKey) : [];
+      for (const p of t.prs) if (!prs.includes(p)) gone.add(p.prKey);
+      return prs.length ? [{ ...t, prs }] : [];
+    });
+    if (gone.size) { this.tells = tells; this.save(next); }
+    return gone.size;
+  }
+  // ---- tell_me_when -------------------------------------------------------------------------------------------------
+  /** A new wait. The same question asked again (same PRs, same events) replaces the first: its clock and note are the new ones. */
+  async tell(input: { agentId: string; events: TellEvent[]; note: string | null; ms: number; prs: { prKey: string; workspaceId: string; url: string }[] }): Promise<Tell> {
+    await this.load();
+    const same = (t: Tell) => t.agentId === input.agentId && String([...t.events].sort()) === String([...input.events].sort()) && String(t.prs.map(p => p.prKey).sort()) === String(input.prs.map(p => p.prKey).sort());
+    const rest = this.tells.filter(t => !same(t));
+    if (rest.filter(t => t.agentId === input.agentId).length >= TELLS_PER_AGENT) throw new Error(`You already have ${TELLS_PER_AGENT} waits. End your turn; Follow-up messages you as each ends, or cancel the ones you no longer need.`);
+    const at = this.now();
+    const tell: Tell = { id: randomUUID(), agentId: input.agentId, createdAt: new Date(at).toISOString(), until: new Date(at + input.ms).toISOString(), events: input.events, note: input.note, answering: true, tries: 0, sending: false, prs: input.prs.map(p => ({ ...p, runningHead: null, known: [] })) };
+    this.saveTells([...rest, tell]);
+    return tell;
+  }
+  /** Every PR of a wait against the stored state. A PR that moved to another workspace is found there. */
+  private judge(tell: Tell, state: State): { answers: TellAnswer[]; next: Tell; end: TellEnd | null } {
+    const now = this.now();
+    const live = state.workspaces.filter(w => w.enable_tracking && !w.archived);
+    const holds = (w: Workspace, key: string) => w.prs.some(p => p.key === key);
+    const judged = tell.prs.map(p => {
+      const w = live.find(x => x.id === p.workspaceId && holds(x, p.prKey)) ?? live.find(x => holds(x, p.prKey));
+      const at = w && w.id !== p.workspaceId ? { ...p, workspaceId: w.id } : p;
+      return judgePr(tell, at, w?.prs.find(x => x.key === p.prKey), { now, quietSince: this.deps.quietSince?.(p.prKey), unreadSince: this.deps.unreadSince?.(p.prKey), readAt: this.deps.readAt?.(p.prKey),
+        repairer: w && (() => queueRepairer(state.workspaces, w, p.prKey, tell.agentId, now)), covered: kind => !!w && this.repaired(w, tell, p.prKey, kind) });
+    });
+    const answers = judged.map(j => j.answer);
+    const next = judged.some((j, i) => j.next !== tell.prs[i]) ? { ...tell, prs: judged.map(j => j.next) } : tell;
+    return { answers, next, end: tellOver(tell, answers, now) };
+  }
+  /** a-waited-for-failure-is-sent-once: the agent gets this problem as its repair. */
+  private repaired(w: Workspace, tell: Tell, prKey: string, kind: AnswerKind): boolean {
+    const kinds = kind === "failed" || kind === "queue-stuck" ? ["checks"] : kind === "conflict" ? ["conflict", "restack"] : kind === "changes" ? ["review"] : [];
+    if (!kinds.length) return false;
+    const of = kind === "queue-stuck" ? { ...w, ownerRepairs: w.ownerRepairs?.filter(r => r.tasks.some(queueTask)) } : w;
+    return coveredByRepair(of, tell.agentId, prKey, tell.createdAt, kinds);
+  }
+  /** What the message adds about a PR that isn't the agent's to repair (pr-events-go-to-the-pr-owner). */
+  private who(tell: Tell, state: State): (a: TellAnswer) => string | null {
+    return a => {
+      const w = state.workspaces.find(x => x.id === tell.prs.find(p => p.prKey === a.prKey)?.workspaceId);
+      if (!w || a.state !== "wrong") return null;
+      if (w.mainAgentId !== tell.agentId && !w.contributorAgentIds?.includes(tell.agentId)) return `It is the workspace "${w.title}"'s PR, so its fix is theirs.`;
+      const route = w.prRoutes?.[a.prKey] ?? (a.kind === "queue-stuck" ? null : repairAgentOf(w, a.prKey));
+      return route && route.agentId !== tell.agentId ? routedVerdictLine(route.title ?? "its own agent", ["failed", "conflict", "changes"].includes(a.kind)) : null;
+    };
+  }
+  /**
+   * The tool call's own answer: over already (its text), or what it waits for. A problem that is there while it asks for
+   * an approval or a merge is said now and doesn't end the wait.
+   */
+  async answerTell(id: string): Promise<{ end: TellEnd | null; text: string; answers: TellAnswer[]; standing: string[] } | null> {
+    await this.load();
+    const tell = this.tells.find(t => t.id === id);
+    if (!tell) return null;
+    const state = await this.deps.snapshot();
+    const standing: string[] = [];
+    const asked: Tell = { ...tell, prs: tell.prs.map(p => {
+      const pr = state.workspaces.find(w => w.id === p.workspaceId)?.prs.find(x => x.key === p.prKey);
+      const there = pr ? problemsOf(pr, tell.events) : [];
+      for (const x of there) standing.push(`${p.prKey}: ${x.text}`);
+      return there.length ? { ...p, known: there.map(x => x.sig) } : p;
+    }) };
+    const { answers, next, end } = this.judge(asked, state);
+    this.saveTells(this.tells.flatMap(t => t.id !== id ? [t] : end ? [] : [{ ...next, answering: false }]));
+    if (end) for (const p of tell.prs) await this.heardMerge(tell, state, answers.find(a => a.prKey === p.prKey));
+    return { end, text: end ? tellText(tell, end, answers, this.who(tell, state)) : "", answers, standing };
+  }
+  /** A main agent that heard of its own workspace's merge here doesn't hear it again in its roll-up. */
+  private async heardMerge(tell: Tell, state: State, a: TellAnswer | undefined): Promise<void> {
+    if (a?.kind !== "merged") return;
+    const w = state.workspaces.find(x => x.id === tell.prs.find(p => p.prKey === a.prKey)?.workspaceId);
+    if (w?.mainAgentId === tell.agentId) await this.told(tell.agentId, a.prKey, "merged");
+  }
+  /** After a pass: each wait whose PRs it read (or whose limit passed). One that is over becomes one message, and stays until that arrived. */
+  private async evaluateTells(ids?: ReadonlySet<string>): Promise<void> {
+    if (!this.tells.length) return;
+    const state = await this.deps.snapshot();
+    for (const tell of this.tells) {
+      if (tell.answering || tell.sending || ids && !tell.prs.some(p => ids.has(p.workspaceId)) && this.now() < Date.parse(tell.until)) continue;
+      const { answers, next, end } = this.judge(tell, state);
+      if (!end) { if (next !== tell) this.saveTells(this.tells.map(t => t === tell ? next : t)); continue; }
+      const agent = await this.deps.agent(tell.agentId).catch(() => null);
+      // Asked again or cancelled meanwhile: that call has it.
+      if (!this.tells.includes(tell)) continue;
+      if (agent?.archived) { this.saveTells(this.tells.filter(t => t !== tell)); continue; }
+      if (!this.queue) continue;
+      const sent: Tell = { ...next, sending: true, tries: tell.tries + 1 };
+      this.saveTells(this.tells.map(t => t === tell ? sent : t));
+      this.queue.enqueue({ id: `checks:${tell.agentId}:${tell.id}:${sent.tries}`, kind: "checks", key: agent?.workspaceId ?? tell.prs[0]!.workspaceId, ref: { agentId: tell.agentId, prKey: answers[0]!.prKey, tell: tell.id, tries: String(sent.tries), sign: endSign(end, answers) },
+        messageId: `tell-${tell.id}-${sent.tries}`, text: tellText(sent, end, answers, this.who(sent, state)), priority: "now", state: "queued" });
+    }
+  }
+  /** Right before a wait's message goes: does it still say what is so? A head that moved or an approval taken back puts the wait back. */
+  private async tellStands(ref: Record<string, string>): Promise<string | null> {
+    await this.load();
+    const tell = this.tells.find(t => t.id === ref.tell && String(t.tries) === ref.tries);
+    if (!tell) return "The agent no longer waits for this.";
+    const { answers, end } = this.judge(tell, await this.deps.snapshot());
+    if (endSign(end, answers) === ref.sign) return null;
+    this.saveTells(this.tells.map(t => t === tell ? { ...t, sending: false } : t));
+    return "It changed before this was sent, so Follow-up looks again.";
+  }
+  private async tellSettled(ref: Record<string, string>, sent: boolean): Promise<void> {
+    await this.load();
+    const tell = this.tells.find(t => t.id === ref.tell && t.sending && String(t.tries) === ref.tries);
+    if (!tell) return;
+    const state = await this.deps.snapshot();
+    const { answers } = this.judge(tell, state);
+    this.saveTells(this.tells.filter(t => t !== tell));
+    for (const p of tell.prs) {
+      if (sent) await this.heardMerge(tell, state, answers.find(a => a.prKey === p.prKey));
+      if (tell.events.includes("checks")) await this.deps.ended?.({ agentId: tell.agentId, workspaceId: p.workspaceId, prKey: p.prKey });
+    }
   }
   /** A held verdict went stale: the agent keeps waiting on the PR until the original limit, unless it already waits again. */
   private async rearm(r: { agentId: string; workspaceId: string; prKey: string; url: string; until: string }): Promise<void> {
@@ -158,6 +303,7 @@ export class CheckWatches {
    */
   async evaluate(ids?: ReadonlySet<string>): Promise<void> {
     const watches = await this.load();
+    await this.evaluateTells(ids);
     if (!watches.length) return;
     const state = await this.deps.snapshot();
     const now = this.now();
@@ -212,6 +358,15 @@ export class CheckWatches {
     this.queue = queue;
     queue.register("checks", {
       resolve: async (item): Promise<Resolution> => {
+        if (item.ref.tell) {
+          let agent: WatchAgent;
+          try { agent = await this.deps.agent(item.ref.agentId!); }
+          catch { return { defer: "Paseo unreachable" }; }
+          if (!agent || agent.archived) return { cancel: "The agent was archived, so this wasn't sent." };
+          if (item.state === "queued" && ["running", "initializing"].includes(agent.status)) return { defer: "waits for the agent's turn to end" };
+          const stale = item.state === "queued" ? await this.tellStands(item.ref) : null;
+          return stale ? { cancel: stale } : { target: { workspaceId: agent.workspaceId, recipients: [item.ref.agentId!] } };
+        }
         const w = (await this.deps.snapshot()).workspaces.find(w => w.id === item.ref.workspaceId);
         if (!w || w.archived) return { cancel: "The workspace was archived, so the checks result wasn't sent." };
         let agent: WatchAgent;
@@ -234,6 +389,7 @@ export class CheckWatches {
       },
       // Heard only once it arrived: a message still held or dropped leaves the next wait to say it.
       project: async item => {
+        if (item.ref.tell) { if (item.state === "sent" || item.state === "cancelled") await this.tellSettled(item.ref, item.state === "sent"); return; }
         const { agentId, prKey, head, verdict } = item.ref;
         if (item.state === "sent" && agentId && prKey && head && isGreen(verdict)) await this.hears(agentId, prKey, { kind: verdict, head, text: item.text });
       },

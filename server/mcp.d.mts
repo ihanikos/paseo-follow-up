@@ -28,6 +28,7 @@ export const lookupTools: ToolTuple[];
 export const ROLE_TOOLS: Record<"main" | "contributor" | "recovery" | "untracked" | "linked", { tools: string[]; actions: "all" | string[] }>;
 export function linkedTools(): ToolTuple[];
 export function callableTools(recovery?: boolean, contributor?: boolean, brief?: boolean, briefOnly?: boolean, actions?: boolean, off?: string[]): ToolTuple[];
+export function renamedOf(list: ToolTuple[]): ToolTuple[];
 export function roleActions(role: "main" | "contributor" | "recovery" | "untracked", actions: boolean): string[];
 export function findActions(input: { query?: string; names?: string[] }, callable: ToolTuple[], workflows?: "graphite" | "github" | "gitlab" | "mixed" | null): { actions: Array<Record<string, unknown>>; unknown?: string[]; note?: string; next?: string };
 export function resolveAction(input: { action?: unknown; args?: Record<string, unknown> }, callable: ToolTuple[]): { tool: ToolTuple; args: Record<string, unknown> };

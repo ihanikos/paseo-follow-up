@@ -230,7 +230,7 @@ tracked like any PR:
 - The Pull requests page lists your merge requests beside your GitHub pull requests. Approve one, with a few seconds
   to Undo, or comment on its description and images and send it all as one review.
 - Agents in a GitLab project are told glab's commands (`glab mr create`, `glab mr update`) instead of gh's,
-  `wait_for_checks` waits for the pipeline, and `register_pr` takes the merge request's URL.
+  `tell_me_when` waits for the pipeline, and `register_pr` takes the merge request's URL.
 
 Add reviewers offers your saved reviewers and the people last asked on that project, as on GitHub, but the picker
 can't list a project's members yet (type the username). Not on GitLab yet: marking ready or draft, Graphite, merge queues, deploy checks and PR

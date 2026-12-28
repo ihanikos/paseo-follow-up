@@ -38,6 +38,9 @@ const listed = (role: keyof typeof ROLES, overseer = false) => { const l = toolL
 // actions it lists directly). Before, it counted wait_for_checks and make_main_agent, which the Assistant doesn't have
 // (~370 tokens). With record_answer and withdraw_question for its own asks the real list is ~2,390; the budget stays.
 const BUDGET = { main: 6200, contributor: 2450, recovery: 2800, untracked: 1500, overseer: 2580, nativeRoot: 6600 };
+// 2026-12-28 (a-wait-ends-with-one-message-and-its-note): 2580 → 2620 for tell_me_when, which the Assistant didn't have at
+// all: it wrote its own shell loops for approvals, merges and deploys. The rest came out of the room its list had left.
+BUDGET.overseer += 40;
 
 test("each role's tool list stays inside its token budget", () => {
   const measured = {
@@ -73,6 +76,8 @@ test("each role's tool list stays inside its token budget", () => {
 // 2026-12-23 (any-agent-starts-a-workspace): total 17,400 → 18,100 for start_workspace, listed directly (~735 B, ~185
 // tokens): an agent the developer asked for a workspace searched three times and read Paseo's documentation twice to
 // find the tools for it, so this one is there without a search.
+// 2026-12-28 (a-wait-ends-with-one-message-and-its-note): the total stays. tell_me_when takes ~180 B more than
+// wait_for_checks, its old name, and update_obligation gave up what it said about sleep loops, CI and due tasks.
 const TOOL_BYTES = { total: 18_100, perTool: 3_000, description: 850 };
 const sent = (t: { name: string; description: string; inputSchema: unknown }) => JSON.stringify({ name: `mcp__paseo__follow_${t.name}`, description: t.description, input_schema: t.inputSchema }).length;
 
