@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { needKey, needsYou } from "../shared/attention";
 import { clipText } from "../shared/clip-text";
+import { ALL_READERS, applyCompassChange, type CompassChange, type CompassSettings, type CompassSource } from "../shared/compass";
 import { andList } from "../shared/dispatch";
 import { resolveUntil, type InboxRow } from "../shared/inbox";
 import { dateText } from "../shared/kept-intl";
@@ -193,10 +194,25 @@ export function refusedField(tool: AgentTool, given: Record<string, unknown>): s
   return bad ? `${tool}'s ${bad} can't be changed from a card: the developer sets it in Follow-up's Settings.` : null;
 }
 const NOW_UNREAD = "What is set now couldn't be read just now.";
+/** Whether Compass has a source just like a new one, as it would be saved: one without an id can't be found any other way. */
+function hasSource(source: CompassChange["source"], settings: Reply): boolean {
+  if (!source || source.id) return false;
+  const made = applyCompassChange({ glossary: [], expiry: {}, routing: {}, ...settings, sources: [] } as unknown as CompassSettings, { source }, { now: 0, newId: () => "s-new0", by: "developer", readers: ALL_READERS });
+  const what = (s: CompassSource) => json([s.label, s.who, s.places, s.roles, s.instructions, s.enable_needs_you, s.enabled]);
+  return made.ok && ((settings.sources ?? []) as CompassSource[]).some(s => what(s) === what(made.settings.sources[0]!));
+}
+/** What a look afterwards shows, from the tool's own words: `NOTHING`, or an item left out of them, is done. */
+export const shownBy = (said: Said | string) => (key: string): string | null | undefined => typeof said === "string" ? said === NOTHING ? null : said : said.items.some(i => i.key === key) ? undefined : null;
 const change = (tool: AgentTool, say: (change: Record<string, any>, before: Record<string, any>, world: CardWorld) => Said | string): OnCard => ({
   readBack: true,
   say: (reply, _args, world) => refusedField(tool, reply.change ?? {}) ?? (reply.before ? say(reply.change ?? {}, reply.before, world) : NOW_UNREAD),
 });
+
+/** Compass' change, whose new source is looked for by what it holds: saved, but with its answer lost, it is done. */
+const compassCard = (card: OnCard): OnCard => ({ ...card, shows: (reply, args, world) => {
+  const { source, ...rest } = (reply.change ?? {}) as CompassChange;
+  return shownBy(card.say(hasSource(source, reply.before?.settings ?? {}) ? { ...reply, change: rest } : reply, args, world));
+} });
 
 // ---------- the lists ----------
 
@@ -290,15 +306,16 @@ export const ON_A_CARD: Partial<Record<CardTool, OnCard>> = {
     return changed.length ? settings(changed) : NOTHING;
   } },
   set_brief_settings: change("set_brief_settings", (to, before) => { const c = leaves(to, before.queue, true); return c.length ? settings(c, " of the brief") : NOTHING; }),
-  set_compass: change("set_compass", (to, before) => { 
+  set_compass: compassCard(change("set_compass", (to, before) => { 
     const { source, remove, ...rest } = to, now = before.settings ?? {}, sources = (now.sources ?? []) as Reply[], c = leaves(rest, { ...now, plan: before.plan, queue: before.brief?.queue }, false);
     const at = source?.id ? sources.find(s => s.id === source.id) : null, gone = remove ? sources.find(s => s.id === remove) : null;
     if (source?.id && !at) return "That source isn't in Compass any more.";
+    if (hasSource(source, now)) return `A source just like "${source.label ?? "this one"}" is in Compass already.`;
     if (source) { const { id: _id, label, ...fields } = source, of = at ? `source "${at.label}"` : `new source "${label ?? "Untitled"}"`;
       c.push(...leaves(at ? { ...(label === undefined ? {} : { label }), ...fields } : fields, at ?? undefined, !!at, ["source", String(source.id ?? "new")]).map(l => ({ ...l, what: `${of} ${fieldWords(l.path.slice(2))}` }))); }
     if (gone) c.push({ path: ["remove", String(remove)], to: "removed", from: gone.enabled, known: true, what: `source "${gone.label}"` });
     return c.length ? settings(c, " of Compass") : NOTHING;
-  }),
+  })),
   save_reviewers: change("save_reviewers", (to, before) => {
     const logins = (list: unknown) => ((list ?? []) as { login: string }[]).map(r => r.login), where = to.repo ? ` for ${to.repo}` : "";
     const own = to.repo ? before.config?.repos?.[String(to.repo).toLowerCase()] : before.config?.defaults ?? [], was = own ?? before.config?.defaults ?? [];

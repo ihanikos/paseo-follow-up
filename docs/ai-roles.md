@@ -439,11 +439,12 @@ it answers itself, bigger work goes to a new workspace.
   - **It didn't happen**, or only partly: the answer says which did and which didn't, and a new card holds only the rest,
     planned anew. Only a refusal before it began is "not done". When Follow-up restarts in the middle, or
     the act throws, what can be read again is (`readBack`, `shows`): done only when that shows it, else offered again or
-    said why it can't be done any more. A message, a rerun or a repair may have gone, so the card says that nobody knows,
+    said why it can't be done any more. A new Compass source has no id to look for, so one that holds the same is it
+    (`hasSource`). A message, a rerun or a repair may have gone, so the card says that nobody knows,
     and why, and recommends leaving it.
   - **Two minutes for a press** (`runMs`), everything in it included, and half a minute more for its new card: then the next
     press goes on. A press that is over is given up on before the card says anything. Whatever wakes up later asks right
-    before it sends, starts or saves (`began`), also between two pull requests, and stops there. So "not done" stays
+    before it sends, starts or saves (`began`), also between two pull requests and after a message's delivery is noted, and stops there. So "not done" stays
     true, and one that had begun is "nobody knows". A new card whose dry run doesn't answer in time asks for a new plan.
   - **A note or a picture** with the press: nothing runs, and the Assistant reads it and does it itself. While Paseo is away the press stays due and is tried again.
 - **What it does only on the developer's word** (invariant 1484, `the-assistant-acts-on-their-word`): Follow-up's own tools

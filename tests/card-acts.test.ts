@@ -11,6 +11,9 @@ import { chipActs, rowChips } from "../shared/row-chips";
 import { ChannelDecisions, type DecisionText } from "../server/telegram-decisions";
 import { botText } from "../server/telegram-text";
 import { slackText } from "../server/slack-text";
+import { ALL_READERS, applyCompassChange, type CompassChange, type CompassSource } from "../shared/compass";
+import { Overseer } from "../server/overseer";
+import { until } from "./support/until";
 import { heldFixture, NOW } from "./support/held-plans";
 import { fileTempDir } from "./support/store-temp-dir";
 
@@ -320,6 +323,22 @@ test("an answer that may have been recorded is looked up", async t => {
   assert.match(f.told().at(-1)!, /Not done: .*answered meanwhile/);
 });
 
+test("a new Compass source that was saved before the answer got lost is there, and isn't added twice", async t => {
+  const f = await heldFixture(t), base = { instructions: "", glossary: [], expiry: {}, routing: {} }, sources: CompassSource[] = [];
+  const given = { label: "Harbor board", who: { kind: "anyone" }, places: [{ kind: "conversation", sub: "channel", id: "C1", name: "harbor" }], roles: ["plan", "priorities"], instructions: "Only the newest.  \n" } as unknown as CompassChange["source"];
+  f.tools.dry.set_compass = a => ({ change: a, before: { settings: { ...base, sources: structuredClone(sources) }, plan: null, brief: { queue: null } } });
+  f.tools.run.set_compass = a => { const r = applyCompassChange({ ...base, sources } as never, a as CompassChange, { now: NOW, newId: () => `s-new${sources.length}`, by: "developer", readers: ALL_READERS }); assert.ok(r.ok, JSON.stringify(r)); sources.splice(0, sources.length, ...r.settings.sources); throw new Error("socket closed"); };
+  const add = () => f.card("Add the harbor board?", [{ label: "Yes", approves: [planned(f, "set_compass", { source: given })] }, SKIP]);
+  await f.press(await add()); await f.settle();
+  assert.equal(sources.length, 1);
+  assert.match(f.told().at(-1)!, /What this press did: done:/); assert.doesNotMatch(f.told().at(-1)!, /Not done/); assert.equal(f.asked.length, 0, "never offered again");
+  await assert.rejects(add(), /A source just like "Harbor board" is in Compass already/);
+  // One that didn't get there can still be pressed again.
+  sources.length = 0; f.tools.run.set_compass = () => { throw new Error("socket closed"); };
+  await f.press(await add()); await f.settle();
+  assert.match(JSON.stringify(f.asked.at(-1)!.options), /Harbor board/);
+});
+
 // ---------- the whole message ----------
 
 test("a message is only sent from where all of it was shown", async t => {
@@ -405,4 +424,16 @@ test("Home's quick buttons open the card for a message, and for anything with mo
   const send = await chips(await sendCard(f, "Please fix the login page."));
   assert.equal(chipActs({ chip: send[0]!, whole: true }), false);
   assert.equal(chipActs({ chip: (await chips(await reviewCard(f)))[0]!, whole: true }), false, "the pull requests stand under it");
+});
+
+test("a message whose press was given up on is never queued, whatever it was waiting for", async () => {
+  const send = async (givenUp: boolean) => {
+    let go: (() => void) | undefined, over = false; const queued: string[] = [], agent = { id: "a-9", title: "Login page", status: "idle", workspaceId: "w1" };
+    const overseer = Object.assign(Object.create(Overseer.prototype) as object, { known: async () => ({ agentId: "assistant" }), d: { inbox: { list: async () => ({ rows: [] }), noteDelivery: () => new Promise<void>(r => { go = r; }) }, enqueue: (_: string, text: string) => queued.push(text), workspaces: async () => [] } }) as unknown as Overseer;
+    const sent = overseer.sendPressed({ agents: { ref: () => ({ refresh: async () => ({ agent }) }) } } as never, { agentId: "a-9", text: "Fix the login page." }, () => { if (over) throw new Error("given up"); }).then(() => "sent", (e: Error) => e.message);
+    await until(() => !!go, "the delivery being noted"); over = givenUp; go!();
+    return [await sent, queued.length];
+  };
+  assert.deepEqual(await send(true), ["given up", 0]);
+  assert.deepEqual(await send(false), ["sent", 1]);
 });

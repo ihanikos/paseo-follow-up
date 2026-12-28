@@ -3,7 +3,7 @@ import { clipText } from "../shared/clip-text";
 import { andList } from "../shared/dispatch";
 import { ASSISTANT_KEY, type State, type Workspace } from "../shared/model";
 import { isOpen, closeAsk, nextQuestionId, QUESTION_ASK_TITLE_MAX, questionTitle, type Question } from "../shared/questions";
-import { actOption, actsOf, isActing, NOTHING, ON_A_CARD, OFF_CARD, type ActItem, type CardAct, type CardTool, type CardWorld, type FrozenAct, type Said } from "./card-acts";
+import { actOption, actsOf, isActing, ON_A_CARD, OFF_CARD, shownBy, type ActItem, type CardAct, type CardTool, type CardWorld, type FrozenAct, type Said } from "./card-acts";
 
 import { withPlans, type FrozenPlan } from "./held-plans";
 
@@ -166,8 +166,7 @@ export class CardActs {
     if (!on.readBack) return lost;
     try {
       const world = await this.within(this.d.world()), args = on.now?.(a.args, world) ?? a.args, { reply } = await this.within(this.d.dry(a.tool as CardTool, args, {}));
-      const said = on.shows ? null : on.say(reply, args, world);
-      const shows = on.shows?.(reply, args, world, since) ?? ((key: string) => typeof said === "string" ? said === NOTHING ? null : said : said!.items.some(i => i.key === key) ? undefined : null);
+      const shows = on.shows?.(reply, args, world, since) ?? shownBy(on.say(reply, args, world));
       const end: End = { done: [], left: [], lost: [] };
       for (const key of all) { const now = shows(key); if (now === null) end.done.push(key); else end.left.push({ key, why: now === undefined ? why : sentence(now) }); }
       return end;

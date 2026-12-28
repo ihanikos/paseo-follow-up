@@ -698,6 +698,8 @@ export class Overseer {
     const messageId = request ?? randomUUID();
     pressed?.began();
     await this.d.inbox.noteDelivery(args.agentId, messageId, sender === "developer" ? "developer" : undefined);
+    // That write can take long too: this is the last look before the message is on its way.
+    pressed?.began();
     // Sending to an unloaded agent wakes it. That's Tom's explicit ask here, so it's allowed, and the reply says so.
     const woke = !isLoaded(agent);
     // Queued, not awaited: the forward is saved and goes out in the background, retried until it lands.
