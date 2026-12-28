@@ -1,10 +1,9 @@
 import { useEffect, useRef } from "react";
-import * as plugin from "@getpaseo/plugin";
-import * as sdk from "@getpaseo/plugin/client";
 import { z } from "zod";
 import { keepOn, onTrouble, trouble, type Disk } from "./kept";
 import { textNow } from "./i18n";
 import { pushToast } from "./toast-store";
+import { defineDocument, keepsDocument, useDocument, type DeviceDocument } from "./device-document";
 import { lazySchema } from "../shared/lazy-schema";
 
 /**
@@ -13,7 +12,7 @@ import { lazySchema } from "../shared/lazy-schema";
  * Only a mounted surface can read and save it. It is read and written through `kept.ts`, as page storage is elsewhere.
  */
 const SCHEMA = lazySchema(() => z.object({ entries: z.record(z.string(), z.string()).default({}) }));
-type State = { status: string; values?: z.output<typeof SCHEMA>; revision?: string; save?(values: z.output<typeof SCHEMA>, revision: string): Promise<boolean>; reload?(): Promise<void> };
+type State = DeviceDocument<z.output<typeof SCHEMA>>;
 /** A larger document may not be read back on Android (2 MB a row, and a letter can take 2 bytes). */
 const MOST = 900_000;
 
@@ -52,18 +51,14 @@ export function deviceDisk(current: () => State) {
 
 onTrouble(t => pushToast("info", textNow()(t === "write" ? "prs.words.notKept" : "prs.words.notRead")));
 
-const definition = (() => {
-  try { if (typeof (globalThis as { localStorage?: Storage }).localStorage?.getItem === "function") return null; } catch { return null; }
-  const define = (plugin as { defineSettings?: unknown }).defineSettings;
-  try { return typeof define === "function" ? (define as (d: object) => unknown)({ id: "follow-up-words", scope: "device", version: 1, schema: SCHEMA }) : null; } catch { return null; }
-})();
-const useSettings = (sdk as { useSettings?: (definition: unknown) => State }).useSettings;
+/** Not where the browser has page storage and shuts it off: the document would be kept there too. */
+const definition = (() => { try { return typeof (globalThis as { localStorage?: Storage }).localStorage?.getItem === "function"; } catch { return true; } })() ? null : defineDocument("follow-up-words", SCHEMA);
 const surfaces: { current: State }[] = [], came = new Set<() => void>(); let arrived = false;
 const words = deviceDisk(() => surfaces[surfaces.length - 1]?.current ?? { status: "loading" });
 /** Runs `f` when what is on this phone was read, and when another copy of Follow-up changed it, never for this copy's own saves; elsewhere it was there from the start. */
 export const whenWordsCame = (f: () => void) => { came.add(f); return () => { came.delete(f); }; };
 function useLive() {
-  const state = useSettings!(definition), live = useRef(state); live.current = state;
+  const state: State = useDocument(definition), live = useRef(state); live.current = state;
   useEffect(() => { surfaces.push(live); return () => { surfaces.splice(surfaces.indexOf(live), 1); }; }, []);
   useEffect(() => {
     if (state.status === "loading") return;
@@ -73,7 +68,7 @@ function useLive() {
     void words.flush(); if (news) came.forEach(f => f());
   }, [state.status, state.revision]);
 }
-const onPhone = !!definition && typeof useSettings === "function";
+const onPhone = keepsDocument(definition);
 // What is typed before the document was read waits for it.
 if (onPhone) keepOn(words.disk);
 /** Mounted by every surface that shows or takes such words. */

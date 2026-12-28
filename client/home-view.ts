@@ -28,6 +28,7 @@ import { pendingRemovals, settleRemovals, subscribePendingRemovals } from "./pen
 import { settledAlerts, settledIssues, withPendingAlerts, withPendingIssues } from "../shared/optimistic-removals";
 import type { Alert } from "../shared/alerts";
 import { recallLastKnown, registerLastKnown } from "./last-known";
+import { pageStorage } from "../shared/page-storage";
 
 /**
  * What Home adds on top of the inbox, live and Paseo stores (1.3.0-beta.2): the sort choice, external
@@ -54,8 +55,8 @@ const TITLES_RETRY_MS = 3_000, TITLES_RETRIES = 10;
 
 /** Per-device storage where the host has it (web, desktop). Native or blocked storage: memory only. */
 const storage = {
-  get(key: string): string | null { try { return (globalThis as { localStorage?: Storage }).localStorage?.getItem(key) ?? null; } catch { return null; } },
-  set(key: string, value: string) { try { (globalThis as { localStorage?: Storage }).localStorage?.setItem(key, value); } catch { /* memory only */ } },
+  get(key: string): string | null { try { return pageStorage()?.getItem(key) ?? null; } catch { return null; } },
+  set(key: string, value: string) { try { pageStorage()?.setItem(key, value); } catch { /* memory only */ } },
 };
 
 type AgentEntry = { agent?: { id?: string; title?: string | null; workspaceId?: string | null; archivedAt?: string | null; lastActivityAt?: string | null; lastUserMessageAt?: string | null; attentionTimestamp?: string | null } };
