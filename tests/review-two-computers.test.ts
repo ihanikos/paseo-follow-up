@@ -145,6 +145,25 @@ test("the answer to a reply or to Undo of a delete is lost: pressed again it is 
   await p.do(() => p.api.act({ op: "add", reply: "PRRT_kw1", body: "And more." })); await p.do(() => p.api.act({ op: "add", reply: "PRRT_kw1", body: "And more." })); assert.deepEqual(await bodies(w), ["Yes.", "And more."], "a second one is its own");
   const c = p.api.review.comments[0]; await p.do(() => p.api.act({ op: "remove", id: c.id })); for (const x of toasts()) dismissToast(x.id); undoable(p.api.act, c, ((k: string) => k) as never, id => `edit:${id}`, null); const undo = toasts().findLast(x => x.actions?.length)!.actions![0]!.onPress; await p.do(undo); await p.do(undo); await p.do(undo); assert.deepEqual((await bodies(w)).sort(), ["And more.", "Yes."]);
 });
+/** "First." waits, "Second thoughts." is typed over it and put away, then it is deleted. `undo`: presses the newest toast's Undo as the toast does. */
+const deletedWithWords = async (p: Awaited<ReturnType<typeof page>>, reply: boolean) => {
+  for (const x of [...toasts()]) dismissToast(x.id); await p.do(() => p.api.act(reply ? add("First.") : { op: "add", line: on("charge(card);"), head: HEAD, body: "First." }));
+  const keyOf = (id: string) => W.editKey(KEY, { id, ...(reply ? { reply: "PRRT_kw1" } : {}) }), [c] = p.api.review.comments, typed = { words: "Second thoughts.", was: "First.", ...(reply ? { thread: "PRRT_kw1" } : { code: null, line: { ...on("charge(card);"), head: HEAD } }) };
+  await p.do(() => writeKept(keyOf(c.id), typed, null as never)); await p.press("Delete"); assert.equal(readKept(keyOf(c.id), null), null);
+  return { keyOf, typed, undo: () => { const x = toasts().findLast(x => x.actions.some(a => a.label === "Undo")); assert.ok(x, "Undo is offered"); dismissToast(x.id); return p.do(() => x.actions.find(a => a.label === "Undo")!.onPress()); } };
+};
+test("Undo of a delete gets no answer: it is offered again, and the comment is back once, with what was typed over it", async t => {
+  for (const reply of [false, true]) for (const arrived of [true, false]) for (const newer of arrived ? [false, true] : [false]) { forgetKept(); const mark = JSON.stringify([reply, arrived, newer]), w = await worker(t); let lost = false, off = false;
+    const real = over(w, () => HEAD), p = await page(t, { rpc: async (name, i) => { if (off || lost && i.op === "add") { const read = off; off = !read; if (read) lost = false; else if (arrived) await real(name, i); throw new Error("The connection was lost."); } return real(name, i); } });
+    const d = await deletedWithWords(p, reply); lost = true; await d.undo(); assert.equal(toasts().at(-1)?.tone, "error", mark); await p.read(); assert.deepEqual(await bodies(w), arrived ? ["First."] : [], mark);
+    const now = { ...d.typed, words: "Third thoughts." }; if (newer) await p.do(() => writeKept(d.keyOf(p.api.review.comments[0].id), now, null as never));
+    await d.undo(); assert.deepEqual(await bodies(w), ["First."], mark); assert.deepEqual(readKept(d.keyOf(p.api.review.comments[0].id), null), newer ? now : d.typed, mark); p.close(); }
+});
+test("the review is on another computer by the time Undo of a delete is pressed: what was typed is with the comment there", async t => {
+  for (const reply of [false, true]) { forgetKept(); const kiln = await worker(t), harbor = await worker(t); let at = "kiln"; const f = await both(kiln, harbor, () => false, () => at)(), p = await page(t, { fleet: f }); await p.read();
+    const d = await deletedWithWords(p, reply); at = "harbor"; await harbor.r.act({ key: KEY, op: "add", id: "agents-own", line: on("d();"), head: HEAD, body: "On harbor." } as never, DEVELOPER); await f.read({} as never); await p.read(); assert.equal(p.api.review.comments[0]?.body, "On harbor.");
+    await d.undo(); assert.deepEqual([await bodies(kiln), await bodies(harbor)], [[], ["On harbor.", "First."]]); const back = p.api.review.comments.find((c: any) => c.body === "First."); assert.deepEqual(readKept(d.keyOf(back.id), null), d.typed); assert.equal(keptKeys(d.keyOf("")).length, 1, "nowhere else"); p.close(); }
+});
 test("a comment whose adding was heard late never comes back once it was deleted or sent, after a restart too", async t => {
   const w = await worker(t), add = (id: string) => w.r.act({ key: KEY, op: "add", id, line: on("a();"), head: HEAD, body: id }, DEVELOPER); await add("one"); await add("two"); await w.r.act({ key: KEY, op: "remove", id: "one" }, DEVELOPER); await assert.rejects(add("one"), /already/); assert.deepEqual(await bodies(w), ["two"]);
   await w.r.act({ key: KEY, op: "submit", event: "comment", head: HEAD }, DEVELOPER); await w.again(); await assert.rejects(add("one"), /already/); await assert.rejects(add("two"), /already/); assert.deepEqual(await bodies(w), []); assert.equal(w.g.sent.length, 1);

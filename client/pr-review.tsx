@@ -378,9 +378,14 @@ function Composer({ ctx, keep, quote, files, onAdd, onCancel, trimmable = false 
   return <View style={{ padding: 12, borderWidth: 1, borderColor: c.border, borderRadius: 8, backgroundColor: c.surface1 }}>{scope(<>{body}{actions}</>)}</View>;
 }
 
-/** After a delete: a toast whose Undo puts the comment back as it was (its quote or box, its words; its place follows), with what was typed over it and not saved (`typed`, kept at `keyOf` its id: it gets a new one). */
-export const undoable = (act: ReturnType<typeof useReview>["act"], cm: ReviewView["comments"][number], tr: ReturnType<typeof useText>, keyOf: (id: string) => string, typed: unknown, id = newId({ host: cm.id.split("@")[1] })) =>
-  pushToast("info", tr("prs.review.deleted"), [{ label: tr("prs.review.undo"), onPress: () => void act({ ...restoreAct(cm), id }).then(() => writeKept(keyOf(id), typed, null), e => pushToast("error", errorText(e))) }]);
+/** After a delete: a toast whose Undo puts the comment back as it was (its quote or box, its words; its place follows), with what was typed over it and not saved (`typed`, kept at `keyOf` its id: it gets a new one). No answer: Undo is offered again under the same id, so it comes back once. */
+export const undoable = (act: ReturnType<typeof useReview>["act"], cm: ReviewView["comments"][number], tr: ReturnType<typeof useText>, keyOf: (id: string) => string, typed: unknown, id = newId({ host: cm.id.split("@")[1] })) => {
+  const undo = { label: tr("prs.review.undo"), onPress: () => void act({ ...restoreAct(cm), id }).then(({ review }) => {
+    // Its name ends with the computer it is on, which may be another one by now. It may be back since a try without an answer, with newer words typed over it: those stay.
+    const name = id.split("@")[0], key = keyOf(review.comments.find(c => c.id.split("@")[0] === name)?.id ?? id); if (readKept(key, null) === null) writeKept(key, typed, null);
+  }, e => pushToast("error", errorText(e), [undo])) };
+  pushToast("info", tr("prs.review.deleted"), [undo]);
+};
 const wordsKey = (id: string) => `pr-review:edit:${id}`;
 /** A comment waiting to be sent, in place under its paragraph: its number, Pending, the words, Edit and Delete. */
 function PendingCard({ ctx, k, n, comment: cm, act, on }: { ctx: Ctx; k: string; n: number; comment: ReviewView["comments"][number]; act: ReturnType<typeof useReview>["act"]; on: boolean }) {
