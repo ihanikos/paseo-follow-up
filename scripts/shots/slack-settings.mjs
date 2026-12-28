@@ -146,7 +146,7 @@ async function slackSettingsShots({ shoot, call, out }) {
     const { code } = (await status()).code;
     fake.push("events_api", dmEvent(code === "AAAAAA" ? "BBBBBB" : "AAAAAA", { user: "U0STRANGER9" }));
     await until(async () => (await status()).code.left === 4, "the wrong code counted");
-    await state("wrong-code", "tries left", [words("A wrong code arrived")]);
+    await state("wrong-code", "tries left", [words("A wrong code came")]);
     // Four more from the same person: the code is off for them alone, and one button makes a new one.
     for (let left = 3; left >= 0; left--) {
       fake.push("events_api", dmEvent(code === "CCCCCC" ? "DDDDDD" : "CCCCCC", { user: "U0STRANGER9" }));
