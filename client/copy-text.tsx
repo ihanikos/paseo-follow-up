@@ -2,7 +2,7 @@
 // one Copy button. One component, drawn by the brief's body and the question body, so every surface shows the same block.
 // Beside it, the box every code block is drawn in, with Paseo's own copy icon (`copy-looks-like-paseo`).
 import { useEffect, useState, type ReactNode } from "react";
-import { Platform, View, type ViewStyle } from "react-native";
+import { Platform, View, type TextStyle, type ViewStyle } from "react-native";
 import { Icon, copyText } from "@getpaseo/plugin/client/ui";
 import { Pressable, Text } from "./text";
 import { Button, type Theme } from "./kit";
@@ -12,6 +12,7 @@ import { useHoverWithin, useMediaQuery } from "./hover-within";
 import { isLight, type Colors } from "./theme";
 import { TextRole, useCompact, useRoleScale } from "./type-scale";
 import { notice } from "./toast-store";
+import { readsAs } from "../shared/text-direction";
 
 /** Lines a long text shows before Show more. Copy always takes all of it. */
 const LINES = 12;
@@ -71,6 +72,11 @@ export function CopyBlock({ text, colors: c, style, head, children }: { text: st
   </View>;
 }
 
+/** A paragraph's own direction (a-paragraph-reads-by-its-letters); nothing for a text without Hebrew or Arabic. */
+export const lay = (text?: string | null): TextStyle | null => { const writingDirection = readsAs(text ?? ""); return writingDirection && { writingDirection }; };
+/** A plain text with Hebrew or Arabic in it, each line in its own direction; any other text as it is. */
+const byLine = (text: string): ReactNode => readsAs(text) ? text.match(/.*\n|.+$/g)!.map((line, i) => <Text key={i} style={[Platform.OS === "web" && { display: "block" } as unknown as TextStyle, lay(line)]}>{line}</Text>) : text;
+
 export function CopyText({ text, theme, compact, unfolded = false }: { text: string; theme: Theme; compact: boolean; /** A message a press sends: all of it, before the press. */ unfolded?: boolean }) {
   const t = useText();
   const c = theme.colors;
@@ -81,7 +87,7 @@ export function CopyText({ text, theme, compact, unfolded = false }: { text: str
   return <View style={{ borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, paddingHorizontal: 12, paddingTop: 10, paddingBottom: compact ? 6 : 8, gap: 8, minWidth: 0 }}>
     <View onLayout={e => setWidth(e.nativeEvent.layout.width)}>
       {/* Someone else's words: they follow Content size (invariant 479), the buttons Interface size. */}
-      <TextRole role="content"><Text accessibilityLabel={`${t("needsYou.text.label")}: ${text}`} selectable numberOfLines={long && !whole ? LINES : undefined} style={{ color: c.foreground, fontSize: compact ? 14 : 13, lineHeight: compact ? 21 : 20 }}>{text}</Text></TextRole>
+      <TextRole role="content"><Text accessibilityLabel={`${t("needsYou.text.label")}: ${text}`} selectable numberOfLines={long && !whole ? LINES : undefined} style={{ color: c.foreground, fontSize: compact ? 14 : 13, lineHeight: compact ? 21 : 20 }}>{byLine(text)}</Text></TextRole>
     </View>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
       <Button theme={theme} compact={compact} kind="secondary" icon={copied ? "Check" : "Copy"} title={t(copied ? "cards.code.copied" : "needsYou.text.copy")} onPress={copy} />

@@ -10,10 +10,11 @@ import { prLinkText } from "./pr-link-seam";
 import { highlightRuns, type Range } from "../shared/search";
 import { quiet, withAlpha, type Colors } from "./theme";
 import { notice } from "./toast-store";
+import { readsAs } from "../shared/text-direction";
 import { FILE_LINK, hasImage, imageAt, looksLikeMarkdown, ownImage, parseInline, parseMarkdown, tableFits, taskGlyph, type MdAlign, type MdBlock, type MdSpan } from "../shared/markdown";
 import { ImageChip, InlinePicture, isBadge, PrImagesContext, prPicture, TextImage } from "./text-image";
 import { hoverTitle } from "./hover-title";
-import { CopyBlock } from "./copy-text";
+import { CopyBlock, lay } from "./copy-text";
 import { useText } from "./i18n";
 
 /** A search hit's words: the hit colour, semibold, on a light warning tint (Home's rows, the sidebar filter, section search). */
@@ -39,6 +40,9 @@ export function PrLinksProvider({ prs, children }: { prs: KnownPrs | undefined; 
 
 // Web: a long URL has no spaces to wrap at, so let it break anywhere rather than push the sheet sideways.
 const wrap: TextStyle = Platform.OS === "web" ? { overflowWrap: "anywhere", wordBreak: "break-word" } as unknown as TextStyle : {};
+
+// Code keeps its order inside a Hebrew sentence, a "~/" or "--" at its start too (a-paragraph-reads-by-its-letters).
+const isolated = { writingDirection: "ltr", ...(Platform.OS === "web" ? { unicodeBidi: "isolate" } : null) } as TextStyle;
 
 /** Style keys that only style words. Everything else in a caller's style (flex, padding, margins, width...) is layout. */
 const TEXT_KEYS = new Set(["color", "fontFamily", "fontSize", "fontStyle", "fontWeight", "fontVariant", "letterSpacing", "lineHeight",
@@ -173,7 +177,7 @@ function RichTextBody({ children, style, linkColor, numberOfLines, selectable, p
         ? (part.trim() ? <RichTextBody key={i} style={words} linkColor={linkColor} selectable={selectable} accessibilityRole={accessibilityRole}>{part.trim()}</RichTextBody> : null)
         : <TextImage key={i} alt={part.alt} src={part.src} colors={markdown} linkColor={linkColor} open={open} style={words} />)}</View>;
     }
-    return <Text ref={textRef as never} style={[style, wrap]} numberOfLines={numberOfLines} selectable={selectable} accessibilityRole={accessibilityRole} {...(tooltip && Platform.OS === "web" ? { title: tooltip } as object : {})}>
+    return <Text ref={textRef as never} style={[style, wrap, lay(children)]} numberOfLines={numberOfLines} selectable={selectable} accessibilityRole={accessibilityRole} {...(tooltip && Platform.OS === "web" ? { title: tooltip } as object : {})}>
       {parts.map((part, i) => typeof part === "string"
         ? (plain ? part : linkify(part, prs).map((r, j) => r.url ? <LinkRun key={`${i}.${j}`} url={r.url} label={r.label ?? `Open ${r.text}`} linkColor={linkColor} open={open}>{r.text}</LinkRun> : r.text))
         : <ImageChip key={i} alt={part.alt} src={part.src} colors={markdown} linkColor={linkColor} open={plain ? undefined : open} style={textOf(style)} />)}{trail ? trail : null}
@@ -189,7 +193,7 @@ function RichTextBody({ children, style, linkColor, numberOfLines, selectable, p
   const body = linked ? runs.map((r, i) => r.url
       ? <LinkRun key={i} url={r.url} label={r.label ?? `Open ${r.text}`} linkColor={linkColor} open={open}>{mark ? marked(r.text, offsets[i], mark.ranges, mark.colors) : r.text}</LinkRun>
       : mark ? <Text key={i}>{marked(r.text, offsets[i], mark.ranges, mark.colors)}</Text> : r.text) : mark ? marked(children ?? "", 0, mark.ranges, mark.colors) : children ?? "";
-  return <Text ref={textRef as never} style={[style, linked ? wrap : null]} numberOfLines={numberOfLines} selectable={selectable} accessibilityRole={accessibilityRole} {...(tooltip && Platform.OS === "web" ? { title: tooltip } as object : {})}>
+  return <Text ref={textRef as never} style={[style, linked ? wrap : null, lay(children)]} numberOfLines={numberOfLines} selectable={selectable} accessibilityRole={accessibilityRole} {...(tooltip && Platform.OS === "web" ? { title: tooltip } as object : {})}>
     {trail ? <>{body}{trail}</> : body}
   </Text>;
 }
@@ -283,7 +287,7 @@ function Spans({ spans, colors: c, linkColor, prs, open, style, plain, mark, rea
     ...(s.bold && !(plain && s.code) ? { fontWeight: "600" } : null),
     ...(s.italic ? { fontStyle: "italic" } : null),
     ...(s.strike ? { textDecorationLine: "line-through" } : null),
-    ...(s.code ? { fontFamily: monoFamily, fontSize: codeSize, ...(reading ? { color: quiet(reading.foregroundMuted, reading, 0.5) } : { backgroundColor: tintOf(c, 0.16), borderRadius: 3, ...(Platform.OS === "web" ? { paddingHorizontal: 3 } : null) }) } : null),
+    ...(s.code ? { fontFamily: monoFamily, fontSize: codeSize, ...isolated, ...(reading ? { color: quiet(reading.foregroundMuted, reading, 0.5) } : { backgroundColor: tintOf(c, 0.16), borderRadius: 3, ...(Platform.OS === "web" ? { paddingHorizontal: 3 } : null) }) } : null),
   });
   // A link holding an image (invariant 422) is one link, one anchor and one tab stop: the image's glyph and every
   // word that shares its url, each in its own look, never an anchor per span.
@@ -377,7 +381,7 @@ function InlineMarkdown({ source, numberOfLines, accessibilityRole, tooltip, mar
     return o;
   });
   const mark = marks?.ranges.length ? (text: string, i: number) => offsets[i]! >= 0 ? marked(text, offsets[i]!, marks.ranges, marks.colors) : text : undefined;
-  return <Text ref={textRef as never} style={[p.style, wrap]} numberOfLines={numberOfLines} selectable={p.selectable} accessibilityRole={accessibilityRole} {...(tooltip && Platform.OS === "web" ? { title: tooltip } as object : {})}>
+  return <Text ref={textRef as never} style={[p.style, wrap, lay(source)]} numberOfLines={numberOfLines} selectable={p.selectable} accessibilityRole={accessibilityRole} {...(tooltip && Platform.OS === "web" ? { title: tooltip } as object : {})}>
     {trail ? <><Spans spans={spans} mark={mark} {...p} />{trail}</> : <Spans spans={spans} mark={mark} {...p} />}
   </Text>;
 }
@@ -406,7 +410,7 @@ function MarkdownText({ source, numberOfLines, ...p }: { source: string; numberO
   const own = usePaneOwnImage();
   // One paragraph stays one <Text>, so it sits inline like plain RichText and clamps exactly.
   if (blocks.length === 1 && blocks[0]!.kind === "paragraph" && !(p.thumbs && blocks[0]!.spans.some(own))) {
-    return <Text style={[p.style, wrap]} numberOfLines={numberOfLines} selectable={p.selectable}><Spans spans={blocks[0]!.spans} {...p} /></Text>;
+    return <Text style={[p.style, wrap, lay(source)]} numberOfLines={numberOfLines} selectable={p.selectable}><Spans spans={blocks[0]!.spans} {...p} /></Text>;
   }
   // Several blocks: the caller's layout goes on this box once, and only its text style reaches the blocks inside.
   const { text, box } = splitStyle(p.style);
@@ -414,6 +418,10 @@ function MarkdownText({ source, numberOfLines, ...p }: { source: string; numberO
 }
 
 const lines = (t: string) => t.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / CHARS_PER_LINE)), 0);
+/** The side a list's markers, a quote's bar and a table's first column stand on: the whole block's (a-paragraph-reads-by-its-letters). */
+const side = (text: string): ViewStyle | null => { const direction = readsAs(text); return direction && { direction }; };
+/** `width` of `what` on the side a block starts from. Named, never "start": on web that follows the app's language, not the block. */
+const from = (text: string, what: "padding" | "border", width: number, color?: string) => { const at = readsAs(text) === "rtl" ? "Right" : "Left"; return (what === "padding" ? { [`padding${at}`]: width } : { [`border${at}Width`]: width, [`border${at}Color`]: color }) as ViewStyle; };
 const spanText = (spans: MdSpan[]) => spans.map(s => s.text).join("");
 /**
  * Lines a span list takes: its words. A thumbnail is drawn outside the budget, never cut, so a clamped message shows
@@ -442,12 +450,12 @@ function renderBlocks(blocks: MdBlock[], budget: number, p: MdProps, muted = fal
         const n = spanLines(b.spans, p.thumbs && b.kind === "paragraph");
         const block = b.kind === "paragraph" ? SpanBlock({ spans: b.spans, textStyle: base, numberOfLines: bounded ? left : undefined, ...p }) : null;
         if (block) { out.push(<View key={i} style={{ minWidth: 0 }}>{block}</View>); if (n > left) cut = true; left -= n; break; }
-        out.push(<Text key={i} accessibilityRole={b.kind === "heading" ? "header" : undefined} style={[base, b.kind === "heading" ? [headingStyle(b.level, base, p.reading), p.reading && { color: p.reading.foreground, marginTop: i && HEADING_AIR }] : null]} numberOfLines={bounded ? left : undefined} selectable={p.selectable}><Spans spans={b.spans} {...p} /></Text>);
+        out.push(<Text key={i} accessibilityRole={b.kind === "heading" ? "header" : undefined} style={[base, lay(spanText(b.spans)), b.kind === "heading" ? [headingStyle(b.level, base, p.reading), p.reading && { color: p.reading.foreground, marginTop: i && HEADING_AIR }] : null]} numberOfLines={bounded ? left : undefined} selectable={p.selectable}><Spans spans={b.spans} {...p} /></Text>);
         if (n > left) cut = true;
         left -= n; break;
       }
       case "list": {
-        const rows: ReactNode[] = [];
+        const rows: ReactNode[] = [], all = b.items.map(x => spanText(x.spans)).join();
         // One number column for the whole list ("10." as wide as "9."), and a nested item's marker under its parent's
         // words: indent by the top level's marker column plus the gap.
         const numbered = (m: string) => /^\d/.test(m);
@@ -460,15 +468,15 @@ function renderBlocks(blocks: MdBlock[], budget: number, p: MdProps, muted = fal
           const n = spanLines(it.spans, p.thumbs);
           const block = SpanBlock({ spans: it.spans, textStyle: base, numberOfLines: bounded ? left : undefined, ...p });
           // A task item: its box in place of the bullet (a numbered one keeps its number, the box after it).
-          rows.push(<View key={j} style={{ flexDirection: "row", gap: 6, paddingLeft: it.depth * step, minWidth: 0 }}>
+          rows.push(<View key={j} style={[{ flexDirection: "row", gap: 6, minWidth: 0 }, from(all, "padding", it.depth * step)]}>
             {it.task && !numbered(it.marker) ? null : <Text style={[base, { flexShrink: 0, minWidth: numbered(it.marker) ? numW : dotW, fontVariant: ["tabular-nums"] }, faint, p.reading && !numbered(it.marker) && { fontSize: 17 }]}>{it.marker}</Text>}
             {it.task ? <TaskBox done={it.task === "done"} colors={c} size={boxSize(p.style)} /> : null}
-            {block ?? <Text style={[base, { flex: 1, minWidth: 0 }]} numberOfLines={bounded ? left : undefined} selectable={p.selectable}><Spans spans={it.spans} {...p} /></Text>}
+            {block ?? <Text style={[base, lay(spanText(it.spans)), { flex: 1, minWidth: 0 }]} numberOfLines={bounded ? left : undefined} selectable={p.selectable}><Spans spans={it.spans} {...p} /></Text>}
           </View>);
           if (n > left) cut = true;
           left -= n;
         }
-        out.push(<View key={i} accessibilityRole="list" style={{ gap: p.reading ? 8 : 2, minWidth: 0 }}>{rows}</View>);
+        out.push(<View key={i} accessibilityRole="list" style={[{ gap: p.reading ? 8 : 2, minWidth: 0 }, side(all)]}>{rows}</View>);
         break;
       }
       case "code": {
@@ -483,7 +491,8 @@ function renderBlocks(blocks: MdBlock[], budget: number, p: MdProps, muted = fal
       }
       case "quote": {
         const inner = renderBlocks(b.blocks, left, p, true);
-        out.push(<View key={i} style={{ minWidth: 0, borderLeftWidth: 2, borderLeftColor: tintOf(c, 0.4), paddingLeft: 8, gap: 4 }}>{inner.nodes}</View>);
+        const said = spanText(flatSpans(b.blocks, " "));
+        out.push(<View key={i} style={[{ minWidth: 0, gap: 4 }, side(said), from(said, "border", 2, tintOf(c, 0.4)), from(said, "padding", 8)]}>{inner.nodes}</View>);
         if (inner.cut) return { nodes: out, used: budget, cut: false };
         left -= inner.used; break;
       }
@@ -585,18 +594,18 @@ function MdTable({ block: b, total, ...p }: { block: Extract<MdBlock, { kind: "t
       {more}
     </View>;
   }
-  const weights = columnWeights(b.head, b.rows);
+  const weights = columnWeights(b.head, b.rows), all = spanText(flatSpans([b], " "));
   const sum = weights.reduce((a, w) => a + w, 0);
   // Measured: px widths (each head keeps its longest word); before the first layout, the weights' shares.
   const widthOf = (j: number): DimensionValue => widths ? widths[j]! : `${(weights[j]! / sum) * 100}%`;
   const row = (cells: MdSpan[][], head: boolean, i: number) => <View key={i} style={[{ flexDirection: "row", minWidth: 0 },
     head ? { backgroundColor: tintOf(c, 0.08) } : null, i > 0 || !head ? { borderTopWidth: head ? 0 : 1, borderTopColor: line } : null]}>
-    {cells.map((cell, j) => <View key={j} style={{ width: widthOf(j), flexShrink: 0, minWidth: 0, paddingHorizontal: 10, paddingVertical: 6, borderLeftWidth: j ? 1 : 0, borderLeftColor: line }}>
-      <Text style={[base, alignOf(b.align[j] ?? null), head ? { fontWeight: "600" } : null]} selectable={p.selectable}><Spans spans={cell} {...p} /></Text>
+    {cells.map((cell, j) => <View key={j} style={{ width: widthOf(j), flexShrink: 0, minWidth: 0, paddingHorizontal: 10, paddingVertical: 6, ...from(all, "border", j ? 1 : 0, line) }}>
+      <Text style={[base, lay(cellText(cell)), readsAs(all) === "rtl" ? { textAlign: "right" } : null, alignOf(b.align[j] ?? null), head ? { fontWeight: "600" } : null]} selectable={p.selectable}><Spans spans={cell} {...p} /></Text>
     </View>)}
   </View>;
   return <View accessibilityLabel={label} onLayout={onLayout} style={{ minWidth: 0, alignSelf: "stretch", gap: 4 }}>
-    <View style={frame}>{row(b.head, true, 0)}{b.rows.map((r, i) => row(r, false, i + 1))}</View>
+    <View style={[frame, side(all)]}>{row(b.head, true, 0)}{b.rows.map((r, i) => row(r, false, i + 1))}</View>
     {more}
   </View>;
 }
