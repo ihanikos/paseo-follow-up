@@ -56,8 +56,8 @@ export function growLines(p: Picked, lines: readonly PatchLine[], by: 1 | -1): P
 }
 /**
  * Where a comment's lines are in the diff of a later commit, or null when they are gone or it can't be told which they
- * are: the place whose lines around it are most like they were, with words among them above and below, or all of them on the same number. What says
- * so must stand there once, and once at most on the diff's other side: the same guard in two functions proves nothing
+ * are: the place whose lines around it are most like they were, with words among them above and below (with nothing on
+ * one side, as at a file's start, all that is kept of the other), or all of them on the same number. What says so must stand there once, and once at most on the diff's other side: the same guard in two functions proves nothing
  * (`a-place-that-repeats-is-no-proof`). One more press costs less than a comment in another function.
  */
 export function movedLines(l: CodeLine, lines: readonly PatchLine[], head: string): CodeLine | null {
@@ -70,7 +70,7 @@ export function movedLines(l: CodeLine, lines: readonly PatchLine[], head: strin
   const best = Math.max(...at.map(x => same(x).flat().length)), of = at.length > 1 ? best ? at.filter(x => same(x).flat().length === best) : [] : at, to = of[0];
   if (to === undefined || of.length > 1) return null;
   const [up, down] = same(to), proof = [...[...up!].reverse(), ...l.code, ...down!], other: Side = l.side === "new" ? "old" : "new";
-  if (!(up!.some(says) && down!.some(says) || to === was && l.around && up!.length + down!.length === around.flat().length)
+  if (!([up!, down!].every((x, k) => x.some(says) || !around[k]!.length && [down!, up!][k]!.length === AROUND_KEPT) || to === was && l.around && up!.length + down!.length === around.flat().length)
     || times(all, l.side, proof) > 1 || times(lines.filter(x => x[other] !== null), other, proof) > 1) return null;
   const { from: _, ...rest } = l;
   return { ...rest, line: to + n - 1, ...(n > 1 ? { from: to } : {}), ...(l.around ? { around: aroundOf(all, l.side, to, to + n - 1) } : {}), head };

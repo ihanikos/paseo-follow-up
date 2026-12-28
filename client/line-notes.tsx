@@ -166,7 +166,7 @@ function StrayWords({ ctx: { theme, compact }, x, onDelete }: { ctx: DetailCtx; 
   const c = theme.colors, tr = useText();
   return <View style={{ ...waiting(c), padding: 12, gap: 8 }}>
     {x.line && <Text style={{ color: c.foregroundMuted, fontSize: 12.5 }}>{x.line.path} · <LinesOf c={c} l={x.line} /></Text>}
-    {!!x.words && <Text selectable style={text(c, compact).reading}>{x.words}</Text>}
+    {!!x.words && <RichText reading={c} style={text(c, compact).reading} selectable>{x.words}</RichText>}
     {x.code != null && <Suggested c={c} was={x.line?.code ?? []} now={x.code} />}
     <View style={{ flexDirection: "row" }}><TextButton c={c} title={tr("prs.lines.delete")} onPress={onDelete} /></View>
   </View>;
