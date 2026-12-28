@@ -274,6 +274,8 @@ export interface Directory {
   turnItems?(id: string, turnId: string | null): Promise<unknown[]>;
   /** A turn start's read: what's new since the agent's last read, normally the prompt (a-turn-s-timeline-is-read-once). */
   turnStart?(id: string): Promise<unknown[]>;
+  /** The chat back to questions the agent owes (turn-timeline.ts lookBack); null when the agent isn't loaded. Read only while one is owed. */
+  lookBack?(id: string, o: import("./turn-timeline").LookBack): Promise<import("./turn-timeline").LookedBack | null>;
   /** Messages that joined the agent's running turns since the last call, from those same reads (turn-timeline.ts takeJoined). */
   joined?(id: string): { item: unknown; at: number | null; started?: boolean }[];
   clearAttention(ids: string[]): Promise<void>;

@@ -54,7 +54,7 @@ const replyWords = (k: string, c: Mine) => readKept<ReplyDraft | null>(editKey(k
  */
 export function openBox(k: string, comments: readonly Mine[]): { at: string; words: string; put?: undefined } | null {
   const b = readKept<Box | null>(`pr-review:${k}:line-box`, null), pre = `prs:${k}:`, out: { at: string; words: string }[] = [], p = pages.get(k), on = p?.on !== false, there = (id: string) => !p?.threads || p.threads.has(id);
-  if (b && on && (b.id ? comments.some(c => c.id === b.id) || typedIn(k, b) : !p || p.has(b.line.path))) out.push({ at: b.id ? NOTE + b.id : BOX, words: typedIn(k, b) || b.own ? JSON.stringify([b.line, readKept(draftKey(k, b), EMPTY)]) : "" });
+  if (b && on && (b.id ? comments.some(c => c.id === b.id) || typedIn(k, b) : !p || p.has(b.line.path))) out.push({ at: b.id ? NOTE + b.id : BOX, words: typedIn(k, b) || b.id && b.own ? JSON.stringify([b.line, readKept(draftKey(k, b), EMPTY)]) : "" });
   if (on) for (const c of comments) if (c.reply && there(c.reply) && readKept(editing(c.id), false)) { const w = replyWords(k, c); out.push({ at: c.reply, words: w === c.body ? "" : w || " " }); }
   if (on) for (const c of leftReplies(k, comments)) if (there(c.reply)) out.push({ at: c.reply, words: replyWords(k, c) });
   for (const x of keptKeys(pre)) { const m = /^(.*):(line-)?replying$/.exec(x.slice(pre.length)); if (m && there(m[1]!) && readKept(x, false)) out.push({ at: m[1]!, words: readKept(`${pre}${m[1]}:${m[2] ?? ""}reply`, "").trim() }); }

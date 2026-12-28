@@ -1,0 +1,111 @@
+// Words of a review saved from another window or device are never written over by one that hasn't seen them (`words-nobody-saw-stay`,
+// invariant 1465.3): a verdict with others is refused, a save keeps both. Invented data only (acme/app #4417, example/app #41).
+import test, { type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { act as drawn, create, createElement, theme, type Rendered, type TestNode } from "./support/render";
+import { testQueryClient } from "./support/query-client";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { A, holds, host, openReal } from "./support/session-screen";
+import { until as waitFor } from "./support/until";
+import { tempDir, trackPersistence } from "./support/store-temp-dir";
+import { BODY, HEAD, KEY, hub } from "./support/review-hub";
+import { PrReviews } from "../server/pr-review";
+import { DEVELOPER } from "../shared/actor";
+import { RPC_TOOLS } from "../server/agent-parity";
+import { AgentActions } from "../server/agent-actions";
+import { reviewActSchema, SUMMARY_MAX, type ReviewAct } from "../shared/pr-review";
+
+const { ReviewBox, useReview } = await import("../client/pr-review"), { toastsNow } = await import("../client/toast-store"), { forgetKept } = await import("../client/kept"), { alsoTold } = await import("../client/review-words");
+const THEIRS = "The queue is never emptied.", MINE = "And the cap is too low.", BOTH = `${THEIRS}\n\n${MINE}`, NO = /written in this review since you looked/;
+
+async function worker(t: TestContext) {
+  const { g, api } = hub(), dir = await tempDir(t, "words-seen-"), r = trackPersistence(dir, new PrReviews({ dir, graphql: api.graphql, kept: () => ({ body: BODY, pending: null }) }));
+  const act = (a: Omit<ReviewAct, "key">) => r.act({ key: KEY, ...a }, DEVELOPER), no = (a: Omit<ReviewAct, "key">) => act(a).then(() => "ok", e => (e as Error).message);
+  return { g, r, act, no, words: async () => (await r.view(KEY)).summary };
+}
+test("words-nobody-saw-stay: a verdict or a save that hasn't seen the review's words changes nothing", async t => {
+  const w = await worker(t); await w.act({ op: "summary", summary: THEIRS });
+  for (const summary of ["", MINE]) for (const op of ["hold", "submit"] as const) assert.match(await w.no({ op, event: "approve", head: HEAD, summary, seen: ["", summary] }), NO);
+  const saved = await w.act({ op: "summary", summary: MINE, seen: ["", MINE] }); assert.equal(saved.unseen, true); assert.equal(saved.review.summary, THEIRS); assert.equal(await w.words(), THEIRS); assert.equal(w.g.sent.length, 0);
+});
+test("words that were seen, or go along, or a page of an older version that says nothing: as before", async t => {
+  for (const a of [{ summary: MINE, seen: [THEIRS] }, { summary: BOTH, seen: [""] }, { summary: MINE }]) for (const op of ["summary", "hold", "submit"] as const) {
+    const w = await worker(t); await w.act({ op: "summary", summary: THEIRS }); assert.equal(await w.no({ op, ...a, ...(op === "summary" ? {} : { event: "comment", head: HEAD }) }), "ok"); if (op !== "submit") assert.equal(await w.words(), a.summary); else assert.equal(w.g.sent[0]!.body, a.summary);
+  }
+});
+test("an agent's summary goes over the words its dry run showed, never over the developer's since", async t => {
+  for (const op of ["summary", "submit", "hold"]) for (const first of ["", "Old words."]) {
+    const w = await worker(t), tool = RPC_TOOLS.find(x => x.name === "pr_review")! as any; if (first) await w.act({ op: "summary", summary: first });
+    const rpc = { validate: async (_n: string, i: unknown) => i, call: async (n: string, i: any, actor: never) => n === "follow.pr-review-plan" ? w.r.plan(i, actor) : w.r.act(i, actor) };
+    const f = new AgentActions({ rpc, agentTitle: async () => "Agent" } as never) as any; f.note = async () => undefined; f.onTheirWord = (_c: string, _t: string, _i: unknown, run: (now?: unknown) => unknown) => run(_i);
+    const args = { key: KEY, op, summary: MINE, ...(op === "summary" ? {} : { event: "comment", head: HEAD }) }, dry = async () => { let run!: () => Promise<unknown>; f.plan = (_c: string, _t: string, go: () => Promise<unknown>) => { run = go; return "p1"; }; const out = await f.runRpc("a-2", tool, tool.input.parse(args)); return { out, run }; };
+    const plan = await dry(); assert.equal(plan.out.before.was, first, "the agent sees what it replaces"); await w.act({ op: "summary", summary: THEIRS }); await assert.rejects(plan.run(), NO); assert.equal(await w.words(), THEIRS); assert.equal(w.g.sent.length, 0);
+    const again = await dry(); assert.equal(again.out.before.was, THEIRS); await again.run(); if (op === "submit") assert.equal(w.g.sent[0]!.body, MINE); else assert.equal(await w.words(), MINE);
+  }
+});
+test("in the session: Undo before the verdict is answered, and another window's words are there: both are in the box", async t => {
+  let free!: () => void; const slow = new Promise<void>(done => { free = done; }), { m, s } = await openReal(t, { onAct: (m, a) => a.op === "hold" ? slow.then(() => m.act(a)) : m.act(a) });
+  await s.pass(2000); await s.press("Comment"); await s.type(MINE); m.sum[A] = THEIRS; await s.press("Comment"); await s.press("Undo"); await s.settle(); free(); await s.pass(8000);
+  assert.equal(m.has[A], undefined); assert.equal(m.sum[A], BOTH); assert.equal(s.field(), BOTH);
+});
+test("a text that is too long to save isn't remembered as sent, so the shorter one after it can be saved", () => {
+  const long = "x".repeat(SUMMARY_MAX + 1), fits = "y".repeat(SUMMARY_MAX);
+  assert.deepEqual(alsoTold(["What was there."], long), ["What was there."]); assert.deepEqual(alsoTold(["What was there.", long], fits), ["What was there.", fits], "one remembered before goes too");
+});
+test("many saves that fail: the texts that are remembered stay few, the first one among them", () => {
+  let had = ["What was there."]; for (let i = 0; i < 90; i++) had = alsoTold(alsoTold(had, `Text ${i}`), `Text ${i}`);
+  assert.equal(had.length, 20); assert.equal(had[0], "What was there."); assert.equal(had.at(-1), "Text 89"); assert.equal(new Set(had).size, had.length);
+});
+test("in the session: a verdict pressed in a window that hasn't seen them doesn't go, and all the words are in its box", async t => {
+  for (const mine of ["", MINE]) {
+    const { m, s } = await openReal(t); await s.pass(2000); if (mine) { await s.press("Comment"); await s.type(mine); } m.sum[A] = THEIRS;
+    await s.press(mine ? "Comment" : "Approve"); await s.pass(3000); assert.equal(holds(s.writes).length, 1); assert.equal(m.has[A], undefined, "nothing waits to go"); assert.equal(m.sum[A], mine ? BOTH : THEIRS);
+    await s.press("Back"); assert.match(s.texts(), NO, "it is said why"); await s.press("Comment"); assert.equal(s.field(), mine ? BOTH : THEIRS); await s.leave(); t.mock.timers.reset(); t.mock.restoreAll();
+  }
+});
+test("in the session: words typed and saved in a window that hasn't seen them go under the others, once", async t => {
+  const { m, s } = await openReal(t); await s.pass(2000); m.sum[A] = THEIRS; await s.press("Comment"); await s.type(MINE); await s.pass(5000); assert.equal(m.sum[A], BOTH); assert.equal(s.field(), BOTH);
+  await s.type(`${BOTH} Per key.`); await s.pass(5000); assert.equal(m.sum[A], `${BOTH} Per key.`);
+});
+/** The review box on the PR's own page, over a worker that answers as `reply` says. */
+async function prPage(t: TestContext, w: Awaited<ReturnType<typeof worker>>, reply: (a: ReviewAct) => unknown = a => w.r.act(a, DEVELOPER)) {
+  const s = { key: KEY, repo: "acme/app", headSha: HEAD }; host.rpc.reply = (name, a) => name === "follow.pr-review" ? w.r.view(KEY) : reply(a);
+  const Page = () => { const r = useReview(s as never); return r.review ? createElement(ReviewBox, { ctx: { theme, compact: false, now: 0, openLink() {} }, pr: { ...s, number: 4417, url: "", open: true, mine: false }, review: r.review, act: r.act, start: "approve", onClose() {} }) : null; };
+  let r!: Rendered, open = true; await drawn(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(Page, null)), { createNodeMock: () => null }); });
+  const close = async () => { if (open) { open = false; await drawn(() => r.unmount()); } }; t.after(close);
+  const until = (what: string, yes: () => unknown) => waitFor(async () => { if (await yes()) return true; await drawn(async () => { await new Promise(done => setImmediate(done)); }); return !!await yes(); }, what);
+  const said = (n: TestNode): string => n.children.map(x => typeof x === "string" ? x : said(x)).join(""), button = (title = /^Submit/) => r.root.findAll(n => n.type === "Pressable" && title.test(said(n)))[0], field = () => r.root.findAll(n => n.type === "TextInput")[0]!;
+  await until("its box", button);
+  return { close, until, button, words: () => field().props.value as string, type: (v: string) => drawn(async () => { field().props.onChangeText(v); }), blur: () => drawn(async () => { field().props.onBlur(); }), press: (title?: RegExp) => drawn(async () => { button(title)!.props.onPress({ stopPropagation() {} }); }) };
+}
+test("on the PR's own page a save that fails is said, and the words are in the box again when the page is opened again", async t => {
+  forgetKept(); const w = await worker(t); let away = true; const net = (a: ReviewAct) => { if (away) throw new Error("The connection was lost."); return w.r.act(a, DEVELOPER); };
+  let p = await prPage(t, w, net); await p.type(MINE); await p.blur(); await p.until("said", () => toastsNow().some(x => /Not saved: The connection was lost/.test(x.message))); await p.close(); assert.equal(await w.words(), "");
+  // Saved elsewhere meanwhile: both are there, once each.
+  await w.act({ op: "summary", summary: THEIRS }); away = false; p = await prPage(t, w, net); await p.until("both", () => p.words() === BOTH); await p.blur(); await p.until("saved", async () => await w.words() === BOTH); await p.close();
+  p = await prPage(t, w, net); assert.equal(p.words(), BOTH); await p.press(); await p.until("sent", () => w.g.sent.length); assert.equal(w.g.sent[0]!.body, BOTH); await p.close(); p = await prPage(t, w, net); assert.equal(p.words(), "", "nothing is left of them");
+});
+test("on the PR's own page a Summary that was too long to save is made shorter: it is saved and sent", async t => {
+  forgetKept(); const w = await worker(t), sent = (a: ReviewAct) => w.r.act(reviewActSchema.parse(a) as ReviewAct, DEVELOPER); let p = await prPage(t, w, sent); const n = toastsNow().length;
+  await p.type("x".repeat(SUMMARY_MAX + 1)); await p.blur(); await p.until("said", () => toastsNow().length > n); await p.close(); assert.equal(await w.words(), "");
+  p = await prPage(t, w, sent); await p.type(MINE); await p.blur(); await p.until("saved", async () => await w.words() === MINE); await p.press(); await p.until("sent", () => w.g.sent.length); assert.equal(w.g.sent[0]!.body, MINE);
+});
+test("on the PR's own page more is typed while Discard review is on its way: only what was there is cleared", async t => {
+  for (const more of [true, false]) {
+    forgetKept(); const w = await worker(t); await w.act({ op: "summary", summary: THEIRS }); let free!: () => void; const slow = new Promise<void>(done => { free = done; });
+    let p = await prPage(t, w, a => a.op === "discard" ? slow.then(() => w.r.act(a, DEVELOPER)) : w.r.act(a, DEVELOPER)); await p.type(`${THEIRS} Per key.`); await p.press(/^Discard review/); await p.press(/^Discard 0/);
+    if (more) await p.type(MINE); free(); await p.until("discarded", async () => await w.words() === "" && !p.button(/^Discard 0/)); await p.close(); p = await prPage(t, w); assert.equal(p.words(), more ? MINE : "");
+    // They were typed over what is discarded by now: that never holds them back.
+    if (more) { await p.press(); await p.until("sent", () => w.g.sent.length); assert.equal(w.g.sent[0]!.body, MINE); } await p.close();
+  }
+});
+test("on the PR's own page the app is killed before the field is left: the words are there again", async t => {
+  forgetKept(); const w = await worker(t); let p = await prPage(t, w); await p.type(MINE); await p.close(); p = await prPage(t, w); assert.equal(p.words(), MINE);
+});
+test("on the PR's own page: Submit doesn't go past them, and the box has all the words for the next one", async t => {
+  for (const mine of ["", MINE]) {
+    forgetKept(); const w = await worker(t), p = await prPage(t, w); await w.act({ op: "summary", summary: THEIRS }); if (mine) await p.type(mine);
+    await p.press(); const want = mine ? BOTH : THEIRS; await p.until("all the words", () => p.words() === want); assert.equal(w.g.sent.length, 0); assert.ok(toastsNow().some(x => NO.test(x.message)));
+    await p.until("not busy", () => !p.button()?.props.disabled); await p.press(); await p.until("sent", () => w.g.sent.length); assert.equal(w.g.sent[0]!.body, want); await p.close();
+  }
+});
