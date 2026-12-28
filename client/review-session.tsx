@@ -578,7 +578,7 @@ const refText = (r: Row | undefined) => r ? refOf(r.pr.repo, r.pr.number) : "";
 /** Who opened it, its number and facts, and the way to its page. `brief`: a notice stands beside it, so the facts give way. */
 function Meta({ theme, compact, row, count, now, brief, openLink }: { theme: Theme; compact: boolean; row: Row; /** The list's own copy, for its comments: a Resolve shows at once. */ count: InboxPr; now: number; brief: boolean; openLink: (url: string) => void }) {
   const p = row.pr, c = theme.colors, sites = prSites(p), small = { color: c.foregroundMuted, fontSize: 12, lineHeight: 16 }; const tr = useText();
-  return <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: brief ? 0 : 1, minWidth: 0 }}><Author theme={theme} p={p} size={16} />{!brief && <Text numberOfLines={1} style={{ ...small, flexShrink: 99 }}>{`${p.author.name} ·`}</Text>}<Text numberOfLines={1} style={{ ...small, flexShrink: 1, marginLeft: brief ? 0 : -3 }}>
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: brief ? 0 : 1, minWidth: 0 }}><Author theme={theme} p={p} size={16} />{!brief && <Text numberOfLines={1} style={{ ...small, flexShrink: 99999 }}>{`${p.author.name} ·`}</Text>}<Text numberOfLines={1} style={{ ...small, flexShrink: 1, marginLeft: brief ? 0 : -3 }}>
     <Text accessibilityRole="link" onPress={() => openLink(sites[0]!.url)}>{refText(row)}</Text>{!brief && <>{` · ${tr("prs.session.files", { count: p.files })} · `}<Size c={c} row={row} />{` · ${ago(now - p.pushedAt)}`}</>}
   </Text>{!brief && <Threads c={c} p={count} compact={compact} onPress={() => askLine(row.key, FIRST_OPEN)} />}<PrSites theme={theme} compact={compact} sites={sites} openLink={openLink} inline /></View>;
 }
