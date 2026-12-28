@@ -62,13 +62,13 @@ async function lostReplyShots({ shoot }) {
     });
   };
   const back = async page => {
-    const b = page.getByRole("button", { name: "Back to Home" }).filter({ visible: true });
+    const b = page.getByRole("button", { name: "Close and go back to Home" }).filter({ visible: true });
     if (await b.count()) await b.first().click(); else await page.goBack();
     await page.waitForTimeout(400);
   };
   /** Home reopens the last workspace a shot opened (view choices are kept): back to the list first. */
   const toList = async page => {
-    const b = page.getByRole("button", { name: "Back to Home" }).filter({ visible: true });
+    const b = page.getByRole("button", { name: "Close and go back to Home" }).filter({ visible: true });
     if (await b.count()) { await b.first().click(); await page.waitForTimeout(400); }
   };
   const open = async (page, size, title) => { await kit.openHome(page); await page.setViewportSize(size); await page.waitForTimeout(300); await toList(page); await openHomeRow(page, title); };

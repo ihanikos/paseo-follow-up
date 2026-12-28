@@ -154,6 +154,8 @@ export const displayPreferences = defineSettings({
     // column (before, per device only). Absent means the divider's own default (`prPaneFraction`,
     // `indexDefaultFraction`), which follows the window's width.
     prs_pane_fraction: splitShare("prs_pane_fraction"),
+    // The PR beside a review session's list. Absent: the list is 288 px (client/review-session.tsx).
+    review_pane_fraction: splitShare("review_pane_fraction"),
     view_index_fraction: splitShare("view_index_fraction"),
     // 2.1: the key that opens Home with the cursor in its search from anywhere in Paseo (shared/search-key.ts).
     // Absent means DEFAULT_SEARCH_SHORTCUT (CmdShiftK or Ctrl+Shift+K); "none" turns it off.
@@ -249,7 +251,7 @@ export const DISPLAY_KEYS: readonly string[] = [
   "enable_header_button", "enable_follow_up_sidebar_row", "showSidebar", "enable_composer_pill", "enable_inbox",
   "enable_inbox_pr_closed", "enable_brief_nudge", "enable_overseer", "enable_ranker", "enable_trust_bypass",
   "home_sort", "sidebar_sort", "home_active", "sidebar_active", "notices_seen", "home_view", "home_detail_fraction",
-  "catch_up_rail_fraction", "prs_pane_fraction", "view_index_fraction", "search_shortcut", "new_shortcut", "enable_new_sidebar_row",
+  "catch_up_rail_fraction", "prs_pane_fraction", "review_pane_fraction", "view_index_fraction", "search_shortcut", "new_shortcut", "enable_new_sidebar_row",
   "enable_catch_up_sidebar_row", "enable_dispatch", "enable_compass", "enable_prs", "enable_prs_sidebar_row", "enable_issues", "issue_triage", "enable_slack",
   "sidebar_rows", "prs_files_view", "view_choices", "open_workspace_on", "header_button_opens", "enable_dock_beside_chat",
   "enable_cards", "enable_chat_questions", "enable_summaries", "enable_chat_cards", "enable_workspace_view_beta",

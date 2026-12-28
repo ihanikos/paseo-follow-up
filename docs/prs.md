@@ -1256,7 +1256,8 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   commits and the change has to be where the base's own changes put it, so one that went from a function to another that reads alike is a change. Anything it can't
   tell counts as changed: a file with no patch, one cut short, a page not read, a restart since. (GitHub's list doesn't name a file's mode, so a change of only that isn't seen, here or in the diff.) The page itself stays as it was, and shows
   the new commit once the box opens with comments on lines, which it moves along. Whenever a verdict is off, why stands where the buttons were (its key says it in a toast). Comments started on github.com would go
-  along, and until the worker read the PR it isn't known whether there are any (`unread`): Approve opens the box, which says so. A PR that left the list says why only as far as it is known (`leftWhy`). A verdict with words or comments waiting
+  along, and until the worker read the PR it isn't known whether there are any (`unread`): Approve opens the box, which says so. A PR that left the list says why only as far as it is known (`leftWhy`), one that others approved by name ("Approved by Rin", `reviewWords`), and takes a
+  verdict as long as it is open (`locked`). The facts beside the code are of now (`Newest`) unless they are of commits not looked at yet; the code and description stay as they are. A verdict with words or comments waiting
   shows them in the box first. The PR drawn ahead isn't marked read and loads no image until it is on screen
   (`OutOfSight`); one on screen for a second is read. The keys are the page's only while it is in front, with no menu or
   dialog over it (`keyIsMine`, `client/list-keys.ts`, the lists' own guard). Checks that failed or run stand beside the title and stop nothing. With the box open a letter is always text
@@ -1385,10 +1386,10 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   `aria-expanded`); without one nothing happens. Paseo remembers a closed sidebar across restarts, so the note that
   Follow-up closed it is kept on the device too, and the next start opens it unless it lands on this page. Wide web and
   desktop only: on a phone the sidebar is a drawer, and the page has no Display button.
-- <a id="back-from-the-page"></a>**Back** (`client/prs-leave.tsx`, `shared/prs-leave.ts`, `shared/workspace-segment.ts`, invariant prs-back-leaves-the-page), at the left of the
+- <a id="back-from-the-page"></a>**Close** (`client/prs-leave.tsx`, `shared/prs-leave.ts`, `shared/workspace-segment.ts`, invariant prs-back-leaves-the-page), at the left of the
   header while Paseo's sidebar is closed, by Follow-up or by the person, on wide web and desktop. One press leaves the page for the
   newest place in the app's history that isn't this page, however much was opened inside it, and the sidebar opens again as on any
-  leaving. It says where: "Back to" and the workspace's name or Home, else "Back". Opened directly, or when that workspace was
+  leaving. Its tooltip says where: "Close and go back to" and the workspace's name or Home. Opened directly, or when that workspace was
   archived or is gone, it goes to Follow-up's Home. The history comes from the browser's Navigation API; a browser without it goes
   Home too. Paseo's own close button takes one step back, which can stay on the page. Esc isn't a key for it: the page's own menus,
   search, selection, pane and Stats use it.

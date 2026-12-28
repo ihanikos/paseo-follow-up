@@ -25,7 +25,7 @@ import { descriptionThread } from "../shared/pr-review";
 import { changeNoun, forgeOf, parsePrKey, refOf } from "../shared/forge";
 import { AddCheckToRepairs } from "./check-actions";
 import { prDetailRpc, prImageRpc, prPatchRpc, prThreadRpc } from "../shared/contracts";
-import { useAsked, useThreadKeys } from "./thread-keys";
+import { FIRST_OPEN, useAsked, useThreadKeys } from "./thread-keys";
 import { Field } from "./field";
 import { readKept, useKept } from "./kept";
 import { useAvatar } from "./face";
@@ -33,8 +33,8 @@ import {
   age, ago, bodyMarkdown, conversation, conversationCount, REVIEW_STATE_WORDS, type SubmittedReview, initials, threadRefusal, threadWhere, fileName, patchLines, patchGutter, gutterDigits, PATCH_LINES,
   canAddReviewers, checksInOrder, checksUrl, checksWords, foldedFacts, issueRef, reviewerName, paneFacts, refuseWhy,
   type AddKind, type BatchKind, type FoldedFact, type Outcome, type PrCheck, type PrIssue, type Row, type Tone,
-  type InboxPr, type PrDetail, type PrFile, type PatchLine, type Reviewer, type ReviewThread, type ThreadAction,
-  issueStateWord, issueTone, limitLine, mergeWhenReadyShown, mineOf, reviewerStateWord,
+  type InboxPr, type PrDetail, type PrInboxView, type PrFile, type PatchLine, type Reviewer, type ReviewThread, type ThreadAction,
+  issueStateWord, issueTone, limitLine, prKey, threadsShort, threadsTone, threadsWords, mergeWhenReadyShown, mineOf, reviewerStateWord,
 } from "../shared/pr-inbox";
 import { joinLabels, joinsByLabel } from "../shared/merge-queue";
 import { fileTotals, type PrSubject } from "../shared/pr-subject";
@@ -145,6 +145,12 @@ export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, 
   </View>;
 }
 
+/**
+ * A review session's PR as the list has it now, whatever copy its description and code are held on: the facts beside them
+ * (checks, reviewers) are of now. The session's head doesn't say the review's state, so Status does.
+ */
+export const Newest = createContext<Row | null>(null);
+
 /** True around a PR drawn ahead of its turn (a review session): what only a reader needs, its images, isn't read yet. */
 export const OutOfSight = createContext(false);
 /**
@@ -218,7 +224,12 @@ export const aboutDescription = (t: ReviewThread) => !!descriptionThread(t.comme
 function useThreadAct(s: PrSubject, queryKey: readonly unknown[]) {
   const queryClient = useQueryClient(); const toast = useToast();
   const write = usePrRpc(prThreadRpc);
-  const put = (thread: ReviewThread) => queryClient.setQueryData<PrDetail>(queryKey, d => d ? { ...d, threads: d.threads.map(x => x.id === thread.id ? thread : x) } : d);
+  const put = (thread: ReviewThread) => {
+    const was = queryClient.getQueryData<PrDetail>(queryKey)?.threads.find(x => x.id === thread.id), by = was ? +thread.resolved - +was.resolved : 0;
+    queryClient.setQueryData<PrDetail>(queryKey, d => d ? { ...d, threads: d.threads.map(x => x.id === thread.id ? thread : x) } : d);
+    // Its row's count follows at once, wherever the list is drawn.
+    if (by) queryClient.setQueriesData<PrInboxView>({ queryKey: PRS_KEY }, v => v?.prs ? { ...v, prs: v.prs.map(p => prKey(p) === s.key ? { ...p, threads: { ...p.threads, resolved: p.threads.resolved + by } } : p) } : v);
+  };
   const act = async (t: ReviewThread, action: ThreadAction, body?: string): Promise<boolean> => {
     // Resolve and Unresolve read as done at once; a refusal puts the thread back.
     if (action !== "reply") put({ ...t, resolved: action === "resolve" });
@@ -241,6 +252,12 @@ function useThreadAct(s: PrSubject, queryKey: readonly unknown[]) {
 const talks = (d: PrDetail, inCode: boolean) => !!d.reviews?.length || listed(d, inCode).length > 0;
 /** The threads Conversation lists: not the description's own, and in a review session (`inCode`) not those that stand in the files' diffs. */
 export const listed = (d: PrDetail, inCode: boolean) => { const files = new Set(inCode ? d.files.map(f => f.path) : []); return d.threads.filter(t => !aboutDescription(t) && !files.has(t.path)); };
+/** The first comment on the page that isn't resolved, where it stands in the code; null: it is in Conversation, or none is open. */
+export const openInCode = (d: PrDetail, inCode: boolean) => {
+  const talk = listed(d, inCode); if (conversation(talk).open.length) return null;
+  const files = fileTree(d.files).map(r => r.kind === "file" ? r.file.path : ""), at = (t: ReviewThread) => files.indexOf(t.path), line = (t: ReviewThread) => t.outdated ? 0 : t.line ?? 0;
+  return conversation(d.threads.filter(t => !talk.includes(t))).open.sort((a, b) => at(a) - at(b) || line(a) - line(b))[0]?.id ?? null;
+};
 
 export function Conversation({ ctx, s, detail, queryKey, shown = {} }: { ctx: DetailCtx; s: PrSubject; detail: PrDetail; queryKey: readonly unknown[]; shown?: Record<string, string> }) {
   const { theme, compact } = ctx; const c = theme.colors;
@@ -254,7 +271,7 @@ export function Conversation({ ctx, s, detail, queryKey, shown = {} }: { ctx: De
   return <View accessibilityLabel="Conversation" testID="follow-up-pr-conversation" style={{ gap: 8 }}>
     <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
       <Text accessibilityRole="header" style={{ color: c.foregroundMuted, fontSize: 11, lineHeight: 15, fontWeight: "600", letterSpacing: 0.5, textTransform: "uppercase" }}>Conversation</Text>
-      <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{conversationCount(threads, detail.threadsTotal - (detail.threads.length - threads.length), reviews.length)}</Text>
+      <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{conversationCount(detail.threads, detail.threadsTotal, reviews.length)}</Text>
     </View>
     {reviews.map(r => <SentReviewCard key={r.id} ctx={ctx} s={s} review={r} description={detail.body} shown={shown} />)}
     {open.map(t => <ThreadCard key={t.id} ctx={ctx} s={s} thread={t} onAct={act} />)}
@@ -370,7 +387,7 @@ export function Files({ ctx, s: of, detail, queryKey }: { ctx: DetailCtx; s: PrS
   const room = useContext(FilesRoomContext);
   // A comment on the code that is asked for elsewhere on the page is only in All: the kept choice stays.
   const asked = useAsked(s.key), [once, setOnce] = useKept(`prs:${s.key}:files-once`, false);
-  useEffect(() => { if (asked) setOnce(true); }, [asked]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (asked && asked.id !== FIRST_OPEN) setOnce(true); }, [asked]); // eslint-disable-line react-hooks/exhaustive-deps
   const none = !detail.files.length, view = room.all || once || none ? "all" : kept;
   // The threads on the code stand on their lines in All, so every page of them is read there.
   const act = useThreadAct(s, queryKey), threads = useMemo(() => detail.threads.filter(t => !aboutDescription(t)), [detail.threads]);
@@ -750,11 +767,21 @@ export function PrHeadline({ theme, compact, p, title, now, detail }: { theme: T
   </>;
 }
 
+/** A PR's comment threads, the one drawing of them: resolved of all, in the warning tone while one waits, a check once none does, nothing without any. `onPress`: goes to the first open one. */
+export function Threads({ c, p, fontSize = 12, lineHeight = 16, compact = false, onPress }: { c: Colors; p: InboxPr; fontSize?: number; lineHeight?: number; compact?: boolean; onPress?: () => void }) {
+  if (!p.threads.total) return null;
+  const color = toneInk(c, threadsTone(p)), label = threadsWords(p), look = { flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0 } as const;
+  const is = <><Icon name={p.threads.resolved < p.threads.total ? "MessageSquare" : "MessageSquareCheck"} size={12} color={color} /><Text style={{ color, fontSize, lineHeight, fontVariant: ["tabular-nums"] }}>{threadsShort(p)}</Text></>;
+  return onPress ? <Pressable {...hoverTitle(label)} accessibilityRole="button" accessibilityLabel={label} hitSlop={compact ? 14 : 6} onPress={onPress} style={x => ({ ...focusRing(focused(x), c, true), ...look, borderRadius: 4, opacity: hovered(x) ? 0.75 : 1 })}>{is}</Pressable>
+    : <View {...hoverTitle(label)} accessible accessibilityLabel={label} style={look}>{is}</View>;
+}
+
 /** The pane's facts (invariant 376). Status reads the row's three glyphs in the same words as their hover tips (paneFacts). */
-export function Facts({ ctx, row, state, compact, folded, detail }: { ctx: FactsCtx; row: Row; state: { text: string; tone: Tone }; compact: boolean; folded: boolean; detail: PrDetail | undefined }) {
+export function Facts({ ctx, row: shown, state, compact, folded, detail }: { ctx: FactsCtx; row: Row; state: { text: string; tone: Tone }; compact: boolean; folded: boolean; detail: PrDetail | undefined }) {
   const { theme } = ctx; const c = theme.colors; const t = text(c, compact); const tr = useText();
-  const p = row.pr; const ck = p.checks;
-  const glyphs = paneFacts(row);
+  // A link in the description opens another PR's preview in here: that one's facts are its own.
+  const newest = useContext(Newest), now = newest?.key === shown.key, row = now ? newest! : shown, p = row.pr, ck = p.checks;
+  const glyphs = paneFacts(row, !now);
   // Narrow pane and phone: the column folds into lines (invariant 376), each opening its block in place. Pick
   // reviewers… from the row menu opens Reviewers, where the picker is.
   const [opened, setOpened] = useKept<string | null>(`prs:${row.key}:fact`, null);
