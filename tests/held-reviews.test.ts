@@ -171,7 +171,7 @@ test("the mark is on disk before GitHub is asked, and a mark that can't be saved
   await w.r.act(HOLD, DEVELOPER); await w.pass();
   assert.equal(g.hub.onWrite, null); assert.equal(g.hub.reviews.length, 1);
   const store = (w.r.held as unknown as { store: { flush(): Promise<void> } }).store; const flush = store.flush.bind(store);
-  await w.r.act({ ...HOLD, event: "approve" }, DEVELOPER);
+  await w.r.act({ ...HOLD, event: "approve", summary: "Fine." }, DEVELOPER);
   store.flush = async () => { throw new Error("ENOSPC"); };
   await w.pass(); store.flush = flush;
   assert.equal(g.hub.reviews.length, 1); assert.equal((await w.held())!.state, "returned");
@@ -427,7 +427,7 @@ test("an Undo names its hold: it stops that one even before it arrives, and neve
   const out = await undo("first"); assert.equal(out.undone, true); assert.equal(out.review.held?.id, "second");
   await w.pass(); assert.deepEqual(g.hub.reviews.map(r => r.state), ["CHANGES_REQUESTED"]);
   assert.equal((await undo("second")).undone, false, "it went");
-  await w.r.act({ ...HOLD, hold: "third" }, DEVELOPER); assert.equal((await undo("second")).undone, false, "it went, whatever waits now"); assert.equal((await w.held())?.id, "third");
+  await w.r.act({ ...HOLD, summary: "Once more.", hold: "third" }, DEVELOPER); assert.equal((await undo("second")).undone, false, "it went, whatever waits now"); assert.equal((await w.held())?.id, "third");
   assert.equal((await undo("third")).undone, true); assert.equal((await undo("third")).undone, true, "asked again: the same answer"); assert.equal(g.hub.reviews.length, 1);
 });
 test("an Undo that names its hold and comes while it is sent: too late, no error", async t => {

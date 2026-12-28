@@ -25,7 +25,8 @@ async function picker(t: import("node:test").TestContext, props: object, suggest
   const field = () => r.root.findAll(n => typeof n.type !== "string" && !!n.props.onChangeText)[0]!;
   const drawn = () => r.root.findAll(n => typeof n.type !== "string" && /^Add /.test(n.props.accessibilityLabel ?? "") && !/^Add labels/.test(n.props.accessibilityLabel) && "aria-selected" in n.props && !!n.props.onPress);
   const names = () => [...new Set(drawn().map(n => (n.props.accessibilityLabel as string).slice(4)))];
-  const shown = async (least: number) => { for (let i = 0; i < 50 && names().length < least; i++) await act(async () => { await new Promise(done => setImmediate(done)); }); };
+  // As long as it takes: a set number of rounds runs out on a busy machine. Each look is its own act, which draws what came.
+  const shown = (least: number) => until(async () => { await act(async () => { await new Promise(done => setImmediate(done)); }); return names().length >= least; }, `${least} suggestions in the list`);
   return { asked, press,
     focus: async () => { await act(async () => { field().props.onFocus(); }); if (Array.isArray(suggestions)) await shown(Math.min(1, suggestions.length)); },
     enter: async () => { await act(async () => { field().props.onSubmitEditing(); }); },
