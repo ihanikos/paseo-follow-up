@@ -311,8 +311,10 @@ it answers itself, bigger work goes to a new workspace.
 - <a id="a-request-counts-until-it-is-done"></a>**A request counts until it is done** (invariant `a-request-counts-until-it-is-done`,
   `requestFor` and `AskedStarts` in `server/open-requests.ts`). The start gate goes through the developer's last 20
   messages in the chat, newest first (`developerTurns`: theirs alone, whether typed, steered into a running turn, or
-  from Slack, Telegram or a voice note), so an agent's message, a notification or a schedule after a request changes nothing.
-  - *Their newest message* counts as it always did, whoever wrote after it.
+  from Slack, Telegram or a voice note), so an agent's message, a notification or a schedule after a request never hides it.
+  - *Their newest message* counts as it always did while nobody else wrote after it. Once an agent, a notification or a
+    schedule did (`AskTurn.followed`), it has to fit the start like an older one, so another agent's own work never
+    starts on words that were about something else.
   - *An older one* counts only for the work it asked for: it names the issue, or it shares its words with the start's
     task and title (`workWords`: two of them, or its only one). Never with their note, which would always fit. When the
     start fits several alike, or none of several plain requests, it is a dry run whose plan goes on a card.
