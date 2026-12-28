@@ -936,3 +936,17 @@ test("a pick's PRs are read whatever host they are on: GitHub off never keeps a 
   assert.equal((await read([lab])).prs[0]!.snapshot?.state, "MERGED");
   for (const prs of [[hub], [lab, hub]]) await assert.rejects(read(prs), /example\/app#8 couldn't be read: PR status needs GitHub/);
 });
+
+// 2026-12-28: Paseo leaves agents out of a list for a connection that doesn't say it can show them. A list without the
+// main agent reads like a workspace at rest.
+test("review-rereads-before-archive: a main agent Paseo doesn't list is unknown, so the workspace is neither judged nor archived", async t => {
+  const w = await world(t, ["a", "b"]);
+  w.agents.set("b", []);
+  const v = await w.run({ a: "proven", b: "proven" });
+  assert.deepEqual(w.read, ["a"], "b isn't judged");
+  assert.deepEqual(v.rows.map(r => r.workspaceId), ["a"]);
+  w.agents.set("a", []);
+  await w.review.pick(v.id, ["a"]); await w.review.idle();
+  assert.deepEqual(w.archived, []);
+  assert.match((await state(w, "a"))!.join(" "), /stayed.*doesn't list its main agent/);
+});

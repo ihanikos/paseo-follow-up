@@ -296,6 +296,8 @@ export class ArchiveReview {
   /** A workspace as it is now: what the verdict saw, and what the read before an archive compares with it. */
   private async look(w: Workspace, fresh: boolean, o: { git?: FinishGit; /** What the verdict saw, when this is compared with it. */ was?: Seen } = {}): Promise<{ seen: Seen; agents: Agent[]; git: FinishGit; facts: GitFacts }> {
     const agents = await this.d.agents(w.id, fresh);
+    // Not in Paseo's list is not "at rest" (`paseo-s-records-come-from-paseo`): nothing would say it is at work.
+    if (w.mainAgentId && !agents.some(a => a.id === w.mainAgentId)) throw new Error("Paseo doesn't list its main agent, so nothing says whether it is at work");
     const read = o.git ?? await this.d.readGit(w);
     const facts = await gitFacts(this.d.cwds(w.id), { limits: this.d.ignoredLimits, known: o.was?.unlisted });
     return { seen: await seenNow(w, agents, read, facts, this.d.locate), agents, git: read, facts };
