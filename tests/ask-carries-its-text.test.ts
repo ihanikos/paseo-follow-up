@@ -225,7 +225,7 @@ test("a task whose ask another question already covers says its text isn't on th
   const o = updateObligation(w, { title: ask.title, status: "blocked", ask: ask.question, text: NOTE, caller: MAIN });
   syncTaskQuestions(w, clock);
   assert.equal(w.obligations[0].coveredBy, q.id);
-  assert.match(coverNote(w, o.id)!, new RegExp(`text isn't on it.*ask_question.*text.*supersedes="${q.id}"`));
+  assert.match(coverNote(w, o.id)!, new RegExp(`text isn't on it.*ask_question.*text.*replaces=\\["${q.id}"\\]`));
   // On the question already: nothing to say.
   q.text = NOTE;
   assert.doesNotMatch(coverNote(w, o.id)!, /isn't on it/);

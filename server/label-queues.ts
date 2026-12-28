@@ -9,6 +9,7 @@ import { LIKELY_LABELS_MAX, queueOthersSchema, repoQueueSchema, type QueueOthers
 import { repoKey } from "../shared/reviewers";
 import type { GithubApi } from "./github-api";
 import { withGithub } from "./github-usage";
+import { enforced } from "./pr-approvals";
 import { ReadBackoff } from "./read-backoff";
 import { WriteBehind } from "./write-behind";
 
@@ -39,9 +40,8 @@ labels(first:100){nodes{name description}}
 landed:pullRequests(states:[MERGED],first:20,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{mergedAt mergedBy{__typename login} ${PR}}}
 open:pullRequests(states:[OPEN],first:20,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{${PR}}}}}`;
 
-const active = (r: Node) => !["EVALUATE", "DISABLED"].includes(r?.repositoryRuleset?.enforcement);
 /** Whether a branch's rules let only named bypassers push to it (`UPDATE`): what a full read already knows, for free. */
-export const pushRestricted = (ref: Node | null | undefined): boolean => (ref?.rules?.nodes ?? []).some((r: Node) => r?.type === "UPDATE" && active(r));
+export const pushRestricted = (ref: Node | null | undefined): boolean => (ref?.rules?.nodes ?? []).some((r: Node) => r?.type === "UPDATE" && enforced(r));
 
 export const detectionSchema = lazySchema(() => z.object({
   at: z.number(),
@@ -49,6 +49,8 @@ export const detectionSchema = lazySchema(() => z.object({
   queue: repoQueueSchema.nullable(),
   /** Labels that may be the queue's, best first, for Settings' list. Never added by Follow-up. */
   likely: z.array(z.string().max(100)).max(LIKELY_LABELS_MAX).default([]),
+  /** With no queue found: the labels whose own words say they merge. Only what asks before a label goes on reads them (`mergeLabels`). */
+  says: z.array(z.string().max(100)).max(LIKELY_LABELS_MAX).optional(),
   /** The same for its other two labels: needs a person, fast-track. */
   others: queueOthersSchema.optional(),
 }));
@@ -116,9 +118,9 @@ function owningApp(rules: readonly Node[], landed: readonly Node[], trunk: strin
  * most of the newest stacks.
  */
 export function detectQueue(repository: Node | null | undefined, before: RepoQueue | null = null): Omit<Detection, "at"> {
-  const none = { queue: null, likely: [] };
+  const none = { queue: null, likely: [], says: likelyLabels((repository?.labels?.nodes ?? []).filter((l: Node) => typeof l?.name === "string")) };
   const trunk = repository?.defaultBranchRef?.name;
-  const rules = (repository?.defaultBranchRef?.rules?.nodes ?? []).filter((r: Node) => r?.type === "UPDATE" && active(r));
+  const rules = (repository?.defaultBranchRef?.rules?.nodes ?? []).filter((r: Node) => r?.type === "UPDATE" && enforced(r));
   if (typeof trunk !== "string" || !rules.length) return none;
   const landed: Node[] = (repository!.landed?.nodes ?? []).filter(Boolean).sort((a: Node, b: Node) => Date.parse(b.mergedAt) - Date.parse(a.mergedAt));
   const open: Node[] = (repository!.open?.nodes ?? []).filter(Boolean);
@@ -211,6 +213,14 @@ export class LabelQueues {
     const work = this.read(repo, key).finally(() => this.inflight.delete(key));
     this.inflight.set(key, work);
     return work;
+  }
+  /** The labels that merge there, or say they may, read now unless the answer is current; null when it can't be. */
+  async mergeLabels(repo: string): Promise<{ merge: string[]; fast: string[]; /** An app merges there, and which label it reads is a guess. */ unsure: boolean } | null> {
+    if (forgeOf(repo) !== "github") return { merge: [], fast: [], unsure: false };
+    const before = this.repos.get(repoKey(repo));
+    // One kept from before these words were read is read anew.
+    const queue = await this.detect(repo, !!before && !before.queue && !before.says), says = this.repos.get(repoKey(repo))?.says;
+    return this.fresh(repo) && (queue || says) ? { merge: [...queue?.label ? [queue.label] : [], ...this.likely(repo), ...says ?? []], fast: [...queue?.fast ? [queue.fast] : [], ...this.others(repo)?.fast ?? []], unsure: queue?.kind === "other" } : null;
   }
   private async read(repo: string, key: string): Promise<RepoQueue | null> {
     const [owner, name] = repo.split("/");

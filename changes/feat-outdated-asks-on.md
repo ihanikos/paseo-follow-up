@@ -1,0 +1,2 @@
+- An ask in Needs you that was settled elsewhere now closes by itself, such as a request to merge a pull request that is already merged. It says why, and for a week you can undo it under Still needed? or in Settings → Agents.
+- An ask nobody answered for two weeks moves from Needs you to the Still needed? row, where you answer, keep or drop it. Asks marked important or about running work stay where they are.

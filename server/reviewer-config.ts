@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { WriteBehind } from "./write-behind";
 import type { State } from "../shared/model";
 import { githubApi, type GithubApi } from "./github-api";
-import { MAX_REVIEWERS, cleanList, emptyReviewerConfig, repoKey, reviewerConfigSchema, setReviewerConfig, type ReviewerConfig, type ReviewerEntry } from "../shared/reviewers";
+import { LABELS_READ, MAX_REVIEWERS, cleanList, emptyReviewerConfig, repoKey, reviewerConfigSchema, setReviewerConfig, type ReviewerConfig, type ReviewerEntry } from "../shared/reviewers";
 import { repoOfKey } from "../shared/forge";
 import type { LastAsked } from "../shared/reviewer-preset";
 
@@ -130,10 +130,10 @@ export class ReviewerSuggestions {
     void value.then(r => { if (r.error && this.cache.get(key)?.value === value) this.cache.set(key, { until: this.now() + 60_000, value }); });
     return value;
   }
-  /** The repository's first 90 labels; one past them can still be typed (the write checks it exists). */
+  /** The repository's first LABELS_READ labels; one past them can still be typed (the write checks it exists). */
   private async labels(repo: string): Promise<{ suggestions: Suggestion[]; error: string | null }> {
     try {
-      const got = await withGithub({ path: "reviewers" }, () => this.api.rest(repo, `repos/${repo}/labels?per_page=90`));
+      const got = await withGithub({ path: "reviewers" }, () => this.api.rest(repo, `repos/${repo}/labels?per_page=${LABELS_READ}`));
       return { suggestions: (Array.isArray(got) ? got as { name?: unknown }[] : []).flatMap(l => typeof l?.name === "string" ? [{ login: l.name, name: null, kind: "label" as const }] : []), error: null };
     } catch (e) { return { suggestions: [], error: isGithubOff(e) ? githubOffText(e.off, "Listing labels") : "Couldn't read this repository's labels from GitHub. Type a label's name instead." }; }
   }

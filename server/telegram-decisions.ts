@@ -2,10 +2,11 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic-write";
-import { OTHER, cameBack, questionText, replacedBy } from "../shared/questions";
+import { OTHER, cameBack, questionText, replacedBy, underTitle } from "../shared/questions";
 import { clipText } from "../shared/clip-text";
 import { linkify, type TextRun } from "../shared/links";
 import { askPrs } from "../shared/presentation";
+import { NotWhole, wholeInChat } from "./card-acts";
 import { CardChanged, startButton, startLines, startUnder, startsOf, type Shown } from "./held-plans";
 import { botText } from "./telegram-text";
 import type { OutPicture } from "./telegram-pictures";
@@ -59,6 +60,8 @@ export type DecisionText = {
   decisionFailed: string;
   /** A press or a letter on a message whose card starts something else by now: nothing started, and the card was sent again, or couldn't be. */
   decisionStale: string;
+  /** The message an option sends is longer than the line shows. */
+  decisionNotWhole: string;
   decisionStaleUnsent: string;
   /** The same on a message in another chat or thread than the one the card went to. */
   decisionStaleElsewhere: string;
@@ -81,7 +84,7 @@ type Open<C> = {
   /** The message as first sent (before the filter), so the settled one is the same words with its ending changed. */
   text: string;
   /** `start`: the button's short words on an option that starts work. `starts`: which starts the message showed there. */
-  options: { letter: string; label: string; start?: string; starts?: string }[];
+  options: { letter: string; label: string; start?: string; starts?: string; /** Everything a press there does stands in the message (a-press-runs-any-plan). */ whole?: true; /** The line hid something of the message (redaction), so a press there does nothing. */ hidden?: true }[];
   at: number;
   settled: number | null;
   /** The question that took this one's place, once it closed that way. */
@@ -119,6 +122,11 @@ export type DecisionsOptions<C extends number | string = number> = {
   send: (route: DecisionRoute<C>, text: string, key: string, agentId: string, buttons: { text: string; data: string }[][], pictures: readonly OutPicture[],
     /** The words are the developer's text to copy: a line with markup of its own (Slack) sends them as plain text. */
     plain?: boolean) => Promise<C | null>;
+  /**
+   * What the line shows of a text once it hid what it must (redaction); null: it can't say. A press does only what stood
+   * there whole, so without this no option that does something is pressed on the line.
+   */
+  shown?: (text: string) => Promise<string | null>;
   /** The pictures on the card(s) the question points at, at most `room`, read when it is sent (none: text only), and the titles of the cards it had to cut (`left`), which the message names. */
   pictures?: (workspaceId: string, q: DecisionQuestion, room: number) => Promise<{ pictures: readonly OutPicture[]; left: readonly string[] }>;
   /**
@@ -187,11 +195,14 @@ export class TelegramDecisions<C extends number | string = number> {
     const cards = [...await this.unsent(workspaceId, q), ...album.left, ...await this.copy(route, q, `${key}:text`, agentId)];
     // an-ask-shows-its-links: what the words name is a link in them; every other page the question links stands under it.
     const known = askPrs(this.o.prs ? await this.o.prs(workspaceId).catch(() => []) : [], q.links ?? []);
-    const links = questionText(q.question, q.links ?? [], false, known.changes).below.flatMap(l => l.url ? [{ url: l.url, label: l.label?.trim() || l.url }] : []);
-    const back = cameBack(q), question = back && !q.question.startsWith(back) ? `${back}\n${q.question}` : q.question;
+    // a-card-that-came-back says why above its question, and the question only when it says more than the title.
+    const back = cameBack(q), said = back ? underTitle(q.question, q.title) : q.question;
+    const question = back && !said.startsWith(back) ? [back, said].filter(Boolean).join("\n") : said;
+    const links = questionText(question, q.links ?? [], false, known.changes).below.flatMap(l => l.url ? [{ url: l.url, label: l.label?.trim() || l.url }] : []);
     const name = await this.o.name(workspaceId);
     const text = (marked ? `${this.text.straight(name)}\n` : "") + this.text.decision(name, { title: q.title, question, options: q.options.map(o => ({ ...o, under: startUnder(q, o.letter) })), recommend: q.recommend ?? null, cards, asked: linkify(question, known), links, ...(again ? { again: true } : {}) });
     const buttons = options.map(o => [{ text: this.button(o, q.recommend), data: `qa:${token}:${o.letter}` }]);
+    await this.hide(options, text);
     const messageId = await this.withAlbum(album.pictures, with_ => this.o.send(route, text, key, agentId, buttons, with_));
     if (messageId === null) return "refused";
     await this.keep(s, [{ token, chatId: route.chatId, bot: route.bot, messageId, ...(this.o.threadOf ? { thread: this.o.threadOf(route, messageId) } : {}), workspaceId, questionId: q.id, agentId, text, options, at: this.now(), settled: null, ...(again ? { again } : {}) }]);
@@ -301,6 +312,7 @@ export class TelegramDecisions<C extends number | string = number> {
         options: optionsOf(q), at: now, settled: null, put: key, title: q.title, recommend: q.recommend ?? null,
       }));
       const drawn = this.draw(open);
+      await this.hide(open.flatMap(x => x.options), drawn.text);
       const messageId = await this.withAlbum(pictures, with_ => this.o.send(route, drawn.text, key, by, drawn.buttons, with_));
       if (messageId === null) return null;
       for (const x of open) { x.messageId = messageId; if (this.o.threadOf) x.thread = this.o.threadOf(route, messageId); }
@@ -309,6 +321,11 @@ export class TelegramDecisions<C extends number | string = number> {
     });
   }
 
+  /** a-press-runs-any-plan: marks the options that do something when the line doesn't show the message as it is. */
+  private async hide(options: Open<C>["options"], text: string): Promise<void> {
+    const doing = options.filter(o => o.starts);
+    if (doing.length && await this.o.shown?.(text).catch(() => null) !== text) for (const o of doing) o.hidden = true;
+  }
   private button(o: Open<C>["options"][number], recommend?: string | null) { return this.text.decisionButton({ letter: o.letter, label: o.start ?? o.label }, o.start ? null : recommend); }
   /** A message of `put`'s as it stands: its words, how each decision ended, and the buttons of those still open. */
   private draw(asks: readonly Open<C>[]): { text: string; buttons: Button[][] } {
@@ -440,8 +457,10 @@ export class TelegramDecisions<C extends number | string = number> {
         if (x.unsaid && await this.redraw(s, x)) { await this.save(s); return null; } // the line under the message says it now
         return x.stale ? this.stale(x) : x.closed ? this.text.decisionClosed : this.text.decisionAlready;
       }
-      try { await this.o.answer(x.workspaceId, x.questionId, letter, words, option && { starts: option.starts, label: option.label }); } catch (error) {
+      if (option?.hidden && !words?.trim()) return this.text.decisionNotWhole;
+      try { await this.o.answer(x.workspaceId, x.questionId, letter, words, option && { starts: option.starts, label: option.label, whole: !!option.whole && !option.hidden }); } catch (error) {
         if (error instanceof CardChanged) return this.sendAnew(s, x, error.question);
+        if (error instanceof NotWhole) return this.text.decisionNotWhole;
         // Answered or closed in Paseo a moment ago: the store's change updates the message.
         this.o.log?.(`${this.line}: a decision's answer wasn't taken: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
         const because = String((error as Error)?.message ?? error);
@@ -519,7 +538,7 @@ const why = (error: unknown) => String((error as Error)?.message ?? error).slice
 /** A decision's button handle: from the message's key, so one sent just before a crash is known again. */
 const handle = (key: string, workspaceId: string, questionId: string) => createHash("sha256").update(JSON.stringify([key, workspaceId, questionId])).digest("hex").slice(0, 12);
 /** An answer in a few words, for the Assistant. */
-const optionsOf = (q: DecisionQuestion) => q.options.map(o => { const start = startButton(q, o.letter); return { letter: o.letter, label: o.label, ...(start ? { start, starts: startsOf(q as Startable, o.letter) } : {}) }; });
+const optionsOf = (q: DecisionQuestion) => q.options.map(o => { const start = startButton(q, o.letter); const starts = startsOf(q as Startable, o.letter); return { letter: o.letter, label: o.label, ...(start ? { start } : {}), ...(starts ? { starts } : {}), ...(starts && wholeInChat(q as Startable, o.letter) ? { whole: true as const } : {}) }; });
 type Startable = Parameters<typeof startsOf>[0];
 /** Whether a message shows exactly what each option starts now. */
 const shows = <C>(x: Open<C>, q: DecisionQuestion) => q.options.every(o => (x.options.find(y => y.letter === o.letter)?.starts ?? "") === startsOf(q as Startable, o.letter));

@@ -147,3 +147,8 @@ export type RollupReceipt = { prs?: Record<string, string>; done?: Record<string
 /** 876.4: the merged PRs the agent hasn't heard of, and the one way the roll-up receipt is written. */
 export function freshMerges(rollup: { merged?: Record<string, string> } | null | undefined, heard: Record<string, unknown> | null | undefined): string[];
 export function rollupReceipt(heard: RollupReceipt | null | undefined, said: RollupReceipt, now: number): RollupReceipt & { prs: Record<string, string>; at: number };
+type OpenAsk = { id: string | null; title: string; options?: readonly string[] };
+export function touchedAsks(words: string | null, asks: readonly OpenAsk[]): string[];
+export function settledAsks(touched: readonly string[], asks: readonly OpenAsk[], reply: string | null): { settled: string[]; kept: string[]; left: string[]; unseen: string[] };
+export type AskCounts = { turns: number; touching: number; settled: number; kept: number; left: number; unseen: number };
+export function countAsks(file: unknown, day: string, add: Partial<AskCounts>): { version: 1; days: Record<string, AskCounts> };

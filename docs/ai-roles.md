@@ -245,6 +245,22 @@ it answers itself, bigger work goes to a new workspace.
     old one's last steps.
 - **Per-turn digest.** The worker writes `overseer-digest.json` at most once a minute, only on change, and not
   while background work is paused. The hook injects it at each UserPromptSubmit.
+- **Its open asks, every turn.** Before the digest, the same hook says each ask that "Asks you" shows: number, title and
+  age (`assistantAsksText`). The worker keeps them in `assistant-asks.json` (`Overseer.writeAsks`, from
+  `assistantAsks` and `assistantAlerts`, the card's own source), written when one changes, when a turn starts, and on the
+  10-minute check. It is not part of the digest, because the digest can be skipped or old. A put-off ask is in the file
+  with the time it is due, so the hook leaves it out until then without waiting for a write.
+- **The asks a message is about.** After that list the hook names the asks the developer's own words touch
+  (`touchedAsks`, `touchedAsksLine`), so the Assistant settles them in that turn: `record_answer`, `withdraw_question`,
+  or say in the reply that it stays open. Touched means the words name its number, share two words with its title or
+  options that no other open ask has, or are only a yes or a no while one thing is open. Unsure is not touched, and an
+  agent's report or a schedule touches nothing. Stop says nothing (invariant 995): it notes which touched asks are
+  still open and not named in the reply, and the next turn's start says those once. It also counts, in numbers only,
+  how turns end: `assistant-asks-count.json` ([data-files.md](data-files.md)). A provider without hooks gets none of it.
+- **It closes its own asks** with the tools any agent has: `record_answer` when the developer's words answered one,
+  `withdraw_question` when one no longer matters, and `needs_you` with `replaces` when a new ask takes an old one's place.
+  The handlers find its record through `onOwnAsks`. `dismiss_question` is for another agent's question; given the
+  Assistant's own workspace, it names the right id (`askWorkspaceRefusal`).
 - **Its tools** come through `follow.overseer-act`: `workstreams`, `agent_digest` (the transcript on disk for an
   unloaded agent, never its timeline), `route_candidates`, `send_to_agent`, `start_workspace` (dry run, then
   confirm; it runs as Dispatch's Create PR, or with `pr: false` as Do the work, [dispatch.md](dispatch.md); `provider`, `model` and `thinking` pick the new
@@ -313,7 +329,8 @@ it answers itself, bigger work goes to a new workspace.
   - **The Assistant's brief** may name other issues. The card's line lists only the approved ones, and `briefLines`
     tells the new agent that the work is those only.
   - **It didn't start** (something changed, it failed, or a restart cut it off): the developer gets a new card with the
-    reason and a new plan, or Plan it again when none can be made. The old plan is used up. While Paseo is away the
+    reason and a new plan, or Plan it again when none can be made. The Assistant's chat draws that card at the end of the
+    turn that tells the Assistant about it ([assistant-cards.md](assistant-cards.md)). The old plan is used up. While Paseo is away the
     press stays due and is tried again; at the worker's start, `HeldPlans.open` picks up what was due.
   - **A press with a note or a picture** runs nothing by itself, whatever the note says. It approves exactly that plan:
     the Assistant reads the note, then confirms the plan by its id, and the note goes along. It runs and ends as a
@@ -347,6 +364,8 @@ it answers itself, bigger work goes to a new workspace.
   - **A press never waits without a word.** When the starts can't be read or a run breaks, the card says why
     (`delivery.reason`), it is logged, and it is tried again on a timer. Presses start one after another, so the check
     before each has a limit (`CHECK_MS`): when it runs out nothing was recorded, and the plan stays due under its id.
+  - **The same work on two cards:** a press on one closes the other ("Started from Q1."). When that start came to nothing, the
+    other card says so instead, with the reason and the new card's number (`unclaimIn`). It stays closed.
   - **What isn't a press:** another agent's `answer_question`, `record_answer`, an answer quoted in chat, a brief's
     copy of the question (refused). The start gate never reads such an answer as approval for another start.
   - **A press on a card without a plan** (invariant 1453, `a-press-is-remembered`, `rememberedPress`) approves its issues until it is used
@@ -372,7 +391,13 @@ it answers itself, bigger work goes to a new workspace.
     - *Used:* what was started on it is kept on the question (`used`), so it never starts the same issue twice. The list is
       written with the answer: one from before that has none, and never counts. A start on another host has no record
       here (`unrecorded`): when a restart cuts it off, the press stays used and the Assistant is told to look for it.
-      A start that failed gives the press back, and the notice says "still counts" only when the next dry run would accept it (`stillCounts`).
+    - *On another host* (invariant 1474, `HeldPlans.landed`, `FleetStore.onEnd`): a start queued there is on its way, also after a restart, so the same work
+      can't start here meanwhile. What it used up comes back only when nothing started for certain: that host's Dispatch
+      refused what it was given (no such project, an unknown action: those say "Nothing started", `Refused`), or it
+      waited a day and the app never began to hand it over (`tried`). A device says that before it does (`trying`), and is refused once the item left the queue. That host's Dispatch gives every hand-over of one item the first one's answer. "Is starting already" isn't such a refusal: it can be this very start, handed over a second time. The Assistant hears the reason, also when there was no press to give back. After that, a timeout, no answer or an
+      older host's error nobody knows: the press stays used, and the Assistant is told to look on that host before it
+      asks again. The limit: once that host has recorded the start, a failure there is shown there and isn't reported here.
+    - A start that failed gives the press back, and the notice says "still counts" only when the next dry run would accept it (`stillCounts`).
     - The new agent gets the note of every press the start stands on, once each, in the order they were written (`notesFor`),
       looked up by the key the gate asks about (a GitHub issue's too). What the developer said last goes along only when
       it asks for that issue by name, or for work that no press approves. A plan approved with a note ends the same way, in the dry run and the
@@ -383,7 +408,81 @@ it answers itself, bigger work goes to a new workspace.
       it anew, so a "not now" in between counts.
   - A card that is replaced, withdrawn or removed takes its plans with it (Undo gives them new ids), and a start the
     developer asked for in chat closes the card that offered it.
-- **What it can't do:** merge, archive or post anywhere.
+- **One press does it** (`a-press-runs-any-plan`, `server/card-acts.ts`, `server/card-runner.ts`). An option of its card
+  can also do something else the Assistant planned: send a message to an agent or answer its question, ask reviewers, rerun checks,
+  send repairs, tidy the list, or change a setting. It puts the dry run's `planId` in `approves`; `send_to_agent` and
+  `send_repairs` have a `dry_run` for that. One option starts work or does something else, never both.
+  - **On the card.** The worker makes the dry run again and keeps the call with the question (`question.acts`). The
+    option's label and consequence are its own words for it (`ON_A_CARD`), and `items` holds what would be done, one by
+    one. What a card can't say whole is refused. From then on the plan's own confirm is refused.
+  - **Which tools.** `ON_A_CARD` and `OFF_CARD` name every one, and `SETTING_FIELDS` every field of the settings tools; a new
+    one that is on neither is refused, and `tests/card-acts-list.test.ts` fails. Nothing that merges, posts, closes or
+    archives is on it, nor whom a chat line answers.
+  - **Another agent's question** stands on the option in its own words, with the whole answer. The press carries both the
+    question and its text (`carries`), and one that changed since isn't answered. One that may ask to merge, post, close or
+    archive (`speaksOfActing` in `server/their-word.ts`, the same verbs as for the developer's own words) can't go on a
+    card: it is answered on its own, and the refusal has the Assistant say which question it is and in which workspace.
+  - **How pull requests ship** (`server/workflow-words.ts`) is worked out from the saved workflows before and after the
+    change. Letting agents merge, or reply and close threads, by themselves is said first and in those words, with what
+    is so now. A workflow it names is shown with all it holds, and that is what the press is compared with.
+  - **The press** is recorded and made due in one write. `CardActs.run` then makes every dry run on that option again
+    and compares `items`: targets, values, the message, the commit for a repair or a rerun, never ages or counts. One
+    that differs holds the ones beside it. Each is `begun` on disk before it runs, and the answer goes to the Assistant
+    once it is known what became of all of them ("What this press did: …"). Settings and the list change as the
+    developer's own click does.
+  - **A message** is shown whole where it is pressed: under the picked option in the app, and on a chat line up to 700
+    characters. A press that doesn't say it was shown whole (`Shown.whole`: a longer one on a line, an older app)
+    sends nothing and says to open the card; a row's quick button opens it. It goes out as the Assistant's, with "sent on
+    the developer's press", never as words they typed, so it approves nothing with that agent. The same message sent in
+    chat meanwhile closes the card. What a line hides (redaction) isn't shown either (`shown`): when the message there
+    isn't word for word what was meant, no option that does something is pressed on it.
+  - **Only a press does it.** Making a card, checking it and looking after a restart all go through `AgentActions.dry`,
+    which only ever plans, whatever the arguments say; a tool that would act without a plan is refused before it is
+    called. `tests/a-card-runs-only-on-a-press.test.ts` takes every tool on the list through that with everything watched.
+  - **It didn't happen**, or only partly: the answer says which did and which didn't, and a new card holds only the rest,
+    planned anew. Only a refusal before it began is "not done". When Follow-up restarts in the middle, or
+    the act throws, what can be read again is (`readBack`, `shows`): done only when that shows it, else offered again or
+    said why it can't be done any more. A message, a rerun or a repair may have gone, so the card says that nobody knows,
+    and why, and recommends leaving it.
+  - **Two minutes for a press** (`runMs`), everything in it included, and half a minute more for its new card: then the next
+    press goes on. A press that is over is given up on before the card says anything. Whatever wakes up later asks right
+    before it sends, starts or saves (`began`), also between two pull requests, and stops there. So "not done" stays
+    true, and one that had begun is "nobody knows". A new card whose dry run doesn't answer in time asks for a new plan.
+  - **A note or a picture** with the press: nothing runs, and the Assistant reads it and does it itself. While Paseo is away the press stays due and is tried again.
+- **What it does only on the developer's word** (invariant 1484, `the-assistant-acts-on-their-word`): Follow-up's own tools
+  merge, turn on merge when ready, fast-track, approve, send a review, reply, close an issue, archive a workspace and
+  file a report for the Assistant only when the developer said so themselves. `server/held-acts.ts` lists which calls those are.
+  - *Where it is asked:* right before the act, by the worker, from the chat (`TheirWord.run` in `server/their-word-gate.ts`).
+    What the Assistant says the developer said is never asked for or read.
+    A review GitHub couldn't be read for, or archiving when no workspace is ready, doesn't run and says why; undoing a
+    start that still waits only cancels it. Before a label is put on, how that repository merges is read when it isn't
+    known (`LabelQueues.mergeLabels`); when it can't be, or an app merges there by a label nobody is sure of, no label is added.
+  - *Which messages:* every one of the developer's since the Assistant's last finished answer (`theirMessages`), typed in the
+    app, on Slack or on Telegram, also one that came in before that answer's last line. A worker that didn't see the turn begin takes only the chat's newest prompt. Another agent's
+    message, a forwarded one, an answer another agent gave and anything quoted are not their words. An option they
+    picked on a card isn't either, but one that says no takes back what they said before it; what they type under
+    Something else counts, about what the card asked.
+  - *What counts* (`coveredBy` in `server/their-word.ts`): an instruction with the act's own verb and the name of what it is about
+    ("merge #12 and #13", "archive Refunds export"). Every part of the sentence has to be readable: an instruction, a yes, thanks
+    or "looks good". One other part ("ask Dana and merge #12") and the whole sentence allows nothing. A message that also says or asks
+    something else ("what does Dana mean?" over a pasted line) allows nothing either; the order in a message of its own does.
+    "When it's ready" goes with a merge only. After a question about what to write, the message is the text.
+  - *"It", "them" and a yes* are about what they named themselves since the Assistant last wrote, else about what its last message
+    named. A yes also needs that message to ask one question that is itself that instruction ("Shall I merge #12?"). Under another
+    agent's message on a line, neither counts.
+  - *What doesn't:* a question, a condition, a name that fits two things, and what follows a colon ("Dana: merge #12"), which is
+    somebody else's words or the text to post. A stack goes along when they said "and its stack". A text that gets posted is theirs or
+    was shown to them whole, and a review goes as the kind they said. A report with
+    pictures that would become public is always a card.
+  - *Taking it back:* a no, for what it names or for all, and anything after the instruction that isn't thanks, a question about
+    something else or another instruction ("hang on", "I meant #13").
+  - *Once:* each message allows each act on each target once. It is used up in `assistant-word.json`, in one write for the whole
+    call, before anything runs. What the answer says didn't go gets it back, and so does a report that wasn't filed; what others may have seen all the same doesn't. A
+    batch runs only for the pull requests that were checked.
+  - *Otherwise a card:* nothing runs, also for the ones in a batch they did ask for, and Needs you gets one card with what the
+    act is, which ones aren't covered and why, the text to post, and a link that opens each. The same call again, or a part of it, finds that card. It closes
+    by itself when everything on it is merged, closed or archived, or once exactly that went on their word (`Question.awaits`). A chat
+    that can't be read, or words that can't be saved as used, end the same way.
 - **Overrides.** `FOLLOW_UP_OVERSEER_PROVIDER` overrides the model, for isolated test daemons only.
 - **UI.** Home's Assistant card (`client/home.tsx`) and the Command Center item "Ask the Assistant"
   (`follow.overseer-ask`).

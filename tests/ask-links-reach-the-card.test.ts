@@ -63,9 +63,9 @@ test("needs_you refuses url and path links beside questions alone, and says wher
 test("a needs_you folded into cards it didn't make says its links aren't shown", () => {
   const src = readFileSync(new URL("../index.server.ts", import.meta.url), "utf8");
   assert.match(src, /noteOf\(\[[\s\S]{0,1200}folded \? FOLDED_CONTEXT_NOTE : null, foldedLinks,/);
-  assert.match(foldedLinksNote([{ id: "Q4", via: "ask" }])!, /ask_question links and supersedes="Q4"/);
+  assert.match(foldedLinksNote([{ id: "Q4", via: "ask" }])!, /ask_question links and replaces=\["Q4"\]/);
   const task = foldedLinksNote([{ id: "Q5", via: "task", taskId: "task-1" }])!;
-  assert.match(task, /update_obligation id="task-1" status=blocked links=/); assert.doesNotMatch(task, /supersedes/);
+  assert.match(task, /update_obligation id="task-1" status=blocked links=/); assert.doesNotMatch(task, /replaces/);
   assert.match(foldedLinksNote([{ id: "Q5", via: "task", taskId: "task-1" }], { text: "Hi all." })!, /your text isn't on it\. Put it on Q5 with update_obligation id="task-1" status=blocked text="…"\./);
 });
 

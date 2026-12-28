@@ -1,7 +1,8 @@
 // --only prs-text-links: a pull request's words link what they name (invariant 1447): "#12", an issue's number, another
 // repository's PR and an issue key, in the title, the description and a comment; never in code. Then a hover on a PR and
 // on an issue. `--prs-text-links-before` shoots the same states and checks nothing (main's renders); `--prs-text-links-title` shoots only the title's link and 2560 dark; `--prs-text-links-facts` only the facts column: how
-// many approvals it needs, and the linked issue's title from Linear's own comment.
+// many approvals it needs, and the linked issue's title from Linear's own comment. `--prs-text-links-stack`: a stacked PR with a part's number in its title,
+// 2560 dark: the number is no link, and the approvals count is its trunk's.
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
 
@@ -32,12 +33,19 @@ const ISSUE = { title: "Failed webhooks are never sent again", url: "https://git
 
 async function textLinkShots({ shoot: shootAny, call }) {
   const { DESKTOP, PHONE, PRS_FIXTURE, argv, fail, openHome, out, scrollsSideways } = kit;
-  const before = argv.includes("--prs-text-links-before"), titleOnly = argv.includes("--prs-text-links-title"), factsOnly = argv.includes("--prs-text-links-facts");
+  const before = argv.includes("--prs-text-links-before"), titleOnly = argv.includes("--prs-text-links-title"), factsOnly = argv.includes("--prs-text-links-facts"), stackOnly = argv.includes("--prs-text-links-stack");
   const shoot = (name, vp, theme, drive) => shootAny(name, vp, theme, async page => { page.keepPointer = true; await drive(page); }, { init: () => { try { localStorage.setItem("@paseo:plugin-execution-approval-bypass", "true"); } catch { /* none */ } } });
   const url = (params = {}) => `${kit.ORIGIN.replace(/\/$/, "")}/h/${kit.SERVER_ID}/plugin/follow-up/surface/prs?${new URLSearchParams({ ...Object.fromEntries(Object.entries(params).map(([k, v]) => [`param.${k}`, v])), "param.n": String(Date.now()) })}`;
   let N = 0;
   PRS_FIXTURE.edit = open => { const p = open.find(x => x.title === OLD); if (p) {
     p.title = TITLE; N = p.number;
+    if (stackOnly) {
+      // On another open PR's branch, which has no rule: GitHub then sends no decision (null) and no block. The one below it lands on main, which asks for one approval.
+      const below = open.find(x => x !== p && x.state === "OPEN" && x.repository.nameWithOwner === "example/app" && x.baseRefName === "main");
+      p.title = `${TITLE} #3 - Show the next attempt`; p.reviewDecision = null; p.mergeStateStatus = "CLEAN"; p.baseRefName = below.headRefName; p.baseRef = { associatedPullRequests: { nodes: [{ number: below.number, state: "OPEN" }] } };
+      below.baseRef = { refUpdateRule: { requiredApprovingReviewCount: 1, requiresCodeOwnerReviews: false }, rules: { nodes: [] } };
+      p.reviewRequests.nodes.push({ requestedReviewer: { __typename: "User", login: "rin-q", name: "Rin Quill" } });
+    }
     if (!factsOnly) return;
     // One approval is enough of the two people asked, and its branch names an issue no workspace has linked.
     p.headRefName = "dana/app-163-retry-limits"; p.baseRef = { refUpdateRule: { requiredApprovingReviewCount: 1, requiresCodeOwnerReviews: false }, rules: { nodes: [] } };
@@ -61,6 +69,17 @@ async function textLinkShots({ shoot: shootAny, call }) {
   const gh = "https://github.com/example/app/pull/";
   const want = { ...Object.fromEntries(["#2205", "#2188", "#2201"].map(w => [w, gh + w.slice(1)])), "example/web#334": "https://github.com/example/web/pull/334" };
   const SIZES = [["1440", DESKTOP], ["2560", { width: 2560, height: 1300 }], ["phone", PHONE]];
+  if (stackOnly) {
+    const shot = "prs-text-links-stack-2560-dark";
+    await shoot(shot, SIZES[1][1], "dark", async page => {
+      await open(page, SIZES[1][1]); await page.mouse.move(2, 2);
+      const text = await page.locator("body").innerText(), words = (await links(page)).map(l => l[0]);
+      const box = async l => l.first().boundingBox().catch(() => null);
+      results.push({ shot, overflow: await scrollsSideways(page), boxes: [await box(pane(page).getByText(/#3 - Show the next attempt/)), await box(page.getByText(/^(1 approval needed|Review required from)/).filter({ visible: true }))],
+        ok: before || !words.includes("#3") && words.includes("APP-142") && text.includes("1 approval needed: you or Rin") });
+    });
+    return done();
+  }
   if (factsOnly) {
     for (const [size, theme] of [["2560", "dark"], ["2560", "light"], ["1440", "light"], ["phone", "light"]]) {
       const vp = SIZES.find(s => s[0] === size)[1], shot = `prs-text-links-facts-${size}-${theme}`;

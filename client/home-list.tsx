@@ -27,9 +27,10 @@ import { Spinner } from "./motion";
 import { Button, focusRing, rowDomId, type Theme } from "./kit";
 import { useListKeys } from "./list-keys";
 import { bindRowDoubleClick, useRowOpen } from "./row-open";
-import { ChipLine, heldKey, isHeld, useHeldVersion, type ChipRow } from "./row-chips";
+import { ChipLine, heldKey, isHeld, useHeldChip, useHeldVersion, type ChipRow } from "./row-chips";
 import { keepInPlace } from "../shared/keep-in-place";
-import type { RowChip } from "../shared/row-chips";
+import { chipsSig, type RowChip, type RowChips } from "../shared/row-chips";
+import { ASSISTANT_KEY } from "../shared/assistant-key";
 import { walkOrder } from "../shared/list-keys";
 import { BACKLOG_KEY, OVERSEER_KEY, QUIET_PAGE, UPDATES_MORE, backlogLine, backlogTitle, listEntries, ARCHIVABLE_FOLD, type Entry, type HomeFilter } from "../shared/list-entries";
 import { RowMenu, useRowMenuTrigger, type OpenRowMenu, type RowMenuOpen } from "./row-menu";
@@ -56,7 +57,9 @@ export { BRIEF_KEY, OVERSEER_KEY, archivedRow } from "../shared/list-entries";
 /** The pinned Overseer row: not started yet (a one-time Start), working, asking, idle, or failed to come back. */
 export type OverseerRowState = { state: "start" | "idle" | "running" | "asks" | "error"; line: string; dot?: boolean;
   /** A list filter's match in `line`, highlighted like a row's (the sidebar view's "Filter workspaces"). */
-  ranges?: Range[] };
+  ranges?: Range[];
+  /** Its first open question's chips (shared/overseer.ts). */
+  chips?: RowChips };
 
 
 export type HomeListProps = {
@@ -221,7 +224,7 @@ export function HomeList({ model, theme, dense = false, touch, selectedKey, onSe
         return <Row s={item.s} sig={item.s.sig} hit={item.hit} theme={theme} dense={dense} touch={touch} selected={open || (!(touch && selectedBg) && item.index === activeResult)} menuOpen={menuKey === item.s.key}
         onSelect={pickResult} onOpen={onOpen} onMenu={item.archived ? noMenu : onMenu} selectedBg={open ? selectedBg : activeBg} detail={detail} detailSig={detail?.sig} onChip={onChip} />; }
       case "ask": return <AskRow ask={item.ask} theme={theme} active={item.index === activeResult} dense={dense} touch={touch} sending={!!asking} onPress={() => onResult?.({ provider: "overseer", key: ASK_KEY, ask: item.ask })} />;
-      case "overseer": return overseer ? <View><OverseerRow theme={theme} o={overseer} pinned={!!item.pinned} selected={selectedKey === OVERSEER_KEY || (overseerActive && !touch)} touch={touch} stacked={stackOverseer} onSelect={onSelect} selectedBg={selectedKey === OVERSEER_KEY ? selectedBg : activeBg} />
+      case "overseer": return overseer ? <View><OverseerRow theme={theme} o={overseer} pinned={!!item.pinned} onChip={onChip} selected={selectedKey === OVERSEER_KEY || (overseerActive && !touch)} touch={touch} stacked={stackOverseer} onSelect={onSelect} selectedBg={selectedKey === OVERSEER_KEY ? selectedBg : activeBg} />
         {selectedKey === OVERSEER_KEY && <CurrentMark c={c} store={here.store} inset={touch ? 8 : 4} />}</View> : null;
       case "header": {
         const head = <GroupHeader theme={theme} title={item.title} count={item.holds ? null : item.count} open={item.open} tone={item.group === "needs" && item.count ? c.statusWarning : undefined} dense={dense} touch={touch} folds={!!item.fold || item.group === "older" || item.group === "quiet"} onPress={() => toggle(item.fold ?? item.group)} />;
@@ -275,7 +278,7 @@ export function HomeList({ model, theme, dense = false, touch, selectedKey, onSe
         </View>;
       }
     }
-  }, [here.store, theme, c, dense, touch, selectedKey, onSelect, renderExpanded, toggle, toggleProject, activeResult, onResult, pickResult, model, overseer?.state, overseer?.line, overseer?.dot, overseer?.ranges, stackOverseer, asking, afterNeeds, raised, suggested, emptyAction, onMenu, menuKey, onSendNow, selectedBg, onOpen, view, facts, overseerActive, activeBg, onChip, onArchiveAll]);
+  }, [here.store, theme, c, dense, touch, selectedKey, onSelect, renderExpanded, toggle, toggleProject, activeResult, onResult, pickResult, model, overseer?.state, overseer?.line, overseer?.dot, overseer?.ranges, JSON.stringify(overseer?.chips), stackOverseer, asking, afterNeeds, raised, suggested, emptyAction, onMenu, menuKey, onSendNow, selectedBg, onOpen, view, facts, overseerActive, activeBg, onChip, onArchiveAll]);
 
   // The keyboard walk: the rows as drawn, the Overseer first (they're rows too). A search walks its
   // results through the omnibox instead.
@@ -338,7 +341,7 @@ function DayDot({ color }: { color: string }) {
   return <View testID="follow-up-day-dot" accessibilityElementsHidden importantForAccessibility="no" style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: color, flexShrink: 0 }} />;
 }
 
-function OverseerRow({ theme, o, selected, touch, stacked = false, pinned = false, onSelect, selectedBg }: { theme: Theme; o: OverseerRowState; selected: boolean; touch: boolean; stacked?: boolean; pinned?: boolean; onSelect: (key: string) => void; selectedBg?: string }) {
+function OverseerRow({ theme, o, selected, touch, stacked = false, pinned = false, onChip, onSelect, selectedBg }: { theme: Theme; o: OverseerRowState; onChip?: (s: ChipRow, chip: RowChip) => void; selected: boolean; touch: boolean; stacked?: boolean; pinned?: boolean; onSelect: (key: string) => void; selectedBg?: string }) {
   const tr = useText();
   const c = theme.colors;
   const tone = o.state === "asks" ? c.statusWarning : o.state === "error" ? c.statusDanger : o.state === "running" ? runningColor(c) : c.foregroundMuted;
@@ -347,26 +350,33 @@ function OverseerRow({ theme, o, selected, touch, stacked = false, pinned = fals
   // One line on wide Home and phones; stacked (the sidebar view), the whole line, wrapping to two. The words are the
   // state's own (overseerRowState), never a per-surface variant.
   const line = marks(o.line, o.ranges, c);
-  return <Pressable nativeID={rowDomId(OVERSEER_KEY)} accessibilityRole="button" accessibilityState={{ selected }} accessibilityLabel={tr("home.overseerRow.assistant", { unread: o.dot ? tr("home.overseerRow.unreadToday") : "", line: o.line })} onPress={() => onSelect(OVERSEER_KEY)}
-    style={state => ({ ...focusRing((state as { focused?: boolean }).focused, c, true), flexDirection: "row", alignItems: stacked ? "flex-start" : "center", gap: stacked && !touch ? 8 : 10, minHeight: touch ? 52 : 40, paddingLeft: stacked && !touch ? 8 : 14, paddingRight: stacked && !touch ? 8 : 16, paddingVertical: stacked ? (touch ? 12 : 6) : 0,
+  // Its first ask answers from the row like any Needs-you row's: the same chips, the same Undo, the same card on Open.
+  const ref = useRef<unknown>(null), anchor = useCallback(() => ref.current, []), sig = chipsSig(o.chips);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const row = useMemo<ChipRow>(() => ({ key: OVERSEER_KEY, workspaceId: ASSISTANT_KEY, chips: o.chips ?? null }), [sig]);
+  const held = useHeldChip(heldKey(row));
+  const chips = onChip && (o.chips || held) ? <ChipLine s={row} theme={theme} layout={touch ? "touch" : stacked ? "dense" : "wide"} onChip={onChip} anchor={anchor} top={touch ? 8 : 4} above={touch ? 20 : stacked ? 35 : 16} hover={!touch} /> : null;
+  return <Pressable ref={ref as never} nativeID={rowDomId(OVERSEER_KEY)} accessibilityRole="button" accessibilityState={{ selected }} accessibilityLabel={tr("home.overseerRow.assistant", { unread: o.dot ? tr("home.overseerRow.unreadToday") : "", line: o.line })} onPress={() => onSelect(OVERSEER_KEY)}
+    style={state => ({ ...focusRing((state as { focused?: boolean }).focused, c, true), flexDirection: "row", alignItems: stacked || chips ? "flex-start" : "center", gap: stacked && !touch ? 8 : 10, minHeight: touch ? 52 : 40, paddingLeft: stacked && !touch ? 8 : 14, paddingRight: stacked && !touch ? 8 : 16, paddingVertical: stacked ? (touch ? 12 : 6) : chips ? (touch ? 12 : 7) : 0,
       // In Pinned it is the section's first row, so no rule splits it from the pinned workspaces under it.
       borderBottomWidth: pinned ? 0 : 1, borderBottomColor: c.border,
       // Its ask isn't a Needs-you row (it's yours to route), so the edge marks it the way blocking rows are marked.
       borderLeftWidth: 2, borderLeftColor: "transparent",
       backgroundColor: selected ? selectedBg ?? c.surface2 : (state as { hovered?: boolean }).hovered ? c.surface1 : "transparent" })}>
     {(o.state === "asks" || o.state === "error") && <BlockingBar color={withAlpha(tone, 0.9)} inset={touch ? 8 : 6} />}
-    {stacked ? <View style={{ width: touch ? 18 : 16, alignItems: "center", paddingTop: 2 }}>{icon}</View> : icon}
+    {stacked ? <View style={{ width: touch ? 18 : 16, alignItems: "center", paddingTop: 2 }}>{icon}</View> : chips ? <View style={{ paddingTop: 1 }}>{icon}</View> : icon}
     {stacked
       ? <View style={{ flex: 1, gap: 2 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><Text style={{ color: c.foreground, fontSize: touch ? 14 : 13, fontWeight: "600" }}>{tr("home.overseerRow.assistant2")}</Text>{o.dot && <DayDot color={c.foreground} />}</View>
           <Text numberOfLines={2} style={{ color: lineColor, fontSize: touch ? 13 : 12, lineHeight: touch ? 18 : 16 }}>{line}</Text>
+          {chips}
         </View>
-      : <>
+      : <View style={{ flex: 1, minWidth: 0 }}><View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
           <Text style={{ color: c.foreground, fontSize: touch ? 14 : 13, fontWeight: "600" }}>{tr("home.overseerRow.assistant2")}</Text>
           {o.dot && <DayDot color={c.foreground} />}
           <Text numberOfLines={1} style={{ flex: 1, color: lineColor, fontSize: touch ? 13 : 12 }}>{line}</Text>
           {touch && <Icon name="ChevronRight" size={16} color={c.foregroundMuted} />}
-        </>}
+        </View>{chips}</View>}
   </Pressable>;
 }
 

@@ -15,7 +15,7 @@ const YAML = (a, p, i) => [`${a}_${i}:`, `  retries: ${i + 2}`, "  timeout: 30s"
 const MD = (a, p, i) => [`## Step ${i + 1}: check the ${a} ${p}`, "", `Open the ${a} page and look for entries older than a minute. An entry waits when the service has not confirmed it yet, and the queue tries it again with a longer pause each time.`, "", "- `retries` is how many times it was tried", "- `late` means the last try is over five minutes old", ""];
 const code = (ext, a, p, i) => ({ ts: TS, py: PY, sql: SQL, yaml: YAML, md: MD })[ext](a, p, i);
 
-function patchOf(ext, area, part, n, added) {
+export function patchOf(ext, area, part, n, added) {
   const out = []; let old = 1, now = 1;
   const block = i => code(ext, area, part, i);
   if (added) { const lines = Array.from({ length: Math.ceil(110 / block(0).length) }, (_, i) => block(i)).flat(); return [`@@ -0,0 +1,${lines.length} @@`, ...lines.map(l => `+${l}`)].join("\n"); }

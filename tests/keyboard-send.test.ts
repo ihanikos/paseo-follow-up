@@ -30,6 +30,8 @@ test("plain Enter submits only where nothing else uses Enter; repeats, Shift, Al
   const submitKey = await submitKeyFn();
   assert.equal(submitKey(key(), { tag: "DIV" }, true), true);
   assert.equal(submitKey(key(), { tag: "INPUT" }, true), true, "a single-line field submits on Enter");
+  assert.equal(submitKey(key(), { tag: "INPUT", own: true }, true), false, "a field picking a row keeps its Enter");
+  assert.equal(submitKey(key({ metaKey: true }), { tag: "INPUT", own: true }, true), true, "Cmd+Enter still sends from it");
   assert.equal(submitKey(key(), { tag: "TEXTAREA" }, true), false, "Enter is a newline in the answer field");
   for (const role of ["button", "link", "radio", "checkbox", "switch", "tab"]) assert.equal(submitKey(key(), { tag: "DIV", role }, true), false, role);
   assert.equal(submitKey(key({ repeat: true, metaKey: true }), { tag: "DIV" }, true), false);

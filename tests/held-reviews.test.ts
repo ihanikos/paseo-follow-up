@@ -7,6 +7,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tempDir, trackPersistence } from "./support/store-temp-dir";
 import { FakeTimers } from "./support/fake-timers";
+import { until } from "./support/until";
 import { checkedApi } from "./support/checked-graphql";
 import { PrInbox, type PrInboxDeps } from "../server/pr-inbox";
 import { PrReviews } from "../server/pr-review";
@@ -406,4 +407,60 @@ test("batch Approve skips a PR whose review waits or is going, until it settles"
   assert.deepEqual(await plan(), { runs: ["acme/app#513"], refused: [{ key: KEY, why: "your review is being sent" }] });
   await w.r.act({ key: KEY, op: "undo" }, DEVELOPER);
   assert.deepEqual((await plan()).runs, [KEY, "acme/app#513"]);
+});
+
+test("an Undo names its hold: it stops that one even before it arrives, and never another window's", async t => {
+  const g = github(); const w = worker(await tempDir(t, "held-"), g); const undo = (hold: string) => w.r.act({ key: KEY, op: "undo", hold }, DEVELOPER);
+  assert.equal((await undo("mine")).undone, true, "not here yet");
+  await w.r.act({ key: KEY, op: "summary", summary: "Typed since", head: SEEN }, DEVELOPER);
+  await w.r.act({ ...HOLD, hold: "mine" }, DEVELOPER);
+  assert.equal(await w.held(), null); assert.equal((await w.r.view(KEY)).summary, "Typed since", "the stopped one's words replace nothing");
+  await w.r.act({ ...HOLD, event: "approve", summary: "", hold: "first" }, DEVELOPER); await w.r.act({ ...HOLD, hold: "second" }, DEVELOPER);
+  const out = await undo("first"); assert.equal(out.undone, true); assert.equal(out.review.held?.id, "second");
+  await w.pass(); assert.deepEqual(g.hub.reviews.map(r => r.state), ["CHANGES_REQUESTED"]);
+  assert.equal((await undo("second")).undone, false, "it went");
+  await w.r.act({ ...HOLD, hold: "third" }, DEVELOPER); assert.equal((await undo("second")).undone, false, "it went, whatever waits now"); assert.equal((await w.held())?.id, "third");
+  assert.equal((await undo("third")).undone, true); assert.equal((await undo("third")).undone, true, "asked again: the same answer"); assert.equal(g.hub.reviews.length, 1);
+});
+test("an Undo that names its hold and comes while it is sent: too late, no error", async t => {
+  const g = github(); const w = worker(await tempDir(t, "held-"), g); let out: unknown;
+  await w.r.act({ ...HOLD, hold: "mine" }, DEVELOPER);
+  g.hub.onWrite = async () => { out = await w.r.act({ key: KEY, op: "undo", hold: "mine" }, DEVELOPER); }; await w.pass();
+  assert.equal((out as { undone: boolean }).undone, false); assert.equal(g.hub.reviews.length, 1);
+});
+test("the same approval of the same commit goes once; new words, a new commit or a dismissed one go again", async t => {
+  const g = github(); const w = worker(await tempDir(t, "held-"), g); const a: ReviewAct = { key: KEY, op: "hold", event: "approve", summary: "", head: SEEN };
+  await w.r.act(a, DEVELOPER); await w.pass();
+  await assert.rejects(w.r.act(a, DEVELOPER), /already approved this commit/); assert.match((await w.r.plan(a, agentActor("agent-7", "Reviewer"))).refused!, /already approved/);
+  await w.r.act({ ...a, summary: "And thanks." }, DEVELOPER); await w.pass(); assert.equal(g.hub.reviews.length, 2);
+  g.hub.head = "b2c3d4e5"; await w.r.act({ ...a, head: "b2c3d4e5" }, DEVELOPER); await w.pass(); assert.equal(g.hub.reviews.length, 3);
+  (w.r as unknown as { d: { approved: () => boolean } }).d.approved = () => false;
+  await w.r.act({ ...a, head: "b2c3d4e5" }, DEVELOPER); await w.pass(); assert.equal(g.hub.reviews.length, 4);
+});
+test("what waits on GitHub isn't known until the PR was read there", async t => {
+  const g = github(); const w = worker(await tempDir(t, "held-"), g); const d = (w.r as unknown as { d: { kept?: unknown } }).d;
+  assert.equal((await w.r.view(KEY)).unread, true);
+  d.kept = () => ({ body: BODY, pending: { id: "P", body: "", comments: 2 } });
+  const v = await w.r.view(KEY); assert.deepEqual([v.unread, v.onGithub], [undefined, 2]);
+});
+
+test("a hold undone while it is still looked at leaves what was written since, comments too", async t => {
+  const g = github(); const w = worker(await tempDir(t, "held-"), g), held = w.r.held as unknown as { get: (k: string) => Promise<unknown> }, get = held.get.bind(held); let go!: () => void, looked = 0;
+  held.get = async k => { held.get = get; await new Promise<void>(r => { go = r; looked++; }); return get(k); };
+  const hold = w.r.act({ ...HOLD, hold: "h1" }, DEVELOPER); await until(() => looked === 1, "the first hold looking at what is held");
+  assert.equal((await w.r.act({ key: KEY, op: "undo", hold: "h1" }, DEVELOPER)).undone, true); await w.r.act({ key: KEY, op: "summary", summary: "Newer words." }, DEVELOPER);
+  go(); await hold; assert.equal((await w.r.view(KEY)).summary, "Newer words."); assert.equal(await w.held(), null);
+  // Not undone: the words are the hold's, and a comment added meanwhile stays with them.
+  held.get = async k => { held.get = get; await new Promise<void>(r => { go = r; looked++; }); return get(k); };
+  const next = w.r.act({ ...HOLD, hold: "h2" }, DEVELOPER); await until(() => looked === 2, "the second hold looking at what is held"); await w.r.act({ key: KEY, op: "add", quote: { exact: "wait", prefix: "", suffix: "" }, body: "How long?" }, DEVELOPER);
+  go(); await next; assert.deepEqual([(await w.r.view(KEY)).summary, (await w.r.view(KEY)).comments.map(c => c.body)], ["Please cap the wait.", ["How long?"]]);
+});
+test("a later worker still knows which holds went and which were taken back", async t => {
+  const dir = await tempDir(t, "held-"), g = github(), first = worker(dir, g);
+  await first.r.act({ ...HOLD, hold: "h1" }, DEVELOPER); await first.pass(); await first.r.act({ ...HOLD, hold: "h2", summary: "And this." }, DEVELOPER);
+  assert.equal((await first.r.act({ key: KEY, op: "undo", hold: "h3" }, DEVELOPER)).undone, true); await first.r.close();
+  const next = worker(dir, g, { after: 1_500 }); assert.equal((await next.r.act({ key: KEY, op: "undo", hold: "h1" }, DEVELOPER)).undone, false, "it went, though h2 stands in its place");
+  await next.r.act({ key: KEY, op: "undo", hold: "h2" }, DEVELOPER); await next.r.act({ ...HOLD, hold: "h3" }, DEVELOPER); assert.equal(await next.held(), null, "taken back before it came: it never waits"); assert.equal(g.hub.reviews.length, 1); assert.deepEqual(await next.r.held.pending(), []);
+  await next.r.close(); await writeFile(join(dir, "pr-review-held.json"), JSON.stringify({ [KEY]: { ...JSON.parse(await readFile(join(dir, "pr-review-held.json"), "utf8"))[KEY], id: "h9", key: KEY, event: "comment", summary: "x", head: SEEN, at: NOW, sendAt: NOW, state: "sent", by: "you" } }));
+  assert.equal((await worker(dir, g, { after: 3_000 }).r.act({ key: KEY, op: "undo", hold: "h9" }, DEVELOPER)).undone, false, "a file without them loads as before");
 });

@@ -44,6 +44,20 @@ export function errorText(error: unknown): string {
   return raw.replace(/^Request failed:\s*/i, "").replace(/\s*requestType=\S+.*$/s, "").trim() || "Something went wrong. Try again.";
 }
 
+/** Dispatch refused what it was given, before it recorded anything (no project, an unknown action): this work isn't there because of it. */
+export class Refused extends Error {}
+const NOT_STARTED = "Nothing started: ";
+/**
+ * An error of `follow.dispatch` as it goes out: a `Refused` one begins with "Nothing started", and whoever reads that knows it
+ * for certain. No other may say it, whatever its own words are: "ACME-12 is starting already" can be this very start,
+ * handed over a second time. A timeout, a lost connection or an older host never says it either.
+ */
+export const notStarted = (error: unknown): Error => { const why = errorText(error), bare = why.startsWith(NOT_STARTED) ? why.slice(NOT_STARTED.length) : why; return new Error(error instanceof Refused ? NOT_STARTED + bare : bare); };
+/** The record's id for a start that another host queued under `id`: the same item again finds it, and it is never a plan's own id. */
+export const handedOver = (id: string): string => `handed:${id}`;
+/** Why Dispatch refused, or null when the error doesn't say that nothing started. */
+export const refusalOf = (error: string): string | null => { const why = errorText(error); return why.startsWith(NOT_STARTED) ? why.slice(NOT_STARTED.length) : null; };
+
 /** A reason as one sentence with exactly one stop, so more text can follow it: "x." and "x" both become "x.". */
 export function sentence(reason: string): string {
   const t = reason.trim();
