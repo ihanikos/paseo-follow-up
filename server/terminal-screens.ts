@@ -64,6 +64,8 @@ async function draws(code: TerminalCode): Promise<boolean> {
   } finally { t.dispose(); }
 }
 
+/** The terminal's 16 colours, on a dark theme and on a light one: Paseo doesn't tell a plugin its own. */
+export const TERMINAL_COLOURS = ["#5c6370 #e06c75 #98c379 #e5c07b #61afef #c678dd #56b6c2 #d0d3d6 #7f8691 #ef8b80 #b0dc80 #f4d080 #90bff5 #d6a4ee #8adada #ffffff", "#24292f #b3261e #1c6b43 #7d5a00 #1f5fb0 #8a3fa8 #0f6b74 #57606a #6e7781 #a3332a #20744a #8a6100 #1f6fc4 #9a4dbb #15808a #24292f"].map(c => c.split(" "));
 const LEVEL = (v: number) => v ? 55 + v * 40 : 0;
 const hex = (...v: number[]) => "#" + v.map(n => n.toString(16).padStart(2, "0")).join("");
 export function colour(n: number, rgb: boolean): number | string {
@@ -107,16 +109,18 @@ class Drawn {
   private done: () => void = () => undefined; private readonly ended = new Promise<void>(r => { this.done = r; });
   private closed = false;
   constructor(private readonly id: string, private readonly connect: Connect, private readonly code: () => Promise<TerminalCode | null>, private readonly signIn: (id: string) => void) { void this.run(); }
-  private signed = false;
+  /** The first sign-in seen on it: decided here once, so no card judges it again. */
+  private sign: string | null = null;
   add(push: Push): void { this.cards.set(push, null); if (this.last) this.send(this.last); }
   /** True when that was its last card. */
   remove(push: Push): boolean { this.cards.delete(push); return !this.cards.size; }
   close(): void { this.closed = true; if (this.frame) clearTimeout(this.frame); this.done(); }
 
   private send(now: Screen): void {
+    const was = this.sign; this.sign = signInSeen(was, now.rows, this.last ? screenChange(this.last, now)?.drop ?? 0 : 0);
+    if (was === null && this.sign !== null) this.signIn(this.id);
     this.last = now;
-    if (!this.signed && signInSeen(null, now.rows, 0) !== null) { this.signed = true; this.signIn(this.id); }
-    for (const [push, before] of this.cards) { const e = screenChange(before, now); if (e) { this.cards.set(push, now); void push(e).catch(() => undefined); } }
+    for (const [push, before] of this.cards) { const e = screenChange(before, now, this.sign); if (e) { this.cards.set(push, now); void push(e).catch(() => undefined); } }
   }
   private soon(draw: () => Screen): void {
     if (this.frame || this.closed) return;

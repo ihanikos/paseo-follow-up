@@ -448,7 +448,7 @@ export const terminalRunRpc = defineRpc({ name: "follow.terminal-run", input: la
  * host can run it from a card. With it: starts it, or gives the terminal it already runs in.
  */
 export const commandRunRpc = defineRpc({ name: "follow.command-run", input: lazySchema(() => z.strictObject({ workspaceId: idSchema, command: z.string().min(1).max(2000), run: z.strictObject({ cols: z.number().int().min(20).max(200), /** The output goes to the agent when it ends. Never a sign-in's. */ share: z.boolean().optional() }).optional() })),
-  output: lazySchema(() => z.object({ can: z.boolean(), host: z.string(), folder: z.string().nullable(), terminal: z.string().nullable() })) });
+  output: lazySchema(() => z.object({ can: z.boolean(), host: z.string(), folder: z.string().nullable(), terminal: z.string().nullable(), /** What it may do that is hard to undo (shared/hard-to-undo.ts). */ risks: z.array(z.enum(["files", "git", "data", "remote", "admin"])), /** It is a sign-in itself. */ signIn: z.boolean(), /** Whether the output goes to the agent unless the developer says otherwise: not where a secret is near (`SECRET_WORD`). */ share: z.boolean(), /** What its terminal is painted with (server/terminal-screens.ts TERMINAL_COLOURS). */ colours: z.array(z.array(z.string())) })) });
 /** An option letter, or "other" (Something else, which needs words). */
 export const briefChoiceSchema = lazySchema(() => z.string().regex(/^(?:[A-Z]|other)$/));
 export const briefActionRpc = defineRpc({ name: "follow.brief-action", input: lazySchema(() => z.strictObject({
@@ -1018,7 +1018,7 @@ export const settingsFeed = subscription("follow.settings-feed", lazySchema(() =
  */
 export const terminalFeed = subscription("follow.terminal-feed", lazySchema(() => z.object({ terminal: z.string().min(1).max(200) })), lazySchema(() => z.object({
   drop: z.number(), n: z.number(), set: z.array(z.tuple([z.number(), z.array(z.object({ t: z.string(), f: z.union([z.number(), z.string()]).optional(), b: z.union([z.number(), z.string()]).optional(), s: z.number().optional(), u: z.string().optional() }))])),
-  cursor: z.tuple([z.number(), z.number()]).nullable(), site: z.string().nullable(), code: z.string().nullable(),
+  cursor: z.tuple([z.number(), z.number()]).nullable(), site: z.string().nullable(), code: z.string().nullable(), keep: z.number(), sign: z.boolean(),
 })));
 export const FEEDS = [workspacesFeed, inboxFeed, homeFeed, displayFeed, prStatsFeed, settingsFeed, terminalFeed] as const;
 /**

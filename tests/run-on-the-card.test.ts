@@ -10,9 +10,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act, create, createElement, theme, type Rendered, type TestNode } from "./support/render";
 import { CLOSE_AFTER_MS, TerminalRuns, type RunTerminals } from "../server/terminal-runs";
-import { lostMessage } from "../shared/terminal-run";
+import { lostMessage, SECRET_WORD } from "../shared/terminal-run";
 import { rowChips } from "../shared/row-chips";
 import { shortFolder } from "../shared/terminal-command";
+import { risksOf } from "../shared/hard-to-undo";
+import { TERMINAL_COLOURS } from "../server/terminal-screens";
+import { isSignIn } from "../shared/terminal-screen";
 import { messageSender } from "../shared/message-sender";
 import type { ScreenEvent } from "../shared/terminal-screen";
 import { rm, tempDir } from "./support/store-temp-dir";
@@ -111,7 +114,9 @@ const typed: string[] = [], terminals = { create: async () => ({ id: "t9" }), re
 native.paseoHost.set({ terminals });
 const { CommandRow } = await import("../client/command-row"); const { noteLastKnownHost } = await import("../client/last-known");
 
-const screen = (over: Partial<ScreenEvent> = {}): ScreenEvent => ({ drop: 0, n: 1, set: [[0, [{ t: "Apply? (y/N) " }]]], cursor: [0, 13], site: null, code: null, ...over });
+const screen = (over: Partial<ScreenEvent> = {}): ScreenEvent => ({ drop: 0, n: 1, set: [[0, [{ t: "Apply? (y/N) " }]]], cursor: [0, 13], site: null, code: null, keep: 1, sign: false, ...over });
+/** The worker's answer about a command, by its own rules. */
+const answers = (name: string, input: any) => name === "follow.command-run" ? { can: true, host: "dev-box", folder: "~/acme-app", terminal: input.run ? "t1" : null, risks: risksOf(input.command), signIn: isSignIn(input.command), share: !SECRET_WORD.test(input.command), colours: TERMINAL_COLOURS } : {};
 const seen = { y: 100 };
 async function draw(t: { after(f: () => unknown): void }, props: object): Promise<Rendered> {
   let r!: Rendered; noteLastKnownHost(HOST);
@@ -126,7 +131,7 @@ const button = (r: Rendered, name: RegExp) => buttons(r).find(b => name.test(tex
 const running = { at: new Date().toISOString(), terminal: "t1" };
 
 test("the card: Run asks the worker, and shows where it runs before it does", async t => {
-  native.rpc.reply = (name, input) => name === "follow.command-run" ? { can: true, host: "dev-box", folder: "~/acme-app", terminal: input.run ? "t1" : null } : {};
+  native.rpc.reply = answers;
   const r = await draw(t, {}); assert.match(text(r.root), /dev-box.*~\/acme-app/);
   assert.deepEqual(native.rpcCalls.filter(c => c.input.run), [], "drawing the card runs nothing"); assert.equal(subscribed.size, 0);
   await act(async () => { button(r, /^Run$/)!.props.onPress(); });
@@ -134,7 +139,7 @@ test("the card: Run asks the worker, and shows where it runs before it does", as
 });
 
 test("the card: the output is shared unless switched off, Run again remembers it, and a sign-in has no switch", async t => {
-  native.rpc.reply = (name, input) => name === "follow.command-run" ? { can: true, host: "dev-box", folder: null, terminal: input.run ? "t1" : null } : {};
+  native.rpc.reply = answers;
   const pressed = () => native.rpcCalls.filter(c => c.input.run && c.input.command === "make share").map(c => c.input.run.share);
   const toggle = (r: Rendered) => r.root.findAll(n => n.props.accessibilityRole === "switch" && typeof n.props.onPress === "function")[0];
   const r = await draw(t, { command: "make share" }); assert.equal(toggle(r)!.props["aria-checked"], true);
@@ -160,13 +165,18 @@ test("the card reads the terminal only while the command runs and it is on scree
 });
 
 test("after a sign-in ended the card shows how it ended and nothing the terminal showed from its address on", async t => {
-  const url = "https://accounts.example.com/o/oauth2/auth?state=made-up", rows: ScreenEvent = { drop: 0, n: 3, set: [[0, [{ t: "Applying" }]], [1, [{ t: url, u: url }]], [2, [{ t: "Code: 4/made-up" }]]], cursor: [2, 15], site: url, code: null };
+  const url = "https://accounts.example.com/o/oauth2/auth?state=made-up", rows: ScreenEvent = { drop: 0, n: 3, set: [[0, [{ t: "Applying" }]], [1, [{ t: url, u: url }]], [2, [{ t: "Code: 4/made-up" }]]], cursor: [2, 15], site: url, code: null, keep: 1, sign: true };
+  native.rpc.reply = answers;
   const ran = { code: 3, ms: 900, at: new Date().toISOString() };
   for (const [command, terminal, stays] of [["make release", "s1", true], ["gcloud auth login", "s2", false]] as const) {
     const r = await draw(t, { command, running: { ...running, terminal } }) as Rendered & { props(p: object): Promise<void> };
     await act(async () => { subscribed.get(terminal)!(rows); }); assert.match(text(r.root), /4\/made-up/);
     await r.props({ command, ran }); assert.doesNotMatch(text(r.root), /4\/made-up|accounts\.example/); assert.equal(/Applying/.test(text(r.root)), stays); assert.match(text(r.root), /exit code 3/);
   }
+  // Its address scrolled away while no card was open: the new picture says nothing of it, and the card still knows.
+  const again = await draw(t, { command: "make release", running: { ...running, terminal: "s3" } }) as Rendered & { props(p: object): Promise<void> };
+  await act(async () => { subscribed.get("s3")!(rows); }); await act(async () => { subscribed.get("s3")!(screen({ set: [[0, [{ t: "Code: 4/made-up" }]]] })); });
+  await again.props({ command: "make release", ran }); assert.doesNotMatch(text(again.root), /4\/made-up/);
 });
 
 test("Stop sends Ctrl+C, a second one later closes the terminal, and the second tap of a double tap on Run does neither", async t => {
