@@ -104,6 +104,7 @@ function submittedOf(pr: Node): NonNullable<PrForReview["reviews"]> {
 /** The words of a review as a short hash; GitHub may trim them or change their line ends. */
 const wordsHash = (body: string) => createHash("sha256").update(body.replace(/\r\n?/g, "\n").trim()).digest("hex").slice(0, 32);
 const ARRIVED = "Your review is on GitHub: it arrived on the first try. What you wrote since is still here.";
+const TOO_MANY = "Your unsent review on GitHub has too many comments to read them all, so it isn't clear which of yours are there. Send or discard that one on GitHub first.";
 const CANT_TELL = "There is a newer review of yours on this PR, so it isn't clear whether this one arrived. Look there before you send it again.";
 /**
  * Whether the held review `h` is among the reviews there: one of the developer's, newer than what was there right before
@@ -230,7 +231,8 @@ export class PrReviews {
     const local = this.localRefusal(a, d) ?? await this.heldRefusal(a);
     if (a.op === "submit" || a.op === "hold" || a.op === "add") {
       let pr: PrForReview;
-      try { pr = await this.read(a.key); } catch (e) { return { ...base, onGithub: 0, refused: blocked ?? (e as Error).message }; }
+      let now = d;
+      try { pr = await this.read(a.key); if (d && a.op !== "add") now = await this.settle(a.key, pr, d); } catch (e) { return { ...base, onGithub: 0, refused: blocked ?? (e as Error).message }; }
       if (a.op === "add" && a.image) {
         const img = descriptionImages(pr.body)[a.image - 1];
         return { ...base, onGithub: pr.pending?.comments ?? 0, where: img ? `on image ${img.index} ("${short(img.alt)}"), ${a.box ? areaWords(a.box) : "the whole image"}` : `nowhere: the description has ${imagesWord(pr.body)}`,
@@ -247,7 +249,7 @@ export class PrReviews {
       const summary = a.summary ?? d?.summary ?? "";
       const pinned = a.head ?? d?.head ?? pr.head;
       const lab = forgeOf(parsePrKey(a.key)?.repo ?? "") === "gitlab";
-      const now = d && await this.settle(a.key, pr, d), comments = this.found(pr, now?.comments ?? []);
+      const comments = this.found(pr, now?.comments ?? []);
       const theirs = this.theirs(pr, { ...now, comments });
       const threads = lab ? [] : outThreads(comments, pr.body, pr.files).filter(({ c }) => !pr.pending || c.sent !== pr.pending.id).map(({ t }) => ({ ...t }));
       return { ...base, event, head: pinned, onGithub: theirs,
@@ -276,6 +278,9 @@ export class PrReviews {
   }
   /** The comment whose adding nobody saw the end of, by GitHub's ids, its words and its place there: ours from here on, or it never arrived. */
   private async settle(key: string, pr: PrForReview, d: ReviewDraft): Promise<ReviewDraft> {
+    // One a read didn't bring is not seen, which says neither that it is gone nor that its words are still ours.
+    const p = pr.pending, short = !!p?.there && p.there.length < p.comments, unsure = () => { throw new Error(TOO_MANY); };
+    if (short && d.stale?.some(x => x.review === p.id && !p.there!.some(t => t.id === x.id))) unsure();
     const a = d.adding; if (!a) return d;
     let first: string | null = null;
     if (a.reply && pr.pending?.id === a.review) {
@@ -283,7 +288,9 @@ export class PrReviews {
       if (!out?.data) throw new Error(out?.errors?.[0]?.message ?? "GitHub didn't say what became of your reply. Nothing is lost; try again.");
       first = String(out.data.node?.comments?.nodes?.[0]?.id ?? "");
     }
-    return settled(d, pr.pending, id => !!pr.waiting?.some(w => w.id === id && w.replyTo === first && (first !== null || w.path === a.path && (a.line === undefined || w.line === a.line))));
+    const out = settled(d, p, id => !!pr.waiting?.some(w => w.id === id && w.replyTo === first && (first !== null || w.path === a.path && (a.line === undefined || w.line === a.line))));
+    if (short && p.id === a.review && out.comments === d.comments && out.stale === d.stale) unsure();
+    return out;
   }
   private found(pr: PrForReview, comments: ReviewDraft["comments"]): ReviewDraft["comments"] {
     if (!pr.pending?.id || !pr.waiting?.length) return comments;
@@ -488,7 +495,7 @@ export class PrReviews {
     const gone = draft.comments.filter(c => c.sent && pr.reviews?.all.some(r => r.id === c.sent));
     if (gone.length) { this.patch(a.key, { comments: draft.comments.filter(c => !gone.includes(c)) }); this.d.sent?.(a.key, event); throw new Refused(ARRIVED); }
     // What GitHub was asked to add without us seeing its answer: looked for before anything is added, taken back or counted.
-    if (draft.adding) { draft = await this.settle(a.key, pr, draft); this.patch(a.key, { comments: draft.comments, stale: draft.stale, adding: undefined }); }
+    if (draft.adding || draft.stale) { draft = await this.settle(a.key, pr, draft); this.patch(a.key, { comments: draft.comments, stale: draft.stale, adding: undefined }); }
     // Words changed or deleted since a try that failed halfway: the old ones go first. The last to go takes the pending review with it, so the PR is read again.
     const stale = (draft.stale ?? []).filter(x => x.review === pr.pending?.id);
     if (stale.length) {

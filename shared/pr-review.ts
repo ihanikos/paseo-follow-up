@@ -88,7 +88,7 @@ export type ReviewDrafts = z.infer<typeof reviewDraftsFileSchema>;
 
 /** A review GitHub holds unsent for the developer (one they started on github.com): it goes with Follow-up's. `commit`: the one it was started on ("" when that is gone), only when asked for. */
 export const pendingReviewSchema = lazySchema(() => z.object({ id: z.string(), comments: z.number(), body: z.string(), commit: z.string().optional(),
-  /** Its first hundred comments: which they are, and a hash of their words. */ there: z.array(z.object({ id: z.string(), words: z.string() })).optional() }));
+  /** Its newest hundred comments: which they are, and a hash of their words. */ there: z.array(z.object({ id: z.string(), words: z.string() })).optional() }));
 export type PendingReview = z.infer<typeof pendingReviewSchema>;
 
 /**

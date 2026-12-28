@@ -8,6 +8,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { NOW, pr } from "./support/inbox-pr";
 import { BODY, HEAD, KEY, NEXT, hub } from "./support/review-hub";
 import { tempDir, trackPersistence } from "./support/store-temp-dir";
+import { until } from "./support/until";
 import { PrReviews } from "../server/pr-review";
 import { DEVELOPER } from "../shared/actor";
 import { prInboxRpc, prPatchRpc, prReviewActRpc, prReviewRpc } from "../shared/contracts";
@@ -16,11 +17,13 @@ const host = await import("./support/native/plugin-client.mjs" as string) as any
 const { useLineNotes, WaitingReply } = await import("../client/line-notes"); const { undoable, useReview } = await import("../client/pr-review"); const { toastsNow: toasts } = await import("../client/toast-store");
 const { createPrsFleet, PrsFleetRouter } = await import("../client/prs-fleet"); const { forgetKept, keptKeys, readKept, writeKept } = await import("../client/kept"); const W = await import("../client/open-words");
 
-const rest = async () => { await act(async () => { for (let i = 0; i < 25; i++) await new Promise(r => setTimeout(r, 1)); }); };
+/** Until no worker is answering, and what its answers start has run. */
+let busy = 0; const rest = async () => { await act(async () => { let calm = 0; await until(() => (calm = busy ? 0 : calm + 1) > 2, "the workers' answers"); }); };
 const PATCH: Record<string, string> = { [HEAD]: "@@ -0,0 +1,4 @@\n+a();\n+b();\n+charge(card);\n+d();", [NEXT]: "@@ -0,0 +1,6 @@\n+new1();\n+new2();\n+a();\n+b();\n+charge(card);\n+d();" };
 async function worker(t: TestContext) { const { g, api } = hub(), dir = await tempDir(t, "two-computers-"); const make = () => trackPersistence(dir, new PrReviews({ dir, graphql: api.graphql, kept: () => ({ body: BODY, pending: null }) })); const w = { g, r: make(), again: async () => { await w.r.flush(); w.r = make(); } }; return w; }
 type Worker = Awaited<ReturnType<typeof worker>>;
-const answer = async (w: Worker, c: unknown, i: any, head: string) => c === prReviewRpc ? w.r.view(KEY) : c === prReviewActRpc ? w.r.act(i, DEVELOPER) : c === prPatchRpc ? { key: KEY, path: i.path, patch: PATCH[head]!, why: null, head } : {};
+const answer = async (w: Worker, c: unknown, i: any, head: string) => { busy++; try { return await said(w, c, i, head); } finally { busy--; } };
+const said = async (w: Worker, c: unknown, i: any, head: string) => c === prReviewRpc ? w.r.view(KEY) : c === prReviewActRpc ? w.r.act(i, DEVELOPER) : c === prPatchRpc ? { key: KEY, path: i.path, patch: PATCH[head]!, why: null, head } : {};
 const BY = { [prReviewRpc.name]: prReviewRpc, [prReviewActRpc.name]: prReviewActRpc, [prPatchRpc.name]: prPatchRpc } as Record<string, unknown>;
 /** `lose`: the worker does it, and the page never hears. */
 const over = (w: Worker, head: () => string, lose: (i: any) => boolean = () => false) => async (name: string, i: any) => { const out = await answer(w, BY[name], i, head()); if (i.op && lose(i)) throw new Error("The connection was lost."); return out; };

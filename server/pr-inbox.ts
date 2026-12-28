@@ -166,7 +166,7 @@ export const detailsQuery = `query($ids: [ID!]!) {
  */
 export const detailQuery = (number: number) => `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { pullRequest(number: ${Math.trunc(number)}) { id body bodyHTML headRefOid headRefName viewerDidAuthor
   linkbacks: comments(first: 5) { nodes { author { __typename login } body } }
-  reviews(states: [PENDING], first: 5) { nodes { id body viewerDidAuthor comments(first: 100) { totalCount nodes { id body } } } }
+  reviews(states: [PENDING], first: 5) { nodes { id body viewerDidAuthor comments(last: 100) { totalCount nodes { id body } } } }
   submitted: reviews(states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED], last: ${REVIEWS_PAGE}) { nodes { id body bodyHTML state url submittedAt author { login ... on User { name } } } }
   reviewThreads(first: ${THREADS_PAGE}) { ${THREAD_FIELDS} }
   files(first: ${FILES_PAGE}) { ${FILE_FIELDS} }

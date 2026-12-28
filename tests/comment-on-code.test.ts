@@ -134,6 +134,16 @@ test("one of ours the developer changed on github.com is their words now: never 
 test("more there than one read brings: nobody knows whose the rest are, so nothing is cleared", async t => {
   const s = await halfway(t); s.g.unread = 1; s.g.head = NEXT; assert.match(await s.submit("comment", NEXT), /unsent review on GitHub from an older commit/); assert.equal(s.g.pending!.comments.length, 2);
 });
+test("one that a read didn't bring isn't gone and isn't ours: with more there than are read, nothing is added twice, taken back or cleared", async t => {
+  const s = await start(t); await s.act({ op: "add", reply: "PRRT_kw1", body: "One." }); await lostOn(s, "One."); s.g.hidden = [s.g.pending!.comments[0]!.id]; s.g.log.length = 0;
+  assert.match((await s.w.r.plan({ key: KEY, op: "submit", event: "comment", head: HEAD }, DEVELOPER)).refused!, /too many comments/); assert.match(await s.submit(), /too many comments/); assert.deepEqual(s.g.log, []); assert.equal((await s.all()).length, 1);
+  s.g.hidden = []; assert.equal(await s.submit(), "ok", "still looked for on the try after"); assert.deepEqual(bodies(s.g), [["One."]]);
+  // Changed on github.com, which this read can't say.
+  const b = await halfway(t); b.g.pending!.comments[0]!.body = "One, and why."; b.g.hidden = [b.g.pending!.comments[0]!.id]; await b.act({ op: "remove", id: await b.id("One.") });
+  assert.match((await b.w.r.plan({ key: KEY, op: "submit", event: "comment", head: HEAD }, DEVELOPER)).refused!, /too many comments/); assert.match(await b.submit(), /too many comments/); assert.deepEqual(b.g.log, []); assert.equal(b.g.pending!.comments.length, 2);
+  // Marked with its id: known to be there whether a read brings it or not, and never added again.
+  const c = await halfway(t); c.g.hidden = [c.g.pending!.comments[0]!.id]; assert.equal((await c.w.r.plan({ key: KEY, op: "submit", event: "comment", head: HEAD }, DEVELOPER)).onGithub, 0); assert.equal(await c.submit(), "ok"); assert.deepEqual(bodies(c.g), [["One.", "Two."]]);
+});
 test("comments the developer started on github.com go along and are never taken for ours", async t => {
   const s = await start(t); s.g.pending = { id: "PRR_hub", comments: [{ id: "PRRC_a", body: "Started there.", path: "src/limiter.ts", line: 12 }] }; await s.code(12, "One.");
   assert.equal((await s.w.r.plan({ key: KEY, op: "submit", event: "comment", head: HEAD }, DEVELOPER)).onGithub, 1); assert.equal(await s.submit(), "ok"); assert.deepEqual(bodies(s.g), [["Started there.", "One."]]);

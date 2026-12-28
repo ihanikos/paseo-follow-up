@@ -1169,7 +1169,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   **Whose a comment on the pending review is** is told by GitHub's ids and a hash of its words, never by how many there are.
   What is being added is on disk before GitHub is asked (`adding`: its words, its place, those there already with the same words), so when
   the answer is lost the next try looks for that very one first (`settle`): there, it is marked, or taken back when it was changed or
-  deleted here since. A half of ours on an older commit is cleared only when all of it is ours, word for word; anything
+  deleted here since. When more is there than a read brings, one it left out is neither gone nor ours, and nothing is sent, added or taken back. A half of ours on an older commit is cleared only when all of it is ours, word for word; anything
   else there is the developer's, and the review waits (`STARTED_EARLIER`). When the review they went into was submitted, by a
   Submit cut off by a restart or on github.com, they are done with. The page names each comment it adds (`id`): pressed again after a lost
   answer it is the same comment with the words as they are now, and one deleted or sent since stays so. While something of a review
