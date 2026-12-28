@@ -9,8 +9,8 @@
    Undo until the worker answers, and takes no second verdict; only that answer says "not sent" or "it went". Words and
    comments that wait are shown before they go, and one not read yet counts as waiting. Words typed are saved a second later,
    dropped only once the worker has them, and never replaced by older ones. A PR pushed to since it was looked at waits
-   for a look, whatever happened between. The PR on screen never changes
-   by itself: new commits that change the PR's own diff put one button where the verdicts were, and until it is pressed
+   for a look, whatever happened between. The code and description on screen never change
+   by themselves (the checks and reviewers beside them are of now): new commits that change the PR's own diff put one button where the verdicts were, and until it is pressed
    no verdict can be given. A push that changed nothing of its own (a stack's lower PR moved) takes nothing away and the review goes to the
    new commit, but only when that is certain: every file read whole on both commits, the same lines in the same place
    (`server/same-changes.ts`); whatever can't be told is a change. Whenever no verdict can be given, why stands where their buttons are.

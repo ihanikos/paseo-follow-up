@@ -4,13 +4,16 @@
 // developer: a private repository's PR showed its before/after screenshots, and the images in its comments, as link
 // rows only. Invented data only.
 import test from "node:test";
+import { createServer as createHttpServer } from "node:http";
+import { globalAgent } from "node:https";
+import { connect, createServer, type AddressInfo, type Server } from "node:net";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { createElement as ce } from "react";
 import { tempDir, trackPersistence } from "./support/store-temp-dir";
 import { checkedApi } from "./support/checked-graphql";
 import { PrInbox, type PrInboxDeps } from "../server/pr-inbox";
-import { fetchPublicImage, pairImages, publicAddress } from "../server/pr-images";
+import { fetchPublicImage, pairImages, publicAddress, publicLookup } from "../server/pr-images";
 
 const NOW = Date.parse("2026-04-02T09:00:00Z");
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1]);
@@ -139,4 +142,44 @@ test("in the PR pane an image in a comment draws from what the daemon read, fitt
   assert.deepEqual(fitSize(700, { width: 300, height: 200 }), { width: 300, height: 200 }, "never past its own pixels");
   assert.equal(fitSize(700, { width: 800, height: 2400 }).height, FIT_MAX_H, "a tall one stops at the cap, its shape kept");
   assert.deepEqual(fitSize(358, { width: 1600, height: 900 }), { width: 358, height: 201 }, "a phone's column");
+});
+
+test("every-pr-image-shows: a connection gets its host's address in the form Node asks for, one or all, and never a private one", async () => {
+  // Node 20 and later ask for all of them; one given instead failed every image off GitHub ("Invalid IP address: undefined").
+  const two = [{ address: "2606:2800:220:1::1", family: 6 }, { address: "93.184.216.34", family: 4 }];
+  const ask = (all: boolean, list: typeof two) => new Promise<unknown[]>(resolve => publicLookup((_h, cb) => cb(null, list))("img.acme.test", { all }, (...a) => resolve(a)));
+  assert.deepEqual(await ask(true, two), [null, two]);
+  assert.deepEqual(await ask(false, two), [null, "2606:2800:220:1::1", 6]);
+  for (const all of [true, false]) {
+    assert.match(String((await ask(all, [...two, { address: "10.0.0.7", family: 4 }]))[0]), /public internet/);
+    assert.match(String((await ask(all, []))[0]), /public internet/);
+  }
+  // The whole read: its connection goes to the address given (one set aside for documentation, where nothing answers).
+  await assert.rejects(fetchPublicImage("https://img.acme.test/a.png", { timeoutMs: 400, lookup: (_h, cb) => cb(null, [{ address: "203.0.113.9", family: 4 }]) }),
+    e => { assert.doesNotMatch((e as Error).message, /Invalid IP address/); return true; });
+});
+
+test("every-pr-image-shows: an address given as a number is held to the same rule, also after a redirect, and nothing connects to it", async t => {
+  let reached = 0;
+  const listen = async (server: Server, host: string) => { await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, host, resolve); }); t.after(() => { server.close(); }); return (server.address() as AddressInfo).port; };
+  const inside = () => createServer(socket => { reached++; socket.on("error", () => undefined); socket.destroy(); });
+  // A machine without IPv6 has no ::1 to listen on; the address is refused there all the same.
+  const v4 = await listen(inside(), "127.0.0.1"), v6 = await listen(inside(), "::1").catch(() => v4);
+  // The words it was refused with and how many connections arrived, for each.
+  const tried = async (url: string) => { const before = reached, why = await fetchPublicImage(url, { timeoutMs: 2_000 }).then(() => "read", e => (e as Error).message); return [why, reached - before]; };
+  const refused = ["That image's host isn't on the public internet.", 0];
+  const closed = { "a private v4": `https://127.0.0.1:${v4}/a.png`, "::1": `https://[::1]:${v6}/a.png`, "a v4 inside a v6": `https://[::ffff:127.0.0.1]:${v4}/a.png`, "a v4 as one number": `https://2130706433:${v4}/a.png` };
+  // A host that answers with a redirect there. Its connection is this test's own, plain, to a server here.
+  let to = "", asked = 0;
+  const hop = await listen(createHttpServer((_req, res) => { asked++; res.writeHead(302, { location: to, connection: "close" }).end(); }), "127.0.0.1");
+  const agent = globalAgent as unknown as { createConnection: (o: { host?: string }, ...rest: unknown[]) => unknown }, real = agent.createConnection;
+  agent.createConnection = function (o, ...rest) { return o.host === "hop.acme.test" ? connect(hop, "127.0.0.1") : real.call(this, o, ...rest); };
+  t.after(() => { agent.createConnection = real; });
+  const got: Record<string, unknown> = {}, want: Record<string, unknown> = {};
+  for (const [name, url] of Object.entries(closed)) {
+    got[name] = await tried(url); to = url; got[`a redirect to ${name}`] = await tried("https://hop.acme.test/a.png");
+    want[name] = want[`a redirect to ${name}`] = refused;
+  }
+  assert.deepEqual(got, want);
+  assert.equal(asked, Object.keys(closed).length, "each redirect was followed up to its check");
 });

@@ -16,7 +16,7 @@ export type Mark =
   | { kind: "unknown"; verdict: Verdict; words?: string; id: string; why?: string }
   /** Nobody can tell any more whether it was sent: to do again, by the developer's own press. */
   | { kind: "maybe"; verdict: Verdict; words?: string }
-  | { kind: "skipped" } | { kind: "gone"; why: string };
+  | { kind: "skipped" } | { kind: "gone"; why: string; /** Why, of one that is open still; absent: it isn't, or only that it left is known. */ left?: LeftWhy | null };
 /** `at`: the PR on screen; null once the end is on screen. */
 export type ReviewSession = { order: string[]; at: string | null; marks: Record<string, Mark> };
 
@@ -32,8 +32,8 @@ export function queueOrder(rows: readonly Row[], sort: SortKey, stacks: Map<stri
 
 /** Still to do: nothing decided, or a review that didn't go. */
 export const todo = (m: Mark | undefined) => !m || m.kind === "failed" || m.kind === "maybe";
-/** No verdict now: one is on its way or being taken back, or nobody knows yet whether it is, or the PR left the list. */
-export const locked = (m: Mark | undefined) => m?.kind === "sending" || m?.kind === "undoing" || m?.kind === "unknown" || m?.kind === "gone";
+/** No verdict now: one is on its way or being taken back, or nobody knows yet whether it is, or the PR isn't open any more, as far as is known. */
+export const locked = (m: Mark | undefined) => m?.kind === "sending" || m?.kind === "undoing" || m?.kind === "unknown" || m?.kind === "gone" && !m.left;
 /** A verdict opens the box first when something would go out with it unseen: words, comments, or it isn't read yet what waits. */
 export const showsFirst = (verdict: Verdict, words: string, comments: number | null) => verdict !== "approve" || !!words.trim() || comments !== 0;
 export const startReview = (keys: readonly string[], at?: string | null): ReviewSession => ({ order: [...keys], at: at && keys.includes(at) ? at : keys[0] ?? null, marks: {} });
@@ -102,10 +102,13 @@ export function joined(order: readonly string[], more: readonly string[], stacks
   return out;
 }
 /** What GitHub says now: a PR that came goes to its place (`joined`), one that left is marked, one that is back is to do; nothing on screen moves. */
-export function synced(s: ReviewSession, live: readonly string[], why: (key: string) => string, stacks: Map<string, Stack> = new Map()): ReviewSession {
+export function synced(s: ReviewSession, live: readonly string[], why: (key: string) => { why: string; left?: LeftWhy | null }, stacks: Map<string, Stack> = new Map()): ReviewSession {
   const now = new Set(live); const marks = { ...s.marks }; let changed = false;
-  for (const k of s.order) if (!now.has(k) && (!marks[k] || marks[k]!.kind === "skipped")) { marks[k] = { kind: "gone", why: why(k) }; changed = true; }
-    else if (now.has(k) && marks[k]?.kind === "gone") { delete marks[k]; changed = true; }
+  for (const k of s.order) {
+    const m = marks[k], was = m?.kind === "gone" ? m.why : null;
+    if (now.has(k)) { if (was !== null) { delete marks[k]; changed = true; } }
+    else if (!m || was !== null || m.kind === "skipped") { const w = why(k); if (w.why !== was) { marks[k] = { kind: "gone", ...w }; changed = true; } }
+  }
   const more = live.filter(k => !s.order.includes(k));
   return changed || more.length ? { ...s, marks, order: joined(s.order, more, stacks) } : s;
 }

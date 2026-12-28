@@ -1256,7 +1256,8 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   commits and the change has to be where the base's own changes put it, so one that went from a function to another that reads alike is a change. Anything it can't
   tell counts as changed: a file with no patch, one cut short, a page not read, a restart since. (GitHub's list doesn't name a file's mode, so a change of only that isn't seen, here or in the diff.) The page itself stays as it was, and shows
   the new commit once the box opens with comments on lines, which it moves along. Whenever a verdict is off, why stands where the buttons were (its key says it in a toast). Comments started on github.com would go
-  along, and until the worker read the PR it isn't known whether there are any (`unread`): Approve opens the box, which says so. A PR that left the list says why only as far as it is known (`leftWhy`). A verdict with words or comments waiting
+  along, and until the worker read the PR it isn't known whether there are any (`unread`): Approve opens the box, which says so. A PR that left the list says why only as far as it is known (`leftWhy`), one that others approved by name ("Approved by Rin", `reviewWords`), and takes a
+  verdict as long as it is open (`locked`). The facts beside the code are of now (`Newest`) unless they are of commits not looked at yet; the code and description stay as they are. A verdict with words or comments waiting
   shows them in the box first. The PR drawn ahead isn't marked read and loads no image until it is on screen
   (`OutOfSight`); one on screen for a second is read. The keys are the page's only while it is in front, with no menu or
   dialog over it (`keyIsMine`, `client/list-keys.ts`, the lists' own guard). Checks that failed or run stand beside the title and stop nothing. With the box open a letter is always text
