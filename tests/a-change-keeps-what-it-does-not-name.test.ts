@@ -14,6 +14,7 @@ import { actionTools } from "../server/mcp.mjs";
 import { workspace } from "./fixtures";
 import { fakeServer, hangingHost, HUNG_TOOLS, type Registered } from "./support/hanging-host";
 import { NOT_SETTINGS } from "./support/settings-places";
+import { until } from "./support/until";
 
 type Args = Record<string, any>;
 type Case = { /** Everything the tool can set, saved to begin with, none of it a default. */ saved: Args[]; read: string; at?: (view: any) => unknown;
@@ -195,7 +196,9 @@ test("a change keeps every saved field it doesn't name, in every settings tool",
   await set("set_agent_setting", { role: "overseer", entry: { provider: "codex", model: "c-2" } });
   assert.deepEqual([(await over()).model, (await over()).mode], ["c-2", "full-access"]);
   await set("set_agent_setting", { role: "about", entry: null }); await set("set_agent_setting", { role: "about", entry: { dailyCap: 7 } });
-  assert.equal(JSON.parse(await readFile(join(host.directory, "agents.json"), "utf8")).roles.about.provider, undefined, "a limit picks no provider");
+  let about: Args | undefined;
+  await until(async () => (about = JSON.parse(await readFile(join(host.directory, "agents.json"), "utf8").catch(() => "{}")).roles?.about)?.dailyCap === 7, "the limit on the disk");
+  assert.equal(about!.provider, undefined, "a limit picks no provider");
   // Under "same as the main agent" the reply can't show the provider, so the call has to name it.
   await set("set_agent_setting", { role: "recovery", entry: null });
   await assert.rejects(set("set_agent_setting", { role: "recovery", entry: { same: false, mode: "read-only" } }), /Name the provider too: claude isn't on this computer, so the recovery agent would run on codex/);
