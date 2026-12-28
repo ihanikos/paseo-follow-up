@@ -23,8 +23,8 @@ const pr = (n: number, all: Thread[]) => ({
   isInMergeQueue: false, autoMergeRequest: null, commits: { nodes: [] }, reviewRequests: { nodes: [] }, latestReviews: { nodes: [] }, reviewThreads: pageOf(all), labels: { nodes: [] },
 });
 
-function page(dir: string, threads: Record<number, Thread[]>, gh: { asked: string[]; down?: boolean }) {
-  const rateLimit = { cost: 1, remaining: 4900, limit: 5000, resetAt: "2026-05-06T11:00:00Z" };
+function page(dir: string, threads: Record<number, Thread[]>, gh: { asked: string[]; prs?: string[][]; down?: boolean; left?: number }, clock = { now: NOW }) {
+  const rateLimit = { cost: 1, get remaining() { return gh.left ?? 4900; }, limit: 5000, resetAt: "2026-05-06T11:00:00Z" };
   const all = () => Object.entries(threads).map(([n, t]) => pr(Number(n), t));
   const rest = (v: Record<string, unknown>, as: (c: ReturnType<typeof pageOf>) => object) => {
     gh.asked.push(`${v.id} after ${v.after}`);
@@ -32,7 +32,7 @@ function page(dir: string, threads: Record<number, Thread[]>, gh: { asked: strin
     return { data: { rateLimit, node: { reviewThreads: as(pageOf(threads[Number(String(v.id).slice(3))]!, Number(v.after))) } } };
   };
   return trackPersistence(dir, new PrInbox({
-    dir, now: () => NOW, on: () => true, workspaceOf: async () => null, act: async () => ({ state: "submitted", result: "ok" }),
+    dir, now: () => clock.now, on: () => true, workspaceOf: async () => null, act: async () => ({ state: "submitted", result: "ok" }),
     repoApi: checkedApi({ graphql: async (_repo: string, query: string, v: Record<string, unknown>) => {
       if (query === restThreadsQuery(true)) return rest(v, c => c);
       const p = all().find(x => query === detailQuery(x.number));
@@ -41,6 +41,7 @@ function page(dir: string, threads: Record<number, Thread[]>, gh: { asked: strin
     api: checkedApi({ accounts: async () => ["fern-dev"], graphqlAs: async (_a: string | null, query: string, v: Record<string, unknown>) => {
       if (query === restThreadsQuery(false)) return rest(v, bare);
       if (query === threadsByIdQuery) return { data: { rateLimit, nodes: Object.values(threads).flat().filter(x => (v.ids as string[]).includes(x.id)) } };
+      if (/\bnodes\(ids:/.test(query)) gh.prs?.push(v.ids as string[]);
       if (/\bnodes\(ids:/.test(query)) return { data: { rateLimit, nodes: all().filter(p => (v.ids as string[]).includes(p.id)).map(p => ({ ...p, reviewThreads: bare(p.reviewThreads) })) } };
       return { data: { viewer: { login: "fern-dev" }, rateLimit, open: { nodes: all().map(p => ({ id: p.id, number: p.number, repository: p.repository })) }, merged: { nodes: [] }, requested: { nodes: [] } } };
     } }, { ownNodes: true }) as PrInboxDeps["api"],
@@ -62,16 +63,39 @@ test("an open thread past the first page still returns the PR to its author", as
   assert.deepEqual(v.prs[0]!.threads, { resolved: 60, total: 61, fromOthers: true });
 });
 
-test("a failed page keeps the count of the last whole read, while the PR has as many threads", async t => {
-  const gh = { asked: [] as string[], down: false }, threads = { 7: many(60, true) };
+test("a failed page keeps the last read's threads past the first page, and says so", async t => {
+  const gh = { asked: [] as string[], down: false }, threads = { 7: [...many(60, true), thread(false)] };
   const inbox = page(await tempDir(t, "prs-whole-"), threads, gh);
   await inbox.read({ wait: true });
   gh.down = true;
   const kept = await inbox.read({ wait: true, fresh: true });
-  assert.equal(kept.prs[0]!.threads.resolved, 60);
+  assert.deepEqual(kept.prs[0]!.threads, { resolved: 60, total: 61, fromOthers: true });
   assert.match(kept.error ?? "", /from the last read/);
-  threads[7] = many(61, true);
-  assert.deepEqual((await inbox.read({ wait: true, fresh: true })).prs[0]!.threads, { resolved: 30, total: 61, fromOthers: false }, "another count: only what this read saw");
+  threads[7] = [...threads[7], thread(true)];
+  assert.deepEqual((await inbox.read({ wait: true, fresh: true })).prs[0]!.threads, { resolved: 60, total: 62, fromOthers: true }, "one it never saw counts as open");
+});
+
+test("a PR whose other threads weren't read counts as the last read's: an action before it is read again", async t => {
+  const gh = { asked: [] as string[], prs: [] as string[][], down: false }, threads = { 7: many(60, true), 8: many(2, true) }, clock = { now: NOW };
+  const inbox = page(await tempDir(t, "prs-whole-"), threads, gh, clock);
+  await inbox.read({ wait: true });
+  for (const n of [7, 8]) inbox.reviewSent(`${REPO}#${n}`, "comment");
+  threads[7] = [...many(59, true), thread(false)]; gh.down = true;
+  const later = async (ms: number) => { clock.now += ms; return (await inbox.read({ wait: true })).prs.find(p => p.number === 7)!.threads; };
+  assert.equal((await later(60_000)).fromOthers, false);
+  gh.down = false; gh.prs = [];
+  assert.deepEqual(await later(1_000), { resolved: 59, total: 60, fromOthers: true });
+  assert.deepEqual(gh.prs, [["PR_7"]], "8 was read whole");
+});
+
+test("the reserve counts the pages past the first before a refresh starts", async t => {
+  const gh: { asked: string[]; left?: number } = { asked: [] };
+  const inbox = page(await tempDir(t, "prs-whole-"), Object.fromEntries(Array.from({ length: 9 }, (_, i) => [7 + i, many(60, true)])), gh);
+  await inbox.read({ wait: true });
+  // A tenth of the limit is kept: nine PRs cost three points, and nine more for their other threads.
+  gh.left = 510; gh.asked = [];
+  assert.ok((await inbox.read({ wait: true, fresh: true })).waitUntil);
+  assert.deepEqual(gh.asked, []);
 });
 
 test("a PR opened by its link counts them all too, and its own list still starts with the first page", async t => {

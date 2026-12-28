@@ -13,5 +13,5 @@
    (`scripts/split-search-stub.mjs`, through `checkedApi`). A list saved before the split (invariant 398) has no node
    ids, so a PR's last node is found by its key too. A PR with more than 50 review
    threads gets the rest in requests of its own, by its id, a hundred threads each (`restThreadsQuery`, a point; none for
-   any other PR), so its resolved count and its section see every thread; when one fails, the PR keeps its last whole
-   read's threads and the error line says so. Guarded by `tests/pr-search-split.test.ts` and `tests/pr-threads-whole.test.ts`.
+   any other PR), so its resolved count and its section see every thread; when one fails, the threads not
+   read are the last read's, the error line says so, and the row counts as that read's (invariant 1533). Guarded by `tests/pr-search-split.test.ts` and `tests/pr-threads-whole.test.ts`.

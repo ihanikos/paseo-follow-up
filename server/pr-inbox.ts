@@ -166,8 +166,7 @@ export const restThreadsQuery = (authors: boolean) => `query($id: ID!, $after: S
 const REST_PAGES = 20;
 /**
  * A PR's threads whole: "3/4 resolved" counts every thread, and one open thread past the first page still puts the PR
- * in its section. A page that fails leaves the threads of the last read (`was`) when those were whole and as many, else
- * what the first page tells, and comes back as `failure`.
+ * in its section. A page that fails comes back as `failure`, and the threads not read are the last read's (`was`).
  */
 export async function wholeThreads(pr: Node, ask: (variables: Record<string, string>) => Promise<Node>, was?: Node): Promise<{ cost: number; failure: unknown }> {
   const first = pr?.reviewThreads; let page = first?.pageInfo, cost = 0;
@@ -184,8 +183,8 @@ export async function wholeThreads(pr: Node, ask: (variables: Record<string, str
     pr.reviewThreads = { ...first, pageInfo: page, nodes };
     return { cost, failure: null };
   } catch (failure) {
-    const last = was?.reviewThreads;
-    if (last && last.totalCount === first.totalCount && last.nodes?.length >= first.totalCount) pr.reviewThreads = last;
+    const seen = new Set(nodes.map(t => t?.id));
+    pr.reviewThreads = { ...first, nodes: [...nodes, ...(was?.reviewThreads?.nodes ?? []).filter((t: Node) => t?.id && !seen.has(t.id))].slice(0, first.totalCount) };
     return { cost, failure };
   }
 }
@@ -260,6 +259,8 @@ export function factsOf(pr: Node, queue: RepoQueue | null = null): Pick<PrDetail
 
 /** What a chunk of PRs costs, with its share of the open threads' authors: 2 points measured, and one to spare. */
 const CHUNK_POINTS = 3;
+/** What the authors of THREADS_CHUNK open threads cost; how many there are is the last read's count. */
+const THREADS_POINTS = 2;
 
 /** The search: open PRs and merged ones since `since` (ids only, invariant 400), the review-requested keys and each custom section's keys. */
 export function searchQuery(customs: readonly { id: string; filter: string }[]): string {
@@ -298,10 +299,15 @@ const baseOpenPr = (n: Node): number | null => {
 
 /** An unresolved thread whose authors GitHub didn't give: whose turn it is there isn't known. */
 const threadUnread = (t: Node): boolean => !!t && !t.isResolved && !t.comments;
-/** A PR with such a thread says whose turn it is as its row did before, never a guess; its counts are the new read's. */
+/** When the change request that stands on a PR was sent. */
+const asksAt = (n: Node): number => Math.max(0, ...(n?.latestReviews?.nodes ?? []).map((r: Node) => r?.state === "CHANGES_REQUESTED" ? ms(r.submittedAt) : 0));
+/**
+ * A PR with such a thread says whose turn it is as its row did before, never a guess; its counts are the new read's. An
+ * answer stays only for the change request it answered (`sameAsk`, from `threadAuthors`), never for a newer one.
+ */
 function keepTurn(p: InboxPr, n: Node, was: InboxPr | undefined): InboxPr {
   if (!was || !(n.reviewThreads?.nodes ?? []).some(threadUnread)) return p;
-  return { ...p, threads: { ...p.threads, fromOthers: p.threads.fromOthers || was.threads.fromOthers }, ...(!p.answered && was.answered && p.decision === was.decision && p.headSha === was.headSha ? { answered: was.answered } : {}) };
+  return { ...p, threads: { ...p.threads, fromOthers: p.threads.fromOthers || was.threads.fromOthers }, ...(!p.answered && was.answered && n.sameAsk && p.decision === was.decision && p.headSha === was.headSha ? { answered: was.answered } : {}) };
 }
 
 /**
@@ -855,7 +861,7 @@ export class PrInbox {
     for (const p of gitlab) await this.owner(p);
     await this.issuesOf(read);
     const held = github.githubFailure !== undefined || !!waiting;
-    const background = !!github.waitUntil && (waiting ? !!prev.waitBackground : !page && github.githubFailure === undefined);
+    const background = !!github.waitUntil && (waiting ? !!prev.waitBackground : !page && (github.githubFailure === undefined || !!github.waitBackground));
     for (const p of github.prs) if (held || github.reused?.has(prKeyOf(p.repo, p.number))) reuse(p);
     const asked = { ask, ...(reused.size ? { reused } : {}) };
     // A merge that landed while this search ran is newer than what it found. A row merged from the page after this
@@ -868,7 +874,7 @@ export class PrInbox {
       // A background read the reserve held read no PR: the list is as old as it was, so the page reads it when it opens.
       at: background && prev ? prev.at : this.now(), ...background ? { waitBackground: true } : {},
       ...asked,
-      ...!withGitlab ? { partial: true } : {}, ...marks !== this.staleMarks ? { stale: true } : {}, ...github.waitUntil && (prev?.stale || prev?.owed) ? { owed: true } : {}, ...github.githubFailure !== undefined ? { githubFailure: github.githubFailure } : {} };
+      ...!withGitlab ? { partial: true } : {}, ...marks !== this.staleMarks ? { stale: true } : {}, ...github.waitUntil && (!prev || prev.stale || prev.owed) ? { owed: true } : {}, ...github.githubFailure !== undefined ? { githubFailure: github.githubFailure } : {} };
     this.settleTouched(ask, k => !reused.has(k));
     void this.prune(prs);
     this.persisting = this.persist(this.cache).catch(() => undefined);
@@ -904,9 +910,11 @@ export class PrInbox {
       // active; an empty list comes only with an explicit token, the one search [null] makes (invariant 394).
       const accounts = await this.d.api.accounts();
       const customs = (await this.sections()).custom;
-      const replies: Node[] = []; const old = new Set<Node>(); const failures: unknown[] = []; let kept = 0; let partly = 0;
+      const replies: Node[] = []; const old = new Set<Node>(); const failures: unknown[] = []; let kept = 0; let partly = 0; let low: Node | undefined;
       const asked = accounts.length ? accounts : [null];
       this.searched = asked;
+      // One no longer in the list is not the developer's any more: a PR read on its own never asks it, nor counts it as theirs.
+      for (const k of this.lastReplies.keys()) if (!asked.some(a => (a ?? "") === k)) this.lastReplies.delete(k);
       // Every account's read at once (invariant 398): a read costs the slowest account, not their sum. Order kept.
       // Each account's read is its ids search, then its PRs in chunks (invariant 400).
       const answers = await Promise.all(asked.map(account => {
@@ -918,6 +926,7 @@ export class PrInbox {
         if ("read" in a) {
           replies.push(a.read.reply); this.lastReplies.set(account ?? "", a.read.reply);
           for (const n of a.read.reused) old.add(n);
+          if (a.read.low) low ??= a.read.reply.data.rateLimit;
           if (a.read.failure) { failures.push(a.read.failure); partly++; }
           return;
         }
@@ -939,7 +948,7 @@ export class PrInbox {
       if (failures.length && !prs.length) throw failures[0];
       for (const p of prs) await this.owner(p);
       const customKeys = Object.fromEntries(customs.map((c, i) => [c.id, [...new Set(replies.flatMap(r => (r?.data?.[`c${i}`]?.nodes ?? []).map(keyOf)).filter((k): k is string => !!k))]]));
-      const low = replies.map(r => r?.data?.rateLimit).find(rl => rl && typeof rl.remaining === "number" && typeof rl.limit === "number" && rl.remaining < rl.limit * reserve);
+      low ??= replies.map(r => r?.data?.rateLimit).find(rl => rl && typeof rl.remaining === "number" && typeof rl.limit === "number" && rl.remaining < rl.limit * reserve);
       // A custom section's filter GitHub refuses comes back as an error on its own alias (path ["c0"]) beside the rest
       // of the answer: it belongs to that section's card (invariant 375), never to the page's error line.
       const aliasOf = (e: Node) => { const head = Array.isArray(e?.path) ? String(e.path[0] ?? "") : ""; return /^c\d+$/.test(head) ? head : null; };
@@ -955,10 +964,14 @@ export class PrInbox {
       const partial = stale ? `${(failures[0] as { message?: string })?.message ?? "a search failed"}; ${stale === 1 ? "one account's pull requests are" : `${stale} accounts' pull requests are`} ${kept ? "" : "partly "}from the last read` : null;
       return { prs, reused, logins, customKeys, customErrors, error: !prs.length && errors.length ? errors[0]! : partial, waitUntil: low ? Date.parse(low.resetAt) || this.now() + 3_600_000 : null };
     } catch (error) {
-      const e = error as { rateLimited?: boolean; resetAt?: number; message?: string };
+      const e = error as { rateLimited?: boolean; held?: boolean; resetAt?: number; message?: string };
       const message = isGithubOff(error) ? "GitHub isn't set up on this host. Sign in with gh auth login to see your pull requests." : e?.rateLimited ? "GitHub limit low" : e?.message ?? String(error);
       const gh = new Set(prev?.gitlabLogins ?? []);
-      return { prs: (prev?.prs ?? []).filter(p => isGithubRepo(p.repo)), logins: (prev?.logins ?? []).filter(l => !gh.has(l)), customKeys: prev?.customKeys ?? {}, customErrors: prev?.customErrors ?? {}, error: message, waitUntil: e?.rateLimited ? e.resetAt ?? this.now() + 600_000 : null, githubFailure: error ?? new Error(message) };
+      const prs = (prev?.prs ?? []).filter(p => isGithubRepo(p.repo));
+      // Follow-up's own counter held a background read before it was sent: as when the search itself said so, the rows
+      // stay, nothing failed, and the open page still reads. With no list yet there is nothing to answer from.
+      if (e?.held && prev && !prev.githubFailure) return { prs, reused: new Set(prs.map(p => prKeyOf(p.repo, p.number))), logins: prev.logins.filter(l => !gh.has(l)), customKeys: prev.customKeys, customErrors: prev.customErrors ?? {}, error: prev.error, waitUntil: e.resetAt ?? this.now() + 600_000 };
+      return { prs, waitBackground: !!e?.held, logins: (prev?.logins ?? []).filter(l => !gh.has(l)), customKeys: prev?.customKeys ?? {}, customErrors: prev?.customErrors ?? {}, error: message, waitUntil: e?.rateLimited ? e.resetAt ?? this.now() + 600_000 : null, githubFailure: error ?? new Error(message) };
     }
   }
   /**
@@ -969,7 +982,7 @@ export class PrInbox {
    * the unresolved threads (`threadsByIdQuery`), put on their PRs. The reply keeps the old one-request shape, so
    * everything after it parses as before.
    */
-  private async readAccount(account: string | null, customs: readonly { id: string; filter: string }[], since: number, reserve: number): Promise<{ reply: Node; failure: unknown; reused: Node[] }> {
+  private async readAccount(account: string | null, customs: readonly { id: string; filter: string }[], since: number, reserve: number): Promise<{ reply: Node; failure: unknown; reused: Node[]; low: boolean }> {
     const api = this.d.api;
     const search = await withGithub({ path: "pr-page" }, () => api.graphqlAs!(account, searchQuery(customs), searchVariables(customs, since)));
     const lastById = new Map<string, Node>();
@@ -981,8 +994,11 @@ export class PrInbox {
     }
     const ids = [...new Set([...search?.data?.open?.nodes ?? [], ...search?.data?.merged?.nodes ?? []].map((n: Node) => n?.id).filter((id: unknown): id is string => typeof id === "string"))];
     const rl = search?.data?.rateLimit;
-    const low = rl && typeof rl.remaining === "number" && typeof rl.limit === "number" && rl.remaining - Math.ceil(ids.length / DETAIL_CHUNK) * CHUNK_POINTS < rl.limit * reserve;
-    const byId = new Map<string, Node>(); let failure: unknown = null; let cost = typeof rl?.cost === "number" ? rl.cost : 0;
+    const threads = ids.reduce((sum, id) => sum + (lastById.get(id)?.reviewThreads?.nodes ?? []).filter((t: Node) => t && !t.isResolved).length, 0);
+    const points = Math.ceil(ids.length / DETAIL_CHUNK) * CHUNK_POINTS + Math.ceil(threads / THREADS_CHUNK) * THREADS_POINTS
+      + ids.reduce((sum, id) => sum + Math.ceil(Math.max(0, (lastById.get(id)?.reviewThreads?.totalCount ?? 0) - 50) / THREADS_CHUNK), 0);
+    const low = !!rl && typeof rl.remaining === "number" && typeof rl.limit === "number" && rl.remaining - points < rl.limit * reserve;
+    const byId = new Map<string, Node>(); let behind: ReadonlySet<string> = new Set(); let failure: unknown = null; let cost = typeof rl?.cost === "number" ? rl.cost : 0;
     if (!low) {
       const chunks: string[][] = [];
       for (let i = 0; i < ids.length; i += DETAIL_CHUNK) chunks.push(ids.slice(i, i + DETAIL_CHUNK));
@@ -998,23 +1014,26 @@ export class PrInbox {
         }
       }));
       const authors = await this.threadAuthors(account, [...byId.values()], lastById);
-      cost += authors.cost; failure ??= authors.failure;
+      cost += authors.cost; failure ??= authors.failure; behind = authors.behind;
     }
     const full = (nodes: Node[] | undefined) => (nodes ?? []).map((n: Node) => byId.get(n?.id) ?? lastById.get(n?.id) ?? lastById.get(keyOf(n) ?? "")).filter(Boolean);
     const reply = { ...search, data: { ...search?.data, rateLimit: rl ? { ...rl, cost } : rl,
       open: { nodes: full(search?.data?.open?.nodes) }, merged: { nodes: full(search?.data?.merged?.nodes) } } };
-    const reused = [...reply.data.open.nodes, ...reply.data.merged.nodes].filter((n: Node) => !byId.has(n?.id));
-    return { reply, failure, reused };
+    const reused = [...reply.data.open.nodes, ...reply.data.merged.nodes].filter((n: Node) => !byId.has(n?.id) || behind.has(n.id));
+    return { reply, failure, reused, low };
   }
   /**
    * Reads the threads past each PR's first page (`wholeThreads`), then puts who began and who last wrote in each
-   * unresolved thread on the PRs just read. Threads GitHub doesn't give, asked
-   * twice, keep the authors the last read had and come back as `failure`; one never read before stays without any
-   * (`threadUnread`), and its row says what it said before (`keepTurn`).
+   * unresolved thread on the PRs just read. Threads GitHub doesn't give, asked twice, keep the authors the last read had and come back as `failure`; one never read before stays without any
+   * (`threadUnread`), and its row says what it said before (`keepTurn`). `behind`: the PRs with such a thread, or
+   * with a page of threads not read, whose rows count as the last read's, so an outcome or an action since then still waits for a read.
    */
-  private async threadAuthors(account: string | null, prs: readonly Node[], lastById: ReadonlyMap<string, Node>): Promise<{ cost: number; failure: unknown }> {
-    let cost = 0, failure: unknown = null;
-    for (const rest of await Promise.all(prs.map(n => wholeThreads(n, v => withGithub({ path: "pr-page" }, () => this.d.api.graphqlAs!(account, restThreadsQuery(false), v)), lastById.get(n.id))))) { cost += rest.cost; failure ??= rest.failure; }
+  private async threadAuthors(account: string | null, prs: readonly Node[], lastById: ReadonlyMap<string, Node>): Promise<{ cost: number; failure: unknown; behind: ReadonlySet<string> }> {
+    let cost = 0, failure: unknown = null; const behind = new Set<string>();
+    await Promise.all(prs.map(async n => {
+      const rest = await wholeThreads(n, v => withGithub({ path: "pr-page" }, () => this.d.api.graphqlAs!(account, restThreadsQuery(false), v)), lastById.get(n.id));
+      cost += rest.cost; if (rest.failure) { failure ??= rest.failure; behind.add(n.id); }
+    }));
     const open = new Map<string, Node>();
     for (const n of prs) for (const t of n.reviewThreads?.nodes ?? []) if (threadUnread(t) && typeof t.id === "string") open.set(t.id, t);
     const all = [...open.keys()], chunks: string[][] = [];
@@ -1031,11 +1050,16 @@ export class PrInbox {
         } catch (error) { if (attempt === 1) failure ??= error; }
       }
     }));
-    if (open.size) for (const n of prs) for (const was of lastById.get(n.id)?.reviewThreads?.nodes ?? []) {
-      const on = open.get(was?.id);
-      if (on && was.comments) { on.first = was.first; on.comments = was.comments; }
+    if (open.size) for (const n of prs) {
+      if (!(n.reviewThreads?.nodes ?? []).some((t: Node) => open.has(t?.id))) continue;
+      const last = lastById.get(n.id);
+      behind.add(n.id); n.sameAsk = !!last && asksAt(last) === asksAt(n);
+      for (const was of last?.reviewThreads?.nodes ?? []) {
+        const on = open.get(was?.id);
+        if (on && was.comments) { on.first = was.first; on.comments = was.comments; }
+      }
     }
-    return { cost, failure };
+    return { cost, failure, behind };
   }
   private async prune(prs: InboxPr[]) {
     const seen = await this.seen(); const keys = new Set(prs.map(p => prKeyOf(p.repo, p.number)));
@@ -1060,7 +1084,8 @@ export class PrInbox {
     this.settleOutcomes(prs);
     // Nothing waits past here: the outcomes and the reply's place in the order are one moment's. Except when a newer
     // search landed meanwhile: this reply keeps the place it started at, so one built on that search is never dropped for it.
-    const turn = c && this.cache?.ask !== c.ask ? started : ++this.replies;
+    // PRs read again on their own keep the search's `ask` and get a new `reused` (`rereadNow`).
+    const turn = c && (this.cache?.ask !== c.ask || this.cache?.reused !== c.reused) ? started : ++this.replies;
     return { ...v, prs: nameStacks(prs, titles), outcomes: Object.fromEntries(this.outcomes), turn: { [this.boot]: turn }, ...whom, ...Object.keys(reviews).length ? { reviews } : {} };
   }
   private learnMerged(prs: readonly InboxPr[]) { for (const p of prs) if (p.state === "MERGED") this.merged.set(mergedKey(prKeyOf(p.repo, p.number)), p.mergedAt ?? this.now()); }
