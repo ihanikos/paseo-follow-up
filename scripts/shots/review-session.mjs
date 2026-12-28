@@ -24,7 +24,9 @@ async function shots({ shoot }) {
   const key = async (page, k) => { await page.keyboard.press(k); await page.waitForTimeout(620); };
   const title = page => page.evaluate(() => document.querySelector('[data-testid="follow-up-review-session"] [aria-current="true"]')?.getAttribute("aria-label") ?? "END");
   const goTo = async (page, name) => { await vis(page.getByRole("button", { name: new RegExp(`^${name}`) })).click(); await ready(page); await page.waitForTimeout(700); };
-  const add = (name, vp, theme, drive, o = {}) => shoot(`review-session-${name}`, vp, theme, drive, { noWide: true, ...o });
+  // The worker remembers what it sent and the fake GitHub has it: a second picture that sends would start from the first one's end.
+  let sent = null; const SENDS = /^(stack|undo|sent|end|walk|phone-undo|phone-list)-/;
+  const add = (name, vp, theme, drive, o = {}) => shoot(`review-session-${name}`, vp, theme, !SENDS.test(name) ? drive : page => { if (sent) throw new Error(`${sent} sent reviews in this run already: render ${name} in one of its own`); sent = name; return drive(page); }, { noWide: true, ...o });
   /** One word of the frames changed on the way, as long as before: what an older worker leaves out, or a save it refuses. */
   const swap = (side, from, to) => ws => {
     const server = ws.connectToServer(), other = m => typeof m === "string" ? m.replaceAll(from, to) : Buffer.from(m.toString("latin1").replaceAll(from, to), "latin1");
@@ -43,8 +45,10 @@ async function shots({ shoot }) {
     // The base of a review that is on its way got a push: it isn't sent, and the PR is back with its words.
     await add(`returned-${size}-${theme}`, vp, theme, async page => {
       await start(page, vp); await goTo(page, "Limit login"); await key(page, "r"); await page.keyboard.type(words); await page.waitForTimeout(200);
-      PUSHED.add(6131); await page.keyboard.press("Control+Enter");
-      await vis(page.getByText("Not sent", { exact: true })).waitFor({ timeout: 30_000 }); await goTo(page, "Limit login"); await page.waitForTimeout(500); PUSHED.delete(6131);
+      try {
+        PUSHED.add(6131); await page.keyboard.press("Control+Enter");
+        await vis(page.getByText("Not sent", { exact: true })).waitFor({ timeout: 30_000 }); await goTo(page, "Limit login"); await page.waitForTimeout(500);
+      } finally { PUSHED.delete(6131); }
     });
     await add(`older-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); await vis(page.getByText(/is an older version/)).waitFor({ timeout: 20_000 }); }, { ws: swap("in", '"undoById":true', '"undoXxId":true') });
     await add(`unsaved-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Limit login"); await key(page, "r"); await page.keyboard.type(words); await vis(page.getByText("Not saved yet")).waitFor({ timeout: 20_000 }); }, { ws: swap("out", '"op":"summary"', '"op":"summarx"') });
@@ -103,11 +107,11 @@ async function shots({ shoot }) {
       if (by !== "mouse") { await page.keyboard.press(skip ? "j" : change ? "r" : "a"); presses++; } else { await vis(page.getByRole("button", { name, exact: true })).click(); presses++; mouse++; }
       if (change) { await page.waitForTimeout(80); await page.keyboard.type("Please add a test."); if (by !== "mouse") await page.keyboard.press("Control+Enter"); else { await vis(page.locator('[data-testid="follow-up-review-session"]').getByRole("button", { name: "Request changes" }).last()).click(); } presses++; }
       const t0 = null;
-      const wait = await page.evaluate(([was, t]) => new Promise(done => { t = window.__pressed; const look = () => {
+      const wait = await page.evaluate(([was, t]) => new Promise((done, no) => { t = window.__pressed; const look = () => {
         const now = document.querySelector('[data-testid="follow-up-review-session"] [aria-current="true"]')?.getAttribute("aria-label");
         const p = document.querySelector('[data-testid="follow-up-review-now"]');
         const ok = document.querySelector('[data-testid="follow-up-review-end"]') || now && now !== was && p && [...p.querySelectorAll('[data-testid="follow-up-pr-file"]')].some(f => f.getBoundingClientRect().height > 80);
-        if (ok || performance.now() - t > 8000) done(Math.round(performance.now() - t)); else requestAnimationFrame(look); }; look(); }), [at, t0]);
+        if (ok) done(Math.round(performance.now() - t)); else if (performance.now() - t > 8000) no(new Error(`8 seconds after the verdict on "${was}" the next PR isn't there`)); else requestAnimationFrame(look); }; look(); }), [at, t0]);
       log.push({ at, did: name, read, wait, left });
       await page.waitForTimeout(560);
       if (await page.getByTestId("follow-up-review-end").isVisible().catch(() => false)) {
@@ -115,6 +119,7 @@ async function shots({ shoot }) {
         if (await again.isVisible().catch(() => false)) { if (by !== "mouse") await page.keyboard.press("Enter"); else await again.click(); presses++; await ready(page); await page.waitForTimeout(560); }
       }
     }
+    if (await title(page) !== "END") throw new Error(`the session didn't reach its end: it is on "${await title(page)}"`);
     await fs.writeFile(join(out, `session-${by}.json`), JSON.stringify({ by, presses, prs: log.length, log }, null, 1));
     console.log(`[session ${by}] presses ${presses}; waits ${log.map(x => x.wait).join(" ")}; reads ${log.map(x => x.read).join(" ")}`);
   };
