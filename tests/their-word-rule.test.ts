@@ -245,3 +245,9 @@ test("an answer to what to say is a text, never an order", () => {
   for (const before of ["What should I tell Dana?", "What should the commit say?"]) assert.equal(gets(say("merge #12", before), merge(12)), false, before);
   assert.equal(gets(say("merge #12", "Which one goes first?"), merge(12)), true);
 });
+
+test("a question that doubts the pull request takes its order back; one that asks what, when or how doesn't", () => {
+  for (const later of ["is #12 broken?", "why #12?"]) assert.deepEqual(by(say(["merge #12 and #13", later]), merge(12, 13)), [null, "m1"], later);
+  for (const later of ["when is #12 done?", "what's in #12?", "how long does #12 take?", "is #14 broken?"]) assert.deepEqual(by(say(["merge #12", later]), merge(12)), ["m1"], later);
+  assert.deepEqual(by(say(["merge #12", "is #12 broken?", "merge #12"]), merge(12)), ["m3"]);
+});

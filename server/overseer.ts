@@ -25,7 +25,7 @@ import type { ChannelId } from "../shared/channel-id";
 import { answerThere, noticeOrigin, noticeThreads, relayPrompt, type RelayOrigin } from "../shared/relay";
 import { channelOf, threadOf, threadsOf } from "../shared/channel";
 import {
-  EMPTY_OVERSEER, OVERSEER_LABEL, OVERSEER_TITLE, LEGACY_OVERSEER_TITLE, approvalCovers, endedLine, endedSince, rememberedPress, startKeyOf, type AskTurn, type PressCard, asksForWork, notesFor, startApproval, workRefs, startRefusal, branchFor, digestFile, forwardText, forwardedSender, linearKeys,
+  EMPTY_OVERSEER, OVERSEER_LABEL, OVERSEER_TITLE, LEGACY_OVERSEER_TITLE, approvalCovers, endedLine, endedSince, rememberedPress, startKeyOf, type AskTurn, type PressCard, asksForWork, notesFor, startApproval, workRefs, startRefusal, branchFor, digestFile, forwardText, pressedText, forwardedSender, linearKeys,
   overseerStateSchema, pageRows, type DigestFile, routeDecision, scoreCandidates, workspaceTitleFor, workstreams, type OverseerState, type WorkstreamRow,
 } from "../shared/overseer";
 import { overseerPrompt } from "./overseer-prompt-source";
@@ -174,7 +174,7 @@ export type OverseerDeps = {
   fleet?: {
     elsewhere(): string | null;
     merged(rows: readonly WorkstreamRow[]): WorkstreamRow[];
-    hostOfAgent(agentId: string): { hostId: string; label: string; at: number; rows?: readonly { agentId: string | null; ask: string | null }[] } | null;
+    hostOfAgent(agentId: string): { hostId: string; label: string; at: number; rows?: readonly { agentId: string | null; ask: string | null; title?: string | null }[] } | null;
     queue(host: { hostId: string; label: string }, agentId: string, text: string, by?: "developer"): Promise<{ id: string }>;
     /** start_workspace's `host` (dispatch-starts-on-the-chosen-host, invariant 505): the hosts, and the queue for another's. */
     record?(): FleetRecord | null;
@@ -213,7 +213,7 @@ export const OVERSEER_INPUT: Record<OverseerTool, z.ZodType> = {
   workstreams: z.strictObject({ page: z.number().int().min(1).optional(), size: z.number().int().min(1).max(100).optional(), group: z.enum(HOME_GROUPS).optional(), query: z.string().trim().max(200).optional() }),
   agent_digest: z.strictObject({ agentId: id, steps: z.number().int().min(1).max(30).optional() }),
   route_candidates: z.strictObject({ ask: z.string().trim().min(1).max(4000) }),
-  send_to_agent: z.strictObject({ agentId: id, text: z.string().trim().min(1).max(20_000), reply_to_ask: z.boolean().optional(), question: z.boolean().optional(), thread: z.string().trim().max(40).optional() }),
+  send_to_agent: z.strictObject({ agentId: id, text: z.string().trim().min(1).max(20_000), reply_to_ask: z.boolean().optional(), question: z.boolean().optional(), thread: z.string().trim().max(40).optional(), dry_run: z.boolean().optional() }),
   rerank: z.strictObject({}),
   start_workspace: z.strictObject({ task: z.string().trim().min(1).max(20_000).optional(), title: z.string().trim().min(1).max(80).optional(), project: id.optional(), linear_key: z.string().trim().max(30).optional(), base: z.string().trim().max(200).optional(), linear_keys: z.array(z.string().trim().min(2).max(30)).min(1).max(ISSUES_MAX).optional(),
     // The new agent (invariant 369), as Dispatch's Agent chip: ids or labels from agent_settings; absent, New's default agent.
@@ -225,6 +225,10 @@ export const OVERSEER_INPUT: Record<OverseerTool, z.ZodType> = {
     pr: z.boolean().optional(),
     planId: id.optional(), confirm: z.boolean().optional() }),
 };
+
+/** How long a dry run of send_to_agent can go on a card. */
+const SEND_PLAN_MS = 5 * 60_000;
+type SendArgs = { agentId: string; text: string; reply_to_ask?: boolean; question?: boolean; thread?: string; dry_run?: boolean };
 
 const ENSURE_EVERY_MS = 10 * 60_000;
 /** One naming write (title, project label, agent title) that hasn't settled by then counts as failed and is retried. */
@@ -597,7 +601,7 @@ export class Overseer {
         const { confident, top } = routeDecision(scoreCandidates(args.ask, await this.workstreams(true), this.now()));
         return { confident, candidates: top, next: confident ? `Send it with send_to_agent to ${top[0].agentId} (${top[0].title}), then tell the developer in one line.` : "Not sure: ask the developer with needs_you kind=decision, these candidates plus \"New workspace\"." };
       }
-      case "send_to_agent": return this.send(paseo, s, args as { agentId: string; text: string; reply_to_ask?: boolean; question?: boolean; thread?: string });
+      case "send_to_agent": return args.dry_run ? this.drySend(paseo, s, args as SendArgs) : this.send(paseo, s, args as SendArgs);
       case "start_workspace": return this.call.run(new Map(), async () => args.confirm ? this.confirm(paseo, args.planId) : this.dispatcher ? this.planDispatch(paseo, this.dispatcher, s, args) : this.planWorkspace(paseo, s, args));
       case "rerank": { if (!this.d.rerank) throw new Error("Re-ranking isn't available on this host."); return this.d.rerank(); }
     }
@@ -634,8 +638,38 @@ export class Overseer {
     };
   }
 
+  /** a-press-runs-any-plan: what `send_to_agent` would send, for a card's option. Where the developer asked is kept now, while that is known. */
+  private async drySend(paseo: OverseerPaseo, s: OverseerState, args: SendArgs) {
+    const { dry_run: _dry, ...given } = args, origin = args.reply_to_ask || !this.d.relay ? null : await this.relayOrigin(paseo, s.agentId!, args.text, args.thread);
+    const reply = await this.sendPlan(paseo, given), planId = randomUUID();
+    const now = this.now();
+    for (const [k, p] of this.sends) if (p.expiresAt <= now) this.sends.delete(k);
+    this.sends.set(planId, { expiresAt: now + SEND_PLAN_MS, args: { ...given, ...(origin ? { origin } : {}) } });
+    return { dryRun: true, planId, ...reply, next: "Nothing was sent. Put planId in approves on an option of its own: the developer's press sends exactly this, as yours." };
+  }
+  private sends = new Map<string, { expiresAt: number; args: Record<string, unknown> }>();
+  /** The arguments of such a dry run, for its card, or null when it is another plan. */
+  sendForCard(planId: string): Record<string, unknown> | null { const p = this.sends.get(planId); return p && p.expiresAt > this.now() ? p.args : null; }
+  /** A message it sent in chat, set by the worker: a card that offers the same one closes (server/card-runner.ts). */
+  onSent: ((agentId: string, text: string) => void) | null = null;
+  /** Who a message goes to, as the card names them. */
+  async sendPlan(paseo: OverseerPaseo, args: Pick<SendArgs, "agentId" | "text">): Promise<{ agentId: string; to: string; host?: string; text: string }> {
+    if (args.agentId === (await this.known()).agentId) throw new Error("That's you. Pick the agent that owns the work.");
+    const agent = (await paseo.agents.ref(args.agentId).refresh().catch(() => null))?.agent, away = agent ? null : this.d.fleet?.hostOfAgent(args.agentId);
+    if (away) { return { agentId: args.agentId, to: away.rows?.find(r => r.agentId === args.agentId)?.title ?? args.agentId, host: away.label, text: args.text }; }
+    if (!agent || agent.archivedAt) throw new Error(`Agent ${args.agentId} is gone or archived. Read workstreams again.`);
+    const where = (await this.d.workspaces().catch(() => [])).find(l => l.id === agent.workspaceId)?.name;
+    return { agentId: args.agentId, to: where && agent.title && where !== agent.title ? `${where} (${agent.title})` : where ?? agent.title ?? args.agentId, text: args.text };
+  }
+  /** The developer pressed it on a card: the same message, from the Assistant with their press, never as words they typed. */
+  async sendPressed(paseo: OverseerPaseo, args: SendArgs & { origin?: RelayOrigin }, /** Right before anything can go out. */ began: () => void): Promise<unknown> {
+    const { origin, ...rest } = args;
+    return this.send(paseo, await this.known(), rest, { origin: origin ?? null, began });
+  }
+
   /** Forward the developer's words. The inbox ledger records who sent it (the forwarded-message rule). */
-  private async send(paseo: OverseerPaseo, s: OverseerState, args: { agentId: string; text: string; reply_to_ask?: boolean; question?: boolean; thread?: string }) {
+  private async send(paseo: OverseerPaseo, s: OverseerState, args: SendArgs, /** From a card: where it was asked, kept with the card. */ pressed?: { origin: RelayOrigin | null; began: () => void }) {
+    const words = pressed ? pressedText : forwardText;
     if (args.agentId === s.agentId) throw new Error("That's you. Pick the agent that owns the work.");
     const agent = (await paseo.agents.ref(args.agentId).refresh().catch(() => null))?.agent;
     // An agent on another host (the app's rows say so): queued, delivered through that host's copy the next time the
@@ -643,23 +677,26 @@ export class Overseer {
     const away = agent ? null : this.d.fleet?.hostOfAgent(args.agentId);
     if (away) {
       const sender = forwardedSender({ replyToAsk: !!args.reply_to_ask, targetFlagged: !!away.rows?.find(r => r.agentId === args.agentId)?.ask });
-      await this.d.fleet!.queue(away, args.agentId, forwardText(args.text), sender === "developer" ? "developer" : undefined);
+      pressed?.began();
+      await this.d.fleet!.queue(away, args.agentId, words(args.text), !pressed && sender === "developer" ? "developer" : undefined);
       return { sent: false, queued: true, agentId: args.agentId, host: away.label, next: `Tell the developer in one line: "Queued for ${away.label}; it goes out the next time the app sees ${away.label}."` };
     }
     if (!agent || agent.archivedAt) throw new Error(`Agent ${args.agentId} is gone or archived. Read workstreams again.`);
     const row = (await this.d.inbox.list()).rows.find(r => r.agentId === args.agentId);
-    const sender = forwardedSender({ replyToAsk: !!args.reply_to_ask, targetFlagged: !!row?.needs && !row.snooze });
+    const sender = pressed ? "follow-up" : forwardedSender({ replyToAsk: !!args.reply_to_ask, targetFlagged: !!row?.needs && !row.snooze });
     // a-relay-carries-its-id-and-how-to-answer: what the developer asked (anything from a channel, or a question typed
     // to the Assistant, `question`) is a request with an id, and the message names it and the call that answers it, so
     // the answer comes back to the Assistant with where it was asked (answers-come-back-to-the-assistant). Where it was
     // asked comes from the prompt the Assistant is answering, or with several Slack threads open from `thread`. The developer's answer to the agent's own ask and the Assistant's task
     // forwards stay plain forwards: no request, no row, no unread answer.
-    const origin = args.reply_to_ask || !this.d.relay ? null : await this.relayOrigin(paseo, s.agentId!, args.text, args.thread);
+    const origin = pressed ? pressed.origin : args.reply_to_ask || !this.d.relay ? null : await this.relayOrigin(paseo, s.agentId!, args.text, args.thread);
+    pressed?.began();
     const developerAsked = !args.reply_to_ask && (!!origin || !!args.question);
     const relay = developerAsked && this.d.relay ? await this.d.relay({ agentId: args.agentId, ask: args.text, origin }) : null;
     const request = relay && "id" in relay ? relay.id : null;
-    const text = request ? relayPrompt({ id: request, ask: args.text, origin }) : forwardText(args.text);
+    const text = request ? relayPrompt({ id: request, ask: args.text, origin, ...(pressed ? { pressed: true } : {}) }) : words(args.text);
     const messageId = request ?? randomUUID();
+    pressed?.began();
     await this.d.inbox.noteDelivery(args.agentId, messageId, sender === "developer" ? "developer" : undefined);
     // Sending to an unloaded agent wakes it. That's Tom's explicit ask here, so it's allowed, and the reply says so.
     const woke = !isLoaded(agent);
@@ -675,6 +712,7 @@ export class Overseer {
     const where = lites.find(l => l.id === agent.workspaceId)?.name ?? agent.title ?? args.agentId;
     const who = agent.title ?? where;
     // A question's answer comes back as a message, and only then is there something to say. Handed-over work gets its one line.
+    if (!pressed) void this.onSent?.(args.agentId, args.text);
     const later = `on't say where it went: when ${where} answers, Follow-up sends you the answer, and you tell them what matters ${answerThere(origin)}. Say now only what you already know about it, if anything.`;
     const next = !request ? `Tell the developer in one line: "Sent to ${where}${woke ? ` (waking ${who})` : ""}."`
       : args.question ? `D${later}` : `If this hands over work, tell the developer ${answerThere(origin)} in one line that ${where} is on it. If they asked a question, d${later}`;
@@ -756,7 +794,7 @@ export class Overseer {
   /** A dry run's plan for a card's option (needs_you `approves`), or a refusal that says what to do. */
   frozenPlan(planId: string): FrozenPlan {
     const plan = this.plans.get(planId);
-    if (!plan?.frozen || plan.expiresAt <= this.now()) throw new Error(`Plan ${planId} can't go on a card: ${plan && !plan.frozen ? "it starts on another host, so ask in plain words" : "it expired or was used. Run start_workspace's dry run again and use the new id"}.`);
+    if (!plan?.frozen || plan.expiresAt <= this.now()) throw new Error(`Plan ${planId} can't go on a card: ${plan && !plan.frozen ? "it starts on another host, so ask in plain words" : "it expired or was used. Do its dry run again and use the new id"}.`);
     return plan.frozen;
   }
 

@@ -117,7 +117,7 @@ the developer's; it never clears a Needs-you flag and never passes the Assistant
 | `workspace_cards`, `card_action` | `follow.cards`, `follow.card-act` | read / planned: what agents show in a workspace's view, and its ⋯ menu ([cards.md](cards.md)) |
 | `add_reviewers` | `follow.request-reviewers` | planned |
 | `merge`, `enable_merge_when_ready`, `disable_merge_when_ready` | `follow.prepare-pr-action`, `follow.confirm-pr-action` | planned |
-| `send_repairs` | `follow.send` | write |
+| `send_repairs` | `follow.send` | write; `dry_run` says what would go and sends nothing |
 | `add_repair` | `follow.control` (`repairCheck`) | write. Add to repairs beside a failing optional check in the new view's PR reader and the Pull requests pane (invariant 222). |
 | `rerun_checks` | `follow.rerun-checks` | planned. Rerun failed checks on tracked PRs by key (a GitLab MR retries its head pipeline), the PR sheet's and Needs you's button (invariant 476); `pr_batch` `rerun_checks` is the Pull requests page's. |
 | `set_auto_send`, `clear_hold`, `retry_batch` | `follow.control` | write. `set_auto_send` with `task` is the task sheet's Auto-send switch (`taskAuto`); `retry_batch` with `task` is a capped task's Retry (`retryTask`). |
@@ -311,7 +311,7 @@ Only in the Assistant's session, through `follow.overseer-act` (`server/overseer
 | `workstreams` | Every workspace, grouped as Home groups them. |
 | `agent_digest` | One agent's last steps. Reads the transcript on disk when the agent isn't loaded. |
 | `route_candidates` | Scores workspaces for an ask. |
-| `send_to_agent` | Forwards the developer's words to the agent that owns the work. What the developer asked (from Telegram, or `question`) is a request with an id and the call that answers it (`shared/relay.ts`), so the answer comes back to the Assistant with where the developer asked, and the Assistant tells them. `thread` names the Slack thread it is about when several are open. |
+| `send_to_agent` | `dry_run` sends nothing and gives a `planId` for a card's option ([ai-roles](ai-roles.md)). Forwards the developer's words to the agent that owns the work. What the developer asked (from Telegram, or `question`) is a request with an id and the call that answers it (`shared/relay.ts`), so the answer comes back to the Assistant with where the developer asked, and the Assistant tells them. `thread` names the Slack thread it is about when several are open. |
 | `start_workspace` | Starts a new workspace as Dispatch's Create PR (an alias of `dispatch`, with the Assistant's new-workspace gate). `linear_keys`: the issues of one workspace, up to 10; `task` beside them is the Assistant's own brief, marked so (invariant 105). `provider`, `model`, `thinking`: the new agent (invariant 369). Dry run, then confirm. |
 | `rerank` | Re-ranks Home's Priority sort. |
 
