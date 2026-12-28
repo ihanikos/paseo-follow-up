@@ -139,7 +139,7 @@ Tests: `tests/assistant-cards-turn.test.ts`.
 - **Panel.** Its open asks (`assistantAsks`, sent as `asks` on the Assistant's status in the Home feed) lead the side
   panel under "Asks you": Home's `NeedsYouBlock`, through `client/assistant-asks.ts`. Its chat card is the same block
   (`briefDeps.workspace("assistant")`), so both copies answer the same question; at desktop width both show.
-- **A card the worker made** (`a-new-card-is-in-the-chat`). What was picked came to nothing, so the worker makes a new
+- **A card the worker made** (invariant 1497, `a-new-card-is-in-the-chat`). What was picked came to nothing, so the worker makes a new
   card and tells the Assistant. It keeps which card it follows (`follows`), and the turn that the message about that card
   arrives in has the new one as its ask (`newCards` in `server/questions.ts`, `Inbox.withNewCards`), also when the
   Assistant says that nothing is needed. So the chat draws it once, there, while it is open. An earlier turn that was
