@@ -147,7 +147,7 @@ const size = n => ({ add: FILES[n].reduce((t, f) => t + f.add, 0), del: FILES[n]
 export const PUSHED = new Set();
 /** What that push did to #6131: "same" (only its base moved), "changed" (its code too), "unsaid" (GitHub's list doesn't say which commit it is of). */
 export const PUSH = { did: "same" };
-export const pushed = text => [...PUSHED].reduce((t, n) => t.replaceAll(`7d1e${n}a`, `8f2e${n}b`), PUSH.did === "changed" ? text.replaceAll("const LIMIT = 10;", "const LIMIT = 5;") : PUSH.did === "unsaid" ? text.replaceAll("?ref=7d1e6131a", "") : text);
+export const pushed = text => [...PUSHED].reduce((t, n) => t.replaceAll(`7d1e${n}a`, `8f2e${n}${({ same: "b", changed: "c", unsaid: "d" })[PUSH.did]}`), PUSH.did === "changed" ? text.replaceAll("const LIMIT = 10;", "const LIMIT = 5;") : PUSH.did === "unsaid" ? text.replaceAll("?ref=7d1e6131a", "") : text);
 export function queueEdit(open, { node, check, people: { kai } }) {
   const by = { dana: ["dana-l", "Dana Lee"], omar: ["omar-s", "Omar Saleh"], rin: ["rin-q", "Rin Quill"], ines: ["ines-m", "Ines Moreau"] };
   const n = (num, title, who, hours, more = {}) => node({ n: num, title, author: by[who], hours, pushed: hours + 0.3, asked: [kai], ...size(num), ...more });

@@ -586,10 +586,15 @@ test("verdicts that come back by themselves aren't pressed by a finger on its wa
   const said = later<number>(), { m, s } = await pushedTo(t, () => said.p); assert.ok(s.off("Approve")); said.ok(0); await s.settle(); assert.ok(!s.off("Approve"));
   await s.press("Approve", "last", 80); assert.equal(m.log.length, 0); await s.press("Approve"); assert.equal(m.has[A]?.head, "newhead41");
 });
+test("pushed to twice while the first is still compared: its answer unlocks nothing, only the last commit's own does", async t => {
+  const first = later<number>(), last = later<number>(); let n = 0; const { m, s } = await pushedTo(t, () => n++ ? last.p : first.p); await s.update(push(s).map((p, i) => i ? p : { ...p, headSha: "third41" }));
+  assert.deepEqual(s.since, [["sha41", "newhead41"], ["sha41", "third41"]]); first.ok(0); await s.settle(); assert.ok(s.off("Approve"), "that was the first push"); assert.match(s.texts(), /New commits came in/);
+  last.ok(0); await s.settle(); await s.pass(600); await s.press("Approve"); assert.equal(m.has[A]?.head, "third41");
+});
 test("another push after one that changed nothing is compared with the commit looked at last, and on a phone the button stands under the words too", async t => {
   let n = 0; const { m, s } = await pushedTo(t, () => n++ ? 3 : 0); await s.press("Comment"); await s.type("Cap it."); await s.update(push(s).map((p, i) => i ? p : { ...p, headSha: "third41" }));
   assert.deepEqual(s.since.at(-1), ["newhead41", "third41"]); assert.match(s.texts(), /3 files changed/); assert.equal(s.field(), "Cap it."); assert.ok(s.off("Comment")); assert.equal(holds(s.writes).length, 0);
-  await s.press("Show the new commits"); assert.equal(s.field(), "Cap it."); await s.press("Comment"); assert.equal(m.has[A]?.head, "third41"); assert.equal(m.sum[A], "Cap it.");
+  await s.press("Show the new commits"); assert.equal(s.field(), "Cap it."); await s.press("Comment", "last", 60); assert.equal(m.log.filter(x => x.startsWith("hold")).length, 0, "the second tap of a double one, now on the box's own button"); await s.press("Comment"); assert.equal(m.has[A]?.head, "third41"); assert.equal(m.sum[A], "Cap it.");
 });
 test("a comment on a line goes to the new commit first: the page shows it, though its changes are the same", async t => {
   const on = { ...comment, line: { path: "a.ts", side: "new", line: 3, code: "x", head: "sha41" } } as unknown as ReviewView["comments"][number];

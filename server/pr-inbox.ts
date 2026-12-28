@@ -1507,7 +1507,10 @@ export class PrInbox {
     // The read itself is kept, so two asks at once (the All view scrolling fast) share one; a failed one is asked again.
     const pages = kept.pages, reading = pages.get(page); if (reading) return reading;
     const mine = (async () => { const rows = await withGithub({ path: "pr-details" }, () => this.d.repoApi.rest!(ref.repo, `repos/${ref.repo}/pulls/${ref.number}/files?per_page=${FILES_PAGE}&page=${page}`));
-      const got = new Map((Array.isArray(rows) ? rows : []).filter((r: Node) => r && typeof r.filename === "string").map((r: Node) => [String(r.filename), { patch: typeof r.patch === "string" ? r.patch as string : null, head: /[?&]ref=([0-9a-f]+)$/i.exec(String(r.contents_url))?.[1],
+      const all: Node[] = (Array.isArray(rows) ? rows : []).filter((r: Node) => r && typeof r.filename === "string"), refAt = (r: Node | undefined) => /[?&]ref=([0-9a-f]+)$/i.exec(String(r?.contents_url))?.[1];
+      // A deleted file names a commit of the base, where it still was: the page is of the commit the others name, and with no other nobody can say.
+      const by = refAt(all.find(r => r.status !== "removed"));
+      const got = new Map(all.map(r => [String(r.filename), { patch: typeof r.patch === "string" ? r.patch as string : null, head: r.status === "removed" ? by : refAt(r),
         status: String(r.status), from: String(r.previous_filename ?? ""), plus: Number(r.additions) || 0, minus: Number(r.deletions) || 0, blob: typeof r.sha === "string" ? r.sha : null }] as const));
       this.noteDiff(key, head, d.filesTotal, got); return got; })();
     pages.set(page, mine); const drop = () => { if (pages.get(page) === mine) pages.delete(page); };
@@ -1521,8 +1524,12 @@ export class PrInbox {
     const id = `${key}@${head}`, was = this.diffs.get(id), files = new Map(was?.files), diff: Diff = { total, files, ...(was && (was.torn || was.total !== total) ? { torn: true } : {}) };
     // The same commit against another base is another diff: which of them was on screen isn't known.
     for (const [path, f] of page) { const had = files.get(path); if (had && !sameFile(had, f)) diff.torn = true; files.set(path, f); }
-    let size = 0; for (const f of files.values()) size += f.patch?.length ?? 0; if (size > DIFF_CHARS) { diff.torn = true; files.clear(); }
-    this.diffs.delete(id); this.diffs.set(id, diff); if (this.diffs.size > DIFFS_KEPT) this.diffs.delete(this.diffs.keys().next().value!);
+    const sizeOf = (d: Diff) => { let n = 0; for (const f of d.files.values()) n += f.patch?.length ?? 0; return n; };
+    if (sizeOf(diff) > DIFF_CHARS) { diff.torn = true; files.clear(); }
+    this.diffs.delete(id); this.diffs.set(id, diff);
+    // One dropped can't be compared with any more, which counts as changed.
+    let all = 0; for (const d of this.diffs.values()) all += sizeOf(d);
+    for (const [k, d] of this.diffs) { if (this.diffs.size <= DIFFS_KEPT && all <= DIFFS_CHARS) break; this.diffs.delete(k); all -= sizeOf(d); }
   }
   /**
    * How many of the PR's files are another change on commit `now` than on `was`, which the developer looked at
@@ -1845,8 +1852,8 @@ async function readJson<T>(path: string, schema: z.ZodType<T>, fallback: T): Pro
 
 /** Whole files kept for their unchanged lines. */
 const TEXTS_KEPT = 12;
-/** Diffs remembered for `changedSince`, and the size of one that still is: files (three pages) and characters. */
-const DIFFS_KEPT = 60, DIFF_FILES = 3 * FILES_PAGE, DIFF_CHARS = 1_000_000;
+/** Diffs remembered for `changedSince`, the characters of all of them together, and the size of one that still is: files (three pages) and characters. */
+const DIFFS_KEPT = 60, DIFFS_CHARS = 8_000_000, DIFF_FILES = 3 * FILES_PAGE, DIFF_CHARS = 1_000_000;
 
 /**
  * A patch's colours and changed words, worked out here so the client ships no grammar (invariant 434): one entry per

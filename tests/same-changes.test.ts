@@ -47,10 +47,10 @@ test("random files and bases: a change said to be at the same spot is on the ver
 });
 
 const KEY = "example/app#2140", NOW = Date.parse("2026-03-10T12:00:00Z");
-type At = { files: Record<string, string | null>; /** The files page's own commit, when GitHub is behind. */ page?: string; total?: number; base?: string; texts?: Record<string, string[]> };
+type At = { files: Record<string, string | null>; /** Deleted by the PR: GitHub's list names the base's commit for them. */ gone?: string[]; /** The files page's own commit, when GitHub is behind. */ page?: string; total?: number; base?: string; texts?: Record<string, string[]> };
 async function worker(t: import("node:test").TestContext, on: Record<string, At>, o: { head?: string; loses?: () => boolean } = {}) {
   const at = { head: o.head ?? "aaa1111" }, asked: string[] = [];
-  const names = (x: At) => Object.keys(x.files), row = (p: string, patch: string | null, ref: string) => ({ ...file(patch), filename: p, status: "modified", additions: file(patch).plus, deletions: file(patch).minus, sha: "b10b", contents_url: `https://api.github.com/repos/example/app/contents/${p}?ref=${ref}`, ...(patch === null ? { additions: 9000, patch: undefined } : { patch }) });
+  const names = (x: At) => Object.keys(x.files), row = (p: string, patch: string | null, ref: string) => ({ ...file(patch), filename: p, status: "modified", additions: file(patch).plus, deletions: file(patch).minus, sha: "b10b", contents_url: `https://api.github.com/repos/example/app/contents/${p}?ref=${ref}`, ...(on[at.head]!.gone?.includes(p) ? { status: "removed", contents_url: `https://api.github.com/repos/example/app/contents/${p}?ref=ba5e001` } : {}), ...(patch === null ? { additions: 9000, patch: undefined } : { patch }) });
   const inbox = trackPersistence(await tempDir(t, "same-changes-"), new PrInbox({ dir: await tempDir(t, "same-changes-"), now: () => NOW, on: () => true, workspaceOf: async () => null, api: { accounts: async () => ["kai-dev"] }, act: async () => ({ state: "submitted", result: "ok" }),
     repoApi: checkedApi({
       graphql: async () => { asked.push("detail"); const x = on[at.head]!; return { data: { repository: { pullRequest: { body: "", bodyHTML: "", headRefOid: at.head, baseRefName: x.base ?? "main", repository: { defaultBranchRef: { name: "main" } }, rebased: { filteredCount: 0 }, reviewThreads: { totalCount: 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] }, files: { totalCount: x.total ?? names(x).length, pageInfo: { hasNextPage: false, endCursor: null }, nodes: names(x).map(path => ({ path, additions: 1, deletions: 0, changeType: "MODIFIED" })) } } } } }; },
@@ -67,6 +67,11 @@ test("a PR moved to a newer base with its own lines unchanged has 0 files change
   assert.equal(await w.push("aaa1111", "bbb2222"), 0); assert.deepEqual(w.asked.map(x => x.slice(0, 6)), ["detail", "repos/"], "the reads that showing it takes anyway");
   assert.equal(await w.push("bbb2222", "ccc3333", false), 2, "from there on");
 });
+test("a PR that deletes a file too is compared as any other, and its page of files is read once; one with nothing but deleted files names no commit", async t => {
+  const f = { "a.ts": P(4), "old.ts": "@@ -1,2 +0,0 @@\n-one();\n-two();" }, gone = ["old.ts"], w = await worker(t, { aaa1111: { files: f, gone }, bbb2222: { files: f, gone }, ccc3333: { files: { "old.ts": f["old.ts"] }, gone }, ddd4444: { files: { "old.ts": f["old.ts"] }, gone } });
+  assert.equal(await w.push("aaa1111", "bbb2222"), 0); assert.equal((await w.inbox.patch(KEY, "old.ts")).head, "bbb2222", "a comment on it is on the PR's commit"); assert.equal(await w.push("ccc3333", "ddd4444"), null);
+  assert.equal((await w.inbox.patch(KEY, "old.ts")).head, undefined);
+});
 test("moved lines are looked for in the file on both commits", async t => {
   const base = ["import a;", "import b;", ...PAY, "", "// second", ...TWIN, "", "export {};"], a = put(base, 5), newer = ["import z;", ...base], b = put(newer, 6), other = put(base, 13);
   const on = { aaa1111: { files: { "a.ts": a.f.patch }, texts: { "a.ts": a.text } }, bbb2222: { files: { "a.ts": b.f.patch }, texts: { "a.ts": b.text } }, ccc3333: { files: { "a.ts": other.f.patch }, texts: { "a.ts": other.text } }, ddd4444: { files: { "a.ts": b.f.patch } } };
@@ -79,6 +84,13 @@ test("nobody can tell: never looked at here, GitHub's files a push behind, too l
   const on: Record<string, At> = { aaa1111: { files: { "a.ts": P(4), "b.ts": P(7) }, base: "feat/pay" }, bbb2222: { files: f } }, two = await worker(t, on);
   await two.inbox.detail(KEY); await two.inbox.patch(KEY, "a.ts"); on.aaa1111 = { files: { "a.ts": P(4, "x();"), "b.ts": P(7) }, base: "main" }; await two.inbox.detail(KEY, { again: true }); await two.inbox.patch(KEY, "a.ts");
   assert.equal(await two.push("aaa1111", "bbb2222", false), null, "which of the two was on screen?");
+});
+test("what is remembered has one limit for all diffs together: the oldest go first, and one that went can't be told", async t => {
+  const big = (n: number) => `@@ -0,0 +1,${n} @@\n${Array.from({ length: n }, (_, i) => `+${String(i).padStart(98, "x")}`).join("\n")}`, heads = Array.from({ length: 10 }, (_, i) => `abc123${i}`), patch = big(9_000);
+  const w = await worker(t, Object.fromEntries([...heads, "bbb2222"].map(h => [h, { files: { "a.ts": patch } }])));
+  for (const h of heads) { w.at.head = h; await w.inbox.detail(KEY, { head: h }); await w.inbox.patch(KEY, "a.ts"); }
+  assert.equal(await w.push(heads[0]!, "bbb2222", false), null, "the first of ten"); assert.deepEqual(w.asked, []); assert.equal(await w.push(heads[1]!, "bbb2222", false), null);
+  assert.equal(await w.push(heads[9]!, "bbb2222", false), 0); assert.equal(await w.push(heads[4]!, "bbb2222", false), 0, "one that still fits");
 });
 test("GitHub away: not an answer, and asked again it is one", async t => {
   let away = false; const f = { "a.ts": P(4) }, w = await worker(t, { aaa1111: { files: f }, bbb2222: { files: f } }, { loses: () => away });
