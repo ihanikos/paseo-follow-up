@@ -4,10 +4,10 @@ import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { PUSH, PUSHED } from "../review-session-fixture.mjs";
 let kit;
-export default { names: ["review-session"], review: true, traits: ["prs-api"], init: k => { kit = k; }, run: ({ shoot }) => shots({ shoot }) };
+export default { names: ["review-session"], review: true, traits: ["prs-api"], init: k => { kit = k; }, run: ({ shoot, call }) => shots({ shoot, call }) };
 
 const vis = l => l.filter({ visible: true }).first();
-async function shots({ shoot }) {
+async function shots({ shoot, call }) {
   const { PHONE, openHome, out } = kit;
   const W1440 = { width: 1440, height: 9e2 }, W2560 = { width: 2560, height: 1440 };
   const url = () => `${kit.ORIGIN.replace(/\/$/, "")}/h/${kit.SERVER_ID}/plugin/follow-up/surface/prs?${new URLSearchParams({ "param.n": String(Date.now()) })}`;
@@ -24,6 +24,8 @@ async function shots({ shoot }) {
   const key = async (page, k) => { await page.keyboard.press(k); await page.waitForTimeout(620); };
   const title = page => page.evaluate(() => document.querySelector('[data-testid="follow-up-review-session"] [aria-current="true"]')?.getAttribute("aria-label") ?? "END");
   const goTo = async (page, name) => { await vis(page.getByRole("button", { name: new RegExp(`^${name}`) })).click(); await ready(page); await page.waitForTimeout(700); };
+  const graphite = async drive => { const to = async setting => { await call("follow.set-pr-workflow", { repo: "example/app", setting }); await call("follow.pr-inbox", { fresh: true, wait: true }); }; await to("graphite"); try { await drive(); } finally { await to("github"); } };
+  const page1 = async (page, vp) => { await list(page, vp); await page.goto(`${url()}&param.item=${encodeURIComponent("example/app#6110")}`); await vis(page.getByRole("link", { name: /^Open on Graphite/ })).waitFor({ timeout: 60_000 }); await page.waitForTimeout(1500); };
   // The worker remembers what it sent and the fake GitHub has it: a second picture that sends would start from the first one's end.
   /** Words typed on a file and in a thread that a push took out of the pull request since, found again after a reload. */
   const strays = async (page, vp) => {
@@ -100,6 +102,8 @@ async function shots({ shoot }) {
     });
     // A stack's line beside the row on screen, a hovered one and plain ones.
     await add(`line-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "Write exports"); await vis(page.getByRole("button", { name: /^Email a link/ })).hover(); await page.waitForTimeout(400); });
+    // The names of the sites a PR opens on, its repository on Graphite: in the session's head, and on its own page.
+    for (const own of [false, true]) await add(`links${own ? "-page" : ""}-${size}-${theme}`, vp, theme, page => graphite(async () => { if (own) await page1(page, vp); else await start(page, vp); }));
     // A conversation: at 2560 it stands beside the description, and the facts at the right edge.
     await add(`talk-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); await page.waitForTimeout(900); });
     await add(`older-${size}-${theme}`, vp, theme, async page => { await start(page, vp); await goTo(page, "One invoice"); await vis(page.getByText(/is an older version/)).waitFor({ timeout: 20_000 }); }, { ws: swap("in", '"undoById":true', '"undoXxId":true') });
@@ -215,6 +219,7 @@ async function shots({ shoot }) {
     await add(`phone-maybe-over-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await maybe(page, PHONE, true); });
     await add(`phone-list-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Approve"); await tap(page, "Skip"); await tap(page, /\d+ of \d+ done$/); });
     await add(`phone-line-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, /\d+ of \d+ done$/); await goTo(page, "Write exports"); await tap(page, /\d+ of \d+ done$/); });
+    for (const own of [false, true]) await add(`phone-links${own ? "-page" : ""}-${theme}`, PHONE, theme, page => graphite(async () => { if (own) await page1(page, PHONE); else await start(page, PHONE); }));
     await add(`phone-writing-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Request changes"); await page.keyboard.type(words); });
   }
 

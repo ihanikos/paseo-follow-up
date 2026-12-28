@@ -189,7 +189,7 @@ test("brand marks are valid inline SVG for the host Icon and well under the size
     assert.ok(new TextEncoder().encode(icon.svg).byteLength < PLUGIN_SVG_ICON_MAX_BYTES / 16, `${name} is small`);
     assert.match(icon.svg, /fill="currentColor"/, `${name} takes the host colour`);
   }
-  assert.deepEqual(Object.keys(BRAND_ICONS).sort(), ["claude", "github", "gmail", "googleCalendar", "googleDocs", "linear", "notion", "slack"]);
+  assert.deepEqual(Object.keys(BRAND_ICONS).sort(), ["claude", "github", "gmail", "googleCalendar", "googleDocs", "graphite", "linear", "notion", "slack"]);
 });
 
 test("parity: the client's linked RPCs map to the agent tools", () => {

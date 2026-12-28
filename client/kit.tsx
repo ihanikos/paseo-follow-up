@@ -321,12 +321,12 @@ export function Glyph({ icon, size, color }: { icon: string | PluginSvgIcon; siz
 }
 
 /** An icon-only button: its label is its accessibility label, its hover title and its long-press text (an-icon-says-what-it-is). */
-export function IconButton({ icon, label, onPress, theme, compact = false, disabled = false, spinning = false, expanded, color, nativeID }: { icon: string; label: string; onPress: () => void; theme: Theme; compact?: boolean; disabled?: boolean; spinning?: boolean; /** A button that opens a menu: whether it is open. */ expanded?: boolean; color?: string; nativeID?: string }) {
+export function IconButton({ icon, label, onPress, theme, compact = false, disabled = false, spinning = false, expanded, color, nativeID, role = "button" }: { icon: string | PluginSvgIcon; role?: "button" | "link"; label: string; onPress: () => void; theme: Theme; compact?: boolean; disabled?: boolean; spinning?: boolean; /** A button that opens a menu: whether it is open. */ expanded?: boolean; color?: string; nativeID?: string }) {
   const c = theme.colors;
   const size = compact ? 44 : 28;
-  return <PressScale {...hoverTitle(label)} nativeID={nativeID} accessibilityRole="button" accessibilityLabel={label} aria-expanded={expanded} disabled={disabled} onPress={onPress} hitSlop={compact ? 0 : 6}
+  return <PressScale {...hoverTitle(label)} nativeID={nativeID} accessibilityRole={role} accessibilityLabel={label} aria-expanded={expanded} disabled={disabled} onPress={onPress} hitSlop={compact ? 0 : 6}
     style={({ pressed, hovered }) => ({ width: size, height: size, borderRadius: 6, alignItems: "center", justifyContent: "center", backgroundColor: pressed ? c.surface2 : hovered ? c.surface1 : "transparent", opacity: disabled && !spinning ? 0.45 : 1 })}>
-    {spinning ? <Spinner color={color ?? c.foregroundMuted} size={14} label={label} /> : <Icon name={icon} size={compact ? 18 : 15} color={color ?? c.foregroundMuted} />}
+    {spinning ? <Spinner color={color ?? c.foregroundMuted} size={14} label={label} /> : <Icon {...typeof icon === "string" ? { name: icon } : { icon }} size={compact ? 18 : 15} color={color ?? c.foregroundMuted} />}
   </PressScale>;
 }
 

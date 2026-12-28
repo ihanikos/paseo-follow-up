@@ -95,9 +95,10 @@ export function useListKeys(options: ListKeysOptions): void {
       const move = listMove(e, typing);
       const order = typeof ref.current.order === "function" ? ref.current.order() : ref.current.order;
       const focused = !typing && target?.id ? order.find(k => rowDomId(k) === target.id) ?? null : null;
-      if (!move) {
-        if (!typing && onExtra?.(e, { focused, order })) { e.preventDefault(); e.stopPropagation(); }
-        return;
+      // O is the surface's first: on what is open already it may have more to open.
+      if (!move || e.key === "o") {
+        if (!typing && onExtra?.(e, { focused, order })) { e.preventDefault(); e.stopPropagation(); return; }
+        if (!move) return;
       }
       if (move === "keys") {
         if (!onKeys || typing) return;

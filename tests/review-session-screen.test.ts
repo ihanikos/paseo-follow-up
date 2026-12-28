@@ -24,6 +24,16 @@ test("every PR shows who opened it by their picture: in the header, on every row
   await s.press("1 of 2 done"); assert.equal(faces(), 2, `the list over it, a reviewed row and one to do: ${s.texts()}`); assert.match(s.texts(), /RQ \| \S+[ |]+·[ |]+Approved/, "whose PR it is stands before what became of it"); await s.press("1 of 2 done");
   await s.press("Skip"); assert.match(s.texts(), /1 reviewed, 1 skipped/); assert.equal(faces(), 2, "the end's rows");
 });
+test("the PR's own page is one press away, by name, also when its review wasn't sent; the number opens the main one", async t => {
+  const asks = { requested: "you" as const, reviewers: [{ login: "kai-dev", state: "waiting" as const }], author: { login: "rin-q", name: "Rin Quill" }, updatedAt: NOW - 1e6 };
+  const s = await open(t, { prs: [pr({ number: 41, ...asks, graphite: true })], ask: key => view(key, { held: held({ state: "returned", why: "No." }) }) });
+  assert.match(s.texts(), /Not sent/); const at = "https://github.com/example/app/pull/41", main = "https://app.graphite.com/github/pr/example/app/41";
+  await s.press("Open on Graphite"); await s.press("Open on GitHub"); await s.link("#41"); assert.deepEqual(s.links, [main, at, main]);
+  assert.ok(s.texts().includes("RQ"), "and whose it is stays there");
+  await s.leave(); forgetKept();
+  const plain = await open(t, { again: true, prs: [pr({ number: 42, ...asks })] });
+  assert.ok(!plain.labels().includes("Open on Graphite")); await plain.press("Open on GitHub"); assert.deepEqual(plain.links, [at.replace("41", "42")]);
+});
 test("Approve shows the comments that wait on the description before it sends them", async t => {
   for (const waiting of [{ comments: [comment] }, { onGithub: 2 }] as { comments?: ReviewView["comments"]; onGithub?: number }[]) {
     const s = await open(t, { ask: key => view(key, waiting) });
