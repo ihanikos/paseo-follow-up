@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { needKey, needsYou } from "../shared/attention";
 import { clipText } from "../shared/clip-text";
+import { ALL_READERS, applyCompassChange, type CompassChange, type CompassSettings, type CompassSource } from "../shared/compass";
 import { andList } from "../shared/dispatch";
 import { resolveUntil, type InboxRow } from "../shared/inbox";
 import { dateText } from "../shared/kept-intl";
@@ -12,7 +13,8 @@ import { isDismissed, isOther } from "../shared/questions";
 import type { SetPrWorkflowInput } from "../shared/workflows";
 import type { AgentTool } from "./agent-actions";
 import { speaksOfActing } from "./their-word";
-import { workflowWords, type Workflows } from "./workflow-words";
+import { NO_WAY_BACK } from "../shared/relay";
+import { workflowShown, workflowWords, type Workflows } from "./workflow-words";
 
 /**
  * a-press-runs-any-plan (docs/ai-roles.md#one-press-does-it): what a press on the Assistant's card can do besides
@@ -73,6 +75,10 @@ export type OnCard = {
   /** Arguments that only pin the moment they were written, read anew. */
   now?(args: Args, world: CardWorld): Args;
   ended?(result: Reply): Ended;
+  /** What an item of a setting changes, for `clash`: its key without this. Null: something of its own, which no other act can touch. */
+  touches?(key: string): string | null;
+  /** What else its result says that the Assistant has to know. */
+  tells?(result: Reply): string | null;
 };
 
 const n = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
@@ -93,7 +99,6 @@ const prEnds = (result: Reply): Ended => key => {
   return !r ? UNKNOWN : r.state === "failed" ? String(r.result || FAILED) : r.state === "uncertain" || r.state === "running" ? UNKNOWN : null;
 };
 const prOf = (world: CardWorld, key: string) => world.state.workspaces.flatMap(w => w.prs).find(p => p.key.toLowerCase() === key.toLowerCase());
-const headOf = (world: CardWorld, key: string) => { for (const w of world.state.workspaces) { const p = w.prs.find(p => p.key.toLowerCase() === key.toLowerCase()); if (p) return p.snapshot?.head ?? null; } return null; };
 /** "dana and lee on acme/app#12 and acme/app#13." */
 function askReviewers(rows: readonly { key: string; reviewers: readonly string[] }[]): Said {
   const groups = new Map<string, string[]>();
@@ -193,10 +198,25 @@ export function refusedField(tool: AgentTool, given: Record<string, unknown>): s
   return bad ? `${tool}'s ${bad} can't be changed from a card: the developer sets it in Follow-up's Settings.` : null;
 }
 const NOW_UNREAD = "What is set now couldn't be read just now.";
+/** Whether Compass has a source just like a new one, as it would be saved: one without an id can't be found any other way. */
+function hasSource(source: CompassChange["source"], settings: Reply): boolean {
+  if (!source || source.id) return false;
+  const made = applyCompassChange({ glossary: [], expiry: {}, routing: {}, ...settings, sources: [] } as unknown as CompassSettings, { source }, { now: 0, newId: () => "s-new0", by: "developer", readers: ALL_READERS });
+  const what = (s: CompassSource) => json([s.label, s.who, s.places, s.roles, s.instructions, s.enable_needs_you, s.enabled]);
+  return made.ok && ((settings.sources ?? []) as CompassSource[]).some(s => what(s) === what(made.settings.sources[0]!));
+}
+/** What a look afterwards shows, from the tool's own words: `NOTHING`, or an item left out of them, is done. */
+export const shownBy = (said: Said | string) => (key: string): string | null | undefined => typeof said === "string" ? said === NOTHING ? null : said : said.items.some(i => i.key === key) ? undefined : null;
 const change = (tool: AgentTool, say: (change: Record<string, any>, before: Record<string, any>, world: CardWorld) => Said | string): OnCard => ({
   readBack: true,
   say: (reply, _args, world) => refusedField(tool, reply.change ?? {}) ?? (reply.before ? say(reply.change ?? {}, reply.before, world) : NOW_UNREAD),
 });
+
+/** Compass' change, whose new source is looked for by what it holds: saved, but with its answer lost, it is done. */
+const compassCard = (card: OnCard): OnCard => ({ ...card, touches: key => { const [what, id] = key.split("."); return what !== "source" && what !== "remove" ? key : id === "new" ? null : `source.${id}`; }, shows: (reply, args, world) => {
+  const { source, ...rest } = (reply.change ?? {}) as CompassChange;
+  return shownBy(card.say(hasSource(source, reply.before?.settings ?? {}) ? { ...reply, change: rest } : reply, args, world));
+} });
 
 // ---------- the lists ----------
 
@@ -204,7 +224,7 @@ const message = (key: string, to: string, text: string, label = `Send this to ${
 /** Every tool a card's option can run, with the worker's words for it. A new tool goes here or in `OFF_CARD`. */
 export const ON_A_CARD: Partial<Record<CardTool, OnCard>> = {
   // Hand work to an agent, forward an answer.
-  send_to_agent: { readBack: false, say: reply => message(String(reply.agentId), `${reply.to}${reply.host ? ` on ${reply.host}` : ""}`, String(reply.text)) },
+  send_to_agent: { readBack: false, tells: result => result.answersBack === false ? NO_WAY_BACK : null, say: reply => message(String(reply.agentId), `${reply.to}${reply.host ? ` on ${reply.host}` : ""}`, String(reply.text)) },
   // The question's own words stand beside the answer, so the press says yes to what it asks and not to its title. One that
   // may ask to merge, post, close or archive is answered on its own card.
   answer_question: { readBack: true, changed: "The question changed since the card showed it. Look again.",
@@ -229,7 +249,7 @@ export const ON_A_CARD: Partial<Record<CardTool, OnCard>> = {
       const row = reply.rows.find((r: Reply) => r.pr.toLowerCase() === key.toLowerCase()), who = prOf(world, key)?.snapshot?.reviewers, has = new Set([...who?.requested ?? [], ...who?.reviewed ?? []].map(l => l.toLowerCase()));
       return row?.reviewers.length && row.reviewers.every((l: string) => has.has(l.toLowerCase())) ? null : row?.blockers[0];
     }, say: reply => { const rows = reply.rows.filter((r: Reply) => !r.blockers.length); return rows.length ? askReviewers(rows.map((r: Reply) => ({ key: r.pr, reviewers: r.reviewers }))) : NOTHING; } },
-  rerun_checks: { readBack: false, ...onPrs, say: (reply, _args, world) => { const rows = reply.rows.filter((r: Reply) => !r.blockers.length); return rows.length ? rerun(rows.map((r: Reply) => ({ key: r.pr, head: headOf(world, r.pr), failed: r.failed }))) : NOTHING; } },
+  rerun_checks: { readBack: false, ...onPrs, say: reply => { const rows = reply.rows.filter((r: Reply) => !r.blockers.length); return rows.length ? rerun(rows.map((r: Reply) => ({ key: r.pr, head: r.head, failed: r.failed }))) : NOTHING; } },
   send_repairs: { readBack: false, say(reply) {
     const tasks = reply.tasks as { key: string; title: string; head: string | null }[];
     return { label: `Send ${n(tasks.length, "thing")} to fix to ${name(reply.workspace)}`, detail: `${tasks.map(t => t.title).join("; ")}.`, items: [{ key: String(reply.batchId), name: `sending the repairs to ${name(reply.workspace)}`, exact: json(tasks.map(t => [t.key, t.head]).sort()) }] };
@@ -283,30 +303,33 @@ export const ON_A_CARD: Partial<Record<CardTool, OnCard>> = {
   mark_important: { readBack: true, say: reply => reply.important.from === reply.important.to ? NOTHING : single(String(reply.workspaceId), `Mark ${name(reply.title)} as ${reply.important.to ? "important" : "not important"}`, reply.important.to) },
   pin_workspace: { readBack: true, say: reply => reply.pinned.from === reply.pinned.to ? NOTHING : single(String(reply.workspaceId), `${reply.pinned.to ? "Pin" : "Unpin"} ${name(reply.workspace)}`, reply.pinned.to) },
   // Settings.
-  set_display: { readBack: true, say(reply, args) {
+  // home_view and view_choices are written whole.
+  set_display: { readBack: true, touches: key => key.split(".")[0]!, say(reply, args) {
     const bad = refusedField("set_display", args.values ?? {});
     if (bad) return bad;
     const changed = (reply.changes as { key: string; from: unknown; to: unknown }[]).flatMap(c => leaves(c.to, c.from, true, [c.key]));
     return changed.length ? settings(changed) : NOTHING;
   } },
   set_brief_settings: change("set_brief_settings", (to, before) => { const c = leaves(to, before.queue, true); return c.length ? settings(c, " of the brief") : NOTHING; }),
-  set_compass: change("set_compass", (to, before) => { 
+  set_compass: compassCard(change("set_compass", (to, before) => { 
     const { source, remove, ...rest } = to, now = before.settings ?? {}, sources = (now.sources ?? []) as Reply[], c = leaves(rest, { ...now, plan: before.plan, queue: before.brief?.queue }, false);
     const at = source?.id ? sources.find(s => s.id === source.id) : null, gone = remove ? sources.find(s => s.id === remove) : null;
     if (source?.id && !at) return "That source isn't in Compass any more.";
+    if (hasSource(source, now)) return `A source just like "${source.label ?? "this one"}" is in Compass already.`;
     if (source) { const { id: _id, label, ...fields } = source, of = at ? `source "${at.label}"` : `new source "${label ?? "Untitled"}"`;
       c.push(...leaves(at ? { ...(label === undefined ? {} : { label }), ...fields } : fields, at ?? undefined, !!at, ["source", String(source.id ?? "new")]).map(l => ({ ...l, what: `${of} ${fieldWords(l.path.slice(2))}` }))); }
     if (gone) c.push({ path: ["remove", String(remove)], to: "removed", from: gone.enabled, known: true, what: `source "${gone.label}"` });
     return c.length ? settings(c, " of Compass") : NOTHING;
-  }),
+  })),
   save_reviewers: change("save_reviewers", (to, before) => {
     const logins = (list: unknown) => ((list ?? []) as { login: string }[]).map(r => r.login), where = to.repo ? ` for ${to.repo}` : "";
     const own = to.repo ? before.config?.repos?.[String(to.repo).toLowerCase()] : before.config?.defaults ?? [], was = own ?? before.config?.defaults ?? [];
     if (own && json(logins(own)) === json(logins(to.reviewers))) return NOTHING;
     return single(`reviewers:${to.repo ?? "default"}`, `Set the ${to.repo ? "" : "default "}reviewers${where} to ${logins(to.reviewers).length ? andList(logins(to.reviewers)) : "nobody"}`, logins(to.reviewers), `Now ${own ? "" : "the default list: "}${andList(logins(was)) || "nobody"}.`);
   }),
-  set_pr_workflow: { readBack: true, say(reply, _args, world) {
-    const to = reply.change ?? {}, bad = refusedField("set_pr_workflow", to);
+  // What the card said goes along, so the save itself refuses when a workflow was edited in between.
+  set_pr_workflow: { readBack: true, carries(args, world) { const shown = world.workflows && workflowShown(args as SetPrWorkflowInput, world.workflows); return shown ? { shown } : {}; }, say(reply, _args, world) {
+    const { shown: _shown, ...to } = reply.change ?? {}, bad = refusedField("set_pr_workflow", to);
     if (bad) return bad;
     if (!world.workflows) return "How pull requests ship couldn't be read just now.";
     const said = workflowWords(to as SetPrWorkflowInput, world.workflows);
@@ -334,8 +357,24 @@ export const OFF_CARD: Partial<Record<CardTool, string>> = {
 const CONSEQUENCE_MAX = 600, MESSAGE_MAX = 4000, LABEL_MAX = 200;
 /** A chat line shows this much of a message under its option. */
 export const CHAT_MESSAGE_MAX = 700;
+/**
+ * Why these can't be on one option: two of them change the same setting. Each was planned on what is set before either
+ * ran, so the second would undo the first or be refused after it, and what is left in between nobody asked for.
+ */
+export function clash(acts: readonly { tool?: string; items?: readonly ActItem[] }[]): string | null {
+  const seen = new Set<string>();
+  for (const { tool, items } of acts) {
+    if (!tool || !(tool in SETTING_FIELDS)) continue;
+    const touches = ON_A_CARD[tool as CardTool]?.touches ?? (key => key), mine = new Map((items ?? []).flatMap(i => { const what = touches(i.key); return what === null ? [] : [[`${tool} ${what}`, i.name] as const]; }));
+    for (const [what, name] of mine) if (seen.has(what)) return `Two things on that option change the same (${name}). Put both into one call, so all of it is saved or nothing. What one call can't hold goes on a card of its own.`;
+    for (const what of mine.keys()) seen.add(what);
+  }
+  return null;
+}
 /** The option of a card that does these: the worker's words, or why a card can't hold them. */
-export function actOption(acts: readonly Pick<CardAct, "label" | "detail" | "sends">[]): { label: string; consequence?: string } | string {
+export function actOption(acts: readonly (Pick<CardAct, "label" | "detail" | "sends"> & { tool?: string; items?: readonly ActItem[] })[]): { label: string; consequence?: string } | string {
+  const both = clash(acts);
+  if (both) return both;
   if (acts.filter(a => a.sends).length && acts.length > 1) return "A message goes on an option of its own, so the developer reads the whole of it before they press.";
   const label = acts.map((a, i) => i ? a.label[0]!.toLowerCase() + a.label.slice(1) : a.label).join(", and "), consequence = acts.map(a => a.detail).filter(Boolean).join(" ");
   if ((acts[0]?.sends?.text.length ?? 0) > MESSAGE_MAX) return `The message is too long for a card (${MESSAGE_MAX} characters). Shorten it.`;
@@ -365,11 +404,12 @@ export const wholeInChat = (q: Pick<Question, "acts">, letter: string) => { cons
 export class NotWhole extends Error { constructor(id: string) { super(`Nothing was sent: the message on ${id} is longer than fits there. Open its card in Paseo to read it and press.`); } }
 
 /** The developer's press with nothing added makes the picked option's acts due; any other answer ends them. */
-export function pressActs(q: Question, developer: boolean, bare: boolean): void {
+export function pressActs(q: Question, developer: boolean, bare: boolean, /** They saw the whole message the option sends. */ whole: boolean): void {
   if (!q.acts) return;
   q.acts = actsOf(q).map((a): CardAct => a.state !== "held" ? a : a.letter !== q.answer?.choice ? { ...a, state: "spent", outcome: `something else was picked on ${q.id}.` }
     : !developer ? { ...a, state: "spent", outcome: "nothing was done: only the developer's own press does it." }
-    : bare ? { ...a, state: "due" } : { ...a, state: "spent", outcome: `nothing was done, because the developer added something. Read it first. If it still stands, do it yourself now with ${a.tool}, their words taken in, and don't ask again. If it says no or asks for something else, don't.` });
+    : bare ? { ...a, state: "due" } : a.sends && !whole ? { ...a, state: "spent", outcome: "nothing was sent: the developer added something, and where they pressed they didn't see the whole message. Read what they added. If the message still stands, put it on a card again." }
+    : { ...a, state: "spent", outcome: `nothing was done, because the developer added something. Read it first. If it still stands, do it yourself now with ${a.tool}, their words taken in, and don't ask again. If it says no or asks for something else, don't.` });
   if (isActing(q)) q.answer!.delivery.state = "queued";
 }
 /** An agent recorded what they said: nothing on the card can run any more. */

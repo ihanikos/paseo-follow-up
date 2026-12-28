@@ -10,6 +10,7 @@ import { changedValues, type Changed } from "../shared/plan-change";
 import { fileDocId } from "../shared/compass";
 import { stateSchema } from "../shared/model";
 import { RPC_TOOLS } from "../server/agent-parity";
+import { ON_A_CARD } from "../server/card-acts";
 import { actionTools } from "../server/mcp.mjs";
 import { workspace } from "./fixtures";
 import { fakeServer, hangingHost, HUNG_TOOLS, type Registered } from "./support/hanging-host";
@@ -172,8 +173,13 @@ test("a change keeps every saved field it doesn't name, in every settings tool",
   await assert.rejects(wait("o2", { trigger: { event: "merge", delayDays: 0 } }), /say afterPrs too\. That task waits for example\/app#1 now/);
   assert.ok((await wait("o2", { trigger: { event: "merge", delayDays: 0 }, afterPrs: [] })).planId, "said, it is cleared");
 
+  // A new label that is another of the saved ones is refused before anybody is asked for a yes.
+  await assert.rejects(act("set_pr_workflow", { repo: REPO, mergeQueue: { kind: "label", label: LABELS.fast } }), /One label can't mean two things/);
+
   // What the developer changes between the dry run and the confirm stays.
   const args = { values: { issue_triage: { queue: "open" }, home_view: { grouping: "project" } } }, planned = await act("set_display", args), now = docs.get(displayPreferences.id)!;
+  const card = ON_A_CARD.set_display!.say(planned, args, {} as never) as { items: { key: string }[] };
+  assert.deepEqual(card.items.map(i => i.key), ["issue_triage.queue", "home_view.grouping"], "a card says what changes, and nothing of what stays");
   docs.set(displayPreferences.id, { ...now, values: { ...now.values, issue_triage: { ...now.values.issue_triage, lookalikes: true }, home_view: { ...now.values.home_view, labels: ["design"] } } });
   await act("set_display", { ...args, confirm: true, planId: planned.planId });
   const { issue_triage, home_view } = docs.get(displayPreferences.id)!.values;
@@ -188,6 +194,7 @@ test("a change keeps every saved field it doesn't name, in every settings tool",
   await call("follow.agent-settings", { catalog: true, fresh: true });
   assert.deepEqual([(await over()).provider, (await over()).mode], ["codex", "full-access"]);
   assert.deepEqual(await plan("set_agent_setting", { role: "overseer", entry: { mode: "read-only" } }), [{ at: "overseer.mode", before: "full-access", after: "read-only" }]);
+  assert.ok((await act("set_agent_setting", { role: "overseer", entry: { provider: "claude" } })).planId, "it may do everything there already, so there is no mode to lose");
   const ran = await over();
   await set("set_agent_setting", { role: "overseer", entry: { mode: "read-only" } });
   assert.deepEqual(changedValues(ran, await over()).filter(c => !/isDefault|summary/.test(c.at)), [{ at: "mode", before: "full-access", after: "read-only" }], "it runs as the reply said");

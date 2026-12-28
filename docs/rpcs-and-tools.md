@@ -115,6 +115,8 @@ leaves out what wasn't there, so its saves still replace: the worker's RPC bridg
   unless the call names one. A role nobody picked a provider for runs on one this computer has; a model, an effort or a
   mode changed there is saved with that provider, since it wouldn't be used without it.
 - **A repository's merge queue and deploy check** (`set_pr_workflow`): merged while the kind of queue is the same.
+  A card says, and its press saves, the change with those saved parts in it. A new label that is another of the saved
+  ones is refused at the dry run.
 - **Display** (`set_display`): `home_view`, `issue_triage`, `view_choices` and `notices_seen` merge, again right before the
   save. `home_sort` moves the sidebar's order along only until that is set apart.
 - **What a task waits for** (`set_task_trigger`): a call that names the trigger or the pull requests while the task has the

@@ -416,27 +416,34 @@ it answers itself, bigger work goes to a new workspace.
   `send_repairs` have a `dry_run` for that. One option starts work or does something else, never both.
   - **On the card.** The worker makes the dry run again and keeps the call with the question (`question.acts`). The
     option's label and consequence are its own words for it (`ON_A_CARD`), and `items` holds what would be done, one by
-    one. What a card can't say whole is refused. From then on the plan's own confirm is refused.
+    one. What a card can't say whole is refused, and so are two settings changes on one option that touch the same thing
+    (`clash`; how pull requests ship is one thing): one call saves all of it or nothing. From then on the plan's own confirm is refused.
   - **Which tools.** `ON_A_CARD` and `OFF_CARD` name every one, and `SETTING_FIELDS` every field of the settings tools; a new
     one that is on neither is refused, and `tests/card-acts-list.test.ts` fails. Nothing that merges, posts, closes or
     archives is on it, nor whom a chat line answers.
   - **Another agent's question** stands on the option in its own words, with the whole answer. The press carries both the
     question and its text (`carries`), and one that changed since isn't answered. One that may ask to merge, post, close or
-    archive (`speaksOfActing` in `server/their-word.ts`, the same verbs as for the developer's own words) can't go on a
+    archive (`speaksOfActing` in `server/their-word.ts`: the same verbs as for the developer's own words, and `saysMerging`, which
+    reads a label's words too, so "ship it" and "push to main" mean a merge in both) can't go on a
     card: it is answered on its own, and the refusal has the Assistant say which question it is and in which workspace.
   - **How pull requests ship** (`server/workflow-words.ts`) is worked out from the saved workflows before and after the
     change. Letting agents merge, or reply and close threads, by themselves is said first and in those words, with what
-    is so now. A workflow it names is shown with all it holds, and that is what the press is compared with.
+    is so now. A workflow it names is shown with all it holds, and that is what the press is compared with. The save
+    compares once more (`shown`, `saveWorkflow`) and changes nothing when a workflow was edited in between. A workflow
+    picked for a repository is a change where the rule picks the same one too: a later change of the rule tells them apart.
   - **The press** is recorded and made due in one write. `CardActs.run` then makes every dry run on that option again
     and compares `items`: targets, values, the message, the commit for a repair or a rerun, never ages or counts. One
     that differs holds the ones beside it. Each is `begun` on disk before it runs, and the answer goes to the Assistant
     once it is known what became of all of them ("What this press did: …"). Settings and the list change as the
-    developer's own click does.
+    developer's own click does, and a mark of theirs is recorded as theirs. Reviewers are the ones the card showed, whoever
+    the default is by then, and a rerun is compared by the commit it reruns.
   - **A message** is shown whole where it is pressed: under the picked option in the app, and on a chat line up to 700
     characters. A press that doesn't say it was shown whole (`Shown.whole`: a longer one on a line, an older app)
-    sends nothing and says to open the card; a row's quick button opens it. It goes out as the Assistant's, with "sent on
+    sends nothing and says to open the card; a row's quick button opens it. Words added
+    there still reach the Assistant, which puts the message on a card again if it stands. When the agent can't answer back, the
+    answer says so. It goes out as the Assistant's, with "sent on
     the developer's press", never as words they typed, so it approves nothing with that agent. The same message sent in
-    chat meanwhile closes the card. What a line hides (redaction) isn't shown either (`shown`): when the message there
+    chat meanwhile closes the card; one only queued for another host doesn't, since it can still expire there. What a line hides (redaction) isn't shown either (`shown`): when the message there
     isn't word for word what was meant, no option that does something is pressed on it.
   - **Only a press does it.** Making a card, checking it and looking after a restart all go through `AgentActions.dry`,
     which only ever plans, whatever the arguments say; a tool that would act without a plan is refused before it is
@@ -444,11 +451,12 @@ it answers itself, bigger work goes to a new workspace.
   - **It didn't happen**, or only partly: the answer says which did and which didn't, and a new card holds only the rest,
     planned anew. Only a refusal before it began is "not done". When Follow-up restarts in the middle, or
     the act throws, what can be read again is (`readBack`, `shows`): done only when that shows it, else offered again or
-    said why it can't be done any more. A message, a rerun or a repair may have gone, so the card says that nobody knows,
+    said why it can't be done any more. A new Compass source has no id to look for, so one that holds the same is it
+    (`hasSource`). A message, a rerun or a repair may have gone, so the card says that nobody knows,
     and why, and recommends leaving it.
   - **Two minutes for a press** (`runMs`), everything in it included, and half a minute more for its new card: then the next
     press goes on. A press that is over is given up on before the card says anything. Whatever wakes up later asks right
-    before it sends, starts or saves (`began`), also between two pull requests, and stops there. So "not done" stays
+    before it sends, starts or saves (`began`), also between two pull requests and after a message's delivery is noted, and stops there. So "not done" stays
     true, and one that had begun is "nobody knows". A new card whose dry run doesn't answer in time asks for a new plan.
   - **A note or a picture** with the press: nothing runs, and the Assistant reads it and does it itself. While Paseo is away the press stays due and is tried again.
 - **What it does only on the developer's word** (invariant 1484, `the-assistant-acts-on-their-word`): Follow-up's own tools
@@ -458,7 +466,8 @@ it answers itself, bigger work goes to a new workspace.
     What the Assistant says the developer said is never asked for or read.
     A review GitHub couldn't be read for, or archiving when no workspace is ready, doesn't run and says why; undoing a
     start that still waits only cancels it. Before a label is put on, how that repository merges is read when it isn't
-    known (`LabelQueues.mergeLabels`); when it can't be, or an app merges there by a label nobody is sure of, no label is added.
+    known (`LabelQueues.mergeLabels`): the queue's own label counts, and every label whose name or description says it merges (only a name like "do-not-merge" takes one out).
+    When it can't be read, or an app merges there by a label nobody is sure of, no label is added.
   - *Which messages:* every one of the developer's since the Assistant's last finished answer (`theirMessages`), typed in the
     app, on Slack or on Telegram, also one that came in before that answer's last line. A worker that didn't see the turn begin takes only the chat's newest prompt. Another agent's
     message, a forwarded one, an answer another agent gave and anything quoted are not their words. An option they

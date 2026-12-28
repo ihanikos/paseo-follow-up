@@ -258,5 +258,5 @@ test("public-code-carries-no-host-identifiers: set_pr_workflow deploy saves, cle
   assert.equal(tool.kind, "planned");
   assert.ok(tool.input.safeParse({ repo: "acme/parcel-tracker", deploy: ACME_DEPLOY }).success);
   assert.match(await readFile("server/mcp-source.ts", "utf8"), /set_pr_workflow[^\n]*deploy: \{ type: \[\\"object\\", \\"null\\"\] \}/);
-  assert.match(await readFile("index.server.ts", "utf8"), /prWorkflow\.mutate\(config => applyChange\(config, namesParts\(context\) \? workflowInput\(config, input\) : input, reviewRules\(\)\.logins\)\)/, "the handler applies the same change");
+  assert.match(await readFile("index.server.ts", "utf8"), /prWorkflow\.mutate\(config => saveWorkflow\(config, input, reviewRules\(\)\.logins, namesParts\(context\)\)\)/, "the handler applies the same change");
 });

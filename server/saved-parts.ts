@@ -6,7 +6,8 @@ import type { Obligation, State } from "../shared/model";
 import { landedSettings, mergeLandedSettings, type LandedSettingsFile } from "../shared/landed-closes";
 import { changedValues, type Changed } from "../shared/plan-change";
 import { repoKey } from "../shared/reviewers";
-import type { PrWorkflowConfig, SetPrWorkflowInput } from "../shared/workflows";
+import type { PrWorkflowConfig, PrWorkflowView, SetPrWorkflowInput } from "../shared/workflows";
+import { FULL_TRUST_MODES } from "./trust-bypass";
 
 /**
  * a-change-keeps-what-it-does-not-name (docs/rpcs-and-tools.md#a-change-keeps-what-it-does-not-name): an agent's tool
@@ -14,19 +15,17 @@ import type { PrWorkflowConfig, SetPrWorkflowInput } from "../shared/workflows";
  */
 
 /** A provider, and what is picked from it. */
-type Pick = { provider?: string; model?: string | null; thinking?: string | null; mode?: string | null };
-/** The default of every agent Follow-up starts on Claude, so losing it never allows more. */
-const FREE_MODE = "bypassPermissions";
+type Picked = { provider?: string; model?: string | null; thinking?: string | null; mode?: string | null };
 /**
  * `given` over `saved`. A model, an effort and a mode are one provider's, so another provider starts without them; a mode
- * that held the agent back is never lost that way: the change has to say the new one. An effort is one model's too:
+ * that held the agent back (one with full access never did) is never lost that way: the change has to say the new one. An effort is one model's too:
  * another model may not have it, and Claude then refuses to start, so it starts again unless the change names it.
  */
-function over<T extends Pick>(saved: T, given: T, { provider: now, model: runs }: Pick, what: string): T {
+function over<T extends Picked>(saved: T, given: T, { provider: now, model: runs }: Picked, what: string): T {
   const { thinking: _thinking, ...sameProvider } = saved;
   if (given.provider === undefined || given.provider === now) return { ...given.model === undefined || (given.model ?? null) === (runs ?? null) ? saved : sameProvider, ...given } as T;
   const { model: _model, mode, ...rest } = sameProvider;
-  if (mode && mode !== FREE_MODE && given.mode === undefined) throw new Error(`Name the mode for ${given.provider} too: ${what} is set to "${mode}" now, which goes with ${now ?? "the agent it has"}, and without one it may do more without asking.`);
+  if (mode && !FULL_TRUST_MODES.has(mode) && given.mode === undefined) throw new Error(`Name the mode for ${given.provider} too: ${what} is set to "${mode}" now, which goes with ${now ?? "the agent it has"}, and without one it may do more without asking.`);
   return { ...rest, ...given } as T;
 }
 /**
@@ -50,10 +49,16 @@ export const actionAfter = <T extends AgentOf<DispatchAction>>(prior: AgentOf<Di
 type AgentOf<A extends DispatchAction> = { [K in "agent" | "name"]: A[K] };
 
 /** A repository's deploy check and merge queue after an agent's change. Another kind of queue starts without the old one's labels. */
-export function workflowInput(config: PrWorkflowConfig, input: SetPrWorkflowInput): SetPrWorkflowInput {
+export function workflowInput(config: Pick<PrWorkflowConfig, "repos">, input: SetPrWorkflowInput): SetPrWorkflowInput {
   const { deploy, mergeQueue } = input, saved = input.repo ? config.repos[repoKey(input.repo)] : undefined;
+  const queue = mergeQueue && saved?.mergeQueue?.kind === mergeQueue.kind ? mergeQueueSettingSchema.safeParse({ ...saved.mergeQueue, ...mergeQueue }) : null;
+  if (queue?.error) throw new Error(`With the rest of the merge queue as it is saved, this can't be: ${queue.error.issues.map(i => i.message).join(" ")}`);
   return { ...input, ...(deploy && saved?.deploy ? { deploy: { ...saved.deploy, ...deploy } } : {}),
-    ...(mergeQueue && saved?.mergeQueue?.kind === mergeQueue.kind ? { mergeQueue: mergeQueueSettingSchema.parse({ ...saved.mergeQueue, ...mergeQueue }) } : {}) };
+    ...(queue ? { mergeQueue: queue.data } : {}) };
+}
+/** The dry run refuses what the save would: a new label that is another of the saved ones. */
+export function workflowFits(input: SetPrWorkflowInput, now: Partial<PrWorkflowView>): undefined {
+  workflowInput({ repos: Object.fromEntries((now.repos ?? []).flatMap(r => r.queueSetting ? [[repoKey(r.repo), { mergeQueue: r.queueSetting }]] : [])) }, input);
 }
 /** What a task waits for is saved whole, and a time to run isn't a pull request to wait for: one named without the other, which the task has, is asked for, never dropped. */
 export function halfAWait(c: { workspaceId?: string; obligationId?: string; trigger?: unknown; afterPrs?: unknown }, state: State): string | null {
