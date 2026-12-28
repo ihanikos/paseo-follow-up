@@ -171,3 +171,8 @@ test("a new comment on the description is slow to add, its box is closed and ope
   await open(); await p.type(p.page, "Why here?"); await p.press(p.page, "Add to review"); assert.equal(p.wrote[0]!.op, "add"); await act(async () => { p.field(p.page)!.props.onKeyPress({ nativeEvent: { key: "Escape" } }); });
   await open(); await p.type(p.page, "Why here? Or there?"); await p.answer(); await open(); assert.equal(p.field(p.page)?.props.value, "Why here? Or there?");
 });
+for (const [saved, deleted] of [["box", "page"], ["page", "box"]] as const) test(`a comment on a picture is saved in the ${saved === "box" ? "open picture" : "page"} and deleted in the other before the answer: Undo brings back the words that were saved`, async t => {
+  const p = await pictured(t); if (saved === "page") await p.press(p.page, "Edit comment"); await p.type(p[saved], "Why 40, and not 60?"); await p.press(p[saved], "Save"); await p.press(p[deleted], deleted === "page" ? "Delete comment" : "Delete"); await p.answer();
+  const undo = toasts.toastsNow().flatMap(x => x.actions).find(a => a.label === "Undo"); assert.ok(undo, "the toast offers Undo"); await act(async () => { undo.onPress!(); }); await p.answer();
+  assert.deepEqual(p.wrote.map(w => [w.op, w.body]), [["edit", "Why 40, and not 60?"], ["remove", undefined], ["add", "Why 40, and not 60?"]]); assert.equal(readKept(`pr-review:edit:${p.wrote[2]!.id}`, null), null);
+});

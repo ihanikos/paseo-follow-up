@@ -63,8 +63,8 @@ const useSaves = (act: ReturnType<typeof useReview>["act"], key: string, cm: Rev
   const run = async (a: Omit<ReviewAct, "key">, failed: string) => {
     if (busy) return; setBusy(true);
     try {
-      await act(a); const now = readKept<ReplyDraft | null>(key, null), gone = a.op === "remove", more = !gone && !!now && now.words !== w.kept?.words;
-      w.keep(more ? { ...now, was: a.body! } : null); if (gone) undoable(act, cm!, tr, wordsKey, now); done(more);
+      const { had } = await act(a), now = readKept<ReplyDraft | null>(key, null), gone = a.op === "remove", more = !gone && !!now && now.words !== w.kept?.words;
+      w.keep(more ? { ...now, was: a.body! } : null); if (gone) undoable(act, had ?? cm!, tr, wordsKey, now); done(more);
     } catch (e) { pushToast("error", `${failed}: ${errorText(e)}`); } finally { setBusy(false); }
   };
   return { ...w, busy, run };
@@ -110,12 +110,12 @@ export function useReview(s: Pick<PrSubject, "key" | "repo" | "headSha">, enable
     });
     if (place) writeKept(place, "", "");
     // Saved, but in a review that isn't the one on screen: said, or nobody would look for it there.
-    const v: ReviewView = out.review; if (!show(queryClient, s.key, v) && v.comments.some(c => c.id === a.id)) pushToast("info", tr("prs.lines.onHost", { host: nameOf(v.host!) }));
+    const v: ReviewView = out.review, had = a.op === "remove" ? cache()?.comments.find(c => c.id === a.id) : undefined; if (!show(queryClient, s.key, v) && v.comments.some(c => c.id === a.id)) pushToast("info", tr("prs.lines.onHost", { host: nameOf(v.host!) }));
     // The list's Submit review · N and Approve's refusal follow (invariant 385).
     void queryClient.invalidateQueries({ queryKey: PRS_KEY });
     // A sent review takes its PR out of Needs your review at once, and the sidebar's count with it (invariant 384).
     if (out.sent) { void queryClient.invalidateQueries({ queryKey: ["follow-up", "pr-detail", s.key] }); void queryClient.invalidateQueries({ queryKey: BADGE_KEY }); }
-    return out;
+    return { ...out, /** remove: the comment as it was by then, with a save that was answered since the press. */ had };
   };
   return { on, review: on ? q.data : undefined, failed: q.isError, act };
 }
