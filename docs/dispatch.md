@@ -107,7 +107,8 @@ Each create goes out under one key, with the workspace's and the agent's id pick
 the record (`made`, never sent to the app). Paseo works a key once and answers a second ask with the first one's outcome,
 so a start whose answer was lost is asked for again, with the same words, and never made twice
 (`a-lost-answer-is-not-a-failure`). An earlier ask is looked for by its id first. "Nothing was created." is said only
-when Paseo refused it and has no such workspace.
+when Paseo refused it and has no such workspace. When Paseo stopped in the middle of making one, its receipt can keep that
+answer for good: if Paseo then says there is none, the start asks anew under another key and ids, five times at most.
 
 The workspace's name (invariant 458, `shared/workspace-name.ts`): a dispatch from the developer's words passes those
 words as `firstAgentContext` and no title, so Paseo names it with AI exactly as its own New workspace button does (the

@@ -64,11 +64,20 @@ test("Paseo refuses it: nothing was created, also when its words say timed out; 
   assert.equal((await g.record()).leftBehind, "Nothing was created.");
 });
 
-test("Paseo itself can't tell what became of it: found, or said to be checked, never made again", async t => {
-  const unsure = new Error("workspace_create_request_outcome_unknown: the daemon restarted");
-  const f = await setup(t); f.p.next.workspace = { how: "refused", error: unsure };
-  await f.start(); const r = await f.record();
-  assert.equal(r.state, "failed"); assert.match(r.leftBehind!, /Check Paseo's sidebar/);
+test("Paseo itself can't tell what became of it: found, or asked for anew once it says there is none", async t => {
+  // Seen on Paseo 0.23.0, stopped while a start was out: its receipt keeps this answer, so the same key never works again.
+  for (const kind of ["workspace", "agent"] as const) for (const words of [`${kind}_request_outcome_unknown`, "Agent manager is shutting down"]) {
+    const f = await setup(t); f.p.next[kind] = { how: "refused", error: new Error(words) };
+    await f.start(); let r = await f.record();
+    assert.equal(r.state, "queued", `${kind}, ${words}: ${r.error}`); assert.ok([...f.p.workspaces.values()].every(w => !w.archivedAt));
+    await f.again(); await f.once();
+    // Again and again: it ends, and says so.
+    const g = await setup(t); for (let i = 0; i < 8; i++) { g.p.next[kind] = { how: "refused", error: new Error(words) }; await (i ? g.again() : g.start()); }
+    r = await g.record(); assert.equal(r.state, "failed", `${kind}, ${words}`);
+  }
+  // The key was another start's: never made again.
+  const c = await setup(t); c.p.next.workspace = { how: "refused", error: new Error("workspace_request_key_conflict") };
+  await c.start(); const conflict = await c.record(); assert.equal(conflict.state, "failed"); assert.match(conflict.leftBehind!, /Check Paseo's sidebar/);
   // The agent is there without its first message: it gets it, once.
   const g = await setup(t); g.p.next.agent = { how: "refused", error: new Error("agent_create_request_outcome_unknown: the daemon restarted") };
   const ref = g.p.paseo.agents.ref; g.p.paseo.agents.ref = id => ({ ...ref(id), refresh: async () => ({ agent: { lastUserMessageAt: null } }) });
