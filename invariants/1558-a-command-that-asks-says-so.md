@@ -1,4 +1,4 @@
-1599. **A command that asks says so** (`a-command-that-asks-says-so`). While a Run waits for the developer its card says "It
+1558. **A command that asks says so** (`a-command-that-asks-says-so`). While a Run waits for the developer its card says "It
    asks you something" where it said Running, and the ask's row says it before its own words, so somebody who went
    elsewhere sees why to come back. The worker looks once a second, only while a Run runs (`server/terminal-asks.ts`):
    the programs in front in that terminal, what they sleep in, and, once they went quiet, the terminal's settings and

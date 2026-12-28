@@ -256,7 +256,7 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   goes with Run (`share`). At the end the worker reads the terminal once, keeps that command's lines
   (`shared/terminal-output.ts`) in a private file (`server/terminal-output.ts`) and names it to the agent; a failure's
   message also carries the last 20 lines. Anything that reads as a key or token is left out (`withoutSecrets`).
-- **A command that asks says so** (`a-command-that-asks-says-so`, invariant 1599). While a Run runs, `AskWatch`
+- **A command that asks says so** (`a-command-that-asks-says-so`, invariant 1558). While a Run runs, `AskWatch`
   (`server/terminal-asks.ts`, Linux) looks once a second whether its program waits for the developer; the rule is
   `asksNow` (`shared/terminal-asks.ts`). `running.asks` then says so on the card and the row. A command that doesn't end is
   told to the agent once (`stillMessage`).
