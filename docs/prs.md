@@ -1511,7 +1511,8 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   query may return, not for those it does. Who began and last wrote in each thread, asked inside every PR, was 20 of
   the 22 points a chunk of 20 PRs cost. The PRs' read now takes only each thread's id and whether it is resolved, and the
   authors of the unresolved ones come by thread id (`threadsByIdQuery`, a hundred at a time, 2 points), under the same
-  `pr-page` path. Threads GitHub doesn't give keep their last known authors, else the row keeps whose turn it said
+  `pr-page` path. A PR with more than 50 threads has the rest read by its id, a hundred a point (`wholeThreads`). Threads
+  GitHub doesn't give keep their last known authors, else the row keeps whose turn it said
   (`keepTurn`), and the error line says the list is partly from the last read.
   `tests/pr-page-points.test.ts` prices an hour of reviewing from the queries' own text (`tests/support/graphql-cost.ts`).
 - **After an action, and with few points left** (invariant 1533): the next ask reads the PRs acted on and their stacks
