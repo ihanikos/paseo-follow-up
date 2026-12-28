@@ -50,18 +50,19 @@ export function growLines(p: Picked, lines: readonly PatchLine[], by: 1 | -1): P
 }
 /**
  * Where a comment's lines are in the diff of a later commit, or null when they are gone or it can't be told which they
- * are: the only place with those words, or among several the one whose lines around it are most like they were. A brace
- * alone says nothing about its place.
+ * are: the place whose lines around it are most like they were, one of them with a word in it. The same words alone are
+ * its own only when they are several lines, or on the same number with nothing known around them: one more press costs
+ * less than a comment in another function.
  */
 export function movedLines(l: CodeLine, lines: readonly PatchLine[], head: string): CodeLine | null {
   const near = commentable(lines), on = lines.flatMap((x, i) => x[l.side] !== null && near[i] ? [x] : []), n = l.code.length, was = l.from ?? l.line;
   if (!n) return null;
   const at = on.flatMap((x, i) => { const end = on[i + n - 1]; return end && end[l.side]! - x[l.side]! === n - 1 && l.code.every((t, k) => kept(on[i + k]!) === t) ? [x[l.side]!] : []; });
-  const all = lines.filter(x => x[l.side] !== null), like = (to: number) => {
-    const now = aroundOf(all, l.side, to, to + n - 1); return (l.around ?? []).reduce((sum, was, k) => { const i = was.findIndex((t, j) => now[k]![j] !== t); return sum + (i < 0 ? was.length : i); }, 0);
-  };
-  const best = Math.max(...at.map(like)), of = at.length > 1 ? best ? at.filter(x => like(x) === best) : [] : at;
-  const to = of.length === 1 && (of[0] === was || at.length > 1 || best > 0 || /[\p{L}\p{N}]/u.test(l.code.join(""))) ? of[0]! : null;
+  const all = lines.filter(x => x[l.side] !== null), around = l.around ?? [];
+  /** The lines around that are still there, nearest first. */
+  const same = (to: number) => { const now = aroundOf(all, l.side, to, to + n - 1); return around.flatMap((was, k) => { const i = was.findIndex((t, j) => now[k]![j] !== t); return i < 0 ? was : was.slice(0, i); }); };
+  const best = Math.max(...at.map(x => same(x).length)), of = at.length > 1 ? best ? at.filter(x => same(x).length === best) : [] : at, says = (t: string) => /[\p{L}\p{N}]/u.test(t);
+  const to = of.length === 1 && (same(of[0]!).some(says) || l.code.filter(says).length > 1 || of[0] === was && !around.flat().length) ? of[0]! : null;
   if (to === null) return null;
   const { from: _, ...rest } = l;
   return { ...rest, line: to + n - 1, ...(n > 1 ? { from: to } : {}), ...(l.around ? { around: aroundOf(all, l.side, to, to + n - 1) } : {}), head };

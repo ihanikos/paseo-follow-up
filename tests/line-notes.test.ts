@@ -65,6 +65,17 @@ test("the same words in several places: the lines around tell which is meant, el
   const all = patchLines("@@ -0,0 +1,9 @@\n" + Array.from({ length: 9 }, () => "+x();").join("\n")); assert.equal(movedLines({ ...pickLines("a.ts", all, "new", all.findIndex(l => l.new === 5))!, head: "sha1" }, all, "sha2"), null, "several fit as well");
   const once = movedLines(movedLines({ ...third, head: "sha1" }, now, "sha2")!, was, "sha3")!; assert.equal(once.line, 4, "and again after the next push");
 });
+test("the only place with the same words isn't the comment's own unless a line around it says so too", () => {
+  const was = patchLines("@@ -0,0 +19,3 @@\n+if (!a) {\n+  return null;\n+}"), on = { ...pickLines("a.ts", was, "new", 2)!, head: "sha1" }; assert.equal(on.line, 20);
+  const now = (...l: string[]) => movedLines(on, patchLines(`@@ -0,0 +301,${l.length} @@\n` + l.map(x => `+${x}`).join("\n")), "sha2")?.line ?? null;
+  assert.equal(now("const b = read();", "  return null;", "done();"), null, "another function's");
+  assert.equal(now("if (!b) {", "  return null;", "}"), null, "a brace beside it says nothing");
+  assert.equal(now("if (!a) {", "  return null;", "done();"), 302, "its own, moved");
+  const { around: _, ...bare } = on; assert.equal(movedLines(bare, patchLines("@@ -0,0 +301,1 @@\n+  return null;"), "sha2"), null, "saved without the lines around");
+  const there = (...l: string[]) => patchLines("@@ -0,0 +19,3 @@\n" + l.map(x => `+${x}`).join("\n")), other = there("const b = read();", "  return null;", "done();");
+  assert.equal(movedLines(on, other, "sha2"), null, "the same number, and nothing around it is the same"); assert.equal(movedLines(bare, other, "sha2")!.line, 20, "the same number, nothing known around it");
+  const two = { ...bare, from: 20, line: 21, code: ["  return null;", "}"] }; assert.equal(movedLines(two, patchLines("@@ -0,0 +301,2 @@\n+  return null;\n+}"), "sha2"), null, "a line and a brace are one line");
+});
 test("a suggested change keeps up with the lines its comment is on", () => {
   assert.equal(codeFor("a\nb", ["a", "b"], ["c"]), "c", "nobody edited it: the lines themselves"); assert.equal(codeFor("A\nb", ["a", "b"], ["a", "b", "c"]), "A\nb\nc", "a line more: applying it must not delete that line");
   assert.equal(codeFor("A\nb\nc", ["a", "b", "c"], ["a", "b"]), "A\nb"); assert.equal(codeFor("A\nB", ["a", "b"], ["a"]), "A\nB"); assert.equal(codeFor("", ["a"], ["a", "b"]), "b"); assert.equal(codeFor("A", ["a"], ["x", "y"]), "A");
