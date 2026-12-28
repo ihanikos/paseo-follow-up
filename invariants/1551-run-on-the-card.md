@@ -22,7 +22,8 @@
      Paseo 0.23 ends that one with the answer, and a run is read and its tab closed long after Run was answered.
    - **The worker draws, the card paints** (`server/terminal-screens.ts`, `client/run-terminal.tsx`): Paseo's stream of
      that one terminal goes into Paseo's own terminal code, and only changed rows are pushed (`follow.terminal-feed`).
-     Nothing is read unless a card with a running command is on screen, the terminal code is loaded for the first such
+     Nothing is read unless a card with a running command is on screen, and once more when its command ended, for the last
+     screen: the end never stands under a picture that misses it. The terminal code is loaded for the first such
      card and let go with the last, and nothing it draws is saved or sent to an agent (what the agent gets is invariant 1553). A flood of output is
      skipped, never drawn. That code is `@xterm/headless` up to Paseo 0.22 and libghostty-vt from 0.23
      (`server/terminal-ghostty.ts`), always the copy in Paseo's own install, and it has to draw a small check right
