@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { WriteBehind } from "./write-behind";
 import { checkRecords, readRecords } from "./kept-records";
-import { ABOUT_TO_GO, HeldReviews, LANDING_MS, NotAsked, ON_ITS_WAY, Refused, type Arrived, type Mark } from "./held-reviews";
+import { ABOUT_TO_GO, HeldReviews, LANDING_MS, NotAsked, ON_ITS_WAY, Refused, SETTLED_KEEP, type Arrived, type Mark } from "./held-reviews";
 import type { Timers } from "./delivery";
 import { actorBy, type Actor } from "../shared/actor";
 import { forgeOf, parsePrKey, isGithubRepo, prRef } from "../shared/forge";
@@ -109,6 +109,8 @@ function submittedOf(pr: Node): NonNullable<PrForReview["reviews"]> {
 }
 /** The words of a review as a short hash; GitHub may trim them or change their line ends. */
 const wordsHash = (body: string) => createHash("sha256").update(body.replace(/\r\n?/g, "\n").trim()).digest("hex").slice(0, 32);
+const SENT_ALREADY = "These very words were sent already. Press again to send them once more.";
+const SENT_PART = "Part of this was sent already. Take it out, or press again to send all of it.";
 const ARRIVED = "Your review is on GitHub: it arrived on the first try. What you wrote since is still here.";
 const TOO_MANY = "Your unsent review on GitHub has too many comments to read them all, so it isn't clear which of yours are there. Send or discard that one on GitHub first.";
 /** An edit made from words that aren't there any more: both stay, and the developer picks. */
@@ -382,7 +384,36 @@ export class PrReviews {
   private turns = new Map<string, Promise<unknown>>();
   /** PRs whose review Submit is sending now, and those whose Submit ended without GitHub's answer. */
   private direct = new Set<string>();
-  private tries = new Map<string, { h: HeldReview; had: Set<string>; at: number }>();
+  private tries = new Map<string, { h: HeldReview; had: Set<string>; at: number; /** The words that were saved here then. */ was: string }>();
+
+  /** A review's words as they are remembered once they went on a commit with a verdict, and who was asked about them last. */
+  private wentWith = (key: string, head: string, event: ReviewEvent, summary: string) => `${key} ${head} ${event} ${wordsHash(summary.trim())}`;
+  private asked = new Map<string, string>();
+  /** The last words sent on each PR with each verdict: more may have been typed after them while they went, or a box still has a part of them. */
+  private lastSent = new Map<string, { head: string; text: string }>();
+  /** The verdicts pressed on each PR since its last review went: one that was replaced or undone, or arrived as another one, still has its words in a box. */
+  private pressed = new Map<string, ReviewEvent[]>();
+  private press(key: string, event: ReviewEvent) { this.pressed.set(key, [event, ...(this.pressed.get(key) ?? []).filter(e => e !== event)]); }
+  private async sentWords(key: string, head: string, summary: string, event: ReviewEvent) {
+    this.press(key, event); const events = this.pressed.get(key)!, text = summary.trim(); this.pressed.delete(key); if (!text) return;
+    const ids = events.map(e => { this.lastSent.set(`${key} ${e}`, { head, text }); return this.wentWith(key, head, e, text); });
+    for (const old of [...this.lastSent.keys()].slice(0, -SETTLED_KEEP)) this.lastSent.delete(old);
+    for (const id of ids) this.asked.delete(id);
+    await this.held.forgo(ids);
+  }
+  /** A box may still have words that went: its page was closed before the answer came. The same ones on the same commit with the same verdict go again only when they are pressed again. */
+  private async wentAlready(key: string, head: string, event: ReviewEvent, summary: string, by: string) {
+    const id = this.wentWith(key, head, event, summary), text = summary.trim(), last = this.lastSent.get(`${key} ${event}`);
+    /** Whole words of it, wherever the spaces and line ends are. */
+    const has = (all: string, part: string) => ` ${all.replace(/\s+/g, " ")} `.includes(` ${part.replace(/\s+/g, " ")} `), at = last?.head === head ? last.text : null;
+    const went = !!at && has(at, text) || await this.held.isGone(id);
+    if (!text || this.asked.get(id) === by || !went && !(at && has(text, at))) {
+      // One that waits is replaced now; it is on disk, so this holds over a restart too.
+      const h = await this.held.get(key); if (h?.state === "held") this.press(key, h.event);
+      this.press(key, event); return;
+    }
+    this.asked.set(id, by); throw new Error(went ? SENT_ALREADY : SENT_PART);
+  }
 
   /** Runs one change: the pane's buttons at once, pr_review once confirmed. */
   async act(a: ReviewAct, actor: Actor): Promise<ReviewResult> {
@@ -401,7 +432,7 @@ export class PrReviews {
 
   /**
    * A Submit whose answer never came may have arrived: looked for before anything goes again. There: its words are done
-   * with, and only what was written since is kept. Null: it isn't there, or there was none.
+   * with, and only what was written since is kept, also in a window this one hasn't seen it from. Null: it isn't there, or there was none.
    */
   private async earlier(a: ReviewAct): Promise<ReviewResult | null> {
     const t = this.tries.get(a.key); if (!t) return null;
@@ -411,11 +442,14 @@ export class PrReviews {
     this.tries.delete(a.key);
     if (!there.sent) { if (there.why) throw new Error(there.why); return null; }
     const all = await this.all(), d = all[a.key], said = a.summary ?? d?.summary ?? "";
-    const comments = (d?.comments ?? []).filter(c => !t.had.has(c.id + c.body)), summary = said.trim() === t.h.summary.trim() ? "" : said;
-    const more = comments.length > 0 || !!summary.trim();
-    this.save(more ? { ...all, [a.key]: { summary, head: d?.head ?? "", comments, at: this.now() } } : without(all, a.key));
-    this.d.sent?.(a.key, t.h.event);
-    if (more || a.op === "hold" || (a.event ?? "comment") !== t.h.event) throw new Error(ARRIVED);
+    const comments = (d?.comments ?? []).filter(c => !t.had.has(c.id + c.body)), own = said.trim() === t.h.summary.trim() ? "" : said, saved = d?.summary.trim() ?? "";
+    const theirs = !own.includes(saved) && ![t.h.summary, t.was, ...a.seen ?? [said]].some(x => x.trim() === saved), summary = theirs ? [saved, own].filter(Boolean).join("\n\n") : own;
+    const more = comments.length > 0 || !!own.trim();
+    this.save(more || theirs ? { ...all, [a.key]: { summary, head: d?.head ?? "", comments, at: this.now() } } : without(all, a.key));
+    this.d.sent?.(a.key, t.h.event); this.press(a.key, a.event ?? "comment"); await this.sentWords(a.key, t.h.head, t.h.summary, t.h.event);
+    if (more || (a.event ?? "comment") !== t.h.event) throw new Error(ARRIVED);
+    // The very same verdict from the session: it is this one, so the page is told what it is told of its own.
+    if (a.op === "hold") await this.held.found({ ...t.h, ...(a.hold ? { id: a.hold } : {}), url: there.url, comments: t.had.size });
     return { review: await this.view(a.key), sent: { event: t.h.event, comments: t.had.size, url: there.url } };
   }
 
@@ -436,6 +470,8 @@ export class PrReviews {
       if (was === words) { if (!a.line || c!.added === added.added) return { review: await this.view(a.key) }; const { body: _, ...at } = a; a = { ...at, op: "edit", id }; break; }
       if (was === null) { a = { ...a, id }; break; }
     }
+    // Add pressed in two windows at the same moment: each names it for itself, and it is one comment.
+    if (a.op === "add" && (a.line || a.reply) && d?.comments.some(c => c.by === actorBy(actor) && wordsHash(c.body) === words && (a.line ? c.added === added.added : c.reply === a.reply) && cacheAge(this.now(), c.at) < LANDING_MS)) return { review: await this.view(a.key) };
     // An edit is done only on the words it was made from. Its comment is gone: with these very words, which is as good, or it is said.
     if (a.op === "edit" && a.body?.trim()) {
       const c = had(a.id ?? ""), was = c ? wordsHash(c.body) : await this.held.goneWords(a.key, a.id ?? "");
@@ -503,12 +539,13 @@ export class PrReviews {
       case "summary": put({ ...draft, summary: (a.summary ?? "").slice(0, REPLY_MAX), head: draft.head || a.head || "" }); break;
       case "discard": put({ ...draft, summary: "", comments: [], ...off(draft.comments), ...other(draft.adding?.id) }); await this.held.clear(a.key); break;
       case "submit": {
+        await this.wentAlready(a.key, a.head || draft.head, a.event ?? "comment", a.summary ?? draft.summary, actorBy(actor));
         // One that waits is replaced by this one, and one that came back is over.
         if ((await this.held.get(a.key))?.state === "held") await this.held.undo(a.key); else await this.held.clear(a.key);
         const h: HeldReview = { id: "", key: a.key, state: "sending", event: a.event ?? "comment", head: a.head || draft.head, summary: a.summary ?? draft.summary, at: this.now(), sendAt: 0, by: actorBy(actor) };
         const had = new Set(draft.comments.map(c => c.id + c.body));
         try { return await this.submit(a, draft, undefined, async mark => { Object.assign(h, mark); }); }
-        catch (e) { if (h.before !== undefined && !(e instanceof Refused)) this.tries.set(a.key, { h, had, at: e instanceof Unanswered ? this.now() : 0 }); throw e; }
+        catch (e) { if (h.before !== undefined && !(e instanceof Refused)) this.tries.set(a.key, { h, had, was: draft.summary, at: e instanceof Unanswered ? this.now() : 0 }); throw e; }
       }
       case "hold": {
         const event = a.event ?? "comment"; const summary = (a.summary ?? draft.summary).slice(0, REPLY_MAX);
@@ -516,6 +553,7 @@ export class PrReviews {
         const why = reviewRefusal({ key: a.key, event, mine: undefined, open: true, pinned: a.head!, head: a.head!, comments: draft.comments.length, onGithub: this.d.kept?.(a.key)?.pending?.comments ?? 0, summary }) ?? oldCode(onBase(draft.comments, this.d.kept?.(a.key)?.base), a.head!)
           ?? (a.listed && draft.comments.some(c => !a.listed!.includes(c.id)) ? "A comment was added to this review since you looked. Read it, then send." : null);
         if (why) throw new Error(why);
+        await this.wentAlready(a.key, a.head!, event, summary, actorBy(actor));
         // Undone while the above was looked up: whatever was written since stays as it is.
         if (a.hold && this.held.isTaken(a.hold)) break;
         // The words are the PR's unsent review until GitHub has them, so Undo and a failure have nothing to put back.
@@ -536,7 +574,7 @@ export class PrReviews {
     if (there.sent) await this.gone(h);
     return there;
   }
-  private async gone(h: HeldReview) { this.save(without(await this.all(), h.key)); this.d.sent?.(h.key, h.event); }
+  private async gone(h: HeldReview) { this.save(without(await this.all(), h.key)); this.d.sent?.(h.key, h.event); await this.sentWords(h.key, h.head, h.summary, h.event); }
   /** `held`: a held review's. Its `writing` runs right before the first write, which waits for it. */
   private async submit(a: ReviewAct, draft: ReviewDraft, held?: { h: HeldReview; writing: (mark: Mark) => Promise<void> }, writing = held?.writing): Promise<ReviewResult> {
     const at = parsePrKey(a.key)!.repo;
@@ -595,7 +633,7 @@ export class PrReviews {
       this.save(without(await this.all(), a.key)); this.labRead.delete(a.key);
       // What GitLab took: an approval that didn't go leaves the sent comments a Comment, and the warning says why.
       const took: ReviewEvent = out.warning && event === "approve" ? "comment" : event;
-      this.d.sent?.(a.key, took);
+      this.d.sent?.(a.key, took); await this.sentWords(a.key, pinned || pr.head, summary, took);
       return { review: await this.view(a.key), sent: { event: took, comments: out.published, url: out.url, ...(out.warning ? { warning: out.warning } : {}) } };
     }
     // Invariant 1122: with changed files, every comment is its own resolvable thread; without, those on the description are quotes in the body.
@@ -648,7 +686,7 @@ export class PrReviews {
       if (!review) throw no(reply, `GitHub didn't take the review: ${reply?.errors?.[0]?.message ?? "no answer"}`);
     }
     this.save(without(await this.all(), a.key));
-    this.d.sent?.(a.key, event);
+    this.d.sent?.(a.key, event); await this.sentWords(a.key, pinned || pr.head, summary, event);
     return { review: await this.view(a.key), sent: { event, comments: draft.comments.length + theirs, url: typeof review.url === "string" ? review.url : null } };
   }
   /** Marks one comment as already on a pending review (its thread was added). */

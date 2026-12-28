@@ -30,9 +30,10 @@ async function page(t: TestContext, head: string, now: string[], was = ["functio
 }
 
 test("words put away go along with their code after a push, and the number they were on is empty", async t => {
-  forgetKept(); put(on(2, "return 40;"), "Why 40?"); await page(t, "sha2", ["import x;", "const y = 1;", "function cap() {", "return 40;", "done();"]);
-  assert.equal(words(on(4, "return 40;", "sha2")), "Why 40?"); assert.equal(words(on(2, "const y = 1;", "sha2")), undefined, "another line's");
+  forgetKept(); put(on(2, "return 40;"), "Why 40?"); const p = await page(t, "sha2", ["import x;", "const y = 1;", "function cap() {", "return 40;", "done();"]);
   assert.equal(box(), undefined, "nothing opens by itself"); assert.equal(keptKeys(`pr-review:${KEY}:line:`).length, 1);
+  await p.open(2, "const y = 1;", "sha2"); assert.equal(words(box()!), undefined, "another line's"); await p.close();
+  await p.open(4, "return 40;", "sha2"); assert.equal(words(box()!), "Why 40?");
 });
 test("words put away whose code is gone are never on what is at that number now, and a verdict goes to them first", async t => {
   forgetKept(); put(on(2, "return 40;"), "Why 40?"); const p = await page(t, "sha2", ["function cap() {", "return limit;", "done();"]);
@@ -42,7 +43,8 @@ test("words put away whose code is gone are never on what is at that number now,
   await p.close(); assert.equal(words(on(2, "return 40;")), "Why 40?", "and they are kept");
 });
 test("two texts that come to the same line are never put together", async t => {
-  forgetKept(); put(on(3, "return 40;"), "Older."); put(on(2, "return 40;", "sha2"), "Newer."); const p = await page(t, "sha2", ["function cap() {", "return 40;", "done();"], ["import x;", "function cap() {", "return 40;", "done();"]);
+  forgetKept(); put(on(4, "return 40;"), "Older."); put(on(3, "return 40;", "sha2"), "Newer."); const p = await page(t, "sha2", ["// Limits.", "function cap() {", "return 40;", "done();"], ["// Limits.", "import x;", "function cap() {", "return 40;", "done();"]);
   const texts = () => keptKeys(`pr-review:${KEY}:line:`).map(k => (readKept(k, null) as any).words).sort(); assert.deepEqual(texts(), ["Newer.", "Older."]);
-  await p.open(2, "return 40;", "sha2"); assert.equal(words(box()!), "Newer."); await p.close();
+  await p.open(3, "return 40;", "sha2"); assert.equal(words(box()!), "Newer.", "the one written on this commit first"); await p.close();
+  put(on(3, "return 40;", "sha2"), ""); await p.open(3, "return 40;", "sha2"); assert.equal(words(box()!), "Older.", "then the other"); await p.close();
 });

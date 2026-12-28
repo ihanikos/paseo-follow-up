@@ -102,6 +102,14 @@ test("GitHub's answer to adding one is lost, the worker starts anew, and the rev
     assert.notEqual(await s.submit("comment", HEAD), "ok", "nothing is left to send"); assert.deepEqual(s.g.sent.map(x => x.comments.map(c => c.body)), [[...adds]]);
   }
 });
+test("Add pressed in two windows at the same moment is one comment, on a line and in a thread; a while later, elsewhere or by an agent it is another", async t => {
+  const s = await start(t), line = { path: "src/limiter.ts", side: "new" as const, line: 12, code: ["const cap = 40;"] }, on = (id: string, more: object = {}) => s.act({ op: "add", id, line, head: HEAD, body: "Why 40?", ...more } as never);
+  await Promise.all([on("w1"), on("w2")]); assert.equal((await s.all()).length, 1);
+  await Promise.all(["r1", "r2"].map(id => s.act({ op: "add", id, reply: "PRRT_kw1", body: "Yes." }))); assert.equal((await s.all()).length, 2);
+  await on("w3", { line: { ...line, line: 14 } }); await on("w4", { body: "Why 40, though?" }); await s.act({ op: "add", id: "r3", reply: "PRRT_kw2", body: "Yes." }); assert.equal((await s.all()).length, 5);
+  await s.w.r.act({ key: KEY, op: "add", line, head: HEAD, body: "Why 40?" }, agentActor("a-2", "Agent")); assert.equal((await s.all()).length, 6);
+  s.clock.ms += LANDING_MS; await on("w5"); assert.equal((await s.all()).length, 7, "wanted twice, it is there twice");
+});
 test("the developer wrote the same words on the same line on github.com: theirs is never taken for ours", async t => {
   const s = await start(t); s.g.pending = { id: "PRR_hub", comments: [{ id: "PRRC_hub", body: "One.", path: "src/limiter.ts", line: 12 }] }; await s.code(12, "One.");
   s.g.on = op => op === "addPullRequestReviewThread" ? "fail" : undefined; await s.submit(); s.g.on = () => undefined; await s.act({ op: "remove", id: await s.id("One.") });
@@ -239,7 +247,7 @@ test("written after a Submit that had arrived: kept, said, and only that goes wi
 });
 test("a verdict given here after a Submit that had arrived doesn't send it again", async t => {
   const s = await start(t); await s.code(12, "One."); s.g.on = op => op === "submitPullRequestReview" ? "lost" : undefined; await s.submit(); s.g.on = () => undefined;
-  assert.match(await s.no({ op: "hold", event: "comment", head: HEAD }), /arrived on the first try/); assert.deepEqual(await s.all(), []); assert.equal(s.g.sent.length, 1);
+  assert.equal((await s.act({ op: "hold", event: "comment", head: HEAD })).review.held?.state, "sent"); assert.deepEqual(await s.all(), []); assert.equal(s.g.sent.length, 1);
 });
 test("a verdict names the comments it was shown with: one added elsewhere since stops it", async t => {
   const s = await start(t); await s.code(12, "One."); const listed = [await s.id("One.")]; await s.code(13, "From another window.");
