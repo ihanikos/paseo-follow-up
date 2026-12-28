@@ -38,9 +38,11 @@ import { tempDir } from "./support/store-temp-dir";
  * 2026-12-28, for commenting on a line of code (invariant 1465.6), landing in one train with it: main cfa703ec with the threads on
  * their lines, their keys, the writing, words kept on disk (2,576 gzip, estimated at 1,000) and a tidying (-267) 2,671,956 / 858,281,
  * gzip set to 858,500, raw by the same factor; the same day, only for what the review of that train found (words typed while a save
- * runs, comments on deleted lines when the pull request's base changes) 2,673,113 / 858,687, gzip set to 858,800, raw by the same factor.
+ * runs, comments on deleted lines when the pull request's base changes) 2,673,113 / 858,687, gzip set to 858,800, raw by the same factor;
+ * the same day, for a review session's stack line and stacks that stay in one place, on top of its author pictures 2,673,698 / 858,929,
+ * gzip set to 859,000, raw by the same factor.
  */
-export const CLIENT_BUDGET = { raw: 2_687_200, gzip: 858_800 };
+export const CLIENT_BUDGET = { raw: 2_687_900, gzip: 859_000 };
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const shipped: string = await buildClientEntry();
