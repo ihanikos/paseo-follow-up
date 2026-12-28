@@ -1153,7 +1153,16 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   what it is about and why it sits there ("**On the PR description, not on this file.** GitHub has no resolvable
   general comments, so it sits on the first changed file."), then the quote under **From the description:**, the words,
   and a hidden marker (`<!-- follow-up:description v1 -->`, `threadBody`; an image thread keeps the image and its box
-  marker). The writes, from one read of the PR (its id, state, head, first 100 changed files and the developer's pending
+  marker). A box on a PNG shows drawn in, in red: right before the first write `server/box-picture.ts` draws it into the
+  description's PNG (`drawBoxOnPng`) and uploads that to the PR's repository as GitHub's own CLI does (no documented
+  route: `POST uploads.github.com/user-attachments/assets`), at most 8 seconds for the whole review; its alt says
+  where the box is, for whoever reads the text, and the words follow it directly. An image anyone can open is drawn on,
+  read without the reviewer's access. In a private repository so is an attachment whose uploader first put it into this
+  description (`uploaderPutItIn`): the account id in the address GitHub signs for it is the uploader's, and the
+  description's versions (`userContentEdits`, at most 50) say who put it in. Any other goes in words, and so does any
+  doubt: GitHub signs an attachment of any private repository the reviewer can read, whichever repository's PR names it,
+  and doesn't say which it belongs to, so a copy could show it to people who can't read that repository. Without the picture the
+  comment has the original image and the box in words (`a-box-goes-in-the-picture`). The writes, from one read of the PR (its id, state, head, first 100 changed files and the developer's pending
   review): a pending review (`addPullRequestReview` with no verdict, `commit_id` pinned to the head the developer saw),
   or the pending review the developer started on github.com (GitHub keeps one per person per PR, so its comments go
   along); one thread per comment; then `submitPullRequestReview` with the summary (and the pending review's own words
@@ -1273,7 +1282,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   | Step | glab |
   | --- | --- |
   | Each comment, in description order | `glab api --method POST …/merge_requests/<iid>/draft_notes --input <json>` with `note` only (no position); the JSON body keeps glab from reading `:branch` or `@file` in the words |
-  | A box on a GitLab upload | read the image (`GET projects/<id>/uploads/<secret>/<file>`, image bytes only, at most 5 MB). A PNG up to 4K (3840 × 2160 pixels): draw the box into its pixels (`drawBoxOnPng`, `server/png-box.ts`, Node's zlib only, async), `POST projects/<id>/uploads --form file=@<name>-box.png`, and the note embeds the new upload, then "**In the box drawn above (area):**", the words and the marker (`gitlabNote`). Any other type, or a PNG past 4K: no upload; the note embeds the original, then "**In the image above (area):**", the words and the marker |
+  | A box on a GitLab upload | read the image (`GET projects/<id>/uploads/<secret>/<file>`, image bytes only, at most 5 MB). A PNG up to 4K (3840 × 2160 pixels): draw the box into its pixels (`drawBoxOnPng`, `server/png-box.ts`, Node's zlib only, async, the same red line as on GitHub), `POST projects/<id>/uploads --form file=@<name>-box.png`, and the note embeds the new upload with the area in its alt ("Orders (red box: top right, …)"), then the words and the marker (`gitlabNote`). Any other type, or a PNG past 4K: no upload; the note embeds the original, then "**In the image above (area):**", the words and the marker |
   | Publish | `POST …/draft_notes/bulk_publish` with `note` (the summary), `reviewer_state` (`reviewed` for Comment, `requested_changes`; none for Approve) and, on GitLab 19.7 and later, `ids` with only ours |
   | Approve | then `POST …/approve -f sha=<head>`, unless the developer already approved |
 
