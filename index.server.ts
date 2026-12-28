@@ -56,7 +56,7 @@ import type { PluginServerContext, PluginHandlerContext, PluginHookContext, Plug
 import type { PluginRpcContract, PluginSubscriptionContract } from "@getpaseo/plugin";
 import { FEED_PACE_MS, HomeFeed, ValueFeed, WorkspacesFeed } from "./server/feeds";
 import { subscription, type Cleanup } from "./server/subscription";
-import { ContextRequests, contextRecipient, noteRecipient, questionRecipient } from "./server/context-requests";
+import { ASKED_ARCHIVED, ContextRequests, contextRecipient, noteRecipient, questionRecipient } from "./server/context-requests";
 import { agentQuestionPrompt, noteQuestionNext, questionHistory, questionsByWorkspace, questionTask } from "./shared/your-questions";
 import { agentContextPrompt, contextFor, deckCards, needsSource, sentOnCard, type ContextVia } from "./shared/catch-up";
 import { buildHome, followUpLog, lastWorkdayEnd, raisedLeads, type Workstream } from "./shared/home";
@@ -192,7 +192,7 @@ import { compactionOnly, fileSources } from "./server/inbox-classifier";
 import { daemonReopenGap, onBeforeSend, onDaemonConnect, onDaemonReconnect, openConnection, REOPEN_GAP_MS, sharedConnect, type OpeningAgent } from "./server/daemon";
 import { MissedOpens } from "./server/missed-opens";
 import { MessageQueue, undeliveredEntry } from "./server/message-queue";
-import { leftAt, queueView } from "./shared/queue";
+import { GONE_REASON, leftAt, queueView } from "./shared/queue";
 import { copyFile, readFile, rename, stat } from "node:fs/promises";
 import { HistoryCache } from "./server/history-cache";
 import { Governor } from "./server/governor";
@@ -212,7 +212,7 @@ import { gitlabHosts, glabSetupStatus } from "./server/gitlab-hosts";
 import { batchArchive, pruneUnsent } from "./server/batch-archive";
 import { statusCheck } from "./server/status-check";
 import { NO_USAGE, type Usage } from "./shared/usage";
-import { isLoaded, activeWindowMs, DEFAULT_ACTIVE_WINDOW_DAYS, markInUse, ownTurn, OWN_USE_CALLS, sentTurn, USE_MARK_MS } from "./server/agent-load";
+import { conversationGone, isLoaded, activeWindowMs, DEFAULT_ACTIVE_WINDOW_DAYS, markInUse, ownTurn, OWN_USE_CALLS, sentTurn, USE_MARK_MS } from "./server/agent-load";
 import { DEFAULT_MAX_AUTO_SENDS } from "./shared/send-decision";
 import { ACTIVE_SCOPE_MIGRATION, PRUNE_MIGRATION, turnAutoSendOn, autoSendsByDefault, FOLLOW_EVERY_MIGRATION, followsByDefault, followsEvery, migrateFollowEvery, optedOut } from "./shared/settings";
 import { Overseer, OVERSEER_TOOLS, type OverseerPaseo, type OverseerTool, providerModel } from "./server/overseer";
@@ -576,6 +576,7 @@ export default function contribute(host: PluginServerContext) {
   /** The Assistant's card that came back (server/held-plans.ts): to the chat its last message is in. */
   let relayAgain: ((agentId: string, workspaceId: string, questions: readonly Question[]) => Promise<void>) | null = null;
   // The Assistant's side reads first: what a line still owed from before an update is in the file the line's own side settles.
+  contextRequests.look = (agentId, o) => inboxDirectory.lookBack!(agentId, o);
   contextRequests.onChange = () => { feeds.home(); void answersChanged().catch(error => console.warn(`[follow-up] an answer for the Assistant waits: ${String((error as Error)?.message ?? error).slice(0, 200)}`)).then(() => relayChanged?.()).catch(error => telegramLog(`telegram: an answer couldn't go back: ${String((error as Error)?.message ?? error).slice(0, 200)}`)); };
   // an-ack-never-waits-on-the-disk (server/write-behind.ts): these files save behind the reply; one still failing after
   // SURFACE_AFTER attempts shows as the worker's error line until it lands.
@@ -885,7 +886,14 @@ export default function contribute(host: PluginServerContext) {
   const answersChanged = async () => {
     const requests = await contextRequests.list();
     if (stopped || !requests.some(r => r.via === "assistant")) return;
-    await (await (answersMade ??= import("./server/answers-back").then(({ AnswersBack }) => answersKept = new AnswersBack({ directory, tell: (text, key, id) => tellAssistant(text, key, () => telegramAskedIn(id)), name: workspaceName, log: line => console.warn(`[follow-up] ${line}`) })))).changed(requests);
+    await (await (answersMade ??= import("./server/answers-back").then(({ AnswersBack }) => answersKept = new AnswersBack({ directory, tell: (text, key, id) => tellAssistant(text, key, () => telegramAskedIn(id)), name: workspaceName, working: id => turnsSeen.open(id) || gateway.directory.cached(id)?.status === "running", log: line => console.warn(`[follow-up] ${line}`) })))).changed(requests);
+  };
+  /** Paseo's agent list was read: a question whose agent is gone from it closes (server/context-requests.ts closeGone). */
+  const closeGoneAsks = async () => {
+    await ready; const rows = gateway.directory.snapshot();
+    if (stopped || loadError || !rows || !(await contextRequests.owing()).size) return;
+    await answersChanged().catch(() => undefined); // what is open is known before it closes
+    await contextRequests.closeGone(rows.agents, id => withDaemon(client => gateway.directory.live(client, id)));
   };
   let ranker: Ranker | null = null;
   let linearQueue: LinearQueue | null = null;
@@ -1470,7 +1478,7 @@ export default function contribute(host: PluginServerContext) {
       await contextRequests.reconcile(r => {
         const item = queue.get(`message:${r.askedOf}:${r.id}`);
         return { sent: item?.state === "sent" ? leftAt(item) : null, failed: item?.state === "cancelled" || item?.state === "failed" && item.gone ? item.reason ?? "The ask couldn't reach the agent." : null,
-          idle: rows ? status.get(r.askedOf!) !== "running" : false };
+          idle: rows ? status.get(r.askedOf!) !== "running" && !turnsSeen.open(r.askedOf!) : false };
       });
     })().catch(error => console.warn(`[follow-up] couldn't re-check open context asks: ${error instanceof Error ? error.message : String(error)}`));
   })().catch(() => { loadError = "Follow-up could not start. Check its saved state and worker lock."; });
@@ -5169,7 +5177,7 @@ export default function contribute(host: PluginServerContext) {
     }),
   });
   for (const name of ["workspaces", "inbox", "home"] as const) { const push = feeds[name]; feeds[name] = () => { push(); workspaceStates.changed(); }; }
-  gateway.directory.onWorkspacesRead = (rows, startedAt) => { void workspaceStates.reconcile(rows, startedAt); };
+  gateway.directory.onWorkspacesRead = (rows, startedAt) => { void workspaceStates.reconcile(rows, startedAt); void closeGoneAsks(); };
   { const rows = gateway.directory.snapshot(); if (rows) void workspaceStates.reconcile(rows.workspaces, 0); }
   alerts.onHomeChanged = feeds.home;
   // Secret requests start once the store is ready: the guard's lease, the first sweep, the rows, then every 10 minutes.
@@ -5570,6 +5578,10 @@ export default function contribute(host: PluginServerContext) {
     server.on("agent.permission_resolved", async event => gateway.directory.permissionResolved(event.agent.id, event.requestId)),
     server.on("agent.archived", async event => gateway.directory.agentArchived(event.agent.id, event.archivedAt)),
     server.on("agent.closed", async event => gateway.directory.agentClosed(event.agent.id)),
+    // a-turn-answers-only-what-it-had: an agent that is gone can't answer. Paseo closes a deleted one and says no more,
+    // so while it owes an answer the list is read again.
+    server.on("agent.archived", async event => { await ready; if (!stopped && !loadError) await contextRequests.gone(event.agent.id, ASKED_ARCHIVED).catch(() => undefined); }),
+    server.on("agent.closed", async event => { await ready; if (!stopped && !loadError && (await contextRequests.owing()).has(event.agent.id)) gateway.directory.markDirty(); }),
     () => promptOffers.stop(),
     server.on("agent.closed", async event => promptOffers.forget(event.agent.id)),
     server.on("agent.archived", async event => { promptOffers.forget(event.agent.id, true); turnsSeen.forget(event.agent.id); endedTurnStart.delete(event.agent.id); }),
@@ -5676,16 +5688,19 @@ export default function contribute(host: PluginServerContext) {
           // Last, so everything above is as it was when the turn ended. The read is the one the handlers below share.
           compacted: event.outcome.kind === "completed" && await inboxDirectory.turnItems!(event.agent.id, event.turnId ?? null).then(compactionOnly, () => false) }))(owedKept);
       const turnRead = () => inboxDirectory.turnItems!(event.agent.id, event.turnId ?? null);
+      const thisEnd = { turnId: event.turnId ?? null, finished: event.outcome.kind === "completed", at: endedAt };
+      if (event.outcome.kind === "failed" && conversationGone(event.outcome.error)) await contextRequests.gone(event.agent.id, GONE_REASON).catch(() => undefined);
+      void answersKept?.turnEnded(event.agent.id, event.outcome.kind === "completed" ? "finished" : event.outcome.kind === "failed" ? "failed" : "stopped", endedAt).catch(() => undefined);
       const interruption = event.outcome.kind === "canceled" || event.outcome.kind === "failed" ? { turnId: event.turnId, at: new Date().toISOString(), kind: event.outcome.kind } : null;
       const assigned = (await store.snapshot()).workspaces.find(w => w.enable_tracking && w.batches.some(b => b.recipientAgentId === event.agent.id && b.tasks.every(t => t.kind === "inventory") && ["sending", "sent", "uncertain"].includes(b.state)));
       if (assigned) {
         const guarded = interruption && await sessionGuardOwnsInterruption(event.agent.id, interruption).catch(() => false);
         if (["canceled", "failed"].includes(event.outcome.kind) && !guarded) await store.mutateWorkspace(assigned.id, w => { const b = w.batches.find(b => b.recipientAgentId === event.agent.id && ["sending", "sent", "uncertain"].includes(b.state)); if (b) { b.state = "blocked"; b.result = b.acknowledgmentError ? `Recovery acknowledgment was refused: ${b.acknowledgmentError.error}` : "Recovery stopped or failed. Check its agent before retrying."; } });
-        void engine.nudge(assigned.id); await contextRequests.turnEnded(event.agent.id, turnRead, startedAt).catch(() => undefined); return;
+        void engine.nudge(assigned.id); await contextRequests.turnEnded(event.agent.id, turnRead, thisEnd).catch(() => undefined); return;
       }
       // a-repair-goes-to-the-prs-agent: what a task's agent opened, from this turn's one read (a helper is in no workspace of ours).
       await noteOpened(store, event.agent.id, turnRead).catch(() => undefined);
-      if (!agentTrackedWorkspace(await store.snapshot(), event.agent.id)) { await contextRequests.turnEnded(event.agent.id, turnRead, startedAt).catch(() => undefined); return; }
+      if (!agentTrackedWorkspace(await store.snapshot(), event.agent.id)) { await contextRequests.turnEnded(event.agent.id, turnRead, thisEnd).catch(() => undefined); return; }
       // Since Paseo 0.13 the lifecycle payload deliberately contains no history.
       // Read the ended turn through the plugin-owned API, outside the state lock: one read from the agent's cursor,
       // shared with the inbox's handler and with discovery, which the read is kept for (a-turn-s-timeline-is-read-once).
@@ -5711,8 +5726,8 @@ export default function contribute(host: PluginServerContext) {
       // A provider without the hook: the Stop hook's checks, from this same read (an-agent-on-any-provider-gets-follow-up).
       await turnEnd.turnEnded(event.agent, event.outcome, event.turnId ?? null, items).catch(() => undefined);
       // Your questions' turn-end capture, from this same read (any provider): an ask this turn answered without
-      // context_reply takes the agent's last message after it as its answer (null items: "answered in its chat").
-      await contextRequests.turnEnded(event.agent.id, items, startedAt).catch(() => undefined);
+      // context_reply takes the agent's last message after it as its answer; a turn that didn't have it, or can't be read, leaves it open.
+      await contextRequests.turnEnded(event.agent.id, items, thisEnd).catch(() => undefined);
     }),
     server.on("workspace.archived", async event => { await ready; if (!loadError && !stopped) void tidySecrets(event.workspace.id); if (!loadError && !stopped) await store.mutate(state => { const w = state.workspaces.find(w => w.id === event.workspace.id); if (w) w.archived = true; }); }),
   ];

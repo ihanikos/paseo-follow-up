@@ -1,6 +1,6 @@
 1350. **An agent's answer comes back to the Assistant** (`answers-come-back-to-the-assistant`). What the Assistant asked
    an agent for the developer (a request with `via: "assistant"`) never goes to Slack or Telegram by itself. Its
-   answer, a failed ask, and ten minutes without an answer each reach the live Assistant once, as a notice with the
+   answer, a failed ask, and ten minutes without an answer (which says so when the agent's turn was stopped or failed) each reach the live Assistant once, as a notice with the
    developer's question, the workspace and agent, and where they asked, Slack's thread included; the Assistant tells
    them there, in its own words. The same for a question from its chat in Paseo (Your questions keeps its row). What it
    asks an agent next from that turn keeps the same place, and a message from another line steered into the turn doesn't
