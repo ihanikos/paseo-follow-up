@@ -62,7 +62,7 @@ import { useViewChoice } from "./view-choice";
 import { PrSites } from "./pr-sites";
 import { GroupToggle, RailMark, StackCaption, StackPlace } from "./prs-stacks";
 import { GROUP_STACK, connectStacks, railLinks, stackCounts, stackElsewhere } from "../shared/pr-stacks";
-import { ANCHOR_GAP, ANCHOR_H, AnchorLine, Disc, Facts, PrHeadline, Threads, listed, GLYPH_ICON, MONO, PrDetailBody, PaneRerun, scrollToView, SmallButton, toneInk, warnInk, useDescription, type FactsCtx, type Anchor, type DetailAnchors, type Measured } from "./pr-detail";
+import { ANCHOR_GAP, ANCHOR_H, AnchorLine, Disc, Facts, PrHeadline, Threads, openInCode, GLYPH_ICON, MONO, PrDetailBody, PaneRerun, scrollToView, SmallButton, toneInk, warnInk, useDescription, type FactsCtx, type Anchor, type DetailAnchors, type Measured } from "./pr-detail";
 import { subjectOfInbox, type PrSubject } from "../shared/pr-subject";
 import { fallbackShown, FALLBACK_MS, keyCopyLinks, PR_FROM_LINK, prLinkOf, type PrLinkTarget } from "../shared/pr-link";
 import { canGoBack, goBack, issues } from "./pr-link";
@@ -82,7 +82,7 @@ import {
   rowLabel, CUSTOM_MAX, SORTS, statusGlyphs, type Action, type BatchKind, type Column, type Glyph, type Inbox, type InboxPr,
   type Outcome, type PageNoun, type PrDetail, type PrInboxView, type PrSections, type Row, type Section, type SectionPref, type Tone,
   offerOf, refuseWhy, stackLabel,
-  compactRef, conversation, rowSubLine, wideLayout, shareRoom, previews, facesWidth, namedReviewers, peopleFirst, COLUMNS, changesWidth, reviewerName, linkedRow,
+  compactRef, rowSubLine, wideLayout, shareRoom, previews, facesWidth, namedReviewers, peopleFirst, COLUMNS, changesWidth, reviewerName, linkedRow,
 } from "../shared/pr-inbox";
 import { STABLE_GUTTER } from "./scroll-gutter";
 import { ReviewSessionScreen } from "./review-session";
@@ -1652,8 +1652,7 @@ function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, back,
   const asked = useAsked(row.key), read_ = description.detail;
   useEffect(() => {
     if (asked?.id !== FIRST_OPEN || !read_) return; askDone();
-    const talk = listed(read_, !!session), { open } = conversation(talk), code = !open.length && conversation(read_.threads.filter(t => !talk.includes(t))).open[0];
-    if (code) askLine(row.key, code.id); else jump("conversation");
+    const code = openInCode(read_, !!session); if (code) askLine(row.key, code); else jump("conversation");
   }, [asked, read_]); // eslint-disable-line react-hooks/exhaustive-deps
   // A landed comment on a phone (no DOM): its block scrolls under the held line, a little lower than a section jump.
   const reveal = (v: View) => { if (scroll.current) scrollToView(scroll.current, v as never, scrollY.current, anchorH.current + ANCHOR_GAP + 16); };

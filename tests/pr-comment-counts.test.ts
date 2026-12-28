@@ -7,7 +7,7 @@ import { testQueryClient } from "./support/query-client";
 import { act, colors, create, createElement } from "./support/render";
 import { host, native, open } from "./support/session-screen";
 import { NOW, pr } from "./support/inbox-pr";
-const { PrDetailBody } = await import("../client/pr-detail");
+const { openInCode, PrDetailBody } = await import("../client/pr-detail");
 const { PRS_KEY } = await import("../client/prs-entry");
 
 const asks = { requested: "you" as const, reviewers: [{ login: "kai-dev", state: "waiting" as const }], author: { login: "rin-q", name: "Rin Quill" }, updatedAt: NOW - 1e6 };
@@ -37,4 +37,13 @@ test("a Resolve moves the list's count at once, and back when GitHub refuses", a
   const press = r.root.findAll(n => n.type === "Pressable" && n.props.accessibilityLabel === "Resolve")[0]; assert.ok(press, "a Resolve");
   await act(async () => { press.props.onPress({}); }); assert.deepEqual(counts(), ["2/2", "0/1"], "before GitHub answers");
   await act(async () => { answer(new Error("No.")); }); assert.deepEqual(counts(), ["1/2", "0/1"]);
+});
+
+test("the count's press goes to the first comment that isn't resolved: in Conversation when one is open there, else on its line", () => {
+  const thread = (id: string, path: string, resolved = false, body = "One thing.") => ({ id, path, line: 3, resolved, outdated: false, comments: [{ id: `${id}c`, author: "rin-q", body, at: NOW, url: "" }] });
+  const to = (inCode: boolean, ...threads: ReturnType<typeof thread>[]) => openInCode({ files: [{ path: "src/a.ts" }], threads } as never, inCode);
+  assert.equal(to(true, thread("T1", "src/a.ts", true), thread("T2", "src/a.ts"), thread("T3", "src/a.ts")), "T2", "a session has them on their lines");
+  assert.equal(to(true, thread("T2", "src/a.ts"), thread("T4", "src/gone.ts")), null, "one whose file isn't in the diff stands in Conversation");
+  assert.equal(to(false, thread("T2", "src/a.ts")), null, "the page lists every thread in Conversation");
+  assert.equal(to(true, thread("T1", "src/a.ts", true)), null, "none open");
 });
