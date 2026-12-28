@@ -1044,7 +1044,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   without a box.
 - **A PR page fills in what its reads already carry** (`tests/pr-view-facts-known.test.ts`). How many approvals a PR
   still needs (`approvalsLeft`) is the strictest of GitHub's branch protection rule and its rulesets, which don't include
-  each other, less the approvals of people who can write. The people asked are named as enough ("you or Dana") only when
+  each other, less the approvals of people who can write. A ruleset on trial or switched off asks for nothing (`enforced`). The people asked are named as enough ("you or Dana") only when
   they are: with code owners required, or fewer people asked than approvals needed, the line says who was asked ("2
   approvals needed, asked Dana"). With no number from the forge (GitLab's list has none), or enough approvals and a
   review still required, the line stays "Review required from you and Dana". GitHub has no number, and no

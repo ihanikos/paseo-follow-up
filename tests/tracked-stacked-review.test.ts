@@ -55,6 +55,17 @@ test("a-pr-sits-in-one-section: a stacked PR is approved on Home only with every
   assert.deepEqual(await observed([base(2), node(4702, by(ok("dana-l"), ok("rin-q")), 4701), node(4703, by(ok("dana-l")), 4702)]), [undefined, "APPROVED", "REVIEW_REQUIRED"], "up the stack");
 });
 
+test("a-pr-sits-in-one-section: a ruleset on trial or switched off asks a stacked PR for nothing on Home", async () => {
+  const under = (n: number, enforcement?: string) => { const b = asks(n); return { ...b, rules: { ...b.rules, nodes: b.rules.nodes.map(r => ({ ...r, ...(enforcement ? { repositoryRuleset: { enforcement } } : {}) })) } }; };
+  const over = async (rule: object) => (await observed([node(4701, { reviewDecision: "APPROVED", baseRef: rule }), node(4702, by(ok("dana-l")), 4701)]))[1];
+  for (const off of ["EVALUATE", "DISABLED"]) {
+    assert.equal(await over(under(2, off)), "APPROVED", off);
+    assert.deepEqual(await observed([node(4702, by(ok("dana-l")), 4701)], under(2, off)), ["APPROVED"], `${off} on the default branch, the PR below unread: as with no rule`);
+  }
+  assert.equal(await over(under(2, "ACTIVE")), "REVIEW_REQUIRED");
+  assert.equal(await over(under(2)), "REVIEW_REQUIRED", "a rule that doesn't say counts");
+});
+
 test("a-pr-sits-in-one-section: with the PR below unread, the default branch's rule counts, as on the page", async () => {
   assert.deepEqual(await observed([node(4702, by(ok("dana-l")), 4701)], asks(2)), ["REVIEW_REQUIRED"]);
   assert.deepEqual(await observed([node(4702, by(ok("dana-l"), ok("rin-q")), 4701)], asks(2)), ["APPROVED"]);

@@ -23,7 +23,7 @@ import { pushRestricted, type LabelQueues } from "./label-queues";
 import type { QueueNext } from "./queue-next";
 import { withQueueRead, type QueueReads } from "./queue-reads";
 import type { Gitlab } from "./gitlab";
-import { approvalRule, approvalsGiven } from "./pr-approvals";
+import { approvalRule, approvalsGiven, enforced } from "./pr-approvals";
 import { landedReview, MERGED_BASE_FIELDS, mergedBase, type Review } from "../shared/pr-actions";
 import { mergeUnread, supersedes } from "./deployment-anchor";
 const exec = promisify(execFile);
@@ -299,7 +299,7 @@ export const RULES_TTL_MS = 10 * 60_000;
 export function ruleChecks(ref: Node | null | undefined): string[] | null {
   const rules = ref?.rules;
   if (!rules || !Array.isArray(rules.nodes) || rules.pageInfo?.hasNextPage) return null;
-  return rules.nodes.filter((r: Node) => r?.type === "REQUIRED_STATUS_CHECKS" && !["EVALUATE", "DISABLED"].includes(r.repositoryRuleset?.enforcement))
+  return rules.nodes.filter((r: Node) => r?.type === "REQUIRED_STATUS_CHECKS" && enforced(r))
     .flatMap((r: Node) => (r.parameters?.requiredStatusChecks ?? []).map((c: Node) => c.context as string));
 }
 

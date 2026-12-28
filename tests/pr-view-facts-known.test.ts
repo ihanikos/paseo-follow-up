@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { approvalsLeft, detailQuery, detailsQuery, parsePrNode, stackRules } from "../server/pr-inbox";
+import { APPROVAL_RULES } from "../server/pr-approvals";
 import { linkbacksOf } from "../server/pr-text-links";
 import { emptyLinkedFile, prIssueLinks, type LinkedFile, type LinkedItem } from "../shared/linked";
 import { landed, reviewWords, type InboxPr } from "../shared/pr-inbox";
@@ -47,6 +48,18 @@ test("GitHub's number is the strictest of the branch's rule and its rulesets, le
   assert.deepEqual(approvalsLeft(node({ rulesets: [2], reviews: [["APPROVED", true], ["COMMENTED", true]] })), { left: 1 });
   assert.deepEqual(approvalsLeft(node({ rulesets: [2], reviews: [["APPROVED", false]] })), { left: 2 }, "an approval from someone who can't write doesn't count");
   assert.deepEqual(approvalsLeft(node({ rule: 1, owners: true })), { left: 1, owners: true });
+});
+
+test("a ruleset on trial or switched off asks for nothing", () => {
+  const under = (...rules: [number, string?][]) => { const n = node({}); return { ...n, baseRef: { ...n.baseRef, rules: { nodes: rules.map(([count, enforcement]) => ({ ...(enforcement ? { repositoryRuleset: { enforcement } } : {}), parameters: { requiredApprovingReviewCount: count, requireCodeOwnerReview: count > 1 } })) } } }; };
+  for (const off of ["EVALUATE", "DISABLED"]) {
+    assert.equal(approvalsLeft(under([2, off])), null, off);
+    assert.deepEqual(approvalsLeft(under([2, off], [1, "ACTIVE"])), { left: 1 }, `${off}: neither its number nor its code owners`);
+    const low = { ...inList(51, "main", { decision: null }), baseRef: { ...under([2, off]).baseRef, associatedPullRequests: { nodes: [] } } };
+    assert.equal(needsOf([low, inList(52, "part-51", { on: 51 })])[52], null, `${off}: nor for the PR stacked on it`);
+  }
+  assert.deepEqual(approvalsLeft(under([2])), { left: 2, owners: true }, "a rule that doesn't say counts");
+  assert.match(APPROVAL_RULES, /repositoryRuleset \{ enforcement \}/, "the page asks for it");
 });
 
 test("no number is made up", () => {
