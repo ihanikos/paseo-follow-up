@@ -7,7 +7,9 @@
  * is reported there and the tab works as before.
  */
 const LAUNCH = String.raw`#!/bin/sh
-# launch.sh <run folder> <program>
+# launch.sh <run folder> <program> <tab name>. Paseo titles a tab after the program that started it, this script,
+# until something sets a title.
+printf '\033]2;%s\007' "$(printf %s "$3" | tr -d '[:cntrl:]')"
 here=$(cd "$(dirname "$0")" && pwd)
 export FU_DIR="$1" FU_WORD="$2" FU_HERE="$here"
 case "$SHELL" in

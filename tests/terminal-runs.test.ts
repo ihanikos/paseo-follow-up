@@ -117,3 +117,12 @@ for (const { name, path } of shells) test(`${name} in a real terminal: the devel
   await until(() => existsSync(join(home, "after")));
   assert.ok(!existsSync(start.args[1]));
 });
+
+test("the tab is named after the command, not after the start script", async t => {
+  const dir = join(await tempDir(t, "terminal-runs-"), "terminal-runs"), { runs } = harness(dir, "/bin/bash"); t.after(() => runs.stop());
+  const start = (await runs.prepare({ workspaceId: "ws-1", command: "REGION=eu make deploy --now" }))!;
+  // A "shell" that only prints: what the script itself writes before it hands over.
+  const out = (args: string[]) => execFileSync(start.command, args, { env: { ...process.env, SHELL: "/bin/echo" }, encoding: "utf8" });
+  assert.equal(out(start.args), "\u001b]2;make deploy\u0007-i\n");
+  assert.equal(out([...start.args.slice(0, 3), "a\u001b]0;b\u0007"]), "\u001b]2;a]0;b\u0007-i\n", "a name can't end the title early");
+});

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { isTheCommand, leadWords, terminalEnds, terminalEvents, type TerminalEnd } from "../shared/terminal-run";
+import { terminalName } from "../shared/terminal-command";
 import { SHELL_FILES } from "./terminal-shell";
 
 /**
@@ -54,7 +55,7 @@ export class TerminalRuns {
     await writeFile(join(at, "events"), "", { mode: 0o600 });
     await this.save(id, run);
     this.runs.set(id, run); this.next();
-    return { command: "/bin/sh", args: [join(this.dir, "shell", "launch.sh"), at, word] };
+    return { command: "/bin/sh", args: [join(this.dir, "shell", "launch.sh"), at, word, terminalName(input.command)] };
   }
   /** The runs an earlier worker left, picked up where it stopped. */
   async restore(): Promise<void> {
