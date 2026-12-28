@@ -201,6 +201,8 @@ export class PrReviews {
     if (!of) return this.view(key);
     await this.turns.get(key)?.catch(() => undefined);
     const v = await this.view(key), was = v.comments.some(c => c.id === of.id) ? null : await this.held.goneWords(key, of.id);
+    // A Summary is asked about by the commit it went on.
+    for (const e of REVIEW_EVENTS) if (await this.held.isGone(this.wentWith(key, of.id, e, of.body))) return { ...v, became: "same" };
     return was === null ? v : { ...v, became: was === wordsHash(of.body) ? "same" : "other" };
   }
   /**
