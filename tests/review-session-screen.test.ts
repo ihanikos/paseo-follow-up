@@ -18,6 +18,12 @@ test("everything skipped: none is done, and on a phone no button's words name a 
   const s = await open(t); const keys = () => assert.deepEqual(s.labels().filter(l => /\((\p{Lu}|Esc|.*[⌘⇧].*)\)$/u.test(l)), []); keys();
   await s.press("Skip"); keys(); await s.press("Skip"); keys(); assert.match(s.texts(), /0 reviewed, 2 skipped/); assert.ok(s.labels().includes("0 of 2 done"), s.labels().join(" | "));
 });
+test("every PR shows who opened it by their picture: in the header, on every row whatever became of it, and at the end", async t => {
+  const s = await open(t), faces = () => s.texts().split(" | ").filter(x => x === "RQ").length;
+  assert.equal(faces(), 1, "the header"); await s.press("Approve"); assert.equal(faces(), 1);
+  await s.press("1 of 2 done"); assert.equal(faces(), 2, `the list over it, a reviewed row and one to do: ${s.texts()}`); assert.match(s.texts(), /RQ \| \S+[ |]+·[ |]+Approved/, "whose PR it is stands before what became of it"); await s.press("1 of 2 done");
+  await s.press("Skip"); assert.match(s.texts(), /1 reviewed, 1 skipped/); assert.equal(faces(), 2, "the end's rows");
+});
 test("Approve shows the comments that wait on the description before it sends them", async t => {
   for (const waiting of [{ comments: [comment] }, { onGithub: 2 }] as { comments?: ReviewView["comments"]; onGithub?: number }[]) {
     const s = await open(t, { ask: key => view(key, waiting) });
