@@ -128,7 +128,7 @@ const PR_FIELDS = `
     __typename ... on CheckRun { name status conclusion title detailsUrl databaseId startedAt ${CHECK_SOURCE} } ... on StatusContext { context state description targetUrl } } } } } } }
   reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login name } ... on Team { combinedSlug } ... on Bot { login } } } }
   latestReviews(first: 20) { nodes { state authorCanPushToRepository submittedAt commit { oid } author { __typename login ... on User { name } } } }
-  reviewThreads(first: 50) { totalCount nodes { isResolved first: comments(first: 1) { nodes { author { login } } } comments(last: 1) { nodes { author { login } } } } }
+  reviewThreads(first: 50) { totalCount nodes { id isResolved } }
   labels(first: 20) { nodes { name } }`;
 
 const KEY_FIELDS = "nodes { ... on PullRequest { number repository { nameWithOwner } } }";
@@ -143,6 +143,16 @@ export const DETAIL_CHUNK = 20;
 export const detailsQuery = `query($ids: [ID!]!) {
   rateLimit { cost remaining limit resetAt }
   nodes(ids: $ids) { ... on PullRequest { id ${PR_FIELDS} } }
+}`;
+/**
+ * Invariant 1516 `a-refresh-pays-for-open-threads-only`: who began and who last wrote in each unresolved thread, by the
+ * thread's id. GitHub charges for the threads a request may hold, not for those it finds: asked inside each PR (up to
+ * 50 threads, two authors each) they were 20 of the 22 points that 20 PRs cost. A resolved thread's are never used.
+ */
+export const THREADS_CHUNK = 100; // the most GitHub reads by id in one request
+export const threadsByIdQuery = `query($ids: [ID!]!) {
+  rateLimit { cost remaining limit resetAt }
+  nodes(ids: $ids) { ... on PullRequestReviewThread { id first: comments(first: 1) { nodes { author { login } } } comments(last: 1) { nodes { author { login } } } } }
 }`;
 
 /**
@@ -213,6 +223,9 @@ export function factsOf(pr: Node, queue: RepoQueue | null = null): Pick<PrDetail
   return { assignees, closing: [...closing, ...linkbacksOf(pr.linkbacks?.nodes ?? [])], checks, checksTotal: Math.max(checks.length, (Number(rollup?.totalCount) || 0) - dropped) };
 }
 
+/** What a chunk of PRs costs, with its share of the open threads' authors: 2 points measured, and one to spare. */
+const CHUNK_POINTS = 3;
+
 /** The search: open PRs and merged ones since `since` (ids only, invariant 400), the review-requested keys and each custom section's keys. */
 export function searchQuery(customs: readonly { id: string; filter: string }[]): string {
   const custom = customs.map((c, i) => `c${i}: search(type: ISSUE_ADVANCED, query: $c${i}, first: 100) { ${KEY_FIELDS} }`).join("\n  ");
@@ -247,6 +260,14 @@ const baseOpenPr = (n: Node): number | null => {
   if (!trunk || n.baseRefName === trunk) return null;
   return (n.baseRef?.associatedPullRequests?.nodes ?? []).find((p: Node) => typeof p?.number === "number" && p.number !== n.number && p.state === "OPEN")?.number ?? null;
 };
+
+/** An unresolved thread whose authors GitHub didn't give: whose turn it is there isn't known. */
+const threadUnread = (t: Node): boolean => !!t && !t.isResolved && !t.comments;
+/** A PR with such a thread says whose turn it is as its row did before, never a guess; its counts are the new read's. */
+function keepTurn(p: InboxPr, n: Node, was: InboxPr | undefined): InboxPr {
+  if (!was || !(n.reviewThreads?.nodes ?? []).some(threadUnread)) return p;
+  return { ...p, threads: { ...p.threads, fromOthers: p.threads.fromOthers || was.threads.fromOthers }, ...(!p.answered && was.answered && p.decision === was.decision && p.headSha === was.headSha ? { answered: was.answered } : {}) };
+}
 
 /**
  * One search node as the page's PR. `queue`: what is known of its repository's label queue (invariant 1234), whose own
@@ -292,7 +313,7 @@ export function parsePrNode(n: Node, logins: readonly string[], requested: Reado
   }
   const threads = n.reviewThreads?.nodes ?? [];
   const resolved = threads.filter((t: Node) => t.isResolved).length;
-  const fromOthers = threads.some((t: Node) => !t.isResolved && !me(t.comments?.nodes?.[0]?.author?.login));
+  const fromOthers = threads.some((t: Node) => !t.isResolved && !threadUnread(t) && !me(t.comments?.nodes?.[0]?.author?.login));
   const mine = me(author);
   const ownRequest = (n.reviewRequests?.nodes ?? []).some((r: Node) => me(r.requestedReviewer?.login));
   const team = reviewers.find(r => r.team)?.login ?? null;
@@ -304,7 +325,8 @@ export function parsePrNode(n: Node, logins: readonly string[], requested: Reado
     changesRequested: asks[0] ? { at: asks[0].submittedAt, commit: asks[0].commit?.oid ?? null, by: asks[0].author?.login ?? null } : null,
     reviewers: { requested: (n.reviewRequests?.nodes ?? []).flatMap((r: Node) => typeof r.requestedReviewer?.login === "string" ? [r.requestedReviewer.login] : []) },
     threads: threads.filter((t: Node) => !t.isResolved).map((t: Node, i: number) => {
-      const by = t.first?.nodes?.[0]?.author?.login;
+      // Unread, it counts as the reviewer's own and unanswered: a change request never reads as answered on a guess.
+      const by = threadUnread(t) ? asks[0]?.author?.login : t.first?.nodes?.[0]?.author?.login;
       return { id: String(i), updatedAt: "", ...(typeof by === "string" ? { by } : {}), ...(me(by) ? { own: true } : {}), ...(me(t.comments?.nodes?.[0]?.author?.login) ? { answered: true } : {}) };
     }),
   }) : null;
@@ -767,7 +789,8 @@ export class PrInbox {
       const nodes: Node[] = replies.flatMap(r => [...r?.data?.open?.nodes ?? [], ...r?.data?.merged?.nodes ?? []]);
       this.stackRule = stackRules(nodes);
       for (const n of nodes) {
-        const p = parsePrNode(n, logins, requested, this.d.labelQueues?.known(String(n?.repository?.nameWithOwner ?? "")) ?? null, this.stackRule);
+        const read = parsePrNode(n, logins, requested, this.d.labelQueues?.known(String(n?.repository?.nameWithOwner ?? "")) ?? null, this.stackRule);
+        const p = read && keepTurn(read, n, prev?.prs.find(x => x.number === read.number && x.repo === read.repo));
         // Landing rewrites the head, and the new one has no check from the queue for a few seconds: its last line stays.
         const before = p && !p.queueCheck && labelQueue(p.queue) ? this.cache?.prs.find(x => x.number === p.number && x.repo === p.repo) : undefined;
         if (p && before?.queueCheck && before.headSha !== p.headSha) p.queueCheck = before.queueCheck;
@@ -803,8 +826,9 @@ export class PrInbox {
    * One account's read (invariant 400): the ids-only search, then each PR's fields by id in chunks of DETAIL_CHUNK, in
    * parallel, each retried once. A chunk that still fails keeps its PRs' nodes from the account's last read and comes
    * back as `failure` (the page's one-line reason); under the reserve no chunk is read and every PR keeps its last
-   * node, so the read costs the search's one point and the rateLimit it carries sets `waitUntil`. The reply keeps the
-   * old one-request shape, so everything after it parses as before.
+   * node, so the read costs the search's one point and the rateLimit it carries sets `waitUntil`. Then the authors of
+   * the unresolved threads (`threadsByIdQuery`), put on their PRs. The reply keeps the old one-request shape, so
+   * everything after it parses as before.
    */
   private async readAccount(account: string | null, customs: readonly { id: string; filter: string }[], since: number): Promise<{ reply: Node; failure: unknown; reused: Node[] }> {
     const api = this.d.api;
@@ -818,7 +842,7 @@ export class PrInbox {
     }
     const ids = [...new Set([...search?.data?.open?.nodes ?? [], ...search?.data?.merged?.nodes ?? []].map((n: Node) => n?.id).filter((id: unknown): id is string => typeof id === "string"))];
     const rl = search?.data?.rateLimit;
-    const low = rl && typeof rl.remaining === "number" && typeof rl.limit === "number" && rl.remaining - Math.ceil(ids.length / DETAIL_CHUNK) < rl.limit * RESERVE;
+    const low = rl && typeof rl.remaining === "number" && typeof rl.limit === "number" && rl.remaining - Math.ceil(ids.length / DETAIL_CHUNK) * CHUNK_POINTS < rl.limit * RESERVE;
     const byId = new Map<string, Node>(); let failure: unknown = null; let cost = typeof rl?.cost === "number" ? rl.cost : 0;
     if (!low) {
       const chunks: string[][] = [];
@@ -834,12 +858,43 @@ export class PrInbox {
           } catch (error) { if (attempt === 1) failure ??= error; }
         }
       }));
+      const authors = await this.threadAuthors(account, [...byId.values()], lastById);
+      cost += authors.cost; failure ??= authors.failure;
     }
     const full = (nodes: Node[] | undefined) => (nodes ?? []).map((n: Node) => byId.get(n?.id) ?? lastById.get(n?.id) ?? lastById.get(keyOf(n) ?? "")).filter(Boolean);
     const reply = { ...search, data: { ...search?.data, rateLimit: rl ? { ...rl, cost } : rl,
       open: { nodes: full(search?.data?.open?.nodes) }, merged: { nodes: full(search?.data?.merged?.nodes) } } };
     const reused = [...reply.data.open.nodes, ...reply.data.merged.nodes].filter((n: Node) => !byId.has(n?.id));
     return { reply, failure, reused };
+  }
+  /**
+   * Puts who began and who last wrote in each unresolved thread on the PRs just read. Threads GitHub doesn't give, asked
+   * twice, keep the authors the last read had and come back as `failure`; one never read before stays without any
+   * (`threadUnread`), and its row says what it said before (`keepTurn`).
+   */
+  private async threadAuthors(account: string | null, prs: readonly Node[], lastById: ReadonlyMap<string, Node>): Promise<{ cost: number; failure: unknown }> {
+    const open = new Map<string, Node>();
+    for (const n of prs) for (const t of n.reviewThreads?.nodes ?? []) if (threadUnread(t) && typeof t.id === "string") open.set(t.id, t);
+    const all = [...open.keys()], chunks: string[][] = [];
+    for (let i = 0; i < all.length; i += THREADS_CHUNK) chunks.push(all.slice(i, i + THREADS_CHUNK));
+    let cost = 0, failure: unknown = null;
+    await Promise.all(chunks.map(async chunk => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const ids = chunk.filter(id => open.has(id));
+          const r = await withGithub({ path: "pr-page" }, () => this.d.api.graphqlAs!(account, threadsByIdQuery, { ids }));
+          if (typeof r?.data?.rateLimit?.cost === "number") cost += r.data.rateLimit.cost;
+          for (const t of r?.data?.nodes ?? []) { const on = open.get(t?.id); if (on && t.comments) { on.first = t.first; on.comments = t.comments; open.delete(t.id); } }
+          if (chunk.some(id => open.has(id))) throw new Error(firstError(r) ?? "GitHub didn't return some review threads");
+          return;
+        } catch (error) { if (attempt === 1) failure ??= error; }
+      }
+    }));
+    if (open.size) for (const n of prs) for (const was of lastById.get(n.id)?.reviewThreads?.nodes ?? []) {
+      const on = open.get(was?.id);
+      if (on && was.comments) { on.first = was.first; on.comments = was.comments; }
+    }
+    return { cost, failure };
   }
   private async prune(prs: InboxPr[]) {
     const seen = await this.seen(); const keys = new Set(prs.map(p => prKeyOf(p.repo, p.number)));
