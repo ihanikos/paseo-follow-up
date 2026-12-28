@@ -456,6 +456,25 @@ test("a press on its way: another plan for the same work is refused", async t =>
   assert.equal(f.made.length, 1);
 });
 
+test("a press that tries again while another plan for its work is confirmed still starts", async t => {
+  const f = await heldFixture(t);
+  const { id } = await askedWork(f);
+  f.typed("yes, start a new workspace for it");
+  const other = await f.plan({ task: "Give the export a refunds column, and test it.", title: "Refunds column", project: "acme/app" });
+  f.world.up = false;
+  await f.press(id); await f.held.settled();
+  // The press comes round again in the middle of the other one's claim, not before it.
+  const held = f.parts.held, arrivals = held.arrivals.bind(held), { inChat, timers } = held as unknown as { inChat: Map<string, unknown>; timers: Map<string, NodeJS.Timeout> };
+  clearTimeout(timers.get(id));
+  f.world.up = true;
+  held.arrivals = async () => { if (inChat.size) await held.run(id); return arrivals(); };
+  await assert.rejects(f.confirm(other.planId!), /starting already/);
+  held.arrivals = arrivals;
+  void held.run(id);
+  await f.settle();
+  assert.equal(f.made.length, 1);
+});
+
 test("a start in chat that is refused leaves the card as it was", async t => {
   const f = await heldFixture(t);
   const { id } = await askedWork(f);

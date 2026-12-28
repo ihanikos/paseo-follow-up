@@ -798,8 +798,11 @@ export class HeldPlans {
    * used. Returns how to give everything back when the start is refused after all.
    */
   async claim(start: StartOf, presses: readonly UsedPress[] = [], /** Their words it stands on. */ requests: readonly RequestUse[] = []): Promise<(() => Promise<void>) | null> {
-    const records = await this.d.dispatch.records(), busy = this.busy(start, records);
+    const now = (await this.d.store.snapshot()).assistant, records = await this.d.dispatch.records(), busy = this.busy(start, records);
     if (busy) throw new Error(`Nothing started: ${busy}`);
+    // Before this one is in the press's way: a press that tries again meanwhile would find it here and give up, and neither would start.
+    const first = now && dueElsewhere(now, start, overlaps);
+    if (first) throw new Error(pressed(first));
     // The same plan again at the same moment: the first one's entry is its own to remove.
     if (this.inChat.has(start.id)) throw new Error("Nothing started: this plan is starting already.");
     // In the same step as the check, so two at the same moment see each other.
