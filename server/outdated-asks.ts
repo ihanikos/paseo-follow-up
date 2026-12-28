@@ -25,8 +25,8 @@ export type AskPrReader = (keys: readonly string[]) => Promise<{ found: Readonly
 /**
  * Closes the asks a fact settled (shared/outdated-closes.ts has the rules). After an engine pass, at most every
  * OUTDATED_PASS_GAP_MS, it reads the PRs open asks name (each once; an open one again after a day), plans, keeps the
- * book in `outdated-asks.json` and says each new verdict once in `outdated-asks.jsonl`. While its dry run is on (it ships
- * on) that log is all that happens. Nothing is sent to any agent and none is loaded.
+ * book in `outdated-asks.json` and says each new verdict once in `outdated-asks.jsonl`. While its dry run is on (off by
+ * default) that log is all that happens. Nothing is sent to any agent and none is loaded.
  */
 export class OutdatedAsks {
   private book: OutdatedBook | null = null;

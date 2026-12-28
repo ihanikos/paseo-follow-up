@@ -34,6 +34,7 @@ const NOT_AGENT_BOUND: Record<string, string> = {
   "pr-review.tsx|\"Your comment\"": "a review comment on the PR's description: sent to GitHub as the developer's review, never to an agent",
   "pr-review.tsx|\"Edit your comment\"": "editing a pending review comment: sent to GitHub, never to an agent",
   "pr-review.tsx|\"Summary\"": "the review's summary: the body of the developer's GitHub review, never to an agent",
+  "review-session.tsx|{ask}": "a review session's words: the body of the developer's GitHub review, never to an agent",
   "shipping.tsx|{`Name for ${w.name}`}": "a workflow's name (a setting)",
   "mcp-endpoint.tsx|{tr(\"compass.endpoint.key\")}": "the MCP endpoint's key, in a masked box: sent once to the worker, which checks it at its address and keeps it 0600; never sent to an agent",
   "mcp-endpoint.tsx|{label}": "the MCP endpoint's URL, key file path and key header (settings), never words to an agent",

@@ -1,0 +1,1 @@
+- Fixed: a stacked PR says how many approvals it still needs, as the branch its stack lands on asks. It showed no count before.

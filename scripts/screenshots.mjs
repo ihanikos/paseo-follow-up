@@ -46,6 +46,7 @@ import { fontWeightProblem } from "./font-weights.mjs";
 import { PROVIDER_TOOLS, daemonCrashes, harnessEnv, harnessConfig } from "./harness-env.mjs";
 import { fakeGithub } from "./fake-github.mjs";
 import { filesAllFixture } from "./files-all-fixture.mjs";
+import * as RS from "./review-session-fixture.mjs";
 // shared/onboarding.ts imports without extensions, which plain node can't load: read its step list as text.
 const ONBOARDING_STEPS = JSON.parse((await fs.readFile(new URL("../shared/onboarding.ts", import.meta.url), "utf8")).match(/ONBOARDING_STEPS = (\[[^\]]*\])/)[1]);
 import { cardNote, noteCard, openQuestion, questionRowName } from "./ui-question-card.mjs";
@@ -7482,6 +7483,7 @@ const PRS_BODY_LONG = (number) => [`Moves the ${number === 246 ? "audit log expo
   "- Old export links in emails keep working until they expire.",
   "", "## Testing", "", "Ran the suite twice on a copy of staging, then exported an account with 1.2M rows."].join("\n");
 function prsBody(number) {
+  if (RS_ON && RS.BODIES[number]) return RS.BODIES[number];
   const id = `5c1f0e2a-${number}`;
   if (PRS_UNLISTED[number] && only.includes("pr-hover")) return PRS_BODY_LONG(number);
   return number === 2205 ? PRS_MARKDOWN_BODY : number === 142 ? PR_SHEET_BODY : number === 2210
@@ -7556,6 +7558,8 @@ const prsViewed = path => PRS_VIEWED ? { viewerViewedState: PRS_VIEWED.get(path)
 // prs-files-all: #2201 at 100 files and about 10,000 changed lines (scripts/files-all-fixture.mjs).
 if (only.includes("prs-files-all")) { const big = filesAllFixture(); PRS_FILES.set(2201, big.files); Object.assign(PRS_PATCHES, big.patches); PRS_TEXTS = big.texts; }
 const prsSize = n => { const f = PRS_FILES.get(n); return { add: f.reduce((t, x) => t + x[2], 0), del: f.reduce((t, x) => t + x[3], 0), files: f.length }; };
+const RS_ON = only.includes("review-session");
+if (RS_ON) { PRS_FIXTURE.edit = RS.queueEdit; for (const [n, files] of Object.entries(RS.FILES)) PRS_FILES.set(Number(n), files.map(f => [f.path, f.change, f.add, f.del])); }
 const PRS_THREADS = new Map();
 function prsThreadList(number) {
   if (!PRS_THREADS.has(number)) {
@@ -7586,6 +7590,9 @@ function prsThreadList(number) {
       ]);
       return PRS_THREADS.get(2205);
     }
+    if (RS_ON && number === 6126) { PRS_THREADS.set(6126, [t("PRRT_r1", { path: "src/billing/totals.ts", line: 9, comments: [
+      c("c91", "kai-dev", "Kai Doe", "Adding floats drifts by a cent or two over many invoices. Can we add whole cents?", 50),
+      c("c92", "dana-l", "Dana Lee", "Whole cents now, as bigint, and a test with a thousand invoices.", 9)] })]); return PRS_THREADS.get(6126); }
     PRS_THREADS.set(number, number !== 2201 ? [] : [
       t("PRRT_a1", { path: "src/audit/writer.ts", line: 58, comments: [
         c("c11", "dana-l", "Dana Lee", "If the queue is full this drops the entry silently. Can we count drops and log once a minute?", 4.2),
@@ -7701,6 +7708,7 @@ async function prsImagePng(page) {
 /** prs-review: the sent reviews a PR's read carries (`submitted`): one from a teammate, then whatever Submit sent. */
 function prsSubmitted(number) {
   const nodes = (number === 2210 && only.includes("prs-review")) || (number === 2201 && (only.includes("prs-pane-list") || only.includes("prs-polish"))) ? [{ id: "PRR_rin", body: "Ran it against the sandbox; the backoff timings match the doc.", state: "COMMENTED", url: `https://github.com/example/app/pull/${number}#pullrequestreview-90`, submittedAt: new Date(Date.now() - 50 * 60_000).toISOString(), author: { login: "rin-q", name: "Rin Quill" } }] : [];
+  if (RS_ON && number === 6126) nodes.push({ id: "PRR_mine", body: "The split looks right. The sums need whole cents before this goes in.", state: "CHANGES_REQUESTED", submittedAt: new Date(BASE + VIEW - 50 * 3600_000).toISOString(), url: "https://github.com/example/app/pull/6126#r1", author: { login: "kai-dev", name: "Kai Doe" } });
   for (const [i, r] of PRS_REVIEWS_SENT.entries()) if (String(r.pr) === `PR_${number}`) nodes.push({ id: `PRR_${i + 1}`, body: r.body, state: r.event === "COMMENT" ? "COMMENTED" : r.event === "APPROVE" ? "APPROVED" : "CHANGES_REQUESTED", url: `https://github.com/example/app/pull/${number}#pullrequestreview-${i + 1}`, submittedAt: new Date(Date.now() - 60_000).toISOString(), author: { login: "kai-dev", name: "Kai Doe" } });
   return { nodes };
 }
@@ -7713,7 +7721,8 @@ function prsHandle({ path, body }) {
   const whole = /^repos\/example\/app\/contents\/([^?]+)\?ref=/.exec(path ?? "");
   if (whole) { const text = PRS_TEXTS[decodeURIComponent(whole[1])]; return text === undefined ? { status: 404, body: { message: "Not Found" } } : { status: 200, body: { encoding: "base64", content: Buffer.from(text).toString("base64") } }; }
   // A file's patch: the REST files page (invariant 331).
-  const files = /^repos\/example\/app\/pulls\/(\d+)\/files\?/.exec(path ?? "");
+  const files = /^repos\/example\/(?:app|web)\/pulls\/(\d+)\/files\?/.exec(path ?? "");
+  if (files && RS_ON && RS.FILES[files[1]]) return { status: 200, body: RS.FILES[files[1]].map(f => ({ filename: f.path, additions: f.add, deletions: f.del, patch: f.patch })) };
   if (files) return { status: 200, body: (PRS_FILES.get(Number(files[1])) ?? []).map(([filename, , additions, deletions]) => ({
     filename, additions, deletions, ...(filename.endsWith(".png") || filename.endsWith("README.md") ? {} : { patch: PRS_PATCHES[filename] ?? `@@ -1,3 +1,3 @@\n context\n-${filename} before\n+${filename} after` }) })) };
   // pr-add: the lists the + reads (people, labels).
@@ -8655,7 +8664,7 @@ try {
     // overseer-setup: the day's GitHub read (review-requested:@me, as the active account) answers, with nothing asked.
     ...(only.includes("overseer-setup") || wants("claude-connectors") ? { active: "fixture-example", handle: ({ path }) => path.startsWith("search/issues") ? { status: 200, body: { total_count: 0, items: [] } } : path === "user" ? { status: 200, body: { login: "alice-example" } } : null } : {}),
     ...(only.includes("prs-instant") ? { handle: prsSlowHandle, handleGraphql: true, logins: ["fixture-kai"] } : {}),
-    ...(wants("prs-api") ? { handle: prsHandle, handleGraphql: true, logins: ["fixture-kai"] } : {}),
+    ...(wants("prs-api") ? { handle: RS_ON ? async req => { await new Promise(r => setTimeout(r, 500)); const out = await prsHandle(req); return out && RS.PUSHED.size ? JSON.parse(RS.pushed(JSON.stringify(out))) : out; } : prsHandle, handleGraphql: true, logins: ["fixture-kai"] } : {}),
     ...(only.includes("prs-load") ? { handle: prsLoadHandle, handleGraphql: true, logins: ["fixture-kai"] } : {}),
     ...(only.includes("prs-steady") ? { handle: prsSteadyHandle, handleGraphql: true, logins: ["fixture-kai"] } : {}) });
   if (variant?.gh) await fs.writeFile(join(root, "gh-auth"), `#!/bin/sh\n[ "$1" = auth ] && [ "$2" = token ] && echo fixture-token-example && exit 0\nexit 1\n`);
