@@ -55,6 +55,10 @@ async function shots({ shoot: shootAny, call, home, cli }) {
     await fs.writeFile(state, JSON.stringify(all));
     await cli("plugin", "enable", "follow-up").catch(e => { if (!/DAEMON_REQUEST_TIMEOUT/.test(`${e?.stdout ?? ""}${e?.message ?? ""}`)) throw e; });
     await until("the card that says nobody knows", async () => /Nobody knows whether this was done/.test(await read(state)), { tries: 240, every: 250 });
+    // The harness clock crawls, and the message queue waits a few seconds before it sends. The turn that hears of the card draws it in the chat.
+    const c = JSON.parse(await read(kit.clockFile));
+    await kit.setDaemonClock(Math.round(c.fake + (Date.now() - c.real) * c.rate) + 60_000);
+    await until("the turn that hears of it", async () => (await read(join(home, `fixture-history-${assistant.agentId}.jsonl`))).includes("I see it."), { tries: 480, every: 250 });
   };
   const DEVICES = [["desktop", DESKTOP], ["phone", PHONE]];
   for (const card of CARDS) {
