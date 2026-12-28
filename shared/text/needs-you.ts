@@ -88,6 +88,8 @@ export default texts(() => ({
         "Switch above Run on an action card in Needs you, for the shell command an agent asked the developer to run. On by default: when the command ends, the agent can read what it printed."],
       signIn: ["This is a sign-in: the agent hears only whether it worked.",
         "Quiet line in place of that switch on an action card in Needs you, when the shell command an agent asked the developer to run is a sign-in. Its output is never saved."],
+      signInCame: ["It asked for a sign-in, so the agent didn't get the output.",
+        "Follows the line that says it failed on an action card in Needs you, for the shell command an agent asked the developer to run, when the output was to go to the agent."],
       running: ["Running, {{time}}",
         "Line over the terminal while the command runs on an action card in Needs you, for the shell command an agent asked the developer to run. {{time}}: how long so far, such as 12 s or 4 min."],
       lost: ["Stopped before it ended: its terminal closed. It may have done part of the work.",

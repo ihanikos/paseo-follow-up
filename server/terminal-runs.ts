@@ -4,7 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { isTheCommand, leadWords, shellReports, terminalEnds, terminalEvents, type TerminalEnd, type TerminalEvent } from "../shared/terminal-run";
 import { commandKey, terminalName } from "../shared/terminal-command";
 import { isSignIn, SCREEN_ROWS } from "../shared/terminal-screen";
-import { outputOf, promptOf, type RunFrom, type SavedOutput } from "../shared/terminal-output";
+import { outputOf, promptOf, withoutSecrets, type RunFrom, type SavedOutput } from "../shared/terminal-output";
 import { SHELL_FILES } from "./terminal-shell";
 import { cacheAge } from "../shared/cache-age";
 
@@ -116,7 +116,8 @@ export class TerminalRuns {
     const lines = await this.lines(run), last = (await this.events(id))?.at(-1);
     if (!lines || last?.kind !== "end" || last.at !== end.endedAt) return null;
     const out = outputOf(lines, run.from, end.command);
-    return out?.text ? this.o.save(run, end, out).catch(() => null) : null;
+    if (!out) { run.signIn = true; await this.save(id, run); return null; }
+    return out.text ? this.o.save(run, end, { ...out, text: withoutSecrets(out.text) }).catch(() => null) : null;
   }
   /** This terminal showed a sign-in. */
   async signedIn(terminal: string): Promise<void> { for (const [id, run] of this.runs) if (run.terminal === terminal && !run.signIn) { run.signIn = true; await this.save(id, run); } }

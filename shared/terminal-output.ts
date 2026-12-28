@@ -1,3 +1,4 @@
+import { keyIn } from "./secret-shape";
 import { signsInAnywhere } from "./terminal-screen";
 
 /**
@@ -31,6 +32,13 @@ export function outputOf(lines: readonly string[], from: RunFrom | undefined, co
   const text = lines.slice(at, end).map(l => l.trimEnd()).join("\n").replace(/^\n+/, "");
   return { text, cut: !found && lines.length >= KEPT_LINES };
 }
+
+/** What a command printed, without anything that reads as a key, a token or a password. A value in no known shape stays. */
+export function withoutSecrets(text: string): string {
+  const pem = text.replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----(?:[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|[\s\S]*$)/g, LEFT_OUT);
+  return pem.split("\n").map(line => { for (let n = 0, key; n < 20 && (key = keyIn(line)); n++) line = line.replaceAll(key, LEFT_OUT); return line; }).join("\n");
+}
+const LEFT_OUT = "<secret>";
 
 export type SavedOutput = { path: string; text: string; cut: boolean };
 const where = (o: SavedOutput) => `${o.path} (${o.cut ? "its newest lines only, " : ""}deleted after 24 hours)`;

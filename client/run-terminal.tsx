@@ -16,6 +16,7 @@ import { TextRole } from "./type-scale";
 import { terminalFeed } from "../shared/contracts";
 import { watchShown } from "../shared/tab-showing";
 import { applyChange, keptRows, keyInput, signInSeen, type Row, type ScreenEvent } from "../shared/terminal-screen";
+import { monoFamily } from "./rich-text";
 
 /** Paseo 0.16's subscriptions; without them there is no Run (client/command-row.tsx), so the hook never changes. */
 const useFeed = (PluginClient as { useSubscription?: typeof PluginClient.useSubscription }).useSubscription;
@@ -34,7 +35,7 @@ const LIGHT = "#24292f #b3261e #1c6b43 #7d5a00 #1f5fb0 #8a3fa8 #0f6b74 #57606a #
 type Look = { palette: string[]; ink: string; back: string; link: string; size: number; line: number };
 const colourOf = (v: number | string | undefined, l: Look) => v === undefined ? undefined : typeof v === "number" ? l.palette[v] : v === "text" ? l.ink : v === "back" ? l.back : v;
 const PaintedRow = memo(function PaintedRow({ row, cursor, look, onLink }: { row: Row; cursor: number | null; look: Look; onLink: (url: string) => void }) {
-  const base = { color: look.ink, fontFamily: Platform.OS === "ios" ? "Menlo" : "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: look.size, lineHeight: look.line, ...(Platform.OS === "web" ? { whiteSpace: "pre-wrap", wordBreak: "break-all" } as object : {}) };
+  const base = { color: look.ink, fontFamily: monoFamily, fontSize: look.size, lineHeight: look.line, ...(Platform.OS === "web" ? { whiteSpace: "pre-wrap", wordBreak: "break-all" } as object : {}) };
   const bits: React.ReactNode[] = []; let at = 0;
   const piece = (t: string, r: Row[number] | null, on: boolean) => {
     const s = r?.s ?? 0, u = r?.u;

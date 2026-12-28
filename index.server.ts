@@ -2303,7 +2303,7 @@ export default function contribute(host: PluginServerContext) {
       for (const { agentId, brief } of briefs) await inbox.briefAction(agentId, { briefId: brief.id, move: "done", note });
     },
     async failed(run, end, output) {
-      await commandIs(run, { ran: { code: end.code, ms: end.endedAt - end.startedAt, at: new Date(end.endedAt).toISOString() } });
+      await commandIs(run, { ran: { code: end.code, ms: end.endedAt - end.startedAt, at: new Date(end.endedAt).toISOString(), ...(run.share && run.signIn ? { signIn: true } : {}) } });
       await tellAskers(run, end.startedAt, failedMessage(run.command, end, output));
     },
   });

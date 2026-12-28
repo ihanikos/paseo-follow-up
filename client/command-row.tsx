@@ -12,7 +12,7 @@ import { useText } from "./i18n";
 import { notice } from "./toast-store";
 import { hostIdFor, ownerPaseoFor, useRoutedRpc } from "./fleet";
 import { commandRunRpc, terminalRunRpc } from "../shared/contracts";
-import { took, type CommandEnd, type CommandRun } from "../shared/terminal-run";
+import { SECRET_WORD, took, type CommandEnd, type CommandRun } from "../shared/terminal-run";
 import { risksOf } from "../shared/hard-to-undo";
 import { isSignIn, siteName } from "../shared/terminal-screen";
 import { openLink } from "./open-link";
@@ -21,8 +21,8 @@ import { hasTerminalFeed, hasPicture, RunTerminal, type Painted } from "./run-te
 import { notedHost } from "./last-known";
 import { CardBoundary } from "./card-boundary";
 import { canOpenTerminal, commandKey, knownTerminal, openInTerminal, terminalInFront, terminalName, terminalTab, shortFolder, typedClaim, type TerminalApi, type TerminalRef } from "../shared/terminal-command";
+import { monoFamily } from "./rich-text";
 
-const mono = () => (Platform.OS === "ios" ? "Menlo" : "ui-monospace, SFMono-Regular, Menlo, monospace");
 
 /**
  * Paseo's app keeps its list of terminals only while a surface subscribes to it, and opens a tab only for a terminal
@@ -45,8 +45,8 @@ const TYPED = new TypedMap<string>();
 const CLAIM = new TypedMap<ReturnType<typeof typedClaim>>();
 /** Where each command would run, once a card asked its worker. */
 const HERE = new TypedMap<{ can: boolean; host: string; folder: string | null }>();
-/** The commands whose output the developer keeps to themselves: a card drawn again, or Run again, still knows. */
-const UNSHARED = new TypedMap<true>();
+/** What the developer chose about each command's output: a card drawn again, or Run again, still knows. */
+const SHARE = new TypedMap<boolean>();
 const subscribeTyped = (f: () => void) => { typedListeners.add(f); return () => { typedListeners.delete(f); }; };
 
 // Read off the namespace: a Paseo before 0.21 has no useTerminals, and a named import would fail the whole module there.
@@ -123,7 +123,7 @@ export function CommandRow({ command, workspaceId, theme, compact, ran, running 
   const live = useRef<readonly TerminalRef[]>([]);
   const layout = useRef<Layout | null>(null);
   const c = theme.colors;
-  const monoText = { color: c.foreground, fontFamily: mono(), fontSize: 12, lineHeight: 18 };
+  const monoText = { color: c.foreground, fontFamily: monoFamily, fontSize: 12, lineHeight: 18 };
   // The workspace's own host opens the terminal; the mounted app focuses it (its ref names that host).
   const hostId = workspaceId ? hostIdFor(workspaceId, notedHost()) : null;
   const owner = (workspaceId ? ownerPaseoFor(workspaceId) : null) ?? mounted;
@@ -141,7 +141,7 @@ export function CommandRow({ command, workspaceId, theme, compact, ran, running 
     if (!mayRun) return;
     void runRpc({ workspaceId: workspaceId!, command }).then(r => { HERE.set(key!, r); }, () => undefined);
   }, [mayRun, workspaceId, command]); // eslint-disable-line react-hooks/exhaustive-deps
-  const share = useSyncExternalStore(subscribeTyped, () => !key || !UNSHARED.has(key), () => true);
+  const share = useSyncExternalStore(subscribeTyped, () => SHARE.get(key!) ?? !SECRET_WORD.test(command), () => true);
   const canRun = mayRun && !!here?.can, stopId = useId(), codeScale = useRoleScale("code"), width = useRef(0), stopped = useRef(0), began = useRef(0);
   const lastTerminal = useRef<string | null>(null); if (running) lastTerminal.current = running.terminal;
   const shownTerminal = running?.terminal ?? (ran && lastTerminal.current && hasPicture(lastTerminal.current, command) ? lastTerminal.current : null);
@@ -200,11 +200,11 @@ export function CommandRow({ command, workspaceId, theme, compact, ran, running 
     </View>
     {running && <Running at={running.at} theme={theme} />}
     {shownTerminal && hasTerminalFeed && ownHost && <RunTerminal key={shownTerminal} terminal={shownTerminal} command={command} live={!!running} write={d => { handle()?.write(d); }} theme={theme} compact={compact} workspaceId={workspaceId!} leaveTo={stopId} takeFocus={() => takeFocus(key!)} onPicture={setPainted} />}
-    {!!ran && <Text accessibilityLiveRegion="polite" style={{ color: c.statusDanger, fontSize: 12, lineHeight: 17 }}>{ran.code === null ? t("needsYou.command.lost") : t("needsYou.command.failed", { code: ran.code })}</Text>}
+    {!!ran && <Text accessibilityLiveRegion="polite" style={{ color: c.statusDanger, fontSize: 12, lineHeight: 17 }}>{ran.code === null ? t("needsYou.command.lost") : t("needsYou.command.failed", { code: ran.code })}{ran.signIn && ` ${t("needsYou.command.signInCame")}`}</Text>}
     {risks.length > 0 && <Text style={{ color: c.statusDanger, fontSize: 13, lineHeight: 19, fontWeight: "700" }}>{risks.map(r => t(`needsYou.command.risk.${r}`)).join(" ")}</Text>}
     {canRun && !running && here && <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{here.folder ? t("needsYou.command.where", { host: here.host, folder: shortFolder(here.folder) }) : t("needsYou.command.whereHost", { host: here.host })}</Text>}
     {canRun && !running && (isSignIn(command) ? <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{t("needsYou.command.signIn")}</Text>
-      : <View style={{ flexDirection: "row" }}><Switch theme={theme} compact={compact} label={t("needsYou.command.share")} value={share} onChange={on => { if (on) UNSHARED.delete(key!); else UNSHARED.set(key!, true); }} /></View>)}
+      : <View style={{ flexDirection: "row" }}><Switch theme={theme} compact={compact} label={t("needsYou.command.share")} value={share} onChange={on => SHARE.set(key!, on)} /></View>)}
     {(canOpen || running) && <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: 10, rowGap: 6 }}>
       {canRun && !running && <Button theme={theme} compact={compact} kind={risks.length ? "risk" : "primary"} icon="Play" title={t(ran ? "needsYou.command.runAgain" : "needsYou.command.run")} accessibilityHint={t("needsYou.command.runHint")} loading={starting} disabled={starting} onPress={run} />}
       {site && <Button theme={theme} compact={compact} kind="primary" icon="ExternalLink" title={t(painted!.code ? "needsYou.command.copyAndOpen" : "needsYou.command.openSite", { site })} onPress={openSite} />}

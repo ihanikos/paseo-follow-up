@@ -255,7 +255,7 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
 - **The agent gets the output, a sign-in's never** (`the-agent-gets-the-output`, invariant 1553). The switch on the card
   goes with Run (`share`). At the end the worker reads the terminal once, keeps that command's lines
   (`shared/terminal-output.ts`) in a private file (`server/terminal-output.ts`) and names it to the agent; a failure's
-  message also carries the last 20 lines.
+  message also carries the last 20 lines. Anything that reads as a key or token is left out (`withoutSecrets`).
 - **Open in terminal lands on the tab it typed into** (`open-in-terminal-lands-on-typed-tab`). A focus call that
   returns is not proof: Paseo's plugin `focus()` returns nothing, and on 2026-12-20 it left an older terminal tab in
   front while the card said "Typed in the terminal". After focusing, `openInTerminal` reads which tab Paseo's

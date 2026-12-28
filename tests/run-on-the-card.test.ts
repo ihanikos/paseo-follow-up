@@ -143,6 +143,11 @@ test("the card: the output is shared unless switched off, Run again remembers it
   const again = await draw(t, { command: "make share", ran: { code: 3, ms: 40, at: new Date().toISOString() } }); assert.equal(toggle(again)!.props["aria-checked"], false, "the card drawn again");
   await act(async () => { button(again, /^Run again$/)!.props.onPress(); }); assert.deepEqual(pressed(), [true, false]);
   const login = await draw(t, { command: "gcloud auth login" }); assert.equal(toggle(login), undefined); assert.match(text(login.root), /hears only whether it worked/);
+  const failed = (o: object) => draw(t, { command: "make share", ran: { code: 3, ms: 40, at: new Date().toISOString(), ...o } });
+  assert.match(text((await failed({ signIn: true })).root), /It asked for a sign-in, so the agent didn't get the output\./); assert.doesNotMatch(text((await failed({})).root), /asked for a sign-in/);
+  // A command that names a secret starts unshared, and the developer can still share it.
+  const token = await draw(t, { command: "make deploy-token" }); assert.equal(toggle(token)!.props["aria-checked"], false);
+  await act(async () => { toggle(token)!.props.onPress(); }); assert.equal(toggle(token)!.props["aria-checked"], true);
 });
 
 test("the card reads the terminal only while the command runs and it is on screen, and says when it ended", async t => {

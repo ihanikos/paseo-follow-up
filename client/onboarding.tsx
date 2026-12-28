@@ -27,6 +27,7 @@ import { SidebarSetup } from "./sidebar-rows";
 import { WorksWellList, useWorksWell } from "./works-well";
 import { setupSteps, stepOn, worksWellStepShown } from "../shared/works-well";
 import { textNow, useText } from "./i18n";
+import { monoFamily } from "./rich-text";
 
 /**
  * Getting started: the steps that take a fresh install to a configured Follow-up. Shown in Home's place while the
@@ -264,7 +265,7 @@ function CheckRow({ theme, compact, row, first, checking, deps }: { theme: Theme
         <Text style={[t.meta, { color: c.foreground }]}>{row.fix.text}</Text>
         {row.fix.url && <Button theme={theme} compact={compact} kind="ghost" icon="ExternalLink" title="Get the GitHub CLI" accessibilityLabel={`Get the GitHub CLI at ${row.fix.url}`} onPress={() => { void openLink(row.fix!.url!).catch(() => toast.error("Couldn't open the link here")); }} />}
         {row.fix.command && <View style={{ flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", maxWidth: "100%", paddingLeft: 10, borderRadius: 6, backgroundColor: c.surface2 }}>
-          <Text selectable numberOfLines={1} style={{ flexShrink: 1, color: c.foreground, fontSize: 12, lineHeight: 17, fontFamily: Platform.OS === "ios" ? "Menlo" : "ui-monospace, SFMono-Regular, Menlo, monospace" }}>{row.fix.command}</Text>
+          <Text selectable numberOfLines={1} style={{ flexShrink: 1, color: c.foreground, fontSize: 12, lineHeight: 17, fontFamily: monoFamily }}>{row.fix.command}</Text>
           <IconButton theme={theme} compact={compact} icon="Copy" label={`Copy ${row.fix.command}`} onPress={() => { void copyText(row.fix!.command!).then(() => toast.show("Copied", { variant: "success" }), () => toast.error("Couldn't copy here")); }} />
         </View>}
         {row.fix.settings && <Button theme={theme} compact={compact} kind="ghost" icon="Settings" title={row.id === "gh" ? "Sign in to GitHub" : "Open Settings → Agents"} onPress={() => deps.openSettings(row.fix!.settings!)} />}

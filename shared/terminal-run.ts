@@ -6,7 +6,7 @@ import { outputNote, outputTail, type SavedOutput } from "./terminal-output";
  */
 
 /** How a run of an ask's command ended: its exit code, how long it took and when. On an open ask it failed; a run that worked settles the ask. */
-export type CommandEnd = { /** Null: its terminal closed while it ran, so nobody knows. */ code: number | null; ms: number; at: string };
+export type CommandEnd = { /** Null: its terminal closed while it ran, so nobody knows. */ code: number | null; ms: number; at: string; /** The output was to go to the agent, and a sign-in in the middle kept it back. */ signIn?: boolean };
 /** A command running from the card's Run (`run-on-the-card`): its terminal, and since when. */
 export type CommandRun = { terminal: string; at: string };
 
@@ -57,7 +57,8 @@ export function took(ms: number): string {
   return m ? `${Math.floor(s / 3600)} h ${m} min` : `${Math.floor(s / 3600)} h`;
 }
 
-const SECRET_WORD = /pass(?:word|wd|phrase)?|secret|token|api[-_]?key|bearer|authorization|credential/i;
+/** Words that say a secret is near: in a command, its output is not shared until the developer switches that on. */
+export const SECRET_WORD = /pass(?:word|wd|phrase)?|secret|token|api[-_]?key|bearer|authorization|credential/i;
 /** What the agent hears of a changed command: the words that ran, unless one the developer added may be a secret. */
 export function changedNote(asked: string, ran: string): string | null {
   if (asked.trim() === ran.trim()) return null;

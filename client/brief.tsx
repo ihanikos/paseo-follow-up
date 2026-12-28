@@ -47,7 +47,7 @@ import { ADD_WORDS, OTHER, OTHER_LABEL, OWN_ANSWER_HINT, briefAnswerStatus, isDo
 import type { ListQuestion, ListWorkspace } from "../shared/list";
 import { useAnswerRead, useDetailGate, useWorkspace } from "./workspace-data";
 import { SubmitScope, focusRing, submitHint, text, useNow } from "./kit";
-import { PrLinksProvider, RichText } from "./rich-text";
+import { PrLinksProvider, RichText, monoFamily } from "./rich-text";
 import { useMergeButtons } from "./merge-button";
 import { useReviewerButtons } from "./reviewers-button";
 import { askPrs } from "../shared/presentation";
@@ -98,7 +98,6 @@ export type BriefDeps = {
 
 const noLive = () => () => undefined;
 const noVersion = () => 0;
-const mono = () => (Platform.OS === "ios" ? "Menlo" : "ui-monospace, SFMono-Regular, Menlo, monospace");
 /** Kinds the developer has to act on wear the attention tone; a plain finish and the fallback stay neutral. */
 const ACTS: Brief["kind"][] = ["decision", "action", "review", "reviewers", "permission", "paused", "error"];
 const ICON: Record<Brief["kind"], string> = { decision: "MessageCircleQuestion", action: "Hand", review: "GitPullRequest", reviewers: "UserPlus", permission: "ShieldQuestion", paused: "CirclePause", error: "CircleX", done: "CircleCheck", unknown: "CircleDashed" };
@@ -306,7 +305,7 @@ export function BriefBody({ b, c, compact, tight, embedded, height, mode, picks,
     </View>; })}
 
     {!!b.mono && !b.ask.endsWith(b.mono) && <View style={{ borderRadius: 8, backgroundColor: withAlpha(c.statusDanger, isLight(c) ? 0.07 : 0.1), paddingHorizontal: 10, paddingVertical: 8 }}>
-      <RichText textRole="code" selectable numberOfLines={tight && !readonly ? 3 : undefined} style={{ color: c.foreground, fontFamily: mono(), fontSize: 12, lineHeight: 18 }}>{b.mono}</RichText>
+      <RichText textRole="code" selectable numberOfLines={tight && !readonly ? 3 : undefined} style={{ color: c.foreground, fontFamily: monoFamily, fontSize: 12, lineHeight: 18 }}>{b.mono}</RichText>
     </View>}
 
     {!readonly && extra && tight && !extrasFit(b, height) && <Pressable accessibilityRole="button" aria-expanded={details} accessibilityLabel={details ? tr("home.briefBody.hideDetails") : tr("home.briefBody.showDetails")} onPress={() => setDetails(v => !v)} hitSlop={6}
