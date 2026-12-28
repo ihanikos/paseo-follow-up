@@ -563,9 +563,18 @@ it answers itself, bigger work goes to a new workspace.
 history.
 
 - It runs only when started, and never edits code.
-- `server/recovery-config.ts` applies the recovery role. A different provider keeps the main agent's system prompt,
-  MCP servers and tool policy, and drops provider-specific options; its permissions are asked for by the shared rule
-  (`shared/launch-mode.ts`).
+- `server/recovery-config.ts` copies the main agent's settings and applies the recovery role. A different provider keeps
+  the copied system prompt, MCP servers and preapproved tools, and drops provider-specific options; its permissions are
+  asked for by the shared rule (`shared/launch-mode.ts`).
+- What is copied depends on the daemon's version (invariant `recovery-says-what-it-left-out`), never on whether a file is
+  there:
+  - Before Paseo 0.23: everything, from the main agent's saved record, its MCP servers included, with its live model,
+    mode, thinking and features on top. A record that is missing or names another agent stops the start.
+  - From 0.23: only what Paseo gives. That is the live settings, the provider options, and for most providers the system
+    prompt and the preapproved tools. Paseo never gives an agent's MCP servers, so recovery has only Follow-up's own. The
+    context file (`mainAgent.notCopied`) and the log name what wasn't given, never a value. An agent Paseo can't return
+    stops the start.
+  - A version Paseo doesn't say stops the start.
 - `server/recovery-handoff.ts` proves a handoff from the caller's own record, without loading the previous agent.
 
 Tests: `tests/about.test.ts`, `tests/overseer.test.ts`, `tests/ranker.test.ts`, `tests/agent-settings.test.ts`,
