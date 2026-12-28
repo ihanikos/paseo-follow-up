@@ -41,7 +41,7 @@ test("words put away whose code is gone are never on what is at that number now,
   await p.close(); assert.equal(words(on(2, "return 40;")), "Why 40?", "and they are kept");
 });
 test("two texts that come to the same line are never put together", async t => {
-  forgetKept(); put(on(2, "return 40;"), "Older."); put(on(1, "return 40;", "sha2"), "Newer."); const p = await page(t, "sha2", ["return 40;", "done();"]);
+  forgetKept(); put(on(3, "return 40;"), "Older."); put(on(2, "return 40;", "sha2"), "Newer."); const p = await page(t, "sha2", ["function cap() {", "return 40;", "done();"]);
   const texts = () => keptKeys(`pr-review:${KEY}:line:`).map(k => (readKept(k, null) as any).words).sort(); assert.deepEqual(texts(), ["Newer.", "Older."]);
-  await p.open(1, "return 40;", "sha2"); assert.equal(words(box()!), "Newer."); await p.close();
+  await p.open(2, "return 40;", "sha2"); assert.equal(words(box()!), "Newer."); await p.close();
 });

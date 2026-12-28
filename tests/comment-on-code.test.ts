@@ -86,6 +86,16 @@ test("GitHub's answer to adding one is lost, then a push: everything goes once o
   await b.act({ op: "edit", id: await b.id("One."), line: { path: "src/limiter.ts", side: "new", line: 14, code: [] }, head: NEXT });
   assert.equal(await b.submit("comment", NEXT), "ok", "an empty review there holds nobody's words"); assert.deepEqual(bodies(b.g), [["One."]]);
 });
+test("GitHub's answer to adding one is lost, the worker starts anew, and the review is sent on github.com: nothing goes twice", async t => {
+  for (const [adds, short] of [[["One.", "Two."], false], [["Two."], false], [["One.", "Two."], true]] as const) {
+    const s = await start(t); for (const [i, body] of adds.entries()) await s.act({ op: "add", line: { path: "src/limiter.ts", side: "new", line: 5 + i, code: [`l${i}`] }, head: HEAD, body });
+    let n = 0; s.g.on = op => op === "addPullRequestReviewThread" && ++n === adds.length ? "lost" : undefined; assert.notEqual(await s.submit("comment", HEAD), "ok"); s.g.on = () => undefined; await s.w.again();
+    s.g.sent.push({ id: s.g.pending!.id, event: "COMMENT", body: "", comments: s.g.pending!.comments, commit: HEAD }); s.g.pending = null; if (short) s.g.hidden = [s.g.sent[0]!.comments.at(-1)!.id];
+    const said = await s.submit("comment", HEAD); assert.match(said, short ? /isn't clear/ : /arrived on the first try/); assert.equal(s.g.sent.length, 1);
+    if (short) { assert.match(await s.submit("comment", HEAD), /isn't clear/, "nothing is written while it can't be told"); assert.equal(s.g.pending, null); s.g.hidden = []; await s.submit("comment", HEAD); }
+    assert.notEqual(await s.submit("comment", HEAD), "ok", "nothing is left to send"); assert.deepEqual(s.g.sent.map(x => x.comments.map(c => c.body)), [[...adds]]);
+  }
+});
 test("the developer wrote the same words on the same line on github.com: theirs is never taken for ours", async t => {
   const s = await start(t); s.g.pending = { id: "PRR_hub", comments: [{ id: "PRRC_hub", body: "One.", path: "src/limiter.ts", line: 12 }] }; await s.code(12, "One.");
   s.g.on = op => op === "addPullRequestReviewThread" ? "fail" : undefined; await s.submit(); s.g.on = () => undefined; await s.act({ op: "remove", id: await s.id("One.") });

@@ -19,7 +19,7 @@ import { FileRun, LinkedText, PrLinksProvider, RichText } from "./rich-text";
 import { scaleSize, useRoleScale } from "./type-scale";
 import { PrImagesContext } from "./text-image";
 import { Raisable } from "./raise-over";
-import { QuoteLink, ReviewBodyView, ReviewDescription, useReview } from "./pr-review";
+import { forgetAdds, QuoteLink, ReviewBodyView, ReviewDescription, useReview } from "./pr-review";
 import { descriptionThread } from "../shared/pr-review";
 import { changeNoun, forgeOf, parsePrKey, refOf } from "../shared/forge";
 import { AddCheckToRepairs } from "./check-actions";
@@ -376,7 +376,8 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
   useEffect(() => { if (view === "all" && detail.threadsCursor) void moreThreads(); }, [view, detail.threadsCursor]); // eslint-disable-line react-hooks/exhaustive-deps
   const { review, act: write } = useReview(s, view === "all"), mine = detail.mine ?? (!!detail.pr && mineOf(detail.pr, s.me ?? []));
   const paths = useMemo(() => detail.filesCursor ? null : new Set(detail.files.map(f => f.path)), [detail.files, detail.filesCursor]);
-  const lines = useLineNotes({ ctx, s, review, act: write, files: paths, open: view === "all" && (detail.state ?? "OPEN") === "OPEN" });
+  const talks = useMemo(() => detail.threadsCursor ? null : new Set(detail.threads.map(t => t.id)), [detail.threads, detail.threadsCursor]);
+  const lines = useLineNotes({ ctx, s, review, act: write, files: paths, threads: talks, all: view === "all", open: (detail.state ?? "OPEN") === "OPEN" });
   const inCode = useMemo(() => [...threads, ...lines.threads], [threads, lines.threads]);
   const more = async () => {
     if (!detail.filesCursor) return;
@@ -615,12 +616,12 @@ function ThreadCard({ ctx, s, thread: t, onAct, about, code }: { ctx: DetailCtx;
           </Pressable>}
         </View>
       </View>)}
-      {waits?.of(t.id).map(n => <WaitingReply key={n.id} ctx={ctx} k={s.key} n={n} act={waits.act} />)}
+      {waits?.of(t.id).map(n => <WaitingReply key={n.id} ctx={ctx} k={s.key} n={n} act={waits.act} redraw={waits.redraw} />)}
       {replying && <SubmitScope enabled={!!words.trim() && !sending} onSubmit={() => void send()} compact={compact} style={{ gap: 8 }}>
         <DictatedField theme={theme} compact={compact} multiline autoFocus value={words} onChangeText={setWords} placeholder={["Reply…"]} accessibilityLabel={`Reply on ${threadWhere(t)}`} editable={!sending}
           onKeyPress={e => { if (e.nativeEvent.key === "Escape") setReplying(false); }}
           style={{ minHeight: compact ? 88 : 72, borderWidth: 1, borderColor: c.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8, color: c.foreground, backgroundColor: c.surface0, fontSize: compact ? 15 : 13, lineHeight: compact ? 20 : 18, textAlignVertical: "top" }} />
-        {waits ? <Foot ctx={ctx} title={tr("prs.lines.addReply")} off={!words.trim()} busy={sending} onCancel={() => { setWords(""); setReplying(false); }} onGo={() => void send()} /> : <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        {waits ? <Foot ctx={ctx} title={tr("prs.lines.addReply")} off={!words.trim()} busy={sending} onCancel={() => { setWords(""); setReplying(false); forgetAdds(s.key); }} onGo={() => void send()} /> : <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Button theme={theme} compact={compact} kind="primary" icon="Send" title="Reply" shortcut loading={sending} disabled={!words.trim() || sending} onPress={() => void send()} />
           <Button theme={theme} compact={compact} kind="ghost" title="Cancel" disabled={sending} onPress={() => setReplying(false)} />
         </View>}

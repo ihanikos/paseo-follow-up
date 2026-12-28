@@ -152,6 +152,7 @@ export const reviewActSchema = lazySchema(() => z.object({
   /** add: the thread it answers. */ reply: z.string().min(1).max(200).optional(),
   /** hold: the comments that were shown with it. One that isn't among them stops it. */ listed: z.array(z.string().max(64)).max(REVIEW_COMMENTS_MAX).optional(),
   /** add, edit: the comment's words; an edit of only its `line` leaves them. */ body: z.string().max(REPLY_MAX).optional(),
+  /** edit: the words it changes. Others there by now: refused. */ was: z.string().max(REPLY_MAX).optional(),
   /** edit, remove: which comment; add: the caller's own id for it, the same when it asks again. */ id: z.string().min(1).max(64).optional(),
   /** submit, hold: the verdict; summary: the review's top text (submit may carry it too). */
   event: z.enum(REVIEW_EVENTS).optional(), summary: z.string().max(SUMMARY_MAX).optional(),
@@ -529,6 +530,9 @@ export type ReviewFacts = {
   /** The commit of the developer's unsent review on GitHub, which this one would go in. */ startedOn?: string | undefined; /** Part of this review is on that one already. */ half?: boolean;
 };
 export const APPROVED_ALREADY = "You already approved this commit.";
+/** An add or an edit that isn't done, as the page knows them again (`a-comment-says-what-it-changes`). */
+export const ALREADY = "These very words were sent or deleted already. Press again to add them once more.";
+export const GONE = "That comment isn't in this review any more: it was sent or deleted.";
 export const NEW_COMMITS = "Commits were pushed since you looked, so your review wasn't sent.";
 /** Why comments on code can't go with a review of `head`: GitHub would put one written on another commit on whatever is at that line now. */
 export function oldCode(comments: readonly Pick<ReviewComment, "line">[], head: string): string | null {

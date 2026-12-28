@@ -14,7 +14,7 @@ import { DEVELOPER } from "../shared/actor";
 import { prInboxRpc, prPatchRpc, prReviewActRpc, prReviewRpc } from "../shared/contracts";
 
 const host = await import("./support/native/plugin-client.mjs" as string) as any;
-const { useLineNotes, WaitingReply } = await import("../client/line-notes"); const { undoable, useReview } = await import("../client/pr-review"); const { toastsNow: toasts } = await import("../client/toast-store");
+const { useLineNotes, WaitingReply } = await import("../client/line-notes"); const { undoable, useReview } = await import("../client/pr-review"); const { toastsNow: toasts, dismissToast } = await import("../client/toast-store");
 const { createPrsFleet, PrsFleetRouter } = await import("../client/prs-fleet"); const { forgetKept, keptKeys, readKept, writeKept } = await import("../client/kept"); const W = await import("../client/open-words");
 
 /** Until no worker is answering, and what its answers start has run. */
@@ -25,19 +25,20 @@ type Worker = Awaited<ReturnType<typeof worker>>;
 const answer = async (w: Worker, c: unknown, i: any, head: string) => { busy++; try { return await said(w, c, i, head); } finally { busy--; } };
 const said = async (w: Worker, c: unknown, i: any, head: string) => c === prReviewRpc ? w.r.view(KEY) : c === prReviewActRpc ? w.r.act(i, DEVELOPER) : c === prPatchRpc ? { key: KEY, path: i.path, patch: PATCH[head]!, why: null, head } : {};
 const BY = { [prReviewRpc.name]: prReviewRpc, [prReviewActRpc.name]: prReviewActRpc, [prPatchRpc.name]: prPatchRpc } as Record<string, unknown>;
-/** `lose`: the worker does it, and the page never hears. */
-const over = (w: Worker, head: () => string, lose: (i: any) => boolean = () => false) => async (name: string, i: any) => { const out = await answer(w, BY[name], i, head()); if (i.op && lose(i)) throw new Error("The connection was lost."); return out; };
-async function page(t: TestContext, o: { rpc?: (name: string, i: any) => unknown; fleet?: any }) {
+/** `lose`: the worker does it, and the page never hears. `cut`: nor does it hear the read that comes after. */
+const over = (w: Worker, head: () => string, lose: (i: any) => boolean = () => false, cut = false) => { let off = false; return async (name: string, i: any) => { if (off && name === prReviewRpc.name) { off = false; throw new Error("The connection was lost."); } const out = await answer(w, BY[name], i, head()); if (i.op && lose(i)) { off = cut; throw new Error("The connection was lost."); } return out; }; };
+async function page(t: TestContext, o: { rpc?: (name: string, i: any) => unknown; fleet?: any; files?: string[]; threads?: string[]; /** Closed or merged. */ closed?: boolean }) {
   let api: any; const client = testQueryClient({ defaultOptions: { queries: { retry: false } } }); if (o.rpc) host.rpc.reply = o.rpc;
   const Probe = ({ head }: { head: string }) => {
     const s = { key: KEY, repo: "acme/app", number: 4417, url: "", headSha: head, updatedAt: 1 }, rv = useReview(s as never), ctx = { theme, compact: false, now: NOW, openLink() {} };
-    const l = useLineNotes({ ctx: ctx as never, s: s as never, review: rv.review, act: rv.act, files: new Set(["src/limiter.ts"]), open: true }); api = { ...rv, l };
-    return createElement("View", {}, l.rest, ...l.threads.map(x => createElement("View", { key: x.id }, l.draw(x))), ...(l.replies?.of("PRRT_kw1") ?? []).map(n => createElement(WaitingReply, { key: n.id, ctx: ctx as never, k: KEY, n, act: rv.act } as never)));
+    const l = useLineNotes({ ctx: ctx as never, s: s as never, review: rv.review, act: rv.act, files: new Set(o.files ?? ["src/limiter.ts"]), threads: new Set(o.threads ?? ["PRRT_kw1"]), open: !o.closed }); api = { ...rv, l };
+    return createElement("View", {}, l.rest, ...l.threads.map(x => createElement("View", { key: x.id }, l.draw(x))), ...(l.replies?.of("PRRT_kw1") ?? []).map(n => createElement(WaitingReply, { key: n.id, ctx: ctx as never, k: KEY, n, act: rv.act, redraw: l.replies!.redraw } as never)));
   };
   const tree = (head: string) => createElement(QueryClientProvider, { client }, createElement(PrsFleetRouter as never, { fleet: o.fleet ?? null, alone: o.fleet ? "harbor" : undefined }, createElement(Probe, { head })));
   let r!: Rendered; await act(async () => { r = create(tree(HEAD), { createNodeMock: () => null }); }); await rest(); let up = true; const close = () => { if (up) act(() => r.unmount()); up = false; }; t.after(close);
   const p = { client, close, get api() { return api; }, push: async (h: string) => { await act(async () => r.update(tree(h))); await rest(); }, do: async (f: () => unknown) => { await act(async () => { await Promise.resolve(f()).catch(() => undefined); }); await rest(); },
     read: () => p.do(() => client.invalidateQueries({ queryKey: ["follow-up", "pr-review", KEY] })), fields: () => r.root.findAll((n: TestNode) => n.type === "TextInput").map((n: TestNode) => n.props.value as string),
+    texts: () => r.root.findAll((n: TestNode) => n.type === "Text").flatMap((n: TestNode) => n.children.filter(x => typeof x === "string")).join(" | "),
     press: (title: string) => p.do(() => r.root.findAll((n: TestNode) => n.type === "Pressable" && JSON.stringify(n.findAll((x: TestNode) => x.type === "Text").map((x: TestNode) => x.children)).includes(`"${title}"`)).at(-1)!.props.onPress({ stopPropagation() {}, preventDefault() {} })),
     type: (v: string) => p.do(() => r.root.findAll((n: TestNode) => n.type === "TextInput").at(-1)!.props.onChangeText(v)) };
   return p;
@@ -47,20 +48,69 @@ const on = (code: string, head = HEAD) => { const i = CODE.indexOf(code); return
 const bodies = async (w: Worker) => (await w.r.view(KEY)).comments.map(c => c.body), boxOn = (b: object) => writeKept(`pr-review:${KEY}:line-box`, b, null as never);
 const open = (code: string, words: string) => { const b = { line: { ...on(code), head: HEAD } }; boxOn(b); writeKept(W.draftKey(KEY, b), { words, code: null, line: b.line }, null as never); };
 
-test("the answer to Add is lost and it is pressed again: one comment, with the words as they are now", async t => {
-  for (const change of [false, true]) { forgetKept(); const w = await worker(t); let n = 0; open("charge(card);", "Only once."); const p = await page(t, { rpc: over(w, () => HEAD, i => i.op === "add" && n++ === 0) });
+test("a-comment-says-what-it-changes: the answer to Add is lost. The page looks: it is there, and its box is done", async t => {
+  forgetKept(); const w = await worker(t); open("charge(card);", "Only once."); const p = await page(t, { rpc: over(w, () => HEAD, i => i.op === "add") });
+  await p.press("Add"); assert.deepEqual(p.fields(), []); assert.deepEqual(await bodies(w), ["Only once."]); assert.deepEqual(p.api.review.comments.map((c: any) => c.body), ["Only once."]);
+});
+test("the answer to Add is lost and so is the look: pressed again it is one comment, and other words are another one", async t => {
+  for (const change of [false, true]) { forgetKept(); const w = await worker(t); let n = 0; open("charge(card);", "Only once."); const p = await page(t, { rpc: over(w, () => HEAD, i => i.op === "add" && n++ === 0, true) });
     await p.press("Add"); assert.deepEqual(p.fields(), ["Only once."], "the box stays with its words"); if (change) await p.type("Only once, please."); await p.press("Add"); assert.equal(n, 2);
-    assert.deepEqual(await bodies(w), [change ? "Only once, please." : "Only once."]); assert.deepEqual(p.fields(), []); p.close(); }
+    assert.deepEqual(await bodies(w), ["Only once.", ...change ? ["Only once, please."] : []]); assert.deepEqual(p.fields(), []); p.close(); }
+});
+const add = (body: string) => ({ op: "add", reply: "PRRT_kw1", body });
+test("a later reply never replaces an earlier one that waits, whatever became of its answer", async t => {
+  for (const cut of [false, true]) { forgetKept(); const w = await worker(t); let n = 0; const p = await page(t, { rpc: over(w, () => HEAD, i => i.op === "add" && n++ === 0, cut) });
+    await p.do(() => p.api.act(add("Yes, per client."))); await p.read(); await p.do(() => p.api.act(add("And the cap is per region."))); assert.deepEqual(await bodies(w), ["Yes, per client.", "And the cap is per region."]); p.close(); }
+});
+test("the same words once more after the first were sent or deleted are never said to be added when they aren't", async t => {
+  for (const how of ["submit", "remove"]) { forgetKept(); const w = await worker(t); let n = 0; const p = await page(t, { rpc: over(w, () => HEAD, i => i.op === "add" && n++ === 0, true) });
+    await p.do(() => p.api.act(add("Done."))); await p.read(); const c = p.api.review.comments[0]; await p.do(() => p.api.act(how === "submit" ? { op: "submit", event: "comment", head: HEAD } : { op: "remove", id: c.id }));
+    let said = ""; await p.do(async () => { said = await p.api.act(add("Done.")).then(() => "ok", (e: Error) => e.message); }); assert.match(said, /already/); assert.deepEqual(await bodies(w), []);
+    await p.do(() => p.api.act(add("Done."))); assert.deepEqual(await bodies(w), ["Done."], "asked for again, it is another one"); p.close(); }
+});
+test("words put away before a newer version of that comment was saved never go over it: both are there", async t => {
+  forgetKept(); const w = await worker(t); let n = 0; open("charge(card);", "First words."); const p = await page(t, { rpc: over(w, () => HEAD, i => i.op === "add" && n++ === 0, true) });
+  await p.press("Add"); const [c] = (await w.r.view(KEY)).comments; await w.r.act({ key: KEY, op: "edit", id: c!.id, body: "Longer words from the laptop." }, DEVELOPER); await p.press("Add"); assert.deepEqual(await bodies(w), ["Longer words from the laptop.", "First words."]);
+});
+test("a change made from words that are others by now is refused, and both are in view", async t => {
+  for (const reply of [false, true]) { forgetKept(); const w = await worker(t), p = await page(t, { rpc: over(w, () => HEAD) }); await p.do(() => p.api.act(reply ? add("Why here?") : { op: "add", line: on("charge(card);"), head: HEAD, body: "Why here?" }));
+    await p.press("Edit"); await p.type("Why here, and not later?"); const [c] = p.api.review.comments; await w.r.act({ key: KEY, op: "edit", id: c.id, body: "From the laptop." }, DEVELOPER); await p.press("Save");
+    assert.match(toasts().at(-1)!.message, /changed meanwhile.*From the laptop/); assert.deepEqual(await bodies(w), ["From the laptop."]); assert.deepEqual(p.fields(), ["Why here, and not later?"]); assert.ok(p.texts().includes("From the laptop."));
+    await p.press(reply ? "Add reply" : "Add"); assert.deepEqual(await bodies(w), ["From the laptop.", "Why here, and not later?"]); assert.deepEqual(p.fields(), []); p.close(); }
+});
+test("the answer to Save is lost and the review was sent with those words: they are never offered as a new comment", async t => {
+  for (const reply of [false, true]) { forgetKept(); const w = await worker(t); let n = 0; const p = await page(t, { rpc: over(w, () => HEAD, i => i.op === "edit" && n++ === 0, true) }); await p.do(() => p.api.act(reply ? add("Why here?") : { op: "add", line: on("charge(card);"), head: HEAD, body: "Why here?" }));
+    await p.press("Edit"); await p.type("Why here, and not later?"); await p.press("Save"); assert.equal(p.fields().length, 1); await w.r.act({ key: KEY, op: "submit", event: "comment", head: HEAD }, DEVELOPER); await p.read(); await p.read();
+    assert.deepEqual(p.fields(), []); assert.equal(W.openBox(KEY, p.api.review.comments), null); assert.deepEqual(w.g.sent.map(x => x.comments.map(c => c.body)), [["Why here, and not later?"]]); assert.deepEqual(await bodies(w), []); p.close(); }
+});
+test("another computer answers after a reload: a change is never made a new comment there, and nothing is added twice", async t => {
+  for (const known of [true, false]) { forgetKept(); const kiln = await worker(t), harbor = await worker(t); let heard = true;
+    const list = (h: string) => ({ prs: [{ ...pr({ number: 4417 }), repo: "acme/app", ...(h === "kiln" ? { workspace: "ws-k" } : {}) }], logins: ["kai-dev"], seen: {}, sections: { custom: [], prefs: {} }, customKeys: {}, at: 1, error: null, waitUntil: null, outcomes: {}, boot: h });
+    const copy = (h: string) => ({ hostId: h, rpc: (async (c: unknown, i: any) => { if (c === prInboxRpc) { if (h === "kiln" && !heard) throw new Error("lost"); return list(h); } return answer(h === "kiln" ? kiln : harbor, c, i, HEAD); }) as never });
+    const f1 = createPrsFleet([copy("harbor"), copy("kiln")] as never, () => "harbor")!; await f1.read({} as never); const p = await page(t, { fleet: f1 }), a = { op: "add", line: on("charge(card);"), head: HEAD, body: "Why here?" };
+    // One written by an agent has no computer in its name.
+    if (known) await p.do(() => p.api.act(a)); else { await kiln.r.act({ key: KEY, id: "agents-own", ...a } as never, DEVELOPER); await p.read(); }
+    await p.press("Edit"); await p.type("Why here, and not later?"); p.close();
+    heard = false; const f2 = createPrsFleet([copy("harbor"), copy("kiln")] as never, () => "harbor")!; await f2.read({} as never); const q = await page(t, { fleet: f2 }); assert.deepEqual(q.fields(), known ? [] : ["Why here, and not later?"], "in view until the one that knows says so");
+    if (!known) { await q.press("Save"); assert.match(toasts().at(-1)!.message, /on this computer/); }
+    assert.deepEqual(await bodies(harbor), []); assert.deepEqual(await bodies(kiln), [known ? "Why here, and not later?" : "Why here?"]); q.close(); }
+});
+test("kept-words-can-be-seen: on a file or a thread that left the PR, or on a closed one, they are listed to copy and delete, and no letter is held back", async t => {
+  for (const how of [{ files: ["src/other.ts"] }, { closed: true }]) for (const shut of [false, true]) { forgetKept(); const mark = JSON.stringify([how, shut]), w = await worker(t); open("charge(card);", `Is this still needed? ${mark}`); if (shut) boxOn(null as never);
+    writeKept(W.editKey(KEY, { id: "x1", reply: "PRRT_kw9" }), { words: "In a thread that is gone.", was: "Yes.", thread: "PRRT_kw9" }, null as never); writeKept(`prs:${KEY}:PRRT_kw9:line-reply`, "And this one.", ""); writeKept(`prs:${KEY}:PRRT_kw9:line-replying`, true, false);
+    const p = await page(t, { rpc: over(w, () => HEAD), ...how }); assert.equal(W.openBox(KEY, p.api.review.comments), null, "letters are keys"); for (const x of [`Is this still needed? ${mark}`, "In a thread that is gone.", "And this one."]) assert.ok(p.texts().includes(x), x);
+    let asks = false; await p.do(() => { asks = W.unadded(KEY, p.api.review.comments, ((k: string) => k) as never); }); assert.equal(asks, true, "a verdict says so once");
+    for (let i = 0; i < 3; i++) await p.press("Delete"); assert.deepEqual(W.strays(KEY), []); assert.equal(keptKeys(`pr-review:${KEY}:line:`).length + keptKeys(`prs:${KEY}:PRRT_kw9:line-reply`).filter(k => k.endsWith("reply")).length, 0); p.close(); }
 });
 test("the answer to a reply or to Undo of a delete is lost: pressed again it is there once", async t => {
-  forgetKept(); const w = await worker(t); let n = 0; const p = await page(t, { rpc: over(w, () => HEAD, i => i.op === "add" && n++ % 2 === 0) });
+  forgetKept(); const w = await worker(t); let n = 0; const p = await page(t, { rpc: over(w, () => HEAD, i => i.op === "add" && n++ % 2 === 0, true) });
   await p.do(() => p.api.act({ op: "add", reply: "PRRT_kw1", body: "Yes." })); await p.do(() => p.api.act({ op: "add", reply: "PRRT_kw1", body: "Yes." })); assert.deepEqual(await bodies(w), ["Yes."]);
   await p.do(() => p.api.act({ op: "add", reply: "PRRT_kw1", body: "And more." })); await p.do(() => p.api.act({ op: "add", reply: "PRRT_kw1", body: "And more." })); assert.deepEqual(await bodies(w), ["Yes.", "And more."], "a second one is its own");
-  const c = p.api.review.comments[0]; await p.do(() => p.api.act({ op: "remove", id: c.id })); undoable(p.api.act, c, ((k: string) => k) as never); const undo = toasts().at(-1)!.actions![0]!.onPress; await p.do(undo); await p.do(undo); await p.do(undo); assert.deepEqual((await bodies(w)).sort(), ["And more.", "Yes."]);
+  const c = p.api.review.comments[0]; await p.do(() => p.api.act({ op: "remove", id: c.id })); for (const x of toasts()) dismissToast(x.id); undoable(p.api.act, c, ((k: string) => k) as never); const undo = toasts().findLast(x => x.actions?.length)!.actions![0]!.onPress; await p.do(undo); await p.do(undo); await p.do(undo); assert.deepEqual((await bodies(w)).sort(), ["And more.", "Yes."]);
 });
 test("a comment whose adding was heard late never comes back once it was deleted or sent, after a restart too", async t => {
-  const w = await worker(t), add = (id: string) => w.r.act({ key: KEY, op: "add", id, line: on("a();"), head: HEAD, body: id }, DEVELOPER); await add("one"); await add("two"); await w.r.act({ key: KEY, op: "remove", id: "one" }, DEVELOPER); await add("one"); assert.deepEqual(await bodies(w), ["two"]);
-  await w.r.act({ key: KEY, op: "submit", event: "comment", head: HEAD }, DEVELOPER); await w.again(); await add("one"); await add("two"); assert.deepEqual(await bodies(w), []); assert.equal(w.g.sent.length, 1);
+  const w = await worker(t), add = (id: string) => w.r.act({ key: KEY, op: "add", id, line: on("a();"), head: HEAD, body: id }, DEVELOPER); await add("one"); await add("two"); await w.r.act({ key: KEY, op: "remove", id: "one" }, DEVELOPER); await assert.rejects(add("one"), /already/); assert.deepEqual(await bodies(w), ["two"]);
+  await w.r.act({ key: KEY, op: "submit", event: "comment", head: HEAD }, DEVELOPER); await w.again(); await assert.rejects(add("one"), /already/); await assert.rejects(add("two"), /already/); assert.deepEqual(await bodies(w), []); assert.equal(w.g.sent.length, 1);
 });
 test("a comment sent or deleted elsewhere while it is edited here: its words stay in view as a new one on the same lines, and count", async t => {
   for (const how of ["submit", "remove"] as const) for (const shut of [false, true]) { forgetKept(); const words = `Why here, and not after the check? ${how} ${shut}`, w = await worker(t), p = await page(t, { rpc: over(w, () => HEAD) });
@@ -105,5 +155,38 @@ test("random orders on two computers, one of them at times a push behind and ans
     lossy = false; w.g.head = NEXT; for (const i of [0, 1]) { at[i] = NEXT; put(i); await ps[i]!.push(NEXT); await ps[i]!.read(); await ps[i]!.read(); }
     const why = `seed ${seed}: ${steps.join("; ")}`; if (live.size) { let r = ""; for (let i = 0; i < 6; i++) { w.g.on = () => i < 4 && rnd(5) === 0 ? "lost" : undefined; r = await w.r.act({ key: KEY, op: "submit", event: "comment", head: NEXT }, DEVELOPER).then(() => "ok", e => e.message); if (r === "ok" || !(await bodies(w)).length) break; } assert.ok(w.g.sent.length, `${r} ${why}`); }
     const out = w.g.sent.flatMap(x => x.comments); assert.deepEqual(out.map(c => c.body).sort(), [...live.values()].sort(), why); for (const c of out) assert.equal(c.line, lineAt(c.body.split("#")[0]!, NEXT), why); ps.forEach(p => p.close());
+  }
+});
+/**
+ * What a developer does while answers get lost: the same words again or other ones in that place, a change begun earlier
+ * and saved later, a send from the other computer or from github.com, a new start of the worker. After each step every text
+ * a page said was kept is there or went out, unless this very step changed or deleted it; and none ever goes out twice.
+ */
+test("random orders with lost answers and reads: no text a page said was kept is replaced, dropped or sent twice", async t => {
+  const from = Number(process.env.FROM ?? 0);
+  for (let seed = from; seed < from + Number(process.env.SEEDS ?? 8); seed++) {
+    let z = seed * 6151 + 7; const rnd = (n: number) => { z = (Math.imul(z, 1103515245) + 12345) & 0x7fffffff; return (z >> 8) % n; }; forgetKept();
+    const w = await worker(t), steps: string[] = [], must = new Set<string>(), begun: { i: number; id: string; was: string; body: string }[] = []; let n = 0, lossy = true;
+    const net = over(w, () => HEAD, () => lossy && rnd(3) === 0), rpc = async (name: string, i: any) => { const out = await net(name, i); if (name === prReviewRpc.name && lossy && rnd(3) === 0) throw new Error("The connection was lost."); return out; };
+    const ps = [await page(t, { rpc }), await page(t, { rpc })], places = [...CODE.map(c => ({ line: on(c), head: HEAD })), { reply: "PRRT_kw1" }, { reply: "PRRT_kw2" }];
+    const why = () => `seed ${seed}: ${steps.join("; ")}`, sent = () => w.g.sent.flatMap(x => x.comments.map(c => c.body)), there = async (b: string) => sent().includes(b) || (await bodies(w)).includes(b);
+    /** Pressed up to `times`; whether the page said it is done, else what it said last. */
+    const press = async (i: number, a: object, times = 1) => { let said = ""; for (let k = 0; k < times && said !== "ok"; k++) await ps[i]!.do(async () => { said = await ps[i]!.api.act(a).then(() => "ok", (e: Error) => e.message); }); return said; };
+    /** `was`: the one text this step may take away. */
+    const check = async (was?: string, body?: string) => { for (const b of [...must]) if (!await there(b)) { assert.equal(b, was, `"${b}" is gone, ${why()}`); assert.ok(body === undefined || await there(body), `neither "${b}" nor "${body}", ${why()}`); must.delete(b); } assert.equal(new Set(sent()).size, sent().length, `twice, ${why()}`); };
+    const add = async (i: number, body: string, at: object, times: number) => { const said = await press(i, { op: "add", ...at, body }, times); steps.push(`${i} add ${body} ${said.slice(0, 20)}`); if (said === "ok") { assert.ok(await there(body), `said to be added, ${why()}`); must.add(body); } await check(); };
+    const save = async (e: typeof begun[number]) => { const said = await press(e.i, { op: "edit", id: e.id, body: e.body, was: e.was }, 1 + rnd(4)); steps.push(`${e.i} save ${e.was}>${e.body} ${said.slice(0, 20)}`); if (said === "ok") { assert.ok(await there(e.body), `said to be saved, ${why()}`); must.add(e.body); } await check(e.was, e.body); };
+    for (let j = 0; j < 14; j++) {
+      const i = rnd(2), k = rnd(9), seen = (ps[i]!.api.review?.comments ?? []) as { id: string; body: string }[], c = seen[rnd(seen.length || 1)];
+      if (k < 3) { const at = places[rnd(places.length)]!; await add(i, `w${n++}`, at, 1 + rnd(3)); if (rnd(2)) await add(i, `w${n++}`, at, 1 + rnd(3)); }
+      else if (k === 3 && c) begun.push({ i, id: c.id, was: c.body, body: `w${n++}` });
+      else if (k === 4 && begun.length) await save(begun.splice(rnd(begun.length), 1)[0]!);
+      else if (k === 5 && c) { const said = await press(i, { op: "remove", id: c.id }); steps.push(`${i} remove ${c.body} ${said.slice(0, 20)}`); const now = (await w.r.view(KEY)).comments; assert.ok(!now.some(x => x.id === c.id), why()); for (const b of [...must]) if (!await there(b)) must.delete(b); }
+      else if (k === 6) { w.g.on = () => rnd(4) === 0 ? "lost" : undefined; steps.push(`${i} submit ${(await press(i, { op: "submit", event: "comment", head: HEAD })).slice(0, 30)}`); w.g.on = () => undefined; await check(); }
+      else if (k === 7) { await w.again(); const p = w.g.pending; if (p) { w.g.sent.push({ id: p.id, event: "COMMENT", body: "", comments: p.comments, commit: HEAD }); w.g.pending = null; } steps.push(`restart${p ? ", sent on github.com" : ""}`); assert.equal(new Set(sent()).size, sent().length, why()); }
+      else await ps[i]!.read();
+    }
+    lossy = false; for (const e of begun) await save(e); for (let i = 0; i < 6 && (await bodies(w)).length; i++) await press(0, { op: "submit", event: "comment", head: HEAD });
+    assert.deepEqual(await bodies(w), [], why()); assert.deepEqual([...must].filter(b => !sent().includes(b)), [], why()); assert.equal(new Set(sent()).size, sent().length, why()); ps.forEach(p => p.close());
   }
 });
