@@ -126,6 +126,7 @@ export class HeldReviews {
 
   /** The hash of the words a comment of this PR had when it was deleted or sent; null: it wasn't. */
   async goneWords(key: string, id: string): Promise<string | null> { await this.load(); const of = `${key} ${id} `; return [...this.gone].find(x => x.startsWith(of))?.slice(of.length) ?? null; }
+  async isGone(id: string): Promise<boolean> { await this.load(); return this.gone.has(id); }
   async forgo(comments: readonly string[]): Promise<void> { await this.load(); for (const id of comments) remember(this.gone, id); this.store.set({ ...this.value }); }
   /** Whether an Undo already took this hold back. */
   isTaken(id: string): boolean { return this.taken.has(id); }

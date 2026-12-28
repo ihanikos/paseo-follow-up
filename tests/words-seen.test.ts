@@ -8,7 +8,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { A, holds, host, openReal } from "./support/session-screen";
 import { until as waitFor } from "./support/until";
 import { tempDir, trackPersistence } from "./support/store-temp-dir";
-import { BODY, HEAD, KEY, hub } from "./support/review-hub";
+import { BODY, HEAD, KEY, NEXT, hub } from "./support/review-hub";
 import { PrReviews } from "../server/pr-review";
 import { DEVELOPER } from "../shared/actor";
 import { RPC_TOOLS } from "../server/agent-parity";
@@ -124,4 +124,15 @@ test("a Submit that got no answer is pressed again, and another window saved oth
 test("a Submit that got no answer, then the same verdict in the session: it has gone, and nothing is sent again", async t => {
   const w = await unanswered(t), out = await w.act({ op: "hold", hold: "h1", event: "comment", head: HEAD, summary: MINE, seen: ["", MINE] });
   assert.deepEqual([out.review.held?.id, out.review.held?.state, out.review.held?.event], ["h1", "sent", "comment"]); assert.equal(out.review.summary, ""); assert.equal(w.g.sent.length, 1);
+});
+test("words that were sent on this commit already are asked about once before they go again, whoever still has them in a box", async t => {
+  const again = /sent already. Press again to send them once more/;
+  // The page was closed before the answer came, so its box still has them.
+  const w = await worker(t); await w.act({ op: "submit", event: "comment", head: HEAD, summary: MINE }); for (const op of ["submit", "hold"] as const) {
+    const a = { op, event: "comment" as const, head: HEAD, summary: `${MINE} `, seen: ["", MINE] }; if (op === "submit") { assert.match(await w.no(a), again); assert.equal(w.g.sent.length, 1); assert.equal(await w.no(a), "ok", "pressed again they go"); assert.equal(w.g.sent.length, 2); } else assert.match(await w.no(a), again);
+  }
+  assert.equal(await w.no({ op: "submit", event: "comment", head: HEAD, summary: "Per key." }), "ok"); assert.equal(await w.no({ op: "submit", event: "approve", head: HEAD, summary: "" }), "ok", "an approval without words has none to ask about");
+  // Another verdict after one that arrived without its answer: it is said, and the words are asked about too.
+  const b = await unanswered(t), approve = { op: "submit" as const, event: "approve" as const, head: HEAD, summary: MINE, seen: ["", MINE] }; assert.match(await b.no(approve), /arrived on the first try/); assert.match(await b.no(approve), again); assert.equal(b.g.sent.length, 1);
+  b.g.head = NEXT; assert.equal(await b.no({ ...approve, head: NEXT }), "ok", "on a new commit the same words are new");
 });
