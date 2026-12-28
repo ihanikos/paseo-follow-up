@@ -156,7 +156,7 @@ export const detailsQuery = `query($ids: [ID!]!) {
 export const THREADS_CHUNK = 100; // the most GitHub reads by id in one request
 export const threadsByIdQuery = `query($ids: [ID!]!) {
   rateLimit { cost remaining limit resetAt }
-  nodes(ids: $ids) { ... on PullRequestReviewThread { id first: comments(first: 1) { nodes { author { login } } } comments(last: 1) { nodes { author { login } } } } }
+  nodes(ids: $ids) { ... on PullRequestReviewThread { id first: comments(first: 1) { nodes { author { login } } } comments(last: 1) { nodes { createdAt author { login } } } } }
 }`;
 
 /**
@@ -338,7 +338,7 @@ export function parsePrNode(n: Node, logins: readonly string[], requested: Reado
     threads: threads.filter((t: Node) => !t.isResolved).map((t: Node, i: number) => {
       // Unread, it counts as the reviewer's own and unanswered: a change request never reads as answered on a guess.
       const by = threadUnread(t) ? asks[0]?.author?.login : t.first?.nodes?.[0]?.author?.login;
-      return { id: String(i), updatedAt: "", ...(typeof by === "string" ? { by } : {}), ...(me(by) ? { own: true } : {}), ...(me(t.comments?.nodes?.[0]?.author?.login) ? { answered: true } : {}) };
+      return { id: String(i), updatedAt: "", ...(typeof by === "string" ? { by } : {}), ...(me(by) ? { own: true } : {}), ...(me(t.comments?.nodes?.[0]?.author?.login) ? { answered: true, ...(typeof t.comments.nodes[0].createdAt === "string" ? { answeredAt: t.comments.nodes[0].createdAt } : {}) } : {}) };
     }),
   }) : null;
   const decision = n.reviewDecision === "APPROVED" ? "approved" : n.reviewDecision === "CHANGES_REQUESTED" ? "changes" : n.reviewDecision === "REVIEW_REQUIRED" ? "required" : "none";
