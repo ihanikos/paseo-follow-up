@@ -367,7 +367,7 @@ function TokenBoxes({ kit, s, broken }: { kit: Kit; s: SlackStatus; broken: bool
       <View accessibilityLiveRegion="polite">
         {checking === id ? <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}><Spinner color={c.foregroundMuted} size={12} label={tr("slack.setup.checking")} /><Text style={t.meta}>{tr("slack.setup.checking")}</Text></View>
           : wrong ? <Text style={[t.meta, { color: readable(c.statusDanger, c) }]}>{wrong.problem}{wrong.fix ? ` ${wrong.fix}` : ""}</Text>
-            : paste?.moved && s.tokens[other] !== "empty" ? <Text style={t.meta}>{tr(id === "app" ? "slack.setup.movedToBot" : "slack.setup.movedToApp")}</Text>
+            : paste?.moved && s.tokens[other] !== "empty" ? <Text style={t.meta}>{tr("slack.setup.moved", { token: tr(`slack.setup.${other}`) })}</Text>
               : state === "kept" ? <Text style={t.meta}>{tr("slack.setup.kept")}</Text> : null}
       </View>
     </View>;
