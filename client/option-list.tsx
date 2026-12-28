@@ -30,12 +30,12 @@ export function OptionList({ c, children, radio, label }: { c: Colors; children:
   </View>;
 }
 
-export function OptionRow({ c, letter, own = false, textRole, label, consequence, consequenceLines, recommended = false, selected, disabled, onPress, compact, dense = false,
+export function OptionRow({ c, letter, own = false, textRole, label, consequence, whole = consequence, consequenceLines, recommended = false, selected, disabled, onPress, compact, dense = false,
   role = "radio", a11yLabel, a11yHint, a11yState, still = false, muted = false, tag, tagBusy = false, check = false, below, aside, trailing, dim = false, children }: {
   c: Colors; letter?: string;
   /** Something else: a pen in place of the letter. */ own?: boolean;
   /** Which size setting the label and consequence follow: unset, an agent's option is Content and Something else Interface; Follow-up's own choices (setup's Updates step) pass `ui`. */ textRole?: TextRoleName;
-  label: string; consequence?: string | null;
+  label: string; consequence?: string | null; /** The consequence while the row hides it, so opening it changes no side. */ whole?: string | null;
   /** Lines of the consequence; undefined reads it whole. */ consequenceLines?: number;
   recommended?: boolean; selected: boolean; disabled: boolean; onPress: () => void; compact: boolean; dense?: boolean;
   role?: "radio" | "button" | "text"; a11yLabel?: string; a11yHint?: string; a11yState?: object;
@@ -51,7 +51,7 @@ export function OptionRow({ c, letter, own = false, textRole, label, consequence
   const fine = useFinePointer();
   const m = optionMetrics({ compact, dense, fine, still });
   // The label and the consequence start on one side, the one their words read from together (a-paragraph-reads-by-its-letters).
-  const way = readsAs(`${label} ${consequence ?? ""}`), rtl = way === "rtl";
+  const way = readsAs(`${label} ${whole ?? ""}`), rtl = way === "rtl";
   const edge = way && { textAlign: rtl ? "right" as const : "left" as const };
   const name = a11yLabel ?? `${letter ? `${letter}. ` : ""}${optionWords(label)}${recommended ? tr("app.optionList.recommendedSuffix") : ""}${consequence ? `. ${optionWords(consequence)}` : ""}`;
   const mark = selected && check && !own ? <Icon name="Check" size={m.boxed ? 12 : 14} color={m.boxed ? c.accentForeground : c.accent} />

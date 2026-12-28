@@ -28,17 +28,18 @@ test("a-paragraph-reads-by-its-letters: an answer option's label and consequence
   const { OptionRow } = await import("../client/option-list");
   const flat = (n: Node) => Object.assign({}, ...[n.props.style].flat(Infinity as 1)) as Record<string, unknown>;
   /** The side of the label, the side of the consequence, and which way the label's row runs. */
-  const drawn = async (label: string, consequence: string) => {
+  const drawn = async (label: string, consequence: string, hidden = false) => {
     let r!: ReturnType<typeof create>;
-    await act(() => { r = create(createElement(OptionRow, { c: {} as never, letter: "A", label, consequence, recommended: true, selected: false, disabled: false, compact: false, onPress: () => {} })); });
+    await act(() => { r = create(createElement(OptionRow, { c: {} as never, letter: "A", label, consequence: hidden ? null : consequence, whole: consequence, recommended: true, selected: false, disabled: false, compact: false, onPress: () => {} })); });
     const text = (words: string) => flat(r.root.findAll(n => n.type === "Text" && n.children.includes(words))[0]!).textAlign;
     const rows = r.root.findAll(n => n.type === "View" && flat(n).flexWrap === "wrap").map(n => flat(n).flexDirection);
-    const all = [text(label), text(consequence), rows[0], text("A")];
+    const all = [text(label), hidden ? null : text(consequence), rows[0], text("A")];
     await act(() => r.unmount());
     return all;
   };
   assert.deepEqual(await drawn("לחכות למחר", "נשארה בדיקה אחת."), ["right", "right", "row-reverse", undefined]);
   assert.deepEqual(await drawn("Split", "העמוד נכנס היום, והתמונות בנפרד."), ["right", "right", "row-reverse", undefined]);
   assert.deepEqual(await drawn("למחוק", "Removes the page and its pictures."), ["left", "left", "row", undefined]);
+  assert.deepEqual(await drawn("Split", "העמוד נכנס היום, והתמונות בנפרד.", true), ["right", null, "row-reverse", undefined], "hidden until a tap, on the side it opens to");
   assert.deepEqual(await drawn("Close it", "Nothing changes."), [undefined, undefined, "row", undefined], "an English option as before");
 });
