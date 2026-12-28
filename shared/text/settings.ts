@@ -1245,8 +1245,6 @@ export default texts(() => ({
           "Result line when the switch was already back on by the time Turn on ran."],
         failed: ["Couldn't turn it on: {{error}}",
           "Result line when Paseo refused the change. {{error}} is Paseo's reason."],
-        unsupported: ["This Paseo can't change its tool settings from a plugin. {{fix}}",
-          "Error when the host's Paseo has no config API for plugins. {{fix}} is the settings.toolPolicy.why line with where to click."],
       },
       one: ["Paseo's tool policy for {{provider}} blocks a Follow-up tool: {{tools}}, so agents on {{provider}} can't call it. Allow it in Paseo's provider settings for {{provider}}.",
         "Settings → Agents note when the developer's Paseo tool policy blocks one of Follow-up's tools for a provider. {{tools}} is the tool's name (follow_needs_you), keep it as is."],
