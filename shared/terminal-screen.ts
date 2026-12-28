@@ -70,6 +70,25 @@ export function signInSeen(before: string | null, rows: readonly Row[], drop: nu
   // Its address may still be growing on the same rows; one that left the top is never replaced by a later one.
   return before === null || !keys.includes(before) && !drop && first ? first : before;
 }
+/** An address that asks somebody to sign in, by its own words: any other page may only be named by the command. */
+const ASKS_TO_SIGN_IN = /[?&](?:client_id|redirect_ur[il]|response_type|code_challenge|user_code)=/i;
+/**
+ * The sign-ins these plain lines hand over, top to bottom: a whole address or a one-time code, and the words printed
+ * after it, letters only, so a spinner or a counter there changes nothing. `any`: every https address counts, for a
+ * command that is a sign-in itself. `cols`: the terminal's width; without it, two rows of the widest length tell it.
+ */
+export function signInsShown(lines: readonly string[], any: boolean, cols?: number): { key: string; after: string }[] {
+  const widest = Math.max(20, ...lines.map(l => l.length)), width = cols ?? (lines.filter(l => l.length === widest).length > 1 ? widest : 0), found: { key: string; after: string }[] = [];
+  const after = (row: number, rest: string) => [rest, ...lines.slice(row + 1)].join(" ").replace(/[^\p{L}]+/gu, " ").trim();
+  for (let i = 0; i < lines.length; i++) {
+    let row = i, text = lines[i]!; const at = text.search(/https?:\/\/\S*$/i);
+    if (at >= 0) while (lines[row]!.length === width && /^\S/.test(lines[row + 1] ?? "")) text += lines[++row]!;
+    for (const m of text.matchAll(ADDRESS)) if (siteName(m[0]) && (any || ASKS_TO_SIGN_IN.test(m[0]))) found.push({ key: m[0], after: after(row, text.slice(m.index + m[0].length)) });
+    const code = CODE.exec(text); if (code) found.push({ key: code[1]!, after: after(row, text.slice(code.index + code[0].length)) });
+    i = row;
+  }
+  return found;
+}
 /** Whether plain lines hold a sign-in, also where its address goes on in the next row. */
 export function signsInAnywhere(lines: readonly string[], command: string): boolean {
   const seen = (text: string) => CODE.test(text) || [...text.matchAll(ADDRESS)].some(m => signsIn(m[0]));
