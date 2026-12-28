@@ -99,7 +99,8 @@ export function synced(s: ReviewSession, live: readonly string[], why: (key: str
   const more = live.filter(k => !s.order.includes(k));
   return changed || more.length ? { ...s, marks, order: [...s.order, ...more] } : s;
 }
-export const doneCount = (s: ReviewSession) => s.order.filter(k => s.marks[k] && !["failed", "maybe", "undoing", "unknown"].includes(s.marks[k]!.kind)).length;
+/** Reviewed, or gone from the list. Skipped isn't done. */
+export const doneCount = (s: ReviewSession) => s.order.filter(k => s.marks[k] && !["skipped", "failed", "maybe", "undoing", "unknown"].includes(s.marks[k]!.kind)).length;
 
 /** Why a PR that left the list needs no review any more, in what is known of it; null: only that it left. */
 export type LeftWhy = "merged" | "closed" | "draft" | "byYou" | "approved" | "notAsked";

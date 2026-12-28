@@ -1,0 +1,1 @@
+- A review session counts a skipped pull request as skipped, not as done.

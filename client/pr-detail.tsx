@@ -136,7 +136,7 @@ export function PrDetailBody({ ctx, s, description, facts, rail, anchors, edit, 
   // mounted through a resize: only the row's direction changes (beside: the reading first, the facts on the right).
   return <View ref={box} testID="follow-up-pr-detail" style={{ gap: 16 }} onLayout={(e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width)}>
     {beside && rail}
-    <View style={beside ? { flexDirection: "row-reverse", justifyContent: "flex-end", gap: COL_GAP, alignItems: "flex-start" } : { gap: 16 }}>
+    <View style={beside ? { flexDirection: "row-reverse", justifyContent: talk ? "space-between" : "flex-end", gap: COL_GAP, alignItems: "flex-start" } : { gap: 16 }}>
       <View key="facts" style={beside ? { width: factsWidth, ...level } : undefined}>{facts(beside || wide)}</View>
       {!beside && rail ? <View key="rail">{rail}</View> : null}
       {reading ? <View key="reading" style={beside ? { flex: 1, minWidth: 0, maxWidth: talk ? 2 * READING_MAX + COL_GAP : READING_MAX } : undefined}>{reading}</View> : null}

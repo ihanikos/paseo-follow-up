@@ -152,6 +152,7 @@ async function shots({ shoot }) {
       await vis(page.getByRole("button", { name: /^Just a comment/ })).click(); await page.setViewportSize(PHONE); await page.waitForTimeout(500); page.keepFocus = true; });
     await add(`phone-strays-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await strays(page, PHONE); });
     await add(`phone-maybe-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await maybe(page, PHONE); });
+    await add(`phone-maybe-over-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await maybe(page, PHONE, true); });
     await add(`phone-list-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Approve"); await tap(page, "Skip"); await tap(page, /\d+ of \d+ done$/); });
     await add(`phone-writing-${theme}`, PHONE, theme, async page => { await start(page, PHONE); await tap(page, "Request changes"); await page.keyboard.type(words); });
   }

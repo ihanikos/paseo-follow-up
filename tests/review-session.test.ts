@@ -47,7 +47,7 @@ test("a verdict or a skip opens the next one; skipped ones come back at the end"
   assert.equal(s.at, "b"); assert.deepEqual(s.marks.a, { kind: "sending", verdict: "approve" });
   s = forward(s); assert.equal(s.at, "c"); assert.equal(s.marks.b?.kind, "skipped");
   s = decide(decide(s, "comment", "See the note."), "request_changes", "No.");
-  assert.equal(s.at, null, "the end"); assert.equal(doneCount(s), 4);
+  assert.equal(s.at, null, "the end"); assert.equal(doneCount(s), 3, "skipped is not done");
   const more = again(s); assert.equal(more.at, "b"); assert.equal(doneCount(more), 3);
   assert.equal(back(s).at, "d", "Back from the end is the last one");
 });
