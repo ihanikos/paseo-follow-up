@@ -1500,7 +1500,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
 - **After an action, and with few points left** (invariant 1533): the next ask reads the PRs acted on and their stacks
   by id (`rereadTouched`), and the list keeps its own minute. A merge, a queue, a label or another base still reads the
   whole list. Under a fifth of the account's limit the badge's and the worker's reads stop; under a tenth the open page's
-  list does too, and only the PRs acted on or opened in the last ten minutes are read, every minute.
+  list does too, and only the PRs acted on and those opened in the last ten minutes (at most three) are read, every minute.
 - **One review-requested search** (invariant 373): the ranker, the daily message and Settings → Connections' Retry read
   the page's search (`PrInbox.reviewRequests`), never one of their own: its copy while under 10 minutes old
   (`BADGE_MS`), else that same search once, joined with one in flight; Retry reads fresh. With the feature off, that
