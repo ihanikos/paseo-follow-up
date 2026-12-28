@@ -98,8 +98,17 @@ follows the record:
 - **created**: Undo is offered for `UNDO_WINDOW_MS` (10 minutes) and archives the workspace. The source is linked to it.
 - **failed**: Paseo refused the workspace (nothing was created), or the agent couldn't start, in which case the
   workspace just created is archived again (`a-failed-dispatch-leaves-nothing-behind`). The record says what was left.
-- **queued** again while Paseo can't be reached, retried after 15 s, 1 min, then every 5 min. Undo on a queued
-  dispatch cancels it.
+- **queued** again while Paseo can't be reached, or didn't answer, retried after 15 s, 1 min, then every 5 min. Undo on
+  a queued dispatch cancels it, unless Paseo was already asked and hasn't answered: then it may be there, and Undo comes
+  once it answers. A list of projects, a model or a mode that couldn't be read because Paseo was away waits too, with the
+  workspace it already has: only a list that was read can say the project is gone.
+
+Each create goes out under one key, with the workspace's and the agent's id picked before Paseo is asked, both kept on
+the record (`made`, never sent to the app). Paseo works a key once and answers a second ask with the first one's outcome,
+so a start whose answer was lost is asked for again, with the same words, and never made twice
+(`a-lost-answer-is-not-a-failure`). An earlier ask is looked for by its id first. "Nothing was created." is said only
+when Paseo refused it and has no such workspace. When Paseo stopped in the middle of making one, its receipt can keep that
+answer for good: if Paseo then says there is none, the start asks anew under another key and ids, five times at most.
 
 The workspace's name (invariant 458, `shared/workspace-name.ts`): a dispatch from the developer's words passes those
 words as `firstAgentContext` and no title, so Paseo names it with AI exactly as its own New workspace button does (the
@@ -108,8 +117,8 @@ developer typed in the dialog, and the title of an issue, PR or link (its key fi
 finds an issue's workspace by the key in its title, and the issue's title is already its name. The Assistant's
 start_workspace follows the same rule when it starts work without New's dispatch.
 
-A worker that restarts while a dispatch is creating or starting marks it failed and says to check Paseo's sidebar. It
-never creates again blind, which could make a second workspace.
+A worker that restarts while a dispatch is creating or starting asks for it again under the same key. A record from before
+starts had a key is marked failed and says to check Paseo's sidebar.
 
 ## Rules
 

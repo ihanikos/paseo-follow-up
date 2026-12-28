@@ -108,7 +108,7 @@ test("a change keeps every saved field it doesn't name, in every settings tool",
   const agent = { id: "fen", workspaceId: "wa", provider: "claude", cwd: host.root, title: "Fen", labels: {}, status: "idle", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), archivedAt: null };
   class DaemonClient { constructor() { return new Proxy(daemon, { get: (of, key) => key === "then" || typeof key === "symbol" ? undefined : key in of ? of[key] : () => Promise.reject(new Error(`no ${key} here`)) }) as never; } }
   const g = globalThis as { require?: NodeJS.Require }, load = g.require!;
-  g.require = Object.assign((name: string) => name === "@getpaseo/client/internal/daemon-client" ? { DaemonClient } : load(name), load); t.after(() => { g.require = load; });
+  g.require = Object.assign((name: string) => name === "@getpaseo/client/internal/daemon-client" ? { DaemonClient } : name === "@getpaseo/client" ? { createPaseoApi: () => paseo } : load(name), load); t.after(() => { g.require = load; });
   let providers: unknown[] | null = null;
   const paseo = { providers: { snapshot: async () => { if (!providers) throw new Error("no providers here"); return { entries: providers }; } }, workspaces: { ref: () => ({ refresh: async () => null }) }, projects: { list: async () => ({ entries: [] }) }, agents: { ref: () => ({ refresh: async () => ({ agent }) }) } };
   const { default: contribute } = await import("../index.server");

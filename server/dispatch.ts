@@ -3,7 +3,8 @@ import { paseoNamesFrom, workspaceName } from "../shared/workspace-name";
 import { featureOffMessage } from "../shared/features.mjs";
 import type { Suggestion } from "../shared/nobody";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
+import { z } from "zod";
 import { JsonFileStore } from "./json-file-store";
 import { actionAfter } from "./saved-parts";
 import { imageSupport, imagesLeftOff } from "./image-support";
@@ -18,6 +19,9 @@ import {
 } from "../shared/dispatch";
 import type { AskedStart } from "./held-plans";
 import { withDeadline } from "./delivery";
+import { neverSent } from "./lasting-api";
+import { sendToAgent, TurnBusy, type SendHandle } from "../shared/send-behavior";
+import { lazySchema } from "../shared/lazy-schema";
 import type { LinearIssue } from "../shared/linear-issues";
 import { issueId } from "../shared/linear-queue";
 import { handedOver, Refused } from "../shared/errors";
@@ -40,10 +44,27 @@ import { bareRef } from "../shared/forge";
  *   record says what was left.
  * - `new-reads-nothing-while-closed`: nothing here runs on a timer except a queued dispatch's own retry.
  * - The reply never waits on Paseo: `dispatch` records and returns; the create runs after the reply.
+ * - `a-lost-answer-is-not-a-failure`: what a start creates has its ids and one key before Paseo is asked, kept on the
+ *   record (`made`). Paseo runs a create once per key and answers a second one with the first one's outcome, so a start
+ *   whose answer was lost (a timeout, a closed connection, a restart) is asked again and never made twice.
  */
+const madeSchema = lazySchema(() => z.object({
+  workspaceId: z.string().max(80), agentId: z.string().max(80),
+  /** What Paseo was asked for and hasn't answered: it may be there. */
+  sent: z.enum(["workspace", "agent"]).nullable(),
+  /** The agent's config as first asked: a second ask with another one is refused. */
+  config: z.record(z.string(), z.unknown()).optional(),
+  /** Times it was asked for anew, under another key and ids: Paseo stopped while making it and says there is none. */
+  anew: z.number().int().optional(),
+}));
+type Made = z.infer<typeof madeSchema>;
+/** Server only: the app's copy of a record has no `made`. */
+type StoredRecord = DispatchRecord & { made?: Made };
+const storedRecordSchema = lazySchema(() => dispatchRecordSchema.extend({ made: madeSchema.optional() }));
+const storedFileSchema = lazySchema(() => dispatchFileSchema.extend({ records: z.record(z.string().max(80), storedRecordSchema) }));
 export class DispatchStore extends JsonFileStore<DispatchFile> {
   constructor(directory: string) {
-    super({ path: join(directory, "dispatch.json"), schema: dispatchFileSchema as never, empty: emptyDispatchFile, collections: { records: { kind: "record", item: dispatchRecordSchema } } });
+    super({ path: join(directory, "dispatch.json"), schema: storedFileSchema as never, empty: emptyDispatchFile, collections: { records: { kind: "record", item: storedRecordSchema } } });
   }
 }
 
@@ -54,7 +75,10 @@ export type DispatchPaseo = {
   workspaces: {
     create(o: Record<string, unknown>): Promise<WorkspaceHandle>;
     archive(workspaceId: string): Promise<unknown>;
+    /** `refresh`: null only when Paseo says there is none; it throws when it can't say. */
+    ref(id: string): WorkspaceHandle & { refresh(): Promise<{ archivedAt?: string | null } | null> };
   };
+  agents: { ref(id: string): Omit<SendHandle, "refresh"> & { refresh(): Promise<{ agent: { lastUserMessageAt?: string | null } } | null> } };
 };
 /** `picked`: the resolved provider/model/mode/thinking, so the dialog's Agent chip opens on it; `isDefault`: New's default, no override. */
 export type AgentChoice = { config: Record<string, unknown>; label: string; picked?: ActionAgent; isDefault?: boolean };
@@ -87,7 +111,8 @@ export type DispatchDeps = {
   /** The repository's default branch for a project, or null. */
   defaultBase(projectId: string): Promise<string | null>;
   /** The agent an action starts (the action's own, else New's default agent). */
-  agent(action: DispatchAction): Promise<AgentChoice>;
+  /** `starting`: for the agent about to start, so Paseo gone is an error, never a guess the start would keep. */
+  agent(action: DispatchAction, starting?: boolean): Promise<AgentChoice>;
   /** Whether this Paseo can start another directory workspace on a project's root (Just open in the checkout). */
   multiplicity(): Promise<boolean>;
   /** The Paseo API, or null while it can't be reached. */
@@ -158,10 +183,30 @@ export const askedKeys = (source: DispatchSource, also: readonly string[]): stri
   const ref = source.kind === "text" ? null : source.key ?? null;
   return also.length ? [...ref ? [ref] : [], ...also] : ref;
 };
-const PASEO_DOWN = /ECONNREFUSED|ECONNRESET|EPIPE|not connected|disconnected|socket (hang up|closed)|websocket|connection (closed|lost|refused)|daemon (is )?(not running|unreachable)|timed? ?out/i;
-/** A create that failed because Paseo couldn't be reached (retry later), not because Paseo refused it. */
-export const paseoUnreachable = (error: unknown) => PASEO_DOWN.test(error instanceof Error ? error.message : String(error));
+const PASEO_DOWN = /ECONNREFUSED|ECONNRESET|EPIPE|not connected|disconnected|socket (hang up|closed)|websocket|connection (closed|lost|refused)|daemon (is )?(not running|unreachable)|client (is )?closed|API is disposed|context\.paseo cannot be used|can't connect to Paseo|is shutting down|database (connection )?is not open/i;
+const wordsOf = (error: unknown) => error instanceof Error ? error.message : String(error);
+/** Paseo is away: no connection, or it went. A read that only took too long is not this (a provider's own list can). */
+export const paseoAway = (error: unknown) => neverSent(error) || (error as { code?: unknown } | null)?.code === "DAEMON_CONNECTION_LOST" || PASEO_DOWN.test(wordsOf(error));
+/**
+ * A create Paseo never answered: it was down, or the connection went while it worked. It may have made it all the same,
+ * unless the call never got a connection (`neverSent`). Not one Paseo refused, whose words can say "timed out" too
+ * (a fetch): `answered` tells those apart.
+ */
+export const noAnswer = (error: unknown) => paseoAway(error) || /timed? ?out/i.test(wordsOf(error));
+/** Paseo's own word that it can't tell what became of an earlier create with this key, or that it was another one. */
+const PASEO_UNSURE = /_request_(outcome_unknown|key_conflict)\b/;
+/** Paseo stopped while it made this one. Its receipt can keep saying so, so what isn't there is asked for under a new key. */
+const PASEO_STOPPED = /_request_outcome_unknown\b|is shutting down/;
+const ANEW_MAX = 5;
+const newIds = () => ({ workspaceId: `wks_${randomBytes(8).toString("hex")}`, agentId: randomUUID() });
+const ALREADY_STARTING = "It's already starting; use Undo once it's created.";
+const CHECK_SIDEBAR = "Check Paseo's sidebar before starting it again.";
+/** What Paseo answers an archive it didn't do: no date (it warns first about work that isn't saved). */
+const archivedNow = (out: unknown) => (out as { archivedAt?: unknown } | null | undefined)?.archivedAt !== null;
 const errorLine = (error: unknown) => (error instanceof Error ? error.message : String(error)).split("\n")[0].slice(0, 300);
+
+type Later = (sent: Made["sent"], workspaceId?: string) => Promise<void>;
+type Anew = (error: unknown, workspaceId?: string) => Promise<boolean>;
 
 type Started = { dispatchId: string; record: DispatchRecord; /** Null for a start that was recorded before. */ plan: DispatchPlan | null };
 /** Refused hand-overs from another host that are remembered; one waits there for a day at most. */
@@ -224,7 +269,7 @@ export class DispatchService {
     return { linear, routes, taken: linear.issues.filter(i => routes[i.key]?.existing).map(i => i.key), recent: recentRecords(file.records, 3).map(r => this.view(r)), compass };
   }
   records(): Promise<DispatchRecord[]> { return this.d.store.read().then(f => recentRecords(f.records, RECORDS_MAX).map(r => this.view(r))); }
-  private view(r: DispatchRecord): DispatchRecord { return { ...r, prompt: null }; }
+  private view(r: DispatchRecord): DispatchRecord { const { made: _made, ...shown } = r as StoredRecord; return { ...shown, prompt: null }; }
 
   /** The source as read: a Linear issue from the open list's cache or one get_issue, a GitHub item in process. */
   async readSource(raw: string, o: { body?: boolean; images?: number } = {}): Promise<DispatchSource> {
@@ -415,7 +460,7 @@ export class DispatchService {
   async imageIds(): Promise<string[]> {
     return Object.values((await this.d.store.read()).records).filter(r => r.prompt).flatMap(r => (r.images ?? []).map(i => i.id));
   }
-  private async patch(id: string, change: Partial<DispatchRecord>): Promise<DispatchRecord | null> {
+  private async patch(id: string, change: Partial<StoredRecord>): Promise<DispatchRecord | null> {
     let done: ImageRef[] = [];
     const next = await this.d.store.mutate(f => {
       const r = f.records[id];
@@ -431,47 +476,104 @@ export class DispatchService {
   }
 
   private async run(id: string, source: DispatchSource | null, action: DispatchAction | null): Promise<void> {
-    const r = (await this.d.store.read()).records[id];
+    const r = (await this.d.store.read()).records[id] as StoredRecord | undefined;
     if (!r || r.state !== "queued" || !r.prompt) return;
     const paseo = await this.d.paseo().catch(() => null);
     if (!paseo) { await this.retryLater(r, "Paseo can't be reached."); return; }
-    const project = (await this.d.projects().catch(() => [] as DispatchProject[])).find(p => p.id === r.projectId);
+    const made: Made = { ...r.made ?? { ...newIds(), sent: null } };
+    const key = `follow-dispatch:${id}${made.anew ? `:${made.anew}` : ""}`, attempts = r.attempts + 1;
+    // The store freezes what it keeps, so it gets a copy of `made` each time.
+    /** Not answered: asked again later with the same key and words. `sent`: what Paseo was asked for by now and may have made. */
+    const later: Later = async (sent, workspaceId) => {
+      await this.patch(id, { made: { ...made, sent }, ...(workspaceId ? { workspaceId } : {}) });
+      await this.retryLater({ ...r, attempts }, "Paseo can't be reached.");
+    };
+    /** Paseo stopped while making it and has none: the next ask is a new one. False: that was tried enough. */
+    const anew: Anew = async (error, workspaceId) => {
+      if (!PASEO_STOPPED.test(errorLine(error)) || (made.anew ?? 0) >= ANEW_MAX) return false;
+      Object.assign(made, newIds(), { anew: (made.anew ?? 0) + 1 });
+      await later(null, workspaceId);
+      return true;
+    };
+    const workspace = r.workspaceId ? paseo.workspaces.ref(r.workspaceId) : await this.workspaceFor(r, paseo, made, key, later, anew);
+    if (!workspace) return;
+    // A workspace just made is known by now, so only its agent can be on its way.
+    const before = r.workspaceId ? r.made?.sent ?? null : null;
+    const fileNow = await this.d.store.read();
+    const act = action ?? effectiveActions(fileNow.actions).find(a => a.id === r.actionId) ?? null;
+    let agentId: string, answered = false;
+    try {
+      let config = made.config;
+      if (!config) {
+        try { config = act ? (await this.d.agent(withAgent(act, r.agent), true)).config : {}; }
+        catch (error) { if (!noAnswer(error)) throw error; await later(before, workspace.id); return; }
+      }
+      made.config = config; made.sent = "agent";
+      await this.patch(id, { state: "starting", step: `Starting ${r.agentLabel || "the agent"}`, workspaceId: workspace.id, made: { ...made }, attempts, nextTryAt: null, error: null });
+      // The pasted images go with the new agent's first message.
+      const images = r.images?.length && this.d.images ? await this.d.images.read(r.images) : [];
+      // An agent that can't take images starts with the words and a line saying so (the dialog said it before Start).
+      const support = images.length ? imageSupport({ provider: String((config as { provider?: unknown }).provider ?? "") || null }) : null;
+      const prompt = support && !support.ok ? r.prompt + imagesLeftOff(images.length, support) : r.prompt;
+      const first = { ...(images.length && support?.ok ? { images } : {}) };
+      try {
+        agentId = (await workspace.agents.create({ config, title: r.title, prompt, ...first, idempotencyKey: key, agentId: made.agentId, onEvent: (e: { phase?: string }) => { if (e.phase === "failed") answered = true; } })).id;
+      } catch (error) {
+        if (!answered && noAnswer(error)) { await later(neverSent(error) ? before : "agent"); return; }
+        if (!PASEO_UNSURE.test(errorLine(error)) && !PASEO_STOPPED.test(errorLine(error))) throw error;
+        // Paseo restarted while it made this one. There: it has its first message, or gets it now. Not there: asked for anew.
+        const there = await paseo.agents.ref(made.agentId).refresh().then(a => a ?? "none", () => null);
+        if (!there) { await later("agent"); return; }
+        if (there === "none") { if (await anew(error, workspace.id)) return; throw error; }
+        try { if (!there.agent.lastUserMessageAt) await sendToAgent(paseo.agents.ref(made.agentId), prompt, { messageId: key, ...first }); }
+        // The agent is there: its words wait, and its workspace is never archived for it.
+        catch (error) { if (!noAnswer(error) && !(error instanceof TurnBusy)) throw error; await later("agent"); return; }
+        agentId = made.agentId;
+      }
+    } catch (error) {
+      // a-failed-dispatch-leaves-nothing-behind: the workspace just created goes again, as Report an issue's Send does.
+      const archived = await paseo.workspaces.archive(workspace.id).then(archivedNow, () => false);
+      await this.patch(id, { state: "failed", error: errorLine(error), leftBehind: archived ? "The workspace was archived again; nothing is left behind." : "The workspace couldn't be archived; archive it from Paseo's sidebar.", workspaceId: archived ? null : workspace.id, prompt: null, made: undefined });
+      return;
+    }
+    const done = await this.patch(id, { state: "created", step: null, agentId, prompt: null, made: undefined, undoUntil: this.iso(this.now() + UNDO_WINDOW_MS) });
+    if (done && act) await this.d.afterCreate?.(done, source ?? { kind: r.source.kind, key: r.source.key, title: r.source.title, url: r.source.url, body: "", team: null, repo: null, number: r.prNumber, branchHint: null, state: null, read: false }, act).catch(error => this.d.log?.(`dispatch ${id} after create: ${errorLine(error)}`));
+  }
+
+  /** The start's workspace: made now, or found when an earlier ask for it wasn't answered. Null: it waits or failed, and the record says so. */
+  private async workspaceFor(r: StoredRecord, paseo: DispatchPaseo, made: Made, key: string, later: Later, anew: Anew): Promise<WorkspaceHandle | null> {
+    const id = r.id, before = made.sent;
     const noProject = r.projectId === NO_PROJECT_ID;
-    if (!project && !noProject) { await this.patch(id, { state: "failed", step: "Finding the project", error: `${r.projectName} isn't in Paseo any more.`, leftBehind: "Nothing was created.", prompt: null }); return; }
+    // Only a list that was read can say the project is gone: the worker starts before Paseo listens.
+    const projects = noProject ? [] : await this.d.projects().catch(() => null);
+    if (!projects) { await later(before); return null; }
+    const project = projects.find(p => p.id === r.projectId);
+    if (!project && !noProject) { await this.patch(id, { state: "failed", step: "Finding the project", error: `${r.projectName} isn't in Paseo any more.`, leftBehind: before ? CHECK_SIDEBAR : "Nothing was created.", prompt: null, made: undefined }); return null; }
     const local = r.workspace === "local";
-    await this.patch(id, { state: "creating", step: noProject ? "Creating the workspace" : local ? `Opening ${project!.name}` : r.prNumber ? `Checking out ${bareRef(r.prNumber)}` : `Creating the worktree from ${r.base}`, attempts: r.attempts + 1, nextTryAt: null, error: null });
-    let workspace: WorkspaceHandle;
+    made.sent = "workspace";
+    await this.patch(id, { state: "creating", step: noProject ? "Creating the workspace" : local ? `Opening ${project!.name}` : r.prNumber ? `Checking out ${bareRef(r.prNumber)}` : `Creating the worktree from ${r.base}`, attempts: r.attempts + 1, nextTryAt: null, error: null, made: { ...made } });
+    const mine = paseo.workspaces.ref(made.workspaceId);
+    /** Whether it is in Paseo: null when Paseo doesn't say. */
+    const there = () => mine.refresh().then(w => !!w && !w.archivedAt, () => null);
+    // Asked for before, with no answer: looked for first.
+    if (before && await there()) return mine;
+    let answered = false;
     try {
       const sourceSpec = !project ? { kind: "managed_directory" } : local ? { kind: "directory", path: project.path, projectId: project.id }
         : r.prNumber ? { kind: "worktree", projectId: project.id, action: "checkout", githubPrNumber: r.prNumber, checkoutSource: { kind: "change_request", forge: "github", number: r.prNumber } }
         : { kind: "worktree", projectId: project.id, action: "branch-off", baseBranch: r.base, branchName: r.branch };
       // Named as Paseo's New workspace names it, unless Dispatch's title is the right name (invariant 458).
-      workspace = await paseo.workspaces.create({ ...workspaceName(r.title, r.nameFrom), source: sourceSpec });
+      return await paseo.workspaces.create({ ...workspaceName(r.title, r.nameFrom), source: sourceSpec, idempotencyKey: key, workspaceId: made.workspaceId, onEvent: (e: { phase?: string }) => { if (e.phase === "failed") answered = true; } });
     } catch (error) {
-      if (paseoUnreachable(error)) { await this.retryLater({ ...r, attempts: r.attempts + 1 }, "Paseo can't be reached."); return; }
-      await this.patch(id, { state: "failed", error: errorLine(error), leftBehind: "Nothing was created.", prompt: null });
-      return;
+      if (!answered && noAnswer(error)) { await later(neverSent(error) ? before : "workspace"); return null; }
+      // Paseo said no. "Nothing was created." takes its word that the workspace isn't there, not the error alone.
+      const found = await there();
+      if (found) return mine;
+      if (found === null) { await later("workspace"); return null; }
+      if (await anew(error)) return null;
+      await this.patch(id, { state: "failed", error: errorLine(error), leftBehind: made.anew || PASEO_UNSURE.test(errorLine(error)) ? CHECK_SIDEBAR : "Nothing was created.", prompt: null, made: undefined });
+      return null;
     }
-    await this.patch(id, { state: "starting", step: `Starting ${r.agentLabel || "the agent"}`, workspaceId: workspace.id });
-    const fileNow = await this.d.store.read();
-    const act = action ?? effectiveActions(fileNow.actions).find(a => a.id === r.actionId) ?? null;
-    let agentId: string;
-    try {
-      const choice = act ? await this.d.agent(withAgent(act, r.agent)) : { config: {}, label: r.agentLabel };
-      // The pasted images go with the new agent's first message.
-      const images = r.images?.length && this.d.images ? await this.d.images.read(r.images) : [];
-      // An agent that can't take images starts with the words and a line saying so (the dialog said it before Start).
-      const support = images.length ? imageSupport({ provider: String((choice.config as { provider?: unknown }).provider ?? "") || null }) : null;
-      const prompt = support && !support.ok ? r.prompt + imagesLeftOff(images.length, support) : r.prompt;
-      agentId = (await workspace.agents.create({ config: choice.config, title: r.title, prompt, ...(images.length && support?.ok ? { images } : {}) })).id;
-    } catch (error) {
-      // a-failed-dispatch-leaves-nothing-behind: the workspace just created goes again, as Report an issue's Send does.
-      const archived = await paseo.workspaces.archive(workspace.id).then(() => true, () => false);
-      await this.patch(id, { state: "failed", error: errorLine(error), leftBehind: archived ? "The workspace was archived again; nothing is left behind." : "The workspace couldn't be archived; archive it from Paseo's sidebar.", workspaceId: archived ? null : workspace.id, prompt: null });
-      return;
-    }
-    const done = await this.patch(id, { state: "created", step: null, agentId, prompt: null, undoUntil: this.iso(this.now() + UNDO_WINDOW_MS) });
-    if (done && act) await this.d.afterCreate?.(done, source ?? { kind: r.source.kind, key: r.source.key, title: r.source.title, url: r.source.url, body: "", team: null, repo: null, number: r.prNumber, branchHint: null, state: null, read: false }, act).catch(error => this.d.log?.(`dispatch ${id} after create: ${errorLine(error)}`));
   }
 
   private async retryLater(r: DispatchRecord, why: string) {
@@ -503,13 +605,14 @@ export class DispatchService {
   }
   /**
    * At the worker's start: a dispatch that was creating or starting when the worker stopped can't be known to have
-   * finished, so it is failed with what to check (never re-run blind: that could create a second workspace). Queued
-   * ones are retried.
+   * finished, so it is asked for again under its own key, which never makes a second one. One from before starts had a
+   * key is failed with what to check. Queued ones are retried.
    */
   async start(): Promise<void> {
     await this.d.store.mutate(f => {
       // One this worker is running itself was not cut off: a start that couldn't be read is read again later.
-      for (const r of Object.values(f.records)) if ((r.state === "creating" || r.state === "starting") && !this.running.has(r.id)) {
+      for (const r of Object.values(f.records) as StoredRecord[]) if ((r.state === "creating" || r.state === "starting") && !this.running.has(r.id)) {
+        if (r.made && r.prompt) { f.records[r.id] = { ...r, state: "queued", step: "Waiting for Paseo", nextTryAt: null } as StoredRecord; continue; }
         f.records[r.id] = { ...r, state: "failed", error: "Follow-up restarted while this was starting.", leftBehind: r.workspaceId ? "Check Paseo's sidebar: the workspace may be there without its agent." : "Check Paseo's sidebar before starting it again.", prompt: null, images: [] };
       }
     });
@@ -519,9 +622,23 @@ export class DispatchService {
 
   /** Cancel a dispatch still waiting for Paseo. */
   async cancel(dispatchId: string): Promise<DispatchRecord> {
-    const r = (await this.d.store.read()).records[dispatchId];
+    this.cancellable((await this.d.store.read()).records[dispatchId]);
+    if (this.running.has(dispatchId)) throw new Error(ALREADY_STARTING);
+    // Held as a run is while its workspace is archived, so a retry coming due meanwhile doesn't start an agent in it.
+    const work = this.cancelNow(dispatchId);
+    this.running.set(dispatchId, work.then(() => undefined, () => undefined));
+    try { return await work; } finally { this.running.delete(dispatchId); this.schedule(); }
+  }
+  private cancellable(r: StoredRecord | undefined): StoredRecord {
     if (!r) throw new Error("No such dispatch. It may be older than the last 50.");
-    if (r.state !== "queued") throw new Error(r.state === "creating" || r.state === "starting" ? "It's already starting; use Undo once it's created." : "Only a dispatch waiting for Paseo can be cancelled.");
+    if (r.state !== "queued") throw new Error(r.state === "creating" || r.state === "starting" ? ALREADY_STARTING : "Only a dispatch waiting for Paseo can be cancelled.");
+    if (r.made?.sent) throw new Error("Paseo was asked for it already and hasn't answered, so it may be there. Undo is offered once it answers.");
+    return r;
+  }
+  private async cancelNow(dispatchId: string): Promise<DispatchRecord> {
+    const r = this.cancellable((await this.d.store.read()).records[dispatchId]);
+    // Its workspace is made, its agent isn't: that one goes too.
+    if (r.workspaceId) { const paseo = await this.d.paseo(); if (!paseo || !archivedNow(await paseo.workspaces.archive(r.workspaceId))) throw new Error("Paseo couldn't archive its workspace. Try again in a moment."); }
     return (await this.patch(dispatchId, { state: "cancelled", step: null, nextTryAt: null, prompt: null }))!;
   }
   /**
@@ -536,7 +653,7 @@ export class DispatchService {
     if (!undoable(r, this.now())) throw new Error(r.state === "undone" ? "Already undone." : r.state !== "created" ? "Only a created workspace can be undone." : "Undo is offered for 10 minutes after the start; archive it from Paseo's sidebar instead.");
     const paseo = await this.d.paseo();
     if (!paseo) throw new Error("Paseo can't be reached. Try again in a moment.");
-    await paseo.workspaces.archive(r.workspaceId!);
+    if (!archivedNow(await paseo.workspaces.archive(r.workspaceId!))) throw new Error("Paseo didn't archive it: something in it isn't saved yet. Archive it from Paseo's sidebar.");
     return (await this.patch(dispatchId, { state: "undone", undoUntil: null }))!;
   }
 

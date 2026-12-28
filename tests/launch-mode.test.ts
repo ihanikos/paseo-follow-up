@@ -141,9 +141,10 @@ test("every place Follow-up starts an agent asks through the one rule", async ()
     const n = text.match(/\bagents\.create\(|\bcreateAgent\((?!options:)/g)?.length ?? 0;
     if (n) starts.push(`${f} ${n}`);
   }
+  // server/lasting-api.ts only passes on the options its caller built, over the worker's own connection.
   // server/whole-paseo.ts only passes on the config its caller built (a workspace without a project, on the worker's client).
   // A new entry here must build its config with the worker's helperLaunch (shared/launch-mode.ts).
-  assert.deepEqual(starts.sort(), ["server/daemon.ts 1", "server/dispatch.ts 1", "server/job-agent.ts 2", "server/overseer.ts 2", "server/report-issue/session.ts 1", "server/whole-paseo.ts 1"]);
+  assert.deepEqual(starts.sort(), ["server/daemon.ts 1", "server/dispatch.ts 1", "server/job-agent.ts 2", "server/lasting-api.ts 1", "server/overseer.ts 2", "server/report-issue/session.ts 1", "server/whole-paseo.ts 1"]);
   const uses = async (f: string, re: RegExp) => (await readFile(f, "utf8")).match(re)?.length ?? 0;
   assert.equal(await uses("server/overseer.ts", /\.\.\.await this\.launch\(/g), 2);
   assert.equal(await uses("server/daemon.ts", /withLaunch\(chosen\.config, await this\.launch\(/g), 1);

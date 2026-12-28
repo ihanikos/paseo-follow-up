@@ -220,19 +220,21 @@ test("idle-daemon-reads-are-shared: a failed read isn't cached, a late read neve
 // 2026-12-28 (invariant 1540): where every agent's chat is, archived ones too, is a list of its own beside the directory's.
 test("idle-daemon-reads-are-shared: an idle worker never lists the agents' records; a link nobody can name asks once in half an hour", async t => {
   /** `minutes` of the worker's own passes that may want a record, as index.server.ts wires them; the lists they cost. */
-  const idle = async (minutes: number, o: { unnamed?: boolean; tree?: boolean } = {}) => {
+  const idle = async (minutes: number, o: { unnamed?: boolean; tree?: boolean; fails?: boolean } = {}) => {
     const d = fakeDaemon(); let now = clock;
     const { directory } = idleWorker(d.connect, () => now);
     await directory.read();
-    const mine = fakeDaemon(), records = new AgentRecords({ connect: mine.connect, directory, now: () => now }); // counted apart from the directory's
+    const mine = fakeDaemon();
+    if (o.fails) mine.client.fetchAgents = async () => { mine.requests.failed = (mine.requests.failed ?? 0) + 1; throw new Error("no answer"); };
+    const records = new AgentRecords({ connect: mine.connect, directory, now: () => now }); // counted apart from the directory's
     const tracked = Array.from({ length: WORKSPACES }, (_, i) => workspace({ id: `w${i}`, mainAgentId: `a${i}`, enable_tracking: true }));
     const items = { w0: { items: [{ kind: "artifact", key: "art-1", url: "https://claude.ai/code/artifact/art-1", title: o.unnamed ? null : "Refund flow" }] } } as never;
-    const titles = new TranscriptTitleLookup({ store: testStore(TranscriptTitleStore, await tempDir(t, "follow-idle-titles-")), now: () => now, paths: async (ws, first) => trackedTitleTranscripts(await records.all(), ws, undefined, first) });
+    const titles = new TranscriptTitleLookup({ store: testStore(TranscriptTitleStore, await tempDir(t, "follow-idle-titles-")), now: () => now, paths: async (ws, first) => trackedTitleTranscripts(await records.all({ background: true }), ws, undefined, first) });
     const tree = lineReader({ record: records.known, workspaces: async () => [], now: () => now });
     const nodes = Array.from({ length: 12 }, (_, i) => ({ agentId: `a${i}`, workspaceId: `w${i}`, status: "idle", lastActivityAt: null })) as never;
     for (let at = 0; at < minutes * 60_000; at += TICK_MS) {
       now += TICK_MS; directory.tickStarted(); await directory.read();
-      await titles.tick(tracked, items, async () => undefined);
+      await titles.tick(tracked, items, async () => undefined).catch(() => undefined);
       // A Summaries pass over every main agent, and the agents tree when somebody has it open.
       for (const w of tracked) assert.equal((await records.known(w.mainAgentId!))?.persistence?.sessionId, `s${w.id.slice(1)}`);
       if (o.tree) await tree.lines(nodes);
@@ -245,6 +247,16 @@ test("idle-daemon-reads-are-shared: an idle worker never lists the agents' recor
   const lists = 1 + Math.floor(119 * 60_000 / TITLE_PARK_RECHECK_MS), asked = await idle(119, { unnamed: true });
   assert.deepEqual(asked, { fetch_agents_request: lists * 3 }, "a published page whose title is in no chat");
   assert.ok(lists * 3 / 119 < 0.11, "a tenth of a request a minute, inside the idle target");
+  // The list fails: the pass, which comes round every tick, asks every five minutes. A read somebody waits for asks at once.
+  assert.deepEqual(await idle(30, { unnamed: true, fails: true }), { failed: 6 });
+  let now = clock, asks = 0, up = false;
+  const d = fakeDaemon(), list = d.client.fetchAgents.bind(d.client); d.client.fetchAgents = (async (q: never) => { asks++; if (!up) throw new Error("no answer"); return list(q); }) as never;
+  const records = new AgentRecords({ connect: d.connect, directory: { cached: () => undefined }, now: () => now });
+  await assert.rejects(records.all({ background: true }), /no answer/); await assert.rejects(records.all({ background: true }), /no answer/);
+  assert.equal(asks, 1, "the second one waits its five minutes");
+  up = true; now += 1_000;
+  assert.equal((await records.known("a3"))?.id, "a3", "the developer's read goes out at once");
+  assert.equal((await records.all({ background: true })).size, WORKSPACES * 2, "and its answer is everybody's");
 });
 
 // A new idle poll must go through the one owner of its kind: the plugin list through PluginList (wired once in

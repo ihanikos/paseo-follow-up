@@ -169,6 +169,8 @@ export type OverseerDeps = {
   namingStepMs?: number;
   /** Paseo's update_agent (name only), for the agent an older version titled "Overseer". Absent: the agent keeps it. */
   renameAgent?: (agentId: string, name: string) => Promise<void>;
+  /** That agent's title now. Not the caller's `paseo`: naming goes on after the reply, when an RPC's client is closed. */
+  agentTitle?: (agentId: string) => Promise<string | null>;
   /**
    * one-assistant-on-one-host (invariant 478, server/fleet.ts): with two hosts or more, the label of the host the
    * Assistant lives on when that isn't this one (null here or with one host), the other hosts' rows the app carried
@@ -246,7 +248,7 @@ const clip = (s: string, n: number) => clipText(s, n);
 type ChatNow = { turn: { message: string | null; proposal: string }; turns: AskTurn[]; cards: PressCard[]; asked: { since: number | null; took: (t: AskTurn) => readonly Took[] } };
 
 export class Overseer {
-  private plans = new Map<string, { expiresAt: number; run: () => Promise<unknown>; /** What a card's option can hold (server/held-plans.ts). */ frozen?: FrozenPlan }>();
+  private plans = new Map<string, { expiresAt: number; /** With the confirming call's own client: the dry run's is closed by then (an-rpc-s-client-ends-with-it). */ run: (paseo: OverseerPaseo) => Promise<unknown>; /** What a card's option can hold (server/held-plans.ts). */ frozen?: FrozenPlan }>();
   private starting: Promise<OverseerState> | null = null;
   private written: string | null = null;
   private writtenAt: string | null = null;
@@ -332,7 +334,7 @@ export class Overseer {
       await this.writeAsks().catch(() => undefined);
       await this.writeDigest().catch(() => undefined);
       // Off the reply path: follow.overseer-start awaits start(), and a stalled Paseo write must never hold it.
-      this.nameLater(workspace.id, paseo, agent.id);
+      this.nameLater(workspace.id, agent.id);
       return next;
     })().catch(async error => {
       const s = await this.state();
@@ -413,7 +415,8 @@ export class Overseer {
 
   private async alive(paseo: OverseerPaseo, s: OverseerState): Promise<boolean> {
     if (!s.agentId) return false;
-    const agent = (await paseo.agents.ref(s.agentId).refresh().catch(() => null))?.agent;
+    // A read that failed says nothing: thrown, or a moment without Paseo would start a second Assistant.
+    const agent = (await paseo.agents.ref(s.agentId).refresh())?.agent;
     if (!agent || agent.archivedAt) return false;
     if (s.workspaceId) {
       const w = await paseo.workspaces.ref(s.workspaceId).refresh().catch(() => undefined);
@@ -443,7 +446,7 @@ export class Overseer {
     if (!await this.d.enabled() || this.d.fleet?.elsewhere()) return "off";
     // A worker's first check, before any ask changed: an install from before the file existed gets one.
     await this.writeAsks().catch(() => undefined);
-    if (await this.alive(paseo, s)) { this.nameLater(s.workspaceId, paseo, s.agentId); return "alive"; }
+    if (await this.alive(paseo, s)) { this.nameLater(s.workspaceId, s.agentId); return "alive"; }
     const read = await this.steps(paseo, s.agentId, 12).catch(() => null);
     await this.start(paseo, handoffSummary(read?.steps ?? []));
     return "recreated";
@@ -461,13 +464,13 @@ export class Overseer {
   naming: Promise<void> = Promise.resolve();
   private namingBusy = false;
   /** Starts a naming pass unless one is running; never awaited, never throws (a stalled write times out, NAMING_STEP_MS). */
-  private nameLater(workspaceId: string | null | undefined, paseo?: OverseerPaseo, agentId?: string | null): void {
+  private nameLater(workspaceId: string | null | undefined, agentId?: string | null): void {
     if (this.namingBusy || !workspaceId || !this.d.titles || this.named === workspaceId) return;
     this.namingBusy = true;
-    this.naming = this.nameWorkspace(workspaceId, paseo, agentId).catch(() => undefined).finally(() => { this.namingBusy = false; });
+    this.naming = this.nameWorkspace(workspaceId, agentId).catch(() => undefined).finally(() => { this.namingBusy = false; });
   }
 
-  private async nameWorkspace(workspaceId: string | null | undefined, paseo?: OverseerPaseo, agentId?: string | null): Promise<void> {
+  private async nameWorkspace(workspaceId: string | null | undefined, agentId?: string | null): Promise<void> {
     if (!workspaceId || !this.d.titles || this.named === workspaceId) return;
     // Each write stands alone, so one Paseo refusing (an older Paseo without the project rename) never skips another;
     // the pass counts as done only when all of them went through, so a failed one is tried again on the next check.
@@ -489,9 +492,8 @@ export class Overseer {
       })),
       // The agent: only the exact title an older version gave it (metadata read, never a wake).
       step(async () => {
-        if (!agentId || !paseo || !this.d.renameAgent) return;
-        const agent = (await paseo.agents.ref(agentId).refresh())?.agent;
-        if (agent?.title?.trim() === LEGACY_OVERSEER_TITLE) await this.d.renameAgent(agentId, OVERSEER_TITLE);
+        if (!agentId || !this.d.agentTitle || !this.d.renameAgent) return;
+        if ((await this.d.agentTitle(agentId))?.trim() === LEGACY_OVERSEER_TITLE) await this.d.renameAgent(agentId, OVERSEER_TITLE);
       }),
     ]);
     if (ok.every(Boolean)) this.named = workspaceId;
@@ -1018,7 +1020,7 @@ export class Overseer {
     if (extra && input.note!.length > 4000) blockers.push("The brief is too long to go to another host with the developer's words. Shorten task.");
     if (!this.d.fleet?.queueDispatch) blockers.push("This Follow-up can't queue for another host.");
     const planId = blockers.length ? null : randomUUID();
-    if (planId) this.plans.set(planId, { expiresAt: this.now() + 10 * 60_000, run: async () => {
+    if (planId) this.plans.set(planId, { expiresAt: this.now() + 10 * 60_000, run: async paseo => {
       const title = clipText((input.title ?? (keys.length > 1 ? keys.join(", ") : input.source)).replace(/\s+/g, " ").trim(), 200);
       const start = { id: unrecorded(planId), keys: [...keys], projectId: projectHere, title: input.title ?? titleFor(parseSource(input.source)) };
       const item = await this.claimed(paseo, { ...start, branch: null, ask, work }, () => this.d.fleet!.queueDispatch!(target, input, title, start), target.label);
@@ -1055,7 +1057,7 @@ export class Overseer {
     if (own?.refusal) blockers.push(own.refusal);
     const plan = { title, branch, base, project: project?.name ?? null, ...(own ? { agent: [own.pick.provider, own.pick.model, own.pick.thinking].filter(Boolean).join(" ") } : {}), firstMessage: this.firstMessage(task, words, args.pr === false) };
     const planId = blockers.length ? null : randomUUID();
-    if (planId) this.plans.set(planId, { expiresAt: this.now() + 10 * 60_000, run: () => this.claimed(paseo, { id: unrecorded(planId), keys, projectId: project!.id, branch, title, ask, handoff: args.pr === false, work }, async () => {
+    if (planId) this.plans.set(planId, { expiresAt: this.now() + 10 * 60_000, run: paseo => this.claimed(paseo, { id: unrecorded(planId), keys, projectId: project!.id, branch, title, ask, handoff: args.pr === false, work }, async () => {
       // Work with no issue and no asked-for title gets Paseo's own AI name from the task (invariant 458).
       const w = await paseo.workspaces.create({ ...workspaceName(title, key || args.title ? null : task), source: { kind: "worktree", projectId: project!.id, action: "branch-off", baseBranch: base, branchName: branch } });
       // The developer's default model for the provider, in bypass like his other agents.
@@ -1105,7 +1107,7 @@ export class Overseer {
     if (!plan || plan.expiresAt <= this.now()) throw new Error("This plan expired or was used. Run the dry run again.");
     this.plans.delete(planId);
     // Refused by the gate: the plan can still go on a card.
-    return plan.run().catch(error => { if (plan.frozen) this.plans.set(planId, plan); throw error; });
+    return plan.run(paseo).catch(error => { if (plan.frozen) this.plans.set(planId, plan); throw error; });
   }
 }
 
@@ -1147,13 +1149,13 @@ export async function atomic(path: string, value: unknown) {
  * "provider/model" for a provider: the first model matching `prefer` (the Overseer wants Opus), else the provider's
  * default, else its first. Paseo requires the model in the selection.
  */
-export async function providerModel(paseo: OverseerPaseo, provider: string, prefer?: RegExp): Promise<string> {
+export async function providerModel(paseo: OverseerPaseo, provider: string, prefer?: RegExp, /** Told of a failed read; it may throw instead of taking the guess below. */ failed?: (error: unknown) => void): Promise<string> {
   try {
     const result = await paseo.providers?.listModels(provider) as { models?: { id: string; isDefault?: boolean; isSelectable?: boolean }[] } | undefined;
     const models = (result?.models ?? []).filter(m => m.isSelectable !== false && !/\[1m\]/.test(m.id));
     const pick = (prefer && models.find(m => prefer.test(m.id))) || models.find(m => m.isDefault) || models[0];
     if (pick) return `${provider}/${pick.id}`;
-  } catch {}
+  } catch (error) { failed?.(error); }
   return provider === "claude" ? "claude/claude-opus-5-5" : `${provider}/default`;
 }
 
