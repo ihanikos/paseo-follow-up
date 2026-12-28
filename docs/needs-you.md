@@ -1389,7 +1389,7 @@ ask to Still needed?, and never one marked important or about something running.
 
 ## Every row stays small until you open it
 
-Invariant `nothing-opens-itself-in-needs-you`. Whatever Needs you holds, closed it is at most two workspace rows tall, in the
+Invariant `nothing-opens-itself-in-needs-you` (1539). Whatever Needs you holds, closed it is at most two workspace rows tall, in the
 sidebar view, on Home and on a phone. A list is one row that a press opens in place (`NeedsRow`, `client/needs-row.tsx`: an
 icon, a title, one line, a chevron): the archive review, Still needed?, a fresh install's backlog. A single ask with no workspace
 (another plugin's item, a secret, a raised issue) is `NeedsAsk` in the same file. In it a long reason is cut, and a press on the words shows
@@ -1400,7 +1400,7 @@ there without being measured.
 
 Off by default; [workspaces.md](workspaces.md#the-weekly-archive-review) has the run and the rules. It is one Home-level
 row (source `follow-up`, key `archive-review`), "Archive review" with "8 can be archived, 3 have loose ends", and it comes last in
-Needs you, after every question and task (`review-comes-last`). A press opens it in place and another closes it. Which review is open is kept on the host
+Needs you, after every question and task (`review-comes-last`, 1539.2). A press opens it in place and another closes it. Which review is open is kept on the host
 (`view_choices.archive_review_open`, the review's id), so it is open again after a reload, and next week's starts closed.
 
 Open, it has three groups: **Proven safe**, **Loose ends** and **Can't prove**, each workspace with the reviewer's one line,
