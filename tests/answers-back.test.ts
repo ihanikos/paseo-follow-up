@@ -19,17 +19,18 @@ const A = "1700000001.000100", B = "1700000002.000200";
 async function setup(t: { after(fn: () => unknown): void }, up: () => boolean = () => true) {
   const directory = await tempDir(t, "answers-back-");
   let now = T0;
-  const told: { text: string; key: string }[] = [];
+  const told: { text: string; key: string }[] = [], busy = new Set<string>();
   const make = () => {
     const a = new AnswersBack({
       directory, now: () => now,
       tell: async (text, key) => { if (!up()) throw new Error("No Assistant to tell."); if (!told.some(x => x.key === key)) told.push({ text, key }); },
+      working: id => busy.has(id),
       name: async id => id === "ws-export" ? "Acme export" : "Acme billing",
     });
     t.after(() => a.stop());
     return a;
   };
-  return { directory, told, make, answers: make(), move: (ms: number) => { now += ms; } };
+  return { directory, told, busy, make, answers: make(), move: (ms: number) => { now += ms; }, now: () => now };
 }
 const ask = (over: Partial<AnswerRequest> = {}): AnswerRequest => ({
   id: "ctx-0000000a", ask: "Is the export ready to ship?", workspaceId: "ws-export", askedOf: "agent-export", via: "assistant",
@@ -90,6 +91,46 @@ test("answers: ten minutes without one is told once, and the answer still comes"
   assert.match(told[0].text, /hasn't answered yet, 10 minutes after it got the question/);
   await answers.changed([{ ...out, state: "answered", answer: "Done now." }]);
   assert.deepEqual(told.map(x => x.key), ["answer-slow:ctx-0000000a", "answer:ctx-0000000a"]);
+});
+
+test("answers: the ten-minute notice says when the agent was stopped or failed, so nobody waits for it", async t => {
+  for (const [how, words] of [["stopped", /its turn was stopped/], ["failed", /its turn failed/]] as const) {
+    const { answers, told, move, now } = await setup(t);
+    await answers.changed([ask()]);
+    move(60_000); await answers.turnEnded("agent-export", how, now());
+    assert.equal(told.length, 0, "it may go on: ten minutes first");
+    move(ANSWER_SLOW_MS); await answers.changed([ask()]); await answers.changed([ask()]);
+    assert.deepEqual(told.map(x => x.key), ["answer-slow:ctx-0000000a"]);
+    assert.match(told[0].text, words); assert.match(told[0].text, /hasn't answered, 11 minutes after it got the question/);
+    move(ANSWER_SLOW_MS * 3); await answers.changed([ask()]);
+    assert.equal(told.length, 1, "said once");
+  }
+});
+
+test("answers: an agent stopped after the notice is told of once more, ten minutes later, also across a restart", async t => {
+  const { answers, make, told, move, now } = await setup(t);
+  await answers.changed([ask()]);
+  move(ANSWER_SLOW_MS); await answers.changed([ask()]);
+  assert.match(told[0].text, /hasn't answered yet/); assert.doesNotMatch(told[0].text, /stopped|failed/);
+  move(60_000); await answers.turnEnded("agent-other", "stopped", now()); await answers.turnEnded("agent-export", "stopped", now());
+  move(ANSWER_SLOW_MS - 1); answers.stop();
+  const again = make(); await again.changed([ask()]);
+  assert.equal(told.length, 1);
+  move(1); await again.changed([ask()]); await again.changed([ask()]);
+  assert.deepEqual(told.map(x => x.key), ["answer-slow:ctx-0000000a", "answer-stopped:ctx-0000000a"]);
+  await again.changed([ask({ state: "answered", answer: "Yes." })]);
+  assert.equal(told.at(-1)!.key, "answer:ctx-0000000a", "a late answer still comes");
+});
+
+test("answers: a stopped agent that works again, or whose next turn finished, isn't called stopped", async t => {
+  const { answers, told, busy, move, now } = await setup(t);
+  await answers.changed([ask()]);
+  move(1_000); await answers.turnEnded("agent-export", "stopped", now());
+  busy.add("agent-export"); move(ANSWER_SLOW_MS); await answers.changed([ask()]);
+  assert.match(told[0].text, /hasn't answered yet/);
+  busy.clear(); await answers.turnEnded("agent-export", "stopped", now()); move(1_000); await answers.turnEnded("agent-export", "finished", now());
+  move(ANSWER_SLOW_MS * 2); await answers.changed([ask()]);
+  assert.equal(told.length, 1);
 });
 
 test("answers: a restart between the question and its answer loses nothing and repeats nothing", async t => {

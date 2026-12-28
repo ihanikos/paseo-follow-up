@@ -4,7 +4,8 @@
    the message joined it and the agent worked after it. A question to an agent settles only when the chat shows its
    message with the agent's work after it, by a turn that finished: on every path, after a restart too. A turn that was
    stopped, failed, never had it or can't be read leaves it open. The chat is read back to the question (`lookBack`) only
-   while one is owed and the turn's own items don't show it. A message that
+   while one is owed and the turn's own items don't show it. An agent that is archived or deleted, or whose conversation
+   is gone, can't answer: what it owes fails at once (`gone`, `closeGone`). A message that
    arrives inside a turn is never the agent's own work, even where the provider lists it as a tool call (`isDelivered`, `shared/message-sender.ts`; `compactionOnly`, invariant 130).
    2026-12-27, an agent was told its question was "answered only in its own chat" while the question still waited behind
    a compaction: "A turn that started before the request reached the agent, or a compaction turn, must not count as its

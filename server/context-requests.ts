@@ -10,6 +10,7 @@ import { CONTEXT_ANSWER_MAX, CONTEXT_KEEP_MS, CONTEXT_MAX, CONTEXT_VERSION, cont
 import { capturedAnswer, capturedChatAnswer, plainQuestion, questionAt, developerWrote, migrateContext, newQuestionId } from "../shared/your-questions";
 
 export const CONTEXT_FILE = "context.json";
+export const ASKED_ARCHIVED = "The agent was archived before it answered.", ASKED_DELETED = "The agent was deleted before it answered.";
 
 export type AskInput = { workspaceId: string | null; agentId: string | null; cardKey: string | null; card: string; target: ContextTarget; ask: string; via?: ContextVia; parentId?: string | null; origin?: ContextRequest["origin"] };
 
@@ -228,6 +229,27 @@ export class ContextRequests {
   /** The send failed for good (the agent is gone): the card comes back saying so. */
   fail(id: string, error: string): Promise<ContextRequest | null> {
     return this.update(id, r => r.state !== "asking" ? r : { ...r, state: "failed", error: error.slice(0, 500), settledAt: new Date(this.now()).toISOString() });
+  }
+
+  /** The agents that have a question and owe its answer. */
+  async owing(): Promise<Set<string>> {
+    return new Set((await this.list()).filter(r => r.state === "asking" && r.askedOf && r.deliveredAt).map(r => r.askedOf!));
+  }
+  /** The agent can't answer any more: what it owes comes back as failed, now. */
+  async gone(agentId: string, error: string): Promise<void> {
+    for (const r of (await this.list()).filter(x => x.state === "asking" && x.askedOf === agentId && x.deliveredAt)) await this.fail(r.id, error);
+  }
+  /**
+   * Paseo's agent list was read: a question to an agent that is archived, or missing and `confirm`ed deleted (null),
+   * fails. Paseo tells an archive but not a delete, so the list is what shows one. In memory, unless one is missing.
+   */
+  async closeGone(rows: readonly { agent: { id: string; archivedAt?: string | null } }[], confirm: (agentId: string) => Promise<{ archivedAt?: string | null } | null>): Promise<void> {
+    for (const id of await this.owing()) {
+      const listed = rows.find(r => r.agent.id === id)?.agent;
+      const agent = listed ?? await confirm(id).catch(() => undefined);
+      if (agent === null) await this.gone(id, ASKED_DELETED);
+      else if (agent?.archivedAt) await this.gone(id, ASKED_ARCHIVED);
+    }
   }
 
   /** The ask reached its agent (the queue sent it). Earlier deliveries win: it is the first. */

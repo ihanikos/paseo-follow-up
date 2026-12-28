@@ -648,7 +648,9 @@ Catch up deals Needs you one card at a time: act, next, act, next. Design and th
   (`workedOn`). Where the ended turn's items don't show the message, `lookBack` (`server/turn-timeline.ts`) reads the chat
   back to it, only while a question is owed and never more than ten pages. A turn that only compacted, was stopped or failed,
   never had the question or can't be read leaves it open, and the next turn that finishes is looked at the same way. One
-  the Assistant asked is reported after ten minutes as not answered yet. A recovery batch's turn, and one of an agent
+  the Assistant asked is reported after ten minutes as not answered yet. An agent that is archived, deleted or whose
+  conversation is gone fails what it owes at once (`gone`; Paseo tells no delete, so `closeGone` sees it in the next agent
+  list). A recovery batch's turn, and one of an agent
   whose workspace isn't followed any more, is read only when a question is owed. After a worker restart, an ask still
   open is re-derived from the queue's record, the cached agent list and the same look at an idle agent's chat (a send
   that failed for good: `failed`), never by waking anyone. The prompt carries who asked (`by`): the developer, or the agent that called

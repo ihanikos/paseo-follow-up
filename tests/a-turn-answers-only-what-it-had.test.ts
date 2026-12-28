@@ -113,6 +113,36 @@ test("a turn that was stopped or failed is no answer; the next one that finishes
   assert.equal((await ends(60, [said("At ten past eleven.")], { turnId: "t2" })).answer, "At ten past eleven.");
 });
 
+test("an agent that is gone closes what it owes as failed at once, and one that is still there keeps it", async t => {
+  const { store, id, told, ends, clock } = await asked(t), row = (archivedAt: string | null) => [{ agent: { id: "pilot", archivedAt } }];
+  const never = async () => assert.fail("asked Paseo for nothing");
+  await store.closeGone([], never);
+  assert.equal((await store.get(id))!.state, "asking", "not sent yet: the queue ends that one");
+  await store.delivered(id, iso(13));
+  await ends(33, [note(id)], { finished: false });
+  await store.closeGone(row(null), never);
+  await store.closeGone([], async () => ({ archivedAt: null }));
+  await store.closeGone([], async () => { throw new Error("Paseo unreachable"); });
+  assert.equal((await store.get(id))!.state, "asking", "listed, there after all, or not known");
+  await store.closeGone([], async () => null);
+  const r = (await store.get(id))!;
+  assert.deepEqual([r.state, r.error], ["failed", "The agent was deleted before it answered."]);
+  await clock(34);
+  assert.equal(told.length, 1); assert.match(told[0]!, /couldn't be asked: The agent was deleted before it answered\./);
+  const other = await asked(t);
+  await other.store.delivered(other.id, iso(13));
+  await other.store.closeGone(row(iso(20)), never);
+  assert.equal((await other.store.get(other.id))!.error, "The agent was archived before it answered.");
+});
+
+test("the worker closes it on the archive's own event, on a gone conversation, and on the next list without the agent", async () => {
+  const source = await readFile("index.server.ts", "utf8");
+  assert.match(source, /server\.on\("agent\.archived", async event => \{ await ready; if \(!stopped && !loadError\) await contextRequests\.gone\(event\.agent\.id, ASKED_ARCHIVED\)/);
+  assert.match(source, /event\.outcome\.kind === "failed" && conversationGone\(event\.outcome\.error\)\) await contextRequests\.gone\(event\.agent\.id, GONE_REASON\)/);
+  assert.match(source, /onWorkspacesRead = \(rows, startedAt\) => \{ void workspaceStates\.reconcile\(rows, startedAt\); void closeGoneAsks\(\); \}/);
+  assert.match(source, /server\.on\("agent\.closed", async event => \{ await ready; if \(!stopped && !loadError && \(await contextRequests\.owing\(\)\)\.has\(event\.agent\.id\)\) gateway\.directory\.markDirty\(\)/);
+});
+
 test("Codex: a question behind its compaction, and an answer in pieces, read the same", async t => {
   const { store, id, ends, chat } = await asked(t);
   await store.delivered(id, iso(13));
@@ -161,6 +191,9 @@ test("the chat is read only while a question is owed, back to when it left and n
   count.pages = 0;
   await lookBack(pages(work(5_000, 0), count), "pilot", { ids: ["ctx-1"], since: T0, turnId: "t1" });
   assert.equal(count.pages, 10, "never more than ten pages");
+  // Stopped at its last page, short of when the question left: not found is not known to be missing.
+  assert.deepEqual((await lookBack(pages(work(5_000, 0)), "pilot", { ids: ["ctx-1"], since: T0, turnId: "t1" })).missing, []);
+  assert.deepEqual((await lookBack(pages(work(1_000, 0)), "pilot", { ids: ["ctx-1"], since: T0, turnId: "t1" })).missing, ["ctx-1"], "the start of the chat");
 });
 
 test("a question that isn't in the chat yet is looked for only in what came since", async t => {
@@ -172,6 +205,14 @@ test("a question that isn't in the chat yet is looked for only in what came sinc
   chat.rows = rows([20, "t1", said("Printed.")], [40, "t2", note(id)], [45, "t2", said("At ten past eleven.")]);
   assert.equal((await ends(60, null, { turnId: "t2" })).answer, "At ten past eleven.");
   assert.deepEqual(since, [13, 33]);
+});
+
+test("a look that stops short of the question goes back as far the next time", async t => {
+  const { store, id, ends } = await asked(t), since: number[] = [];
+  store.look = async (_, o) => { since.push((o.since - T0) / 1e3); return { items: [said("Printed.")], missing: [] }; };
+  await store.delivered(id, iso(13));
+  await ends(33, null); await ends(60, null);
+  assert.deepEqual([since, (await store.get(id))!.state], [[13, 13], "asking"]);
 });
 
 test("a question noted in the turn that runs now isn't settled by the end of the one before", async t => {
