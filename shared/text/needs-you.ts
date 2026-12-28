@@ -104,8 +104,6 @@ export default texts(() => ({
         "Button while the command runs and its terminal shows a web address, usually a sign-in page on an action card in Needs you, for the shell command an agent asked the developer to run. {{site}}: the host name, such as accounts.example.com."],
       copyAndOpen: ["Copy code and open {{site}}",
         "The same button when the terminal also shows a one-time code to type on that page on an action card in Needs you, for the shell command an agent asked the developer to run. Copies the code, then opens the page."],
-      showTab: ["Open in terminal",
-        "Button while the command runs on an action card in Needs you, for the shell command an agent asked the developer to run. Brings the terminal tab it runs in to the front."],
       terminal: ["Terminal. Typing goes to the command. Control Enter leaves.",
         "Accessible name of the terminal on the card on an action card in Needs you, for the shell command an agent asked the developer to run."],
       pressToType: ["Press here to type",
