@@ -21,7 +21,8 @@ const THEIRS = "The queue is never emptied.", MINE = "And the cap is too low.", 
 async function worker(t: TestContext, now = Date.now) {
   const { g, api } = hub(), dir = await tempDir(t, "words-seen-"), r = trackPersistence(dir, new PrReviews({ dir, now, graphql: api.graphql, kept: () => ({ body: BODY, pending: null }) }));
   const act = (a: Omit<ReviewAct, "key">) => r.act({ key: KEY, ...a }, DEVELOPER), no = (a: Omit<ReviewAct, "key">) => act(a).then(() => "ok", e => (e as Error).message);
-  return { g, r, act, no, words: async () => (await r.view(KEY)).summary };
+  const again = async () => { (r as any).held.stop(); await r.flush(); const x = trackPersistence(dir, new PrReviews({ dir, now, graphql: api.graphql, kept: () => ({ body: BODY, pending: null }) })); return (a: Omit<ReviewAct, "key">) => x.act({ key: KEY, ...a }, DEVELOPER).then(() => "ok", e => (e as Error).message); };
+  return { g, r, act, no, again, words: async () => (await r.view(KEY)).summary };
 }
 test("words-nobody-saw-stay: a verdict or a save that hasn't seen the review's words changes nothing", async t => {
   const w = await worker(t); await w.act({ op: "summary", summary: THEIRS });
@@ -145,6 +146,8 @@ test("a verdict that waits is replaced by another one with its words: the first 
   const again = /sent already. Press again to send them once more/, a = (op: "hold" | "submit", event: ReviewAct["event"], hold?: string) => ({ op, event, head: HEAD, summary: MINE, seen: ["", MINE], ...(hold ? { hold } : {}) });
   const w = await worker(t); await w.act(a("hold", "comment", "h1")); assert.equal(await w.no(a("submit", "approve")), "ok"); assert.equal(w.g.sent.length, 1);
   assert.match(await w.no(a("hold", "comment", "h2")), again); assert.equal(await w.no(a("hold", "comment", "h3")), "ok", "pressed again it waits to go");
+  // The worker was started again while it waited.
+  const k = await worker(t); await k.act(a("hold", "comment", "h1")); const next = await k.again(); assert.equal(await next(a("submit", "approve")), "ok"); assert.match(await next(a("hold", "comment", "h2")), again);
   const b = await worker(t); await b.act(a("hold", "comment", "h1")); await b.act({ op: "undo", hold: "h1" }); await b.act(a("submit", "approve")); assert.match(await b.no(a("submit", "comment")), again); assert.equal(await b.no(a("submit", "request_changes")), "ok", "never pressed before");
 });
 test("an agent that sends words which went already is asked the same, and gets through the same way; its answer is never the developer's", async t => {

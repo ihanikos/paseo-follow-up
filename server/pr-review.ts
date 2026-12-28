@@ -407,7 +407,11 @@ export class PrReviews {
     /** Whole words of it, wherever the spaces and line ends are. */
     const has = (all: string, part: string) => ` ${all.replace(/\s+/g, " ")} `.includes(` ${part.replace(/\s+/g, " ")} `), at = last?.head === head ? last.text : null;
     const went = !!at && has(at, text) || await this.held.isGone(id);
-    if (!text || this.asked.get(id) === by || !went && !(at && has(text, at))) { this.press(key, event); return; }
+    if (!text || this.asked.get(id) === by || !went && !(at && has(text, at))) {
+      // One that waits is replaced now; it is on disk, so this holds over a restart too.
+      const h = await this.held.get(key); if (h?.state === "held") this.press(key, h.event);
+      this.press(key, event); return;
+    }
     this.asked.set(id, by); throw new Error(went ? SENT_ALREADY : SENT_PART);
   }
 
