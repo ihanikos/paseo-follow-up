@@ -1595,8 +1595,8 @@ export type FoldedFact = { id: "checks" | "reviewers" | "linked" | "assignees" |
 export function foldedFacts(p: InboxPr, d: (Pick<PrDetail, "linked"> & Partial<Pick<PrDetail, "assignees">>) | undefined, me: readonly string[] = [], edit = false): FoldedFact[] {
   const out: FoldedFact[] = [];
   if (p.checks.state !== "none") out.push({ id: "checks", label: "Checks", text: checksWords(p.checks) });
-  // "You requested" would say the developer asked: their own awaited review is "You" alone.
-  const who = p.reviewers.map(r => { const n = reviewerName(r, me).split(" ")[0]!; return n === "You" && r.state === "waiting" ? n : `${n} ${reviewerWord(r.state)}`; });
+  // "Dana requested" would say Dana asked: who is still awaited is their name alone.
+  const who = p.reviewers.map(r => reviewerName(r, me).split(" ")[0] + (r.state === "waiting" ? "" : ` ${reviewerWord(r.state)}`));
   out.push({ id: "reviewers", label: "Reviewers", text: who.join(" · ") || "Nobody asked yet" });
   const linked = d?.linked ?? [];
   const lead = linked[0];

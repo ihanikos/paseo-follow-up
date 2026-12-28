@@ -31,11 +31,11 @@ test("every reviewer in the pane has their state word, also whom the review deci
   const changes = pr({ number: 2, decision: "changes", reviewers: [{ ...DANA, state: "changes" }, { ...RIN, state: "commented" }] });
   assert.equal(reviewerStateWord(changes.reviewers[0]!), "Changes requested", "written in full, never a clipped \"Changes\"");
   assert.equal(reviewerStateWord(changes.reviewers[1]!), "Commented");
-  // The folded line says the same of everyone.
+  // The folded line says it too, but for who is still awaited: "Mo requested" would say Mo asked.
   const line = (p: InboxPr, me: string[] = []) => foldedFacts(p, undefined, me).find(f => f.id === "reviewers")!.text;
-  assert.equal(line(approved), "Rin approved · Mo requested");
+  assert.equal(line(approved), "Rin approved · Mo");
   assert.equal(line(pr({ number: 4, author: DANA, decision: "approved", reviewers: [{ ...RIN, state: "approved" }] })), "Rin approved");
-  assert.equal(line(pr({ number: 5, author: DANA, decision: "required", requested: "you", reviewers: [{ login: "kai-dev", name: "Kai Doe", state: "waiting" }] }), ME), "You", "\"You requested\" would say the developer asked");
+  assert.equal(line(pr({ number: 5, author: DANA, decision: "required", requested: "you", reviewers: [{ login: "kai-dev", name: "Kai Doe", state: "waiting" }] }), ME), "You");
 });
 
 test("comments read the same everywhere: resolved of all, drawn short and said in full", () => {
