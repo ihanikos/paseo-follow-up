@@ -136,3 +136,10 @@ test("words that were sent on this commit already are asked about once before th
   const b = await unanswered(t), approve = { op: "submit" as const, event: "approve" as const, head: HEAD, summary: MINE, seen: ["", MINE] }; assert.match(await b.no(approve), /arrived on the first try/); assert.match(await b.no(approve), again); assert.equal(b.g.sent.length, 1);
   b.g.head = NEXT; assert.equal(await b.no({ ...approve, head: NEXT }), "ok", "on a new commit the same words are new");
 });
+test("words that went while more was typed after them are asked about too: only the new ones go once the first part is taken out", async t => {
+  const start = /beginning of this was sent already/, more = { op: "submit" as const, event: "comment" as const, head: HEAD, seen: [MINE] };
+  const w = await worker(t); await w.act({ op: "submit", event: "comment", head: HEAD, summary: MINE });
+  assert.match(await w.no({ ...more, summary: `${MINE} Per key.` }), start); assert.equal(w.g.sent.length, 1); assert.equal(await w.no({ ...more, summary: "Per key." }), "ok"); assert.equal(w.g.sent[1]!.body, "Per key.");
+  const b = await worker(t); await b.act({ op: "submit", event: "comment", head: HEAD, summary: "Fix this" }); assert.equal(await b.no({ ...more, summary: "Fix these" }), "ok"); assert.equal(await b.no({ ...more, summary: "Fix thesert" }), "ok", "only whole words that went count");
+  assert.match(await b.no({ ...more, summary: "Fix thesert\nand that" }), start); assert.equal(await b.no({ ...more, summary: "Fix thesert\nand that" }), "ok", "pressed again it goes as it is");
+});
