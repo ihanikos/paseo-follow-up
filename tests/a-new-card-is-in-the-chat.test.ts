@@ -10,6 +10,8 @@ import { Inbox, type AgentInfo, type Directory } from "../server/inbox";
 import { askQuestion, turnQuestionsRecord } from "../server/questions";
 import { briefCardShown } from "../shared/brief";
 import { needsYou } from "../shared/attention";
+import { ENVELOPE_SEPARATOR } from "../shared/queue";
+import { TurnTimeline } from "../server/turn-timeline";
 import { needsYouBlock } from "../shared/needs-block";
 import { closeAsk } from "../shared/questions";
 import { ASSISTANT_KEY } from "../shared/assistant-key";
@@ -21,9 +23,15 @@ const T0 = Date.parse("2026-11-23T09:00:00.000Z"), SKIP = { label: "Leave it" };
 /** The Assistant's chat over the held-plans worker: each turn hears `heard` and ends as the worker ends it. */
 async function chat(t: T) {
   const f = await heldFixture(t), root = fileTempDir("new-card-in-chat-"), me = f.parts.assistant;
-  let now = T0 + 60_000, items: unknown[] = [], stated: NeedsYouRecord | null = null, n = 0;
+  let now = T0 + 60_000, stated: NeedsYouRecord | null = null, n = 0;
   const agent = (): AgentInfo => ({ id: me, workspaceId: "wa", parentAgentId: null, title: "Assistant", status: "idle", archivedAt: null, updatedAt: null, lastUserMessageAt: null, requiresAttention: false, attentionReason: null });
-  const directory: Directory = { async agents() { return [agent()]; }, async workspaces() { return [{ id: "wa", name: "Assistant" }]; }, async agent(id) { return id === me ? agent() : null; }, async tail() { return []; }, async turnItems() { return items; }, async clearAttention() {} };
+  // The turns are read as the worker reads them (server/turn-timeline.ts): each one from its last message on.
+  const rows: { seqStart: number; seqEnd: number; item: unknown }[] = [], timeline = new TurnTimeline(() => now);
+  const say = (type: string, text: string) => { const seq = rows.length + 1; rows.push({ seqStart: seq, seqEnd: seq, item: { type, text } }); };
+  const paseo = { async fetchAgentTimeline(_id: string, o: { direction?: string; cursor?: { seq: number } }) {
+    return { entries: o.direction === "after" ? rows.filter(e => e.seqStart > o.cursor!.seq) : o.direction === "before" ? [] : [...rows], startCursor: rows.length ? { epoch: "e", seq: 1 } : null, endCursor: rows.length ? { epoch: "e", seq: rows.length } : null, epoch: "e", hasNewer: false, hasOlder: false };
+  } } as never;
+  const directory: Directory = { async agents() { return [agent()]; }, async workspaces() { return [{ id: "wa", name: "Assistant" }]; }, async agent(id) { return id === me ? agent() : null; }, async tail() { return []; }, turnStart: () => timeline.started(paseo, me), turnItems: (_id, turnId) => timeline.ended(paseo, me, turnId), joined: () => timeline.takeJoined(me), async clearAttention() {} };
   const record = async () => (await f.parts.store.snapshot()).assistant!;
   const inbox: Inbox = testStore(Inbox, root, {
     enabled: async () => ({ enable_inbox: true, enable_inbox_pr_closed: true }), directory, guard: async () => null, graceMs: 5, settleMs: 40, settleStepMs: 5, now: () => now,
@@ -34,15 +42,18 @@ async function chat(t: T) {
   t.after(async () => { await quiesce(inbox); await rm(root, { recursive: true, force: true }); });
   await inbox.store.mutate(s => { const at = new Date(T0).toISOString(); s.importedAt = at; s.lastSeen = at; s.primedAt = at; s.notifiedAt = at; });
   /** The cards the turn's end draws in the chat: question ids, or none. */
-  const turn = async (heard: string[], o: { during?: () => unknown; states?: Omit<NeedsYouRecord, "at" | "turnId"> } = {}) => {
+  const turn = async (heard: string[], o: { during?: () => unknown; states?: Omit<NeedsYouRecord, "at" | "turnId">; stopped?: boolean } = {}) => {
     const id = `t${++n}`, who = { id: me, workspaceId: "wa", parentAgentId: null };
     now += 60_000; stated = null;
+    const first = heard[0];
+    if (first) say("user_message", first);
     await inbox.turnStarted(who, id);
     now += 60_000; await o.during?.();
+    for (const text of heard.slice(1)) say("user_message", text);
     if (o.states) stated = { ...o.states, at: now, turnId: id };
-    items = [...heard.map(text => ({ type: "user_message", text })), { type: "assistant_message", text: "Something went wrong there. There is a new card about it." }];
+    say("assistant_message", "Something went wrong there. There is a new card about it.");
     now += 60_000;
-    await inbox.turnEnded(who, { kind: "completed" }, id);
+    await inbox.turnEnded(who, o.stopped ? { kind: "canceled" } as never : { kind: "completed" }, id);
     const w = await record(), list = needsYou(w, now), brief = (await inbox.store.snapshot()).entries[me]?.brief ?? null, row = (await inbox.list()).rows.find(r => r.agentId === me)!;
     if (brief?.turnId !== id || brief.source !== "agent" || !briefCardShown(brief, row, list.length)) return [];
     return needsYouBlock(list, brief, w.questions).cards.map(c => c.kind === "question" ? c.questionId : c.kind);
@@ -106,4 +117,32 @@ test("only Follow-up's own message about it counts, never words that name the ca
   assert.deepEqual(await c.turn([`What is ${card} about?`]), []);
   assert.deepEqual(await c.turn([`They wrote:\n> ${told.split("\n")[0]}\nIs ${card} real?`]), []);
   assert.deepEqual(await c.turn([told.replaceAll(card, "Q99")]), [], "an answer that doesn't name it");
+});
+
+test("two answers in one message: each one's new card is drawn", async t => {
+  const c = await chat(t), one = await c.fails(), two = await c.fails("Footer pass");
+  const id = await c.f.card("Which colour for the footer?", [{ label: "Grey" }, { label: "Blue" }]);
+  await c.f.press(id); await c.f.settle();
+  const plain = (c.f.tail as { text: string }[]).at(-1)!.text;
+  assert.deepEqual((await c.turn([[plain, one.told, two.told].join(ENVELOPE_SEPARATOR)])).sort(), [one.card, two.card].sort());
+});
+
+test("a message that arrives after it, in the same turn, doesn't hide the card", async t => {
+  const c = await chat(t);
+  await c.turn(["Good morning"]);
+  const one = await c.fails();
+  assert.deepEqual(await c.turn([one.told, "OK, thanks"]), [one.card], "it started the turn");
+  await c.f.press(one.card, "B"); await c.f.settle();
+  const two = await c.fails("Footer pass");
+  assert.deepEqual(await c.turn(["Anything else?", two.told, "Never mind"]), [two.card], "it joined the turn");
+  assert.deepEqual(await c.turn(["Thanks"]), [], "once");
+});
+
+test("a turn that was stopped drew nothing, so the next one draws the card", async t => {
+  const c = await chat(t);
+  await c.turn(["Good morning"]);
+  const { card, told } = await c.fails();
+  assert.deepEqual(await c.turn([told], { stopped: true }), []);
+  assert.deepEqual(await c.turn(["Go on"]), [card]);
+  assert.deepEqual(await c.turn(["Thanks"]), [], "once");
 });

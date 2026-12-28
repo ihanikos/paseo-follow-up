@@ -142,7 +142,8 @@ Tests: `tests/assistant-cards-turn.test.ts`.
 - **A card the worker made** (invariant 1497, `a-new-card-is-in-the-chat`). What was picked came to nothing, so the worker makes a new
   card and tells the Assistant. It keeps which card it follows (`follows`), and the turn that the message about that card
   arrives in has the new one as its ask (`newCards` in `server/questions.ts`, `Inbox.withNewCards`), also when the
-  Assistant says that nothing is needed. So the chat draws it once, there, while it is open. An earlier turn that was
+  Assistant says that nothing is needed. So the chat draws it once, there, while it is open. A turn's items start at its last message, so
+  `Inbox.answersHeard` keeps the answer messages that came before that, until a turn ends by itself. An earlier turn that was
   running as it was made doesn't have it.
 - **Row.** "Asks you · <first ask>", or "Asks you · 2 · <first ask>" with more than one (`overseerRowState`). Later
   puts them off. Home's Needs-you list shows no row for them.
