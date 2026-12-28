@@ -11,7 +11,7 @@ const host = await import("./support/native/plugin-client.mjs" as string) as { r
 const { useLineNotes, WaitingReply } = await import("../client/line-notes");
 const { Conversation } = await import("../client/pr-detail");
 const { forgetKept, readKept, writeKept } = await import("../client/kept");
-const { draftKey, editing, editKey, putAway } = await import("../client/open-words");
+const { draftKey, editing, editKey, openBox, putAway, typedIn } = await import("../client/open-words");
 
 const KEY = "acme/app#4417", CODE = ["function cap() {", "return 40;", "done();", "}"], C = "c1@kiln", BOX = `pr-review:${KEY}:line-box`;
 type Open = { line: { line: number; from?: number }; id?: string; own?: true } | null;
@@ -109,4 +109,8 @@ test("on a phone the lines can't be made more or fewer while the Add is on its w
   const p = await page(t, "Never mind.", true), add = gate(); await p.push("sha2"); // its diff is read by now
   await p.write(2); await p.type("Why here?"); await p.press("One line more"); assert.deepEqual([p.box()?.line.from, p.box()?.line.line], [2, 3]);
   p.slow = add.wait; await p.press("Add"); await p.press("One line more"); assert.equal(p.box()?.line.line, 3); add.open(); await p.rest(); assert.equal(p.box(), null); assert.deepEqual(putAway(KEY, null), []);
+});
+test("an open box that was moved and emptied holds no words: a verdict goes to those put away on another line", async t => {
+  const p = await page(t, "Never mind."); await p.write(4); await p.type("Put away."); await p.close(); await p.write(1); await p.type("x"); await p.pick(3, 3); await p.type(""); assert.equal(openBox(KEY, [])?.words, "");
+  assert.equal(putAway(KEY, p.box() as never).filter(x => typedIn(KEY, x.box)).length, 1);
 });
