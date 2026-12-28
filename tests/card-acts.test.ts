@@ -17,7 +17,6 @@ import { ALL_READERS, applyCompassChange, type CompassChange, type CompassSource
 import { Overseer } from "../server/overseer";
 import { until } from "./support/until";
 import { heldFixture, NOW } from "./support/held-plans";
-import { until } from "./support/until";
 import { fileTempDir } from "./support/store-temp-dir";
 
 // a-press-runs-any-plan: one press on the Assistant's card does what it says, once, and says what became of it. Invented data only.
@@ -370,6 +369,26 @@ test("a changed message or a card that changed since isn't sent", async t => {
   assert.equal(f.tools.ran.length, 1, "the agent's name may change; the agent is the same");
 });
 
+test("words with a press reach the Assistant from a place that doesn't show the whole message, and nothing goes by itself", async t => {
+  const f = await heldFixture(t); messages(f);
+  // An app from before messages went on cards: it says what it showed of the option, not that it was all of it.
+  const id = await sendCard(f, "Please fix the login page."), starts = startsOf(await f.question(id), "A");
+  await f.press(id, "A", "Wait for the footer first.", undefined, [], { starts }); await f.settle();
+  assert.equal(f.tools.ran.length, 0);
+  assert.match(f.told().at(-1)!, /Wait for the footer first\./);
+  assert.match(f.told().at(-1)!, /didn't see the whole message.*put it on a card again/, "it isn't sent on a yes to something they didn't read");
+  await assert.rejects(f.press(await sendCard(f, "Please fix the footer."), "A", undefined, undefined, [], { starts: "do:00000000" }), /changed since you saw it/);
+  const whole = await sendCard(f, "Please fix the menu."); await f.press(whole, "A", "Today, please.", undefined, [], { starts: startsOf(await f.question(whole), "A"), whole: true }); await f.settle();
+  assert.match(f.told().at(-1)!, /If it still stands, do it yourself now with send_to_agent/);
+});
+
+test("an agent that can't answer back is said with what the press did", async t => {
+  const f = await heldFixture(t); messages(f);
+  f.tools.run.send_to_agent = () => ({ sent: true, answersBack: false, why: "Its host is too old." });
+  await pressWhole(f, await sendCard(f, "Which banner stays?")); await f.settle();
+  assert.match(f.told().at(-1)!, /done: sending the message to Login page.*That agent can't answer with context_reply, so its answer stays in its chat: say so\./);
+});
+
 test("the same message sent in chat closes its card", async t => {
   const f = await heldFixture(t); messages(f);
   const id = await sendCard(f, "Please fix the login page.");
@@ -473,4 +492,14 @@ test("a message whose press was given up on is never queued, whatever it was wai
   };
   assert.deepEqual(await send(true), ["given up", 0]);
   assert.deepEqual(await send(false), ["sent", 1]);
+});
+
+test("a message sent in chat to an agent on another host closes its card too", async () => {
+  const told: unknown[] = [];
+  const overseer = Object.assign(Object.create(Overseer.prototype) as object, { onSent: (...a: unknown[]) => { told.push(a); }, d: { fleet: { hostOfAgent: () => ({ label: "laptop", rows: [] }), queue: async () => undefined } } }) as unknown as { send(p: unknown, s: unknown, a: unknown, pressed?: unknown): Promise<unknown> };
+  const paseo = { agents: { ref: () => ({ refresh: async () => null }) } }, message = { agentId: "a-9", text: "Fix the login page." };
+  await overseer.send(paseo, { agentId: "assistant" }, message, { origin: null, began: () => undefined });
+  assert.deepEqual(told, [], "a press closes its own card");
+  await overseer.send(paseo, { agentId: "assistant" }, message);
+  assert.deepEqual(told, [["a-9", "Fix the login page."]]);
 });

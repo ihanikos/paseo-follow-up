@@ -679,6 +679,7 @@ export class Overseer {
       const sender = forwardedSender({ replyToAsk: !!args.reply_to_ask, targetFlagged: !!away.rows?.find(r => r.agentId === args.agentId)?.ask });
       pressed?.began();
       await this.d.fleet!.queue(away, args.agentId, words(args.text), !pressed && sender === "developer" ? "developer" : undefined);
+      if (!pressed) void this.onSent?.(args.agentId, args.text);
       return { sent: false, queued: true, agentId: args.agentId, host: away.label, next: `Tell the developer in one line: "Queued for ${away.label}; it goes out the next time the app sees ${away.label}."` };
     }
     if (!agent || agent.archivedAt) throw new Error(`Agent ${args.agentId} is gone or archived. Read workstreams again.`);

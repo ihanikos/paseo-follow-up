@@ -425,15 +425,20 @@ it answers itself, bigger work goes to a new workspace.
     card: it is answered on its own, and the refusal has the Assistant say which question it is and in which workspace.
   - **How pull requests ship** (`server/workflow-words.ts`) is worked out from the saved workflows before and after the
     change. Letting agents merge, or reply and close threads, by themselves is said first and in those words, with what
-    is so now. A workflow it names is shown with all it holds, and that is what the press is compared with.
+    is so now. A workflow it names is shown with all it holds, and that is what the press is compared with. The save
+    compares once more (`shown`, `saveWorkflow`) and changes nothing when a workflow was edited in between. A workflow
+    picked for a repository is a change where the rule picks the same one too: a later change of the rule tells them apart.
   - **The press** is recorded and made due in one write. `CardActs.run` then makes every dry run on that option again
     and compares `items`: targets, values, the message, the commit for a repair or a rerun, never ages or counts. One
     that differs holds the ones beside it. Each is `begun` on disk before it runs, and the answer goes to the Assistant
     once it is known what became of all of them ("What this press did: …"). Settings and the list change as the
-    developer's own click does.
+    developer's own click does, and a mark of theirs is recorded as theirs. Reviewers are the ones the card showed, whoever
+    the default is by then, and a rerun is compared by the commit it reruns.
   - **A message** is shown whole where it is pressed: under the picked option in the app, and on a chat line up to 700
     characters. A press that doesn't say it was shown whole (`Shown.whole`: a longer one on a line, an older app)
-    sends nothing and says to open the card; a row's quick button opens it. It goes out as the Assistant's, with "sent on
+    sends nothing and says to open the card; a row's quick button opens it. Words added
+    there still reach the Assistant, which puts the message on a card again if it stands. When the agent can't answer back, the
+    answer says so. It goes out as the Assistant's, with "sent on
     the developer's press", never as words they typed, so it approves nothing with that agent. The same message sent in
     chat meanwhile closes the card. What a line hides (redaction) isn't shown either (`shown`): when the message there
     isn't word for word what was meant, no option that does something is pressed on it.

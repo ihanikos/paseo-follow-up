@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { andList } from "../shared/dispatch";
 import { PR_WORKFLOW_LABELS } from "../shared/pr-workflow";
 import { repoKey } from "../shared/reviewers";
@@ -66,10 +67,17 @@ export function workflowWords(change: SetPrWorkflowInput, { config, logins }: Wo
   }
 
   // The workflows it names: what each holds, and what goes away.
-  const flows: Workflow[] = [], held: string[] = [], does: string[] = [];
+  const flows: Workflow[] = [], held: string[] = [], does: string[] = [], now: string[] = [];
   const show = (w: Workflow, was?: string) => { if (flows.includes(w)) return; flows.push(w); held.push(`"${w.name}"${was ? ` (now "${was}")` : ""} holds: ${holds(w)}.`); };
   const uses = (c: PrWorkflowConfig, repo: string) => workflowFor(c, repo, logins).workflow;
   if (named && change.workflow !== undefined && uses(config, named).id !== uses(next, named).id) { does.push(`use the workflow "${uses(next, named).name}" in ${named}`); show(uses(next, named), uses(config, named).name); }
+  // The same workflow either way, but picked for it or by the rule: a later change of the rule tells them apart.
+  const picks = (c: PrWorkflowConfig) => named ? c.repos[repoKey(named)]?.workflow ?? null : null, pick = change.workflow !== undefined && !does.length && picks(config) !== picks(next);
+  if (named && pick) {
+    const w = uses(next, named), kept = picks(next) !== null;
+    does.push(kept ? `keep ${named} on the workflow "${w.name}", whatever the rule says` : `let ${named} follow the rule for its workflow`);
+    now.push(kept ? `Now it follows the rule, which picks "${w.name}" too.` : `Now "${w.name}" is picked for it, and the rule picks "${w.name}" too.`); show(w);
+  }
   for (const k of ["own", "other"] as const) if (change.rule?.[k] && config.rule[k] !== next.rule[k]) { does.push(`use the workflow "${workflowById(next, next.rule[k]).name}" in ${rule(k).name}`); show(workflowById(next, next.rule[k]), workflowById(config, config.rule[k]).name); }
   if (given.define) { const made = next.workflows.find(w => !config.workflows.some(x => x.id === w.id)); if (made) { does.push(`make the workflow "${made.name}"`); show(made); } }
   if (given.edit) { const was = findWorkflow(config, given.edit.workflow), now = was && next.workflows.find(w => w.id === was.id); if (was && now && JSON.stringify(was) !== JSON.stringify(now)) { does.push(`change the workflow "${was.name}"`); show(now, was.name === now.name ? undefined : was.name); } }
@@ -82,7 +90,18 @@ export function workflowWords(change: SetPrWorkflowInput, { config, logins }: Wo
   // Under a workflow's own words its single settings are said below, not counted.
   const label = [...lets.map(l => l.label), ...does, ...(rest.length && !does.length ? [alone ? `change a setting${one}: ${rest[0]!.text}` : `change ${rest.length} ${lets.length ? "more " : ""}setting${rest.length === 1 ? "" : "s"}${one}`] : [])];
   // Where stands on each line, unless the label says that very place.
-  const lines = alone ? [] : [...new Set(lets.map(l => l.was)), ...rest.map(r => `${r.text}${one && !does.length ? "" : ` for ${r.where}`}.`), ...held];
+  const lines = alone ? [] : [...now, ...new Set(lets.map(l => l.was)), ...rest.map(r => `${r.text}${one && !does.length ? "" : ` for ${r.where}`}.`), ...held];
   return { label: `${label[0]![0]!.toUpperCase()}${label.join(", and ").slice(1)}`, detail: lines.join(" "),
-    exact: { places: places.map(p => [p.name, p.now]), flows: flows.map(({ id: _id, ...w }) => w), gone: gone ?? null } };
+    exact: { places: places.map(p => [p.name, p.now]), flows: flows.map(({ id: _id, ...w }) => w), gone: gone ?? null, ...(pick ? { pick: picks(next) } : {}) } };
+}
+
+/** What a card said a change does, to go with its call: `saveWorkflow` compares it with what the save would do. */
+export function workflowShown(change: SetPrWorkflowInput, at: Workflows): string | null {
+  const said = workflowWords(change, at);
+  return said && typeof said !== "string" ? createHash("sha256").update(JSON.stringify(said.exact)).digest("hex") : null;
+}
+/** The save of Settings, of an agent's confirm and of a card's press. A press says what its card showed, and changes nothing when the save would do something else. */
+export function saveWorkflow(config: PrWorkflowConfig, { shown, ...change }: SetPrWorkflowInput & { shown?: string }, logins: readonly string[]): void {
+  if (shown !== undefined && workflowShown(change, { config, logins }) !== shown) throw new Error("How pull requests ship changed since the card showed it, so nothing was changed.");
+  applyChange(config, change, logins);
 }

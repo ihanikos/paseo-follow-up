@@ -220,9 +220,10 @@ export class LabelQueues {
   /** The labels that merge there, or say they may, read now unless the answer is current; null when it can't be. */
   async mergeLabels(repo: string): Promise<{ merge: string[]; fast: string[]; /** An app merges there, and which label it reads is a guess. */ unsure: boolean } | null> {
     if (forgeOf(repo) !== "github") return { merge: [], fast: [], unsure: false };
+    await this.load();
     const before = this.repos.get(repoKey(repo));
-    // One kept from before these words were read is read anew.
-    const queue = await this.detect(repo, !!before && !before.says), says = this.repos.get(repoKey(repo))?.says;
+    // One kept from before these words were read is read anew, unless a read that failed still rests.
+    const queue = await this.detect(repo, !!before && !before.says && !this.backoff.resting(repoKey(repo))), says = this.repos.get(repoKey(repo))?.says;
     return this.fresh(repo) && says ? { merge: [...queue?.label ? [queue.label] : [], ...this.likely(repo), ...says], fast: [...queue?.fast ? [queue.fast] : [], ...this.others(repo)?.fast ?? []], unsure: queue?.kind === "other" } : null;
   }
   private async read(repo: string, key: string): Promise<RepoQueue | null> {

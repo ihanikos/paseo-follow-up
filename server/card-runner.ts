@@ -20,7 +20,7 @@ type Args = Record<string, unknown>;
  */
 type Dry = { reply: Record<string, any>; run(began: () => void): Promise<unknown> };
 /** `done`: the items that are done. `left`: the ones that aren't, and why. `lost`: nobody can tell, because of `cause`. */
-type End = { done: string[]; left: { key: string; why: string }[]; lost: string[]; cause?: string };
+type End = { done: string[]; left: { key: string; why: string }[]; lost: string[]; cause?: string; /** What else the Assistant has to know. */ also?: string };
 export type CardActsDeps = {
   store: { snapshot(): Promise<State>; mutateWorkspace<T>(id: string, work: (w: Workspace) => T): Promise<T>; /** Writes what is pending to disk now. */ flush(): Promise<void> };
   /** The same dry run as the Assistant's tool, whole, and how to run exactly it. */
@@ -161,7 +161,7 @@ export class CardActs {
     }
     const none = result as { ran?: unknown; why?: unknown } | null | undefined;
     if (none?.ran === false) return { done: [], left: all.map(key => ({ key, why: sentence(String(none.why ?? "Nothing was done")) })), lost: [] };
-    const of = ON_A_CARD[a.tool as CardTool]!.ended?.((result ?? {}) as Record<string, any>) ?? (() => null), end: End = { done: [], left: [], lost: [], cause: "Its answer didn't say." };
+    const on = ON_A_CARD[a.tool as CardTool]!, gave = (result ?? {}) as Record<string, any>, also = on.tells?.(gave), of = on.ended?.(gave) ?? (() => null), end: End = { done: [], left: [], lost: [], cause: "Its answer didn't say.", ...(also ? { also } : {}) };
     for (const key of all) { const why = of(key); if (why === null) end.done.push(key); else if (why === undefined) end.lost.push(key); else end.left.push({ key, why: sentence(why) }); }
     return end;
   }
@@ -200,7 +200,7 @@ export class CardActs {
       q.acts = actsOf(q).map(a => {
         const end = over.find(o => o.a.id === a.id)?.end;
         if (!end) return a;
-        const said = [end.done.length && `done: ${named(a.items, end.done)}. Don't do it again.`, ...whys(a, end).map(w => `${w}${card}`)].filter(Boolean).join(" ");
+        const said = [end.done.length && `done: ${named(a.items, end.done)}. Don't do it again.`, end.also, ...whys(a, end).map(w => `${w}${card}`)].filter(Boolean).join(" ");
         return { ...a, state: "spent" as const, outcome: said };
       });
       q.answer.delivery = { ...q.answer.delivery, state: "queued", reason: null };

@@ -60,20 +60,21 @@ const CASES: Record<string, (s: State) => Record<string, unknown>> = {
 };
 
 /** The worker's own wiring (index.server.ts), over parts that are watched. */
-function wired(did: string[]) {
+function wired(did: string[], noted: string[] = [], more: { requestReviewers?: unknown; reviewersFor?: unknown } = {}) {
+  const reads: string[] = [];
   const state = theState();
   const watch = <T extends object>(path: string, parts: T): T => Object.fromEntries(Object.entries(parts).map(([k, fn]) => [k, typeof fn !== "function" ? fn : (...a: unknown[]) => {
     const name = `${path ? `${path}.` : ""}${k}`, what = k === "call" && path === "rpc" ? `rpc ${String(a[0])}` : name;
-    if (!READS.has(what) && !SAYS.has(what)) did.push(what);
+    if (READS.has(what)) reads.push(what); else if (SAYS.has(what)) noted.push(what); else did.push(what);
     return (fn as (...a: unknown[]) => unknown)(...a);
   }])) as T;
   const rows = [{ agentId: AGENT, workspaceId: "w1", title: "Page agent", workspaceTitle: "Login page", status: "idle", seq: 3, enable_finish_flags: true, snooze: null, needs: { since: at, reasons: [{ reason: "finished", detail: "Finished", at }] } }] as never[];
   const inbox = watch("inbox", { list: async () => ({ enabled: true, rows }), act: async () => ({ results: [{ agentId: AGENT, ok: true }] }), noteAction: async () => undefined, noteDelivery: async () => undefined });
   const actions = new AgentActions({
-    now: () => NOW, reviewersFor: () => [], agentTitle: async () => "Assistant", inbox,
+    now: () => NOW, reviewersFor: more.reviewersFor ?? (() => []), agentTitle: async () => "Assistant", inbox,
     store: watch("store", { snapshot: async () => structuredClone(state), mutate: async (fn: (s: State) => unknown) => fn(state) }),
     engine: watch("engine", { sendPending: async () => { state.workspaces[0]!.batches[0]!.state = "sent"; return state.workspaces[0]!; }, activate: async () => undefined }),
-    prActions: watch("prActions", { requestReviewers: async () => ({ state: "submitted", result: "Asked." }), rerunTarget: async () => ({ workspaceId: "w1", key: KEY, head: "first-head", failedNames: ["lint"], runs: [{ id: 1 }], state: "OPEN" }), rerunChecks: async () => ({ state: "submitted", result: "Asked." }) }),
+    prActions: watch("prActions", { requestReviewers: more.requestReviewers ?? (async () => ({ state: "submitted", result: "Asked." })), rerunTarget: async () => ({ workspaceId: "w1", key: KEY, head: "first-head", failedNames: ["lint"], runs: [{ id: 1 }], state: "OPEN" }), rerunChecks: async () => ({ state: "submitted", result: "Asked." }) }),
     display: watch("display", { read: async () => ({ revision: "1", values: { home_sort: "priority" } }), write: async () => ({}) }),
     pins: watch("pins", { read: async () => ({ title: "Refunds", pinnedAt: null }), set: async () => ({ pinnedAt: at }) }),
     rpc: watch("rpc", { validate: async (_m: string, input: unknown) => input, call: async (method: string) => BEFORE[method] ?? {} }),
@@ -82,12 +83,12 @@ function wired(did: string[]) {
   const paseo = { agents: { ref: () => ({ refresh: async () => ({ agent: { id: AGENT, title: "Page agent", status: "idle", workspaceId: "w2" } }), send: async () => { did.push("paseo.send"); } }) } } as never;
   const world = async () => ({ state: structuredClone(state), rows, now: NOW, timeZone: "Europe/Lisbon", workflows: { config: { version: 2, workflows: [flow("team", "Team")], rule: { own: "team", other: "team" }, repos: {} }, logins: ["dana"] } }) as unknown as CardWorld;
   const dry: CardActsDeps["dry"] = async (tool, args, carries) => tool === "send_to_agent" ? { reply: await overseer.sendPlan(paseo, args as never), run: began => overseer.sendPressed(paseo, args as never, began) } : actions.dry("assistant", tool as AgentTool, args, carries);
-  return { state, dry, world };
+  return { state, dry, world, actions, reads };
 }
 
 for (const tool of Object.keys(ON_A_CARD) as CardTool[]) test(`${tool}: its card does nothing until the press, and the press does it once`, async t => {
   assert.ok(CASES[tool], `${tool} is new on a card: give it a real call in CASES, and what it calls that only reads in READS`);
-  const did: string[] = [], real = wired(did), f = await heldFixture(t), d = (f.parts.acts as unknown as { d: object }).d;
+  const did: string[] = [], noted: string[] = [], real = wired(did, noted), f = await heldFixture(t), d = (f.parts.acts as unknown as { d: object }).d;
   for (const [k, value] of Object.entries({ dry: real.dry, world: real.world })) Object.defineProperty(d, k, { value, configurable: true });
   const planId = randomUUID(); f.tools.plans.set(planId, { tool, args: CASES[tool]!(real.state) });
   const id = await f.card("Shall I?", [{ label: "Yes", approves: [planId] }, { label: "Leave it" }]);
@@ -98,7 +99,7 @@ for (const tool of Object.keys(ON_A_CARD) as CardTool[]) test(`${tool}: its card
   assert.equal(typeof await runner.same(act!), "function", `checking it again: ${String(await runner.same(act!))}`);
   assert.deepEqual(did, [], "checking it again");
   await runner.lookUp(act!, "Cut off.", "It restarted.", NOW);
-  assert.deepEqual(did, [], "looking after a restart");
+  assert.deepEqual([did, noted], [[], []], "looking after a restart");
   await f.press(id, "A", undefined, undefined, [], { starts: `do:${act!.id.slice(0, 8)}`, whole: true } as never); await f.settle();
   assert.equal(did.length, 1, `the press: ${did.join(", ") || "nothing"}`);
   await f.press(id, "A").catch(() => undefined); await f.settle();
@@ -111,4 +112,35 @@ test("a tool that would act without a plan can't be on a card: it is refused bef
   // Whatever the arguments say.
   await dry("send_repairs", { workspace: "w1", batchId: "b1", dry_run: false }, {}); await dry("mark_important", { workspace: "w1", important: true, confirm: true, planId: "p" }, {});
   assert.deepEqual(did, []);
+});
+
+test("what a card's press marks important is the developer's mark; an agent's own call is that agent's", async () => {
+  const real = wired([]), by = () => real.state.workspaces[0]!.important?.by;
+  await (await real.dry("mark_important", { workspace: "w1", important: true }, {})).run(() => undefined);
+  assert.equal(by(), "developer");
+  real.state.workspaces[0]!.important = null;
+  const { planId } = await real.actions.run("a-2", "mark_important", { workspace: "w1", important: true }) as { planId: string };
+  await real.actions.run("a-2", "mark_important", { confirm: true, planId });
+  assert.equal(by(), "agent:a-2");
+});
+
+test("a press that was given up on while it still read writes no display setting and sends no repairs", async () => {
+  for (const [tool, args] of [["set_display", { values: { home_sort: "recent" } }], ["send_repairs", { workspace: "w1", batchId: "b1" }]] as const) {
+    const did: string[] = [], order: string[] = [], real = wired(did), { run } = await real.dry(tool as CardTool, args, {});
+    await assert.rejects(run(() => { throw new Error("given up"); }), /given up/, tool); assert.deepEqual(did, [], tool);
+    // It begins after the last read, right before the write.
+    real.reads.length = 0; await run(() => { order.push(...real.reads, "began"); });
+    assert.deepEqual([order, did.length], [tool === "set_display" ? ["display.read", "began"] : ["began"], 1], tool);
+  }
+});
+
+test("a card's reviewers are the ones it showed, whoever is the default when it runs", async () => {
+  const asked: unknown[][] = [], real = wired([], [], { requestReviewers: async (...a: unknown[]) => { asked.push(a); return { state: "submitted", result: "Asked." }; }, reviewersFor: () => [{ name: "Dana", login: "dana" }, { name: "Lee", login: "lee" }] });
+  await (await real.dry("add_reviewers", { prs: [KEY] }, {})).run(() => undefined);
+  assert.deepEqual(asked, [["w1", KEY, undefined, ["dana", "lee"]]]);
+});
+
+test("a rerun is compared by the commit it reruns, not by the one the list showed", async () => {
+  const real = wired([]), { reply } = await real.dry("rerun_checks", { prs: [KEY] }, {}), said = ON_A_CARD.rerun_checks!.say(reply, {}, { state: { workspaces: [] } } as unknown as CardWorld);
+  assert.equal(typeof said === "string" ? said : said.items[0]!.exact, JSON.stringify(["first-head", ["lint"]]));
 });

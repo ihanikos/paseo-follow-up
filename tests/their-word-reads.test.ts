@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { AgentActions, type AgentActionDeps, type AgentTool } from "../server/agent-actions";
 import type { MergeLabels } from "../server/held-acts";
 import { LabelQueues } from "../server/label-queues";
@@ -103,4 +105,15 @@ test("an old answer about a repository's labels isn't trusted when GitHub doesn'
   assert.deepEqual(await queues.mergeLabels("acme/app"), { merge: [], fast: [], unsure: false });
   now += 3 * 86_400_000; down = true;
   assert.equal(await queues.mergeLabels("acme/app"), null);
+});
+
+test("an answer kept from before the labels' words were read is read anew once it is loaded, and rests when GitHub doesn't answer", async t => {
+  const dir = await tempDir(t, "their-word-kept-"); let down = true; const at = Date.UTC(2026, 10, 20);
+  await writeFile(join(dir, "label-queues.json"), JSON.stringify({ version: 1, repos: { "acme/app": { at, queue: null, likely: [] } } }));
+  const queues = trackPersistence(dir, new LabelQueues(dir, checkedApi({ graphql: async () => { if (down) throw new Error("GitHub didn't answer."); return { data: { repository: { defaultBranchRef: { name: "main", rules: { nodes: [] } }, labels: { nodes: [{ name: "ship-it", description: "Merges the PR" }] }, landed: { nodes: [] }, open: { nodes: [] } } } }; } }) as never, () => now));
+  let now = at + 1_000;
+  assert.equal(await queues.mergeLabels("acme/app"), null); assert.equal(queues.reads, 1, "the first ask reads, though nothing was loaded yet");
+  assert.equal(await queues.mergeLabels("acme/app"), null); assert.equal(queues.reads, 1, "it rests");
+  down = false; now += 3_600_000;
+  assert.deepEqual((await queues.mergeLabels("acme/app"))!.merge, ["ship-it"]); assert.equal(queues.reads, 2);
 });
