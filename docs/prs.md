@@ -1008,7 +1008,7 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   (`client/thread-keys.ts`; both keys windows list them). More than 50 threads are read page by page while All shows. In a review session
   Conversation leaves these out.
 
-  **Commenting on lines of code** (invariant 1465.6; `client/line-notes.tsx`, `client/line-press.ts`, `shared/line-notes.ts`), in All on an
+  **Commenting on lines of code** (invariant 1465.6; `client/line-notes.tsx`, `client/line-press.ts`, `client/open-words.ts`, `shared/line-notes.ts`), in All on an
   open GitHub pull request, in a review session and on the PR's own page alike. Press a line, or drag over line numbers for several;
   dragging over the code still selects text. In a session ↑ ↓ walk the lines, ⇧ takes several and Enter writes there; N and ⇧N stop at
   the developer's own comments too, where Enter edits. The box stands under the lines (a sheet on a phone, after a long press, where + and −
