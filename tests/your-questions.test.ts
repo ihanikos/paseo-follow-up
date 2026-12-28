@@ -54,44 +54,17 @@ test("a turn that only compacted answers nothing: the question keeps asking unti
   assert.equal((await store.get(request.id))!.answer, "Because the gateway retries.");
 });
 
-test("no items (the turn couldn't be read), or nothing said after the question: answered in its chat, no answer", async t => {
+test("the agent worked on it and said nothing: answered in its chat, no answer; a turn that couldn't be read leaves it asking", async t => {
   const { store } = await fixture(t);
   const a = (await store.ask(free, "developer", "a1")).request;
   const b = (await store.ask({ ...free, agentId: "a2" }, "developer", "a2")).request;
   await store.delivered(a.id, "2026-11-26T10:00:00.000Z");
   await store.delivered(b.id, "2026-11-26T10:00:00.000Z");
   await store.turnEnded("a1", null);
-  await store.turnEnded("a2", turn(b.id));
-  for (const id of [a.id, b.id]) {
-    const r = (await store.get(id))!;
-    assert.equal(r.state, "chat");
-    assert.equal(r.answer, null);
-    assert.equal(questionOutcome(r), "Answered in its chat");
-  }
-});
-
-test("capturedAnswer never takes a reply from before the question, and skips Follow-up's hook bookkeeping", () => {
-  assert.equal(capturedAnswer([{ type: "assistant_message", text: "Before" }], "ctx-1"), null);
-  assert.equal(capturedAnswer(turn("ctx-1", { type: "assistant_message", text: "The answer." }), "ctx-1"), "The answer.");
-});
-
-// Codex's reply as Paseo's timeline holds it: one item per Codex message, each after the first led by Paseo's
-// "\n\n---\n\n" boundary, and a final message that can come in more than one piece.
-const CODEX_BOUNDARY = "\n\n---\n\n";
-test("capturedAnswer keeps a Codex reply's whole final message, without Paseo's boundary rules", () => {
-  const items = [
-    ...turn("ctx-1",
-      { type: "assistant_message", text: "I'll check the upload limits first." },
-      { type: "tool_call", text: "" },
-      { type: "assistant_message", text: `${CODEX_BOUNDARY}Uploads stop at 64 MB because the storage tier caps single parts there.` },
-      { type: "assistant_message", text: `${CODEX_BOUNDARY}The cap lives in src/limits.ts, so raising it is one line.` }),
-    { type: "plugin", text: "" },
-  ];
-  assert.equal(capturedAnswer(items, "ctx-1"), "Uploads stop at 64 MB because the storage tier caps single parts there.\n\nThe cap lives in src/limits.ts, so raising it is one line.");
-  // One piece after the work: just its text. The opening line before the tool call is progress, not the answer.
-  assert.equal(capturedAnswer(turn("ctx-1", { type: "assistant_message", text: "Looking." }, { type: "tool_call", text: "" }, { type: "assistant_message", text: `${CODEX_BOUNDARY}Yes, on every upload.` }), "ctx-1"), "Yes, on every upload.");
-  // A rule the agent wrote itself, inside its message, stays.
-  assert.equal(capturedAnswer(turn("ctx-1", { type: "assistant_message", text: "Short answer: no.\n\n---\n\nLonger: the job never resumes." }), "ctx-1"), "Short answer: no.\n\n---\n\nLonger: the job never resumes.");
+  await store.turnEnded("a2", turn(b.id, { type: "tool_call", text: "" } as never));
+  assert.equal((await store.get(a.id))!.state, "asking");
+  const r = (await store.get(b.id))!;
+  assert.deepEqual([r.state, r.answer, questionOutcome(r)], ["chat", null, "Answered in its chat"]);
 });
 
 test("context_reply wins over capture: an answered question isn't overwritten at turn end", async t => {

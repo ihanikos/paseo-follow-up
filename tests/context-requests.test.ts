@@ -54,6 +54,9 @@ test("only the asked agent answers, and the answer settles the ask", async t => 
   assert.ok(answered.settledAt);
 });
 
+/** The question's message, and the agent's work after it. */
+const worked = (id: string) => [{ type: "user_message", text: `Your question (${id})` }, { type: "assistant_message", text: "Three tries, a minute apart." }];
+
 test("the first turn end after delivery without context_reply settles the ask as chat; one before delivery doesn't", async t => {
   const { store, tick } = await fixture(t);
   const { request } = await store.ask(input, "developer", "a1");
@@ -64,7 +67,7 @@ test("the first turn end after delivery without context_reply settles the ask as
   tick(5000);
   await store.turnEnded("someone-else");
   assert.equal((await store.list())[0].state, "asking");
-  await store.turnEnded("a1");
+  await store.turnEnded("a1", worked(request.id));
   const r = (await store.list()).find(x => x.id === request.id)!;
   assert.equal(r.state, "chat");
 });
@@ -74,7 +77,7 @@ test("a prompt steered into a turn already running counts: no turn start needed,
   const { request } = await store.ask(input, "developer", "a1");
   await store.delivered(request.id, "2026-11-17T10:00:00.000Z"); // steered into the running turn at once
   tick(30_000);
-  await store.turnEnded("a1"); // the running turn ends: there was never a turn_started after the ask
+  await store.turnEnded("a1", [{ type: "user_message", text: "Tidy the queue" }, ...worked(request.id)]); // the running turn ends: there was never a turn_started after the ask
   assert.equal((await store.list())[0].state, "chat");
 });
 
@@ -88,6 +91,7 @@ test("after a restart an open ask is re-derived: delivered to an idle agent sett
   await store.flush();
   // A new worker: nothing in memory but the file.
   const again = trackPersistence(directory, new ContextRequests(directory, () => Date.parse("2026-11-17T10:05:00.000Z")));
+  again.look = async () => ({ items: worked(a.id), missing: [] });
   await again.reconcile(r => r.id === a.id ? { sent: "2026-11-17T10:00:02.000Z", failed: null, idle: true }
     : r.id === b.id ? { sent: null, failed: "The agent was archived, so the message wasn't sent.", idle: true }
     : r.id === c.id ? { sent: "2026-11-17T10:00:02.000Z", failed: null, idle: false }
@@ -99,7 +103,7 @@ test("after a restart an open ask is re-derived: delivered to an idle agent sett
   assert.equal(by.get(c.id)!.state, "asking", "still in its turn: its turn end settles it");
   assert.equal(by.get(c.id)!.deliveredAt, "2026-11-17T10:00:02.000Z");
   assert.equal(by.get(d.id)!.state, "asking", "not delivered yet: the queue still owns it");
-  await again.turnEnded("a3");
+  await again.turnEnded("a3", worked(c.id));
   assert.equal((await again.list()).find(r => r.id === c.id)!.state, "chat");
 });
 
@@ -108,7 +112,7 @@ test("context asks ride the queue under the asker's own label, and the queue's s
   assert.match(source, /enqueueMessage\(to\.agentId, out\.request\.cardKey \? agentContextPrompt\(out\.request\) : agentQuestionPrompt\(out\.request, parent\), out\.request\.id, by, refs\)/, "an agent's ask_context isn't labelled the developer");
   assert.match(source, /askAgent\(ask, actorBy\(actor\)/);
   // Turn-end capture rides the worker's one turn read (a-turn-s-timeline-is-read-once), on any provider.
-  assert.match(source, /const items = await inboxDirectory\.turnItems![\s\S]{0,3000}turnEnd\.turnEnded\(event\.agent, event\.outcome, event\.turnId \?\? null, items\)[\s\S]{0,300}contextRequests\.turnEnded\(event\.agent\.id, items, startedAt\)/);
+  assert.match(source, /const items = await inboxDirectory\.turnItems![\s\S]{0,3000}turnEnd\.turnEnded\(event\.agent, event\.outcome, event\.turnId \?\? null, items\)[\s\S]{0,300}contextRequests\.turnEnded\(event\.agent\.id, items, thisEnd\)/);
   assert.doesNotMatch(source, /server\.on\("agent\.turn_ended", async event => contextRequests\.turnEnded/, "no second turn-end handler that settles without the items");
   assert.match(source, /item\.messageId\?\.startsWith\("ctx-"\)[\s\S]{0,200}contextRequests\.delivered\(item\.messageId/);
   assert.match(source, /contextRequests\.reconcile\(/);
@@ -158,6 +162,6 @@ test("a /compact that worked answers no waiting question, even with an earlier f
   tick(1_000);
   await store.turnEnded("a1", [{ type: "user_message", text: "/compact" }, { type: "compaction", status: "completed" }, { type: "assistant_message", text: "Compaction failed · conversation could not be reduced below the context limit" }]);
   assert.equal((await store.list())[0]!.state, "asking");
-  await store.turnEnded("a1", [{ type: "assistant_message", text: "Three tries, a minute apart." }]);
+  await store.turnEnded("a1", worked(request.id));
   assert.equal((await store.list())[0]!.state, "chat");
 });
