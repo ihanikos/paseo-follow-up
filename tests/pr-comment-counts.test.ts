@@ -41,8 +41,9 @@ test("a Resolve moves the list's count at once, and back when GitHub refuses", a
 
 test("the count's press goes to the first comment that isn't resolved: in Conversation when one is open there, else on its line", () => {
   const thread = (id: string, path: string, resolved = false, body = "One thing.") => ({ id, path, line: 3, resolved, outdated: false, comments: [{ id: `${id}c`, author: "rin-q", body, at: NOW, url: "" }] });
-  const to = (inCode: boolean, ...threads: ReturnType<typeof thread>[]) => openInCode({ files: [{ path: "src/a.ts" }], threads } as never, inCode);
+  const to = (inCode: boolean, ...threads: ReturnType<typeof thread>[]) => openInCode({ files: [{ path: "src/a.ts" }, { path: "docs/guide.md" }], threads } as never, inCode);
   assert.equal(to(true, thread("T1", "src/a.ts", true), thread("T2", "src/a.ts"), thread("T3", "src/a.ts")), "T2", "a session has them on their lines");
+  assert.equal(to(true, thread("T2", "src/a.ts"), { ...thread("T5", "docs/guide.md"), line: 9 }, { ...thread("T6", "docs/guide.md"), line: 4 }), "T6", "the first one down the page, whatever was written first");
   assert.equal(to(true, thread("T2", "src/a.ts"), thread("T4", "src/gone.ts")), null, "one whose file isn't in the diff stands in Conversation");
   assert.equal(to(false, thread("T2", "src/a.ts")), null, "the page lists every thread in Conversation");
   assert.equal(to(true, thread("T1", "src/a.ts", true)), null, "none open");

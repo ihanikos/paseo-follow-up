@@ -252,8 +252,12 @@ function useThreadAct(s: PrSubject, queryKey: readonly unknown[]) {
 const talks = (d: PrDetail, inCode: boolean) => !!d.reviews?.length || listed(d, inCode).length > 0;
 /** The threads Conversation lists: not the description's own, and in a review session (`inCode`) not those that stand in the files' diffs. */
 export const listed = (d: PrDetail, inCode: boolean) => { const files = new Set(inCode ? d.files.map(f => f.path) : []); return d.threads.filter(t => !aboutDescription(t) && !files.has(t.path)); };
-/** The first comment that isn't resolved, where it stands in the code; null: it is in Conversation, or none is open. */
-export const openInCode = (d: PrDetail, inCode: boolean) => { const talk = listed(d, inCode); return conversation(talk).open.length ? null : conversation(d.threads.filter(t => !talk.includes(t))).open[0]?.id ?? null; };
+/** The first comment on the page that isn't resolved, where it stands in the code; null: it is in Conversation, or none is open. */
+export const openInCode = (d: PrDetail, inCode: boolean) => {
+  const talk = listed(d, inCode); if (conversation(talk).open.length) return null;
+  const files = fileTree(d.files).map(r => r.kind === "file" ? r.file.path : ""), at = (t: ReviewThread) => files.indexOf(t.path), line = (t: ReviewThread) => t.outdated ? 0 : t.line ?? 0;
+  return conversation(d.threads.filter(t => !talk.includes(t))).open.sort((a, b) => at(a) - at(b) || line(a) - line(b))[0]?.id ?? null;
+};
 
 export function Conversation({ ctx, s, detail, queryKey, shown = {} }: { ctx: DetailCtx; s: PrSubject; detail: PrDetail; queryKey: readonly unknown[]; shown?: Record<string, string> }) {
   const { theme, compact } = ctx; const c = theme.colors;
