@@ -47,10 +47,9 @@ import { tempDir } from "./support/store-temp-dir";
  * 2,677,814 / 860,790, on main with the whole train 860,801, gzip set to 861,300 with room for the next one; and with comments as resolved
  * of all, a session list as wide as it is dragged and a short Close (470 gzip), all seven 2,679,209 / 861,271;
  * and only for words of a review that were lost, doubled or written over another window's (#1509, `words-nobody-saw-stay`, invariant 1465.3),
- * all eight 2,680,757 / 862,263, gzip set to 862,300, raw by the same factor;
- * 2026-12-28, for a typed command that reports its end (invariant 1537) 2,681,833 / 862,622, gzip set to 863,000, raw left as it was.
+ * all eight 2,680,757 / 862,263, gzip set to 862,300, raw by the same factor.
  */
-export const CLIENT_BUDGET = { raw: 2_698_200, gzip: 863_000 };
+export const CLIENT_BUDGET = { raw: 2_698_200, gzip: 862_300 };
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const shipped: string = await buildClientEntry();
