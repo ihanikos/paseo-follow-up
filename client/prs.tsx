@@ -387,7 +387,9 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
   };
   // A PR opened from the kept copy is marked read once the server's read lands, at the version that was opened.
   const openedKept = useRef(new Map<string, number>());
-  const markRead = (marks: Map<string, number>) => {
+  const markRead = (all: Map<string, number>) => {
+    // Never back to an older version: another device may have read a newer one meanwhile.
+    const marks = new Map([...all].filter(([key, at]) => (v?.seen[key] ?? 0) < at));
     if (!v || !marks.size) return;
     setView({ ...v, seen: { ...v.seen, ...Object.fromEntries(marks) } });
     for (const [key, updatedAt] of marks) seenRpc({ key, updatedAt }).catch(() => undefined);
@@ -398,7 +400,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
   };
   useEffect(() => {
     if (kept || !v) return;
-    const marks = new Map([...openedKept.current].filter(([key, at]) => (v.seen[key] ?? 0) < at));
+    const marks = new Map(openedKept.current);
     openedKept.current.clear(); markRead(marks);
   }, [kept, v === undefined]);
   /**
@@ -474,9 +476,9 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
   // A PR read in the session is told to the worker at once and to this page only on leaving: its list isn't on screen,
   // and drawing the page again would draw the PR being read and the one after it again too.
   const readInSession = useRef(new Map<string, number>());
-  const seenInSession = (key: string) => {
-    const row = inbox.rows.get(key); if (!row?.unread || kept) return;
-    readInSession.current.set(key, row.pr.updatedAt); seenRpc({ key, updatedAt: row.pr.updatedAt }).catch(() => undefined);
+  const seenInSession = (key: string, updatedAt: number) => {
+    if (!inbox.rows.get(key)?.unread || kept) return;
+    readInSession.current.set(key, updatedAt); seenRpc({ key, updatedAt }).catch(() => undefined);
   };
   const leaveSession = () => { setSession(false); markRead(readInSession.current); readInSession.current = new Map(); };
   const startReview = () => { setKeysOpen(false); setMenu(null); setSession(true); };

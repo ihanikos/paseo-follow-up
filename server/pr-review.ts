@@ -351,7 +351,7 @@ export class PrReviews {
     const d = all[a.key];
     const local = this.localRefusal(a, d) ?? await this.heldRefusal(a);
     if (local) throw new Error(local);
-    const draft: ReviewDraft = d ?? { summary: "", head: a.head ?? "", comments: [], at: this.now() };
+    const draft: ReviewDraft = (this.value ?? all)[a.key] ?? { summary: "", head: a.head ?? "", comments: [], at: this.now() };
     const put = (next: ReviewDraft | null) => { const n = { ...(this.value ?? all) }; if (next && (next.comments.length || next.summary.trim())) n[a.key] = next; else if (next?.stale?.length) n[a.key] = { summary: "", head: "", comments: [], at: next.at, stale: next.stale }; else delete n[a.key]; this.save(n); };
     /** A comment that is on a pending review already: what is there goes before the review is sent. */
     const off = (cs: ReviewDraft["comments"]) => { const more = cs.flatMap(c => c.sent && c.sentId ? [{ review: c.sent, id: c.sentId }] : []); return more.length ? { stale: [...draft.stale ?? [], ...more].slice(-500) } : {}; };
@@ -414,6 +414,8 @@ export class PrReviews {
         const why = reviewRefusal({ key: a.key, event, mine: undefined, open: true, pinned: a.head!, head: a.head!, comments: draft.comments.length, onGithub: this.d.kept?.(a.key)?.pending?.comments ?? 0, summary }) ?? oldCode(draft.comments, a.head!)
           ?? (a.listed && draft.comments.some(c => !a.listed!.includes(c.id)) ? "A comment was added to this review since you looked. Read it, then send." : null);
         if (why) throw new Error(why);
+        // Undone while the above was looked up: whatever was written since stays as it is.
+        if (a.hold && this.held.isTaken(a.hold)) break;
         // The words are the PR's unsent review until GitHub has them, so Undo and a failure have nothing to put back.
         put({ ...draft, summary, at: this.now() });
         await this.held.hold({ key: a.key, event, head: a.head!, summary, ...(a.hold ? { id: a.hold } : {}), by: actorBy(actor), ...(actor.kind === "agent" && actor.title ? { byName: actor.title } : {}) });
