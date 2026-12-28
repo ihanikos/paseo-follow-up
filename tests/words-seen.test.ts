@@ -6,13 +6,14 @@ import { act as drawn, create, createElement, theme, type Rendered, type TestNod
 import { testQueryClient } from "./support/query-client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { A, holds, host, openReal } from "./support/session-screen";
+import { until as waitFor } from "./support/until";
 import { tempDir, trackPersistence } from "./support/store-temp-dir";
 import { BODY, HEAD, KEY, hub } from "./support/review-hub";
 import { PrReviews } from "../server/pr-review";
 import { DEVELOPER } from "../shared/actor";
 import { RPC_TOOLS } from "../server/agent-parity";
 import { AgentActions } from "../server/agent-actions";
-import type { ReviewAct } from "../shared/pr-review";
+import { reviewActSchema, SUMMARY_MAX, type ReviewAct } from "../shared/pr-review";
 
 const { ReviewBox, useReview } = await import("../client/pr-review"), { toastsNow } = await import("../client/toast-store"), { forgetKept } = await import("../client/kept"), { alsoTold } = await import("../client/review-words");
 const THEIRS = "The queue is never emptied.", MINE = "And the cap is too low.", BOTH = `${THEIRS}\n\n${MINE}`, NO = /written in this review since you looked/;
@@ -47,6 +48,10 @@ test("in the session: Undo before the verdict is answered, and another window's 
   await s.pass(2000); await s.press("Comment"); await s.type(MINE); m.sum[A] = THEIRS; await s.press("Comment"); await s.press("Undo"); await s.settle(); free(); await s.pass(8000);
   assert.equal(m.has[A], undefined); assert.equal(m.sum[A], BOTH); assert.equal(s.field(), BOTH);
 });
+test("a text that is too long to save isn't remembered as sent, so the shorter one after it can be saved", () => {
+  const long = "x".repeat(SUMMARY_MAX + 1), fits = "y".repeat(SUMMARY_MAX);
+  assert.deepEqual(alsoTold(["What was there."], long), ["What was there."]); assert.deepEqual(alsoTold(["What was there.", long], fits), ["What was there.", fits], "one remembered before goes too");
+});
 test("many saves that fail: the texts that are remembered stay few, the first one among them", () => {
   let had = ["What was there."]; for (let i = 0; i < 90; i++) had = alsoTold(alsoTold(had, `Text ${i}`), `Text ${i}`);
   assert.equal(had.length, 20); assert.equal(had[0], "What was there."); assert.equal(had.at(-1), "Text 89"); assert.equal(new Set(had).size, had.length);
@@ -68,10 +73,10 @@ async function prPage(t: TestContext, w: Awaited<ReturnType<typeof worker>>, rep
   const Page = () => { const r = useReview(s as never); return r.review ? createElement(ReviewBox, { ctx: { theme, compact: false, now: 0, openLink() {} }, pr: { ...s, number: 4417, url: "", open: true, mine: false }, review: r.review, act: r.act, start: "approve", onClose() {} }) : null; };
   let r!: Rendered, open = true; await drawn(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(Page, null)), { createNodeMock: () => null }); });
   const close = async () => { if (open) { open = false; await drawn(() => r.unmount()); } }; t.after(close);
-  const until = async (what: string, yes: () => unknown) => { for (let i = 0; i < 700; i++) { if (await yes()) return; await drawn(async () => { await new Promise(done => setImmediate(done)); }); } assert.fail(what); };
-  const said = (n: TestNode): string => n.children.map(x => typeof x === "string" ? x : said(x)).join(""), button = () => r.root.findAll(n => n.type === "Pressable" && /^Submit/.test(said(n)))[0], field = () => r.root.findAll(n => n.type === "TextInput")[0]!;
+  const until = (what: string, yes: () => unknown) => waitFor(async () => { if (await yes()) return true; await drawn(async () => { await new Promise(done => setImmediate(done)); }); return !!await yes(); }, what);
+  const said = (n: TestNode): string => n.children.map(x => typeof x === "string" ? x : said(x)).join(""), button = (title = /^Submit/) => r.root.findAll(n => n.type === "Pressable" && title.test(said(n)))[0], field = () => r.root.findAll(n => n.type === "TextInput")[0]!;
   await until("its box", button);
-  return { close, until, button, words: () => field().props.value as string, type: (v: string) => drawn(async () => { field().props.onChangeText(v); }), blur: () => drawn(async () => { field().props.onBlur(); }), press: () => drawn(async () => { button()!.props.onPress({ stopPropagation() {} }); }) };
+  return { close, until, button, words: () => field().props.value as string, type: (v: string) => drawn(async () => { field().props.onChangeText(v); }), blur: () => drawn(async () => { field().props.onBlur(); }), press: (title?: RegExp) => drawn(async () => { button(title)!.props.onPress({ stopPropagation() {} }); }) };
 }
 test("on the PR's own page a save that fails is said, and the words are in the box again when the page is opened again", async t => {
   forgetKept(); const w = await worker(t); let away = true; const net = (a: ReviewAct) => { if (away) throw new Error("The connection was lost."); return w.r.act(a, DEVELOPER); };
@@ -79,6 +84,20 @@ test("on the PR's own page a save that fails is said, and the words are in the b
   // Saved elsewhere meanwhile: both are there, once each.
   await w.act({ op: "summary", summary: THEIRS }); away = false; p = await prPage(t, w, net); await p.until("both", () => p.words() === BOTH); await p.blur(); await p.until("saved", async () => await w.words() === BOTH); await p.close();
   p = await prPage(t, w, net); assert.equal(p.words(), BOTH); await p.press(); await p.until("sent", () => w.g.sent.length); assert.equal(w.g.sent[0]!.body, BOTH); await p.close(); p = await prPage(t, w, net); assert.equal(p.words(), "", "nothing is left of them");
+});
+test("on the PR's own page a Summary that was too long to save is made shorter: it is saved and sent", async t => {
+  forgetKept(); const w = await worker(t), sent = (a: ReviewAct) => w.r.act(reviewActSchema.parse(a) as ReviewAct, DEVELOPER); let p = await prPage(t, w, sent); const n = toastsNow().length;
+  await p.type("x".repeat(SUMMARY_MAX + 1)); await p.blur(); await p.until("said", () => toastsNow().length > n); await p.close(); assert.equal(await w.words(), "");
+  p = await prPage(t, w, sent); await p.type(MINE); await p.blur(); await p.until("saved", async () => await w.words() === MINE); await p.press(); await p.until("sent", () => w.g.sent.length); assert.equal(w.g.sent[0]!.body, MINE);
+});
+test("on the PR's own page more is typed while Discard review is on its way: only what was there is cleared", async t => {
+  for (const more of [true, false]) {
+    forgetKept(); const w = await worker(t); await w.act({ op: "summary", summary: THEIRS }); let free!: () => void; const slow = new Promise<void>(done => { free = done; });
+    let p = await prPage(t, w, a => a.op === "discard" ? slow.then(() => w.r.act(a, DEVELOPER)) : w.r.act(a, DEVELOPER)); await p.type(`${THEIRS} Per key.`); await p.press(/^Discard review/); await p.press(/^Discard 0/);
+    if (more) await p.type(MINE); free(); await p.until("discarded", async () => await w.words() === "" && !p.button(/^Discard 0/)); await p.close(); p = await prPage(t, w); assert.equal(p.words(), more ? MINE : "");
+    // They were typed over what is discarded by now: that never holds them back.
+    if (more) { await p.press(); await p.until("sent", () => w.g.sent.length); assert.equal(w.g.sent[0]!.body, MINE); } await p.close();
+  }
 });
 test("on the PR's own page the app is killed before the field is left: the words are there again", async t => {
   forgetKept(); const w = await worker(t); let p = await prPage(t, w); await p.type(MINE); await p.close(); p = await prPage(t, w); assert.equal(p.words(), MINE);

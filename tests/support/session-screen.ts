@@ -27,16 +27,17 @@ export const comment = { id: "c1", body: "Is this still true?", found: true, at:
 /** A promise the test ends itself. */
 export const later = <T,>() => { let ok!: (v: T) => void, no!: (e: Error) => void; const p = new Promise<T>((a, b) => { ok = a; no = b; }); return { p, ok, no }; };
 
-export async function open(t: TestContext, o: { /** The same app, the session opened again. */ again?: boolean; /** The app started again: its own copy of the screen, and nothing in memory. */ load?: typeof ReviewSessionScreen; /** A second view beside this one, in the same app. */ beside?: { client: ReturnType<typeof testQueryClient>; clock: { now: number } }; prs?: InboxPr[]; act?: (a: Act) => unknown; ask?: (key: string) => unknown; detail?: () => unknown;
+export async function open(t: TestContext, o: { /** The PR under the bar, once the page has this width; absent: nothing. */ wide?: number; pane?: Parameters<typeof ReviewSessionScreen>[0]["pane"]; /** The same app, the session opened again. */ again?: boolean; /** The app started again: its own copy of the screen, and nothing in memory. */ load?: typeof ReviewSessionScreen; /** A second view beside this one, in the same app. */ beside?: { client: ReturnType<typeof testQueryClient>; clock: { now: number } }; prs?: InboxPr[]; act?: (a: Act) => unknown; ask?: (key: string) => unknown; detail?: () => unknown;
   /** Over several computers: the page's router, as it is now. */ route?: () => { fleet: ReturnType<typeof createPrsFleet>; alone: string | undefined } } = {}) {
   if (!o.again && !o.beside) { if (!o.load) forgetKept(); t.mock.timers.enable({ apis: ["setTimeout"] }); }
   const clock = o.beside?.clock ?? { now: o.again ? 900_000 : 10_000 }; if (o.again) t.mock.restoreAll(); if (!o.beside) t.mock.method(performance, "now", () => clock.now);
-  const writes: Act[] = [], asked: string[] = [], seen: string[] = [], details: string[] = [], opened: string[] = [], seenAt: [string, number][] = []; let reads = 0;
-  const worker = { act: o.act ?? (a => ({ review: view(a.key, a.op === "hold" ? { held: held({ id: a.hold, event: a.event }) } : {}) })), ask: o.ask ?? (key => view(key)) };
+  const writes: Act[] = [], asked: string[] = [], seen: string[] = [], details: string[] = [], opened: string[] = [], links: string[] = [], seenAt: [string, number][] = []; let reads = 0;
+  const since: [string, string][] = [], worker: { act: (a: Act) => unknown; ask: (key: string) => unknown; /** How many files a push changed; none: a computer that can't say. */ since?: () => unknown } = { act: o.act ?? (a => ({ review: view(a.key, a.op === "hold" ? { held: held({ id: a.hold, event: a.event }) } : {}) })), ask: o.ask ?? (key => view(key)) };
   host.rpc.reply = (name, input) => {
     if (name === "follow.pr-review-act") { writes.push(input); return worker.act(input); }
     if (name === "follow.pr-detail") { details.push(input.key); o.detail?.(); return { files: [], images: {}, links: {} }; }
     if (name === "follow.pr-review") { asked.push(input.key); return worker.ask(input.key); }
+    if (name === "follow.pr-changed-since" && worker.since) { since.push([input.was, input.now]); return Promise.resolve(worker.since()).then(files => ({ files })); }
     throw new Error("not in this test");
   };
   const asks = { requested: "you" as const, reviewers: [{ login: "kai-dev", state: "waiting" as const }], author: { login: "rin-q", name: "Rin Quill" } };
@@ -47,7 +48,7 @@ export async function open(t: TestContext, o: { /** The same app, the session op
   const tree = (prs: InboxPr[]) => {
     const inbox = buildInbox({ now: NOW, logins: ["kai-dev"], prs });
     const rows = inbox.sections.find(s => s.id === "review")!.rows;
-    return createElement(QueryClientProvider, { client }, createElement(PrsFleetRouter as never, o.route?.() ?? { fleet: null }, createElement(o.load ?? ReviewSessionScreen, { theme, compact: true, now: NOW, rows, stacks: inbox.stacks, all: inbox.rows, prs, logins: ["kai-dev"], onSeen: (k: string, at: number) => { seen.push(k); seenAt.push([k, at]); }, sort: "updated", onSort() {}, openLink() {}, onOpen(k: string) { opened.push(k); }, onExit() {}, pane: () => null })));
+    return createElement(QueryClientProvider, { client }, createElement(PrsFleetRouter as never, o.route?.() ?? { fleet: null }, createElement(o.load ?? ReviewSessionScreen, { theme, compact: true, now: NOW, rows, stacks: inbox.stacks, all: inbox.rows, prs, logins: ["kai-dev"], onSeen: (k: string, at: number) => { seen.push(k); seenAt.push([k, at]); }, sort: "updated", onSort() {}, openLink(url: string) { links.push(url); }, onOpen(k: string) { opened.push(k); }, onExit() {}, pane: o.pane ?? (() => null) })));
   };
   const prs = o.prs ?? [pr({ number: 41, ...asks, updatedAt: NOW - 1e6 }), pr({ number: 42, ...asks, updatedAt: NOW - 2e6 })];
   /** `first`, drawn; then everything it set going, until it rests. */
@@ -58,19 +59,20 @@ export async function open(t: TestContext, o: { /** The same app, the session op
   };
   let r!: Rendered;
   await settle(() => { r = create(tree(prs), { createNodeMock: () => ({ contains: () => true, checkVisibility: () => true, getClientRects: () => ({ length: 1 }), querySelector: () => null }) }); });
+  if (o.wide) await settle(() => { for (const n of r.root.findAll(n => n.type === "View" && !!n.props.onLayout)) n.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: o.wide, height: 700 } } }); });
   let left = false; const leave = async () => { if (!left) { left = true; await act(() => r.unmount()); } };
   t.after(leave);
   const texts = () => { const out: string[] = []; const walk = (n: TestNode | string) => { if (typeof n === "string") out.push(n); else n.children.forEach(walk); }; walk(r.root); return out.join(" | "); };
   const buttons = (label: string) => r.root.findAll(n => n.type === "Pressable" && n.props.accessibilityLabel === label);
   return {
-    client, clock, worker, writes, asked, seen, seenAt, details, opened, settle, leave, texts, get reads() { return reads; },
+    client, clock, worker, since, writes, asked, seen, seenAt, details, opened, links, settle, leave, texts, get reads() { return reads; },
     /** Time passes: the page's clock and its timers. */
     pass: async (ms: number) => { clock.now += ms; await settle(() => t.mock.timers.tick(ms)); },
     /** `after`: how long since the last thing (a finger is 600 ms). */
     press: async (label: string, at: "first" | "last" = "last", after = 600) => { clock.now += after; const b = buttons(label).at(at === "last" ? -1 : 0); assert.ok(b, `a button "${label}" in: ${texts()}`); await settle(() => { if (!b.props.disabled) b.props.onPress({ stopPropagation() {} }); }); },
     link: async (words: string) => { const l = r.root.findAll(n => n.type === "Text" && n.props.accessibilityRole === "link" && n.children.includes(words))[0]; assert.ok(l, `a link "${words}" in: ${texts()}`); await settle(() => l.props.onPress()); },
     /** What the buttons are called: a long press on a phone shows it. */ labels: () => r.root.findAll(n => typeof n.props.accessibilityLabel === "string").map(n => n.props.accessibilityLabel as string),
-    off: (label: string) => !!buttons(label).at(-1)?.props.disabled,
+    /** Not there to press. */ off: (label: string) => !buttons(label).some(b => !b.props.disabled),
     field: () => r.root.findAll(n => n.type === "TextInput")[0]?.props.value as string | undefined,
     type: async (v: string) => { const f = r.root.findAll(n => n.type === "TextInput")[0]; assert.ok(f, `a field in: ${texts()}`); await settle(() => f.props.onChangeText(v)); },
     /** The open field's own way in: what was dictated lands a moment later. */ typing: () => r.root.findAll(n => n.type === "TextInput")[0]!.props.onChangeText as (v: string) => void,

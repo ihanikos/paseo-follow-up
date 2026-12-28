@@ -36,7 +36,7 @@ import { useHoverWithin } from "./hover-within";
 import { useMoveGuard, useSteadySections } from "./steady-rows";
 import { heldCounts, unconfirmedReason, type Placed } from "../shared/steady-rows";
 import { PAGE } from "../shared/paged";
-import { changeNoun, copyLinks, forgeOf, parsePrKey, refOf, prRef, prUrl, repoOfKey } from "../shared/forge";
+import { changeNoun, copyLinks, forgeOf, parsePrKey, prSites, refOf, prRef, prUrl, repoOfKey } from "../shared/forge";
 import { prBatchRpc, prInboxRpc, prSeenRpc, setPrSectionsRpc } from "../shared/contracts";
 import { Field } from "./field";
 import { QueryField } from "./home-chrome";
@@ -59,17 +59,18 @@ import type { RowMenuItem } from "../shared/row-menu";
 import type { Workstream } from "../shared/home";
 import { useKept } from "./kept";
 import { useViewChoice } from "./view-choice";
+import { PrSites } from "./pr-sites";
 import { GroupToggle, RailMark, StackCaption, StackPlace } from "./prs-stacks";
 import { GROUP_STACK, connectStacks, railLinks, stackCounts, stackElsewhere } from "../shared/pr-stacks";
-import { ANCHOR_GAP, ANCHOR_H, AnchorLine, Disc, Facts, PrHeadline, GLYPH_ICON, MONO, PrDetailBody, PaneRerun, scrollToView, SmallButton, toneInk, warnInk, useDescription, type FactsCtx, type Anchor, type DetailAnchors, type Measured } from "./pr-detail";
+import { ANCHOR_GAP, ANCHOR_H, AnchorLine, Disc, Facts, PrHeadline, Threads, openInCode, GLYPH_ICON, MONO, PrDetailBody, PaneRerun, scrollToView, SmallButton, toneInk, warnInk, useDescription, type FactsCtx, type Anchor, type DetailAnchors, type Measured } from "./pr-detail";
 import { subjectOfInbox, type PrSubject } from "../shared/pr-subject";
-import { browserTarget, fallbackShown, FALLBACK_MS, keyCopyLinks, PR_FROM_LINK, prLinkOf, type PrLinkTarget } from "../shared/pr-link";
+import { fallbackShown, FALLBACK_MS, keyCopyLinks, PR_FROM_LINK, prLinkOf, type PrLinkTarget } from "../shared/pr-link";
 import { canGoBack, goBack, issues } from "./pr-link";
 import type { Description } from "./pr-detail";
 import { useFilesView } from "./pr-detail";
 import { ReviewButton, RevealContext, reviewKey, useQuoting } from "./pr-review";
 import { openBox } from "./open-words";
-import { askLine } from "./thread-keys";
+import { askDone, askLine, FIRST_OPEN, useAsked } from "./thread-keys";
 import { AfterDelay, Skeleton, Spinner, skeletonColor } from "./motion";
 import { DescriptionSkeleton, ListSkeleton, PaneHeadSkeleton, PhoneListSkeleton } from "./prs-skeleton";
 import { startEvent, type ReviewEvent, type ReviewView } from "../shared/pr-review";
@@ -78,10 +79,10 @@ export { CodeText } from "./pr-detail";
 import {
   BATCH_ACTIONS, queueMoving, tagsPr, ago, age, batchOf, forgeActs, buildInbox, inboxInputOf, drawnSections, searchInbox, sectionAsks, countLine, mergeState, narrowWord, isUndoAction, outcomeButton, outcomeOver, outcomeWord, pageColumns, pageOffered, prKey, readFailedEmpty, PREVIEW, railItems, railPill, refusedLine,
   editLink,
-  rowLabel, CUSTOM_MAX, SORTS, statusGlyphs, threadsTone, threadsWords, type Action, type BatchKind, type Column, type Glyph, type Inbox, type InboxPr,
-  type Outcome, type PageNoun, type PrInboxView, type PrSections, type Row, type Section, type SectionPref, type Tone,
+  rowLabel, CUSTOM_MAX, SORTS, statusGlyphs, type Action, type BatchKind, type Column, type Glyph, type Inbox, type InboxPr,
+  type Outcome, type PageNoun, type PrDetail, type PrInboxView, type PrSections, type Row, type Section, type SectionPref, type Tone,
   offerOf, refuseWhy, stackLabel,
-  compactRef, rowSubLine, threadsShort, wideLayout, shareRoom, previews, facesWidth, namedReviewers, peopleFirst, COLUMNS, changesWidth, reviewerName, linkedRow,
+  compactRef, rowSubLine, wideLayout, shareRoom, previews, facesWidth, namedReviewers, peopleFirst, COLUMNS, changesWidth, reviewerName, linkedRow,
 } from "../shared/pr-inbox";
 import { STABLE_GUTTER } from "./scroll-gutter";
 import { ReviewSessionScreen } from "./review-session";
@@ -99,8 +100,8 @@ import { dateText } from "../shared/kept-intl";
  * off: invariant 328) and acts through `follow.pr-batch`, the same path as `pr_batch` (invariant 327).
  */
 export type PrsParams = { item?: string; view?: string; repo?: string;
-  /** Opened from a PR link (invariant 462): "link", the press's time (a new press reopens it) and how the link's PR ships. */
-  from?: string; n?: string; via?: string };
+  /** Opened from a PR link (invariant 462): "link", and the press's time (a new press reopens it). */
+  from?: string; n?: string };
 export type PrsDeps = {
   /** Back out of the page, shown while Paseo's sidebar is closed (client/prs-leave.tsx). */ leave?: LeaveDeps;
   openPr?: (key: string) => void; openSettings?: () => void; openQueueSetting?: () => void; onView?: (view: PrsView) => void;
@@ -535,10 +536,11 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
     onClose={() => setForm(null)} onSave={op => { editSections(op); setForm(null); }} /> : null;
   const listOn = !session && on && view === "list" && !compact && !!v && pageOffered(v);
   // The page's keys (desktop web, invariant 370): Home's walk (J/K, ↑/↓, Home/End, ↵/O, S) plus the page's own.
-  /** What ⌘⇧C copies (copyLinks): the open PR's links, else the focused or cursor's row's; a linked PR's from its link. */
+  /** What ⌘⇧C copies (copyLinks): the open PR's links (one the list doesn't hold: from its read), else the focused or cursor's row's. */
   const copyTarget = (at?: string | null) => {
     const key = open ?? at ?? cursor; const row = key ? inbox.rows.get(key) : undefined;
-    return row ? copyLinks(row.pr) : open ? keyCopyLinks(open, fromLink(open) ? params.via : undefined) : null;
+    const pr = row?.pr ?? cache.getQueriesData<PrDetail>({ queryKey: ["follow-up", "pr-detail", open] }).map(([, d]) => d?.pr).find(Boolean);
+    return pr ? copyLinks(pr) : open ? keyCopyLinks(open) : null;
   };
   useListKeys({
     enabled: listOn, mode: "select", selectedKey: cursor, claimBody: true,
@@ -582,6 +584,12 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
           return true;
         }
         case "search": openSearch(); return true;
+        // O on the PR that is open already, and ⇧O on it or the cursor's row; O on any other row opens that one here.
+        case "site": {
+          const to = copyTarget(at), url = e.shiftKey ? to?.github : open && (from ?? open) === open && to?.url;
+          if (!url || e.repeat) return false;
+          openLink(url); return true;
+        }
         case "review": if (!toReview.length || e.repeat) return false; startReview(); return true;
         case "select": if (!from || e.repeat) return false; toggle(from); return true;
         case "merge": case "approve": {
@@ -655,7 +663,7 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
     const target = row ? null : targetOf(params.item);
     return <View style={{ flex: 1, backgroundColor: c.surface0 }}>
       {row ? <PrPane ctx={ctx} row={row} width={390} phone onSwitch={k => deps.openPr?.(k)} />
-        : target ? <LinkedPane ctx={ctx} target={target} via={params.via} logins={v?.logins ?? []} width={390} phone onSwitch={k => deps.openPr?.(k)} />
+        : target ? <LinkedPane ctx={ctx} target={target} logins={v?.logins ?? []} width={390} phone onSwitch={k => deps.openPr?.(k)} />
         : <Text style={[text(c, true).body, { padding: 16 }]}>{`This ${inbox.noun.short} isn't in your list any more.`}</Text>}
       {!row && ctx.notice}
       {rowMenu}
@@ -715,8 +723,8 @@ function PrsPageBody({ theme, compact, params, deps, stats, fleet, sidebar, onSe
   const fromLink = (key: string) => params.from === PR_FROM_LINK && params.item === key;
   const side = paneRow
     ? <PrPane ctx={ctx} row={paneRow} room={filesOver} width={paneW} copyPulse={copyPulse} onSwitch={k => { markSeen(k); setOpen(k); }} onClose={() => setOpen(null)}
-      back={fromLink(paneRow.key) && canGoBack()} forge={fromLink(paneRow.key) ? browserTarget(paneRow.pr, params.via === "graphite" ? "graphite" : params.via === "github" ? "github" : null) : undefined} />
-    : openTarget ? <LinkedPane ctx={ctx} target={openTarget} room={filesOver} copyPulse={copyPulse} via={fromLink(openTarget.key) ? params.via : undefined} logins={v?.logins ?? []} width={paneW} phone={false} onSwitch={k => { markSeen(k); setOpen(k); }} onClose={() => setOpen(null)} />
+      back={fromLink(paneRow.key) && canGoBack()} />
+    : openTarget ? <LinkedPane ctx={ctx} target={openTarget} room={filesOver} copyPulse={copyPulse} logins={v?.logins ?? []} width={paneW} phone={false} onSwitch={k => { markSeen(k); setOpen(k); }} onClose={() => setOpen(null)} />
     : null;
   return <View ref={rootRef} style={{ flex: 1, backgroundColor: c.surface0 }} onLayout={onSize}>
     {side
@@ -1364,7 +1372,7 @@ function WideRow({ ctx, row, first, grid, section, rail, }: { ctx: RowCtx; row: 
           {draft && <DraftMark muted={c.foregroundMuted} lineHeight={16} />}
           {!!word.text && <MetaPart theme={theme} lead={draft}>{o?.phase === "running" && <View style={{ marginRight: 4 }}><Spinner color={toneInk(c, word.tone)} size={11} /></View>}<WordText ctx={ctx} row={row} word={word} style={{ flexShrink: word.url ? 1 : 0, color: toneInk(c, word.tone), fontSize: 12, lineHeight: 16, fontWeight: o && !failed ? "600" : "400" }} /></MetaPart>}
           {row.stack && <MetaPart theme={theme} lead={draft || !!word.text}><StackPlace theme={theme} row={row} stack={inbox.stacks.get(row.key)?.prs} elsewhere={elsewhereOf(ctx, row, section)} /></MetaPart>}
-          {p.threads.total > 0 && <MetaPart theme={theme} lead={draft || !!word.text || !!row.stack} label={threadsWords(p)}><Icon name="MessageSquare" size={12} color={toneInk(c, threadsTone(p))} /><Text style={{ color: toneInk(c, threadsTone(p)), fontSize: 12, lineHeight: 16, fontVariant: ["tabular-nums"] }}>{threadsShort(p)}</Text></MetaPart>}
+          {p.threads.total > 0 && <MetaPart theme={theme} lead={draft || !!word.text || !!row.stack} ><Threads c={c} p={p} /></MetaPart>}
           {(draft || !!word.text || !!row.stack || p.threads.total > 0) && <MetaDot theme={theme} />}
           <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: c.foregroundMuted, fontSize: 12, lineHeight: 16 }}>{rowSubLine(row, inbox.oneRepo || grid.repo, inbox.matchedBy?.get(row.key))}</Text>
         </View>
@@ -1396,7 +1404,7 @@ function MetaLine({ ctx, row, section }: { ctx: RowCtx; row: Row; section: strin
     <Text style={[num, { color: c.foregroundMuted }]}>{compactRef(p, ctx.inbox.oneRepo)}</Text>,
     !!ctx.inbox.matchedBy?.get(row.key) && <Text numberOfLines={1} style={{ maxWidth: compact ? 190 : 180, color: c.foregroundMuted, fontSize: fs, lineHeight: lh }}>{ctx.inbox.matchedBy.get(row.key)}</Text>,
     !!word.text && (o || narrowWord(row, false)) && <>{o?.phase === "running" && <Spinner color={toneInk(c, word.tone)} size={ic} />}<WordText ctx={ctx} row={row} word={word} style={{ maxWidth: compact ? 240 : 190, color: toneInk(c, word.tone), fontSize: fs, lineHeight: lh, fontWeight: o ? "600" : "400" }} /></>,
-    p.threads.total > 0 && <><Icon name="MessageSquare" size={ic} color={toneInk(c, threadsTone(p))} /><Text style={[num, { color: toneInk(c, threadsTone(p)) }]}>{threadsShort(p)}</Text></>,
+    p.threads.total > 0 && <Threads c={c} p={p} fontSize={fs} lineHeight={lh} />,
     <View style={{ flexDirection: "row", marginHorizontal: -4 }}>{statusGlyphs(p, row.me).filter(g => !g.unknown).map(g => <GlyphIcon key={g.what} theme={theme} g={g} p={p} me={row.me} touch={compact} size={ic} />)}</View>,
     // After the icons: the rail beside the row already shows the stack, and the approval must not be what is dropped.
     row.stack && <StackPlace theme={theme} row={row} stack={ctx.inbox.stacks.get(row.key)?.prs} elsewhere={elsewhereOf(ctx, row, section)} size={ic} fontSize={fs} lineHeight={lh} />,
@@ -1581,11 +1589,10 @@ function BatchBar({ ctx, onClear }: { ctx: RowCtx; onClear: () => void }) {
   </View>;
 }
 
-function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, forge, back, copyPulse = 0, links, room, session }: { /** In a review session: its bar has the title and the verdicts, so the pane is the PR alone. */ session?: { /** Whether a PR is in the queue: a stack whose every PR is there is drawn there, not twice. */ has: (key: string) => boolean };  /** Files over the whole page, the list aside (its All view's button). */ room?: { full: boolean; setFull: (full: boolean) => void }; ctx: RowCtx; row: Row; width: number; phone?: boolean; onSwitch: (key: string) => void; onClose?: () => void;
+function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, back, copyPulse = 0, room, session }: { /** In a review session: its bar has the title and the verdicts, so the pane is the PR alone. */ session?: { /** Whether a PR is in the queue: a stack whose every PR is there is drawn there, not twice. */ has: (key: string) => boolean };  /** Files over the whole page, the list aside (its All view's button). */ room?: { full: boolean; setFull: (full: boolean) => void }; ctx: RowCtx; row: Row; width: number; phone?: boolean; onSwitch: (key: string) => void; onClose?: () => void;
   /** Bumped by ⌘⇧C: Copy link presses itself. */ copyPulse?: number;
-  /** A linked PR's copy links (keyCopyLinks, from its link), so its button reads the same before and after the read. */ links?: { url: string; github: string | null };
   /** The linked page's read (LinkedPane), so the pane draws it without reading again. */ read?: Description;
-  /** Where its forge button goes: the linked page's GitHub or Graphite (`browserTarget`); else the PR's own page. */ forge?: { url: string; site: string };
+  
   /** Back to where a PR link was pressed (web, opened from a link). */ back?: boolean }) {
   const { theme, now, inbox } = ctx; const c = theme.colors;
   const compact = phone;
@@ -1641,6 +1648,12 @@ function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, forge
     clearTimeout(settle.current); settle.current = setTimeout(() => { if (!ended.current) spy(false); }, 950);
     scrollToView(root, target, scrollY.current, anchorH.current + ANCHOR_GAP);
   };
+  // The count's press, here or in a session's head: the first thread that isn't resolved, in the code where it stands there, else in Conversation.
+  const asked = useAsked(row.key), read_ = description.detail;
+  useEffect(() => {
+    if (asked?.id !== FIRST_OPEN || !read_) return; askDone();
+    const code = openInCode(read_, !!session); if (code) askLine(row.key, code); else jump("conversation");
+  }, [asked, read_]); // eslint-disable-line react-hooks/exhaustive-deps
   // A landed comment on a phone (no DOM): its block scrolls under the held line, a little lower than a section jump.
   const reveal = (v: View) => { if (scroll.current) scrollToView(scroll.current, v as never, scrollY.current, anchorH.current + ANCHOR_GAP + 16); };
   // Esc closes the pane through the page's keys (invariant 370), so it closes the pane first, then the selection.
@@ -1650,9 +1663,10 @@ function PrPane({ ctx, row, width, phone = false, onSwitch, onClose, read, forge
       <Icon name={prGlyph(p)} size={13} color={c.foregroundMuted} />
       <Text style={[t.meta, { flexShrink: 1 }]}>{`${p.repo} ${refOf(p.repo, p.number)}`}</Text>
       {isOpenDraft(p) && <DraftMark muted={c.foregroundMuted} fontSize={t.meta.fontSize} />}
+      <Threads c={c} p={p} compact={compact} onPress={() => askLine(row.key, FIRST_OPEN)} />
       <View style={{ flex: 1 }} />
-      <IconButton theme={theme} compact={compact} icon="ExternalLink" label={`Open on ${forge?.site ?? changeNoun([p.repo]).site}`} onPress={() => ctx.openLink(forge?.url ?? p.url)} />
-      <PaneCopyLink theme={theme} compact={compact} links={links ?? copyLinks(p)} prKey={row.key} pulse={copyPulse} />
+      <PrSites theme={theme} compact={compact} sites={prSites(p)} openLink={ctx.openLink} />
+      <PaneCopyLink theme={theme} compact={compact} links={copyLinks(p)} prKey={row.key} pulse={copyPulse} />
       {/* The row's ⋯ menu (invariant 371): the same items and handlers, here where a phone has no row beside the pane. */}
       {!read && <MoreButton ctx={ctx} row={row} shown always />}
       {onClose && <IconButton theme={theme} icon="X" label="Close the pane (Esc)" onPress={onClose} />}
@@ -1859,7 +1873,7 @@ function StackRail({ ctx, row, prs, compact, onSwitch }: { ctx: RowCtx; row: Row
             <Text style={{ color: c.foregroundMuted, fontVariant: ["tabular-nums"] }}>{`${refOf(p.repo, p.number)} `}</Text>{p.title}
           </Text>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            {p.threads.total > 0 && !compact && <Text accessibilityLabel={threadsWords(p)} style={{ color: toneInk(c, threadsTone(p)), fontSize: 12, fontVariant: ["tabular-nums"] }}>{threadsShort(p)}</Text>}
+            {!compact && <Threads c={c} p={p} />}
             <View style={{ paddingHorizontal: 7, paddingVertical: 1, borderRadius: 9, backgroundColor: withAlpha(pill.tone === "muted" ? c.foregroundMuted : ink, isLight(c) ? 0.12 : 0.18) }}>
               <Text numberOfLines={1} style={{ color: ink, fontSize: 11, lineHeight: 16, fontWeight: "600" }}>{pill.text}</Text>
             </View>
@@ -1926,19 +1940,19 @@ function PaneCopyLink({ theme, compact, links, prKey, pulse = 0 }: { theme: Them
  * a failed read. Once the read is in, the page's own pane (PrPane) with the list row the read carries (`linkedRow`);
  * a closed PR, which has no row, its title, state and detail.
  */
-function LinkedPane({ ctx, room, target, via, logins, width, phone, onSwitch, onClose, copyPulse = 0 }: { ctx: RowCtx; room?: { full: boolean; setFull: (full: boolean) => void }; target: PrLinkTarget; via?: string; logins: readonly string[]; width: number; phone: boolean; onSwitch: (key: string) => void; onClose?: () => void; copyPulse?: number }) {
+function LinkedPane({ ctx, room, target, logins, width, phone, onSwitch, onClose, copyPulse = 0 }: { ctx: RowCtx; room?: { full: boolean; setFull: (full: boolean) => void }; target: PrLinkTarget; logins: readonly string[]; width: number; phone: boolean; onSwitch: (key: string) => void; onClose?: () => void; copyPulse?: number }) {
   const { theme, now } = ctx; const c = theme.colors; const t = text(c, phone); const tr = useText();
   const subject: PrSubject = { key: target.key, repo: target.repo, number: target.number, url: target.url, headSha: "", updatedAt: 0 };
   const description = useDescription(subject);
     const [waited, setWaited] = useState(false);
   useEffect(() => { setWaited(false); const id = setTimeout(() => setWaited(true), FALLBACK_MS); return () => clearTimeout(id); }, [target.key]);
   const d = description.detail;
-  const site = browserTarget(target, d?.issue || via === "github" ? "github" : via === "graphite" ? "graphite" : null);
-  const forge = d?.issue ? { ...site, url: d.issue } : site;
+  // Before its read nobody knows whether its repository ships through Graphite, a Graphite link to it included: its forge alone.
+  const [own] = prSites({ ...target, url: prUrl(target.repo, target.number) }), forge = d?.issue ? { ...own!, url: d.issue } : own!;
   const back = !phone && canGoBack();
   // The number is an issue's: its title and words, as its preview shows them, and the way to it on GitHub.
   if (d?.issue) issues.add(target.key);
-  if (d?.pr) return <PrPane ctx={ctx} room={room} row={linkedRow(d.pr, logins.length ? logins : d.logins ?? [], now)} width={width} phone={phone} onSwitch={onSwitch} onClose={onClose} read={description} forge={forge} back={back} copyPulse={copyPulse} links={(d?.issue ? null : keyCopyLinks(target.key, via)) ?? undefined} />;
+  if (d?.pr) return <PrPane ctx={ctx} room={room} row={linkedRow(d.pr, logins.length ? logins : d.logins ?? [], now)} width={width} phone={phone} onSwitch={onSwitch} onClose={onClose} read={description} back={back} copyPulse={copyPulse} />;
   const failed = !!description.error;
   const fallback = fallbackShown({ loaded: !!d, failed, waited: waited ? FALLBACK_MS : 0 });
   const ref = refOf(target.repo, target.number);
@@ -1952,8 +1966,8 @@ function LinkedPane({ ctx, room, target, via, logins, width, phone, onSwitch, on
         <Icon name={d?.issue ? "CircleDot" : prGlyph(d)} size={13} color={c.foregroundMuted} />
         <Text style={[t.meta, { flexShrink: 1 }]}>{`${target.repo} ${refOf(target.repo, target.number)}`}</Text>
         <View style={{ flex: 1 }} />
-        <IconButton theme={theme} compact={phone} icon="ExternalLink" label={`Open on ${forge.site}`} onPress={() => ctx.openLink(forge.url)} />
-        <PaneCopyLink theme={theme} compact={phone} links={keyCopyLinks(target.key, via) ?? { url: d?.issue ?? target.url, github: null }} prKey={target.key} pulse={copyPulse} />
+        <PrSites theme={theme} compact={phone} sites={[forge]} openLink={ctx.openLink} />
+        <PaneCopyLink theme={theme} compact={phone} links={keyCopyLinks(target.key) ?? { url: d?.issue ?? target.url, github: null }} prKey={target.key} pulse={copyPulse} />
         {onClose && <IconButton theme={theme} icon="X" label="Close the pane (Esc)" onPress={onClose} />}
       </View>
       {d ? <>

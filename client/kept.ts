@@ -79,7 +79,7 @@ export function useKept<T>(key: string | null, initial: T | (() => T)): [T, SetK
   }, [key, first]);
   useEffect(() => {
     if (key === null) return;
-    const all = shown.get(key) ?? new Set(), hear = () => { const v = readKept(key, first); if (!Object.is(latest.current.value, v)) setHeld({ key, value: v }); };
+    const all = shown.get(key) ?? new Set(), hear = () => { const v = readKept(key, first); if (Object.is(latest.current.value, v)) return; latest.current = { key, value: v }; setHeld({ key, value: v }); };
     shown.set(key, all.add(hear)); hear(); return () => { all.delete(hear); if (!all.size) shown.delete(key); };
   }, [key, first]);
   return [value, set];

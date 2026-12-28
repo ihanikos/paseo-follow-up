@@ -2,21 +2,78 @@
 // (a-review-session-goes-one-by-one, invariant 1465; what the worker does: invariant 1442). Invented data only.
 import test, { type TestContext } from "node:test";
 import { host, native, allMine, toasts, A, B, type Act, view, held, comment, later, open, holds, FROM, SEEDS, lost, real, type Real, openReal, comments } from "./support/session-screen";
-import { act, create, createElement, type Rendered } from "./support/render";
+import { act, create, createElement, theme, type Rendered } from "./support/render";
 import { testQueryClient } from "./support/query-client";
 import { NOW, pr } from "./support/inbox-pr";
 import { until } from "./support/until";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { type InboxPr } from "../shared/pr-inbox";
+import { linkedRow, type InboxPr } from "../shared/pr-inbox";
 import type { ReviewView } from "../shared/pr-review";
 import { prInboxRpc, prReviewActRpc, prReviewRpc } from "../shared/contracts";
 import assert from "node:assert/strict";
 const { ReviewSessionScreen } = await import("../client/review-session");
+const { Facts } = await import("../client/pr-detail");
 const { createPrsFleet, PrsFleetRouter } = await import("../client/prs-fleet");
 const { forgetKept, readKept, writeKept } = await import("../client/kept");
 test("everything skipped: none is done, and on a phone no button's words name a key", async t => {
   const s = await open(t); const keys = () => assert.deepEqual(s.labels().filter(l => /\((\p{Lu}|Esc|.*[⌘⇧].*)\)$/u.test(l)), []); keys();
   await s.press("Skip"); keys(); await s.press("Skip"); keys(); assert.match(s.texts(), /0 reviewed, 2 skipped/); assert.ok(s.labels().includes("0 of 2 done"), s.labels().join(" | "));
+});
+test("every PR shows who opened it by their picture: in the header, on every row whatever became of it, and at the end", async t => {
+  const s = await open(t), faces = () => s.texts().split(" | ").filter(x => x === "RQ").length;
+  assert.equal(faces(), 1, "the header"); await s.press("Approve"); assert.equal(faces(), 1);
+  await s.press("1 of 2 done"); assert.equal(faces(), 2, `the list over it, a reviewed row and one to do: ${s.texts()}`); assert.match(s.texts(), /RQ \| \S+[ |]+·[ |]+Approved/, "whose PR it is stands before what became of it"); await s.press("1 of 2 done");
+  await s.press("Skip"); assert.match(s.texts(), /1 reviewed, 1 skipped/); assert.equal(faces(), 2, "the end's rows");
+});
+test("the PR's own page is one press away, by name, also when its review wasn't sent; the number opens the main one", async t => {
+  const asks = { requested: "you" as const, reviewers: [{ login: "kai-dev", state: "waiting" as const }], author: { login: "rin-q", name: "Rin Quill" }, updatedAt: NOW - 1e6 };
+  const s = await open(t, { prs: [pr({ number: 41, ...asks, graphite: true })], ask: key => view(key, { held: held({ state: "returned", why: "No." }) }) });
+  assert.match(s.texts(), /Not sent/); const at = "https://github.com/example/app/pull/41", main = "https://app.graphite.com/github/pr/example/app/41";
+  await s.press("Open on Graphite"); await s.press("Open on GitHub"); await s.link("#41"); assert.deepEqual(s.links, [main, at, main]);
+  assert.ok(s.texts().includes("RQ"), "and whose it is stays there");
+  await s.leave(); forgetKept();
+  const plain = await open(t, { again: true, prs: [pr({ number: 42, ...asks })] });
+  assert.ok(!plain.labels().includes("Open on Graphite")); await plain.press("Open on GitHub"); assert.deepEqual(plain.links, [at.replace("41", "42")]);
+});
+test("one that others approved meanwhile says who, shows the reviewers and checks of now, and still takes a review", async t => {
+  // The page's own facts column beside the code, in its folded lines.
+  const ctx = { theme, readOnly: true, now: NOW, openLink() {}, picking: null } as never;
+  const s = await open(t, { wide: 760, pane: row => createElement(Facts, { ctx, row, state: { text: "", tone: "muted" }, compact: true, folded: true, detail: undefined }) }), was = s.prs[0]!;
+  const now = { ...was, decision: "approved" as const, reviewers: [{ login: "kai-dev", state: "waiting" as const }, { login: "mo-w", name: "Mo Winter", state: "approved" as const }], checks: { ...was.checks, state: "running" as const, passed: 18, failed: 0, running: 7 } };
+  await s.update([now, s.prs[1]!]);
+  assert.match(s.texts(), /Approved by Mo/); assert.doesNotMatch(s.texts(), /Already approved/);
+  assert.match(s.texts(), /18 passed · 7 running/, "the checks of now"); assert.equal(s.texts().match(/Approved by Mo/g)!.length > 1, true, "and Status says who approved, beside the row");
+  assert.equal(s.off("Approve"), false); assert.equal(s.off("Comment"), false);
+  await s.press("Approve"); assert.equal(holds(s.writes).at(-1)?.key, A);
+});
+test("another PR's preview, opened from a link in the PR on screen, shows its own facts; a preview of the PR on screen shows the newest", async t => {
+  const ctx = { theme, readOnly: true, now: NOW, openLink() {}, picking: null } as never;
+  const checks = (p: InboxPr, passed: number) => ({ ...p, checks: { ...p.checks, state: "passed" as const, passed, failed: 0, running: 0 } });
+  const other = checks(pr({ number: 77, reviewers: [{ login: "zoe-h", name: "Zoe Hart", state: "approved" }], decision: "approved", labels: ["billing"] }), 3);
+  const facts = (key: string, row: unknown) => createElement(Facts, { key, ctx, row, state: { text: "", tone: "muted" }, compact: true, folded: true, detail: undefined } as never);
+  const drawn = async (preview: (own: InboxPr) => InboxPr) => {
+    const s = await open(t, { wide: 760, pane: row => createElement("View", null, facts("own", row), facts("preview", linkedRow(preview(row.pr), ["kai-dev"], NOW))) as never });
+    await s.update([{ ...checks(s.prs[0]!, 18), reviewers: [{ login: "mo-w", name: "Mo Winter", state: "approved" as const }], decision: "approved" as const }, s.prs[1]!]);
+    const said = s.texts(); await s.leave(); forgetKept(); t.mock.timers.reset(); t.mock.restoreAll(); return { times: (w: string) => said.split(w).length - 1, said };
+  };
+  const a = await drawn(() => other);
+  assert.equal(a.times("18 passed"), 1, `the PR on screen, and only it: ${a.said}`); assert.equal(a.times("3 passed"), 1, "the preview's own checks");
+  assert.match(a.said, /Zoe/); assert.match(a.said, /billing/);
+  const b = await drawn(own => own); assert.equal(b.times("18 passed"), 2, `the same PR under a link is the same key: ${b.said}`);
+});
+test("a PR others approved meanwhile still shows a review of it that waits or came back, and keeps showing it", async t => {
+  const met = (p: InboxPr, passed = 1) => ({ ...p, decision: "approved" as const, reviewers: [{ login: "kai-dev", state: "waiting" as const }, { login: "mo-w", name: "Mo Winter", state: "approved" as const }], checks: { ...p.checks, passed } });
+  for (const h of [held({ id: "agent-1", event: "request_changes" }), held({ id: "agent-2", state: "returned", why: "GitHub said no.", left: 0 })]) {
+    // The session hears of the review only after the PR left the list.
+    let has: ReviewView["held"]; const x = await open(t, { ask: key => view(key, key === A && has ? { held: has } : {}) }), first = x.prs[0]!;
+    await x.update([met(first), x.prs[1]!]); assert.match(x.texts(), /Approved by Mo/); assert.ok(!x.labels().some(l => /^Undo/.test(l)));
+    has = h; await x.fresh(A, view(A, { held: h }));
+    const shown = () => { if (h.state === "returned") { assert.match(x.texts(), /Not sent/); assert.match(x.texts(), /GitHub said no\./); } else assert.ok(x.labels().some(l => /^Undo/.test(l)), `an Undo: ${x.labels().join(" | ")}`); };
+    shown(); await x.update([met(first, 2), x.prs[1]!]); shown();
+    assert.equal(holds(x.writes).length, 0, "nothing was sent over it");
+    if (h.state === "held") { await x.press(x.labels().find(l => /^Undo/.test(l))!); assert.equal(x.writes.at(-1)?.op, "undo"); assert.equal(x.writes.at(-1)?.hold, "agent-1"); }
+    await x.leave(); forgetKept(); t.mock.timers.reset(); t.mock.restoreAll();
+  }
 });
 test("Approve shows the comments that wait on the description before it sends them", async t => {
   for (const waiting of [{ comments: [comment] }, { onGithub: 2 }] as { comments?: ReviewView["comments"]; onGithub?: number }[]) {
@@ -144,7 +201,7 @@ const push = (s: { prs: InboxPr[] }) => [{ ...s.prs[0]!, headSha: "newhead41", p
 test("pushed to while its verdict waited, then Undo: it says so and waits for a look", async t => {
   const { m, s } = await openReal(t); await comments(s, "Cap it.", "Request changes"); await s.update(push(s)); await s.press("Undo");
   assert.equal(s.field(), "Cap it."); assert.match(s.texts(), /New commits came in/); assert.ok(s.off("Request changes"));
-  await s.press("New commits came in. Show them"); assert.ok(!s.off("Request changes"));
+  await s.press("Show the new commits"); assert.ok(!s.off("Request changes"));
   await s.press("Request changes"); assert.equal(m.has[A]?.head, "newhead41"); assert.equal(m.sum[A], "Cap it.");
 });
 test("pushed to after it was skipped, then back: it says so and waits for a look; one never opened doesn't", async t => {
@@ -229,9 +286,9 @@ const olderWorker = (kind: "no hold" | "hold without ids") => { const m = real()
   return { m, ask: (k: string) => strip(m.v(k)), act: (a: Act) => { if (kind === "no hold" && (a.op === "hold" || a.op === "undo")) throw new Error("Invalid enum value."); return { review: strip(m.act({ ...a, hold: "theirs" } as Act).review) }; } }; };
 for (const kind of ["no hold", "hold without ids"] as const) test(`a PR handled by a computer with an older Follow-up (${kind}) is read here and reviewed on its own page`, async t => {
   const o = olderWorker(kind); const s = await open(t, { ask: o.ask, act: o.act });
-  assert.match(s.texts(), /is an older version/); for (const v of ["Approve", "Request changes", "Comment"]) { assert.ok(s.off(v), v); await s.press(v); }
+  assert.match(s.texts(), /is an older version/); for (const v of ["Approve", "Request changes", "Comment"]) assert.ok(s.off(v), v);
   assert.equal(s.field(), undefined, "no box"); await s.pass(600_000); assert.deepEqual(s.writes, []); assert.doesNotMatch(s.texts(), /Not known yet/);
-  await s.link("Open its own page"); assert.deepEqual(s.opened, [A]);
+  await s.press("Open its own page"); assert.deepEqual(s.opened, [A]);
   await s.press("Skip"); assert.match(s.texts(), /2 of 2/, "going on works");
 });
 test("a review another window holds there offers no Undo here: that Follow-up would take back whatever waits", async t => {
@@ -559,9 +616,51 @@ test("back in a session whose reviewed PR has left every list: it is still in th
   await b.press("1 of 2 done"); assert.ok(b.texts().includes(title), "in the queue"); await b.press("1 of 2 done"); await b.press("Approve"); assert.match(b.texts(), /2 reviewed, none left/); assert.ok(b.texts().includes(title), "on the end page"); assert.ok(b.texts().includes("#41")); await b.leave();
 });
 
+/** Pushed to while its words are written, by a computer that can say how many files that changed. */
+const pushedTo = async (t: TestContext, since: () => unknown) => { const { m, s } = await openReal(t); s.worker.since = since; await s.update(push(s)); return { m, s }; };
+const VERDICTS = ["Approve", "Request changes", "Comment"];
+test("the-same-changes-need-no-second-look: a push that changed nothing of the PR's own leaves its verdicts, and the review goes to the new commit", async t => {
+  const { m, s } = await pushedTo(t, () => 0); assert.deepEqual(s.since, [["sha41", "newhead41"]]);
+  assert.doesNotMatch(s.texts(), /New commits/); for (const v of VERDICTS) assert.ok(!s.off(v), v); await s.press("Approve"); assert.equal(m.has[A]?.head, "newhead41"); assert.equal(s.toasts().filter(x => /New commits/.test(x)).length, 0);
+  await s.press("Undo"); assert.ok(!s.off("Approve")); await s.press("Skip"); await s.press("Back"); assert.ok(!s.off("Approve"), "and so it stays"); assert.equal(s.since.length, 1);
+});
+test("a push that changed the PR, or nobody can say: one button in the place of the three, with what changed; after it the verdicts are back", async t => {
+  for (const [since, words] of [[() => 2, /New commits came in\n2 files changed since you looked/], [() => 1, /1 file changed since/], [() => null, /New commits came in/], [lost, /New commits came in/], [undefined, /New commits came in/]] as const) {
+    const { m, s } = await pushedTo(t, since as () => unknown); if (!since) assert.equal(s.since.length, 0);
+    assert.match(s.texts(), words); if (!since || !since.length && words.source === "New commits came in") assert.doesNotMatch(s.texts(), /changed since/);
+    assert.deepEqual(s.labels().filter(l => VERDICTS.includes(l)), [], "never three grey buttons"); await s.pass(60_000); assert.ok(s.off("Approve"));
+    await s.press("Show the new commits"); assert.ok(!s.off("Approve")); await s.press("Approve", "last", 200); assert.equal(m.log.length, 0, "the second press of a double one"); await s.press("Approve"); assert.equal(m.has[A]?.head, "newhead41");
+    await s.leave(); t.mock.timers.reset(); t.mock.restoreAll(); forgetKept();
+  }
+});
+test("verdicts that come back by themselves aren't pressed by a finger on its way to the button that was there", async t => {
+  const said = later<number>(), { m, s } = await pushedTo(t, () => said.p); assert.ok(s.off("Approve")); said.ok(0); await s.settle(); assert.ok(!s.off("Approve"));
+  await s.press("Approve", "last", 80); assert.equal(m.log.length, 0); await s.press("Approve"); assert.equal(m.has[A]?.head, "newhead41");
+});
+test("pushed to twice while the first is still compared: its answer unlocks nothing, only the last commit's own does", async t => {
+  const first = later<number>(), last = later<number>(); let n = 0; const { m, s } = await pushedTo(t, () => n++ ? last.p : first.p); await s.update(push(s).map((p, i) => i ? p : { ...p, headSha: "third41" }));
+  assert.deepEqual(s.since, [["sha41", "newhead41"], ["sha41", "third41"]]); first.ok(0); await s.settle(); assert.ok(s.off("Approve"), "that was the first push"); assert.match(s.texts(), /New commits came in/);
+  last.ok(0); await s.settle(); await s.pass(600); await s.press("Approve"); assert.equal(m.has[A]?.head, "third41");
+});
+test("another push after one that changed nothing is compared with the commit looked at last, and on a phone the button stands under the words too", async t => {
+  let n = 0; const { m, s } = await pushedTo(t, () => n++ ? 3 : 0); await s.press("Comment"); await s.type("Cap it."); await s.update(push(s).map((p, i) => i ? p : { ...p, headSha: "third41" }));
+  assert.deepEqual(s.since.at(-1), ["newhead41", "third41"]); assert.match(s.texts(), /3 files changed/); assert.equal(s.field(), "Cap it."); assert.ok(s.off("Comment")); assert.equal(holds(s.writes).length, 0);
+  await s.press("Show the new commits"); assert.equal(s.field(), "Cap it."); await s.press("Comment", "last", 60); assert.equal(m.log.filter(x => x.startsWith("hold")).length, 0, "the second tap of a double one, now on the box's own button"); await s.press("Comment"); assert.equal(m.has[A]?.head, "third41"); assert.equal(m.sum[A], "Cap it.");
+});
+test("a comment on a line goes to the new commit first: the page shows it, though its changes are the same", async t => {
+  const on = { ...comment, line: { path: "a.ts", side: "new", line: 3, code: "x", head: "sha41" } } as unknown as ReviewView["comments"][number];
+  const s = await open(t, { ask: key => view(key, { comments: [on] }) }); s.worker.since = () => 0; await s.update(push(s)); await s.press("Approve"); assert.notEqual(s.field(), undefined);
+  await s.press("Approve"); assert.equal(holds(s.writes).length, 0, "it still stands on the commit before"); await s.pass(1500); assert.equal(s.seenAt.at(-1)![1], NOW + 5, "the new one is on screen, where it is moved along");
+  await s.fresh(A, view(A, { comments: [{ ...on, line: { ...on.line!, head: "newhead41" } }] })); await s.press("Approve"); assert.equal(holds(s.writes)[0]!.head, "newhead41");
+});
+test("a verdict that is off says why in its place: a review on its way, one being taken back, one nobody answered", async t => {
+  const { m, s } = await openReal(t); await s.press("Approve"); await s.press("Back"); assert.match(s.texts(), /Your review is on its way/); assert.deepEqual(s.labels().filter(l => VERDICTS.includes(l)), []);
+  s.worker.act = () => new Promise(() => undefined); await s.press("Undo"); assert.match(s.texts(), /Taking it back/); assert.doesNotMatch(s.texts(), /on its way/); assert.equal(m.has[A]?.state, "held");
+});
+
 test("the version on screen is what was read: not a newer one that came meanwhile, until the developer looks at it", async t => {
   const { s } = await openReal(t), was = s.prs[0]!.updatedAt; await s.pass(100); await s.update(push(s)); await s.pass(1500); assert.deepEqual(s.seenAt, [[A, was]]);
-  await s.press("New commits came in. Show them"); await s.pass(1500); assert.deepEqual(s.seenAt.at(-1), [A, NOW + 5]); await s.leave();
+  await s.press("Show the new commits"); await s.pass(1500); assert.deepEqual(s.seenAt.at(-1), [A, NOW + 5]); await s.leave();
 });
 test("words that couldn't be saved are tried again for as long as it takes, also after leaving", async t => {
   let off = true; const { m, s } = await openReal(t, { onAct: (m, a) => off && a.op === "summary" ? lost() : m.act(a) }); await s.press("Comment"); await s.type("Is this needed?"); await s.leave();

@@ -374,6 +374,8 @@ test("the pane's read carries sent reviews with words, oldest first, in the same
   assert.deepEqual(got.map(r => [r.id, r.state, r.author]), [["R0", "changes_requested", "rin-q"], ["R2", "approved", "kai-dev"]], "a bare approval and a pending review aren't drawn");
   assert.equal(got[1]!.name, "Kai Doe");
   assert.equal(conversationCount([], 0, 2), "2 reviews");
+  assert.equal(conversationCount([{ resolved: true }, { resolved: false }] as never, 4, 1), "1 review · 1 of 4 comments resolved");
+  assert.equal(conversationCount([], 0), "No comments");
 });
 
 test("B draws a box only in the viewer and never while typing; the keys sheet lists it where it works", () => {

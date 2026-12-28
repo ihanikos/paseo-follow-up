@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { andList } from "../shared/dispatch";
 import { PR_WORKFLOW_LABELS } from "../shared/pr-workflow";
 import { repoKey } from "../shared/reviewers";
+import { workflowInput } from "./saved-parts";
 import { applyChange, findWorkflow, sameSettings, workflowById, workflowFor, type PrWorkflowConfig, type SetPrWorkflowInput, type Workflow, type WorkflowSettings } from "../shared/workflows";
 
 /**
@@ -32,9 +33,9 @@ const parts = (was: unknown, now: unknown, path: string): string[] => isRecord(w
   : JSON.stringify(was) === JSON.stringify(now) ? [] : [`${path}: ${plain(now)} (now ${plain(was)})`];
 
 export type WorkflowWords = { label: string; detail: string; exact: unknown };
-/** What is still to do of a change: what the card says, and what its press saves. */
+/** What is still to do of a change, with the saved parts it doesn't name: what the card says, and what its press saves. */
 function leftOf(change: SetPrWorkflowInput, config: PrWorkflowConfig): SetPrWorkflowInput {
-  const given = { ...change };
+  const given = { ...workflowInput(config, change) };
   // Taken away, or made with these very settings: it is so already.
   if (given.delete && !findWorkflow(config, given.delete.workflow)) delete given.delete;
   if (given.define) {
@@ -47,8 +48,9 @@ function leftOf(change: SetPrWorkflowInput, config: PrWorkflowConfig): SetPrWork
 }
 /** The words, null when it is all that way already, or why it can't be done. */
 export function workflowWords(change: SetPrWorkflowInput, { config, logins }: Workflows): WorkflowWords | null | string {
-  const next = structuredClone(config), given = leftOf(change, config);
-  try { applyChange(next, given, logins); } catch (error) { return error instanceof Error ? error.message : String(error); }
+  const next = structuredClone(config);
+  let given: SetPrWorkflowInput;
+  try { given = leftOf(change, config); applyChange(next, given, logins); } catch (error) { return error instanceof Error ? error.message : String(error); }
 
   const at = (c: PrWorkflowConfig, repo: string) => { const e = c.repos[repoKey(repo)]; return { ...settingsOf(workflowFor(c, repo, logins).workflow), ...(e?.deploy ? { deploy: e.deploy } : {}), ...(e?.mergeQueue ? { mergeQueue: e.mergeQueue } : {}) }; };
   const named = change.repo, picked = [...new Set([...Object.entries(config.repos), ...Object.entries(next.repos)].filter(([, e]) => e.workflow).map(([r]) => r))].filter(r => !named || r !== repoKey(named)).sort();
@@ -108,7 +110,7 @@ export function workflowShown(change: SetPrWorkflowInput, at: Workflows): string
   return said && typeof said !== "string" ? createHash("sha256").update(JSON.stringify(said.exact)).digest("hex") : null;
 }
 /** The save of Settings, of an agent's confirm and of a card's press. A press says what its card showed, and changes nothing when the save would do something else. */
-export function saveWorkflow(config: PrWorkflowConfig, { shown, ...change }: SetPrWorkflowInput & { shown?: string }, logins: readonly string[]): void {
+export function saveWorkflow(config: PrWorkflowConfig, { shown, ...change }: SetPrWorkflowInput & { shown?: string }, logins: readonly string[], /** It came through a tool, and names only what changes. */ parts = false): void {
   if (shown !== undefined && workflowShown(change, { config, logins }) !== shown) throw new Error("How pull requests ship changed since the card showed it, so nothing was changed.");
-  applyChange(config, shown === undefined ? change : leftOf(change, config), logins);
+  applyChange(config, shown !== undefined ? leftOf(change, config) : parts ? workflowInput(config, change) : change, logins);
 }

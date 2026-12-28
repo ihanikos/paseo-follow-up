@@ -5,6 +5,7 @@ import type { Suggestion } from "../shared/nobody";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { JsonFileStore } from "./json-file-store";
+import { actionAfter } from "./saved-parts";
 import { imageSupport, imagesLeftOff } from "./image-support";
 import { ourLine, type ImageRef, type ImageUpload } from "../shared/images";
 import type { Actor } from "../shared/actor";
@@ -542,14 +543,14 @@ export class DispatchService {
    * Change the actions: add, edit, move, hide or show, reset a built-in, delete one of yours. Each written action is
    * validated (placeholders included) before anything is saved.
    */
-  async setActions(change: ActionChange, actor: Actor = { kind: "developer" }): Promise<{ actions: DispatchAction[] }> {
+  async setActions(change: ActionChange, actor: Actor = { kind: "developer" }, /** The action's agent names only what changes. */ parts = false): Promise<{ actions: DispatchAction[] }> {
     const by = actorBy(actor);
     const next = await this.d.store.mutate(f => {
       const list = effectiveActions(f.actions).map(a => ({ ...a }));
       const at = (id: string) => { const i = list.findIndex(a => a.id === id); if (i < 0) throw new Error(`No action "${id}". dispatch_actions lists them.`); return i; };
       switch (change.op) {
         case "upsert": {
-          const v = validateAction({ ...change.action, by });
+          const v = validateAction({ ...parts ? actionAfter(list.find(a => a.id === change.action.id), change.action) : change.action, by });
           if (!v.ok) throw new Error(v.reason);
           const i = list.findIndex(a => a.id === v.action.id);
           const prior = i >= 0 ? list[i] : null;

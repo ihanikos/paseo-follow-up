@@ -1,0 +1,1 @@
+- When a teammate approves a pull request during your review session, the session says who approved it, shows its reviewers and checks as they are now, and still takes your review.

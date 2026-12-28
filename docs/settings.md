@@ -38,7 +38,7 @@
   menu Sort writes only its own key, and each is the same on every device. The first client to read a document with
   `home_sort` and no `sidebar_sort` copies one into the other, once (`homeSortSync`), and a write while the other is
   still unset stores what that surface shows (`sortPatch`), so nothing changes until the developer changes one.
-  `set_display` with `{ values: { home_sort: "recent" } }` sets both, as before; `sidebar_sort` sets the sidebar's.
+  `set_display` with `{ values: { home_sort: "recent" } }` sets both until the sidebar's order is set apart; `sidebar_sort` sets the sidebar's.
 - **Each list's Active filter** (invariant 294) is per surface like the sort: Home's is the Display field `home_active`,
   the sidebar view's `sidebar_active` (`any`, `1`, `7` or `30` days; absent reads `any`). Each surface's Display menu
   Active, and Settings → Display's two rows, write only that surface's key; neither is ever seeded from the
@@ -59,7 +59,8 @@
   screen on a desktop, 0.16 to 0.5, absent until first dragged (read as 0.28). It saves the same way as Home's right
   pane; `set_display` sets it with `{ values: { catch_up_rail_fraction: 0.3 } }`.
 - **The Pull requests pane width** is the Display field `prs_pane_fraction`: the open PR's pane's share of the page,
-  0.3 to 0.75, absent until first dragged (then the pane follows the window, `prPaneFraction`). **The workspace view's
+  0.3 to 0.75, absent until first dragged (then the pane follows the window, `prPaneFraction`). **A review session's** is
+  `review_pane_fraction`, 0.4 to 0.95 (absent: the list is 288 px). **The workspace view's
   list width** is `view_index_fraction`, 0.15 to 0.5 (absent: `indexDefaultFraction`; before 2.10 it was kept per
   device, and that share still seeds it). Both save the same way as Home's right pane.
 - **Every divider is saved** (`every-divider-is-saved`): each draggable divider is a `DisplaySplit`

@@ -14,10 +14,10 @@ import { openLinkQuietly } from "./open-link";
 import { PRS_KEY } from "./prs-entry";
 import { Facts, PrDetailBody, PrHeadline, toneInk, useDescription, type FactsCtx } from "./pr-detail";
 import { PEEK_CLOSED, peekStep, peekWait } from "../shared/peek";
-import { browserTarget, linkPressGoes, prLinkOf, previewPlace, type LinkPress, type PrLinkTarget } from "../shared/pr-link";
+import { linkPressGoes, prLinkOf, previewPlace, type LinkPress, type PrLinkTarget } from "../shared/pr-link";
 import { landed, linkedRow, mergeState, type PrInboxView } from "../shared/pr-inbox";
 import { subjectOfInbox, type PrSubject } from "../shared/pr-subject";
-import { changeNoun, refOf } from "../shared/forge";
+import { changeNoun, prSites, prUrl, refOf } from "../shared/forge";
 
 /**
  * Every PR link in Follow-up (invariants 461 `a-pr-link-previews-its-pr` and 462 `a-pr-link-opens-its-page`), one
@@ -303,7 +303,7 @@ function PreviewBody({ theme, compact, target, onLeave }: { theme: Theme; compac
   if (issue) issues.add(target.key);
   const row = p ? linkedRow(p, known.logins, now) : null;
   const state = row ? mergeState(row) : description.detail?.state === "CLOSED" ? { text: "Closed", tone: "muted" as const } : null;
-  const site = browserTarget(target, null);
+  const [site] = prSites(p ?? { ...target, url: prUrl(target.repo, target.number) });
   // The header's draft mark says it; the state line would only say Draft again.
   const draftSaid = isOpenDraft(p) && state?.text === "Draft";
   const openLink = (url: string) => openLinkQuietly(url);
@@ -315,7 +315,7 @@ function PreviewBody({ theme, compact, target, onLeave }: { theme: Theme; compac
       {isOpenDraft(p) && <DraftMark muted={c.foregroundMuted} fontSize={t.meta.fontSize} />}
       <View style={{ flex: 1 }} />
       {openPage && !issue && <View style={{ flexShrink: 0 }}><Button theme={theme} compact={compact} kind="ghost" icon="PanelRightOpen" title="Open full page" onPress={() => { onLeave(); noteLinkPush(); openPage?.(target); }} /></View>}
-      <IconButton theme={theme} compact={compact} icon="ExternalLink" label={`Open on ${site.site}`} onPress={() => { onLeave(); openLink(site.url); }} />
+      <IconButton theme={theme} compact={compact} icon="ExternalLink" label={`Open on ${site!.site}`} onPress={() => { onLeave(); openLink(site!.url); }} />
     </View>
     {/* Invariant 819: an unread title is its line in skeleton (the headline's height), never "Reading #N…". */}
     {p || description.detail?.title || !description.loading ? <PrHeadline theme={theme} compact={compact} p={p} title={description.detail?.title ?? refOf(target.repo, target.number)} now={now} detail={description.detail} />

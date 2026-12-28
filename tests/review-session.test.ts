@@ -4,8 +4,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { again, askIn, ASK_MS, back, decide, doneCount, forward, go, heard, leftWhy, locked, nextTodo, queueOrder, SESSION_KEYS, sessionKey, sessionPress, settled, showsFirst, startReview, synced, undoing, undone, type ReviewSession } from "../shared/review-session";
-import { buildInbox } from "../shared/pr-inbox";
+import { again, askIn, ASK_MS, back, decide, doneCount, forward, go, heard, joined, leftWhy, locked, nextTodo, queueOrder, SESSION_KEYS, sessionKey, sessionPress, settled, showsFirst, startReview, synced, undoing, undone, type ReviewSession } from "../shared/review-session";
+import { buildInbox, prKey } from "../shared/pr-inbox";
 import { NEW_COMMITS } from "../shared/pr-review";
 import { english } from "../shared/i18n";
 import { NOW, pr } from "./support/inbox-pr";
@@ -31,14 +31,14 @@ test("the screen takes its keys from sessionPress alone, so no second path can t
   assert.ok(!/sessionKey\(/.test(code), "the plain key table is only read through sessionPress");
 });
 test("the keys: one each, none with ⌘ but ⌘Z, and the keys window lists every one", () => {
-  const plain: Record<string, string> = { a: "approve", r: "request_changes", c: "comment", z: "undo", j: "skip", k: "back", ArrowRight: "skip", ArrowLeft: "back", f: "file", s: "keys", Escape: "leave", Enter: "enter" };
+  const plain: Record<string, string> = { a: "approve", r: "request_changes", c: "comment", z: "undo", j: "skip", k: "back", ArrowRight: "skip", ArrowLeft: "back", f: "file", s: "keys", Escape: "leave", Enter: "enter", o: "site" };
   for (const [key, what] of Object.entries(plain)) assert.equal(sessionKey({ key }), what);
   assert.equal(sessionKey({ key: "A", shiftKey: true }), "approve-words");
-  assert.equal(sessionKey({ key: "F", shiftKey: true }), "file-back");
+  assert.equal(sessionKey({ key: "F", shiftKey: true }), "file-back"); assert.equal(sessionKey({ key: "O", shiftKey: true }), "site");
   for (const mod of ["metaKey", "ctrlKey", "altKey"]) for (const key of ["a", "r", "c", "j", "k", "f", "s"]) assert.equal(sessionKey({ key, [mod]: true }), null, `${mod}+${key} isn't the session's`);
   assert.equal(sessionKey({ key: "z", metaKey: true }), "undo");
   const listed = SESSION_KEYS.map(([k]) => k).join(" ");
-  for (const k of ["A", "⇧A", "C", "R", "Z", "J", "K", "F", "⇧F", "N", "⇧N", "E", "S", "Esc"]) assert.ok(listed.includes(k), `${k} is in the window`);
+  for (const k of ["A", "⇧A", "C", "R", "Z", "J", "K", "F", "⇧F", "N", "⇧N", "E", "O", "⇧O", "S", "Esc"]) assert.ok(listed.includes(k), `${k} is in the window`);
   for (const [, what] of SESSION_KEYS) assert.ok(!english(what).startsWith("prs."), what);
 });
 
@@ -62,13 +62,14 @@ test("one PR, none, and sixty", () => {
   assert.equal(new Set(seen).size, 60);
 });
 test("the list changes under a session: what's on screen stays, new ones go last, gone ones say why", () => {
-  const s = synced(go(four(), "b"), ["e", "b", "d"], k => `gone ${k}`);
+  const s = synced(go(four(), "b"), ["e", "b", "d"], k => ({ why: `gone ${k}` }));
   assert.equal(s.at, "b"); assert.deepEqual(s.order, ["a", "b", "c", "d", "e"]);
   assert.deepEqual(s.marks, { a: { kind: "gone", why: "gone a" }, c: { kind: "gone", why: "gone c" } });
-  assert.equal(synced(s, ["e", "b", "d"], () => ""), s, "nothing new, nothing redrawn");
-  assert.deepEqual(synced(s, ["a", "e", "b", "d"], () => "").marks, { c: s.marks.c }, "missing from one read only: to do again");
+  assert.equal(synced(s, ["e", "b", "d"], k => ({ why: `gone ${k}` })), s, "nothing new, nothing redrawn");
+  assert.deepEqual(synced(s, ["e", "b", "d"], k => ({ why: `gone ${k}`, ...(k === "a" ? { why: "Merged", left: null } : {}) })).marks.a, { kind: "gone", why: "Merged", left: null }, "why it left is of now");
+  assert.deepEqual(synced(s, ["a", "e", "b", "d"], k => ({ why: `gone ${k}` })).marks, { c: s.marks.c }, "missing from one read only: to do again");
   const sent = heard(decide(four(), "approve"), "a", { state: "sent", event: "approve" });
-  assert.equal(synced(sent, ["b", "c", "d"], () => "x").marks.a?.kind, "sent", "a reviewed one leaves the list and stays Approved");
+  assert.equal(synced(sent, ["b", "c", "d"], () => ({ why: "x" })).marks.a?.kind, "sent", "a reviewed one leaves the list and stays Approved");
 });
 
 test("what the worker says becomes the queue's mark: held and going, gone out, or back with its words and why", () => {
@@ -95,6 +96,8 @@ test("one nobody answered about, and one being taken back, isn't to do and isn't
   }
   const left = settled(four(), "a", { kind: "gone", why: "merged" });
   assert.equal(heard(left, "a", undefined), left, "one that left the list stays gone");
+  for (const left of ["draft", "byYou", "approved", "notAsked"] as const) assert.equal(locked({ kind: "gone", why: "", left }), false, `${left}: open still, so it takes a review`);
+  for (const left of [null, undefined]) assert.equal(locked({ kind: "gone", why: "", left }), true, "merged, closed, or nothing known");
   for (const kind of ["failed", "sent", "skipped"]) assert.equal(locked({ kind } as never), false, kind);
 });
 test("a verdict shows first what would go with it unseen", () => {
@@ -149,6 +152,24 @@ test("the queue keeps a stack together, its base first", () => {
   const got = queueOrder(review.rows, "updated", inbox.stacks).map(r => r.pr.number);
   assert.deepEqual([...got].sort(), [41, 42, 43, 44]);
   const i = got.indexOf(41); assert.deepEqual(got.slice(i, i + 3), [41, 42, 43]);
+});
+test("a stack stands in one place, base first, whatever comes in during a session (a-stack-stands-once)", () => {
+  const chain = (id: string, ...n: number[]) => { const prs = n.map((number, i) => pr({ number, headRef: `${id}-${i}`, baseRef: i ? `${id}-${i - 1}` : "main" })); return prs.map(p => [prKey(p), { id, prs }] as const); };
+  const stacks = new Map([...chain("x", 51, 52, 53, 54, 55), ...chain("y", 61, 62)]), k = (n: number) => prKey(pr({ number: n })), n = (s: ReviewSession) => s.order.map(x => Number(x.split("#")[1]));
+  const live = (...x: number[]) => x.map(k), open = go(startReview(live(71, 52, 54, 72)), k(54));
+  const s = synced(open, live(51, 52, 53, 54, 55, 73, 71, 72), () => ({ why: "" }), stacks);
+  assert.deepEqual(n(s), [71, 51, 52, 53, 54, 55, 72, 73], "each in its place in the stack; one of no stack goes last"); assert.equal(s.at, k(54), "the PR on screen stays");
+  assert.deepEqual(n(synced(open, live(62, 61, 71, 52, 54, 72), () => ({ why: "" }), stacks)), [71, 52, 54, 72, 61, 62], "a whole new stack goes last, together");
+  // Every subset of the stack there at the start, the rest coming one by one in any of three orders.
+  for (let had = 1; had < 31; had++) for (const way of [[51, 52, 53, 54, 55], [55, 54, 53, 52, 51], [53, 55, 51, 54, 52]]) {
+    const first = [71, ...[51, 52, 53, 54, 55].filter((_, i) => had >> i & 1), 72]; let now = startReview(live(...first)); const seen = [...first];
+    for (const x of way.filter(x => !first.includes(x))) { seen.push(x); now = synced(now, live(...seen), () => ({ why: "" }), stacks); }
+    assert.deepEqual(n(now), [71, 51, 52, 53, 54, 55, 72], `had ${first}, came ${way}`);
+  }
+});
+test("another order during a session: what is decided stays first, and the rest of its stack stays with it", () => {
+  const prs = [81, 82, 83].map((number, i) => pr({ number, headRef: `z-${i}`, baseRef: i ? `z-${i - 1}` : "main" })), stacks = new Map(prs.map(p => [prKey(p), { id: "z", prs }])), k = (n: number) => prKey(pr({ number: n }));
+  assert.deepEqual(joined([k(81)], [k(91), k(82), k(83)], stacks), [81, 82, 83, 91].map(k));
 });
 test("no session for GitLab's merge requests until their files show here", async () => {
   assert.match(await src("client/prs.tsx"), /toReview = useMemo\(\(\) => .*filter\(r => forgeOf\(r\.pr\.repo\) === "github"\)/);

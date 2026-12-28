@@ -1,7 +1,9 @@
 // Twelve invented pull requests that need kai-dev's review (`--only review-session`): four in a stack, one reviewed
 // before. Every name, path, line and number is made up.
 import { patchOf } from "./files-all-fixture.mjs";
-const d = s => s.replace(/^\n/, "").replace(/\n$/, "");
+/** A diff written by hand. Its headers count their lines as GitHub's do: a patch that doesn't add up is one cut short. */
+const d = s => s.replace(/^\n/, "").replace(/\n$/, "").split(/\n(?=@@ )/).map(h => { const [head, ...lines] = h.split("\n"), n = not => lines.filter(l => l[0] !== not).length;
+  return [head.replace(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)?/, (_, a, b) => `@@ -${a},${n("+")} +${b},${n("-")}`), ...lines].join("\n"); }).join("\n");
 const add = lines => `@@ -0,0 +1,${lines.length} @@\n${lines.map(l => `+${l}`).join("\n")}`;
 const F = {
   6110: [["src/webhooks/deliver.ts", "MODIFIED", d(`
@@ -143,15 +145,20 @@ export const FILES = Object.fromEntries(Object.entries(F).map(([n, fs]) => [n, f
 const size = n => ({ add: FILES[n].reduce((t, f) => t + f.add, 0), del: FILES[n].reduce((t, f) => t + f.del, 0), files: FILES[n].length });
 /** PRs that got a push while a render ran: GitHub's answers carry their new head. */
 export const PUSHED = new Set();
-export const pushed = text => [...PUSHED].reduce((t, n) => t.replaceAll(`7d1e${n}a`, `8f2e${n}b`), text);
+/** What that push did to #6131: "same" (only its base moved), "changed" (its code too), "unsaid" (GitHub's list doesn't say which commit it is of). */
+export const PUSH = { did: "same" };
+export const pushed = text => [...PUSHED].reduce((t, n) => t.replaceAll(`7d1e${n}a`, `8f2e${n}${({ same: "b", changed: "c", unsaid: "d" })[PUSH.did]}`), PUSH.did === "changed" ? text.replaceAll("const LIMIT = 10;", "const LIMIT = 5;") : PUSH.did === "unsaid" ? text.replaceAll("?ref=7d1e6131a", "") : text);
+/** PRs a teammate approved while a render ran, with a check that runs again. */
+export const MET = new Set();
 export function queueEdit(open, { node, check, people: { kai } }) {
   const by = { dana: ["dana-l", "Dana Lee"], omar: ["omar-s", "Omar Saleh"], rin: ["rin-q", "Rin Quill"], ines: ["ines-m", "Ines Moreau"] };
-  const n = (num, title, who, hours, more = {}) => node({ n: num, title, author: by[who], hours, pushed: hours + 0.3, asked: [kai], ...size(num), ...more });
+  const n = (num, title, who, hours, more = {}) => node({ n: num, title, author: by[who], hours, pushed: hours + 0.3, asked: [kai], ...size(num), ...more,
+    ...(MET.has(num) ? { decision: "APPROVED", merge: "BLOCKED", reviews: [[{ __typename: "User", login: by.rin[0], name: by.rin[1] }, "APPROVED", 0.1]], checks: [check("test", "RUNNING"), check("lint"), check("build")] } : {}) });
   const mine = [
-    n(6110, "Retry failed webhook deliveries with backoff", "dana", 2), n(6115, "Show the plan limit on the usage page", "omar", 27), n(318, "Keyboard focus ring on the settings tabs", "rin", 5, { repo: "example/web" }),
+    n(6110, "Retry failed webhook deliveries with backoff", "dana", 2), n(6115, "Show the plan limit on the usage page", "omar", 27), n(318, "Keyboard focus ring on the settings tabs", "rin", 5, { repo: "example/web", threads: [[true, "omar-s"], [true, "omar-s"]] }),
     n(6141, "Add a table for exports", "ines", 3.4, { head: "ines/csv-exports-1" }), n(6142, "Write exports a page at a time", "ines", 3.3, { base: "ines/csv-exports-1", head: "ines/csv-exports-2" }),
     n(6143, "Exports page in settings", "ines", 3.2, { base: "ines/csv-exports-2", head: "ines/csv-exports-3" }), n(6144, "Email a link when an export is ready", "ines", 3.1, { base: "ines/csv-exports-3", head: "ines/csv-exports-4", checks: [check("test", "FAILURE"), check("lint"), check("build")] }),
-    n(6131, "Limit login tries per address", "omar", 7), n(6126, "One invoice total per currency", "dana", 9, { decision: "CHANGES_REQUESTED", reviews: [[kai, "CHANGES_REQUESTED", 50]], threads: [[false, "kai-dev"]] }),
+    n(6131, "Limit login tries per address", "omar", 7), n(6126, "One invoice total per currency", "dana", 9, { decision: "CHANGES_REQUESTED", reviews: [[kai, "CHANGES_REQUESTED", 50]], threads: [[false, "kai-dev"], [false, "rin-q"], [true, "rin-q"], [false, "rin-q"], [false, "omar-s"], [false, "rin-q"]] }),
     n(6133, "Rebuild the search index in one pass", "rin", 12), n(6135, "Region step in the setup guide", "ines", 20), n(341, "Say when the first invoice comes", "omar", 30, { repo: "example/web" }),
   ];
   const mineToo = new Set(mine.map(x => x.title));

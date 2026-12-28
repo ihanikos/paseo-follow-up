@@ -6,6 +6,7 @@ import { fakeServer, hangingHost, type Registered } from "./support/hanging-host
 import { seed } from "./support/seed";
 import { FIXTURE } from "./support/sample-input";
 import { OVERSEER_LABEL } from "../shared/overseer";
+import { until } from "./support/until";
 
 /**
  * asks-say-what-they-replace on the real worker (contribute() from index.server.ts): the Assistant closes its own asks
@@ -46,8 +47,9 @@ test("the Assistant records, withdraws and replaces its own asks, and hears what
   const both = await decide("Tidy the whole greenhouse?", { replaces: ["Q3", "Q4"] });
   assert.equal(both.note, undefined, "both closed, so nothing else is open");
   assert.deepEqual(await open(), ["Q5"]);
-  // The hook's list is the same one.
-  assert.deepEqual(JSON.parse(await readFile(join(host.directory, "assistant-asks.json"), "utf8")).asks.map((a: { id: string }) => a.id), ["Q5"]);
+  // The hook's list is the same one. The worker writes it after the call has answered, so the old one can still be there.
+  const listed = async () => (JSON.parse(await readFile(join(host.directory, "assistant-asks.json"), "utf8").catch(() => "{}")).asks ?? []).map((a: { id: string }) => a.id).join();
+  await until(async () => await listed() === "Q5", "the hook's list with Q5 alone");
 
   // Its own workspace's id names the right one, at the dry run already.
   const act = (agentId: string, args: object) => call("follow.agent-act", { agentId, tool: "dismiss_question", args });

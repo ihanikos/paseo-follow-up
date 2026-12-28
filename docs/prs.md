@@ -1011,7 +1011,9 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
 
   **Commenting on lines of code** (invariant 1465.6; `client/line-notes.tsx`, `client/line-press.ts`, `client/open-words.ts`, `shared/line-notes.ts`), in All on an
   open GitHub pull request, in a review session and on the PR's own page alike. Press a line, or drag over line numbers for several;
-  dragging over the code still selects text. In a session ↑ ↓ walk the lines, ⇧ takes several and Enter writes there; N and ⇧N stop at
+  dragging over the code selects its text, and a small Comment button stands at the end of it (`client/code-selection.tsx`; C presses it, in a session too): it
+  takes the whole lines selected, on their side, but not a last one reached only at its very start; over two files or both sides there is none.
+  Words waiting in an open box stay kept on their lines. In a session ↑ ↓ walk the lines, ⇧ takes several and Enter writes there; N and ⇧N stop at
   the developer's own comments too, where Enter edits. The box stands under the lines (a sheet on a phone, after a long press, where + and −
   take a line more or less). Suggest a change (⌘G, Ctrl G) fills the lines in to edit and is sent as GitHub's own suggestion. Each
   comment waits in the worker with the rest of the review and says so; replies in the code wait too, but on the developer's own PR
@@ -1224,7 +1226,10 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
 - **A review session** (invariant 1465, `a-review-session-goes-one-by-one`; `client/review-session.tsx`, `shared/review-session.ts`).
   **Review N** at the head of Needs your review, or R, opens every PR there one after another: the queue on the left
   where Paseo's sidebar was (a stack together, its base first, in the section's order), the PR on the right with every
-  file's diff open (`FilesRoom.all`), and Approve, Request changes and Comment always in one place. A verdict or Skip
+  file's diff open (`FilesRoom.all`), and Approve, Request changes and Comment always in one place. The author's
+  picture (`Disc`, invariant 393) is on every row, whatever became of the PR, in the header's line and on the end's rows.
+  A stack is joined by the Pull requests page's own line (`railLine`) and stands in the list once: a PR of it that comes during the session goes to its
+  place there, from the base up, and in another order its undecided ones stay with the decided (`joined`). A verdict or Skip
   opens the next PR at once; that one is read, and on the web drawn out of sight, while the one before is on screen (two
   ahead at most). Every verdict goes through op `hold`, so the worker waits and sends (invariant 1442) and the page only
   shows what it says (`heard`): Undo while it is held, nothing once it left, and a review that came back is **Not sent**
@@ -1250,10 +1255,18 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   waits (invariant 1465.4). With two copies of the page open, the one used last
   saves and asks; when it closes the other goes on. When reading what waits
   on a PR fails, the box says so and it is read again, also on a press. A PR on another computer whose Follow-up is older (its `ReviewView` has no
-  `undoById`, invariant 1465.2) can be read but takes no verdict: one line says to update it, with a link to the PR's own page. The PR on screen never
-  changes by itself: new commits show a line, and until a press shows them no verdict can be given, also when they came
-  while a verdict waited or the PR was skipped (the commit looked at is remembered). Comments started on github.com would go
-  along, and until the worker read the PR it isn't known whether there are any (`unread`): Approve opens the box, which says so. A PR that left the list says why only as far as it is known (`leftWhy`). A verdict with words or comments waiting
+  `undoById`, invariant 1465.2) can be read but takes no verdict: one line says to update it, with a button that opens the PR's own page. The PR on screen never
+  changes by itself: after a push one button, **Show the new commits**, stands in the place of the three verdicts, with how many of
+  its files changed when that is known, and until it is pressed no verdict can be given, also when they came
+  while a verdict waited or the PR was skipped (the commit looked at is remembered). Unless the PR's own changes are the same
+  (`the-same-changes-need-no-second-look`; `follow.pr-changed-since`, `server/same-changes.ts`), as when a PR below it in a stack changed: then the
+  verdicts stay and the review goes to the new commit, with nothing to press. The worker compares GitHub's own list of the PR's files on both commits, remembered as the page read them
+  (300 files and 1,000,000 characters at most, 8,000,000 for all it remembers, the oldest dropped first), the way `git patch-id` does: every file, its status and name, each hunk's lines and heading, never the line numbers. Where those moved, the file is read on both
+  commits and the change has to be where the base's own changes put it, so one that went from a function to another that reads alike is a change. Anything it can't
+  tell counts as changed: a file with no patch, one cut short, a page not read, a restart since. (GitHub's list doesn't name a file's mode, so a change of only that isn't seen, here or in the diff.) The page itself stays as it was, and shows
+  the new commit once the box opens with comments on lines, which it moves along. Whenever a verdict is off, why stands where the buttons were (its key says it in a toast). Comments started on github.com would go
+  along, and until the worker read the PR it isn't known whether there are any (`unread`): Approve opens the box, which says so. A PR that left the list says why only as far as it is known (`leftWhy`), one that others approved by name ("Approved by Rin", `reviewWords`), and takes a
+  verdict as long as it is open (`locked`). The facts beside the code are of now (`Newest`) unless they are of commits not looked at yet; the code and description stay as they are. A verdict with words or comments waiting
   shows them in the box first. The PR drawn ahead isn't marked read and loads no image until it is on screen
   (`OutOfSight`); one on screen for a second is read. The keys are the page's only while it is in front, with no menu or
   dialog over it (`keyIsMine`, `client/list-keys.ts`, the lists' own guard). Checks that failed or run stand beside the title and stop nothing. With the box open a letter is always text
@@ -1382,10 +1395,10 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   `aria-expanded`); without one nothing happens. Paseo remembers a closed sidebar across restarts, so the note that
   Follow-up closed it is kept on the device too, and the next start opens it unless it lands on this page. Wide web and
   desktop only: on a phone the sidebar is a drawer, and the page has no Display button.
-- <a id="back-from-the-page"></a>**Back** (`client/prs-leave.tsx`, `shared/prs-leave.ts`, `shared/workspace-segment.ts`, invariant prs-back-leaves-the-page), at the left of the
+- <a id="back-from-the-page"></a>**Close** (`client/prs-leave.tsx`, `shared/prs-leave.ts`, `shared/workspace-segment.ts`, invariant prs-back-leaves-the-page), at the left of the
   header while Paseo's sidebar is closed, by Follow-up or by the person, on wide web and desktop. One press leaves the page for the
   newest place in the app's history that isn't this page, however much was opened inside it, and the sidebar opens again as on any
-  leaving. It says where: "Back to" and the workspace's name or Home, else "Back". Opened directly, or when that workspace was
+  leaving. Its tooltip says where: "Close and go back to" and the workspace's name or Home. Opened directly, or when that workspace was
   archived or is gone, it goes to Follow-up's Home. The history comes from the browser's Navigation API; a browser without it goes
   Home too. Paseo's own close button takes one step back, which can stay on the page. Esc isn't a key for it: the page's own menus,
   search, selection, pane and Stats use it.
@@ -1439,7 +1452,12 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   backticks and backslashes escaped; the counts left out when unknown), with the same list as links in `text/html`
   for Slack and Linear (`copyStack`, `copyRich` in `client/row-actions.ts`, the one path every Copy stack takes, the quiet line's and the rail's). It
   only copies; agents read the stack from `pr_inbox`.
-- **Copy link** on the PR page (`PaneCopyLink`, the head's one copy button beside Open on GitHub, in `PrPane` and
+- **Its own page** (`PrSites`, `client/pr-sites.tsx`; `prSites` in `shared/forge.ts`): the PR page's head and a review session's have an icon for
+  every site the PR opens on, one press each, its name and key in the tooltip: Graphite and GitHub where its repository ships through Graphite (chosen in
+  Shipping PRs, or its checkout has `.graphite_repo_config`; gt being installed isn't enough, nor is a Graphite link to it), else its own site alone. In a session the number opens the
+  first one, and they stay when a notice stands beside them. O opens the first, ⇧O the other. On the list O still opens the row under the cursor in
+  the pane, so it opens the site only of the PR that is open already.
+- **Copy link** on the PR page (`PaneCopyLink`, the head's one copy button beside those icons, in `PrPane` and
   `LinkedPane`; its tooltip names ⌘⇧C): the row menu's own copy (`copyPrLink`, quiet on a click: no success toast, since the
   button's own state says it under the pointer; ⌘⇧C's press passes `said` and toasts), then a check and the label "Link copied" for a moment, announced to screen readers; a failed copy
   still toasts.
@@ -1497,7 +1515,18 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
 - **Ids first, then the PRs** (invariant 400): each account's read is an ids-only search, then the PRs' fields by id in
   chunks of 20 (`nodes(ids:)`, in parallel, each retried once), so no request runs into GitHub's 10 s timeout. A chunk
   that fails keeps its PRs' rows from the last read and the error line says so; under the reserve no chunk is read and
-  the rows stay until GitHub's reset. About a point per PR (63 for 59 PRs; the one search cost 138).
+  the rows stay until GitHub's reset. A chunk costs 2 points.
+- **What a refresh costs** (invariant 1516, `a-refresh-pays-for-open-threads-only`): GitHub charges for the nodes a
+  query may return, not for those it does. Who began and last wrote in each thread, asked inside every PR, was 20 of
+  the 22 points a chunk of 20 PRs cost. The PRs' read now takes only each thread's id and whether it is resolved, and the
+  authors of the unresolved ones come by thread id (`threadsByIdQuery`, a hundred at a time, 2 points), under the same
+  `pr-page` path. Threads GitHub doesn't give keep their last known authors, else the row keeps whose turn it said
+  (`keepTurn`), and the error line says the list is partly from the last read.
+  `tests/pr-page-points.test.ts` prices an hour of reviewing from the queries' own text (`tests/support/graphql-cost.ts`).
+- **After an action, and with few points left** (invariant 1533): the next ask reads the PRs acted on and their stacks
+  by id (`rereadTouched`), and the list keeps its own minute. A merge, a queue, a label or another base still reads the
+  whole list. Under a fifth of the account's limit the badge's and the worker's reads stop; under a tenth the open page's
+  list does too, and only the PRs acted on or opened in the last ten minutes are read, every minute.
 - **One review-requested search** (invariant 373): the ranker, the daily message and Settings → Connections' Retry read
   the page's search (`PrInbox.reviewRequests`), never one of their own: its copy while under 10 minutes old
   (`BADGE_MS`), else that same search once, joined with one in flight; Retry reads fresh. With the feature off, that

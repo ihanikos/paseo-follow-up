@@ -9,7 +9,7 @@ import { prRef } from "./forge";
 import { english } from "./i18n";
 import { copyLinkLabel } from "./pr-menu";
 
-export type PrsKeyAction = "search" | "walk" | "review" | "edge" | "section" | "open" | "select" | "extend" | "merge" | "approve" | "comment" | "box" | "close" | "clear" | "copy" | "thread" | "answer" | "keys";
+export type PrsKeyAction = "search" | "walk" | "review" | "edge" | "section" | "open" | "select" | "extend" | "merge" | "approve" | "comment" | "box" | "close" | "clear" | "copy" | "site" | "thread" | "answer" | "keys";
 
 /**
  * Every key the page handles, in the sheet's order. `combos` in Paseo's spelling, checked against PASEO_BOUND
@@ -33,6 +33,7 @@ export const PRS_KEYS: readonly { key: string; what: string; action: PrsKeyActio
   // The open PR's link, else the cursor's row's (2026-12-20): Copy link's own URL (Graphite's where the repository ships
   // there) and its toast. With ⌘F, the page's only modifier keys: combos Paseo doesn't bind (PASEO_BOUND).
   { key: "⌘⇧C", what: "Copy link", action: "copy", combos: ["Cmd+Shift+C", "Ctrl+Shift+C"], when: "target" },
+  { key: "O / ⇧O", what: "Open its site, ⇧ the other one", action: "site", combos: ["O", "Shift+O"], when: "pane" },
   { key: "N / ⇧N", what: "Next or previous open thread in the files", action: "thread", combos: ["N", "Shift+N"], when: "threads" },
   { key: "↵ / E", what: "On a thread: reply or resolve", action: "answer", combos: ["Enter", "E"], when: "threads" },
   { key: "Esc", what: "Close the pane", action: "close", combos: ["Escape"], when: "pane" },
@@ -43,7 +44,7 @@ export const PRS_KEYS: readonly { key: string; what: string; action: PrsKeyActio
 ];
 
 /** The page's own keys, past the shared walk: what a key does, or null (another control's, or nothing). */
-export type PrsKey = "search" | "select" | "extend-next" | "extend-prev" | "merge" | "approve" | "section" | "review" | "esc";
+export type PrsKey = "search" | "select" | "extend-next" | "extend-prev" | "merge" | "approve" | "section" | "review" | "site" | "esc";
 
 /**
  * Which page key an event is. Plain keys only (Shift for the two extends); never with ⌘, Ctrl or Alt, which stay
@@ -51,7 +52,7 @@ export type PrsKey = "search" | "select" | "extend-next" | "extend-prev" | "merg
  */
 export function prsKey(e: ListKeyEvent, typing: boolean): PrsKey | null {
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return null;
-  if (e.shiftKey) return e.key === "J" || e.key === "j" ? "extend-next" : e.key === "K" || e.key === "k" ? "extend-prev" : null;
+  if (e.shiftKey) return e.key === "J" || e.key === "j" ? "extend-next" : e.key === "K" || e.key === "k" ? "extend-prev" : e.key === "O" || e.key === "o" ? "site" : null;
   switch (e.key) {
     case "/": return "search";
     case "x": return "select";
@@ -59,6 +60,7 @@ export function prsKey(e: ListKeyEvent, typing: boolean): PrsKey | null {
     case "a": return "approve";
     case "g": return "section";
     case "r": return "review";
+    case "o": return "site";
     case "Escape": return "esc";
     default: return null;
   }
