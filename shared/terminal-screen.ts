@@ -10,7 +10,7 @@ export type Row = Run[];
 export type DrawnRow = { runs: Row; wrap: boolean; /** It may go on in the next row, nobody can tell: an address up to its end is no link. */ cut?: boolean };
 export type Screen = { rows: Row[]; /** Row and column, or null while hidden. */ cursor: [number, number] | null; /** The newest https address on screen, whole. */ site: string | null; /** A one-time code the tool printed to be typed on that page. */ code: string | null };
 /** One push: `drop` rows leave the top, then `set` replaces rows by index and `n` is how many there are. */
-export type ScreenEvent = { drop: number; n: number; set: [number, Row][]; cursor: Screen["cursor"]; site: string | null; code: string | null };
+export type ScreenEvent = { drop: number; n: number; set: [number, Row][]; cursor: Screen["cursor"]; site: string | null; code: string | null; /** How many of the rows the card may still show once the command ended (`keptRows`), and whether a sign-in was seen. */ keep: number; sign: boolean };
 
 /** The rows a card gets: the screen and what just scrolled off it. Open in terminal has the rest. */
 export const SCREEN_ROWS = 24, SCREEN_MAX = 120;
@@ -70,23 +70,22 @@ export function signInSeen(before: string | null, rows: readonly Row[], drop: nu
   // Its address may still be growing on the same rows; one that left the top is never replaced by a later one.
   return before === null || !keys.includes(before) && !drop && first ? first : before;
 }
-/** What a card still shows once the command ended: nothing of a sign-in, and nothing from a sign-in's address on. */
-export function keptRows(rows: readonly Row[], sign: string | null, command: string): Row[] {
-  if (isSignIn(command)) return [];
-  const kept = sign === null ? rows.slice() : rows.slice(0, Math.max(0, rows.findIndex(r => signKey(r) === sign)));
-  while (kept.length && !textOf(kept.at(-1)!).trim()) kept.pop();
-  return kept;
+/** How many rows a card still shows once the command ended: none from a sign-in's address on. */
+export function keptRows(rows: readonly Row[], sign: string | null): number {
+  let n = sign === null ? rows.length : Math.max(0, rows.findIndex(r => signKey(r) === sign));
+  while (n && !textOf(rows[n - 1]!).trim()) n--;
+  return n;
 }
 
-/** What moved since the last push; null when nothing did. */
-export function screenChange(before: Screen | null, now: Screen): ScreenEvent | null {
+/** What moved since the last push; null when nothing did. `sign`: the first sign-in seen there so far (`signInSeen`). */
+export function screenChange(before: Screen | null, now: Screen, sign: string | null = null): ScreenEvent | null {
   const was = before?.rows.map(r => JSON.stringify(r)) ?? [], is = now.rows.map(r => JSON.stringify(r));
   // Scrolled: the old rows are here again, some rows further up.
   let drop = 0;
   if (was.length && is.length && was[0] !== is[0]) for (let k = 1; k < was.length; k++) if (was[k] === is[0] && was.slice(k, k + 5).every((r, i) => r === is[i])) { drop = k; break; }
   const set = is.flatMap((r, i): [number, Row][] => was[i + drop] === r ? [] : [[i, now.rows[i]!]]);
   const same = before && !drop && !set.length && was.length === is.length && before.site === now.site && before.code === now.code && JSON.stringify(before.cursor) === JSON.stringify(now.cursor);
-  return same ? null : { drop, n: is.length, set, cursor: now.cursor, site: now.site, code: now.code };
+  return same ? null : { drop, n: is.length, set, cursor: now.cursor, site: now.site, code: now.code, keep: keptRows(now.rows, sign), sign: sign !== null };
 }
 /** The card's side of `screenChange`. Rows that didn't change stay the same objects, so only changed ones are painted. */
 export function applyChange(rows: readonly Row[], e: ScreenEvent): Row[] {

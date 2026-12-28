@@ -254,8 +254,11 @@ type ServerInfoClient = { getLastServerInfoMessage?: () => ServerInfo };
 import { inboxAnswer } from "./server/etag";
 import { CheckWatches } from "./server/check-watches";
 import { TerminalRuns, type RunTerminals, type TerminalRun } from "./server/terminal-runs";
-import { TerminalScreens } from "./server/terminal-screens";
+import { TERMINAL_COLOURS, TerminalScreens } from "./server/terminal-screens";
 import { failedMessage, lostMessage, workedNote, type CommandEnd, type CommandRun } from "./shared/terminal-run";
+import { shortFolder } from "./shared/terminal-command";
+import { isSignIn } from "./shared/terminal-screen";
+import { risksOf } from "./shared/hard-to-undo";
 import { ScheduledTasks } from "./server/scheduled-tasks";
 import { githubOffChecksAnswer, waitForChecksAnswer } from "./server/wait-for-checks";
 import { ArchiveReview } from "./server/archive-review";
@@ -2330,7 +2333,7 @@ export default function contribute(host: PluginServerContext) {
       if (!questions.length && !briefs.length) throw new Error("This ask is closed, so its command wasn't run.");
       terminal = await terminalRuns.run({ ...input, cols: run.cols });
     }
-    return { can: terminalRuns.canRun, host: fleet.record()?.hosts.find(h => h.id === fleet.record()?.here)?.label ?? hostname(), folder, terminal };
+    return { can: terminalRuns.canRun, host: fleet.record()?.hosts.find(h => h.id === fleet.record()?.here)?.label ?? hostname(), folder: folder && shortFolder(folder), terminal, risks: risksOf(input.command), signIn: isSignIn(input.command), colours: TERMINAL_COLOURS };
   });
   handle(rpc.declareDoneRpc, async ({ agentId, summary }, { paseo }) => {
     await requireReady();
