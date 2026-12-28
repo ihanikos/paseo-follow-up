@@ -4,12 +4,15 @@ import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { act, create, createElement, theme, type Rendered } from "./support/render";
 import { testQueryClient } from "./support/query-client";
+import { until } from "./support/until";
 import { QueryClientProvider } from "@tanstack/react-query";
 import type { ReviewAct } from "../shared/pr-review";
 
 const host = await import("./support/native/plugin-client.mjs" as string) as { rpc: { reply: (name: string, input: any) => unknown } };
 const { useLineNotes, WaitingReply } = await import("../client/line-notes");
 const { Conversation } = await import("../client/pr-detail");
+const { ReviewDescription } = await import("../client/pr-review");
+const toasts = await import("../client/toast-store");
 const { forgetKept, readKept, writeKept } = await import("../client/kept");
 const { draftKey, editing, editKey, openBox, putAway, typedIn } = await import("../client/open-words");
 
@@ -113,4 +116,21 @@ test("on a phone the lines can't be made more or fewer while the Add is on its w
 test("an open box that was moved and emptied holds no words: a verdict goes to those put away on another line", async t => {
   const p = await page(t, "Never mind."); await p.write(4); await p.type("Put away."); await p.close(); await p.write(1); await p.type("x"); await p.pick(3, 3); await p.type(""); assert.equal(openBox(KEY, [])?.words, "");
   assert.equal(putAway(KEY, p.box() as never).filter(x => typedIn(KEY, x.box)).length, 1);
+});
+for (const [what, n] of Object.entries({ "a comment on code": null, "a reply": { reply: "PRRT_1" }, "a comment on the description": { quote: { exact: "Caps the calls.", prefix: "", suffix: "" } } })) test(`${what} is changed, closed with Esc, deleted, and Undo is pressed: what was typed comes back with it`, async t => {
+  toasts.hosts.push(1); t.after(() => { toasts.hosts.pop(); for (const x of [...toasts.toastsNow()]) toasts.dismissToast(x.id); });
+  const p = await page(t, "Never mind."), id = n ? "n1@kiln" : C, keyOf = (id: string) => n && "quote" in n ? `pr-review:edit:${id}` : editKey(KEY, { id, ...n });
+  const typed = { words: "Per client?", was: "Never mind.", ...(n ? "reply" in n ? { thread: n.reply } : {} : { code: null, line: { path: "a.ts", side: "new", line: 2, code: ["return 40;"], head: "sha1" } }) };
+  let press = p.press; await act(async () => writeKept<object | null>(keyOf(id), typed, null));
+  if (n) {
+    const cm = { id, body: "Never mind.", at: 1, by: "developer", found: true, ...n }, view = { key: KEY, summary: "", head: "", onGithub: 0, onCode: true, host: "kiln", comments: [cm] }, doing = async (a: Omit<ReviewAct, "key">) => { p.wrote.push(a); return { review: view }; };
+    host.rpc.reply = (name, input) => name === "follow.pr-review" ? view : name === "follow.pr-review-act" ? doing(input) : assert.fail(name);
+    let r!: Rendered; const ctx = { theme, compact: false, now: 0, openLink() {} };
+    await act(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, "reply" in n ? createElement(WaitingReply, { ctx, k: KEY, n: cm, act: doing, redraw() {} } as never) : createElement(ReviewDescription, { ctx, s: { key: KEY, headSha: "sha1", repo: "acme/app", number: 4417 }, body: "Caps the calls.", style: {} } as never)), { createNodeMock: () => null } as never); }); await p.rest(); t.after(() => act(() => r.unmount()));
+    const button = (title: string) => r.root.findAll(x => x.type === "Pressable" && (String(x.props.accessibilityLabel ?? "").startsWith(title) || x.findAll(y => y.type === "Text" && y.children.includes(title)).length > 0)).at(-1);
+    press = async title => { await until(async () => { await p.rest(); return !!button(title); }, title); const b = button(title)!; await act(async () => { b.props.onPress({ stopPropagation() {} }); }); await p.rest(); };
+  }
+  await press("Delete"); assert.equal(readKept(keyOf(id), null), null, "deleted: its words don't stay");
+  const undo = toasts.toastsNow().flatMap(x => x.actions).find(a => a.label === "Undo"); assert.ok(undo, "the toast offers Undo"); await act(async () => { undo.onPress!(); }); await p.rest();
+  const added = p.wrote.filter(w => w.op === "add").map(w => w.id!); assert.equal(added.length, 1); assert.notEqual(added[0], id); assert.deepEqual(readKept(keyOf(added[0]!), null), typed);
 });

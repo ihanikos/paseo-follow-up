@@ -201,7 +201,7 @@ const waiting = (c: Colors) => ({ borderWidth: 1, borderStyle: "dashed", borderC
 /** Deletes a comment; its toast puts it back. */
 const drop = (k: string, act: Act, n: Mine, tr: ReturnType<typeof useText>) => {
   const key = editKey(k, n), was = readKept<unknown>(key, null); writeKept(key, null, null);
-  void act({ op: "remove", id: n.id }).then(() => undoable(act, n, tr), e => { writeKept(key, was, null); pushToast("error", errorText(e)); });
+  void act({ op: "remove", id: n.id }).then(() => undoable(act, n, tr, id => editKey(k, { ...n, id }), was), e => { writeKept(key, was, null); pushToast("error", errorText(e)); });
 };
 
 /** The developer's own comment, under its lines until the review takes it along. */
