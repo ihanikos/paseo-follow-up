@@ -38,7 +38,7 @@ import { needsYouBlock, type AskCard } from "../shared/needs-block";
 import { cardHolds, cardRows, ownNeed, placeSettled, questionRank, settledQuestions, settledRows, type SettledItem } from "../shared/card-items";
 import { shortPrLinks } from "../shared/links";
 import { age } from "../shared/inbox";
-import { cameBack, isDoneOnly, questionState } from "../shared/questions";
+import { cameBack, isDoneOnly, questionState, runsNow } from "../shared/questions";
 import type { Brief } from "../shared/brief";
 import { useRef, useState, type ReactNode } from "react";
 import { usePendingAnswer } from "./pending-answers";
@@ -476,7 +476,7 @@ function QuestionAsk({ workspace: w, questionId, theme, compact, now, open, onTo
   const narrow = compact || (width > 0 && width < NARROW_ASK_PX);
   const ageText = age(q.askedAt, now);
   const header = <AskRefs workspace={w} links={q.links}><View ref={target} onLayout={e => setWidth(e.nativeEvent.layout.width)} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-    <View style={{ paddingTop: 2 }}><Icon name={questionState(q) === "stopped" ? "CirclePause" : q.need === "action" ? "Hand" : "MessageCircleQuestion"} size={compact ? 16 : 14} color={c.statusWarning} /></View>
+    <View style={{ paddingTop: 2 }}><Icon name={questionState(q) === "stopped" ? "CirclePause" : q.need === "action" ? "Hand" : "MessageCircleQuestion"} size={compact ? 16 : 14} color={runsNow(q) ? c.foregroundMuted : c.statusWarning} /></View>
     {/* An action card carries no number (one-done-button): there is nothing to cite, only something to do. */}
     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
       {isDoneOnly(q) || narrow ? <RichText accessibilityRole="header" numberOfLines={open ? undefined : narrow ? 2 : 1} style={open ? t.ask : t.label}>{q.title}</RichText>

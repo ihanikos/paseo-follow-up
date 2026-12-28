@@ -115,15 +115,15 @@ test("once it ended, nothing of a sign-in is left: only the rows above its addre
   const url = "https://accounts.example.com/o/oauth2/auth?state=made-up", lines = ["$ make deploy", "Applying 3 changes", "", url, "Enter the code: 4/made-up", "Error: refused"];
   const at = (l: string[]) => screenOf(l.map(x => row(x)), null).rows, text = (rows: Row[]) => rows.map(r => r.map(x => x.t).join(""));
   const sign = signInSeen(null, at(lines), 0); assert.equal(sign, url);
-  assert.deepEqual(text(keptRows(at(lines), sign, "make deploy")), ["$ make deploy", "Applying 3 changes"]);
-  assert.deepEqual(keptRows(at(lines), sign, "gcloud auth login"), []);
+  assert.deepEqual(text(at(lines).slice(0, keptRows(at(lines), sign))), ["$ make deploy", "Applying 3 changes"]);
+  const pushed = screenChange(null, screenOf(lines.map(x => row(x)), null), sign)!; assert.deepEqual([pushed.keep, pushed.sign], [2, true], "every push says it, so no card judges it");
   // Its address scrolled away: what is left all came after it, also when another sign-in follows.
   const later = at([...lines.slice(4), "https://login.example.com/device", "Code: "]), still = signInSeen(sign, later, 4);
-  assert.equal(still, url); assert.deepEqual(keptRows(later, still, "make deploy"), []);
+  assert.equal(still, url); assert.equal(keptRows(later, still), 0);
   // The address was still being printed at the first look.
   assert.equal(signInSeen(signInSeen(null, at([url.slice(0, 40)]), 0), at([url]), 0), url);
   const plain = at(["Preview: https://preview.example.net/checkout", "Error: 1 test failed"]);
-  assert.equal(signInSeen(null, plain, 0), null); assert.equal(keptRows(plain, null, "make deploy").length, 2, "any other address changes nothing");
+  assert.equal(signInSeen(null, plain, 0), null); assert.equal(keptRows(plain, null), 2, "any other address changes nothing");
   assert.deepEqual(["gcloud auth login --no-browser", "aws sso login", "gh auth login", "git commit -m 'fix login'", "make deploy"].map(isSignIn), [true, true, true, false, false]);
 });
 

@@ -15,22 +15,19 @@ import { STABLE_GUTTER } from "./scroll-gutter";
 import { TextRole } from "./type-scale";
 import { terminalFeed } from "../shared/contracts";
 import { watchShown } from "../shared/tab-showing";
-import { applyChange, keptRows, keyInput, signInSeen, type Row, type ScreenEvent } from "../shared/terminal-screen";
+import { applyChange, keyInput, type Row, type ScreenEvent } from "../shared/terminal-screen";
 import { monoFamily } from "./rich-text";
 
 /** Paseo 0.16's subscriptions; without them there is no Run (client/command-row.tsx), so the hook never changes. */
 const useFeed = (PluginClient as { useSubscription?: typeof PluginClient.useSubscription }).useSubscription;
 export const hasTerminalFeed = typeof useFeed === "function";
 
-export type Painted = { rows: Row[]; cursor: ScreenEvent["cursor"]; site: string | null; code: string | null; /** The first sign-in seen on it (`keptRows`). */ sign: string | null };
+export type Painted = { rows: Row[]; cursor: ScreenEvent["cursor"]; site: string | null; code: string | null; /** How many rows stay once it ended, and whether a sign-in was seen (the worker's words). */ keep: number; sign: boolean };
 /** The last picture of each terminal, for this app session: what a failed command's card still shows. */
 const PICTURES = new Map<string, Painted>();
-const EMPTY: Painted = { rows: [], cursor: null, site: null, code: null, sign: null };
-/** Whether an ended command's card still has rows to show: never a sign-in's. */
-export const hasPicture = (terminal: string, command: string) => { const p = PICTURES.get(terminal); return !!p && keptRows(p.rows, p.sign, command).length > 0; };
-
-const DARK = "#5c6370 #e06c75 #98c379 #e5c07b #61afef #c678dd #56b6c2 #d0d3d6 #7f8691 #ef8b80 #b0dc80 #f4d080 #90bff5 #d6a4ee #8adada #ffffff".split(" ");
-const LIGHT = "#24292f #b3261e #1c6b43 #7d5a00 #1f5fb0 #8a3fa8 #0f6b74 #57606a #6e7781 #a3332a #20744a #8a6100 #1f6fc4 #9a4dbb #15808a #24292f".split(" ");
+const EMPTY: Painted = { rows: [], cursor: null, site: null, code: null, keep: 0, sign: false };
+/** Whether an ended command's card still has rows to show. */
+export const hasPicture = (terminal: string) => !!PICTURES.get(terminal)?.keep;
 
 type Look = { palette: string[]; ink: string; back: string; link: string; size: number; line: number };
 const colourOf = (v: number | string | undefined, l: Look) => v === undefined ? undefined : typeof v === "number" ? l.palette[v] : v === "text" ? l.ink : v === "back" ? l.back : v;
@@ -58,10 +55,10 @@ function Feed({ terminal, onEvent }: { terminal: string; onEvent: (e: ScreenEven
 const KEPT = "\u200b";
 type WebField = { addEventListener(k: string, f: (e: any) => void): void; removeEventListener(k: string, f: (e: any) => void): void };
 
-export function RunTerminal({ terminal, command, live, write, theme, compact, workspaceId, leaveTo, takeFocus, onPicture }: { terminal: string; command: string; live: boolean; write: (data: string) => void; theme: Theme; compact: boolean; workspaceId: string;
+export function RunTerminal({ terminal, palettes, live, write, theme, compact, workspaceId, leaveTo, takeFocus, onPicture }: { terminal: string; /** The 16 colours on a dark and on a light theme, from the worker (`TERMINAL_COLOURS`); plain until they are here. */ palettes?: readonly string[][]; live: boolean; write: (data: string) => void; theme: Theme; compact: boolean; workspaceId: string;
   /** Where Ctrl+Enter puts the keyboard. */ leaveTo: string; /** Run was pressed here, and the keyboard hasn't gone elsewhere since. */ takeFocus: () => boolean; onPicture: (p: Painted) => void }) {
   const t = useText(), c = theme.colors, light = isLight(c);
-  const look: Look = { palette: light ? LIGHT : DARK, ink: light ? "#24292f" : "#d0d3d6", back: light ? "#f4f5f4" : "#0f1110", link: light ? "#1f5fb0" : "#90bff5", size: 12, line: 18 };
+  const look: Look = { palette: palettes?.[light ? 1 : 0] ?? [], ink: light ? "#24292f" : "#d0d3d6", back: light ? "#f4f5f4" : "#0f1110", link: light ? "#1f5fb0" : "#90bff5", size: 12, line: 18 };
   const [shot, setShot] = useState(() => PICTURES.get(terminal) ?? EMPTY), [on, setOn] = useState(false), [shown, setShown] = useState(false);
   const box = useRef<View | null>(null), field = useRef<NativeTextInput | null>(null), scroll = useRef<NativeScrollView | null>(null), stuck = useRef(true);
   const windowHeight = useWindowDimensions().height;
@@ -74,13 +71,14 @@ export function RunTerminal({ terminal, command, live, write, theme, compact, wo
   }, [live, windowHeight]);
   const got = (e: ScreenEvent) => setShot(was => {
     // A card shown again starts from the whole picture (drop 0 and every row), so the old one is never mixed in.
-    const rows = applyChange(was.rows, e), now = { rows, cursor: e.cursor, site: e.site, code: e.code, sign: signInSeen(was.sign, rows, e.drop) };
+    // A sign-in seen before that this picture no longer holds: whatever is left came after it.
+    const now = { ...e, rows: applyChange(was.rows, e), keep: was.sign && !e.sign ? 0 : e.keep, sign: was.sign || e.sign };
     PICTURES.set(terminal, now); return now;
   });
   useEffect(() => { onPicture(shot); }, [shot]); // eslint-disable-line react-hooks/exhaustive-deps
-  const rows = live ? shot.rows : keptRows(shot.rows, shot.sign, command);
+  const rows = live ? shot.rows : shot.rows.slice(0, shot.keep);
   // Ended: what isn't shown any more isn't kept either.
-  useEffect(() => { if (!live && PICTURES.has(terminal)) PICTURES.set(terminal, { ...EMPTY, rows }); }, [live]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!live && PICTURES.has(terminal)) PICTURES.set(terminal, { ...EMPTY, rows, keep: rows.length }); }, [live]); // eslint-disable-line react-hooks/exhaustive-deps
   const send = useRef(write); send.current = write;
   useEffect(() => { if (live && takeFocus()) field.current?.focus(); }, [live]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {

@@ -1,3 +1,4 @@
+import { runsNow } from "../shared/questions";
 import { textNow } from "./i18n";
 import { useFirstWidth } from "./first-width";
 import { sendToAgent } from "../shared/send-behavior";
@@ -825,7 +826,7 @@ function Reader(props: ReaderProps) {
       </View> : null;
       if (n.kind === "question") {
         const q = (w.questions ?? []).find(x => x.id === n.questionId);
-        body = q ? <>{head("MessageCircleQuestion", c.statusWarning, q)}
+        body = q ? <>{head("MessageCircleQuestion", runsNow(q) ? c.foregroundMuted : c.statusWarning, q)}
           <CardOpenContext.Provider value={id => onPick({ kind: "card", id, from: open })}>
             <QuestionBody key={q.id} workspace={w} question={q} theme={theme} compact={compact} now={now} openAgent={openAgent} onAnswered={onAnswered} dismissAt="foot"
               split={wide} footSticky={!wide && !bare} footExtra={wide || bare ? null : <View style={{ gap: 8 }}>

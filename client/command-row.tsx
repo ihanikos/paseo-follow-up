@@ -12,15 +12,14 @@ import { useText } from "./i18n";
 import { notice } from "./toast-store";
 import { hostIdFor, ownerPaseoFor, useRoutedRpc } from "./fleet";
 import { commandRunRpc, terminalRunRpc } from "../shared/contracts";
-import { SECRET_WORD, took, type CommandEnd, type CommandRun } from "../shared/terminal-run";
-import { risksOf } from "../shared/hard-to-undo";
-import { isSignIn, siteName } from "../shared/terminal-screen";
+import { took, type CommandEnd, type CommandRun } from "../shared/terminal-run";
+import type { Risk } from "../shared/hard-to-undo";
 import { openLink } from "./open-link";
 import { scaleSize, useRoleScale } from "./type-scale";
 import { hasTerminalFeed, hasPicture, RunTerminal, type Painted } from "./run-terminal";
 import { notedHost } from "./last-known";
 import { CardBoundary } from "./card-boundary";
-import { canOpenTerminal, commandKey, knownTerminal, openInTerminal, terminalInFront, terminalName, terminalTab, shortFolder, typedClaim, type TerminalApi, type TerminalRef } from "../shared/terminal-command";
+import { canOpenTerminal, commandKey, knownTerminal, openInTerminal, terminalInFront, terminalName, terminalTab, typedClaim, type TerminalApi, type TerminalRef } from "../shared/terminal-command";
 import { monoFamily } from "./rich-text";
 import { gestureNow } from "./gesture-clock";
 
@@ -45,10 +44,12 @@ const TYPED = new TypedMap<string>();
 /** What the card may say about where each typed command is (`open-in-terminal-lands-on-typed-tab`): cleared on each press, set once its check settles. */
 const CLAIM = new TypedMap<ReturnType<typeof typedClaim>>();
 /** Where each command would run, once a card asked its worker. */
-const HERE = new TypedMap<{ can: boolean; host: string; folder: string | null }>();
+const HERE = new TypedMap<{ can: boolean; host: string; folder: string | null; risks: Risk[]; signIn: boolean; share: boolean; colours: string[][] }>();
 /** What the developer chose about each command's output: a card drawn again, or Run again, still knows. */
 const SHARE = new TypedMap<boolean>();
 const subscribeTyped = (f: () => void) => { typedListeners.add(f); return () => { typedListeners.delete(f); }; };
+/** What one of those maps holds for a command, followed. */
+const useKnown = <V,>(map: ReadonlyMap<string, V>, key: string | null): V | undefined => { const read = () => key === null ? undefined : map.get(key); return useSyncExternalStore(subscribeTyped, read, read); };
 
 // Read off the namespace: a Paseo before 0.21 has no useTerminals, and a named import would fail the whole module there.
 const useTerminals = (sdk as { useTerminals?: (query?: { hosts?: readonly string[] }) => readonly TerminalRef[] }).useTerminals;
@@ -60,7 +61,7 @@ const useWorkspaceLayout = (sdk as { useWorkspaceLayout?: (workspaceId: string) 
 /** Whether this ask's card leads with Run: Done beside it is then the quiet one (`run-on-the-card`). */
 export function useLeadsWithRun(workspaceId: string | null | undefined, command: string | null | undefined): boolean {
   const key = workspaceId && command ? commandKey(workspaceId, command) : null;
-  return useSyncExternalStore(subscribeTyped, () => !!key && !!HERE.get(key)?.can, () => false);
+  return !!useKnown(HERE, key)?.can;
 }
 
 /**
@@ -104,10 +105,12 @@ const takeFocus = (key: string) => {
 };
 /** Stop can appear right under the finger that pressed Run: the second tap of a double tap never stops the command. */
 const DOUBLE_TAP_MS = 600;
+/** A line of the card under the command. */
+const line = (color: string) => ({ color, fontSize: 12, lineHeight: 17 });
 const elapsed = (at: string, now: number) => took(Math.max(0, now - Date.parse(at)));
 function Running({ at, theme }: { at: string; theme: Theme }) {
   const now = useNow(1_000), t = useText();
-  return <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 17, fontWeight: "600" }}>{t("needsYou.command.running", { time: elapsed(at, now) })}</Text>;
+  return <Text style={{ ...line(theme.colors.foregroundMuted), fontWeight: "600" }}>{t("needsYou.command.running", { time: elapsed(at, now) })}</Text>;
 }
 
 export function CommandRow({ command, workspaceId, theme, compact, ran, running }: { command: string; workspaceId: string | null; theme: Theme; compact: boolean; ran?: CommandEnd; running?: CommandRun }) {
@@ -116,9 +119,9 @@ export function CommandRow({ command, workspaceId, theme, compact, ran, running 
   const mounted = usePaseo();
   const [busy, setBusy] = useState(false);
   const key = workspaceId ? commandKey(workspaceId, command) : null;
-  const typed = useSyncExternalStore(subscribeTyped, () => !!key && TYPED.has(key), () => false);
+  const typed = !!useKnown(TYPED, key);
   // The line waits for the landing check, so it never says "in front" before that is known.
-  const claim = useSyncExternalStore(subscribeTyped, () => (key && CLAIM.get(key)) || null, () => null);
+  const claim = useKnown(CLAIM, key);
   const live = useRef<readonly TerminalRef[]>([]);
   const layout = useRef<Layout | null>(null);
   const c = theme.colors;
@@ -134,16 +137,16 @@ export function CommandRow({ command, workspaceId, theme, compact, ran, running 
   // Paseo's phone apps open terminal tabs too (the compact header lists them), so phones keep the button.
   const canOpen = !!workspaceId && typeof useTerminals === "function" && typeof (terminals as Partial<TerminalApi> | undefined)?.create === "function" && canOpenTerminal(focusable, hostId);
   // Run needs the worker's live rows, which only the mounted host's own worker can send here.
-  const here = useSyncExternalStore(subscribeTyped, () => key && HERE.get(key) || null, () => null), [starting, setStarting] = useState(false), [painted, setPainted] = useState<Painted | null>(null);
+  const here = useKnown(HERE, key), [starting, setStarting] = useState(false), [painted, setPainted] = useState<Painted | null>(null);
   const mayRun = canOpen && ownHost && hasTerminalFeed;
   useEffect(() => {
     if (!mayRun) return;
     void runRpc({ workspaceId: workspaceId!, command }).then(r => { HERE.set(key!, r); }, () => undefined);
   }, [mayRun, workspaceId, command]); // eslint-disable-line react-hooks/exhaustive-deps
-  const share = useSyncExternalStore(subscribeTyped, () => SHARE.get(key!) ?? !SECRET_WORD.test(command), () => true);
+  const share = useKnown(SHARE, key) ?? !!here?.share;
   const canRun = mayRun && !!here?.can, stopId = useId(), codeScale = useRoleScale("code"), width = useRef(0), began = useRef(0);
   const lastTerminal = useRef<string | null>(null); if (running) lastTerminal.current = running.terminal;
-  const shownTerminal = running?.terminal ?? (ran && lastTerminal.current && hasPicture(lastTerminal.current, command) ? lastTerminal.current : null);
+  const shownTerminal = running?.terminal ?? (ran && lastTerminal.current && here && !here.signIn && hasPicture(lastTerminal.current) ? lastTerminal.current : null);
   const handle = () => running ? (terminals as { ref(id: string): { write(d: string): number; kill(): Promise<void> } }).ref(running.terminal) : null;
   const run = () => {
     if (!canRun || starting || running) return;
@@ -158,7 +161,7 @@ export function CommandRow({ command, workspaceId, theme, compact, ran, running 
   };
   // Once it ended, the tab it ran in is no longer one the command waits in.
   useEffect(() => { began.current = gestureNow(); if (!running && key && lastTerminal.current && TYPED.get(key) === lastTerminal.current) { TYPED.delete(key); CLAIM.delete(key); } }, [running?.at]); // eslint-disable-line react-hooks/exhaustive-deps
-  const site = running ? siteName(painted?.site ?? null) : null, risks = canRun && !running ? risksOf(command) : [];
+  const site = running ? painted?.site && new URL(painted.site).host : null, risks = canRun && !running ? here!.risks : [];
   const openSite = () => { const go = () => { void openLink(painted!.site!, { workspaceId }).catch(() => undefined); }; if (painted!.code) void copyText(painted!.code).then(() => notice(t("needsYou.command.copied")), () => undefined); go(); };
   const copy = () => { void copyText(command).then(() => notice(t("needsYou.command.copied")), () => notice(t("needsYou.command.copyFailed"))); };
   const open = () => {
@@ -196,18 +199,18 @@ export function CommandRow({ command, workspaceId, theme, compact, ran, running 
         <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 16, fontWeight: "500" }}>{t("needsYou.command.copy")}</Text>
       </Pressable>
     </View>
-    {running && (running.asks ? <Text accessibilityLiveRegion="polite" style={{ color: c.statusWarning, fontSize: 12, lineHeight: 17, fontWeight: "600" }}>{t("needsYou.command.asks")}</Text> : <Running at={running.at} theme={theme} />)}
-    {shownTerminal && hasTerminalFeed && ownHost && <RunTerminal key={shownTerminal} terminal={shownTerminal} command={command} live={!!running} write={d => { handle()?.write(d); }} theme={theme} compact={compact} workspaceId={workspaceId!} leaveTo={stopId} takeFocus={() => takeFocus(key!)} onPicture={setPainted} />}
-    {!!ran && <Text accessibilityLiveRegion="polite" style={{ color: c.statusDanger, fontSize: 12, lineHeight: 17 }}>{ran.code === null ? t("needsYou.command.lost") : t("needsYou.command.failed", { code: ran.code })}{ran.signIn && ` ${t("needsYou.command.signInCame")}`}</Text>}
+    {running && (running.asks ? <Text accessibilityLiveRegion="polite" style={{ ...line(c.statusWarning), fontWeight: "600" }}>{t("needsYou.command.asks")}</Text> : <Running at={running.at} theme={theme} />)}
+    {shownTerminal && hasTerminalFeed && ownHost && <RunTerminal key={shownTerminal} terminal={shownTerminal} palettes={here?.colours} live={!!running} write={d => { handle()?.write(d); }} theme={theme} compact={compact} workspaceId={workspaceId!} leaveTo={stopId} takeFocus={() => takeFocus(key!)} onPicture={setPainted} />}
+    {!!ran && <Text accessibilityLiveRegion="polite" style={line(c.statusDanger)}>{ran.code === null ? t("needsYou.command.lost") : t("needsYou.command.failed", { code: ran.code })}{ran.signIn && ` ${t("needsYou.command.signInCame")}`}</Text>}
     {risks.length > 0 && <Text style={{ color: c.statusDanger, fontSize: 13, lineHeight: 19, fontWeight: "700" }}>{risks.map(r => t(`needsYou.command.risk.${r}`)).join(" ")}</Text>}
-    {canRun && !running && here && <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{here.folder ? t("needsYou.command.where", { host: here.host, folder: shortFolder(here.folder) }) : t("needsYou.command.whereHost", { host: here.host })}</Text>}
-    {canRun && !running && (isSignIn(command) ? <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{t("needsYou.command.signIn")}</Text>
+    {canRun && !running && here && <Text style={line(c.foregroundMuted)}>{here.folder ? t("needsYou.command.where", { host: here.host, folder: here.folder }) : t("needsYou.command.whereHost", { host: here.host })}</Text>}
+    {canRun && !running && here && (here.signIn ? <Text style={line(c.foregroundMuted)}>{t("needsYou.command.signIn")}</Text>
       : <View style={{ flexDirection: "row" }}><Switch theme={theme} compact={compact} label={t("needsYou.command.share")} value={share} onChange={on => SHARE.set(key!, on)} /></View>)}
     {(canOpen || running) && <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: 10, rowGap: 6 }}>
       {canRun && !running && <Button theme={theme} compact={compact} kind={risks.length ? "risk" : "primary"} icon="Play" title={t(ran ? "needsYou.command.runAgain" : "needsYou.command.run")} accessibilityHint={t("needsYou.command.runHint")} loading={starting} disabled={starting} onPress={run} />}
       {site && <Button theme={theme} compact={compact} kind="primary" icon="ExternalLink" title={t(painted!.code ? "needsYou.command.copyAndOpen" : "needsYou.command.openSite", { site })} onPress={openSite} />}
       {running && <Button theme={theme} compact={compact} nativeID={stopId} icon="Square" title={t("needsYou.command.stop")} accessibilityHint={t("needsYou.command.stopHint")} onPress={stop} />}
-      {canOpen && <Button theme={theme} compact={compact} icon="SquareTerminal" title={t(running ? "needsYou.command.showTab" : "needsYou.command.open")} accessibilityHint={running ? undefined : t("needsYou.command.openHint")} loading={busy} disabled={busy} onPress={open} />}
+      {canOpen && <Button theme={theme} compact={compact} icon="SquareTerminal" title={t("needsYou.command.open")} accessibilityHint={running ? undefined : t("needsYou.command.openHint")} loading={busy} disabled={busy} onPress={open} />}
       {typed && claim && !running && <Text accessibilityLiveRegion="polite" style={{ flexShrink: 1, color: c.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{claim === "front" ? t("needsYou.command.typed") : t(claim === "behind" ? "needsYou.command.typedBehind" : "needsYou.command.typedTab", { name: terminalName(command) })}</Text>}
     </View>}
   </View>;

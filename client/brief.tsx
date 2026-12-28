@@ -43,7 +43,7 @@ import { QuestionBody } from "./questions";
 import { NeedsYouBlock, SettledLine } from "./needs-you";
 import { cardHolds, ownNeed } from "../shared/card-items";
 import { shortPrLinks } from "../shared/links";
-import { ADD_WORDS, OTHER, OTHER_LABEL, OWN_ANSWER_HINT, briefAnswerStatus, isDoneOnly, isOpen, isOther, repeatsTitle, TASK_DONE, type Question } from "../shared/questions";
+import { ADD_WORDS, OTHER, OTHER_LABEL, OWN_ANSWER_HINT, briefAnswerStatus, isDoneOnly, isOpen, isOther, repeatsTitle, runsNow, TASK_DONE, type Question } from "../shared/questions";
 import type { ListQuestion, ListWorkspace } from "../shared/list";
 import { useAnswerRead, useDetailGate, useWorkspace } from "./workspace-data";
 import { SubmitScope, focusRing, submitHint, text, useNow } from "./kit";
@@ -666,14 +666,15 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
   if (answering) return <Past bare={bare} b={answering} c={c} now={now} compact={compact} height={height} questions={workspace?.questions} />;
 
   const attention = c.statusWarning;
-  const flaggedAct = b.flagged && ACTS.includes(b.kind);
+  // Amber means that he has to do something: not while its command runs (a-running-command-needs-nobody).
+  const held = b.flagged && ACTS.includes(b.kind), flaggedAct = held && !runsNow(b);
   // In Later the card goes quiet like its Home row: no attention colour, and its label says Later.
   const acts = flaggedAct && !snoozed;
   const tone = !snoozed && (acts || b.kind === "done" || b.kind === "review" || b.kind === "error") ? kindTone(b.kind, c) : c.foregroundMuted;
   const ageText = age(b.at, now);
   // dismissing-anything-in-needs-you-sends-the-agent-nothing: an ask still in Needs you (or in Later) has the small x
   // beside its age. It signs the row off as dismissed: the agent is sent nothing, and a restated ask isn't flagged again.
-  const x = flaggedAct && shown.actionable && agentId && dismissAt !== "host" ? <View style={{ marginVertical: compact ? -8 : -5, marginRight: compact ? -8 : -6 }}>
+  const x = held && shown.actionable && agentId && dismissAt !== "host" ? <View style={{ marginVertical: compact ? -8 : -5, marginRight: compact ? -8 : -6 }}>
     <DismissX theme={theme} compact={compact} label={tr("home.briefCardBody.removeTheAgentSAsk")} disabled={!!sending} onPress={() => dismiss({ agentId }, { onDismissed })} />
   </View> : null;
   const border = acts ? withAlpha(attention, isLight(c) ? 0.5 : 0.45) : c.border;
