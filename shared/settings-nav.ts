@@ -1,6 +1,7 @@
 import { reviewerLabel, type ReviewerConfig, type ReviewerEntry } from "./reviewers";
 import { NEW_OF, NEW_ICON, NEW_WORK } from "./new-name";
 import { SPLIT_FIELDS, type SplitField } from "./split";
+import { pageStorage } from "./page-storage";
 
 /**
  * The settings screen's categories, summaries and saved view state. Pure, so grouping, summaries and persistence are
@@ -70,8 +71,8 @@ export function viewChanged() { viewVersion++; for (const l of viewListeners) l(
 export const subscribeView = (l: () => void) => { viewListeners.add(l); return () => { viewListeners.delete(l); }; };
 export const viewSnapshot = () => viewVersion;
 const local = {
-  get(key: string): string | null { try { const v = (globalThis as { localStorage?: Storage }).localStorage?.getItem(key); if (v != null) return v; } catch { /* memory only */ } return memory.get(key) ?? null; },
-  set(key: string, value: string) { memory.set(key, value); try { (globalThis as { localStorage?: Storage }).localStorage?.setItem(key, value); } catch { /* memory only */ } },
+  get(key: string): string | null { try { const v = pageStorage()?.getItem(key); if (v != null) return v; } catch { /* memory only */ } return memory.get(key) ?? null; },
+  set(key: string, value: string) { memory.set(key, value); try { pageStorage()?.setItem(key, value); } catch { /* memory only */ } },
 };
 export const deviceStorage: KeyValue = {
   get(key) { return backend?.get(key) ?? local.get(key); },
