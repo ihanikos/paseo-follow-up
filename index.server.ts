@@ -2295,6 +2295,7 @@ export default function contribute(host: PluginServerContext) {
     shell: () => process.env.SHELL,
     terminals: () => runTerminals,
     started: (run, at) => commandIs(run, { running: { terminal: run.terminal!, at: new Date(at).toISOString() } }),
+    signInOver: terminal => terminalScreens.signInOver(terminal),
     asks: run => commandIs(run, { running: { terminal: run.terminal!, at: new Date(run.at!).toISOString(), ...(run.asks ? { asks: true } : {}) } }),
     still: (run, startedAt, output) => tellAskers(run, `${startedAt}:still`, stillMessage(run.command, Date.now() - startedAt, output)),
     async lost(run, startedAt) {
@@ -2319,7 +2320,7 @@ export default function contribute(host: PluginServerContext) {
       await tellAskers(run, end.startedAt, failedMessage(run.command, end, output));
     },
   });
-  const terminalScreens = new TerminalScreens(withDaemon, undefined, id => void terminalRuns.signedIn(id).catch(() => undefined));
+  const terminalScreens = new TerminalScreens(withDaemon, undefined, id => void terminalRuns.signedIn(id).catch(() => undefined), (id, address) => terminalRuns.signInOver(id, address));
   // An ask whose run is gone (its files were deleted while Follow-up was off) never says Running for good: Done comes back.
   void ready.then(async () => {
     if (stopped) return; void terminalOutput.sweep().catch(() => undefined); await terminalRuns.restore();
@@ -2349,7 +2350,11 @@ export default function contribute(host: PluginServerContext) {
     return { can: terminalRuns.canRun, host: fleet.record()?.hosts.find(h => h.id === fleet.record()?.here)?.label ?? hostname(), folder: folder && shortFolder(folder), terminal, risks: risksOf(input.command), signIn: isSignIn(input.command), share: !SECRET_WORD.test(input.command), colours: TERMINAL_COLOURS };
   });
   // A sign-in that ends on this computer (a-sign-in-comes-back-to-its-command): a person's paste, never an agent's.
-  handle(rpc.signInAnswerRpc, async ({ terminal, address }) => ({ ok: terminalRuns.hears(terminal) && await terminalScreens.answer(terminal, address) }));
+  handle(rpc.signInAnswerRpc, async ({ terminal, address }) => {
+    const printed = terminalRuns.hears(terminal) ? await terminalScreens.answer(terminal, address) : null;
+    if (printed) await terminalRuns.answered(terminal, printed);
+    return { ok: !!printed };
+  });
   handle(rpc.declareDoneRpc, async ({ agentId, summary }, { paseo }) => {
     await requireReady();
     const result = await engine.declareDone(agentId, summary, await callerWorkspaceId(agentId, paseo, false));

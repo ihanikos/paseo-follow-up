@@ -258,7 +258,7 @@ one-group filter, keyboard walk, Display's filters, search, phones), but its num
   message also carries the last 20 lines. Anything that reads as a key or token is left out (`withoutSecrets`).
 - **A command that asks says so** (`a-command-that-asks-says-so`, invariant 1558). While a Run runs, `AskWatch`
   (`server/terminal-asks.ts`, Linux) looks once a second whether its program waits for the developer; the rule is
-  `asksNow` (`shared/terminal-asks.ts`). `running.asks` then says so on the card and the row. A command that doesn't end is
+  `asksNow` (`shared/terminal-asks.ts`), and `SignInWait` there for a sign-in whose page is still to be opened. `running.asks` then says so on the card and the row. A command that doesn't end is
   told to the agent once (`stillMessage`).
 - **A running command needs nobody** (`a-running-command-needs-nobody`, invariant 1564). While it runs and asks nothing its ask
   is out of Needs you and every count (`runsNow`, `shared/questions.ts`); the row says "Running ..." under Working and the

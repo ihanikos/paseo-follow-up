@@ -6,7 +6,7 @@
      the host is `localhost`, `127.0.0.1` or `[::1]`, over plain http, and a card shows that terminal now. Anything else
      that is pasted is text for the terminal, as before.
    - **One GET.** No redirect is followed, no proxy used, the answer isn't read. While one is asked a second one isn't,
-     and once the command answered, the card stops asking.
+     and once the command answered, the card stops asking and the button to the page goes.
    - **The address is never kept.** It holds the sign-in's code: it isn't typed into the terminal, saved, logged or told
      to an agent. No agent tool can send one.
    Guarded by `tests/a-sign-in-comes-back.test.ts` and `tests/run-on-the-card.test.ts`.
