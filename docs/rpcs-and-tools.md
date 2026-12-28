@@ -114,22 +114,25 @@ leaves out what wasn't there, so its saves still replace: the worker's RPC bridg
   call is refused until it names the new one. An effort belongs to one model, so another model starts without it too,
   unless the call names one. A role nobody picked a provider for runs on one this computer has. A model, an effort or a
   mode without a provider wouldn't be used there, so the call has to name the provider, and the mode too when the saved
-  one holds the agent back. For a role, null resets the model (to the provider's default), the effort or the mode; its
-  other fields take a value.
+  one holds the agent back.
 - **A repository's merge queue and deploy check** (`set_pr_workflow`): merged while the kind of queue is the same.
   A card says, and its press saves, the change with those saved parts in it. A new label that is another of the saved
   ones is refused at the dry run.
-- **One optional part can't be cleared alone**: the model, effort or mode of a New action's agent, a label queue's
-  `check`, `needsYou` and `fast`, and the deploy check's `buildShaEnv`. It takes two calls: null for the whole agent,
-  merge queue or deploy check, then the ones to keep.
+- **Null clears one part** that can be missing: the provider, model, effort or mode of a role or of a New action's agent, a
+  label queue's `check`, `needsYou`, `fast` and `every`, and the deploy check's `buildShaEnv`. The contract is the app's
+  too and refuses most of these nulls, so for a tool's call the bridge takes them out (`CLEARS`, `server/rpc-bridge.ts`),
+  lets the contract check the rest and puts them back; the dry run and the save then both clear the part. Clearing a provider is
+  moving to another one: the rules above hold, and for a role that is the provider it runs on without one of its own.
+  Every other optional field has a value to name, or says what the call does; the test lists each with its reason.
 - **Display** (`set_display`): `home_view`, `issue_triage`, `view_choices` and `notices_seen` merge, again right before the
   save. `home_sort` moves the sidebar's order along only until that is set apart.
 - **What a task waits for** (`set_task_trigger`): a call that names the trigger or the pull requests while the task has the
   other too is refused with what it has now.
 - **The dry run** lists every value that will change, old and new, under `changes` where one call can move fields it
-  doesn't name (a reset, another provider, another model). For a role that is both how it runs on this computer and what
-  is saved for it. A plan link says its
-  `mode` too.
+  doesn't name (a reset, another provider, another model, a part cleared). For a role that is both how it runs on this computer and what
+  is saved for it. A plan link says its `mode` too. `set_pr_workflow` lists all its call changes, by running it on a
+  copy of what is saved. One gap: for a role nobody picked a provider for, a provider that
+  comes or goes between the dry run and the confirm can make the save write another model or mode than was listed.
 
 `tests/a-change-keeps-what-it-does-not-name.test.ts` changes each field of each settings tool through the real worker. A
 new tool or field without a case there fails.

@@ -1,0 +1,1 @@
+- An agent can clear one part of a setting in one step, such as the model of one of New's actions or the status check of a label merge queue. Before, it had to clear all of it and set the rest again.

@@ -13,7 +13,7 @@ import { CARDS_NOTE, cardAsInput, isVideo } from "../shared/cards";
 import { cardMedia } from "./cards";
 import type { Changed } from "../shared/plan-change";
 import type { State } from "../shared/model";
-import { actionChanges, agentSettingChanges, halfAWait, planNamed, workflowFits } from "./saved-parts";
+import { actionChanges, agentSettingChanges, halfAWait, planNamed, workflowChanges } from "./saved-parts";
 import { MAX_IMAGES } from "../shared/images";
 import { QUESTION_REF } from "../shared/outside-run";
 import { z } from "zod";
@@ -143,7 +143,7 @@ export const RPC_TOOLS: readonly RpcTool[] = [
     input: z.strictObject({ projectId: id.optional(), enable_default_tracking: z.boolean().optional(), ...confirm }) },
   // Settings -> Pull requests -> How they ship (workflow, merge method and review fixes, per repository or the default)
   { name: "pr_workflow", rpc: "follow.pr-workflow", kind: "read", input: z.strictObject({ refresh: z.boolean().optional() }) },
-  { name: "set_pr_workflow", rpc: "follow.set-pr-workflow", kind: "planned", before: { rpc: "follow.pr-workflow" }, changes: workflowFits, input: setPrWorkflowInputSchema.extend(confirm) },
+  { name: "set_pr_workflow", rpc: "follow.set-pr-workflow", kind: "planned", before: { rpc: "follow.pr-workflow" }, changes: workflowChanges, input: setPrWorkflowInputSchema.extend(confirm) },
   // PR statistics (docs/pr-stats.md): the page's model, Settings -> Pull requests -> Statistics, and its writes. Turning a repository
   // on shows the estimate first (the dry run's `before`), like the opt-in sheet.
   // The Pull requests page (docs/prs.md#the-pull-requests-page): its sections, a PR's description, its batches and its
