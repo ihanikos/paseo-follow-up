@@ -457,20 +457,29 @@ export function ReviewButton({ ctx, pr, approve, dock = false, open, setOpen, bu
 export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; pr: ReviewTarget; review: ReviewView | undefined; act: ReturnType<typeof useReview>["act"]; start: ReviewEvent; onClose: () => void }) {
   const { theme, compact } = ctx; const c = theme.colors; const tr = useText(); const t = text(c, compact);
   const [event, setEvent] = useState<ReviewEvent>(start);
-  const there = review?.summary ?? "", [summary, setSummary] = useState(there), seen = useRef([there]);
+  const there = review?.summary ?? "", at = `pr-review:${pr.key}:summary`;
+  /** Words the worker doesn't have yet, and those they were typed over: kept until they are saved, also when nobody answers or the app closes. */
+  const [mine, setMine] = useKept<{ words: string; seen: string[] } | null>(at, null), summary = mine?.words ?? there, setSummary = (words: string) => setMine({ words, seen: mine?.seen ?? [there] });
   // Written elsewhere since: both are kept, one under the other.
-  useEffect(() => { if (!there || seen.current.includes(there)) return; seen.current = [...seen.current, there]; setSummary(x => there.includes(x.trim()) ? there : `${there}\n\n${x}`); }, [there]);
-  const said = () => { seen.current = [...seen.current, summary]; return { summary, seen: seen.current }; };
+  useEffect(() => {
+    if (!mine || !there) return;
+    const had = mine.seen.includes(there); if (had ? there === mine.words : there.includes(mine.words.trim())) setMine(null); else if (!had) setMine({ words: `${there}\n\n${mine.words}`, seen: [...mine.seen, there] });
+  }, [there]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Saves or sends them; only the words that went are cleared. */
+  const say = async (a: Pick<ReviewAct, "op" | "event">) => {
+    const seen = [...mine?.seen ?? [there], summary]; if (mine) setMine({ words: summary, seen });
+    const out = await act({ ...a, summary, seen }); if (!out.unseen && readKept(at, mine)?.words === summary) setMine(null); return out;
+  };
   const [busy, setBusy] = useState(false); const [discarding, setDiscarding] = useState(false);
   const comments = review?.comments ?? []; const onGithub = review?.onGithub ?? 0;
   const why = (e: ReviewEvent) => reviewRefusal({ key: pr.key, event: e, mine: pr.mine, open: pr.open, pinned: "", head: "", comments: comments.length, onGithub, summary });
-  const saveSummary = () => { if (summary !== there) void act({ op: "summary", ...said() }).catch(() => undefined); };
+  const saveSummary = () => { if (mine) void say({ op: "summary" }).catch(e => pushToast("error", tr("prs.lines.failed", { error: errorText(e) }))); };
   const submit = async () => {
     if (busy || why(event)) return;
     if (unadded(pr.key, comments, tr)) { saveSummary(); onClose(); return; }
     setBusy(true);
     try {
-      const out = await act({ op: "submit", event, ...said() });
+      const out = await say({ op: "submit", event });
       onClose();
       const open = [{ label: `Open on ${changeNoun([pr.repo]).site}`, onPress: () => ctx.openLink(out.sent?.url ?? pr.url) }];
       // GitLab: the comments went but the approval didn't (a push since): say both, never "Approved" (invariant 410).
@@ -510,7 +519,7 @@ export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; 
       <View style={{ flex: 1 }} />
       {(comments.length > 0 || !!review?.summary) && (discarding
         ? <><Button theme={theme} compact={compact} kind="ghost" title="Keep" onPress={() => setDiscarding(false)} />
-          <Button theme={theme} compact={compact} kind="danger" title={`Discard ${comments.length} ${comments.length === 1 ? "comment" : "comments"}`} onPress={() => { void act({ op: "discard" }).then(onClose, e => pushToast("error", errorText(e))); }} /></>
+          <Button theme={theme} compact={compact} kind="danger" title={`Discard ${comments.length} ${comments.length === 1 ? "comment" : "comments"}`} onPress={() => { void act({ op: "discard" }).then(() => { setMine(null); onClose(); }, e => pushToast("error", errorText(e))); }} /></>
         : <Button theme={theme} compact={compact} kind="ghost" title="Discard review" onPress={() => setDiscarding(true)} />)}
     </View>
   </SubmitScope>;

@@ -12,7 +12,7 @@ import { PrReviews } from "../server/pr-review";
 import { DEVELOPER } from "../shared/actor";
 import type { ReviewAct } from "../shared/pr-review";
 
-const { ReviewBox, useReview } = await import("../client/pr-review"), { toastsNow } = await import("../client/toast-store");
+const { ReviewBox, useReview } = await import("../client/pr-review"), { toastsNow } = await import("../client/toast-store"), { forgetKept } = await import("../client/kept");
 const THEIRS = "The queue is never emptied.", MINE = "And the cap is too low.", BOTH = `${THEIRS}\n\n${MINE}`, NO = /written in this review since you looked/;
 
 async function worker(t: TestContext) {
@@ -41,16 +41,31 @@ test("in the session: words typed and saved in a window that hasn't seen them go
   const { m, s } = await openReal(t); await s.pass(2000); m.sum[A] = THEIRS; await s.press("Comment"); await s.type(MINE); await s.pass(5000); assert.equal(m.sum[A], BOTH); assert.equal(s.field(), BOTH);
   await s.type(`${BOTH} Per key.`); await s.pass(5000); assert.equal(m.sum[A], `${BOTH} Per key.`);
 });
+/** The review box on the PR's own page, over a worker that answers as `reply` says. */
+async function prPage(t: TestContext, w: Awaited<ReturnType<typeof worker>>, reply: (a: ReviewAct) => unknown = a => w.r.act(a, DEVELOPER)) {
+  const s = { key: KEY, repo: "acme/app", headSha: HEAD }; host.rpc.reply = (name, a) => name === "follow.pr-review" ? w.r.view(KEY) : reply(a);
+  const Page = () => { const r = useReview(s as never); return r.review ? createElement(ReviewBox, { ctx: { theme, compact: false, now: 0, openLink() {} }, pr: { ...s, number: 4417, url: "", open: true, mine: false }, review: r.review, act: r.act, start: "approve", onClose() {} }) : null; };
+  let r!: Rendered, open = true; await drawn(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(Page, null)), { createNodeMock: () => null }); });
+  const close = async () => { if (open) { open = false; await drawn(() => r.unmount()); } }; t.after(close);
+  const until = async (what: string, yes: () => unknown) => { for (let i = 0; i < 700; i++) { if (await yes()) return; await drawn(async () => { await new Promise(done => setImmediate(done)); }); } assert.fail(what); };
+  const said = (n: TestNode): string => n.children.map(x => typeof x === "string" ? x : said(x)).join(""), button = () => r.root.findAll(n => n.type === "Pressable" && /^Submit/.test(said(n)))[0], field = () => r.root.findAll(n => n.type === "TextInput")[0]!;
+  await until("its box", button);
+  return { close, until, button, words: () => field().props.value as string, type: (v: string) => drawn(async () => { field().props.onChangeText(v); }), blur: () => drawn(async () => { field().props.onBlur(); }), press: () => drawn(async () => { button()!.props.onPress({ stopPropagation() {} }); }) };
+}
+test("on the PR's own page a save that fails is said, and the words are in the box again when the page is opened again", async t => {
+  forgetKept(); const w = await worker(t); let away = true; const net = (a: ReviewAct) => { if (away) throw new Error("The connection was lost."); return w.r.act(a, DEVELOPER); };
+  let p = await prPage(t, w, net); await p.type(MINE); await p.blur(); await p.until("said", () => toastsNow().some(x => /Not saved: The connection was lost/.test(x.message))); await p.close(); assert.equal(await w.words(), "");
+  // Saved elsewhere meanwhile: both are there, once each.
+  await w.act({ op: "summary", summary: THEIRS }); away = false; p = await prPage(t, w, net); await p.until("both", () => p.words() === BOTH); await p.blur(); await p.until("saved", async () => await w.words() === BOTH); await p.close();
+  p = await prPage(t, w, net); assert.equal(p.words(), BOTH); await p.press(); await p.until("sent", () => w.g.sent.length); assert.equal(w.g.sent[0]!.body, BOTH); await p.close(); p = await prPage(t, w, net); assert.equal(p.words(), "", "nothing is left of them");
+});
+test("on the PR's own page the app is killed before the field is left: the words are there again", async t => {
+  forgetKept(); const w = await worker(t); let p = await prPage(t, w); await p.type(MINE); await p.close(); p = await prPage(t, w); assert.equal(p.words(), MINE);
+});
 test("on the PR's own page: Submit doesn't go past them, and the box has all the words for the next one", async t => {
   for (const mine of ["", MINE]) {
-    const w = await worker(t), s = { key: KEY, repo: "acme/app", headSha: HEAD }; host.rpc.reply = (name, a) => name === "follow.pr-review" ? w.r.view(KEY) : w.r.act(a, DEVELOPER);
-    const Page = () => { const r = useReview(s as never); return r.review ? createElement(ReviewBox, { ctx: { theme, compact: false, now: 0, openLink() {} }, pr: { ...s, number: 4417, url: "", open: true, mine: false }, review: r.review, act: r.act, start: "approve", onClose() {} }) : null; };
-    let r!: Rendered; await drawn(async () => { r = create(createElement(QueryClientProvider, { client: testQueryClient() }, createElement(Page, null)), { createNodeMock: () => null }); }); t.after(() => drawn(() => r.unmount()));
-    const until = async (what: string, yes: () => unknown) => { for (let i = 0; i < 500; i++) { if (yes()) return; await drawn(async () => { await new Promise(done => setImmediate(done)); }); } assert.fail(what); };
-    const said = (n: TestNode): string => n.children.map(x => typeof x === "string" ? x : said(x)).join(""), button = () => r.root.findAll(n => n.type === "Pressable" && /^Submit/.test(said(n)))[0], field = () => r.root.findAll(n => n.type === "TextInput")[0]!;
-    await until("its box", button); await w.act({ op: "summary", summary: THEIRS }); if (mine) await drawn(async () => { field().props.onChangeText(mine); });
-    const press = () => drawn(async () => { button()!.props.onPress({ stopPropagation() {} }); });
-    await press(); const want = mine ? BOTH : THEIRS; await until("all the words", () => field().props.value === want); assert.equal(w.g.sent.length, 0); assert.ok(toastsNow().some(x => NO.test(x.message)));
-    await until("not busy", () => !button()?.props.disabled); await press(); await until("sent", () => w.g.sent.length); assert.equal(w.g.sent[0]!.body, want);
+    forgetKept(); const w = await worker(t), p = await prPage(t, w); await w.act({ op: "summary", summary: THEIRS }); if (mine) await p.type(mine);
+    await p.press(); const want = mine ? BOTH : THEIRS; await p.until("all the words", () => p.words() === want); assert.equal(w.g.sent.length, 0); assert.ok(toastsNow().some(x => NO.test(x.message)));
+    await p.until("not busy", () => !p.button()?.props.disabled); await p.press(); await p.until("sent", () => w.g.sent.length); assert.equal(w.g.sent[0]!.body, want); await p.close();
   }
 });
