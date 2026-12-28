@@ -66,6 +66,8 @@ const HANGS = /\b(?:if|when|once|unless|until|till|before|after|while|but|only|e
 /** A question that asks for a time, and one that takes something back or into their own hands. */
 /** One that names something else or asks what, when, how many or where leaves an earlier order as it is. */
 const ASKS_FACT = /\u0001|^(?:(?:and|so|ok|okay) )*(?:what|when|how (?:long|many|much)|which|where)\b/;
+/** "Is #12 broken?" and "why #12?" doubt the order about #12; "when is #12 done?" doesn't. */
+const ASKS_WH = /^(?:(?:and|so|ok|okay) )*(?:what|when|how|which|where)\b/;
 /** The Assistant asked for words: the answer is a text, whatever it says. */
 const ASKS_TEXT = /^(?:\S+ ){0,3}?(?:what|how|which words)\b.*\b(?:say|tell|write|reply|answer|respond|call|name|title|message|text)\b/;
 const ASKS_WHEN = /^(?:when|how long) (?:is|are|was|were|will|does|do|did|can)\b/, DOUBTS = /^(?:or|actually|hmm+|sorry|oops)\b|\b(?:let me|i'?ll|i will|i can|myself|a (?:minute|min|sec|second|moment))\b/;
@@ -210,7 +212,7 @@ function read(said: Said, known: Known, talk: Talk): Event[] {
       if (told) { if (one.kind === "no") no(false, one.refs); else unclear(); }
       else if (s === QUOTE) { no(true); talk.unclear = true; }
       else if (one.kind === "no" && !(asks && ASKS_WHEN.test(s))) { no(false, one.refs); onlyYes = false; talk.unclear = true; if (one.hangs) mixed = MORE; }
-      else if (asks || (one.kind === "unclear" && end.includes("?"))) { if (DOUBTS.test(s) || !ASKS_FACT.test(s)) no(true); onlyYes = false; talk.unclear = true; mixed = MORE; }
+      else if (asks || (one.kind === "unclear" && end.includes("?"))) { if (DOUBTS.test(s) || !ASKS_FACT.test(s)) no(true); else if (named.length && !ASKS_WH.test(s)) no(true, named); onlyYes = false; talk.unclear = true; mixed = MORE; }
       else if (one.kind !== "read") { unclear(); mixed = MORE; }
       else {
         if (one.orders.length) onlyYes = false;

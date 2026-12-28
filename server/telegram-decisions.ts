@@ -6,6 +6,7 @@ import { OTHER, cameBack, questionText, replacedBy, underTitle } from "../shared
 import { clipText } from "../shared/clip-text";
 import { linkify, type TextRun } from "../shared/links";
 import { askPrs } from "../shared/presentation";
+import { NotWhole, wholeInChat } from "./card-acts";
 import { CardChanged, startButton, startLines, startUnder, startsOf, type Shown } from "./held-plans";
 import { botText } from "./telegram-text";
 import type { OutPicture } from "./telegram-pictures";
@@ -59,6 +60,8 @@ export type DecisionText = {
   decisionFailed: string;
   /** A press or a letter on a message whose card starts something else by now: nothing started, and the card was sent again, or couldn't be. */
   decisionStale: string;
+  /** The message an option sends is longer than the line shows. */
+  decisionNotWhole: string;
   decisionStaleUnsent: string;
   /** The same on a message in another chat or thread than the one the card went to. */
   decisionStaleElsewhere: string;
@@ -81,7 +84,7 @@ type Open<C> = {
   /** The message as first sent (before the filter), so the settled one is the same words with its ending changed. */
   text: string;
   /** `start`: the button's short words on an option that starts work. `starts`: which starts the message showed there. */
-  options: { letter: string; label: string; start?: string; starts?: string }[];
+  options: { letter: string; label: string; start?: string; starts?: string; /** Everything a press there does stands in the message (a-press-runs-any-plan). */ whole?: true }[];
   at: number;
   settled: number | null;
   /** The question that took this one's place, once it closed that way. */
@@ -442,8 +445,9 @@ export class TelegramDecisions<C extends number | string = number> {
         if (x.unsaid && await this.redraw(s, x)) { await this.save(s); return null; } // the line under the message says it now
         return x.stale ? this.stale(x) : x.closed ? this.text.decisionClosed : this.text.decisionAlready;
       }
-      try { await this.o.answer(x.workspaceId, x.questionId, letter, words, option && { starts: option.starts, label: option.label }); } catch (error) {
+      try { await this.o.answer(x.workspaceId, x.questionId, letter, words, option && { starts: option.starts, label: option.label, whole: !!option.whole }); } catch (error) {
         if (error instanceof CardChanged) return this.sendAnew(s, x, error.question);
+        if (error instanceof NotWhole) return this.text.decisionNotWhole;
         // Answered or closed in Paseo a moment ago: the store's change updates the message.
         this.o.log?.(`${this.line}: a decision's answer wasn't taken: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
         const because = String((error as Error)?.message ?? error);
@@ -521,7 +525,7 @@ const why = (error: unknown) => String((error as Error)?.message ?? error).slice
 /** A decision's button handle: from the message's key, so one sent just before a crash is known again. */
 const handle = (key: string, workspaceId: string, questionId: string) => createHash("sha256").update(JSON.stringify([key, workspaceId, questionId])).digest("hex").slice(0, 12);
 /** An answer in a few words, for the Assistant. */
-const optionsOf = (q: DecisionQuestion) => q.options.map(o => { const start = startButton(q, o.letter); return { letter: o.letter, label: o.label, ...(start ? { start, starts: startsOf(q as Startable, o.letter) } : {}) }; });
+const optionsOf = (q: DecisionQuestion) => q.options.map(o => { const start = startButton(q, o.letter); const starts = startsOf(q as Startable, o.letter); return { letter: o.letter, label: o.label, ...(start ? { start } : {}), ...(starts ? { starts } : {}), ...(starts && wholeInChat(q as Startable, o.letter) ? { whole: true as const } : {}) }; });
 type Startable = Parameters<typeof startsOf>[0];
 /** Whether a message shows exactly what each option starts now. */
 const shows = <C>(x: Open<C>, q: DecisionQuestion) => q.options.every(o => (x.options.find(y => y.letter === o.letter)?.starts ?? "") === startsOf(q as Startable, o.letter));

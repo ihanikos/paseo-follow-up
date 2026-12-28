@@ -47,7 +47,7 @@ async function halfStarted(f: F) {
   f.typed("start ACME-12 in a new workspace"); await f.confirm(a.askPlanId!); await g.begun(1);
   return { id, back: async () => { g.fail(0); await until(async () => (await f.states(id)).every(s => s === "held")); f.world.creating = null; } };
 }
-const STALE = /has changed since, so nothing started\. It was sent again as it is now\./;
+const STALE = /has changed since, so nothing was done\. It was sent again as it is now\./;
 
 for (const [channel, text] of LINES) {
   test(`${channel}: under the Assistant's words, a start that came back since isn't started by the old message`, async t => {
@@ -59,7 +59,7 @@ for (const [channel, text] of LINES) {
     assert.deepEqual([f.made.length, (await f.question(id)).answer], [0, null], "nothing started, and the card is still open");
     assert.equal(l.sent.length, 2, "sent again");
     assert.match(l.sent[1]!.words, /Start 2 workspaces in acme\/app: ACME-12, ACME-14/);
-    assert.match(l.edits.at(-1)!.words, /ACME-14 is left[\s\S]*This card has changed since, so nothing starts from here\. It was sent again as it is now\.$/);
+    assert.match(l.edits.at(-1)!.words, /ACME-14 is left[\s\S]*This card has changed since, so nothing is done from here\. It was sent again as it is now\.$/);
     assert.match(await l.press(0) ?? "", STALE, "the old one again: the same words");
     assert.equal(l.sent.length, 2, "and once is enough");
     await l.press(1); await f.settle();
@@ -112,7 +112,7 @@ for (const [channel, text] of LINES) {
     const f = await heldFixture(t), l = lineOf(f, channel, text), { id, back } = await halfStarted(f);
     await l.forward(await f.question(id)); await back();
     l.state.down = true;
-    assert.match(await l.press(0) ?? "", /nothing started\. It couldn't be sent again: open it in Paseo\./);
+    assert.match(await l.press(0) ?? "", /nothing was done\. It couldn't be sent again: open it in Paseo\./);
     assert.deepEqual([l.edits.length, l.sent.length], [0, 1]);
     l.state.down = false;
     assert.match(await l.press(0) ?? "", STALE);
@@ -167,12 +167,12 @@ for (const [channel, text] of LINES) test(`${channel}: the card in two places: o
   await back();
   assert.match(await l.press(0) ?? "", STALE);
   const other = () => l.line.press(places[1]!.chatId, l.sent[1]!.buttons[0]!.data);
-  for (let n = 0; n < 2; n++) assert.equal(await other(), "That card has changed since, so nothing started. Open it in Paseo.");
+  for (let n = 0; n < 2; n++) assert.equal(await other(), "That card has changed since, so nothing was done. Open it in Paseo.");
   await f.settle();
   assert.deepEqual([l.sent.length, f.made.length], [3, 0]); if (channel === "slack") assert.equal(l.sent[2]!.to, "r1");
   const ends = (id: string) => l.edits.findLast(e => e.id === id)!.words.split("\n").at(-1);
-  assert.equal(ends("m1"), "This card has changed since, so nothing starts from here. It was sent again as it is now.");
-  assert.equal(ends("m2"), "This card has changed since, so nothing starts from here. It is in Paseo as it is now.");
+  assert.equal(ends("m1"), "This card has changed since, so nothing is done from here. It was sent again as it is now.");
+  assert.equal(ends("m2"), "This card has changed since, so nothing is done from here. It is in Paseo as it is now.");
 });
 
 test("the app: a press refused because the card changed offers Open, never the same press again", async t => {
@@ -200,8 +200,8 @@ test("the app: a press sends what the card showed, and starts nothing when the c
   const drawn = await shows(); assert.ok(drawn); await back();
   const now = await shows(); assert.equal(now!.split(",").length, 2);
   for (const shown of [{ starts: drawn }, {}]) {
-    await assert.rejects(f.press(id, "A", undefined, undefined, [], shown), /changed since you saw it, so nothing started\. Look at what it starts now/);
-    await assert.rejects(f.press(id, "A", "use the small fixture", undefined, [], shown), /nothing started/, "with a note it would approve them");
+    await assert.rejects(f.press(id, "A", undefined, undefined, [], shown), /changed since you saw it, so nothing was done\. Look at what it does now/);
+    await assert.rejects(f.press(id, "A", "use the small fixture", undefined, [], shown), /nothing was done/, "with a note it would approve them");
   }
   assert.equal((await f.question(id)).answer, null); await f.settle(); assert.equal(f.made.length, 0);
   assert.equal((await f.press(id, "A", undefined, undefined, [], { starts: now })).question.answer?.choice, "A"); await f.settle();

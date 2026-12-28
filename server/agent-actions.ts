@@ -306,7 +306,7 @@ export const TOOL_INPUT = {
   merge: z.strictObject({ pr: prKey.optional(), scope: z.enum(["target", "downstack"]).optional(), ...confirm }),
   enable_merge_when_ready: z.strictObject({ pr: prKey.optional(), scope: z.enum(["target", "downstack"]).optional(), ...confirm }),
   disable_merge_when_ready: z.strictObject({ pr: prKey.optional(), scope: z.enum(["target", "downstack"]).optional(), ...confirm }),
-  send_repairs: z.strictObject({ workspace: id, batchId: id.optional() }),
+  send_repairs: z.strictObject({ workspace: id, batchId: id.optional(), dry_run: z.boolean().optional() }),
   set_auto_send: z.strictObject({ workspace: id, value: z.boolean(), task: z.string().max(400).optional() }),
   clear_hold: z.strictObject({ workspace: id }),
   add_repair: z.strictObject({ workspace: id, prKey, check: z.string().trim().min(1).max(200) }),
@@ -366,7 +366,7 @@ export function prRow(w: Workspace, p: Pr) {
   };
 }
 
-type Plan = { id: string; tool: AgentTool; caller: string; expiresAt: number; run: () => Promise<unknown> };
+type Plan = { id: string; tool: AgentTool; caller: string; expiresAt: number; run: () => Promise<unknown>; /** The dry run's own arguments, for a card. */ args?: Record<string, unknown>; /** On a card: the developer's press runs it. */ carded?: true };
 
 const PLAN_TTL_MS = 5 * 60_000;
 export class AgentActions {
@@ -380,7 +380,22 @@ export class AgentActions {
    * through `boundReply`: a stored workspace inside it comes as workspace_status's summary (invariant 63, TOOL_BUDGET).
    */
   async run(caller: string, tool: AgentTool, raw: unknown): Promise<unknown> {
-    return boundReply(await this.dispatch(caller, tool, raw));
+    const args = structuredClone(raw) as Record<string, unknown> | undefined, out = await this.dispatch(caller, tool, raw), plan = this.plans.get((out as { planId?: string } | null)?.planId ?? "");
+    if (plan) plan.args = args ?? {};
+    return boundReply(out);
+  }
+  /** a-press-runs-any-plan: what a dry run would do, for the card that offers it. From then on only a press runs it. */
+  toCard(caller: string, planId: string): { tool: AgentTool; args: Record<string, unknown> } | null {
+    const plan = this.plans.get(planId);
+    if (!plan || plan.caller !== caller || !plan.args || plan.expiresAt <= this.now()) return null;
+    plan.carded = true;
+    return { tool: plan.tool, args: plan.args };
+  }
+  /** The same dry run, whole, and how to run exactly it: for a press (server/card-runner.ts), on an instance of its own. */
+  async dry(caller: string, tool: AgentTool, args: Record<string, unknown>): Promise<{ reply: Record<string, any>; run: () => Promise<unknown> }> {
+    const reply = await this.dispatch(caller, tool, structuredClone(args)) as Record<string, any>, plan = this.plans.get(reply?.planId ?? "");
+    this.plans.delete(reply?.planId ?? "");
+    return { reply, run: async () => { if (!plan) throw new Error("There is nothing to run."); return plan.run(); } };
   }
 
   private async dispatch(caller: string, tool: AgentTool, raw: unknown): Promise<unknown> {
@@ -420,7 +435,7 @@ export class AgentActions {
       case "disable_merge_when_ready": return this.planPr(caller, tool, "disable_mwr", args);
       case "read": case "sign_off": case "snooze": case "set_finish_flags": return this.planInbox(caller, tool, args);
       case "set_priorities": return this.planPriorities(caller, args as { priorities?: z.infer<typeof priorityInputSchema>[]; replace?: boolean });
-      case "send_repairs": return this.sendRepairs(caller, args as { workspace: string; batchId?: string });
+      case "send_repairs": return this.sendRepairs(caller, args as { workspace: string; batchId?: string; dry_run?: boolean });
       case "set_auto_send": return this.control(caller, tool, args.task ? { workspaceId: args.workspace, taskAuto: { key: args.task, auto: args.value } } : { workspaceId: args.workspace, enable_auto_sends: args.value });
       case "clear_hold": return this.control(caller, tool, { workspaceId: args.workspace, clearHold: true });
       case "ai_rename": return this.planRename(caller, args as { workspaceId?: string; title?: string; undo?: boolean });
@@ -458,6 +473,7 @@ export class AgentActions {
     const plan = this.plans.get(planId);
     if (!plan || plan.expiresAt <= this.now()) throw new Error("This plan expired or was already used. Run the dry run again.");
     if (plan.tool !== tool || plan.caller !== caller) throw new Error("This plan belongs to a different tool or agent. Run the dry run again.");
+    if (plan.carded) throw new Error("This plan is on a card: the developer's press there runs it. If they said yes in chat instead, run the dry run again and confirm that one.");
     this.plans.delete(planId);
     if (!RPC_TOOLS.find(t => t.name === tool)?.again) return plan.run();
     try { return await plan.run(); } catch (error) {
@@ -775,14 +791,20 @@ export class AgentActions {
       next: planId ? `Run only if the developer asked for it: call ${tool} with confirm=true and planId=${planId} within a minute.` : "Blocked. Resolve the blockers first." };
   }
 
-  private async sendRepairs(caller: string, args: { workspace: string; batchId?: string }) {
+  private async sendRepairs(caller: string, args: { workspace: string; batchId?: string; dry_run?: boolean }) {
     const w = findWorkspace(await this.d.store.snapshot(), args.workspace);
     const batchId = args.batchId ?? w.batches.find(b => b.state === "pending" && !recoveryBatch(b))?.id;
     if (!batchId) throw new Error("No repairs are waiting to send in this workspace.");
-    const after = await this.d.engine.sendPending(w.id, batchId);
-    await this.note(caller, w.mainAgentId, "send_repairs");
-    const b = after.batches.find(b => b.id === batchId);
-    return { workspaceId: w.id, batch: b ? { id: b.id, state: b.state, tasks: b.tasks.length, result: b.result } : null };
+    const send = async () => {
+      const after = await this.d.engine.sendPending(w.id, batchId);
+      await this.note(caller, w.mainAgentId, "send_repairs");
+      const b = after.batches.find(b => b.id === batchId);
+      return { workspaceId: w.id, batch: b ? { id: b.id, state: b.state, tasks: b.tasks.length, result: b.result } : null };
+    };
+    if (!args.dry_run) return send();
+    const batch = w.batches.find(b => b.id === batchId);
+    if (batch?.state !== "pending") throw new Error("Those repairs aren't waiting to be sent any more.");
+    return { dryRun: true, planId: this.plan(caller, "send_repairs", send), workspaceId: w.id, workspace: w.title, batchId, tasks: batch.tasks.map(t => ({ key: t.key, title: t.title, head: w.prs.find(p => p.key === t.target)?.snapshot?.head ?? null })), next: "Nothing was sent." };
   }
 
   private async control(caller: string, tool: AgentTool, input: Parameters<typeof controlWorkspace>[1]) {

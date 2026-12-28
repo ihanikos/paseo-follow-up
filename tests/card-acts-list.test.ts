@@ -1,0 +1,99 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import type { z } from "zod";
+import { AGENT_TOOLS, AgentActions, READ_ONLY_TOOLS, TOOL_INPUT, type AgentActionDeps, type AgentTool } from "../server/agent-actions";
+import { BATCH_ON_A_CARD, OFF_CARD, ON_A_CARD, SETTING_FIELDS, actOption, refusedField, type CardTool, type CardWorld, type Said } from "../server/card-acts";
+import { DISPLAY_KEYS } from "../shared/display";
+import { BATCH_VERB, HELD, HELD_ELSEWHERE } from "../server/held-acts";
+import type { BatchKind } from "../shared/pr-inbox";
+
+// a-press-runs-any-plan: every tool is sorted, every field of a settings tool too, and the words say what would be done. Invented data only.
+
+test("a new tool is put on the list once: on a card, or why not", () => {
+  const on = Object.keys(ON_A_CARD), all = [...on, ...Object.keys(OFF_CARD), ...READ_ONLY_TOOLS], known = [...AGENT_TOOLS, "send_to_agent"];
+  assert.deepEqual(known.filter(t => !all.includes(t)), [], "put it in ON_A_CARD with the worker's words for it, or in OFF_CARD with why (server/card-acts.ts)");
+  assert.deepEqual(all.filter((t, i) => all.indexOf(t) !== i), [], "on the list once");
+  assert.deepEqual(all.filter(t => !known.includes(t)), [], "a tool that is gone");
+});
+
+test("nothing that merges, posts, closes or archives goes on a card", () => {
+  for (const t of [...Object.keys(HELD), ...HELD_ELSEWHERE]) if (t !== "pr_batch") assert.ok(!(t in ON_A_CARD), t);
+  for (const a of Object.keys(BATCH_ON_A_CARD)) assert.equal(BATCH_VERB[a as BatchKind], null, a);
+  assert.match(String(ON_A_CARD.pr_batch!.say({ before: { runs: [{ key: "acme/app#12", head: "a" }] } }, { action: "merge" }, world())), /isn't something a card's option can do/);
+});
+
+test("a new field of a settings tool is sorted: a card can change it, or only a person", () => {
+  const fieldsOf = (tool: AgentTool) => tool === "set_display" ? [...DISPLAY_KEYS] : Object.keys(((TOOL_INPUT[tool] as unknown as { shape: Record<string, z.ZodType> }).shape)).filter(k => !["planId", "confirm"].includes(k));
+  for (const [tool, sorted] of Object.entries(SETTING_FIELDS)) {
+    const all = [...sorted.card, ...sorted.never];
+    assert.deepEqual(all.slice().sort(), fieldsOf(tool as AgentTool).sort(), `${tool}: put the field in card, or in never when only a person sets it: a secret's file, or whom a chat line answers (server/card-acts.ts)`);
+    assert.deepEqual(all.filter((f, i) => all.indexOf(f) !== i), []);
+    assert.equal(refusedField(tool as AgentTool, { [sorted.card[0]!]: 1 }), null);
+    assert.match(refusedField(tool as AgentTool, { [sorted.card[0]!]: 1, brand_new: 1 })!, /brand_new can't be changed from a card/);
+  }
+  assert.match(refusedField("set_compass", { inputs: { endpoint: {} } })!, /in Follow-up's Settings/);
+});
+
+const NOW = Date.parse("2026-11-23T09:00:00.000Z");
+const world = (more: Partial<CardWorld> = {}): CardWorld => ({ state: { version: 1, workspaces: [] } as never, rows: [], now: NOW, timeZone: "Europe/Lisbon", ...more });
+const say = (tool: CardTool, reply: object, args: object = {}, w = world()) => ON_A_CARD[tool]!.say(reply, args, w) as Said;
+const said = (tool: CardTool, reply: object, args: object = {}, w = world()) => { const s = say(tool, reply, args, w); assert.equal(typeof s, "object", String(s)); const o = actOption([{ ...s, detail: s.detail ?? "" }]); assert.equal(typeof o, "object", String(o)); return o as { label: string; consequence?: string }; };
+
+test("pull requests: whom, on which, and on which commit", () => {
+  const rows = [{ pr: "acme/app#12", reviewers: ["dana"], blockers: [] }, { pr: "acme/app#13", reviewers: ["lee", "sam", "dana"], blockers: [] }, { pr: "acme/app#14", reviewers: [], blockers: ["Reviewers already assigned."] }];
+  assert.deepEqual(said("add_reviewers", { rows }), { label: "Ask 3 reviewers on 2 PRs", consequence: "dana: acme/app#12. lee, sam and dana: acme/app#13." });
+  assert.deepEqual(said("add_reviewers", { rows: rows.slice(0, 1) }), { label: "Ask dana to review acme/app#12" });
+  const w = (head: string) => world({ state: { version: 1, workspaces: [{ id: "w1", prs: [{ key: "acme/app#12", snapshot: { head } }] }] } as never }), failed = { rows: [{ pr: "acme/app#12", failed: ["lint", "test"], blockers: [] }] };
+  assert.deepEqual(said("rerun_checks", failed, {}, w("a1")), { label: "Rerun the failed checks on acme/app#12", consequence: "acme/app#12: lint, test." });
+  assert.notEqual(say("rerun_checks", failed, {}, w("a1")).items[0]!.exact, say("rerun_checks", failed, {}, w("b2")).items[0]!.exact, "a new commit is another plan");
+  const repairs = (head: string) => ({ workspace: "Refunds", batchId: "b1", tasks: [{ key: "checks:12", title: "Fix the failing lint on #12", head }] });
+  assert.deepEqual(said("send_repairs", repairs("a1")), { label: 'Send 1 thing to fix to "Refunds"', consequence: "Fix the failing lint on #12." });
+  assert.notEqual(say("send_repairs", repairs("a1")).items[0]!.exact, say("send_repairs", repairs("b2")).items[0]!.exact);
+  assert.equal(said("pr_batch", { before: { runs: [{ key: "acme/app#12", head: "a", reviewers: ["dana"] }] } }, { action: "add_reviewers", keys: ["acme/app#12"] }).label, "Ask dana to review acme/app#12");
+});
+
+test("the list: what, until when, and only what the card saw", () => {
+  const rows = (seq: number) => [{ agentId: "a-1", seq, needs: { reasons: [] }, snooze: null }] as never, reply = { rows: [{ agentId: "a-1", title: "Agent", workspace: "Menu", headline: "Finished", blockers: [] }] };
+  assert.deepEqual(said("read", reply, { agentIds: ["a-1"] }, world({ rows: rows(3) })), { label: 'Mark "Menu" as read', consequence: "Finished." });
+  assert.notEqual(say("read", reply, {}, world({ rows: rows(3) })).items[0]!.exact, say("read", reply, {}, world({ rows: rows(4) })).items[0]!.exact, "something new came since");
+  const later = (until: string, now = NOW) => say("snooze", reply, { until }, world({ rows: rows(3), now }));
+  assert.equal(later("1h").label, 'Put "Menu" off for 1 hour');
+  assert.equal(later("next-event").label, 'Put "Menu" off until something new happens');
+  assert.match(later("tomorrow").label, /^Put "Menu" off until Tue,? 24 Nov,? 09:00$/);
+  assert.equal(later("1h").items[0]!.exact, later("1h", NOW + 60_000).items[0]!.exact, "an hour from the press");
+  assert.equal(later("tomorrow").items[0]!.exact, later("tomorrow", NOW + 60_000).items[0]!.exact);
+  assert.notEqual(later("tomorrow").items[0]!.exact, later("tomorrow", NOW + 86_400_000).items[0]!.exact, "another day's tomorrow");
+  const w = world({ state: { version: 1, workspaces: [{ id: "w1", title: "Menu", prs: [], batches: [], obligations: [{ id: "o1", title: "Rename the menu", status: "waiting", revision: 7 }], questions: [{ id: "Q2", title: "Wide or tall?", question: "Wide or tall?", options: [{ letter: "A", label: "Wide" }], answer: null, closed: null }] }] } as never });
+  assert.equal(said("keep_or_drop_task", {}, { workspaceId: "w1", obligationId: "o1", answer: "drop" }, w).label, 'Drop the task "Rename the menu" of "Menu"');
+  assert.deepEqual(ON_A_CARD.keep_or_drop_task!.now!({ workspaceId: "w1", expectedRevision: 3 }, w), { workspaceId: "w1" });
+  assert.equal(ON_A_CARD.waive_task!.now!({ workspaceId: "w1", obligationId: "o1", expectedRevision: 3 }, w).expectedRevision, 7);
+  assert.equal(said("dismiss_question", {}, { workspaceId: "w1", questionId: "Q2" }, w).label, 'Dismiss "Menu"\'s question "Wide or tall?"');
+  const answer = say("answer_question", {}, { workspaceId: "w1", questionId: "Q2", choice: "a", words: "Keep it short." }, w);
+  assert.deepEqual([answer.label, answer.sends!.text], ['Answer Menu\'s question "Wide or tall?"', "A. Wide\nKeep it short."]);
+});
+
+test("settings: each value, and what it is now", () => {
+  assert.deepEqual(said("set_display", { changes: [{ key: "home_sort", from: "priority", to: "recent" }] }, { values: { home_sort: "recent" } }), { label: "Change a setting: Home sort: recent (now priority)" });
+  assert.deepEqual(said("set_display", { changes: [{ key: "home_view", from: { grouping: "status", show: { time: true, pr: true } }, to: { grouping: "project", show: { time: false, pr: true } } }, { key: "enable_overseer", from: true, to: false }] }, { values: { home_view: {}, enable_overseer: false } }),
+    { label: "Change 3 settings", consequence: "Home view grouping: project (now status). Home view show time: off (now on). Overseer: off (now on)" });
+  assert.match(String(ON_A_CARD.set_display!.say({ changes: [] }, { values: { sidebar_view_request: {} } }, world())), /can't be changed from a card/);
+  assert.equal(said("save_reviewers", { change: { repo: "acme/app", reviewers: [{ login: "dana" }] }, before: { config: { repos: { "acme/app": [{ login: "lee" }] }, defaults: [] } } }).consequence, "Now lee.");
+  assert.equal(said("set_feature", { change: { id: "prs", on: false }, before: { features: [{ id: "prs", label: "Pull requests", on: true, does: "Lists them.", off: "The page goes away." }] } }).label, "Turn Pull requests off");
+  assert.match(String(ON_A_CARD.set_feature!.say({ change: { id: "prs", on: false }, before: { features: [{ id: "prs", label: "Pull requests", on: false }] } }, {}, world())), /nothing left to do/);
+  assert.equal(said("set_pr_workflow", { change: { repo: "acme/app", mergeMethod: "rebase" }, before: { repos: [{ repo: "acme/app", mergeMethod: "squash" }] } }).label, "Change a setting for acme/app: Merge method: rebase (now squash)");
+});
+
+test("the dry run the card holds is the tool's own, and from then on only a press runs it", async () => {
+  const pinned: boolean[] = [];
+  const deps = { store: { snapshot: async () => ({ version: 1, workspaces: [] }) }, inbox: { noteAction: async () => undefined }, engine: {}, prActions: {}, pins: { read: async () => ({ title: "Menu", pinnedAt: null }), set: async (_id: string, on: boolean) => { pinned.push(on); return { pinnedAt: "now" }; } } } as unknown as AgentActionDeps;
+  const actions = new AgentActions(deps), args = { workspaceId: "w1", pinned: true };
+  const { planId } = await actions.run("a-1", "pin_workspace", args) as { planId: string };
+  assert.equal(actions.toCard("a-2", planId), null, "another agent's");
+  assert.deepEqual(actions.toCard("a-1", planId), { tool: "pin_workspace", args });
+  await assert.rejects(actions.run("a-1", "pin_workspace", { ...args, confirm: true, planId }), /on a card: the developer's press there runs it/);
+  const { reply, run } = await new AgentActions(deps).dry("a-1", "pin_workspace", args);
+  assert.equal(said("pin_workspace", reply).label, 'Pin "Menu"');
+  assert.deepEqual(pinned, []);
+  await run();
+  assert.deepEqual(pinned, [true]);
+});
