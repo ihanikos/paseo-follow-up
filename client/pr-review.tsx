@@ -4,7 +4,7 @@ import { useRaiseWhile } from "./raise-over";
 import { Image, Platform, View } from "react-native";
 import { useRoutedRpc as useRpc } from "./fleet";
 import { Icon, Modal } from "@getpaseo/plugin/client/ui";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Pressable, Text } from "./text";
 import { Button, errorText, IconButton, SubmitScope, text, focusRing, type Theme } from "./kit";
 import { inkOn, withAlpha, type Colors } from "./theme";
@@ -14,7 +14,7 @@ import { TextRole } from "./type-scale";
 import { Field } from "./field";
 import { FloatingSurface } from "./floating-surface";
 import { DialogFrame } from "./dialog-frame";
-import { useKept } from "./kept";
+import { forgetKept, readKept, useKept, writeKept } from "./kept";
 import { ImageCommentsContext, ImageViewer, refocus, type DrawMode, type DrawTarget } from "./image-viewer";
 import type { ViewedImage } from "../shared/image-fit";
 import { MenuItemContent, menuItemRow } from "./menu-item";
@@ -25,12 +25,15 @@ import { changeNoun, forgeOf } from "../shared/forge";
 import { bodyMarkdown } from "../shared/pr-inbox";
 import { commentKey } from "../shared/prs-keys";
 import {
-  EVENT_LABEL, QUOTE_MAX, composeKey, going, restoreAct, REVIEW_EVENTS, blockOfImage, blockOfThread, descriptionThread, startedOn, blockOfQuote, boxWhere, commentWhere, descriptionBlocks, descriptionImages, descriptionText, drawnWords, fold, locateQuote, reviewSections, quoteOf, reviewRefusal, sentWords, startEvent, submitLabel, submitShort,
+  ALREADY, EVENT_LABEL, QUOTE_MAX, composeKey, going, restoreAct, REVIEW_EVENTS, blockOfImage, blockOfThread, descriptionThread, startedOn, blockOfQuote, boxWhere, commentWhere, descriptionBlocks, descriptionImages, descriptionText, drawnWords, fold, locateQuote, reviewSections, quoteOf, reviewRefusal, sentWords, startEvent, submitLabel, submitShort,
   type ImageRef, type Quote, type ReviewAct, type ReviewEvent, type ReviewView,
 } from "../shared/pr-review";
 import type { PrSubject } from "../shared/pr-subject";
 import { DictatedField } from "./dictation";
 import { useText } from "./i18n";
+import { newId, unadded, type ReplyDraft } from "./open-words";
+import { askLine } from "./thread-keys";
+import { placeOfNote } from "../shared/line-notes";
 import type { ReviewThread } from "../shared/pr-inbox";
 
 /**
@@ -46,18 +49,54 @@ const hovered = (s: unknown) => !!(s as { hovered?: boolean }).hovered;
 const focused = (s: unknown) => (s as { focused?: boolean }).focused;
 export const reviewKey = (key: string) => ["follow-up", "pr-review", key] as const;
 
+/** The computer a review is on, while something of it waits there: only that one is asked (a-review-stays-on-its-computer). */
+export const homeOf = (v: ReviewView | undefined) => going(v) || v?.summary || v?.comments.length ? v!.host : undefined;
+/** The words of a comment being changed, kept until they are saved, with those they were made from: others there by then, and the worker refuses. */
+export const useWords = (key: string, body: string, thread?: string) => {
+  const [kept, keep] = useKept<ReplyDraft | null>(key, null), was = kept?.was ?? body;
+  return { kept, keep, words: kept?.words ?? body, was, type: (words: string) => keep(d => ({ ...d, words, was, ...(thread ? { thread } : {}) })), clear: () => keep(null) };
+};
+/** Where the ids of comments whose adding nobody answered are kept, by what each is on. */
+const adding = (k: string) => `pr-review:${k}:adding:`;
+/** The developer let go of the words: what is written there next is another comment. */
+export const forgetAdds = (k: string) => forgetKept(adding(k));
+/** Puts what a computer answered on screen, unless a review waits on another one: that is the PR's review, and stays. */
+const show = (client: QueryClient, k: string, v: ReviewView) => { const home = homeOf(client.getQueryData<ReviewView>(reviewKey(k))); if (!home || home === v.host) client.setQueryData(reviewKey(k), v); };
+/** Asks the computer a comment was first tried on what became of it, and shows its review. Nothing is changed by it (`asking-changes-nothing`). */
+export function useBecame(k: string) {
+  const read = usePrRpc(prReviewRpc), client = useQueryClient();
+  return async (id: string, body: string) => {
+    const v: ReviewView = await read({ key: k, of: { id, body } }, id.split("@")[1] ?? homeOf(client.getQueryData<ReviewView>(reviewKey(k))));
+    show(client, k, v); return v.became;
+  };
+}
 /** One PR's review: the pending comments and summary (no GitHub read), and one change at a time. `home`: the computer it is on, when that is known. */
 export function useReview(s: Pick<PrSubject, "key" | "repo" | "headSha">, enabled = true, home?: (key: string) => string | undefined) {
   const read = usePrRpc(prReviewRpc); const write = usePrRpc(prReviewActRpc);
   const queryClient = useQueryClient();
-  // One held or on its way is asked about, and taken back, only where it is (a-review-stays-on-its-computer).
-  const at = () => { const v = queryClient.getQueryData<ReviewView>(reviewKey(s.key)); return home ? home(s.key) : going(v) ? v!.host : undefined; };
+  // One read of the list that misses a computer must not split a review over two.
+  const at = () => home ? home(s.key) : homeOf(queryClient.getQueryData<ReviewView>(reviewKey(s.key)));
+  // Nothing waits there any more: the PR's review is where the list says by now.
   // GitHub and GitLab (invariants 384, 410): one store, one review box; the server sends each its forge's way.
   const on = enabled && (forgeOf(s.repo) === "github" || forgeOf(s.repo) === "gitlab");
-  const q = useQuery({ queryKey: reviewKey(s.key), queryFn: () => read({ key: s.key }, at()), enabled: on, staleTime: 30_000 });
+  const q = useQuery({ queryKey: reviewKey(s.key), queryFn: async () => { const h = at(), v = await read({ key: s.key }, h); return h && !home && !homeOf(v) && !v.held ? read({ key: s.key }).catch(() => v) : v; }, enabled: on, staleTime: 30_000 });
   const act = async (a: Omit<ReviewAct, "key">) => {
-    const out = await write({ key: s.key, ...(s.headSha ? { head: s.headSha } : {}), ...a }, at());
-    queryClient.setQueryData(reviewKey(s.key), out.review);
+    // A comment keeps its id until its answer is here: pressed again after one that was lost, it is the same comment.
+    const place = a.op === "add" && !a.id ? adding(s.key) + JSON.stringify([a.line, a.reply, a.quote, a.image, a.box]) : null, cache = () => queryClient.getQueryData<ReviewView>(reviewKey(s.key));
+    if (place) { a = { ...a, id: readKept(place, "") || newId(cache()) }; writeKept(place, a.id, ""); }
+    // Its name says on which computer it was first tried: only that one can say what became of it.
+    let home = a.id?.split("@")[1] ?? at(); const now = at();
+    // An Add that never arrived there goes where the review waits now, under a name that is the same at each press.
+    if (a.op === "add" && now && home !== now) { const v: ReviewView = await read({ key: s.key, of: { id: a.id!, body: a.body! } }, home); if (!v.became && !v.comments.some(c => c.id === a.id)) a = { ...a, id: `${a.id!.split("@")[0]}@${home = now}` }; }
+    const out = await write({ key: s.key, ...(s.headSha ? { head: s.headSha } : {}), ...a }, home).catch(async e => {
+      if (place && errorText(e) === ALREADY) writeKept(place, "", "");
+      // No answer, or a no: what is there now is on screen either way, and may be these very words.
+      const v = a.body === undefined ? null : await read({ key: s.key }, home).catch(() => null); if (v) show(queryClient, s.key, v);
+      if (!v?.comments.some(c => c.id === a.id && c.body === a.body)) throw e;
+      return { review: v } as Awaited<ReturnType<typeof write>>;
+    });
+    if (place) writeKept(place, "", "");
+    show(queryClient, s.key, out.review);
     // The list's Submit review · N and Approve's refusal follow (invariant 385).
     void queryClient.invalidateQueries({ queryKey: PRS_KEY });
     // A sent review takes its PR out of Needs your review at once, and the sidebar's count with it (invariant 384).
@@ -176,7 +215,7 @@ export function ReviewDescription({ ctx, s, body, raw = body, shown = {}, style,
   const [composing, setComposing] = useState<{ quote: Quote; block: number } | null>(null);
   const [offer, setOffer] = useState<number | null>(null);
   const [viewing, setViewing] = useState<{ index: number; image: ViewedImage; from: unknown } | null>(null);
-  const placed = useMemo(() => (review?.comments ?? []).map((cm, i) => ({ cm, n: i + 1,
+  const placed = useMemo(() => (review?.comments ?? []).filter(cm => !cm.line && !cm.reply).map((cm, i) => ({ cm, n: i + 1,
     block: !cm.found ? -1 : cm.image ? blockOfImage(blocks, cm.image.src) : cm.quote ? blockOfQuote(blocks, cm.quote) : -1 })), [review, blocks]);
   const sent = useMemo(() => threads.flatMap(t => { const d = descriptionThread(t.comments[0]?.body ?? ""); return d ? [{ t, d, block: blockOfThread(blocks, d) }] : []; }), [threads, blocks]);
   // The comment the developer landed on: its quote in the accent, its image outlined, its block pulsed once.
@@ -188,6 +227,7 @@ export function ReviewDescription({ ctx, s, body, raw = body, shown = {}, style,
     ...(composing ? [composing.quote] : [])], focusQuote, c);
   useEffect(() => {
     if (!focus) return;
+    if (focus.id && !fp && !ft) return; // not on the description
     const block = fp ? fp.block : ft ? ft.block : focus.quote ? blockOfQuote(blocks, { exact: focus.quote, prefix: "", suffix: "" }) : -1;
     const el = (block < 0 ? doc()?.getElementById(`follow-up-review-${focus.id}`) : (root.current as Dom | null)?.querySelectorAll?.(`[data-review-block="${block}"]`)[0]) as
       { scrollIntoView?(o: object): void; animate?(k: object[], o: object): unknown } | null | undefined;
@@ -260,15 +300,15 @@ export function ReviewDescription({ ctx, s, body, raw = body, shown = {}, style,
 function ImageComposer({ ctx, keep, index, alt, target, docked, comment, act, onDone }: { ctx: Ctx; keep: string; index: number; alt: string; target: DrawTarget; docked: boolean;
   comment: ReviewView["comments"][number] | undefined; act: ReturnType<typeof useReview>["act"]; onDone: () => void }) {
   const { theme } = ctx; const c = theme.colors;
-  const [words, setWords] = useKept(comment ? `pr-review:edit:${comment.id}` : `pr-review:${keep}:image`, comment?.body ?? ""); const [busy, setBusy] = useState(false);
+  const { words, was, type, clear } = useWords(comment ? `pr-review:edit:${comment.id}` : `pr-review:${keep}:image`, comment?.body ?? ""); const [busy, setBusy] = useState(false);
   const run = async (a: Omit<ReviewAct, "key">, failed: string) => {
     if (busy) return; setBusy(true);
-    try { await act(a); if (a.op !== "edit") setWords(""); onDone(); } catch (e) { pushToast("error", `${failed}: ${errorText(e)}`); } finally { setBusy(false); }
+    try { await act(a); clear(); onDone(); } catch (e) { pushToast("error", `${failed}: ${errorText(e)}`); } finally { setBusy(false); }
   };
   const go = () => { if (!words.trim()) return;
-    void (comment ? run({ op: "edit", id: comment.id, body: words.trim() }, "Not saved")
+    void (comment ? run({ op: "edit", id: comment.id, body: words.trim(), was }, "Not saved")
       : run({ op: "add", image: index, ...(target.box ? { box: target.box } : {}), body: words.trim() }, "Comment not added")); };
-  const cancel = () => { if (!comment) setWords(""); onDone(); };
+  const cancel = () => { if (!comment) { clear(); forgetAdds(keep); } onDone(); };
   const name = alt && !/^image$/i.test(alt) ? alt : `Image ${index}`;
   const where = target.box ? `box at ${boxWhere(target.box)}` : "the whole image";
   return <SubmitScope enabled={!!words.trim() && !busy} onSubmit={go} compact={docked}
@@ -278,7 +318,7 @@ function ImageComposer({ ctx, keep, index, alt, target, docked, comment, act, on
       <Icon name="Image" size={14} color={c.foregroundMuted} />
       <Text numberOfLines={1} style={{ flex: 1, color: c.foregroundMuted, fontSize: docked ? 14 : 13 }}>{`${name} · ${where}`}</Text>
     </View>
-    <DictatedField theme={theme} compact={docked} multiline autoFocus value={words} onChangeText={setWords} placeholder={[comment ? "Your comment" : "Comment on this…"]} accessibilityLabel="Your comment" editable={!busy}
+    <DictatedField theme={theme} compact={docked} multiline autoFocus value={words} onChangeText={type} placeholder={[comment ? "Your comment" : "Comment on this…"]} accessibilityLabel="Your comment" editable={!busy}
       onKeyPress={e => { if (e.nativeEvent.key === "Escape") cancel(); }} style={FIELD(c, docked)} />
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       {comment ? <Button theme={theme} compact={docked} kind="ghost" icon="Trash2" title="Delete" disabled={busy} onPress={() => void run({ op: "remove", id: comment.id }, "Not deleted")} /> : null}
@@ -316,7 +356,7 @@ function Composer({ ctx, keep, quote, files, onAdd, onCancel, trimmable = false 
   const [words, setWords] = useKept(composeKey(keep, quote), ""); const [busy, setBusy] = useState(false);
   const [exact, setExact] = useState(quote.exact); const [trimming, setTrimming] = useState(false);
   const go = async () => { if (!words.trim() || busy) return; setBusy(true); if (await onAdd({ ...quote, exact: exact.trim() || quote.exact }, words.trim())) setWords(""); setBusy(false); };
-  const cancel = () => { setWords(""); onCancel(); };
+  const cancel = () => { setWords(""); forgetAdds(keep); onCancel(); };
   const actions = <View style={{ flexDirection: "row", alignItems: "center", gap: 8, ...(compact ? { padding: 16, paddingTop: 8 } : {}) }}>
     <Button theme={theme} compact={compact} kind="primary" icon="Plus" title="Add to review" loading={busy} shortcut disabled={!words.trim() || busy} onPress={() => void go()} />
     <Button theme={theme} compact={compact} kind="ghost" title="Cancel" disabled={busy} onPress={cancel} />
@@ -337,13 +377,13 @@ function Composer({ ctx, keep, quote, files, onAdd, onCancel, trimmable = false 
 }
 
 /** After a delete: a toast whose Undo puts the comment back as it was (its quote or box, its words; its place follows). */
-const undoable = (act: ReturnType<typeof useReview>["act"], cm: ReviewView["comments"][number], tr: ReturnType<typeof useText>) =>
-  pushToast("info", tr("prs.review.deleted"), [{ label: tr("prs.review.undo"), onPress: () => void act(restoreAct(cm)).catch(e => pushToast("error", errorText(e))) }]);
+export const undoable = (act: ReturnType<typeof useReview>["act"], cm: ReviewView["comments"][number], tr: ReturnType<typeof useText>, id = newId({ host: cm.id.split("@")[1] })) =>
+  pushToast("info", tr("prs.review.deleted"), [{ label: tr("prs.review.undo"), onPress: () => void act({ ...restoreAct(cm), id }).catch(e => pushToast("error", errorText(e))) }]);
 /** A comment waiting to be sent, in place under its paragraph: its number, Pending, the words, Edit and Delete. */
 function PendingCard({ ctx, k, n, comment: cm, act, on }: { ctx: Ctx; k: string; n: number; comment: ReviewView["comments"][number]; act: ReturnType<typeof useReview>["act"]; on: boolean }) {
   const { theme, compact } = ctx; const c = theme.colors; const t = text(c, compact); const tr = useText();
-  const [editing, setEditing] = useState(false); const [words, setWords] = useKept(`pr-review:edit:${cm.id}`, cm.body); const [busy, setBusy] = useState(false);
-  const run = async (a: Omit<ReviewAct, "key">, failed: string) => { setBusy(true); try { await act(a); setEditing(false); if (a.op === "remove") undoable(act, cm, tr); } catch (e) { pushToast("error", `${failed}: ${errorText(e)}`); } finally { setBusy(false); } };
+  const [editing, setEditing] = useState(false); const { words, was, type, clear } = useWords(`pr-review:edit:${cm.id}`, cm.body); const [busy, setBusy] = useState(false);
+  const run = async (a: Omit<ReviewAct, "key">, failed: string) => { setBusy(true); try { await act(a); clear(); setEditing(false); if (a.op === "remove") undoable(act, cm, tr); } catch (e) { pushToast("error", `${failed}: ${errorText(e)}`); } finally { setBusy(false); } };
   return <View nativeID={`follow-up-review-${cm.id}`} accessibilityLabel={`Pending comment ${n}`} style={{ flexDirection: "row", gap: 10, padding: 10, borderWidth: 1, borderColor: on ? c.accent : withAlpha(c.statusWarning, 0.45), borderRadius: 8, backgroundColor: withAlpha(c.statusWarning, 0.06) }}>
     <View style={{ width: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: withAlpha(c.statusWarning, 0.25) }}>
       <Text style={{ color: c.foreground, fontSize: 11, fontWeight: "700" }}>{String(n)}</Text>
@@ -358,11 +398,11 @@ function PendingCard({ ctx, k, n, comment: cm, act, on }: { ctx: Ctx; k: string;
         ? <Text style={[t.meta, { color: c.statusWarning }]}>This image isn't in the description anymore. It still sends with its image.</Text>
         : <Text style={[t.meta, { color: c.statusWarning }]}>This text isn't in the description anymore. It still sends with its quote.</Text>)}
       {editing
-        ? <SubmitScope enabled={!!words.trim() && !busy} onSubmit={() => void run({ op: "edit", id: cm.id, body: words.trim() }, "Not saved")} compact={compact} style={{ gap: 8 }}>
-          <DictatedField theme={theme} compact={compact} multiline autoFocus value={words} onChangeText={setWords} accessibilityLabel="Edit your comment" placeholder={["Your comment"]} onKeyPress={e => { if (e.nativeEvent.key === "Escape") setEditing(false); }} style={FIELD(c, compact)} />
+        ? <SubmitScope enabled={!!words.trim() && !busy} onSubmit={() => void run({ op: "edit", id: cm.id, body: words.trim(), was }, "Not saved")} compact={compact} style={{ gap: 8 }}>
+          <DictatedField theme={theme} compact={compact} multiline autoFocus value={words} onChangeText={type} accessibilityLabel="Edit your comment" placeholder={["Your comment"]} onKeyPress={e => { if (e.nativeEvent.key === "Escape") setEditing(false); }} style={FIELD(c, compact)} />
           <View style={{ flexDirection: "row", gap: 8 }}>
-            <Button theme={theme} compact={compact} kind="primary" title="Save" shortcut disabled={!words.trim() || busy} onPress={() => void run({ op: "edit", id: cm.id, body: words.trim() }, "Not saved")} />
-            <Button theme={theme} compact={compact} kind="ghost" title="Cancel" onPress={() => { setWords(cm.body); setEditing(false); }} />
+            <Button theme={theme} compact={compact} kind="primary" title="Save" shortcut disabled={!words.trim() || busy} onPress={() => void run({ op: "edit", id: cm.id, body: words.trim(), was }, "Not saved")} />
+            <Button theme={theme} compact={compact} kind="ghost" title="Cancel" onPress={() => { clear(); setEditing(false); }} />
           </View>
         </SubmitScope>
         : <RichText reading={c} style={t.reading}>{cm.body}</RichText>}
@@ -414,7 +454,7 @@ export function ReviewButton({ ctx, pr, approve, dock = false, open, setOpen, bu
 
 /** The review box: each pending comment (a click goes to it), the Summary, the three verdicts, Submit, Discard review. */
 export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; pr: ReviewTarget; review: ReviewView | undefined; act: ReturnType<typeof useReview>["act"]; start: ReviewEvent; onClose: () => void }) {
-  const { theme, compact } = ctx; const c = theme.colors; const t = text(c, compact);
+  const { theme, compact } = ctx; const c = theme.colors; const tr = useText(); const t = text(c, compact);
   const [event, setEvent] = useState<ReviewEvent>(start);
   const [summary, setSummary] = useState(review?.summary ?? "");
   const [busy, setBusy] = useState(false); const [discarding, setDiscarding] = useState(false);
@@ -423,6 +463,7 @@ export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; 
   const saveSummary = () => { if (summary !== (review?.summary ?? "")) void act({ op: "summary", summary }).catch(() => undefined); };
   const submit = async () => {
     if (busy || why(event)) return;
+    if (unadded(pr.key, comments, tr)) { saveSummary(); onClose(); return; }
     setBusy(true);
     try {
       const out = await act({ op: "submit", event, summary });
@@ -434,10 +475,10 @@ export function ReviewBox({ ctx, pr, review, act, start, onClose }: { ctx: Ctx; 
     } catch (e) { pushToast("error", errorText(e)); }
     finally { setBusy(false); }
   };
-  const jump = (id: string) => { onClose(); landOn({ key: pr.key, id }); };
+  const jump = (cm: ReviewView["comments"][number]) => { const at = placeOfNote(cm); onClose(); if (at) askLine(pr.key, at); else landOn({ key: pr.key, id: cm.id }); };
   return <SubmitScope enabled={!busy && !why(event)} onSubmit={() => void submit()} compact={compact} style={{ gap: 12 }}>
     {comments.length > 0 && <View style={{ gap: 6 }}>
-      {comments.map((cm, i) => <Pressable key={cm.id} accessibilityRole="button" accessibilityLabel={`Comment ${i + 1}: ${cm.body}`} onPress={() => jump(cm.id)}
+      {comments.map((cm, i) => <Pressable key={cm.id} accessibilityRole="button" accessibilityLabel={`Comment ${i + 1}: ${cm.body}`} onPress={() => jump(cm)}
         style={st => ({ ...focusRing(focused(st), c, true), flexDirection: "row", gap: 8, padding: 8, borderRadius: 6, backgroundColor: hovered(st) ? c.surface1 : "transparent" })}>
         <Text style={{ color: c.foregroundMuted, fontSize: 12, fontWeight: "700", width: 14 }}>{String(i + 1)}</Text>
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>

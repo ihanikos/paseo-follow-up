@@ -723,6 +723,8 @@ export const prDetailRpc = defineRpc({ name: "follow.pr-detail", input: lazySche
 export const prPatchRpc = defineRpc({ name: "follow.pr-patch", input: lazySchema(() => z.object({ key: prKeyInput, path: z.string().min(1).max(1000), also: z.array(z.string().min(1).max(1000)).max(PATCHES_PER_READ - 1).optional() })), output: prPatchesSchema });
 /** A changed file's patch with unchanged lines put back between its hunks, all the developer opened so far (invariant `unfolding-reads-one-file-once`). */
 export const prLinesRpc = defineRpc({ name: "follow.pr-lines", input: lazySchema(() => z.object({ key: prKeyInput, path: z.string().min(1).max(1000), open: z.array(z.tuple([z.number().int().min(1), z.number().int().min(1)])).min(1).max(OPEN_RANGES_MAX) })), output: prPatchSchema });
+/** Where lines of a file are after a push: `from` to `line` on commit `was`, the first of them on `now`; null when nobody can tell (server/line-moves.ts). */
+export const prLineNowRpc = defineRpc({ name: "follow.pr-line-now", input: lazySchema(() => z.object({ key: prKeyInput, path: z.string().min(1).max(1000), side: z.enum(["old", "new"]), was: z.string().min(1).max(200), now: z.string().min(1).max(200), from: z.number().int().min(1), line: z.number().int().min(1) })), output: lazySchema(() => z.object({ first: z.number().nullable() })) });
 /** The developer's Viewed marks as GitHub has them; with `path`, marks that file (or takes its mark away) first. */
 export const prViewedRpc = defineRpc({ name: "follow.pr-viewed", input: lazySchema(() => z.object({ key: prKeyInput, path: z.string().min(1).max(1000).optional(), viewed: z.boolean().optional() })), output: lazySchema(() => z.object({ viewed: z.record(z.string(), viewedSchema) })) });
 const threadInput = { key: prKeyInput, thread: lazySchema(() => z.string().trim().min(1).max(200)), action: lazySchema(() => z.enum(THREAD_ACTIONS)), body: lazySchema(() => z.string().max(REPLY_MAX).optional()) };
@@ -731,7 +733,7 @@ export const prThreadRpc = defineRpc({ name: "follow.pr-thread", input: lazySche
 // A review written on the description (invariants 384, 385): the PR's unsent comments and summary (`follow.pr-review`,
 // no GitHub read), one change to them (`follow.pr-review-act`: add, edit, remove, summary, discard, submit) and its dry
 // run (`follow.pr-review-plan`, pr_review's before: the exact body GitHub gets and any refusal).
-export const prReviewRpc = defineRpc({ name: "follow.pr-review", input: lazySchema(() => z.object({ key: prKeyInput })), output: reviewViewSchema });
+export const prReviewRpc = defineRpc({ name: "follow.pr-review", input: lazySchema(() => z.object({ key: prKeyInput, /** What became of this comment of the review, and whether its last words were these. */ of: z.object({ id: z.string().min(1).max(64), body: z.string().max(REPLY_MAX) }).optional() })), output: reviewViewSchema });
 export const prReviewPlanRpc = defineRpc({ name: "follow.pr-review-plan", input: reviewActSchema, output: reviewPlanSchema });
 export const prReviewActRpc = defineRpc({ name: "follow.pr-review-act", input: reviewActSchema, output: reviewResultSchema });
 /** Faces (invariant 393): each person's forge picture as a data: URL, or null to keep the initials. */

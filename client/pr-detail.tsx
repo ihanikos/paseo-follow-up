@@ -20,12 +20,12 @@ import { FileRun, LinkedText, PrLinksProvider, RichText } from "./rich-text";
 import { scaleSize, useRoleScale } from "./type-scale";
 import { PrImagesContext } from "./text-image";
 import { Raisable } from "./raise-over";
-import { QuoteLink, ReviewBodyView, ReviewDescription } from "./pr-review";
+import { forgetAdds, QuoteLink, ReviewBodyView, ReviewDescription, useReview } from "./pr-review";
 import { descriptionThread } from "../shared/pr-review";
 import { changeNoun, forgeOf, parsePrKey, refOf } from "../shared/forge";
 import { AddCheckToRepairs } from "./check-actions";
 import { prDetailRpc, prImageRpc, prPatchRpc, prThreadRpc } from "../shared/contracts";
-import { useThreadKeys } from "./thread-keys";
+import { useAsked, useThreadKeys } from "./thread-keys";
 import { Field } from "./field";
 import { useKept } from "./kept";
 import { useAvatar } from "./face";
@@ -34,7 +34,7 @@ import {
   canAddReviewers, checksInOrder, checksUrl, checksWords, foldedFacts, issueRef, reviewerName, paneFacts, refuseWhy,
   type AddKind, type BatchKind, type FoldedFact, type Outcome, type PrCheck, type PrIssue, type Row, type Tone,
   type InboxPr, type PrDetail, type PrFile, type PatchLine, type Reviewer, type ReviewThread, type ThreadAction,
-  issueStateWord, issueTone, limitLine, mergeWhenReadyShown, reviewerStateWord,
+  issueStateWord, issueTone, limitLine, mergeWhenReadyShown, mineOf, reviewerStateWord,
 } from "../shared/pr-inbox";
 import { joinLabels, joinsByLabel } from "../shared/merge-queue";
 import { fileTotals, type PrSubject } from "../shared/pr-subject";
@@ -45,6 +45,8 @@ import { QueryField } from "./home-chrome";
 import { FilesAll, FilesRoomContext, SPLIT_FROM, TREE_FROM, TREE_W } from "./pr-files-all";
 import { useViewChoice } from "./view-choice";
 import { threadLines } from "../shared/line-threads";
+import { isMine } from "../shared/line-notes";
+import { Foot, LastTime, useLineNotes, WaitingReply } from "./line-notes";
 import { CHANGE_ICON, ChangeCounts, changeTone, CodeText, linePainter, MONO, SYNTAX, type DetailCtx } from "./pr-code";
 export { CodeText, MONO, type DetailCtx } from "./pr-code";
 import { DictatedField } from "./dictation";
@@ -350,7 +352,7 @@ export function useFilesView(): [FilesView, (v: FilesView) => void] {
 /**
  * The PR's changed files, from the pane's one read (invariant 331): as a list or a tree of folders (invariant 434),
  * with a filter from FILTER_FROM files. A file opens its patch in place, read then (one page of patches serves the
- * next 99 files). Past the first 100, Show more reads the next page on ask. No line comments yet.
+ * next 99 files). Past the first 100, Show more reads the next page on ask.
  */
 export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubject; detail: PrDetail; queryKey: readonly unknown[] }) {
   const { theme, compact } = ctx; const c = theme.colors; const tr = useText();
@@ -365,11 +367,19 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
   const box = useFirstWidth(width, setWidth);
   const [diff, setDiff] = useViewChoice<"split" | "one">("prs_diff", "split");
   const room = useContext(FilesRoomContext);
-  const view = room.all ? "all" : kept;
+  // A comment on the code that is asked for elsewhere on the page is only in All: the kept choice stays.
+  const asked = useAsked(s.key), [once, setOnce] = useKept(`prs:${s.key}:files-once`, false);
+  useEffect(() => { if (asked) setOnce(true); }, [asked]); // eslint-disable-line react-hooks/exhaustive-deps
+  const view = room.all || once ? "all" : kept;
   // The threads on the code stand on their lines in All, so every page of them is read there.
   const act = useThreadAct(s, queryKey), threads = useMemo(() => detail.threads.filter(t => !aboutDescription(t)), [detail.threads]);
   const { more: moreThreads } = useMoreThreads(s, detail, queryKey);
   useEffect(() => { if (view === "all" && detail.threadsCursor) void moreThreads(); }, [view, detail.threadsCursor]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { review, act: write } = useReview(s, view === "all"), mine = detail.mine ?? (!!detail.pr && mineOf(detail.pr, s.me ?? []));
+  const paths = useMemo(() => detail.filesCursor ? null : new Set(detail.files.map(f => f.path)), [detail.files, detail.filesCursor]);
+  const talks = useMemo(() => detail.threadsCursor ? null : new Set(detail.threads.map(t => t.id)), [detail.threads, detail.threadsCursor]);
+  const lines = useLineNotes({ ctx, s, review, act: write, files: paths, threads: talks, all: view === "all", open: (detail.state ?? "OPEN") === "OPEN" });
+  const inCode = useMemo(() => [...threads, ...lines.threads], [threads, lines.threads]);
   const more = async () => {
     if (!detail.filesCursor) return;
     setPaging(true);
@@ -404,9 +414,11 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
       </View>
       {all && sides && !compact && <IconButton theme={theme} icon={diff === "one" ? "Columns2" : "Rows2"} label={tr(diff === "one" ? "prs.files.twoSides" : "prs.files.oneColumn")} onPress={() => setDiff(diff === "one" ? "split" : "one")} />}
       {(all || room.full) && room.setFull && <IconButton theme={theme} icon={room.full ? "Minimize2" : "Maximize2"} label={tr(room.full ? "prs.files.showList" : "prs.files.wholeWidth")} onPress={() => room.setFull!(!room.full)} />}
-      {!room.all && <ViewSwitch theme={theme} compact={compact} value={view} onChange={setView} />}
+      {!room.all && <ViewSwitch theme={theme} compact={compact} value={view} onChange={v => { setOnce(false); setView(v); }} />}
     </View>
-    {all ? width > 0 && <FilesAll key={s.headSha} ctx={ctx} s={s} files={inOrder} tree={rows!} filter={filter} layout={diff} width={width} closed={closedSet} onFolder={toggleFolder} more={nothing} threads={threads} thread={(t, at) => <CodeThread ctx={ctx} s={s} thread={t} at={at} onAct={act} />} /> : <>{filter}
+    {all && room.all && <LastTime ctx={ctx} s={s} threads={threads} />}
+    {lines.rest}
+    {all ? width > 0 && <FilesAll key={s.headSha} ctx={ctx} s={s} files={inOrder} tree={rows!} filter={filter} layout={diff} width={width} closed={closedSet} onFolder={toggleFolder} more={nothing} threads={inCode} writing={lines.press} thread={(t, at) => isMine(t) ? lines.draw(t) : <CodeThread ctx={ctx} s={s} thread={t} at={at} onAct={act} waits={mine ? null : lines.replies} />} /> : <>{filter}
     <View testID={view === "tree" ? "follow-up-pr-files-tree" : "follow-up-pr-files-list"} style={{ borderWidth: 1, borderColor: c.border, borderRadius: 8, overflow: "hidden" }}>
       {rows ? rows.map((r, i) => r.kind === "folder"
         ? <FolderRow key={`d:${r.path}`} ctx={ctx} row={r} open={typed || !closedSet.has(r.path)} first={i === 0} near={near} onToggle={() => toggleFolder(r.path)} />
@@ -417,7 +429,7 @@ export function Files({ ctx, s, detail, queryKey }: { ctx: DetailCtx; s: PrSubje
     {detail.filesCursor && <View style={{ alignSelf: "flex-start" }}>
       <Button theme={theme} compact={compact} kind="ghost" icon="ChevronsDown" title={`Show more files · ${total - detail.files.length}`} loading={paging} onPress={() => void more()} />
     </View>}
-    {!compact && <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{`To comment on a line of code, use ${changeNoun([s.repo]).site} for now.`}</Text>}
+    {!compact && changeNoun([s.repo]).site !== "GitHub" && <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{`To comment on a line of code, use ${changeNoun([s.repo]).site} for now.`}</Text>}
   </View>;
 }
 
@@ -540,14 +552,15 @@ function SentReviewCard({ ctx, s, review: r, description, shown }: { ctx: Detail
 }
 
 /** A thread where it stands in the code (invariant `threads-stand-on-their-line`): a resolved one folds to a line; one whose code is gone shows it. */
-function CodeThread({ ctx, s, thread: t, at, onAct }: { ctx: DetailCtx; s: PrSubject; thread: ReviewThread; at: "line" | "hidden" | "top"; onAct: (t: ReviewThread, action: ThreadAction, body?: string) => Promise<boolean> }) {
+type Waits = ReturnType<typeof useLineNotes>["replies"];
+function CodeThread({ ctx, s, thread: t, at, onAct, waits }: { /** Replies wait for the review here. */ waits: Waits; ctx: DetailCtx; s: PrSubject; thread: ReviewThread; at: "line" | "hidden" | "top"; onAct: (t: ReviewThread, action: ThreadAction, body?: string) => Promise<boolean> }) {
   const { theme, compact } = ctx; const c = theme.colors; const tr = useText();
   const [open, setOpen] = useKept(`prs:${s.key}:${t.id}:open`, false);
   useThreadKeys(t.id, `${t.resolved}${open}`, c.accent, null);
   const on = threadLines(t), first = t.comments[0], gone = t.outdated || t.line === null && !!t.was;
   const one = !!on && on.from === on.to, lines = on ? { from: on.from, to: on.to, line: on.to } : { from: 0, to: 0, line: 0 };
   const head = gone ? tr(!t.was ? "prs.files.codeGone" : one ? "prs.files.wasLine" : "prs.files.wasLines", lines) : !on ? tr("prs.files.onFile") : at === "line" && one ? null : tr(one ? "prs.files.onLine" : "prs.files.onLines", lines);
-  if (!t.resolved || open) return <ThreadCard ctx={ctx} s={s} thread={t} onAct={onAct} code={{ head, onFold: t.resolved ? () => setOpen(false) : undefined }} />;
+  if (!t.resolved || open || waits?.of(t.id).length) return <ThreadCard ctx={ctx} s={s} thread={t} onAct={onAct} code={{ head, waits, onFold: t.resolved ? () => setOpen(false) : undefined }} />;
   return <View nativeID={`follow-up-line-${t.id}`} style={{ borderWidth: 1, borderColor: c.border, borderRadius: 8, overflow: "hidden", backgroundColor: c.surface0 }}><CodeHead ctx={ctx} thread={t} words={first && `${reviewerName({ login: first.author, name: first.name }, s.me ?? [])}: ${first.body}`} onFold={() => setOpen(true)} /></View>;
 }
 /** The line over a thread in the code: what it is on, and for a resolved one the way to open and fold it. `open`: the thread stands under it. */
@@ -562,18 +575,18 @@ function CodeHead({ ctx, thread: t, words, onFold, open }: { ctx: DetailCtx; thr
 
 function ThreadCard({ ctx, s, thread: t, onAct, about, code }: { ctx: DetailCtx; s: PrSubject; thread: ReviewThread; onAct: (t: ReviewThread, action: ThreadAction, body?: string) => Promise<boolean>;
   /** A description thread drawn under its place: `gone` when its text left the description, `on` while landed on. */ about?: { gone: boolean; on: boolean };
-  /** Where it stands in the code: what its head says (null: nothing to say) and, once resolved, folding it again. */ code?: { head: string | null; onFold?: () => void } }) {
+  /** Where it stands in the code: what its head says (null: nothing to say) and, once resolved, folding it again. */ code?: { head: string | null; onFold?: () => void; waits: Waits } }) {
   const { theme, compact, now } = ctx; const c = theme.colors; const tx = text(c, compact); const tr = useText();
   const d = about ? descriptionThread(t.comments[0]?.body ?? "") : null;
   // The reply field and its words survive a view rebuild (invariant 184).
   const [replying, setReplying] = useKept(`prs:${s.key}:${t.id}:${code ? "line-" : ""}replying`, false);
   const [words, setWords] = useKept(`prs:${s.key}:${t.id}:${code ? "line-" : ""}reply`, "");
   const [sending, setSending] = useState(false);
-  const site = changeNoun([s.repo]).site;
+  const site = changeNoun([s.repo]).site, toast = useToast(), waits = code?.waits ?? null;
   const send = async () => {
     const body = words.trim(); if (!body || sending) return;
     setSending(true);
-    const ok = await onAct(t, "reply", body);
+    const ok = waits ? await waits.act({ op: "add", reply: t.id, body }).then(() => true, e => { toast.error(tr("prs.lines.failed", { error: errorText(e) })); return false; }) : await onAct(t, "reply", body);
     setSending(false);
     if (ok) { setWords(""); setReplying(false); }
   };
@@ -604,14 +617,15 @@ function ThreadCard({ ctx, s, thread: t, onAct, about, code }: { ctx: DetailCtx;
           </Pressable>}
         </View>
       </View>)}
+      {waits?.of(t.id).map(n => <WaitingReply key={n.id} ctx={ctx} k={s.key} n={n} act={waits.act} host={waits.host} redraw={waits.redraw} />)}
       {replying && <SubmitScope enabled={!!words.trim() && !sending} onSubmit={() => void send()} compact={compact} style={{ gap: 8 }}>
         <DictatedField theme={theme} compact={compact} multiline autoFocus value={words} onChangeText={setWords} placeholder={["Reply…"]} accessibilityLabel={`Reply on ${threadWhere(t)}`} editable={!sending}
           onKeyPress={e => { if (e.nativeEvent.key === "Escape") setReplying(false); }}
           style={{ minHeight: compact ? 88 : 72, borderWidth: 1, borderColor: c.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 8, color: c.foreground, backgroundColor: c.surface0, fontSize: compact ? 15 : 13, lineHeight: compact ? 20 : 18, textAlignVertical: "top" }} />
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        {waits ? <Foot ctx={ctx} title={tr("prs.lines.addReply")} off={!words.trim()} busy={sending} onCancel={() => { setWords(""); setReplying(false); forgetAdds(s.key); }} onGo={() => void send()} /> : <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Button theme={theme} compact={compact} kind="primary" icon="Send" title="Reply" shortcut loading={sending} disabled={!words.trim() || sending} onPress={() => void send()} />
           <Button theme={theme} compact={compact} kind="ghost" title="Cancel" disabled={sending} onPress={() => setReplying(false)} />
-        </View>
+        </View>}
       </SubmitScope>}
       {!replying && <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         {!replyWhy && <Button theme={theme} compact={compact} kind="secondary" icon="Reply" title={words.trim() ? "Reply · draft" : "Reply"} onPress={() => setReplying(true)} />}

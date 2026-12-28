@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { CHECK_COUNTS, CHECK_SOURCE, checkName, checkVerdict, latestChecks, pastPage } from "../shared/latest-checks";
 import { readFile } from "node:fs/promises";
 import type { RerunTarget } from "./pr-actions";
+import { lineNow } from "./line-moves";
 import { withGithub } from "./github-usage";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
@@ -151,7 +152,7 @@ export const detailsQuery = `query($ids: [ID!]!) {
  */
 export const detailQuery = (number: number) => `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { pullRequest(number: ${Math.trunc(number)}) { id body bodyHTML headRefOid headRefName viewerDidAuthor
   linkbacks: comments(first: 5) { nodes { author { __typename login } body } }
-  reviews(states: [PENDING], first: 5) { nodes { id body viewerDidAuthor comments { totalCount } } }
+  reviews(states: [PENDING], first: 5) { nodes { id body viewerDidAuthor comments(last: 100) { totalCount nodes { id body } } } }
   submitted: reviews(states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED], last: ${REVIEWS_PAGE}) { nodes { id body bodyHTML state url submittedAt author { login ... on User { name } } } }
   reviewThreads(first: ${THREADS_PAGE}) { ${THREAD_FIELDS} }
   files(first: ${FILES_PAGE}) { ${FILE_FIELDS} }
@@ -449,6 +450,8 @@ export type PrInboxDeps = {
     image?(host: string, api: string, max: number): Promise<Uint8Array> };
 };
 
+/** GitHub has the file and doesn't send it. */
+class NoText extends Error {}
 export class PrInbox {
   private cache: Cache | null = null;
   private inflight: Promise<Cache> | null = null;
@@ -1490,7 +1493,9 @@ export class PrInbox {
         reading = (async () => { const rows = await withGithub({ path: "pr-details" }, () => this.d.repoApi.rest!(ref.repo, `repos/${ref.repo}/pulls/${ref.number}/files?per_page=${FILES_PAGE}&page=${page}`));
           return new Map((Array.isArray(rows) ? rows : []).filter((r: Node) => r && typeof r.filename === "string").map((r: Node) => [String(r.filename), { patch: typeof r.patch === "string" ? r.patch as string : null, head: /[?&]ref=([0-9a-f]+)$/i.exec(String(r.contents_url))?.[1] }] as const)); })();
         const pages = kept.pages, mine = reading;
-        pages.set(page, mine); mine.catch(() => { if (pages.get(page) === mine) pages.delete(page); });
+        pages.set(page, mine); const drop = () => { if (pages.get(page) === mine) pages.delete(page); };
+        // GitHub's files page can be a push behind (or ahead): it isn't kept as this head's.
+        mine.then(m => { if ([...m.values()].some(x => x.head && x.head !== head)) setTimeout(drop, 3000).unref?.(); }, drop);
       }
       const got = await reading;
       if (got.has(path)) {
@@ -1509,24 +1514,12 @@ export class PrInbox {
    */
   async lines(key: string, path: string, open: readonly LineRange[], again = false): Promise<PrPatch> {
     const { ref, noun, head } = await this.listed(key, path);
-    const id = `${ref.repo}@${head}:${path}`;
-    let reading = this.texts.get(id);
-    if (!reading) {
-      const mine = reading = withGithub({ path: "pr-details" }, () => this.d.repoApi.rest!(ref.repo, `repos/${ref.repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${head}`)).then(v => {
-        const r = v as Node;
-        if (r?.encoding !== "base64" || typeof r.content !== "string") throw new Error(`${noun.site} doesn't send this file (too large, or not text). Open it on ${noun.site}.`);
-        const lines = Buffer.from(r.content, "base64").toString("utf8").split("\n");
-        if (lines.at(-1) === "") lines.pop();
-        return lines;
-      });
-      this.texts.set(id, mine); if (this.texts.size > TEXTS_KEPT) this.texts.delete(this.texts.keys().next().value!);
-      mine.catch(() => { if (this.texts.get(id) === mine) this.texts.delete(id); });
-    }
+    const reading = this.text(ref.repo, head, path);
     const [text, p] = await Promise.all([reading, this.patch(key, path, ALL_PATCH_LINES)]);
     if (this.details.get(key)?.head !== head) return this.lines(key, path, open, again); // pushed to meanwhile: both at the new head
     if (p.patch === null) return p;
     if (p.head !== head && !patchFits(p.patch, text)) {
-      this.patches.delete(key); this.texts.delete(id);
+      this.patches.delete(key); this.texts.delete(`${ref.repo}@${head}:${path}`);
       if (again) throw new Error(`These lines can't be opened right now: ${noun.site} is still catching up with a push to this ${noun.short}. Try again in a moment.`);
       await this.detail(key, { again: true });
       return this.lines(key, path, open, true);
@@ -1534,6 +1527,36 @@ export class PrInbox {
     const opened = openedRanges(open, text.length, ALL_PATCH_LINES);
     const patch = unfoldPatch(p.patch, text, opened);
     return { ...p, patch, ...patchMarks(path, patch, Infinity), open: opened, total: text.length, head };
+  }
+  /** A file's lines on one commit, read once and kept. */
+  private text(repo: string, head: string, path: string): Promise<string[]> {
+    const id = `${repo}@${head}:${path}`;
+    let reading = this.texts.get(id);
+    if (!reading) {
+      const mine = reading = withGithub({ path: "pr-details" }, () => this.d.repoApi.rest!(repo, `repos/${repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${head}`)).then(v => {
+        const r = v as Node;
+        if (r?.encoding !== "base64" || typeof r.content !== "string") throw new NoText(`GitHub doesn't send this file (too large, or not text). Open it on GitHub.`);
+        const lines = Buffer.from(r.content, "base64").toString("utf8").split("\n");
+        if (lines.at(-1) === "") lines.pop();
+        return lines;
+      });
+      this.texts.set(id, mine); if (this.texts.size > TEXTS_KEPT) this.texts.delete(this.texts.keys().next().value!);
+      mine.catch(() => { if (this.texts.get(id) === mine) this.texts.delete(id); });
+    }
+    return reading;
+  }
+  /**
+   * Where a comment's lines are after a push (`a-place-that-repeats-is-no-proof`): the file whole on both commits, a read
+   * each at most. The same file: the same lines, on either side of its diff (the page checks that the code is there). Else only
+   * the code as it is now can be looked for. Null: gone, or nobody can tell, a file GitHub doesn't send too. Throws while GitHub can't be asked.
+   */
+  async lineNow(a: { key: string; path: string; side: "old" | "new"; was: string; now: string; from: number; line: number }): Promise<number | null> {
+    const { ref } = await this.listed(a.key, a.path);
+    try {
+      const [was, now] = await Promise.all([this.text(ref.repo, a.was, a.path), this.text(ref.repo, a.now, a.path)]);
+      if (was.length === now.length && was.every((t, i) => t === now[i])) return a.from;
+      return a.side === "old" ? null : lineNow(was, now, a.from, a.line - a.from + 1);
+    } catch (e) { if (e instanceof NoText || (e as { status?: unknown }).status === 404) return null; throw e; }
   }
   /** Several files' patches for the All view (`also`), whole up to ALL_PATCH_LINES: the same kept pages, no read of their own. One that can't be read says so and the rest come. */
   async severalPatches(key: string, paths: readonly string[]): Promise<PrPatch & { also: PrPatch[] }> {

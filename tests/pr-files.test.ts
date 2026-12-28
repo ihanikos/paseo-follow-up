@@ -222,6 +222,23 @@ test("unfolding-reads-one-file-once: opened lines come from one read of the file
   assert.equal(reads().length, 3, "nothing is read for it");
 });
 
+test("a-place-that-repeats-is-no-proof: where a comment's lines are is told from the file on both commits, each read once", async t => {
+  const dir = await tempDir(t, "pr-files-"), calls: Call[] = [], d = deps({ calls }), rest = d.repoApi.rest!; let fails: Error | null = null;
+  const was = ["function cap() {", "  return 40;", "  done();", "}"], files: Record<string, string[] | null> = { aaa1111: was, bbb2222: ["// The cap", ...was], ccc3333: was, ddd4444: null };
+  d.repoApi.rest = async (repo, path, ...more) => {
+    const head = /\/contents\/.*\?ref=(\w+)/.exec(path)?.[1]; if (!head) return rest(repo, path, ...more);
+    calls.push({ kind: "rest", query: path }); if (fails) throw fails; const f = files[head]; if (f === undefined) throw Object.assign(new Error("Not Found"), { status: 404 });
+    return f ? { encoding: "base64", content: Buffer.from(f.join("\n") + "\n").toString("base64") } : { encoding: "none", content: "" };
+  };
+  const inbox = trackPersistence(dir, new PrInbox(d)), reads = () => calls.filter(c => c.query.includes("/contents/")).length;
+  const at = (now: string, side: "old" | "new" = "new") => inbox.lineNow({ key: KEY, path: "src/webhooks/retry.ts", side, was: "aaa1111", now, from: 2, line: 2 });
+  fails = new Error("GitHub is away"); await assert.rejects(at("bbb2222"), /GitHub is away/, "not known yet: never a no"); fails = null; const before = reads();
+  assert.deepEqual(await Promise.all([at("bbb2222"), at("bbb2222")]), [3, 3]); assert.equal(await at("bbb2222"), 3); assert.equal(reads() - before, 2, "one read a commit, however many comments");
+  assert.equal(await at("bbb2222", "old"), null, "a deleted line, and the file changed"); assert.equal(await at("ccc3333", "old"), 2, "the file is the same");
+  assert.equal(await at("ddd4444"), null, "GitHub doesn't send it"); assert.equal(await at("eee5555"), null, "no such file there");
+  await assert.rejects(inbox.lineNow({ key: KEY, path: "src/elsewhere.ts", side: "new", was: "aaa1111", now: "bbb2222", from: 1, line: 1 }), /isn't in #2140/, "only a file the read listed");
+});
+
 /** A PR pushed to: `at` is the head each read answers with (the detail's, the files page's); each head has its own file and patch. */
 function pushed(at: { detail: string; files: string }, bytes: (text: string) => Buffer = Buffer.from) {
   const body = (extra: string[]) => [...extra, ...Array.from({ length: 39 }, (_, i) => `const n${i + 1} = ${i};`), "  const delay = base;", "  const next = delay * 2;", "  return Math.min(next, cap);", "}"];

@@ -9,25 +9,40 @@ export type SetKept<T> = SetState<SetStateAction<T>>;
  * Paseo rebuilds Follow-up's view whenever the window crosses its compact breakpoint (768 px): a phone or tablet
  * rotated, a desktop window narrowed. Every component under the view mounts again, so state held in it (an open sheet,
  * a half-typed answer) is gone. `useKept` is `useState` whose value lives in this module, which loads once per app, so
- * a remount under the same key reads it back. Memory only: a reload starts clean, as before.
+ * a remount under the same key reads it back. Memory only: a reload starts clean. Words for a review last over one too
+ * (`WRITTEN`), in the page's own storage: they are the only copy until they are added or sent.
  *
  * Keys name the place and the thing: `${surface}:${workspaceId}:${what}`, so two surfaces (the side panel and the tab)
  * or two workspaces never share a sheet or a draft. A null key is plain local state. Setting the value back to the
  * initial one (a sheet closed, a draft sent and cleared) forgets the entry.
  */
 const kept = new Map<string, unknown>();
+const WRITTEN = /^(pr-review:|prs:.*:(line-)?reply(ing)?$)/, ON_DISK = "follow-up:written:";
+type Disk = { length: number; key(i: number): string | null; getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void };
+/** `f` over the page's storage; nothing where there is none, it is full or it is shut off. */
+const disk = <T>(f: (d: Disk) => T): T | undefined => { try { const d = (globalThis as { localStorage?: Disk }).localStorage; return d && f(d); } catch { return undefined; } };
 
 export function readKept<T>(key: string, initial: T): T {
+  if (!kept.has(key) && WRITTEN.test(key)) { const v = disk(d => d.getItem(ON_DISK + key)); if (v) try { kept.set(key, JSON.parse(v)); } catch { /* not ours */ } }
   return kept.has(key) ? kept.get(key) as T : initial;
 }
 
 export function writeKept<T>(key: string, value: T, initial: T): void {
-  if (Object.is(value, initial)) kept.delete(key); else kept.set(key, value);
+  const none = Object.is(value, initial);
+  if (none) kept.delete(key); else kept.set(key, value);
+  if (WRITTEN.test(key)) disk(d => none ? d.removeItem(ON_DISK + key) : d.setItem(ON_DISK + key, JSON.stringify(value)));
+}
+
+/** The keys under a prefix that hold something, those of an earlier load of the page too. */
+export function keptKeys(prefix: string): string[] {
+  const out = new Set([...kept.keys()].filter(k => k.startsWith(prefix)));
+  disk(d => { for (let i = 0; i < d.length; i++) { const k = d.key(i); if (k?.startsWith(ON_DISK + prefix)) out.add(k.slice(ON_DISK.length)); } });
+  return [...out];
 }
 
 /** Forget everything kept under a key prefix (tests; a workspace that's gone). */
 export function forgetKept(prefix = ""): void {
-  for (const k of [...kept.keys()]) if (k.startsWith(prefix)) kept.delete(k);
+  for (const k of keptKeys(prefix)) { kept.delete(k); disk(d => d.removeItem(ON_DISK + k)); }
 }
 
 export function useKept<T>(key: string | null, initial: T | (() => T)): [T, SetKept<T>] {

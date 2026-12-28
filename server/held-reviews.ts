@@ -71,9 +71,11 @@ export class HeldReviews {
   private taken = new Set<string>();
   /** Holds that went to GitHub: an Undo naming one is too late, whatever waits on its PR now. */
   private wentOut = new Set<string>();
+  /** Comments of a review that were deleted or went with it, each with a hash of its last words: one added again because its answer was lost stays gone. */
+  private gone = new Set<string>();
   constructor(private d: HeldReviewsDeps) {
     this.timers = d.timers ?? realTimers;
-    this.store = new WriteBehind<HeldFile>({ path: join(d.dir, "pr-review-held.json"), encode: v => JSON.stringify({ ...v, [IDS]: { taken: [...this.taken], went: [...this.wentOut] } }) });
+    this.store = new WriteBehind<HeldFile>({ path: join(d.dir, "pr-review-held.json"), encode: v => JSON.stringify({ ...v, [IDS]: { taken: [...this.taken], went: [...this.wentOut], gone: [...this.gone] } }) });
   }
 
   private async load(): Promise<HeldFile> {
@@ -81,8 +83,8 @@ export class HeldReviews {
       let file: HeldFile = {};
       try {
         const all = JSON.parse(await readFile(join(this.d.dir, "pr-review-held.json"), "utf8")) as Record<string, unknown>;
-        const ids = all[IDS] as { taken?: unknown; went?: unknown } | undefined;
-        for (const [to, from] of [[this.taken, ids?.taken], [this.wentOut, ids?.went]] as const) if (Array.isArray(from)) for (const id of from) if (typeof id === "string") remember(to, id);
+        const ids = all[IDS] as { taken?: unknown; went?: unknown; gone?: unknown } | undefined;
+        for (const [to, from] of [[this.taken, ids?.taken], [this.wentOut, ids?.went], [this.gone, ids?.gone]] as const) if (Array.isArray(from)) for (const id of from) if (typeof id === "string") remember(to, id);
         for (const [key, raw] of Object.entries(all)) {
           const p = heldReviewSchema.safeParse(raw);
           // Without `before` nothing was asked of GitHub yet: it still waits.
@@ -116,6 +118,9 @@ export class HeldReviews {
   /** The PRs whose review waits or is going right now: nothing else may review them meanwhile. */
   async pending(): Promise<string[]> { return Object.values(await this.load()).filter(h => h.state === "held" || h.state === "sending").map(h => h.key); }
 
+  /** The hash of the words a comment had when it was deleted or sent; null: it wasn't. */
+  async goneWords(id: string): Promise<string | null> { await this.load(); return [...this.gone].find(x => x.startsWith(`${id} `))?.slice(id.length + 1) ?? null; }
+  async forgo(comments: readonly string[]): Promise<void> { await this.load(); for (const id of comments) remember(this.gone, id); this.store.set({ ...this.value }); }
   /** Whether an Undo already took this hold back. */
   isTaken(id: string): boolean { return this.taken.has(id); }
   /** Holds a review; a second one for the same PR replaces it and starts the wait again. One taken back before it arrived never waits. */

@@ -444,16 +444,16 @@ test("what waits on GitHub isn't known until the PR was read there", async t => 
   const v = await w.r.view(KEY); assert.deepEqual([v.unread, v.onGithub], [undefined, 2]);
 });
 
-test("a hold undone while it is still looked at leaves what was written since, comments too", async t => {
+test("a hold undone while it is still looked at leaves what was written since", async t => {
   const g = github(); const w = worker(await tempDir(t, "held-"), g), held = w.r.held as unknown as { get: (k: string) => Promise<unknown> }, get = held.get.bind(held); let go!: () => void, looked = 0;
   held.get = async k => { held.get = get; await new Promise<void>(r => { go = r; looked++; }); return get(k); };
   const hold = w.r.act({ ...HOLD, hold: "h1" }, DEVELOPER); await until(() => looked === 1, "the first hold looking at what is held");
-  assert.equal((await w.r.act({ key: KEY, op: "undo", hold: "h1" }, DEVELOPER)).undone, true); await w.r.act({ key: KEY, op: "summary", summary: "Newer words." }, DEVELOPER);
-  go(); await hold; assert.equal((await w.r.view(KEY)).summary, "Newer words."); assert.equal(await w.held(), null);
-  // Not undone: the words are the hold's, and a comment added meanwhile stays with them.
+  assert.equal((await w.r.act({ key: KEY, op: "undo", hold: "h1" }, DEVELOPER)).undone, true); const said = w.r.act({ key: KEY, op: "summary", summary: "Newer words." }, DEVELOPER);
+  go(); await hold; await said; assert.equal((await w.r.view(KEY)).summary, "Newer words."); assert.equal(await w.held(), null);
+  // Not undone: what comes meanwhile waits its turn, and is told that the review is about to go.
   held.get = async k => { held.get = get; await new Promise<void>(r => { go = r; looked++; }); return get(k); };
-  const next = w.r.act({ ...HOLD, hold: "h2" }, DEVELOPER); await until(() => looked === 2, "the second hold looking at what is held"); await w.r.act({ key: KEY, op: "add", quote: { exact: "wait", prefix: "", suffix: "" }, body: "How long?" }, DEVELOPER);
-  go(); await next; assert.deepEqual([(await w.r.view(KEY)).summary, (await w.r.view(KEY)).comments.map(c => c.body)], ["Please cap the wait.", ["How long?"]]);
+  const next = w.r.act({ ...HOLD, hold: "h2" }, DEVELOPER); await until(() => looked === 2, "the second hold looking at what is held"); const add = assert.rejects(w.r.act({ key: KEY, op: "add", quote: { exact: "wait", prefix: "", suffix: "" }, body: "How long?" }, DEVELOPER), /about to be sent/);
+  go(); await next; await add; assert.equal((await w.r.view(KEY)).summary, "Please cap the wait.");
 });
 test("a later worker still knows which holds went and which were taken back", async t => {
   const dir = await tempDir(t, "held-"), g = github(), first = worker(dir, g);
