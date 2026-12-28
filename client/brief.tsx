@@ -939,6 +939,6 @@ function ChatAsk(props: BriefCardProps) {
 export function contributeBrief(client: PluginClientContext, deps: BriefDeps) {
   // Cards in the chat off (off-means-fully-off): a card the worker appended before stays in the timeline, drawn as nothing.
   // Inside the Chat section's embedded chat (#683) it draws nothing: Follow-up's own body leaves it out too.
-  const Component = (props: PluginTimelineItemProps<Brief>) => { const inSection = useInChatSection(); noteLastKnownHost(props.host?.id); return useChatCardsOn() && !inSection ? <ChatAsk {...props} deps={deps} /> : null; };
+  const Component = (props: PluginTimelineItemProps<Brief>) => { const on = useChatCardsOn(); const inSection = useInChatSection(); noteLastKnownHost(props.host?.id); return on && !inSection ? <ChatAsk {...props} deps={deps} /> : null; };
   return client.addTimelineRenderer({ kind: BRIEF_KIND, version: BRIEF_VERSION, schema: briefSchema, Component });
 }
