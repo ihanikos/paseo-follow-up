@@ -176,6 +176,7 @@ for (const [saved, deleted] of [["box", "page"], ["page", "box"]] as const) test
   const p = await pictured(t); if (saved === "page") await p.press(p.page, "Edit comment"); await p.type(p[saved], "Why 40, and not 60?"); await p.press(p[saved], "Save"); await p.press(p[deleted], deleted === "page" ? "Delete comment" : "Delete"); await p.answer();
   const undo = toasts.toastsNow().flatMap(x => x.actions).find(a => a.label === "Undo"); assert.ok(undo, "the toast offers Undo"); await act(async () => { undo.onPress!(); }); await p.answer();
   assert.deepEqual(p.wrote.map(w => [w.op, w.body]), [["edit", "Why 40, and not 60?"], ["remove", undefined], ["add", "Why 40, and not 60?"]]); assert.equal(readKept(`pr-review:edit:${p.wrote[2]!.id}`, null), null);
+  assert.equal(p.wrote[1]!.was, p.wrote[0]!.was, "Delete says which words were on screen"); assert.ok(p.wrote[1]!.was);
 });
 test("words wait in an open box and other code is selected for a comment: they stay kept on their lines, and the new box is empty", async t => {
   const p = await page(t, "Never mind."); await p.select(4, 4); await p.type("Why here?"); await p.select(1, 2); assert.deepEqual([p.box()?.line.from, p.box()?.line.line, p.fields()[0]!.props.value], [1, 2, ""]);
