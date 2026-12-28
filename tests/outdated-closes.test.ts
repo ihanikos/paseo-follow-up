@@ -9,6 +9,9 @@ import { askPrReader, OUTDATED_BOOK, OUTDATED_LOG, OutdatedAsks } from "../serve
 import { settleArchivedAsks, undoDismiss } from "../server/questions";
 import { briefSchema, type Brief } from "../shared/brief";
 import type { Workspace } from "../shared/model";
+import { eligibleNeeds } from "../shared/attention";
+import { flagFate } from "../shared/inbox";
+import { hideStillNeeded, stillNeededRow, stillNeededValues } from "../shared/still-needed";
 import { openAsks, type AskCard, type AskClose, type PrRead } from "../shared/outdated-closes";
 import { closeAsk, closedLine, isOpen, questionSchema, type Question } from "../shared/questions";
 import { checkedApi } from "./support/checked-graphql";
@@ -39,8 +42,25 @@ async function worker(t: TestContext, o: { workspaces: Workspace[]; cards?: AskC
   return { ...w, w, dir, reads, log, make, asks: make() };
 }
 
-test("it ships in dry run: what it would close is only logged, once", async t => {
-  assert.deepEqual(await testStore(AgentSettingsStore, await tempDir(t, "agents-")).outdatedAskSettings(), { dryRun: true }, "on until somebody turns it off");
+test("its dry run is off unless somebody turns it on, which counts from the next pass and survives a restart", async t => {
+  const dir = await tempDir(t, "agents-"), store = testStore(AgentSettingsStore, dir);
+  assert.deepEqual(await store.outdatedAskSettings(), { dryRun: false });
+  const w = ws([old("Q1"), ask("Q2", "Merge #12")]), f = await worker(t, { workspaces: [w], loaded: false });
+  const pass = async () => { f.w.dryRun = (await store.outdatedAskSettings()).dryRun; await f.asks.pass(); };
+  await store.setOutdatedAskSettings({ dry_run: true });
+  await pass(); assert.deepEqual([moved(w), isOpen(w.questions[1]!)], [[], true], "no restart in between");
+  await store.flush();
+  const again = testStore(AgentSettingsStore, dir);
+  assert.deepEqual(await again.outdatedAskSettings(), { dryRun: true }, "saved, so the default never turns it off");
+  await store.setOutdatedAskSettings({ dry_run: false });
+  await pass(); assert.deepEqual([moved(w), isOpen(w.questions[1]!)], [["Q1"], false]);
+  assert.equal((await store.load()).file.outdated_asks, undefined, "the default isn't saved");
+  await store.setOutdatedAskSettings({ dry_run: true });
+  await pass(); assert.deepEqual(moved(w), [], "turned back on, what moved is back in Needs you");
+  assert.equal((await f.asks.closed()).length, 1, "and what closed keeps its Undo");
+});
+
+test("a dry run only logs what it would close, once", async t => {
   const w = ws([ask("Q1", "Merge #12"), ask("Q2", "Check production after #12 merged")]);
   const before = structuredClone(w);
   const f = await worker(t, { workspaces: [w], dryRun: true });
@@ -222,6 +242,32 @@ test("while the row is hidden no new ask moves into it; the ones in it stay, and
   f.w.hidden = false;
   await f.make().pass(clock + 14 * DAY);
   assert.deepEqual(moved(w), ["Q1", "Q2"]); assert.ok(cards[0]!.brief.quiet);
+});
+
+test("hidden for its two weeks, then back by itself: every open ask is in Needs you or counted on the row, never neither", async t => {
+  const task = { id: "t1", title: "Send the parcels", status: "waiting", kind: "agent", revision: 1, afterPrs: [], evidence: null, updatedAt: ago(30) };
+  const w = ws([old("Q1"), old("Q2", { taskId: "t1" }), ask("Q3", "Which size?", { askedAt: ago(3) }), old("Q4")], { obligations: [task] } as unknown as Partial<Workspace>);
+  const cards = [{ ...card("Pick a color", { at: ago(20) }), loaded: false }];
+  const f = await worker(t, { workspaces: [w], cards, loaded: false });
+  const saved = hideStillNeeded(stillNeededValues(null, clock), "2w", clock);
+  const at = async (now: number, pass = true) => {
+    f.w.hidden = !!stillNeededValues(saved, now).still_needed_hidden_until;
+    if (pass) await f.make().pass(now);
+    const row = await stillNeededRow(stillNeededValues(saved, now), now, async () => ({ workspaces: [w], landedLive: false, cards: cards.map(c => ({ agentId: c.agentId, title: "Parcels", brief: c.brief })), asksLive: true }));
+    // A closed agent's card older than three days is in Home's Older fold, still answerable there.
+    const c = cards[0]!.brief, inbox = { status: "closed", workspaceId: null, workspaceTitle: null, needs: { since: c.at, reasons: [{ reason: "finished", at: c.at, detail: "" }] }, brief: { ...c, quiet: !!c.quiet } };
+    const needs = [...eligibleNeeds(w, [], now).flatMap(i => i.key.startsWith("question:") ? [i.key.slice(9)] : []), ...(flagFate(inbox as never, now) !== "drop" ? ["card"] : [])].sort();
+    const listed = [...(row?.asks ?? []), ...(row?.tasks ?? []).flatMap(x => x.ask ? [x.ask] : [])].map(a => a.questionId ?? "card").sort();
+    return { needs, listed, title: row?.title ?? null };
+  };
+  const all = ["Q1", "Q2", "Q3", "Q4", "card"];
+  for (const day of [0, 7, 13.99]) assert.deepEqual(await at(clock + day * DAY), { needs: all, listed: [], title: null }, `hidden, day ${day}: all of them where they were`);
+  // Answered where it always stood, while the row is hidden.
+  Object.assign(w.questions[3]!, { answer: { choice: "Blue", at: ago(-13), by: "developer", delivery: { state: "sent", to: "main-agent", messageId: null, at: ago(-13) } } });
+  const open = all.filter(x => x !== "Q4");
+  // The two weeks end with nobody pressing anything: until the next pass nothing has moved.
+  assert.deepEqual(await at(clock + 14 * DAY, false), { needs: open, listed: [], title: "1 task: still needed?" });
+  assert.deepEqual(await at(clock + 14 * DAY), { needs: [], listed: open, title: "3 asks and 1 task: still needed?" }, "the ask about the task is counted as that task");
 });
 
 test("Keep puts it back in Needs you, and it is asked about again after another period", async t => {

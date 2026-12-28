@@ -23,5 +23,15 @@ export async function assistantHolder(agent: Parameters<typeof assistantCaller>[
   return await assistantCaller(agent, current) ? store.ensureAssistant(agent.id, () => assistantRecord(agent.id, now())) : null;
 }
 
+/**
+ * The Assistant's asks live under their own key, not under the Paseo workspace it runs in. A question tool given that
+ * workspace is told so at once, with the id to use: it used to hear "tracking is initializing, try again shortly".
+ */
+export function askWorkspaceRefusal(args: Readonly<Record<string, unknown>>, assistantWorkspace: string | null): string | null {
+  if (!assistantWorkspace || args.workspaceId !== assistantWorkspace) return null;
+  const id = typeof args.questionId === "string" ? args.questionId : typeof args.key === "string" && args.key.startsWith("question:") ? args.key.slice(9) : null;
+  return id ? `The Assistant's questions aren't kept under its workspace. Use workspaceId "${ASSISTANT_KEY}" for ${id}. The Assistant closes its own with record_answer or withdraw_question, which need no workspaceId.` : null;
+}
+
 /** Where a stored ask's message goes: the Assistant's to the one that runs now, any other to the agent that asked. */
 export const assistantOr = (r: { workspaceId: string; agentId: string }, running: string | null): string => r.workspaceId === ASSISTANT_KEY && running ? running : r.agentId;

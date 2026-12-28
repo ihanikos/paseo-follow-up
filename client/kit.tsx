@@ -111,16 +111,19 @@ const webStorage = () => { try { return (globalThis as { localStorage?: { getIte
 /** "⌘↵" on a Mac, "Ctrl ↵" elsewhere: the hint a primary Button shows on desktop web. */
 export const submitHint = () => isMac() ? "⌘↵" : "Ctrl ↵";
 
+/** Spread on a field while its own Enter picks a row: the scope hears the key before the field does, and would take it. */
+export const OWN_ENTER = { dataSet: { ownEnter: "1" } } as object;
+
 /**
  * What a keydown inside a SubmitScope does. Cmd+Enter (Ctrl+Enter off a Mac) submits from anywhere, including the
  * note field. Plain Enter submits only when focus is on nothing that uses Enter itself: not a button, a link, a radio
  * or a switch, and not a multiline field unless that field is a message box whose Enter sends (`send` "enter": Paseo's
- * composer rule, shared/send-shortcut.ts). Repeats, IME composition (keyCode 229 too) and Shift/Alt never submit.
+ * composer rule, shared/send-shortcut.ts), and not a field whose Enter picks a row now (`own`, OWN_ENTER). Repeats, IME composition (keyCode 229 too) and Shift/Alt never submit.
  */
-export function submitKey(e: Pick<DomKey, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "repeat" | "isComposing" | "keyCode">, target: { tag?: string; role?: string | null; multiline?: boolean; send?: "enter" | "mod-enter" }, mac: boolean): boolean {
+export function submitKey(e: Pick<DomKey, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "repeat" | "isComposing" | "keyCode">, target: { tag?: string; role?: string | null; multiline?: boolean; send?: "enter" | "mod-enter"; own?: boolean }, mac: boolean): boolean {
   if (e.key !== "Enter" || e.repeat || e.isComposing || e.keyCode === 229 || e.altKey || e.shiftKey) return false;
   if (mac ? e.metaKey : e.ctrlKey) return true;
-  if (e.metaKey || e.ctrlKey) return false;
+  if (e.metaKey || e.ctrlKey || target.own) return false;
   const tag = (target.tag ?? "").toUpperCase();
   if (tag === "TEXTAREA" || target.multiline) return target.send === "enter";
   if (tag === "BUTTON" || tag === "A" || tag === "SELECT") return false;
@@ -148,7 +151,7 @@ export function SubmitScope({ enabled, onSubmit, children, style, accessibilityR
       const t = e.target as { tagName?: string; getAttribute?: (n: string) => string | null } | null;
       // Paseo's "Send with" setting is read on each press, so a change there applies at once, with no reload.
       const send = latest.current.message ? messageEnter(true, latest.current.compact, readSendShortcut(webStorage())) : undefined;
-      const target = { tag: t?.tagName, role: t?.getAttribute?.("role") ?? null, send };
+      const target = { tag: t?.tagName, role: t?.getAttribute?.("role") ?? null, send, own: t?.getAttribute?.("data-own-enter") === "1" };
       const tag = (target.tag ?? "").toUpperCase();
       if (latest.current.onLetter && /^[a-z]$/i.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat && !e.isComposing && tag !== "INPUT" && tag !== "TEXTAREA" && t?.getAttribute?.("contenteditable") !== "true") {
         if (latest.current.onLetter(e.key.toUpperCase())) { e.preventDefault(); e.stopPropagation(); }

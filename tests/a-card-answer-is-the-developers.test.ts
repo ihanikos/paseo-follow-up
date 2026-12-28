@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { Engine, type Gateway } from "../server/engine";
 import { Inbox, type Directory } from "../server/inbox";
 import { Overseer, type OverseerPaseo } from "../server/overseer";
@@ -54,7 +56,7 @@ async function setup(t: { after(fn: () => unknown): void }, quiet = 0) {
   }) } } as unknown as OverseerPaseo;
   const overseer = new Overseer({ directory: root, store: { snapshot: async () => ({ version: 1, workspaces: [] }) }, inbox, priorities: { read: async () => [] }, enabled: async () => true, provider: "demo/claude", now: () => NOW,
     tight: async () => false, workspaces: async () => [], sources } as never);
-  overseer.state = async () => ({ agentId: ASSISTANT }) as never;
+  await writeFile(join(root, "overseer.json"), JSON.stringify({ version: 1, agentId: ASSISTANT, workspaceId: "w-assistant", startedAt: "2026-01-05T09:00:00.000Z", generation: 1, error: null }));
   t.after(async () => { q.queue.stop(); await q.queue.writer.flush().catch(() => undefined); await store.flush().catch(() => undefined); await rm(root, { recursive: true, force: true }); });
   const settle = async () => { if (quiet) await q.timers.fire(); await engine.idle(); };
   return { store, engine, q, tail, inbox, settle,

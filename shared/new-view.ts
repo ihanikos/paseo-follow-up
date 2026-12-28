@@ -212,7 +212,7 @@ export function targetLine(plan: Pick<DispatchPlan, "source" | "where" | "base" 
 }
 
 /** What Try again puts in the task field: nothing for work that was only images (they are not kept), never our own title. */
-export const retryOf = (r: Pick<DispatchRecord, "source" | "imagesOnly">) => r.source.key ?? r.source.url ?? (r.imagesOnly ? "" : r.source.title);
+export const retryOf = (r: Pick<DispatchRecord, "source" | "imagesOnly" | "also">) => (r.also?.length ? [r.source.key, ...r.also].join(", ") : r.source.key) ?? r.source.url ?? (r.imagesOnly ? "" : r.source.title);
 /** The source card's first line: "Linear · ACME-142", "GitHub issue · example/app#77", "Your words". */
 export function sourceLine(source: Pick<DispatchPlan["source"], "kind" | "key" | "body">, images = 0): string {
   const n = images ? imagesWord(images) : "";

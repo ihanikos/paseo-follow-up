@@ -33,8 +33,20 @@ const SAME_START_MS = 60 * 60_000;
 
 type Entry = { seqStart: number; item: unknown; timestamp?: string };
 
+export type PromptItem = { type: "user_message"; text: string; messageId?: string; clientMessageId?: string };
+/** The developer's own words in one prompt of an agent's chat, or null when it is anyone else's or holds none of theirs. */
+export async function theirOwn(item: PromptItem, at: number, agentId: string, sources: Sources): Promise<string | null> {
+  const sender = messageSender(item.text), message = { text: item.text, messageId: item.messageId ?? null, clientMessageId: item.clientMessageId ?? null };
+  // The developer's own message, or their click on an answer (the ledger says whose click it was).
+  const theirs = sender.kind === "follow-up" && sender.what === "answer" ? await ledgerSender(message, agentId, at, sources) === "tom"
+    // Their words forwarded by the Assistant: only when Follow-up's own record shows it sent them.
+    : sender.kind === "overseer-forward" ? await ledgerSender(message, agentId, at, sources) !== null
+    : sender.kind === "developer" && await classify(message, agentId, at, sources) === "tom";
+  return theirs ? ownWords(sender.text) || null : null;
+}
+
 /** The developer's last messages in an agent's chat, newest first, each with what the agent said before it. */
-export async function developerTurns(read: (limit: number) => Promise<Entry[]>, agentId: string, sources: Sources, now: number, max = DEVELOPER_TURNS): Promise<AskTurn[]> {
+export async function developerTurns(read: (limit: number) => Promise<Entry[]>, agentId: string, sources: Sources, now: number, max = DEVELOPER_TURNS, enough: (turns: AskTurn[]) => boolean = turns => !!startAsk(turns)): Promise<AskTurn[]> {
   let turns: AskTurn[] = [];
   for (const limit of TAILS) {
     const entries = [...await read(limit).catch(() => [])].sort((a, b) => a.seqStart - b.seqStart);
@@ -48,21 +60,13 @@ export async function developerTurns(read: (limit: number) => Promise<Entry[]>, 
       if (sender.kind === "system" && sender.source === "harness") continue;
       open = null;
       if (turns.length >= max) break;
-      const message = { text: item.text, messageId: item.messageId ?? null, clientMessageId: item.clientMessageId ?? null };
-      const at = Date.parse(entries[i]!.timestamp ?? "") || now;
-      // The developer's own message, or their click on an answer (the ledger says whose click it was).
-      const theirs = sender.kind === "follow-up" && sender.what === "answer" ? await ledgerSender(message, agentId, at, sources) === "tom"
-        // Their words forwarded by the Assistant: only when Follow-up's own record shows it sent them.
-        : sender.kind === "overseer-forward" ? await ledgerSender(message, agentId, at, sources) !== null
-        : sender.kind === "developer" && await classify(message, agentId, at, sources) === "tom";
-      if (!theirs) continue;
       // A message they forwarded isn't their words (invariant 1282): it asks for nothing and is never quoted as theirs.
-      const own = ownWords(sender.text);
+      const own = await theirOwn(item as PromptItem, Date.parse(entries[i]!.timestamp ?? "") || now, agentId, sources);
       if (!own) continue;
       open = { message: own, proposal: "" };
       turns.push(open);
     }
-    if (turns.length >= max || (turns.length && startAsk(turns)) || entries.length < limit) break;
+    if (turns.length >= max || (turns.length && enough(turns)) || entries.length < limit) break;
   }
   return turns;
 }

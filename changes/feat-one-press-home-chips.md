@@ -1,0 +1,1 @@
+- The Assistant's row on Home answers its first ask with one press, also on a phone. A chip starts work only when it says everything the card would; otherwise it opens the card with that option picked. You have 6 seconds to undo.

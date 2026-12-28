@@ -1,3 +1,5 @@
+import { HELD, type MergeLabels } from "./held-acts";
+import type { Act } from "./their-word";
 import { STILL_NEEDED_CHOICES, hideStillNeeded, stillNeededValues } from "../shared/still-needed";
 import { clipText } from "../shared/clip-text";
 import { SECRET_LIFETIMES, requestSecretsInput, secretLifetimeOf } from "../shared/secret-requests";
@@ -286,6 +288,8 @@ export type AgentActionDeps = {
   report?: { run(caller: string, args: unknown): Promise<unknown> };
   /** request_secrets (server/secret-requests.ts): one Needs-you row per secret the caller asks for. */
   secrets?: { ask(caller: string, args: Record<string, any>): Promise<unknown> };
+  /** the-assistant-acts-on-their-word (server/their-word-gate.ts): the Assistant's merges, posts, closes and archives run only on the developer's own words. */
+  theirWord?: { applies(caller: string): Promise<boolean>; run(caller: string, act: Act, work: (saw: (answer: unknown) => void) => Promise<unknown>): Promise<unknown>; workspace(id: string): Promise<{ title: string; url: string | null }>; mergeLabels(repo: string): Promise<MergeLabels | null> };
   /** start_workspace (server/start-workspace.ts): the developer asked an agent for a new workspace. */
   startWorkspace?: Pick<StartWorkspace, "start">;
   now?: () => number;
@@ -462,6 +466,17 @@ export class AgentActions {
     }
   }
 
+  /** What a tool that merges, posts, closes or archives runs: for the Assistant only on the developer's word, read right now. Every other caller's runs as it is. */
+  private async onTheirWord(caller: string, tool: AgentTool, args: unknown, work: (input?: unknown, saw?: (answer: unknown) => void) => Promise<unknown>): Promise<unknown> {
+    const gate = this.d.theirWord, build = HELD[tool];
+    if (!gate || !build || !await gate.applies(caller)) return work();
+    const actor = agentActor(caller, await this.d.agentTitle?.(caller).catch(() => null));
+    const held = await build(args, { call: (method, i) => this.d.rpc!.call(method, i, actor), workspace: id => gate.workspace(id), mergeLabels: repo => gate.mergeLabels(repo) });
+    if ("stop" in held) return { ran: false, why: held.stop };
+    const { act, input } = held;
+    return act ? gate.run(caller, act, saw => work(input, saw)) : work(input);
+  }
+
   /** A tool that is one developer RPC: reads run it; writes run it and are noted; planned writes dry-run first. */
   private async runRpc(caller: string, t: RpcTool, args: Record<string, any>) {
     if (!this.d.rpc) throw new Error(`${t.name} isn't available in this Follow-up.`);
@@ -505,11 +520,11 @@ export class AgentActions {
         next: `Only when the developer asked for this: call ${t.name} with confirm=true and planId=${planId} within 5 minutes to send them the request.` };
     }
     // Invariant 264: the confirm answers with what changed against the read just before it ran, never the whole config.
-    const planId = this.plan(caller, t.name as AgentTool, async () => {
+    const planId = this.plan(caller, t.name as AgentTool, () => this.onTheirWord(caller, t.name as AgentTool, checked, async (now = checked, saw) => {
       const was = t.before ? await readBefore().catch(() => null) : undefined;
-      const out = await this.d.rpc!.call(t.rpc, checked, actor); await this.note(caller, caller, t.name);
+      const out = await this.d.rpc!.call(t.rpc, now, actor); saw?.(out); await this.note(caller, caller, t.name);
       return confirmedResult(t.name, was, seen(out));
-    });
+    }));
     // The plan names the images by name and size, never their bytes.
     const masked = t.hidden?.some(k => (checked as Record<string, unknown>)?.[k] !== undefined)
       ? { ...(checked as Record<string, unknown>), ...Object.fromEntries(t.hidden.filter(k => (checked as Record<string, unknown>)[k] !== undefined).map(k => [k, "(hidden)"])) } : checked;
@@ -750,11 +765,12 @@ export class AgentActions {
     // A label queue's label is the merge (invariant 1234.3): an agent adds it only in a No review repository.
     if (kind !== "disable_mwr" && blockedByDesign(p.snapshot?.queue) && plan.prs.some(x => !mayLabel(w.prs.find(y => y.key === x.key) ?? { repo: x.repo }))) plan.blockers.push(`Can't: ${AGENTS_ASK}`);
     const blocked = plan.blockers.length > 0 || (kind === "merge" ? (scope === "target" ? plan.prs.slice(-1) : plan.prs) : plan.prs.slice(-1)).some(p => p.blockers.length > 0);
-    const planId = blocked ? null : this.plan(caller, tool, async () => {
+    const prs = (scope === "target" ? plan.prs.slice(-1) : plan.prs).map(x => x.key);
+    const planId = blocked ? null : this.plan(caller, tool, () => this.onTheirWord(caller, tool, { prs, top: plan.target }, async () => {
       const result = await this.d.prActions.confirm(plan.id, scope, "agent");
       await this.note(caller, w.mainAgentId, tool);
       return { pr: plan.target, scope, ...result };
-    }, Math.max(1_000, Date.parse(plan.expiresAt) - this.now()));
+    }), Math.max(1_000, Date.parse(plan.expiresAt) - this.now()));
     return { dryRun: true, planId, kind, target: plan.target, scope, expiresAt: plan.expiresAt, blockers: plan.blockers, prs: plan.prs.map(p => ({ key: p.key, title: p.title, blockers: p.blockers })),
       next: planId ? `Run only if the developer asked for it: call ${tool} with confirm=true and planId=${planId} within a minute.` : "Blocked. Resolve the blockers first." };
   }

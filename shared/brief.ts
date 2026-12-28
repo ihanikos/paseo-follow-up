@@ -149,9 +149,11 @@ export const BRIEF_VERSION = 1;
 export const NEEDS_YOU_KINDS = ["decision", "action", "review", "done"] as const;
 export type NeedsYouCall = {
   ask: string; kind: typeof NEEDS_YOU_KINDS[number];
-  decisions?: { question: string; options?: { label: string; consequence?: string }[]; recommend?: number }[];
+  decisions?: { question: string; options?: { label: string; consequence?: string; approves?: string[] }[]; recommend?: number }[];
   /** Open questions (Q18) this ask is about, instead of restating them as decisions. */
   questions?: string[];
+  /** Open questions this ask takes the place of (asks-say-what-they-replace): they close when it is made. */
+  replaces?: string[];
   context?: string;
   links?: { label: string; url?: string; path?: string; pr?: string; card?: string }[];
   /** kind action only: the one line the developer runs (shared/terminal-command.ts). */
@@ -212,6 +214,7 @@ export function validateNeedsYou(input: NeedsYouCall, resolvePr: (ref: string) =
     if (options.length && (!Number.isInteger(d.recommend) || d.recommend! < 0 || d.recommend! >= options.length)) throw new Error(`decisions[${i}].recommend must be an index from 0 to ${options.length - 1}.`);
     if (!options.length && d.recommend !== undefined) throw new Error(`decisions[${i}] has no options to recommend.`);
   }
+  if (input.replaces?.length && input.kind === "done") throw new Error("replaces is for a new ask that takes another's place, and a done turn asks nothing. Close a question that no longer matters with withdraw_question, and one they answered with record_answer.");
   if (questions.length && input.context?.trim()) throw new Error(QUESTIONS_CONTEXT_ERROR);
   // ask-links-reach-the-card: with only questions, a url or path link would be on no card.
   if (questions.length && !(input.decisions ?? []).length && (input.links ?? []).some(l => l.url || l.path || l.card)) throw new Error(QUESTIONS_LINKS_ERROR);
@@ -225,7 +228,7 @@ export function validateNeedsYou(input: NeedsYouCall, resolvePr: (ref: string) =
   if (text && input.kind === "done") throw new Error("text is for an ask: something the developer sends or pastes. A done turn asks nothing.");
   // One text, one card: on two it would show, and go to Telegram or Slack, twice.
   if (text && decisions.length > 1) throw new Error("text goes with one decision, and this call has " + decisions.length + ". Ask the one it belongs to with ask_question and text, then point at it here: questions=[\"Q…\"], with the others in decisions.");
-  if (text && questions.length && !decisions.length) throw new Error("questions show each question's own card, so this call's text would show nowhere. Put it on the question: ask_question with text and supersedes=\"Q…\", or update_obligation with text for a task's card.");
+  if (text && questions.length && !decisions.length) throw new Error("questions show each question's own card, so this call's text would show nowhere. Put it on the question: ask_question with text and replaces=[\"Q…\"], or update_obligation with text for a task's card.");
   if ((input.context?.length ?? 0) > 400) throw new Error("Keep context to 400 characters: only what's needed to decide or act. A text they send or paste goes in text.");
   const links = input.links ?? [];
   if (links.length > 4) throw new Error("Give at most 4 links.");
@@ -236,7 +239,7 @@ export function validateNeedsYou(input: NeedsYouCall, resolvePr: (ref: string) =
     if (l.url !== undefined && !/^https?:\/\//i.test(l.url)) throw new Error(`links[${i}].url must be an http(s) link.`);
     return l.pr !== undefined ? { ...l, pr: resolvePr(l.pr) } : l;
   });
-  return { ask, kind: input.kind, ...(decisions.length ? { decisions } : {}), ...(questions.length ? { questions: [...new Set(questions)] } : {}), ...(context?.trim() ? { context: context.trim() } : {}), ...(input.links ? { links: checked } : {}), ...(command ? { command } : {}), ...(text ? { text } : {}) };
+  return { ask, kind: input.kind, ...(decisions.length ? { decisions } : {}), ...(questions.length ? { questions: [...new Set(questions)] } : {}), ...(input.replaces?.length ? { replaces: [...new Set(input.replaces)] } : {}), ...(context?.trim() ? { context: context.trim() } : {}), ...(input.links ? { links: checked } : {}), ...(command ? { command } : {}), ...(text ? { text } : {}) };
 }
 
 // ---------- sources and precedence (section 5) ----------

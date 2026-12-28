@@ -9,6 +9,7 @@ import { LIKELY_LABELS_MAX, queueOthersSchema, repoQueueSchema, type QueueOthers
 import { repoKey } from "../shared/reviewers";
 import type { GithubApi } from "./github-api";
 import { withGithub } from "./github-usage";
+import { enforced } from "./pr-approvals";
 import { ReadBackoff } from "./read-backoff";
 import { WriteBehind } from "./write-behind";
 
@@ -39,9 +40,8 @@ labels(first:100){nodes{name description}}
 landed:pullRequests(states:[MERGED],first:20,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{mergedAt mergedBy{__typename login} ${PR}}}
 open:pullRequests(states:[OPEN],first:20,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{${PR}}}}}`;
 
-const active = (r: Node) => !["EVALUATE", "DISABLED"].includes(r?.repositoryRuleset?.enforcement);
 /** Whether a branch's rules let only named bypassers push to it (`UPDATE`): what a full read already knows, for free. */
-export const pushRestricted = (ref: Node | null | undefined): boolean => (ref?.rules?.nodes ?? []).some((r: Node) => r?.type === "UPDATE" && active(r));
+export const pushRestricted = (ref: Node | null | undefined): boolean => (ref?.rules?.nodes ?? []).some((r: Node) => r?.type === "UPDATE" && enforced(r));
 
 export const detectionSchema = lazySchema(() => z.object({
   at: z.number(),
@@ -118,7 +118,7 @@ function owningApp(rules: readonly Node[], landed: readonly Node[], trunk: strin
 export function detectQueue(repository: Node | null | undefined, before: RepoQueue | null = null): Omit<Detection, "at"> {
   const none = { queue: null, likely: [] };
   const trunk = repository?.defaultBranchRef?.name;
-  const rules = (repository?.defaultBranchRef?.rules?.nodes ?? []).filter((r: Node) => r?.type === "UPDATE" && active(r));
+  const rules = (repository?.defaultBranchRef?.rules?.nodes ?? []).filter((r: Node) => r?.type === "UPDATE" && enforced(r));
   if (typeof trunk !== "string" || !rules.length) return none;
   const landed: Node[] = (repository!.landed?.nodes ?? []).filter(Boolean).sort((a: Node, b: Node) => Date.parse(b.mergedAt) - Date.parse(a.mergedAt));
   const open: Node[] = (repository!.open?.nodes ?? []).filter(Boolean);
@@ -211,6 +211,12 @@ export class LabelQueues {
     const work = this.read(repo, key).finally(() => this.inflight.delete(key));
     this.inflight.set(key, work);
     return work;
+  }
+  /** The labels that merge there, or say they may, read now unless the answer is current; null when it was never read and can't be now. */
+  async mergeLabels(repo: string): Promise<{ merge: string[]; fast: string[]; /** An app merges there, and which label it reads is a guess. */ unsure: boolean } | null> {
+    if (forgeOf(repo) !== "github") return { merge: [], fast: [], unsure: false };
+    const queue = await this.detect(repo);
+    return this.asked(repo) ? { merge: [...queue?.label ? [queue.label] : [], ...this.likely(repo)], fast: [...queue?.fast ? [queue.fast] : [], ...this.others(repo)?.fast ?? []], unsure: queue?.kind === "other" } : null;
   }
   private async read(repo: string, key: string): Promise<RepoQueue | null> {
     const [owner, name] = repo.split("/");

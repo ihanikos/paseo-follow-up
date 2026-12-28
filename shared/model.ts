@@ -70,6 +70,8 @@ export const snapshotSchema = lazySchema(() => z.object({
   conflict: z.boolean(), reviewDecision: z.string(),
   /** Stacked with no review decision of its own: somebody approved it and nobody asks for changes, as the last full read saw it. Absent when it had more reviews than one page and couldn't tell. */
   approvedByAnyone: z.boolean().optional(),
+  /** Approvals counted as the pull request page does (server/pr-approvals.ts): `asked` by its base branch, for a stacked PR by the default branch, and a stacked PR's own `given`. Each absent when GitHub didn't tell. */
+  approvals: z.object({ asked: z.number().int().optional(), given: z.number().int().optional() }).optional(),
   /**
    * What its stack's branch asks of a PR on another open PR's branch, which GitHub gives no decision (invariant 326,
    * `landedReview`): worked out over every PR known after each read. Absent when GitHub's own word stands. UNKNOWN: the

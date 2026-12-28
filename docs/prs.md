@@ -826,10 +826,11 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   keeps one that names the PR below it (`narrowWord`), so a stacked row in Ready to merge still says it needs review.
   GitHub gives a PR on another open PR's branch (`basePr`) no review decision, so `landed` gives it the one its stack
   lands on: when the stack's PR into that branch needs or got an approval, the ones above need one until somebody
-  approved them, and read as blocked by it. When that PR isn't in what was read the review is `unknown`: a blank slot,
+  approved them, and read as blocked by it. With the branch's rule known they need its whole count (`needs`): one
+  approval of two is not approved. The developer's own approval comes off that count as it is sent (`afterReview`), once. When that PR isn't in what was read and no rule is known, the review is `unknown`: a blank slot,
   "Waits on" the PR below it, and the Merge into that branch stays. Merge N stops at the first PR nobody approved.
   A tracked PR has the same answer in its snapshot (`stackReview`, set after each read by `Github.withStackReviews` from
-  every PR known; both use `landedReview`), so Home, the panel, a merge plan, `list_prs` and an agent's wake wait for
+  every PR known; both use `landedReview`, and one count of approvals, `server/pr-approvals.ts`), so Home, the panel, a merge plan, `list_prs` and an agent's wake wait for
   "A missing approval" on a stacked PR nobody approved. Unknown is never offered on Home nor ready in `list_prs`, and never refuses a merge.
   An open draft sits in Drafts only, before every other rule (`placed`, invariant 485), so a draft with changes asked,
   open threads or auto-merge, a colleague's draft the developer reviewed, or a draft stacked on a ready base never
@@ -1049,13 +1050,33 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   without a box.
 - **A PR page fills in what its reads already carry** (`tests/pr-view-facts-known.test.ts`). How many approvals a PR
   still needs (`approvalsLeft`) is the strictest of GitHub's branch protection rule and its rulesets, which don't include
-  each other, less the approvals of people who can write. The people asked are named as enough ("you or Dana") only when
+  each other, less the approvals of people who can write. A ruleset on trial or switched off asks for nothing (`enforced`). The people asked are named as enough ("you or Dana") only when
   they are: with code owners required, or fewer people asked than approvals needed, the line says who was asked ("2
   approvals needed, asked Dana"). With no number from the forge (GitLab's list has none), or enough approvals and a
-  review still required, the line stays "Review required from you and Dana". A linked Linear issue no workspace holds
+  review still required, the line stays "Review required from you and Dana". GitHub has no number, and no
+  decision (`reviewDecision` null), for a PR based on another PR's branch, so `stackRules` takes it from the other PRs of the same read: down the stack to the branch it
+  lands on, or the default branch when a PR below isn't in the read. A linked Linear issue no workspace holds
   takes its title from Linear's own comment on the PR (`linkbacksOf`: only Linear's app is believed; on a public
   repository that comment has no title), else from the developer's kept Linear queue, at the same Linear address. Both
   ride the page's own request, at the same cost (1 point; a list of 20 PRs costs the same too), and nothing new is read.
+- **A + beside Reviewers, Labels and Assignees** (invariant 1468, `tests/pr-add-labels-assignees.test.ts`). One picker
+  (`ReviewerPicker`, `kind`), floating over the page beside the text so nothing under it moves; folded and on a phone,
+  each line's Add opens it in its line, and Assignees and Labels show there even when empty. Its rows are the matches,
+  best first (`pickRows`: the exact name, then what starts with it, then a word in it, then anywhere), and Enter picks
+  the marked one, the top one until the arrow keys move it. That Enter is the field's own (`OWN_ENTER`: the form around
+  it would take it first); in the empty field Enter sends what is picked, and Cmd/Ctrl+Enter always does. What is typed is the last row, only when no row has exactly
+  that name and never while the names are still being read; a label that isn't in the repository's whole list is no row
+  ("No label with that name"). The reviewer lists in Settings use the same field. Reviewers shows it on the developer's own open PR (`canAddReviewers`); Labels and
+  Assignees on any PR of the list in a GitHub repository they can write to. GitLab's have no + yet. The picker offers the
+  repository's first 90 labels and its people, read when its field is used and kept ten minutes, without what the PR
+  has; a label past those can be typed, and one the repository doesn't have is refused, never made. Assignees starts
+  with the developer checked on their own PR.
+  It runs `add_labels`, `add_assignees` and their Undo through `follow.pr-batch`; agents call the same with `pr_batch`
+  (`labels`, `assignees`). Undo takes back only what wasn't there before. GitHub leaves out people it can't assign
+  without an error, so its answer is read and they are named, in a warning on the page (`left`) and in the agent's result.
+  A failed Undo's Retry sends the same names. **A label that joins the merge queue is refused** (`queueLabelIn`),
+  on the page's copy and again on the worker's fresh read: putting it on is a merge, and Merge has the checks and the
+  rule for agents. Review scene: `--only pr-add`.
 - **A PR's text links what it names** (invariant 1447, `server/pr-text-links.ts`). In a PR's title, description and
   conversation, in the pane, the sheet and the hover preview, a bare `#12` is that repository's PR or issue, tracked or not
   (on GitLab `!12` is the merge request and `#12` the issue), and `ACME-12` opens its Linear issue when a linked item gives
@@ -1138,7 +1159,9 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   Closing the app, leaving the page or a plugin reload changes nothing: `pr-review-held.json` keeps it, and the next
   worker sends it or keeps waiting what was left. Holding asks GitHub nothing. When it goes, it goes by the same path as
   Submit, with one difference: **any** verdict, Comment too, is only for the commit seen (`head`); a push since sends
-  nothing. A review that didn't go (a push, GitHub's no, a closed PR) is `returned` with why, and its words are still the
+  nothing. Nor does it go in an unsent review the developer started on GitHub on an older commit (`STARTED_EARLIER`):
+  GitHub sets a review's commit when it is started, submitting takes no other one, and its docs don't say that it moves.
+  The read before the send asks for that commit, so this costs no request. A review that didn't go (a push, GitHub's no, a closed PR) is `returned` with why, and its words are still the
   PR's unsent review, which it never stopped being. When nobody knows whether GitHub took it (the worker was
   killed, the connection broke, GitHub ran out of time), it stays `sending` for `LANDING_MS` (12 s: GitHub works on a
   request for up to 10), then the worker looks for it there, and again (5 s, 30 s, 2 min, then every 10 min) until GitHub

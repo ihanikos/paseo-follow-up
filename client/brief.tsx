@@ -790,11 +790,11 @@ function BriefCardBody({ item, theme, layout, agentId, deps, embedded = false, s
     }
     const wid = workspace!.id;
     // What this card showed of each question, sent with its answer: one changed since is refused, never answered unseen.
-    const shown = new Map(workspace!.questions.map(q => [q.id, { asked: q.question, askedText: q.text ?? "" }]));
+    const shown = new Map(workspace!.questions.map(q => [q.id, q]));
     for (const x of list) { setPendingAnswer(wid, x.decisionId, { choice: x.choice, words: x.words, ...(x.decisionId === pictured ? images : {}) }); markSentHere(wid, x.decisionId); }
     try {
       // The images ride one message only: the answer they are drawn in.
-      for (const x of list) { await answerQuestion({ workspaceId: wid, questionId: x.decisionId, choice: x.choice, ...(x.words ? { words: x.words } : {}), ...(x.decisionId === pictured ? images : {}), action: "send", ...shown.get(x.decisionId) }); confirmPendingAnswer(wid, x.decisionId); }
+      for (const x of list) { await answerQuestion({ workspaceId: wid, questionId: x.decisionId, choice: x.choice, ...(x.words ? { words: x.words } : {}), ...(x.decisionId === pictured ? images : {}), action: "send", asked: shown.get(x.decisionId)?.question, askedText: shown.get(x.decisionId)?.text ?? "", starts: shown.get(x.decisionId)?.options.find(o => o.letter === x.choice)?.starts }); confirmPendingAnswer(wid, x.decisionId); }
     } catch (e) {
       // The questions are open again on every surface, each with what was picked and "Not sent · Retry"; this card
       // carries the reason too, with its picks and words (cleared only on success).

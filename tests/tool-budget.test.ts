@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import * as bridge from "../shared/agent-text.mjs";
-import { actionTools, callableTools, findActions, lookupTools, overseerList, overseerTools, resolveAction, runTool, schemas, toolList, tools, type ToolTuple } from "../server/mcp.mjs";
+import { actionTools, callableTools, findActions, lookupTools, overseerTools, resolveAction, runTool, schemas, toolList, tools, withOverseer, type ToolTuple } from "../server/mcp.mjs";
 import { attachableTools, availableTools } from "../server/native-tools";
 import { withSystemPrompt, type PromptDeps } from "../server/session-prompt";
 import { WAIT_TOOLS } from "../server/wait";
@@ -28,12 +28,15 @@ const ROLES = {
   recovery: [true, false, false, false, false],
   untracked: [false, false, true, true, true],
 } as const;
-const listed = (role: keyof typeof ROLES, overseer = false) => { const l = toolList(...ROLES[role]); return [...l, ...(overseer ? overseerList(l) : [])]; };
+const listed = (role: keyof typeof ROLES, overseer = false) => { const l = toolList(...ROLES[role]); return overseer ? withOverseer(l, true, false) : l; };
 
 // Budgets in tokens, with room for a sentence or two. Raising one is a decision: say why in the PR.
 // 2026-12-17, invariant 1001: overseer 2500 → 2550 for the `command` field on needs_you and update_obligation (~35
 // tokens): an action's command is a field so every surface can offer Copy and Open in terminal.
 // 2026-12-22 (an-ask-carries-its-text): overseer 2550 → 2580 for the `text` field on the same two tools (11 over).
+// 2026-12-27 (asks-say-what-they-replace): overseer is measured on the list the Assistant gets (withOverseer, without the
+// actions it lists directly). Before, it counted wait_for_checks and make_main_agent, which the Assistant doesn't have
+// (~370 tokens). With record_answer and withdraw_question for its own asks the real list is ~2,390; the budget stays.
 const BUDGET = { main: 6200, contributor: 2450, recovery: 2800, untracked: 1500, overseer: 2580, nativeRoot: 6600 };
 
 test("each role's tool list stays inside its token budget", () => {
@@ -307,7 +310,6 @@ for (const provider of ["claude", "codex"])
 
 
 test("the Assistant lists the same tools on the stdio bridge as natively: its direct actions, slack_send included", async () => {
-  const { withOverseer } = await import("../server/mcp.mjs");
   const listed = toolList(false, false, true, true, true, []);
   const assistant = withOverseer(listed, true, true, []).map(t => t[0]);
   for (const name of ["slack_send", "telegram_send", "sources_scan"]) assert.ok(assistant.includes(name), name);

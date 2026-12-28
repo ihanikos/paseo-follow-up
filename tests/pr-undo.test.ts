@@ -19,7 +19,7 @@ const ME = ["kai-dev"];
 const rowOf = (p: InboxPr) => buildInbox({ prs: [p], logins: ME, now: NOW }).rows.get(`${p.repo}#${p.number}`)!;
 
 test("prs-undo-takes-it-back: every action the page can take back has its inverse; Merge has none, Approve only on GitLab", () => {
-  assert.deepEqual(UNDO_OF, { auto_merge: "auto_merge_off", auto_merge_off: "auto_merge", ready: "draft", draft: "ready", add_reviewers: "remove_reviewers", approve: "unapprove", retarget: "unretarget" });
+  assert.deepEqual(UNDO_OF, { auto_merge: "auto_merge_off", auto_merge_off: "auto_merge", ready: "draft", draft: "ready", add_reviewers: "remove_reviewers", approve: "unapprove", retarget: "unretarget", add_labels: "remove_labels", add_assignees: "remove_assignees" });
   assert.equal(UNDO_OF.merge, undefined);
   // GitHub can't take an approval back: its Approve offers no Undo (invariant 409, tests/pr-review-gitlab.test.ts).
   assert.equal(undoToast("approve", [{ key: "example/app#4101", state: "submitted", result: "ok" }]), null);
@@ -140,7 +140,7 @@ test("prs-undo-takes-it-back: the write takes back on GitHub with DELETE …/req
 test("prs-undo-takes-it-back: pr_batch takes every inverse with the same plan → confirm, and remove_reviewers needs its list", () => {
   const tool = RPC_TOOLS.find(t => t.name === "pr_batch")!;
   assert.equal(tool.kind, "planned");
-  for (const inv of Object.values(UNDO_OF)) assert.ok(tool.input.safeParse({ action: inv, keys: ["example/app#1"], ...(inv === "remove_reviewers" ? { reviewers: ["rin-q"] } : {}) }).success, inv);
+  for (const inv of Object.values(UNDO_OF)) assert.ok(tool.input.safeParse({ action: inv, keys: ["example/app#1"], ...(inv === "remove_labels" ? { labels: ["bug"] } : inv?.startsWith("remove_") ? { [inv.slice(7)]: ["rin-q"] } : {}) }).success, inv);
   assert.equal(tool.input.safeParse({ action: "remove_reviewers", keys: ["example/app#1"] }).success, false);
 });
 

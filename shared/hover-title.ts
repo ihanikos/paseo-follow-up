@@ -36,22 +36,26 @@ const rectOf = (n: HoverNode): LabelRect | null => {
 };
 const safeMatches = (n: HoverNode, q: string) => { try { return !!n.matches?.(q); } catch { return false; } };
 
+/** The words each control was pressed with, until the pointer leaves: a press redraws its control, whose fresh wiring still finds the pointer on it. */
+const pressed = new WeakMap<HoverNode, string>();
+
 /**
  * Shows a control's words against it while a pointer rests on it (after HOVER_DELAY_MS) or while it has keyboard focus,
  * and hides them when the pointer leaves, presses, scrolls or the focus moves on. A touch never shows them here (the
  * long-press does). Returns the cleanup: it stops listening and, a tick later, hides the words unless the control is
- * still on screen under the pointer (a re-render hands the same node to a fresh wiring, which keeps the label up).
+ * still on screen under the pointer (a re-render hands the same node to a fresh wiring, which keeps the label up). Pressed,
+ * the same words stay away until the pointer comes back; new ones (Copied) still show.
  */
 export function wireHoverLabel(node: HoverNode, text: string, show: (text: string, box: LabelRect | null) => void, hide: (text: string) => void, timers: HoverTimers = REAL_TIMERS): () => void {
   let wait: unknown = null;
   const cancel = () => { if (wait != null) { timers.clear(wait); wait = null; } };
   const later = () => { cancel(); wait = timers.set(() => { wait = null; show(text, rectOf(node)); }, HOVER_DELAY_MS); };
   const enter = (e: PointerLike) => { if (e?.pointerType !== "touch") later(); };
-  const leave = () => { cancel(); hide(text); };
+  const hush = () => { cancel(); hide(text); }, leave = () => { pressed.delete(node); hush(); }, press = () => { pressed.set(node, text); hush(); };
   const focus = () => { if (safeMatches(node, ":focus-visible")) { cancel(); show(text, rectOf(node)); } };
-  const on: [string, (e: PointerLike) => void][] = [["pointerenter", enter], ["pointerleave", leave], ["pointerdown", leave], ["pointercancel", leave], ["wheel", leave], ["focus", focus], ["blur", leave]];
+  const on: [string, (e: PointerLike) => void][] = [["pointerenter", enter], ["pointerleave", leave], ["pointerdown", press], ["pointercancel", hush], ["wheel", hush], ["focus", focus], ["blur", hush]];
   for (const [k, f] of on) node.addEventListener?.(k, f);
-  if (safeMatches(node, ":hover")) later();
+  if (pressed.get(node) !== text && safeMatches(node, ":hover")) later();
   return () => {
     cancel();
     for (const [k, f] of on) node.removeEventListener?.(k, f);

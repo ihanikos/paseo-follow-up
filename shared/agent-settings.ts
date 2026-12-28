@@ -77,11 +77,11 @@ export const turnDispositionSettings = (file: TurnDispositionSettingsFile | unde
 export const taskUpdateSettingsSchema = lazySchema(() => z.strictObject({ dry_run: z.boolean().optional() }));
 export type TaskUpdateSettingsFile = z.infer<typeof taskUpdateSettingsSchema>;
 export const taskUpdateSettings = (file: TaskUpdateSettingsFile | undefined | null) => ({ dryRun: file?.dry_run ?? true });
-/** `outdated_asks` (an-ask-closes-only-on-a-fact, shared/outdated-closes.ts): its dry run, on by default (what it would close or
- * ask about again is logged, nothing changes); only what differs from the default is saved. */
+/** `outdated_asks` (an-ask-closes-only-on-a-fact, shared/outdated-closes.ts): its dry run, off by default (on, what it would
+ * close or ask about again is only logged); only what differs from the default is saved. */
 export const outdatedAskSettingsSchema = lazySchema(() => z.strictObject({ dry_run: z.boolean().optional() }));
 export type OutdatedAskSettingsFile = z.infer<typeof outdatedAskSettingsSchema>;
-export const outdatedAskSettings = (file: OutdatedAskSettingsFile | undefined | null) => ({ dryRun: file?.dry_run ?? true });
+export const outdatedAskSettings = (file: OutdatedAskSettingsFile | undefined | null) => ({ dryRun: file?.dry_run ?? false });
 /** `landed_closes`: landed work closes itself (shared/landed-closes.ts): dry run, settle time and release sources, only what differs from the defaults. */
 /** `agent_messages_per_hour`: the load threshold (docs/coordination.md section 3); absent means LOAD.agentMessagesPerHour. */
 export type AgentSettingsFile = { version: 1; roles: Partial<Record<AgentRole, SavedRole>>; enable_wait?: boolean; enable_outside_runs?: boolean; enable_keep_tasks?: boolean; enable_coordination_tips?: boolean; enable_task_links?: boolean; enable_task_movers?: boolean; enable_task_nudges?: boolean; enable_landed_closes?: boolean; enable_turn_dispositions?: boolean; enable_parked_wakes?: boolean; enable_task_updates?: boolean; task_updates?: TaskUpdateSettingsFile; outdated_asks?: OutdatedAskSettingsFile; landed_closes?: LandedSettingsFile; turn_dispositions?: TurnDispositionSettingsFile; agent_messages_per_hour?: number };
@@ -274,7 +274,7 @@ export const agentSettingsViewSchema = lazySchema(() => z.object({
   turnDispositions: z.object({ dryRun: z.boolean(), log: z.string() }).optional(),
   /** Task updates heard together: dry run (on by default: logged, nothing said) and its log; set_agent_setting `task_updates`. */
   taskUpdates: z.object({ dryRun: z.boolean(), log: z.string() }).optional(),
-  /** Outdated asks: dry run (on by default: logged, nothing closed) and its log; set_agent_setting `outdated_asks`. */
+  /** Outdated asks: dry run (off by default; on: logged, nothing closed or moved) and its log; set_agent_setting `outdated_asks`. */
   outdatedAsks: z.object({ dryRun: z.boolean(), log: z.string() }).optional(),
 }));
 export type AgentSettingsView = z.infer<typeof agentSettingsViewSchema>;

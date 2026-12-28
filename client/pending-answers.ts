@@ -2,6 +2,8 @@ import { useSyncExternalStore } from "react";
 import type { ImageUpload } from "../shared/images";
 import { answerLanded, type AnswerHow } from "../shared/optimistic-answers";
 import { isMoot } from "../shared/errors";
+import { questionDraftKey, seedDraft } from "../shared/question-draft";
+import { getDraft, setDraft } from "./question-draft";
 import { dropUnsent, keepUnsent } from "./unsent-images";
 
 /**
@@ -170,6 +172,12 @@ export function failPendingAnswer(workspaceId: string, questionId: string, error
   // One the server already confirmed stays (a later answer in the same batch failing doesn't undo this one).
   const k = key(workspaceId, questionId); const p = entries[k]; if (!p || p.confirmed) return;
   commit({ ...entries, [k]: { ...p, error } });
+}
+
+/** An answer that wasn't sent becomes the question's draft, as its card shows it, before a pick from outside the card changes that. */
+export function draftUnsent(workspaceId: string, questionId: string) {
+  const p = entries[key(workspaceId, questionId)], draft = questionDraftKey(workspaceId, questionId);
+  if (p?.error && !getDraft(draft)) setDraft(draft, seedDraft(p));
 }
 
 /** The question's unsent answer, if any; re-renders when it changes. */

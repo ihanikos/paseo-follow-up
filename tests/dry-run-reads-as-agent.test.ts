@@ -35,7 +35,7 @@ function fixture(refuse?: string) {
 const planned = RPC_TOOLS.filter(t => t.kind === "planned" && t.before);
 /** A valid call of the tool (its schema's placeholder, as its errors teach it). */
 /** Fields a tool's guard needs beyond its schema's required ones. */
-const GUARDED: Record<string, Record<string, unknown>> = { report_send: { kind: "bug", text: "The panel stays empty." } };
+const GUARDED: Record<string, Record<string, unknown>> = { report_send: { kind: "bug", text: "The panel stays empty." }, install_update: { version: "9.9.9" } };
 const args = (name: string) => ({ ...(exampleArgs(name) ?? {}), ...GUARDED[name] }) as Record<string, unknown>;
 
 test("every planned tool's dry run reads its before as the asking agent, and an allowed agent still sees it", async () => {
