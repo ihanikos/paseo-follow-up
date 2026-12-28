@@ -252,12 +252,12 @@ function LineBox({ ctx, k, box, act, note, lost, onClose, grow }: { ctx: DetailC
     </View>
     {lost && <Text style={{ color: c.statusWarning, fontSize: 12.5 }}>{tr("prs.files.codeGone")}</Text>}
     {(lost || compact && covered && d.code === null) && l.code.length > 0 && <View style={{ borderRadius: 6, overflow: "hidden" }}><Code c={c} lines={l.code} /></View>}
-    {d.code !== null && <View style={{ gap: 4 }}><Text style={{ color: c.foregroundMuted, fontSize: 12.5 }}>{tr("prs.lines.shouldBe")}</Text><LineField ctx={ctx} busy={busy} code value={d.code} onChange={code => setD({ ...d, code })} placeholder={tr("prs.lines.nothing")} onEscape={onClose} /></View>}
+    {d.code !== null && <View style={{ gap: 8 }}><Text style={{ color: c.foregroundMuted, fontSize: 12.5 }}>{tr("prs.lines.shouldBe")}</Text><LineField ctx={ctx} busy={busy} code value={d.code} onChange={code => setD({ ...d, code })} placeholder={tr("prs.lines.nothing")} onEscape={onClose} /></View>}
     <LineField key={d.code === null ? "a" : "b"} autoFocus={d.code === null} ctx={ctx} busy={busy} value={d.words} onChange={words => setD({ ...d, words })} placeholder={tr(d.code === null ? "prs.session.ask.comment" : "prs.lines.why")} onEscape={onClose} />
   </View>;
   const foot = <Foot ctx={ctx} title={tr(box.id ? "prs.lines.save" : "prs.lines.add")} off={off} busy={busy} onCancel={cancel} onGo={go} />;
   const scope = (inner: ReactNode) => <SubmitScope enabled={!off && !busy} onSubmit={go} compact={compact} style={{ gap: 8, ...(compact ? { flexShrink: 1, minHeight: 0 } : {}) }}>{inner}</SubmitScope>;
-  if (compact) return <View testID="follow-up-line-box" style={{ flexShrink: 1, minHeight: 0, paddingHorizontal: 16, paddingTop: 8, borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.surface0, ...bottomInset(true) }}>{scope(<><ScrollView style={[STABLE_GUTTER, { maxHeight: 360, flexShrink: 1 }]} contentContainerStyle={{ padding: 3 }} keyboardShouldPersistTaps="handled">{body}</ScrollView>{foot}</>)}</View>;
+  if (compact) return <View testID="follow-up-line-box" style={{ flexShrink: 1, minHeight: 0, paddingHorizontal: 16, paddingTop: 8, borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.surface0, ...bottomInset(true) }}>{scope(<><ScrollView style={[STABLE_GUTTER, { maxHeight: 360, flexShrink: 1 }]} contentContainerStyle={{ padding: 5 }} keyboardShouldPersistTaps="handled">{body}</ScrollView>{foot}</>)}</View>;
   return <View testID="follow-up-line-box" style={{ padding: 12, borderWidth: 1, borderColor: c.accent, borderRadius: 8, backgroundColor: c.surface0 }}>{scope(<>{body}{foot}</>)}</View>;
 }
 
