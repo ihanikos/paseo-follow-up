@@ -133,3 +133,11 @@ test("PR controls allow another reviewer request but preserve same-PR and worksp
   }
   for (const state of ["submitted", "failed"] as const) assert.equal(prActionBlocks({ state, kind: "request_reviewers", prs: ["example/app#1"] }, ["example/app#1"]), false);
 });
+
+test("reviewers a plan showed are asked by the default's own rules, whoever is the default now", async t => {
+  const f = await fixture(t);
+  await f.actions.requestReviewers("workspace", "example/app#1", undefined, ["reviewer-b"]);
+  assert.deepEqual(f.writes, [["reviewer-b"]]);
+  assert.match((await f.actions.requestReviewers("workspace", "example/app#1", undefined, ["reviewer-a"])).result, /already assigned/, "a pull request that has reviewers is left alone");
+  assert.equal(f.writes.length, 1);
+});

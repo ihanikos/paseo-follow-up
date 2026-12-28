@@ -101,6 +101,7 @@ test("1234: people or Graphite merging, or no rule on main, changes nothing", ()
 test("1234: likely labels never suggest one that stops a merge or asks for a person", () => {
   assert.deepEqual(likelyLabels([{ name: "do-not-merge" }, { name: "merge-blocked", description: "The queue needs a person" }, { name: "docs" }, { name: "merge" }]), ["merge"]);
   assert.deepEqual(likelyLabels([{ name: "automerge" }, { name: "autoland", description: "Lands it" }, { name: "readyToMerge" }, { name: "emergency" }]), ["autoland", "automerge", "readyToMerge"]);
+  assert.deepEqual(likelyLabels([{ name: "landing-page" }, { name: "go", description: "Pushes it to main when green" }, { name: "synced", description: "Rebased onto main" }]), ["go"]);
 });
 
 test("1234: a label on every PR that doesn't say it merges is listed first, never used", () => {
