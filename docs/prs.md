@@ -826,7 +826,8 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   keeps one that names the PR below it (`narrowWord`), so a stacked row in Ready to merge still says it needs review.
   GitHub gives a PR on another open PR's branch (`basePr`) no review decision, so `landed` gives it the one its stack
   lands on: when the stack's PR into that branch needs or got an approval, the ones above need one until somebody
-  approved them, and read as blocked by it. When that PR isn't in what was read the review is `unknown`: a blank slot,
+  approved them, and read as blocked by it. With the branch's rule known they need its whole count (`needs`): one
+  approval of two is not approved. The developer's own approval comes off that count as it is sent (`afterReview`), once. When that PR isn't in what was read and no rule is known, the review is `unknown`: a blank slot,
   "Waits on" the PR below it, and the Merge into that branch stays. Merge N stops at the first PR nobody approved.
   A tracked PR has the same answer in its snapshot (`stackReview`, set after each read by `Github.withStackReviews` from
   every PR known; both use `landedReview`), so Home, the panel, a merge plan, `list_prs` and an agent's wake wait for
@@ -1046,8 +1047,8 @@ where every repository is GitLab's (`changeNoun`, `shared/forge.ts`).
   each other, less the approvals of people who can write. The people asked are named as enough ("you or Dana") only when
   they are: with code owners required, or fewer people asked than approvals needed, the line says who was asked ("2
   approvals needed, asked Dana"). With no number from the forge (GitLab's list has none), or enough approvals and a
-  review still required, the line stays "Review required from you and Dana". GitHub has no number for a PR based on
-  another PR's branch, so `stackRules` takes it from the other PRs of the same read: down the stack to the branch it
+  review still required, the line stays "Review required from you and Dana". GitHub has no number, and no
+  decision (`reviewDecision` null), for a PR based on another PR's branch, so `stackRules` takes it from the other PRs of the same read: down the stack to the branch it
   lands on, or the default branch when a PR below isn't in the read. A linked Linear issue no workspace holds
   takes its title from Linear's own comment on the PR (`linkbacksOf`: only Linear's app is believed; on a public
   repository that comment has no title), else from the developer's kept Linear queue, at the same Linear address. Both
